@@ -1,13 +1,13 @@
 "package","dgp","n","k","seconds","reps","mem_mb","status","provisional","kill_s"
 "lm_xtx","balanced",1e+07,10,1.745,3,787.2,"ok",FALSE,3600
 "lm_xtx","balanced",5e+07,10,10.75,3,4036.7,"ok",FALSE,3600
-"lm_xtx (DuckDB)","balanced",1e+07,10,7.652,3,2084.2,"ok",FALSE,3600
-"lm_xtx (DuckDB)","balanced",5e+07,10,47.72,3,5627.4,"ok",FALSE,3600
+"lm_xtx (DuckDB)","balanced",1e+07,10,7.169,3,2193.5,"ok",FALSE,3600
+"lm_xtx (DuckDB)","balanced",5e+07,10,45.88,3,6248.8,"ok",FALSE,3600
 "feols","balanced",1e+07,10,3.542,3,3021.9,"ok",FALSE,3600
 "feols","balanced",5e+07,10,17.82,3,15006.5,"ok",FALSE,3600
 "lm_xtx","random",1e+07,10,4.803,3,1286,"ok",FALSE,3600
 "lm_xtx","random",5e+07,10,37.78,3,6213.3,"ok",FALSE,3600
-"lm_xtx (DuckDB)","random",1e+07,10,111.1,3,8558.8,"ok",FALSE,3600
-"lm_xtx (DuckDB)","random",5e+07,10,684.4,0,37766.2,"single",FALSE,3600
+"lm_xtx (DuckDB)","random",1e+07,10,14.16,3,3833.7,"ok",FALSE,3600
+"lm_xtx (DuckDB)","random",5e+07,10,99.55,3,14297.3,"ok",FALSE,3600
 "feols","random",1e+07,10,8.467,3,3100.6,"ok",FALSE,3600
 "feols","random",5e+07,10,44.58,3,15344.4,"ok",FALSE,3600
