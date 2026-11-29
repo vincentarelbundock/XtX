@@ -1,8 +1,9 @@
 # A purely numeric design: 118 numeric columns and an intercept, as many
 # columns as the design with factors of the other benchmarks. Returns one
 # row per operation, starting point and package: the median time in
-# milliseconds. The last rows are model fits: lm() and glm() against
-# lm_xtx() and glm_xtx() (package xtx.fit).
+# milliseconds and the memory allocated in MB. The last rows are model
+# fits from the data frame: lm() and glm() against lm_xtx() and glm_xtx()
+# (package xtx.fit).
 library(xtx.fit)
 p <- 118
 num <- as.data.frame(matrix(rnorm(n * p), n, p))
@@ -28,7 +29,8 @@ time <- function(operation, ..., check = close, iterations = 10,
     data.frame(operation = operation,
                start = rep(start, each = 2)[seq_len(nrow(res))],
                package = rep(c("Base R, dense matrix", "xtx, design matrix"), length.out = nrow(res)),
-               ms = signif(as.numeric(res$median) * 1000, 3))
+               ms = signif(as.numeric(res$median) * 1000, 3),
+               MB = signif(as.numeric(res$mem_alloc) / 2^20, 3))
 }
 rbind(
     time("Build the dense matrix",
@@ -61,7 +63,7 @@ rbind(
          quadratic_diagonal(Dn, V), iterations = 5),
     time("lm()",
          coef(lm(fn, num)),
-         coef(lm_xtx(fn, num)), start = "Model fits, from a data frame"),
+         coef(lm_xtx(fn, num)), start = "From a data frame"),
     time("glm(, binomial)",
          coef(glm(fb, binomial, num)),
-         coef(glm_xtx(fb, binomial, num)), iterations = 5, start = "Model fits, from a data frame"))
+         coef(glm_xtx(fb, binomial, num)), iterations = 5, start = "From a data frame"))

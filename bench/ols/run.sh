@@ -57,8 +57,8 @@ jobs_file="$out/jobs"
 : > "$jobs_file"
 for d in "${designs[@]}"; do echo "ref $d" >> "$jobs_file"; done
 for d in "${designs[@]}"; do
-  for mi in 1 2 3 4 5 6 7 8 9; do echo "cell $d formula $mi" >> "$jobs_file"; done
-  for mi in 1 2 3 4 5 6 7 8; do echo "cell $d prebuilt $mi" >> "$jobs_file"; done
+  for mi in 1 2 3 4 5 6 7 8; do echo "cell $d formula $mi" >> "$jobs_file"; done
+  for mi in 1 2 3 4 5 6 7; do echo "cell $d prebuilt $mi" >> "$jobs_file"; done
 done
 expected=$(grep -c '^cell' "$jobs_file")
 

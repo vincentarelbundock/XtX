@@ -20,22 +20,17 @@ design_threads(1); setFixest_nthreads(1); data.table::setDTthreads(1)
 options(xtx.dedup = FALSE, xtx.skip_na_copy = FALSE)
 dd <- make_data(family, width, n)
 d <- dd$data; fo <- dd$formula; y <- d$y
-lmfit_coef <- function(X, y) {
-    r <- .lm.fit(X, y); b <- rep(NA_real_, ncol(X)); k <- seq_len(r$rank)
-    b[r$pivot[k]] <- r$coefficients[k]; b
-}
 method_names <- if (mode == "formula") {
-    c("lm()", ".lm.fit()", "RcppEigen QR", "RcppEigen Cholesky", "RcppArmadillo",
+    c("lm()", "RcppEigen QR", "RcppEigen Cholesky", "RcppArmadillo",
       "speedglm", "MatrixModels", "fixest", "xtx qr()")
 } else {
-    c(".lm.fit()", "RcppEigen QR", "RcppEigen Cholesky", "RcppArmadillo",
+    c("RcppEigen QR", "RcppEigen Cholesky", "RcppArmadillo",
       "speedglm", "MatrixModels", "fixest", "xtx qr()")
 }
 m <- method_names[mi]
 if (mode == "formula") {
     f <- switch(m,
         "lm()" = function() coef(lm(fo, d)),
-        ".lm.fit()" = function() lmfit_coef(model.matrix(fo, d), y),
         "RcppEigen QR" = function() RcppEigen::fastLmPure(model.matrix(fo, d), y, method = 0L)$coefficients,
         "RcppEigen Cholesky" = function() RcppEigen::fastLmPure(model.matrix(fo, d), y, method = 2L)$coefficients,
         "RcppArmadillo" = function() drop(RcppArmadillo::fastLmPure(model.matrix(fo, d), y)$coefficients),
@@ -49,7 +44,6 @@ if (mode == "formula") {
     else if (m == "xtx qr()") D <- design_matrix(fo, d)
     else X <- model.matrix(fo, d)
     f <- switch(m,
-        ".lm.fit()" = function() lmfit_coef(X, y),
         "RcppEigen QR" = function() RcppEigen::fastLmPure(X, y, method = 0L)$coefficients,
         "RcppEigen Cholesky" = function() RcppEigen::fastLmPure(X, y, method = 2L)$coefficients,
         "RcppArmadillo" = function() drop(RcppArmadillo::fastLmPure(X, y)$coefficients),

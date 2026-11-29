@@ -15,7 +15,7 @@ ols_results <- function(file = "bench/ols/results.csv") {
 
 ## categorical palette in a fixed order (validated for colour-vision
 ## deficiency); xtx in near-black, drawn thicker
-ols_colours <- c("xtx qr()" = "#191919", "lm()" = "#257de0", ".lm.fit()" = "#f47230",
+ols_colours <- c("xtx qr()" = "#191919", "lm()" = "#257de0",
                  "RcppEigen QR" = "#00b894", "RcppEigen Cholesky" = "#f2a600",
                  "RcppArmadillo" = "#ee7fac", "speedglm" = "#008a17",
                  "MatrixModels" = "#6a4ce2", "fixest" = "#ec4647")

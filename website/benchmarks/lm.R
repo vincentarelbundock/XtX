@@ -30,7 +30,6 @@ do.call(rbind, lapply(names(models), function(m) {
     fits <- list(
         "lm()"               = function() coef(lm(f, big)),
         "lm_xtx()"           = function() coef(lm_xtx(f, big)),
-        ".lm.fit()"          = function() .lm.fit(model.matrix(f, big), y)$coefficients,
         "RcppArmadillo"      = function() drop(RcppArmadillo::fastLmPure(model.matrix(f, big), y)$coefficients),
         "RcppEigen QR"       = function() RcppEigen::fastLmPure(model.matrix(f, big), y, method = 0L)$coefficients,
         "RcppEigen Cholesky" = function() RcppEigen::fastLmPure(model.matrix(f, big), y, method = 2L)$coefficients,
