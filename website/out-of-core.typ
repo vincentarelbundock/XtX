@@ -1,5 +1,4 @@
 #import "/.calepin/calepin.typ" as calepin
-#import "/site_diagrams.typ": site-diagram
 #show: calepin.document
 
 #set document(title: [Out-of-core data])
@@ -84,20 +83,13 @@ DBI::dbDisconnect(con)
 
 The recipes show more on a database: #link("recipes/algebra.html#duckdb-and-parquet")[designs, algebra and columns], #link("fit/lm_xtx.html#on-a-database")[linear models], #link("fit/glm_xtx.html#on-a-database")[generalized linear models] and #link("recipes/standard_errors.html#on-a-database")[robust standard errors].
 
-= What runs where
-
-A remote design holds no rows: it is the source, the plan of the design and the SQL of each variable. The diagram shows what crosses between the database and R when a design is made and used (`R/remote.R`, `R/remote_resolve.R` and `R/remote_sql.R` of `xtx`).
-
-#site-diagram("remote-flow")
-
-The response, `weights`, `offset` and `subset` of a fit are resolved like the variables of the model: in SQL when they have a translation, otherwise in R, in batches. A batch has `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` is the one operation that collects the rows of a design, and it refuses above 100,000 of them unless `force = TRUE`.
-
 = Differences
 
 - `model.frame()` is not available for a remote fit, and `model` is ignored: the data stay in the database (`fit$data$design` is the remote design of the fit).
 - Results with one value per row are tables in the database, not vectors: `fitted()` (`.fitted`, `.resid`), `predict()` (`.fitted`; `se.fit` as a column `.se.fit` with attributes `df` and `residual.scale`; `.nonestim` instead of the attribute `"non-estim"`), and `residuals()`, a remote design.
 - These tables have no row order: rows are matched to the data through its columns, which every table keeps.
 - `compress = "auto"` decides with rules of its own on a database (see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- Variables, responses, `weights`, `offset` and `subset` without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.
 - Missing values follow R: SQL `NULL` is `NA`, and a sum returns `NA` where `sum()` does.
 - Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details, and `?xtx.fit::remote_fits` for the fits on remote data.
 
