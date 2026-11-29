@@ -47,7 +47,7 @@ beta <- c("(Intercept)" = 10, x = 2, groupb = -1)
 drop(D %*% beta)
 ```
 
-More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives). The companion package #link("https://github.com/vincentarelbundock/xtx.fit")[`xtx.fit`] fits #link("fit/lm_xtx.html")[linear models], #link("fit/glm_xtx.html")[generalized linear models] and models with #link("fit/fixed_effects.html")[fixed effects] on these designs, in memory or in DuckDB.
+More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("recipes/bootstrap.html")[Bootstrap], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives). The companion package #link("https://github.com/vincentarelbundock/xtx.fit")[`xtx.fit`] fits #link("fit/lm_xtx.html")[linear models], #link("fit/glm_xtx.html")[generalized linear models] and models with #link("fit/fixed_effects.html")[fixed effects] on these designs, in memory or in DuckDB.
 
 = Performance
 

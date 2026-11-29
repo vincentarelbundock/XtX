@@ -2837,8 +2837,6 @@ html:not([data-theme]) {
     </script>
     <script src="../pagefind/pagefind-component-ui.js" type="module"></script>
 
-
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"The rows of a remote design and columns over them, as a SQL relation\")\n#metadata((\n  title: \"design_relation\",\n  pagetitle: \"The rows of a remote design and columns over them, as a SQL relation — design_relation\",\n  aliases: (\"design_relation\",),\n  \"source-files\": (\"R/rows.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= The rows of a remote design and columns over them, as a SQL relation\n\n== Description\n\n`design_relation()` gives what a query needs to read columns over the rows of a remote design: the connection, the source to select from, the filter of the rows and the SQL expression of each column. It is for computations that stay in the database (tables of sums within the levels of a variable with too many levels to read, say), built on the columns of a design: products with the design (`x %*% b`), responses, weights and keys (#link(\"design_key.typ\")[`design_key()`]).\n\n== Usage\n\n```r\n#| eval: false\ndesign_relation(x, cols)\n```\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`x`], [A remote design.],\n  [`cols`], [A named list of columns over the rows of `x` (#link(\"design_column.typ\")[`design_column()`]s), each with one or several SQL columns.],\n)\n\n== Value\n\nA list with `con` (the DBI connection), `select` and `filter` (strings) and `sql`, a list named as `cols`: the SQL expressions of each column, a character vector.\n\n== Details\n\nThe rows are those of `SELECT ... FROM (\u003cselect\u003e) AS s WHERE \u003cfilter\u003e`, and each expression names the columns of `s`. Temporary tables that the expressions or the filter name must exist when the query runs.\n\n== Examples\n\n```r\nif (requireNamespace(\"duckdb\", quietly = TRUE)) {\n    con \u003c- DBI::dbConnect(duckdb::duckdb())\n    DBI::dbWriteTable(con, \"d\", data.frame(y = rnorm(10), x = rnorm(10), id = rep(1:5, 2)))\n    D \u003c- design_matrix(~ x, con, table = \"d\")\n    r \u003c- design_relation(D, list(xb = D %*% c(1, 2), id = design_key(D, \"id\")))\n    DBI::dbGetQuery(r$con, sprintf(\"SELECT %s AS id, SUM(%s) AS s FROM (%s) AS s WHERE %s GROUP BY 1\",\n                                   r$sql$id, r$sql$xb, r$select, r$filter))\n    DBI::dbDisconnect(con)\n}\n```\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2880,14 +2878,6 @@ html:not([data-theme]) {
                 </li>
                 
                 
-                <li class="calepin-website-view-mode-item">
-                    <select id="calepin-website-view-mode" class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
-                </li>
-                
             </ul>
         </nav>
     </header>
@@ -2907,12 +2897,6 @@ html:not([data-theme]) {
                     
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                     
-                    
-                    <select class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
                     
                 </div>
             </nav>

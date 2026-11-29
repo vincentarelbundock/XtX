@@ -2837,8 +2837,6 @@ html:not([data-theme]) {
     </script>
     <script src="pagefind/pagefind-component-ui.js" type="module"></script>
 
-
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: [Out-of-core data])\n#metadata((title: \"Out-of-core data\")) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\noptions(width = 200)\n```\n]\n\n#title()\n\nWhen the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `\"d.parquet\"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported.\n\n#calepin.setup(fenced-chunks: false)\n#table(\n  columns: (1fr, 1fr),\n  [*In memory*], [*Out of core*],\n  [```r\ndata \u003c- d\n```],\n  [```r\ndata \u003c- \"d.parquet\"\n```],\n  [```r\nf \u003c- y ~ x + g\nD \u003c- design_matrix(f, data)\ncrossprod(D)\nfit \u003c- lm_xtx(f, data)\ncoef(fit)\n```],\n  [```r\nf \u003c- y ~ x + g\nD \u003c- design_matrix(f, data)\ncrossprod(D)\nfit \u003c- lm_xtx(f, data)\ncoef(fit)\n```],\n)\n#calepin.setup(fenced-chunks: true)\n\nThe same code, run on both, gives the same results:\n\n```r\nlibrary(xtx)\nlibrary(xtx.fit)\nset.seed(1)\nd \u003c- data.frame(x = rnorm(1000), g = sample(c(\"a\", \"b\", \"c\"), 1000, TRUE))\nd$y \u003c- d$x + (d$g == \"b\") + rnorm(1000)\n\n# the same rows, in a Parquet file\ncon \u003c- DBI::dbConnect(duckdb::duckdb())\nDBI::dbWriteTable(con, \"d\", d)\npq \u003c- file.path(tempdir(), \"d.parquet\")\ninvisible(DBI::dbExecute(con, sprintf(\"COPY d TO '%s' (FORMAT PARQUET)\", pq)))\n\nrun \u003c- function(data) {\n    f \u003c- y ~ x + g\n    D \u003c- design_matrix(f, data)\n    fit \u003c- lm_xtx(f, data)\n    list(crossprod = crossprod(D), coef = coef(fit), vcov = vcov(fit))\n}\nall.equal(run(d), run(pq))\nrun(pq)$coef\n```\n\nA DuckDB table takes a connection and the name of the table (or a `sql` query) in place of the file:\n\n```r\nfit \u003c- lm_xtx(y ~ x + g, con, table = \"d\")\nall.equal(coef(fit), run(d)$coef)\n```\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nDBI::dbDisconnect(con)\n```\n]\n\nThe recipes show more on a database: #link(\"recipes/algebra.html#duckdb-and-parquet\")[designs, algebra and columns], #link(\"fit/lm_xtx.html#on-a-database\")[linear models], #link(\"fit/glm_xtx.html#on-a-database\")[generalized linear models] and #link(\"recipes/standard_errors.html#on-a-database\")[robust standard errors].\n\n= Differences\n\n- `model.frame()` is not available for a remote fit, and `model` is ignored: the data stay in the database (`fit$data$design` is the remote design of the fit).\n- Results with one value per row are tables in the database, not vectors: `fitted()` (`.fitted`, `.resid`), `predict()` (`.fitted`; `se.fit` as a column `.se.fit` with attributes `df` and `residual.scale`; `.nonestim` instead of the attribute `\"non-estim\"`), and `residuals()`, a remote design.\n- These tables have no row order: rows are matched to the data through its columns, which every table keeps.\n- `compress = \"auto\"` decides with rules of its own on a database (see #link(\"architecture.html#compression\")[Compression]); the results are the same either way.\n- Variables, responses, `weights`, `offset` and `subset` without a SQL translation are evaluated in R, in batches of `getOption(\"xtx.chunk_size\", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.\n- Missing values follow R: SQL `NULL` is `NA`, and a sum returns `NA` where `sum()` does.\n- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details, and `?xtx.fit::remote_fits` for the fits on remote data.\n\nHow the SQL is built, and when the rows are compressed, is in #link(\"architecture.html#out-of-core-data\")[Architecture].\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nDBI::dbDisconnect(con)\n```\n]\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2880,14 +2878,6 @@ html:not([data-theme]) {
                 </li>
                 
                 
-                <li class="calepin-website-view-mode-item">
-                    <select id="calepin-website-view-mode" class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
-                </li>
-                
             </ul>
         </nav>
     </header>
@@ -2907,12 +2897,6 @@ html:not([data-theme]) {
                     
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                     
-                    
-                    <select class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
                     
                 </div>
             </nav>

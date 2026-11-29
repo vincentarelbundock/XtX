@@ -2837,8 +2837,6 @@ html:not([data-theme]) {
     </script>
     <script src="../pagefind/pagefind-component-ui.js" type="module"></script>
 
-
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Sparse model matrices\")\n#metadata((\n  title: \"coerce,xtx_matrix,CsparseMatrix-method\",\n  pagetitle: \"Sparse model matrices — sparse\",\n  aliases: (\"coerce,xtx_matrix,CsparseMatrix-method\", \"coerce,xtx_matrix,dgCMatrix-method\", \"sparse\"),\n  \"source-files\": (\"R/sparse.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Sparse model matrices\n\n== Description\n\n`as(x, \"CsparseMatrix\")` (or `as(x, \"dgCMatrix\")`) builds a sparse column-compressed matrix (a `Matrix::dgCMatrix`) from a design matrix, without forming the dense matrix. The non-zero values are those of #link(\"https://rdrr.io/r/base/as.matrix.html\")[`as.matrix()`], bit for bit; exact zeros are dropped and `NA` and `NaN` are kept. The result is identical to converting `as.matrix(x)` to a general `dgCMatrix` (through `\"dMatrix\"`, `\"generalMatrix\"` and `\"CsparseMatrix\"`); unlike a plain `as(\u003cmatrix\u003e, \"CsparseMatrix\")`, it never returns a triangular or symmetric class for square matrices. Dropping zeros loses the sign of `-0`, which the dense matrix keeps.\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`from`], [A `design_matrix`.],\n)\n\n== Value\n\nA `dgCMatrix` with the row and column names of `as.matrix(from)`.\n\n== Details\n\nThis is not the same matrix as #link(\"https://rdrr.io/pkg/Matrix/man/sparse.model.matrix.html\")[`Matrix::sparse.model.matrix()`], which has its own rules for contrasts and column names; it follows #link(\"https://rdrr.io/pkg/stats/man/model.matrix.html\")[`stats::model.matrix()`].\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(20), f = gl(4, 5), g = gl(2, 10))\nD \u003c- design_matrix(~ x + f * g, d)\nas(D, \"CsparseMatrix\")\n```\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2880,14 +2878,6 @@ html:not([data-theme]) {
                 </li>
                 
                 
-                <li class="calepin-website-view-mode-item">
-                    <select id="calepin-website-view-mode" class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
-                </li>
-                
             </ul>
         </nav>
     </header>
@@ -2907,12 +2897,6 @@ html:not([data-theme]) {
                     
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                     
-                    
-                    <select class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
                     
                 </div>
             </nav>

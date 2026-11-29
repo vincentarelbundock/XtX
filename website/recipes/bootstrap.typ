@@ -50,6 +50,45 @@ draws <- replicate(200, drop(boot_counts(sample(n, n, replace = TRUE))))
 apply(draws, 1, sd)
 ```
 
-The benchmark times one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup]: resampling the rows of the prebuilt dense matrix, the same counts as weights on the dense matrix, and the counts as weights on the design matrix.
+The benchmark times one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup]: resampling the rows of the prebuilt dense matrix, the same counts as weights on the dense matrix, and the counts as weights on the design matrix (`xtx` in green).
 
-#bench("bootstrap")
+#bench-code("bootstrap")
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 10,
+  fig-device-height: 3,
+  fig-alt-text: "Bar charts of the median time and the memory allocated by one bootstrap replicate: base R resampling the rows of the dense matrix, base R with the counts as weights, and xtx with the counts as weights.",
+)[
+```r
+library(ggplot2)
+r <- read.csv("../benchmarks/results/bootstrap.csv", colClasses = "character")
+val <- function(x, units) {
+    x <- trimws(x)
+    as.numeric(sub("[^0-9.]+$", "", x)) * units[sub("^[0-9.]+", "", x)]
+}
+r$ms <- val(r$median, c(ns = 1e-6, "\u00b5s" = 1e-3, us = 1e-3, ms = 1, s = 1e3))
+r$MB <- val(r$mem_alloc, c(B = 2^-20, KB = 2^-10, MB = 1, GB = 2^10))
+num <- function(v) ifelse(is.na(v), "", format(signif(v, 3), big.mark = ",", drop0trailing = TRUE, trim = TRUE))
+long <- rbind(data.frame(method = r$expression, measure = "Median time, ms", value = r$ms),
+              data.frame(method = r$expression, measure = "Memory allocated, MB", value = r$MB))
+long$label <- num(long$value)
+long$method <- factor(long$method, rev(r$expression))
+long$measure <- factor(long$measure, c("Median time, ms", "Memory allocated, MB"))
+long$xtx <- grepl("^xtx", long$method)
+ggplot(long, aes(ifelse(is.na(value), 0, value), method, fill = xtx)) +
+    geom_col(width = 0.7) +
+    geom_text(aes(label = label), hjust = -0.12, size = 4, colour = "grey30") +
+    facet_wrap(~ measure, scales = "free_x") +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
+    scale_fill_manual(values = c("TRUE" = "#18756d", "FALSE" = "#a9a9a9")) +
+    labs(x = NULL, y = NULL) +
+    theme_minimal(base_size = 14) +
+    theme(legend.position = "none",
+          panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+          panel.spacing = unit(2, "lines"),
+          strip.text = element_text(face = "bold", hjust = 0))
+```
+]

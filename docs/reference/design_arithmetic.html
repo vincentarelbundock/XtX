@@ -2837,8 +2837,6 @@ html:not([data-theme]) {
     </script>
     <script src="../pagefind/pagefind-component-ui.js" type="module"></script>
 
-
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Arithmetic on design matrices\")\n#metadata((\n  title: \"Ops.xtx_matrix\",\n  pagetitle: \"Arithmetic on design matrices — design_arithmetic\",\n  aliases: (\"Ops.xtx_matrix\", \"design_arithmetic\"),\n  \"source-files\": (\"R/algebra.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Arithmetic on design matrices\n\n== Description\n\nScaling rows and adding or subtracting design matrices gives another `design_matrix`, still without forming the dense matrix. Row `i` of the result is `s1[i] * x1_i + s2[i] * x2_i`, where `x1_i` and `x2_i` are rows of at most two designs with the same rows and columns.\n\n== Usage\n\n```r\n#| eval: false\n# S3 method for class 'xtx_matrix'\nOps(e1, e2)\n```\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`e1, e2`], [A `design_matrix`, or a number or numeric vector for `*` and `/`.],\n)\n\n== Value\n\nA `design_matrix`.\n\n== Details\n\n- `s * D` and `D * s`: scale the rows of `D` by `s`, a number or a numeric vector with one value per row.\n- `D / s`: the same with `1 / s`.\n- `-D`: the same with `-1`.\n- `D1 + D2` and `D1 - D2`: add or subtract two design matrices with the same rows and columns.\n\nThis covers the Jacobians used for delta-method standard errors: the Jacobian of predictions from a model with a linear predictor is `dmu * D`, where `dmu` is the derivative of the inverse link, and the Jacobian of a comparison between two counterfactual data sets is `dmu1 * D1 - dmu0 * D0`. It also covers weighted designs, such as `w * D` in `crossprod(D, w * D)`.\n\nScales are combined before any product is taken: `as.matrix(s2 * (s1 * D))` is `(s2 * s1) * as.matrix(D)`. A result that would combine more than two designs is an error.\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(50), f = gl(5, 10))\np \u003c- design_matrix(~ x * f, d)\nX0 \u003c- design_matrix(p, d)\nX1 \u003c- design_matrix(p, transform(d, x = x + 1))\nJ \u003c- X1 - X0\nV \u003c- diag(10) / 100\nquadratic_diagonal(J, V)\n```\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2880,14 +2878,6 @@ html:not([data-theme]) {
                 </li>
                 
                 
-                <li class="calepin-website-view-mode-item">
-                    <select id="calepin-website-view-mode" class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
-                </li>
-                
             </ul>
         </nav>
     </header>
@@ -2907,12 +2897,6 @@ html:not([data-theme]) {
                     
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                     
-                    
-                    <select class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
                     
                 </div>
             </nav>

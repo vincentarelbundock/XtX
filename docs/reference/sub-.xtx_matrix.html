@@ -2837,8 +2837,6 @@ html:not([data-theme]) {
     </script>
     <script src="../pagefind/pagefind-component-ui.js" type="module"></script>
 
-
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Select rows of a design matrix\")\n#metadata((\n  title: \"[.xtx_matrix\",\n  pagetitle: \"Select rows of a design matrix — [.xtx_matrix\",\n  aliases: (\"[.xtx_matrix\",),\n  \"source-files\": (\"R/subset.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Select rows of a design matrix\n\n== Description\n\n`x[i, ]` keeps the rows `i` of a design matrix, without forming the dense matrix: the factor codes and numeric variables of the selected rows are copied, and every product and summary works on the result as on any other design. For a design built by applying a plan to `newdata`, `design_matrix(plan, newdata)[i, ]` is identical to `design_matrix(plan, newdata[i, ])`, row names included, in the strict sense described in #link(\"design_matrix.typ\")[`design_matrix()`]. Scaled rows and combinations of two designs keep their scales for the selected rows.\n\n== Usage\n\n```r\n#| eval: false\n# S3 method for class 'xtx_matrix'\nx[i, j, ..., drop = FALSE]\n```\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`x`], [A `design_matrix`.],\n  [`i`], [Rows to keep.],\n  [`j`], [Not supported: columns cannot be selected.],\n  [`...`], [Not used.],\n  [`drop`], [Ignored: the result is always a design matrix.],\n)\n\n== Value\n\nA `design_matrix` with `length(i)` rows (or the number selected).\n\n== Details\n\nOnly rows can be selected. `i` can be positive integers (repeats allowed), negative integers or a logical vector, as for a matrix; missing values are not allowed.\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(6), f = gl(3, 2))\nD \u003c- design_matrix(~ x * f, d)\nas.matrix(D[c(2, 5), ])\n```\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2880,14 +2878,6 @@ html:not([data-theme]) {
                 </li>
                 
                 
-                <li class="calepin-website-view-mode-item">
-                    <select id="calepin-website-view-mode" class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
-                </li>
-                
             </ul>
         </nav>
     </header>
@@ -2907,12 +2897,6 @@ html:not([data-theme]) {
                     
                     <button class="calepin-site-theme-toggle" type="button" aria-label="Theme" title="Theme" data-calepin-theme-toggle data-calepin-theme-storage-key="calepin-website-theme" data-calepin-theme-param="theme">Theme</button>
                     
-                    
-                    <select class="calepin-website-view-mode" aria-label="Choose page view" data-calepin-view-mode>
-                        <option value="rendered">HTML</option>
-                        <option value="source">Source</option>
-                        
-                    </select>
                     
                 </div>
             </nav>

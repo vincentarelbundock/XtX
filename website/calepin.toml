@@ -2,6 +2,8 @@ title = "xtx"
 description = "Exact and fast model matrices for R, and model fitting on them (xtx.fit)."
 base-url = "https://vincentarelbundock.github.io/xtx"
 search = "pagefind"
+# Do not publish the Typst sources (and so no HTML/Source picker).
+typ = false
 
 [menus]
 
