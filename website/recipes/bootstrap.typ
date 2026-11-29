@@ -16,41 +16,45 @@ options(width = 200)
 
 #title()
 
-A bootstrap resample draws $n$ rows with replacement. It is the original rows, each counted as many times as it was drawn, so the least squares coefficients of a resample solve $X' W X b = X' W y$, with $W$ the diagonal matrix of the counts. The design is built once, and each replicate is a weighted product with it, without copying rows.
+A bootstrap resample draws $n$ rows with replacement. It is the original rows, each counted as many times as it was drawn, so a replicate is the model fitted with the counts as weights. `update()` on a fit of `lm_xtx()` or `glm_xtx()` refits with new weights on the design the fit kept, without rebuilding it or copying rows.
 
 ```r
-library(xtx)
+library(xtx.fit)
 set.seed(1)
 n <- 1000
-d <- data.frame(y = rnorm(n), x = rnorm(n), f = factor(sample(letters[1:5], n, TRUE)))
-X <- model.matrix(y ~ x + f, d)
-D <- design_matrix(y ~ x + f, d)
+d <- data.frame(x = rnorm(n), f = factor(sample(letters[1:5], n, TRUE)))
+d$y <- d$x + as.integer(d$f) + rnorm(n)
+d$k <- rpois(n, exp(0.3 * d$x))
 
-boot_rows <- function(idx) {
-    Xi <- X[idx, ]
-    solve(crossprod(Xi), crossprod(Xi, d$y[idx]))
-}
-boot_counts <- function(idx) {
-    w <- tabulate(idx, n)
-    solve(crossprod(D, w * D), crossprod(D, w * d$y))
+# one replicate: the coefficients of the model fitted to a resample
+boot_once <- function(fit) {
+    n <- nobs(fit)
+    counts <- tabulate(sample(n, replace = TRUE), n)
+    coef(update(fit, weights = counts))
 }
 ```
 
-The two give the same coefficients for the same resample:
+A replicate gives the coefficients of the model fitted to the resampled rows:
 
 ```r
-idx <- sample(n, n, replace = TRUE)
-all.equal(drop(boot_rows(idx)), drop(boot_counts(idx)), check.attributes = FALSE)
+fit <- lm_xtx(y ~ x + f, d)
+set.seed(2)
+a <- boot_once(fit)
+set.seed(2)
+b <- coef(lm(y ~ x + f, d[sample(n, replace = TRUE), ]))
+all.equal(a, b, check.attributes = FALSE)
 ```
 
-Bootstrap standard errors from 200 replicates:
+Bootstrap standard errors from 200 replicates, for a linear model and a Poisson model:
 
 ```r
-draws <- replicate(200, drop(boot_counts(sample(n, n, replace = TRUE))))
-apply(draws, 1, sd)
+apply(replicate(200, boot_once(fit)), 1, sd)
+
+gfit <- glm_xtx(k ~ x + f, poisson, d)
+apply(replicate(200, boot_once(gfit)), 1, sd)
 ```
 
-The benchmark times one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup]: resampling the rows of the prebuilt dense matrix, the same counts as weights on the dense matrix, and the counts as weights on the design matrix (`xtx` in green).
+The benchmark times the least squares coefficients of one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup]: resampling the rows of the prebuilt dense matrix, the same counts as weights on the dense matrix, and the counts as weights on the design matrix (`xtx` in green).
 
 #bench-code("bootstrap")
 
