@@ -42,6 +42,30 @@ expect_true(same(m$yty, sum(d$w * d$y^2)))
 expect_true(same(m$tss, sum(d$w * (d$y - weighted.mean(d$y, d$w))^2)))
 m0 <- design_moments(D, d$y)
 expect_true(same(m0$tss, sum((d$y - mean(d$y))^2)))
+## X'WX and X'Wz from one cross-product of [X z] (xtx_gram_xty()): X'WX is
+## that of crossprod() bit for bit (the same moments; the BLAS product of
+## the dense columns has one more column), X'Wz that of crossprod(D, w z)
+## to rounding; on numeric, factor (treatment and sum contrasts) and mixed
+## designs, with and without weights and an intercept, and with z outside
+## the bounds of the structured kernels (the two products then).
+dz <- data.frame(y = rnorm(5000), z1 = rnorm(5000), z2 = rnorm(5000) + 1e3, f1 = factor(sample(30, 5000, TRUE)),
+                 f2 = factor(sample(4, 5000, TRUE)), w = runif(5000, 0, 2))
+for (f in list(y ~ z1 + z2, y ~ z1 * f1 + f2, y ~ (z1 + z2) * f2 + f1, y ~ 0 + f1 + z1:f2, y ~ f1:f2)) {
+    for (ca in list(NULL, list(f1 = "contr.sum", f2 = "contr.helmert"))) {
+        Dz <- design_matrix(f, dz, contrasts.arg = ca[intersect(names(ca), all.vars(f))])
+        Xz <- as.matrix(Dz)
+        for (wz in list(NULL, dz$w)) {
+            mz <- design_moments(Dz, dz$y, wz)
+            expect_identical(mz$xtx, if (is.null(wz)) crossprod(Dz) else crossprod(Dz, wz * Dz))
+            expect_true(same(mz$xty, crossprod(Xz, (if (is.null(wz)) 1 else wz) * dz$y), 1e-13))
+            expect_identical(dimnames(mz$xty), list(colnames(Dz), NULL))
+        }
+    }
+}
+yb <- dz$y
+yb[1] <- 1e-60
+mb <- design_moments(Dz, yb, dz$w)
+expect_identical(mb$xty, crossprod(Dz, dz$w * yb))
 
 ## ---- pivoted_chol() ----
 Z <- cbind(1, x = 1:6, x2 = 2 * (1:6), z = c(1, 0, 2, 1, 3, 0))

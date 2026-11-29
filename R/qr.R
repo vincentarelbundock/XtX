@@ -325,7 +325,12 @@ xtx_center_sample <- function(D) {
 ## a time, on its sampled values: no frame of the sample is formed
 ## (subsetting a data frame copies every column and checks its row names,
 ## which took more time than the least squares of a small design).
-xtx_center_means <- function(frame, idx = NULL, vars = names(frame)) {
+##
+## `sums`: NULL, or for the variables that are columns of the design, the
+## sums of the cross-product X'WX of a fit (xtx_center_sums()): their mean
+## and variance then come from those, over every row with the fit's
+## weights, instead of a pass over their values (see xtx_center_sums()).
+xtx_center_means <- function(frame, idx = NULL, vars = names(frame), sums = NULL) {
     tt <- attr(frame, "terms")
     resp <- if (!is.null(tt) && attr(tt, "response") > 0L) xtx_terms_vars(tt)$names[attr(tt, "response")]
     num <- character(0)
@@ -334,14 +339,65 @@ xtx_center_means <- function(frame, idx = NULL, vars = names(frame)) {
         v <- frame[[nm]]
         if (!identical(stats::.MFclass(v), "numeric")) next
         num <- c(num, nm)
-        if (!is.null(idx)) v <- v[idx]
-        mu <- mean(v)
-        sdv <- stats::sd(v)
+        s <- sums[[nm]]
+        if (!is.null(s)) {
+            mu <- s[["mean"]]
+            sdv <- s[["sd"]]
+        } else {
+            if (!is.null(idx)) v <- v[idx]
+            mu <- mean(v)
+            sdv <- stats::sd(v)
+        }
         if (!is.finite(sdv)) sdv <- 0
         ## only variables whose mean is large compared with their spread
         if (is.finite(mu) && abs(mu) > sdv) shift[[nm]] <- mu
     }
     if (length(shift)) list(num = num, shift = shift)
+}
+
+## The mean and standard deviation of the numeric variables that are
+## columns of a design, from its cross-product G = X'WX (weights W of the
+## fit, or none) with an intercept column: list, named by variable, of
+## c(mean, sd), with mean = s1 / s0 and the variance (s2 - s1 mean) / s0
+## times n / (n - 1) (the n - 1 of sd(), n the rows of the design), s0 the
+## weights' sum (the intercept's entry), s1 the variable's sum (its entry
+## with the intercept) and s2 its sum of squares (its diagonal entry).
+## These are the sums of every row, already in G: no pass over the values.
+##
+## The variance from these sums cancels: s2 - s1 mean has an absolute
+## error of order eps * s2, so that the variance is off by about
+## eps * (mean^2 + sd^2) (eps = .Machine$double.eps). The decision of
+## xtx_center_means(), mean^2 > sd^2, can then differ from that of exact
+## sums only when |mean^2 - sd^2| is of that order, that is when |mean| is
+## within a few eps of sd; there both choices are valid, the shift being an
+## exact transform of the design (the centered design is better
+## conditioned when |mean| > sd, and no worse otherwise). A negative
+## variance (rounding, when sd is below sqrt(eps) |mean|) is zero: the
+## variable is centered, as it should be.
+##
+## A variable is a column when a term of the design is that variable alone
+## (one column, `assign`). Other numeric variables (in interactions only)
+## are not in the list: their mean and spread come from their values. Without
+## an intercept column, NULL: no shift is then an exact transform
+## (xtx_center_memory() does not center a design without an intercept).
+xtx_center_sums <- function(setup, G, n) {
+    assign <- setup$assign
+    ic <- which(assign == 0L)
+    if (length(ic) != 1L || !is.matrix(G) || nrow(G) != length(assign)) return(NULL)
+    fac <- setup$factors
+    if (!is.matrix(fac) || !ncol(fac)) return(NULL)
+    s0 <- G[[ic, ic]]
+    out <- list()
+    for (t in seq_len(ncol(fac))) {
+        v <- which(fac[, t] != 0)
+        j <- which(assign == t)
+        if (length(v) != 1L || length(j) != 1L) next
+        s1 <- G[[ic, j]]
+        mu <- s1 / s0
+        vr <- (G[[j, j]] - s1 * mu) / s0 * (n / (n - 1))
+        out[[rownames(fac)[v]]] <- c(mean = mu, sd = sqrt(max(vr, 0)))
+    }
+    out
 }
 
 ## T with X(shifted) = X T unit upper triangular, for the shift of the
@@ -445,10 +501,12 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt) {
 ## is large compared with their spread, and only when such a T exists
 ## (checked on prototype rows built, like the shifted design, from the
 ## frame's columns as stored).
-xtx_center_memory <- function(mt, mf, contrasts) {
+xtx_center_memory <- function(mt, mf, contrasts, sums = NULL) {
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
     if (attr(mt, "intercept") == 0L) return(NULL)
-    ## the decision and the shift from a systematic sample of rows (any
+    ## the decision and the shift from the sums of a fit's cross-product
+    ## (`sums`, xtx_center_sums()) for the variables that are columns,
+    ## otherwise from a systematic sample of rows (any
     ## shift is exact; a shift near the mean keeps the sums accurate): 1e5
     ## evenly spaced rows, each position rounded to the nearest row (they
     ## are distinct, their step exceeding one, and none is halfway between
@@ -457,7 +515,7 @@ xtx_center_memory <- function(mt, mf, contrasts) {
     nr <- nrow(mf)
     attr(mf, "terms") <- mt
     idx <- if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5)
-    means <- xtx_center_means(mf, idx, intersect(tv, names(mf)))
+    means <- xtx_center_means(mf, idx, intersect(tv, names(mf)), sums)
     if (is.null(means)) return(NULL)
     m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
     attr(m0, "terms") <- mt

@@ -52,8 +52,11 @@ xtx_kron_modes <- function(X, mats) {
 ## t(X) %*% diag(w) %*% X, w NULL or finite. The moments are by cell of
 ## the union of each pair of terms' factors and are contracted with the
 ## factors' contrasts one at a time, in C (gram_block() in src/structured.c).
-xtx_struct_gram <- function(d, w = NULL) {
-    .Call(C_xtx_struct_gram, d$setup, d$vars, if (is.null(w)) NULL else as.double(w), design_threads())
+## With Y (a finite double vector or n x K matrix within the bounds of the
+## design's numeric inputs, see xtx_struct_ok()), that of [X Y], in the
+## same pass: X'WX, X'WY and Y'WY.
+xtx_struct_gram <- function(d, w = NULL, Y = NULL) {
+    .Call(C_xtx_struct_gram, d$setup, d$vars, if (is.null(w)) NULL else as.double(w), Y, design_threads())
 }
 
 ## t(X) %*% Y, Y an n x K finite matrix.

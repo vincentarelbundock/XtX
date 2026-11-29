@@ -30,7 +30,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_chol_pivot", (DL_FUNC) &xtx_chol_pivot, 8},
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 3},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 2},
-    {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 4},
+    {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 5},
     {"xtx_struct_xty", (DL_FUNC) &xtx_struct_xty, 4},
     {"xtx_struct_mult", (DL_FUNC) &xtx_struct_mult, 5},
     {"xtx_struct_quad", (DL_FUNC) &xtx_struct_quad, 8},

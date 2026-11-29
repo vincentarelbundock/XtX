@@ -98,8 +98,84 @@ static R_INLINE int same_row(const keycols *K, R_xlen_t a, R_xlen_t b)
     return 1;
 }
 
+/* The patterns of the rows of K: each row's 1-based id in mp (in order of
+   first appearance), and their number U; or -1 as soon as more than
+   `limit` distinct rows are seen (then mp is partly written). With
+   `bound`, only whether the limit is exceeded: 0 as soon as it cannot be
+   (U and the rows left, each a new pattern at most, within the limit),
+   with mp partly written. */
+static R_xlen_t hash_rows(const keycols *K, R_xlen_t n, double limit, int bound, int *mp)
+{
+    /* Each slot holds a representative row + 1. Its group id is already
+       stored in map. Grow only when a new group would exceed half load. */
+    R_xlen_t size = 128, mask = size - 1;
+    PROTECT_INDEX table_index;
+    SEXP table;
+    PROTECT_WITH_INDEX(table = allocVector(INTSXP, size), &table_index);
+    int *slot = INTEGER(table);
+    memset(slot, 0, sizeof(int) * size);
+    int U = 0;
+
+    for (R_xlen_t i = 0; i < n; i++) {
+	if (bound && (double) U + (double) (n - i) <= limit) break;
+	uint64_t h = row_hash(K, i);
+	R_xlen_t s = (R_xlen_t)(h & mask);
+	while (slot[s] && !same_row(K, slot[s] - 1, i))
+	    s = (s + 1) & mask;
+	if (slot[s]) {
+	    mp[i] = mp[slot[s] - 1];
+	    continue;
+	}
+	if (++U > limit) {
+	    UNPROTECT(1);
+	    return -1;
+	}
+	if (U > size / 2) {
+	    R_xlen_t old_size = size;
+	    size *= 2;
+	    for (int step = 1; step < 3 && size < 2 * n; step++) size *= 2;
+	    mask = size - 1;
+	    SEXP larger = PROTECT(allocVector(INTSXP, size));
+	    int *next = INTEGER(larger);
+	    memset(next, 0, sizeof(int) * size);
+	    for (R_xlen_t j = 0; j < old_size; j++) {
+		int row = slot[j];
+		if (!row) continue;
+		R_xlen_t k = (R_xlen_t)(row_hash(K, row - 1) & mask);
+		while (next[k]) k = (k + 1) & mask;
+		next[k] = row;
+	    }
+	    REPROTECT(table = larger, table_index);
+	    UNPROTECT(1);
+	    slot = next;
+	    s = (R_xlen_t)(h & mask);
+	    while (slot[s]) s = (s + 1) & mask;
+	}
+	slot[s] = (int) i + 1;
+	mp[i] = U;
+    }
+    UNPROTECT(1);
+    return bound ? 0 : U;
+}
+
 /* .Call(C_xtx_row_groups, setup1, vars1, s1, setup2, vars2, s2, group, max_ratio)
-   Returns NULL as soon as more than max_ratio * n distinct rows are seen. */
+   Returns NULL as soon as more than max_ratio * n distinct rows are seen.
+   Two rows that differ in one key column differ, so the rows have at least
+   as many patterns as any key column has distinct values: when the limit
+   is below n (otherwise it cannot be exceeded), the distinct values of
+   one key column are counted first, by the same search on that column
+   alone, which stops as soon as they exceed the limit, or as soon as they
+   no longer can (the rows left, all new values at most, would not take
+   them beyond it). When they exceed it, the rows exceed it too, and the
+   answer (NULL) is the same as that of the search on every column, at
+   the cost of one column instead of all of them. The
+   column is the first numeric one (doubles), or none: a factor's codes
+   take at most as many values as it has levels, and a numeric variable
+   is the column whose values can be distinct in every row. When the
+   limit is not exceeded, the search on every column follows, as without
+   this bound (the pass over part of one column is then the cost of the
+   bound: with the limit at half the rows n / 2, at most n / 2 + d rows,
+   d the column's distinct values). */
 SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
 		   SEXP s2, SEXP group, SEXP max_ratio_)
 {
@@ -121,68 +197,36 @@ SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     if (!isNull(s2) && XLENGTH(s2) > 1) add_dbl(&K, REAL(s2));
     if (!isNull(group)) add_int(&K, INTEGER(group));
 
-    /* Each slot holds a representative row + 1. Its group id is already
-       stored in map. Grow only when a new group would exceed half load. */
-    R_xlen_t size = 128, mask = size - 1;
-    PROTECT_INDEX table_index;
-    SEXP table;
-    PROTECT_WITH_INDEX(table = allocVector(INTSXP, size), &table_index);
-    int *slot = INTEGER(table);
-    memset(slot, 0, sizeof(int) * size);
-
     SEXP map = PROTECT(allocVector(INTSXP, n));
     int *mp = INTEGER(map);
-    int U = 0;
     double limit = max_ratio * (double) n;
 
-    for (R_xlen_t i = 0; i < n; i++) {
-	uint64_t h = row_hash(&K, i);
-	R_xlen_t s = (R_xlen_t)(h & mask);
-	while (slot[s] && !same_row(&K, slot[s] - 1, i))
-	    s = (s + 1) & mask;
-	if (slot[s]) {
-	    mp[i] = mp[slot[s] - 1];
-	    continue;
-	}
-	if (++U > limit) {
-	    UNPROTECT(4);
+    if (limit < (double) n && K.ndbl > 0) {
+	keycols K1;
+	K1.nint = 0; K1.ndbl = 1;
+	K1.ic = NULL;
+	K1.dc = K.dc;
+	if (hash_rows(&K1, n, limit, 1, mp) < 0) {
+	    UNPROTECT(3);
 	    return R_NilValue;
 	}
-	if (U > size / 2) {
-	    R_xlen_t old_size = size;
-	    size *= 2;
-	    for (int step = 1; step < 3 && size < 2 * n; step++) size *= 2;
-	    mask = size - 1;
-	    SEXP larger = PROTECT(allocVector(INTSXP, size));
-	    int *next = INTEGER(larger);
-	    memset(next, 0, sizeof(int) * size);
-	    for (R_xlen_t j = 0; j < old_size; j++) {
-		int row = slot[j];
-		if (!row) continue;
-		R_xlen_t k = (R_xlen_t)(row_hash(&K, row - 1) & mask);
-		while (next[k]) k = (k + 1) & mask;
-		next[k] = row;
-	    }
-	    REPROTECT(table = larger, table_index);
-	    UNPROTECT(1);
-	    slot = next;
-	    s = (R_xlen_t)(h & mask);
-	    while (slot[s]) s = (s + 1) & mask;
-	}
-	slot[s] = (int) i + 1;
-	mp[i] = U;
+    }
+    R_xlen_t U = hash_rows(&K, n, limit, 0, mp);
+    if (U < 0) {
+	UNPROTECT(3);
+	return R_NilValue;
     }
 
     SEXP fst = PROTECT(allocVector(INTSXP, U));
     int *first = INTEGER(fst);
     /* New ids occur in increasing order. Stop once the last one is found. */
-    int seen = 0;
+    R_xlen_t seen = 0;
     for (R_xlen_t i = 0; seen < U; i++) {
 	if (mp[i] > seen) first[seen++] = (int) i + 1;
     }
     SEXP out = PROTECT(allocVector(VECSXP, 2));
     SET_VECTOR_ELT(out, 0, map);
     SET_VECTOR_ELT(out, 1, fst);
-    UNPROTECT(6);
+    UNPROTECT(5);
     return out;
 }

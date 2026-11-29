@@ -72,3 +72,41 @@ Dd <- design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum"))
 invisible(quadratic_diagonal(Dd, diag(ncol(Dd))))
 expect_identical(Dd$cache$groups, FALSE)
 options(op)
+
+# The decision to fit on patterns (at most half as many patterns as rows,
+# xtx_fit_groups() in "auto" mode) uses a bound and an early stop: the
+# distinct values of one numeric key column are counted first, and the
+# search stops once they exceed the limit; the search on every column also
+# stops at the limit. The decision is that of the full count of patterns
+# (design_row_groups(), which never stops early), on designs with few
+# patterns, many, exactly the limit and one more, and a numeric column
+# with few values whose rows still have many patterns.
+fit_groups <- function(D) xtx:::xtx_fit_groups(D, "auto")
+full_count <- function(D) length(xtx:::design_row_groups(D)$first)
+check_decision <- function(dd, f) {
+    D1 <- design_matrix(f, dd)
+    D2 <- design_matrix(f, dd)
+    g <- with_mode("auto", function() fit_groups(D1))
+    U <- full_count(D2)
+    n <- nrow(dd)
+    expect_identical(is.null(g), U > 0.5 * n || U == n)
+    if (!is.null(g)) expect_identical(g$map, xtx:::design_row_groups(D2)$map)
+}
+set.seed(77)
+n <- 1000L
+vals <- function(k) sample(rnorm(k))[rep_len(seq_len(k), n)]
+dd <- data.frame(y = rnorm(n), x = rnorm(n), f = factor(sample(4, n, TRUE)), k = sample(5, n, TRUE) + 0.5)
+check_decision(dd, y ~ x + f)                        # all distinct: rows
+check_decision(dd, y ~ k * f)                        # few patterns
+check_decision(transform(dd, x = vals(500)), y ~ x)  # exactly n / 2 patterns
+check_decision(transform(dd, x = vals(501)), y ~ x)  # one more
+# a numeric column (the first) with few values, and many row patterns
+check_decision(transform(dd, x = vals(501)), y ~ k + x)
+check_decision(transform(dd, x = vals(450)), y ~ k + x)
+check_decision(transform(dd, x = vals(250), z = vals(3)), y ~ z + x)
+# the first numeric column at the limit, the rows beyond it (a factor)
+dl <- transform(dd, x = vals(500), g = factor(rep(1:2, each = 500)))
+check_decision(dl, y ~ x + g)
+# 0 and -0, NaN: distinct bits, as in the full search
+d0 <- transform(dd, x = c(rep(c(0, -0), 250), rnorm(500)))
+check_decision(d0, y ~ x)

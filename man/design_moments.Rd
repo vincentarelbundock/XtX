@@ -28,7 +28,9 @@ A list with \code{xtx} (\verb{X'WX}), \code{xty} (\verb{X'Wz}, one column), \cod
 problem, \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz}, and the total sum of squares of \code{z}
 around its weighted mean (computed in a separate pass around that mean,
 which keeps its accuracy when the mean is large next to the variation).
-In memory these are products with the design and one pass over \code{z}; for
+In memory these are one cross-product of \verb{[X z]} (\verb{X'WX} and \verb{X'Wz} in
+one pass over the rows, when the structured kernels apply; otherwise two
+products with the design) and one pass over \code{z}; for
 a remote design, one scan for the moments and one for the total sum of
 squares.
 }

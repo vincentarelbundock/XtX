@@ -122,7 +122,7 @@ SEXP xtx_jac_gram(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SE
 SEXP xtx_chol_pivot(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_ok(SEXP, SEXP, SEXP);
 SEXP xtx_struct_info(SEXP, SEXP);
-SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_xty(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_mult(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_quad(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);

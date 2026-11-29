@@ -15,7 +15,9 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' problem, `X'WX`, `X'Wz` and `z'Wz`, and the total sum of squares of `z`
 #' around its weighted mean (computed in a separate pass around that mean,
 #' which keeps its accuracy when the mean is large next to the variation).
-#' In memory these are products with the design and one pass over `z`; for
+#' In memory these are one cross-product of `[X z]` (`X'WX` and `X'Wz` in
+#' one pass over the rows, when the structured kernels apply; otherwise two
+#' products with the design) and one pass over `z`; for
 #' a remote design, one scan for the moments and one for the total sum of
 #' squares.
 #'
@@ -48,10 +50,9 @@ design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
         mo$tss <- xtx_colsum(if (is.null(w)) deviation2 else w * deviation2)
         return(mo)
     }
-    wz <- if (is.null(w)) z else w * z
     sm <- xtx_c_moments(z, w, n)
-    list(xtx = if (is.null(w)) xtx_p_crossprod(x) else xtx_p_crossprod(x, xtx_p_scale(x, w)), xty = xtx_p_crossprod(x, wz),
-         yty = sm[1L], tss = sm[4L])
+    g <- xtx_gram_xty(x, z, w)
+    list(xtx = g$xtx, xty = g$xty, yty = sm[1L], tss = sm[4L])
 }
 
 ## The moments of the response z of a fit with fixed effects, weights w

@@ -896,6 +896,34 @@ static void moment_combine(mws *ws, int T, int nacc, const R_xlen_t *len, R_xlen
     }
 }
 
+/* The columns of Y (n x K, finite) appended to the design as K more
+   terms, each one numeric variable: X'WX of the design then gives, in its
+   last K rows and columns, X'WY and Y'WY, from the same pass over the
+   rows.  Every other term, and every pair of them, is computed as without
+   Y (the same moments in the same order); with an intercept or numeric
+   terms the columns of Y join the dense part, whose BLAS product then has
+   K more columns. */
+static void add_columns(sctx *S, SEXP Y)
+{
+    if (!isReal(Y) || nrows(Y) != S->n) error("internal error: one row of Y per row of the design");
+    int K = ncols(Y);
+    sterm *t = (sterm *) R_alloc(S->nt + K > 0 ? S->nt + K : 1, sizeof(sterm));
+    if (S->nt > 0) memcpy(t, S->t, sizeof(sterm) * (size_t) S->nt);
+    const double *y = REAL_RO(Y);
+    for (int k = 0; k < K; k++) {
+	sterm *T = &t[S->nt + k];
+	memset(T, 0, sizeof(sterm));
+	T->L = 1; T->ns = 1; T->kc = 1; T->count = 1; T->off = S->p + k;
+	T->nn = 1;
+	T->num[0] = y + (R_xlen_t) k * S->n;
+	T->nnc[0] = 1;
+	T->nstride[0] = 1;
+    }
+    S->t = t;
+    S->nt += K;
+    S->p += K;
+}
+
 /* X'WX (p x p), from moments by pair of terms (s <= t, in order t = 0..,
    s = 0..t), assembled by gram_block(); the moments are arrays: s < t: [Ls, Lx, ns, nt] sums of w N_s[u] N_t[v] by cell of
    the union of the two terms' factors, with Lx the combined levels of the
@@ -903,11 +931,12 @@ static void moment_combine(mws *ws, int T, int nacc, const R_xlen_t *len, R_xlen
    factors they share agree within a row, so only these cells can be
    non-zero); s == t: [Ls, ns, ns].  On several threads, fixed chunks of
    rows (whole blocks) with their own moments, added in order (see
-   xtx_reduce_threads()). */
-SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP nthreads_)
+   xtx_reduce_threads()).  With Y (or NULL), that of [X Y] (add_columns()). */
+SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
 {
     sctx S;
     build_sctx(&S, setup, vars);
+    if (!isNull(Y_)) add_columns(&S, Y_);
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != S.n) error("internal error: one weight per row");
     gpairs GP;

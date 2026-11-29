@@ -627,6 +627,33 @@ xtx_gram <- function(x, y = NULL) {
     out
 }
 
+## X'WX and X'Wz of a design (unscaled) with weights w (NULL for none) and
+## the response z: list(xtx, xty), with xty one column. One cross-product
+## of [X z] when the structured kernels can take z as one more numeric
+## variable of the design (the bounds of xtx_struct_ok() on its values,
+## those of xtx_gram() on the weights): every entry is then the sum that
+## the two products below would add, over the same rows in the same
+## blocks, and the moments of X'WX among the columns of X are those of
+## xtx_gram() itself, but X'Wz comes from the BLAS product of the dense
+## columns with z among them (and from the moments of z by cell of each
+## term with factors) instead of a product of its own, which may round
+## differently in the last bits. Otherwise, the two products.
+xtx_gram_xty <- function(x, z, w = NULL) {
+    n <- nrow(x)
+    if (!xtx_is_comb(x) && xtx_struct_ok(x) && is.double(z) && length(z) == n && xtx_in_range(z, 1e-50, 1e50) &&
+        (is.null(w) || (is.numeric(w) && length(w) == n && xtx_safe_scale(w)))) {
+        wd <- if (is.null(w) || (is.double(w) && is.null(attributes(w)))) w else as.double(w)
+        G <- xtx_struct_gram(x, wd, if (is.null(attributes(z))) z else as.vector(z))
+        p <- ncol(x)
+        cn <- colnames(x)
+        xtx <- G[seq_len(p), seq_len(p), drop = FALSE]
+        dimnames(xtx) <- list(cn, cn)
+        return(list(xtx = xtx, xty = matrix(G[seq_len(p), p + 1L], p, 1L, dimnames = list(cn, NULL))))
+    }
+    list(xtx = if (is.null(w)) xtx_p_crossprod(x) else xtx_p_crossprod(x, xtx_p_scale(x, w)),
+         xty = xtx_p_crossprod(x, if (is.null(w)) z else w * z))
+}
+
 ## A plain design with row scales that the structured kernels can handle
 ## (moving the scale outside the product is safe), as list(design, scale),
 ## or NULL.

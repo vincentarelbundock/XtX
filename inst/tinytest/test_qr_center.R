@@ -138,3 +138,57 @@ attr(ms, "terms") <- terms(y ~ x + u + f + l)
 expect_identical(xtx:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
 expect_null(xtx:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
 expect_null(design_center(design_matrix(y ~ u + f, ds)))
+
+# design_center(x, moments = ): the mean and spread of the numeric variables
+# that are columns of the design come from the sums of its cross-product
+# (xtx_center_sums()), every row with the fit's weights, instead of a
+# sample of rows. Same decisions as from the exact mean and sd() of every
+# row, and as from the sample here (no variable near |mean| = sd); the
+# shift is the mean of every row. A variable that is not a column (in an
+# interaction only) is decided on its values; the function is not called
+# when the design has no intercept (no exact shift).
+set.seed(9)
+n2 <- 3000L
+dm <- data.frame(y = rnorm(n2), x = 100 + rnorm(n2), u = rnorm(n2), v = 2 + rnorm(n2, sd = 0.5), q = rnorm(n2, 1e4),
+                 f = gl(3, 1, n2), wt = runif(n2, 0.5, 2))
+Dm <- design_matrix(y ~ x + u + v + log(v + 10) + f + q:f, dm)
+cnm <- colnames(Dm)
+G <- crossprod(Dm)
+called <- 0L
+mom <- function() { called <<- called + 1L; G }
+sm <- xtx:::xtx_center_sums(Dm$setup, G, n2)
+expect_identical(sort(names(sm)), sort(c("x", "u", "v", "log(v + 10)")))
+for (nm in c("x", "u", "v")) {
+    expect_equal(sm[[nm]][["mean"]], mean(dm[[nm]]), tolerance = 1e-12)
+    expect_equal(sm[[nm]][["sd"]], sd(dm[[nm]]), tolerance = 1e-9)
+}
+ctr_m <- design_center(Dm, moments = mom)
+ctr_s <- design_center(Dm)
+expect_identical(called, 1L)
+shifted <- function(ctr) cnm[which(ctr$T[1L, ] != 0)]
+expect_identical(shifted(ctr_m), shifted(ctr_s))
+expect_identical(shifted(ctr_m), c("(Intercept)", "x", "v", "log(v + 10)", "f1:q"))
+expect_equal(-ctr_m$T[1L, match("x", cnm)], mean(dm$x), tolerance = 1e-14)
+# (q, in q:f only, is shifted by the mean of its values in the rows, here
+# all of them: f2:q and f3:q move by the shift times f2 and f3)
+expect_equal(ctr_m$T[match("f2", cnm), match("f2:q", cnm)], -mean(dm$q), tolerance = 1e-14)
+# weighted moments: the weighted mean
+Gw <- crossprod(Dm, dm$wt * Dm)
+ctr_w <- design_center(Dm, moments = function() Gw)
+expect_equal(-ctr_w$T[1L, match("x", cnm)], sum(dm$wt * dm$x) / sum(dm$wt), tolerance = 1e-14)
+# a variable whose mean is below its spread: not shifted, from the moments
+expect_null(design_center(design_matrix(y ~ u + f, dm), moments = function() crossprod(design_matrix(y ~ u + f, dm))))
+# no intercept: no shift, and the moments are not computed
+called <- 0L
+D0 <- design_matrix(y ~ 0 + x + u, dm)
+expect_null(design_center(D0, moments = function() { called <<- called + 1L; crossprod(D0) }))
+expect_identical(called, 0L)
+# the decision from the sums is that of the exact mean and sd() of every
+# row, also for variables near |mean| = sd (within the rounding of the
+# sums, both choices are valid, and none falls there below)
+for (mu in c(0.5, 0.9, 0.99, 1.01, 1.1, 2, 1e8)) {
+    dd <- data.frame(y = rnorm(500), x = mu + rnorm(500))
+    Dd <- design_matrix(y ~ x, dd)
+    exact <- abs(mean(dd$x)) > sd(dd$x)
+    expect_identical(!is.null(design_center(Dd, moments = function() crossprod(Dd))), exact)
+}

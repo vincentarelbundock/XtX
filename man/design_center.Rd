@@ -4,7 +4,7 @@
 \alias{design_center}
 \title{Centered designs}
 \usage{
-design_center(x, cols = list())
+design_center(x, cols = list(), moments = NULL)
 }
 \arguments{
 \item{x}{A design: a \code{design_matrix} made from a formula and a data frame
@@ -13,6 +13,15 @@ design_center(x, cols = list())
 \item{cols}{Columns of \code{x} to carry over to the centered design (a list,
 possibly nested, of columns and groupings): remotely re-made over the
 new design, in memory unchanged.}
+
+\item{moments}{\code{NULL}, or a function with no arguments that returns the
+cross-product \verb{X'WX} of \code{x} (with the weights of a fit, or none), such
+as \code{\link[=design_moments]{design_moments()}} computes for the fit itself. In memory, the mean
+and spread of the numeric variables that are columns of \code{x} then come
+from its sums (with an intercept: each column's sum and sum of
+squares) instead of a sample of rows, so that a fit that is not
+centered reuses its cross-product and makes no other pass. Not called
+for a remote design, whose decision comes from a sample of rows.}
 }
 \value{
 \code{NULL} when no exact centering applies, else a list with \code{x} (the
@@ -20,7 +29,8 @@ centered design), \code{T} (the transform) and \code{cols}.
 }
 \description{
 \code{design_center()} shifts the numeric variables of a design by their mean
-(in a sample of rows) when that is an exact linear transform of the
+(in a sample of rows, or from the sums of a fit's cross-product) when
+that is an exact linear transform of the
 design, \verb{X~ = X T} with \code{T} unit upper triangular: sums of squares and
 cross products of the centered design keep their accuracy when a variable
 is far from zero. In memory the design is rebuilt from its model frame;

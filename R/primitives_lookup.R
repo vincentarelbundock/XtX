@@ -38,9 +38,11 @@
 ##   xtx_p_nested(a, b)
 ##       for two xtx_c_codes() groupings: is each level of b in one level of
 ##       a? (In memory one pass in C; remotely from the crosstab.)
-##   xtx_p_center(x)
+##   xtx_p_center(x, moments = NULL)
 ##       the design with numeric variables shifted by their mean (in a
-##       sample of rows), when that design is X T with T unit upper
+##       sample of rows; with `moments`, a function that returns the X'WX
+##       of the fit, from its sums for the variables that are columns, see
+##       xtx_center_sums(); not called remotely), when that design is X T with T unit upper
 ##       triangular: list(x = the shifted design, T), or NULL. In memory the
 ##       design is rebuilt from its model frame, its columns as stored (a
 ##       column I(x^2) or log(x) is shifted on its own, not rebuilt from a
@@ -277,7 +279,7 @@ xtx_p_nested <- function(a, b) {
     all(diff(ct@p) == 1L)
 }
 
-xtx_p_center <- function(x) {
+xtx_p_center <- function(x, moments = NULL) {
     if (inherits(x, "xtx_remote")) {
         if (!isTRUE(getOption("xtx.remote_center", TRUE))) return(NULL)
         ctr <- xtx_center(x)
@@ -291,7 +293,10 @@ xtx_p_center <- function(x) {
     mt <- x$training_terms
     mf <- x$vars
     if (is.null(mt) || is.null(mf)) return(NULL)
-    ctr <- xtx_center_memory(mt, mf, x$contrasts)
+    ## (the sums of the cross-product of the fit, when it gives one: the
+    ## fit computes it anyway, and reuses it when no centering applies)
+    sums <- if (is.function(moments)) xtx_center_sums(x$setup, moments(), nrow(x))
+    ctr <- xtx_center_memory(mt, mf, x$contrasts, sums)
     if (is.null(ctr)) return(NULL)
     ## (the columns as stored, as T was found: design.matrix#r6g7)
     attr(mf, "terms") <- mt
