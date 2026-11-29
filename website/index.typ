@@ -134,7 +134,13 @@ The test suite checks these on hundreds of random formulas and data sets.
 
 = Model fitting
 
-The companion package `xtx.fit` (#link("https://github.com/vincentarelbundock/xtx.fit")[GitHub]) fits linear and generalized linear models on these designs, with or without absorbed fixed effects, in memory or in DuckDB. `lm_xtx()` and `glm_xtx()` give the results of `lm()`, `glm()` and `fixest` without the dense model matrix. It is built on the exported functions of `xtx`. Install it with `remotes::install_github("vincentarelbundock/xtx.fit")`.
+The companion package #link("https://github.com/vincentarelbundock/xtx.fit")[`xtx.fit`] fits models on these designs, in memory or in DuckDB:
+
+- #link("fit/lm_xtx.html")[Linear models] with `lm_xtx()`
+- #link("fit/glm_xtx.html")[Generalized linear models] with `glm_xtx()`
+- #link("fit/fixed_effects.html")[Fixed effects], absorbed in either
+
+Install it with `remotes::install_github("vincentarelbundock/xtx.fit")`.
 
 = Setup
 
