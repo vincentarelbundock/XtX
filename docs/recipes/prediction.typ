@@ -27,7 +27,7 @@ d <- data.frame(
     cl = c(1, 1, 2, 2, 3, 3, 4, 4))
 ```
 
-The benchmarks run on top of the #link("../benchmarks.html#setup")[benchmark setup], in a fresh R process each.
+The benchmarks run on top of the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process each.
 
 = Predictions
 

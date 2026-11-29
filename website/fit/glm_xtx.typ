@@ -37,7 +37,7 @@ The families are those of `stats` (binomial, Poisson, Gaussian, Gamma, inverse G
 
 = Benchmark
 
-`glm_xtx()` against `glm()` and other GLM fitters, a logistic regression on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter runs at its package defaults and starts from the formula and the data. Coefficients are compared with those of `glm()` to $10^(-6)$, the accuracy its convergence rule leaves; "differs" marks a fitter beyond.
+`glm_xtx()` against `glm()` and other GLM fitters, a logistic regression on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter runs at its package defaults and starts from the formula and the data. Coefficients are compared with those of `glm()` to $10^(-6)$, the accuracy its convergence rule leaves; "differs" marks a fitter beyond.
 
 #calepin.chunk(
   echo: false,

@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-These examples go with the tables on the #link("../operations.html")[Operations] page. Each one checks a small result against base R, with `identical()` when the result is exact and `all.equal()` when sums run in a different order. The benchmarks run on the #link("../benchmarks.html#setup")[benchmark setup], in a fresh R process each.
+These examples go with the tables on the #link("../operations.html")[Operations] page. Each one checks a small result against base R, with `identical()` when the result is exact and `all.equal()` when sums run in a different order. The benchmarks run on the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process each.
 
 ```r
 library(xtx)

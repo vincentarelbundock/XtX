@@ -137,15 +137,9 @@ bar_chart("From a data frame")
 
 Examples and benchmarks of threads, reuse on new data, sparse matrices and repeated rows are in the #link("recipes/algebra.html")[Algebra recipes].
 
-= Setup
-
-The benchmarks of this site run on this data, with one thread unless stated otherwise. `X` and `DX` are prebuilt dense and design matrices, and `same()` and `close()` are the checks for exact and approximate results. Each benchmark runs in a fresh R process on top of this setup; the results shown were saved by `make bench` (see #link("https://github.com/vincentarelbundock/xtx/tree/main/website/benchmarks")[`website/benchmarks`]).
-
-The benchmark tables report minimum and median elapsed time and `mem_alloc`, the total bytes allocated on the R heap during one evaluation. Reproducing the memory column requires an R build with `capabilities("profmem")` enabled. For fair comparisons with functions that call `model.matrix()`, the benchmarks set `options(xtx.skip_na_copy = FALSE)`, so that the model frame is built in exactly the same way (by default, `xtx` skips a copy of the frame that `na.omit()` makes even when no row has a missing value).
-
 = Code
 
-These are the scripts themselves, read from `website/benchmarks/` when the site is built. `run.R` runs each benchmark in a fresh R process, on top of `setup.R`, and saves its results as a CSV file, which the charts above read.
+Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,000 rows, the model with factors (`fo`), its prebuilt dense and design matrices (`X`, `DX`), and the checks for exact (`same()`) and approximate (`close()`) results. Everything runs on one thread, `xtx` and the BLAS. `setup.R` also sets `options(xtx.skip_na_copy = FALSE, xtx.dedup = FALSE)`, so that `xtx` builds the model frame exactly as `model.matrix()` does and computes every row. `run.R` saves the time and the memory allocated of each benchmark (`bench::mark()`'s `median` and `mem_alloc`, the memory allocated by R, which needs an R build with `capabilities("profmem")`) in CSV files that the chart above reads. `make bench` runs them all; the scripts are read from #link("https://github.com/vincentarelbundock/xtx/tree/main/website/benchmarks")[`website/benchmarks`] when the site is built.
 
 `setup.R`:
 

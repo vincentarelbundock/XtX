@@ -38,6 +38,6 @@ all.equal(a, b, check.attributes = FALSE)
 
 `hatvalues()` works from the QR decomposition stored in the fit. Both manual calculations start with a prebuilt design and the same precomputed inverse crossproduct.
 
-The benchmark runs on top of the #link("../benchmarks.html#setup")[benchmark setup], in a fresh R process, on 200,000 rows and 119 columns, on one thread.
+The benchmark runs on top of the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process, on 200,000 rows and 119 columns, on one thread.
 
 #bench("leverage")

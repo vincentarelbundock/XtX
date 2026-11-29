@@ -35,7 +35,7 @@ When many rows share a design pattern (factors and discrete numeric variables), 
 
 = Benchmark
 
-`lm_xtx()` against `lm()` and other least squares fitters on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter runs at its package defaults and starts from the formula and the data, so the time includes building its matrix; every one gives the coefficients of `lm()`.
+`lm_xtx()` against `lm()` and other least squares fitters on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter runs at its package defaults and starts from the formula and the data, so the time includes building its matrix; every one gives the coefficients of `lm()`.
 
 #calepin.chunk(
   echo: false,
