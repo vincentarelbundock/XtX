@@ -296,7 +296,7 @@ xtx_p_center <- function(x, moments = NULL) {
     ## (the sums of the cross-product of the fit, when it gives one: the
     ## fit computes it anyway, and reuses it when no centering applies)
     sums <- if (is.function(moments)) xtx_center_sums(x$setup, moments(), nrow(x))
-    ctr <- xtx_center_memory(mt, mf, x$contrasts, sums)
+    ctr <- xtx_center_memory(mt, mf, x$contrasts, sums, cache = attr(x$setup, "xtx_shared"))
     if (is.null(ctr)) return(NULL)
     ## (the columns as stored, as T was found: design.matrix#r6g7)
     attr(mf, "terms") <- mt

@@ -410,24 +410,38 @@ xtx_center_sums <- function(setup, G, n) {
 ## from zero), in the prototypes as in the shifted design (xtx_shifted()
 ## remotely, xtx_p_center() in memory).
 ## (For remote designs, xtx_center(); in memory, xtx_center_memory().)
-xtx_center_shift <- function(means, proto_frame, build, p) {
+## `cache`: NULL, or the environment the designs of one set-up share (see
+## xtx_new_design()). T in closed form (xtx_center_exact()) depends on the
+## shift only through products of shifts, so the rest is kept there, by
+## set of shifted variables, and later fits of the set-up (the replicates
+## of a bootstrap, say) skip the prototypes.
+xtx_center_shift <- function(means, proto_frame, build, p, cache = NULL) {
     if (is.null(means)) return(NULL)
     tt <- attr(proto_frame, "terms")
     num <- means$num
     shift <- means$shift
+    key <- xtx_center_key(shift)
+    hit <- xtx_center_cached(cache, shift)
+    if (!is.null(hit)) return(hit)
     m <- max(4L * p, 200L)
-    proto <- proto_frame[sample.int(nrow(proto_frame), m, replace = TRUE), , drop = FALSE]
-    for (nm in names(proto)) {
-        x <- proto[[nm]]
-        if (is.factor(x)) {
-            proto[[nm]] <- factor(sample(levels(x), m, TRUE), levels = levels(x))
-            attr(proto[[nm]], "contrasts") <- attr(x, "contrasts")
-        } else if (is.logical(x)) {
-            proto[[nm]] <- sample(c(FALSE, TRUE), m, TRUE)
-        } else if (nm %in% num) {
-            proto[[nm]] <- stats::rnorm(m)
+    ## (the prototype rows are drawn at random, from the caller's stream,
+    ## whose state is then restored: a fit leaves the random numbers drawn
+    ## after it unchanged)
+    proto <- xtx_keep_seed({
+        proto <- proto_frame[sample.int(nrow(proto_frame), m, replace = TRUE), , drop = FALSE]
+        for (nm in names(proto)) {
+            x <- proto[[nm]]
+            if (is.factor(x)) {
+                proto[[nm]] <- factor(sample(levels(x), m, TRUE), levels = levels(x))
+                attr(proto[[nm]], "contrasts") <- attr(x, "contrasts")
+            } else if (is.logical(x)) {
+                proto[[nm]] <- sample(c(FALSE, TRUE), m, TRUE)
+            } else if (nm %in% num) {
+                proto[[nm]] <- stats::rnorm(m)
+            }
         }
-    }
+        proto
+    })
     ## The designs are built from the columns of the frames as they are
     ## stored (a model frame: its "terms"), as the shifted design is: a
     ## variable such as I(x^2) or log(x) is a column of the frame, shifted
@@ -451,7 +465,50 @@ xtx_center_shift <- function(means, proto_frame, build, p) {
     Tm[lower.tri(Tm)] <- 0
     Tm[abs(Tm) < 1e-10 * ts] <- 0
     diag(Tm) <- 1
-    list(shift = shift, T = xtx_center_exact(Tm, shift, proto, build, q, attr(X0, "assign"), tt))
+    list(shift = shift, T = xtx_center_exact(Tm, shift, proto, build, q, attr(X0, "assign"), tt,
+                                             cache = cache, key = key))
+}
+
+## The key of a set of shifted variables in the cache of xtx_center_shift(),
+## and the centering kept there for `shift` (list(shift, T)), or NULL.
+xtx_center_key <- function(shift) paste(sort(names(shift)), collapse = "\r")
+
+xtx_center_cached <- function(cache, shift) {
+    hit <- if (!is.null(cache)) cache$center_closed[[xtx_center_key(shift)]]
+    if (is.null(hit)) return(NULL)
+    list(shift = shift, T = xtx_center_closed(hit$K, shift, hit$vars, hit$assign))
+}
+
+## The value of `expr`, with the state of the random number generator as it
+## was before.
+xtx_keep_seed <- function(expr) {
+    genv <- globalenv()
+    had <- exists(".Random.seed", envir = genv, inherits = FALSE)
+    if (had) seed <- get(".Random.seed", envir = genv, inherits = FALSE)
+    on.exit(if (had) assign(".Random.seed", seed, envir = genv)
+            else if (exists(".Random.seed", envir = genv, inherits = FALSE))
+                rm(".Random.seed", envir = genv))
+    expr
+}
+
+## T of xtx_center_exact() from its constants K (T at unit shifts), the
+## shifted variables of each term (`vars`, the intercept first) and the
+## term of each column (`assign`): the product of the shifts of the
+## variables a term has and another lacks, computed once per distinct set
+## of shifted variables (many terms share one, such as those that
+## interact with no shifted variable).
+xtx_center_closed <- function(K, shift, vars, assign) {
+    keys <- vapply(vars, paste, "", collapse = "\r")
+    uk <- unique(keys)
+    uv <- vars[match(uk, keys)]
+    nu <- length(uv)
+    Su <- matrix(1, nu, nu)
+    for (j in seq_len(nu)) for (i in seq_len(nu)) Su[i, j] <- prod(shift[setdiff(uv[[j]], uv[[i]])])
+    ix <- match(keys, uk)[assign + 1L]
+    Tx <- K * Su[ix, ix, drop = FALSE]
+    Tx[lower.tri(Tx)] <- 0
+    diag(Tx) <- 1
+    Tx
 }
 
 ## T of xtx_center_shift() to rounding in every entry. The least squares
@@ -466,8 +523,12 @@ xtx_center_shift <- function(means, proto_frame, build, p) {
 ## well scaled solve, with the factorization `q` of the prototype design),
 ## the products come from the terms (`assign`: the term of each column).
 ## Returns `Tm` itself when the terms do not describe the columns, or when
-## the two disagree beyond the accuracy of `Tm`.
-xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt) {
+## the two disagree beyond the accuracy of `Tm`. The constants are those of
+## the expansion of products of (v_a - s_a), so -1, 0 or 1: they are
+## rounded, which makes T the same whatever the prototype rows, and, when
+## T is in closed form, they are kept in `cache` under `key` (see
+## xtx_center_shift()).
+xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NULL, key = NULL) {
     p <- ncol(Tm)
     fac <- if (!is.null(tt)) attr(tt, "factors")
     if (is.null(assign) || length(assign) != p || !is.matrix(fac) || max(assign) > ncol(fac)) return(Tm)
@@ -482,15 +543,12 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt) {
     vars <- lapply(c(0L, seq_len(ncol(fac))), function(t) {
         if (t == 0L) character(0) else intersect(rownames(fac)[fac[, t] > 0], names(shift))
     })
-    nt <- length(vars)
-    St <- matrix(1, nt, nt)
-    for (j in seq_len(nt)) for (i in seq_len(nt)) St[i, j] <- prod(shift[setdiff(vars[[j]], vars[[i]])])
-    K[abs(K) < 1e-10] <- 0
-    Tx <- K * St[assign + 1L, assign + 1L, drop = FALSE]
-    Tx[lower.tri(Tx)] <- 0
-    diag(Tx) <- 1
+    K <- round(K)
+    Tx <- xtx_center_closed(K, shift, vars, assign)
     ts <- matrix(pmax(1, apply(abs(Tm), 2L, max)), p, p, byrow = TRUE)
     if (!all(is.finite(Tx)) || any(abs(Tx - Tm) > 1e-6 * ts)) return(Tm)
+    if (!is.null(cache) && !is.null(key))
+        cache$center_closed[[key]] <- list(K = K, vars = vars, assign = assign)
     Tx
 }
 
@@ -501,7 +559,7 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt) {
 ## is large compared with their spread, and only when such a T exists
 ## (checked on prototype rows built, like the shifted design, from the
 ## frame's columns as stored).
-xtx_center_memory <- function(mt, mf, contrasts, sums = NULL) {
+xtx_center_memory <- function(mt, mf, contrasts, sums = NULL, cache = NULL) {
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
     if (attr(mt, "intercept") == 0L) return(NULL)
     ## the decision and the shift from the sums of a fit's cross-product
@@ -517,11 +575,15 @@ xtx_center_memory <- function(mt, mf, contrasts, sums = NULL) {
     idx <- if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5)
     means <- xtx_center_means(mf, idx, intersect(tv, names(mf)), sums)
     if (is.null(means)) return(NULL)
+    ## (a later fit of the set-up: T from the cache, without prototypes)
+    hit <- xtx_center_cached(cache, means$shift)
+    if (!is.null(hit)) return(hit)
     m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
     attr(m0, "terms") <- mt
     p <- tryCatch(ncol(design_matrix(mt, m0, contrasts.arg = contrasts)), error = function(e) NA)
     if (is.na(p) || p > 2000L) return(NULL)
-    xtx_center_shift(means, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p)
+    xtx_center_shift(means, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p,
+                     cache = cache)
 }
 
 ## The in-memory design of a model frame of the plan's terms.

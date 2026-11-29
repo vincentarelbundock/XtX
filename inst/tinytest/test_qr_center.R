@@ -192,3 +192,41 @@ for (mu in c(0.5, 0.9, 0.99, 1.01, 1.1, 2, 1e8)) {
     exact <- abs(mean(dd$x)) > sd(dd$x)
     expect_identical(!is.null(design_center(Dd, moments = function() crossprod(Dd))), exact)
 }
+
+# The prototype rows of the centering are drawn at random without changing
+# the state of the random number generator, which the caller's later draws
+# use (also when there is no state yet).
+dk <- data.frame(y = rnorm(200), x = rnorm(200, 50, 3), z = rnorm(200, -20, 2), f = gl(4, 50))
+Dk <- design_matrix(y ~ x * z * f, dk)
+set.seed(11)
+s0 <- .Random.seed
+expect_false(is.null(design_center(design_matrix(y ~ x * z * f, dk))))
+expect_identical(.Random.seed, s0)
+had <- exists(".Random.seed", envir = globalenv())
+saved <- .Random.seed
+rm(".Random.seed", envir = globalenv())
+expect_false(is.null(design_center(design_matrix(y ~ x * z, dk))))
+expect_false(exists(".Random.seed", envir = globalenv()))
+assign(".Random.seed", saved, envir = globalenv())
+
+# T in closed form is kept in the environment the designs of one set-up
+# share: a later fit of the set-up with another shift (other weights) gets
+# from it the T an uncached centering finds, bit for bit, and T maps the
+# design onto the centered one.
+G1 <- crossprod(Dk)
+w2 <- rexp(200)
+G2 <- crossprod(Dk, w2 * Dk)
+shared <- attr(Dk$setup, "xtx_shared")
+if (exists("center_closed", envir = shared)) rm("center_closed", envir = shared)
+c1 <- design_center(Dk, moments = function() G1)
+expect_true(exists("center_closed", envir = shared))
+c2 <- design_center(Dk, moments = function() G2)
+rm("center_closed", envir = shared)
+c2_fresh <- design_center(Dk, moments = function() G2)
+expect_identical(c2$T, c2_fresh$T)
+expect_false(identical(c1$T, c2$T))
+X <- as.matrix(Dk)
+expect_true(max(abs(X %*% c2$T - as.matrix(c2$x))) < 1e-9 * max(abs(X)))
+# its constants are those of the expansion of products of shifts
+K <- shared$center_closed[[1L]]$K
+expect_true(all(K %in% c(-1, 0, 1)))
