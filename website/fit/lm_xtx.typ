@@ -40,6 +40,57 @@ When many rows share a design pattern (factors and discrete numeric variables), 
 
 #bench("lm")
 
+= Algorithm
+
+`lm_xtx()` solves the normal equations from sums over rows (`R/lm.R` and `R/wls.R` of `xtx.fit`). The least squares core is that of the fits with #link("fixed_effects.html")[fixed effects], with none to absorb (`R/absorb.R`). The diagram follows a fit from the call down, with the conditions that the code tests.
+
+#calepin.chunk(
+  echo: false,
+  eval: true,
+  results: "render",
+  fig-width: "70%",
+  fig-alt-text: "Flowchart of lm_xtx() without fixed effects. The input is a design matrix with its response, a formula with a data frame, or a formula with remote data. After one pass of checks, the fit runs on the patterns of the design when rows share them, otherwise on the rows. Numeric variables far from zero are centered when that is exact. The moments X'WX, X'Wz and z'Wz are computed, then a pivoted Cholesky factorization drops aliased columns, with columns near the threshold judged from the rows. When the design is well conditioned and the residual sum of squares does not cancel, no pass over the rows follows; otherwise one refinement step corrects the coefficients from the residuals.",
+)[
+```mermaid
+%%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10}}}%%
+flowchart TD
+  call["lm_xtx(y ~ x, data) or lm_xtx(design, y = )"] --> fe{"formula<br/>y ~ x | fe?"}
+  fe -- yes --> fepage(["Fixed effects"])
+  fe -- no --> des{"first argument<br/>a design matrix?"}
+  des -- yes --> pd["The design, with y,<br/>weights and offset<br/>as vectors"]
+  des -- no --> rem{"data: DBI connection<br/>or Parquet paths?"}
+  rem -- no --> pm["Model frame and<br/>design, as lm()"]
+  rem -- yes --> pr["Remote design; response,<br/>weights and offset as SQL<br/>(or evaluated in R, in<br/>batches, into a table)"]
+  pd --> chk
+  pm --> chk
+  pr --> chk
+  chk["One pass (one query): checks of the response<br/>and weights, number of observations"] --> cmp{"rows share<br/>design patterns?<br/>(compress)"}
+  cmp -- yes --> pat["Fit on the patterns, in memory:<br/>their design, sums of weights and<br/>mean responses; the sum of<br/>squares within them kept"]
+  cmp -- no --> rows["Fit on<br/>the rows"]
+  pat --> ctr
+  rows --> ctr
+  ctr{"xtx.fe_center, a numeric<br/>variable with |mean| > sd,<br/>and an exact shift?"}
+  ctr -- "yes: variables shifted,<br/>coefficients mapped<br/>back at the end" --> mom
+  ctr -- no --> mom
+  mom["X'WX, X'Wz and z'Wz: products with the design<br/>(rows in a database: one scan)"] --> chol["Pivoted Cholesky, columns in order: a column<br/>is aliased when its residual variance is<br/>below tol times its variance"]
+  chol --> sus{"a column within<br/>rounding of that<br/>threshold?"}
+  sus -- "yes: its residual variance<br/>from the rows, one pass" --> cond
+  sus -- no --> cond
+  cond{"κ² ≤ 1e4 and<br/>rss > 1e-6 z'Wz?"}
+  cond -- yes --> nopass["No pass over the rows:<br/>rss = z'Wz − b'X'Wz"]
+  cond -- no --> ref["Refinement: residuals from<br/>the rows (one pass), then<br/>a correction of b"]
+  ref --> neg{"correction lowers<br/>rss by more than<br/>1e-20 rss?"}
+  neg -- "yes: residuals again,<br/>one more pass" --> fit
+  neg -- no --> fit
+  nopass --> fit
+  fit(["Fit: coefficients, covariance, rss<br/>(plus the sum of squares within patterns)"])
+```
+]
+
+`compress` decides between patterns and rows: `FALSE` fits the rows, `TRUE` the patterns unless every row is one, and `"auto"` (the default) the patterns when they are few. In memory, few means at most half as many patterns as rows: the search stops beyond that, and `options(xtx.dedup = FALSE)` skips it. In a database it means at most 0.1% of the rows and, for a weighted fit, a design with at least 8 numeric columns: see #link("../architecture.html#compression")[Compression]. The patterns come back to R, so a compressed fit runs in memory wherever the rows are.
+
+$kappa$ is the condition number of the kept columns scaled to unit norm, estimated from the Cholesky factor. Up to the threshold the solution of the normal equations is accurate to about `1e-12`, and the residual sum of squares comes from the moments unless it cancels. Otherwise one refinement step corrects the coefficients from the residuals, as for fixed effects; with `options(xtx.fe_refine = )` set to a count, that many steps are always taken. When a collinear column prevents mapping the coefficients of the centered design back, the design is fitted as it is.
+
 = Least squares
 
 Least squares coefficients only need `X'X` and `X'y`, so `qr()` on a design matrix gives them without forming the dense matrix. With weights, use `qr(sqrt(w) * D)` and `sqrt(w) * y`.
@@ -134,7 +185,7 @@ d$k <- rpois(n, exp(0.2 * d$z))
 DBI::dbWriteTable(con, "d", d)
 ```
 
-`lm_xtx()` fits a linear model on remote data with the same algorithm as in memory: with few design patterns, on the patterns with their counts and sums of the response; otherwise, from `qr()` of the remote design, with `X'X` computed in the database. Either way, the coefficients, aliased columns, covariance and residual standard error are those of `lm()` on the same rows, and `weights` names a column.
+`lm_xtx()` fits a linear model on remote data with the same algorithm as in memory: with few design patterns, on the patterns with their counts and sums of the response; otherwise, from the moments `X'X` and `X'y`, computed in the database in one scan (see #link("#algorithm")[Algorithm]). Either way, the coefficients, aliased columns, covariance and residual standard error are those of `lm()` on the same rows, and `weights` names a column.
 
 ```r
 fit <- lm_xtx(y ~ x + f, con, table = "d", weights = "w")

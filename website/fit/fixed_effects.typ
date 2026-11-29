@@ -249,7 +249,7 @@ The time of the first grows with the number of sweeps, so with the data generati
 
 == Solver
 
-`lm_xtx(y ~ x | f1 + f2)` absorbs the fixed effects without demeaning (`R/absorb.R` and `src/fe_solver.c` of `xtx.fit`, on the grouped sums and crosstabs of `xtx`, `src/fe.c`; the fit in `R/fe.R`). Write the model $y = X b + F a + e$, with $F$ the dummies of the $K$ fixed effects and $W$ the weights. With
+`lm_xtx(y ~ x | f1 + f2)` absorbs the fixed effects without demeaning (`R/absorb.R`, `R/absorb_db.R` for remote data and `src/fe_solver.c` of `xtx.fit`, on the grouped sums and crosstabs of `xtx`, `src/fe.c`; the fit in `R/fe.R`). Write the model $y = X b + F a + e$, with $F$ the dummies of the $K$ fixed effects and $W$ the weights. With
 
 $ S = F' W X, quad s = F' W y, quad K = F' W F, $
 
@@ -261,13 +261,154 @@ Every input is a sum over rows: $X' W X$ and $X' W y$ are products with the desi
 
 - the largest fixed effect is eliminated analytically, since its block of $K$ is diagonal;
 - the Schur complement over the other fixed effects is a sparse, symmetric, singular system whose diagonal blocks are weighted graph Laplacians. One level per connected component is set to zero;
-- it is solved by a pivoted dense Cholesky factorization when small (which also gives the rank), and otherwise by conjugate gradients: on the formed matrix with an incomplete Cholesky preconditioner when mobility between levels is low and the matrix is sparse, or without forming it, with a diagonal preconditioner, when it would be near dense. A probe of a few columns chooses between the two.
+- it is solved by a pivoted dense Cholesky factorization when it has at most 1,000 levels (which also gives the rank), and otherwise by conjugate gradients: on the formed matrix with an incomplete Cholesky preconditioner when mobility between levels is low and the matrix is sparse, or without forming it, with a diagonal preconditioner, when it would be near dense. Forming the matrix decides between the two: it gives up as soon as the matrix has more nonzeros than the crosstab of the largest fixed effect with the others, or the cost of its incomplete factor (the sum of its squared column counts) exceeds `xtx.fe_form_max` (25) times that number. A probe of 64 columns estimates both first, so that giving up is cheap;
+- with three or more fixed effects the system can stay singular after the references are removed. The dense factorization then sets the levels of its negligible pivots to zero, and conjugate gradients, when they break down, set one more level to zero and start again.
 
-The same solve gives the values of the fixed effects. The coefficients are then refined from residuals computed row by row, which corrects the rounding of the one-pass sums. Cluster-robust scores are also sums: grouped column sums of $w e X$, minus a correction from the crosstab of clusters and fixed effects.
+The same solve gives the values of the fixed effects. The coefficients are then refined from residuals computed row by row, which corrects the rounding of the one-pass sums: one step, whose residuals are computed again only when the correction is not negligible. Cluster-robust scores are also sums: grouped column sums of $w e X$, minus a correction from the crosstab of clusters and fixed effects.
 
 For a GLM with fixed effects, the weighted least squares step of each IRLS iteration is this estimator, with the working weights (`R/fe_glm.R`). The reduced system changes a little at each iteration, so conjugate gradients start from the previous solution.
 
-Remotely, the database returns the grouped sums and crosstabs and R solves the reduced system. The fit scales with the number of levels and of non-empty crosstab cells, which must fit in memory, and not with the number of rows.
+Remotely (`R/absorb_db.R`), the rows are selected in the database, singletons included, and the largest fixed effect stays there: the sums within its levels and its crosstab with the other fixed effects are temporary tables, and what it adds to the moments and to the right-hand sides of the reduced system are aggregates of these tables. R reads the sums within the levels of the other fixed effects and the crosstab, and forms the reduced system or not by the rule of the fit in memory. The values of the largest fixed effect are a table too, joined to the rows for the residuals. At the end, the values of a fixed effect are read when it has at most `getOption("xtx.fe_levels_max", 5e6)` levels; beyond, they stay in the database, where `fitted()`, `residuals()` and `predict()` look them up. A GLM keeps them there during its iterations. Memory in R grows with the number of coefficients, of levels of the other fixed effects and of non-empty cells of that crosstab (at least one per level of the largest fixed effect), and not with the number of rows.
+
+The two diagrams follow a fit from the call down, with the conditions that the code tests. In the first, the rows are prepared once; one weighted least squares step then computes the sums, eliminates the largest fixed effect, solves the reduced system and refines the solution, and a GLM repeats that step with new working weights until its deviance converges. FE stands for fixed effect and $z$ for the response of the step. An option named in a node forces that branch or moves its threshold.
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-alt-text: "Flowchart of a fit with fixed effects, from the call to the fit. A first decision separates data in memory from data in a database. On each side: the rows and the removal of singletons, the sums over rows (in memory by a structured kernel that treats continuous and categorical terms differently, or by row kernels; in the database by SQL aggregates, the largest fixed effect staying there), then the elimination of the largest fixed effect, with a direct solution when there is one fixed effect. Both sides meet at the reduced system, solved in R, followed by the pivoted Cholesky factorization of the moments, one refinement step, and for a GLM a loop back to the sums with new working weights until the deviance converges. At the end, cluster scores, and the values of the fixed effects read into R or left in the database.",
+)[
+```mermaid
+%%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 14, "rankSpacing": 26, "padding": 8}}}%%
+flowchart TD
+  call["lm_xtx(y ~ x | f1 + f2), glm_xtx()"] --> src{"data: DBI connection<br/>or Parquet paths?"}
+  src -- "no: in memory" --> mrow
+  src -- "yes: database" --> drow
+
+  subgraph ROWM["Rows, in memory"]
+    mrow["Model frame and design; rows<br/>with a missing value dropped"] --> mrm{"fixef.rm<br/>= 'none'?"}
+    mrm -- no --> msing["Code each FE, count the rows<br/>per level, drop singletons<br/>(GLM: also levels with a<br/>response all 0 or all 1);<br/>repeat until none is dropped"]
+  end
+
+  subgraph ROWD["Rows, in the database"]
+    drow["Remote frame, the design as SQL;<br/>rows with a missing value filtered"] --> drm{"fixef.rm<br/>= 'none'?"}
+    drm -- no --> dsing["Table of the levels to drop<br/>per FE (GROUP BY, HAVING<br/>COUNT(*) = 1), their rows<br/>filtered out; repeat until<br/>no row is dropped"]
+  end
+
+  mrm -- yes --> ctr
+  msing --> ctr
+  drm -- yes --> ctr
+  dsing --> ctr
+  ctr{"xtx.fe_center, a numeric<br/>variable with |mean| > sd,<br/>and an exact shift?"}
+  ctr -- "yes: variables shifted,<br/>coefficients mapped<br/>back at the end" --> wls
+  ctr -- no --> wls
+  wls(["Least squares of z on X and the FE, weights w<br/>(GLM: working response and weights)"])
+  wls -- "rows in memory" --> mxx
+  wls -- "rows in the database" --> dxx
+
+  subgraph SUMM["Sums, in memory: C kernels"]
+    mxx["X'WX, X'Wz: products<br/>with the design"] --> mst{"structured<br/>kernel applies?"}
+    mst -- "yes: one pass,<br/>all FE" --> mterm{"term has<br/>a factor?"}
+    mterm -- "no:<br/>continuous" --> mnum["Sums of<br/>w x per<br/>FE level"]
+    mterm -- "yes:<br/>categorical" --> mfac["Sums of w x<br/>per (FE level,<br/>factor cell),<br/>contracted with<br/>the contrasts"]
+    mst -- no --> mrowk["Row<br/>kernels:<br/>one pass<br/>per FE"]
+    mnum --> mct["Crosstabs (sparse) of the largest FE<br/>with the others, and of the others"]
+    mfac --> mct
+    mrowk --> mct
+  end
+
+  subgraph SUMD["Sums, in the database: SQL"]
+    dxx["X'WX, X'Wz in one scan: sums of<br/>products (continuous terms), grouped<br/>by factor cell and contracted with<br/>the contrasts in R (categorical)"] --> dview["View of the rows: one expression<br/>per column of the design, z, w,<br/>the FE keys"]
+    dview --> dbig["COUNT(DISTINCT) per FE: the<br/>largest stays in the database"]
+    dbig --> dlv["Largest FE: table<br/>of the sums of<br/>w and w [X z]<br/>per level"]
+    dbig --> doth["Other FE:<br/>the same sums,<br/>read into R"]
+  end
+
+  mct --> mone
+  dlv --> done
+  doth --> done
+
+  subgraph ELIMM["Elimination, in memory"]
+    mone{"one FE?"}
+    mone -- no --> melim["Largest FE (most<br/>levels) eliminated;<br/>one reference level<br/>per connected<br/>component of its<br/>graph with each<br/>other FE"]
+    mone -- yes --> mdir["Direct: sums<br/>divided by<br/>the level<br/>weights"]
+  end
+
+  subgraph ELIMD["Elimination, in the database"]
+    done{"one FE?"}
+    done -- no --> dct["Crosstab of the largest<br/>FE with the others: a<br/>table; its products with<br/>the sums: aggregates;<br/>read into R (sparse)<br/>for the system"]
+    dct --> dref["Largest FE eliminated;<br/>one reference level per<br/>connected component"]
+    done -- yes --> ddir["Direct:<br/>aggregates<br/>of the table<br/>of sums"]
+  end
+
+  melim --> red
+  dref --> red
+  red[["Reduced system over the levels of the<br/>other FE, solved in R: second diagram"]]
+  red --> coef
+  mdir --> coef
+  ddir --> coef
+  coef["X'MX = X'WX − S'K⁻S: pivoted Cholesky,<br/>collinear columns dropped"]
+  coef --> refine["Refinement, one step (xtx.fe_refine):<br/>residuals from the rows, then a correction<br/>(database: one scan, the values of<br/>the largest FE in a table)"]
+  refine --> fin{"lm, and the correction<br/>lowers rss by more<br/>than 1e-20 rss?"}
+  fin -- "yes: residuals computed<br/>again, one more pass" --> glm
+  fin -- no --> glm
+  glm{"GLM?"}
+  glm -- yes --> dev["Linear predictor and deviance (database:<br/>lookups in the tables of FE values)"]
+  dev --> bad{"deviance not finite,<br/>or means not valid?"}
+  bad -- "yes: step halving<br/>(database: tables averaged)" --> conv
+  bad -- no --> conv
+  conv{"|Δdev| / (0.1 + |dev|)<br/>< epsilon?"}
+  conv -- "no: new<br/>weights" --> wls
+  conv -- yes --> fit
+  glm -- no --> fit
+  fit(["Fit"])
+  fit --> cl{"vcov =<br/>~cluster?"}
+  cl -- yes --> score["Scores: sums of w e X within<br/>clusters, less a correction for<br/>the FE not nested in them<br/>(database: computed there)"]
+  fit --> big{"database, and an FE<br/>with more levels than<br/>xtx.fe_levels_max (5e6)?"}
+  big -- yes --> left["Its values stay<br/>in a table of<br/>the database"]
+  big -- no --> read["FE values<br/>in R:<br/>fit$fixef"]
+```
+]
+
+Three conditions are abridged in the diagram. Centering shifts the numeric variables whose mean is larger than their standard deviation, when the shifted design is an exact linear transform of the design; if a collinear column prevents mapping the coefficients back, the design is fitted as it is. The structured kernel computes the sums of every term from its factor codes and numeric variables, without the columns of the design; it applies to a design with finite values, when its sums within the levels of each fixed effect hold at most $max(2^25, 2 (p + 1) G)$ numbers, for $p$ columns and $G$ levels (`options(xtx.structured = FALSE)` turns it off). With `xtx.fe_refine` set to a count, that many refinement steps are taken and a linear model always computes its residuals again.
+
+The second diagram is the solver of the reduced system $R = A - N' D^(-1) N$, with $N$ the crosstab of the largest fixed effect with the others, $D$ the weights of its levels and $m$ the levels of the other fixed effects, less the references. Nonzeros (nnz) are counted in the lower triangle of $R$, and the cost of IC(0) is the sum of its squared column counts.
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "70%",
+  fig-alt-text: "Flowchart of the solver of the reduced system. The system is always formed when it has at most 1,000 levels or when the dense solver or the incomplete Cholesky preconditioner is forced; otherwise it is formed unless a probe of 64 columns or the exact counts exceed the caps on its nonzeros and on the cost of its incomplete factor, in which case it is applied without being formed. A formed system of at most 1,000 levels is factored by a dense pivoted Cholesky; otherwise conjugate gradients run with an incomplete Cholesky preconditioner, or with the Jacobi preconditioner when the system is not formed, when Jacobi is forced, or when the incomplete factorization breaks down. If conjugate gradients break down on a singular system, a level is set to zero and they start again.",
+)[
+```mermaid
+%%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10}}}%%
+flowchart TD
+  sys["Reduced system R = A − N' D⁻¹ N over the m levels<br/>of the other FE, less the references"] --> force{"m ≤ 1,000 (xtx.fe_solver 'auto'),<br/>xtx.fe_solver = 'dense' or<br/>xtx.fe_precond = 'ichol'?"}
+  force -- "yes: always formed" --> formed
+  force -- no --> probe{"probe of 64 columns:<br/>an estimate above<br/>4 times its cap?"}
+  probe -- no --> caps{"nnz(R) ≤ nnz(N) and<br/>IC(0) cost ≤ form_max nnz(N)?<br/>(xtx.fe_form_max, 25)"}
+  probe -- "yes: give up" --> free
+  caps -- yes --> formed["R formed: sparse,<br/>lower triangle"]
+  caps -- "no: give up" --> free["R not formed:<br/>R v = A v − N' D⁻¹ (N v),<br/>two passes over N"]
+  formed --> dense{"m ≤ 1,000 (xtx.fe_solver 'auto')<br/>or xtx.fe_solver = 'dense'?"}
+  dense -- yes --> chol["Dense pivoted Cholesky: gives the rank;<br/>levels of pivots at rounding level set to zero"]
+  chol --> cholok{"factorization failed, or<br/>solution not finite?"}
+  cholok -- no --> sol
+  cholok -- yes --> pre
+  dense -- no --> pre{"xtx.fe_precond<br/>= 'jacobi'?"}
+  pre -- no --> ic["IC(0) of R (two FE) or of its<br/>block diagonal (three or more)"]
+  ic --> icok{"non-positive<br/>pivot?"}
+  icok -- yes --> jac
+  icok -- no --> pcg
+  pre -- yes --> jac["Jacobi: the<br/>diagonal of R"]
+  free --> jac
+  jac --> pcg["Conjugate gradients, the columns in blocks<br/>of four (one cache line per level); GLM: from the solution of<br/>the last iteration; until the backward error<br/>is at most 1e-12"]
+  pcg --> brk{"breakdown (p'Rp ≤ 0: R singular)<br/>and fewer than 20 levels dropped?"}
+  brk -- yes --> drop["Level with the largest entry of p<br/>set to zero; preconditioner rebuilt"]
+  drop --> pcg
+  brk -- no --> sol(["Values of the other FE; those of<br/>the largest FE by substitution"])
+```
+]
 
 = Time
 
