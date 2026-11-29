@@ -49,3 +49,51 @@ dx <- data.frame(y = rnorm(20), x = runif(20))
 Dx <- design_matrix(lm(y ~ x, dx), newdata = dx)
 expect_equal(drop(design_replace(Dx, list(x = 0.5)) %*% c(1, 2)), rep(2, 20), tolerance = 0)
 expect_error(design_replace(as.matrix(D), list(z = 1)), "design in memory")
+
+# Variables given one value for every row are folded: products and grouped
+# sums use the reduced design (the variables set to 1) and agree with those of
+# the dense design; as.matrix() is unchanged (the dense design itself).
+set.seed(92)
+n <- 300L
+d3 <- data.frame(y = rnorm(n), a = runif(n), z = rnorm(n), u = rnorm(n), f = gl(3, 100),
+                 g = factor(sample(letters[1:4], n, TRUE)), m = rep(0:1, 150))
+fit3 <- lm(y ~ splines::ns(a, 4) * m * (z + f) + u:g + poly(z, 2):a, data = d3)
+D3 <- design_matrix(fit3, newdata = d3)
+pv3 <- attr(terms(fit3), "predvars")
+b3 <- rnorm(ncol(D3))
+B3 <- matrix(rnorm(ncol(D3) * 3), ncol = 3)
+for (a0 in c(0.05, 0.5, 0.97)) {
+    vals <- list("splines::ns(a, 4)" = eval(pv3[[3L]], list(a = a0)), a = a0)
+    Dr <- design_replace(D3, vals)
+    expect_false(is.null(xtx:::xtx_fold_of(Dr)), info = paste("folded at", a0))
+    expect_true(ncol(xtx:::xtx_fold_of(Dr)$red) < ncol(Dr))
+    X <- stats::model.matrix(fit3, data = transform(d3, a = a0))
+    expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0)
+    expect_equal(unname(drop(Dr %*% b3)), unname(drop(X %*% b3)), tolerance = 1e-12)
+    expect_equal(unname(Dr %*% B3), unname(X %*% B3), tolerance = 1e-12)
+    w3 <- runif(n)
+    expect_equal(unname(drop((w3 * Dr) %*% b3)), unname(drop(w3 * (X %*% b3))), tolerance = 1e-12)
+    expect_equal(unname(colSums(w3 * Dr, group = d3$g)), unname(rowsum(w3 * X, d3$g)), tolerance = 1e-12)
+    expect_equal(unname(colSums(Dr, group = d3$f)), unname(rowsum(X, d3$f)), tolerance = 1e-12)
+}
+# the reduced design is kept for the next values; option xtx.fold = FALSE
+# turns folding off; a value per row is not folded
+Dr1 <- design_replace(D3, list(a = 0.3, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.3))))
+Dr2 <- design_replace(D3, list(a = 0.6, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.6))))
+expect_identical(xtx:::xtx_fold_of(Dr1)$red, xtx:::xtx_fold_of(Dr2)$red)
+old <- options(xtx.fold = FALSE)
+expect_null(design_replace(D3, list(a = 0.3))$fold)
+options(old)
+expect_null(design_replace(D3, list(a = runif(n)))$fold)
+# a copy of a folded design with other variables ignores the fold
+Dc <- Dr1
+Dc$vars$z <- Dc$vars$z + 1
+expect_null(xtx:::xtx_fold_of(Dc))
+# a design of the fast path of a plan (variables in a list, the terms in the
+# plan): replaced and folded as well
+invisible(design_matrix(fit3, newdata = d3))
+Df <- design_matrix(fit3, newdata = d3)
+Drf <- design_replace(Df, list(a = 0.4, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.4))))
+Xf <- stats::model.matrix(fit3, data = transform(d3, a = 0.4))
+expect_equal(unname(as.matrix(Drf)), unname(Xf), tolerance = 0)
+expect_equal(unname(drop(Drf %*% b3)), unname(drop(Xf %*% b3)), tolerance = 1e-12)

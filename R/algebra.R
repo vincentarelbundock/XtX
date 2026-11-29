@@ -257,10 +257,19 @@ xtx_mult <- function(x, beta) {
         checkmate::assert_numeric(beta, len = p, any.missing = FALSE)
     }
     checkmate::assert_true(all(is.finite(beta)))
-    J <- as_jac(x)
     B <- beta
     if (!is.matrix(B)) B <- matrix(B, ncol = 1L)
     storage.mode(B) <- "double"
+    ## a design with folded variables (design_replace()): the product with
+    ## its reduced design; with scaled rows, scaled after
+    fd <- if (!xtx_is_comb(x)) x else if (is.null(x$design2)) x$design
+    fo <- if (!is.null(fd)) xtx_fold_of(fd)
+    if (!is.null(fo)) {
+        out <- xtx_mult(fo$red, xtx_fold_coef(fo, B))
+        if (xtx_is_comb(x) && !is.null(x$scale)) out <- x$scale * out
+        return(unname(out))
+    }
+    J <- as_jac(x)
     out <- NULL
     if (!is.null(st <- xtx_struct_single(J)) && xtx_in_range(B, 1e-100, 1e100)) {
         ## (the scale is applied after the product: within the bounds no
@@ -355,6 +364,16 @@ xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
         if (is.null(J$design2) && !is.null(J$scale)) {
             w <- J$scale
             J <- as_jac(J$design)
+        }
+        ## a design with folded variables (design_replace()): the sums of its
+        ## reduced design, expanded by the map of its columns
+        fold <- if (is.null(J$design2) && is.null(J$scale)) xtx_fold_of(J$design)
+        if (!is.null(fold)) {
+            Sr <- xtx_group_summary(if (identical(w, 1)) fold$red else w * fold$red, group, reorder)
+            out <- Sr[, fold$idx, drop = FALSE] * rep(fold$mult, each = nrow(Sr))
+            if (mean) out <- out / tabulate(codes, nbins = length(ugroup))
+            dimnames(out) <- list(as.character(ugroup), colnames(x))
+            return(out)
         }
         G <- length(ugroup)
         out <- NULL

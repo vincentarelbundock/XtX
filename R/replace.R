@@ -38,7 +38,7 @@
 #' @export
 design_replace <- function(x, values) {
     if (!inherits(x, "xtx_matrix") || xtx_is_comb(x) || identical(x$path, "dense") ||
-        !is.data.frame(x$vars))
+        !is.list(x$vars) || is.null(names(x$vars)))
         stop("`x` must be a design in memory from design_matrix().", call. = FALSE)
     if (missing(values) || !length(values)) return(x)
     if (!is.list(values) || is.data.frame(values))
@@ -54,9 +54,150 @@ design_replace <- function(x, values) {
                      paste0("\"", names(x$vars), "\"", collapse = ", ")), call. = FALSE)
     n <- x$n
     vars <- x$vars
+    ## numeric variables given one value (row) for every row: products fold
+    ## them into the coefficients (xtx_fold())
+    single <- vapply(nms, function(nm) xtx_is_single(vars[[nm]], vals[[nm]], n), NA)
     for (nm in nms) vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
-    out <- xtx_new_design(x$training_terms, vars, x$contrasts, setup = x$setup, path = x$path)
+    out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = x$setup, path = x$path)
     for (f in c("training_terms", "frame_terms", "plan")) if (!is.null(x[[f]])) out[[f]] <- x[[f]]
+    if (any(single) && isTRUE(getOption("xtx.fold", TRUE))) {
+        const <- nms[single]
+        cv <- lapply(const, function(nm) as.double(vals[[nm]]))
+        names(cv) <- const
+        out$fold <- xtx_fold(x, out$vars, cv, base = if (all(single)) x$vars)
+    }
+    out
+}
+
+## The terms of a design: those it was built from, or those of its plan (the
+## fast path of a plan applied to new data keeps only the plan).
+xtx_design_terms <- function(x) x$training_terms %||% x$plan$terms
+
+## Is `new` one value (row) for a numeric variable `old` of a design with n > 1
+## rows (see design_replace())?
+xtx_is_single <- function(old, new, n) {
+    if (n <= 1L || !is.numeric(old) || is.factor(old) || !is.numeric(new) || is.factor(new)) return(FALSE)
+    if (is.matrix(old)) (is.matrix(new) && nrow(new) == 1L) || (!is.matrix(new) && length(new) == ncol(old))
+    else is.null(dim(new)) && length(new) == 1L
+}
+
+## Folding variables that are the same in every row (design_replace() with a
+## single value, such as a treatment set to one value for every unit). In a
+## term with such a variable, each row's columns are the products of the
+## variable's value(s) and the term's other columns, so the design is a
+## reduced design (the variables set to 1, which shrinks each term by their
+## number of columns) times a map of its columns: column j of the design is
+## column idx[j] of the reduced design times mult[j], the product of the
+## values of the folded variables that column j involves. Products with the
+## design are then products with the reduced design: X b = X_red b_red, with
+## b_red = rowsum(mult * b, idx), and the grouped sums of the design are
+## those of the reduced design, expanded. Returns list(red, idx, mult), or
+## NULL when the map cannot be made.
+##
+## The reduced set-up and the map depend on the set-up and on which
+## variables are folded only, so they are kept with the set-up; the reduced
+## design is kept in the cache of `x` when only folded variables were
+## replaced (base: the variables of x, identical() to those it was made from).
+xtx_fold <- function(x, vars, cv, base = NULL) {
+    const <- names(cv)
+    key <- paste(sort(const), collapse = "\r")
+    shared <- attr(x$setup, "xtx_shared")
+    n <- x$n
+    ones <- function(v) if (is.matrix(v)) matrix(1, nrow(v), 1L) else rep(1, length(v))
+    vars_red <- vars
+    for (nm in const) vars_red[[nm]] <- ones(vars[[nm]])
+    st <- if (!is.null(shared)) shared$fold[[key]]
+    if (is.null(st)) {
+        tt <- xtx_design_terms(x)
+        if (is.null(tt)) return(NULL)
+        red0 <- tryCatch(xtx_new_design(tt, vars_red, x$contrasts), error = function(e) NULL)
+        if (is.null(red0)) return(NULL)
+        map <- xtx_fold_map(x$setup, red0$setup, match(const, rownames(x$setup$factors)))
+        if (is.null(map)) return(NULL)
+        st <- c(list(setup = red0$setup, const = const), map)
+        if (!is.null(shared)) shared$fold[[key]] <- st
+    }
+    red <- NULL
+    hit <- if (!is.null(base) && is.environment(x$cache)) x$cache$fold_red[[key]]
+    if (!is.null(hit) && identical(hit$base, base)) red <- hit$red
+    if (is.null(red)) {
+        red <- xtx_new_design(xtx_design_terms(x), vars_red, x$contrasts, setup = st$setup, path = x$path)
+        if (!is.null(base) && is.environment(x$cache)) x$cache$fold_red[[key]] <- list(base = base, red = red)
+    }
+    ## (the columns of `digit` follow the folded variables in the order the
+    ## map was made with, kept in st$const)
+    mult <- rep(1, length(st$idx))
+    for (j in seq_along(st$const)) {
+        dg <- st$digit[, j]
+        on <- dg > 0L
+        mult[on] <- mult[on] * cv[[st$const[j]]][dg[on]]
+    }
+    list(red = red, idx = st$idx, mult = mult, vars = vars)
+}
+
+## The fold of a design, if it has one and it is for this design: a design
+## made from it by copying it (a subset of its rows, say) has other variables
+## or columns, and its products ignore the fold.
+xtx_fold_of <- function(d) {
+    f <- d$fold
+    if (is.null(f) || !identical(f$vars, d$vars) || length(f$idx) != ncol(d)) NULL else f
+}
+
+## The map of the columns of a design (set-up `s`) onto those of its reduced
+## design (set-up `r`, the variables `cvi` with one column of ones): for each
+## column, its column of the reduced design (idx) and, for each folded
+## variable, the column of the variable it involves (digit, 1-based; 0 when
+## its term does not have the variable); NULL when the set-ups do not match.
+## Within a term the columns follow the variables of the term in order, the
+## first varying fastest, each with its number of columns (a factor: those
+## of its contrast in the term), as in R's model.matrix().
+xtx_fold_map <- function(s, r, cvi) {
+    if (anyNA(cvi) || !identical(s$nterms, r$nterms) || !identical(s$intercept, r$intercept)) return(NULL)
+    fac <- s$factors
+    width <- function(set, i, k) {
+        if (set$nlevs[i] > 0L) {
+            cm <- if (fac[i, k] == 1L) set$contr1[[i]] else set$contr2[[i]]
+            if (is.null(cm)) NA_integer_ else ncol(cm)
+        } else set$columns[i]
+    }
+    p <- length(s$xnames)
+    idx <- integer(p)
+    digit <- matrix(0L, p, length(cvi))
+    pos <- 0L
+    pos_r <- 0L
+    if (isTRUE(s$intercept > 0L)) {
+        idx[1L] <- 1L
+        pos <- pos_r <- 1L
+    }
+    for (k in seq_len(s$nterms)) {
+        if (k - 1L == s$rhs_response || s$count[k] <= 0L) next
+        vk <- which(fac[, k] != 0L & s$columns != 0L)
+        w <- vapply(vk, function(i) width(s, i, k), 1L)
+        wr <- vapply(vk, function(i) width(r, i, k), 1L)
+        if (anyNA(w) || anyNA(wr) || prod(w) != s$count[k] || prod(wr) != r$count[k]) return(NULL)
+        if (!all(wr[vk %in% cvi] == 1L) || !all(wr[!vk %in% cvi] == w[!vk %in% cvi])) return(NULL)
+        c0 <- seq_len(s$count[k]) - 1L
+        stride <- cumprod(c(1L, w))[seq_along(w)]
+        stride_r <- cumprod(c(1L, wr))[seq_along(wr)]
+        ri <- integer(length(c0))
+        for (j in seq_along(vk)) {
+            dj <- (c0 %/% stride[j]) %% w[j]
+            if (vk[j] %in% cvi) digit[pos + c0 + 1L, match(vk[j], cvi)] <- dj + 1L
+            else ri <- ri + dj * stride_r[j]
+        }
+        idx[pos + c0 + 1L] <- pos_r + ri + 1L
+        pos <- pos + s$count[k]
+        pos_r <- pos_r + r$count[k]
+    }
+    if (pos != p || pos_r != length(r$xnames)) return(NULL)
+    list(idx = idx, digit = digit)
+}
+
+## The coefficients of the reduced design of a fold: B (p x K) to q x K.
+xtx_fold_coef <- function(fold, B) {
+    q <- length(fold$red$setup$xnames)
+    out <- matrix(0, q, ncol(B))
+    out[sort(unique(fold$idx)), ] <- rowsum(fold$mult * B, fold$idx, reorder = TRUE)
     out
 }
 
