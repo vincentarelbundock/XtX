@@ -74,7 +74,7 @@ The diagram follows $X' W X$ through these choices, in the order in which `cross
 
 #site-diagram("crossprod")
 
-The functions are listed in #link("operations.html#algebra")[Operations], and timed in #link("benchmarks.html")[Benchmarks].
+The functions are listed in #link("operations.html#base-r-functions")[Operations], and timed in #link("benchmarks.html")[Benchmarks].
 
 = Out-of-core data
 
