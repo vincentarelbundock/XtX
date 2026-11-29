@@ -24,16 +24,23 @@
 #include <limits.h>
 #include <R.h>
 #include <Rinternals.h>
-#include <Rversion.h>
 #include "xtx.h"
 
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 
-/* Use stats' own message catalogue so messages are identical to stats. */
-#ifdef ENABLE_NLS
-#include <libintl.h>
+/* Use stats' own message catalogue so messages are identical to stats.
+   macOS builds of R define ENABLE_NLS, but the SDK lacks <libintl.h> unless
+   CRAN's gettext is installed; fall back to untranslated messages then. */
+#if defined(ENABLE_NLS) && defined(__has_include)
+# if __has_include(<libintl.h>)
+#  include <libintl.h>
+#  define XTX_HAVE_LIBINTL 1
+# endif
+#endif
+
+#ifdef XTX_HAVE_LIBINTL
 #define _(String) dgettext("stats", String)
 #else
 #define _(String) (String)
@@ -75,13 +82,14 @@ static SEXP ColumnNames(SEXP x)
 	return VECTOR_ELT(dn, 1);
 }
 
+/* Same result as R's internal R_typeToChar(), which is not part of the C API
+   and is not declared in the installed headers of R >= 4.6.0. S4SXP, isS4()
+   and type2char() are API in all R versions. */
 static const char *type_name(SEXP x)
 {
-#if R_VERSION >= R_Version(4, 4, 0)
-    return R_typeToChar(x);
-#else
+    if (TYPEOF(x) == S4SXP)
+	return isS4(x) ? "S4" : "object";
     return type2char(TYPEOF(x));
-#endif
 }
 
 /* Names of the elements of the list returned by xtx_setup() (slots in xtx.h). */
