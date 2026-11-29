@@ -142,7 +142,7 @@ d$k <- rpois(n, exp(0.2 * d$z))
 DBI::dbWriteTable(con, "d", d)
 ```
 
-`lm_xtx()` fits a linear model on remote data with the same algorithm as in memory: with few design patterns, on the patterns with their counts and sums of the response; otherwise, from the moments `X'X` and `X'y`, computed in the database in one scan (see #link("#algorithm")[Algorithm]). Either way, the coefficients, aliased columns, covariance and residual standard error are those of `lm()` on the same rows, and `weights` names a column.
+`lm_xtx()` fits a linear model on data in a database with the same algorithm as in memory: with few design patterns, on the patterns with their counts and sums of the response; otherwise, from the moments `X'X` and `X'y`, computed in the database in one scan (see #link("#algorithm")[Algorithm]). Either way, the coefficients, aliased columns, covariance and residual standard error are those of `lm()` on the same rows, and `weights` names a column.
 
 ```r
 fit <- lm_xtx(y ~ x + f, con, table = "d", weights = "w")

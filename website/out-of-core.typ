@@ -15,7 +15,7 @@ options(width = 200)
 
 #title()
 
-When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `"d.parquet"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. Rows pass through R only for a variable that SQL cannot compute (see _What runs where_ below). This needs the DBI and duckdb packages.
+When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `"d.parquet"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported.
 
 #calepin.setup(fenced-chunks: false)
 #table(
@@ -97,8 +97,11 @@ The response, `weights`, `offset` and `subset` of a fit are resolved like the va
 - `model.frame()` is not available for a remote fit, and `model` is ignored: the data stay in the database (`fit$data$design` is the remote design of the fit).
 - Results with one value per row are tables in the database, not vectors: `fitted()` (`.fitted`, `.resid`), `predict()` (`.fitted`; `se.fit` as a column `.se.fit` with attributes `df` and `residual.scale`; `.nonestim` instead of the attribute `"non-estim"`), and `residuals()`, a remote design.
 - These tables have no row order: rows are matched to the data through its columns, which every table keeps.
-- `compress = "auto"` decides from other evidence than in memory; the results are the same either way.
-- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`. Only DuckDB connections are supported. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details, and `?xtx.fit::remote_fits` for the fits on remote data.
+- `compress = "auto"` decides with rules of its own on a database (see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- Missing values follow R: SQL `NULL` is `NA`, and a sum returns `NA` where `sum()` does.
+- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details, and `?xtx.fit::remote_fits` for the fits on remote data.
+
+How the SQL is built, and when the rows are compressed, is in #link("architecture.html#out-of-core-data")[Architecture].
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r

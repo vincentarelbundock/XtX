@@ -33,7 +33,7 @@ The iterations are those of `glm.fit()`, step for step (starting values, step ha
 
 Rows that share a design pattern and an offset share their fitted value, so the fit runs on the patterns: here, 6 patterns for 54 rows.
 
-The families are those of `stats` (binomial, Poisson, Gaussian, Gamma, inverse Gaussian and the quasi families) with their standard links. Every option of `glm_xtx()` also works on remote data (see #link("../out-of-core.html")[out-of-core data]), which is why `subset`, `etastart`, `mustart` and standard errors of predictions are not offered. Fixed effects have their own page: #link("fixed_effects.html")[Fixed effects].
+The families are those of `stats` (binomial, Poisson, Gaussian, Gamma, inverse Gaussian and the quasi families) with their standard links. Every option of `glm_xtx()` also works on #link("../out-of-core.html")[out-of-core data], which is why `subset`, `etastart`, `mustart` and standard errors of predictions are not offered. Fixed effects have their own page: #link("fixed_effects.html")[Fixed effects].
 
 = Benchmark
 
@@ -87,7 +87,7 @@ d$k <- rpois(n, exp(0.2 * d$z))
 DBI::dbWriteTable(con, "d", d)
 ```
 
-`glm_xtx()` takes remote data as `lm_xtx()` does, with `weights` and `offset` naming columns. With few design patterns, one `GROUP BY` returns each pattern with the sums of its weights and responses, and the iterations run in memory; sums over the rows then complete the deviance, the AIC and the dispersion. Otherwise, each iteration computes the linear predictor, the working weights and responses, `X'WX` and `X'Wz` in the database (the family and link are translated to SQL). Either way, the results are those of `glm()` on the same rows.
+`glm_xtx()` takes data in a database as `lm_xtx()` does, with `weights` and `offset` naming columns. With few design patterns, one `GROUP BY` returns each pattern with the sums of its weights and responses, and the iterations run in memory; sums over the rows then complete the deviance, the AIC and the dispersion. Otherwise, each iteration computes the linear predictor, the working weights and responses, `X'WX` and `X'Wz` in the database (the family and link are translated to SQL). Either way, the results are those of `glm()` on the same rows.
 
 ```r
 d2 <- transform(d, k = rpois(n, exp(0.2 * z)), yb = as.integer(y > 5))

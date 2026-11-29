@@ -76,9 +76,9 @@ The diagram follows $X' W X$ through these choices, in the order in which `cross
 
 The functions are listed in #link("operations.html#algebra")[Operations], and timed in #link("benchmarks.html")[Benchmarks].
 
-= Remote data
+= Out-of-core data
 
-A remote design is made from a DuckDB table, a SQL query or Parquet files. The rows stay in the database. See #link("out-of-core.html")[Out-of-core].
+A remote design is made from a DuckDB table, a SQL query or Parquet files. The rows stay in the database. How to use it is in #link("out-of-core.html")[Out-of-core data].
 
 == Primitives
 
@@ -92,22 +92,13 @@ A remote design is made from a DuckDB table, a SQL query or Parquet files. The r
   [Method], [C kernels], [SQL sent to DuckDB],
 )
 
-The operations are:
-
-- products with the design: $X'X$, $X'c$, $X B$ and $op("rowSums")((X V) circle.small X)$;
-- sums and grouped sums of columns, and crosstabs of two groupings;
-- lookups of one value per group, and subsets of rows;
-- arithmetic on columns: `+`, `*`, comparisons, `exp()`, `log()` and other functions.
-
-Missing values follow R: SQL `NULL` is `NA`, and a sum returns `NA` where `sum()` does.
+The operations themselves are listed in #link("operations.html")[Operations].
 
 == Columns
 
 The remote column is lazy. Arithmetic on it builds SQL, and nothing runs until values or a sum are asked for. `D %*% b` returns a column on a remote design and a vector in memory, so the same expression works on both.
 
-An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design.
-
-`as.vector()`, `as.matrix()` and `as.data.frame()` read the values into R. `col_compute()` stores a column in a table of the database. Base generics such as `sum()`, `mean()`, `range()` and `round()` have methods for columns, and what base R cannot dispatch on is exported as `col_ifelse()`, `col_pmin()`, `col_pmax()` and `col_sums()` (`R/column.R`, `R/columns_public.R`). See #link("operations.html#columns")[Columns].
+An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design. The functions on columns are in #link("operations.html#columns")[Columns] (`R/column.R`, `R/columns_public.R`).
 
 == Groupings
 
@@ -159,6 +150,6 @@ The cost is a few passes over the rows, and memory of order $p^2$. The result wo
 - Only the dense matrix is exact. Products and `qr()` agree with the dense computation up to rounding, not bit for bit.
 - Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. In memory, `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns.
 - Memory is of order $p^2$ for $X'X$. A design with very many columns is not the intended use.
-- Remote data must be in DuckDB, or in Parquet files that DuckDB reads.
+- Out-of-core data must be in DuckDB, or in Parquet files that DuckDB reads.
 
 The companion package `xtx.fit` fits models with the exported functions of `xtx` only: see #link("fit/lm_xtx.html")[`lm_xtx()`] and #link("fit/fixed_effects.html")[fixed effects].
