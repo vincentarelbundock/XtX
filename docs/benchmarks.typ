@@ -10,7 +10,7 @@
 
 #title()
 
-This page times six common operations twice: once with base R, which builds the full matrix first, and once with `xtx`, which works from the design matrix instead. The data have 200,000 rows, the model matrix has 119 columns, and everything runs on one thread. There are two models: one with factors, one with numeric variables only.
+This page times six common operations twice: once with base R, which builds the full matrix first, and once with `xtx`, which works from the design matrix instead. The data have 200,000 rows, and everything runs on one thread. There are two models with the same 119 columns: one with factors, one with numeric variables only.
 
 Every operation starts from the formula and the data frame: the matrix is built and then used once, as when predicting on a new batch of data. For the model with factors, the chart also times predictions on new data, their standard errors and leverage from a fitted `lm()`, against the same quantities computed on the design matrix. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better.
 

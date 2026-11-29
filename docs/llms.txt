@@ -5,7 +5,7 @@
 ## Pages
 
 - [Architecture](https://vincentarelbundock.github.io/xtx/architecture.html): This page describes how xtx is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the repository.
-- [Benchmarks](https://vincentarelbundock.github.io/xtx/benchmarks.html): This page times six common operations twice: once with base R, which builds the full matrix first, and once with xtx, which works from the design matrix instead. The data have 200,000 rows, the model matrix has 119 columns, and everything runs on one thread. There are two models…
+- [Benchmarks](https://vincentarelbundock.github.io/xtx/benchmarks.html): This page times six common operations twice: once with base R, which builds the full matrix first, and once with xtx, which works from the design matrix instead. The data have 200,000 rows, and everything runs on one thread. There are two models with the same 119 columns: one…
 - [Fixed effects](https://vincentarelbundock.github.io/xtx/fit/fixed_effects.html): Fixed effects go after a | in the formula, as in fixest. The same model, fitted with both packages on a dataset that comes with fixest:
 - [glm_xtx()](https://vincentarelbundock.github.io/xtx/fit/glm_xtx.html): glm_xtx() fits a generalized linear model like glm(), without the dense model matrix. The same model with both, on a dataset that comes with R:
 - [lm_xtx()](https://vincentarelbundock.github.io/xtx/fit/lm_xtx.html): lm_xtx() fits a linear model like lm(), without the dense model matrix. The same model with both, on a dataset that comes with R:
