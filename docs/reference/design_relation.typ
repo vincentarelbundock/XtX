@@ -21,7 +21,7 @@ library(xtx)
 
 == Description
 
-`design_relation()` gives what a query needs to read columns over the rows of a remote design: the connection, the source to select from, the filter of the rows and the SQL expression of each column\. It is for computations that stay in the database \(tables of sums within the levels of a variable with too many levels to read, say\), built on the columns of a design: products with the design \(`x %*% b`\), responses, weights and keys \(#link("design_key.typ")[`design_key()`]\)\.
+`design_relation()` gives what a query needs to read columns over the rows of a remote design: the connection, the source to select from, the filter of the rows and the SQL expression of each column. It is for computations that stay in the database (tables of sums within the levels of a variable with too many levels to read, say), built on the columns of a design: products with the design (`x %*% b`), responses, weights and keys (#link("design_key.typ")[`design_key()`]).
 
 == Usage
 
@@ -35,17 +35,17 @@ design_relation(x, cols)
 #table(
   columns: 2,
   table.header([Argument], [Description]),
-  [`x`], [A remote design\.],
-  [`cols`], [A named list of columns over the rows of `x` \(#link("design_column.typ")[`design_column()`]s\), each with one or several SQL columns\.],
+  [`x`], [A remote design.],
+  [`cols`], [A named list of columns over the rows of `x` (#link("design_column.typ")[`design_column()`]s), each with one or several SQL columns.],
 )
 
 == Value
 
-A list with `con` \(the DBI connection\), `select` and `filter` \(strings\) and `sql`, a list named as `cols`: the SQL expressions of each column, a character vector\.
+A list with `con` (the DBI connection), `select` and `filter` (strings) and `sql`, a list named as `cols`: the SQL expressions of each column, a character vector.
 
 == Details
 
-The rows are those of `SELECT ... FROM (<select>) AS s WHERE <filter>`, and each expression names the columns of `s`\. Temporary tables that the expressions or the filter name must exist when the query runs\.
+The rows are those of `SELECT ... FROM (<select>) AS s WHERE <filter>`, and each expression names the columns of `s`. Temporary tables that the expressions or the filter name must exist when the query runs.
 
 == Examples
 

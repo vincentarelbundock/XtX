@@ -40,6 +40,18 @@ fold = true
   target = "architecture.typ"
 
 [[sidebar.section]]
+title = "Fit"
+
+  [[sidebar.section.item]]
+  target = "fit/lm_xtx.typ"
+
+  [[sidebar.section.item]]
+  target = "fit/glm_xtx.typ"
+
+  [[sidebar.section.item]]
+  target = "fit/fixed_effects.typ"
+
+[[sidebar.section]]
 title = "Recipes"
 
   [[sidebar.section.item]]
@@ -51,23 +63,11 @@ title = "Recipes"
   [[sidebar.section.item]]
   target = "recipes/package-developers.typ"
 
-[[sidebar.section]]
-title = "xtx.fit"
+  [[sidebar.section.item]]
+  target = "recipes/leverage.typ"
 
   [[sidebar.section.item]]
-  target = "fit/lm_xtx.typ"
-
-  [[sidebar.section.item]]
-  target = "fit/glm_xtx.typ"
-
-  [[sidebar.section.item]]
-  target = "fit/fixed_effects.typ"
-
-  [[sidebar.section.item]]
-  target = "fit/leverage.typ"
-
-  [[sidebar.section.item]]
-  target = "fit/standard_errors.typ"
+  target = "recipes/standard_errors.typ"
 
 [[sidebar.section]]
 title = "Reference: xtx"

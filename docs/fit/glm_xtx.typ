@@ -5,6 +5,7 @@
 #metadata((title: "glm_xtx()")) <website-metadata>
 
 #import "/benchmarks/bench.typ": bench, bench-table, bench-code
+#import "fit_diagrams.typ": fit-diagram
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
 
@@ -21,16 +22,14 @@ options(width = 200)
 ```r
 library(xtx.fit)
 
-glm(breaks ~ wool + tension, poisson, warpbreaks)
-fit <- glm_xtx(breaks ~ wool + tension, poisson, warpbreaks)
-fit
+fit1 <- glm(breaks ~ wool + tension, poisson, warpbreaks)
+fit2 <- glm_xtx(breaks ~ wool + tension, poisson, warpbreaks)
+
+all.equal(coef(fit1), coef(fit2))
+all.equal(deviance(fit1), deviance(fit2))
 ```
 
-The iterations are those of `glm.fit()`, step for step (starting values, step halving, convergence rule, warnings), so the coefficients, covariance matrix, deviances, AIC and number of iterations agree with those of `glm()`.
-
-```r
-summary(fit)
-```
+The iterations are those of `glm.fit()`, step for step (starting values, step halving, convergence rule, warnings), so the coefficients, deviances, AIC and number of iterations agree with those of `glm()`. The covariance matrix agrees to the accuracy of the convergence rule (here a relative difference of $4 dot 10^(-6)$): `glm()` computes it from the working weights of its last iteration, `glm_xtx()` at the solution, where it equals that of `glm()` with a tight `epsilon`.
 
 Rows that share a design pattern and an offset share their fitted value, so the fit runs on the patterns: here, 6 patterns for 54 rows.
 
@@ -38,13 +37,13 @@ The families are those of `stats` (binomial, Poisson, Gaussian, Gamma, inverse G
 
 = Benchmark
 
-`glm_xtx()` against `glm()` and other GLM fitters, a logistic regression on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter runs at its package defaults and starts from the formula and the data. Coefficients are compared with those of `glm()` to $10^(-6)$, the accuracy its convergence rule leaves; "differs" marks a fitter beyond. `glm_xtx()` is the fastest on all three. With factors, it computes the weighted cross-product of each iteration from sums over rows, without the dummies: about twice as fast as MatrixModels (whose coefficients differ) and 11 times faster than the others. With ten numeric predictors it is just ahead of fastglm, and with the interactions 1.3 times faster than speedglm and 3 times faster than `glm()`.
+`glm_xtx()` against `glm()` and other GLM fitters, a logistic regression on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter runs at its package defaults and starts from the formula and the data. Coefficients are compared with those of `glm()` to $10^(-6)$, the accuracy its convergence rule leaves; "differs" marks a fitter beyond.
 
 #calepin.chunk(
   echo: false,
   results: "render",
   fig-width: "100%",
-  fig-device-width: 10,
+  fig-device-width: 11,
   fig-device-height: 12,
   fig-alt-text: "Bar chart of the median time in milliseconds of glm_xtx(), glm() and other fitters, in three panels: a model with factors (119 columns), a model with ten numeric predictors, and three numeric predictors interacting with a factor of 5 levels.",
 )[
@@ -60,40 +59,7 @@ fit_chart("glm")
 
 `glm_xtx()` runs the loop of `glm.fit()` on columns: the response, the weights, the linear predictor and the working weights are vectors in memory and SQL expressions in a database (`R/glm.R` of `xtx.fit`). Each iteration is a weighted least squares fit, solved as #link("lm_xtx.html#algorithm")[`lm_xtx()`] solves it.
 
-#calepin.chunk(
-  echo: false,
-  eval: true,
-  results: "render",
-  fig-width: "60%",
-  fig-alt-text: "Flowchart of glm_xtx() without fixed effects. Numeric variables far from zero are centered once for the fit. After one pass of checks, the units of the loop are the patterns of rows that share a design pattern and an offset, when there are few and their starting values are valid, otherwise the rows. Each iteration computes working weights and responses, a weighted least squares step, then the linear predictor and the deviance; a deviance that is not finite triggers step halving, and the loop ends when the deviance converges or after maxit iterations. Sums over the rows at the solution complete the fit.",
-)[
-```mermaid
-%%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10}}}%%
-flowchart TD
-  call["glm_xtx(y ~ x, family, data)"] --> fe{"formula<br/>y ~ x | fe?"}
-  fe -- yes --> fepage(["Fixed effects"])
-  fe -- no --> inp["Design, response, weights and offset:<br/>vectors in memory, SQL for remote data"]
-  inp --> ctr{"no start, xtx.fe_center,<br/>a numeric variable with<br/>|mean| > sd, exact shift?"}
-  ctr -- "yes: shifted once<br/>for the fit" --> chk
-  ctr -- no --> chk
-  chk["One pass (one query): checks of the family,<br/>sums of the weights and responses"] --> cmp{"rows share a design<br/>pattern and an offset?<br/>(compress)"}
-  cmp -- yes --> pat["Patterns, in memory: design, sums of<br/>prior weights, mean responses; the part<br/>of the deviance they leave out"]
-  pat --> ok{"that part finite, and<br/>their starting values<br/>valid?"}
-  ok -- no --> rows
-  cmp -- no --> rows["Units:<br/>the rows"]
-  ok -- "yes: units, the patterns" --> work
-  rows --> work
-  work["Working weights and responses at the linear predictor<br/>(first: the starting means of the family, or start)"] --> wls["Weighted least squares step, as lm_xtx(): X'WX and X'Wz,<br/>pivoted Cholesky (tol 1e-9); a pass over the rows<br/>to refine only when badly conditioned"]
-  wls --> dev["Linear predictor, fitted means, deviance"]
-  dev --> bad{"deviance not finite,<br/>or means not valid?"}
-  bad -- "yes: step halving" --> conv
-  bad -- no --> conv
-  conv{"|Δdev| / (0.1 + |dev|)<br/>< epsilon, or maxit<br/>iterations?"}
-  conv -- no --> work
-  conv -- yes --> fin["Sums over the rows at the solution: Pearson statistic,<br/>null deviance, log-likelihood of the AIC"]
-  fin --> fit(["Fit"])
-```
-]
+#fit-diagram("glm")
 
 The units of the loop are the patterns or the rows. `compress = FALSE` takes the rows, `TRUE` the patterns unless every row is one, and `"auto"` (the default) the patterns when they are few: in memory at most half as many as rows, in a database at most 20% of the rows (see #link("../architecture.html#compression")[Compression]). A pattern carries the sum of the prior weights and the mean response of its rows, which give its working weight and response at every iteration. The part of the deviance that the patterns leave out does not depend on the coefficients: it is a sum over the rows, computed once. When that sum is not finite, or the starting values of the patterns are not valid, the fit runs on the rows.
 

@@ -4,15 +4,15 @@
   <url><loc>https://vincentarelbundock.github.io/xtx/benchmarks.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/fit/fixed_effects.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/fit/glm_xtx.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/xtx/fit/leverage.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/fit/lm_xtx.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/xtx/fit/standard_errors.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/operations.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/out-of-core.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/recipes/algebra.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/xtx/recipes/leverage.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/recipes/package-developers.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/recipes/prediction.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/xtx/recipes/standard_errors.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/reference-fit/demean_xtx.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/reference-fit/glm_xtx.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/reference-fit/lm_xtx.html</loc></url>

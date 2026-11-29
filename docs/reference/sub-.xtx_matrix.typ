@@ -21,7 +21,7 @@ library(xtx)
 
 == Description
 
-`x[i, ]` keeps the rows `i` of a design matrix, without forming the dense matrix: the factor codes and numeric variables of the selected rows are copied, and every product and summary works on the result as on any other design\. For a design built by applying a plan to `newdata`, `design_matrix(plan, newdata)[i, ]` is identical to `design_matrix(plan, newdata[i, ])`, row names included, in the strict sense described in #link("design_matrix.typ")[`design_matrix()`]\. Scaled rows and combinations of two designs keep their scales for the selected rows\.
+`x[i, ]` keeps the rows `i` of a design matrix, without forming the dense matrix: the factor codes and numeric variables of the selected rows are copied, and every product and summary works on the result as on any other design. For a design built by applying a plan to `newdata`, `design_matrix(plan, newdata)[i, ]` is identical to `design_matrix(plan, newdata[i, ])`, row names included, in the strict sense described in #link("design_matrix.typ")[`design_matrix()`]. Scaled rows and combinations of two designs keep their scales for the selected rows.
 
 == Usage
 
@@ -36,20 +36,20 @@ x[i, j, ..., drop = FALSE]
 #table(
   columns: 2,
   table.header([Argument], [Description]),
-  [`x`], [A `design_matrix`\.],
-  [`i`], [Rows to keep\.],
-  [`j`], [Not supported: columns cannot be selected\.],
-  [`...`], [Not used\.],
-  [`drop`], [Ignored: the result is always a design matrix\.],
+  [`x`], [A `design_matrix`.],
+  [`i`], [Rows to keep.],
+  [`j`], [Not supported: columns cannot be selected.],
+  [`...`], [Not used.],
+  [`drop`], [Ignored: the result is always a design matrix.],
 )
 
 == Value
 
-A `design_matrix` with `length(i)` rows \(or the number selected\)\.
+A `design_matrix` with `length(i)` rows (or the number selected).
 
 == Details
 
-Only rows can be selected\. `i` can be positive integers \(repeats allowed\), negative integers or a logical vector, as for a matrix; missing values are not allowed\.
+Only rows can be selected. `i` can be positive integers (repeats allowed), negative integers or a logical vector, as for a matrix; missing values are not allowed.
 
 == Examples
 

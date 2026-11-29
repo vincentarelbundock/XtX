@@ -21,23 +21,23 @@ library(xtx)
 
 == Description
 
-`as(x, "CsparseMatrix")` \(or `as(x, "dgCMatrix")`\) builds a sparse column-compressed matrix \(a `Matrix::dgCMatrix`\) from a design matrix, without forming the dense matrix\. The non-zero values are those of #link("https://rdrr.io/r/base/as.matrix.html")[`as.matrix()`], bit for bit; exact zeros are dropped and `NA` and `NaN` are kept\. The result is identical to converting `as.matrix(x)` to a general `dgCMatrix` \(through `"dMatrix"`, `"generalMatrix"` and `"CsparseMatrix"`\); unlike a plain `as(<matrix>, "CsparseMatrix")`, it never returns a triangular or symmetric class for square matrices\. Dropping zeros loses the sign of `-0`, which the dense matrix keeps\.
+`as(x, "CsparseMatrix")` (or `as(x, "dgCMatrix")`) builds a sparse column-compressed matrix (a `Matrix::dgCMatrix`) from a design matrix, without forming the dense matrix. The non-zero values are those of #link("https://rdrr.io/r/base/as.matrix.html")[`as.matrix()`], bit for bit; exact zeros are dropped and `NA` and `NaN` are kept. The result is identical to converting `as.matrix(x)` to a general `dgCMatrix` (through `"dMatrix"`, `"generalMatrix"` and `"CsparseMatrix"`); unlike a plain `as(<matrix>, "CsparseMatrix")`, it never returns a triangular or symmetric class for square matrices. Dropping zeros loses the sign of `-0`, which the dense matrix keeps.
 
 == Arguments
 
 #table(
   columns: 2,
   table.header([Argument], [Description]),
-  [`from`], [A `design_matrix`\.],
+  [`from`], [A `design_matrix`.],
 )
 
 == Value
 
-A `dgCMatrix` with the row and column names of `as.matrix(from)`\.
+A `dgCMatrix` with the row and column names of `as.matrix(from)`.
 
 == Details
 
-This is not the same matrix as #link("https://rdrr.io/pkg/Matrix/man/sparse.model.matrix.html")[`Matrix::sparse.model.matrix()`], which has its own rules for contrasts and column names; it follows #link("https://rdrr.io/pkg/stats/man/model.matrix.html")[`stats::model.matrix()`]\.
+This is not the same matrix as #link("https://rdrr.io/pkg/Matrix/man/sparse.model.matrix.html")[`Matrix::sparse.model.matrix()`], which has its own rules for contrasts and column names; it follows #link("https://rdrr.io/pkg/stats/man/model.matrix.html")[`stats::model.matrix()`].
 
 == Examples
 

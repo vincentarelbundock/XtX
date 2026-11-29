@@ -2838,7 +2838,7 @@ html:not([data-theme]) {
     <script src="../pagefind/pagefind-component-ui.js" type="module"></script>
 
 
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Sparse model matrices\")\n#metadata((\n  title: \"coerce,xtx_matrix,CsparseMatrix-method\",\n  pagetitle: \"Sparse model matrices — sparse\",\n  aliases: (\"coerce,xtx_matrix,CsparseMatrix-method\", \"coerce,xtx_matrix,dgCMatrix-method\", \"sparse\"),\n  \"source-files\": (\"R/sparse.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Sparse model matrices\n\n== Description\n\n`as(x, \"CsparseMatrix\")` \\(or `as(x, \"dgCMatrix\")`\\) builds a sparse column-compressed matrix \\(a `Matrix::dgCMatrix`\\) from a design matrix, without forming the dense matrix\\. The non-zero values are those of #link(\"https://rdrr.io/r/base/as.matrix.html\")[`as.matrix()`], bit for bit; exact zeros are dropped and `NA` and `NaN` are kept\\. The result is identical to converting `as.matrix(x)` to a general `dgCMatrix` \\(through `\"dMatrix\"`, `\"generalMatrix\"` and `\"CsparseMatrix\"`\\); unlike a plain `as(\u003cmatrix\u003e, \"CsparseMatrix\")`, it never returns a triangular or symmetric class for square matrices\\. Dropping zeros loses the sign of `-0`, which the dense matrix keeps\\.\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`from`], [A `design_matrix`\\.],\n)\n\n== Value\n\nA `dgCMatrix` with the row and column names of `as.matrix(from)`\\.\n\n== Details\n\nThis is not the same matrix as #link(\"https://rdrr.io/pkg/Matrix/man/sparse.model.matrix.html\")[`Matrix::sparse.model.matrix()`], which has its own rules for contrasts and column names; it follows #link(\"https://rdrr.io/pkg/stats/man/model.matrix.html\")[`stats::model.matrix()`]\\.\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(20), f = gl(4, 5), g = gl(2, 10))\nD \u003c- design_matrix(~ x + f * g, d)\nas(D, \"CsparseMatrix\")\n```\n"</script>
+<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Sparse model matrices\")\n#metadata((\n  title: \"coerce,xtx_matrix,CsparseMatrix-method\",\n  pagetitle: \"Sparse model matrices — sparse\",\n  aliases: (\"coerce,xtx_matrix,CsparseMatrix-method\", \"coerce,xtx_matrix,dgCMatrix-method\", \"sparse\"),\n  \"source-files\": (\"R/sparse.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Sparse model matrices\n\n== Description\n\n`as(x, \"CsparseMatrix\")` (or `as(x, \"dgCMatrix\")`) builds a sparse column-compressed matrix (a `Matrix::dgCMatrix`) from a design matrix, without forming the dense matrix. The non-zero values are those of #link(\"https://rdrr.io/r/base/as.matrix.html\")[`as.matrix()`], bit for bit; exact zeros are dropped and `NA` and `NaN` are kept. The result is identical to converting `as.matrix(x)` to a general `dgCMatrix` (through `\"dMatrix\"`, `\"generalMatrix\"` and `\"CsparseMatrix\"`); unlike a plain `as(\u003cmatrix\u003e, \"CsparseMatrix\")`, it never returns a triangular or symmetric class for square matrices. Dropping zeros loses the sign of `-0`, which the dense matrix keeps.\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`from`], [A `design_matrix`.],\n)\n\n== Value\n\nA `dgCMatrix` with the row and column names of `as.matrix(from)`.\n\n== Details\n\nThis is not the same matrix as #link(\"https://rdrr.io/pkg/Matrix/man/sparse.model.matrix.html\")[`Matrix::sparse.model.matrix()`], which has its own rules for contrasts and column names; it follows #link(\"https://rdrr.io/pkg/stats/man/model.matrix.html\")[`stats::model.matrix()`].\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(20), f = gl(4, 5), g = gl(2, 10))\nD \u003c- design_matrix(~ x + f * g, d)\nas(D, \"CsparseMatrix\")\n```\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2955,6 +2955,35 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Fit</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2972,41 +3001,12 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../recipes/package-developers.html" aria-label="Estimators">Estimators</a></li>
 
     
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>xtx.fit</summary>
-
-
-<ul>
     
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
+<li class="calepin-website-sidebar-link"><a href="../recipes/leverage.html" aria-label="Leverage">Leverage</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/leverage.html" aria-label="Leverage">Leverage</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
+<li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
 </ul>
@@ -3132,26 +3132,26 @@ D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-21">as</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">CsparseMatrix</span><span class="calepin-syntax-scope-4">"</span>)
 </code></pre></div><div class="cell-output cell-output-stdout"><pre><code>20 x 9 sparse Matrix of class "dgCMatrix"
    (Intercept)           x f2 f3 f4 g2 f2:g2 f3:g2 f4:g2
-1            1 -0.04625155  .  .  .  .     .     .     .
-2            1 -0.11433102  .  .  .  .     .     .     .
-3            1  0.94825718  .  .  .  .     .     .     .
-4            1 -0.08495643  .  .  .  .     .     .     .
-5            1  0.11737454  .  .  .  .     .     .     .
-6            1  0.13507977  1  .  .  .     .     .     .
-7            1  0.66360739  1  .  .  .     .     .     .
-8            1 -1.00028579  1  .  .  .     .     .     .
-9            1  0.23654647  1  .  .  .     .     .     .
-10           1 -0.37314190  1  .  .  .     .     .     .
-11           1 -0.22963564  .  1  .  1     .     1     .
-12           1  0.54056044  .  1  .  1     .     1     .
-13           1  0.15293878  .  1  .  1     .     1     .
-14           1 -0.18973546  .  1  .  1     .     1     .
-15           1  0.69189261  .  1  .  1     .     1     .
-16           1 -1.58100393  .  .  1  1     .     .     1
-17           1  0.09972238  .  .  1  1     .     .     1
-18           1  1.15007780  .  .  1  1     .     .     1
-19           1  0.04493736  .  .  1  1     .     .     1
-20           1 -0.88288459  .  .  1  1     .     .     1</code></pre></div>
+1            1 -1.36092248  .  .  .  .     .     .     .
+2            1 -0.57961984  .  .  .  .     .     .     .
+3            1  1.26509838  .  .  .  .     .     .     .
+4            1  0.87569515  .  .  .  .     .     .     .
+5            1  0.56484948  .  .  .  .     .     .     .
+6            1 -0.16566315  1  .  .  .     .     .     .
+7            1 -1.25008005  1  .  .  .     .     .     .
+8            1  1.15412596  1  .  .  .     .     .     .
+9            1  0.64977087  1  .  .  .     .     .     .
+10           1 -0.06052233  1  .  .  .     .     .     .
+11           1 -0.23467351  .  1  .  1     .     1     .
+12           1  0.05628018  .  1  .  1     .     1     .
+13           1 -0.18942157  .  1  .  1     .     1     .
+14           1 -1.28341682  .  1  .  1     .     1     .
+15           1  0.63065786  .  1  .  1     .     1     .
+16           1 -0.80377480  .  .  1  1     .     .     1
+17           1 -0.93108735  .  .  1  1     .     .     1
+18           1  0.57388337  .  .  1  1     .     .     1
+19           1  0.77974681  .  .  1  1     .     .     1
+20           1  0.03668249  .  .  1  1     .     .     1</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">

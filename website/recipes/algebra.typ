@@ -43,7 +43,7 @@ identical(a, b, num.eq = FALSE)
 
 = Threads
 
-Writing the dense output accounts for much of the work in both implementations. Additional threads can speed things up (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). The memory column includes both the dense output and temporary allocations made while building it.
+The benchmark builds the dense matrix with one and with several threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). The memory column includes both the dense output and temporary allocations made while building it.
 
 #bench("threads")
 

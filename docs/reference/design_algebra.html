@@ -2838,7 +2838,7 @@ html:not([data-theme]) {
     <script src="../pagefind/pagefind-component-ui.js" type="module"></script>
 
 
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Algebra on design matrices without forming the dense matrix\")\n#metadata((\n  title: \"%*%.xtx_matrix\",\n  pagetitle: \"Algebra on design matrices without forming the dense matrix — design_algebra\",\n  aliases: (\"%*%.xtx_matrix\", \"colMeans,xtx_matrix-method\", \"colSums,xtx_matrix-method\", \"crossprod.xtx_matrix\", \"design_algebra\", \"quadratic_diagonal\", \"rowMeans,xtx_matrix-method\", \"rowSums,xtx_matrix-method\", \"rowsum.xtx_matrix\"),\n  \"source-files\": (\"R/algebra.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Algebra on design matrices without forming the dense matrix\n\n== Description\n\nProducts with a `design_matrix` are computed directly from the factor codes and numeric variables, with the usual base R operators:\n\n== Usage\n\n```r\n#| eval: false\n# S3 method for class 'xtx_matrix'\nrowsum(x, group, reorder = TRUE, na.rm = FALSE, ...)\n\n# S4 method for signature 'xtx_matrix'\ncolSums(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)\n\n# S4 method for signature 'xtx_matrix'\ncolMeans(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)\n\n# S4 method for signature 'xtx_matrix'\nrowSums(x, na.rm = FALSE, dims = 1, ...)\n\n# S4 method for signature 'xtx_matrix'\nrowMeans(x, na.rm = FALSE, dims = 1, ...)\n\nquadratic_diagonal(x, V)\n\n# S3 method for class 'xtx_matrix'\nx %*% y\n\n# S3 method for class 'xtx_matrix'\ncrossprod(x, y = NULL, ...)\n```\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`x`], [A `design_matrix`\\.],\n  [`group`], [A vector or factor with one value per row, as in #link(\"https://rdrr.io/pkg/base/man/rowsum.html\")[`base::rowsum()`]\\.],\n  [`reorder`], [As in #link(\"https://rdrr.io/pkg/base/man/rowsum.html\")[`base::rowsum()`]: if `TRUE`, the groups are sorted; otherwise they are in order of first appearance\\.],\n  [`na.rm, dims`], [Only the defaults are supported\\.],\n  [`...`], [Not used\\.],\n  [`V`], [A square numeric matrix with `ncol(x)` rows\\.],\n  [`y`], [For `%*%`, a numeric vector of length `ncol(x)` or a matrix with `ncol(x)` rows \\(the coefficients\\)\\. For `crossprod()`, a numeric vector with one value per row or a matrix with `nrow(x)` rows \\(the weights\\), another `design_matrix` with the same rows, or `NULL` for `t(X) %*% X`\\.],\n)\n\n== Value\n\n`rowsum()`: a matrix with one row per group and the columns of `x`\\. `colSums()` and `colMeans()`: a vector with one value per column, or with `group`, a matrix with one row per observed group \\(sorted by default\\)\\. `rowSums()`, `rowMeans()` and `quadratic_diagonal()`: a vector with one value per row \\(for a remote design, a column: see #link(\"design_column.typ\")[`design_column`]\\)\\.\n\n== Details\n\n- `x %*% beta`: `X %*% beta`, an `nrow(x)` by `ncol(beta)` matrix\\.\n- `crossprod(x, w)`: `t(X) %*% w`, an `ncol(x)` by `ncol(w)` matrix\\.\n- `crossprod(x)` and `crossprod(x, y)` with `y` another `design_matrix` with the same rows: `t(X) %*% X` and `t(X) %*% Y`, ordinary base R matrices\\. Weighted crossproducts are `crossprod(x, w * x)` or `crossprod(sqrt(w) * x)`\\. The result can go straight to #link(\"https://rdrr.io/r/base/chol.html\")[`chol()`], #link(\"https://rdrr.io/r/base/chol2inv.html\")[`chol2inv()`], #link(\"https://rdrr.io/r/base/eigen.html\")[`eigen()`] or #link(\"https://rdrr.io/r/base/solve.html\")[`solve()`]; see also #link(\"design_qr.typ\")[`qr()`] for least squares\\.\n- `colSums(x, group = g)` and `colMeans(x, group = g)` summarize each design column within groups of rows\\. Group order, row names and missing group handling follow #link(\"https://rdrr.io/pkg/base/man/rowsum.html\")[`base::rowsum()`]\\. For weighted sums, use `colSums(w * x, group = g)`\\. For design matrices, `rowsum(x, g)` is deprecated in favor of `colSums(x, group = g)`\\.\n- `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for the dense matrix \\(without `na.rm` or `dims`\\)\\.\n- `quadratic_diagonal(x, V)`: `rowSums((X %*% V) * X)`, the diagonal of `X V X'`\\. For a Jacobian and a coefficient covariance matrix, these are the variances of unit-level estimates\\.\n\nThe results agree with the same computation on the dense matrix up to floating point rounding \\(the order of the sums differs\\), with `NA` and `NaN` in the same places\\. Only `design %*% beta`, `crossprod(design, w)` and `crossprod(design, design)` are supported, with a design first\\.\n\n`beta` and `V` must be finite: the kernels skip structural zeros, so `0 * Inf` terms that the dense product would turn into `NaN` are not computed\\.\n\nDesigns that the kernels cannot handle \\(non-formula objects, terms with more than 32 variables\\) fall back to dense algebra\\.\n\n#strong[Identical rows\\.] Many data sets have far fewer distinct covariate patterns than rows\\. The kernels can group rows whose inputs \\(factor codes, numeric values, scales and group\\) have the same bits, compute once per pattern, and expand\\. Row-wise results \\(`%*%`, `quadratic_diagonal()`\\) are then identical bit for bit to computing every row; `crossprod()` and grouped column summaries first sum the weights within each pattern, which changes only the rounding\\. The groups are found once per object and cached\\. The option `xtx.dedup` controls this: `\"auto\"` \\(default\\) groups when the work per row is large enough to pay for hashing it and at most half the rows are distinct, `TRUE` always groups and `FALSE` never does\\.\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(100), f = gl(4, 25), g = gl(2, 1, 100))\nD \u003c- design_matrix(~ x * f, d)\nX \u003c- model.matrix(~ x * f, d)\nb \u003c- rnorm(ncol(D))\nall.equal(D %*% b, X %*% b, check.attributes = FALSE)\ncrossprod(D, rep(1, 100))\ncolMeans(D, group = d$g)\ncolSums(runif(100) * D, group = d$g)\ncolMeans(D)\nquadratic_diagonal(D, diag(ncol(D)))\n```\n"</script>
+<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Algebra on design matrices without forming the dense matrix\")\n#metadata((\n  title: \"%*%.xtx_matrix\",\n  pagetitle: \"Algebra on design matrices without forming the dense matrix — design_algebra\",\n  aliases: (\"%*%.xtx_matrix\", \"colMeans,xtx_matrix-method\", \"colSums,xtx_matrix-method\", \"crossprod.xtx_matrix\", \"design_algebra\", \"quadratic_diagonal\", \"rowMeans,xtx_matrix-method\", \"rowSums,xtx_matrix-method\", \"rowsum.xtx_matrix\"),\n  \"source-files\": (\"R/algebra.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Algebra on design matrices without forming the dense matrix\n\n== Description\n\nProducts with a `design_matrix` are computed directly from the factor codes and numeric variables, with the usual base R operators:\n\n== Usage\n\n```r\n#| eval: false\n# S3 method for class 'xtx_matrix'\nrowsum(x, group, reorder = TRUE, na.rm = FALSE, ...)\n\n# S4 method for signature 'xtx_matrix'\ncolSums(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)\n\n# S4 method for signature 'xtx_matrix'\ncolMeans(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)\n\n# S4 method for signature 'xtx_matrix'\nrowSums(x, na.rm = FALSE, dims = 1, ...)\n\n# S4 method for signature 'xtx_matrix'\nrowMeans(x, na.rm = FALSE, dims = 1, ...)\n\nquadratic_diagonal(x, V)\n\n# S3 method for class 'xtx_matrix'\nx %*% y\n\n# S3 method for class 'xtx_matrix'\ncrossprod(x, y = NULL, ...)\n```\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`x`], [A `design_matrix`.],\n  [`group`], [A vector or factor with one value per row, as in #link(\"https://rdrr.io/pkg/base/man/rowsum.html\")[`base::rowsum()`].],\n  [`reorder`], [As in #link(\"https://rdrr.io/pkg/base/man/rowsum.html\")[`base::rowsum()`]: if `TRUE`, the groups are sorted; otherwise they are in order of first appearance.],\n  [`na.rm, dims`], [Only the defaults are supported.],\n  [`...`], [Not used.],\n  [`V`], [A square numeric matrix with `ncol(x)` rows.],\n  [`y`], [For `%*%`, a numeric vector of length `ncol(x)` or a matrix with `ncol(x)` rows (the coefficients). For `crossprod()`, a numeric vector with one value per row or a matrix with `nrow(x)` rows (the weights), another `design_matrix` with the same rows, or `NULL` for `t(X) %*% X`.],\n)\n\n== Value\n\n`rowsum()`: a matrix with one row per group and the columns of `x`. `colSums()` and `colMeans()`: a vector with one value per column, or with `group`, a matrix with one row per observed group (sorted by default). `rowSums()`, `rowMeans()` and `quadratic_diagonal()`: a vector with one value per row (for a remote design, a column: see #link(\"design_column.typ\")[`design_column`]).\n\n== Details\n\n- `x %*% beta`: `X %*% beta`, an `nrow(x)` by `ncol(beta)` matrix.\n- `crossprod(x, w)`: `t(X) %*% w`, an `ncol(x)` by `ncol(w)` matrix.\n- `crossprod(x)` and `crossprod(x, y)` with `y` another `design_matrix` with the same rows: `t(X) %*% X` and `t(X) %*% Y`, ordinary base R matrices. Weighted crossproducts are `crossprod(x, w * x)` or `crossprod(sqrt(w) * x)`. The result can go straight to #link(\"https://rdrr.io/r/base/chol.html\")[`chol()`], #link(\"https://rdrr.io/r/base/chol2inv.html\")[`chol2inv()`], #link(\"https://rdrr.io/r/base/eigen.html\")[`eigen()`] or #link(\"https://rdrr.io/r/base/solve.html\")[`solve()`]; see also #link(\"design_qr.typ\")[`qr()`] for least squares.\n- `colSums(x, group = g)` and `colMeans(x, group = g)` summarize each design column within groups of rows. Group order, row names and missing group handling follow #link(\"https://rdrr.io/pkg/base/man/rowsum.html\")[`base::rowsum()`]. For weighted sums, use `colSums(w * x, group = g)`. For design matrices, `rowsum(x, g)` is deprecated in favor of `colSums(x, group = g)`.\n- `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for the dense matrix (without `na.rm` or `dims`).\n- `quadratic_diagonal(x, V)`: `rowSums((X %*% V) * X)`, the diagonal of `X V X'`. For a Jacobian and a coefficient covariance matrix, these are the variances of unit-level estimates.\n\nThe results agree with the same computation on the dense matrix up to floating point rounding (the order of the sums differs), with `NA` and `NaN` in the same places. Only `design %*% beta`, `crossprod(design, w)` and `crossprod(design, design)` are supported, with a design first.\n\n`beta` and `V` must be finite: the kernels skip structural zeros, so `0 * Inf` terms that the dense product would turn into `NaN` are not computed.\n\nDesigns that the kernels cannot handle (non-formula objects, terms with more than 32 variables) fall back to dense algebra.\n\n*Identical rows.* Many data sets have far fewer distinct covariate patterns than rows. The kernels can group rows whose inputs (factor codes, numeric values, scales and group) have the same bits, compute once per pattern, and expand. Row-wise results (`%*%`, `quadratic_diagonal()`) are then identical bit for bit to computing every row; `crossprod()` and grouped column summaries first sum the weights within each pattern, which changes only the rounding. The groups are found once per object and cached. The option `xtx.dedup` controls this: `\"auto\"` (default) groups when the work per row is large enough to pay for hashing it and at most half the rows are distinct, `TRUE` always groups and `FALSE` never does.\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(100), f = gl(4, 25), g = gl(2, 1, 100))\nD \u003c- design_matrix(~ x * f, d)\nX \u003c- model.matrix(~ x * f, d)\nb \u003c- rnorm(ncol(D))\nall.equal(D %*% b, X %*% b, check.attributes = FALSE)\ncrossprod(D, rep(1, 100))\ncolMeans(D, group = d$g)\ncolSums(runif(100) * D, group = d$g)\ncolMeans(D)\nquadratic_diagonal(D, diag(ncol(D)))\n```\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2955,6 +2955,35 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Fit</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2972,41 +3001,12 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../recipes/package-developers.html" aria-label="Estimators">Estimators</a></li>
 
     
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>xtx.fit</summary>
-
-
-<ul>
     
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
+<li class="calepin-website-sidebar-link"><a href="../recipes/leverage.html" aria-label="Leverage">Leverage</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/leverage.html" aria-label="Leverage">Leverage</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
+<li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
 </ul>
@@ -3155,35 +3155,37 @@ X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-21">ncol</span>(D))
 <span class="calepin-syntax-scope-21">all.equal</span>(D <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> X <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                   [,1]
 (Intercept) 100.0000000
-x             0.9851573
+x             7.7233640
 f2           25.0000000
 f3           25.0000000
 f4           25.0000000
-x:f2          1.5522891
-x:f3         -2.5575483
-x:f4          4.0089818</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)           x   f2   f3   f4        x:f2        x:f3        x:f4
-1           1 -0.01988385 0.24 0.26 0.24  0.04744790  0.01549095 -0.06814282
-2           1  0.03958700 0.26 0.24 0.26 -0.01640212 -0.06664192  0.14832246</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colSums</span>(<span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">100</span>) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)         x       f2       f3       f4      x:f2       x:f3
-1    22.31938 1.7191720 5.415890 5.783583 5.401345 1.3827116  0.7193204
-2    28.26020 0.1358777 5.985392 6.342076 7.445621 0.7471158 -2.9260351
-        x:f4
-1 -0.5999607
-2  3.4720214</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code> (Intercept)            x           f2           f3           f4         x:f2 
- 1.000000000  0.009851573  0.250000000  0.250000000  0.250000000  0.015522891 
+x:f2          3.1387740
+x:f3         -0.3589648
+x:f4         -1.4718389</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x   f2   f3   f4        x:f2        x:f3        x:f4
+1           1 0.03879948 0.24 0.26 0.24  0.10978334 -0.04226191 -0.09166674
+2           1 0.11566780 0.26 0.24 0.26 -0.04700786  0.03508261  0.06222996</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colSums</span>(<span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">100</span>) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)        x       f2       f3       f4       x:f2      x:f3
+1    25.09991 1.368334 7.009462 5.869795 6.422019  5.0302276 -2.228573
+2    23.01031 4.045035 4.151888 7.006311 4.741107 -0.6547905  0.861846
+       x:f4
+1 -3.199012
+2  1.614595</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code> (Intercept)            x           f2           f3           f4         x:f2 
+ 1.000000000  0.077233640  0.250000000  0.250000000  0.250000000  0.031387740 
         x:f3         x:f4 
--0.025575483  0.040089818</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">diag</span>(<span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  [1] 1.006744 3.019166 1.137917 1.040529 2.953889 1.419992 1.877694 2.495541
-  [9] 1.388074 1.044581 2.120759 1.156065 1.333325 1.045566 1.144854 1.907779
- [17] 2.953078 1.294306 1.725174 1.570981 1.035844 1.475065 1.059510 1.868709
- [25] 1.403076 2.160282 2.048139 2.649842 2.916914 6.948053 5.469664 2.571047
- [33] 3.666505 3.784306 4.507887 2.081617 4.826152 6.370432 2.004718 4.280407
- [41] 2.001522 2.519092 2.006130 2.001989 2.901040 3.384414 4.804516 4.798820
- [49] 3.335341 2.127531 2.000741 2.274543 4.011093 5.291067 4.487683 3.720368
- [57] 2.069756 3.503532 2.655635 2.019764 2.265346 2.055497 6.035735 2.754797
- [65] 2.958235 2.277737 5.416965 2.127852 2.226663 4.155361 3.524294 7.928766
- [73] 2.135063 2.005270 2.036575 5.039631 2.000204 7.463483 2.161510 2.146690
- [81] 2.000024 5.303396 3.924454 6.481425 2.024007 2.611605 2.000205 2.380532
- [89] 2.032345 2.842442 3.387064 2.030988 3.685281 3.723830 2.143404 3.674327
- [97] 2.476900 8.799990 3.383788 2.303986</code></pre></div>
+-0.003589648 -0.014718389</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">diag</span>(<span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  [1]  1.981857  1.925055  1.015618  1.179836  1.006622  1.506516  5.404155
+  [8]  1.732480  1.481643  1.654843  1.969192  1.012388  1.840816  1.916221
+ [15]  2.039226  1.237500  1.042037  1.000089  2.022699  1.461222  1.000089
+ [22]  1.011244  1.060614  1.054249  1.000926  4.127691  2.138117  2.051263
+ [29]  2.307018  2.051205  4.124731  4.705273  7.883113  5.902455  2.002776
+ [36]  2.188005  2.454771  3.031109  3.961700  2.138122  2.299640  2.839388
+ [43]  4.738900  2.064470  4.943106  5.586174  4.030195  4.189623 10.503185
+ [50]  2.020339  3.163575  3.326441  2.719783  2.092991  5.140569  2.053230
+ [57]  7.595006  3.027900  2.184455  2.562062  8.691730  3.534391  6.832058
+ [64]  2.137206  2.263510  5.270538  2.327324  2.188197  2.462336 10.116666
+ [71]  2.002322  2.044445  4.404783  2.049557  2.123394  2.625914  2.472333
+ [78]  2.222208  2.005514  2.516019  2.312805  2.868898  6.870452  2.269452
+ [85]  2.588990  2.506619  2.653742  2.108427  2.000210  4.850510  7.365215
+ [92]  3.321804  4.276259  2.014309 10.306114  4.286382 13.360381  3.832068
+ [99]  2.074048  5.862517</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">

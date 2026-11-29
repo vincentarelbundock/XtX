@@ -20,10 +20,10 @@ options(width = 200)
 The `xtx` package builds model matrices that are identical, bit for bit, to those returned by `stats::model.matrix()`, and computes products, sums and quadratic forms of them without forming the dense matrix. It is an extremely fast way to compute design matrices and compute standard `X'X`-style transformations, both in and out of memory.
 
 - *In or out of memory.* The same calls run on data frames, DuckDB tables and Parquet files, with the same results in memory and in the database.
-- *Speed.* Products, least squares inputs, predictions and robust variances are computed directly from the factor codes and numeric variables, which often saves an order of magnitude or more in time.
-- *Memory.* The design stores only the codes, the numeric variables and the contrast matrices, which can take much less memory than the dense matrix.
+- *Speed.* Products, least squares inputs, predictions and robust variances are computed directly from the factor codes and numeric variables, without building the dense matrix.
+- *Memory.* The design stores only the codes, the numeric variables and the contrast matrices, not the dense matrix.
 
-Use `xtx` when the model matrix is only an intermediate input to something else. When the dense matrix itself is what you need, there is no step to skip, and the gains are small. If you already have the dense matrix `X`, use it directly.
+Use `xtx` when the model matrix is only an intermediate input to something else. When the dense matrix itself is what you need, there is no step to skip. If you already have the dense matrix `X`, use it directly.
 
 = Installation
 
@@ -75,11 +75,49 @@ ggplot(times, aes(rows, ms, colour = method)) +
 ```
 ]
 
-The table covers time and memory for other tasks, on data with 200,000 rows and 119 columns, on one thread:
+Time and memory for other tasks, on data with 200,000 rows and 119 columns, on one thread (`xtx` in green, base R in grey):
 
-#bench-table("summary", code-column: false)
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 10,
+  fig-device-height: 4.5,
+  fig-alt-text: "Bar charts of the median time and the memory of five tasks for base R and xtx: predictions on new data, their standard errors, grouped weighted sums, a sparse model matrix and least squares coefficients. xtx is many times faster and uses far less memory on each.",
+)[
+```r
+library(ggplot2)
+s <- read.csv("benchmarks/results/summary.csv", check.names = FALSE)
+num <- function(x, unit) {
+    v <- as.numeric(sub("[^0-9.]+$", "", x)); u <- sub("^[0-9.]+", "", x)
+    v * c(ms = 1, s = 1e3, MB = 1, GB = 1024, KB = 1 / 1024)[u]
+}
+parts <- function(col) do.call(rbind, strsplit(s[[col]], ", "))
+long <- do.call(rbind, lapply(c("Base R", "xtx"), function(pkg) {
+    p <- parts(pkg)
+    rbind(data.frame(task = s$Task, package = pkg, measure = "Median time, ms", value = num(p[, 1]), label = p[, 1]),
+          data.frame(task = s$Task, package = pkg, measure = "Memory, MB", value = num(p[, 2]), label = p[, 2]))
+}))
+long$task <- factor(sub(" \\(vs\\. .*\\)$", "", long$task), rev(unique(sub(" \\(vs\\. .*\\)$", "", s$Task))))
+long$measure <- factor(long$measure, c("Median time, ms", "Memory, MB"))
+long$package <- factor(long$package, c("xtx", "Base R"))
+ggplot(long, aes(value, task, fill = package)) +
+    geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+    geom_text(aes(label = label), position = position_dodge(width = 0.75), hjust = -0.12, size = 3.6, colour = "grey30") +
+    facet_wrap(~ measure, scales = "free_x") +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.35)), labels = scales::label_comma()) +
+    scale_fill_manual(values = c("xtx" = "#18756d", "Base R" = "#a9a9a9"), breaks = c("Base R", "xtx")) +
+    labs(x = NULL, y = NULL, fill = NULL) +
+    theme_minimal(base_size = 14) +
+    theme(legend.position = "none",
+          panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+          panel.spacing = unit(2, "lines"), strip.text = element_text(face = "bold", hjust = 0))
+```
+]
 
-When you do need the dense matrix, `xtx` returns the identical matrix at about the same speed on one thread and about twice as fast on four threads, but it takes the same memory. The #link("operations.html")[Operations] page and the #link("fit/fixed_effects.html")[fixed effects benchmark] give the details.
+Base R uses `lm()`, `predict()`, `Matrix::sparse.model.matrix()` and `rowsum()` on the dense model matrix.
+
+When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page and the #link("fit/fixed_effects.html")[fixed effects benchmark] give the details.
 
 = Guarantees
 

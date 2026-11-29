@@ -6,7 +6,7 @@
 
 #import "/benchmarks/bench.typ": bench-code
 #import "/benchmarks/fixed_effects/structure.typ": dgp-figure
-#import "solver_diagrams.typ": solver-diagram
+#import "fit_diagrams.typ": solver-diagram
 
 #calepin.setup(echo: false, eval: true, results: "verbatim", warning: false, message: false)
 
@@ -116,7 +116,7 @@ See #link("../reference-fit/lm_xtx.html")[`lm_xtx()`] for the options (clustered
 
 = Benchmark
 
-How fast is `lm_xtx()` with fixed effects, compared with the other R packages that fit linear models with high-dimensional fixed effects? This page replicates the fixed-effects OLS benchmark of #link("https://github.com/py-econometrics/pyfixest")[pyfixest], itself adapted from Kyle Butts' #link("https://github.com/kylebutts/fixest_benchmarks")[fixest_benchmarks], for R packages only.
+This page times `lm_xtx()` with fixed effects against other R packages that fit linear models with high-dimensional fixed effects. It replicates the fixed-effects OLS benchmark of #link("https://github.com/py-econometrics/pyfixest")[pyfixest], itself adapted from Kyle Butts' #link("https://github.com/kylebutts/fixest_benchmarks")[fixest_benchmarks], for R packages only.
 
 #calepin.chunk(echo: false, results: "typst")[
 ```r
@@ -234,8 +234,6 @@ The benchmark compares three functions, in memory and on a DuckDB database:
 
 + #link("https://lrberge.github.io/fixest/reference/feols.html")[`fixest::feols()`] (in memory) and #link("https://grantmcdermott.com/dbreg/man/dbreg.html")[`dbreg::dbreg()`] (DuckDB) demean the data by alternating projections: they subtract the means of each fixed effect in turn from the outcome and from every regressor, sweeping over the rows until nothing changes, then run least squares on the demeaned data. The number of sweeps depends on how individuals are matched with groups: one on a balanced panel, a few with random matching, many with round robin.
 + #link("../reference-fit/lm_xtx.html")[`xtx.fit::lm_xtx()`] (in memory and DuckDB) never demeans. A fixed number of passes over the rows computes sums (cross-products of the regressors, their sums within each level, and counts of the levels that occur together), then a linear system over the levels of the fixed effects is solved: the largest fixed effect is eliminated exactly, the others by a direct factorization (few levels) or by conjugate gradients, whichever costs less. `options(xtx.fe_precond = "jacobi")` or `"ichol"` forces a preconditioner, and `xtx.fe_form_max` sets when the reduced system is formed (`0` never, `Inf` always).
-
-The time of the first grows with the number of sweeps, so with the data generating process; the time of the second depends on it much less.
 
 The #link("#solver")[Solver] section follows the fit of `xtx.fit` step by step.
 

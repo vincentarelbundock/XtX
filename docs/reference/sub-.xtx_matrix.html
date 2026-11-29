@@ -2838,7 +2838,7 @@ html:not([data-theme]) {
     <script src="../pagefind/pagefind-component-ui.js" type="module"></script>
 
 
-<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Select rows of a design matrix\")\n#metadata((\n  title: \"[.xtx_matrix\",\n  pagetitle: \"Select rows of a design matrix — [.xtx_matrix\",\n  aliases: (\"[.xtx_matrix\",),\n  \"source-files\": (\"R/subset.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Select rows of a design matrix\n\n== Description\n\n`x[i, ]` keeps the rows `i` of a design matrix, without forming the dense matrix: the factor codes and numeric variables of the selected rows are copied, and every product and summary works on the result as on any other design\\. For a design built by applying a plan to `newdata`, `design_matrix(plan, newdata)[i, ]` is identical to `design_matrix(plan, newdata[i, ])`, row names included, in the strict sense described in #link(\"design_matrix.typ\")[`design_matrix()`]\\. Scaled rows and combinations of two designs keep their scales for the selected rows\\.\n\n== Usage\n\n```r\n#| eval: false\n# S3 method for class 'xtx_matrix'\nx[i, j, ..., drop = FALSE]\n```\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`x`], [A `design_matrix`\\.],\n  [`i`], [Rows to keep\\.],\n  [`j`], [Not supported: columns cannot be selected\\.],\n  [`...`], [Not used\\.],\n  [`drop`], [Ignored: the result is always a design matrix\\.],\n)\n\n== Value\n\nA `design_matrix` with `length(i)` rows \\(or the number selected\\)\\.\n\n== Details\n\nOnly rows can be selected\\. `i` can be positive integers \\(repeats allowed\\), negative integers or a logical vector, as for a matrix; missing values are not allowed\\.\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(6), f = gl(3, 2))\nD \u003c- design_matrix(~ x * f, d)\nas.matrix(D[c(2, 5), ])\n```\n"</script>
+<script id="calepin-website-source-data" type="application/json">"#import \"/.calepin/calepin.typ\" as calepin\n#show: calepin.document\n\n#set document(title: \"Select rows of a design matrix\")\n#metadata((\n  title: \"[.xtx_matrix\",\n  pagetitle: \"Select rows of a design matrix — [.xtx_matrix\",\n  aliases: (\"[.xtx_matrix\",),\n  \"source-files\": (\"R/subset.R\",),\n)) \u003cwebsite-metadata\u003e\n\n#calepin.setup(echo: true, eval: true, results: \"verbatim\", warning: false, message: false)\n\n#calepin.chunk(echo: false, results: \"hide\")[\n```r\nlibrary(xtx)\n```\n]\n\n= Select rows of a design matrix\n\n== Description\n\n`x[i, ]` keeps the rows `i` of a design matrix, without forming the dense matrix: the factor codes and numeric variables of the selected rows are copied, and every product and summary works on the result as on any other design. For a design built by applying a plan to `newdata`, `design_matrix(plan, newdata)[i, ]` is identical to `design_matrix(plan, newdata[i, ])`, row names included, in the strict sense described in #link(\"design_matrix.typ\")[`design_matrix()`]. Scaled rows and combinations of two designs keep their scales for the selected rows.\n\n== Usage\n\n```r\n#| eval: false\n# S3 method for class 'xtx_matrix'\nx[i, j, ..., drop = FALSE]\n```\n\n== Arguments\n\n#table(\n  columns: 2,\n  table.header([Argument], [Description]),\n  [`x`], [A `design_matrix`.],\n  [`i`], [Rows to keep.],\n  [`j`], [Not supported: columns cannot be selected.],\n  [`...`], [Not used.],\n  [`drop`], [Ignored: the result is always a design matrix.],\n)\n\n== Value\n\nA `design_matrix` with `length(i)` rows (or the number selected).\n\n== Details\n\nOnly rows can be selected. `i` can be positive integers (repeats allowed), negative integers or a logical vector, as for a matrix; missing values are not allowed.\n\n== Examples\n\n```r\nd \u003c- data.frame(x = rnorm(6), f = gl(3, 2))\nD \u003c- design_matrix(~ x * f, d)\nas.matrix(D[c(2, 5), ])\n```\n"</script>
 </head><body>
 
     <header class="calepin-website-topbar calepin-site-topbar">
@@ -2955,6 +2955,35 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Fit</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2972,41 +3001,12 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../recipes/package-developers.html" aria-label="Estimators">Estimators</a></li>
 
     
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>xtx.fit</summary>
-
-
-<ul>
     
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
+<li class="calepin-website-sidebar-link"><a href="../recipes/leverage.html" aria-label="Leverage">Leverage</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/leverage.html" aria-label="Leverage">Leverage</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
+<li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
 </ul>
@@ -3132,9 +3132,9 @@ x[i<span class="calepin-syntax-scope-26">,</span> j<span class="calepin-syntax-s
 </code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>A <code>design_matrix</code>.</td></tr><tr><td><code>i</code></td><td>Rows to keep.</td></tr><tr><td><code>j</code></td><td>Not supported: columns cannot be selected.</td></tr><tr><td><code>...</code></td><td>Not used.</td></tr><tr><td><code>drop</code></td><td>Ignored: the result is always a design matrix.</td></tr></tbody></table><h3 id="value">Value</h3><p>A <code>design_matrix</code> with <code>length(i)</code> rows (or the number selected).</p><h3 id="details">Details</h3><p>Only rows can be selected. <code>i</code> can be positive integers (repeats allowed), negative integers or a logical vector, as for a matrix; missing values are not allowed.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">6</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 <span class="calepin-syntax-scope-21">as.matrix</span>(D[<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)<span class="calepin-syntax-scope-26">,</span> ])
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x f2 f3 x:f2      x:f3
-2           1  0.3659254  0  0    0  0.000000
-5           1 -1.4949328  0  1    0 -1.494933
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x f2 f3 x:f2     x:f3
+2           1 0.05231378  0  0    0 0.000000
+5           1 1.08060588  0  1    0 1.080606
 attr(,"assign")
 [1] 0 1 2 2 3 3
 attr(,"contrasts")
