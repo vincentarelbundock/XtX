@@ -85,7 +85,7 @@ The recipes show more on a database: #link("recipes/algebra.html#duckdb-and-parq
 
 = Larger data
 
-A Parquet file with 100 million rows (10 million individuals over 10 years), written by DuckDB itself, so that R never holds the data:
+A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year.
 
 ```r
 library(tictoc)
@@ -100,7 +100,7 @@ invisible(DBI::dbExecute(con, paste0("
 DBI::dbDisconnect(con)
 ```
 
-A linear model, and the same model with fixed effects for the 10 million individuals and the 10 years:
+A linear model on the 100 million rows, and the same model with individual and year fixed effects:
 
 ```r
 tic("lm_xtx()")
