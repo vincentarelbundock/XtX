@@ -298,8 +298,21 @@ xtx_p_center <- function(x, moments = NULL) {
     sums <- if (is.function(moments)) xtx_center_sums(x$setup, moments(), nrow(x))
     ctr <- xtx_center_memory(mt, mf, x$contrasts, sums, cache = attr(x$setup, "xtx_shared"))
     if (is.null(ctr)) return(NULL)
-    ## (the columns as stored, as T was found: design.matrix#r6g7)
-    attr(mf, "terms") <- mt
-    for (nm in names(ctr$shift)) mf[[nm]] <- mf[[nm]] - ctr$shift[[nm]]
-    list(x = design_matrix(mt, mf, contrasts.arg = x$contrasts), T = ctr$T)
+    ## The centered design: x with its shifted variables replaced (the columns
+    ## as stored, as T was found: design.matrix#r6g7), which shares the
+    ## set-up of x. It is kept in the cache of x for the same shift: a fit of
+    ## a generalized linear model decides the shift from the rows, not the
+    ## weights, so every step of its iterations (and every refit of x with
+    ## other weights, as in a bootstrap) finds it there. Kept with the
+    ## variables it was made from, and used only for those (a design's
+    ## variables never change; this guards against a copy of x whose
+    ## variables were changed by hand, which would share its cache).
+    hit <- if (is.environment(x$cache)) x$cache$centered
+    if (!is.null(hit) && identical(hit$shift, ctr$shift) && identical(hit$vars, mf))
+        return(list(x = hit$x, T = ctr$T))
+    vals <- lapply(names(ctr$shift), function(nm) mf[[nm]] - ctr$shift[[nm]])
+    names(vals) <- names(ctr$shift)
+    xc <- design_replace(x, vals)
+    if (is.environment(x$cache)) x$cache$centered <- list(shift = ctr$shift, vars = mf, x = xc)
+    list(x = xc, T = ctr$T)
 }

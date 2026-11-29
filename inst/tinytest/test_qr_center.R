@@ -230,3 +230,22 @@ expect_true(max(abs(X %*% c2$T - as.matrix(c2$x))) < 1e-9 * max(abs(X)))
 # its constants are those of the expansion of products of shifts
 K <- shared$center_closed[[1L]]$K
 expect_true(all(K %in% c(-1, 0, 1)))
+
+# The centered design is kept in the cache of the design for the same shift
+# (the steps of a GLM, refits with other weights), shares its set-up, and is
+# made again for a copy whose variables were changed by hand (which shares
+# the cache of the original).
+dc <- data.frame(y = rnorm(100), x = rnorm(100, 30, 2), f = gl(4, 25))
+Dc <- design_matrix(y ~ x * f, dc)
+c1 <- design_center(Dc)
+c2 <- design_center(Dc)
+expect_identical(c1$x, c2$x)
+expect_identical(attr(c1$x$setup, "xtx_shared"), attr(Dc$setup, "xtx_shared"))
+expect_true(max(abs(as.matrix(Dc) %*% c1$T - as.matrix(c1$x))) < 1e-9 * max(abs(as.matrix(Dc))))
+Gc <- crossprod(Dc)
+D2 <- Dc
+D2$vars$x <- D2$vars$x + 5
+c3 <- design_center(D2, moments = function() Gc)
+expect_identical(c3$shift, c1$shift)
+expect_true(max(abs(as.matrix(D2) %*% c3$T - as.matrix(c3$x))) < 1e-9 * max(abs(as.matrix(D2))))
+expect_false(isTRUE(all.equal(as.matrix(c3$x), as.matrix(c1$x))))
