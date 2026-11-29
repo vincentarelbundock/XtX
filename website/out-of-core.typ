@@ -83,6 +83,37 @@ DBI::dbDisconnect(con)
 
 The recipes show more on a database: #link("recipes/algebra.html#duckdb-and-parquet")[designs, algebra and columns], #link("fit/lm_xtx.html#on-a-database")[linear models], #link("fit/glm_xtx.html#on-a-database")[generalized linear models] and #link("recipes/standard_errors.html#on-a-database")[robust standard errors].
 
+= Larger data
+
+A Parquet file with 100 million rows (10 million individuals over 10 years), written by DuckDB itself, so that R never holds the data:
+
+```r
+library(tictoc)
+pq <- file.path(tempdir(), "big.parquet")
+con <- DBI::dbConnect(duckdb::duckdb())
+invisible(DBI::dbExecute(con, paste0("
+  COPY (
+    SELECT *, 1 + x1 + 2 * x2 - x3 + (id % 13) / 10 + year / 10 + random() - 0.5 AS y
+    FROM (SELECT i // 10 AS id, i % 10 AS year, random() AS x1, random() AS x2, random() AS x3
+          FROM range(100000000) t(i))
+  ) TO '", pq, "' (FORMAT PARQUET)")))
+DBI::dbDisconnect(con)
+```
+
+A linear model, and the same model with fixed effects for the 10 million individuals and the 10 years:
+
+```r
+tic("lm_xtx()")
+fit <- lm_xtx(y ~ x1 + x2 + x3, pq)
+toc()
+
+tic("lm_xtx(), fixed effects")
+fit_fe <- lm_xtx(y ~ x1 + x2 + x3 | id + year, pq)
+toc()
+
+coef(fit_fe)
+```
+
 = Differences
 
 - `model.frame()` is not available for a remote fit, and `model` is ignored: the data stay in the database (`fit$data$design` is the remote design of the fit).
