@@ -85,34 +85,91 @@ The recipes show more on a database: #link("recipes/algebra.html#duckdb-and-parq
 
 = Larger data
 
-A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year.
+A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process, so that its memory does not count in the measurements below.
 
 ```r
 library(tictoc)
 pq <- file.path(tempdir(), "big.parquet")
-con <- DBI::dbConnect(duckdb::duckdb())
-invisible(DBI::dbExecute(con, paste0("
-  COPY (
-    SELECT *, 1 + x1 + 2 * x2 - x3 + (id % 13) / 10 + year / 10 + random() - 0.5 AS y
-    FROM (SELECT i // 10 AS id, i % 10 AS year, random() AS x1, random() AS x2, random() AS x3
-          FROM range(100000000) t(i))
-  ) TO '", pq, "' (FORMAT PARQUET)")))
-DBI::dbDisconnect(con)
+callr::r(function(pq) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    DBI::dbExecute(con, paste0("
+      COPY (
+        SELECT *, 1 + x1 + 2 * x2 - x3 + (id % 13) / 10 + year / 10 + random() - 0.5 AS y
+        FROM (SELECT i // 10 AS id, i % 10 AS year, random() AS x1, random() AS x2, random() AS x3
+              FROM range(100000000) t(i))
+      ) TO '", pq, "' (FORMAT PARQUET)"))
+    DBI::dbDisconnect(con)
+}, list(pq))
 ```
 
-A linear model on the 100 million rows, and the same model with individual and year fixed effects:
+A linear model on the 100 million rows is one pass over the file, which keeps only a few sums:
 
 ```r
 tic("lm_xtx()")
 fit <- lm_xtx(y ~ x1 + x2 + x3, pq)
 toc()
+```
 
+With individual and year fixed effects, the fit takes more time and memory, because it estimates one effect per individual: DuckDB groups the 100 million rows by individual into a table of 10 million rows of sums, the effects of the individuals are eliminated from those sums, and the fit makes a second pass over the rows to refine the coefficients from the residuals.
+
+```r
 tic("lm_xtx(), fixed effects")
 fit_fe <- lm_xtx(y ~ x1 + x2 + x3 | id + year, pq)
 toc()
 
 coef(fit_fe)
 ```
+
+#calepin.chunk(echo: false, results: "hide")[
+```r
+# peak memory of a fresh R process (R and DuckDB) during each fit, from
+# /proc on Linux: a fit run after another in the same process would reuse
+# memory that the allocator kept, so each runs on its own
+peak <- function(task) callr::r(function(task, pq) {
+    suppressMessages(library(xtx.fit))
+    mb <- function(key) as.numeric(gsub("[^0-9]", "", grep(key, readLines("/proc/self/status"), value = TRUE))) / 1024
+    start <- mb("VmRSS")
+    f <- y ~ x1 + x2 + x3
+    sql <- paste0("SELECT * FROM read_parquet('", pq, "')")
+    if (task == "lm") lm_xtx(f, pq)
+    if (task == "fe") lm_xtx(update(f, . ~ . | id + year), pq)
+    if (task == "cap") {
+        con <- DBI::dbConnect(duckdb::duckdb(config = list(memory_limit = "2GB")))
+        lm_xtx(update(f, . ~ . | id + year), con, sql = sql)
+    }
+    mb("VmHWM") - start
+}, list(task, pq))
+mem <- list(lm = peak("lm"), fe = peak("fe"), cap = peak("cap"))
+```
+]
+
+#calepin.chunk(echo: false, results: "typst")[
+```r
+gb <- function(mb) if (mb >= 1024) sprintf("%.1f GB", mb / 1024) else sprintf("%s MB", format(round(mb), big.mark = ","))
+cat(sprintf("Run on its own, each fit raised the memory of the R process (R and DuckDB) by %s at its peak for the linear model, and by %s with fixed effects.\n",
+            gb(mem$lm), gb(mem$fe)))
+```
+]
+
+DuckDB may use up to 80% of the RAM by default, and with fixed effects it uses it to group the rows by individual. On a small or busy machine, cap it with `memory_limit` on the connection: DuckDB then spills to a folder in R's temporary directory, which needs free disk space (`temp_directory` chooses another), and the fit takes longer.
+
+```r
+con <- DBI::dbConnect(duckdb::duckdb(config = list(memory_limit = "2GB")))
+tic("lm_xtx(), fixed effects, memory_limit = 2GB")
+fit_cap <- lm_xtx(y ~ x1 + x2 + x3 | id + year, con,
+                  sql = paste0("SELECT * FROM read_parquet('", pq, "')"))
+toc()
+DBI::dbDisconnect(con)
+all.equal(coef(fit_cap), coef(fit_fe))
+```
+
+#calepin.chunk(echo: false, results: "typst")[
+```r
+cat(sprintf("With the cap, the fit raised the memory of the R process by %s at its peak.\n", gb(mem$cap)))
+```
+]
+
+When the data fit comfortably in memory, a data frame is faster: an in-memory fit needs room for the data and a few times their size. Out-of-core data are for files larger than memory, or for when memory must stay bounded. The #link("fit/fixed_effects.html#at-scale")[fixed effects benchmark] compares the two at 10 and 50 million rows.
 
 = Differences
 
