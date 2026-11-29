@@ -130,12 +130,9 @@ bar_chart("From a data frame")
 
 = Notes
 
-- For `crossprod(D)`, the design matrix adds up the products of each row's non-zero entries; base R computes all `p^2 / 2` products of each dense row.
-- For `quadratic_diagonal()`, base R builds an `n` by `p` intermediate; the kernel works on the non-zero entries of each row.
-- `as.matrix(design_matrix())` returns the same matrix as `model.matrix()`, bit for bit ("Build the matrix").
-- A design can also be built on a DuckDB table or on Parquet files: see #link("out-of-core.html")[Out-of-core data].
-
-Examples and benchmarks of threads, reuse on new data, sparse matrices and repeated rows are in the #link("recipes/algebra.html")[Algebra recipes].
+- `as.matrix(design_matrix())` returns the same matrix as `model.matrix()`, bit for bit.
+- The same code runs on a DuckDB table or on Parquet files: see #link("out-of-core.html")[Out-of-core data].
+- Everything here runs on one thread. `xtx` can use several, with `options(xtx.threads = )`, for further speedups: see #link("recipes/algebra.html#threads")[Threads].
 
 = Code
 
