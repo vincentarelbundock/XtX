@@ -1,3 +1,5 @@
-"expression","min","median","mem_alloc"
-"lm()"," 1.17s"," 1.18s","411.2MB"
-"lm_xtx()","27.09ms","36.38ms"," 64.2MB"
+"model","expression","min","median","mem_alloc"
+"Factors (119 columns)","lm()"," 1.18s"," 1.19s","411.2MB"
+"Factors (119 columns)","lm_xtx()","21.6ms","25.69ms"," 55.4MB"
+"10 numeric predictors","lm()","29.7ms","29.9ms","116.4MB"
+"10 numeric predictors","lm_xtx()","33.6ms","33.9ms"," 96.5MB"

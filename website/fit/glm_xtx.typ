@@ -38,9 +38,23 @@ The families are those of `stats` (binomial, Poisson, Gaussian, Gamma, inverse G
 
 = Benchmark
 
-`glm()` and `glm_xtx()`, a logistic regression on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup].
+`glm()` and `glm_xtx()`, a logistic regression on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for two models: the model with factors of the setup (119 columns, mostly dummies) and ten numeric predictors (11 columns). `glm_xtx()` computes the weighted cross-product at each iteration from sums over rows instead of a QR decomposition of the weighted matrix, which pays most with many columns.
 
-#bench("glm")
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 10,
+  fig-device-height: 5,
+  fig-alt-text: "Bar chart of the median time in milliseconds of glm() and glm_xtx(), in two panels: a model with factors (119 columns) and a model with ten numeric predictors.",
+)[
+```r
+source(file.path("..", "benchmarks", "fit_chart.R"))
+fit_chart("glm")
+```
+]
+
+#bench-code("glm")
 
 = Algorithm
 

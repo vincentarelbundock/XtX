@@ -84,6 +84,9 @@ fits <- c(lm = "lm()", glm = "glm(, binomial)", predict = "predict(fit, newdata)
           predict_se = "predict(, se.fit = TRUE)", leverage = "hatvalues()")
 res <- rbind(res, do.call(rbind, lapply(names(fits), function(f) {
     r <- read.csv(file.path("benchmarks", "results", paste0(f, ".csv")), colClasses = "character")
+    # (lm.csv and glm.csv have a second model, ten numeric predictors: the
+    # model with factors here)
+    if (!is.null(r$model)) r <- r[r$model == r$model[1L], ]
     data.frame(operation = fits[[f]], ms = ms(r$median[c(1, nrow(r))]),
                package = c("Base R, dense matrix", "xtx, design matrix"), start = starts[3])
 })))

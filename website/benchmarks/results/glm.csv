@@ -1,3 +1,5 @@
-"expression","min","median","mem_alloc"
-"glm()","  5.92s","  6s","  2.34GB"
-"glm_xtx()","119.81ms","161ms","233.05MB"
+"model","expression","min","median","mem_alloc"
+"Factors (119 columns)","glm()","  5.99s","  6.05s","  2.34GB"
+"Factors (119 columns)","glm_xtx()","113.23ms","134.24ms","224.66MB"
+"10 numeric predictors","glm()","784ms","800ms","  2.4GB"
+"10 numeric predictors","glm_xtx()","467ms","470ms","721.1MB"
