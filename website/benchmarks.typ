@@ -15,7 +15,7 @@ This page times six common operations twice: once with base R, which builds the 
 Every operation starts from the formula and the data frame: the matrix is built and then used once, as when predicting on a new batch of data. For the model with factors, the chart also times predictions on new data, their standard errors and leverage from a fitted `lm()`, against the same quantities computed on the design matrix. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better.
 
 #calepin.elements.callout(kind: "tip", title: [Model fits])[
-The benchmarks of model fitting, against base R and other packages, have their own pages: #link("fit/lm_xtx.html#benchmark")[linear models] (`lm_xtx()`, with #link("fit/lm_xtx.html#least-squares")[least squares] on designs from 5 to 100 columns), #link("fit/glm_xtx.html#benchmark")[generalized linear models] (`glm_xtx()`) and #link("fit/fixed_effects.html#benchmark")[fixed effects].
+The benchmarks of model fitting, against base R and other packages, have their own pages: #link("fit/lm_xtx.html#benchmark")[linear models], #link("fit/glm_xtx.html#benchmark")[generalized linear models] and #link("fit/fixed_effects.html#benchmark")[fixed effects].
 ]
 
 #calepin.chunk(echo: false, results: "hide")[
@@ -136,10 +136,6 @@ bar_chart("From a data frame")
 - A design can also be built on a DuckDB table or on Parquet files: see #link("out-of-core.html")[Out-of-core data].
 
 Examples and benchmarks of threads, reuse on new data, sparse matrices and repeated rows are in the #link("recipes/algebra.html")[Algebra recipes].
-
-= More benchmarks
-
-Model fits: #link("fit/lm_xtx.html#benchmark")[linear models], #link("fit/glm_xtx.html#benchmark")[generalized linear models] and #link("fit/fixed_effects.html#benchmark")[fixed effects]. The recipes time #link("recipes/prediction.html")[predictions], #link("recipes/leverage.html")[leverage] and #link("recipes/standard_errors.html")[standard errors].
 
 = Setup
 
