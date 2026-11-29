@@ -315,32 +315,50 @@ xtx_center_sample <- function(D) {
                    error = function(e) NULL)
     if (is.null(mf) || !nrow(mf)) return(NULL)
     if (D$p > 2000L) return(NULL)
-    xtx_center_shift(mf, mf, function(fr) xtx_frame_design(D, fr), D$p)
+    xtx_center_shift(xtx_center_means(mf), mf, function(fr) xtx_frame_design(D, fr), D$p)
 }
 
-## The shift of the numeric variables of a model frame whose mean (in the
-## rows of `stats_frame`) is large compared with their spread, and T with
-## X(shifted) = X T unit upper triangular, checked on prototype rows drawn
-## from `proto_frame` (levels and logical values at random, numeric values
-## near zero, which keeps the prototype design well conditioned), the
-## designs built by build(frame) with p columns: list(shift, T), or NULL.
-## The columns of the frames are taken as stored (I(x^2), log(x): columns,
-## shifted on their own when far from zero), in the prototypes as in the
-## shifted design (xtx_shifted() remotely, xtx_p_center() in memory).
-## (For remote designs, xtx_center(); in memory, xtx_center_memory().)
-xtx_center_shift <- function(stats_frame, proto_frame, build, p) {
-    tt <- attr(stats_frame, "terms")
+## The numeric variables `vars` of a model frame (its "terms": but the
+## response) and, for those whose mean, in the rows `idx` (NULL: all), is
+## large compared with their spread, that mean: list(num, shift (named by
+## variable)), or NULL when no variable is to be shifted. One variable at
+## a time, on its sampled values: no frame of the sample is formed
+## (subsetting a data frame copies every column and checks its row names,
+## which took more time than the least squares of a small design).
+xtx_center_means <- function(frame, idx = NULL, vars = names(frame)) {
+    tt <- attr(frame, "terms")
     resp <- if (!is.null(tt) && attr(tt, "response") > 0L) xtx_terms_vars(tt)$names[attr(tt, "response")]
-    cand <- setdiff(names(stats_frame), resp)
-    num <- cand[vapply(cand, function(nm) identical(stats::.MFclass(stats_frame[[nm]]), "numeric"), NA)]
-    if (!length(num)) return(NULL)
-    mu <- vapply(num, function(nm) mean(stats_frame[[nm]]), 0)
-    sdv <- vapply(num, function(nm) stats::sd(stats_frame[[nm]]), 0)
-    sdv[!is.finite(sdv)] <- 0
-    ## only variables whose mean is large compared with their spread
-    big <- is.finite(mu) & abs(mu) > sdv
-    if (!any(big)) return(NULL)
-    shift <- mu[big]
+    num <- character(0)
+    shift <- numeric(0)
+    for (nm in setdiff(vars, resp)) {
+        v <- frame[[nm]]
+        if (!identical(stats::.MFclass(v), "numeric")) next
+        num <- c(num, nm)
+        if (!is.null(idx)) v <- v[idx]
+        mu <- mean(v)
+        sdv <- stats::sd(v)
+        if (!is.finite(sdv)) sdv <- 0
+        ## only variables whose mean is large compared with their spread
+        if (is.finite(mu) && abs(mu) > sdv) shift[[nm]] <- mu
+    }
+    if (length(shift)) list(num = num, shift = shift)
+}
+
+## T with X(shifted) = X T unit upper triangular, for the shift of the
+## numeric variables of a model frame (`means`: xtx_center_means(), or
+## NULL), checked on prototype rows drawn from `proto_frame` (levels and
+## logical values at random, numeric values near zero, which keeps the
+## prototype design well conditioned), the designs built by build(frame)
+## with p columns: list(shift, T), or NULL. The columns of the frames are
+## taken as stored (I(x^2), log(x): columns, shifted on their own when far
+## from zero), in the prototypes as in the shifted design (xtx_shifted()
+## remotely, xtx_p_center() in memory).
+## (For remote designs, xtx_center(); in memory, xtx_center_memory().)
+xtx_center_shift <- function(means, proto_frame, build, p) {
+    if (is.null(means)) return(NULL)
+    tt <- attr(proto_frame, "terms")
+    num <- means$num
+    shift <- means$shift
     m <- max(4L * p, 200L)
     proto <- proto_frame[sample.int(nrow(proto_frame), m, replace = TRUE), , drop = FALSE]
     for (nm in names(proto)) {
@@ -431,17 +449,21 @@ xtx_center_memory <- function(mt, mf, contrasts) {
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
     if (attr(mt, "intercept") == 0L) return(NULL)
     ## the decision and the shift from a systematic sample of rows (any
-    ## shift is exact; a shift near the mean keeps the sums accurate)
+    ## shift is exact; a shift near the mean keeps the sums accurate): 1e5
+    ## evenly spaced rows, each position rounded to the nearest row (they
+    ## are distinct, their step exceeding one, and none is halfway between
+    ## two rows: its fractional part is a multiple of 1 / 99999)
     tv <- xtx_terms_vars(mt)$names
     nr <- nrow(mf)
-    idx <- if (nr > 1e5) unique(round(seq(1, nr, length.out = 1e5))) else seq_len(nr)
-    st <- mf[idx, intersect(tv, names(mf)), drop = FALSE]
-    attr(st, "terms") <- mt
+    attr(mf, "terms") <- mt
+    idx <- if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5)
+    means <- xtx_center_means(mf, idx, intersect(tv, names(mf)))
+    if (is.null(means)) return(NULL)
     m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
     attr(m0, "terms") <- mt
     p <- tryCatch(ncol(design_matrix(mt, m0, contrasts.arg = contrasts)), error = function(e) NA)
     if (is.na(p) || p > 2000L) return(NULL)
-    xtx_center_shift(st, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p)
+    xtx_center_shift(means, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p)
 }
 
 ## The in-memory design of a model frame of the plan's terms.
@@ -625,7 +647,8 @@ xtx_qr_y <- function(y, rows, what = "y") {
         stop(sprintf("`%s` must be numeric.", what), call. = FALSE)
     if (nrow(Y) != rows)
         stop(sprintf("`%s` must have %d rows.", what, rows), call. = FALSE)
-    if (!all(is.finite(Y)))
+    ## (in C, without the logical vector of is.finite())
+    if (!xtx_all_finite(Y))
         stop(sprintf("`%s` must be finite.", what), call. = FALSE)
     storage.mode(Y) <- "double"
     list(Y = unname(Y), vec = vec,

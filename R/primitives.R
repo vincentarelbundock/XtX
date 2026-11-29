@@ -133,6 +133,9 @@
 ##   xtx_p_mult(x, B)           X B (B a p-vector or p x k matrix) as a column
 ##                            (in memory a vector for a vector B; remotely
 ##                            a node, see above)
+##   xtx_p_columns(x, cols)     the columns `cols` of X as a column (in memory
+##                            a matrix; remotely a node, each column the
+##                            expression of its term)
 ##   xtx_p_quad(x, V)           rowSums((X V) * X), V p x p symmetric positive
 ##                            semi-definite, as a column (remotely nodes)
 ##   xtx_design_with(x, cols)   the design with the nodes of the columns of a
@@ -1066,7 +1069,7 @@ xtx_p_crosstab <- function(a, b, w = NULL) {
 ## (remotely a node: the SQL of the product over the rows of the design, its
 ## scale included, is written now and rendered by each read that names the
 ## column; nothing is created in the database)
-xtx_p_mult <- function(x, B) {
+xtx_p_mult <- function(x, B, select = FALSE) {
     if (!inherits(x, "xtx_remote")) return(if (is.matrix(B)) x %*% B else drop(x %*% B))
     B <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
     checkmate::assert_matrix(B, mode = "numeric", nrows = x$p, any.missing = FALSE, .var.name = "beta")
@@ -1074,11 +1077,24 @@ xtx_p_mult <- function(x, B) {
     storage.mode(B) <- "double"
     stem <- xtx_node_stem("p")
     nm <- paste0(stem, "_", seq_len(ncol(B)))
-    pr <- xtx_sql_predict(x, B)
+    pr <- xtx_sql_predict(x, B, select)
     preds <- if (is.null(x$scale)) pr$preds else sprintf("(%s) * (%s)", pr$preds, x$scale)
     node <- xtx_node("mult", stem, nm, xtx_frame_nodes(x), sprintf("%s AS %s", preds, xtx_qi(x, nm)), pr$joins,
                      ref = list(design = x$id, B = B, scale = x$scale))
     xtx_column(xtx_frame_add(xtx_remote_unscaled(x), node), sprintf("s.%s", xtx_qi(x, nm)))
+}
+
+## The columns `cols` of a design as a column: in memory those of the dense
+## matrix; remotely the node of the product with the unit vectors of
+## `cols`, each column written as the expression of its own term
+## (xtx_sql_predict() with `select`). As a product, a column would add
+## every other term of the design times zero: with p numeric variables, p
+## products and sums per column and row, in each scan that reads it (half
+## the time of the grouped sums of ten numeric columns over 1e6 rows in
+## DuckDB), and NaN at the rows where another variable is infinite.
+xtx_p_columns <- function(x, cols) {
+    if (!inherits(x, "xtx_remote")) return(as.matrix(x)[, cols, drop = FALSE])
+    xtx_p_mult(x, diag(1, ncol(x))[, cols, drop = FALSE], select = TRUE)
 }
 
 xtx_p_quad <- function(x, V) {
@@ -1440,9 +1456,19 @@ xtx_p_crosstab_codes <- function(a, b, w = NULL) {
 }
 
 ## A crosstab from the kernels (compressed columns list(p, i, x)) as an
-## nr x nc dgCMatrix.
+## nr x nc dgCMatrix. The slots of an empty matrix are set: the kernels
+## give valid columns (rows in order, no duplicates), and new() with slots
+## runs the initialize and validity methods of Matrix, 0.18 ms per matrix
+## (three crosstabs: a tenth of a fit with three fixed effects on 1,000
+## rows) against 0.01 ms.
 xtx_ct_matrix <- function(ct, nr, nc) {
-    methods::new("dgCMatrix", i = ct[[2L]], p = ct[[1L]], x = ct[[3L]], Dim = c(as.integer(nr), as.integer(nc)))
+    if (is.null(the$dgCMatrix)) the$dgCMatrix <- methods::new("dgCMatrix")
+    M <- the$dgCMatrix
+    M@i <- ct[[2L]]
+    M@p <- ct[[1L]]
+    M@x <- ct[[3L]]
+    M@Dim <- c(as.integer(nr), as.integer(nc))
+    M
 }
 
 ## Column sums of a design within several coded groups at once:
@@ -1784,7 +1810,7 @@ xtx_p_materialize <- function(x, cols = NULL) {
 finite_rows <- function(x) {
     ## a remote design: a logical column (every entry of the row finite)
     if (inherits(x, "xtx_remote")) {
-        P <- xtx_p_mult(x, diag(1, ncol(x)))
+        P <- xtx_p_columns(x, seq_len(ncol(x)))
         return(xtx_column(unclass(P)$frame,
                         paste(sprintf("COALESCE(isfinite(%s), FALSE)", unclass(P)$sql), collapse = " AND ")))
     }

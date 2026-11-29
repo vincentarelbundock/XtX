@@ -140,7 +140,14 @@ xtx_c_key <- function(x, vars, data = NULL) {
     d <- if (is.null(data)) x$vars else data
     miss <- setdiff(vars, names(d))
     if (length(miss)) stop(sprintf("No variable `%s` in the data.", miss[1L]), call. = FALSE)
-    out <- as.data.frame(lapply(vars, function(v) d[[v]]), stringsAsFactors = FALSE)
+    cols <- lapply(vars, function(v) d[[v]])
+    ## (vectors of one length without names, the usual key: the data frame
+    ## that as.data.frame() makes of them, without its checks, a third of a
+    ## millisecond for three keys)
+    n <- length(cols[[1L]])
+    if (n > 0L && all(vapply(cols, function(v) is.atomic(v) && is.null(dim(v)) && is.null(names(v)) && length(v) == n, NA)))
+        return(structure(cols, names = vars, class = "data.frame", row.names = .set_row_names(n)))
+    out <- as.data.frame(cols, stringsAsFactors = FALSE)
     names(out) <- vars
     out
 }

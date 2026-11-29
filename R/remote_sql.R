@@ -740,7 +740,10 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
 ## (xtx_sql_base()), written in place. The caller selects the expressions
 ## from `(source) AS s` followed by the joins (xtx_p_mult(): the node of a
 ## product).
-xtx_sql_predict <- function(D, B) {
+## `select`: B selects columns of the design (xtx_p_columns()): its zeros
+## are not coefficients, so a column is the expression of its own term
+## alone, with no term added for the others (and no product by one).
+xtx_sql_predict <- function(D, B, select = FALSE) {
     con <- xtx_con(D)
     st <- D$sql_terms
     K <- ncol(B)
@@ -770,15 +773,21 @@ xtx_sql_predict <- function(D, B) {
         if (!length(Tt$cols)) next
         V <- Tt$C %*% B[Tt$cols, , drop = FALSE]
         N <- if (length(Tt$M)) paste0(paste0(num[sort(Tt$M)], collapse = " * "), " * ") else ""
+        ## (the columns of B this term enters: all of them for a product)
+        used <- if (select) which(colSums(V != 0) > 0) else seq_len(K)
+        if (!length(used)) next
         if (Tt$Lt == 1L) {
-            for (j in seq_len(K)) pieces[[j]] <- c(pieces[[j]], paste0(N, xtx_sql_double(V[1L, j])))
+            for (j in used) {
+                one <- select && nzchar(N) && V[1L, j] == 1
+                pieces[[j]] <- c(pieces[[j]], if (one) substr(N, 1L, nchar(N) - 3L) else paste0(N, xtx_sql_double(V[1L, j])))
+            }
             next
         }
         cs <- vapply(Tt$S, code, "")
         if (!anyNA(cs) && Tt$Lt <= xtx_sql_max_inline) {
             ## (0-based combined level, as in xtx_sql_level())
             lev <- paste(sprintf("(%s - 1) * %.0f", cs, Tt$strides), collapse = " + ")
-            for (j in seq_len(K))
+            for (j in used)
                 pieces[[j]] <- c(pieces[[j]], sprintf("%slist_extract([%s], %s + 1)", N,
                                                       paste(xtx_sql_double(V[, j]), collapse = ", "), lev))
             next
@@ -788,8 +797,8 @@ xtx_sql_predict <- function(D, B) {
                                                     vals = list())
         tb <- tabs[[id]]
         m <- length(tb$vals)
-        tabs[[id]]$vals <- c(tb$vals, lapply(seq_len(K), function(j) V[, j]))
-        for (j in seq_len(K)) pieces[[j]] <- c(pieces[[j]], sprintf("%s%s.v%d", N, tb$alias, m + j))
+        tabs[[id]]$vals <- c(tb$vals, lapply(used, function(j) V[, j]))
+        for (i in seq_along(used)) pieces[[used[i]]] <- c(pieces[[used[i]]], sprintf("%s%s.v%d", N, tb$alias, m + i))
     }
     for (tb in tabs) {
         ## the key of each factor: its code where SQL computes it, else its

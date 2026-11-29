@@ -107,3 +107,34 @@ expect_true(abs(sx - 1e7) < 1 && abs(sz - 1e7) < 10)
 expect_equal(Tm[match("x", cn), j], -sz, tolerance = 1e-13)
 expect_equal(Tm[match("z", cn), j], -sx, tolerance = 1e-13)
 expect_equal(Tm[1L, j], sx * sz, tolerance = 1e-13)
+
+# design_center(): which variables are shifted, and by how much, is decided
+# variable by variable on a sample of rows (xtx_center_means()), without a
+# frame of the sample. Up to 1e5 rows, every row; beyond, 1e5 evenly spaced
+# rows, each position rounded to the nearest row. A factor, a logical, a
+# matrix column and the response are not shifted, nor a variable whose mean
+# is small compared with its spread.
+set.seed(8)
+n <- 150001L
+dl <- data.frame(y = 50 + rnorm(n), x = 100 + rnorm(n), u = rnorm(n), f = gl(3, 1, n), l = rnorm(n) > 0)
+Dl <- design_matrix(y ~ x + u + f + l, dl)
+idx <- unique(round(seq(1, n, length.out = 1e5)))
+expect_identical(length(idx), 100000L)
+mf <- Dl$vars
+attr(mf, "terms") <- Dl$training_terms
+mn <- xtx:::xtx_center_means(mf, as.integer(seq.int(1, n, length.out = 1e5) + 0.5))
+expect_identical(mn$num, c("x", "u"))
+expect_identical(mn$shift, c(x = mean(dl$x[idx])))
+ctr <- design_center(Dl)
+cn <- colnames(Dl)
+expect_equal(-ctr$T[1L, match("x", cn)], mean(dl$x[idx]), tolerance = 1e-14)
+expect_true(abs(mean(dl$x[idx]) - mean(dl$x)) > 1e-8)
+expect_identical(ctr$T[1L, match("u", cn)], 0)
+expect_equal(as.vector(as.matrix(ctr$x)[1:50, ]), as.vector((as.matrix(Dl) %*% ctr$T)[1:50, ]), tolerance = 1e-12)
+# (all the rows of a small frame; no shift: NULL)
+ds <- dl[1:2000, ]
+ms <- ds
+attr(ms, "terms") <- terms(y ~ x + u + f + l)
+expect_identical(xtx:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
+expect_null(xtx:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
+expect_null(design_center(design_matrix(y ~ u + f, ds)))

@@ -197,3 +197,37 @@ for (n in c(30, 400)) {
         expect_true(close_to(quadratic_diagonal(D, diag(ncol(X))), rowSums(X^2)), info = paste(info, "quad"))
     }
 }
+
+# ---- the range of the values of a variable (range_scan() in
+# src/structured.c: chunks of 4096 values, four chains): xtx_in_range()
+# against the test value by value, at every position of a chunk and of a
+# chain, and xtx_struct_ok() on designs whose variables leave the bounds at
+# one row
+in_range_ref <- function(x, lo, hi) all(is.finite(x) & abs(x) <= hi & (x == 0 | abs(x) >= lo))
+set.seed(77)
+for (n in c(0L, 1L, 3L, 4L, 5L, 4095L, 4096L, 4097L, 8191L, 8200L, 12289L)) {
+    x <- rnorm(n)
+    expect_identical(xtx:::xtx_in_range(x, 1e-100, 1e100), in_range_ref(x, 1e-100, 1e100), info = paste("n =", n))
+    if (n == 0L) next
+    for (pos in unique(pmin(n, c(1L, 2L, 3L, 4L, 4095L, 4096L, 4097L, n - 1L, n)))) {
+        if (pos < 1L) next
+        for (bad in c(Inf, -Inf, NaN, NA, 1e101, -1e101, 1e-101, -1e-101, 0)) {
+            xb <- x
+            xb[pos] <- bad
+            expect_identical(xtx:::xtx_in_range(xb, 1e-100, 1e100), in_range_ref(xb, 1e-100, 1e100),
+                             info = paste("n =", n, "pos =", pos, "value =", bad))
+        }
+    }
+}
+expect_true(xtx:::xtx_in_range(numeric(5), 1e-100, 1e100))
+expect_true(xtx:::xtx_in_range(c(0, 1e-100, -1e100), 1e-100, 1e100))
+n <- 9000L
+ds <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n))
+expect_true(xtx:::xtx_struct_ok(design_matrix(y ~ x + z, ds)))
+for (pos in c(1L, 4096L, 4097L, 8999L, 9000L)) for (bad in c(Inf, -Inf, 1e60, 1e-60)) {
+    db <- ds
+    db$z[pos] <- bad
+    expect_false(xtx:::xtx_struct_ok(design_matrix(y ~ x + z, db)), info = paste("pos =", pos, "value =", bad))
+}
+ds$z[17L] <- 0
+expect_true(xtx:::xtx_struct_ok(design_matrix(y ~ x + z, ds)))

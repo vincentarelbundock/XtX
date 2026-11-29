@@ -339,3 +339,16 @@ expect_error(design_groups(R, design_column(R2, "x") > 0), "another remote desig
 expect_error(group_sums(DBI::SQL("no_such_column + 1"), gr), "invalid SQL")
 
 test_con_done(con)
+
+## the crosstab of two groupings is a valid dgCMatrix (its slots are set
+## from the kernel's columns, without the checks of new()), the one new()
+## makes; each call gives its own matrix (the empty matrix they start from
+## is not changed)
+ctv <- group_crosstab(g, g2, w = d$w)
+expect_true(isTRUE(methods::validObject(ctv)))
+expect_identical(ctv, methods::new("dgCMatrix", i = ctv@i, p = ctv@p, x = ctv@x, Dim = ctv@Dim))
+ctt <- group_crosstab(g2, g)
+expect_true(isTRUE(methods::validObject(ctt)))
+expect_identical(dim(ctv), c(5L, 4L))
+expect_identical(dim(ctt), c(4L, 5L))
+expect_true(same(as.matrix(ctt), t(as.matrix(group_crosstab(g, g2)))))

@@ -233,3 +233,57 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     expect_error(design_relation(design_matrix(~ x, dr), list(a = 1)))
     DBI::dbDisconnect(con)
 }
+
+## design_columns(): the columns of a design as columns over its rows. In
+## memory the dense columns; remotely each column is the SQL of its own term
+## (no term of the other columns times zero, no product by one), with the
+## values of the dense matrix, also where another variable is infinite.
+set.seed(6)
+dc <- data.frame(y = rnorm(40), x = rnorm(40), z = runif(40) + 5, f = factor(sample(c("a", "b", "c"), 40, TRUE)),
+                 s = sample(c("u", "v"), 40, TRUE), stringsAsFactors = FALSE)
+Dm <- design_matrix(y ~ x * f + z + s, dc)
+expect_identical(design_columns(Dm), as.matrix(Dm)[, seq_len(ncol(Dm)), drop = FALSE])
+expect_identical(design_columns(Dm, c(3L, 1L)), as.matrix(Dm)[, c(3L, 1L)])
+expect_identical(dim(design_columns(Dm, 2L)), c(nrow(Dm), 1L))
+Xm <- matrix(as.matrix(Dm), nrow(Dm))
+expect_error(design_columns(Dm, 0L))
+expect_error(design_columns(Dm, ncol(Dm) + 1L))
+expect_error(design_columns(Xm))
+if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    dc$id <- seq_len(nrow(dc))
+    DBI::dbWriteTable(con, "dc", dc)
+    Dr <- design_matrix(y ~ x * f + z + s, con, table = "dc")
+    cols <- design_columns(Dr)
+    r <- design_relation(Dr, list(x = cols, id = design_key(Dr, "id")))
+    expect_identical(length(r$sql$x), ncol(Dm))
+    got <- DBI::dbGetQuery(r$con, sprintf("SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1", r$sql$id,
+                                          paste(sprintf("%s AS c%d", r$sql$x, seq_along(r$sql$x)), collapse = ", "),
+                                          r$select, r$filter))
+    expect_equal(unname(as.matrix(got[-1L])), unname(Xm), tolerance = 1e-14)
+    ## a subset of the columns, in the order asked
+    r2 <- design_relation(Dr, list(x = design_columns(Dr, c(4L, 2L)), id = design_key(Dr, "id")))
+    got2 <- DBI::dbGetQuery(r2$con, sprintf("SELECT %s AS id, %s AS a, %s AS b FROM (%s) AS s WHERE %s ORDER BY 1", r2$sql$id,
+                                            r2$sql$x[1L], r2$sql$x[2L], r2$select, r2$filter))
+    expect_equal(unname(as.matrix(got2[-1L])), unname(Xm[, c(4L, 2L)]), tolerance = 1e-14)
+    ## the SQL of the columns of numeric variables: the variable itself (as
+    ## products with unit vectors, every variable times a constant)
+    Dn <- design_matrix(y ~ x + z, con, table = "dc")
+    sel <- design_relation(Dn, list(x = design_columns(Dn, 2:3)))$select
+    prod <- design_relation(Dn, list(x = Dn %*% diag(3)[, 2:3]))$select
+    expect_false(grepl("* CAST('0' AS DOUBLE)", sel, fixed = TRUE))
+    expect_false(grepl("* CAST('1' AS DOUBLE)", sel, fixed = TRUE))
+    expect_true(grepl("* CAST('0' AS DOUBLE)", prod, fixed = TRUE))
+    ## a column is finite where its own variable is: an infinite value of
+    ## another variable does not reach it (a product would give NaN there)
+    di <- data.frame(y = 1:4, x = c(1, Inf, 3, 4), z = c(5, 6, 7, 8), id = 1:4)
+    DBI::dbWriteTable(con, "di", di)
+    Di <- design_matrix(y ~ x + z, con, table = "di")
+    ri <- design_relation(Di, list(x = design_columns(Di), id = design_key(Di, "id")))
+    gi <- DBI::dbGetQuery(ri$con, sprintf("SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1", ri$sql$id,
+                                          paste(sprintf("%s AS c%d", ri$sql$x, 1:3), collapse = ", "), ri$select, ri$filter))
+    expect_identical(unname(as.matrix(gi[-1L])), unname(cbind(1, di$x, di$z)))
+    ## and finite_rows(), built on it, still flags the row
+    expect_identical(as.vector(xtx:::finite_rows(Di)) == 1, c(TRUE, FALSE, TRUE, TRUE))
+    DBI::dbDisconnect(con)
+}

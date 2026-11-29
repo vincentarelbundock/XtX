@@ -233,16 +233,53 @@ static tblock *alloc_blocks(const sctx *S, const dpart *P)
    operand of a product so that every intermediate stays within 1e+-300. */
 #define MAG_LO 1e-50
 #define MAG_HI 1e50
+/* The smallest non-zero and the largest absolute value of v (*mn: +Inf
+   without a non-zero value; *mx: 0 for all zeros); returns 0, with *mn and
+   *mx undefined, when a value is not finite.  Over chunks, in four
+   independent chains without a branch per value (x * 0 is NaN for a value
+   that is not finite, as in xtx_all_finite()): a test per value, with its
+   early exits, took three times as long on the variables of a design. */
+static int range_scan(const double *v, R_xlen_t len, double *mn, double *mx)
+{
+    double lo = R_PosInf, hi = 0.0;
+    for (R_xlen_t i0 = 0; i0 < len; i0 += 4096) {
+	R_xlen_t i1 = len - i0 < 4096 ? len : i0 + 4096, i = i0;
+	double h0 = 0.0, h1 = 0.0, h2 = 0.0, h3 = 0.0;
+	double l0 = R_PosInf, l1 = R_PosInf, l2 = R_PosInf, l3 = R_PosInf;
+	double z0 = 0.0, z1 = 0.0, z2 = 0.0, z3 = 0.0;
+#define RANGE_STEP(k, x) do {					\
+	    double a_ = fabs(x), b_ = a_ > 0.0 ? a_ : R_PosInf;	\
+	    z##k += a_ * 0.0;					\
+	    h##k = a_ > h##k ? a_ : h##k;			\
+	    l##k = b_ < l##k ? b_ : l##k;			\
+	} while (0)
+	for (; i + 4 <= i1; i += 4) {
+	    RANGE_STEP(0, v[i]);
+	    RANGE_STEP(1, v[i + 1]);
+	    RANGE_STEP(2, v[i + 2]);
+	    RANGE_STEP(3, v[i + 3]);
+	}
+	for (; i < i1; i++) RANGE_STEP(0, v[i]);
+#undef RANGE_STEP
+	if (z0 + z1 + z2 + z3 != 0.0) return 0;
+	if (h1 > h0) h0 = h1;
+	if (h3 > h2) h2 = h3;
+	if (h2 > h0) h0 = h2;
+	if (l1 < l0) l0 = l1;
+	if (l3 < l2) l2 = l3;
+	if (l2 < l0) l0 = l2;
+	if (h0 > hi) hi = h0;
+	if (l0 < lo) lo = l0;
+    }
+    *mn = lo;
+    *mx = hi;
+    return 1;
+}
+
 static void range_of(const double *v, R_xlen_t len, double *lo, double *hi, int *finite)
 {
-    double mn = R_PosInf, mx = 0.0;
-    for (R_xlen_t e = 0; e < len; e++) {
-	double x = v[e];
-	if (!R_FINITE(x)) { *finite = 0; return; }
-	double a = fabs(x);
-	if (a > mx) mx = a;
-	if (a > 0.0 && a < mn) mn = a;
-    }
+    double mn, mx;
+    if (!range_scan(v, len, &mn, &mx)) { *finite = 0; return; }
     *lo = R_FINITE(mn) ? mn : 1.0;
     *hi = mx > 0.0 ? mx : 1.0;
 }
@@ -1405,12 +1442,7 @@ SEXP xtx_col_norms(SEXP x)
    (No allocation.) */
 SEXP xtx_in_range(SEXP x, SEXP lo_, SEXP hi_)
 {
-    const double *v = REAL(x);
-    double lo = asReal(lo_), hi = asReal(hi_);
-    R_xlen_t n = XLENGTH(x);
-    for (R_xlen_t i = 0; i < n; i++) {
-	double a = fabs(v[i]);
-	if (!R_FINITE(v[i]) || a > hi || (a != 0.0 && a < lo)) return ScalarLogical(0);
-    }
-    return ScalarLogical(1);
+    double lo = asReal(lo_), hi = asReal(hi_), mn, mx;
+    if (!range_scan(REAL(x), XLENGTH(x), &mn, &mx)) return ScalarLogical(0);
+    return ScalarLogical(!(mx > hi) && !(mn < lo));
 }

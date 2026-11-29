@@ -81,3 +81,43 @@ design_relation <- function(x, cols) {
     list(con = xtx_con(fr), select = fr$src$select, filter = fr$filter,
          sql = unname(split(u$sql, rep(seq_along(cols), k))) |> stats::setNames(names(cols)))
 }
+
+#' The columns of a design, as columns over its rows
+#'
+#' `design_columns()` gives columns of the design itself (those of
+#' `as.matrix(x)`) as a column over its rows: in memory the columns of the
+#' dense matrix, which is formed; for a remote design a [design_column()]
+#' with one SQL expression per column, for [design_relation()] and the
+#' computations that stay in the database.
+#' Each expression is that of the column's own term (its numeric variables
+#' times the contrast of the row's level). The product with a unit vector,
+#' `x %*% e_j`, has the same values where the variables are finite, but
+#' adds every other term of the design times zero: more work in each query
+#' that reads the column, and `NaN` at the rows where another variable is
+#' infinite.
+#'
+#' Names may change before the first release.
+#'
+#' @param x A design: a `design_matrix` or a remote design.
+#' @param cols The columns: indices into `colnames(x)` (default: all).
+#' @return In memory a numeric matrix with one column per element of
+#'   `cols`; remotely a [design_column()] with as many columns.
+#' @examples
+#' d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))
+#' D <- design_matrix(y ~ x + f, d)
+#' identical(design_columns(D, 2:3), as.matrix(D)[, 2:3])
+#'
+#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#'     con <- DBI::dbConnect(duckdb::duckdb())
+#'     DBI::dbWriteTable(con, "d", d)
+#'     Dr <- design_matrix(y ~ x + f, con, table = "d")
+#'     design_relation(Dr, list(x = design_columns(Dr, 2:3)))$sql$x
+#'     DBI::dbDisconnect(con)
+#' }
+#' @keywords internal
+#' @export
+design_columns <- function(x, cols = seq_len(ncol(x))) {
+    checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
+    checkmate::assert_integerish(cols, lower = 1L, upper = ncol(x), any.missing = FALSE)
+    xtx_p_columns(x, as.integer(cols))
+}
