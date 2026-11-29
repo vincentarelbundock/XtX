@@ -97,3 +97,45 @@ Drf <- design_replace(Df, list(a = 0.4, "splines::ns(a, 4)" = eval(pv3[[3L]], li
 Xf <- stats::model.matrix(fit3, data = transform(d3, a = 0.4))
 expect_equal(unname(as.matrix(Drf)), unname(Xf), tolerance = 0)
 expect_equal(unname(drop(Drf %*% b3)), unname(drop(Xf %*% b3)), tolerance = 1e-12)
+
+# A factor set to one level for every row is folded too: each column of its
+# terms is a column of the reduced design times the entry of that level's
+# row of the contrast the term uses (contrasts in one term, all levels in
+# another, as for a factor without a main effect).
+# the dense design of new data, from the terms and levels of the fit
+mm_new <- function(fit, nd) {
+    tt <- delete.response(terms(fit))
+    stats::model.matrix(tt, stats::model.frame(tt, nd, xlev = fit$xlevels), contrasts.arg = fit$contrasts)
+}
+set.seed(93)
+n <- 240L
+d4 <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n), f = gl(4, 60), g = factor(sample(c("p", "q", "r"), n, TRUE)),
+                 h = factor(sample(c("s", "t"), n, TRUE)), l = sample(c(TRUE, FALSE), n, TRUE))
+forms <- list(y ~ x * f + g + f:z, y ~ x:f + z + g, y ~ x * f * g, y ~ splines::ns(x, 3) * f + l * z + h)
+for (fo in forms) {
+    fit4 <- lm(fo, data = d4, contrasts = if (identical(fo, forms[[3L]])) list(f = "contr.sum") else NULL)
+    D4 <- design_matrix(fit4, newdata = d4)
+    b4 <- rnorm(ncol(D4))
+    w4 <- runif(n)
+    for (lev in levels(d4$f)) {
+        Dr <- design_replace(D4, list(f = factor(lev, levels = levels(d4$f))))
+        info <- paste(deparse(fo), "f =", lev)
+        expect_false(is.null(xtx:::xtx_fold_of(Dr)), info = info)
+        X <- mm_new(fit4, transform(d4, f = factor(lev, levels = levels(d4$f))))
+        expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0, info = info)
+        expect_equal(unname(drop(Dr %*% b4)), unname(drop(X %*% b4)), tolerance = 1e-12, info = info)
+        expect_equal(unname(colSums(w4 * Dr, group = d4$g)), unname(rowsum(w4 * X, d4$g)), tolerance = 1e-12, info = info)
+    }
+}
+# a logical variable (a factor of the design) and a factor folded with a
+# numeric variable
+fit5 <- lm(y ~ splines::ns(x, 3) * f + l * z + h, data = d4)
+D5 <- design_matrix(fit5, newdata = d4)
+b5 <- rnorm(ncol(D5))
+pv5 <- attr(terms(fit5), "predvars")
+Dr <- design_replace(D5, list(l = factor("TRUE", levels = c("FALSE", "TRUE")), f = factor("3", levels = levels(d4$f)),
+                              "splines::ns(x, 3)" = eval(pv5[[3L]], list(x = 0.2))))
+X <- mm_new(fit5, transform(d4, l = TRUE, f = factor("3", levels = levels(d4$f)), x = 0.2))
+expect_false(is.null(xtx:::xtx_fold_of(Dr)))
+expect_equal(unname(drop(Dr %*% b5)), unname(drop(X %*% b5)), tolerance = 1e-12)
+expect_equal(unname(colSums(Dr, group = d4$g)), unname(rowsum(X, d4$g)), tolerance = 1e-12)
