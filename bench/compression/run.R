@@ -29,9 +29,10 @@
 ##
 ## Modes: compressed (compress = TRUE and option
 ## xtx.remote_compress = TRUE) and uncompressed (FALSE / FALSE).
-## The "auto" decision (xtx_compress_worth_ask(), the internal function the
-## package calls; its result is cached per design, so it is timed apart
-## on its own) is timed separately: decision_s and the decision it takes.
+## The "auto" decision (xtx_compress_estimate() and xtx_compress_ok(), the
+## internal functions the package calls; the estimate is cached per design,
+## so it is timed apart on its own) is timed separately: decision_s and
+## the decision it takes.
 ## FE fits are never compressed by the package; they are timed with
 ## compress = "auto" and FALSE to show that.
 ## Timing: bench::mark() per cell (both modes in one call, explicit
@@ -148,10 +149,13 @@ time_decision <- function(D, group = NULL) {
         g <- gc$sql
     }
     n <- D$n
-    dec <- ns$xtx_compress_worth_ask(D, keys, n, g)
-    bm <- bench::mark(ns$xtx_compress_worth_ask(D, keys, n, g), iterations = max(5L, REPS + 2L),
+    ## (c(est, rows); est is Inf when a continuous key ends the estimate
+    ## before the count of patterns)
+    e <- ns$xtx_compress_estimate(D, keys, n, g)
+    dec <- ns$xtx_compress_ok(e, getOption("xtx.remote_compress_ratio", 0.1))
+    bm <- bench::mark(ns$xtx_compress_estimate(D, keys, n, g), iterations = max(5L, REPS + 2L),
                       check = FALSE, filter_gc = FALSE, memory = FALSE)
-    list(time = as.numeric(bm$median), decision = isTRUE(dec), est = D$cache$compress_estimate %||% NA)
+    list(time = as.numeric(bm$median), decision = isTRUE(dec), est = if (is.finite(e[["est"]])) e[["est"]] else NA)
 }
 `%||%` <- function(a, b) if (is.null(a)) b else a
 

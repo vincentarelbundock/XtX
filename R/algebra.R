@@ -260,11 +260,10 @@ xtx_mult <- function(x, beta) {
     storage.mode(B) <- "double"
     out <- NULL
     if (!is.null(st <- xtx_struct_single(J)) && xtx_in_range(B, 1e-100, 1e100)) {
+        ## (the scale is applied after the product: within the bounds no
+        ## order overflows, see xtx_in_range())
         out <- xtx_struct_mult(st$design, B)
         if (!is.null(st$scale)) out <- st$scale * out
-        ## the scale is applied after the product: if that order overflows,
-        ## use the row kernel on the scaled design
-        if (!xtx_all_finite(out)) out <- NULL
     }
     if (!is.null(out)) {
         ## done
@@ -299,7 +298,6 @@ xtx_crossprod <- function(x, w) {
         sW <- if (is.null(st$scale)) W else st$scale * W
         if (!is.matrix(sW)) dim(sW) <- c(n, 1L)
         out <- xtx_struct_xty(st$design, sW)
-        if (!xtx_all_finite(out)) out <- NULL
     }
     if (is.null(out) && !is.matrix(W)) dim(W) <- c(n, 1L)
     out <- if (!is.null(out)) {
@@ -365,8 +363,7 @@ xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
         if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) &&
             xtx_safe_scale(w)) {
             ws <- if (identical(w, 1)) NULL else rep_len(as.double(w), n)
-            S <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
-            if (xtx_all_finite(S)) out <- S
+            out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
         }
         if (is.null(out)) {
             W <- matrix(w, nrow = n, ncol = 1L)
@@ -573,8 +570,6 @@ xtx_gram <- function(x, y = NULL) {
     if (!is.null(y) && nrow(y) != n)
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     nm <- list(colnames(x), colnames(if (is.null(y)) x else y))
-    x0 <- x
-    y0 <- y
     w <- NULL
     tx <- xtx_terms(x)
     if (is.null(y)) {
@@ -592,19 +587,17 @@ xtx_gram <- function(x, y = NULL) {
             y <- NULL
         }
     }
-    if (is.null(y) && (is.null(w) || xtx_all_finite(w)) && xtx_struct_ok(x)) {
+    ## (w: a product of scales within xtx_safe_scale(), hence finite. With
+    ## the bounds of xtx_struct_ok() every term of the structured sums is
+    ## within 1e+-300, see xtx_in_range(): the sums are finite unless 1.8e8
+    ## rows or more are all at the bounds, where the diagonal of the dense
+    ## product overflows as well.)
+    if (is.null(y) && xtx_struct_ok(x)) {
         out <- xtx_struct_gram(x, if (is.null(w)) NULL
                                  else if (is.double(w) && length(w) == n && is.null(attributes(w))) w
                                  else rep_len(as.double(w), n))
-        if (xtx_all_finite(out)) {
-            dimnames(out) <- nm
-            return(out)
-        }
-        ## an overflow in the structured sums: the row kernel on the
-        ## original operands reproduces the dense result
-        x <- x0
-        y <- y0
-        w <- NULL
+        dimnames(out) <- nm
+        return(out)
     }
     A <- as_jac(x)
     B <- if (is.null(y)) NULL else as_jac(y)

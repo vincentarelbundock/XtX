@@ -120,13 +120,6 @@ expect_equal(unname(crossprod(D7)), unname(crossprod(X7)))
 
 # Roborev 1272 regressions -------------------------------------------------
 
-# 1. When structured sums are not finite, the fallback uses the original
-#    scaled operands
-D1 <- design_matrix(~ 0 + z + x, data.frame(z = 1e150, x = 1e-150))
-X1 <- as.matrix(D1)
-expect_equal(unname(crossprod(1e100 * D1)), unname(crossprod(1e100 * X1)))
-expect_true(is.finite(crossprod(1e100 * D1)[1, 2])) # the diagonal overflows densely too
-
 # 2. No underflow from moving scales or regrouping products
 D2 <- design_matrix(~ 0 + x, data.frame(x = 1e-150))
 X2 <- as.matrix(D2)

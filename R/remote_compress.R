@@ -57,12 +57,6 @@ xtx_compress_ok <- function(e, ratio) {
     e[["est"]] <= ratio * e[["rows"]] && e[["est"]] <= getOption("xtx.remote_compress_max", 1e6)
 }
 
-## (uncached; bench/compression/run.R times it)
-xtx_compress_worth_ask <- function(D, keys, n, group = character(),
-                                  ratio = getOption("xtx.remote_compress_ratio", 0.1)) {
-    xtx_compress_ok(xtx_compress_estimate(D, keys, n, group), ratio)
-}
-
 ## c(est, rows): the estimated number of patterns (Inf for continuous keys,
 ## step 1) and the number of rows.
 xtx_compress_estimate <- function(D, keys, n, group = character()) {
@@ -82,9 +76,7 @@ xtx_compress_estimate <- function(D, keys, n, group = character()) {
     }
     res <- xtx_query(D, sprintf("SELECT COUNT(*) AS n, approx_count_distinct(hash(%s)) AS est FROM (%s) AS s WHERE %s",
                                paste(qk, collapse = ", "), D$src$select, D$filter))
-    est <- as.numeric(res$est)
-    D$cache$compress_estimate <- est
-    c(est = est, rows = as.numeric(res$n))
+    c(est = as.numeric(res$est), rows = as.numeric(res$n))
 }
 
 ## Input columns of the design (not those of the response alone).

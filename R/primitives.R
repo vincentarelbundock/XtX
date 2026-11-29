@@ -995,14 +995,7 @@ xtx_with_columns <- function(x, col, nm) {
     xtx_frame_set(x, xtx_root_child(ext$src, xtx_frame_root(x), xtx_frame_nodes(x)))
 }
 
-xtx_p_crossprod <- function(x, y = NULL, compress = TRUE) {
-    ## A refinement step reads the residual column once. Skip the pattern
-    ## estimate and aggregate its products directly.
-    if (!compress && inherits(x, "xtx_remote") && xtx_is_column(y)) {
-        yc <- xtx_remote_cols(x, y, "y")
-        return(xtx_remote_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale,
-                                 gram = FALSE, compress = FALSE)$xty)
-    }
+xtx_p_crossprod <- function(x, y = NULL) {
     if (is.null(y)) return(crossprod(x))
     if (inherits(x, "xtx_remote") && !inherits(y, "xtx_remote") && !xtx_is_column(y))
         stop("`y` must be a design or a column.", call. = FALSE)
