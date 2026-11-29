@@ -1,4 +1,4 @@
 "expression","min","median","mem_alloc"
-"model.matrix(fo, big)","57.2ms","62ms","211MB"
-"fast_model_matrix(fo, big, threads = 1)","52.4ms","62.3ms","213MB"
-"fast_model_matrix(fo, big, threads = 4)","52.3ms","57.6ms","213MB"
+"model.matrix(fo, big)","56.1ms","61.3ms","211MB"
+"fast_model_matrix(fo, big, threads = 1)","51.2ms","60ms","213MB"
+"fast_model_matrix(fo, big, threads = 4)","23.3ms","28.9ms","213MB"

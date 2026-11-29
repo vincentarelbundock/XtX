@@ -1,22 +1,22 @@
 "model","expression","min","median","mem_alloc","matches","note"
-"Factors (119 columns)","glm()","5.96s","6.03s","2.34GB",TRUE,NA
-"Factors (119 columns)","glm_xtx()","101ms","101ms","177MB",TRUE,NA
-"Factors (119 columns)","fastglm","6.17s","6.19s","267MB",TRUE,NA
-"Factors (119 columns)","speedglm","1.23s","1.31s","2.39GB",TRUE,NA
-"Factors (119 columns)","MatrixModels","188ms","191ms","315MB",FALSE,NA
-"Factors (119 columns)","fixest","1.15s","1.15s","484MB",TRUE,NA
-"Factors (119 columns)","biglm","3.48s","3.54s","2.6GB",TRUE,NA
-"10 numeric predictors","glm()","138ms","138ms","432MB",TRUE,NA
-"10 numeric predictors","glm_xtx()","74.4ms","74.7ms","119MB",TRUE,NA
-"10 numeric predictors","fastglm","84.4ms","84.9ms","146MB",TRUE,NA
-"10 numeric predictors","speedglm","90.5ms","90.6ms","281MB",TRUE,NA
-"10 numeric predictors","MatrixModels","244ms","252ms","496MB",TRUE,NA
-"10 numeric predictors","fixest","102ms","102ms","185MB",TRUE,NA
-"10 numeric predictors","biglm","342ms","345ms","940MB",TRUE,NA
-"Numeric x factor of 5 levels (27 columns)","glm()","367ms","370ms","754MB",TRUE,NA
-"Numeric x factor of 5 levels (27 columns)","glm_xtx()","122ms","123ms","141MB",TRUE,NA
-"Numeric x factor of 5 levels (27 columns)","fastglm","299ms","300ms","176MB",TRUE,NA
-"Numeric x factor of 5 levels (27 columns)","speedglm","166ms","166ms","493MB",TRUE,NA
-"Numeric x factor of 5 levels (27 columns)","MatrixModels","531ms","533ms","753MB",FALSE,NA
-"Numeric x factor of 5 levels (27 columns)","fixest","459ms","462ms","398MB",TRUE,NA
-"Numeric x factor of 5 levels (27 columns)","biglm","587ms","665ms","1.24GB",TRUE,NA
+"Factors (119 columns)","glm()","5.82s","5.87s","2.34GB",TRUE,NA
+"Factors (119 columns)","glm_xtx()","96.3ms","96.6ms","177MB",TRUE,NA
+"Factors (119 columns)","fastglm","6.11s","6.17s","267MB",TRUE,NA
+"Factors (119 columns)","speedglm","1.15s","1.25s","2.39GB",TRUE,NA
+"Factors (119 columns)","MatrixModels","174ms","174ms","315MB",FALSE,NA
+"Factors (119 columns)","fixest","1.12s","1.12s","484MB",TRUE,NA
+"Factors (119 columns)","biglm","3.37s","3.38s","2.6GB",TRUE,NA
+"10 numeric predictors","glm()","133ms","133ms","432MB",TRUE,NA
+"10 numeric predictors","glm_xtx()","71.3ms","71.5ms","119MB",TRUE,NA
+"10 numeric predictors","fastglm","80.9ms","81.2ms","146MB",TRUE,NA
+"10 numeric predictors","speedglm","86.8ms","87.2ms","281MB",TRUE,NA
+"10 numeric predictors","MatrixModels","227ms","238ms","496MB",TRUE,NA
+"10 numeric predictors","fixest","98.6ms","98.7ms","185MB",TRUE,NA
+"10 numeric predictors","biglm","328ms","333ms","940MB",TRUE,NA
+"Numeric x factor of 5 levels (27 columns)","glm()","353ms","357ms","754MB",TRUE,NA
+"Numeric x factor of 5 levels (27 columns)","glm_xtx()","116ms","117ms","141MB",TRUE,NA
+"Numeric x factor of 5 levels (27 columns)","fastglm","289ms","291ms","176MB",TRUE,NA
+"Numeric x factor of 5 levels (27 columns)","speedglm","161ms","161ms","493MB",TRUE,NA
+"Numeric x factor of 5 levels (27 columns)","MatrixModels","512ms","517ms","753MB",FALSE,NA
+"Numeric x factor of 5 levels (27 columns)","fixest","439ms","443ms","398MB",TRUE,NA
+"Numeric x factor of 5 levels (27 columns)","biglm","570ms","644ms","1.24GB",TRUE,NA
