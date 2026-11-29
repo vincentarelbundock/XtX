@@ -62,12 +62,47 @@ In memory there are two sets of kernels:
   columns: (auto, 1fr, auto),
   [*Kernels*], [*Used when*], [*Source*],
   [Structured], [Every input is finite and no product can overflow. They use the factorization above, and agree with the dense computation up to rounding.], [`src/structured.c`],
-  [Row], [Every other case, Jacobians that combine the rows of two designs, and results with one value per row such as $X beta$. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill, so that `0 * Inf` is `NaN` where the dense matrix has it.], [`src/kernels.c`],
+  [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill, so that `0 * Inf` is `NaN` where the dense matrix has it.], [`src/kernels.c`],
 )
 
 *Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`src/groups.c`, `R/algebra.R`, option `xtx.dedup`). `design_patterns()` returns the patterns with the sufficient statistics of a response (`R/exports.R`).
 
 *Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )`). The default is half of the available threads.
+
+The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`R/algebra.R`; `R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
+
+#calepin.chunk(
+  echo: false,
+  eval: true,
+  results: "render",
+  fig-width: "100%",
+  fig-alt-text: "Flowchart of crossprod() of a design. In memory: the structured kernel when it applies and its result is finite; otherwise the row kernel when the design comes from a formula with at most 32 variables in a term, on the distinct rows when the option xtx.dedup finds few of them; otherwise dense algebra. For a remote design: one scan grouped by the factors and numeric variables when the product is compressed, otherwise one statement with GROUP BY GROUPING SETS over the factor cells of each pair of terms, with the contrasts applied in R.",
+)[
+```mermaid
+%%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10}}}%%
+flowchart TD
+  op["crossprod(D), crossprod(D, w * D)"] --> rem{"remote<br/>design?"}
+  rem -- no --> st{"structured kernels apply?<br/>(finite inputs, no overflow,<br/>at most 2^23 moments)"}
+  st -- yes --> sk["Structured kernel: one pass sums<br/>w N_s N_t by factor cell; the<br/>contrasts are applied to the sums"]
+  sk --> fin{"result<br/>finite?"}
+  fin -- no --> rk
+  st -- no --> rk{"row kernels apply?<br/>(design from a formula,<br/>at most 32 variables<br/>in a term)"}
+  rk -- no --> dense["Dense algebra<br/>on as.matrix(D)"]
+  rk -- yes --> dd{"xtx.dedup: TRUE, or 'auto'<br/>with 4 entries per row<br/>or more and at most half<br/>the rows distinct?"}
+  dd -- yes --> pk["Row kernel on the<br/>distinct rows, weights<br/>summed within patterns"]
+  dd -- no --> rr["Row kernel<br/>on every row"]
+  rem -- yes --> cp{"compressed?<br/>(next diagram)"}
+  cp -- yes --> cells["One scan: GROUP BY the factors<br/>and the numeric variables;<br/>the product in R, from the<br/>design of the cells"]
+  cp -- no --> gs["One statement: GROUP BY<br/>GROUPING SETS over the<br/>factor cells of each pair of<br/>terms; contrasts applied in R"]
+  fin -- yes --> out
+  dense --> out
+  pk --> out
+  rr --> out
+  cells --> out
+  gs --> out
+  out(["X'WX, a p × p matrix in R"])
+```
+]
 
 The functions are listed in #link("operations.html#algebra")[Operations], and timed in #link("benchmarks.html")[Benchmarks].
 
@@ -132,7 +167,37 @@ A variable that SQL cannot compute, such as a call to an R function with no tran
 
 When the data have few patterns, the scan also groups by the numeric variables of the design. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells (`R/remote_compress.R`).
 
-An estimate of the number of patterns, from a sample and from `approx_count_distinct()`, decides whether to try. When there are too many cells, the ordinary scan runs instead.
+With `options(xtx.remote_compress = "auto")`, the default, each operation has its own rule, because compression does not pay equally: column sums have no products to save, while a GLM reads the patterns at every iteration. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
+
+#calepin.chunk(
+  echo: false,
+  eval: true,
+  results: "render",
+  fig-width: "75%",
+  fig-alt-text: "Flowchart of the decision to compress an operation on a remote design. No compression when the option xtx.remote_compress is FALSE, when rows with missing values are kept, or with fewer than two rows. With TRUE the scan is always tried. With auto, the rule of the operation applies: never for column sums; for crossprod(), designs with at least 8 numeric columns and patterns at most 1% of the rows; 20% for glm_xtx(); 0.1% for lm_xtx(). A DOUBLE column with many distinct values in a sample rules compression out, then an estimate of the number of patterns must be within the rule and at most one million. The scan groups by the factors and numeric variables, and falls back to the ordinary scan when it finds more cells than its limit.",
+)[
+```mermaid
+%%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10}}}%%
+flowchart TD
+  op["An operation on a remote design:<br/>crossprod(), colSums(), lm_xtx(), glm_xtx()"] --> off{"xtx.remote_compress = FALSE<br/>(or compress = FALSE), rows kept<br/>with na.pass, or fewer than 2 rows?"}
+  off -- yes --> plain
+  off -- no --> on{"xtx.remote_compress = TRUE<br/>(or compress = TRUE)?"}
+  on -- "yes: limit, the<br/>number of rows" --> trial
+  on -- "no: 'auto'" --> rule["Rule of the operation: colSums(), colMeans(): never.<br/>crossprod(): 8 numeric columns, 1% of the rows.<br/>glm_xtx(): 20%. lm_xtx(): 0.1%.<br/>Weighted lm_xtx(): 8 numeric columns, 0.1%."]
+  rule --> num{"never, or fewer numeric<br/>columns than the rule asks?"}
+  num -- yes --> plain
+  num -- no --> dbl{"a DOUBLE column with more<br/>distinct values than half<br/>of a sample of rows?"}
+  dbl -- yes --> plain
+  dbl -- no --> est{"estimated patterns<br/>(approx_count_distinct) at most<br/>the rule's share of the rows,<br/>and at most 1e6?"}
+  est -- no --> plain
+  est -- "yes: limit, half the rows<br/>and at most 1e6" --> trial
+  trial["Scan: GROUP BY the factors and the<br/>numeric variables of the design"] --> lim{"more cells than<br/>the limit, or as<br/>many as rows?"}
+  lim -- "yes: no cell<br/>comes back" --> plain["Ordinary scan: GROUP BY<br/>the factor cells only"]
+  lim -- no --> comp(["Compressed: computed in R<br/>from the cells"])
+```
+]
+
+A numeric column is a distinct product of numeric variables in a term. The shares of the rows are provisional: `xtx.remote_compress_ratio` caps them, and `xtx.remote_compress_max` sets the limit of one million patterns. In memory the rule is that of repeated rows above (option `xtx.dedup`).
 
 = Least squares
 

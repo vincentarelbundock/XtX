@@ -26,7 +26,7 @@ d <- data.frame(
     cl = c(1, 1, 2, 2, 3, 3, 4, 4))
 ```
 
-`lm_xtx()` and `glm_xtx()` take `vcov = "iid"` (the default) or `vcov = ~cl`, for standard errors clustered by a variable. The last section computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
+`lm_xtx()` and `glm_xtx()` take `vcov = "iid"` (the default) and, with fixed effects (`y ~ x | fe`), `vcov = ~cl`, for standard errors clustered by a variable; without fixed effects, `vcov` other than `"iid"` is an error. The last section computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
 
 = By hand
 

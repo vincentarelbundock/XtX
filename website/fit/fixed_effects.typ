@@ -243,7 +243,7 @@ In database (DuckDB):
 = Algorithms
 
 - `fixest` and `pyfixest` demean the data by alternating projections: they subtract the means of each fixed effect in turn from the outcome and from every regressor, sweeping over the rows until nothing changes, then run least squares on the demeaned data. The number of sweeps depends on how individuals are matched with groups: one on a balanced panel, a few with random matching, many with round robin.
-- `xtx.fit` never demeans. A fixed number of passes over the rows computes sums (cross-products of the regressors, their sums within each level, and counts of the levels that occur together), then a linear system over the levels of the fixed effects is solved: the largest fixed effect is eliminated exactly, the others by a direct factorization (up to 1,000 levels) or by conjugate gradients. `options(xtx.fe_precond = "jacobi")` or `"ichol"` forces a preconditioner, and `xtx.fe_form_max` sets when the reduced system is formed (`0` never, `Inf` always).
+- `xtx.fit` never demeans. A fixed number of passes over the rows computes sums (cross-products of the regressors, their sums within each level, and counts of the levels that occur together), then a linear system over the levels of the fixed effects is solved: the largest fixed effect is eliminated exactly, the others by a direct factorization (few levels) or by conjugate gradients, whichever costs less. `options(xtx.fe_precond = "jacobi")` or `"ichol"` forces a preconditioner, and `xtx.fe_form_max` sets when the reduced system is formed (`0` never, `Inf` always).
 
 The time of the first grows with the number of sweeps, so with the data generating process; the time of the second depends on it much less.
 
@@ -261,12 +261,12 @@ Every input is a sum over rows: $X' W X$ and $X' W y$ are products with the desi
 
 - the largest fixed effect is eliminated analytically, since its block of $K$ is diagonal;
 - the Schur complement over the other fixed effects is a sparse, symmetric, singular system whose diagonal blocks are weighted graph Laplacians. One level per connected component is set to zero;
-- it is solved by a pivoted dense Cholesky factorization when it has at most 1,000 levels (which also gives the rank), and otherwise by conjugate gradients: on the formed matrix with an incomplete Cholesky preconditioner when mobility between levels is low and the matrix is sparse, or without forming it, with a diagonal preconditioner, when it would be near dense. Forming the matrix decides between the two: it gives up as soon as the matrix has more nonzeros than the crosstab of the largest fixed effect with the others, or the cost of its incomplete factor (the sum of its squared column counts) exceeds `xtx.fe_form_max` (25) times that number. A probe of 64 columns estimates both first, so that giving up is cheap;
-- with three or more fixed effects the system can stay singular after the references are removed. The dense factorization then sets the levels of its negligible pivots to zero, and conjugate gradients, when they break down, set one more level to zero and start again.
+- it is solved by the cheapest of three methods, chosen from their costs before anything is formed. One pass over the crosstab $N$ of the largest fixed effect with the others gives the diagonal of the system and $P$, the operations of forming it. With the bound $B$ = `xtx.fe_form_max` (25) times the nonzeros of $N$: when $P + m^3 \/ 30$ is within $B$ ($m$ levels; a dense operation costs about a tenth of a sparse one), the system is formed and factored by a pivoted dense Cholesky, which also gives the rank; otherwise, when $P$ and the cost of an incomplete factor are within $B$ and the formed system has no more nonzeros than $N$, conjugate gradients run on the formed matrix with an incomplete Cholesky preconditioner (low mobility between levels); otherwise they run without forming it, with a diagonal preconditioner (high mobility, or many levels of the other fixed effects per level of the largest, as in long panels). The factor 25 is where formed and matrix-free conjugate gradients take the same time, cost of forming included;
+- a level whose diagonal in the system is at rounding level relative to its weight (below $10^(-11)$) is redundant and set to zero before the solve. With three or more fixed effects the system can stay singular after the references are removed: the dense factorization sets the levels of its negligible pivots to zero, and conjugate gradients, when a search direction has no curvature, remove the part of the residual outside the range of the system and continue, which gives a valid solution without growing along the null space.
 
 The same solve gives the values of the fixed effects. The coefficients are then refined from residuals computed row by row, which corrects the rounding of the one-pass sums: one step, whose residuals are computed again only when the correction is not negligible. Cluster-robust scores are also sums: grouped column sums of $w e X$, minus a correction from the crosstab of clusters and fixed effects.
 
-For a GLM with fixed effects, the weighted least squares step of each IRLS iteration is this estimator, with the working weights (`R/fe_glm.R`). The reduced system changes a little at each iteration, so conjugate gradients start from the previous solution.
+For a GLM with fixed effects, the weighted least squares step of each IRLS iteration is this estimator, with the working weights (`R/fe_glm.R`). The reduced system is formed and solved again at each iteration, with the new weights.
 
 Remotely (`R/absorb_db.R`), the rows are selected in the database, singletons included, and the largest fixed effect stays there: the sums within its levels and its crosstab with the other fixed effects are temporary tables, and what it adds to the moments and to the right-hand sides of the reduced system are aggregates of these tables. R reads the sums within the levels of the other fixed effects and the crosstab, and forms the reduced system or not by the rule of the fit in memory. The values of the largest fixed effect are a table too, joined to the rows for the residuals. At the end, the values of a fixed effect are read when it has at most `getOption("xtx.fe_levels_max", 5e6)` levels; beyond, they stay in the database, where `fitted()`, `residuals()` and `predict()` look them up. A GLM keeps them there during its iterations. Memory in R grows with the number of coefficients, of levels of the other fixed effects and of non-empty cells of that crosstab (at least one per level of the largest fixed effect), and not with the number of rows.
 
@@ -378,35 +378,33 @@ The second diagram is the solver of the reduced system $R = A - N' D^(-1) N$, wi
   echo: false,
   results: "render",
   fig-width: "70%",
-  fig-alt-text: "Flowchart of the solver of the reduced system. The system is always formed when it has at most 1,000 levels or when the dense solver or the incomplete Cholesky preconditioner is forced; otherwise it is formed unless a probe of 64 columns or the exact counts exceed the caps on its nonzeros and on the cost of its incomplete factor, in which case it is applied without being formed. A formed system of at most 1,000 levels is factored by a dense pivoted Cholesky; otherwise conjugate gradients run with an incomplete Cholesky preconditioner, or with the Jacobi preconditioner when the system is not formed, when Jacobi is forced, or when the incomplete factorization breaks down. If conjugate gradients break down on a singular system, a level is set to zero and they start again.",
+  fig-alt-text: "Flowchart of the solver of the reduced system. Levels at rounding level are set to zero. One pass over the crosstab N gives the diagonal and P, the cost of forming the system. The dense pivoted Cholesky is chosen when it is forced or when P plus m cubed over 30 is within 25 times the nonzeros of N; otherwise the system is formed for conjugate gradients with an incomplete Cholesky preconditioner when P and the cost of the incomplete factor are within that bound and the system has no more nonzeros than N, or when that preconditioner is forced; otherwise it is applied without being formed, with the Jacobi preconditioner. Jacobi also replaces the incomplete factor when it is forced or when the factorization breaks down. When a search direction has no curvature, the part of the residual outside the range of the system is removed and the iterations continue.",
 )[
 ```mermaid
 %%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10}}}%%
 flowchart TD
-  sys["Reduced system R = A − N' D⁻¹ N over the m levels<br/>of the other FE, less the references"] --> force{"m ≤ 1,000 (xtx.fe_solver 'auto'),<br/>xtx.fe_solver = 'dense' or<br/>xtx.fe_precond = 'ichol'?"}
-  force -- "yes: always formed" --> formed
-  force -- no --> probe{"probe of 64 columns:<br/>an estimate above<br/>4 times its cap?"}
-  probe -- no --> caps{"nnz(R) ≤ nnz(N) and<br/>IC(0) cost ≤ form_max nnz(N)?<br/>(xtx.fe_form_max, 25)"}
-  probe -- "yes: give up" --> free
+  sys["Reduced system R = A − N' D⁻¹ N over the m levels<br/>of the other FE, less the references"] --> scan["One pass over N: the diagonal of R and<br/>P, the operations of forming R"]
+  scan --> null["Levels whose diagonal is below 1e-11 times<br/>their weight: redundant, set to zero"]
+  null --> dense{"xtx.fe_solver = 'dense', or 'auto' and<br/>P + m³/30 ≤ B?<br/>(B = xtx.fe_form_max × nnz(N), 25)"}
+  dense -- yes --> chol["R formed; dense pivoted Cholesky, factored once:<br/>gives the rank; levels of pivots<br/>at rounding level set to zero"]
+  chol --> sol
+  dense -- no --> forced{"xtx.fe_precond = 'ichol'?"}
+  forced -- "yes: always formed" --> formed
+  forced -- no --> caps{"P ≤ B, IC(0) cost ≤ B<br/>and nnz(R) ≤ nnz(N)?"}
   caps -- yes --> formed["R formed: sparse,<br/>lower triangle"]
-  caps -- "no: give up" --> free["R not formed:<br/>R v = A v − N' D⁻¹ (N v),<br/>two passes over N"]
-  formed --> dense{"m ≤ 1,000 (xtx.fe_solver 'auto')<br/>or xtx.fe_solver = 'dense'?"}
-  dense -- yes --> chol["Dense pivoted Cholesky: gives the rank;<br/>levels of pivots at rounding level set to zero"]
-  chol --> cholok{"factorization failed, or<br/>solution not finite?"}
-  cholok -- no --> sol
-  cholok -- yes --> pre
-  dense -- no --> pre{"xtx.fe_precond<br/>= 'jacobi'?"}
+  caps -- "no: give up (at once when P > B)" --> free["R not formed:<br/>R v = A v − N' D⁻¹ (N v),<br/>two passes over N"]
+  formed --> pre{"xtx.fe_precond<br/>= 'jacobi'?"}
   pre -- no --> ic["IC(0) of R (two FE) or of its<br/>block diagonal (three or more)"]
   ic --> icok{"non-positive<br/>pivot?"}
   icok -- yes --> jac
   icok -- no --> pcg
   pre -- yes --> jac["Jacobi: the<br/>diagonal of R"]
   free --> jac
-  jac --> pcg["Conjugate gradients, the columns in blocks<br/>of four (one cache line per level); GLM: from the solution of<br/>the last iteration; until the backward error<br/>is at most 1e-12"]
-  pcg --> brk{"breakdown (p'Rp ≤ 0: R singular)<br/>and fewer than 20 levels dropped?"}
-  brk -- yes --> drop["Level with the largest entry of p<br/>set to zero; preconditioner rebuilt"]
-  drop --> pcg
-  brk -- no --> sol(["Values of the other FE; those of<br/>the largest FE by substitution"])
+  jac --> pcg["Conjugate gradients, the columns in blocks<br/>of four (one cache line per level),<br/>until the backward error is at most 1e-12"]
+  pcg --> brk{"search direction p with no curvature<br/>(p'Rp ≤ 1e-11 p'Dp: R singular)?"}
+  brk -- yes --> defl["Part of the residual outside the range of R<br/>removed; the solution loses its part along p"]
+  defl --> pcg
+  brk -- "no: converged" --> sol(["Values of the other FE; those of<br/>the largest FE by substitution"])
 ```
 ]
 

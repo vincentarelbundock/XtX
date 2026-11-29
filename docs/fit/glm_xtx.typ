@@ -42,6 +42,49 @@ The families are those of `stats` (binomial, Poisson, Gaussian, Gamma, inverse G
 
 #bench("glm")
 
+= Algorithm
+
+`glm_xtx()` runs the loop of `glm.fit()` on columns: the response, the weights, the linear predictor and the working weights are vectors in memory and SQL expressions in a database (`R/glm.R` of `xtx.fit`). Each iteration is a weighted least squares fit, solved as #link("lm_xtx.html#algorithm")[`lm_xtx()`] solves it.
+
+#calepin.chunk(
+  echo: false,
+  eval: true,
+  results: "render",
+  fig-width: "60%",
+  fig-alt-text: "Flowchart of glm_xtx() without fixed effects. Numeric variables far from zero are centered once for the fit. After one pass of checks, the units of the loop are the patterns of rows that share a design pattern and an offset, when there are few and their starting values are valid, otherwise the rows. Each iteration computes working weights and responses, a weighted least squares step, then the linear predictor and the deviance; a deviance that is not finite triggers step halving, and the loop ends when the deviance converges or after maxit iterations. Sums over the rows at the solution complete the fit.",
+)[
+```mermaid
+%%{init: {"htmlLabels": false, "theme": "neutral", "themeVariables": {"lineColor": "#808080", "fontSize": "14px"}, "flowchart": {"wrappingWidth": 400, "nodeSpacing": 20, "rankSpacing": 26, "padding": 10}}}%%
+flowchart TD
+  call["glm_xtx(y ~ x, family, data)"] --> fe{"formula<br/>y ~ x | fe?"}
+  fe -- yes --> fepage(["Fixed effects"])
+  fe -- no --> inp["Design, response, weights and offset:<br/>vectors in memory, SQL for remote data"]
+  inp --> ctr{"no start, xtx.fe_center,<br/>a numeric variable with<br/>|mean| > sd, exact shift?"}
+  ctr -- "yes: shifted once<br/>for the fit" --> chk
+  ctr -- no --> chk
+  chk["One pass (one query): checks of the family,<br/>sums of the weights and responses"] --> cmp{"rows share a design<br/>pattern and an offset?<br/>(compress)"}
+  cmp -- yes --> pat["Patterns, in memory: design, sums of<br/>prior weights, mean responses; the part<br/>of the deviance they leave out"]
+  pat --> ok{"that part finite, and<br/>their starting values<br/>valid?"}
+  ok -- no --> rows
+  cmp -- no --> rows["Units:<br/>the rows"]
+  ok -- "yes: units, the patterns" --> work
+  rows --> work
+  work["Working weights and responses at the linear predictor<br/>(first: the starting means of the family, or start)"] --> wls["Weighted least squares step, as lm_xtx(): X'WX and X'Wz,<br/>pivoted Cholesky (tol 1e-9); a pass over the rows<br/>to refine only when badly conditioned"]
+  wls --> dev["Linear predictor, fitted means, deviance"]
+  dev --> bad{"deviance not finite,<br/>or means not valid?"}
+  bad -- "yes: step halving" --> conv
+  bad -- no --> conv
+  conv{"|Δdev| / (0.1 + |dev|)<br/>< epsilon, or maxit<br/>iterations?"}
+  conv -- no --> work
+  conv -- yes --> fin["Sums over the rows at the solution: Pearson statistic,<br/>null deviance, log-likelihood of the AIC"]
+  fin --> fit(["Fit"])
+```
+]
+
+The units of the loop are the patterns or the rows. `compress = FALSE` takes the rows, `TRUE` the patterns unless every row is one, and `"auto"` (the default) the patterns when they are few: in memory at most half as many as rows, in a database at most 20% of the rows (see #link("../architecture.html#compression")[Compression]). A pattern carries the sum of the prior weights and the mean response of its rows, which give its working weight and response at every iteration. The part of the deviance that the patterns leave out does not depend on the coefficients: it is a sum over the rows, computed once. When that sum is not finite, or the starting values of the patterns are not valid, the fit runs on the rows.
+
+On rows in a database, an iteration is a few queries: the checks of the working weights, one scan for `X'WX` and `X'Wz`, and the deviance. On patterns the iterations run in memory, and the database is read again only for the sums at the solution.
+
 = On a database
 
 The same call fits data that stay in a DuckDB table or in Parquet files (see #link("../out-of-core.html")[out-of-core data]).
@@ -64,7 +107,7 @@ d$k <- rpois(n, exp(0.2 * d$z))
 DBI::dbWriteTable(con, "d", d)
 ```
 
-`glm_xtx()` takes remote data as `lm_xtx()` does, with `weights` and `offset` naming columns. With few design patterns, one `GROUP BY` returns the sums of each pattern (including the working weights of the first iteration and the parts of the deviance and AIC that do not depend on the coefficients), and the iterations run in memory. Otherwise, each iteration computes the linear predictor, the working weights and responses, `X'WX` and `X'Wz` in the database (the family and link are translated to SQL). Either way, the results are those of `glm()` on the same rows.
+`glm_xtx()` takes remote data as `lm_xtx()` does, with `weights` and `offset` naming columns. With few design patterns, one `GROUP BY` returns each pattern with the sums of its weights and responses, and the iterations run in memory; sums over the rows then complete the deviance, the AIC and the dispersion. Otherwise, each iteration computes the linear predictor, the working weights and responses, `X'WX` and `X'Wz` in the database (the family and link are translated to SQL). Either way, the results are those of `glm()` on the same rows.
 
 ```r
 d2 <- transform(d, k = rpois(n, exp(0.2 * z)), yb = as.integer(y > 5))
