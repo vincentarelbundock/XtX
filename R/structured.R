@@ -23,16 +23,27 @@ xtx_struct_ok <- function(d) {
 ## Term descriptions: off, colmap (0-based), fvar (the variable of each
 ## factor), fcm (their contrast matrices; C_t is their Kronecker product, the
 ## first factor varying fastest), cols (1-based global columns, ns x kc) and
-## L (the combined levels). Cached.
+## L (the combined levels); and, for the products, ns, nf, kf (the columns
+## of each contrast) and modes (the contrasts as the `mats` of
+## xtx_kron_modes(); references to the set-up's matrices). They depend on the set-up only (the
+## widths of numeric matrix variables are in it), so they are cached in the
+## environment the designs of one set-up share (see xtx_new_design()), or
+## in the design's own cache for a set-up made before that environment.
 xtx_struct_info <- function(d) {
-    cache <- d$cache
+    cache <- attr(d$setup, "xtx_shared")
+    if (is.null(cache)) cache <- d$cache
     if (!is.null(cache) && !is.null(cache$struct_info)) return(cache$struct_info)
     info <- lapply(.Call(C_xtx_struct_info, d$setup, d$vars), function(t) {
         names(t) <- c("off", "colmap", "fvar", "fcm")
         t$cols <- t$off + t$colmap + 1L
         t$L <- prod(vapply(t$fcm, nrow, 1L))
+        t$ns <- nrow(t$cols)
+        t$nf <- length(t$fcm)
+        t$kf <- vapply(t$fcm, ncol, 1L)
+        t$modes <- lapply(t$fcm, list)
         t
     })
+    attr(info, "Q") <- 2 + sum(vapply(info, function(Tt) Tt$L * Tt$ns, 0))
     if (!is.null(cache)) cache$struct_info <- info
     info
 }
@@ -75,10 +86,10 @@ xtx_struct_xty <- function(d, Y) {
 ## Moments of one term, [L, ns, K], contracted with its contrasts: the
 ## (ns kc) x K matrix whose rows follow the term's columns (Tt$cols).
 xtx_struct_contract <- function(M, Tt, K) {
-    nf <- length(Tt$fcm)
-    A <- xtx_kron_modes(M, lapply(Tt$fcm, list))
+    nf <- Tt$nf
+    A <- xtx_kron_modes(M, Tt$modes)
     if (nf == 0L) return(A)
-    dim(A) <- c(nrow(Tt$cols), K, vapply(Tt$fcm, ncol, 1L))
+    dim(A) <- c(Tt$ns, K, Tt$kf)
     A <- aperm(A, c(1L, 2L + seq_len(nf), 2L))
     dim(A) <- c(length(Tt$cols), K)
     A
@@ -90,11 +101,11 @@ xtx_struct_mult <- function(d, B) {
     K <- ncol(B)
     P <- lapply(info, function(Tt) {
         ## P_t = C_t B_t as [L, ns, K]: B_t is [ns, k_1, .., k_m, K]
-        ns <- nrow(Tt$cols)
-        nf <- length(Tt$fcm)
+        ns <- Tt$ns
+        nf <- Tt$nf
         Bt <- B[Tt$cols, , drop = FALSE]
         if (nf == 0L) return(Bt)
-        dim(Bt) <- c(ns, vapply(Tt$fcm, ncol, 1L), K)
+        dim(Bt) <- c(ns, Tt$kf, K)
         Bt <- aperm(Bt, c(1L + seq_len(nf), 1L, nf + 2L))
         A <- xtx_kron_modes(Bt, lapply(Tt$fcm, function(cm) list(t(cm))))
         dim(A) <- c(ns * K, Tt$L)

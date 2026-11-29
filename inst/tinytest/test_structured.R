@@ -224,3 +224,38 @@ for (pos in c(1L, 4096L, 4097L, 8999L, 9000L)) for (bad in c(Inf, -Inf, 1e60, 1e
 }
 ds$z[17L] <- 0
 expect_true(xtx:::xtx_struct_ok(design_matrix(y ~ x + z, ds)))
+
+# xtx_struct_ok() scans a variable once however many terms use it (the
+# treatment of an interaction model, say): the range found for one term
+# still enters the bound of every later term that uses the variable, and a
+# missing or out-of-range code of a shared factor still declines the design.
+set.seed(78)
+n <- 50L
+ds <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n), f = gl(5, 10))
+fs <- y ~ x * f + x:z + x:z:f + z
+expect_true(xtx:::xtx_struct_ok(design_matrix(fs, ds)))
+# alone within the bounds, but not their product in x:z and x:z:f
+db <- ds
+db$x[7L] <- 1e30
+db$z[9L] <- 1e30
+expect_true(xtx:::xtx_struct_ok(design_matrix(y ~ x + z, db)))
+expect_false(xtx:::xtx_struct_ok(design_matrix(fs, db)))
+expect_false(xtx:::xtx_struct_ok(design_matrix(y ~ x + z + x:z, db)))
+# a bad value of the shared variable, at the first or last row, and a
+# missing code of the shared factor, through a design reused on new data
+# (which keeps every row: a model frame from a formula drops NaN and NA)
+p <- design_matrix(fs, ds)
+for (pos in c(1L, n)) for (bad in c(Inf, NaN, NA, 1e60)) {
+    db <- ds
+    db$x[pos] <- bad
+    expect_false(xtx:::xtx_struct_ok(design_matrix(p, db)), info = paste("x: pos =", pos, "value =", bad))
+}
+db <- ds
+db$f[c(3L, n)] <- NA
+expect_false(xtx:::xtx_struct_ok(design_matrix(p, db)))
+# the structured products agree with the dense ones on such a design
+D <- design_matrix(fs, ds)
+X <- as.matrix(D)
+b <- rnorm(ncol(X))
+expect_true(close_to(D %*% b, X %*% b))
+expect_true(close_to(colSums(D, group = ds$f), rowsum(X, ds$f)))

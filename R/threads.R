@@ -56,6 +56,13 @@ xtx_resolve_threads <- function(n, warn) {
 }
 
 ## Under R CMD check, detected as fixest does (many _R_CHECK* variables).
+## Resolved once per session: R CMD check sets these variables before R
+## starts, and reading the whole environment costs more than many of the
+## products that ask for the number of threads.
 xtx_is_r_check <- function() {
-    sum(grepl("_R_CHECK", names(Sys.getenv()), fixed = TRUE)) > 10
+    if (is.null(xtx_session$r_check))
+        xtx_session$r_check <- sum(grepl("_R_CHECK", names(Sys.getenv()), fixed = TRUE)) > 10
+    xtx_session$r_check
 }
+
+xtx_session <- new.env(parent = emptyenv())

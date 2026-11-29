@@ -48,18 +48,20 @@ xtx_plan_model <- function(object, ...) {
     checkmate::assert_list(parts$xlevels, null.ok = TRUE, .var.name = "design_parts()$xlevels")
     checkmate::assert_list(parts$contrasts, null.ok = TRUE, .var.name = "design_parts()$contrasts")
     checkmate::assert_flag(parts$drop_intercept, null.ok = TRUE, .var.name = "design_parts()$drop_intercept")
-    ## levels of variables that are not in the terms (those of another
-    ## component of the model, say) would make model.frame() warn
-    xlevels <- parts$xlevels
-    if (length(xlevels)) {
-        vnames <- vapply(as.list(attr(parts$terms, "variables"))[-1L], deparse2, "")
-        xlevels <- xlevels[names(xlevels) %in% vnames]
-        if (!length(xlevels)) xlevels <- NULL
-    }
     drop_intercept <- isTRUE(parts$drop_intercept)
-    key <- list(parts$terms, xlevels, parts$contrasts, drop_intercept)
+    ## (keyed on the levels as given, so that a hit skips the filtering
+    ## below; the plan is a function of these pieces either way)
+    key <- list(parts$terms, parts$xlevels, parts$contrasts, drop_intercept)
     plan <- xtx_plan_cache_get(key)
     if (is.null(plan)) {
+        ## levels of variables that are not in the terms (those of another
+        ## component of the model, say) would make model.frame() warn
+        xlevels <- parts$xlevels
+        if (length(xlevels)) {
+            vnames <- vapply(as.list(attr(parts$terms, "variables"))[-1L], deparse2, "")
+            xlevels <- xlevels[names(xlevels) %in% vnames]
+            if (!length(xlevels)) xlevels <- NULL
+        }
         plan <- xtx_new_plan(parts$terms, xlevels, parts$contrasts, NULL,
                             drop_intercept = drop_intercept)
         xtx_plan_cache_set(key, plan)

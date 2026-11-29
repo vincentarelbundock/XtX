@@ -1592,8 +1592,7 @@ xtx_p_fe_sums <- function(x, w, groups, extra = NULL, pairs = list()) {
 xtx_colsums_struct_ok <- function(D, G) {
     if (!isTRUE(getOption("xtx.structured", TRUE))) return(FALSE)
     if (!xtx_struct_ok(D)) return(FALSE)
-    info <- xtx_struct_info(D)
-    Q <- 2 + sum(vapply(info, function(Tt) Tt$L * nrow(Tt$cols), 0))
+    Q <- attr(xtx_struct_info(D), "Q")
     ## The accumulator holds Q x G doubles per grouping; every path returns
     ## the G x p sums, and the other kernels are several times slower per
     ## row (the fallback also forms the dense matrix). So the bound is

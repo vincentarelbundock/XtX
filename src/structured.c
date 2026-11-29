@@ -284,6 +284,30 @@ static void range_of(const double *v, R_xlen_t len, double *lo, double *hi, int 
     *hi = mx > 0.0 ? mx : 1.0;
 }
 
+/* Scans already done by xtx_struct_ok(), keyed by the data they read: a
+   variable used by several terms (say the treatment in every interaction)
+   is scanned once. Only scans that passed are kept, since a failed one
+   ends the check. */
+typedef struct {
+    int n;
+    const void **ptr;
+    int *lo, *hi;          /* the bounds of a code check */
+    double *a, *b;         /* the range of a numeric block */
+} scan_memo;
+
+static int memo_find(const scan_memo *M, const void *ptr, int lo, int hi)
+{
+    for (int k = 0; k < M->n; k++)
+	if (M->ptr[k] == ptr && M->lo[k] == lo && M->hi[k] == hi) return k;
+    return -1;
+}
+
+static void memo_add(scan_memo *M, const void *ptr, int lo, int hi, double a, double b)
+{
+    int k = M->n++;
+    M->ptr[k] = ptr; M->lo[k] = lo; M->hi[k] = hi; M->a[k] = a; M->b[k] = b;
+}
+
 SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_)
 {
     sctx S;
@@ -292,23 +316,49 @@ SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_)
     int ok = 1;
     for (int t = 0; t < S.nt; t++)
 	if (S.t[t].L < 0) ok = 0;
+    /* at most three scans per variable of each term */
+    int cap_memo = 3 * SMAXC * (S.nt > 0 ? S.nt : 1);
+    scan_memo M = {0,
+		   (const void **) R_alloc(cap_memo, sizeof(void *)),
+		   (int *) R_alloc(cap_memo, sizeof(int)),
+		   (int *) R_alloc(cap_memo, sizeof(int)),
+		   (double *) R_alloc(cap_memo, sizeof(double)),
+		   (double *) R_alloc(cap_memo, sizeof(double))};
     for (int t = 0; t < S.nt && ok; t++) {
 	const sterm *T = &S.t[t];
 	double clo = 1.0, chi = 1.0, nlo = 1.0, nhi = 1.0;
 	for (int c = 0; c < T->nf && ok; c++) {
 	    const int *code = T->code[c];
 	    int lo = 1 - T->adj[c], hi = T->nrc[c] - T->adj[c];
-	    for (R_xlen_t i = 0; i < S.n; i++)
-		if (code[i] == NA_INTEGER || code[i] < lo || code[i] > hi) { ok = 0; break; }
+	    if (memo_find(&M, code, lo, hi) < 0) {
+		for (R_xlen_t i = 0; i < S.n; i++)
+		    if (code[i] == NA_INTEGER || code[i] < lo || code[i] > hi) { ok = 0; break; }
+		if (!ok) break;
+		memo_add(&M, code, lo, hi, 0.0, 0.0);
+	    }
 	    double a, b;
-	    range_of(T->cm[c], (R_xlen_t) T->nrc[c] * T->fnc[c], &a, &b, &ok);
+	    R_xlen_t len = (R_xlen_t) T->nrc[c] * T->fnc[c];
+	    int k = memo_find(&M, T->cm[c], -1, (int) len);
+	    if (k >= 0) { a = M.a[k]; b = M.b[k]; }
+	    else {
+		range_of(T->cm[c], len, &a, &b, &ok);
+		if (!ok) break;
+		memo_add(&M, T->cm[c], -1, (int) len, a, b);
+	    }
 	    clo *= a; chi *= b;
 	}
 	for (int c = 0; c < T->nn && ok; c++) {
 	    double a, b;
-	    range_of(T->num[c], S.n * T->nnc[c], &a, &b, &ok);
+	    int k = memo_find(&M, T->num[c], -2, T->nnc[c]);
+	    if (k >= 0) { a = M.a[k]; b = M.b[k]; }
+	    else {
+		range_of(T->num[c], S.n * T->nnc[c], &a, &b, &ok);
+		if (!ok) break;
+		memo_add(&M, T->num[c], -2, T->nnc[c], a, b);
+	    }
 	    nlo *= a; nhi *= b;
 	}
+	if (!ok) break;
 	if (!(clo >= MAG_LO && chi <= MAG_HI && nlo >= MAG_LO && nhi <= MAG_HI)) ok = 0;
 	for (int s = 0; s <= t; s++) {
 	    const sterm *U = &S.t[s];

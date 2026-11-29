@@ -211,6 +211,11 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
     vars <- .Call(C_xtx_unwrap_vars, vars)
     if (is.null(setup)) {
         setup <- .Call(C_xtx_setup, t, vars, rho)
+        ## What follows from the set-up alone (the term layout of the
+        ## structured kernels: xtx_struct_info()) is cached here, in an
+        ## environment every design made from this set-up shares, such as
+        ## the designs of new data from a fit or a reused design.
+        attr(setup, "xtx_shared") <- new.env(parent = emptyenv())
     }
     out <- list(setup = setup, vars = vars, contrasts = contrasts,
                 n = NROW(.subset2(vars, 1L)), dense = NULL, path = path,

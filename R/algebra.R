@@ -147,9 +147,12 @@ xtx_comb_dense <- function(x) {
 kernel_ok <- function(d) {
     if (is.null(d$setup)) return(FALSE)
     s <- d$setup
-    if (s$nterms == 0L) return(TRUE)
-    used <- (s$factors != 0) & (s$columns != 0)
-    max(colSums(used)) <= 32L
+    ## (a property of the set-up: cached where its designs share it)
+    shared <- attr(s, "xtx_shared")
+    if (!is.null(shared$kernel_ok)) return(shared$kernel_ok)
+    ok <- s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 32L
+    if (!is.null(shared)) shared$kernel_ok <- ok
+    ok
 }
 
 as_jac <- function(x) {
