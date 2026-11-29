@@ -1,8 +1,9 @@
 library(xtx.fit)
 # lm_xtx() against lm() and other least squares fitters, each from the
 # formula and the data (building its matrix inside the timed call), for two
-# models: the model with factors of the setup (119 columns) and ten numeric
-# predictors (11 columns). A fitter that stops with an error is
+# models: the model with factors of the setup (119 columns), ten numeric
+# predictors (11 columns), and three of them interacting with a factor of 5
+# levels (27 columns). A fitter that stops with an error is
 # reported with its message (`note`). `matches` compares the coefficients with lm().
 # (the numeric predictors and their response are drawn from a seed of their
 # own: run.R sets the seed of setup.R again, whose first draws are big$y)
@@ -10,7 +11,13 @@ set.seed(2)
 for (j in 1:10) big[[paste0("z", j)]] <- rnorm(nrow(big))
 big$yz <- drop(as.matrix(big[paste0("z", 1:10)]) %*% seq(-1, 1, length.out = 10)) + rnorm(nrow(big))
 fz <- reformulate(paste0("z", 1:10), "yz")
-models <- list("Factors (119 columns)" = fo, "10 numeric predictors" = fz)
+# (mixed: three numeric predictors interacting with a factor of 5 levels,
+# and the seven others: 27 columns)
+big$g <- factor(sample(c("a", "b", "c", "d", "e"), nrow(big), TRUE))
+big$ym <- big$yz + (big$z1 + big$z2 - big$z3) * (as.integer(big$g) - 3) / 2
+fm <- ym ~ (z1 + z2 + z3) * g + z4 + z5 + z6 + z7 + z8 + z9 + z10
+models <- list("Factors (119 columns)" = fo, "10 numeric predictors" = fz,
+               "Numeric x factor of 5 levels (27 columns)" = fm)
 do.call(rbind, lapply(names(models), function(m) {
     f <- models[[m]]
     y <- big[[all.vars(f)[1L]]]

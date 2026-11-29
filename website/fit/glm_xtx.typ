@@ -38,15 +38,15 @@ The families are those of `stats` (binomial, Poisson, Gaussian, Gamma, inverse G
 
 = Benchmark
 
-`glm_xtx()` against `glm()` and other GLM fitters, a logistic regression on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for two models: the model with factors of the setup (119 columns, mostly dummies) and ten numeric predictors (11 columns). Each fitter starts from the formula and the data. Coefficients are compared with those of `glm()` to $10^(-6)$, the accuracy its convergence rule leaves; "differs" marks a fitter beyond. With factors, `glm_xtx()` computes the weighted cross-product of each iteration from sums over rows, without the dummies: it is the fastest, 1.6 times faster than MatrixModels (whose coefficients differ) and 10 times faster than the others. With ten numeric predictors the fitters that solve through the cross-product are close.
+`glm_xtx()` against `glm()` and other GLM fitters, a logistic regression on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter starts from the formula and the data. Coefficients are compared with those of `glm()` to $10^(-6)$, the accuracy its convergence rule leaves; "differs" marks a fitter beyond. With factors, `glm_xtx()` computes the weighted cross-product of each iteration from sums over rows, without the dummies: it is the fastest, 1.6 times faster than MatrixModels (whose coefficients differ) and 10 times faster than the others. With ten numeric predictors the fitters that solve through the cross-product are close. With the interactions, `glm_xtx()` is the fastest, ahead of speedglm and about 2.5 times faster than `glm()`.
 
 #calepin.chunk(
   echo: false,
   results: "render",
   fig-width: "100%",
   fig-device-width: 10,
-  fig-device-height: 8,
-  fig-alt-text: "Bar chart of the median time in milliseconds of glm_xtx(), glm() and other fitters, in two panels: a model with factors (119 columns) and a model with ten numeric predictors.",
+  fig-device-height: 12,
+  fig-alt-text: "Bar chart of the median time in milliseconds of glm_xtx(), glm() and other fitters, in three panels: a model with factors (119 columns), a model with ten numeric predictors, and three numeric predictors interacting with a factor of 5 levels.",
 )[
 ```r
 source(file.path("..", "benchmarks", "fit_chart.R"))

@@ -36,15 +36,15 @@ When many rows share a design pattern (factors and discrete numeric variables), 
 
 = Benchmark
 
-`lm_xtx()` against `lm()` and other least squares fitters on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for two models: the model with factors of the setup (119 columns, mostly dummies) and ten numeric predictors (11 columns). Each fitter starts from the formula and the data, so the time includes building its matrix; every one gives the coefficients of `lm()`. With factors, `lm_xtx()` skips the zeros of the dummies and factors the 119 by 119 cross-product: it is about 4 times faster than the next fitter. With ten numeric predictors there is nothing to skip and every fitter is a few passes over the same columns: they are within a factor of 1.5, `lm_xtx()` among them, except MatrixModels.
+`lm_xtx()` against `lm()` and other least squares fitters on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for three models: the model with factors of the setup (119 columns, mostly dummies), ten numeric predictors (11 columns), and three of them interacting with a factor of 5 levels (27 columns). Each fitter starts from the formula and the data, so the time includes building its matrix; every one gives the coefficients of `lm()`. With factors, `lm_xtx()` skips the zeros of the dummies and factors the 119 by 119 cross-product: it is about 4 times faster than the next fitter. With ten numeric predictors there is nothing to skip and every fitter is a few passes over the same columns: they are within a factor of 1.7, `lm_xtx()` among them, except MatrixModels. With the interactions, `lm_xtx()` is again the fastest, just ahead of the Cholesky solver of RcppEigen and more than twice as fast as `lm()`.
 
 #calepin.chunk(
   echo: false,
   results: "render",
   fig-width: "100%",
   fig-device-width: 10,
-  fig-device-height: 8,
-  fig-alt-text: "Bar chart of the median time in milliseconds of lm_xtx(), lm() and other fitters, in two panels: a model with factors (119 columns) and a model with ten numeric predictors.",
+  fig-device-height: 12,
+  fig-alt-text: "Bar chart of the median time in milliseconds of lm_xtx(), lm() and other fitters, in three panels: a model with factors (119 columns), a model with ten numeric predictors, and three numeric predictors interacting with a factor of 5 levels.",
 )[
 ```r
 source(file.path("..", "benchmarks", "fit_chart.R"))
