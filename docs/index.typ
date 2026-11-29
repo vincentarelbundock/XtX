@@ -31,6 +31,7 @@ Use `xtx` when the model matrix is only an intermediate input to something else.
 #| eval: false
 # install.packages("remotes")
 remotes::install_github("vincentarelbundock/xtx")
+remotes::install_github("vincentarelbundock/xtx.fit")  # model fitting
 ```
 
 = Example
@@ -46,7 +47,7 @@ beta <- c("(Intercept)" = 10, x = 2, groupb = -1)
 drop(D %*% beta)
 ```
 
-More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("fit/lm_xtx.html")[Model fitting], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives).
+More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives). The companion package #link("https://github.com/vincentarelbundock/xtx.fit")[`xtx.fit`] fits #link("fit/lm_xtx.html")[linear models], #link("fit/glm_xtx.html")[generalized linear models] and models with #link("fit/fixed_effects.html")[fixed effects] on these designs, in memory or in DuckDB.
 
 = Performance
 
@@ -131,16 +132,6 @@ When you need the dense matrix, `as.matrix()` returns the identical matrix. The 
 )
 
 The test suite checks these on hundreds of random formulas and data sets.
-
-= Model fitting
-
-The companion package #link("https://github.com/vincentarelbundock/xtx.fit")[`xtx.fit`] fits models on these designs, in memory or in DuckDB:
-
-- #link("fit/lm_xtx.html")[Linear models] with `lm_xtx()`
-- #link("fit/glm_xtx.html")[Generalized linear models] with `glm_xtx()`
-- #link("fit/fixed_effects.html")[Fixed effects], absorbed in either
-
-Install it with `remotes::install_github("vincentarelbundock/xtx.fit")`.
 
 = Setup
 
