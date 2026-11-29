@@ -31,3 +31,29 @@ pays off with few columns and many rows, which never reach these limits.
 non-finite or extreme values and combined designs, and serves as an
 independent check of the structured kernel in tests
 (`options(xtx.structured = FALSE)`).
+
+## Removing the row-kernel fallback of the grouped sums (2026-11-29)
+
+**Idea.** Use only the structured kernel for grouped sums, dropping the
+row kernels from `xtx_gsums_memory()` for simplicity.
+
+**Result.** Not possible without extending the structured kernel. On the
+current code these inputs fail `xtx_colsums_struct_ok()` and are fitted
+correctly by the fallback; without it they would error:
+
+- a numeric variable scaled by 1e60 or 1e-60, or by 1e30 with its square
+  (the magnitude bounds of `xtx_struct_ok()`);
+- a factor with 5,000 levels among the regressors (the 2^23 cap on the
+  cross-moments).
+
+(An earlier check that suggested otherwise ran on an out-of-date install.)
+
+Nor can the fallback be the only path: `lm_xtx()` with 10 regressors and
+three fixed effects, one thread, is 2–6.5x slower with
+`options(xtx.structured = FALSE)` (1e6 rows: 0.33 s against 1.97 s on
+random matching; 5e6 rows: 1.26 s against 7.00 s on low mobility), with
+identical coefficients.
+
+A path to a single kernel would be to rescale numeric variables by powers of
+two (exact) before the structured kernel and to lift the cross-moment cap for
+grouped sums, which do not use those moments.
