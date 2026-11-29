@@ -1,5 +1,19 @@
-"model","expression","min","median","mem_alloc"
-"Factors (119 columns)","lm()"," 1.18s"," 1.19s","411.2MB"
-"Factors (119 columns)","lm_xtx()","21.6ms","25.69ms"," 55.4MB"
-"10 numeric predictors","lm()","29.7ms","29.9ms","116.4MB"
-"10 numeric predictors","lm_xtx()","33.6ms","33.9ms"," 96.5MB"
+"model","expression","min","median","mem_alloc","matches","note"
+"Factors (119 columns)","lm()","1.35s","1.36s","411MB",TRUE,NA
+"Factors (119 columns)","lm_xtx()","23.9ms","32.4ms","53.5MB",TRUE,NA
+"Factors (119 columns)",".lm.fit()","1.11s","1.19s","396MB",TRUE,NA
+"Factors (119 columns)","RcppArmadillo","1.16s","1.18s","211MB",TRUE,NA
+"Factors (119 columns)","RcppEigen QR","1.35s","1.39s","214MB",TRUE,NA
+"Factors (119 columns)","RcppEigen Cholesky","214ms","215ms","214MB",TRUE,NA
+"Factors (119 columns)","speedglm","131ms","134ms","241MB",TRUE,NA
+"Factors (119 columns)","MatrixModels","124ms","125ms","178MB",TRUE,NA
+"Factors (119 columns)","fixest","316ms","316ms","368MB",TRUE,NA
+"10 numeric predictors","lm()","32.4ms","32.6ms","116MB",TRUE,NA
+"10 numeric predictors","lm_xtx()","28.2ms","28.4ms","86.2MB",TRUE,NA
+"10 numeric predictors",".lm.fit()","31.1ms","31.3ms","110MB",TRUE,NA
+"10 numeric predictors","RcppArmadillo","30.7ms","31.1ms","90.5MB",TRUE,NA
+"10 numeric predictors","RcppEigen QR","29.5ms","29.9ms","93.6MB",TRUE,NA
+"10 numeric predictors","RcppEigen Cholesky","21.5ms","21.6ms","93.6MB",TRUE,NA
+"10 numeric predictors","speedglm","25.2ms","25.3ms","102MB",TRUE,NA
+"10 numeric predictors","MatrixModels","192ms","198ms","380MB",TRUE,NA
+"10 numeric predictors","fixest","23.1ms","23.4ms","38.2MB",TRUE,NA

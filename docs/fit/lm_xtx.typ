@@ -36,15 +36,15 @@ When many rows share a design pattern (factors and discrete numeric variables), 
 
 = Benchmark
 
-`lm()` and `lm_xtx()` on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for two models: the model with factors of the setup (119 columns, mostly dummies) and ten numeric predictors (11 columns). With factors, `lm_xtx()` skips the zeros of the dummies and factors the 119 by 119 cross-product instead of the 200,000 by 119 matrix. With ten numeric predictors there is little to skip, and `lm()` is slightly faster: both are a few passes over the same columns.
+`lm_xtx()` against `lm()` and other least squares fitters on 200,000 rows, on one thread, on top of the #link("../benchmarks.html#setup")[benchmark setup], for two models: the model with factors of the setup (119 columns, mostly dummies) and ten numeric predictors (11 columns). Each fitter starts from the formula and the data, so the time includes building its matrix; every one gives the coefficients of `lm()`. With factors, `lm_xtx()` skips the zeros of the dummies and factors the 119 by 119 cross-product: it is about 4 times faster than the next fitter. With ten numeric predictors there is nothing to skip and every fitter is a few passes over the same columns: they are within a factor of 1.5, `lm_xtx()` among them, except MatrixModels.
 
 #calepin.chunk(
   echo: false,
   results: "render",
   fig-width: "100%",
   fig-device-width: 10,
-  fig-device-height: 5,
-  fig-alt-text: "Bar chart of the median time in milliseconds of lm() and lm_xtx(), in two panels: a model with factors (119 columns) and a model with ten numeric predictors.",
+  fig-device-height: 8,
+  fig-alt-text: "Bar chart of the median time in milliseconds of lm_xtx(), lm() and other fitters, in two panels: a model with factors (119 columns) and a model with ten numeric predictors.",
 )[
 ```r
 source(file.path("..", "benchmarks", "fit_chart.R"))

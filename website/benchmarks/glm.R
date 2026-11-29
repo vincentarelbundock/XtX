@@ -1,17 +1,41 @@
 library(xtx.fit)
-# Two logistic regressions: the model with factors of the setup (119
-# columns), and ten numeric predictors (11 columns)
-for (j in 1:10) big[[paste0("z", j)]] <- rnorm(nrow(big))
+# glm_xtx() against glm() and other GLM fitters, a logistic regression from
+# the formula and the data (building the matrix inside the timed call when
+# the fitter takes one), for two models: the model with factors of the
+# setup (119 columns) and ten numeric predictors (11 columns). `matches`
+# compares the coefficients with glm() to 1e-6: glm() stops when the
+# deviance changes by less than 1e-8 relatively, which leaves its
+# coefficients about 1e-8 from the solution (fitters that iterate further
+# agree with each other to 1e-13, and differ from glm() by that much).
 big$yb <- as.integer(big$y + big$x > 0)
-big$zb <- as.integer(big$y + big$z1 - big$z2 > 0)
+# (the numeric predictors and their response are drawn from a seed of their
+# own: run.R sets the seed of setup.R again, whose first draws are big$y)
+set.seed(2)
+for (j in 1:10) big[[paste0("z", j)]] <- rnorm(nrow(big))
+eta <- drop(as.matrix(big[paste0("z", 1:10)]) %*% seq(-0.5, 0.5, length.out = 10))
+big$zb <- rbinom(nrow(big), 1, plogis(eta))
 models <- list("Factors (119 columns)" = yb ~ x * f1 + f2,
                "10 numeric predictors" = reformulate(paste0("z", 1:10), "zb"))
 do.call(rbind, lapply(names(models), function(m) {
     f <- models[[m]]
-    b <- bench::mark(
-        "glm()"     = coef(glm(f, binomial, big)),
-        "glm_xtx()" = coef(glm_xtx(f, binomial, big)),
-        iterations = iters(5), check = close)
-    data.frame(model = m, expression = format(b$expression), min = format(b$min),
-               median = format(b$median), mem_alloc = format(b$mem_alloc))
+    y <- big[[all.vars(f)[1L]]]
+    fits <- list(
+        "glm()"        = function() coef(glm(f, binomial, big)),
+        "glm_xtx()"    = function() coef(glm_xtx(f, binomial, big)),
+        "fastglm"      = function() coef(fastglm::fastglm(model.matrix(f, big), y, family = binomial())),
+        "speedglm"     = function() coef(do.call(speedglm::speedglm, list(f, big, family = binomial()))),
+        "MatrixModels" = function() MatrixModels::glm4(f, family = binomial, data = big, sparse = TRUE)@pred@coef,
+        "fixest"       = function() coef(fixest::feglm(f, big, family = binomial, notes = FALSE, warn = FALSE)),
+        "biglm"        = function() coef(do.call(biglm::bigglm, list(f, big, family = binomial(), chunksize = nrow(big), maxit = 25))))
+    ref <- fits[[1L]]()
+    do.call(rbind, lapply(names(fits), function(k) {
+        ## (a fitter that stops with an error on this model is reported as such)
+        out <- tryCatch(fits[[k]](), error = function(e) e)
+        if (inherits(out, "error"))
+            return(data.frame(model = m, expression = k, min = NA, median = NA, mem_alloc = NA,
+                              matches = NA, note = conditionMessage(out)))
+        b <- bench::mark(fits[[k]](), iterations = iters(5), check = FALSE)
+        data.frame(model = m, expression = k, min = format(b$min), median = format(b$median),
+                   mem_alloc = format(b$mem_alloc), matches = isTRUE(all.equal(flat(out), flat(ref), tolerance = 1e-6)), note = NA)
+    }))
 }))
