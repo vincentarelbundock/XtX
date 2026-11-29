@@ -54,7 +54,7 @@ gfit <- glm_xtx(k ~ x + f, poisson, d)
 apply(replicate(200, boot_once(gfit)), 1, sd)
 ```
 
-The benchmark times the least squares coefficients of one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup]: resampling the rows of the prebuilt dense matrix, the same counts as weights on the dense matrix, and the counts as weights on the design matrix (`xtx` in green).
+The benchmark times one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup], for a linear model and a Poisson model, each fitted once before timing: the model refitted to the resampled rows, `update()` of the base R fit with the counts as weights, the base R fitter (`lm.wfit()`, `glm.fit()`) on the prebuilt dense matrix with the counts, and `update()` of the `xtx.fit` fit with the counts (in green).
 
 #bench-code("bootstrap")
 
@@ -63,8 +63,8 @@ The benchmark times the least squares coefficients of one replicate on 200,000 r
   results: "render",
   fig-width: "100%",
   fig-device-width: 10,
-  fig-device-height: 3,
-  fig-alt-text: "Bar charts of the median time and the memory allocated by one bootstrap replicate: base R resampling the rows of the dense matrix, base R with the counts as weights, and xtx with the counts as weights.",
+  fig-device-height: 9,
+  fig-alt-text: "Bar charts of the median time and the memory allocated by one bootstrap replicate of a linear model and of a Poisson model: refitting on the resampled rows, update() of the base R fit with the counts as weights, the base R fitter on the prebuilt dense matrix, and update() of the xtx.fit fit.",
 )[
 ```r
 library(ggplot2)
@@ -75,17 +75,20 @@ val <- function(x, units) {
 }
 r$ms <- val(r$median, c(ns = 1e-6, "\u00b5s" = 1e-3, us = 1e-3, ms = 1, s = 1e3))
 r$MB <- val(r$mem_alloc, c(B = 2^-20, KB = 2^-10, MB = 1, GB = 2^10))
+if (is.null(r$model)) r$model <- "Linear model"
 num <- function(v) ifelse(is.na(v), "", format(signif(v, 3), big.mark = ",", drop0trailing = TRUE, trim = TRUE))
-long <- rbind(data.frame(method = r$expression, measure = "Median time, ms", value = r$ms),
-              data.frame(method = r$expression, measure = "Memory allocated, MB", value = r$MB))
+long <- rbind(data.frame(model = r$model, method = r$expression, measure = "Median time, ms", value = r$ms),
+              data.frame(model = r$model, method = r$expression, measure = "Memory allocated, MB", value = r$MB))
 long$label <- num(long$value)
-long$method <- factor(long$method, rev(r$expression))
-long$measure <- factor(long$measure, c("Median time, ms", "Memory allocated, MB"))
-long$xtx <- grepl("^xtx", long$method)
-ggplot(long, aes(ifelse(is.na(value), 0, value), method, fill = xtx)) +
+long$key <- factor(paste(long$model, long$method), rev(unique(paste(r$model, r$expression))))
+long$panel <- factor(paste0(long$model, "\n", long$measure),
+                     as.vector(t(outer(unique(r$model), c("Median time, ms", "Memory allocated, MB"), paste, sep = "\n"))))
+long$xtx <- grepl("xtx", long$method)
+ggplot(long, aes(ifelse(is.na(value), 0, value), key, fill = xtx)) +
     geom_col(width = 0.7) +
     geom_text(aes(label = label), hjust = -0.12, size = 4, colour = "grey30") +
-    facet_wrap(~ measure, scales = "free_x") +
+    facet_wrap(~ panel, ncol = 1, scales = "free") +
+    scale_y_discrete(labels = setNames(long$method, long$key)) +
     scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
     scale_fill_manual(values = c("TRUE" = "#18756d", "FALSE" = "#a9a9a9")) +
     labs(x = NULL, y = NULL) +
@@ -93,6 +96,7 @@ ggplot(long, aes(ifelse(is.na(value), 0, value), method, fill = xtx)) +
     theme(legend.position = "none",
           panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
           panel.spacing = unit(2, "lines"),
-          strip.text = element_text(face = "bold", hjust = 0))
+          strip.text = element_text(face = "bold", hjust = 0, lineheight = 1.05),
+          axis.text.y = element_text(family = "mono", colour = "grey20"))
 ```
 ]
