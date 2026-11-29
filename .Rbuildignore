@@ -12,3 +12,4 @@
 ^_site$
 ^\.rlib$
 ^docs$
+^notes$
