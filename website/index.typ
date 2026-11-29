@@ -126,7 +126,7 @@ When you need the dense matrix, `as.matrix()` returns the identical matrix. The 
   columns: (auto, 1fr),
   align: (left, left),
   [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads.],
-  [*New data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction.],
+  [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction.],
   [*Algebra*], [Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with `NA` and `NaN` in the same places.],
   [*Sparse*], [Sparse model matrices hold the same non-zero values as the dense ones, bit for bit.],
 )

@@ -1,0 +1,4 @@
+"expression","min","median","mem_alloc"
+"Base R, resampled rows","201.45ms","206.93ms","NA"
+"Base R, counts as weights","190.1ms","198.4ms","NA"
+"xtx, counts as weights","  5.19ms","  5.49ms","NA"

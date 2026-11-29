@@ -69,6 +69,9 @@ title = "Recipes"
   [[sidebar.section.item]]
   target = "recipes/standard_errors.typ"
 
+  [[sidebar.section.item]]
+  target = "recipes/bootstrap.typ"
+
 [[sidebar.section]]
 title = "Reference: xtx"
 
