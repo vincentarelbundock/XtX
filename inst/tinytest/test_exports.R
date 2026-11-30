@@ -190,9 +190,9 @@ fg <- glm(yb ~ poly(x, 2) + f, binomial, tr)
 expect_identical(design_parts(fg)$xlevels, fg$xlevels)
 pg <- plan_of(fg)
 expect_true(same(drop(as.matrix(design_matrix(pg, nd)) %*% coef(fg)), predict(fg, nd), 1e-12))
-## the same plan as design_matrix(fit, newdata = NULL)
+## the same plan as design_matrix(fit, output = "plan")
 expect_true(strict_identical(as.matrix(design_matrix(pg, nd)),
-                             as.matrix(design_matrix(design_matrix(fg, newdata = NULL), nd))))
+                             as.matrix(design_matrix(design_matrix(fg, output = "plan"), nd))))
 
 ## a toy class with its own design_parts() method works with plan_of()
 toy <- structure(list(formula = y ~ log(x) + f, levels = list(f = levels(tr$f))), class = "toyfit")

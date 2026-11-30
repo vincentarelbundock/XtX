@@ -95,7 +95,7 @@ expect_stdout(print(J), "combination of two designs")
 
 # dense fallback: non-formula objects
 fit <- stats::lm(y ~ i1 + f1, data = tr)
-Dd <- design_matrix(fit)
+Dd <- xtx:::xtx_dense_design(stats::model.matrix(fit))
 expect_identical(Dd$path, "dense")
 check_design(Dd, "dense fallback")
 check_design(s0 * Dd, "dense jacobian")

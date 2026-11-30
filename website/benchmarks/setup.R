@@ -23,7 +23,7 @@ fo <- y ~ x * f1 + f2
 X <- model.matrix(fo, big)
 DX <- design_matrix(fo, big)
 delayedAssign("fit_big", lm(fo, big))
-delayedAssign("spec_big", design_matrix(fit_big, newdata = NULL))
+delayedAssign("spec_big", design_matrix(fit_big, output = "plan"))
 
 # Checks for exact and approximate results
 same <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)

@@ -69,7 +69,7 @@ Reference: #link("reference/column_arithmetic.html")[column_arithmetic], #link("
 design_matrix(y ~ x * f, d)                 # from a formula and data
 design_matrix(D, nd)                        # new rows, coded as for training
 design_matrix(fit, newdata = nd)            # the same, from a fitted model
-spec <- design_matrix(fit, newdata = NULL)  # prepare once, reuse per batch
+spec <- design_matrix(fit, output = "plan") # prepare once, reuse per batch
 quadratic_diagonal(D, V)                    # diag(X V X'), e.g. leverages
 design_patterns(D, y)                       # compress to sufficient statistics
 design_parts(fit)                           # terms, levels and contrasts

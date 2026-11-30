@@ -83,7 +83,7 @@
 #' }
 #' # (in a package: S3method(xtx::design_parts, toyfit))
 #' .S3method("design_parts", "toyfit", design_parts.toyfit)
-#' p <- design_matrix(toy, newdata = NULL)
+#' p <- design_matrix(toy, output = "plan")
 #' as.matrix(design_matrix(p, head(mtcars)))
 #' @export
 design_parts <- function(model, ...) {

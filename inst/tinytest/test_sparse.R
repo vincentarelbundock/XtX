@@ -49,7 +49,8 @@ expect_identical(Matrix::nnzero(sparse_of(rep(1, 100) * X0 - X0)), 0L)
 
 # dense fallback and dimensions
 fit <- stats::lm(y ~ i1 + f1, data = tr)
-expect_true(same_sparse(sparse_of(design_matrix(fit)), dense_ref(design_matrix(fit))))
+Dfit <- xtx:::xtx_dense_design(stats::model.matrix(fit))
+expect_true(same_sparse(sparse_of(Dfit), dense_ref(Dfit)))
 S <- sparse_of(design_matrix(y ~ f1 * f2, tr))
 expect_identical(dim(S), dim(design_matrix(y ~ f1 * f2, tr)))
 

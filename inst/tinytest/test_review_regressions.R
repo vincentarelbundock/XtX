@@ -94,6 +94,6 @@ expect_true(strict_identical(as.matrix(design_matrix(fit)), stats::model.matrix(
 
 # 9. Zero-column dense designs keep their dimensions
 fit0 <- stats::lm(x ~ 0, data = dd)
-D9 <- design_matrix(fit0)
+D9 <- xtx:::xtx_dense_design(stats::model.matrix(fit0))
 expect_identical(dim(crossprod(D9, rep(1, 10))), c(0L, 1L))
 expect_identical(dim(colSums(D9, group = rep(1:2, 5))), c(2L, 0L))

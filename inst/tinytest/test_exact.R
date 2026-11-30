@@ -42,10 +42,12 @@ dc <- data.frame(y = 1:3, z = complex(real = 1:3, imaginary = 1))
 expect_true(same_outcome(capture(function() as.matrix(design_matrix(y ~ z, dc))),
                          capture(function() stats::model.matrix(y ~ z, dc))))
 
-# Non-formula objects fall back to stats
+# A fitted model alone: the design of its training rows, from its model
+# frame; output = "matrix" is the matrix stats builds
 fit <- stats::lm(y ~ i1 + f1, data = d)
 expect_true(strict_identical(as.matrix(design_matrix(fit)), stats::model.matrix(fit)))
-expect_identical(design_matrix(fit)$path, "dense")
+expect_false(identical(design_matrix(fit)$path, "dense"))
+expect_true(strict_identical(design_matrix(fit, output = "matrix"), stats::model.matrix(fit)))
 
 # Threads: same bits for several row chunks
 big <- fuzz_data(20000)

@@ -11,7 +11,8 @@ design_matrix(
   xlev = NULL,
   na.action = stats::na.pass,
   ...,
-  newdata = NULL
+  newdata = NULL,
+  output = c("design", "plan", "matrix")
 )
 }
 \arguments{
@@ -35,14 +36,19 @@ otherwise ignored, as in \code{model.matrix.default()}. For remote data,
 
 \item{newdata}{A new batch of observations. For a fitted model,
 \code{design_matrix(fit, newdata = batch)} uses its training encoding.
-Use \code{newdata = NULL} to prepare a specification for later batches.
-A formula specification learns its encoding from training data when
-first applied. Reuse that resulting design for subsequent batches.
-Omitting both data arguments for a fitted model returns its original matrix.}
+Omitting both data arguments for a fitted model gives the design of the
+rows it was fit to, from the model frame it stores (see the section
+\emph{The design of a fitted model}).}
+
+\item{output}{What to return: \code{"design"} (the default), a design matrix
+object; \code{"plan"}, the compiled specification that builds the designs of
+new data (see the section \emph{Reusing a design or a fitted model on new
+data}), without applying it to any rows; or \code{"matrix"}, the dense model
+matrix, a base R matrix.}
 }
 \value{
-\code{design_matrix()} returns a design matrix object or, with explicit
-\code{newdata = NULL}, a reusable specification.
+With \code{output = "design"}, a design matrix object; with \code{"plan"}, a
+reusable specification; with \code{"matrix"}, a base R matrix.
 }
 \description{
 \code{design_matrix()} takes the same arguments as \code{\link[stats:model.matrix]{stats::model.matrix()}} and
@@ -92,13 +98,28 @@ identical to
 
 with \code{tt} the training terms without the response.
 
-\code{design_matrix(fit, newdata = NULL)} returns that compiled specification
-(a plan) without applying it, for repeated use: \code{design_matrix(plan, batch)}. When a batch is a data frame whose variables have the same
+\code{design_matrix(fit, output = "plan")} returns that compiled specification
+(a plan) without applying it, for repeated use: \code{design_matrix(plan, batch)}. For a formula, \code{design_matrix(f, data, output = "plan")} is the
+plan learned from the training data \code{data}, and \code{design_matrix(f, output = "plan")} a specification that learns its encoding from the first data
+it is applied to; for a design, the plan it was built with. When a batch is a data frame whose variables have the same
 types, levels and column names as the first one, the plan skips
 \code{\link[stats:model.frame]{stats::model.frame()}} and the contrast set-up, which makes small calls
 much faster; anything else takes the general path, so results never
 depend on the path taken. Plans of fitted models are cached: two models
 with identical terms, levels and contrasts share one.
+}
+
+\section{The design of a fitted model}{
+
+\code{design_matrix(fit)} is the design of the rows the model was fit to: its
+dense matrix is identical to \code{model.matrix(fit)}. It is built from the
+model frame the model stores (the \code{model} element of \code{lm}, \code{glm} and most
+fits, the \code{frame} of \code{glmmTMB} and \code{merMod} fits), whose variables are
+already evaluated, so that transformations such as \code{\link[splines:ns]{splines::ns()}} are
+not computed again, with the pieces of \code{\link[=design_parts]{design_parts()}}. A model that
+does not store its frame (fitted with \code{model = FALSE}, say) is an error:
+give the data with \code{newdata}. The design keeps its plan, so that it can
+be reused on new data and passed to \code{\link[=design_replace]{design_replace()}}.
 }
 
 \examples{

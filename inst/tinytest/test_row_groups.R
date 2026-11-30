@@ -50,7 +50,7 @@ expect_true(strict_identical(quadratic_diagonal(J2, V), ref2))
 
 # dense designs are refused
 fit <- stats::lm(y ~ x1, data = base)
-expect_error(design_row_groups(design_matrix(fit)), "formula or a plan")
+expect_error(design_row_groups(xtx:::xtx_dense_design(stats::model.matrix(fit))), "formula or a plan")
 expect_error(design_row_groups(1), "xtx_matrix")
 options(op)
 

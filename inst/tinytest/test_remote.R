@@ -105,7 +105,7 @@ for (i in seq_len(if (full_tests) 25 else 10)) {
     spec <- capture(function() design_matrix(fo, train, contrasts.arg = fuzz_contrasts(train)))
     if (inherits(spec$value, "captured_error")) next
     spec <- spec$value
-    plan <- design_matrix(spec, newdata = NULL)
+    plan <- design_matrix(spec, output = "plan")
     ## rows with missing values kept (na.pass, the default) or dropped
     for (na in c("na.pass", "na.omit")) {
         M <- capture(function() design_matrix(spec, dd, na.action = get(na)))

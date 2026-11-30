@@ -107,11 +107,54 @@ subdesign <- design_matrix(~ poly(x, 2), mf)
 expect_identical(as.matrix(design_matrix(subdesign, b)), as.matrix(design_matrix(plan_of(~ poly(x, 2), train), b)))
 
 fit <- lm(fo, train)
-trained <- design_matrix(fit, newdata = NULL)
-deferred <- design_matrix(fo, newdata = NULL)
+trained <- design_matrix(fit, output = "plan")
+deferred <- design_matrix(fo, output = "plan")
 expect_identical(as.matrix(design_matrix(fit, newdata = b)), as.matrix(design_matrix(trained, b)))
 expect_identical(as.matrix(design_matrix(design_matrix(deferred, train), newdata = b)), as.matrix(design_matrix(trained, b)))
 expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
 ## (exported for package developers since jf7f)
 expect_true("design_parts" %in% getNamespaceExports("xtx"))
 expect_false("design_plan" %in% getNamespaceExports("xtx"))
+
+## output = : the design of a fitted model's training rows, plans, matrices
+local({
+    set.seed(3)
+    d <- data.frame(y = rnorm(60), x = rnorm(60), f = gl(3, 20), lg = rep(c(TRUE, FALSE), 30),
+                    ch = rep(c("u", "v", "w"), 20))
+    d$b <- rbinom(60, 1, 0.5)
+    fl <- lm(y ~ splines::ns(x, 3) * f + lg + ch, data = d)
+    fg <- glm(b ~ poly(x, 2) + f, family = binomial, data = d)
+    for (fit in list(fl, fg)) {
+        D <- design_matrix(fit)
+        expect_inherits(D, "xtx_matrix")
+        expect_false(identical(D$path, "dense"))
+        expect_true(strict_identical(as.matrix(D), stats::model.matrix(fit)))
+        expect_true(strict_identical(design_matrix(fit, output = "matrix"), stats::model.matrix(fit)))
+        expect_inherits(design_matrix(fit, output = "plan"), "xtx_plan")
+        ## reusable on new data and with design_replace()
+        expect_identical(as.matrix(design_matrix(D, d[1:5, ])), as.matrix(design_matrix(fit, newdata = d[1:5, ])))
+        dc <- d
+        dc$f <- factor("b", levels = levels(d$f))
+        Dr <- design_replace(D, list(f = dc$f[1L]))
+        expect_equal(drop(Dr %*% coef(fit)), unname(predict(fit, dc)))
+    }
+    ## the stored frame suffices: the training data is not read again
+    e <- new.env()
+    e$dd <- d
+    fit <- eval(quote(lm(y ~ splines::ns(x, 3) + f, data = dd)), e)
+    rm("dd", envir = e)
+    expect_true(strict_identical(as.matrix(design_matrix(fit)), stats::model.matrix(fit)))
+    ## a fit without its frame
+    expect_error(design_matrix(lm(y ~ x, data = d, model = FALSE)), "model frame")
+    ## a plan applies to no rows
+    expect_error(design_matrix(fl, newdata = d, output = "plan"), "no rows")
+    ## formulas: a plan learned from training data, and a deferred one
+    p <- design_matrix(y ~ poly(x, 2) + f, d, output = "plan")
+    expect_inherits(p, "xtx_plan")
+    expect_identical(as.matrix(design_matrix(p, d[1:4, ])),
+                     as.matrix(design_matrix(design_matrix(y ~ poly(x, 2) + f, d), d[1:4, ])))
+    expect_inherits(design_matrix(y ~ x, output = "plan"), "xtx_formula")
+    ## output = "matrix" with new data is the dense matrix of the design
+    expect_identical(design_matrix(fl, newdata = d[1:5, ], output = "matrix"),
+                     as.matrix(design_matrix(fl, newdata = d[1:5, ])))
+})

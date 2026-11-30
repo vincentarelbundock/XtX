@@ -10,7 +10,7 @@ train$y <- rnorm(nrow(train))
 time_model <- function(formula) {
     fit <- lm(formula, train)
     tt <- delete.response(terms(fit))
-    spec <- design_matrix(fit, newdata = NULL)
+    spec <- design_matrix(fit, output = "plan")
     beta <- coef(fit)
 
     base_predict <- function(batch) {

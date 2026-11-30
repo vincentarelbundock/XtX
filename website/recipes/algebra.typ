@@ -64,7 +64,7 @@ fit <- lm(y ~ poly(x, 2) + f, d)
 identical(as.matrix(design_matrix(Dp, nd)), as.matrix(design_matrix(fit, newdata = nd)), num.eq = FALSE)
 ```
 
-When you have many batches, prepare once with `spec <- design_matrix(fit, newdata = NULL)`, then call `design_matrix(spec, batch)` for each batch. The benchmark below does this for a 100-row batch.
+When you have many batches, prepare once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, batch)` for each batch. The benchmark below does this for a 100-row batch.
 
 #bench("reuse")
 

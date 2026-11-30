@@ -12,22 +12,26 @@
 #'   `...`) or Parquet paths give a remote design: see [design_remote].
 #' @param newdata A new batch of observations. For a fitted model,
 #'   `design_matrix(fit, newdata = batch)` uses its training encoding.
-#'   Use `newdata = NULL` to prepare a specification for later batches.
-#'   A formula specification learns its encoding from training data when
-#'   first applied. Reuse that resulting design for subsequent batches.
-#'   Omitting both data arguments for a fitted model returns its original matrix.
+#'   Omitting both data arguments for a fitted model gives the design of the
+#'   rows it was fit to, from the model frame it stores (see the section
+#'   *The design of a fitted model*).
 #' @param contrasts.arg,xlev As in [stats::model.matrix()].
 #' @param na.action Only used when reusing a design or plan: how the model frame
 #'   treats missing values. Defaults to [stats::na.pass()], so the output
 #'   has one row per row of `data`.
+#' @param output What to return: `"design"` (the default), a design matrix
+#'   object; `"plan"`, the compiled specification that builds the designs of
+#'   new data (see the section *Reusing a design or a fitted model on new
+#'   data*), without applying it to any rows; or `"matrix"`, the dense model
+#'   matrix, a base R matrix.
 #' @param ... With a fitted model and `newdata`, arguments selecting the model
 #'   component, such as `component = "precision"` for a beta regression.
 #'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
 #'   otherwise ignored, as in `model.matrix.default()`. For remote data,
 #'   `table`, `sql`, `engine` and `chunk_size` (see [design_remote]).
 #'
-#' @return `design_matrix()` returns a design matrix object or, with explicit
-#'   `newdata = NULL`, a reusable specification.
+#' @return With `output = "design"`, a design matrix object; with `"plan"`, a
+#'   reusable specification; with `"matrix"`, a base R matrix.
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data
@@ -43,14 +47,28 @@
 #' ```
 #' with `tt` the training terms without the response.
 #'
-#' `design_matrix(fit, newdata = NULL)` returns that compiled specification
+#' `design_matrix(fit, output = "plan")` returns that compiled specification
 #' (a plan) without applying it, for repeated use: `design_matrix(plan,
-#' batch)`. When a batch is a data frame whose variables have the same
+#' batch)`. For a formula, `design_matrix(f, data, output = "plan")` is the
+#' plan learned from the training data `data`, and `design_matrix(f, output
+#' = "plan")` a specification that learns its encoding from the first data
+#' it is applied to; for a design, the plan it was built with. When a batch is a data frame whose variables have the same
 #' types, levels and column names as the first one, the plan skips
 #' [stats::model.frame()] and the contrast set-up, which makes small calls
 #' much faster; anything else takes the general path, so results never
 #' depend on the path taken. Plans of fitted models are cached: two models
 #' with identical terms, levels and contrasts share one.
+#'
+#' @section The design of a fitted model:
+#' `design_matrix(fit)` is the design of the rows the model was fit to: its
+#' dense matrix is identical to `model.matrix(fit)`. It is built from the
+#' model frame the model stores (the `model` element of `lm`, `glm` and most
+#' fits, the `frame` of `glmmTMB` and `merMod` fits), whose variables are
+#' already evaluated, so that transformations such as [splines::ns()] are
+#' not computed again, with the pieces of [design_parts()]. A model that
+#' does not store its frame (fitted with `model = FALSE`, say) is an error:
+#' give the data with `newdata`. The design keeps its plan, so that it can
+#' be reused on new data and passed to [design_replace()].
 #'
 #' @details
 #' For a formula, `as.matrix(design_matrix(f, d))` is identical to
@@ -87,31 +105,53 @@
 #' @export
 design_matrix <- function(object, data = environment(object),
                           contrasts.arg = NULL, xlev = NULL,
-                          na.action = stats::na.pass, ..., newdata = NULL) {
+                          na.action = stats::na.pass, ..., newdata = NULL,
+                          output = c("design", "plan", "matrix")) {
+    output <- match.arg(output)
     checkmate::qassert(contrasts.arg, c("0", "l"))
     checkmate::qassert(xlev, c("0", "l"))
-
-    ## remote data (see remote.R)
+    has_data <- !missing(data)
+    has_new <- !is.null(newdata)
+    if (has_data && has_new) stop("Supply only one of `data` and `newdata`.", call. = FALSE)
     if (inherits(object, "xtx_remote")) object <- object$plan
-    if (!missing(data) && xtx_is_remote_source(data))
-        return(xtx_remote(object, data, contrasts.arg, xlev, list(...), na.action))
-    if (!missing(newdata) && xtx_is_remote_source(newdata)) {
-        if (!missing(data)) stop("Supply only one of `data` and `newdata`.", call. = FALSE)
-        return(xtx_remote(object, newdata, contrasts.arg, xlev, list(...), na.action))
-    }
+    fitted <- !inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan"))
 
-    if (!missing(newdata)) {
-        if (!missing(data)) stop("Supply only one of `data` and `newdata`.", call. = FALSE)
-        if (inherits(object, "formula") && is.null(newdata)) {
+    if (identical(output, "plan")) {
+        if (has_new)
+            stop("A plan is applied to no rows: drop `newdata`, then use design_matrix(plan, newdata).",
+                 call. = FALSE)
+        if (inherits(object, c("xtx_plan", "xtx_formula"))) return(object)
+        if (inherits(object, "xtx_matrix")) return(xtx_plan_for_design(object))
+        if (fitted) return(xtx_plan_of(object, ...))
+        if (!has_data) {
             return(structure(list(formula = object, contrasts = contrasts.arg, xlevels = xlev),
                              class = "xtx_formula"))
         }
-        if (!inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan")))
-            object <- xtx_plan_of(object, ...)
-        if (is.null(newdata)) {
-            if (inherits(object, "xtx_matrix")) return(xtx_plan_for_design(object))
-            return(object)
+        return(xtx_plan_formula(object, data, contrasts.arg, xlev))
+    }
+
+    if (identical(output, "matrix")) {
+        ## a fitted model alone: the matrix stats builds from what it stores
+        if (fitted && !has_data && !has_new) {
+            return(xtx_call_stats(object, list(), list(...), parent.frame()))
         }
+        args <- list(object, contrasts.arg = contrasts.arg, xlev = xlev,
+                     na.action = na.action, newdata = newdata)
+        if (has_data) args$data <- data
+        return(as.matrix(do.call(design_matrix, c(args, list(...)))))
+    }
+
+    ## remote data (see remote.R)
+    if (has_data && xtx_is_remote_source(data))
+        return(xtx_remote(object, data, contrasts.arg, xlev, list(...), na.action))
+    if (has_new && xtx_is_remote_source(newdata))
+        return(xtx_remote(object, newdata, contrasts.arg, xlev, list(...), na.action))
+
+    ## a fitted model alone: the design of its training rows
+    if (fitted && !has_data && !has_new) return(xtx_training_design(object, ...))
+
+    if (has_new) {
+        if (fitted) object <- xtx_plan_of(object, ...)
         data <- newdata
     }
     if (inherits(object, "xtx_formula")) {
@@ -154,6 +194,41 @@ design_matrix <- function(object, data = environment(object),
     if (is.null(attr(prep$data, "terms")) && !missing(data))
         design$frame_terms <- attr(data, "terms")
     design
+}
+
+## The design of the rows a fitted model was fit to, from the model frame it
+## stores: its variables are already evaluated (a spline basis, say), so the
+## plan's predvars are not evaluated again.
+xtx_training_design <- function(object, ...) {
+    frame <- xtx_training_frame(object)
+    plan <- xtx_plan_of(object, ...)
+    vnames <- vapply(as.list(attr(plan$terms, "variables"))[-1L], deparse2, "")
+    idx <- match(vnames, names(frame))
+    if (anyNA(idx)) {
+        stop("The model frame the model stores lacks variables of its terms (",
+             paste0("`", vnames[is.na(idx)], "`", collapse = ", "),
+             "): give the data with `newdata`.", call. = FALSE)
+    }
+    vals <- lapply(idx, function(i) .subset2(frame, i))
+    design <- xtx_apply_general(plan, frame, stats::na.pass, vals = vals)
+    design$plan <- plan
+    design
+}
+
+## The model frame a fitted model stores, or an error.
+xtx_training_frame <- function(object) {
+    frame <- NULL
+    if (isS4(object)) {
+        if (methods::.hasSlot(object, "frame")) frame <- methods::slot(object, "frame")
+    } else if (is.list(object)) {
+        frame <- object[["model"]]
+        if (!is.data.frame(frame)) frame <- object[["frame"]]
+    }
+    if (!is.data.frame(frame) || !inherits(attr(frame, "terms"), "terms")) {
+        stop("The model does not store its model frame (was it fitted with ",
+             "`model = FALSE`?): give the data with `newdata`.", call. = FALSE)
+    }
+    frame
 }
 
 ## Would stats::model.matrix(), called from `env`, dispatch to its default

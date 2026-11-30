@@ -29,7 +29,7 @@ reference <- function(plan, newdata) {
 }
 
 check_fit <- function(fit, beta, pred, label, ...) {
-    p <- design_matrix(fit, newdata = NULL, ...)
+    p <- design_matrix(fit, output = "plan", ...)
     expect_inherits(p, "xtx_plan", info = label)
     X <- as.matrix(design_matrix(p, nd))
     expect_true(strict_identical(X, reference(p, nd)), info = label)
