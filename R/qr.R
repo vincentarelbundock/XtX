@@ -683,6 +683,16 @@ xtx_qr_chol <- function(x, G, tol) {
     ## columns taken from G alone are clearly above tol
     susp <- max(1e-8, 100 * tol^2)
     dg <- diag(G)
+    ## On a wide, full-rank design the limited pivot keeps every column
+    ## in order. LAPACK factors it in blocks. Leave a margin above the
+    ## recheck band for rounding differences between the factorizations.
+    if (p >= 128L && nrow(x) >= p && all(dg > 0)) {
+        R <- tryCatch(chol(unname(G)), error = function(e) NULL)
+        if (!is.null(R) && all(is.finite(diag(R))) &&
+            all(diag(R) > sqrt(2 * susp) * sqrt(dg))) {
+            return(list(R = R, rank = p, pivot = seq_len(p), suspects = integer()))
+        }
+    }
     dres <- rep(NA_real_, p)
     ## A zero norm in G is a zero column unless the column's non-zero
     ## entries can be so small that their squares underflow: when the

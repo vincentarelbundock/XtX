@@ -544,9 +544,8 @@ xtx_groups_col <- function(col, g, what) {
 ## design_groups(x, key, levels): the rows of x coded against `levels` (a
 ## data frame of the levels of an earlier grouping, one column per key
 ## part), NA for keys that are missing or not among them; as
-## xtx_c_lookup() matches keys to levels (in memory: the values as text,
-## doubles to 17 digits; remotely a join on the key columns, text levels
-## compared as text).
+## xtx_c_lookup() matches keys to levels (xtx_match_keys() in memory,
+## a join on the key columns remotely).
 xtx_groups_matched <- function(x, parts, nms, levels, remote) {
     if (!is.data.frame(levels) || ncol(levels) != length(parts))
         stop("`levels` must be a data frame with one column per key variable.", call. = FALSE)
@@ -576,7 +575,7 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
         if (is.factor(v)) as.character(v) else v
     })
     kd <- as.data.frame(stats::setNames(kd, nms), stringsAsFactors = FALSE)
-    codes <- match(xtx_lookup_keys(kd), xtx_lookup_keys(lv))
+    codes <- xtx_match_keys(kd, lv)
     structure(list(codes = as.integer(codes), G = as.integer(G), levels = lv, n = nrow(x), design = x, matched = TRUE),
               class = "xtx_groups")
 }

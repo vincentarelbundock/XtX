@@ -565,6 +565,20 @@ SEXP xtx_jac_crossprod(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2,
     return out;
 }
 
+/* Exact value symmetry for the finite double matrices passed to the
+   quadratic kernels. Avoid allocating a transpose just to choose a kernel. */
+SEXP xtx_symmetric(SEXP V)
+{
+    int p = ncols(V);
+    if (nrows(V) != p) return ScalarLogical(0);
+    const double *v = REAL(V);
+    for (int j = 0; j < p; j++)
+        for (int i = 0; i < j; i++)
+            if (v[i + (R_xlen_t) j * p] != v[j + (R_xlen_t) i * p])
+                return ScalarLogical(0);
+    return ScalarLogical(1);
+}
+
 /* diag(J V t(J)), V finite.  When a column of the row's projection J V
    could overflow, the whole row is computed densely, so that 0 * Inf
    gives NaN as in the dense computation. */

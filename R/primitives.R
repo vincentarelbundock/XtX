@@ -1086,8 +1086,31 @@ xtx_p_mult <- function(x, B, select = FALSE) {
 ## the time of the grouped sums of ten numeric columns over 1e6 rows in
 ## DuckDB), and NaN at the rows where another variable is infinite.
 xtx_p_columns <- function(x, cols) {
-    if (!inherits(x, "xtx_remote")) return(as.matrix(x)[, cols, drop = FALSE])
-    xtx_p_mult(x, diag(1, ncol(x))[, cols, drop = FALSE], select = TRUE)
+    if (inherits(x, "xtx_remote"))
+        return(xtx_p_mult(x, diag(1, ncol(x))[, cols, drop = FALSE], select = TRUE))
+    if (identical(cols, seq_len(ncol(x))) || identical(x$path, "dense"))
+        return(as.matrix(x)[, cols, drop = FALSE])
+    if (xtx_is_comb(x)) {
+        out <- xtx_p_columns(x$design, cols)
+        dn <- dimnames(out)
+        if (!is.null(x$scale)) out <- x$scale * out
+        if (!is.null(x$design2)) {
+            y <- xtx_p_columns(x$design2, cols)
+            out <- out + (if (is.null(x$scale2)) y else x$scale2 * y)
+        }
+        dimnames(out) <- dn
+        return(out)
+    }
+    out <- .Call(C_xtx_fill_columns, x$setup, x$vars, cols)
+    ## Two NaN operands can propagate different payloads in the full
+    ## interaction fill, which expands successive columns in place.
+    if (anyNA(out)) {
+        terms <- unique(x$setup$assign[cols])
+        if (any(base::colSums(x$setup$factors[, terms[terms > 0L], drop = FALSE] != 0L) > 1L))
+            return(as.matrix(x)[, cols, drop = FALSE])
+    }
+    dimnames(out) <- list(rownames(x), colnames(x)[cols])
+    out
 }
 
 xtx_p_quad <- function(x, V) {
@@ -1108,7 +1131,10 @@ xtx_p_quad <- function(x, V) {
         ## With groups of identical rows, the same kernel on the distinct
         ## rows: each row's result is the same bit for bit either way.
         st <- xtx_struct_single(J)
-        if (!is.null(st) && xtx_in_range(V, 1e-100, 1e100)) {
+        ## Preserve the structured kernel's cancellation of skew-symmetric
+        ## entries before multiplication when V is nonsymmetric.
+        if (!is.null(st) && !(xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) &&
+            xtx_in_range(V, 1e-100, 1e100)) {
             Dq <- if (is.null(g)) st$design else st$design[g$first, ]
             q <- if (xtx_struct_ok(Dq)) xtx_struct_quad(Dq, V)
             if (!is.null(q)) {

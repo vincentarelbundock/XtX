@@ -75,7 +75,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
               else data.frame(key, stringsAsFactors = FALSE)
         if (ncol(kd) != ncol(levels)) stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
         for (j in seq_along(kd)) if (is.factor(kd[[j]])) kd[[j]] <- as.character(kd[[j]])
-        i <- match(xtx_lookup_keys(kd), xtx_lookup_keys(levels))
+        i <- xtx_match_keys(kd, levels)
         return(if (mat) values[i, , drop = FALSE] else values[i])
     }
     vm <- if (mat) values else matrix(values, ncol = 1L)
@@ -124,6 +124,22 @@ xtx_write_temp <- function(con, name, df) {
     DBI::dbExecute(con, sprintf("CREATE TEMPORARY TABLE %s AS SELECT * FROM %s",
                                 DBI::dbQuoteIdentifier(con, name), DBI::dbQuoteIdentifier(con, reg)))
     invisible(name)
+}
+
+## Single numeric keys can be matched on their values. Mixed types,
+## classes and tuples keep the text representation used by lookup tables.
+xtx_match_keys <- function(d, levels) {
+    if (length(d) == 1L) {
+        x <- d[[1L]]
+        y <- levels[[1L]]
+        if (!is.object(x) && !is.object(y) && is.numeric(x) && is.numeric(y) &&
+            is.null(dim(x)) && is.null(dim(y))) {
+            codes <- match(x, y)
+            if (anyNA(y)) codes[is.na(x)] <- NA_integer_
+            return(codes)
+        }
+    }
+    match(xtx_lookup_keys(d), xtx_lookup_keys(levels))
 }
 
 ## One string per row of a data frame of key values (doubles to 17 digits).

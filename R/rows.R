@@ -85,8 +85,8 @@ design_relation <- function(x, cols) {
 #' The columns of a design, as columns over its rows
 #'
 #' `design_columns()` gives columns of the design itself (those of
-#' `as.matrix(x)`) as a column over its rows: in memory the columns of the
-#' dense matrix, which is formed; for a remote design a [design_column()]
+#' `as.matrix(x)`) as a column over its rows. In memory a partial selection
+#' fills the requested columns directly. A remote design gives a [design_column()]
 #' with one SQL expression per column, for [design_relation()] and the
 #' computations that stay in the database.
 #' Each expression is that of the column's own term (its numeric variables

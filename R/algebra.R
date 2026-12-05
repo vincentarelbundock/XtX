@@ -361,7 +361,7 @@ xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
     codes <- NULL
     if (is.integer(group) && reorder && n > 0L) {
         r <- range(group, na.rm = FALSE)
-        if (!anyNA(r) && r[1L] == 1L && all(tabulate(group, nbins = r[2L]) > 0L)) {
+        if (!anyNA(r) && r[1L] == 1L && r[2L] <= n && all(tabulate(group, nbins = r[2L]) > 0L)) {
             codes <- group
             ugroup <- seq_len(r[2L])
         }
@@ -696,6 +696,16 @@ xtx_gram <- function(x, y = NULL) {
         out <- xtx_struct_gram(x, if (is.null(w)) NULL
                                  else if (is.double(w) && length(w) == n && is.null(attributes(w))) w
                                  else rep_len(as.double(w), n))
+        dimnames(out) <- nm
+        return(out)
+    }
+    ## For two different numeric designs, pack their term products in row
+    ## blocks. The same bounds as the symmetric product keep BLAS finite.
+    if (!is.null(y) && n >= 256L && min(ncol(x), ncol(y)) >= 8L &&
+        !xtx_is_comb(x) && !xtx_is_comb(y) &&
+        !any(x$setup$nlevs > 0L) && !any(y$setup$nlevs > 0L) &&
+        xtx_struct_ok(x) && xtx_struct_ok(y)) {
+        out <- .Call(C_xtx_numeric_gram, x$setup, x$vars, y$setup, y$vars, design_threads())
         dimnames(out) <- nm
         return(out)
     }

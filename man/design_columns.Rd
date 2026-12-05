@@ -17,8 +17,8 @@ In memory a numeric matrix with one column per element of
 }
 \description{
 \code{design_columns()} gives columns of the design itself (those of
-\code{as.matrix(x)}) as a column over its rows: in memory the columns of the
-dense matrix, which is formed; for a remote design a \code{\link[=design_column]{design_column()}}
+\code{as.matrix(x)}) as a column over its rows. In memory a partial selection
+fills the requested columns directly. A remote design gives a \code{\link[=design_column]{design_column()}}
 with one SQL expression per column, for \code{\link[=design_relation]{design_relation()}} and the
 computations that stay in the database.
 Each expression is that of the column's own term (its numeric variables

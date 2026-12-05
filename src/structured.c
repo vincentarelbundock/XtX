@@ -132,18 +132,9 @@ static inline int num_offset(const sterm *T, int u)
     return part;
 }
 
-/* Combined levels and numeric products of rows i0 .. i0 + nb - 1:
-   N[u * BLOCK + r] (column-major, leading dimension BLOCK), so that every
-   loop over rows reads contiguous memory and the dense terms' columns can
-   be passed to BLAS in place. */
-void term_block(const sterm *T, R_xlen_t n, R_xlen_t i0, int nb, int *F, double *N)
+/* Numeric products of rows i0 .. i0 + nb - 1, packed in BLAS columns. */
+static void numeric_products(const sterm *T, R_xlen_t n, R_xlen_t i0, int nb, int ld, double *N)
 {
-    for (int r = 0; r < nb; r++) F[r] = 0;
-    for (int c = 0; c < T->nf; c++) {
-	const int *code = T->code[c] + i0;
-	int a = T->adj[c] - 1, ls = T->lstride[c];
-	for (int r = 0; r < nb; r++) F[r] += (code[r] + a) * ls;
-    }
     if (T->nn == 0) {
 	for (int r = 0; r < nb; r++) N[r] = 1.0;
 	return;
@@ -157,19 +148,77 @@ void term_block(const sterm *T, R_xlen_t n, R_xlen_t i0, int nb, int *F, double 
 	const double *v = T->num[c] + i0;
 	if (c == 0) {
 	    for (int j = 0; j < nc; j++)
-		memcpy(N + (size_t) j * BLOCK, v + (R_xlen_t) j * n, sizeof(double) * nb);
+		memcpy(N + (size_t) j * ld, v + (R_xlen_t) j * n, sizeof(double) * nb);
 	} else {
 	    for (int j = nc - 1; j >= 0; j--) {
 		const double *x = v + (R_xlen_t) j * n;
 		for (int u = len - 1; u >= 0; u--) {
-		    double *dst = N + (size_t) (u + len * j) * BLOCK;
-		    const double *src = N + (size_t) u * BLOCK;
+		    double *dst = N + (size_t) (u + len * j) * ld;
+		    const double *src = N + (size_t) u * ld;
 		    for (int r = 0; r < nb; r++) dst[r] = src[r] * x[r];
 		}
 	    }
 	}
 	len *= nc;
     }
+}
+
+/* Combined factor levels and numeric products for the structured kernels. */
+void term_block(const sterm *T, R_xlen_t n, R_xlen_t i0, int nb, int *F, double *N)
+{
+    for (int r = 0; r < nb; r++) F[r] = 0;
+    for (int c = 0; c < T->nf; c++) {
+	const int *code = T->code[c] + i0;
+	int a = T->adj[c] - 1, ls = T->lstride[c];
+	for (int r = 0; r < nb; r++) F[r] += (code[r] + a) * ls;
+    }
+    numeric_products(T, n, i0, nb, BLOCK, N);
+}
+
+/* With no factor contrasts, the numeric term products occupy consecutive
+   columns in model-matrix order. Pack a pair of designs one block at a
+   time and accumulate their rectangular cross-product. */
+static void numeric_block(const sctx *S, R_xlen_t i, int nb, int ld, double *buf)
+{
+    for (int t = 0; t < S->nt; t++) {
+        const sterm *term = &S->t[t];
+        numeric_products(term, S->n, i, nb, ld, buf + (size_t) ld * term->off);
+    }
+}
+
+SEXP xtx_numeric_gram(SEXP sa, SEXP va, SEXP sb, SEXP vb, SEXP threads)
+{
+    sctx A, B;
+    build_sctx(&A, sa, va);
+    build_sctx(&B, sb, vb);
+    if (A.n != B.n) error("non-conformable arguments");
+    R_xlen_t len = (R_xlen_t) A.p * B.p;
+    int ld = A.n < BLOCK ? (int) A.n : BLOCK;
+    R_xlen_t bufsize = ld * ((R_xlen_t) A.p + B.p);
+    int T = xtx_reduce_threads(asInteger(threads), A.n, (double) A.n * len,
+                               (double) len + bufsize);
+    SEXP out = PROTECT(allocMatrix(REALSXP, A.p, B.p));
+    double **acc = xtx_chunk_acc(REAL(out), T, len);
+    double *buf = (double *) R_alloc((size_t) T * bufsize, sizeof(double));
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
+#endif
+    for (int t = 0; t < T; t++) {
+        double one = 1.0;
+        double *a = buf + (size_t) t * bufsize, *b = a + (size_t) ld * A.p;
+        R_xlen_t end = xtx_chunk_start(A.n, T, t + 1, BLOCK);
+        xtx_zero(acc[t], len);
+        for (R_xlen_t i = xtx_chunk_start(A.n, T, t, BLOCK); i < end; i += BLOCK) {
+            int nb = (int) (end - i < BLOCK ? end - i : BLOCK);
+            numeric_block(&A, i, nb, ld, a);
+            numeric_block(&B, i, nb, ld, b);
+            F77_CALL(dgemm)("T", "N", &A.p, &B.p, &nb, &one, a, &ld, b, &ld,
+                            &one, acc[t], &A.p FCONE FCONE);
+        }
+    }
+    xtx_combine(acc, T, len);
+    UNPROTECT(3);
+    return out;
 }
 
 typedef struct {

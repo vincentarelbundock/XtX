@@ -114,6 +114,27 @@ xtx_struct_mult <- function(d, B) {
     .Call(C_xtx_struct_mult, d$setup, d$vars, P, K, design_threads())
 }
 
+## For wide designs with few nonzeros per row the row kernel avoids
+## building large dense contrast products. Use the maximum support over
+## all levels: dispatch must be the same on a subset or deduplicated rows.
+xtx_quad_sparse_rows <- function(d) {
+    p <- ncol(d)
+    if (p < 128L) return(FALSE)
+    cache <- attr(d$setup, "xtx_shared")
+    if (is.null(cache)) cache <- d$cache
+    if (!is.null(cache$quad_sparse)) return(cache$quad_sparse)
+    entries <- 0
+    for (term in xtx_struct_info(d)) {
+        support <- term$ns
+        for (cm in term$fcm) support <- support * max(base::rowSums(cm != 0))
+        entries <- entries + support
+        if (entries^2 > p) break
+    }
+    sparse <- entries^2 <= p
+    if (!is.null(cache)) cache$quad_sparse <- sparse
+    sparse
+}
+
 ## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL
 ## when the tables below would hold more than `cap` numbers (the caller
 ## then uses the row kernel). The columns of the design split into its
