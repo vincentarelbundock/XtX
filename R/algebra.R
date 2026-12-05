@@ -793,3 +793,98 @@ xtx_same_design <- function(a, b) {
     if (!is.null(a$cache) && identical(a$cache, b$cache)) return(TRUE)
     identical(a, b)
 }
+
+#' Are all entries of a design matrix finite?
+#'
+#' Checks without forming the matrix and, in the usual case, without any
+#' product over its columns. Each column of a design is a product of the
+#' variables of its term (a factor contributes a contrast value), so its
+#' entries are bounded by the product of the largest absolute values of
+#' those variables. When every variable used is finite and every bound is
+#' far from overflow, all entries are finite. Otherwise (a missing value, a
+#' value so large that a product could overflow) the matrix is checked
+#' exactly.
+#'
+#' @param x A design matrix (also a scaled combination of designs, or a
+#'   design backed by a dense matrix) or a numeric matrix.
+#' @return `TRUE` or `FALSE`.
+#' @examples
+#' fit <- lm(mpg ~ factor(cyl) * wt, data = mtcars)
+#' X <- design_matrix(fit)
+#' design_all_finite(X)
+#' design_all_finite(2 * X - X)
+#' @export
+design_all_finite <- function(x) {
+    if (!inherits(x, "xtx_matrix")) {
+        checkmate::assert_matrix(x, mode = "numeric")
+        return(xtx_all_finite(x))
+    }
+    if (nrow(x) == 0L || ncol(x) == 0L) return(TRUE)
+    ## a plain design with no bound cached yet: the structured product is
+    ## cheaper than the scan of the variables (and caches nothing)
+    if (!xtx_is_comb(x) && !identical(x$path, "dense") && xtx_struct_ok(x) &&
+        !(is.environment(x$cache) && exists("finite_bound", envir = x$cache, inherits = FALSE)))
+        return(xtx_all_finite_exact(x))
+    ## the bound over all terms, scales included; NULL if none can be given
+    bound <- 0
+    for (t in xtx_terms(x)) {
+        b <- xtx_design_bound(t$design)
+        if (is.null(b)) return(xtx_all_finite_exact(x))
+        if (!is.null(t$scale)) {
+            if (!xtx_all_finite(t$scale)) return(xtx_all_finite_exact(x))
+            b <- b * max(abs(t$scale))
+        }
+        bound <- bound + b
+    }
+    if (is.finite(bound) && bound <= 1e300) return(TRUE)
+    xtx_all_finite_exact(x)
+}
+
+## The largest absolute value any entry of a plain design can take, from the
+## variables and contrasts; NULL when a variable used is not finite or of an
+## unknown kind.
+xtx_design_bound <- function(d) {
+    ## (cached: a design is checked again in every combination built from it)
+    cache <- d$cache
+    if (is.environment(cache) && exists("finite_bound", envir = cache, inherits = FALSE))
+        return(cache$finite_bound)
+    b <- xtx_design_bound_compute(d)
+    if (is.environment(cache)) assign("finite_bound", b, envir = cache)
+    b
+}
+
+xtx_design_bound_compute <- function(d) {
+    if (identical(d$path, "dense")) {
+        X <- d$dense
+        if (!xtx_all_finite(X)) return(NULL)
+        return(if (length(X)) max(abs(X)) else 0)
+    }
+    s <- d$setup
+    fac <- s$factors
+    bounds <- rep(1, max(nrow(fac), 0L))
+    used <- if (length(fac)) which(rowSums(fac != 0) > 0) else integer()
+    nm <- rownames(fac)
+    for (i in used) {
+        v <- if (!is.null(nm) && nm[i] %in% names(d$vars)) d$vars[[nm[i]]] else d$vars[[i]]
+        if (is.factor(v) || s$nlevs[i] > 0L) {
+            if (anyNA(v)) return(NULL)
+            cm <- c(unlist(s$contr1[[i]]), unlist(s$contr2[[i]]), 1)
+            if (!is.numeric(cm) || !xtx_all_finite(cm)) return(NULL)
+            bounds[i] <- max(abs(cm))
+        } else if (is.numeric(v) || is.logical(v)) {
+            if (!xtx_all_finite(v)) return(NULL)
+            bounds[i] <- if (length(v)) max(1, abs(range(v))) else 1
+        } else {
+            return(NULL)
+        }
+    }
+    ## each term's entries: the product of its variables' bounds
+    term_bound <- if (ncol(fac)) apply(fac != 0, 2L, function(z) prod(bounds[z])) else numeric()
+    max(c(1, term_bound)) # (1: the intercept)
+}
+
+## The exact check: the column sums of the matrix itself, a non-finite
+## entry making its column's sum non-finite (as marginaleffects did).
+xtx_all_finite_exact <- function(x) {
+    is.finite(sum(crossprod(x, rep(1, nrow(x)))))
+}
