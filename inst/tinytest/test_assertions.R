@@ -11,7 +11,9 @@ expect_error(design_matrix(p), "required")
 expect_error(xtx:::xtx_plan_of("y ~ x", d), "formula")
 expect_error(xtx:::xtx_plan_of(y ~ x, as.list(d)), "data.frame")
 
-expect_error(quadratic_diagonal(as.matrix(D), diag(4)), "xtx_matrix")
+# plain numeric matrices are accepted (see test_dense_fallback.R); others are not
+expect_error(quadratic_diagonal(as.data.frame(as.matrix(D)), diag(4)), "matrix")
+expect_error(quadratic_diagonal(as.matrix(D), diag(3)), "")
 expect_error(D %*% 1:3, "length")
 expect_error(D %*% c(1, 2, NA, 4), "missing")
 expect_error(D %*% c(1, 2, Inf, 4))

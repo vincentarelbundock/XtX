@@ -5,6 +5,8 @@
 \alias{rowsum.xtx_matrix}
 \alias{colSums,xtx_matrix-method}
 \alias{colMeans,xtx_matrix-method}
+\alias{colSums,matrix-method}
+\alias{colMeans,matrix-method}
 \alias{rowSums,xtx_matrix-method}
 \alias{rowMeans,xtx_matrix-method}
 \alias{quadratic_diagonal}
@@ -17,6 +19,10 @@
 \S4method{colSums}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
 
 \S4method{colMeans}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
+
+\S4method{colSums}{matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
+
+\S4method{colMeans}{matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
 
 \S4method{rowSums}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ...)
 
@@ -46,7 +52,9 @@ otherwise they are in order of first appearance.}
 \item{y}{For \code{\%*\%}, a numeric vector of length \code{ncol(x)} or a matrix with
 \code{ncol(x)} rows (the coefficients). For \code{crossprod()}, a numeric vector
 with one value per row or a matrix with \code{nrow(x)} rows (the weights),
-another \code{design_matrix} with the same rows, or \code{NULL} for \code{t(X) \%*\% X}.}
+another \code{design_matrix} with the same rows, or \code{NULL} for \code{t(X) \%*\% X}.
+\code{crossprod(w, x)}, with the weights first and a design second, is
+\code{t(w) \%*\% X}, the transpose of \code{crossprod(x, w)}.}
 }
 \value{
 \code{rowsum()}: a matrix with one row per group and the columns of
@@ -63,6 +71,9 @@ the factor codes and numeric variables, with the usual base R operators:
 \itemize{
 \item \code{x \%*\% beta}: \code{X \%*\% beta}, an \code{nrow(x)} by \code{ncol(beta)} matrix.
 \item \code{crossprod(x, w)}: \code{t(X) \%*\% w}, an \code{ncol(x)} by \code{ncol(w)} matrix.
+\item \code{crossprod(w, x)}: \code{t(w) \%*\% X}, an \code{ncol(w)} by \code{ncol(x)} matrix (the
+transpose of \code{crossprod(x, w)}), as for a Jacobian pulled back through a
+contrast matrix.
 \item \code{crossprod(x)} and \code{crossprod(x, y)} with \code{y} another \code{design_matrix}
 with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}, ordinary base R
 matrices. Weighted crossproducts are \code{crossprod(x, w * x)} or
@@ -80,6 +91,10 @@ dense matrix (without \code{na.rm} or \code{dims}).
 \verb{X V X'}. For a Jacobian and a coefficient covariance matrix, these are
 the variances of unit-level estimates.
 }
+
+\code{quadratic_diagonal()}, and \code{colSums()} and \code{colMeans()} with \code{group},
+also accept a plain numeric matrix, so that code which sometimes holds a
+design and sometimes a dense matrix (see \code{\link[=as_design]{as_design()}}) needs one path.
 
 The results agree with the same computation on the dense matrix up to
 floating point rounding (the order of the sums differs), with \code{NA} and

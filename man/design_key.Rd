@@ -13,7 +13,8 @@ key_codes(key)
 design_group_sums(x, groups, w = NULL, extra = NULL, pairs = NULL)
 }
 \arguments{
-\item{x}{A design: a \code{design_matrix} or a remote design.}
+\item{x}{A design: a \code{design_matrix} or a remote design. \code{design_group_sums()}
+also accepts a plain numeric matrix (see \code{\link[=as_design]{as_design()}}).}
 
 \item{vars}{The names of the variables of the key.}
 

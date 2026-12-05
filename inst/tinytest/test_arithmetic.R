@@ -111,3 +111,23 @@ for (s in c(-2, -0, Inf, NA_real_, NaN)) {
     expect_identical(quadratic_diagonal(scalar, V), quadratic_diagonal(expanded, V))
     expect_identical(as(scalar, "CsparseMatrix"), as(expanded, "CsparseMatrix"))
 }
+
+# crossprod(w, design): the transpose of crossprod(design, w), for a weight
+# vector or a matrix, plain or combined designs
+set.seed(12)
+dw <- data.frame(x = rnorm(30), f = gl(3, 10))
+pw <- design_matrix(~ x * f, dw)
+W0 <- design_matrix(pw, dw)
+W1 <- design_matrix(pw, transform(dw, x = x + 1))
+a0 <- runif(30)
+a1 <- runif(30)
+H <- matrix(rnorm(30 * 4), 30, 4)
+for (D in list(W0, a0 * W0, a1 * W1 - a0 * W0)) {
+    M <- as.matrix(D)
+    expect_equal(crossprod(a1, D), crossprod(a1, M), check.attributes = FALSE)
+    expect_equal(crossprod(H, D), crossprod(H, M), check.attributes = FALSE)
+    expect_identical(dim(crossprod(H, D)), c(4L, ncol(M)))
+    expect_identical(colnames(crossprod(H, D)), colnames(M))
+}
+expect_error(crossprod("a", W0), "Only")
+expect_error(crossprod(H[1:3, ], W0), "rows")

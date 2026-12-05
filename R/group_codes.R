@@ -31,7 +31,8 @@
 #'
 #' Names may change before the first release.
 #'
-#' @param x A design: a `design_matrix` or a remote design.
+#' @param x A design: a `design_matrix` or a remote design. `design_group_sums()`
+#'   also accepts a plain numeric matrix (see [as_design()]).
 #' @param vars The names of the variables of the key.
 #' @param data In memory, the data frame of the rows of `x` (default: the
 #'   model frame the design keeps).
@@ -84,6 +85,7 @@ xtx_group_codes <- function(x) {
 #' @rdname design_key
 #' @export
 design_group_sums <- function(x, groups, w = NULL, extra = NULL, pairs = NULL) {
+    if (is.matrix(x)) x <- as_design(x)
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     if (!all(vapply(groups, xtx_is_codes, NA))) groups <- lapply(groups, xtx_group_codes)
     if (is.null(pairs)) return(xtx_p_colsums_groups(if (is.null(w)) x else xtx_p_scale(x, w), groups, extra))

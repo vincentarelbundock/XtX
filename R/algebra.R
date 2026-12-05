@@ -181,6 +181,9 @@ jac_kernel_ok <- function(J) {
 #'
 #' * `x %*% beta`: `X %*% beta`, an `nrow(x)` by `ncol(beta)` matrix.
 #' * `crossprod(x, w)`: `t(X) %*% w`, an `ncol(x)` by `ncol(w)` matrix.
+#' * `crossprod(w, x)`: `t(w) %*% X`, an `ncol(w)` by `ncol(x)` matrix (the
+#'   transpose of `crossprod(x, w)`), as for a Jacobian pulled back through a
+#'   contrast matrix.
 #' * `crossprod(x)` and `crossprod(x, y)` with `y` another `design_matrix`
 #'   with the same rows: `t(X) %*% X` and `t(X) %*% Y`, ordinary base R
 #'   matrices. Weighted crossproducts are `crossprod(x, w * x)` or
@@ -197,6 +200,10 @@ jac_kernel_ok <- function(J) {
 #' * `quadratic_diagonal(x, V)`: `rowSums((X %*% V) * X)`, the diagonal of
 #'   `X V X'`. For a Jacobian and a coefficient covariance matrix, these are
 #'   the variances of unit-level estimates.
+#'
+#' `quadratic_diagonal()`, and `colSums()` and `colMeans()` with `group`,
+#' also accept a plain numeric matrix, so that code which sometimes holds a
+#' design and sometimes a dense matrix (see [as_design()]) needs one path.
 #'
 #' The results agree with the same computation on the dense matrix up to
 #' floating point rounding (the order of the sums differs), with `NA` and
@@ -349,9 +356,27 @@ xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
     checkmate::assert_flag(reorder)
     ## groups as in rowsum.default()
     if (anyNA(group)) warning("missing values for 'group'", call. = FALSE)
-    ugroup <- unique(group)
-    if (reorder) ugroup <- sort(ugroup, na.last = TRUE, method = "quick")
-    codes <- match(group, ugroup)
+    ## Integer codes 1..G with every code present (sorted groups, as with
+    ## reorder = TRUE) are their own codes: skip unique(), sort() and match().
+    codes <- NULL
+    if (is.integer(group) && reorder && n > 0L) {
+        r <- range(group, na.rm = FALSE)
+        if (!anyNA(r) && r[1L] == 1L && all(tabulate(group, nbins = r[2L]) > 0L)) {
+            codes <- group
+            ugroup <- seq_len(r[2L])
+        }
+    }
+    if (is.null(codes)) {
+        ugroup <- unique(group)
+        if (reorder) ugroup <- sort(ugroup, na.last = TRUE, method = "quick")
+        codes <- match(group, ugroup)
+    }
+    dense <- xtx_group_sums_dense(x, codes, length(ugroup))
+    if (!is.null(dense)) {
+        if (mean) dense <- dense / tabulate(codes, nbins = length(ugroup))
+        dimnames(dense) <- list(as.character(ugroup), colnames(x))
+        return(dense)
+    }
     J <- as_jac(x)
     if (!jac_kernel_ok(J)) {
         X <- as.matrix(x)
@@ -397,6 +422,28 @@ xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
     out
 }
 
+## Sums by group of a design whose terms are all backed by dense matrices
+## (as_design()), or NULL for any other design. Each term is one product with
+## a sparse n x G indicator whose values are the term's row scale, which
+## reads the dense matrix in place: no scaled n x p copy, and one pass over
+## it, several times faster than base::rowsum() on the scaled matrix.
+xtx_group_sums_dense <- function(x, codes, G) {
+    if (!inherits(x, "xtx_matrix")) return(NULL)
+    terms <- xtx_terms(x)
+    if (!all(vapply(terms, function(t) identical(t$design$path, "dense"), NA))) return(NULL)
+    n <- nrow(x)
+    out <- NULL
+    for (t in terms) {
+        X <- t$design$dense
+        if (!is.double(X)) storage.mode(X) <- "double"
+        s <- if (is.null(t$scale)) rep(1, n) else rep_len(as.double(t$scale), n)
+        W <- Matrix::sparseMatrix(i = seq_len(n), j = codes, x = s, dims = c(n, G))
+        S <- as.matrix(Matrix::crossprod(W, X))
+        out <- if (is.null(out)) S else out + S
+    }
+    out
+}
+
 xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
     if (!isFALSE(na.rm)) stop("`na.rm = TRUE` is not supported for design matrices.", call. = FALSE)
     if (!identical(dims, 1) && !identical(dims, 1L))
@@ -432,6 +479,26 @@ setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ..., gr
     xtx_col_sums(x) / nrow(x)
 })
 
+## Plain numeric matrices: the grouped forms through a dense-backed design
+## (see as_design()), so that code can sum within groups without knowing
+## whether it holds a design or a matrix. Without `group`, base R as usual.
+
+#' @rdname design_algebra
+#' @export
+setMethod("colSums", "matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
+    if (is.null(group)) return(base::colSums(x, na.rm = na.rm, dims = dims))
+    xtx_defaults_only(na.rm, dims)
+    xtx_group_summary(as_design(x), group, reorder)
+})
+
+#' @rdname design_algebra
+#' @export
+setMethod("colMeans", "matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
+    if (is.null(group)) return(base::colMeans(x, na.rm = na.rm, dims = dims))
+    xtx_defaults_only(na.rm, dims)
+    xtx_group_summary(as_design(x), group, reorder, mean = TRUE)
+})
+
 #' @rdname design_algebra
 #' @export
 setMethod("rowSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
@@ -449,10 +516,13 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #' @rdname design_algebra
 #' @export
 quadratic_diagonal <- function(x, V) {
-    checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
+    if (!inherits(x, c("xtx_matrix", "xtx_remote")))
+        checkmate::assert_matrix(x, mode = "numeric")
     p <- ncol(x)
     checkmate::assert_matrix(V, mode = "numeric", nrows = p, ncols = p, any.missing = FALSE)
     checkmate::assert_true(all(is.finite(V)))
+    ## a plain matrix: the dense computation, without wrapping
+    if (is.matrix(x)) return(unname(rowSums((x %*% V) * x)))
     ## a vector in memory, a remote column (design_column) remotely
     if (inherits(x, "xtx_remote")) return(xtx_column_label(xtx_p_quad(x, V), ".quad"))
     xtx_p_output(x, list(.quad = xtx_p_quad(x, V)), memory = function(d) d$.quad)
@@ -565,6 +635,8 @@ xtx_row_cost <- function(J) {
 #'   `ncol(x)` rows (the coefficients). For `crossprod()`, a numeric vector
 #'   with one value per row or a matrix with `nrow(x)` rows (the weights),
 #'   another `design_matrix` with the same rows, or `NULL` for `t(X) %*% X`.
+#'   `crossprod(w, x)`, with the weights first and a design second, is
+#'   `t(w) %*% X`, the transpose of `crossprod(x, w)`.
 #' @export
 `%*%.xtx_matrix` <- function(x, y) {
     if (!inherits(x, "xtx_matrix"))
@@ -577,8 +649,14 @@ xtx_row_cost <- function(J) {
 #' @method crossprod xtx_matrix
 #' @export
 crossprod.xtx_matrix <- function(x, y = NULL, ...) {
-    if (!inherits(x, "xtx_matrix"))
-        stop("Only `crossprod(design, w)` and `crossprod(design, design)` are supported, with a design first.", call. = FALSE)
+    if (!inherits(x, "xtx_matrix")) {
+        ## t(W) %*% X, a K x p matrix: the transpose of crossprod(X, W). This
+        ## is the form of a Jacobian pulled back through a linear map (a
+        ## contrast matrix W with one row per row of the design).
+        if (!inherits(y, "xtx_matrix") || !is.numeric(x))
+            stop("Only `crossprod(design, w)`, `crossprod(w, design)` and `crossprod(design, design)` are supported.", call. = FALSE)
+        return(t(xtx_crossprod(y, x)))
+    }
     if (is.null(y) || inherits(y, "xtx_matrix")) return(xtx_gram(x, y))
     xtx_crossprod(x, y)
 }

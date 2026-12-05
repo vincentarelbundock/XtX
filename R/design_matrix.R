@@ -24,6 +24,11 @@
 #'   new data (see the section *Reusing a design or a fitted model on new
 #'   data*), without applying it to any rows; or `"matrix"`, the dense model
 #'   matrix, a base R matrix.
+#' @param fallback When `TRUE` and the design cannot be built (with
+#'   `output = "design"`), return the dense model matrix that stats builds
+#'   for the same request, wrapped by [as_design()], instead of an error. A
+#'   fitted model with `newdata` follows [stats::predict.lm()]. The error is
+#'   raised if stats fails as well.
 #' @param ... With a fitted model and `newdata`, arguments selecting the model
 #'   component, such as `component = "precision"` for a beta regression.
 #'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
@@ -106,8 +111,20 @@
 design_matrix <- function(object, data = environment(object),
                           contrasts.arg = NULL, xlev = NULL,
                           na.action = stats::na.pass, ..., newdata = NULL,
-                          output = c("design", "plan", "matrix")) {
+                          output = c("design", "plan", "matrix"),
+                          fallback = FALSE) {
     output <- match.arg(output)
+    checkmate::assert_flag(fallback)
+    if (fallback && identical(output, "design")) {
+        call <- match.call()
+        call$fallback <- FALSE
+        out <- tryCatch(eval(call, parent.frame()), error = function(e) e)
+        if (!inherits(out, "error")) return(out)
+        dense <- xtx_fallback_dense(object, data, contrasts.arg, xlev, na.action,
+                                    newdata, missing(data), list(...), parent.frame())
+        if (is.null(dense)) stop(out)
+        return(as_design(dense))
+    }
     checkmate::qassert(contrasts.arg, c("0", "l"))
     checkmate::qassert(xlev, c("0", "l"))
     has_data <- !missing(data)
@@ -194,6 +211,28 @@ design_matrix <- function(object, data = environment(object),
     if (is.null(attr(prep$data, "terms")) && !missing(data))
         design$frame_terms <- attr(data, "terms")
     design
+}
+
+## The dense model matrix stats builds for the same request, or NULL: for
+## design_matrix(fallback = TRUE). A fitted model with new data follows
+## stats::predict.lm(); anything else goes to stats::model.matrix().
+xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action,
+                               newdata, no_data, dots, env) {
+    tryCatch({
+        if (!is.null(newdata) && !inherits(object, c("formula", "terms"))) {
+            tt <- stats::delete.response(stats::terms(object))
+            mf <- stats::model.frame(tt, newdata, na.action = na.action,
+                                     xlev = object$xlevels)
+            stats::model.matrix(tt, mf, contrasts.arg = object$contrasts)
+        } else {
+            supplied <- list()
+            if (!no_data) supplied["data"] <- list(data)
+            if (!is.null(newdata)) supplied["data"] <- list(newdata)
+            if (!is.null(contrasts.arg)) supplied["contrasts.arg"] <- list(contrasts.arg)
+            if (!is.null(xlev)) supplied["xlev"] <- list(xlev)
+            xtx_call_stats(object, supplied, dots, env)
+        }
+    }, error = function(e) NULL)
 }
 
 ## The design of the rows a fitted model was fit to, from the model frame it
@@ -297,6 +336,31 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
                 cache = new.env(parent = emptyenv()))
     class(out) <- "xtx_matrix"
     out
+}
+
+#' Wrap a dense matrix as a design
+#'
+#' `as_design()` returns a `design_matrix` backed by a dense numeric matrix:
+#' every operation of a design ([design_algebra], [design_arithmetic],
+#' row subsetting, [design_group_sums()]) works on it, through the dense
+#' computation. Code can then hold a design in every case, structured when
+#' [design_matrix()] can build one and dense otherwise, with one code path.
+#'
+#' @param x A numeric matrix (its column names, if any, must be unique), or a
+#'   `design_matrix` (returned unchanged).
+#' @return A `design_matrix`. `as.matrix()` gives back `x`.
+#' @examples
+#' X <- model.matrix(~ x, data.frame(x = 1:4))
+#' D <- as_design(X)
+#' D %*% c(1, 2)
+#' quadratic_diagonal(c(1, 1, 2, 2) * D, diag(2))
+#' @export
+as_design <- function(x) {
+    if (inherits(x, "xtx_matrix")) return(x)
+    checkmate::assert_matrix(x, mode = "numeric")
+    if (!is.null(colnames(x))) checkmate::assert_matrix(x, col.names = "unique")
+    if (!is.double(x)) storage.mode(x) <- "double"
+    xtx_dense_design(x)
 }
 
 xtx_dense_design <- function(X) {

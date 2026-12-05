@@ -12,7 +12,8 @@ design_matrix(
   na.action = stats::na.pass,
   ...,
   newdata = NULL,
-  output = c("design", "plan", "matrix")
+  output = c("design", "plan", "matrix"),
+  fallback = FALSE
 )
 }
 \arguments{
@@ -45,6 +46,12 @@ object; \code{"plan"}, the compiled specification that builds the designs of
 new data (see the section \emph{Reusing a design or a fitted model on new
 data}), without applying it to any rows; or \code{"matrix"}, the dense model
 matrix, a base R matrix.}
+
+\item{fallback}{When \code{TRUE} and the design cannot be built (with
+\code{output = "design"}), return the dense model matrix that stats builds
+for the same request, wrapped by \code{\link[=as_design]{as_design()}}, instead of an error. A
+fitted model with \code{newdata} follows \code{\link[stats:predict.lm]{stats::predict.lm()}}. The error is
+raised if stats fails as well.}
 }
 \value{
 With \code{output = "design"}, a design matrix object; with \code{"plan"}, a
