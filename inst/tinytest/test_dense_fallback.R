@@ -29,6 +29,22 @@ expect_error(as_design(matrix("a", 2, 2, dimnames = list(NULL, c("a", "b")))), "
 Mi <- matrix(1:4, 2, dimnames = list(NULL, c("a", "b")))
 expect_identical(as.matrix(as_design(Mi)), matrix(as.double(1:4), 2, dimnames = list(NULL, c("a", "b"))))
 
+# Scaled dense predictions with several coefficient columns and a final
+# partial block. Row scales must be applied before the dot product.
+Mb <- matrix(rnorm(35001L * 2L), ncol = 2L)
+Bb <- matrix(rnorm(6L), nrow = 2L)
+for (s in list(-2, runif(nrow(Mb))))
+    expect_equal((s * as_design(Mb)) %*% Bb, (s * Mb) %*% Bb)
+Mc <- rbind(c(1 + .Machine$double.eps, 1), c(1, 1))
+bc <- c(1, -1)
+expect_identical((3 * as_design(Mc)) %*% bc, (3 * Mc) %*% bc)
+# Extreme values, NA and NaN follow R's choice of matrix product.
+for (v in list(c(NA, NaN, Inf, -Inf), c(1e308, 1e-308, 0, -1))) {
+    Me <- matrix(v, 2L)
+    se <- c(2, 0)
+    expect_identical((se * as_design(Me)) %*% bc, (se * Me) %*% bc)
+}
+
 # every operation agrees between the dense-backed and the structured design
 for (X in list(D, S)) {
     expect_equal(drop(X %*% coef(m)), drop(M %*% coef(m)), check.attributes = FALSE)
