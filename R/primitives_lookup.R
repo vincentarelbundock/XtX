@@ -126,20 +126,45 @@ xtx_write_temp <- function(con, name, df) {
     invisible(name)
 }
 
-## Single numeric keys can be matched on their values. Mixed types,
-## classes and tuples keep the text representation used by lookup tables.
+## The row of `levels` with the same key as each row of `d` (NA for a key
+## with a missing value or not among the levels). Each variable
+## is matched on its own: numeric with numeric on the values, others on
+## their text representation (as lookup tables compare them); the
+## positions of a row's values among the distinct values of the levels
+## then make one number per row, matched to the same numbers of the levels.
 xtx_match_keys <- function(d, levels) {
-    if (length(d) == 1L) {
-        x <- d[[1L]]
-        y <- levels[[1L]]
-        if (!is.object(x) && !is.object(y) && is.numeric(x) && is.numeric(y) &&
-            is.null(dim(x)) && is.null(dim(y))) {
-            codes <- match(x, y)
-            if (anyNA(y)) codes[is.na(x)] <- NA_integer_
-            return(codes)
-        }
+    plain <- function(x, y) !is.object(x) && !is.object(y) && is.numeric(x) && is.numeric(y) &&
+        is.null(dim(x)) && is.null(dim(y))
+    if (length(d) == 1L && plain(d[[1L]], levels[[1L]])) {
+        codes <- match(d[[1L]], levels[[1L]])
+        if (anyNA(levels[[1L]])) codes[is.na(d[[1L]])] <- NA_integer_
+        return(codes)
     }
-    match(xtx_lookup_keys(d), xtx_lookup_keys(levels))
+    pos <- function(x, y) {
+        if (!plain(x, y)) {
+            x <- xtx_lookup_keys(list(x))
+            y <- xtx_lookup_keys(list(y))
+        }
+        u <- unique(y)
+        px <- match(x, u)
+        px[is.na(x)] <- NA_integer_
+        list(x = px, y = match(y, u), U = length(u))
+    }
+    p <- lapply(seq_along(d), function(j) pos(d[[j]], levels[[j]]))
+    kx <- p[[1L]]$x - 1
+    ky <- p[[1L]]$y - 1
+    for (j in seq_along(p)[-1L]) {
+        U <- p[[j]]$U
+        if (prod(c(max(ky, 0, na.rm = TRUE) + 1, U)) > 2^52) {
+            ## (too many combinations for a double: code the pairs so far)
+            u <- unique(ky)
+            kx <- match(kx, u) - 1
+            ky <- match(ky, u) - 1
+        }
+        kx <- kx * U + (p[[j]]$x - 1)
+        ky <- ky * U + (p[[j]]$y - 1)
+    }
+    match(kx, ky)
 }
 
 ## One string per row of a data frame of key values (doubles to 17 digits).
