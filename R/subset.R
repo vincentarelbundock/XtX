@@ -76,17 +76,7 @@ xtx_row_index <- function(i, n) {
     }
     if (lo == 0L) i <- i[i != 0L]
     if (length(i) && max(i) > n) stop("Row index out of bounds.", call. = FALSE)
-    ## Hash small selections in space proportional to their length. A
-    ## count per source row is faster for large permutations.
-    k <- length(i)
-    dup <- if (k > n) {
-        TRUE
-    } else if (k < n / 2) {
-        anyDuplicated(i) > 0L
-    } else {
-        any(tabulate(i, nbins = n) > 1L)
-    }
-    list(rows = i, dup = dup)
+    list(rows = i, dup = length(i) > n || anyDuplicated(i) > 0L)
 }
 
 ## Rows `rows` (positive, within range) of a design or combination; `dup`:

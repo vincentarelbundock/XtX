@@ -53,12 +53,21 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
     int n = nrows(X_), p = ncols(X_), k = ncols(B_);
     if (n == 0 || p == 0 || k == 0 || nrows(B_) != p ||
         (XLENGTH(scale_) != 1 && XLENGTH(scale_) != n)) return R_NilValue;
+    /* Each dot product sums p products. Choose a power of two L so that
+       p * L^2 fits in a double for inputs of magnitude at most L. Partial
+       sums are bounded by j * L^2, exactly representable for integer j <= p. */
+    int p_exp;
+    frexp((double) p, &p_exp);
+    double limit = ldexp(1.0, (DBL_MAX_EXP - p_exp) / 2);
+    const double *B = REAL_RO(B_);
+    for (R_xlen_t j = 0; j < XLENGTH(B_); j++)
+        if (!(fabs(B[j]) <= limit)) return R_NilValue;
     int ld = 65536 / p; /* at most 512 KiB, or one row for a wider design */
     if (ld < 1) ld = 1;
     if (ld > n) ld = n;
     double *buf = (double *) R_alloc((size_t) ld * p, sizeof(double));
     SEXP out = PROTECT(allocMatrix(REALSXP, n, k));
-    const double *X = REAL(X_), *scale = REAL(scale_), *B = REAL(B_);
+    const double *X = REAL(X_), *scale = REAL(scale_);
     double *Y = REAL(out);
     int stride = XLENGTH(scale_) != 1;
     const double one = 1.0, zero = 0.0;
@@ -71,7 +80,7 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
             double *col = buf + (R_xlen_t) ld * j;
             for (int r = 0; r < nb; r++) {
                 double v = scale[(i + r) * stride] * x[r];
-                if (!(fabs(v) <= 1e100)) {
+                if (!(fabs(v) <= limit)) {
                     UNPROTECT(1);
                     return R_NilValue;
                 }

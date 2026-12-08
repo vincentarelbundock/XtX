@@ -104,3 +104,14 @@ for (fo in list(~ x * f * g, ~ x * g * f)) {
         expect_equal(D %*% b, unname(X %*% b), tolerance = 1e-12)
     }
 }
+
+## Identically sized contrast matrices can need different prediction kernels.
+d <- data.frame(f = gl(4, 2))
+for (contrast in c("contr.treatment", "contr.helmert")) {
+    D <- design_matrix(~ f, d, contrasts.arg = list(f = contrast))
+    b <- seq_len(ncol(D))
+    expect_equal(D %*% b, unname(as.matrix(D) %*% b))
+    terms <- attr(D$setup, "xtx_shared")$prediction_info
+    map <- terms[[length(terms)]]$selection[[1L]]
+    expect_identical(!is.null(map), contrast == "contr.treatment")
+}

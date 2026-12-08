@@ -102,11 +102,9 @@ xtx_struct_mult <- function(d, B) {
     info <- cache$prediction_info
     if (is.null(info)) {
         info <- lapply(xtx_struct_info(d), function(t) {
-            ## Wide treatment and indicator contrasts have at most one entry
-            ## per level. Keep its coefficient index and weight for predictions.
-            t$selection <- lapply(t$fcm, function(cm) {
-                if (ncol(cm) >= 128L) .Call(C_xtx_contrast_selection, cm)
-            })
+            ## A contrast can use a coefficient lookup exactly when every
+            ## level has at most one nonzero entry in its contrast row.
+            t$selection <- lapply(t$fcm, function(cm) .Call(C_xtx_contrast_selection, cm))
             t
         })
         if (!is.null(cache)) cache$prediction_info <- info
