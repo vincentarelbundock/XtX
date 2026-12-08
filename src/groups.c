@@ -48,7 +48,7 @@ static void design_keys(keycols *K, SEXP setup, SEXP variable, R_xlen_t n)
 	if (nlevs[i] > 0) {
 	    add_int(K, INTEGER(v));
 	} else {
-	    const double *x = REAL(v);
+	    const double *x = REAL_RO(v);
 	    int nc = ncols(v);
 	    for (int j = 0; j < nc; j++) add_dbl(K, x + (R_xlen_t)j * n);
 	}
@@ -193,8 +193,8 @@ SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     K.dc = (const double **) R_alloc(cap, sizeof(double *));
     design_keys(&K, setup1, var1, n);
     if (!isNull(setup2)) design_keys(&K, setup2, var2, n);
-    if (!isNull(s1) && XLENGTH(s1) > 1) add_dbl(&K, REAL(s1));
-    if (!isNull(s2) && XLENGTH(s2) > 1) add_dbl(&K, REAL(s2));
+    if (!isNull(s1) && XLENGTH(s1) > 1) add_dbl(&K, REAL_RO(s1));
+    if (!isNull(s2) && XLENGTH(s2) > 1) add_dbl(&K, REAL_RO(s2));
     if (!isNull(group)) add_int(&K, INTEGER(group));
 
     SEXP map = PROTECT(allocVector(INTSXP, n));
