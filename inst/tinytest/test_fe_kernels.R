@@ -120,3 +120,18 @@ for (wt in list(NULL, fd$w)) {
     expect_equal(a, c1, tolerance = 1e-12)
 }
 design_threads(old_threads)
+
+## grouped sums of several columns with many groups: one column per thread,
+## the sums of the single-threaded pass
+local({
+    set.seed(2)
+    n <- 2e4
+    X <- matrix(rnorm(n * 6), n)
+    codes <- sample.int(2e4, n, TRUE)
+    one <- .Call(xtx:::C_xtx_fe_gsum, codes, 20000L, X, 1L)
+    expect_identical(.Call(xtx:::C_xtx_fe_gsum, codes, 20000L, X, 4L), one)
+    r <- rowsum(X, codes)
+    ref <- matrix(0, 20000L, 6L)
+    ref[as.integer(rownames(r)), ] <- r
+    expect_equal(one, ref)
+})

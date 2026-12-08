@@ -65,8 +65,20 @@ SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
     double *o = REAL(out);
     R_xlen_t len = (R_xlen_t) G * k;
     memset(o, 0, sizeof(double) * (size_t) len);
-    int T = xtx_reduce_threads(asInteger(nthreads_), n, (double) n * k, (double) len);
-    if (T == 1) {
+    int nt = asInteger(nthreads_);
+    int T = xtx_reduce_threads(nt, n, (double) n * k, (double) len);
+    /* Several columns and sums too large for a cache (more than 2^16
+       doubles): one column per thread, without extra accumulators to add
+       up, and with the sums of the single-threaded pass. Small sums keep
+       the chunks of rows, which read the codes in parallel. */
+    int Tc = n >= XTX_RED_MIN_ROWS && len > 65536 ? xtx_worker_count(nt, k) : 1;
+    if (Tc > 1) {
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(Tc) schedule(dynamic, 1)
+#endif
+	for (int j = 0; j < k; j++)
+	    gsum_rows(codes, n, G, 1, w + (R_xlen_t) j * n, 0, n, o + (R_xlen_t) j * G);
+    } else if (T == 1) {
 	gsum_rows(codes, n, G, k, w, 0, n, o);
     } else {
 	double **acc = xtx_chunk_acc(o, T, len);
