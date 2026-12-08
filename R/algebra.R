@@ -183,7 +183,9 @@ jac_kernel_ok <- function(J) {
 #' * `crossprod(x, w)`: `t(X) %*% w`, an `ncol(x)` by `ncol(w)` matrix.
 #' * `crossprod(w, x)`: `t(w) %*% X`, an `ncol(w)` by `ncol(x)` matrix (the
 #'   transpose of `crossprod(x, w)`), as for a Jacobian pulled back through a
-#'   contrast matrix.
+#'   contrast matrix. `w` can be a sparse matrix of the Matrix package (rows
+#'   of the design that feed several results, with weights): the result is a
+#'   base matrix, computed from grouped sums without the dense design.
 #' * `crossprod(x)` and `crossprod(x, y)` with `y` another `design_matrix`
 #'   with the same rows: `t(X) %*% X` and `t(X) %*% Y`, ordinary base R
 #'   matrices. Weighted crossproducts are `crossprod(x, w * x)` or
@@ -667,6 +669,46 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
     }
     if (is.null(y) || inherits(y, "xtx_matrix")) return(xtx_gram(x, y))
     xtx_crossprod(x, y)
+}
+
+#' @rdname design_algebra
+#' @importClassesFrom Matrix sparseMatrix
+#' @exportMethod crossprod
+setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_matrix"),
+          function(x, y = NULL, ...) xtx_crossprod_sparse(x, y))
+
+## t(W) %*% X for a sparse W (n x m, from the Matrix package), as dense
+## m x p matrix: aggregation with weights, where a row of the design can
+## feed several results (W with several entries in a row). The k-th entry
+## of each row of W (its "layer") assigns that row to at most one column of
+## W: a weighted grouping of the rows of the design, whose grouped sums
+## come from the kernels of design_group_sums(), without the dense n x p
+## matrix. Rows without a k-th entry go to a group of their own, with
+## weight 0, which is dropped. As for sparse products, an entry of W that
+## is not stored contributes nothing (not 0 * NA).
+xtx_crossprod_sparse <- function(W, X) {
+    n <- nrow(X)
+    if (nrow(W) != n) stop("non-conformable arguments", call. = FALSE)
+    G <- ncol(W)
+    W <- methods::as(methods::as(methods::as(W, "dMatrix"), "generalMatrix"), "RsparseMatrix")
+    nz <- diff(W@p)
+    S <- matrix(0, G, ncol(X))
+    if (length(W@x)) {
+        i <- rep.int(seq_len(n), nz)
+        layer <- seq_along(i) - rep.int(W@p[-(n + 1L)], nz)
+        j <- W@j + 1L
+        for (l in seq_len(max(nz))) {
+            k <- layer == l
+            codes <- rep.int(G + 1L, n)
+            codes[i[k]] <- j[k]
+            w <- numeric(n)
+            w[i[k]] <- W@x[k]
+            gs <- design_group_sums(X, list(xtx_c_codes(codes, G + 1L)), w = w)[[1L]]$S
+            S <- S + gs[seq_len(G), , drop = FALSE]
+        }
+    }
+    dimnames(S) <- list(colnames(W), colnames(X))
+    S
 }
 
 ## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base

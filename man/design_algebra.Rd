@@ -73,7 +73,9 @@ the factor codes and numeric variables, with the usual base R operators:
 \item \code{crossprod(x, w)}: \code{t(X) \%*\% w}, an \code{ncol(x)} by \code{ncol(w)} matrix.
 \item \code{crossprod(w, x)}: \code{t(w) \%*\% X}, an \code{ncol(w)} by \code{ncol(x)} matrix (the
 transpose of \code{crossprod(x, w)}), as for a Jacobian pulled back through a
-contrast matrix.
+contrast matrix. \code{w} can be a sparse matrix of the Matrix package (rows
+of the design that feed several results, with weights): the result is a
+base matrix, computed from grouped sums without the dense design.
 \item \code{crossprod(x)} and \code{crossprod(x, y)} with \code{y} another \code{design_matrix}
 with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}, ordinary base R
 matrices. Weighted crossproducts are \code{crossprod(x, w * x)} or

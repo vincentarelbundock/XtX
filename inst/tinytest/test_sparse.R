@@ -60,3 +60,28 @@ expect_true(same_sparse(methods::as(D, "dgCMatrix"), methods::as(D, "CsparseMatr
 J <- runif(nrow(tr)) * D
 expect_true(same_sparse(methods::as(J, "dgCMatrix"), dense_ref(J)))
 expect_false("xtx_sparse" %in% getNamespaceExports("xtx"))
+
+## crossprod(W, D) with a sparse W (Matrix): t(W) %*% X without the dense
+## design, rows of D feeding several results, as the dense product
+local({
+    set.seed(4)
+    n <- 3000
+    d <- data.frame(y = rnorm(n), x = rnorm(n), f = factor(sample(letters[1:5], n, TRUE)), z = runif(n))
+    D <- design_matrix(y ~ x * f + z, d)
+    Dm <- as.matrix(D)
+    W <- Matrix::sparseMatrix(i = c(1:n, sample(n, 500)), j = c(sample(40, n, TRUE), sample(40, 500, TRUE)),
+                              x = rnorm(n + 500), dims = c(n, 40), dimnames = list(NULL, paste0("o", 1:40)))
+    W[100:200, ] <- 0
+    W <- Matrix::drop0(W)
+    a <- crossprod(W, D)
+    expect_true(is.matrix(a) && !methods::is(a, "Matrix"))
+    expect_identical(dimnames(a), list(colnames(W), colnames(D)))
+    expect_equal(a, as.matrix(Matrix::crossprod(W, Dm)), tolerance = 1e-12)
+    s <- runif(n)
+    expect_equal(crossprod(W, s * D), as.matrix(Matrix::crossprod(W, s * Dm)), tolerance = 1e-12)
+    Wn <- methods::as(W != 0, "nMatrix")
+    expect_equal(crossprod(Wn, D), as.matrix(Matrix::crossprod(Wn, Dm)), tolerance = 1e-12, check.attributes = FALSE)
+    expect_equal(crossprod(methods::as(W, "TsparseMatrix"), D), a, tolerance = 1e-12)
+    expect_true(all(crossprod(Matrix::sparseMatrix(i = integer(), j = integer(), x = numeric(), dims = c(n, 3)), D) == 0))
+    expect_error(crossprod(W[-1, ], D), "non-conformable")
+})
