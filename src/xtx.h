@@ -147,6 +147,7 @@ SEXP xtx_fe_code(SEXP, SEXP);
 SEXP xtx_fe_recode(SEXP, SEXP);
 SEXP xtx_fe_nested(SEXP, SEXP, SEXP);
 SEXP xtx_codes_valid(SEXP, SEXP, SEXP);
+SEXP xtx_fe_code_pair(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_lookup(SEXP, SEXP);
 /* fused.c */
 SEXP xtx_ifelse(SEXP, SEXP, SEXP);

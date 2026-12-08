@@ -429,7 +429,7 @@ xtx_groups_key_memory <- function(x, parts, nms) {
                          length(v), n), call. = FALSE)
         if (anyNA(v)) stop(xtx_groups_na_msg(nms[j]), call. = FALSE)
         ## (other attributes, such as names, would change the coding path)
-        if (!is.factor(v)) attributes(v) <- NULL
+        if (!is.factor(v) && !is.null(attributes(v))) attributes(v) <- NULL
         v
     })
     names(cols) <- nms

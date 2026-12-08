@@ -759,3 +759,143 @@ SEXP xtx_fe_recode(SEXP codes_, SEXP rank_)
     UNPROTECT(1);
     return out;
 }
+
+/* Combined codes of two codings, a (1..Ga) and b (1..Gb), as the levels of
+   the pairs (a, b) that occur, in lexicographic order (the order of
+   (a - 1) Gb + b): codes 1..G, G, the first row of each level (1-based)
+   and its number of rows. With codes sorted as levels, the result is
+   sorted as the levels of the pairs; applied in turn, as the levels of a
+   key of several variables. Direct indexing when the Ga Gb pairs fit in
+   a small table, else hashing of the pairs that occur and a sort of
+   their keys.
+
+   .Call(C_xtx_fe_code_pair, a, Ga, b, Gb) */
+typedef struct { uint64_t key; int g; } pair_key;
+
+static int pair_cmp(const void *u, const void *v)
+{
+    uint64_t a = ((const pair_key *) u)->key, b = ((const pair_key *) v)->key;
+    return (a > b) - (a < b);
+}
+
+SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
+{
+    R_xlen_t n = XLENGTH(a_);
+    if (XLENGTH(b_) != n) error("internal error: one code per row");
+    if (n > INT_MAX) error("too many rows");
+    int Ga = asInteger(Ga_), Gb = asInteger(Gb_);
+    xtx_check_codes(a_, Ga);
+    xtx_check_codes(b_, Gb);
+    const int *a = INTEGER_RO(a_), *b = INTEGER_RO(b_);
+    uint64_t P = (uint64_t) Ga * (uint64_t) Gb;
+    SEXP codes = PROTECT(allocVector(INTSXP, n));
+    int *cd = INTEGER(codes);
+    int G = 0;
+    int *first, *cnt;
+    if (P <= (uint64_t) 2 * (uint64_t) n + 1024 && P <= ((uint64_t) 1 << 28)) {
+	/* direct: map[key] counts the rows, then holds the level + 1 */
+	int *map = (int *) R_alloc((size_t) P, sizeof(int));
+	memset(map, 0, sizeof(int) * (size_t) P);
+	for (R_xlen_t i = 0; i < n; i++) {
+	    int k = (a[i] - 1) * Gb + (b[i] - 1);
+	    cd[i] = k;
+	    map[k]++;
+	}
+	for (uint64_t k = 0; k < P; k++) if (map[k]) G++;
+	first = (int *) R_alloc((size_t) G + 1, sizeof(int));
+	cnt = (int *) R_alloc((size_t) G + 1, sizeof(int));
+	int g = 0;
+	for (uint64_t k = 0; k < P; k++) {
+	    if (!map[k]) continue;
+	    cnt[g] = map[k];
+	    map[k] = ++g;
+	}
+	for (int u = 0; u < G; u++) first[u] = 0;
+	for (R_xlen_t i = 0; i < n; i++) {
+	    int u = map[cd[i]];
+	    cd[i] = u;
+	    if (!first[u - 1]) first[u - 1] = (int) i + 1;
+	}
+    } else {
+	/* hashed: levels in order of first appearance, then sorted by key */
+	size_t cap = 1024;
+	pair_key *slot = (pair_key *) calloc(cap, sizeof(pair_key));
+	size_t ucap = 1024;
+	pair_key *uk = (pair_key *) malloc(ucap * sizeof(pair_key));
+	int *ufirst = (int *) malloc(ucap * sizeof(int));
+	int *ucnt = (int *) malloc(ucap * sizeof(int));
+#define PAIR_FREE() do { free(slot); free(uk); free(ufirst); free(ucnt); } while (0)
+	if (!slot || !uk || !ufirst || !ucnt) { PAIR_FREE(); error("cannot allocate the codes"); }
+	for (R_xlen_t i = 0; i < n; i++) {
+	    uint64_t key = (uint64_t) (a[i] - 1) * (uint64_t) Gb + (uint64_t) (b[i] - 1);
+	    size_t mask = cap - 1, h = (size_t) fe_mix(key + 1) & mask;
+	    int g;
+	    for (;;) {
+		if (slot[h].g == 0) {
+		    if ((size_t) G >= ucap) {
+			ucap *= 2;
+			pair_key *u2 = (pair_key *) realloc(uk, ucap * sizeof(pair_key));
+			if (u2) uk = u2;
+			int *f2 = (int *) realloc(ufirst, ucap * sizeof(int));
+			if (f2) ufirst = f2;
+			int *c2 = (int *) realloc(ucnt, ucap * sizeof(int));
+			if (c2) ucnt = c2;
+			if (!u2 || !f2 || !c2) { PAIR_FREE(); error("cannot allocate the codes"); }
+		    }
+		    g = G++;
+		    uk[g].key = key;
+		    uk[g].g = g;
+		    ufirst[g] = (int) i + 1;
+		    ucnt[g] = 0;
+		    slot[h].key = key;
+		    slot[h].g = g + 1;
+		    if ((size_t) G * 2 > cap) {
+			size_t nc = cap * 2;
+			pair_key *ns = (pair_key *) calloc(nc, sizeof(pair_key));
+			if (!ns) { PAIR_FREE(); error("cannot allocate the codes"); }
+			for (int u = 0; u < G; u++) {
+			    size_t hh = (size_t) fe_mix(uk[u].key + 1) & (nc - 1);
+			    while (ns[hh].g) hh = (hh + 1) & (nc - 1);
+			    ns[hh].key = uk[u].key;
+			    ns[hh].g = u + 1;
+			}
+			free(slot);
+			slot = ns;
+			cap = nc;
+		    }
+		    break;
+		}
+		if (slot[h].key == key) { g = slot[h].g - 1; break; }
+		h = (h + 1) & mask;
+	    }
+	    cd[i] = g;
+	    ucnt[g]++;
+	}
+	free(slot);
+	slot = NULL;
+	qsort(uk, (size_t) G, sizeof(pair_key), pair_cmp);
+	int *rank = (int *) R_alloc((size_t) G + 1, sizeof(int));
+	first = (int *) R_alloc((size_t) G + 1, sizeof(int));
+	cnt = (int *) R_alloc((size_t) G + 1, sizeof(int));
+	for (int r = 0; r < G; r++) {
+	    int u = uk[r].g;
+	    rank[u] = r + 1;
+	    first[r] = ufirst[u];
+	    cnt[r] = ucnt[u];
+	}
+	PAIR_FREE();
+#undef PAIR_FREE
+	for (R_xlen_t i = 0; i < n; i++) cd[i] = rank[cd[i]];
+    }
+    SEXP fst = PROTECT(allocVector(INTSXP, G));
+    SEXP counts = PROTECT(allocVector(INTSXP, G));
+    memcpy(INTEGER(fst), first, sizeof(int) * (size_t) G);
+    memcpy(INTEGER(counts), cnt, sizeof(int) * (size_t) G);
+    SEXP out = PROTECT(allocVector(VECSXP, 4));
+    SET_VECTOR_ELT(out, 0, codes);
+    SET_VECTOR_ELT(out, 1, ScalarInteger(G));
+    SET_VECTOR_ELT(out, 2, fst);
+    SET_VECTOR_ELT(out, 3, counts);
+    UNPROTECT(4);
+    return out;
+}

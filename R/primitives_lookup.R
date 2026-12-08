@@ -264,17 +264,14 @@ xtx_fe_code_term <- function(d, vars) {
         return(list(codes = cd$codes, G = cd$G, levels = as.data.frame(lv, stringsAsFactors = FALSE), n = cd$n))
     }
     parts <- lapply(vars, function(v) xtx_fe_code(d[[v]]))
-    cd <- parts[[1L]]$codes
-    for (k in seq_along(parts)[-1L]) cd <- (cd - 1) * parts[[k]]$G + parts[[k]]$codes
-    comb <- xtx_fe_code(cd)
-    ## the components of each combined level
-    code <- comb$levels - 1
-    lv <- vector("list", length(vars))
-    for (k in rev(seq_along(parts))) {
-        Gk <- parts[[k]]$G
-        lv[[k]] <- parts[[k]]$levels[code %% Gk + 1]
-        code <- code %/% Gk
+    ## the codes of the pairs, in turn (C): sorted as the levels of the
+    ## key, with the first row of each level, which gives its components
+    comb <- list(codes = parts[[1L]]$codes, G = parts[[1L]]$G)
+    for (k in seq_along(parts)[-1L]) {
+        r <- .Call(C_xtx_fe_code_pair, comb$codes, comb$G, parts[[k]]$codes, parts[[k]]$G)
+        comb <- list(codes = r[[1L]], G = r[[2L]], first = r[[3L]], n = r[[4L]])
     }
+    lv <- lapply(parts, function(p) p$levels[p$codes[comb$first]])
     names(lv) <- vars
     list(codes = comb$codes, G = comb$G, levels = as.data.frame(lv, stringsAsFactors = FALSE), n = comb$n)
 }
