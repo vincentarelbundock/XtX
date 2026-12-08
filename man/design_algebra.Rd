@@ -116,9 +116,11 @@ are then identical bit for bit to computing every row; \code{crossprod()} and
 grouped column summaries first sum the weights within each pattern, which changes
 only the rounding. The groups are found once per object and cached.
 The option \code{xtx.dedup} controls this:
-\code{"auto"} (default) groups when the work per row is large enough to pay for
-hashing it and at most half the rows are distinct, \code{TRUE} always groups and
-\code{FALSE} never does.
+\code{"auto"} (default) groups when the work saved on the rows that repeat
+certainly pays for hashing every row, judging the number of distinct rows
+by the distinct values of each input (rows that repeat although each
+input has many values, such as continuous variables that repeat
+together, are not grouped), \code{TRUE} always groups and \code{FALSE} never does.
 }
 \examples{
 d <- data.frame(x = rnorm(100), f = gl(4, 25), g = gl(2, 1, 100))

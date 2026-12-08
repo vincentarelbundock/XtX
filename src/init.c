@@ -28,6 +28,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_sparse", (DL_FUNC) &xtx_jac_sparse, 6},
     {"xtx_jac_dense", (DL_FUNC) &xtx_jac_dense, 7},
     {"xtx_row_groups", (DL_FUNC) &xtx_row_groups, 8},
+    {"xtx_distinct_rows", (DL_FUNC) &xtx_distinct_rows, 2},
     {"xtx_jac_entries_mean", (DL_FUNC) &xtx_jac_entries_mean, 7},
     {"xtx_jac_finite", (DL_FUNC) &xtx_jac_finite, 7},
     {"xtx_jac_gram", (DL_FUNC) &xtx_jac_gram, 15},

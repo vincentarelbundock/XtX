@@ -11,7 +11,7 @@ xtx_fit_groups <- function(x, compress) {
     if (isFALSE(compress) || nrow(x) < 2L) return(NULL)
     J <- as_jac(x)
     if (!jac_kernel_ok(J)) return(NULL)
-    g <- if (isTRUE(compress)) xtx_dedup_groups(J, force = TRUE) else xtx_dedup_groups(J, cost = Inf)
+    g <- if (isTRUE(compress)) xtx_dedup_groups(J, force = TRUE) else xtx_dedup_groups(J, max_ratio = 0.5)
     if (is.null(g)) return(NULL)
     if (length(g$first) == nrow(x)) return(NULL)
     if (!isTRUE(compress) && length(g$first) > 0.5 * nrow(x)) return(NULL)

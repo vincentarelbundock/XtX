@@ -225,9 +225,11 @@ jac_kernel_ok <- function(J) {
 #' grouped column summaries first sum the weights within each pattern, which changes
 #' only the rounding. The groups are found once per object and cached.
 #' The option `xtx.dedup` controls this:
-#' `"auto"` (default) groups when the work per row is large enough to pay for
-#' hashing it and at most half the rows are distinct, `TRUE` always groups and
-#' `FALSE` never does.
+#' `"auto"` (default) groups when the work saved on the rows that repeat
+#' certainly pays for hashing every row, judging the number of distinct rows
+#' by the distinct values of each input (rows that repeat although each
+#' input has many values, such as continuous variables that repeat
+#' together, are not grouped), `TRUE` always groups and `FALSE` never does.
 #'
 #' @param x A `design_matrix`.
 #' @param group A vector or factor with one value per row, as in
@@ -540,11 +542,24 @@ quadratic_diagonal <- function(x, V) {
 ##
 ## Option `xtx.dedup`: FALSE (never), TRUE (always) or "auto".
 ## Groups are computed once per object and cached (the object's inputs never
-## change). In "auto" mode they are computed only when the kernel is costly
-## per row compared with hashing a row (`cost`, an estimate of the work per
-## row), and kept only when at most half the rows are distinct; the search
-## stops as soon as that is exceeded, and the failure is cached too.
-xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE) {
+## change). In "auto" mode the search is made only when it pays for itself:
+## with `cost` the work of the kernel per row (in the units of
+## xtx_row_cost()), U distinct rows save (n - U) * cost and the search costs
+## n * xtx_dedup_hash_cost (see there), so it pays when U is below
+## n * (1 - xtx_dedup_hash_cost / cost). U is not known before the search;
+## xtx_dedup_bound_below() bounds it from above by the product of the
+## distinct values of each input (cheap, and cached per column), and the
+## search is made when that bound is below the limit. Rows that repeat
+## although every input has many values (continuous variables that repeat
+## together) are then missed: the results are the same bit for bit with or
+## without groups, only slower. Groups derived from those of the designs
+## (xtx_groups_from_designs(), no search) are used when they are below the
+## limit.
+##
+## `max_ratio` (xtx_fit_groups()) replaces that rule by its own: groups only
+## when at most max_ratio * n rows are distinct, the search stopping as soon
+## as that is exceeded, and the failure cached.
+xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE, max_ratio = NULL) {
     mode <- getOption("xtx.dedup", "auto")
     if (isFALSE(mode) && !force) return(NULL)
     always <- force || isTRUE(mode)
@@ -553,12 +568,18 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE) {
     if (isFALSE(g) && force) g <- NULL # an "auto" search gave up; search fully
     if (is.null(g)) {
         n <- nrow(J)
+        rule <- !always && is.null(max_ratio)
         g <- xtx_groups_from_designs(J)
-        if (!is.null(g) && !always && length(g$first) > 0.5 * n) g <- FALSE
+        if (!is.null(g) && !always) {
+            U <- length(g$first)
+            if (rule && U >= n * (1 - xtx_dedup_hash_cost / cost)) return(NULL)
+            if (!rule && U > max_ratio * n) g <- FALSE
+        }
         if (is.null(g)) {
-            if (!always && cost < 16) return(NULL)
+            if (rule && !xtx_dedup_bound_below(J, n * (1 - xtx_dedup_hash_cost / cost)))
+                return(NULL)
             g <- do.call(.Call, c(list(C_xtx_row_groups), jac_args(J),
-                                  list(NULL, if (always) 1 else 0.5)))
+                                  list(NULL, if (rule || always) 1 else max_ratio)))
             if (is.null(g)) g <- FALSE else names(g) <- c("map", "first")
         }
         if (!is.null(cache)) cache$groups <- g
@@ -597,6 +618,115 @@ xtx_groups_from_designs <- function(J) {
             !identical(s, s[first][map], num.eq = FALSE, single.NA = FALSE)) return(NULL)
     }
     list(map = map, first = first)
+}
+
+## The cost of the search for identical rows per row (hashing the row,
+## confirming the match, and expanding the results by the map), in units of
+## the `cost` that callers of xtx_dedup_groups() give: the entries of the
+## row kernels (xtx_row_cost()), squared for quadratic_diagonal() and the
+## Gram product. Measured in December 2026 (one thread, x86-64, 1e6 rows
+## with every row distinct, the worst case for the search): the search
+## takes 540 to 660 ns per row (the hash table no longer fits in the
+## cache), the quadratic row kernel (C_xtx_jac_quad) 3.2 to 8.8 ns per unit
+## of `cost`, which gives 75 to 175 for ~ x1 * f, ~ x1 + x2 + x3 + f,
+## ~ (x1 + x2) * f * g, ~ poly(x1, 3) * f and a scaled difference of two
+## designs. The product kernel (C_xtx_jac_mult, `cost` the entries times
+## the columns of the coefficients) costs 18 to 34 ns per unit, which gives
+## 20 to 30: one constant cannot fit both, and the larger one is kept, so
+## that the search is made only when it pays for every kernel (products
+## then need more columns of coefficients than they would to pay).
+xtx_dedup_hash_cost <- 100
+
+## Is the number of distinct rows of the inputs of J certainly below
+## `limit`? The rows have at most as many patterns as the product of the
+## distinct values of each input: the factors (their levels, and NA), the
+## numeric variables (the distinct rows of each one's values, by their
+## bits: a double column with 50 values counts 50) and the row scales of a
+## combination. Inputs that two designs of a combination share count once.
+## Each count stops as soon as it shows that the product reaches the limit
+## (it is then a lower bound), and is cached (xtx_distinct_count()).
+xtx_dedup_bound_below <- function(J, limit) {
+    if (!(limit > 1)) return(FALSE)
+    designs <- if (xtx_is_comb(J)) Filter(Negate(is.null), list(J$design, J$design2)) else list(J)
+    P <- 1
+    numeric <- list()
+    seen <- list()
+    for (d in designs) {
+        s <- d$setup
+        memo <- attr(s, "xtx_shared")
+        if (is.null(memo)) memo <- d$cache
+        for (i in xtx_key_vars(s)) {
+            v <- .subset2(d$vars, i)
+            if (any(vapply(seen, xtx_same_bits, NA, v))) next
+            seen[[length(seen) + 1L]] <- v
+            if (s$nlevs[i] > 0L) {
+                P <- P * xtx_distinct_count(v, Inf, memo, i, s$nlevs[i])
+            } else {
+                numeric[[length(numeric) + 1L]] <- list(v = v, memo = memo, key = i)
+            }
+        }
+    }
+    if (P >= limit) return(FALSE)
+    ## the scales of a combination last: their counts are not shared with
+    ## other objects, and the counts of the variables may already reach the
+    ## limit
+    if (xtx_is_comb(J)) {
+        for (k in 1:2) {
+            sc <- J[[c("scale", "scale2")[k]]]
+            if (length(sc) > 1L) numeric[[length(numeric) + 1L]] <- list(v = sc, memo = J$cache, key = -k)
+        }
+    }
+    for (x in numeric) {
+        P <- P * xtx_distinct_count(x$v, ceiling(limit / P) - 1, x$memo, x$key)
+        if (P >= limit) return(FALSE)
+    }
+    TRUE
+}
+
+## The variables of a set-up that the rows of its designs read: those of a
+## term with columns, as design_keys() in src/groups.c. Cached with the set-up.
+xtx_key_vars <- function(s) {
+    shared <- attr(s, "xtx_shared")
+    if (!is.null(shared$key_vars)) return(shared$key_vars)
+    out <- integer()
+    if (s$nterms > 0L) {
+        k <- seq_len(s$nterms)
+        on <- (k - 1L) != s$rhs_response & s$count > 0L
+        used <- rowSums(s$factors[, on, drop = FALSE] != 0L) > 0L
+        out <- which(used & s$columns != 0L)
+    }
+    if (!is.null(shared)) shared$key_vars <- out
+    out
+}
+
+## identical() by the bits of the values (0 and -0, NA and NaN differ)
+xtx_same_bits <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALSE)
+
+## The distinct values (rows, for a matrix) of the input v, or `limit` + 1
+## when there are more than `limit`. A factor has its levels (`nlevs`),
+## and one more for NA. Cached in the environment `memo` under `key`: the
+## environment of the set-up (shared by designs made from it, such as those
+## of design_replace(), whose unchanged variables are the same vectors),
+## or the object's own cache (scales). An entry keeps the vector it counted
+## and is used only for one with the same bits (identical() compares the
+## pointers first, so this costs nothing for the same vector), as the
+## centered design of xtx_center_memory() is; a count stopped at a limit is
+## used only for a limit no larger.
+xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
+    slot <- if (!is.null(memo)) paste0("distinct", key)
+    hit <- if (!is.null(slot)) memo[[slot]]
+    if (!is.null(hit) && xtx_same_bits(hit$v, v) && (hit$exact || hit$count > limit))
+        return(hit$count)
+    if (nlevs > 0L) {
+        count <- nlevs + anyNA(v)
+        exact <- TRUE
+    } else {
+        count <- .Call(C_xtx_distinct_rows, v, limit)
+        exact <- count >= 0
+        if (!exact) count <- limit + 1
+    }
+    if (!is.null(slot)) memo[[slot]] <- list(v = v, count = count, exact = exact)
+    count
 }
 
 #' Groups of identical rows

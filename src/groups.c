@@ -230,3 +230,31 @@ SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     UNPROTECT(5);
     return out;
 }
+
+/* .Call(C_xtx_distinct_rows, x, limit)
+   The number of distinct rows (by their bits) of a numeric vector or
+   matrix x, by the search of xtx_row_groups() on its columns alone, or -1
+   as soon as more than `limit` are seen. An integer x counts as the
+   doubles the kernels read (xtx_vars()). */
+SEXP xtx_distinct_rows(SEXP x, SEXP limit_)
+{
+    double limit = asReal(limit_);
+    SEXP v = PROTECT(TYPEOF(x) == REALSXP ? x : coerceVector(x, REALSXP));
+    R_xlen_t n = isMatrix(v) ? nrows(v) : XLENGTH(v);
+    if (n > INT_MAX) error("too many rows");
+    int nc = isMatrix(v) ? ncols(v) : 1;
+    if (n == 0 || nc == 0) {
+	UNPROTECT(1);
+	return ScalarReal(n > 0 ? 1 : 0);
+    }
+    keycols K;
+    K.nint = 0; K.ndbl = 0;
+    K.ic = NULL;
+    K.dc = (const double **) R_alloc(nc, sizeof(double *));
+    const double *p = REAL(v);
+    for (int j = 0; j < nc; j++) add_dbl(&K, p + (R_xlen_t) j * n);
+    int *mp = (int *) R_alloc(n, sizeof(int));
+    R_xlen_t U = hash_rows(&K, n, limit, 0, mp);
+    UNPROTECT(1);
+    return ScalarReal((double) U);
+}
