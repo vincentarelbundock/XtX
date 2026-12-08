@@ -19,6 +19,7 @@ typedef struct {
     int adj[SMAXC], lstride[SMAXC], nrc[SMAXC], fnc[SMAXC], fstride[SMAXC];
     const double *cm[SMAXC];
     const double *num[SMAXC];
+    int nvar[SMAXC];     /* index of each numeric's variable */
     int nnc[SMAXC], nstride[SMAXC];
 } sterm;
 
