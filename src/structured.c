@@ -585,16 +585,55 @@ SEXP xtx_kron_mode(SEXP X_, SEXP A_, SEXP B_)
    each level and that entry. */
 static int selection(const double *A, int l, int k, int *col, double *val)
 {
-    for (int a = 0; a < l; a++) {
-	col[a] = -1; val[a] = 0.0;
-	for (int i = 0; i < k; i++) {
-	    double v = A[a + (R_xlen_t) l * i];
-	    if (v == 0.0) continue;
-	    if (col[a] >= 0) return 0;
-	    col[a] = i; val[a] = v;
-	}
+    for (int a = 0; a < l; a++) { col[a] = -1; val[a] = 0.0; }
+    for (int i = 0; i < k; i++) {
+        const double *column = A + (R_xlen_t) l * i;
+        for (int a = 0; a < l; a++) {
+            double v = column[a];
+            if (v == 0.0) continue;
+            if (col[a] >= 0) return 0;
+            col[a] = i; val[a] = v;
+        }
     }
     return 1;
+}
+
+/* Compact prediction map, using a zero weight for empty contrast rows. */
+SEXP xtx_contrast_selection(SEXP cm)
+{
+    int l = nrows(cm);
+    SEXP map = PROTECT(allocVector(VECSXP, 2));
+    int *col = INTEGER(SET_VECTOR_ELT(map, 0, allocVector(INTSXP, l)));
+    double *val = REAL(SET_VECTOR_ELT(map, 1, allocVector(REALSXP, l)));
+    int ok = selection(REAL_RO(cm), l, ncols(cm), col, val);
+    UNPROTECT(1);
+    return ok ? map : R_NilValue;
+}
+
+/* X holds k x R coefficients. Contract the first mode with the selected
+   entry of each contrast row, returning R x levels like kron_mode(). */
+SEXP xtx_selection_mode(SEXP X, SEXP map, SEXP k_)
+{
+    int k = asInteger(k_), levels = LENGTH(VECTOR_ELT(map, 0));
+    if (k <= 0 || XLENGTH(X) % k || XLENGTH(VECTOR_ELT(map, 1)) != levels)
+        error("internal error: invalid contrast selection dimensions");
+    R_xlen_t R = XLENGTH(X) / k;
+    if (R > INT_MAX) error("internal error: too many coefficients");
+    SEXP out = PROTECT(allocMatrix(REALSXP, (int) R, levels));
+    const int *col = INTEGER_RO(VECTOR_ELT(map, 0));
+    const double *val = REAL_RO(VECTOR_ELT(map, 1)), *x = REAL_RO(X);
+    double *o = REAL(out);
+    for (int a = 0; a < levels; a++) {
+        double *dst = o + R * a;
+        if (col[a] < 0) {
+            memset(dst, 0, R * sizeof(double));
+        } else {
+            if (col[a] >= k) error("internal error: invalid selected coefficient");
+            for (R_xlen_t r = 0; r < R; r++) dst[r] = 0.0 + val[a] * x[col[a] + r * k];
+        }
+    }
+    UNPROTECT(1);
+    return out;
 }
 
 /* The block of X'WX for terms s <= t from their moments M (layout of

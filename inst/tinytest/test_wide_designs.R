@@ -89,3 +89,18 @@ for (eps in c(1, 1e-5, 1e-9, 0)) {
     expect_identical(a$rank, b$rank)
     expect_identical(a$pivot, b$pivot)
 }
+
+## A wide factor can select any coefficient with a signed weight. A
+## second, dense contrast in the interaction exercises both mode orders.
+d <- data.frame(f = gl(132, 2), g = gl(3, 1, 264), x = rnorm(264))
+cm <- contr.treatment(132)
+cm[8, ] <- -2 * cm[4, ]
+cm[16, ] <- 0
+for (fo in list(~ x * f * g, ~ x * g * f)) {
+    D <- design_matrix(fo, d, contrasts.arg = list(f = cm, g = "contr.helmert"))
+    X <- as.matrix(D)
+    B <- matrix(rnorm(ncol(D) * 3L), ncol(D))
+    for (b in list(B[, 1L], B, B[, integer(), drop = FALSE])) {
+        expect_equal(D %*% b, unname(X %*% b), tolerance = 1e-12)
+    }
+}

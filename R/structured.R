@@ -97,7 +97,20 @@ xtx_struct_contract <- function(M, Tt, K) {
 
 ## X %*% B, B a p x K finite matrix.
 xtx_struct_mult <- function(d, B) {
-    info <- xtx_struct_info(d)
+    cache <- attr(d$setup, "xtx_shared")
+    if (is.null(cache)) cache <- d$cache
+    info <- cache$prediction_info
+    if (is.null(info)) {
+        info <- lapply(xtx_struct_info(d), function(t) {
+            ## Wide treatment and indicator contrasts have at most one entry
+            ## per level. Keep its coefficient index and weight for predictions.
+            t$selection <- lapply(t$fcm, function(cm) {
+                if (ncol(cm) >= 128L) .Call(C_xtx_contrast_selection, cm)
+            })
+            t
+        })
+        if (!is.null(cache)) cache$prediction_info <- info
+    }
     K <- ncol(B)
     P <- lapply(info, function(Tt) {
         ## P_t = C_t B_t as [L, ns, K]: B_t is [ns, k_1, .., k_m, K]
@@ -107,7 +120,16 @@ xtx_struct_mult <- function(d, B) {
         if (nf == 0L) return(Bt)
         dim(Bt) <- c(ns, Tt$kf, K)
         Bt <- aperm(Bt, c(1L + seq_len(nf), 1L, nf + 2L))
-        A <- xtx_kron_modes(Bt, lapply(Tt$fcm, function(cm) list(t(cm))))
+        A <- Bt
+        for (f in seq_len(nf)) {
+            cm <- Tt$fcm[[f]]
+            sel <- Tt$selection[[f]]
+            if (is.null(sel)) {
+                A <- .Call(C_xtx_kron_mode, A, t(cm), NULL)
+            } else {
+                A <- .Call(C_xtx_selection_mode, A, sel, ncol(cm))
+            }
+        }
         dim(A) <- c(ns * K, Tt$L)
         t(A)
     })

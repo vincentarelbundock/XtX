@@ -33,6 +33,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_gram", (DL_FUNC) &xtx_jac_gram, 15},
     {"xtx_chol_pivot", (DL_FUNC) &xtx_chol_pivot, 8},
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 3},
+    {"xtx_selection_mode", (DL_FUNC) &xtx_selection_mode, 3},
+    {"xtx_contrast_selection", (DL_FUNC) &xtx_contrast_selection, 1},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 2},
     {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 5},
     {"xtx_struct_xty", (DL_FUNC) &xtx_struct_xty, 4},
