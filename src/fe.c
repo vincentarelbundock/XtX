@@ -899,3 +899,45 @@ SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
     UNPROTECT(4);
     return out;
 }
+
+/* The G x p sums of a design within groups from the Q x G sums of its
+   cells (xtx_fe_struct_gsum()): S = t(M) T, T the Q x p contraction of
+   the cells with the contrasts (compressed columns Tp, Ti, Tx, 0-based),
+   the same for every group. In blocks of groups, so that the block of M
+   stays in cache while the columns of S are written.
+
+   .Call(C_xtx_gsum_contract, M, Tp, Ti, Tx) */
+SEXP xtx_gsum_contract(SEXP M_, SEXP Tp_, SEXP Ti_, SEXP Tx_)
+{
+    int Qm = nrows(M_), G = ncols(M_), p = LENGTH(Tp_) - 1;
+    const double *M = REAL_RO(M_), *Tx = REAL_RO(Tx_);
+    const int *Tp = INTEGER_RO(Tp_), *Ti = INTEGER_RO(Ti_);
+    for (int k = 0; k < Tp[p]; k++)
+	if (Ti[k] < 0 || Ti[k] >= Qm) error("internal error: contraction outside the cells");
+    SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
+    double *o = REAL(out);
+    const int B = 256;
+    for (int g0 = 0; g0 < G; g0 += B) {
+	int nb = G - g0 < B ? G - g0 : B;
+	const double *Mb = M + (size_t) g0 * Qm;
+	for (int j = 0; j < p; j++) {
+	    double *oj = o + (size_t) j * G + g0;
+	    if (Tp[j] == Tp[j + 1]) {
+		for (int g = 0; g < nb; g++) oj[g] = 0.0;
+		continue;
+	    }
+	    for (int k = Tp[j]; k < Tp[j + 1]; k++) {
+		const double *mq = Mb + Ti[k];
+		double w = Tx[k];
+		if (k == Tp[j]) {
+		    if (w == 1.0) for (int g = 0; g < nb; g++) oj[g] = mq[(size_t) g * Qm];
+		    else for (int g = 0; g < nb; g++) oj[g] = w * mq[(size_t) g * Qm];
+		} else {
+		    for (int g = 0; g < nb; g++) oj[g] += w * mq[(size_t) g * Qm];
+		}
+	    }
+	}
+    }
+    UNPROTECT(1);
+    return out;
+}
