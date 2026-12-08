@@ -139,3 +139,93 @@ X <- mm_new(fit5, transform(d4, l = TRUE, f = factor("3", levels = levels(d4$f))
 expect_false(is.null(xtx:::xtx_fold_of(Dr)))
 expect_equal(unname(drop(Dr %*% b5)), unname(drop(X %*% b5)), tolerance = 1e-12)
 expect_equal(unname(colSums(Dr, group = d4$g)), unname(rowsum(X, d4$g)), tolerance = 1e-12)
+
+# xtx_struct_ok() of a replaced design reuses the scans of the variables it
+# shares with a design already checked and scans only the replaced ones; the
+# verdict is that of a full scan, whether a replaced value declines the
+# design (not finite, a missing or out-of-range factor code, a magnitude
+# out of the bounds alone or in a product with a variable not replaced) or
+# repairs a design that the base declined.
+set.seed(93)
+n <- 5000L
+d6 <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n), u = rnorm(n), f = gl(5, n / 5),
+                 g = factor(sample(c("p", "q", "r"), n, TRUE)))
+fo6 <- y ~ x * f + x:z + u + g
+full_ok <- function(D) .Call(xtx:::C_xtx_struct_ok, D$setup, D$vars, 2^23, NULL)[[1L]]
+with_val <- function(v, pos, val) { v[pos] <- val; v }
+bad_code <- function(f, pos, code) {
+    v <- unclass(f)
+    v[pos] <- code
+    structure(v, levels = levels(f), class = "factor")
+}
+cases <- list(
+    finite = list(x = rnorm(n)),
+    finite_factor = list(x = rnorm(n), f = factor(rep("3", n), levels = levels(d6$f))),
+    inf = list(x = with_val(rnorm(n), 4097L, Inf)),
+    nan = list(x = with_val(rnorm(n), n, NaN)),
+    na = list(u = with_val(rnorm(n), 1L, NA)),
+    large = list(u = with_val(rnorm(n), 9L, 1e60)),
+    small = list(u = with_val(rnorm(n), 9L, 1e-60)),
+    zero = list(u = with_val(rnorm(n), 9L, 0)),
+    product = list(x = with_val(rnorm(n), 7L, 1e30), z = with_val(rnorm(n), 9L, 1e30)),
+    x_large = list(x = with_val(rnorm(n), 7L, 1e30)),
+    factor_na = list(f = with_val(d6$f, 3L, NA)),
+    factor_high = list(g = bad_code(d6$g, n, 4L)),
+    factor_low = list(g = bad_code(d6$g, 1L, 0L)))
+bases <- list(ok = d6,
+              z_large = transform(d6, z = with_val(z, 9L, 1e30)),
+              xz_large = transform(d6, x = with_val(x, 7L, 1e30), z = with_val(z, 9L, 1e30)),
+              x_inf = transform(d6, x = with_val(x, 2L, Inf)),
+              f_na = transform(d6, f = with_val(f, 2L, NA)))
+p6 <- design_matrix(fo6, d6)
+for (bn in names(bases)) {
+    D <- design_matrix(p6, bases[[bn]])
+    expect_identical(xtx:::xtx_struct_ok(D), full_ok(D), info = bn)
+    expect_false(is.null(D$cache$struct_scan), info = bn)
+    for (cn in names(cases)) {
+        info <- paste("base", bn, "case", cn)
+        Dr <- design_replace(D, cases[[cn]])
+        expect_false(is.null(Dr$cache$struct_scan), info = info)
+        ref <- full_ok(Dr)
+        expect_identical(xtx:::xtx_struct_ok(Dr), ref, info = info)
+        # the same verdict as the design of the data with these values
+        nd <- bases[[bn]]
+        for (v in names(cases[[cn]])) nd[[v]] <- cases[[cn]][[v]]
+        expect_identical(ref, full_ok(design_matrix(p6, nd)), info = info)
+    }
+}
+# the expected verdicts on the base that passes, and repairs of the bases
+# that do not: a replaced variable that declined the base
+D <- design_matrix(p6, d6)
+xtx:::xtx_struct_ok(D)
+ok_cases <- vapply(cases, function(v) xtx:::xtx_struct_ok(design_replace(D, v)), NA)
+expect_identical(names(ok_cases)[ok_cases], c("finite", "finite_factor", "zero", "x_large"))
+# (x_large declines the base whose z is large: their product in x:z)
+Dz <- design_matrix(p6, bases$z_large)
+expect_true(xtx:::xtx_struct_ok(Dz))
+expect_false(xtx:::xtx_struct_ok(design_replace(Dz, cases$x_large)))
+for (bn in c("xz_large", "x_inf", "f_na")) {
+    Db <- design_matrix(p6, bases[[bn]])
+    expect_false(xtx:::xtx_struct_ok(Db), info = bn)
+    v <- substr(bn, 1L, 1L)
+    expect_true(xtx:::xtx_struct_ok(design_replace(Db, setNames(list(d6[[v]]), v))), info = bn)
+    expect_false(xtx:::xtx_struct_ok(design_replace(Db, list(u = d6$u))), info = bn)
+}
+# a design not yet checked hands on nothing, and the products of replaced
+# designs agree with the dense ones; a folded design's reduced design too
+D <- design_matrix(p6, d6)
+expect_true(is.null(design_replace(D, list(x = d6$x))$cache$struct_scan))
+xtx:::xtx_struct_ok(D)
+b6 <- rnorm(ncol(D))
+for (cn in c("finite", "finite_factor", "product")) {
+    Dr <- design_replace(D, cases[[cn]])
+    X <- as.matrix(Dr)
+    expect_equal(unname(crossprod(Dr, d6$y)), unname(crossprod(X, d6$y)), tolerance = 1e-10, info = cn)
+    expect_equal(unname(drop(Dr %*% b6)), unname(drop(X %*% b6)), tolerance = 1e-10, info = cn)
+}
+Dr <- design_replace(D, list(x = with_val(rnorm(n), 5L, 1e45), f = factor("2", levels = levels(d6$f))))
+fo <- xtx:::xtx_fold_of(Dr)
+expect_false(is.null(fo))
+expect_false(is.null(fo$red$cache$struct_scan))
+expect_identical(xtx:::xtx_struct_ok(fo$red), full_ok(fo$red))
+expect_identical(xtx:::xtx_struct_ok(Dr), full_ok(Dr))

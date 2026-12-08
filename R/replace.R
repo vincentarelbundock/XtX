@@ -59,6 +59,9 @@ design_replace <- function(x, values) {
     single <- vapply(nms, function(nm) xtx_is_single(vars[[nm]], vals[[nm]], n), NA)
     for (nm in nms) vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
     out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = x$setup, path = x$path)
+    ## (the scans of the variables of x, if x was checked: those of the
+    ## variables not replaced are not redone, see xtx_struct_ok())
+    if (is.environment(x$cache)) out$cache$struct_scan <- x$cache$struct_scan
     for (f in c("training_terms", "frame_terms", "plan")) if (!is.null(x[[f]])) out[[f]] <- x[[f]]
     if (any(single) && isTRUE(getOption("xtx.fold", TRUE))) {
         const <- nms[single]
@@ -133,6 +136,7 @@ xtx_fold <- function(x, vars, cv, base = NULL) {
     if (!is.null(hit) && identical(hit$base, base)) red <- hit$red
     if (is.null(red)) {
         red <- xtx_new_design(xtx_design_terms(x), vars_red, contr_red, setup = st$setup, path = x$path)
+        if (is.environment(x$cache)) red$cache$struct_scan <- x$cache$struct_scan
         if (!is.null(base) && is.environment(x$cache)) x$cache$fold_red[[key]] <- list(base = base, red = red)
     }
     ## (the columns of `digit` follow the folded variables in the order the
