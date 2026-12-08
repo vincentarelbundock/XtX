@@ -152,10 +152,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(unname(byrow(xtx_c_cbind(lk, lk2))), unname(cbind(ref_codes, ref_lv)))
     lk3 <- xtx_c_lookup(vals, rc("s.code"))
     expect_equal(ntables(), t0 + 1L)             # the table of values of the lookup
-    expect_equal(xtx_p_collect(lk2 + lk3), ref_lv + ref_codes)
-    expect_equal(xtx_p_collect(lk3 + lk2 + rc("s.x")), ref_codes + ref_lv + d$x)
+    expect_equal(byrow(lk2 + lk3), ref_lv + ref_codes)
+    expect_equal(byrow(lk3 + lk2 + rc("s.x")), ref_codes + ref_lv + d$x)
     p1 <- xtx_p_mult(D, c(0, 2))
-    expect_equal(xtx_p_collect(p1 - 2 * rc("s.x") + lk), ref_codes)
+    expect_equal(byrow(p1 - 2 * rc("s.x") + lk), ref_codes)
     expect_equal(byrow(p1 + lk2), 2 * d$x + ref_lv)
     expect_equal(byrow(xtx_p_mult(D, c(0, 1)) + lk + lk2), d$x + ref_codes + ref_lv)
     ## a product read on its own, combined with p1 (read with lk)
