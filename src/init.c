@@ -19,6 +19,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
     {"xtx_fill_columns", (DL_FUNC) &xtx_fill_columns, 3},
+    {"xtx_scaled_dense_mult", (DL_FUNC) &xtx_scaled_dense_mult, 3},
     {"xtx_numeric_gram", (DL_FUNC) &xtx_numeric_gram, 5},
     {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 9},
     {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 11},

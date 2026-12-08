@@ -42,6 +42,53 @@
 
 #define SAFE (DBL_MAX / 16)
 
+/* (s * X) %*% B for a dense-backed design. Scale before the dot
+   product as in R, and give BLAS a block that fits in cache. If R's
+   reference product may need its exceptional-value handling, abandon
+   the partial result and let the caller evaluate the full product. */
+SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
+{
+    if (!isReal(X_) || !isReal(scale_) || !isReal(B_) ||
+        !isMatrix(X_) || !isMatrix(B_)) return R_NilValue;
+    int n = nrows(X_), p = ncols(X_), k = ncols(B_);
+    if (n == 0 || p == 0 || k == 0 || nrows(B_) != p ||
+        (XLENGTH(scale_) != 1 && XLENGTH(scale_) != n)) return R_NilValue;
+    int ld = 65536 / p; /* at most 512 KiB, or one row for a wider design */
+    if (ld < 1) ld = 1;
+    if (ld > n) ld = n;
+    double *buf = (double *) R_alloc((size_t) ld * p, sizeof(double));
+    SEXP out = PROTECT(allocMatrix(REALSXP, n, k));
+    const double *X = REAL(X_), *scale = REAL(scale_), *B = REAL(B_);
+    double *Y = REAL(out);
+    int stride = XLENGTH(scale_) != 1;
+    const double one = 1.0, zero = 0.0;
+    int inc = 1;
+    for (R_xlen_t i = 0; i < n; i += ld) {
+        R_CheckUserInterrupt();
+        int nb = n - i < ld ? (int) (n - i) : ld;
+        for (int j = 0; j < p; j++) {
+            const double *x = X + i + (R_xlen_t) n * j;
+            double *col = buf + (R_xlen_t) ld * j;
+            for (int r = 0; r < nb; r++) {
+                double v = scale[(i + r) * stride] * x[r];
+                if (!(fabs(v) <= 1e100)) {
+                    UNPROTECT(1);
+                    return R_NilValue;
+                }
+                col[r] = v;
+            }
+        }
+        if (k == 1)
+            F77_CALL(dgemv)("N", &nb, &p, &one, buf, &ld, B, &inc,
+                            &zero, Y + i, &inc FCONE);
+        else
+            F77_CALL(dgemm)("N", "N", &nb, &k, &p, &one, buf, &ld, B, &p,
+                            &zero, Y + i, &n FCONE FCONE);
+    }
+    UNPROTECT(1);
+    return out;
+}
+
 /* Terms of a plain design (the intercept is a term with no component).
    Leaves one object PROTECTed (the coerced variables). */
 void build_sctx(sctx *S, SEXP setup, SEXP vars)

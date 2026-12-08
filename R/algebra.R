@@ -277,6 +277,14 @@ xtx_mult <- function(x, beta) {
         return(unname(out))
     }
     J <- as_jac(x)
+    ## Scale into a small BLAS buffer before multiplying, preserving the
+    ## rounding of each scaled entry even for nearly cancelling columns.
+    if (is.null(J$design2) && is.double(J$scale) && identical(J$design$path, "dense") &&
+        is.double(J$design$dense) && !is.object(J$design$dense) && !is.object(B) &&
+        identical(getOption("matprod"), "default") && xtx_in_range(B, 0, 1e100)) {
+        out <- .Call(C_xtx_scaled_dense_mult, J$design$dense, J$scale, B)
+        if (!is.null(out)) return(out)
+    }
     out <- NULL
     if (!is.null(st <- xtx_struct_single(J)) && xtx_in_range(B, 1e-100, 1e100)) {
         ## (the scale is applied after the product: within the bounds no
