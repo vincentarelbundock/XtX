@@ -160,6 +160,7 @@ void build_sctx(sctx *S, SEXP setup, SEXP vars)
 	    } else {
 		int c = T->nn++;
 		T->num[c] = REAL_RO(var_i);
+		T->nvar[c] = i;
 		T->nnc[c] = ncols(var_i);
 		T->nstride[c] = stride;
 		nsd *= ncols(var_i);
@@ -389,82 +390,71 @@ static void range_of(const double *v, R_xlen_t len, double *lo, double *hi, int 
     *hi = mx > 0.0 ? mx : 1.0;
 }
 
-/* Scans already done by xtx_struct_ok(), keyed by the data they read: a
-   variable used by several terms (say the treatment in every interaction)
-   is scanned once. Only scans that passed are kept, since a failed one
-   ends the check. */
-typedef struct {
-    int n;
-    const void **ptr;
-    int *lo, *hi;          /* the bounds of a code check */
-    double *a, *b;         /* the range of a numeric block */
-} scan_memo;
-
-static int memo_find(const scan_memo *M, const void *ptr, int lo, int hi)
+/* The scan of one variable, which depends on its values only: for a
+   factor, the smallest and largest code (integer; a missing code is
+   NA_INTEGER, below every valid code); for a numeric variable, its range
+   as range_of() gives it (double), or a double of length 0 when a value is
+   not finite.  Each term's check is a function of these and of the
+   set-up, so a design keeps them (with the variables they were read
+   from) and a design that shares some of its variables (design_replace())
+   scans only the others. */
+static SEXP var_scan(const sterm *T, int c, int factor, R_xlen_t n)
 {
-    for (int k = 0; k < M->n; k++)
-	if (M->ptr[k] == ptr && M->lo[k] == lo && M->hi[k] == hi) return k;
-    return -1;
+    SEXP r;
+    if (factor) {
+	const int *code = T->code[c];
+	int mn = INT_MAX, mx = INT_MIN;
+	for (R_xlen_t i = 0; i < n; i++) {
+	    int v = code[i];
+	    mn = v < mn ? v : mn;
+	    mx = v > mx ? v : mx;
+	}
+	r = allocVector(INTSXP, 2);
+	INTEGER(r)[0] = mn;
+	INTEGER(r)[1] = mx;
+    } else {
+	double a, b;
+	int finite = 1;
+	range_of(T->num[c], n * T->nnc[c], &a, &b, &finite);
+	r = allocVector(REALSXP, finite ? 2 : 0);
+	if (finite) { REAL(r)[0] = a; REAL(r)[1] = b; }
+    }
+    return r;
 }
 
-static void memo_add(scan_memo *M, const void *ptr, int lo, int hi, double a, double b)
+/* The scan of variable i (component c of term T) in `res`: already done
+   (a variable used by several terms, say the treatment in every
+   interaction), known (`kres`, read from `kvars`: the same object as
+   variable i), or done now. */
+static SEXP scan_of(SEXP res, SEXP vars, SEXP kvars, SEXP kres, int i,
+		    const sterm *T, int c, int factor, R_xlen_t n)
 {
-    int k = M->n++;
-    M->ptr[k] = ptr; M->lo[k] = lo; M->hi[k] = hi; M->a[k] = a; M->b[k] = b;
+    SEXP r = VECTOR_ELT(res, i);
+    if (!isNull(r)) return r;
+    if (!isNull(kres) && VECTOR_ELT(kvars, i) == VECTOR_ELT(vars, i)) {
+	r = VECTOR_ELT(kres, i);
+	if (TYPEOF(r) != (factor ? INTSXP : REALSXP)) r = R_NilValue;
+    }
+    if (isNull(r)) r = var_scan(T, c, factor, n);
+    SET_VECTOR_ELT(res, i, r);
+    return r;
 }
 
-SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_)
+/* list(ok, scans): the verdict and the scans of the variables it read (a
+   list by variable, NULL for those not read).  `known` is NULL or the
+   list(vars, scans) of another design of the same rows. The size of the
+   moments and the contrasts' ranges depend on the set-up only. */
+SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_, SEXP known)
 {
     sctx S;
     build_sctx(&S, setup, vars);
+    int nVar = asInteger(VECTOR_ELT(setup, XTX_SETUP_NVAR));
     double cap = asReal(cap_), total = 0.0;
     int ok = 1;
     for (int t = 0; t < S.nt; t++)
 	if (S.t[t].L < 0) ok = 0;
-    /* at most three scans per variable of each term */
-    int cap_memo = 3 * SMAXC * (S.nt > 0 ? S.nt : 1);
-    scan_memo M = {0,
-		   (const void **) R_alloc(cap_memo, sizeof(void *)),
-		   (int *) R_alloc(cap_memo, sizeof(int)),
-		   (int *) R_alloc(cap_memo, sizeof(int)),
-		   (double *) R_alloc(cap_memo, sizeof(double)),
-		   (double *) R_alloc(cap_memo, sizeof(double))};
     for (int t = 0; t < S.nt && ok; t++) {
 	const sterm *T = &S.t[t];
-	double clo = 1.0, chi = 1.0, nlo = 1.0, nhi = 1.0;
-	for (int c = 0; c < T->nf && ok; c++) {
-	    const int *code = T->code[c];
-	    int lo = 1 - T->adj[c], hi = T->nrc[c] - T->adj[c];
-	    if (memo_find(&M, code, lo, hi) < 0) {
-		for (R_xlen_t i = 0; i < S.n; i++)
-		    if (code[i] == NA_INTEGER || code[i] < lo || code[i] > hi) { ok = 0; break; }
-		if (!ok) break;
-		memo_add(&M, code, lo, hi, 0.0, 0.0);
-	    }
-	    double a, b;
-	    R_xlen_t len = (R_xlen_t) T->nrc[c] * T->fnc[c];
-	    int k = memo_find(&M, T->cm[c], -1, (int) len);
-	    if (k >= 0) { a = M.a[k]; b = M.b[k]; }
-	    else {
-		range_of(T->cm[c], len, &a, &b, &ok);
-		if (!ok) break;
-		memo_add(&M, T->cm[c], -1, (int) len, a, b);
-	    }
-	    clo *= a; chi *= b;
-	}
-	for (int c = 0; c < T->nn && ok; c++) {
-	    double a, b;
-	    int k = memo_find(&M, T->num[c], -2, T->nnc[c]);
-	    if (k >= 0) { a = M.a[k]; b = M.b[k]; }
-	    else {
-		range_of(T->num[c], S.n * T->nnc[c], &a, &b, &ok);
-		if (!ok) break;
-		memo_add(&M, T->num[c], -2, T->nnc[c], a, b);
-	    }
-	    nlo *= a; nhi *= b;
-	}
-	if (!ok) break;
-	if (!(clo >= MAG_LO && chi <= MAG_HI && nlo >= MAG_LO && nhi <= MAG_HI)) ok = 0;
 	for (int s = 0; s <= t; s++) {
 	    const sterm *U = &S.t[s];
 	    total += (s == t) ? (double) T->L * T->ns * T->ns
@@ -473,8 +463,47 @@ SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_)
 	total += (double) T->L * T->kc;
     }
     if (total > cap) ok = 0;
-    UNPROTECT(1);
-    return ScalarLogical(ok);
+    SEXP res = PROTECT(allocVector(VECSXP, nVar));
+    SEXP kvars = R_NilValue, kres = R_NilValue;
+    if (!isNull(known) && XLENGTH(VECTOR_ELT(known, 0)) == nVar &&
+	XLENGTH(VECTOR_ELT(known, 1)) == nVar) {
+	kvars = VECTOR_ELT(known, 0);
+	kres = VECTOR_ELT(known, 1);
+    }
+    /* the contrasts' ranges, once per matrix */
+    int ncm = 0, cap_cm = SMAXC * (S.nt > 0 ? S.nt : 1);
+    const double **cmp = (const double **) R_alloc(cap_cm, sizeof(double *));
+    double *cma = (double *) R_alloc(cap_cm, sizeof(double)),
+	*cmb = (double *) R_alloc(cap_cm, sizeof(double));
+    for (int t = 0; t < S.nt && ok; t++) {
+	const sterm *T = &S.t[t];
+	double clo = 1.0, chi = 1.0, nlo = 1.0, nhi = 1.0;
+	for (int c = 0; c < T->nf && ok; c++) {
+	    SEXP r = scan_of(res, vars, kvars, kres, T->fvar[c], T, c, 1, S.n);
+	    int lo = 1 - T->adj[c], hi = T->nrc[c] - T->adj[c];
+	    if (INTEGER(r)[0] < lo || INTEGER(r)[1] > hi) { ok = 0; break; }
+	    int k = 0;
+	    while (k < ncm && cmp[k] != T->cm[c]) k++;
+	    if (k == ncm) {
+		range_of(T->cm[c], (R_xlen_t) T->nrc[c] * T->fnc[c], &cma[k], &cmb[k], &ok);
+		if (!ok) break;
+		cmp[ncm++] = T->cm[c];
+	    }
+	    clo *= cma[k]; chi *= cmb[k];
+	}
+	for (int c = 0; c < T->nn && ok; c++) {
+	    SEXP r = scan_of(res, vars, kvars, kres, T->nvar[c], T, c, 0, S.n);
+	    if (XLENGTH(r) == 0) { ok = 0; break; }
+	    nlo *= REAL(r)[0]; nhi *= REAL(r)[1];
+	}
+	if (!ok) break;
+	if (!(clo >= MAG_LO && chi <= MAG_HI && nlo >= MAG_LO && nhi <= MAG_HI)) ok = 0;
+    }
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(out, 0, ScalarLogical(ok));
+    SET_VECTOR_ELT(out, 1, res);
+    UNPROTECT(3);
+    return out;
 }
 
 /* Term descriptions: list per term of list(off, colmap, fvar, fcm), where
