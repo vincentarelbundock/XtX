@@ -30,8 +30,10 @@ if (!nzchar(Sys.getenv("XTX_BENCH_WORKER"))) {
         key <- if (nzchar(l)) basename(l) else "xtx"
         res[[key]] <- if (is.null(res[[key]])) t else pmin(res[[key]], t)
     }
-    tab <- do.call(cbind, res)
-    colnames(tab) <- names(res)
+    ## (rows by name: a build may lack some operations)
+    rows <- unique(unlist(lapply(res, names)))
+    tab <- vapply(res, function(t) unname(t[rows]), numeric(length(rows)))
+    tab <- matrix(tab, nrow = length(rows), dimnames = list(rows, names(res)))
     if (length(res) == 2L) tab <- cbind(tab, ratio = round(tab[, 1L] / tab[, 2L], 2))
     print(tab)
     quit(save = "no")
@@ -48,6 +50,13 @@ ms <- function(e) {
     e <- substitute(e)
     env <- parent.frame()
     min(replicate(reps, system.time(eval(e, env), gcFirst = TRUE)[[3L]])) * 1000
+}
+## grouped sums of a design by a vector: group_sums() (colSums(x, group =)
+## in builds before group_means(), to compare with them)
+gsum <- if ("group_means" %in% getNamespaceExports("xtx")) {
+    function(x, g) group_sums(x, g)
+} else {
+    function(x, g) colSums(x, group = g)
 }
 out <- c()
 set.seed(1)
@@ -90,10 +99,15 @@ d1 <- d; d1$tr <- factor("b", levels = c("a", "b"))
 d0 <- d; d0$tr <- factor("a", levels = c("a", "b"))
 D1 <- design_matrix(D, d1)
 D0 <- design_matrix(D, d0)
-out["colSums(D, group): 2e3 groups"] <- ms(colSums(D, group = d$firm))
-out["colSums(D, group): 1e5 groups"] <- ms(colSums(D, group = d$id))
-out["colSums(D1 - D0, group): 2e3"] <- ms(colSums(D1 - D0, group = d$firm))
-out["colSums(D1 - D0, group): 1e5"] <- ms(colSums(D1 - D0, group = d$id))
+out["sums of D by vector: 2e3 groups"] <- ms(gsum(D, d$firm))
+out["sums of D by vector: 1e5 groups"] <- ms(gsum(D, d$id))
+out["sums of D1 - D0 by vector: 2e3"] <- ms(gsum(D1 - D0, d$firm))
+out["sums of D1 - D0 by vector: 1e5"] <- ms(gsum(D1 - D0, d$id))
+if ("group_means" %in% getNamespaceExports("xtx")) {
+    gf <- design_groups(D1col, d["firm"])
+    out["group_sums(D, grouping): 2e3"] <- ms(group_sums(D, gf))
+    out["group_sums(D, grouping): 1e5"] <- ms(group_sums(D, gi))
+}
 out["design_group_sums: 2 groupings"] <- ms(design_group_sums(D, list(xtx:::xtx_c_codes(gi$codes, gi$G),
                                                                      xtx:::xtx_c_codes(d$firm, 2000L))))
 

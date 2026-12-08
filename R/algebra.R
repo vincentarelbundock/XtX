@@ -192,11 +192,10 @@ jac_kernel_ok <- function(J) {
 #'   `crossprod(sqrt(w) * x)`. The result can go straight to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; see also [qr()][design_qr] for
 #'   least squares.
-#' * `colSums(x, group = g)` and `colMeans(x, group = g)` summarize each
-#'   design column within groups of rows. Group order, row names and missing
-#'   group handling follow [base::rowsum()]. For weighted sums, use
-#'   `colSums(w * x, group = g)`. For design matrices, `rowsum(x, g)` is
-#'   deprecated in favor of `colSums(x, group = g)`.
+#' * `colSums(x, group = g)` and `colMeans(x, group = g)` (deprecated: use
+#'   [group_sums()] and [group_means()]) summarize each design column within
+#'   groups of rows, with the group order, row names and missing groups of
+#'   [base::rowsum()]. `rowsum(x, g)` on a design is no longer supported.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for the
 #'   dense matrix (without `na.rm` or `dims`).
 #' * `quadratic_diagonal(x, V)`: `rowSums((X %*% V) * X)`, the diagonal of
@@ -232,14 +231,13 @@ jac_kernel_ok <- function(J) {
 #' `FALSE` never does.
 #'
 #' @param x A `design_matrix`.
-#' @param group A vector or factor with one value per row, as in
-#'   [base::rowsum()].
+#' @param group Deprecated (see [group_sums()]): a vector or factor with one
+#'   value per row, as in [base::rowsum()].
 #' @param reorder As in [base::rowsum()]: if `TRUE`, the groups are sorted;
 #'   otherwise they are in order of first appearance.
 #' @param na.rm,dims Only the defaults are supported.
 #' @param V A square numeric matrix with `ncol(x)` rows.
-#' @return `rowsum()`: a matrix with one row per group and the columns of
-#'   `x`. `colSums()` and `colMeans()`: a vector with one value per column, or with
+#' @return `colSums()` and `colMeans()`: a vector with one value per column, or with
 #'   `group`, a matrix with one row per observed group (sorted by default).
 #'   `rowSums()`, `rowMeans()` and `quadratic_diagonal()`: a vector with one
 #'   value per row (for a remote design, a column: see [design_column]).
@@ -250,8 +248,8 @@ jac_kernel_ok <- function(J) {
 #' b <- rnorm(ncol(D))
 #' all.equal(D %*% b, X %*% b, check.attributes = FALSE)
 #' crossprod(D, rep(1, 100))
-#' colMeans(D, group = d$g)
-#' colSums(runif(100) * D, group = d$g)
+#' group_means(D, d$g)
+#' group_sums(runif(100) * D, d$g)
 #' colMeans(D)
 #' quadratic_diagonal(D, diag(ncol(D)))
 #' @name design_algebra
@@ -353,97 +351,95 @@ xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
                      list(W, codes, G, first, design_threads())))
 }
 
-#' @rdname design_algebra
-#' @export
-rowsum.xtx_matrix <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
-    xtx_defaults_only(na.rm = na.rm)
-    xtx_group_summary(x, group, reorder)
-}
-
 xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
     n <- nrow(x)
     checkmate::assert_atomic_vector(group, len = n)
     checkmate::assert_flag(reorder)
     ## groups as in rowsum.default()
     if (anyNA(group)) warning("missing values for 'group'", call. = FALSE)
-    ## Integer codes 1..G with every code present (sorted groups, as with
-    ## reorder = TRUE) are their own codes: skip unique(), sort() and match().
-    codes <- NULL
+    gc <- xtx_vector_codes(group, reorder)
+    out <- xtx_group_sums_codes(x, gc$codes, length(gc$levels))
+    if (mean) out <- out / tabulate(gc$codes, nbins = length(gc$levels))
+    dimnames(out) <- list(as.character(gc$levels), colnames(x))
+    out
+}
+
+## The codes 1..G of a vector of groups, in the order of rowsum(): the
+## sorted values that occur (reorder = TRUE), or the order of first
+## appearance. Integer codes 1..G with every code present (sorted groups,
+## as with reorder = TRUE) are their own codes: no unique(), sort() or
+## match().
+xtx_vector_codes <- function(group, reorder = TRUE) {
+    n <- length(group)
     if (is.integer(group) && reorder && n > 0L) {
         r <- range(group, na.rm = FALSE)
-        if (!anyNA(r) && r[1L] == 1L && r[2L] <= n && all(tabulate(group, nbins = r[2L]) > 0L)) {
-            codes <- group
-            ugroup <- seq_len(r[2L])
-        }
+        if (!anyNA(r) && r[1L] == 1L && r[2L] <= n && all(tabulate(group, nbins = r[2L]) > 0L))
+            return(list(codes = group, levels = seq_len(r[2L])))
     }
-    if (is.null(codes)) {
-        ugroup <- unique(group)
-        if (reorder) ugroup <- sort(ugroup, na.last = TRUE, method = "quick")
-        codes <- match(group, ugroup)
-    }
-    dense <- xtx_group_sums_dense(x, codes, length(ugroup))
-    if (!is.null(dense)) {
-        if (mean) dense <- dense / tabulate(codes, nbins = length(ugroup))
-        dimnames(dense) <- list(as.character(ugroup), colnames(x))
-        return(dense)
-    }
+    ugroup <- unique(group)
+    if (reorder) ugroup <- sort(ugroup, na.last = TRUE, method = "quick")
+    list(codes = match(group, ugroup), levels = ugroup)
+}
+
+## The G x p sums of the columns of design x (an xtx_matrix: plain, scaled,
+## folded, or a combination of two) within the groups of codes 1..G (no
+## NA), without dimension names; groups without rows are zero.
+xtx_group_sums_codes <- function(x, codes, G) {
+    n <- nrow(x)
+    dense <- xtx_group_sums_dense(x, codes, G)
+    if (!is.null(dense)) return(unname(dense))
     J <- as_jac(x)
     if (!jac_kernel_ok(J)) {
         X <- as.matrix(x)
         if (is.integer(X) || is.logical(X)) storage.mode(X) <- "double"
-        out <- base::rowsum(X, codes)
-    } else {
-        ## a design with scaled rows: the scale is a weight, so that rows with
-        ## the same inputs but different weights can still be grouped
-        w <- 1
-        if (is.null(J$design2) && !is.null(J$scale)) {
-            w <- J$scale
-            J <- as_jac(J$design)
-        }
-        ## a design with folded variables (design_replace()): the sums of its
-        ## reduced design, expanded by the map of its columns
-        fold <- if (is.null(J$design2) && is.null(J$scale)) xtx_fold_of(J$design)
-        if (!is.null(fold)) {
-            Sr <- xtx_group_summary(if (identical(w, 1)) fold$red else w * fold$red, group, reorder)
-            out <- Sr[, fold$idx, drop = FALSE] * rep(fold$mult, each = nrow(Sr))
-            if (mean) out <- out / tabulate(codes, nbins = length(ugroup))
-            dimnames(out) <- list(as.character(ugroup), colnames(x))
-            return(out)
-        }
-        G <- length(ugroup)
-        out <- NULL
-        ## A plain design within the bounds of the structured kernels: the
-        ## sums by column and group in one pass over the columns (the kernel
-        ## of design_group_sums()), whatever the number of entries per row.
-        ## The row kernel below visits each entry of each row, which costs
-        ## several times more when rows are dense (numeric variables).
-        if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) &&
-            xtx_safe_scale(w)) {
-            ws <- if (identical(w, 1)) NULL else rep_len(as.double(w), n)
-            out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
-        }
-        ## A combination of two designs (D1 - D0, the Jacobian of a
-        ## contrast): the sum of its scaled parts, each by the structured
-        ## kernel when the part alone would take it.
-        if (is.null(out) && !is.null(J$design2)) {
-            tx <- xtx_terms(x)
-            part_ok <- function(t) is.null(xtx_fold_of(t$design)) &&
-                xtx_colsums_struct_ok(t$design, G) && xtx_safe_scale(t$scale)
-            if (all(vapply(tx, part_ok, NA))) {
-                out <- Reduce(`+`, lapply(tx, function(t) {
-                    ws <- if (is.null(t$scale)) NULL else rep_len(as.double(t$scale), n)
-                    xtx_gsums_memory(t$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
-                }))
-            }
-        }
-        if (is.null(out)) {
-            W <- matrix(w, nrow = n, ncol = 1L)
-            out <- t(xtx_crossprod_kernel(J, W, codes, G))
+        out <- matrix(0, G, ncol(X))
+        out[sort(unique(codes)), ] <- base::rowsum(X, codes)
+        return(unname(out))
+    }
+    ## a design with scaled rows: the scale is a weight, so that rows with
+    ## the same inputs but different weights can still be grouped
+    w <- 1
+    if (is.null(J$design2) && !is.null(J$scale)) {
+        w <- J$scale
+        J <- as_jac(J$design)
+    }
+    ## a design with folded variables (design_replace()): the sums of its
+    ## reduced design, expanded by the map of its columns
+    fold <- if (is.null(J$design2) && is.null(J$scale)) xtx_fold_of(J$design)
+    if (!is.null(fold)) {
+        Sr <- xtx_group_sums_codes(if (identical(w, 1)) fold$red else w * fold$red, codes, G)
+        return(Sr[, fold$idx, drop = FALSE] * rep(fold$mult, each = nrow(Sr)))
+    }
+    out <- NULL
+    ## A plain design within the bounds of the structured kernels: the
+    ## sums by column and group in one pass over the columns (the kernel
+    ## of design_group_sums()), whatever the number of entries per row.
+    ## The row kernel below visits each entry of each row, which costs
+    ## several times more when rows are dense (numeric variables).
+    if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) &&
+        xtx_safe_scale(w)) {
+        ws <- if (identical(w, 1)) NULL else rep_len(as.double(w), n)
+        out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
+    }
+    ## A combination of two designs (D1 - D0, the Jacobian of a
+    ## contrast): the sum of its scaled parts, each by the structured
+    ## kernel when the part alone would take it.
+    if (is.null(out) && !is.null(J$design2)) {
+        tx <- xtx_terms(x)
+        part_ok <- function(t) is.null(xtx_fold_of(t$design)) &&
+            xtx_colsums_struct_ok(t$design, G) && xtx_safe_scale(t$scale)
+        if (all(vapply(tx, part_ok, NA))) {
+            out <- Reduce(`+`, lapply(tx, function(t) {
+                ws <- if (is.null(t$scale)) NULL else rep_len(as.double(t$scale), n)
+                xtx_gsums_memory(t$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
+            }))
         }
     }
-    if (mean) out <- out / tabulate(codes, nbins = length(ugroup))
-    dimnames(out) <- list(as.character(ugroup), colnames(x))
-    out
+    if (is.null(out)) {
+        W <- matrix(w, nrow = n, ncol = 1L)
+        out <- t(xtx_crossprod_kernel(J, W, codes, G))
+    }
+    unname(out)
 }
 
 ## Sums by group of a design whose terms are all backed by dense matrices
@@ -491,7 +487,10 @@ xtx_row_sums <- function(x) {
 #' @export
 setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
     xtx_defaults_only(na.rm, dims)
-    if (!is.null(group)) return(xtx_group_summary(x, group, reorder))
+    if (!is.null(group)) {
+        xtx_deprecated_group("colSums")
+        return(xtx_group_summary(x, group, reorder))
+    }
     xtx_col_sums(x)
 })
 
@@ -499,7 +498,10 @@ setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ..., gro
 #' @export
 setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
     xtx_defaults_only(na.rm, dims)
-    if (!is.null(group)) return(xtx_group_summary(x, group, reorder, mean = TRUE))
+    if (!is.null(group)) {
+        xtx_deprecated_group("colMeans")
+        return(xtx_group_summary(x, group, reorder, mean = TRUE))
+    }
     xtx_col_sums(x) / nrow(x)
 })
 
@@ -512,6 +514,7 @@ setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ..., gr
 setMethod("colSums", "matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
     if (is.null(group)) return(base::colSums(x, na.rm = na.rm, dims = dims))
     xtx_defaults_only(na.rm, dims)
+    xtx_deprecated_group("colSums")
     xtx_group_summary(as_design(x), group, reorder)
 })
 
@@ -520,8 +523,23 @@ setMethod("colSums", "matrix", function(x, na.rm = FALSE, dims = 1, ..., group =
 setMethod("colMeans", "matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
     if (is.null(group)) return(base::colMeans(x, na.rm = na.rm, dims = dims))
     xtx_defaults_only(na.rm, dims)
+    xtx_deprecated_group("colMeans")
     xtx_group_summary(as_design(x), group, reorder, mean = TRUE)
 })
+
+## colSums(x, group =) and colMeans(x, group =) are deprecated in favour of
+## group_sums() and group_means(): a warning once per session and function.
+xtx_deprecated_group <- function(fun) {
+    key <- paste0("warned_", fun)
+    if (isTRUE(xtx_deprecation_state[[key]])) return(invisible())
+    xtx_deprecation_state[[key]] <- TRUE
+    new <- if (fun == "colSums") "group_sums" else "group_means"
+    warning(sprintf(paste0("`%s(x, group = g)` is deprecated: use `%s(x, g)`. With a vector `g`, the result is the ",
+                           "same, except that missing groups are an error; with a grouping from design_groups(), ",
+                           "the rows are every group, in level order. (This warning is shown once per session.)"),
+                    fun, new), call. = FALSE)
+}
+xtx_deprecation_state <- new.env(parent = emptyenv())
 
 #' @rdname design_algebra
 #' @export

@@ -1003,7 +1003,11 @@ xtx_p_crossprod <- function(x, y = NULL) {
 }
 
 xtx_p_colsums <- function(x, group = NULL) {
-    if (is.null(group)) colSums(x) else colSums(x, group = group)
+    if (is.null(group)) return(colSums(x))
+    ## (the grouped sums of the deprecated colSums(x, group =), without its
+    ## warning: an internal caller)
+    if (inherits(x, "xtx_remote")) return(xtx_remote_colsums(x, group, TRUE, mean = FALSE))
+    xtx_group_summary(if (is.matrix(x)) as_design(x) else x, group, TRUE)
 }
 
 ## SQL GROUP BY over the frame of columns: list(groups (a data frame of the

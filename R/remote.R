@@ -97,12 +97,13 @@
 #' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
 #'   expression over the columns), `2 * D`, `D / "w"` and `-D` scale each
 #'   row, as `w * D` with a numeric vector in memory. So `crossprod(D, "w" *
-#'   D)` is `X'WX`, `crossprod("w" * D, "y")` is `X'Wy` and `colSums("w" * D,
-#'   group = "g")` the weighted sums within groups. Only one design is
+#'   D)` is `X'WX`, `crossprod("w" * D, "y")` is `X'Wy` and `group_sums("w" *
+#'   D, "g")` the weighted sums within groups. Only one design is
 #'   involved: `crossprod(x, y)` needs `y` to be `x` with other scales.
-#' * `colSums(D)`, `colMeans(D)`, and with `group = "g"` (a column, or a
-#'   `DBI::SQL()` expression), the sums or means within groups (sorted as
-#'   [base::rowsum()] sorts them).
+#' * `colSums(D)` and `colMeans(D)`; within groups, [group_sums()] and
+#'   [group_means()] with a grouping or with `"g"` (a column, or a
+#'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
+#'   them). `colSums(D, group = "g")` is deprecated.
 #' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and
 #'   `quadratic_diagonal(D, V)`: a remote column ([design_column]), a
 #'   lazy SQL expression over the rows of the design, where a design in
@@ -993,13 +994,14 @@ setOldClass("xtx_remote")
 #' @param x,object A remote design.
 #' @param na.rm,dims Only the defaults are supported.
 #' @param ... Not used.
-#' @param group For `colSums()` and `colMeans()`, the name of a column of the
+#' @param group Deprecated (use [group_sums()]): for `colSums()` and `colMeans()`, the name of a column of the
 #'   remote data whose values define the groups, or a SQL expression over
 #'   its columns (`DBI::SQL()`).
 #' @param reorder Only `TRUE` (groups sorted) is supported.
 #' @export
 setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
     xtx_defaults_only(na.rm, dims)
+    if (!is.null(group)) xtx_deprecated_group("colSums")
     xtx_remote_colsums(x, group, reorder, mean = FALSE)
 })
 
@@ -1007,6 +1009,7 @@ setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ..., gro
 #' @export
 setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
     xtx_defaults_only(na.rm, dims)
+    if (!is.null(group)) xtx_deprecated_group("colMeans")
     xtx_remote_colsums(x, group, reorder, mean = TRUE)
 })
 

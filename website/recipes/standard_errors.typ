@@ -38,7 +38,7 @@ base_cluster_vcov <- function(X, e, cluster, bread) {
     bread %*% crossprod(S) %*% bread
 }
 fast_cluster_vcov <- function(D, e, cluster, bread) {
-    S <- colSums(e * D, group = cluster)
+    S <- group_sums(e * D, cluster)
     bread %*% crossprod(S) %*% bread
 }
 fit <- lm(y ~ x + f, d)
@@ -85,7 +85,7 @@ k <- fit$rank
 meat <- crossprod(R, DBI::SQL('".resid" * ".resid"') * R)
 V_hc1 <- n / (n - k) * bread %*% meat %*% bread
 
-scores <- colSums(".resid" * R, group = "cl")
+scores <- group_sums(".resid" * R, "cl")
 G <- nrow(scores)
 V_cl <- G / (G - 1) * (n - 1) / (n - k) * bread %*% crossprod(scores) %*% bread
 sqrt(cbind(HC1 = diag(V_hc1), CR1 = diag(V_cl)))
