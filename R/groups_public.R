@@ -453,16 +453,13 @@ xtx_groups_check <- function(g, what, na_ok = FALSE) {
     }
     if (!is.integer(cd) || !is.null(dim(cd)) || length(cd) != g$n)
         stop(sprintf("`%s$codes` must be integer codes, one per row of the design.", what), call. = FALSE)
-    if (length(cd)) {
-        if (isTRUE(g$matched) && anyNA(cd)) {
-            if (!na_ok)
-                stop(sprintf("`%s` has rows with no level (codes NA, from `levels`): use it with group_lookup().",
-                             what), call. = FALSE)
-            cd <- cd[!is.na(cd)]
-        }
-        r <- if (length(cd)) range(cd) else c(1L, 1L)
-        if (anyNA(r) || r[1L] < 1L || r[2L] > G)
-            stop(sprintf("`%s$codes` must be within 1..G (%d), without missing values.", what, G), call. = FALSE)
+    ## (one pass in C; matched groupings may have NA codes, for lookups only)
+    matched <- isTRUE(g$matched)
+    if (!.Call(C_xtx_codes_valid, cd, G, matched && na_ok)) {
+        if (matched && !na_ok && anyNA(cd) && .Call(C_xtx_codes_valid, cd, G, TRUE))
+            stop(sprintf("`%s` has rows with no level (codes NA, from `levels`): use it with group_lookup().",
+                         what), call. = FALSE)
+        stop(sprintf("`%s$codes` must be within 1..G (%d), without missing values.", what, G), call. = FALSE)
     }
     invisible(g)
 }

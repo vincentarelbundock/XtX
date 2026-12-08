@@ -248,6 +248,25 @@ SEXP xtx_fe_crosstabs(SEXP a_, SEXP bs_, SEXP w_, SEXP Ga_, SEXP Gb_, SEXP nthre
     return out;
 }
 
+/* .Call(C_xtx_codes_valid, codes, G, na_ok): are the integer codes all in
+   1..G (NA allowed when na_ok)? One branch-free pass, for the checks of
+   groupings in R (range() and anyNA() take several passes). */
+SEXP xtx_codes_valid(SEXP codes_, SEXP G_, SEXP na_ok_)
+{
+    if (TYPEOF(codes_) != INTSXP) return ScalarLogical(0);
+    R_xlen_t n = XLENGTH(codes_);
+    const int *c = INTEGER_RO(codes_);
+    int G = asInteger(G_), na_ok = asLogical(na_ok_) == TRUE;
+    unsigned int g = G > 0 ? (unsigned int) G : 0u;
+    int ok = 1;
+    if (na_ok) {
+	for (R_xlen_t i = 0; i < n; i++) ok &= (((unsigned int) c[i] - 1u) < g) | (c[i] == NA_INTEGER);
+    } else {
+	for (R_xlen_t i = 0; i < n; i++) ok &= ((unsigned int) c[i] - 1u) < g;
+    }
+    return ScalarLogical(ok);
+}
+
 /* Is code b nested in code a (each level of b in one level of a)? */
 SEXP xtx_fe_nested(SEXP a_, SEXP b_, SEXP Gb_)
 {

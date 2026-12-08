@@ -54,6 +54,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_fe_code", (DL_FUNC) &xtx_fe_code, 2},
     {"xtx_fe_recode", (DL_FUNC) &xtx_fe_recode, 2},
     {"xtx_fe_nested", (DL_FUNC) &xtx_fe_nested, 3},
+    {"xtx_codes_valid", (DL_FUNC) &xtx_codes_valid, 3},
     {"xtx_fe_lookup", (DL_FUNC) &xtx_fe_lookup, 2},
     {"xtx_ifelse", (DL_FUNC) &xtx_ifelse, 3},
     {"xtx_notnan", (DL_FUNC) &xtx_notnan, 1},
