@@ -60,7 +60,7 @@ SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
     if (nrows(W) != n) error("non-conformable arguments");
     xtx_check_codes(codes_, G);
     const int *codes = INTEGER(codes_);
-    const double *w = REAL(W);
+    const double *w = REAL_RO(W);
     SEXP out = PROTECT(allocMatrix(REALSXP, G, k));
     double *o = REAL(out);
     R_xlen_t len = (R_xlen_t) G * k;
@@ -128,7 +128,7 @@ SEXP xtx_fe_crosstabs(SEXP a_, SEXP bs_, SEXP w_, SEXP Ga_, SEXP Gb_, SEXP nthre
     R_xlen_t n = XLENGTH(a_);
     int Ga = asInteger(Ga_), K = LENGTH(bs_);
     const int *a = INTEGER(a_), *Gb = INTEGER(Gb_);
-    const double *w = isNull(w_) ? NULL : REAL(w_);
+    const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
     if (LENGTH(Gb_) != K) error("internal error: one G per code vector");
     xtx_check_codes(a_, Ga);
@@ -405,10 +405,10 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     int nk = LENGTH(codes_);
     if (LENGTH(G_) != nk) error("internal error: one G per code vector");
     const int *G = INTEGER(G_);
-    const double *w = isNull(w_) ? NULL : REAL(w_);
+    const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
     int K = isNull(Y_) ? 0 : ncols(Y_);
-    const double *Y = K ? REAL(Y_) : NULL;
+    const double *Y = K ? REAL_RO(Y_) : NULL;
     if (K && nrows(Y_) != n) error("internal error: one row of Y per row");
     int np = isNull(pairs_) ? 0 : ncols(pairs_);
     const int *pr = np ? INTEGER(pairs_) : NULL;

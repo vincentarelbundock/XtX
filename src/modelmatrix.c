@@ -533,7 +533,7 @@ SEXP xtx_fill_columns(SEXP setup, SEXP vars, SEXP cols)
             if (nlevs[i]) {
                 SEXP cm = VECTOR_ELT(VECTOR_ELT(setup, f == 1 ? XTX_SETUP_CONTR1 : XTX_SETUP_CONTR2), i);
                 int nr = nrows(cm), nc = ncols(cm), adj = isLogical(v);
-                const double *c = REAL(cm) + (R_xlen_t) (rem % nc) * nr;
+                const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
                 const int *codes = adj ? LOGICAL(v) : INTEGER(v);
                 if (first) firstfactor(dst, n, n, 0, c, nr, 1, codes, adj);
                 else addfactor(dst, n, n, 1, c, nr, 1, codes, adj);

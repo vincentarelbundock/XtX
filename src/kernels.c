@@ -70,7 +70,7 @@ typedef struct {
 static SEXP contrast_rows(SEXP cm)
 {
     int nr = nrows(cm), nc = ncols(cm);
-    const double *v = REAL(cm);
+    const double *v = REAL_RO(cm);
     R_xlen_t nnz = 0;
     for (R_xlen_t i = 0; i < XLENGTH(cm); i++)
         if (v[i] != 0.0) nnz++;
@@ -419,7 +419,7 @@ SEXP xtx_jac_mult(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     R_xlen_t nblocks = xtx_block_count(n, DENSE_BLOCK);
     int nthreads = xtx_worker_count(asInteger(nthreads_), K == 1 ? n : nblocks);
     if (nrows(B) != p) error("non-conformable arguments");
-    const double *b = REAL(B);
+    const double *b = REAL_RO(B);
     SEXP out = PROTECT(allocMatrix(REALSXP, n, K));
     double *o = REAL(out);
     scratch *S = alloc_scratch(nthreads, p, J.nd);
@@ -527,7 +527,7 @@ SEXP xtx_jac_crossprod(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2,
     R_xlen_t n = nrows_of(rows_, J.d[0].n);
     int p = J.p, K = ncols(W), G = asInteger(G_);
     if (nrows(W) != n) error("non-conformable arguments");
-    const double *w = REAL(W);
+    const double *w = REAL_RO(W);
     const int *grp = isNull(group) ? NULL : INTEGER(group);
     if (grp && XLENGTH(group) != n) error("'group' must have one value per row");
     if (grp) {
@@ -571,7 +571,7 @@ SEXP xtx_symmetric(SEXP V)
 {
     int p = ncols(V);
     if (nrows(V) != p) return ScalarLogical(0);
-    const double *v = REAL(V);
+    const double *v = REAL_RO(V);
     for (int j = 0; j < p; j++)
         for (int i = 0; i < j; i++)
             if (v[i + (R_xlen_t) j * p] != v[j + (R_xlen_t) i * p])
@@ -591,7 +591,7 @@ SEXP xtx_jac_quad(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     R_xlen_t n = nrows_of(rows_, J.d[0].n);
     int p = J.p, nthreads = xtx_worker_count(asInteger(nthreads_), n);
     if (nrows(V) != p || ncols(V) != p) error("'V' must be a %d x %d matrix", p, p);
-    const double *v = REAL(V);
+    const double *v = REAL_RO(V);
     double vmax = 0.0;
     for (R_xlen_t j = 0; j < (R_xlen_t)p * p; j++)
 	if (fabs(v[j]) > vmax) vmax = fabs(v[j]);
@@ -861,7 +861,7 @@ SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     const int *rows = rows_ptr(rows_, A.d[0].n);
     R_xlen_t n = nrows_of(rows_, A.d[0].n);
     int pa = A.p, pb = sym ? A.p : B.p;
-    const double *w = isNull(W) ? NULL : REAL(W);
+    const double *w = isNull(W) ? NULL : REAL_RO(W);
     if (w && XLENGTH(W) != n) error("internal error: one weight per row");
     R_xlen_t len = (R_xlen_t) pa * pb;
     SEXP out = PROTECT(allocMatrix(REALSXP, pa, pb));
@@ -942,8 +942,8 @@ SEXP xtx_chol_pivot(SEXP G_, SEXP scale_, SEXP tol_, SEXP ties_, SEXP lo_, SEXP 
     if (XLENGTH(dres_) != p || XLENGTH(scale_) != p) error("internal error: dres and scale must have p values");
     int band = XLENGTH(lo_) > 0;
     if (band && (XLENGTH(lo_) != p || XLENGTH(hi_) != p)) error("internal error: lo and hi must have p values");
-    const double *G = REAL(G_), *dres = REAL(dres_), *scale = REAL(scale_);
-    const double *lo = band ? REAL(lo_) : NULL, *hi = band ? REAL(hi_) : NULL;
+    const double *G = REAL_RO(G_), *dres = REAL_RO(dres_), *scale = REAL_RO(scale_);
+    const double *lo = band ? REAL_RO(lo_) : NULL, *hi = band ? REAL_RO(hi_) : NULL;
     double tol = asReal(tol_);
     int ties = asLogical(ties_) == TRUE;
     int lup = asInteger(lup_);
