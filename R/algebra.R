@@ -684,10 +684,12 @@ setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_matrix"),
 ## W: a weighted grouping of the rows of the design, whose grouped sums
 ## come from the kernels of design_group_sums(), without the dense n x p
 ## matrix. Rows without a k-th entry go to a group of their own, with
-## weight 0, which is dropped. Each layer is a pass over all the rows, so
-## layers are kept while at least n / 16 rows have that many entries; the
-## rows with more (such as a reference row compared with every other row)
-## are few, and their product is computed from their dense rows. A design
+## weight 0, which is dropped. Each layer is a pass over all the rows, at
+## the design's cost per row (the products the structured kernel adds per
+## row, else p); a row with more entries than the layers (such as a
+## reference row compared with every other row) is made dense instead (p)
+## and multiplied by its entries (p each). The number of layers is the one
+## with the least of that work in all. A design
 ## that combines two designs (D1 - D0) is the sum of its scaled parts. As
 ## for sparse products, an entry of W that is not stored contributes
 ## nothing (not 0 * NA).
@@ -702,8 +704,15 @@ xtx_crossprod_sparse <- function(W, X) {
     nz <- diff(W@p)
     S <- matrix(0, G, ncol(X))
     if (length(W@x)) {
-        rows <- tabulate(nz + 1L, max(nz) + 1L)[-1L]
-        L <- max(1L, which(rev(cumsum(rev(rows))) >= n / 16))
+        p <- ncol(X)
+        Xd <- tx[[1L]]$design
+        per_row <- if (xtx_struct_ok(Xd)) 1 + sum(vapply(xtx_struct_info(Xd), function(t) t$ns, 1)) else p
+        ## (rows with exactly l entries, l = 1..max; work with L layers:
+        ## L n per_row, plus (1 + nz) p for each row with nz > L)
+        rows <- tabulate(nz, max(nz))
+        dense <- rev(cumsum(rev(rows * (1 + seq_along(rows)) * p)))
+        work <- seq_along(rows) * (n * per_row) + c(dense[-1L], 0)
+        L <- which.min(work)
         heavy <- nz > L
         if (any(heavy)) {
             h <- which(heavy)

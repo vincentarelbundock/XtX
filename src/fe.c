@@ -67,12 +67,14 @@ SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
     memset(o, 0, sizeof(double) * (size_t) len);
     int nt = asInteger(nthreads_);
     int T = xtx_reduce_threads(nt, n, (double) n * k, (double) len);
-    /* Several columns and sums too large for a cache (more than 2^16
-       doubles): one column per thread, without extra accumulators to add
-       up, and with the sums of the single-threaded pass. Small sums keep
-       the chunks of rows, which read the codes in parallel. */
-    int Tc = n >= XTX_RED_MIN_ROWS && len > 65536 ? xtx_worker_count(nt, k) : 1;
-    if (Tc > 1) {
+    /* Columns on threads (Tc of them, ceil(k / Tc) passes over the rows,
+       no extra work, the sums of one thread) or chunks of rows (T, k / T
+       passes, then T - 1 copies of the G x k sums to add up, each costing
+       G k / n passes): the split with less work. */
+    int Tc = n >= XTX_RED_MIN_ROWS ? xtx_worker_count(nt, k) : 1;
+    double cost_col = (double) ((k + Tc - 1) / Tc),
+	cost_row = (double) k / T + (double) (T - 1) * (double) len / (double) n;
+    if (Tc > 1 && cost_col <= cost_row) {
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(Tc) schedule(dynamic, 1)
 #endif
@@ -777,9 +779,9 @@ SEXP xtx_fe_recode(SEXP codes_, SEXP rank_)
    (a - 1) Gb + b): codes 1..G, G, the first row of each level (1-based)
    and its number of rows. With codes sorted as levels, the result is
    sorted as the levels of the pairs; applied in turn, as the levels of a
-   key of several variables. Direct indexing when the Ga Gb pairs fit in
-   a small table, else hashing of the pairs that occur and a sort of
-   their keys.
+   key of several variables. Direct indexing when the table of the Ga Gb
+   pairs is no larger than a hash table of n pairs, else hashing of the
+   pairs that occur and a sort of their keys.
 
    .Call(C_xtx_fe_code_pair, a, Ga, b, Gb) */
 typedef struct { uint64_t key; int g; } pair_key;
@@ -804,7 +806,11 @@ SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
     int *cd = INTEGER(codes);
     int G = 0;
     int *first, *cnt;
-    if (P <= (uint64_t) 2 * (uint64_t) n + 1024 && P <= ((uint64_t) 1 << 28)) {
+    /* the direct table (P ints) when it takes no more memory than the
+       hash table would for n distinct pairs (2n slots of a pair_key):
+       it is then also faster, a pass over at most 8 table entries per
+       row against a random probe per row */
+    if (P * sizeof(int) <= (uint64_t) 2 * (uint64_t) n * sizeof(pair_key)) {
 	/* direct: map[key] counts the rows, then holds the level + 1 */
 	int *map = (int *) R_alloc((size_t) P, sizeof(int));
 	memset(map, 0, sizeof(int) * (size_t) P);
@@ -915,8 +921,7 @@ SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
 /* The G x p sums of a design within groups from the Q x G sums of its
    cells (xtx_fe_struct_gsum()): S = t(M) T, T the Q x p contraction of
    the cells with the contrasts (compressed columns Tp, Ti, Tx, 0-based),
-   the same for every group. In blocks of groups, so that the block of M
-   stays in cache while the columns of S are written.
+   the same for every group.
 
    .Call(C_xtx_gsum_contract, M, Tp, Ti, Tx) */
 SEXP xtx_gsum_contract(SEXP M_, SEXP Tp_, SEXP Ti_, SEXP Tx_)
@@ -928,7 +933,11 @@ SEXP xtx_gsum_contract(SEXP M_, SEXP Tp_, SEXP Ti_, SEXP Tx_)
 	if (Ti[k] < 0 || Ti[k] >= Qm) error("internal error: contraction outside the cells");
     SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
     double *o = REAL(out);
-    const int B = 256;
+    /* groups in blocks whose cells (Qm B doubles) fit in a level 2 cache
+       of 256 KB, so that each block of M is read from memory once while
+       the p columns of S are written */
+    int B = 32768 / (Qm > 0 ? Qm : 1);
+    if (B < 1) B = 1;
     for (int g0 = 0; g0 < G; g0 += B) {
 	int nb = G - g0 < B ? G - g0 : B;
 	const double *Mb = M + (size_t) g0 * Qm;
