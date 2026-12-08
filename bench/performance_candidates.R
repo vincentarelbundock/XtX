@@ -47,3 +47,20 @@ A <- design_matrix(~ . - 1, d)
 d[[1L]] <- rnorm(n)
 B <- design_matrix(~ . - 1, d)
 measure("crossprod, two numeric 20k by 40 designs", function() crossprod(A, B))
+
+n <- 100000L
+for (levels in c(20L, 1000L, 2000L)) {
+    d <- data.frame(x = rnorm(n), f = factor(sample.int(levels, n, TRUE)))
+    D <- design_matrix(~ x + f, d)
+    beta <- rnorm(ncol(D))
+    measure(sprintf("prediction, %d factor levels", levels), function() D %*% beta)
+}
+
+D <- design_matrix(~ x, data.frame(x = rnorm(1000000L)))
+rows <- sample.int(nrow(D), 100L)
+measure("subset, 100 of 1 million rows", function() D[rows, ])
+
+X <- matrix(rnorm(n * 40L), ncol = 40L)
+D <- runif(n) * as_design(X)
+beta <- rnorm(ncol(D))
+measure("prediction, scaled dense 100k by 40", function() D %*% beta)
