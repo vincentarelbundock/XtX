@@ -91,3 +91,25 @@ local({
     expect_true(ok(D, 5e6))
     expect_true(ok(D, c(5e6, 10)))
 })
+
+## grouped sums of a combination of two designs (the Jacobian of a
+## contrast): the sum of the scaled parts, structured or not
+local({
+    set.seed(21)
+    n <- 3000
+    d <- data.frame(y = rnorm(n), x1 = rnorm(n), f = factor(sample(letters[1:6], n, TRUE)),
+                    tr = factor(sample(c("a", "b"), n, TRUE)), g = sample(40, n, TRUE))
+    D <- design_matrix(y ~ tr * (x1 + f), d)
+    d1 <- d; d1$tr <- factor("b", levels = c("a", "b"))
+    d0 <- d; d0$tr <- factor("a", levels = c("a", "b"))
+    D1 <- design_matrix(D, d1); D0 <- design_matrix(D, d0)
+    X1 <- as.matrix(D1); X0 <- as.matrix(D0)
+    s1 <- runif(n); s0 <- runif(n)
+    for (st in c(TRUE, FALSE)) {
+        op <- options(xtx.structured = st)
+        expect_equal(colSums(D1 - D0, group = d$g), rowsum(X1 - X0, d$g), tolerance = 1e-12, info = st)
+        expect_equal(colSums(s1 * D1 - s0 * D0, group = d$g), rowsum(s1 * X1 - s0 * X0, d$g), tolerance = 1e-12, info = st)
+        expect_equal(colMeans(D1 - D0, group = d$f), rowsum(X1 - X0, d$f) / as.vector(table(d$f)), tolerance = 1e-12, info = st)
+        options(op)
+    }
+})

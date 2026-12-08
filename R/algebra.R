@@ -422,6 +422,20 @@ xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
             ws <- if (identical(w, 1)) NULL else rep_len(as.double(w), n)
             out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
         }
+        ## A combination of two designs (D1 - D0, the Jacobian of a
+        ## contrast): the sum of its scaled parts, each by the structured
+        ## kernel when the part alone would take it.
+        if (is.null(out) && !is.null(J$design2)) {
+            tx <- xtx_terms(x)
+            part_ok <- function(t) is.null(xtx_fold_of(t$design)) &&
+                xtx_colsums_struct_ok(t$design, G) && xtx_safe_scale(t$scale)
+            if (all(vapply(tx, part_ok, NA))) {
+                out <- Reduce(`+`, lapply(tx, function(t) {
+                    ws <- if (is.null(t$scale)) NULL else rep_len(as.double(t$scale), n)
+                    xtx_gsums_memory(t$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
+                }))
+            }
+        }
         if (is.null(out)) {
             W <- matrix(w, nrow = n, ncol = 1L)
             out <- t(xtx_crossprod_kernel(J, W, codes, G))
