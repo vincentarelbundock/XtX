@@ -33,14 +33,9 @@
         stop("Select rows with `x[i, ]`.", call. = FALSE)
     }
     if (missing(i)) return(x)
-    n <- nrow(x)
-    rows <- xtx_row_index(i, n)
-    ## Row names of a design are unique, so selected names repeat exactly
-    ## when the indices do: one counting pass, shared by both designs of a
-    ## combination.
-    dup <- length(rows) > 1L && any(tabulate(rows, nbins = n) > 1L)
-    out <- xtx_rows(x, rows, dup)
-    xtx_carry_groups(x, out, rows)
+    idx <- xtx_row_index(i, nrow(x))
+    out <- xtx_rows(x, idx$rows, idx$dup)
+    xtx_carry_groups(x, out, idx$rows)
     out
 }
 
@@ -58,27 +53,40 @@ xtx_carry_groups <- function(x, out, rows) {
     invisible(NULL)
 }
 
-## Positive row indices from a matrix-style subscript.
+## Positive row indices from a matrix-style subscript, and whether a row
+## repeats (so the selected row names need make.unique()).
 xtx_row_index <- function(i, n) {
     if (is.logical(i)) {
         if (anyNA(i)) stop("Row indices cannot be missing.", call. = FALSE)
         if (length(i) != n) {
             stop(sprintf("A logical row index must have %d values (one per row).", n), call. = FALSE)
         }
-        return(which(i))
+        return(list(rows = which(i), dup = FALSE))
     }
     if (!is.numeric(i) || is.object(i)) {
         stop("Rows must be selected with integer or logical indices.", call. = FALSE)
     }
     if (anyNA(i)) stop("Row indices cannot be missing.", call. = FALSE)
     i <- as.integer(i)
-    if (length(i) && any(i < 0L)) {
+    if (!length(i)) return(list(rows = i, dup = FALSE))
+    lo <- min(i)
+    if (lo < 0L) {
         if (any(i > 0L)) stop("Cannot mix positive and negative row indices.", call. = FALSE)
-        return(seq_len(n)[i])
+        return(list(rows = seq_len(n)[i], dup = FALSE))
     }
-    if (length(i) && min(i) == 0L) i <- i[i != 0L]
+    if (lo == 0L) i <- i[i != 0L]
     if (length(i) && max(i) > n) stop("Row index out of bounds.", call. = FALSE)
-    i
+    ## Hash small selections in space proportional to their length. A
+    ## count per source row is faster for large permutations.
+    k <- length(i)
+    dup <- if (k > n) {
+        TRUE
+    } else if (k < n / 2) {
+        anyDuplicated(i) > 0L
+    } else {
+        any(tabulate(i, nbins = n) > 1L)
+    }
+    list(rows = i, dup = dup)
 }
 
 ## Rows `rows` (positive, within range) of a design or combination; `dup`:
@@ -110,8 +118,8 @@ xtx_rows <- function(x, rows, dup) {
     vars <- x$vars
     att <- attributes(vars)
     new <- lapply(vars, xtx_var_rows, rows = rows)
+    att[["row.names"]] <- xtx_row_names(.row_names_info(vars, 0L), rows, dup)
     attributes(new) <- att
-    attr(new, "row.names") <- xtx_row_names(att[["row.names"]], rows, dup)
     out$vars <- new
     out
 }
@@ -136,7 +144,7 @@ xtx_var_rows <- function(v, rows) {
 
 ## Row names of the selected rows, as `[.data.frame` gives them.
 xtx_row_names <- function(rn, rows, dup) {
-    new <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) rows else rn[rows]
+    new <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
     if (dup) new <- make.unique(as.character(new))
     new
 }

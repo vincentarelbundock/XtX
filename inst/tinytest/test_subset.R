@@ -38,6 +38,15 @@ D <- design_matrix(fit, newdata = d)
 i <- c(5, 1, 30, 5)
 expect_true(strict_identical(as.matrix(D[i, ]), as.matrix(design_matrix(fit, newdata = d[i, ]))))
 
+# Compact source row names, including a repeated index in a small selection
+# and a named logical mask whose names should not reach the selected rows.
+plain <- data.frame(x = seq_len(100L))
+Dp <- design_matrix(~ x, plain)
+mask <- setNames(plain$x %% 17L == 0L, letters[(plain$x %% 26L) + 1L])
+for (idx in list(c(99L, 3L, 99L), mask, -c(20L, 20L))) {
+    expect_identical(as.matrix(Dp[idx, ]), model.matrix(~ x, plain[idx, , drop = FALSE]))
+}
+
 # products and summaries on the subset agree with the subset of the products
 b <- rnorm(ncol(D))
 V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D))) / ncol(D)
