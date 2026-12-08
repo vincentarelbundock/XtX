@@ -84,4 +84,17 @@ local({
     expect_equal(crossprod(methods::as(W, "TsparseMatrix"), D), a, tolerance = 1e-12)
     expect_true(all(crossprod(Matrix::sparseMatrix(i = integer(), j = integer(), x = numeric(), dims = c(n, 3)), D) == 0))
     expect_error(crossprod(W[-1, ], D), "non-conformable")
+    ## the difference of two designs (a Jacobian of a contrast)
+    d0 <- d
+    d0$f <- factor("a", levels = levels(d$f))
+    D0 <- design_matrix(D, d0)
+    s0 <- runif(n)
+    J <- s * D - s0 * D0
+    Jm <- s * Dm - s0 * as.matrix(D0)
+    expect_equal(crossprod(W, J), as.matrix(Matrix::crossprod(W, Jm)), tolerance = 1e-12)
+    expect_equal(crossprod(W, D - D0), as.matrix(Matrix::crossprod(W, Dm - as.matrix(D0))), tolerance = 1e-12)
+    ## a reference row compared with every other row: one heavy row
+    Wr <- Matrix::sparseMatrix(i = c(rep(1L, n - 1L), 2:n), j = c(1:(n - 1L), 1:(n - 1L)),
+                               x = c(rep(-1, n - 1L), rep(1, n - 1L)), dims = c(n, n - 1L))
+    expect_equal(crossprod(Wr, D), as.matrix(Matrix::crossprod(Wr, Dm)), tolerance = 1e-12, check.attributes = FALSE)
 })

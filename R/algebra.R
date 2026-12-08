@@ -684,20 +684,36 @@ setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_matrix"),
 ## W: a weighted grouping of the rows of the design, whose grouped sums
 ## come from the kernels of design_group_sums(), without the dense n x p
 ## matrix. Rows without a k-th entry go to a group of their own, with
-## weight 0, which is dropped. As for sparse products, an entry of W that
-## is not stored contributes nothing (not 0 * NA).
+## weight 0, which is dropped. Each layer is a pass over all the rows, so
+## layers are kept while at least n / 16 rows have that many entries; the
+## rows with more (such as a reference row compared with every other row)
+## are few, and their product is computed from their dense rows. A design
+## that combines two designs (D1 - D0) is the sum of its scaled parts. As
+## for sparse products, an entry of W that is not stored contributes
+## nothing (not 0 * NA).
 xtx_crossprod_sparse <- function(W, X) {
     n <- nrow(X)
     if (nrow(W) != n) stop("non-conformable arguments", call. = FALSE)
+    tx <- xtx_terms(X)
+    if (length(tx) > 1L)
+        return(Reduce(`+`, lapply(tx, function(t) xtx_crossprod_sparse(W, xtx_from_terms(list(t))))))
     G <- ncol(W)
     W <- methods::as(methods::as(methods::as(W, "dMatrix"), "generalMatrix"), "RsparseMatrix")
     nz <- diff(W@p)
     S <- matrix(0, G, ncol(X))
     if (length(W@x)) {
+        rows <- tabulate(nz + 1L, max(nz) + 1L)[-1L]
+        L <- max(1L, which(rev(cumsum(rev(rows))) >= n / 16))
+        heavy <- nz > L
+        if (any(heavy)) {
+            h <- which(heavy)
+            S <- S + as.matrix(Matrix::crossprod(W[h, , drop = FALSE], as.matrix(X[h, , drop = FALSE])))
+        }
         i <- rep.int(seq_len(n), nz)
         layer <- seq_along(i) - rep.int(W@p[-(n + 1L)], nz)
+        if (any(heavy)) layer[heavy[i]] <- 0L
         j <- W@j + 1L
-        for (l in seq_len(max(nz))) {
+        for (l in seq_len(L)) {
             k <- layer == l
             codes <- rep.int(G + 1L, n)
             codes[i[k]] <- j[k]
