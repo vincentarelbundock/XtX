@@ -1639,6 +1639,25 @@ done:
     return res;
 }
 
+/* Are all values finite, with non-zero absolute values within [lo, hi]?  The
+   same scan as R's xtx_in_range, so both languages take the same path in
+   the dispatch of diag(X V X'). */
+static PyObject *py_in_range(PyObject *self, PyObject *args)
+{
+    PyObject *x_o;
+    double lo, hi, mn, mx;
+    if (!PyArg_ParseTuple(args, "Odd", &x_o, &lo, &hi)) return NULL;
+    PyArrayObject *x = (PyArrayObject *) PyArray_FromAny(x_o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
+							 NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
+    if (!x) return NULL;
+    int ok;
+    Py_BEGIN_ALLOW_THREADS
+    ok = xtx_core_range_scan((const double *) PyArray_DATA(x), PyArray_SIZE(x), &mn, &mx);
+    Py_END_ALLOW_THREADS
+    Py_DECREF(x);
+    return PyBool_FromLong(ok && !(mx > hi) && !(mn < lo));
+}
+
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
@@ -1649,6 +1668,7 @@ static PyMethodDef methods[] = {
     {"mult", py_mult, METH_VARARGS, "X B from per-term tables."},
     {"quad", py_quad, METH_VARARGS, "diag(X S X') from tables."},
     /* 3fya */
+    {"in_range", py_in_range, METH_VARARGS, "Are all values finite, with non-zero absolute values within [lo, hi]?"},
     {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
