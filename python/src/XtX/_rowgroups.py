@@ -97,9 +97,13 @@ def design_row_groups(D) -> RowGroups:
 
     Examples
     --------
-    >>> D = XtX.design_matrix("~ x * f", data)  # doctest: +SKIP
-    >>> g = XtX.design_row_groups(D)  # doctest: +SKIP
-    >>> g.counts  # doctest: +SKIP
+    >>> import pandas as pd, XtX
+    >>> d = pd.DataFrame({"x": [1.0, 2, 3] * 4, "f": ["a"] * 6 + ["b"] * 6})
+    >>> g = XtX.design_row_groups(XtX.design_matrix("~ x * f", d))
+    >>> g.codes
+    array([0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 4, 5], dtype=int32)
+    >>> g.counts
+    array([2, 2, 2, 2, 2, 2])
     """
     ints, dbls = _key_columns(D)
     codes, first = _core.row_groups(ints, dbls, D.n, 1.0)
