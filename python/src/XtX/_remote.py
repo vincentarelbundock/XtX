@@ -1,0 +1,636 @@
+"""Remote designs: the rows stay in DuckDB.
+
+``design_matrix(formula, con, table="d")`` (or ``sql="SELECT ..."``) returns a
+:class:`RemoteDesign`: the model matrix of ``formula`` on the rows of a table
+in a DuckDB connection, never formed and never read.  Its products are
+computed by the database, which sends back sums by cell of the factors'
+levels (``GROUP BY``), and by the C core, which turns them into the products
+with the contrasts.  It is the Python side of the remote designs of the R
+package: the SQL statements come from the same generator in the C core
+(``core/sql.c``) and the assembly from the same code (``core/assemble.c``).
+
+Levels.  One ``SELECT DISTINCT`` per categorical variable, over the rows
+used.  They are ordered by formulaic itself: the distinct values are
+given to formulaic's own encoder as a small data frame, so the levels, the
+reference level, the contrasts and the column names are those formulaic
+gives for the whole table loaded with ``con.sql(...).df()`` (sorted values
+for text, booleans and integers; the type's own order for an ENUM, as
+pandas keeps the categories of a categorical column).
+
+Numeric expressions.  A numeric factor of the formula is translated to SQL
+with the rules of the R package: ``+ - * / **`` (and unary ``+ -``),
+``log``, ``exp``, ``sqrt``, ``abs`` (also as ``np.log`` ...), ``I()``,
+parentheses and numeric constants.  ``log`` is R's at zero and below
+(``-Inf`` at 0, ``NaN`` under 0).  Anything else raises
+``NotImplementedError``.  Rows with a missing value (NULL or NaN) in any
+variable of the formula are dropped (``na = "omit"``), as the in-memory
+design does.  The response of the formula is ignored; the ``y`` of
+``D.T @ y`` is a column of the table or a SQL expression over its columns.
+
+duckdb is an optional dependency (``pip install XtX[remote]``).
+"""
+
+from __future__ import annotations
+
+import ast
+import itertools
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from . import _core
+from . import _formulaic as F
+
+_INT_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
+                "UBIGINT", "UHUGEINT")
+_FLOAT_NUMERIC = ("FLOAT", "DOUBLE", "DECIMAL", "REAL")
+
+# The most cells of a table the core builds before adding cell by cell
+# (0: the core's own cap, that of the in-memory kernels).
+_CELL_CAP = 0.0
+
+
+def is_connection(x: Any) -> bool:
+    """Is `x` a DuckDB connection (without importing duckdb)?"""
+    t = type(x)
+    return t.__name__ == "DuckDBPyConnection" and hasattr(x, "execute") and hasattr(x, "cursor")
+
+
+def _quote(kw: list | None, names: list[str]) -> list[str]:
+    return _core.sql_quote(kw, names)
+
+
+# ----------------------------------------------------------------------------
+# SQL of numeric expressions (the rules of xtx_sql_num() in r/R/remote_sql.R)
+# ----------------------------------------------------------------------------
+
+
+def _sql_double(x: float) -> str:
+    """A numeric constant, exactly (the string is parsed with correct rounding)."""
+    x = float(x)
+    if x != x:
+        s = "NaN"
+    elif x == float("inf"):
+        s = "Infinity"
+    elif x == float("-inf"):
+        s = "-Infinity"
+    else:
+        s = "%.17g" % x
+    return "CAST('%s' AS DOUBLE)" % s
+
+
+def _sql_rlog(v: str) -> str:
+    # log() as R computes it at 0 and below (DuckDB's raises an error there)
+    return ("(CASE WHEN {0} = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN {0} < 0 THEN CAST('NaN' AS DOUBLE) "
+            "ELSE ln({0}) END)").format(v)
+
+
+_UNARY = {"exp": "exp", "sqrt": "sqrt", "abs": "abs"}
+
+
+class _Untranslatable(NotImplementedError):
+    pass
+
+
+class _Translator:
+    """A numeric expression of the formula as SQL over the columns of `s`."""
+
+    def __init__(self, types: dict[str, str], kw: list | None):
+        self.types, self.kw = types, kw
+        self.columns: list[str] = []  # the columns the expression reads
+
+    def __call__(self, expr: str) -> str:
+        try:
+            tree = ast.parse(expr.strip(), mode="eval")
+        except SyntaxError as e:
+            raise _Untranslatable(f"`{expr}` is not a Python expression: {e}") from None
+        try:
+            return self.tr(tree.body)
+        except _Untranslatable as e:
+            raise NotImplementedError(
+                f"`{expr}` has no SQL translation for a remote design: {e}. Remote designs support "
+                "numeric columns, + - * / **, log, exp, sqrt, abs (also np.log ...), I() and numeric "
+                "constants; categorical variables are a bare column or C(column).") from None
+
+    def numeric_column(self, name: str) -> str:
+        ty = self.types.get(name)
+        if ty is None:
+            raise _Untranslatable(f"`{name}` is not a column of the remote data")
+        if not (ty.split("(")[0] in _INT_NUMERIC + _FLOAT_NUMERIC or ty == "BOOLEAN"):
+            raise _Untranslatable(f"column `{name}` is not numeric ({ty})")
+        if name not in self.columns:
+            self.columns.append(name)
+        return "CAST(s.%s AS DOUBLE)" % _quote(self.kw, [name])[0]
+
+    def tr(self, e: ast.AST) -> str:
+        if isinstance(e, ast.Name):
+            return self.numeric_column(e.id)
+        if isinstance(e, ast.Constant):
+            if isinstance(e.value, bool) or not isinstance(e.value, (int, float)):
+                raise _Untranslatable("a constant that is not a number")
+            if e.value != e.value:
+                raise _Untranslatable("a missing constant")
+            return _sql_double(e.value)
+        if isinstance(e, ast.UnaryOp) and isinstance(e.op, (ast.UAdd, ast.USub)):
+            return "(%s%s)" % ("+" if isinstance(e.op, ast.UAdd) else "-", self.tr(e.operand))
+        if isinstance(e, ast.BinOp):
+            op = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}.get(type(e.op))
+            if op:
+                return "(%s %s %s)" % (self.tr(e.left), op, self.tr(e.right))
+            if isinstance(e.op, ast.Pow):
+                return "pow(%s, %s)" % (self.tr(e.left), self.tr(e.right))
+            raise _Untranslatable("an operator that has no translation")
+        if isinstance(e, ast.Call):
+            fn = e.func
+            name = fn.id if isinstance(fn, ast.Name) else (
+                fn.attr if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name)
+                and fn.value.id in ("np", "numpy") else None)
+            if name is None or e.keywords or len(e.args) != 1 or isinstance(e.args[0], ast.Starred):
+                raise _Untranslatable("a call with no translation")
+            if name == "I" and isinstance(fn, ast.Name):
+                return "(%s)" % self.tr(e.args[0])
+            if name == "log":
+                return _sql_rlog(self.tr(e.args[0]))
+            if name in _UNARY:
+                return "%s(%s)" % (_UNARY[name], self.tr(e.args[0]))
+            raise _Untranslatable(f"{name}() has no translation")
+        raise _Untranslatable("an unsupported expression")
+
+
+# ----------------------------------------------------------------------------
+# The design
+# ----------------------------------------------------------------------------
+
+
+@dataclass
+class _Var:
+    kind: str  # "factor" or "numeric"
+    expr: str
+    col: str | None = None  # the source column of a factor
+    coltype: int = 0  # 0 other, 2 text or ENUM
+    sql: str | None = None  # a numeric variable
+    levels: list = field(default_factory=list)
+    texts: list = field(default_factory=list)  # the key of each level, as the database prints it
+
+
+def _colkind(ty: str) -> str:
+    base = ty.split("(")[0]
+    if base == "VARCHAR" or base == "ENUM":
+        return "text"
+    if base == "BOOLEAN":
+        return "bool"
+    if base in _INT_NUMERIC:
+        return "int"
+    if base in _FLOAT_NUMERIC:
+        return "float"
+    return "other"
+
+
+class RemoteDesign:
+    """A model matrix whose rows are in a DuckDB table.
+
+    Built by :func:`design_matrix` with a DuckDB connection.  The matrix is
+    never formed: the database sums, by cell of the factors' levels, the
+    products that are needed, and the C core assembles them into
+
+    * ``D.crossprod(w=None)``: X'WX (p x p);
+    * ``D.T @ y``: X'y, with ``y`` a column or a SQL expression of the table
+      (a string), or a list of such strings (p x K);
+    * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
+      ``design_statistic(D, "sum" | "mean", by=..., w=...)``: column sums,
+      also within the values of a column (or SQL expression) ``by``.
+
+    ``w`` and ``weights`` are, like ``y``, a column or SQL expression of the
+    table.  Every product is one scan of the table.  Rows with a missing
+    value in a variable of the formula are left out (``na = "omit"``); a
+    missing ``y`` or weight gives NaN, as in R.  Not supported, unlike the
+    in-memory :class:`Design`: row selection, scaling, ``D @ B``, QR,
+    groups, ``design_moments``, ``quadratic_diagonal`` and anything that
+    needs the rows themselves (R's remote designs have most of these).
+
+    Attributes
+    ----------
+    n, p : int
+        The rows used (those with no missing variable) and the columns.
+    columns : list of str
+        The column names, those of formulaic's matrix.
+    """
+
+    def __init__(self, con: Any, source: str, types: dict[str, str], structure: F.Structure, variables: list[_Var],
+                 filt: str, n: int, kw: list | None, log: list | None, ids: dict[int, int]):
+        self._ids = ids
+        self._con, self._source, self._types, self._kw = con, source, types, kw
+        self._structure, self._vars, self._filter = structure, variables, filt
+        self.n, self.p = n, len(structure.names)
+        self.columns = list(structure.names)
+        self._log = log if log is not None else []
+        self._build_description()
+
+    # -- the description the generator and the assembly read -------------------
+    def _build_description(self) -> None:
+        S = self._structure
+        terms, parts = [], []
+        for t in S.terms:
+            kind, var, size, fnc, cms, Sv, Mv, strides = [], [], [], [], [], [], [], []
+            stride = 1.0
+            for c in t.components:
+                if c.kind == "f":
+                    kind.append(0)
+                    size.append(c.contrast.shape[0])
+                    fnc.append(c.contrast.shape[1])
+                    cms.append(np.asfortranarray(c.contrast, dtype=np.float64))
+                    Sv.append(self._ids[c.var])
+                    strides.append(stride)
+                    stride *= c.contrast.shape[0]
+                else:
+                    kind.append(1)
+                    size.append(1)
+                    fnc.append(1)
+                    cms.append(None)
+                    Mv.append(_core.sql_vnames([self._ids[c.var]], [1], [1])[0])
+                var.append(self._ids[c.var] - 1)
+            terms.append((t.off, t.count, kind, var, size, fnc, cms if kind else None, None))
+            parts.append((Sv, Mv, strides, t.count))
+        self._terms = terms
+        vs = self._vars
+        self._desc = (
+            self._source, self._filter, float(self.n),
+            [1 if v.kind == "factor" else 3 for v in vs],
+            [v.col for v in vs], [v.coltype for v in vs], [len(v.levels) for v in vs],
+            [[v.sql] if v.kind == "numeric" else None for v in vs],
+            [p[0] for p in parts], [p[1] for p in parts], [p[2] for p in parts], [p[3] for p in parts])
+
+    # -- the database ------------------------------------------------------------
+    def _query(self, sql: str) -> pd.DataFrame:
+        self._log.append(sql)
+        return self._con.execute(sql).df()
+
+    def _expr(self, x: Any, what: str) -> str:
+        """A column name or SQL expression of the table, as SQL over the source `s`."""
+        if not isinstance(x, str):
+            raise TypeError(f"`{what}` must be a column of the table, or a SQL expression of its columns (a string).")
+        if x in self._types:
+            return "s." + _quote(self._kw, [x])[0]
+        return x
+
+    def _scan(self, op: str, req: tuple):
+        """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
+        base, sqls, masks, items, roles, sets = _core.sql_request(self._kw, self._desc, op, req)
+        results = [self._query(q) for q in sqls]
+        for df in results:
+            for nm in df.columns:
+                if nm.startswith("__xtx_m"):
+                    df[nm] = pd.to_numeric(df[nm]).astype(float).fillna(0.0)
+        cache: dict[tuple[int, int], pd.DataFrame] = {}
+
+        def get(i: int):
+            stmt, col, owner = items[i]
+            df = results[stmt]
+            if masks[stmt]:
+                key = (stmt, owner)
+                if key not in cache:
+                    cache[key] = df[df["__xtx_gs"] == masks[stmt][owner - 1]]
+                df = cache[key]
+            return df, df[f"__xtx_m{col}"].to_numpy(dtype=np.float64)
+
+        return base, roles, sets, get
+
+    def _cells(self, df: pd.DataFrame, U: list[int]):
+        """The variables U (ids from 1) of a result as codes (1-based; 0: missing or unknown level)."""
+        vars_, codes = [], []
+        for j in U:
+            v = self._vars[j - 1]
+            keys = df[f"__xtx_c{j}"]
+            cat = pd.Categorical(keys.astype(object) if keys.dtype != object else keys, categories=v.texts)
+            vars_.append(j - 1)
+            codes.append(np.ascontiguousarray(cat.codes.astype(np.int32) + 1))
+        return vars_, codes
+
+    def _item(self, df, U, m, t1, t2=-1, k=0, grp=None):
+        vars_, codes = self._cells(df, U)
+        return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, np.ascontiguousarray(m))
+
+    # -- products ---------------------------------------------------------------
+    def _moments(self, ys: list[str], w: str | None, gram: bool):
+        ys = [self._expr(y, "y") for y in ys]
+        w = None if w is None else self._expr(w, "w")
+        K = len(ys)
+        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, None))
+        gitems, xitems, total = [], [], {}
+        n = sw = 0.0
+        yty = np.zeros((K, K))
+        ymiss = [False] * K
+        naw = False
+        for i, (role, a, b) in enumerate(roles):
+            df, m = get(i)
+            if role == 1:
+                n = m.sum()
+            elif role == 2:
+                sw = m.sum()
+            elif role == 3:
+                naw = m.sum() > 0
+            elif role == 4:
+                ymiss[a - 1] = m.sum() > 0
+            elif role == 7:
+                gitems.append(self._item(df, sets[i], m, a - 1, b - 1))
+            elif role == 8:
+                xitems.append(self._item(df, sets[i], m, a - 1, k=b - 1))
+            elif role == 9:
+                yty[a - 1, b - 1] = yty[b - 1, a - 1] = m.sum()
+        xtx = xty = None
+        self._paths = (0, 0)
+        if gram:
+            xtx, nd, ni = _core.remote_gram(self._terms, gitems, self.p, len(self._vars), _CELL_CAP)
+            self._paths = (nd, ni)
+        if K:
+            xty, nd, ni = _core.remote_xty(self._terms, xitems, self.p, len(self._vars), K, _CELL_CAP)
+            self._paths = (self._paths[0] + nd, self._paths[1] + ni)
+        xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), self.p, K)
+        return {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+
+    def crossprod(self, w: Any = None) -> np.ndarray:
+        """X' diag(w) X (p x p); `w` optional weights: a column or SQL expression of the table."""
+        return self._moments([], w, True)["xtx"]
+
+    @property
+    def T(self) -> "RemoteTransposed":
+        """The transposed design: ``D.T @ y`` is X'y."""
+        return RemoteTransposed(self)
+
+    def _colsums(self, group: str | None, w: str | None, mean: bool):
+        grouped = group is not None
+        g = self._expr(group, "by") if grouped else None
+        w = None if w is None else self._expr(w, "w")
+        base, roles, sets, get = self._scan("colsums", (g, w, None))
+        titems, naw, nrows, ntot = [], False, None, None
+        for i, (role, a, b) in enumerate(roles):
+            if role == 1:
+                nrows = get(i)
+            elif role == 3:
+                naw = get(i)[1].sum() > 0
+            elif role == 10:
+                titems.append((a - 1, i))
+        p = self.p
+        if not grouped:
+            items = []
+            for t, i in titems:
+                df, m = get(i)
+                items.append(self._item(df, sets[i], m, t, grp=np.zeros(len(m), dtype=np.int32)))
+            out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), 1, _CELL_CAP)
+            self._paths = (nd, ni)
+            out = _core.remote_na_gsum(out, [], None, bool(naw))[0]
+            if mean:
+                den = (self._weight_total(base, w) if w is not None else float(self.n))
+                out = out / den
+            return out
+        gdf, nm = nrows
+        if gdf["__xtx_g"].isna().any():
+            raise ValueError("`by` has missing values.")
+        ug = pd.Index(sorted(gdf["__xtx_g"].unique()))
+        G = len(ug)
+        items = []
+        for t, i in titems:
+            df, m = get(i)
+            grp = np.ascontiguousarray(ug.get_indexer(df["__xtx_g"]).astype(np.int32))
+            items.append(self._item(df, sets[i], m, t, grp=grp))
+        out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), G, _CELL_CAP)
+        self._paths = (nd, ni)
+        out = _core.remote_na_gsum(out, [], None, bool(naw))
+        if mean:
+            if w is None:
+                den = np.zeros(G)
+                np.add.at(den, ug.get_indexer(gdf["__xtx_g"]), nm)
+            else:
+                den = self._weight_total(base, w, ug)
+            out = out / den[:, None]
+        return ug, out
+
+    def _weight_total(self, base: str, w: str, ug: pd.Index | None = None):
+        """The sum of the weights, in all rows or within each group of `ug`."""
+        if ug is None:
+            df = self._query(f"WITH b AS ({base}) SELECT SUM(__xtx_w) AS t FROM b")
+            return float(df["t"].iloc[0])
+        df = self._query(f"WITH b AS ({base}) SELECT __xtx_g, SUM(__xtx_w) AS t FROM b GROUP BY __xtx_g")
+        out = np.zeros(len(ug))
+        out[ug.get_indexer(df["__xtx_g"])] = df["t"].to_numpy(dtype=float)
+        return out
+
+    def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
+        """Column sums, weighted by `weights` (a column or SQL expression of the table)."""
+        if axis != 0:
+            raise NotImplementedError("row sums of a remote design are not supported.")
+        return self._colsums(None, weights, False)
+
+    def mean(self, axis: int = 0, weights: Any = None) -> np.ndarray:
+        """Column means, weighted by `weights` (sum(w x) / sum(w))."""
+        if axis != 0:
+            raise NotImplementedError("row means of a remote design are not supported.")
+        return self._colsums(None, weights, True)
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return (self.n, self.p)
+
+    def __len__(self) -> int:
+        return self.n
+
+    def __repr__(self) -> str:
+        return f"<RemoteDesign {self.n} x {self.p}: {', '.join(self.columns[:6])}{', ...' if self.p > 6 else ''}>"
+
+    def _statistic(self, stat: str, by: Any, w: Any):
+        if by is None:
+            s = self._colsums(None, w, stat == "mean")
+            return pd.Series(s, index=self.columns)
+        ug, S = self._colsums(by, w, stat == "mean")
+        return pd.DataFrame(S, columns=self.columns, index=pd.Index(ug, name="by"))
+
+
+class RemoteTransposed:
+    """X' of a remote design: ``D.T @ y``."""
+
+    def __init__(self, design: RemoteDesign):
+        self.design = design
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return (self.design.p, self.design.n)
+
+    def __matmul__(self, y: Any) -> np.ndarray:
+        D = self.design
+        if y is D:
+            return D.crossprod()
+        vec = isinstance(y, str)
+        ys = [y] if vec else list(y)
+        if not ys:
+            raise ValueError("`y` must name at least one column or SQL expression.")
+        out = D._moments(ys, None, False)["xty"]
+        return out[:, 0] if vec else out
+
+
+# ----------------------------------------------------------------------------
+# Building the design
+# ----------------------------------------------------------------------------
+
+
+def _factors(formula: Any):
+    """The factors (expr, eval method) of a formula's right-hand side, in the
+    order formulaic parses them, and the left-hand side's, if any."""
+    from formulaic import Formula
+
+    f = Formula(formula)
+    lhs = [fa.expr for t in getattr(f, "lhs", []) for fa in t.factors] if hasattr(f, "lhs") and f.lhs is not None else []
+    rhs = f.rhs if hasattr(f, "rhs") else f
+    out: dict[str, Any] = {}
+    for t in rhs:
+        for fa in t.factors:
+            if fa.eval_method.value == "literal":
+                continue
+            out.setdefault(fa.expr, fa)
+    return lhs, list(out)
+
+
+def _classify(expr: str, types: dict[str, str], kw: list | None) -> _Var:
+    """What a factor of the formula is: a categorical variable (a bare column that is text, boolean
+    or an ENUM, or C(column)), or a numeric expression."""
+    e = expr.strip()
+    if e.isidentifier() and e in types:
+        k = _colkind(types[e])
+        if k in ("text", "bool"):
+            return _Var("factor", expr, col=e, coltype=2 if k == "text" else 0)
+        if k in ("int", "float"):
+            tr = _Translator(types, kw)
+            return _Var("numeric", expr, sql=tr(e))
+        raise NotImplementedError(f"column `{e}` has type {types[e]}, which remote designs do not support.")
+    try:
+        tree = ast.parse(e, mode="eval").body
+    except SyntaxError:
+        tree = None
+    if (isinstance(tree, ast.Call) and isinstance(tree.func, ast.Name) and tree.func.id == "C" and len(tree.args) == 1
+            and not tree.keywords and isinstance(tree.args[0], ast.Name)):
+        col = tree.args[0].id
+        if col not in types:
+            raise NotImplementedError(f"`{col}` is not a column of the remote data")
+        k = _colkind(types[col])
+        if k not in ("text", "bool", "int"):
+            raise NotImplementedError(f"C({col}): column `{col}` has type {types[col]}; remote designs make "
+                                      "factors of text, boolean and integer columns.")
+        return _Var("factor", expr, col=col, coltype=2 if k == "text" else 0)
+    return _Var("numeric", expr, sql=_Translator(types, kw)(e))
+
+
+def _var_ok(v: _Var, kw: list | None) -> str:
+    """The condition that variable v is present in a row, as the R package writes it."""
+    if v.kind == "factor":
+        cond = "s.%s IS NOT NULL" % _quote(kw, [v.col])[0]
+    else:
+        cond = "(%s) IS NOT NULL AND NOT isnan(%s)" % (v.sql, v.sql)
+    return "(%s)" % cond
+
+
+def _filter(vars_: list[_Var], kw: list | None) -> str:
+    cond = []
+    for v in vars_:
+        c = _var_ok(v, kw)
+        if c not in cond:
+            cond.append(c)
+    return " AND ".join("(%s)" % c for c in cond) if cond else "TRUE"
+
+
+def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | None = None, *,
+                  na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False) -> RemoteDesign:
+    """See :func:`XtX.design_matrix`."""
+    if (table is None) == (sql is None):
+        raise ValueError("Give the remote rows as exactly one of `table` (a table or view name) or `sql` (a SELECT query).")
+    if na_action != "drop":
+        raise NotImplementedError('remote designs drop the rows with a missing value (na_action = "drop").')
+    if isinstance(formula, RemoteDesign):
+        raise NotImplementedError("a remote design cannot be applied to new data.")
+    if not isinstance(formula, str):
+        formula = str(formula)
+    log: list[str] = []
+
+    def run(q: str):
+        log.append(q)
+        return con.execute(q)
+
+    kw = [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
+    select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else str(sql).strip().rstrip(";")
+    types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
+
+    lhs, exprs = _factors(formula)
+    variables = [_classify(e, types, kw) for e in exprs]
+    if _lhs and len(lhs) == 1:
+        variables.insert(0, _classify(lhs[0], types, kw))
+    filt = _filter(variables, kw)
+
+    # the prototype: every level of every categorical variable (formulaic orders them), numeric columns
+    # are ones
+    proto: dict[str, Any] = {}
+    texts: dict[str, tuple[list, list]] = {}
+    for v in variables:
+        if v.kind != "factor" or v.col in proto:
+            continue
+        q = _quote(kw, [v.col])[0]
+        if types[v.col].startswith("ENUM"):
+            rng = run(f"SELECT enum_range(s.{q}) FROM ({select}) AS s LIMIT 1").fetchall()
+            cats = [str(x) for x in rng[0][0]] if rng else []
+            proto[v.col] = pd.Categorical(cats, categories=cats)
+            texts[v.col] = (cats, cats)
+            continue
+        rows = run(f"SELECT DISTINCT s.{q}, CAST(s.{q} AS VARCHAR) FROM ({select}) AS s WHERE {filt}").fetchall()
+        if not rows:
+            raise ValueError("The remote data has no rows with every variable of the formula present.")
+        proto[v.col] = pd.Series([r[0] for r in rows])
+        texts[v.col] = ([r[0] for r in rows], [r[1] for r in rows])
+    n_rows = max([len(x) for x in proto.values()] + [1])
+    for c in types:
+        if c not in proto:
+            proto[c] = pd.Series(np.ones(n_rows))
+    frame = {}
+    for c, x in proto.items():
+        if isinstance(x, pd.Series) and len(x) < n_rows:
+            x = pd.Series(list(itertools.islice(itertools.cycle(x.tolist()), n_rows)))
+        elif isinstance(x, pd.Categorical) and len(x) < n_rows:
+            x = pd.Categorical(list(itertools.islice(itertools.cycle(list(x)), n_rows)), categories=x.categories)
+        frame[c] = x
+    data = pd.DataFrame(frame)
+    S = F.build(F.rhs_formula(formula), data, na_action="drop", ensure_full_rank=ensure_full_rank)
+    if S is None:
+        raise NotImplementedError("this formula has a term that remote designs do not support.")
+
+    # variables in the order of the structure (the order of the statements), with their levels
+    by_expr = {v.expr: v for v in variables}
+    order: list[_Var] = [variables[0]] if _lhs and len(lhs) == 1 else []
+    ids: dict[int, int] = {}
+    seen: dict[int, str] = {}
+    for t in S.terms:
+        for c in t.components:
+            seen.setdefault(c.var, c.expr)
+            if c.kind == "n" and c.values.shape[1] != 1:
+                raise NotImplementedError(f"`{c.expr}` has several columns, which remote designs do not support.")
+    for var in sorted(seen):
+        v = by_expr.get(seen[var])
+        if v is None:
+            raise NotImplementedError(f"`{seen[var]}` is not a variable remote designs know.")
+        order.append(v)
+    # levels: formulaic's, and the key the database prints for each
+    for t in S.terms:
+        for c in t.components:
+            v = by_expr[c.expr]
+            if c.kind == "f":
+                vals, txt = texts[v.col]
+                tx = dict(zip(vals, txt))
+                v.levels = list(c.levels)
+                v.texts = [tx[x] if x in tx else str(x) for x in c.levels]
+    ids = {}
+    for pos, v in enumerate(order):
+        for var, ex in seen.items():
+            if ex == v.expr:
+                ids[var] = pos + 1
+    filt = _filter(order, kw)
+    n = int(run(f"SELECT COUNT(*) FROM ({select}) AS s WHERE {filt}").fetchall()[0][0])
+    if n == 0:
+        raise ValueError("The remote data has no rows with every variable of the formula present.")
+    return RemoteDesign(con, select, types, S, order, filt, n, kw, log, ids)
