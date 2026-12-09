@@ -31,7 +31,7 @@ static int *term_columns(const sterm *T)
 /* The moments of one term, [L, ns, K], contracted with its factors'
    contrasts (first factor first) into out (p x K): the rows of the
    (ns kc) x K matrix follow the term's columns. */
-static void xty_term(const sterm *T, const double *M, int K, int p, double *out)
+void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out)
 {
     void *mark = xtx_mark();
     const double *A = M;
@@ -63,7 +63,7 @@ void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *o
     for (int t = 0; t < S->nt; t++)
 	mom[t] = (double *) xtx_alloc(at_least_one((xtx_len) S->t[t].L * S->t[t].ns * K), sizeof(double));
     xtx_core_struct_xty(S, Y, K, nthreads, mom);
-    for (int t = 0; t < S->nt; t++) xty_term(&S->t[t], mom[t], K, S->p, out);
+    for (int t = 0; t < S->nt; t++) xtx_core_xty_term(&S->t[t], mom[t], K, S->p, out);
     xtx_release(mark);
 }
 

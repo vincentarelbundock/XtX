@@ -136,6 +136,11 @@ xtx_sql_prepare <- function(D, setup = NULL) {
     C <- xtx_sql_layout(D, setup, out, vi, nk)
     ## (which of the two built the layout: "setup" or "grid")
     D$sql_layout <- if (is.null(C)) "grid" else "setup"
+    ## the components of each part's term (factors with their contrasts,
+    ## numeric variables), for the assembly of the products
+    ## (xtx_sql_units()): only from the set-up
+    D$sql_comps <- attr(C, "comps")
+    attr(C, "comps") <- NULL
     if (is.null(C)) C <- xtx_sql_layout_grid(D, out, vi, nk)
     D$sql_terms <- Map(function(part, Ct) {
         part$C <- Ct
@@ -172,12 +177,14 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
     nterms <- setup$nterms
     fac <- matrix(as.integer(setup$factors), nVar, nterms)
     out <- vector("list", length(parts))
+    comps <- vector("list", length(parts))
     for (r in seq_along(parts)) {
         part <- parts[[r]]
         t <- D$terms[[part$term]]
         if (t$index == 0L) {
             if (!identical(setup$intercept, 1L)) return(NULL)
             out[[r]] <- matrix(1, 1L, 1L)
+            comps[[r]] <- list(kind = integer(), var = integer(), size = integer(), fnc = integer(), cm = list())
             next
         }
         if (t$index > nterms) return(NULL)
@@ -206,6 +213,9 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
             !identical(unname(as.integer(nc[!isf])), unname(as.integer(nk[part$Mv]))) ||
             prod(as.numeric(nc)) != count) return(NULL)
         stride <- cumprod(c(1, nc))[seq_along(nc)]
+        comps[[r]] <- list(kind = as.integer(!isf), var = as.integer(vi[ii]),
+                           size = ifelse(isf, vapply(cm, function(m) if (is.null(m)) 0L else nrow(m), 1L), as.integer(nc)),
+                           fnc = ifelse(isf, as.integer(nc), 1L), cm = cm)
         ## the Kronecker product of the contrasts, and the 0-based column
         ## of each of its columns among those of the term
         K <- NULL
@@ -223,6 +233,7 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
         }
         out[[r]] <- Ct
     }
+    attr(out, "comps") <- comps
     out
 }
 
@@ -570,57 +581,34 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
         if (K) xty <- crossprod(X, matrix(vapply(cy, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K))
         D$cache$n <- sc$total(id$n)
     }
+    ## (not compressed: the sums by cell of the factors, assembled in the core)
     if (gram && is.null(cap)) {
-        xtx <- matrix(0, p, p, dimnames = list(D$colnames, D$colnames))
-        for (pr in gid) {
-            Ts <- st[[pr[1L]]]
-            Tt <- st[[pr[2L]]]
-            g <- sc$get(pr[3L])
-            a <- xtx_sql_level(g$res, Ts$S, Ts$strides)
-            ## (added: the parts of a term share its columns)
-            if (pr[1L] == pr[2L]) {
-                xtx[Ts$cols, Ts$cols] <- xtx[Ts$cols, Ts$cols] + crossprod(Ts$C, xtx_sql_fold(a, g$m, Ts$Lt) * Ts$C)
-            } else {
-                b <- xtx_sql_level(g$res, Tt$S, Tt$strides)
-                Mst <- Matrix::sparseMatrix(i = a + 1, j = b + 1, x = g$m, dims = c(Ts$Lt, Tt$Lt))
-                blk <- as.matrix(crossprod(Ts$C, as.matrix(Mst %*% Tt$C)))
-                xtx[Ts$cols, Tt$cols] <- xtx[Ts$cols, Tt$cols] + blk
-                xtx[Tt$cols, Ts$cols] <- xtx[Tt$cols, Ts$cols] + t(blk)
-            }
-        }
+        U <- xtx_sql_units(D)
+        xtx <- xtx_assemble_gram(D, lapply(gid, function(pr) xtx_sql_item(U, pr[1L], pr[2L], sc$get(pr[3L]))))
     }
-    na <- xtx_sql_na_cols(D)
-    if (gram) {
-        dimnames(xtx) <- list(D$colnames, D$colnames)
-        xtx[na, ] <- xtx[, na] <- NA_real_
+    if (K && is.null(cap)) {
+        U <- xtx_sql_units(D)
+        items <- list()
+        for (t in live) for (k in seq_len(K)) items[[length(items) + 1L]] <- xtx_sql_item(U, t, NA, sc$get(hid[t, k]), k - 1L)
+        xty <- xtx_assemble_xty(D, items, K)
     }
+    if (gram) dimnames(xtx) <- list(D$colnames, D$colnames)
     sumw <- sc$total(id$sw)
+    miss <- logical(K)
     if (K) {
-        if (is.null(cap)) {
-            xty <- matrix(0, p, K)
-            for (t in live) for (k in seq_len(K)) {
-                Tt <- st[[t]]
-                g <- sc$get(hid[t, k])
-                xty[Tt$cols, k] <- xty[Tt$cols, k] +
-                    crossprod(Tt$C, xtx_sql_fold(xtx_sql_level(g$res, Tt$S, Tt$strides), g$m, Tt$Lt))
-            }
-        }
         dimnames(xty) <- list(D$colnames, NULL)
-        xty[na, ] <- NA_real_
         miss <- vapply(id$nay, sc$total, 0) > 0
-        xty[, miss] <- NA_real_
-        if (is.null(wy)) {
-            yty <- matrix(vapply(yid, sc$total, 0), K, K)
-            yty[miss, ] <- yty[, miss] <- NA_real_
-        }
+        if (is.null(wy)) yty <- matrix(vapply(yid, sc$total, 0), K, K)
     }
-    ## a missing weight: every sum is missing, as in the dense computation
-    if (hasw && sc$total(id$naw) > 0) {
-        if (gram) xtx[] <- NA_real_
-        if (K) xty[] <- NA_real_
-        if (!is.null(yty)) yty[] <- NA_real_
-        sumw <- NA_real_
-    }
+    ## missing values: the columns of terms with one, the responses with
+    ## one, and a missing weight (every sum is missing, as in the dense
+    ## computation)
+    naw <- hasw && sc$total(id$naw) > 0
+    r <- xtx_assemble_na(D, xtx, xty, yty, xtx_sql_na_cols(D), miss, naw)
+    xtx <- r$xtx
+    xty <- r$xty
+    yty <- r$yty
+    if (naw) sumw <- NA_real_
     out <- list(xtx = xtx, xty = xty, yty = yty, n = sc$total(id$n), sumw = sumw)
     if (sum_y) out$sumy <- sc$total(sy)
     out
@@ -668,16 +656,20 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         X <- sc$get(ids)$m * X
     }
     naw <- hasw && sc$total(idw) > 0
+    U <- xtx_sql_units(D)
     if (!grouped) {
         out <- stats::setNames(numeric(D$p), D$colnames)
-        if (!is.null(cap)) out[] <- colSums(X)
-        else for (t in use) {
-            Tt <- st[[t]]
-            g <- sc$get(idt[t])
-            out[Tt$cols] <- out[Tt$cols] + crossprod(Tt$C, xtx_sql_fold(xtx_sql_level(g$res, Tt$S, Tt$strides), g$m, Tt$Lt))
+        if (!is.null(cap)) {
+            out[] <- colSums(X)
+        } else if (length(use)) {
+            items <- lapply(use, function(t) {
+                g <- sc$get(idt[t])
+                xtx_sql_item(U, t, NA, g, grp = integer(length(g$m)))
+            })
+            out[] <- xtx_assemble_gsum(D, items, 1L)
         }
-        out[xtx_sql_na_cols(D)] <- NA_real_
-        if (naw) out[] <- NA_real_
+        out <- xtx_assemble_na_gsum(matrix(out, 1L), xtx_sql_na_cols(D), NULL, naw)[1L, ]
+        names(out) <- D$colnames
         return(if (mean) out / D$n else out)
     }
     ug <- unique(sc$get(idn)$res$`__xtx_g`)
@@ -690,10 +682,7 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         xtx_sql_fold(match(g$res$`__xtx_g`, ug) - 1, g$m, G)
     }
     out <- matrix(0, G, D$p, dimnames = list(as.character(ug), D$colnames))
-    if (!is.null(cap)) {
-        A <- Matrix::sparseMatrix(i = match(res$`__xtx_g`, ug), j = seq_len(nrow(X)), x = 1, dims = c(G, nrow(X)))
-        out[] <- as.matrix(A %*% X)
-    }
+    if (!is.null(cap)) out[] <- rowsum(X, match(res$`__xtx_g`, ug), reorder = TRUE)
     terms <- use[idt[use] > 0L]
     ## With only scalar numeric terms, the scan groups solely by __xtx_g.
     ## Every sum comes from the same result rows, one per output group.
@@ -702,17 +691,19 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
     if (direct) {
         rows <- match(ug, sc$get(idn)$res$`__xtx_g`)
         for (t in terms) out[, st[[t]]$cols] <- sc$get(idt[t])$m[rows]
-    } else for (t in terms) {
-        Tt <- st[[t]]
-        g <- sc$get(idt[t])
-        a <- xtx_sql_level(g$res, Tt$S, Tt$strides)
-        ## (rows with a missing factor: their groups are set to NA below)
-        ok <- !is.na(a)
-        A <- Matrix::sparseMatrix(i = match(g$res$`__xtx_g`, ug)[ok], j = a[ok] + 1, x = g$m[ok], dims = c(G, Tt$Lt))
-        out[, Tt$cols] <- out[, Tt$cols] + as.matrix(A %*% Tt$C)
+    } else if (length(terms)) {
+        ## (rows with a missing factor are left out; their groups are set to NA below)
+        items <- lapply(terms, function(t) {
+            g <- sc$get(idt[t])
+            xtx_sql_item(U, t, NA, g, grp = match(g$res$`__xtx_g`, ug) - 1L)
+        })
+        out[] <- xtx_assemble_gsum(D, items, G)
     }
-    for (j in seq_along(idb)) out[by_group(idb[j]) > 0, which(D$assign == D$terms[[which(bad)[j]]]$index)] <- NA_real_
-    if (naw) out[] <- NA_real_
+    nadim <- dimnames(out)
+    for (j in seq_along(idb))
+        out <- xtx_assemble_na_gsum(out, which(D$assign == D$terms[[which(bad)[j]]]$index), by_group(idb[j]) > 0, FALSE)
+    out <- xtx_assemble_na_gsum(out, integer(), NULL, naw)
+    dimnames(out) <- nadim
     if (mean) out <- out / by_group(idn)
     if (!length(tn)) return(out)
     totals <- matrix(0, G, length(tn))
