@@ -51,7 +51,7 @@ fmt <- function(x) vapply(x, function(v)
     else format(signif(v, 3), big.mark = ",", scientific = FALSE, drop0trailing = TRUE, trim = TRUE), "")
 bar_chart <- function(start) {
     res <- all_res[all_res$start == start, ]
-    res$operation[res$operation == "Build the dense matrix"] <- "model.matrix()"
+    res$operation[res$operation == "Build the matrix"] <- "model.matrix()"
     long <- rbind(transform(res, measure = "Median time, ms", value = ms),
                   transform(res, measure = "Memory allocated, MB", value = MB))
     long$label <- fmt(long$value)
@@ -176,7 +176,7 @@ collapse_chart()
 ```
 ]
 
-The `collapse` benchmark ran on:
+The `collapse` benchmark and the numeric model of the chart against base R ran on this machine, whose R build does not record memory:
 
 #raw(read("/benchmarks/results/collapse_machine.txt"), block: true)
 

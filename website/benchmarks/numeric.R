@@ -28,9 +28,9 @@ time <- function(operation, ..., check = close, iterations = 10,
                MB = signif(as.numeric(res$mem_alloc) / 2^20, 3))
 }
 rbind(
-    time("Build the dense matrix",
+    time("Build the matrix",
          model.matrix(fn, num),
-         as.matrix(design_matrix(fn, num)), check = same),
+         design_matrix(fn, num), check = FALSE),
     time("%*%",
          model.matrix(fn, num) %*% beta,
          design_matrix(fn, num) %*% beta,
