@@ -51,9 +51,11 @@ ms <- function(e) {
     env <- parent.frame()
     min(replicate(reps, system.time(eval(e, env), gcFirst = TRUE)[[3L]])) * 1000
 }
-## grouped sums of a design by a vector: group_sums() (colSums(x, group =)
-## in builds before group_means(), to compare with them)
-gsum <- if ("group_means" %in% getNamespaceExports("xtx")) {
+## grouped sums of a design by a vector: design_statistic(), or group_sums()
+## in builds before it, or colSums(x, group =) before that
+gsum <- if ("design_statistic" %in% getNamespaceExports("xtx")) {
+    function(x, g) design_statistic(x, "sum", by = g)
+} else if ("group_sums" %in% getNamespaceExports("xtx")) {
     function(x, g) group_sums(x, g)
 } else {
     function(x, g) colSums(x, group = g)
@@ -83,10 +85,10 @@ out["match: newdata firm x s"] <- ms(design_groups(D1col, nd[c("firm", "s")], le
 ## grouped sums and lookups of plain columns
 gi <- design_groups(D1col, d["id"])
 X <- as.matrix(d[c("y", "x1", "x2")])
-out["group_sums: 3 cols, 1e5 groups"] <- ms(group_sums(X, gi))
-out["lookup: 3 cols, 1e5 groups"] <- ms(group_lookup(group_sums(X, gi), gi))
-ni <- group_sums(1, gi)[, 1L]
-out["within: 3 cols, 1e5 groups"] <- ms(X - group_lookup(group_sums(X, gi) / ni, gi))
+out["sums of 3 cols by grouping: 1e5 groups"] <- ms(gsum(X, gi))
+out["lookup: 3 cols, 1e5 groups"] <- ms(group_lookup(gsum(X, gi), gi))
+ni <- gsum(1, gi)[, 1L]
+out["within: 3 cols, 1e5 groups"] <- ms(X - group_lookup(gsum(X, gi) / ni, gi))
 if (has_collapse) {
     gc_ <- collapse::GRP(d$id)
     out["  collapse::fsum 3 cols"] <- ms(collapse::fsum(X, gc_))
@@ -103,13 +105,13 @@ out["sums of D by vector: 2e3 groups"] <- ms(gsum(D, d$firm))
 out["sums of D by vector: 1e5 groups"] <- ms(gsum(D, d$id))
 out["sums of D1 - D0 by vector: 2e3"] <- ms(gsum(D1 - D0, d$firm))
 out["sums of D1 - D0 by vector: 1e5"] <- ms(gsum(D1 - D0, d$id))
-if ("group_means" %in% getNamespaceExports("xtx")) {
+if (any(c("design_statistic", "group_means") %in% getNamespaceExports("xtx"))) {
     gf <- design_groups(D1col, d["firm"])
-    out["group_sums(D, grouping): 2e3"] <- ms(group_sums(D, gf))
-    out["group_sums(D, grouping): 1e5"] <- ms(group_sums(D, gi))
+    out["sums of D by grouping: 2e3"] <- ms(gsum(D, gf))
+    out["sums of D by grouping: 1e5"] <- ms(gsum(D, gi))
 }
-out["design_group_sums: 2 groupings"] <- ms(design_group_sums(D, list(xtx:::xtx_c_codes(gi$codes, gi$G),
-                                                                     xtx:::xtx_c_codes(d$firm, 2000L))))
+out["design_group_sums: 2 groupings"] <- ms(xtx:::design_group_sums(D, list(xtx:::xtx_c_codes(gi$codes, gi$G),
+                                                                            xtx:::xtx_c_codes(d$firm, 2000L))))
 
 ## sparse aggregation: each row in two results
 W <- sparseMatrix(i = c(seq_len(n), sample(n)), j = c(d$firm, sample(2000, n, TRUE)), x = 1, dims = c(n, 2000))

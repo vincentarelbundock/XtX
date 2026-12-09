@@ -32,5 +32,5 @@ rbind(
     time("%*%",                  Xn %*% beta,                  Dn %*% beta),
     time("crossprod(D, w)",      crossprod(Xn, w),             crossprod(Dn, w)),
     time("crossprod(D)",         crossprod(Xn),                crossprod(Dn)),
-    time("group_sums(w * D, g)", rowsum(w * Xn, g),            group_sums(w * Dn, g)),
+    time('design_statistic(w * D, "sum", by = g)', rowsum(w * Xn, g),            design_statistic(w * Dn, "sum", by = g)),
     time("quadratic_diagonal()", base_diagonal(Xn, V),         quadratic_diagonal(Dn, V), iterations = 5))

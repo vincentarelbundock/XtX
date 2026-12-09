@@ -154,7 +154,7 @@ case_glm_nofe <- function(remote = FALSE) function(n) {
         ref_name = "glm", remote = remote)
 }
 
-# Products on a factor-interaction design: X'X and colSums(w * X, group = f3)
+# Products on a factor-interaction design: X'X and design_statistic(w * X, "sum", by = f3)
 case_crossprod <- function(remote = FALSE) function(n) {
     d <- factor_dgp(n)
     tab <- if (remote) remote_table(d)
@@ -169,8 +169,8 @@ case_colsums <- function(remote = FALSE) function(n) {
     d <- factor_dgp(n)
     tab <- if (remote) remote_table(d)
     list(
-        fit = if (remote) function() c(colSums("x" * xtx::design_matrix(f_nofe, con, table = tab), group = "f3"))
-              else function() c(colSums(d$x * xtx::design_matrix(f_nofe, d), group = d$f3)),
+        fit = if (remote) function() c(design_statistic("x" * xtx::design_matrix(f_nofe, con, table = tab), "sum", by = "f3"))
+              else function() c(design_statistic(d$x * xtx::design_matrix(f_nofe, d), "sum", by = d$f3)),
         ref = function() c(rowsum(d$x * stats::model.matrix(f_nofe, d), d$f3)),
         ref_name = "dense", remote = remote)
 }
