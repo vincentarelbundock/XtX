@@ -10,7 +10,7 @@
 
 #title()
 
-Each benchmark times one step on its own, on data with 200,000 rows, on one thread:
+The benchmarks run on data with 200,000 rows, on one thread. Most of them time one step on its own:
 
 - *Building the matrix*: `model.matrix()` against `design_matrix()`, from the formula and the data frame.
 - *Operations on prebuilt matrices*: the dense model matrix `X` and the design matrix `D` are built once, before timing, and each bar times the operation alone. The cost of an operation from the data frame is the building time plus the operation time.
@@ -25,7 +25,7 @@ crossprod(D)                     # timed: xtx on the design matrix
 ```
 #calepin.setup(fenced-chunks: true)
 
-`xtx` is compared with base R, then with #link("https://sebkrantz.github.io/collapse/")[`collapse`].
+`xtx` is compared with base R, then with #link("https://sebkrantz.github.io/collapse/")[`collapse`]. A last chart times whole tasks, from the data to the result, with the memory they use. In every chart, a label gives the two commands that are timed: the other package's, then the one of `xtx`.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -47,11 +47,26 @@ num <- read.csv(file.path("benchmarks", "results", "numeric.csv"))
 num$model <- models[2]
 base_res <- rbind(fac, num[names(fac)])
 col_res <- read.csv(file.path("benchmarks", "results", "collapse.csv"))
+# y-axis labels: the two commands of each row, the other package's, then xtx's
+base_cmd <- c(
+    "model.matrix()" = "model.matrix(f, d)\ndesign_matrix(f, d)",
+    "%*%" = "X %*% b\nD %*% b",
+    "crossprod(D, w)" = "crossprod(X, w)\ncrossprod(D, w)",
+    "crossprod(D)" = "crossprod(X)\ncrossprod(D)",
+    'design_statistic(w * D, "sum", by = g)' = 'rowsum(w * X, g)\ndesign_statistic(w * D, "sum", by = g)',
+    "quadratic_diagonal()" = "rowSums((X %*% V) * X)\nquadratic_diagonal(D, V)")
+collapse_cmd <- c(
+    "colMeans(D)" = "fmean(X)\ncolMeans(D)",
+    "colSums(w * D)" = "fsum(X, w = w)\ncolSums(w * D)",
+    'design_statistic(D, "mean", by = g)' = 'fmean(X, g)\ndesign_statistic(D, "mean", by = g)',
+    'design_statistic(w * D, "sum", by = g)' = 'fsum(X, g, w)\ndesign_statistic(w * D, "sum", by = g)')
 fmt <- function(x) vapply(x, function(v)
     if (v < 0.01) "<0.01"
     else format(signif(v, 3), big.mark = ",", scientific = FALSE, drop0trailing = TRUE, trim = TRUE), "")
-# One chart per comparison: one panel per model, median time
-time_chart <- function(res, other, colour, labels) {
+# One chart per comparison: one panel per model, median time; `commands` gives
+# the label of each operation
+time_chart <- function(res, other, colour, labels, commands) {
+    stopifnot(res$operation %in% names(commands))
     res$label <- fmt(res$ms)
     res$operation <- factor(res$operation, rev(unique(res$operation)))
     res$model <- factor(res$model, models)
@@ -61,6 +76,7 @@ time_chart <- function(res, other, colour, labels) {
         geom_text(aes(label = label), position = position_dodge(width = 0.75), hjust = -0.12, size = 3.4, colour = "grey30") +
         facet_wrap(~ model, scales = "free_x") +
         scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
+        scale_y_discrete(labels = commands) +
         scale_fill_manual(values = setNames(c("#18756d", colour), c("xtx, design matrix", other)),
                           breaks = c(other, "xtx, design matrix"), labels = labels) +
         labs(x = "Median time, ms", y = NULL, fill = NULL) +
@@ -69,7 +85,7 @@ time_chart <- function(res, other, colour, labels) {
               panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
               panel.spacing = unit(1.5, "lines"),
               strip.text = element_text(face = "bold", hjust = 0),
-              axis.text.y = element_text(family = "mono", colour = "grey20"))
+              axis.text.y = element_text(family = "mono", colour = "grey20", lineheight = 1.2))
 }
 ```
 ]
@@ -93,7 +109,7 @@ The first row times building the matrix; the other rows time each operation on t
 )[
 ```r
 time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
-           c("Base R on X, the dense model matrix", "xtx on D, the design matrix"))
+           c("Base R on X, the dense model matrix", "xtx on D, the design matrix"), base_cmd)
 ```
 ]
 
@@ -101,14 +117,7 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
 
 = collapse
 
-#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights:
-
-#calepin.setup(fenced-chunks: false)
-```r
-collapse::fmean(X, g)               # collapse on the dense matrix
-design_statistic(D, "mean", by = g) # xtx on the design matrix
-```
-#calepin.setup(fenced-chunks: true)
+#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights.
 
 #calepin.chunk(
   echo: false,
@@ -120,11 +129,72 @@ design_statistic(D, "mean", by = g) # xtx on the design matrix
 )[
 ```r
 time_chart(col_res, "collapse, dense matrix", "#d08c3d",
-           c("collapse on X, the dense model matrix", "xtx on D, the design matrix"))
+           c("collapse on X, the dense model matrix", "xtx on D, the design matrix"), collapse_cmd)
 ```
 ]
 
 `xtx` is several times faster on the model with factors. On the numeric model both read every value: `xtx` is faster on weighted column sums and slightly faster on grouped sums and means, and `collapse` is faster on plain column means.
+
+= Whole tasks
+
+The charts above time one step at a time. Here each task starts from the data frame or from a fitted model, so its time includes building the matrix, and the chart adds the memory allocated. The model is the one with factors; the sparse matrix is the one of `fs`, with 1,001 columns. The fitted model and its plan are prepared before timing:
+
+#calepin.setup(fenced-chunks: false)
+```r
+fit <- lm(f, d)
+plan <- design_matrix(fit, output = "plan")  # the columns of the model, prepared once
+fs <- y ~ x + f1 * f2                        # the formula of the sparse matrix
+```
+#calepin.setup(fenced-chunks: true)
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 11,
+  fig-device-height: 4.5,
+  fig-alt-text: "Bar charts of the median time and of the memory allocated by four whole tasks, with base R and with xtx: predictions on new data, their standard errors, a sparse model matrix and least squares coefficients. xtx is many times faster and allocates many times less memory.",
+)[
+```r
+s <- read.csv(file.path("benchmarks", "results", "summary.csv"), check.names = FALSE)
+task_cmd <- c(
+    "Predictions on new data" = "predict(fit, d)\ndesign_matrix(plan, d) %*% coef(fit)",
+    "Standard errors of predictions" = "predict(fit, d, se.fit = TRUE)$se.fit\nsqrt(quadratic_diagonal(design_matrix(plan, d), vcov(fit)))",
+    "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(fs, d)\nas(design_matrix(fs, d), "CsparseMatrix")',
+    "Least squares coefficients (vs. lm())" = "coef(lm(f, d))\nqr.coef(qr(design_matrix(f, d)), d$y)")
+stopifnot(identical(s$Task, names(task_cmd)))
+# "135ms, 388MB": the median time in ms and the memory in MB
+amount <- function(x) {
+    v <- as.numeric(sub("[^0-9.]+$", "", x)); u <- sub("^[0-9.]+", "", x)
+    v * c(ms = 1, s = 1e3, MB = 1, GB = 1024, KB = 1 / 1024)[u]
+}
+parts <- function(col) do.call(rbind, strsplit(s[[col]], ", "))
+long <- do.call(rbind, lapply(c("Base R", "xtx"), function(pkg) {
+    p <- parts(pkg)
+    rbind(data.frame(task = s$Task, package = pkg, measure = "Median time, ms", value = amount(p[, 1]), label = p[, 1]),
+          data.frame(task = s$Task, package = pkg, measure = "Memory, MB", value = amount(p[, 2]), label = p[, 2]))
+}))
+long$task <- factor(long$task, rev(s$Task))
+long$measure <- factor(long$measure, c("Median time, ms", "Memory, MB"))
+long$package <- factor(long$package, c("xtx", "Base R"))
+ggplot(long, aes(value, task, fill = package)) +
+    geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+    geom_text(aes(label = label), position = position_dodge(width = 0.75), hjust = -0.12, size = 3.4, colour = "grey30") +
+    facet_wrap(~ measure, scales = "free_x") +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.45)), labels = scales::label_comma()) +
+    scale_y_discrete(labels = task_cmd) +
+    scale_fill_manual(values = c("xtx" = "#18756d", "Base R" = "#a9a9a9"), breaks = c("Base R", "xtx")) +
+    labs(x = NULL, y = NULL, fill = NULL) +
+    theme_minimal(base_size = 14) +
+    theme(legend.position = "bottom",
+          panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+          panel.spacing = unit(1.5, "lines"),
+          strip.text = element_text(face = "bold", hjust = 0),
+          axis.text.y = element_text(family = "mono", colour = "grey20", lineheight = 1.2))
+```
+]
+
+From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 15 to 100 times faster, and allocates about 10 to 100 times less memory.
 
 = Notes
 
@@ -132,9 +202,13 @@ time_chart(col_res, "collapse, dense matrix", "#d08c3d",
 - The same code runs on a DuckDB table or on Parquet files: see #link("out-of-core.html")[Out-of-core data].
 - Everything here runs on one thread. `xtx` can use several, with `options(xtx.threads = )`, for further speedups: see #link("recipes/algebra.html#threads")[Threads].
 
-The benchmarks on this page ran on this machine, whose R build does not record the memory allocated:
+The single steps ran on this machine, whose R build does not record the memory allocated:
 
 #raw(read("/benchmarks/results/page_machine.txt"), block: true)
+
+The whole tasks ran on this one:
+
+#raw(read("/benchmarks/results/machine.txt"), block: true)
 
 = Code
 
@@ -175,6 +249,10 @@ Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,0
 `collapse.R`:
 
 #bench-code("collapse")
+
+`summary.R`:
+
+#bench-code("summary")
 
 `run.R`:
 
