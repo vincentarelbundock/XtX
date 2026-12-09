@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-Robust standard errors need more than $X^top X$: they need products of the design scaled by the residuals, and sums of its rows within clusters. `XtX` computes both without forming the dense matrix, in memory and, in R, on data that stay in a database.
+Standard errors need more than the coefficients: the diagonal of $X V X^top$ for predictions and leverage, and, for robust standard errors, products of the design scaled by the residuals and sums of its rows within clusters. `XtX` computes all of them without forming the dense matrix, in memory and, in R, on data that stay in a database.
 
 The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each one checks its result against base R, or against NumPy and pandas on the dense matrix in Python, and its benchmark times it on one thread. The database section is R only.
 
@@ -32,6 +32,7 @@ d <- data.frame(
     f1 = factor(sample(sprintf("a%02d", 1:10), n, TRUE)),  # 10 levels
     f2 = factor(sample(letters[1:5], n, TRUE)),            # 5 levels
     cl = sample(1:1000, n, TRUE))                          # 1,000 clusters
+fit <- lm(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
 ```
   ]
 
@@ -48,13 +49,83 @@ d = pd.DataFrame({
     "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 11)], n)),  # 10 levels
     "f2": pd.Categorical(rng.choice(list("abcde"), n)),                          # 5 levels
     "cl": rng.integers(1, 1001, n)})
+D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
+y = d["y"].to_numpy()
+bread = np.linalg.inv(D.crossprod())               # (X'X)^-1
+beta = bread @ (D.T @ y)                           # least squares
+e = y - D @ beta                                   # residuals
 ```
   ]
 ]
 
-The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
+= Predictions
 
-= By hand
+The standard errors of the predictions are the square roots of the diagonal of `X V X'`, where `V` is the variance-covariance matrix of the coefficients. `quadratic_diagonal()` computes that diagonal without forming the $n times n$ matrix.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+base_predict_se <- function(fit, newdata) {
+    predict(fit, newdata, se.fit = TRUE)$se.fit
+}
+fast_predict_se <- function(fit, newdata) {
+    D <- design_matrix(fit, newdata = newdata)
+    sqrt(quadratic_diagonal(D, vcov(fit)))
+}
+
+a <- base_predict_se(fit, d)
+b <- fast_predict_se(fit, d)
+all.equal(a, b, check.attributes = FALSE)
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+V = (e @ e / (D.n - D.p)) * bread                  # vcov of the coefficients
+def fast_predict_se(D, V, newdata):
+    return np.sqrt(XtX.quadratic_diagonal(D.with_data(newdata), V))
+
+X = np.asarray(D)
+np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
+```
+  ]
+]
+
+For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictions and standard errors. The helper computes only the standard errors and reuses a prepared design specification.
+
+#bench("predict_se")
+
+= Leverage
+
+The leverage of an observation, its hat value, measures how much it pulls its own fitted value. Hat values are the diagonal of $X (X^top X)^(-1) X^top$: the same quadratic form, with $(X^top X)^(-1)$ in place of `V`. In R, $(X^top X)^(-1)$ is `vcov(fit) / sigma(fit)^2`.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+D <- design_matrix(fit, newdata = d)
+a <- hatvalues(fit)
+b <- quadratic_diagonal(D, vcov(fit) / sigma(fit)^2)
+all.equal(a, b, check.attributes = FALSE)
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+X = np.asarray(D)
+a = np.sum((X @ np.linalg.inv(X.T @ X)) * X, axis=1)   # the diagonal of X (X'X)^-1 X'
+b = XtX.quadratic_diagonal(D, bread)
+np.allclose(a, b)
+```
+  ]
+]
+
+`hatvalues()` works from the QR decomposition stored in the fit. Both manual calculations start with a prebuilt design and the same precomputed inverse crossproduct.
+
+The benchmark runs in a fresh R process. The `XtX` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
+
+#bench("leverage")
+
+= Clustered
 
 The cluster-robust covariance matrix is the sandwich `B M B`, with bread `B = (X'X)^-1` and meat `M = S'S`, where row `c` of `S` sums `e_i x_i` over the observations in cluster `c` (without a small-sample correction). The same function works on the dense model matrix and on the design matrix.
 
@@ -69,7 +140,6 @@ fast_cluster_vcov <- function(D, e, cluster, bread) {
     S <- design_statistic(e * D, "sum", by = cluster)
     bread %*% crossprod(S) %*% bread
 }
-fit <- lm(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
 D <- design_matrix(fit, newdata = d)
 bread <- vcov(fit) / sigma(fit)^2
 a <- base_cluster_vcov(model.matrix(fit), residuals(fit), d$cl, bread)
@@ -86,10 +156,6 @@ def numpy_cluster_vcov(X, e, cluster, bread):
 def fast_cluster_vcov(D, e, cluster, bread):
     S = XtX.design_statistic(D, "sum", by=cluster, w=e).to_numpy()
     return bread @ S.T @ S @ bread
-D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
-y = d["y"].to_numpy()
-bread = np.linalg.inv(D.crossprod())
-e = y - D @ (bread @ (D.T @ y))
 a = numpy_cluster_vcov(np.asarray(D), e, d["cl"], bread)
 b = fast_cluster_vcov(D, e, d["cl"], bread)
 np.allclose(a, b)
@@ -103,9 +169,10 @@ The benchmark runs in a fresh R process. The `XtX` bar times the first call on a
 
 = On a database
 
+In R, the same computations run on a DuckDB table, with the data left in the database. The remote examples need the DBI and duckdb packages.
+
 ```r
-library(XtX)
-con <- DBI::dbConnect(duckdb::duckdb())
+con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
 set.seed(1)
 n <- 10000
 d <- data.frame(
@@ -119,7 +186,7 @@ d$y <- d$x + d$z + rnorm(n) * (1 + abs(d$x))
 DBI::dbWriteTable(con, "d", d)
 ```
 
-The coefficients come from `X'X` and `X'y`, computed in the database. The residuals `e` are then a column in the database, a SQL expression that scales the rows of the design. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
+The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, a SQL expression that scales the rows of the design. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
 
 ```r
 D <- design_matrix(y ~ x + f, con, table = "d")
@@ -145,9 +212,9 @@ l <- lm(y ~ x + f, d)
 X <- model.matrix(l)
 e <- residuals(l)
 B <- solve(crossprod(X))
-all.equal(V_hc1, n / (n - k) * B %*% crossprod(X, e^2 * X) %*% B, check.attributes = FALSE)
 S <- rowsum(e * X, d$cl)
-all.equal(V_cl, G / (G - 1) * (n - 1) / (n - k) * B %*% crossprod(S) %*% B, check.attributes = FALSE)
+c(HC1 = all.equal(V_hc1, n / (n - k) * B %*% crossprod(X, e^2 * X) %*% B, check.attributes = FALSE),
+  CR1 = all.equal(V_cl, G / (G - 1) * (n - 1) / (n - k) * B %*% crossprod(S) %*% B, check.attributes = FALSE))
 ```
 
 #calepin.chunk(echo: false, results: "hide")[

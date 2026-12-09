@@ -223,7 +223,7 @@ spec <- design_matrix(fit, output = "plan")  # prepare once, reuse per batch
 
 == Columns
 
-A column holds one value per row: a numeric vector in memory, and remotely a lazy SQL expression that nothing evaluates until a summary, a product or `as.vector()` asks for its values. `D %*% beta`, `rowSums(D)` and `quadratic_diagonal(D, V)` return one, and `with()` makes others from R expressions. An estimator written with columns and products runs unchanged on a data frame and on a database table: see #link("recipes/package-developers.html")[Estimators].
+A column holds one value per row: a numeric vector in memory, and remotely a lazy SQL expression that nothing evaluates until a summary, a product or `as.vector()` asks for its values. `D %*% beta`, `rowSums(D)` and `quadratic_diagonal(D, V)` return one, and `with()` makes others from R expressions. An estimator written with columns and products runs unchanged on a data frame and on a database table: see #link("recipes/m_estimation.html")[M-estimation] and #link("recipes/demeaning.html")[Demeaning].
 
 #calepin.chunk(eval: false)[
 ```r
@@ -258,7 +258,7 @@ g %*% values                # each row gets the value of its group
 ```
 ]
 
-A grouping is a list with `codes`, `G`, `levels` (the key values of each group), `n` and `design`. Results with one row per group are in code order: row `l` is `g$levels[l, ]`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (remotely `D[DBI::SQL("cl IS NOT NULL"), ]`). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` (see #link("recipes/package-developers.html#the-within-transformation")[the within transformation]).
+A grouping is a list with `codes`, `G`, `levels` (the key values of each group), `n` and `design`. Results with one row per group are in code order: row `l` is `g$levels[l, ]`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (remotely `D[DBI::SQL("cl IS NOT NULL"), ]`). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]).
 
 Reference: #link("reference/r/design_groups.html")[design_groups].
 

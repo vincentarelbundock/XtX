@@ -314,13 +314,13 @@ void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const 
 			  const int *pb, int nthreads, double **mats, double **cross);
 
 /* ------------------------------------------------------------------------
-   Contraction: finished products from the moments (contract.c) (3fya, contract.c / rows.c / groups.c).
+   Contraction: finished products from the moments (contract.c) (3fya).
    ------------------------------------------------------------------------ */
 /* begin 3fya */
 /* end 3fya */
 
 /* ------------------------------------------------------------------------
-   Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg, contract.c / rows.c / groups.c).
+   Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg).
    ------------------------------------------------------------------------ */
 /* begin xrtg */
 /* The sparse rows of a factor's contrast matrix (nrc x nc): the non-zero
@@ -411,9 +411,76 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads, int *o);
 /* end xrtg */
 
 /* ------------------------------------------------------------------------
-   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq, contract.c / rows.c / groups.c).
+   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
    ------------------------------------------------------------------------ */
 /* begin a2yq */
+/* Codes are int32 vectors with values 1..G; the integer NA is INT_MIN (R's
+   NA_INTEGER).  Every function below checks the codes it indexes by and
+   reports a violation through xtx_error().  Scratch comes from xtx_alloc():
+   what a function returns that way is valid until the host's call into the
+   core ends.  The number of threads is a request (xtx_worker_count()); the
+   results do not depend on it, except for the order in which grouped sums
+   of several row chunks are added (fixed by the number of rows and threads). */
+
+/* Are all n codes in 1..G (or NA when na_ok)?  1 if so, else 0. */
+int xtx_codes_in_range(const int *codes, xtx_len n, int G, int na_ok);
+/* xtx_error() unless every code is in 1..G (no NA). */
+void xtx_codes_check(const int *codes, xtx_len n, int G);
+
+/* Sums of the columns of W (n x k, column-major) within groups: out is
+   G x k, column-major, filled here. */
+void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int nthreads, double *out);
+
+/* Weighted crosstabs of the codes a (1..Ga) with each of K code vectors
+   b[k] (1..Gb[k]), as compressed sparse rows (by a) of the Ga x Gb[k]
+   matrices of the sums of w (NULL for 1), the columns 0-based and sorted
+   within rows.  Three steps: begin (the plan, scratch; it keeps the pointers
+   b and Gb, which must stay valid), then for each k: count (fills p, Ga + 1
+   ints, returns the number of entries; xtx_error() beyond INT_MAX), and fill
+   (j and x, each of that length). */
+typedef struct xtx_crosstab xtx_crosstab;
+xtx_crosstab *xtx_crosstab_begin(const int *a, xtx_len n, int Ga, int K, const int *const *b,
+				 const int *Gb, int nthreads);
+xtx_len xtx_crosstab_count(const xtx_crosstab *P, int k, int *p);
+void xtx_crosstab_fill(const xtx_crosstab *P, int k, const double *w, const int *p, int *j, double *x);
+
+/* Is the code b (1..Gb) nested in a: does each level of b lie in one level
+   of a?  1 or 0. */
+int xtx_group_nested(const int *a, const int *b, xtx_len n, int Gb);
+
+/* out = values[codes], `na` for codes that are NA or outside 1..G.  values
+   is G x K (column-major), out n x K. */
+void xtx_group_lookup(const double *values, xtx_len G, int K, const int *codes, xtx_len n, double na, double *out);
+
+/* Codes of a grouping variable without missing values: kinds of input. */
+#define XTX_KIND_INT 0     /* int32 */
+#define XTX_KIND_DOUBLE 1  /* double */
+#define XTX_KIND_PTR 2     /* an array of pointers (interned strings), equal by address */
+
+/* The way to code x (n values): 0 when n == 0, or x has a missing value or is
+   of a kind that cannot be coded directly (NA for ints, NaN for doubles); 1
+   for direct indexing (integer-valued, range R = max - min + 1 no larger than
+   maxrange: lo and R are set); 2 for hashing. */
+int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *lo, int *R);
+/* Direct indexing (scan returned 1): fills map (R ints) with the rows per
+   value and returns the number of levels G. */
+int xtx_code_direct_count(int kind, const void *x, xtx_len n, double lo, int R, int *map);
+/* Then the G values (ints, or doubles for XTX_KIND_DOUBLE) and rows per level
+   in increasing order of the values; map becomes value -> level (1-based). */
+void xtx_code_direct_levels(int kind, double lo, int R, int *map, int *counts, void *vals);
+/* The n codes (when G == R the map is not read). */
+void xtx_code_direct_fill(int kind, const void *x, xtx_len n, double lo, int R, int G, const int *map, int *codes);
+/* Hashing: the n codes in order of first appearance; returns G, with the row
+   (0-based) where each level first appears and its number of rows (scratch),
+   or -1 when a value is missing (na: the missing pointer for XTX_KIND_PTR).
+   Doubles are equal when == (0 and -0). */
+int xtx_code_hash(int kind, const void *x, xtx_len n, const void *na, int *codes, xtx_len **first, int **counts);
+/* out = rank[codes] (rank: Gr ints). */
+void xtx_code_recode(const int *codes, xtx_len n, const int *rank, int Gr, int *out);
+/* Combined codes of the pairs (a, b) that occur, in lexicographic order:
+   fills codes (n ints), returns G, with the first row (1-based) of each level
+   and its number of rows (scratch). */
+int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *codes, int **first, int **counts);
 /* end a2yq */
 
 #endif

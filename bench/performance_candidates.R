@@ -3,7 +3,7 @@
 # OPENBLAS_NUM_THREADS=1 Rscript --vanilla bench/performance_candidates.R /path/to/library
 # Set XTX_BENCH_THREADS to change the number of xtx workers.
 lib <- commandArgs(trailingOnly = TRUE)
-if (length(lib)) library(xtx, lib.loc = lib[[1L]]) else pkgload::load_all(".", export_all = FALSE)
+if (length(lib)) library(XtX, lib.loc = lib[[1L]]) else pkgload::load_all(".", export_all = FALSE)
 options(xtx.threads = as.integer(Sys.getenv("XTX_BENCH_THREADS", "1")))
 set.seed(420)
 cat(R.version.string, "\nBLAS:", unname(extSoftVersion()["BLAS"]),

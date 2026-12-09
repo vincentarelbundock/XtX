@@ -85,7 +85,7 @@ cat("The benchmark below compares `qr()` on a design matrix with eight other imp
 ]
 
 - Every method starts from the formula and the data, as a user would, so the time includes building its matrix.
-- One thread everywhere, including the BLAS. The model frame is built exactly as `model.matrix()` builds it (option `xtx.skip_na_copy = FALSE`).
+- One thread everywhere, including the BLAS.
 - Memory is the peak resident memory of the first call in a fresh process, so it counts every allocation, including those made in C++.
 - Every result is compared with the coefficients of `lm()`, including which columns are aliased (`NA`). A method that gives a different answer is marked "differs".
 
