@@ -225,8 +225,13 @@ design_groups <- function(x, key, levels = NULL) {
 xtx_group_sums <- function(x, g) {
     ## bare codes (key_codes()): unchecked
     if (xtx_is_codes(g)) {
-        ## (a design: its kernels for coded groups; columns: unchecked)
-        if (xtx_is_design(x)) return(xtx_groups_dimnames(xtx_p_colsums_groups(x, list(g))[[1L]]$S, g, colnames(x)))
+        ## (a design: its kernels for coded groups, as for a grouping below,
+        ## scaled designs and combinations included in memory; columns)
+        if (xtx_is_design(x)) {
+            S <- if (inherits(x, "xtx_remote")) xtx_p_colsums_groups(x, list(g))[[1L]]$S
+                 else xtx_group_sums_codes(x, g$codes, g$G)
+            return(xtx_groups_dimnames(S, g, colnames(x)))
+        }
         return(xtx_p_groupsum(x, g))
     }
     ## a list of groupings: the sums within each, from one pass over the rows
