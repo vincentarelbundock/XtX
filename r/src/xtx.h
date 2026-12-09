@@ -92,5 +92,14 @@ SEXP xtx_omp_max_threads(void);
 void xtx_check_codes(SEXP codes, int G);
 /* 3x7y */
 /* m6nd */
+SEXP xtx_c_sql_kw(SEXP);
+SEXP xtx_c_sql_quote(SEXP, SEXP);
+SEXP xtx_c_sql_key1(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_missing(SEXP);
+SEXP xtx_c_sql_prod(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_request(SEXP, SEXP, SEXP, SEXP);
 
 #endif

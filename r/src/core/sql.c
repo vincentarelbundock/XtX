@@ -1,6 +1,996 @@
 /*
  *  XtX core: the SQL generator of remote designs (DuckDB): base and scan statements from a description of the terms
  *  (Kata m6nd; see xtx_core.h and notes/remote-shared-sql.md).
+ *
+ *  The statements are those the R engine sent before the generator moved here (r/inst/remote-golden freezes
+ *  their text), so that a second host (Python) sends the same bytes.  Everything is C99 and plain arrays: no host
+ *  types, no JSON.
  */
 
+#include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "xtx_core.h"
+
+/* ------------------------------------------------------------------------
+   A growable string.  Memory failure is sticky (`bad`): the caller checks once at the end, so that the
+   statement builders read as straight-line code.
+   ------------------------------------------------------------------------ */
+typedef struct { char *p; size_t n, cap; int bad; } sbuf;
+
+static void sb_init(sbuf *b) { b->p = NULL; b->n = b->cap = 0; b->bad = 0; }
+static void sb_free(sbuf *b) { free(b->p); sb_init(b); }
+
+static void sb_add(sbuf *b, const char *s, size_t len)
+{
+    if (b->bad) return;
+    if (b->n + len + 1 > b->cap) {
+	size_t cap = b->cap ? b->cap : 256;
+	char *q;
+	while (cap < b->n + len + 1) cap *= 2;
+	q = (char *) realloc(b->p, cap);
+	if (!q) { b->bad = 1; return; }
+	b->p = q;
+	b->cap = cap;
+    }
+	memcpy(b->p + b->n, s, len);
+	b->n += len;
+	b->p[b->n] = '\0';
+}
+
+static void sb_puts(sbuf *b, const char *s) { sb_add(b, s, strlen(s)); }
+
+static void sb_printf(sbuf *b, const char *fmt, ...)
+{
+    char tmp[128];
+    va_list ap;
+    int k;
+    va_start(ap, fmt);
+    k = vsnprintf(tmp, sizeof tmp, fmt, ap);
+    va_end(ap);
+    if (k < 0) { b->bad = 1; return; }
+    if ((size_t) k < sizeof tmp) { sb_add(b, tmp, (size_t) k); return; }
+    {
+	char *big = (char *) malloc((size_t) k + 1);
+	if (!big) { b->bad = 1; return; }
+	va_start(ap, fmt);
+	vsnprintf(big, (size_t) k + 1, fmt, ap);
+	va_end(ap);
+	sb_add(b, big, (size_t) k);
+	free(big);
+    }
+}
+
+/* The string, as scratch from xtx_alloc() (the buffer is freed); NULL on failure. */
+static char *sb_take(sbuf *b)
+{
+    char *out = NULL;
+    if (!b->bad) {
+	out = (char *) xtx_alloc(b->n + 1, 1);
+	memcpy(out, b->p ? b->p : "", b->n);
+	out[b->n] = '\0';
+    }
+    sb_free(b);
+    return out;
+}
+
+/* The string, as a malloc'ed copy that outlives the buffer; NULL on failure. */
+static char *sb_keep(sbuf *b)
+{
+    char *out = NULL;
+    if (!b->bad) {
+	out = b->p ? b->p : (char *) calloc(1, 1);
+	b->p = NULL;
+    }
+	sb_free(b);
+    return out;
+}
+
+static char *dupstr(const char *s)
+{
+    size_t n = strlen(s);
+    char *p = (char *) malloc(n + 1);
+    if (p) memcpy(p, s, n + 1);
+    return p;
+}
+
+static int cmp_bytes(const void *a, const void *b) { return strcmp(*(const char *const *) a, *(const char *const *) b); }
+static int cmp_int(const void *a, const void *b) { int x = *(const int *) a, y = *(const int *) b; return (x > y) - (x < y); }
+
+/* ------------------------------------------------------------------------
+   Quoting identifiers
+   ------------------------------------------------------------------------ */
+struct xtx_sql_kw { int n; char **w; };
+
+/* The keywords of DuckDB 1.x (duckdb_keywords(), every category), lower case, sorted by bytes: what DuckDB's R
+   driver quotes beside names that are not plain words. */
+static const char *const default_kw[] = {
+	"abort", "absolute", "access", "action", "add", "admin", "after", "aggregate", "all", "also",
+	"alter", "always", "analyse", "analyze", "and", "anti", "any", "approx", "array", "as", "asc",
+	"asof", "assertion", "assignment", "asymmetric", "at", "attach", "attribute", "authorization",
+	"backward", "before", "begin", "between", "bigint", "binary", "bit", "boolean", "both", "by",
+	"cache", "call", "called", "cascade", "cascaded", "case", "cast", "catalog", "centuries",
+	"century", "chain", "char", "character", "characteristics", "check", "checkpoint", "class",
+	"close", "cluster", "coalesce", "collate", "collation", "column", "columns", "columns",
+	"comment", "comments", "commit", "committed", "compression", "concurrently", "configuration",
+	"conflict", "connect", "connection", "constraint", "constraints", "content", "continue",
+	"conversion", "copy", "cost", "create", "cross", "csv", "cube", "current", "cursor", "cycle",
+	"data", "database", "day", "days", "deallocate", "dec", "decade", "decades", "decimal",
+	"declare", "default", "defaults", "deferrable", "deferred", "definer", "delete", "delimiter",
+	"delimiters", "depends", "desc", "describe", "destroy", "detach", "dictionary", "disable",
+	"discard", "disconnect", "distance", "distinct", "do", "document", "domain", "double", "drop",
+	"each", "else", "enable", "encoding", "encrypted", "end", "enum", "error", "escape", "event",
+	"exact", "except", "exclude", "excluding", "exclusive", "execute", "exists", "explain",
+	"export", "export_state", "extension", "extensions", "external", "extract", "false", "family",
+	"fetch", "filter", "first", "float", "following", "for", "force", "foreign", "forward",
+	"freeze", "from", "full", "function", "functions", "generated", "generated", "glob", "global",
+	"grant", "granted", "group", "grouping", "grouping_id", "groups", "handler", "having",
+	"header", "hold", "hour", "hours", "identity", "if", "ignore", "ilike", "immediate",
+	"immutable", "implicit", "import", "in", "include", "including", "increment", "index",
+	"indexes", "inherit", "inherits", "initially", "inline", "inner", "inout", "input",
+	"insensitive", "insert", "install", "instead", "int", "integer", "intersect", "interval",
+	"into", "invoker", "is", "isnull", "isolation", "join", "json", "key", "label", "lambda",
+	"language", "large", "last", "lateral", "leading", "leakproof", "left", "level", "like",
+	"limit", "listen", "load", "local", "location", "lock", "locked", "logged", "macro", "map",
+	"map", "mapping", "match", "matched", "materialized", "maxvalue", "merge", "method",
+	"microsecond", "microseconds", "millennia", "millennium", "millisecond", "milliseconds",
+	"minute", "minutes", "minvalue", "mode", "month", "months", "move", "name", "names",
+	"national", "natural", "nchar", "nearest", "new", "next", "no", "none", "not", "nothing",
+	"notify", "notnull", "nowait", "null", "nullif", "nulls", "numeric", "object", "of", "off",
+	"offset", "oids", "old", "on", "only", "operator", "option", "options", "or", "order",
+	"ordinality", "others", "out", "outer", "over", "overlaps", "overlay", "overriding", "owned",
+	"owner", "parallel", "parser", "partial", "partition", "partitioned", "passing", "password",
+	"percent", "persistent", "pivot", "pivot_longer", "pivot_wider", "placing", "plans", "policy",
+	"position", "positional", "pragma", "preceding", "precision", "prepare", "prepared",
+	"preserve", "primary", "prior", "privileges", "procedural", "procedure", "program",
+	"publication", "qualify", "quarter", "quarters", "quote", "range", "read", "real", "reassign",
+	"recheck", "recursive", "ref", "references", "referencing", "refresh", "register", "reindex",
+	"relative", "release", "rename", "repeatable", "replace", "replica", "reset", "resource",
+	"resources", "respect", "restart", "restrict", "returning", "returns", "revoke", "right",
+	"role", "rollback", "rollup", "row", "rows", "rule", "sample", "savepoint", "schema",
+	"schemas", "scope", "scroll", "search", "second", "seconds", "secret", "secure", "security",
+	"select", "semi", "sequence", "sequences", "serializable", "server", "session", "set",
+	"setof", "sets", "share", "show", "similar", "similarity", "simple", "skip", "smallint",
+	"snapshot", "some", "sorted", "source", "sql", "stable", "standalone", "start", "statement",
+	"statistics", "stdin", "stdout", "storage", "stored", "strict", "strip", "struct", "struct",
+	"subscription", "substring", "summarize", "symmetric", "sysid", "system", "table", "tables",
+	"tablesample", "tablespace", "target", "temp", "template", "temporary", "text", "then",
+	"ties", "time", "timestamp", "to", "trailing", "transaction", "transform", "treat", "trigger",
+	"trim", "true", "truncate", "trusted", "try_cast", "try_cast", "tuple", "tuple", "type",
+	"types", "unbounded", "uncommitted", "unencrypted", "union", "unique", "unknown", "unlisten",
+	"unlogged", "unpack", "unpivot", "until", "update", "use", "user", "using", "vacuum", "valid",
+	"validate", "validator", "value", "values", "varchar", "variable", "variadic", "varying",
+	"verbose", "version", "view", "views", "virtual", "volatile", "week", "weeks", "when",
+	"where", "whitespace", "window", "with", "within", "without", "work", "wrapper", "write",
+	"xml", "xmlattributes", "xmlconcat", "xmlelement", "xmlexists", "xmlforest", "xmlnamespaces",
+	"xmlparse", "xmlpi", "xmlroot", "xmlserialize", "xmltable", "year", "years", "yes", "zone",
+};
+#define N_DEFAULT_KW ((int) (sizeof default_kw / sizeof default_kw[0]))
+
+xtx_sql_kw *xtx_sql_kw_new(int n, const char *const *words)
+{
+    xtx_sql_kw *kw = (xtx_sql_kw *) calloc(1, sizeof *kw);
+    int i, j;
+    if (!kw) return NULL;
+    kw->w = (char **) calloc(n > 0 ? (size_t) n : 1, sizeof(char *));
+    if (!kw->w) { free(kw); return NULL; }
+    for (i = 0; i < n; i++) {
+	char *c = dupstr(words[i]);
+	if (!c) { xtx_sql_kw_free(kw); return NULL; }
+	for (j = 0; c[j]; j++) c[j] = (char) tolower((unsigned char) c[j]);
+	kw->w[kw->n++] = c;
+    }
+    qsort(kw->w, (size_t) kw->n, sizeof(char *), cmp_bytes);
+    return kw;
+}
+
+void xtx_sql_kw_free(xtx_sql_kw *kw)
+{
+    int i;
+    if (!kw) return;
+    for (i = 0; i < kw->n; i++) free(kw->w[i]);
+    free(kw->w);
+    free(kw);
+}
+
+static int is_keyword(const xtx_sql_kw *kw, const char *low)
+{
+    int lo = 0, hi = kw ? kw->n : N_DEFAULT_KW;
+    while (lo < hi) {
+	int mid = lo + (hi - lo) / 2;
+	int c = strcmp(low, kw ? kw->w[mid] : default_kw[mid]);
+	if (c == 0) return 1;
+	if (c < 0) hi = mid; else lo = mid + 1;
+    }
+    return 0;
+}
+
+static void quote_into(sbuf *b, const xtx_sql_kw *kw, const char *name)
+{
+    size_t i, n = strlen(name);
+    int plain = n > 0 && (isalpha((unsigned char) name[0]) || name[0] == '_') && (unsigned char) name[0] < 128;
+    for (i = 0; plain && i < n; i++) {
+	unsigned char c = (unsigned char) name[i];
+	plain = c < 128 && (isalnum(c) || c == '_');
+    }
+    if (plain) {
+	char *low = dupstr(name);
+	if (!low) { b->bad = 1; return; }
+	for (i = 0; i < n; i++) low[i] = (char) tolower((unsigned char) low[i]);
+	plain = !is_keyword(kw, low);
+	free(low);
+    }
+    if (plain) { sb_add(b, name, n); return; }
+    sb_add(b, "\"", 1);
+    for (i = 0; i < n; i++) {
+	if (name[i] == '"') sb_add(b, "\"\"", 2);
+	else sb_add(b, name + i, 1);
+    }
+    sb_add(b, "\"", 1);
+}
+
+char *xtx_sql_quote(const xtx_sql_kw *kw, const char *name)
+{
+    sbuf b;
+    sb_init(&b);
+    quote_into(&b, kw, name);
+    return sb_take(&b);
+}
+
+/* ------------------------------------------------------------------------
+   The description
+   ------------------------------------------------------------------------ */
+typedef struct { int kind, coltype, nlevels, nsql; char *col; char **sql; } sqlvar;
+typedef struct { int nS, nM, ncols; int *S; char **M; double *strides; } sqlpart;
+
+struct xtx_sql {
+    const xtx_sql_kw *kw;
+    char *select, *filter;
+    double n;
+    int nvar, nvar_cap, npart, npart_cap;
+    sqlvar *var;
+    sqlpart *part;
+    /* the cells of a compressed scan (xtx_sql_cells()), made when asked */
+    int cells_done, ncS, ncby;
+    int *cS;
+    char **cby;
+};
+
+xtx_sql *xtx_sql_new(const xtx_sql_kw *kw, const char *select, const char *filter, double n)
+{
+    xtx_sql *g = (xtx_sql *) calloc(1, sizeof *g);
+    if (!g) return NULL;
+    g->kw = kw;
+    g->n = n;
+    g->select = dupstr(select);
+    g->filter = dupstr(filter);
+    if (!g->select || !g->filter) { xtx_sql_free(g); return NULL; }
+    return g;
+}
+
+static void free_strs(char **s, int n)
+{
+    int i;
+    if (!s) return;
+    for (i = 0; i < n; i++) free(s[i]);
+    free(s);
+}
+
+void xtx_sql_free(xtx_sql *g)
+{
+    int i;
+    if (!g) return;
+    for (i = 0; i < g->nvar; i++) { free(g->var[i].col); free_strs(g->var[i].sql, g->var[i].nsql); }
+    for (i = 0; i < g->npart; i++) { free(g->part[i].S); free_strs(g->part[i].M, g->part[i].nM); free(g->part[i].strides); }
+    free(g->var); free(g->part); free(g->select); free(g->filter); free(g->cS); free_strs(g->cby, g->ncby);
+    free(g);
+}
+
+/* A copy of n strings (NULL entries: none), or NULL when n is 0 or on failure (`ok` says which). */
+static char **dup_strs(int n, const char *const *s, int *ok)
+{
+    char **out;
+    int i;
+    *ok = 1;
+    if (n <= 0) return NULL;
+    out = (char **) calloc((size_t) n, sizeof(char *));
+    if (!out) { *ok = 0; return NULL; }
+    for (i = 0; i < n; i++)
+	if (!(out[i] = dupstr(s[i]))) { free_strs(out, n); *ok = 0; return NULL; }
+    return out;
+}
+
+int xtx_sql_add_var(xtx_sql *g, int kind, const char *col, int coltype, int nlevels,
+		    int nsql, const char *const *sql)
+{
+    sqlvar *v;
+    int ok;
+    if (g->nvar == g->nvar_cap) {
+	int cap = g->nvar_cap ? 2 * g->nvar_cap : 8;
+	sqlvar *q = (sqlvar *) realloc(g->var, (size_t) cap * sizeof *q);
+	if (!q) return 0;
+	g->var = q;
+	g->nvar_cap = cap;
+    }
+    v = &g->var[g->nvar];
+    memset(v, 0, sizeof *v);
+    v->kind = kind; v->coltype = coltype; v->nlevels = nlevels;
+    v->col = col ? dupstr(col) : NULL;
+    v->sql = dup_strs(kind == XTX_SQL_NUMERIC ? nsql : 0, sql, &ok);
+    v->nsql = kind == XTX_SQL_NUMERIC ? nsql : 0;
+    if ((col && !v->col) || !ok) { free(v->col); free_strs(v->sql, v->nsql); return 0; }
+    return ++g->nvar;
+}
+
+int xtx_sql_add_part(xtx_sql *g, int nS, const int *S, int nM, const char *const *M,
+		     const double *strides, int ncols)
+{
+    sqlpart *t;
+    int ok, i;
+    if (g->npart == g->npart_cap) {
+	int cap = g->npart_cap ? 2 * g->npart_cap : 8;
+	sqlpart *q = (sqlpart *) realloc(g->part, (size_t) cap * sizeof *q);
+	if (!q) return 0;
+	g->part = q;
+	g->npart_cap = cap;
+    }
+    t = &g->part[g->npart];
+    memset(t, 0, sizeof *t);
+    t->nS = nS; t->nM = nM; t->ncols = ncols;
+    if (nS > 0) {
+	t->S = (int *) malloc((size_t) nS * sizeof(int));
+	if (!t->S) return 0;
+	for (i = 0; i < nS; i++) t->S[i] = S[i];
+	if (strides) {
+	    t->strides = (double *) malloc((size_t) nS * sizeof(double));
+	    if (!t->strides) { free(t->S); return 0; }
+	    for (i = 0; i < nS; i++) t->strides[i] = strides[i];
+	}
+    }
+    t->M = dup_strs(nM, M, &ok);
+    if (!ok) { free(t->S); free(t->strides); return 0; }
+    return ++g->npart;
+}
+
+int xtx_sql_nvars(const xtx_sql *g) { return g->nvar; }
+int xtx_sql_nparts(const xtx_sql *g) { return g->npart; }
+
+/* ------------------------------------------------------------------------
+   Statements: names, keys, base, products
+   ------------------------------------------------------------------------ */
+static void vname_into(sbuf *b, int j, int k, int u)
+{
+    if (k == 1) sb_printf(b, "__xtx_v%d", j);
+    else sb_printf(b, "__xtx_v%d_%d", j, u);
+}
+
+char *xtx_sql_vname(int j, int k, int u)
+{
+    sbuf b;
+    sb_init(&b);
+    vname_into(&b, j, k, u);
+    return sb_take(&b);
+}
+
+static void key_into(sbuf *b, const xtx_sql *g, const sqlvar *v)
+{
+    sbuf q;
+    sb_init(&q);
+    sb_puts(&q, "s.");
+    quote_into(&q, g->kw, v->col);
+    if (q.bad) { b->bad = 1; sb_free(&q); return; }
+    if (v->kind == XTX_SQL_LOGICAL) {
+	if (v->coltype == XTX_SQL_COL_LOGICAL) sb_puts(b, q.p);
+	else sb_printf(b, "CASE WHEN %s IS NULL THEN NULL WHEN %s THEN 2 ELSE 1 END", q.p, q.p);
+    } else if (v->coltype == XTX_SQL_COL_TEXT) {
+	sb_puts(b, q.p);
+    } else {
+	sb_printf(b, "CAST(%s AS VARCHAR)", q.p);
+    }
+    sb_free(&q);
+}
+
+char *xtx_sql_key(const xtx_sql *g, int j)
+{
+    sbuf b;
+    sb_init(&b);
+    if (j >= 1 && j <= g->nvar) key_into(&b, g, &g->var[j - 1]);
+    else b.bad = 1;
+    return sb_take(&b);
+}
+
+static void base_into(sbuf *b, const xtx_sql *g, int nextra, const char *const *names,
+		      const char *const *exprs, const int *asis)
+{
+    int i, u, any = 0;
+    sb_puts(b, "SELECT ");
+#define SEP() do { if (any) sb_puts(b, ", "); any = 1; } while (0)
+    for (i = 0; i < nextra; i++) {
+	SEP();
+	if (asis && asis[i]) sb_printf(b, "(%s) AS %s", exprs[i], names[i]);
+	else sb_printf(b, "CAST((%s) AS DOUBLE) AS %s", exprs[i], names[i]);
+    }
+    for (i = 0; i < g->nvar; i++) {
+	const sqlvar *v = &g->var[i];
+	if (v->kind == XTX_SQL_FACTOR || v->kind == XTX_SQL_LOGICAL) {
+	    SEP();
+	    key_into(b, g, v);
+	    sb_printf(b, " AS __xtx_c%d", i + 1);
+	} else if (v->kind == XTX_SQL_NUMERIC) {
+	    for (u = 0; u < v->nsql; u++) {
+		SEP();
+		sb_printf(b, "%s AS ", v->sql[u]);
+		vname_into(b, i + 1, v->nsql, u + 1);
+	    }
+	}
+    }
+#undef SEP
+    if (!any) sb_puts(b, "1 AS __xtx_one");
+    sb_printf(b, " FROM (%s) AS s WHERE %s", g->select, g->filter);
+}
+
+char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
+		   const char *const *exprs, const int *asis)
+{
+    sbuf b;
+    sb_init(&b);
+    base_into(&b, g, nextra, names, exprs, asis);
+    return sb_take(&b);
+}
+
+char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, int w)
+{
+    sbuf b;
+    int i, any = 0;
+    const char **s = (const char **) malloc((size_t) (nM > 0 ? nM : 1) * sizeof(char *));
+    sb_init(&b);
+    if (!s) return NULL;
+    for (i = 0; i < nM; i++) s[i] = M[i];
+    /* by bytes, not by the locale: the same statement in every host */
+    qsort(s, (size_t) nM, sizeof(char *), cmp_bytes);
+    for (i = 0; i < nM; i++) { if (any++) sb_puts(&b, " * "); sb_puts(&b, s[i]); }
+    for (i = 0; i < nY; i++) { if (any++) sb_puts(&b, " * "); sb_puts(&b, y[i]); }
+    if (w) { if (any++) sb_puts(&b, " * "); sb_puts(&b, "__xtx_w"); }
+    if (!any) sb_puts(&b, "CAST(1 AS DOUBLE)");
+    free(s);
+    return sb_take(&b);
+}
+
+char *xtx_sql_missing(const char *e)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "CASE WHEN %s IS NULL OR isnan(%s) THEN 1 ELSE 0 END", e, e);
+    return sb_take(&b);
+}
+
+/* ------------------------------------------------------------------------
+   The scan
+   ------------------------------------------------------------------------ */
+typedef struct { char *sql; int nmask; int *mask; } sqlstmt;
+
+struct xtx_sqlscan {
+    char *base;
+    int nvar, nby;
+    int *cells;
+    char **by;
+    double limit, n;
+    int ni, ni_cap;
+    int *nU, **U;          /* per item: its factor set, sorted */
+    char **e;              /* per item: the aggregate expression */
+    int *role, *ra, *rb;   /* per item: role of a request */
+    int planned, nst, bad;
+    sqlstmt *st;
+    int *istmt, *icol, *iowner;
+};
+
+xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int nby,
+			     const char *const *by, double limit, double n)
+{
+    xtx_sqlscan *sc = (xtx_sqlscan *) calloc(1, sizeof *sc);
+    int ok, j;
+    if (!sc) return NULL;
+    sc->nvar = nvar; sc->nby = nby; sc->limit = limit; sc->n = n;
+    sc->base = dupstr(base);
+    sc->cells = (int *) malloc((size_t) (nvar > 0 ? nvar : 1) * sizeof(int));
+    sc->by = dup_strs(nby, by, &ok);
+    if (!sc->base || !sc->cells || !ok) { xtx_sqlscan_free(sc); return NULL; }
+    for (j = 0; j < nvar; j++) sc->cells[j] = cells[j];
+    return sc;
+}
+
+static void scan_clear_plan(xtx_sqlscan *sc)
+{
+    int k;
+    for (k = 0; k < sc->nst; k++) { free(sc->st[k].sql); free(sc->st[k].mask); }
+    free(sc->st); free(sc->istmt); free(sc->icol); free(sc->iowner);
+    sc->st = NULL; sc->istmt = sc->icol = sc->iowner = NULL;
+    sc->nst = sc->planned = 0;
+}
+
+void xtx_sqlscan_free(xtx_sqlscan *sc)
+{
+    int i;
+    if (!sc) return;
+    scan_clear_plan(sc);
+    for (i = 0; i < sc->ni; i++) { free(sc->U[i]); free(sc->e[i]); }
+    free(sc->U); free(sc->nU); free(sc->e); free(sc->role); free(sc->ra); free(sc->rb);
+    free_strs(sc->by, sc->nby);
+    free(sc->cells); free(sc->base);
+    free(sc);
+}
+
+int xtx_sqlscan_add(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int agg)
+{
+    sbuf b;
+    int i, m = 0;
+    if (sc->ni == sc->ni_cap) {
+	int cap = sc->ni_cap ? 2 * sc->ni_cap : 16;
+	int *nu = (int *) realloc(sc->nU, (size_t) cap * sizeof(int));
+	int **u = (int **) realloc(sc->U, (size_t) cap * sizeof(int *));
+	char **e = (char **) realloc(sc->e, (size_t) cap * sizeof(char *));
+	int *r = (int *) realloc(sc->role, (size_t) cap * sizeof(int));
+	int *ra = (int *) realloc(sc->ra, (size_t) cap * sizeof(int));
+	int *rb = (int *) realloc(sc->rb, (size_t) cap * sizeof(int));
+	if (nu) sc->nU = nu;
+	if (u) sc->U = u;
+	if (e) sc->e = e;
+	if (r) sc->role = r;
+	if (ra) sc->ra = ra;
+	if (rb) sc->rb = rb;
+	if (!nu || !u || !e || !r || !ra || !rb) return 0;
+	sc->ni_cap = cap;
+    }
+    sc->U[sc->ni] = (int *) malloc((size_t) (nU > 0 ? nU : 1) * sizeof(int));
+    if (!sc->U[sc->ni]) return 0;
+    /* the set: sorted, without repeats */
+    if (nU > 0) {
+	memcpy(sc->U[sc->ni], U, (size_t) nU * sizeof(int));
+	qsort(sc->U[sc->ni], (size_t) nU, sizeof(int), cmp_int);
+	for (i = 0; i < nU; i++)
+	    if (i == 0 || sc->U[sc->ni][i] != sc->U[sc->ni][m - 1]) sc->U[sc->ni][m++] = sc->U[sc->ni][i];
+    }
+    sb_init(&b);
+    if (agg) sb_printf(&b, "SUM(%s)", expr); else sb_puts(&b, expr);
+    sc->e[sc->ni] = sb_keep(&b);
+    if (!sc->e[sc->ni]) { free(sc->U[sc->ni]); return 0; }
+    sc->nU[sc->ni] = m;
+    sc->role[sc->ni] = sc->ra[sc->ni] = sc->rb[sc->ni] = 0;
+    scan_clear_plan(sc);
+    return ++sc->ni;
+}
+
+static double cells_of(const xtx_sqlscan *sc, int n, const int *u)
+{
+    double c = 1;
+    int i;
+    for (i = 0; i < n; i++) c *= (double) sc->cells[u[i] - 1];
+    return c;
+}
+
+static int within(int na, const int *a, int nb, const int *b)
+{
+    int i, j;
+    for (i = 0; i < na; i++) {
+	for (j = 0; j < nb && b[j] != a[i]; j++) ;
+	if (j == nb) return 0;
+    }
+    return 1;
+}
+
+static double scan_limit(const xtx_sqlscan *sc)
+{
+    return sc->n > 1 ? (sc->limit < sc->n - 1 ? sc->limit : sc->n - 1) : sc->limit;
+}
+
+/* One statement: items i[0..ni) summed within the sets (each sorted). */
+static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *items,
+			  int nsets, const int *const *sets, const int *nset)
+{
+    sbuf b, grp;
+    int a, k, s, nge = 0, nkeys = 0, nkc;
+    int *keys = NULL, *ge_of = NULL;
+    char **ge = NULL;
+    int rc = 0;
+    memset(out, 0, sizeof *out);
+    sb_init(&b); sb_init(&grp);
+    ge = (char **) malloc((size_t) (ni > 0 ? ni : 1) * sizeof(char *));
+    ge_of = (int *) malloc((size_t) (ni > 0 ? ni : 1) * sizeof(int));
+    {
+	int tot = 0;
+	for (s = 0; s < nsets; s++) tot += nset[s];
+	keys = (int *) malloc((size_t) (tot > 0 ? tot : 1) * sizeof(int));
+	if (keys) {
+	    int m = 0;
+	    for (s = 0; s < nsets; s++) for (k = 0; k < nset[s]; k++) keys[m++] = sets[s][k];
+	    qsort(keys, (size_t) m, sizeof(int), cmp_int);
+	    for (k = 0; k < m; k++) if (k == 0 || keys[k] != keys[nkeys - 1]) keys[nkeys++] = keys[k];
+	}
+    }
+    if (!ge || !ge_of || !keys) goto done;
+    /* the distinct expressions, in order of first use */
+    for (a = 0; a < ni; a++) {
+	for (k = 0; k < nge && strcmp(ge[k], sc->e[items[a]]) != 0; k++) ;
+	if (k == nge) ge[nge++] = sc->e[items[a]];
+	ge_of[a] = k + 1;
+    }
+    nkc = sc->nby + nkeys;
+    /* the select list: the split columns, the keys, GROUPING(), the sums */
+    {
+	sbuf sel;
+	int any = 0;
+	sb_init(&sel);
+	for (k = 0; k < sc->nby; k++) { if (any++) sb_puts(&sel, ", "); sb_puts(&sel, sc->by[k]); }
+	for (k = 0; k < nkeys; k++) { if (any++) sb_puts(&sel, ", "); sb_printf(&sel, "__xtx_c%d", keys[k]); }
+	if (nsets > 1) {
+	    if (any++) sb_puts(&sel, ", ");
+	    sb_puts(&sel, "CAST(GROUPING(");
+	    for (k = 0; k < nkeys; k++) { if (k) sb_puts(&sel, ", "); sb_printf(&sel, "__xtx_c%d", keys[k]); }
+	    sb_puts(&sel, ") AS INTEGER) AS __xtx_gs");
+	    /* one bit per key, set where the key is not in the grouping set, the first key in the highest bit */
+	    out->mask = (int *) calloc((size_t) nsets, sizeof(int));
+	    if (!out->mask) { sb_free(&sel); goto done; }
+	    out->nmask = nsets;
+	    for (s = 0; s < nsets; s++)
+		for (k = 0; k < nkeys; k++) {
+		    int in = 0, j;
+		    for (j = 0; j < nset[s]; j++) if (sets[s][j] == keys[k]) in = 1;
+		    if (!in) out->mask[s] += 1 << (nkeys - 1 - k);
+		}
+	    sb_puts(&grp, " GROUP BY GROUPING SETS (");
+	    for (s = 0; s < nsets; s++) {
+		int first = 1;
+		if (s) sb_puts(&grp, ", ");
+		sb_puts(&grp, "(");
+		for (k = 0; k < sc->nby; k++) { if (!first) sb_puts(&grp, ", "); first = 0; sb_puts(&grp, sc->by[k]); }
+		for (k = 0; k < nset[s]; k++) { if (!first) sb_puts(&grp, ", "); first = 0; sb_printf(&grp, "__xtx_c%d", sets[s][k]); }
+		sb_puts(&grp, ")");
+	    }
+	    sb_puts(&grp, ")");
+	} else if (nkc > 0) {
+	    sb_puts(&grp, " GROUP BY ALL");
+	}
+	for (k = 0; k < nge; k++) {
+	    if (any++) sb_puts(&sel, ", ");
+	    sb_printf(&sel, "%s AS __xtx_m%d", ge[k], k + 1);
+	}
+	if (sel.bad) { sb_free(&sel); goto done; }
+	if (nkc > 0 && sc->limit >= 0) {
+	    double lim = scan_limit(sc);
+	    sb_printf(&b, "WITH b AS (%s), c AS MATERIALIZED (SELECT %s FROM b%s LIMIT %.0f) SELECT * FROM c WHERE (SELECT COUNT(*) FROM c) <= %.0f",
+		      sc->base, sel.p, grp.p ? grp.p : "", lim + 1, lim);
+	} else {
+	    sb_printf(&b, "WITH b AS (%s) SELECT %s FROM b%s", sc->base, sel.p, grp.p ? grp.p : "");
+	}
+	sb_free(&sel);
+    }
+    if (b.bad || grp.bad) goto done;
+    out->sql = sb_keep(&b);
+    if (!out->sql) goto done;
+    /* where each item is: its column, and the smallest set that has its factors */
+    for (a = 0; a < ni; a++) {
+	int id = items[a], best = -1;
+	double bs = 0;
+	sc->icol[id] = ge_of[a];
+	for (s = 0; s < nsets; s++) {
+	    double c;
+	    if (!within(sc->nU[id], sc->U[id], nset[s], sets[s])) continue;
+	    c = cells_of(sc, nset[s], sets[s]);
+	    if (best < 0 || c < bs) { best = s; bs = c; }
+	}
+	if (best < 0) goto done;
+	sc->iowner[id] = best + 1;
+    }
+    rc = 1;
+done:
+    sb_free(&b); sb_free(&grp);
+    free(ge); free(ge_of); free(keys);
+    if (!rc) { free(out->sql); free(out->mask); memset(out, 0, sizeof *out); }
+    return rc;
+}
+
+int xtx_sqlscan_plan(xtx_sqlscan *sc)
+{
+    int i, j, k, ok = 0;
+    int nsets = 0, ntop = 0, nall = 0, nue = 0;
+    int **sets = NULL, *nset = NULL, *top = NULL, *all = NULL, *items = NULL, *taken = NULL;
+    int **tops = NULL, *ntops = NULL;
+    double ctop = 0;
+    if (sc->planned) return sc->nst;
+    scan_clear_plan(sc);
+    if (sc->ni == 0) { sc->planned = 1; return 0; }
+    sc->istmt = (int *) calloc((size_t) sc->ni, sizeof(int));
+    sc->icol = (int *) calloc((size_t) sc->ni, sizeof(int));
+    sc->iowner = (int *) calloc((size_t) sc->ni, sizeof(int));
+    sets = (int **) malloc((size_t) sc->ni * sizeof(int *));
+    nset = (int *) malloc((size_t) sc->ni * sizeof(int));
+    top = (int *) malloc((size_t) sc->ni * sizeof(int));
+    items = (int *) malloc((size_t) sc->ni * sizeof(int));
+    taken = (int *) calloc((size_t) sc->ni, sizeof(int));
+    tops = (int **) malloc((size_t) sc->ni * sizeof(int *));
+    ntops = (int *) malloc((size_t) sc->ni * sizeof(int));
+    sc->st = (sqlstmt *) calloc((size_t) sc->ni, sizeof(sqlstmt));
+    {
+	int tot = 0;
+	for (i = 0; i < sc->ni; i++) tot += sc->nU[i];
+	all = (int *) malloc((size_t) (tot > 0 ? tot : 1) * sizeof(int));
+	if (all) {
+	    int m = 0;
+	    for (i = 0; i < sc->ni; i++) for (k = 0; k < sc->nU[i]; k++) all[m++] = sc->U[i][k];
+	    qsort(all, (size_t) m, sizeof(int), cmp_int);
+	    for (k = 0; k < m; k++) if (k == 0 || all[k] != all[nall - 1]) all[nall++] = all[k];
+	}
+    }
+    if (!sc->istmt || !sc->icol || !sc->iowner || !sets || !nset || !top || !items || !taken || !tops || !ntops ||
+	!sc->st || !all)
+	goto done;
+    /* the distinct sets of the items, in order of first use */
+    for (i = 0; i < sc->ni; i++) {
+	for (j = 0; j < nsets; j++)
+	    if (nset[j] == sc->nU[i] && memcmp(sets[j], sc->U[i], (size_t) nset[j] * sizeof(int)) == 0) break;
+	if (j == nsets) { sets[nsets] = sc->U[i]; nset[nsets++] = sc->nU[i]; }
+    }
+    /* the largest: those not within a larger one */
+    for (j = 0; j < nsets; j++) {
+	int inside = 0;
+	for (k = 0; k < nsets; k++)
+	    if (nset[k] > nset[j] && within(nset[j], sets[j], nset[k], sets[k])) { inside = 1; break; }
+	if (!inside) top[ntop++] = j;
+    }
+    for (j = 0; j < ntop; j++) { tops[j] = sets[top[j]]; ntops[j] = nset[top[j]]; ctop += cells_of(sc, ntops[j], tops[j]); }
+    /* one set of all the factors, when that has no more cells than those sets together */
+    if (ntop > 1 && cells_of(sc, nall, all) <= ctop) {
+	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = cells_of(sc, nall, all);
+    }
+    for (i = 0; i < sc->ni; i++) {
+	for (j = 0; j < i && strcmp(sc->e[j], sc->e[i]) != 0; j++) ;
+	if (j == i) nue++;
+    }
+    /* (a trial with a limit has one set; GROUPING() is read as an integer) */
+    if (ctop * (double) nue <= (sc->nby ? 256.0 : 8388608.0) && nall <= 30 && (sc->limit < 0 || ntop == 1)) {
+	for (i = 0; i < sc->ni; i++) { items[i] = i; sc->istmt[i] = 0; }
+	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops)) goto done;
+	sc->nst = 1;
+    } else {
+	/* each distinct set by itself, one statement each */
+	for (i = 0; i < sc->ni; i++) {
+	    int m = 0;
+	    if (taken[i]) continue;
+	    for (j = i; j < sc->ni; j++)
+		if (!taken[j] && sc->nU[j] == sc->nU[i] && memcmp(sc->U[j], sc->U[i], (size_t) sc->nU[i] * sizeof(int)) == 0) {
+		    taken[j] = 1; items[m++] = j; sc->istmt[j] = sc->nst;
+		}
+	    {
+		const int *one = sc->U[i];
+		int none = sc->nU[i];
+		if (!make_statement(sc, &sc->st[sc->nst], m, items, 1, &one, &none)) goto done;
+	    }
+	    sc->nst++;
+	}
+    }
+    ok = 1;
+done:
+    free(sets); free(nset); free(top); free(items); free(taken); free(tops); free(ntops); free(all);
+    if (!ok) { scan_clear_plan(sc); return -1; }
+    sc->planned = 1;
+    return sc->nst;
+}
+
+const char *xtx_sqlscan_sql(xtx_sqlscan *sc, int k) { return sc->st[k].sql; }
+int xtx_sqlscan_nmask(xtx_sqlscan *sc, int k) { return sc->st[k].nmask; }
+const int *xtx_sqlscan_mask(xtx_sqlscan *sc, int k) { return sc->st[k].mask; }
+
+void xtx_sqlscan_item(xtx_sqlscan *sc, int id, int *stmt, int *col, int *owner)
+{
+    *stmt = sc->istmt[id - 1]; *col = sc->icol[id - 1]; *owner = sc->iowner[id - 1];
+}
+
+const char *xtx_sqlscan_base(const xtx_sqlscan *sc) { return sc->base; }
+int xtx_sqlscan_nitems(const xtx_sqlscan *sc) { return sc->ni; }
+int xtx_sqlscan_set(const xtx_sqlscan *sc, int id, const int **U) { *U = sc->U[id - 1]; return sc->nU[id - 1]; }
+
+void xtx_sqlscan_role(const xtx_sqlscan *sc, int id, int *role, int *a, int *b)
+{
+    *role = sc->role[id - 1]; *a = sc->ra[id - 1]; *b = sc->rb[id - 1];
+}
+
+/* ------------------------------------------------------------------------
+   Requests
+   ------------------------------------------------------------------------ */
+/* The cells of a compressed scan: the factors of the parts that have columns, sorted, and their numeric columns
+   in order of first use.  Returns 0, or -1 when memory runs out. */
+int xtx_sql_cells(const xtx_sql *gc, int *nS, const int **S, int *nby, const char *const **by)
+{
+    xtx_sql *g = (xtx_sql *) gc;    /* (a cache) */
+    if (!g->cells_done) {
+	int t, k, j, tot = 0, nb = 0;
+	for (t = 0; t < g->npart; t++) if (g->part[t].ncols > 0) tot += g->part[t].nS + g->part[t].nM;
+	g->cS = (int *) malloc((size_t) (tot > 0 ? tot : 1) * sizeof(int));
+	g->cby = (char **) calloc((size_t) (tot > 0 ? tot : 1), sizeof(char *));
+	if (!g->cS || !g->cby) return -1;
+	for (t = 0; t < g->npart; t++) {
+	    const sqlpart *p = &g->part[t];
+	    if (p->ncols <= 0) continue;
+	    for (k = 0; k < p->nS; k++) g->cS[g->ncS++] = p->S[k];
+	    for (k = 0; k < p->nM; k++) {
+		for (j = 0; j < nb && strcmp(g->cby[j], p->M[k]) != 0; j++) ;
+		if (j == nb) {
+		    if (!(g->cby[nb] = dupstr(p->M[k]))) return -1;
+		    g->ncby = ++nb;
+		}
+	    }
+	}
+	qsort(g->cS, (size_t) g->ncS, sizeof(int), cmp_int);
+	for (k = 0, j = 0; k < g->ncS; k++) if (k == 0 || g->cS[k] != g->cS[j - 1]) g->cS[j++] = g->cS[k];
+	g->ncS = j;
+	g->ncby = nb;
+	g->cells_done = 1;
+    }
+    *nS = g->ncS; *S = g->cS; *nby = g->ncby; *by = (const char *const *) g->cby;
+    return 0;
+}
+
+static xtx_sqlscan *scan_for(const xtx_sql *g, const char *base, int nby, const char *const *by, double limit)
+{
+    int *cells = (int *) malloc((size_t) (g->nvar > 0 ? g->nvar : 1) * sizeof(int));
+    xtx_sqlscan *sc;
+    int j;
+    if (!cells) return NULL;
+    for (j = 0; j < g->nvar; j++) cells[j] = g->var[j].nlevels > 1 ? g->var[j].nlevels : 1;
+    sc = xtx_sqlscan_new(base, g->nvar, cells, nby, by, limit, g->n);
+    free(cells);
+    return sc;
+}
+
+/* An item of the scan with the role the client reads it by.  `expr` is the caller's (scratch). */
+static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int agg, int role, int a, int b)
+{
+    int id = expr ? xtx_sqlscan_add(sc, nU, U, expr, agg) : 0;
+    if (id) { sc->role[id - 1] = role; sc->ra[id - 1] = a; sc->rb[id - 1] = b; }
+    return id;
+}
+#define ADD(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, 1, role, a, b)) goto fail; } while (0)
+
+/* The sum of a product with response y: the weights, or with response weights `wy` those only. */
+static char *yprod(int nM, const char *const *M, const char *y, int hasw, int haswy)
+{
+    const char *ys[2];
+    ys[0] = y; ys[1] = "__xtx_wy";
+    return haswy ? xtx_sql_prod(nM, M, 2, ys, 0) : xtx_sql_prod(nM, M, 1, ys, hasw);
+}
+
+xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q)
+{
+    xtx_sqlscan *sc = NULL;
+    const char **names = NULL, **exprs = NULL, *by = NULL;
+    const char *const *cby = NULL;
+    char **ye = NULL;
+    const int *S0 = NULL;
+    int nS0 = 0, nby = 0, nx = 0, K = q->nys, hasw = q->w != NULL, hasy = q->wy != NULL;
+    int compressed = q->cap >= 0, k, l, s, t, *live = NULL, nlive = 0, i, j;
+    const char *wf = hasw ? " * __xtx_w" : "";
+    void *mark = xtx_mark();
+    (void) by;
+    live = (int *) malloc((size_t) (g->npart > 0 ? g->npart : 1) * sizeof(int));
+    names = (const char **) malloc((size_t) (K + 2) * sizeof(char *));
+    exprs = (const char **) malloc((size_t) (K + 2) * sizeof(char *));
+    ye = (char **) calloc((size_t) (K > 0 ? K : 1), sizeof(char *));
+    if (!live || !names || !exprs || !ye) goto fail;
+    for (t = 0; t < g->npart; t++) if (g->part[t].ncols > 0) live[nlive++] = t;
+    if (compressed && xtx_sql_cells(g, &nS0, &S0, &nby, &cby) < 0) goto fail;
+    for (k = 0; k < K; k++) {
+	char nm[32];
+	snprintf(nm, sizeof nm, "__xtx_y%d", k + 1);
+	if (!(ye[k] = dupstr(nm))) goto fail;
+	names[nx] = ye[k]; exprs[nx++] = q->ys[k];
+    }
+    if (hasw) { names[nx] = "__xtx_w"; exprs[nx++] = q->w; }
+    if (hasy) { names[nx] = "__xtx_wy"; exprs[nx++] = q->wy; }
+    {
+	char *base = xtx_sql_base(g, nx, names, exprs, NULL);
+	if (!base) goto fail;
+	sc = scan_for(g, base, nby, cby, compressed ? q->cap : -1.0);
+	if (!sc) goto fail;
+    }
+    /* (compressed, every sum is within the cells S0; else those of the whole table) */
+    {
+	char buf[96];
+	ADD(nS0, S0, "1", XTX_SQL_ROLE_N, 0, 0);
+	snprintf(buf, sizeof buf, "CAST(1 AS DOUBLE)%s", wf);
+	ADD(nS0, S0, buf, XTX_SQL_ROLE_SW, 0, 0);
+	if (hasw) ADD(nS0, S0, xtx_sql_missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
+	for (k = 0; k < K; k++) ADD(nS0, S0, xtx_sql_missing(ye[k]), XTX_SQL_ROLE_NAY, k + 1, 0);
+	if (q->sum_y && K) ADD(nS0, S0, yprod(0, NULL, ye[0], hasw, hasy), XTX_SQL_ROLE_SY, 0, 0);
+	if (compressed) {
+	    /* the cells' sums of the weighted responses */
+	    for (k = 0; k < K; k++) ADD(nS0, S0, yprod(0, NULL, ye[k], hasw, hasy), XTX_SQL_ROLE_CY, k + 1, 0);
+	} else {
+	    if (q->gram)
+		for (i = 0; i < nlive; i++)
+		    for (j = 0; j <= i; j++) {
+			const sqlpart *ps = &g->part[live[j]], *pt = &g->part[live[i]];
+			int nU = ps->nS + pt->nS, nM = ps->nM + pt->nM;
+			int *U = (int *) malloc((size_t) (nU > 0 ? nU : 1) * sizeof(int));
+			const char **M = (const char **) malloc((size_t) (nM > 0 ? nM : 1) * sizeof(char *));
+			int ok = U && M;
+			if (ok) {
+			    for (s = 0; s < ps->nS; s++) U[s] = ps->S[s];
+			    for (s = 0; s < pt->nS; s++) U[ps->nS + s] = pt->S[s];
+			    for (s = 0; s < ps->nM; s++) M[s] = ps->M[s];
+			    for (s = 0; s < pt->nM; s++) M[ps->nM + s] = pt->M[s];
+			    ok = add_role(sc, nU, U, xtx_sql_prod(nM, M, 0, NULL, hasw), 1, XTX_SQL_ROLE_GRAM, live[j] + 1, live[i] + 1);
+			}
+			free(U); free(M);
+			if (!ok) goto fail;
+		    }
+	    for (i = 0; i < nlive; i++)
+		for (k = 0; k < K; k++) {
+		    const sqlpart *pt = &g->part[live[i]];
+		    ADD(pt->nS, pt->S, yprod(pt->nM, (const char *const *) pt->M, ye[k], hasw, hasy), XTX_SQL_ROLE_XTY, live[i] + 1, k + 1);
+		}
+	}
+	if (!hasy) {
+	    for (k = 0; k < K; k++)
+		for (l = 0; l <= k; l++) {
+		    char buf2[160];
+		    snprintf(buf2, sizeof buf2, "%s * %s%s", ye[l], ye[k], wf);
+		    ADD(nS0, S0, buf2, XTX_SQL_ROLE_YTY, k + 1, l + 1);
+		}
+	}
+    }
+    xtx_release(mark);
+    free(live); free(names); free(exprs); free_strs(ye, K);
+    return sc;
+fail:
+    xtx_release(mark);
+    free(live); free(names); free(exprs); free_strs(ye, K);
+    xtx_sqlscan_free(sc);
+    return NULL;
+}
+
+xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const char *w, double cap)
+{
+    xtx_sqlscan *sc = NULL;
+    const char *names[2], *exprs[2], **by = NULL;
+    const char *const *cby = NULL;
+    int asis[2], nx = 0, hasw = w != NULL, grouped = group != NULL, compressed = cap >= 0;
+    int nS0 = 0, nc = 0, nby, t, k;
+    const int *S0 = NULL;
+    void *mark = xtx_mark();
+    if (compressed && xtx_sql_cells(g, &nS0, &S0, &nc, &cby) < 0) goto fail;
+    if (grouped) { names[nx] = "__xtx_g"; exprs[nx] = group; asis[nx++] = 1; }
+    if (hasw) { names[nx] = "__xtx_w"; exprs[nx] = w; asis[nx++] = 0; }
+    nby = nc + (grouped ? 1 : 0);
+    by = (const char **) malloc((size_t) (nby > 0 ? nby : 1) * sizeof(char *));
+    if (!by) goto fail;
+    if (grouped) by[0] = "__xtx_g";
+    for (k = 0; k < nc; k++) by[(grouped ? 1 : 0) + k] = cby[k];
+    {
+	char *base = xtx_sql_base(g, nx, names, exprs, asis);
+	if (!base) goto fail;
+	sc = scan_for(g, base, nby, (const char *const *) by, compressed ? cap : -1.0);
+	if (!sc) goto fail;
+    }
+    ADD(nS0, S0, "1", XTX_SQL_ROLE_N, 0, 0);
+    if (hasw) ADD(nS0, S0, xtx_sql_missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
+    if (!compressed) {
+	for (t = 0; t < g->npart; t++) {
+	    const sqlpart *p = &g->part[t];
+	    if (p->ncols > 0)
+		ADD(p->nS, p->S, xtx_sql_prod(p->nM, (const char *const *) p->M, 0, NULL, hasw), XTX_SQL_ROLE_TERM, t + 1, 0);
+	}
+    } else {
+	/* (compressed: the cells' sums of the weights) */
+	ADD(nS0, S0, xtx_sql_prod(0, NULL, 0, NULL, hasw), XTX_SQL_ROLE_TERM, 0, 0);
+    }
+    xtx_release(mark);
+    free(by);
+    return sc;
+fail:
+    xtx_release(mark);
+    free(by);
+    xtx_sqlscan_free(sc);
+    return NULL;
+}

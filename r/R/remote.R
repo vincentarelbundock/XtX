@@ -153,8 +153,6 @@ xtx_col_type <- function(x) {
     "other"
 }
 
-xtx_qi <- function(D, x) as.character(DBI::dbQuoteIdentifier(xtx_con(D), x))
-
 ## Run a query (with the option xtx.remote_debug, print it; with the option
 ## xtx.sql_log, record it).
 xtx_query <- function(D, sql) {
