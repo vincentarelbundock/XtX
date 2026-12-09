@@ -41,3 +41,15 @@ expect_identical(XtX:::finite_rows(D), ref(D))
 design_threads(old)
 
 expect_error(XtX:::finite_rows(matrix(1)), "xtx_matrix")
+
+# the core's row kernel with a non-finite coefficient: zero entries meet it
+# (0 * Inf is NaN) as in the dense product
+d3 <- data.frame(x = c(1, Inf, 2, 3), f = factor(c("u", "v", "u", "v")))
+D3 <- design_matrix(~ x * f, d3)
+M3 <- as.matrix(D3)
+for (b in list(c(1, 2, Inf, 4), c(1, NA, 3, 4), c(1, 2, 3, 4))) {
+    J3 <- XtX:::as_jac(D3)
+    o <- .Call(XtX:::C_xtx_jac_mult, XtX:::jac_args(J3)[[1]], XtX:::jac_args(J3)[[2]], XtX:::jac_args(J3)[[3]],
+               NULL, NULL, NULL, matrix(b, ncol = 1), NULL, 1L)
+    expect_equal(drop(o), drop(unname(M3) %*% b))
+}

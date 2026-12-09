@@ -931,6 +931,101 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
     return PyBool_FromLong(ok);
 }
 
+/* The row-entry kernels (xtx_rows_*), for designs the structured kernels
+   decline: the entries of each row in formulaic's order of products, a
+   missing code as NaN.  One entry point, rows(op, ...): op 0 X B, 1 X' W
+   (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
+   each row's entries are finite. */
+typedef struct {
+    const sctx *S;
+    int op, K, G, T;
+    const double *A;
+    const int *grp;
+    void *out;
+} rows_op_job;
+
+static void do_rows_op(void *v)
+{
+    rows_op_job *a = v;
+    xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+    xtx_jrows J;
+    xtx_jrows_init(&J, R, NULL, 0, NULL, NULL, 0);
+    switch (a->op) {
+    case 0: xtx_rows_mult(&J, NULL, a->S->n, a->A, a->K, a->T, (double *) a->out); break;
+    case 1: xtx_rows_crossprod(&J, NULL, a->S->n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
+    case 2: xtx_rows_gram(&J, NULL, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
+    case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
+    default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
+    }
+}
+
+static PyObject *py_rows(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int op, p, nthreads, G;
+    PyObject *terms, *A_o, *grp_o, *out = NULL;
+    PyArrayObject *A = NULL, *grp = NULL;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "iniOOOii", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads)) return NULL;
+    if (op < 0 || op > 4) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    if (design_build(&D, n, p, terms) < 0) goto fail;
+    int K = 1;
+    npy_intp dims[2] = {0, 0};
+    int nd = 2, type = NPY_FLOAT64;
+    if (op == 0 || op == 1) {
+	A = as_array(A_o, NPY_FLOAT64, 1, 1);
+	if (!A) goto fail;
+	K = PyArray_NDIM(A) == 2 ? (int) PyArray_DIM(A, 1) : 1;
+	if (op == 0 && PyArray_DIM(A, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row per column of the design"); goto fail; }
+	if (op == 1 && PyArray_DIM(A, 0) != n) { PyErr_SetString(PyExc_ValueError, "one row per row of the design"); goto fail; }
+	if (op == 0) { dims[0] = n; dims[1] = K; }
+	else {
+	    if (grp_o != Py_None) {
+		grp = as_array(grp_o, NPY_INT32, 0, 1);
+		if (!grp) goto fail;
+		if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
+	    } else G = 1;
+	    dims[0] = p; dims[1] = (npy_intp) K * G;
+	}
+    } else if (op == 2) {
+	if (A_o != Py_None) {
+	    A = as_array(A_o, NPY_FLOAT64, 0, 1);
+	    if (!A) goto fail;
+	    if (PyArray_SIZE(A) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
+	}
+	dims[0] = p; dims[1] = p;
+    } else if (op == 3) {
+	A = as_array(A_o, NPY_FLOAT64, 1, 2);
+	if (!A) goto fail;
+	if (PyArray_NDIM(A) != 2 || PyArray_DIM(A, 0) != p || PyArray_DIM(A, 1) != p) {
+	    PyErr_SetString(PyExc_ValueError, "V must be p x p");
+	    goto fail;
+	}
+	nd = 1; dims[0] = n;
+    } else {
+	nd = 1; dims[0] = n; type = NPY_INT32;
+    }
+    out = PyArray_EMPTY(nd, dims, type, 1);
+    if (!out) goto fail;
+    {
+	rows_op_job job = {&D.S, op, K, G, threads_of(nthreads),
+			   A ? (const double *) PyArray_DATA(A) : NULL,
+			   grp ? (const int *) PyArray_DATA(grp) : NULL,
+			   PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_rows_op, &job) < 0) goto fail;
+    }
+    Py_XDECREF(A);
+    Py_XDECREF(grp);
+    design_free(&D);
+    return out;
+fail:
+    Py_XDECREF(A);
+    Py_XDECREF(grp);
+    Py_XDECREF(out);
+    design_free(&D);
+    return NULL;
+}
+
 static PyObject *py_max_threads(PyObject *self, PyObject *args)
 {
 #ifdef _OPENMP
@@ -956,6 +1051,7 @@ static PyMethodDef methods[] = {
     {"selection", py_selection, METH_VARARGS, "A contrast as a selection, or None."},
     {"selection_mode", py_selection_mode, METH_VARARGS, "A mode contracted with a selection."},
     /* xrtg */
+    {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     /* a2yq */
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},

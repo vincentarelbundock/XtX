@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from . import _core, _ops
+from . import _core, _ops, _rows
 from . import _formulaic as F
 
 _THREADS: list[int | float | None] = [None]
@@ -265,6 +265,8 @@ class Design:
             raise ValueError(f"matmul: the design has {self.p} columns, the operand {b.shape[0]} rows.")
         if self.structured and np.all(np.isfinite(b)):
             out = _ops.mult(self, np.asfortranarray(b))
+        elif self._structure is not None:
+            out = _rows.mult(self, b)
         else:
             out = np.empty((self.n, b.shape[1]))
             for i0, i1, X in _ops.dense_chunks(self):
@@ -288,6 +290,8 @@ class Design:
         w = _as_weights(w, self.n)
         if self.structured and (w is None or _core.all_finite(w)):
             return _ops.gram(self, w)
+        if self._structure is not None:
+            return _rows.gram(self, w)
         G = np.zeros((self.p, self.p))
         for i0, i1, X in _ops.dense_chunks(self):
             G += X.T @ (X if w is None else X * w[i0:i1, None])
@@ -301,6 +305,8 @@ class Design:
         if w is None:
             if self.structured:
                 return _ops.xty(self, None)[:, 0]
+            if self._structure is not None:
+                return _rows.crossprod(self, np.ones((self.n, 1)))[:, 0]
             out = np.zeros(self.p)
             for _, _, X in _ops.dense_chunks(self):
                 out += X.sum(axis=0)
@@ -348,6 +354,8 @@ class Transposed:
         y, vec = _as_float_matrix(Y, D.n, "Y")
         if D.structured and _core.all_finite(y):
             out = _ops.xty(D, y)
+        elif D._structure is not None:
+            out = _rows.crossprod(D, y)
         else:
             out = np.zeros((D.p, y.shape[1]))
             for i0, i1, X in _ops.dense_chunks(D):
@@ -454,6 +462,8 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
         out = _ops.quad(x, V)
         if out is not None:
             return out
+    if x._structure is not None:
+        return _rows.quad(x, V)
     out = np.empty(x.n)
     for i0, i1, X in _ops.dense_chunks(x):
         out[i0:i1] = np.sum((X @ V) * X, axis=1)
@@ -475,6 +485,13 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     w = _as_weights(w, x.n)
     if x.structured and _core.all_finite(zc) and (w is None or _core.all_finite(w)):
         G = _ops.gram(x, w, zc)
+    elif x._structure is not None:
+        z = zc[:, 0]
+        wz = z if w is None else w * z
+        G = np.empty((x.p + 1, x.p + 1))
+        G[:x.p, :x.p] = _rows.gram(x, w)
+        G[:x.p, x.p] = G[x.p, :x.p] = _rows.crossprod(x, wz.reshape(-1, 1))[:, 0]
+        G[x.p, x.p] = np.dot(wz, z)
     else:
         G = np.zeros((x.p + 1, x.p + 1))
         for i0, i1, X in _ops.dense_chunks(x):
@@ -534,6 +551,9 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
     codes = np.ascontiguousarray(codes.astype(np.int32) + 1)
     if x.structured and (wv is None or _core.all_finite(wv)):
         S = _ops.gsum(x, codes, G, wv)
+    elif x._structure is not None:
+        W = np.ones((x.n, 1)) if wv is None else wv.reshape(-1, 1)
+        S = _rows.crossprod(x, W, codes, G).T
     else:
         S = np.zeros((G, x.p))
         for i0, i1, X in _ops.dense_chunks(x):
@@ -557,26 +577,7 @@ def design_finite(x: Design) -> bool:
     if x.structured:
         return True
     if x._structure is not None:
-        bound = 0.0
-        ok = True
-        for t in x._structure.terms:
-            b = 1.0
-            for c in t.components:
-                if c.kind == "f":
-                    if np.any(c.codes < 1) or not np.all(np.isfinite(c.contrast)):
-                        ok = False
-                        break
-                    b *= float(np.max(np.abs(c.contrast))) if c.contrast.size else 0.0
-                else:
-                    if not _core.all_finite(c.values):
-                        ok = False
-                        break
-                    b *= float(np.max(np.abs(c.values))) if c.values.size else 0.0
-            if not ok:
-                break
-            bound += b
-        if ok and math.isfinite(bound) and bound <= 1e300:
-            return True
+        return bool(np.all(_rows.finite(x)))
     for _, _, X in _ops.dense_chunks(x):
         if not np.all(np.isfinite(X)):
             return False

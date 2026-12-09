@@ -18,5 +18,5 @@ py.extension_module('_core',
   subdir: 'XtX')
 
 py.install_sources(
-  ['src/XtX/__init__.py', 'src/XtX/_design.py', 'src/XtX/_formulaic.py', 'src/XtX/_ops.py'],
+  ['src/XtX/__init__.py', 'src/XtX/_design.py', 'src/XtX/_formulaic.py', 'src/XtX/_ops.py', 'src/XtX/_rows.py'],
   subdir: 'XtX')
