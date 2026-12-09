@@ -78,7 +78,6 @@ SEXP xtx_fe_recode(SEXP, SEXP);
 SEXP xtx_fe_nested(SEXP, SEXP, SEXP);
 SEXP xtx_codes_valid(SEXP, SEXP, SEXP);
 SEXP xtx_fe_code_pair(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_gsum_contract(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_lookup(SEXP, SEXP);
 /* a2yq */
 /* fused.c */

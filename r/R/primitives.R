@@ -1567,11 +1567,11 @@ xtx_gsums_memory <- function(D, w, groups, extra = NULL, pairs = list()) {
             pr <- pairs[[which(dense)[q]]]
             ct[[which(dense)[q]]] <- xtx_ct_matrix(M[[length(groups) + q]], G[pr[2L]], G[pr[1L]])
         }
-        T <- xtx_gsum_map(D)
-        q <- nrow(T)
+        ## the rows of the cells before the K extra columns
+        q <- nrow(M[[1L]]) - (if (is.null(Y)) 0L else NCOL(Y))
         gs <- lapply(seq_along(groups), function(k) {
             m <- M[[k]]
-            list(S = .Call(C_xtx_gsum_contract, m, T@p, T@i, T@x), n = m[1L, ],
+            list(S = .Call(C_xtx_contract_gsum, D$setup, D$vars, m), n = m[1L, ],
                  extra = if (is.null(Y)) NULL else t(m[q + seq_len(NCOL(Y)), , drop = FALSE]))
         })
         return(list(gs = gs, ct = ct))
@@ -1587,57 +1587,6 @@ xtx_gsums_memory <- function(D, w, groups, extra = NULL, pairs = list()) {
         list(S = S, n = ns[, 1L], extra = if (!is.null(Y)) ns[, -1L, drop = FALSE])
     })
     list(gs = gs, ct = ct)
-}
-
-## The contraction of the cells of xtx_fe_struct_gsum() (its first rows: the
-## sum of the weights, then each term's moments by level and numeric
-## product) to the columns of the design, a sparse Q x p matrix T: the
-## sums of the columns within a group are t(M) T. Term t contributes its
-## contrasts, C_t = C_m x ... x C_1 (the first factor fastest), once per
-## numeric product u, from rows q_t + F + L_t u to columns cols[u, ]. It
-## depends on the set-up only, so it is cached with the term descriptions.
-xtx_gsum_map <- function(D) {
-    cache <- attr(D$setup, "xtx_shared")
-    if (is.null(cache)) cache <- D$cache
-    if (!is.null(cache) && !is.null(cache$gsum_map)) return(cache$gsum_map)
-    info <- xtx_struct_info(D)
-    icpt <- isTRUE(D$setup$intercept > 0L)
-    ii <- jj <- xx <- list()
-    q <- 1L
-    for (t in seq_along(info)) {
-        Tt <- info[[t]]
-        if (t == 1L && icpt) {
-            ii[[t]] <- 1L
-            jj[[t]] <- Tt$cols[1L, 1L]
-            xx[[t]] <- 1
-            next
-        }
-        if (Tt$nf == 0L) {
-            ## a term without factors: C_t is the 1 x 1 matrix 1 (no
-            ## conversion to a sparse matrix, which costs more than the rest
-            ## of the map on designs of many numeric variables)
-            f <- 0L
-            kk <- 1L
-            cx <- 1
-        } else {
-            Ct <- Reduce(function(a, b) Matrix::kronecker(b, a),
-                         lapply(Tt$fcm, function(cm) methods::as(cm, "CsparseMatrix")))
-            ## (general, with every entry stored: no unit diagonal)
-            Ct <- methods::as(methods::as(methods::as(Ct, "CsparseMatrix"), "generalMatrix"), "TsparseMatrix")
-            keep <- Ct@x != 0
-            f <- Ct@i[keep]
-            kk <- Ct@j[keep] + 1L
-            cx <- as.double(Ct@x[keep])
-        }
-        u <- rep(seq_len(Tt$ns) - 1L, each = length(f))
-        ii[[t]] <- q + 1L + rep(f, Tt$ns) + Tt$L * u
-        jj[[t]] <- Tt$cols[cbind(u + 1L, rep(kk, Tt$ns))]
-        xx[[t]] <- rep(cx, Tt$ns)
-        q <- q + Tt$L * Tt$ns
-    }
-    T <- Matrix::sparseMatrix(i = unlist(ii), j = unlist(jj), x = unlist(xx), dims = c(q, ncol(D)))
-    if (!is.null(cache)) cache$gsum_map <- T
-    T
 }
 
 ## The sums of a fit with fixed effects (absorb.R of xtx.fit): the grouped sums of

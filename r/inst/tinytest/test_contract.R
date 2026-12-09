@@ -35,14 +35,12 @@ for (contr in c("contr.treatment", "contr.sum", "contr.helmert")) {
         ## diag(X V X'), V not symmetric; NULL beyond the cap (a negative one: always)
         expect_true(close_rel(XtX:::xtx_struct_quad(st, V), rowSums((X %*% V) * X)))
         expect_null(XtX:::xtx_struct_quad(st, V, cap = -1))
-        ## grouped sums, unweighted and weighted, against the old contraction
+        ## grouped sums, unweighted and weighted
         for (ww in list(NULL, w)) {
             M <- .Call(XtX:::C_xtx_fe_struct_gsum, st$setup, st$vars, ww, list(g), 7L, NULL, TRUE, NULL, 1L)[[1L]]
             S <- .Call(XtX:::C_xtx_contract_gsum, st$setup, st$vars, M)
             Xw <- if (is.null(ww)) X else ww * X
             expect_true(close_rel(S, unname(rowsum(Xw, g))))
-            T <- XtX:::xtx_gsum_map(st)
-            expect_identical(S, .Call(XtX:::C_xtx_gsum_contract, M, T@p, T@i, T@x))
         }
     }
     options(oc)
