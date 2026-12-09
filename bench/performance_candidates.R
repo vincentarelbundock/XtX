@@ -19,7 +19,7 @@ measure <- function(label, run) {
 n <- 100000L
 D <- design_matrix(~ x, data.frame(x = rnorm(n)))
 g <- sample(c(1L, 20000001L), n, TRUE)
-measure("colSums, two widely spaced integer IDs", function() colSums(D, group = g))
+measure("colSums, two widely spaced integer IDs", function() design_statistic(D, "sum", by = g))
 
 d <- data.frame(x = rnorm(50000), f = factor(sample.int(200L, 50000, TRUE)))
 D <- design_matrix(~ x + f, d)

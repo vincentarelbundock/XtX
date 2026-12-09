@@ -115,8 +115,8 @@ toc()
 Sums by group run in DuckDB too, and only the result comes back:
 
 ```r
-tic("group_sums() by year")
-group_sums(D, "year")
+tic("design_statistic() by year")
+design_statistic(D, "sum", by = "year")
 toc()
 ```
 

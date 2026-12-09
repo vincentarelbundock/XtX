@@ -37,7 +37,7 @@ ms <- function(x) {
 models <- c("Numeric and factors", "Numeric only")
 # The model with factors: each results file has base R, then xtx
 ops <- c(construction = "model.matrix()", matmul = "%*%", crossprod_w = "crossprod(D, w)",
-         crossprod = "crossprod(D)", colsums = "group_sums(w * D, g)", quadratic = "quadratic_diagonal()")
+         crossprod = "crossprod(D)", colsums = 'design_statistic(w * D, "sum", by = g)', quadratic = "quadratic_diagonal()")
 fac <- do.call(rbind, lapply(names(ops), function(f) {
     r <- read.csv(file.path("benchmarks", "results", paste0(f, ".csv")), colClasses = "character")
     data.frame(model = models[1], operation = ops[[f]], ms = ms(r$median),
@@ -106,7 +106,7 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
 #calepin.setup(fenced-chunks: false)
 ```r
 collapse::fmean(X, g)            # collapse on the dense matrix
-group_means(D, g)                # xtx on the design matrix
+design_statistic(D, "mean", by = g) # xtx on the design matrix
 ```
 #calepin.setup(fenced-chunks: true)
 

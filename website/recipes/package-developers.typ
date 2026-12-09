@@ -50,7 +50,7 @@ ols_cluster <- function(D, cl) {
     XtX <- crossprod(D)
     b <- drop(solve(XtX, crossprod(D, y)))
     e <- y - drop(D %*% b)                  # a column
-    S <- group_sums(e * D, cl)         # G x p cluster scores
+    S <- design_statistic(e * D, "sum", by = cl) # G x p cluster scores
     G <- nrow(S)
     bread <- solve(XtX)
     V <- G / (G - 1) * bread %*% crossprod(S) %*% bread
@@ -83,7 +83,7 @@ all.equal(unname(fit_db[, "std.error"]), unname(sqrt(diag(V))))
 
 = One-step estimator
 
-One step of iteratively reweighted least squares for Huber's M-estimator, from the least squares fit: the residuals are scaled, the rows with large residuals are downweighted with `col_pmin()`, and a weighted least squares step gives the new coefficients. `col_compute()` stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). `col_sums()` reads several sums in one query.
+One step of iteratively reweighted least squares for Huber's M-estimator, from the least squares fit: the residuals are scaled, the rows with large residuals are downweighted with `col_pmin()`, and a weighted least squares step gives the new coefficients. `col_compute()` stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). `design_statistic(list(...), "sum")` reads several sums in one query.
 
 ```r
 huber_step <- function(D, b, k = 1.345) {
@@ -96,8 +96,8 @@ huber_step <- function(D, b, k = 1.345) {
     list(coef = b1,
          scale = s,
          range = range(e),
-         sums = col_sums(downweighted = u > k, weight = w,
-                         big = col_ifelse(abs(e) > 10, 1, 0)))
+         sums = design_statistic(list(downweighted = u > k, weight = w,
+                         big = col_ifelse(abs(e) > 10, 1, 0)), "sum"))
 }
 
 b0 <- fit_mem[, "estimate"]
@@ -118,15 +118,15 @@ rbind(ols = b0, huber = step_db$coef,
 
 Fixed-effect estimators work from groupings, described in #link("../operations.html#groupings")[Operations].
 
-The within (one-way fixed effect) slope of `y` on `x` demeans both columns by cluster, $tilde(y) = y - "group_lookup"("group_sums"(y, g) \/ n_g, g)$, and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. `g$G` is the number of groups and `g$levels` the key values of each group, in code order.
+The within (one-way fixed effect) slope of `y` on `x` demeans both columns by cluster, $tilde(y) = y - "group_lookup"("design_statistic"(y, "sum", by: g) \/ n_g, g)$, and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. `g$G` is the number of groups and `g$levels` the key values of each group, in code order.
 
 ```r
 within_slope <- function(D, g) {
-    n_g <- group_sums(1, g)[, 1]              # rows per cluster
-    demean <- function(v) v - group_lookup(group_sums(v, g)[, 1] / n_g, g)
+    n_g <- design_statistic(1, "sum", by = g)[, 1] # rows per cluster
+    demean <- function(v) v - group_lookup(design_statistic(v, "sum", by = g)[, 1] / n_g, g)
     yt <- demean(design_column(D, "y"))
     xt <- demean(design_column(D, "x"))
-    col <- col_sums(xy = xt * yt, xx = xt^2)  # one query remotely
+    col <- design_statistic(list(xy = xt * yt, xx = xt^2), "sum") # one query remotely
     col[["xy"]] / col[["xx"]]
 }
 

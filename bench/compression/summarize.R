@@ -57,7 +57,7 @@ print(noquote(m))
 
 cat("\n## The auto decision: does it compress (C) or not (-), by target ratio and kind; cells n = 1e5/1e6/5e6\n")
 for (g in c(FALSE, TRUE)) {
-    cat(if (g) "colSums(group = g): keys + g\n" else "other ops: design keys\n")
+    cat(if (g) "design_statistic(by = g): keys + g\n" else "other ops: design keys\n")
     y <- main[if (g) main$op == "colSums_group" else main$op == "crossprod", ]
     m <- sapply(sort(unique(y$ratio_target)), function(r) sapply(c("factor", "discrete", "wide"), function(k)
         paste(sapply(c(1e5, 1e6, 5e6), function(n) {

@@ -4,5 +4,5 @@
 w <- rnorm(n)
 bench::mark(
     "rowsum(w * X, g)"     = rowsum(w * X, big$f2),
-    "group_sums(w * DX, g)" = group_sums(w * DX, big$f2),
+    'design_statistic(w * DX, "sum", by = g)' = design_statistic(w * DX, big$f2),
     iterations = iters(10), check = close)
