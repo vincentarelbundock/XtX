@@ -1,8 +1,8 @@
-## Public groupings (Kata design.matrix#0ncx): design_groups(), group_sums(),
+## Public groupings (Kata design.matrix#0ncx): design_groups(), design_statistic(),
 ## group_crosstab(), group_lookup() and group_nested(), in memory and on
 ## DuckDB with the same results; multi-key groupings, weights, missing keys,
 ## errors, and a one-way fixed-effect slope (within transformation through
-## group_sums()/group_lookup()) that reproduces lm() with factor dummies on
+## design_statistic()/group_lookup()) that reproduces lm() with factor dummies on
 ## both backends. Only exported functions.
 source("helpers.R")
 library(xtx)
@@ -61,19 +61,19 @@ expect_identical(gl$codes, as.integer(d$flag) + 1L)
 gfa <- design_groups(M, data.frame(f = factor(d$firm, levels = rev(firms))))
 expect_identical(gfa$levels$f, rev(firms))
 
-## group_sums: rowsum() in code order
-expect_true(same(group_sums(d$y, g), rowsum(d$y, d$firm)[firms, 1]))
-expect_identical(dim(group_sums(d$y, g)), c(5L, 1L))
-expect_identical(dimnames(group_sums(d$y, g)), list(as.character(g$levels[[1L]]), NULL))
-expect_true(same(group_sums(1, g), as.vector(table(d$firm)[firms])))
-expect_true(same(group_sums(cbind(d$y, d$x), g), rowsum(cbind(d$y, d$x), d$firm)[firms, ]))
-expect_true(same(group_sums(d[c("y", "x")], g), group_sums(cbind(d$y, d$x), g)))
-expect_true(same(group_sums(list(d$y, d$x), g), group_sums(cbind(d$y, d$x), g)))
-expect_true(same(group_sums("y", g), group_sums(d$y, g)))
-expect_true(same(group_sums(c("y", "x"), g), group_sums(cbind(d$y, d$x), g)))
-expect_true(same(group_sums(d$flag, g), rowsum(as.double(d$flag), d$firm)[firms, 1]))
+## design_statistic by a grouping: rowsum() in code order
+expect_true(same(design_statistic(d$y, "sum", by = g), rowsum(d$y, d$firm)[firms, 1]))
+expect_identical(dim(design_statistic(d$y, "sum", by = g)), c(5L, 1L))
+expect_identical(dimnames(design_statistic(d$y, "sum", by = g)), list(as.character(g$levels[[1L]]), NULL))
+expect_true(same(design_statistic(1, "sum", by = g), as.vector(table(d$firm)[firms])))
+expect_true(same(design_statistic(cbind(d$y, d$x), "sum", by = g), rowsum(cbind(d$y, d$x), d$firm)[firms, ]))
+expect_true(same(design_statistic(d[c("y", "x")], "sum", by = g), design_statistic(cbind(d$y, d$x), "sum", by = g)))
+expect_true(same(design_statistic(list(d$y, d$x), "sum", by = g), design_statistic(cbind(d$y, d$x), "sum", by = g)))
+expect_true(same(design_statistic("y", "sum", by = g), design_statistic(d$y, "sum", by = g)))
+expect_true(same(design_statistic(c("y", "x"), "sum", by = g), design_statistic(cbind(d$y, d$x), "sum", by = g)))
+expect_true(same(design_statistic(d$flag, "sum", by = g), rowsum(as.double(d$flag), d$firm)[firms, 1]))
 ## a missing value: NA for its group only (as rowsum())
-sn <- group_sums(d$yn, g)
+sn <- design_statistic(d$yn, "sum", by = g)
 bad_g <- unique(g$codes[c(1, 7)])
 expect_true(all(is.na(sn[bad_g, 1])))
 expect_true(all(!is.na(sn[-bad_g, 1])))
@@ -90,7 +90,7 @@ dense_group_results <- local({
     vapply(list(c(1e16, -1e16, 1), c(-1e308, 1e308, 1e308)), function(values) {
         X <- matrix(0, n_dense, 1L)
         X[at, 1L] <- values
-        group_sums(as_design(X), codes)[1L, 1L]
+        design_statistic(as_design(X), "sum", by = codes)[1L, 1L]
     }, numeric(1))
 })
 expect_identical(dense_group_results, c(1, 1e308))
@@ -157,26 +157,26 @@ expect_error(design_groups(as.matrix(M), d["firm"]), "must be a design")
 expect_error(design_groups(M, "nope"), "not a variable of the design")
 expect_error(design_groups(M, d$year[-1]), "one per row")
 expect_error(design_groups(M, list(m = matrix(1, n, 2))), "must be a vector")
-expect_error(group_sums(d$y[-1], g), "one value \\(row\\) per row")
-expect_error(group_sums(letters[1:3], g), "not a variable")
-expect_error(group_sums(d$y, list(codes = g$codes, G = 5L)), "made by design_groups")
+expect_error(design_statistic(d$y[-1], "sum", by = g), "one value \\(row\\) per row")
+expect_error(design_statistic(letters[1:3], "sum", by = g), "not a variable")
+expect_error(design_statistic(d$y, "sum", by = list(codes = g$codes, G = 5L)), "made by design_groups")
 expect_error(group_lookup(1:4, g), "one value \\(row\\) per group")
 expect_error(group_lookup("a", g), "numeric")
 expect_error(group_crosstab(g, g2, w = cbind(d$w, d$w)), "one column")
 bad <- g
 bad$codes[1] <- 6L
-expect_error(group_sums(d$y, bad), "within 1..G")
+expect_error(design_statistic(d$y, "sum", by = bad), "within 1..G")
 expect_error(group_lookup(vals, bad), "within 1..G")
 expect_error(group_crosstab(bad, g2), "within 1..G")
 expect_error(group_nested(g2, bad), "within 1..G")
 bad$codes[1] <- NA_integer_
-expect_error(group_sums(d$y, bad), "within 1..G")
+expect_error(design_statistic(d$y, "sum", by = bad), "within 1..G")
 bad <- g
 bad$codes <- as.double(g$codes)
-expect_error(group_sums(d$y, bad), "integer codes")
+expect_error(design_statistic(d$y, "sum", by = bad), "integer codes")
 bad <- g
 bad$G <- 4L
-expect_error(group_sums(d$y, bad), "not a valid grouping")
+expect_error(design_statistic(d$y, "sum", by = bad), "not a valid grouping")
 ## groupings of different designs
 Mh <- design_matrix(fo, d[1:200, ])
 gh <- design_groups(Mh, d[1:200, "firm", drop = FALSE])
@@ -191,14 +191,14 @@ expect_true(same(as.matrix(group_crosstab(g, design_groups(2 * M, d["year"]))), 
 ## one-way fixed effect: the within slope, the same code on both backends
 within_slope <- function(D, g, w = NULL) {
     if (is.null(w)) {
-        n_g <- group_sums(1, g)[, 1]
-        demean <- function(v) v - group_lookup(group_sums(v, g)[, 1] / n_g, g)
+        n_g <- design_statistic(1, "sum", by = g)[, 1]
+        demean <- function(v) v - group_lookup(design_statistic(v, "sum", by = g)[, 1] / n_g, g)
         yt <- demean(design_column(D, "y"))
         xt <- demean(design_column(D, "x"))
         return(sum(as.vector(xt * yt)) / sum(as.vector(xt * xt)))
     }
-    sw <- group_sums(w, g)[, 1]
-    demean <- function(v) v - group_lookup(group_sums(w * v, g)[, 1] / sw, g)
+    sw <- design_statistic(w, "sum", by = g)[, 1]
+    demean <- function(v) v - group_lookup(design_statistic(w * v, "sum", by = g)[, 1] / sw, g)
     yt <- demean(design_column(D, "y"))
     xt <- demean(design_column(D, "x"))
     sum(as.vector(w * xt * yt)) / sum(as.vector(w * xt * xt))
@@ -240,35 +240,35 @@ expect_true(grepl("design_groups: 5 groups of firm", format(gr)[1L], fixed = TRU
 expect_true(grepl("duckdb", format(gr)[1L], fixed = TRUE))
 expect_identical(design_groups(2 * R, "firm")$levels, gr$levels)
 
-## group_sums
-expect_true(same(group_sums("y", gr), group_sums(d$y, g)))
-expect_true(same(group_sums(design_column(R, "y"), gr), group_sums(d$y, g)))
-expect_true(same(group_sums(DBI::SQL("y * 2"), gr), 2 * group_sums(d$y, g)))
-expect_identical(group_sums(1, gr), group_sums(1, g))
-expect_true(same(group_sums(c("y", "x"), gr), group_sums(cbind(d$y, d$x), g)))
-expect_true(same(group_sums(list(design_column(R, "y"), design_column(R, "x")), gr),
-                 group_sums(cbind(d$y, d$x), g)))
-expect_identical(dim(group_sums(c("y", "x"), gr)), c(5L, 2L))
-expect_identical(dimnames(group_sums("y", gr)), list(as.character(gr$levels[[1L]]), "y"))
-expect_true(same(group_sums("yn", gr), group_sums(d$yn, g)))
-expect_true(all(is.na(group_sums("yn", gr)[bad_g, 1])))
+## design_statistic by a grouping
+expect_true(same(design_statistic("y", "sum", by = gr), design_statistic(d$y, "sum", by = g)))
+expect_true(same(design_statistic(design_column(R, "y"), "sum", by = gr), design_statistic(d$y, "sum", by = g)))
+expect_true(same(design_statistic(DBI::SQL("y * 2"), "sum", by = gr), 2 * design_statistic(d$y, "sum", by = g)))
+expect_identical(design_statistic(1, "sum", by = gr), design_statistic(1, "sum", by = g))
+expect_true(same(design_statistic(c("y", "x"), "sum", by = gr), design_statistic(cbind(d$y, d$x), "sum", by = g)))
+expect_true(same(design_statistic(list(design_column(R, "y"), design_column(R, "x")), "sum", by = gr),
+                 design_statistic(cbind(d$y, d$x), "sum", by = g)))
+expect_identical(dim(design_statistic(c("y", "x"), "sum", by = gr)), c(5L, 2L))
+expect_identical(dimnames(design_statistic("y", "sum", by = gr)), list(as.character(gr$levels[[1L]]), "y"))
+expect_true(same(design_statistic("yn", "sum", by = gr), design_statistic(d$yn, "sum", by = g)))
+expect_true(all(is.na(design_statistic("yn", "sum", by = gr)[bad_g, 1])))
 ## the whole design, scaled, by a grouping or a column name; means; a
 ## list of groupings; a grouping of another design
-expect_equal(group_sums(R, gr), group_sums(M, g), tolerance = 1e-10)
-expect_identical(dimnames(group_sums(R, gr)), dimnames(group_sums(M, g)))
-expect_equal(group_sums("w" * R, gr), group_sums(d$w * M, g), tolerance = 1e-10)
-expect_equal(group_means(R, gr), group_means(M, g), tolerance = 1e-10)
+expect_equal(design_statistic(R, "sum", by = gr), design_statistic(M, "sum", by = g), tolerance = 1e-10)
+expect_identical(dimnames(design_statistic(R, "sum", by = gr)), dimnames(design_statistic(M, "sum", by = g)))
+expect_equal(design_statistic("w" * R, "sum", by = gr), design_statistic(d$w * M, "sum", by = g), tolerance = 1e-10)
+expect_equal(design_statistic(R, "mean", by = gr), design_statistic(M, "mean", by = g), tolerance = 1e-10)
 ## (by a column, the groups of rowsum(): sorted in the locale, as a vector)
-expect_equal(group_sums(R, "firm"), group_sums(M, d$firm), tolerance = 1e-10)
-expect_equal(group_means(R, "firm"), group_means(M, d$firm), tolerance = 1e-10)
-expect_equal(group_sums("y", list(gr, gr))[[2L]], group_sums("y", gr), tolerance = 1e-10)
-expect_error(group_sums(M, gr), "same backend")
-expect_error(group_sums(R, 1:3), "column name")
+expect_equal(design_statistic(R, "sum", by = "firm"), design_statistic(M, "sum", by = d$firm), tolerance = 1e-10)
+expect_equal(design_statistic(R, "mean", by = "firm"), design_statistic(M, "mean", by = d$firm), tolerance = 1e-10)
+expect_equal(design_statistic("y", "sum", by = list(gr, gr))[[2L]], design_statistic("y", "sum", by = gr), tolerance = 1e-10)
+expect_error(design_statistic(M, "sum", by = gr), "same backend")
+expect_error(design_statistic(R, "sum", by = 1:3), "column name")
 ## a product of the design (pending), and a column computed first
 b <- c(0.5, -1)
-expect_true(same(group_sums(R %*% b, gr), group_sums(drop(M %*% b), g)))
-expect_true(same(group_sums(col_compute(design_column(R, "y") - R %*% b), gr),
-                 group_sums(d$y - drop(M %*% b), g)))
+expect_true(same(design_statistic(R %*% b, "sum", by = gr), design_statistic(drop(M %*% b), "sum", by = g)))
+expect_true(same(design_statistic(col_compute(design_column(R, "y") - R %*% b), "sum", by = gr),
+                 design_statistic(d$y - drop(M %*% b), "sum", by = g)))
 
 ## group_lookup
 lk <- group_lookup(vals, gr)
@@ -323,11 +323,11 @@ expect_identical(as.integer(by_id(grl$codes)), gl$codes)
 ## its codes on top of the other columns of the use)
 p <- R %*% b
 pv <- as.vector(p)
-expect_true(same(group_sums(p, gr), group_sums(drop(M %*% b), g)))
+expect_true(same(design_statistic(p, "sum", by = gr), design_statistic(drop(M %*% b), "sum", by = g)))
 expect_true(same(as.matrix(group_crosstab(gr, gr2)), as.matrix(ct)))
 mix <- group_lookup(vals, gr) + group_lookup(c(1, 2, 3, 4), gr2) * design_column(R, "x")
 expect_true(same(by_id(mix), vals[g$codes] + c(1, 2, 3, 4)[g2$codes] * d$x))
-expect_true(same(group_sums(mix, grm), group_sums(vals[g$codes] + c(1, 2, 3, 4)[g2$codes] * d$x, gm)))
+expect_true(same(design_statistic(mix, "sum", by = grm), design_statistic(vals[g$codes] + c(1, 2, 3, 4)[g2$codes] * d$x, "sum", by = gm)))
 
 ## the within slope on DuckDB
 expect_equal(within_slope(R, gr), ref1, tolerance = 1e-8)
@@ -347,13 +347,13 @@ expect_error(design_groups(Rn, DBI::SQL("CAST(xk AS DOUBLE)")), "missing values"
 Rk <- Rn[DBI::SQL("firm IS NOT NULL"), ]
 gk <- design_groups(Rk, "firm")
 expect_identical(gk$G, 5L)
-expect_true(same(group_sums(1, gk), as.vector(table(dn$firm[!is.na(dn$firm)])[firms])))
+expect_true(same(design_statistic(1, "sum", by = gk), as.vector(table(dn$firm[!is.na(dn$firm)])[firms])))
 
 ## errors
 expect_error(design_groups(R, d$year), "remote rows have no order")
 expect_error(design_groups(R, "nope"), "nope")
-expect_error(group_sums(d$y, gr), "remote rows have no order")
-expect_error(group_sums(design_column(R, "y"), g), "remote column, and the grouping is in memory")
+expect_error(design_statistic(d$y, "sum", by = gr), "remote rows have no order")
+expect_error(design_statistic(design_column(R, "y"), "sum", by = g), "remote column, and the grouping is in memory")
 expect_error(design_groups(M, design_column(R, "x")), "remote column")
 expect_error(group_crosstab(g, gr), "in memory and the other remote")
 expect_error(group_nested(gr, g), "in memory and the other remote")
@@ -363,9 +363,9 @@ R2 <- design_matrix(fo, con, table = "d")
 gr3 <- design_groups(R2, "year")
 expect_error(group_crosstab(gr, gr3), "different designs")
 expect_error(group_nested(gr3, gr), "different designs")
-expect_error(group_sums(design_column(R2, "y"), gr), "another remote design")
+expect_error(design_statistic(design_column(R2, "y"), "sum", by = gr), "another remote design")
 expect_error(design_groups(R, design_column(R2, "x") > 0), "another remote design")
-expect_error(group_sums(DBI::SQL("no_such_column + 1"), gr), "invalid SQL")
+expect_error(design_statistic(DBI::SQL("no_such_column + 1"), "sum", by = gr), "invalid SQL")
 
 test_con_done(con)
 

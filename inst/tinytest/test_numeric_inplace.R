@@ -1,6 +1,6 @@
 # Column-wise paths of the structured kernels: X'Y (crossprod(D, Y),
 # colSums(), colMeans()) and X B (%*%) use the intercept and each single
-# numeric variable in place, and the grouped sums (group_sums(), group_means())
+# numeric variable in place, and the grouped sums (design_statistic() by groups)
 # sum each single numeric variable column by column. Designs that mix
 # these terms with factors, interactions, matrix-valued variables and
 # transformations, with and without weights and an intercept, against
@@ -49,19 +49,19 @@ for (fo in formulas) {
     expect_true(close(D %*% b, X %*% b), info = paste(lab, "X b"))
     expect_true(close(D %*% cbind(b, rev(b)), X %*% cbind(b, rev(b))), info = paste(lab, "X B"))
     # grouped sums against the dense matrix
-    expect_true(close(group_sums(D, d$g), rowsum(X, d$g)), info = paste(lab, "group_sums"))
-    expect_true(close(group_sums(w * D, d$g), rowsum(w * X, d$g)), info = paste(lab, "weighted group_sums"))
-    expect_true(close(group_means(D, d$g), rowsum(X, d$g) / cnt), info = paste(lab, "group_means"))
+    expect_true(close(design_statistic(D, "sum", by = d$g), rowsum(X, d$g)), info = paste(lab, "group_sums"))
+    expect_true(close(design_statistic(w * D, "sum", by = d$g), rowsum(w * X, d$g)), info = paste(lab, "weighted group_sums"))
+    expect_true(close(design_statistic(D, "mean", by = d$g), rowsum(X, d$g) / cnt), info = paste(lab, "group_means"))
     # two groupings in one pass
-    two <- group_sums(w * D, list(design_groups(D, d["g"]), design_groups(D, d["h"])))
+    two <- design_statistic(w * D, "sum", by = list(design_groups(D, d["g"]), design_groups(D, d["h"])))
     expect_true(close(two[[1L]], rowsum(w * X, d$g)), info = paste(lab, "two groupings, first"))
     expect_true(close(two[[2L]], rowsum(w * X, d$h)), info = paste(lab, "two groupings, second"))
     # the same on the row kernel
     options(xtx.structured = FALSE)
     expect_true(close(colSums(w * D), colSums(w * X)), info = paste(lab, "row kernel colSums"))
-    rk <- group_sums(w * D, d$g)
+    rk <- design_statistic(w * D, "sum", by = d$g)
     options(xtx.structured = TRUE)
-    expect_true(close(group_sums(w * D, d$g), rk), info = paste(lab, "structured vs row kernel"))
+    expect_true(close(design_statistic(w * D, "sum", by = d$g), rk), info = paste(lab, "structured vs row kernel"))
 }
 
 # a column summed in place, by group, in row order: the exact sums of a
@@ -69,7 +69,7 @@ for (fo in formulas) {
 # are grouped
 d$q <- sample(-40:40, n, TRUE) / 8
 D <- design_matrix(~ q, d)
-expect_identical(unname(as.matrix(group_sums(D, d$g))[, 2L]), as.vector(rowsum(d$q, d$g)))
+expect_identical(unname(as.matrix(design_statistic(D, "sum", by = d$g))[, 2L]), as.vector(rowsum(d$q, d$g)))
 expect_identical(unname(colSums(D)[2L]), sum(d$q))
 
 # several threads: repeatable, and the same sums up to rounding
@@ -82,7 +82,7 @@ if (.Call(xtx:::C_xtx_omp_max_threads) > 1L) {
         D <- design_matrix(~ x1 + x2 + z + f, dd)
         list(colSums(D), colSums(ww * D), crossprod(D, cbind(dd$x1, dd$z)),
              D %*% seq_len(ncol(D)), D %*% cbind(1, seq_len(ncol(D))),
-             group_sums(ww * D, dd$g), group_means(D, dd$g))
+             design_statistic(ww * D, "sum", by = dd$g), design_statistic(D, "mean", by = dd$g))
     }
     design_threads(1)
     r1 <- run()

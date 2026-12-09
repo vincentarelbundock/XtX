@@ -31,7 +31,7 @@ expect_true(strict_identical(design_columns(Di, j), as.matrix(Di)[, j, drop = FA
 
 ## Integer labels far apart must cost space proportional to the rows.
 g <- rep(c(1L, 1000003L), 3)
-expect_equal(colSums(D, group = g), base::rowsum(as.matrix(D), g))
+expect_equal(design_statistic(D, "sum", by = g), base::rowsum(as.matrix(D), g))
 ## A value common to both columns matches even if their other values would
 ## cause format() to choose different numbers of decimal places.
 ids <- c(1, 1.25, 1, 2, 1.25, NA_real_)

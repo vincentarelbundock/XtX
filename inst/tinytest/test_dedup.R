@@ -23,7 +23,7 @@ for (k in 1:2) { # fresh objects, then cached groups
     b <- rnorm(P); B <- matrix(rnorm(2 * P), P); w <- rnorm(nrow(d))
     w[5] <- NA
     V <- crossprod(matrix(rnorm(P * P), P))
-    g <- sample(c("a", "b", NA), nrow(d), TRUE)
+    g <- sample(c("a", "b", "c"), nrow(d), TRUE)
     for (rep in 1:2) {
         expect_true(strict_identical(with_mode(TRUE, function() quadratic_diagonal(D_on, V)),
                                      with_mode(FALSE, function() quadratic_diagonal(D_off, V))))
@@ -35,8 +35,8 @@ for (k in 1:2) { # fresh objects, then cached groups
         e <- with_mode(FALSE, function() crossprod(D_off, w))
         expect_identical(is.na(a), is.na(e))
         expect_equal(a, e, tolerance = 1e-10)
-        a <- with_mode(TRUE, function() suppressWarnings(colSums(w * D_on, group = g)))
-        e <- with_mode(FALSE, function() suppressWarnings(colSums(w * D_off, group = g)))
+        a <- with_mode(TRUE, function() design_statistic(w * D_on, "sum", by = g))
+        e <- with_mode(FALSE, function() design_statistic(w * D_off, "sum", by = g))
         expect_identical(is.na(a), is.na(e))
         expect_equal(a, e, tolerance = 1e-10)
     }

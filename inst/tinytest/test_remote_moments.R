@@ -53,9 +53,9 @@ for (engine in "auto") {
     expect_true(same(crossprod(D, "w" * D), no_compress(crossprod(D, "w" * D))), info = engine)
     expect_true(same(crossprod(D), no_compress(crossprod(D))), info = engine)
     expect_true(same(crossprod(D, "xc"), no_compress(crossprod(D, "xc"))), info = engine)
-    expect_true(same(colSums("w" * D, group = "cl"), no_compress(colSums("w" * D, group = "cl"))),
+    expect_true(same(design_statistic("w" * D, "sum", by = "cl"), no_compress(design_statistic("w" * D, "sum", by = "cl"))),
                 info = engine)
-    expect_true(same(colMeans(D, group = "cl"), no_compress(colMeans(D, group = "cl"))), info = engine)
+    expect_true(same(design_statistic(D, "mean", by = "cl"), no_compress(design_statistic(D, "mean", by = "cl"))), info = engine)
     expect_true(same(colMeans(D), no_compress(colMeans(D))), info = engine)
 }
 ## a response or weights column with missing values: no compression, NA

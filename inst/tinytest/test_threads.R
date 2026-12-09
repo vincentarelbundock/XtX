@@ -40,8 +40,8 @@ reductions <- function() {
             out[[paste(k, "J'J")]] <- crossprod(w * D - D)
             out[[paste(k, "colSums")]] <- colSums(D)
             out[[paste(k, "colMeans")]] <- colMeans(w * D)
-            out[[paste(k, "colSums group")]] <- colSums(D, group = d$g)
-            out[[paste(k, "colMeans group")]] <- colMeans(w * D, group = d$g)
+            out[[paste(k, "colSums group")]] <- design_statistic(D, "sum", by = d$g)
+            out[[paste(k, "colMeans group")]] <- design_statistic(w * D, "mean", by = d$g)
             out[[paste(k, "%*%")]] <- D %*% seq_len(ncol(D))
         }
     }
@@ -90,9 +90,9 @@ if (.Call(xtx:::C_xtx_omp_max_threads) > 1L) {
     design_threads(nmax)
     ds <- d[1:2000, ]
     Ds <- design_matrix(~ x * f1 + f2, ds)
-    s4 <- list(crossprod(Ds), colSums(Ds, group = ds$g), crossprod(Ds, ds$y))
+    s4 <- list(crossprod(Ds), design_statistic(Ds, "sum", by = ds$g), crossprod(Ds, ds$y))
     design_threads(1)
-    s1 <- list(crossprod(Ds), colSums(Ds, group = ds$g), crossprod(Ds, ds$y))
+    s1 <- list(crossprod(Ds), design_statistic(Ds, "sum", by = ds$g), crossprod(Ds, ds$y))
     expect_true(strict_identical(s4, s1))
 }
 
