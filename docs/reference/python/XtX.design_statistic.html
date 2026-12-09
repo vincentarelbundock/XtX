@@ -3045,7 +3045,23 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.Groups.html" aria-label="Groups">Groups</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.RowGroups.html" aria-label="RowGroups">RowGroups</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.design_groups.html" aria-label="design_groups">design_groups</a></li>
 
     
     
@@ -3057,7 +3073,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_row_groups.html" aria-label="design_row_groups">design_row_groups</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic" class="active" aria-current="page">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.qr.html" aria-label="qr">qr</a></li>
 
     
     
@@ -3085,7 +3109,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">stat</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">str</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">w</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>stat</code></td><td><code>"sum"</code> or <code>"mean"</code>.</td></tr><tr><td><code>by</code></td><td>None, or one group label per row (an array, a pandas Series, a polars Series): then one row of results per group, the groups in sorted order.</td></tr><tr><td><code>w</code></td><td>Optional weights: <code>"sum"</code> is sum(w x) and <code>"mean"</code> is sum(w x) / sum(w).</td></tr></table><h3 id="value">Value</h3><p>A pandas Series (<code>by=None</code>) or DataFrame (one row per group), named by the design’s columns.</p>
+)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>stat</code></td><td><code>"sum"</code> or <code>"mean"</code>.</td></tr><tr><td><code>by</code></td><td>None, or one group label per row (an array, a pandas Series, a polars Series): then one row of results per group, the groups in sorted order. Or a <code>Groups</code> made by <code>design_groups</code> on this design (rows in the order of its levels).</td></tr><tr><td><code>w</code></td><td>Optional weights: <code>"sum"</code> is sum(w x) and <code>"mean"</code> is sum(w x) / sum(w).</td></tr></table><h3 id="value">Value</h3><p>A pandas Series (<code>by=None</code>) or DataFrame (one row per group), named by the design’s columns.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3263,6 +3287,41 @@ html:not([data-theme]) {
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3273,6 +3332,13 @@ html:not([data-theme]) {
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             
@@ -3291,20 +3357,20 @@ html:not([data-theme]) {
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.design_moments.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.design_row_groups.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">design_moments</span>
+            <span class="calepin-website-page-nav-title">design_row_groups</span>
           </span>
         </a>
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.quadratic_diagonal.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.qr.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">quadratic_diagonal</span>
+            <span class="calepin-website-page-nav-title">qr</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>
