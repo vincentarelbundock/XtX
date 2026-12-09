@@ -1260,8 +1260,6 @@ SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
     return G;
 }
 
-/* Rows i0 .. i1 - 1 (i0 a multiple of BLOCK) of the moments of X'Y, added
-   to ws->acc and ws->Gd (the dense part, qd x K). */
 /* Terms that X'Y reads in place: the intercept and a single numeric
    variable (one level, one column).  Their column of X is the variable
    itself (or ones), so packing it in the BLAS block costs a copy of every
@@ -1273,25 +1271,27 @@ static int xty_inplace(const sterm *T)
 	(T->nn == 0 || (T->nn == 1 && T->nnc[0] == 1));
 }
 
-/* sum of x[r] * y[r] (x NULL: of y[r]) over r < nb, in eight chains (so
-   that the compiler can keep them in vector registers), in the same order
-   on any number of threads (blocks are fixed) */
+/* sum of x[r] * y[r] (x NULL: of y[r]) over r < nb, in four chains (eight
+   measured slower), in the same order on any number of threads (blocks
+   are fixed) */
 static double inplace_dot(const double *x, const double *y, int nb)
 {
-    double s[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    double s[4] = {0, 0, 0, 0};
     int r = 0;
     if (x) {
-	for (; r + 8 <= nb; r += 8)
-	    for (int c = 0; c < 8; c++) s[c] += x[r + c] * y[r + c];
+	for (; r + 4 <= nb; r += 4)
+	    for (int c = 0; c < 4; c++) s[c] += x[r + c] * y[r + c];
 	for (; r < nb; r++) s[0] += x[r] * y[r];
     } else {
-	for (; r + 8 <= nb; r += 8)
-	    for (int c = 0; c < 8; c++) s[c] += y[r + c];
+	for (; r + 4 <= nb; r += 4)
+	    for (int c = 0; c < 4; c++) s[c] += y[r + c];
 	for (; r < nb; r++) s[0] += y[r];
     }
-    return ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7]));
+    return (s[0] + s[1]) + (s[2] + s[3]);
 }
 
+/* Rows i0 .. i1 - 1 (i0 a multiple of BLOCK) of the moments of X'Y, added
+   to ws->acc and ws->Gd (the dense part, qd x K). */
 static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
 		      R_xlen_t i1, mws *ws)
 {
