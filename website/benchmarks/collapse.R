@@ -1,6 +1,6 @@
 # Column and grouped statistics against collapse, on prebuilt matrices:
 # collapse on the dense matrix, xtx on the design, so that neither time
-# includes building the matrix. Two models with 119 columns: the model with
+# includes building the matrix. Two models with 28 columns: the model with
 # factors of setup.R (X, DX: mostly dummies, whose zeros xtx skips) and 118
 # numeric variables with an intercept (no zeros to skip). Both packages run
 # on one thread. collapse runs with na.rm = FALSE: designs have no missing
@@ -14,7 +14,7 @@ set_collapse(nthreads = 1)
 w <- runif(n)
 g <- big$cl  # 1,000 groups
 
-p <- 118
+p <- 27
 num <- as.data.frame(matrix(rnorm(n * p), n, p))
 fn <- reformulate(names(num))
 Xn <- model.matrix(fn, num)

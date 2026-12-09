@@ -6,7 +6,7 @@
 # operation and package: the median time in milliseconds (for xtx, the first
 # call on a fresh design, except for building the matrix) and the repeated
 # time of xtx.
-p = 118
+p = 27
 num = pd.DataFrame(rng.normal(size=(n, p)), columns=[f"x{j}" for j in range(1, p + 1)])
 num["y"] = rng.normal(size=n)
 fn = "y ~ " + " + ".join(f"x{j}" for j in range(1, p + 1))

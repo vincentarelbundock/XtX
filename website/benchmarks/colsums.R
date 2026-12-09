@@ -1,6 +1,6 @@
 # On prebuilt matrices (setup.R): X, the dense model matrix, and DX, the
 # design matrix. Building them is not timed (see construction.R). Sums of
-# the weighted rows within the 20 levels of f2.
+# the weighted rows within the 5 levels of f2.
 w <- rnorm(n)
 res <- bench::mark(
     "rowsum(w * X, g)" = rowsum(w * X, big$f2),

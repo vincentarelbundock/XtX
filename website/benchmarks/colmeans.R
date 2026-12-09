@@ -1,12 +1,12 @@
 # Column means on prebuilt matrices (setup.R): base R on the dense matrix,
 # xtx on the design, so that neither time includes building the matrix. Both
 # models of the base R chart: the model with factors (X, DX: mostly dummies,
-# whose zeros xtx skips) and 118 numeric variables with an intercept, built
+# whose zeros xtx skips) and 27 numeric variables with an intercept, built
 # as in numeric.R (no zeros to skip). Returns one row per model and package:
 # the median time in milliseconds (for xtx, the first call on a fresh design,
 # first_call() in setup.R), the repeated median time of xtx and the memory
 # allocated in MB.
-p <- 118
+p <- 27
 num <- as.data.frame(matrix(rnorm(n * p), n, p))
 fn <- reformulate(names(num))
 Xn <- model.matrix(fn, num)

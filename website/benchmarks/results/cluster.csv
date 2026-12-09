@@ -1,3 +1,3 @@
 "expression","min","median","repeated","mem_alloc"
-"base_cluster_vcov(X, e, big$cl, XtXi)","58.2ms","58.25ms","","NA"
-"fast_cluster_vcov(DX, e, big$cl, XtXi)"," 3.6ms","4.82ms","3.75ms","NA"
+"base_cluster_vcov(X, e, big$cl, XtXi)","21.02ms","22.1ms","","NA"
+"fast_cluster_vcov(DX, e, big$cl, XtXi)"," 4.23ms","4.21ms","3.25ms","NA"

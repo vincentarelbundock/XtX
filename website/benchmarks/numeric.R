@@ -1,4 +1,4 @@
-# A purely numeric design: 118 numeric columns and an intercept, as many
+# A purely numeric design: 27 numeric columns and an intercept, as many
 # columns as the design with factors of the other benchmarks. The same
 # timings: building the matrix from the data frame, then each operation on
 # the prebuilt matrices (Xn dense, Dn the design matrix), whose building is
@@ -6,7 +6,7 @@
 # milliseconds (for xtx, the first call on a fresh design, first_call() in
 # setup.R, except for building the matrix), the repeated median time of xtx
 # and the memory allocated in MB.
-p <- 118
+p <- 27
 num <- as.data.frame(matrix(rnorm(n * p), n, p))
 names(num) <- paste0("x", seq_len(p))
 fn <- reformulate(names(num), "y")

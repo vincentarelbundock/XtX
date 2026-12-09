@@ -1,4 +1,4 @@
 Task,formulaic + NumPy,formulaic sparse + SciPy,xtx
-Predictions on new data,118ms,30.4ms,6.57ms
-Standard errors of predictions,308ms,153ms,8.91ms
-Least squares coefficients,228ms,84.2ms,11.8ms
+Predictions on new data,31.3ms,35.9ms,6.63ms
+Standard errors of predictions,40.5ms,93.9ms,9.71ms
+Least squares coefficients,31.2ms,93.4ms,13.9ms

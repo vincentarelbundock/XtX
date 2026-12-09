@@ -1,3 +1,3 @@
 "expression","min","median","repeated","mem_alloc"
-"rowsum(w * X, g)","59.29ms","59.47ms","","NA"
-"design_statistic(w * DX, ""sum"", by = g)"," 4.25ms","5.31ms","4.4ms","NA"
+"rowsum(w * X, g)","21.51ms","21.68ms","","NA"
+"design_statistic(w * DX, ""sum"", by = g)"," 5.05ms","5.22ms","4.35ms","NA"

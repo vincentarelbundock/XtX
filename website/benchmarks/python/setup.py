@@ -1,6 +1,6 @@
 # The Python benchmarks run on top of this file, as the R ones run on top of
-# setup.R: the same data (200,000 rows, a numeric variable, factors of 50 and
-# 20 levels, 1,000 clusters), the same model with factors, one thread, and
+# setup.R: the same data (200,000 rows, five numeric variables, factors of 10
+# and 5 levels, 1,000 clusters), the same model with factors, one thread, and
 # the same timings: the median of repeated runs, and for xtx the first call
 # of an operation on a freshly built design.
 import gc
@@ -30,12 +30,12 @@ rng = np.random.default_rng(1)
 n = 20_000 if quick else 200_000
 big = pd.DataFrame({
     "y": rng.normal(size=n),
-    "x": rng.normal(size=n),
-    "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 51)], n)),
-    "f2": pd.Categorical(rng.choice(list("abcdefghijklmnopqrst"), n)),
+    **{f"x{k}": rng.normal(size=n) for k in range(1, 6)},
+    "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 11)], n)),
+    "f2": pd.Categorical(rng.choice(list("abcde"), n)),
     "cl": rng.integers(1, 1001, n),
 })
-fo = "y ~ x * f1 + f2"
+fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 
 # Prebuilt matrices: formulaic's dense matrix (as a NumPy array) and sparse
 # matrix (SciPy CSC), and the design matrix

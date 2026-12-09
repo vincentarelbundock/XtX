@@ -13,11 +13,11 @@ set.seed(1)
 n <- if (quick) 2e4 else 2e5
 big <- data.frame(
     y = rnorm(n),
-    x = rnorm(n),
-    f1 = factor(sample(sprintf("a%02d", 1:50), n, TRUE)),
-    f2 = factor(sample(letters[1:20], n, TRUE)),
+    x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n), x4 = rnorm(n), x5 = rnorm(n),
+    f1 = factor(sample(sprintf("a%02d", 1:10), n, TRUE)),
+    f2 = factor(sample(letters[1:5], n, TRUE)),
     cl = sample(1:1000, n, TRUE))
-fo <- y ~ x * f1 + f2
+fo <- y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2
 
 # Prebuilt dense and design matrices, and a fitted model
 X <- model.matrix(fo, big)

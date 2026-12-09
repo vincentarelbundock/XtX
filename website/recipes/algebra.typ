@@ -18,7 +18,7 @@ options(width = 200)
 
 A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `xtx` handles repeated rows. It goes with the #link("../operations.html")[Operations] page.
 
-The examples use the data of the benchmarks: 200,000 rows with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies). The benchmarks run on one thread, in a fresh R process each. Sparse matrices and repeated rows are R only.
+The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). The benchmarks run on one thread, in a fresh R process each. Sparse matrices and repeated rows are R only.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -29,12 +29,12 @@ set.seed(1)
 n <- 2e5
 d <- data.frame(
     y = rnorm(n),
-    x = rnorm(n),
-    f1 = factor(sample(sprintf("a%02d", 1:50), n, TRUE)),  # 50 levels
-    f2 = factor(sample(letters[1:20], n, TRUE)),           # 20 levels
+    x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n), x4 = rnorm(n), x5 = rnorm(n),
+    f1 = factor(sample(sprintf("a%02d", 1:10), n, TRUE)),  # 10 levels
+    f2 = factor(sample(letters[1:5], n, TRUE)),            # 5 levels
     cl = sample(1:1000, n, TRUE))                          # 1,000 clusters
-M <- model.matrix(y ~ x * f1 + f2, d)
-D <- design_matrix(y ~ x * f1 + f2, d)
+M <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
+D <- design_matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
 ```
   ]
 
@@ -47,11 +47,11 @@ rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
     "y": rng.normal(size=n),
-    "x": rng.normal(size=n),
-    "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 51)], n)),
-    "f2": pd.Categorical(rng.choice(list("abcdefghijklmnopqrst"), n)),
+    **{f"x{k}": rng.normal(size=n) for k in range(1, 6)},
+    "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 11)], n)),  # 10 levels
+    "f2": pd.Categorical(rng.choice(list("abcde"), n)),                          # 5 levels
     "cl": rng.integers(1, 1001, n)})
-D = xtx.design_matrix("y ~ x * f1 + f2", d)
+D = xtx.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
 X = np.asarray(D)
 ```
   ]
@@ -63,7 +63,7 @@ Each operation on a design `D` gives the result of the code on the dense matrix:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
-The dense matrix is `X <- model.matrix(y ~ x * f1 + f2, d)`.
+The dense matrix is `X <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)`.
 
 #table(
   columns: (auto, auto),
@@ -95,14 +95,14 @@ The dense matrix is `X <- model.matrix(y ~ x * f1 + f2, d)`.
   ]
 
   #calepin.elements.tab("Python")[
-The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x * f1 + f2", d)`. `g` is one group label per row and `w` one weight per row.
+The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`. `g` is one group label per row and `w` one weight per row.
 
 #table(
   columns: (auto, auto),
   align: (left, left),
   [*xtx*], [*NumPy and pandas*],
   [`np.asarray(D)`; `D.to_numpy()`], [`X`],
-  [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x * f1 + f2", d)`],
+  [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`],
   [`D.with_data(new)`], [`X` for `new`, coded as for `d`],
   [`D @ B`], [`X @ B`],
   [`D.T @ y`], [`X.T @ y`],
@@ -130,7 +130,7 @@ b <- as(D, "CsparseMatrix")
 identical(a, b)
 ```
 
-`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the model with factors of the #link("../performance.html#models")[Performance] page (119 columns) and checks that all four methods produce the same dimensions and entries. On this model, `Matrix` and `MatrixModels` build the sparse matrix faster than `xtx`, whose advantage is in computing without any matrix.
+`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the model with factors of the #link("../performance.html#models")[Performance] page (28 columns) and checks that all four methods produce the same dimensions and entries. On this model, `Matrix` and `MatrixModels` build the sparse matrix faster than `xtx`, whose advantage is in computing without any matrix.
 
 #bench("sparse")
 

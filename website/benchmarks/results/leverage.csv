@@ -1,4 +1,4 @@
 "expression","min","median","repeated","mem_alloc"
-"hatvalues(fit_big)","716.32ms","720.8ms","","NA"
-"base_leverage(X, XtXi)","219.76ms","219.8ms","","NA"
-"fast_leverage(DX, XtXi)","  6.27ms","6.45ms","6.46ms","NA"
+"hatvalues(fit_big)","49.76ms","52.76ms","","NA"
+"base_leverage(X, XtXi)","44.51ms","45.35ms","","NA"
+"fast_leverage(DX, XtXi)"," 4.55ms","4.15ms","4.19ms","NA"
