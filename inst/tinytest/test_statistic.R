@@ -130,6 +130,10 @@ expect_inherits(cd, "xtx_codes")
 same(design_statistic(D, "sum", by = cd), rowsum(X, d$a))
 same(design_statistic(D, "mean", by = cd), rowsum(X, d$a) / ng)
 same(design_statistic(d$y, "sum", by = cd), rowsum(d$y, d$a))
+same(design_statistic(d$y, "mean", by = cd), rowsum(d$y, d$a) / ng)
+same(design_statistic(D, "sum", by = cd, w = w), rowsum(w * X, d$a))
+same(design_statistic(D, "mean", by = cd, w = w), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
+expect_identical(colnames(design_statistic(D, "sum", by = cd)), colnames(D))
 ## a list of two groupings: one matrix each, from one pass
 L <- design_statistic(D, "sum", by = list(g, g2))
 expect_true(is.list(L))
@@ -263,7 +267,8 @@ expect_identical(names(Lr), c("a", "b"))
 expect_equal(Lr, c(a = sum(d$y), b = sum(d$x)))
 expect_equal(design_statistic(list(a = yr, b = xr), "mean"), c(a = mean(d$y), b = mean(d$x)))
 expect_equal(design_statistic(list(a = yr, one = 1), "sum"), c(a = sum(d$y), one = n))
-expect_equal(design_statistic(yr, "sum", w = "w"), sum(w * d$y), check.attributes = FALSE)
+expect_equal(design_statistic(yr, "sum", w = wr), sum(w * d$y), check.attributes = FALSE)
+expect_error(design_statistic(yr, "sum", w = "w"), "need a design")
 expect_equal(design_statistic(yr, "mean", w = wr), sum(w * d$y) / sum(w), check.attributes = FALSE)
 
 ## grouped, by a remote grouping
@@ -303,6 +308,25 @@ same(design_statistic(R, "sum", by = "a"), rowsum(X, d$a))
 same(design_statistic(R, "mean", by = "a"), rowsum(X, d$a) / ng)
 same(design_statistic(R, "sum", by = "b"), rowsum(X, d$b))
 same(design_statistic(R, "sum", by = DBI::SQL("a % 2")), rowsum(X, d$a %% 2L))
+
+## remote bare codes (key_codes() of a design_subset() key, as in
+## test_exports_fitting.R; no row of d has a missing key, so no row is dropped)
+kr <- design_key(R, "a")
+s2 <- design_subset(R, !is.na(kr), list(k = kr, y = yr))
+cdr <- key_codes(s2$cols$k)$codes
+same(design_statistic(s2$x, "sum", by = cdr), rowsum(X, d$a))
+same(design_statistic(s2$x, "mean", by = cdr), rowsum(X, d$a) / ng)
+same(design_statistic(s2$cols$y, "sum", by = cdr), rowsum(d$y, d$a))
+same(design_statistic(s2$x, "mean", by = cdr, w = "w"), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
+
+## a missing value (NULL) propagates in every position of a list of columns
+ym <- col_ifelse(design_column(R, "id") == 7, NA, yr)
+expect_true(is.na(design_statistic(ym, "sum")))
+Lm <- design_statistic(list(n = !is.na(ym), bad = ym, ok = col_ifelse(is.na(ym), 0, ym), one = 1), "sum")
+expect_identical(names(Lm), c("n", "bad", "ok", "one"))
+expect_equal(unname(Lm[c("n", "ok", "one")]), c(n - 1, sum(d$y[-7]), n))
+expect_true(is.na(Lm[["bad"]]))
+expect_true(is.na(design_statistic(list(a = yr, bad = ym), "mean")[["bad"]]))
 
 ## shape on a remote design
 for (by in list(NULL, gr, list(gr, gr2), "a")) {
