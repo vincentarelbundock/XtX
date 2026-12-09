@@ -499,7 +499,12 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     int offY = Q;
     Q += K;
     const double *columns[GSUM_DIRECT_MAX];
-    int direct_cols = nk > 1 && Q >= 3 && Q <= GSUM_DIRECT_MAX;
+    /* The column-wise path is faster when the group accumulators are
+       small. Fuse the row values when at least one accumulator is large. */
+    int direct_cols = 0;
+    if (nk > 1 && Q >= 3 && Q <= GSUM_DIRECT_MAX)
+        for (int k = 0; k < nk; k++)
+            if ((size_t) G[k] * Q * sizeof(double) >= 256 * 1024) direct_cols = 1;
     for (int t = 0; direct_cols && t < S.nt; t++) {
         if (toff[t] < 0) continue;
         const sterm *term = &S.t[t];

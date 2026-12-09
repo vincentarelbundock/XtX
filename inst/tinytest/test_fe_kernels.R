@@ -104,6 +104,17 @@ for (wt in list(NULL, fd$w)) {
     expect_true(strict_identical(r$gs, ns$xtx_gsums_memory(X, wt, cds, fd$y)$gs))
 }
 # grouped sums: one thread as rowsum(); a given number of threads repeats
+# A narrow additive design with a large grouping uses the row-wise path,
+# including when a numeric term contributes several columns.
+large <- fd[seq_len(20000L), ]
+large$id <- rep(seq_len(10000L), each = 2L)
+Xd <- design_matrix(~ cbind(x1, x2), large)
+gd <- lapply(large[c("id", "firm")], function(v) ns$xtx_c_codes(v, max(v)))
+actual <- ns$xtx_gsums_memory(Xd, large$w, gd, large$y)$gs
+reference <- cbind(as.matrix(Xd), large$y) * large$w
+expect_equal(cbind(actual[[1L]]$S, actual[[1L]]$extra),
+             unname(rowsum(reference, large$id)), tolerance = 1e-13)
+
 W <- cbind(fd$x1, fd$w)
 g1 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 4000L, W, 1L)
 expect_equal(g1, unname(rowsum(W, cds$id$codes)), tolerance = 1e-13)
