@@ -41,6 +41,8 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 | `XtX.design_moments(D, z, w)` | `X'WX`, `X'Wz`, `z'Wz` and the total sum of squares, in one pass |
 | `XtX.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
 | `XtX.design_finite(D)` | are all entries finite? |
+| `D[i]` | the design of rows `i` (slice, integers, booleans; 0-based, repeats allowed), subsetting the variables and never the dense matrix |
+| `s * D`, `D * s`, `D / s`, `-D` | row scaling by a number or one value per row; every product above is that of the scaled matrix, and `D[i]` keeps the scales of the selected rows |
 
 `np.asarray(D)` forms the dense matrix, and `D.to_formulaic(output)` returns it as formulaic's `ModelMatrix`, exactly as `model_matrix(..., output=output)` would: a pandas or polars data frame, a NumPy array or a SciPy sparse matrix, with formulaic's dtypes and `model_spec`. The sparse matrix is built one column at a time, without the dense one. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `XtX.threads(n)` sets the number of threads.
 
