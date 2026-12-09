@@ -577,7 +577,7 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         from ._remote_source import parquet_design
 
         return parquet_design(formula, data, table=table, sql=sql, na_action=na_action,
-                              ensure_full_rank=ensure_full_rank)
+                              ensure_full_rank=ensure_full_rank, compress=compress)
     if is_connection(data):
         from ._remote import remote_design
 

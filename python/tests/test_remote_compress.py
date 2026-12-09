@@ -1,0 +1,171 @@
+"""Compressed queries of remote designs (XtX._remote_compress): products from the cells."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import XtX
+from XtX import _remote_compress as RC
+
+duckdb = pytest.importorskip("duckdb")
+
+RTOL = 1e-12
+
+
+def _frame(n=3000, seed=2):
+    rng = np.random.default_rng(seed)
+    d = pd.DataFrame({
+        "y": rng.normal(size=n), "y2": rng.normal(size=n), "w": rng.uniform(0.5, 2.0, size=n),
+        "f": rng.choice(list("abcd"), size=n), "h": rng.choice(list("uvw"), size=n),
+        "k": rng.integers(1, 4, size=n).astype(float), "m": rng.integers(0, 3, size=n).astype(float),
+        "g": rng.integers(0, 3, size=n), "cont": rng.normal(size=n),
+    })
+    for i in range(1, 10):
+        d[f"x{i}"] = rng.integers(0, 2, size=n).astype(float)
+    return d
+
+
+@pytest.fixture
+def con():
+    c = duckdb.connect()
+    d = _frame()
+    c.register("__t", d)
+    c.execute("CREATE TABLE d AS SELECT * FROM __t")
+    yield c
+    c.close()
+
+
+def _compressed(log):
+    return any("AS MATERIALIZED" in q for q in log)
+
+
+def _close(a, b):
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    assert a.shape == b.shape
+    assert np.abs(a - b).max() <= RTOL * max(np.abs(b).max(), 1e-300)
+
+
+FORMULAS = ["y ~ k + m + f", "y ~ f * k + h:m", "y ~ f * h * k", "y ~ 0 + f:k + m", "y ~ k + m + I(k * m) + k:f",
+            "y ~ np.log(k) + f * m"]
+
+
+@pytest.mark.parametrize("formula", FORMULAS)
+def test_compressed_products_equal_uncompressed(con, formula):
+    A = XtX.design_matrix(formula, con, table="d", compress=False)
+    B = XtX.design_matrix(formula, con, table="d", compress=True)
+    for w in (None, "w"):
+        a = A.crossprod(w)
+        assert not _compressed(A._log[-1:])
+        B._log.clear()
+        b = B.crossprod(w)
+        assert _compressed(B._log)
+        _close(b, a)
+        assert np.array_equal(b, b.T)
+    _close(B.T @ ["y", "y2"], A.T @ ["y", "y2"])
+    _close(B.T @ "y", A.T @ "y")
+    _close(B.sum(weights="w"), A.sum(weights="w"))
+    _close(B.mean(), A.mean())
+    _close(XtX.design_statistic(B, "mean", by="g", w="w").to_numpy(), XtX.design_statistic(A, "mean", by="g", w="w").to_numpy())
+    _close(XtX.design_statistic(B, "sum", by="g").to_numpy(), XtX.design_statistic(A, "sum", by="g").to_numpy())
+    mb, ma = B._moments(["y"], "w", True, True), A._moments(["y"], "w", True, True)
+    for key in ("xtx", "xty", "yty", "n", "sumw", "sumy"):
+        _close(mb[key], ma[key])
+
+
+def test_mode_never_and_values(con):
+    D = XtX.design_matrix("y ~ f + k", con, table="d", compress="never")
+    D._log.clear()
+    D.crossprod()
+    assert not _compressed(D._log)
+    D.compress = "always"
+    D._log.clear()
+    D.crossprod()
+    assert _compressed(D._log)
+    with pytest.raises(ValueError):
+        XtX.design_matrix("y ~ f", con, table="d", compress="sometimes")
+
+
+def test_always_declines_when_rows_are_distinct(con):
+    # the trial finds as many cells as rows: no cell comes back and the ordinary scan follows
+    A = XtX.design_matrix("y ~ f + cont", con, table="d", compress=False)
+    B = XtX.design_matrix("y ~ f + cont", con, table="d", compress=True)
+    B._log.clear()
+    b = B.crossprod()
+    assert _compressed(B._log) and len(B._log) == 2  # the trial, then the ordinary scan
+    _close(b, A.crossprod())
+
+
+def test_auto_takes_compression_on_few_distinct_rows_and_declines_on_many(con):
+    rng = np.random.default_rng(5)
+    c = rng.integers(0, 3, size=5000)
+    d2 = pd.DataFrame({"y": rng.normal(size=5000), "f": rng.choice(list("abc"), size=5000),
+                       **{f"x{i}": (c * i).astype(float) for i in range(1, 9)}})
+    con.register("__t2", d2)
+    con.execute("CREATE TABLE d2 AS SELECT * FROM __t2")
+    few = "y ~ " + " + ".join(f"x{i}" for i in range(1, 9)) + " + f"
+    D = XtX.design_matrix(few, con, table="d2")
+    D._log.clear()
+    b = D.crossprod()
+    assert any("approx_count_distinct" in q for q in D._log)
+    assert _compressed(D._log) and len(D._log) == 3  # the sample, the estimate, the compressed scan
+    _close(b, XtX.design_matrix(few, con, table="d2", compress=False).crossprod())
+    # many distinct rows: a continuous column among the numeric ones; the sample says no, with no GROUP BY
+    many = "y ~ " + " + ".join(f"x{i}" for i in range(1, 8)) + " + cont + f"
+    M = XtX.design_matrix(many, con, table="d")
+    M._log.clear()
+    M.crossprod()
+    assert not _compressed(M._log)
+    assert any("TABLESAMPLE" in q for q in M._log)
+    # fewer than 8 numeric columns: no decision query at all
+    N = XtX.design_matrix("y ~ x1 + f", con, table="d")
+    N._log.clear()
+    N.crossprod()
+    assert not _compressed(N._log) and not any("approx_count_distinct" in q for q in N._log)
+    # column sums are never compressed by "auto"
+    D._log.clear()
+    D.sum()
+    assert not _compressed(D._log)
+
+
+def test_ratio_and_max_options(con):
+    rng = np.random.default_rng(5)
+    c = rng.integers(0, 3, size=5000)
+    d2 = pd.DataFrame({"y": rng.normal(size=5000), "f": rng.choice(list("abc"), size=5000),
+                       **{f"x{i}": (c * i).astype(float) for i in range(1, 9)}})
+    con.register("__t2", d2)
+    con.execute("CREATE TABLE d2 AS SELECT * FROM __t2")
+    few = "y ~ " + " + ".join(f"x{i}" for i in range(1, 9)) + " + f"
+    D = XtX.design_matrix(few, con, table="d2")
+    old = dict(RC.OPTIONS)
+    try:
+        D._log.clear()
+        D.crossprod()
+        assert _compressed(D._log)
+        RC.OPTIONS["max"] = 5
+        D3 = XtX.design_matrix(few, con, table="d2")
+        D3.crossprod()
+        assert not _compressed(D3._log)
+        RC.OPTIONS["max"] = 1e6
+        RC.OPTIONS["ratio"] = 1e-9
+        D2 = XtX.design_matrix(few, con, table="d2")
+        D2.crossprod()
+        assert not _compressed(D2._log[-1:])
+    finally:
+        RC.OPTIONS.update(old)
+
+
+def test_missing_values_dropped(con):
+    con.execute("UPDATE d SET k = NULL WHERE rowid % 17 = 0")
+    A = XtX.design_matrix("y ~ f + k", con, table="d", compress=False)
+    B = XtX.design_matrix("y ~ f + k", con, table="d", compress=True)
+    _close(B.crossprod(), A.crossprod())
+    assert B.n == A.n
+
+
+def test_estimate_statements_equal_r(con):
+    # (the statements of R's compression estimate for the same table: see the 0hc1 report; the core writes both)
+    from XtX import _core
+
+    sample, patterns = _core.sql_estimate(None, "SELECT * FROM d", '"d"', 3000.0, ["cont"], "TRUE", ["cont", "f"], [])
+    assert sample == 'SELECT COUNT(*) AS n, approx_count_distinct(s.cont) AS d1 FROM "d" AS s TABLESAMPLE 10000 ROWS WHERE TRUE'
+    assert patterns.startswith("SELECT COUNT(*) AS n, approx_count_distinct(hash(")
