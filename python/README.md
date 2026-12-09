@@ -46,7 +46,27 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 | `D[i]` | the design of rows `i` (slice, integers, booleans; 0-based, repeats allowed), subsetting the variables and never the dense matrix |
 | `s * D`, `D * s`, `D / s`, `-D` | row scaling by a number or one value per row; every product above is that of the scaled matrix, and `D[i]` keeps the scales of the selected rows |
 
-`np.asarray(D)` forms the dense matrix, and `D.to_formulaic(output)` returns it as formulaic's `ModelMatrix`, exactly as `model_matrix(..., output=output)` would: a pandas or polars data frame, a NumPy array or a SciPy sparse matrix, with formulaic's dtypes and `model_spec`. The sparse matrix is built one column at a time, without the dense one. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `XtX.threads(n)` sets the number of threads.
+`np.asarray(D)` forms the dense matrix, and `D.to_formulaic(output)` returns it as formulaic's `ModelMatrix`, exactly as `model_matrix(..., output=output)` would: a pandas or polars data frame, a NumPy array or a SciPy sparse matrix, with formulaic's dtypes and `model_spec`. The sparse matrix is built one column at a time, without the dense one. Designs whose variables are not all finite, or so large that a product could overflow, go through the row-entry kernels of the C core instead (row by row, over the entries that can be non-zero), with the missing values and infinities of the dense matrix. `XtX.threads(n)` sets the number of threads.
+
+## QR decomposition
+
+`q = XtX.qr(D, tol=1e-7)` factors a design as R's `qr()` does, without forming `X` or `Q`: `R` is the pivoted Cholesky factor of `X'X`, with the columns kept and their order those of `lm()`, and the coefficients are refined from the residuals to the accuracy of a dense QR. Weights are a row scale: `XtX.qr(D * np.sqrt(w))`.
+
+```python
+d = pd.DataFrame({"y": [1.0, 2, 4, 3, 6], "x": [1.0, 2, 3, 4, 5]})
+d["x2"] = 2 * d["x"]                 # aliased with x
+q = XtX.qr(XtX.design_matrix("~ x + x2", d))
+q.rank, q.pivot                      # 2, [0 1 2]: the aliased column is last
+q.coef(d["y"].to_numpy())            # [-0.1, 1.1, nan]
+q.fitted(d["y"].to_numpy())
+```
+
+It differs from the R package's `qr()` in these ways:
+
+- `q.pivot` is 0-based, and `q.coef()` gives `nan` for an aliased column where R gives `NA`.
+- A design made from a numeric matrix with a first column of ones is centered before the factorization (R does not center such designs); a design made from a formula is centered as in R.
+- When the squares of the entries overflow or underflow, the columns are rescaled by powers of two and the scaling is undone in the results. R falls back to the dense `qr()`.
+- As in R, there is no complete `Q`: `q.Q()` is `n x rank`, `q.qty(y)` has `rank` entries and `q.qy(z)` takes `rank` values. Signs of `R` and `Q` can differ from a Householder QR.
 
 ## Groupings
 
@@ -71,13 +91,17 @@ XtX.design_statistic(D, "mean", by=g, w=None)
 
 1. **Exact.** `np.asarray(D)` is identical, bit for bit, to `formulaic.model_matrix(formula, data).rhs`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same column names and dtypes, for pandas and polars data, any contrasts, and stateful transforms such as `poly()`, `center()` and `bs()`.
 2. **New data.** `D.with_data(new)` uses the levels, contrasts and transform state of the original data.
-3. **Algebra.** Products computed without the dense matrix agree with numpy on the dense matrix up to floating point rounding, and are identical for any number of threads.
+3. **Algebra.** Products computed without the dense matrix agree with numpy on the dense matrix up to floating point rounding, and are identical for a given number of threads, whatever the machine (the number of threads can change the last bits of a sum).
+
+## Compared with the R package
+
+The two packages share the C kernels, and give the same results bit for bit at one thread on the shared test cases (`r/inst/golden`). Python lacks what is built on R's model frame and its objects: arithmetic between designs (`D1 - D0`), `within()`, column selection (`D[, j]`), columns (`with()`), designs of fitted models, grouping of repeated rows, and out-of-core designs (DuckDB tables and Parquet files). Formulas follow formulaic, not `model.matrix()`, so the same formula need not give the same matrix. A grouping's key is given by its values, not by the name of a variable.
 
 ## Development
 
-The C core lives in `c/` at the root of the repository; `python/src/XtX/core` is a copy made by `make sync` there.
+See [`CONTRIBUTING.md`](../CONTRIBUTING.md) at the root of the repository for the shared C core, `make sync` and the tests.
 
 ```bash
 make py-install   # an editable install in python/.venv (with uv)
-make py-test
+make py-test      # checks the core copies, then runs pytest
 ```
