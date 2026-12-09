@@ -3,8 +3,8 @@
 ## design D into the description it takes (plain vectors) and runs what comes
 ## back. The generator knows the text of the base statement, the scan, the
 ## cell cap and GROUPING SETS; the translation of expressions, the filter,
-## the queries about missing values, DISTINCT/count, predictions and the
-## compression estimate stay in R.
+## the queries about missing values, DISTINCT/count and the compression
+## estimate stay in R (predictions are the core's too: xtx_sql_predict()).
 
 ## The set of keywords that DuckDB's R driver quotes (conn@reserved_words,
 ## what DBI::dbQuoteIdentifier() uses), as the generator's own table,
@@ -174,4 +174,44 @@ xtx_sql_request <- function(D, op, req) {
         list(req$group, req$w, cap)
     }
     .Call(C_xtx_c_sql_request, xtx_sql_args(D), xtx_sql_kw(D), op, r)
+}
+
+## X B for the rows of the source `s` of the design, as SQL: list(preds, one
+## expression per column of B; joins, the joins they read, or ""). Each term
+## adds N_t times the row of C_t B_t of the row's combined level: read off
+## a list of values by its index (the code of a variable: an ENUM by its
+## position in the type, a logical as 1 or 2), or, when a factor of the term has no such code (text), from a table joined on the
+## keys, one join per set of factors shared by the terms that have them.
+## The keys and numeric variables are those of the base query
+## (xtx_sql_base()), written in place. The caller selects the expressions
+## from `(source) AS s` followed by the joins (xtx_p_mult(): the node of a
+## product).
+## `select`: B selects columns of the design (xtx_p_columns()): its zeros
+## are not coefficients, so a column is the expression of its own term
+## alone, with no term added for the others (and no product by one).
+##
+## The statement text comes from the core (xtx_sqlpred_*() in core/sql.c, Kata
+## h7xr), which Python calls too; the host gives the levels of each factor
+## (and the values of the ENUM type of its column, whose position is the code
+## in constant time), and for each term its levels per factor, C_t and the
+## rows of B of its columns. Values and names are the core's; the products
+## C_t B_t are the core's too.
+xtx_sql_predict <- function(D, B, select = FALSE) {
+    vars <- D$vars
+    types <- D$src$types
+    st <- D$sql_terms
+    enum <- vapply(vars, function(v) v$kind == "factor" && identical(types[[v$col]], "factor"), NA)
+    levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(v$levels))
+    dict <- lapply(seq_along(vars), function(j) {
+        if (!enum[j]) return(NULL)
+        d <- levels(D$src$proto[[vars[[j]]$col]])
+        if (!is.null(d)) as.character(d)
+    })
+    has <- vapply(st, function(t) length(t$cols) > 0L, NA)
+    storage.mode(B) <- "double"
+    .Call(C_xtx_c_sql_predict, xtx_sql_args(D), xtx_sql_kw(D), levs, enum, dict,
+          lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$L)),
+          lapply(seq_along(st), function(k) if (has[k]) { C <- st[[k]]$C; storage.mode(C) <- "double"; C }),
+          lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$cols)),
+          B, isTRUE(select))
 }

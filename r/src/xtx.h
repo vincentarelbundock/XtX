@@ -106,5 +106,6 @@ SEXP xtx_c_sql_prod(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_request(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 
 #endif
