@@ -45,6 +45,8 @@ The fill performs the same floating point operations as R, cell by cell. Only th
 
 *Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, newdata)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`r/R/parts.R`).
 
+*Python.* formulaic builds a model matrix in three steps: it evaluates each factor of the formula, decides which categorical factors lose a level so that the matrix is structurally full rank, and multiplies the encoded factors of each term column by column. The Python package runs formulaic's own code for the first two steps and replaces the third (`python/src/xtx/_formulaic.py`). A numeric factor gives its encoded columns. A categorical factor gives integer codes and a small table: the encoded row of each level, obtained by running formulaic's encoder on the levels themselves, so that its entries are those formulaic puts in the matrix, whatever the contrasts. The dense fill multiplies the factors of each term in the order formulaic does (the factors with several columns, then the product of those with one column), which is why `np.asarray(D)` is identical bit for bit. A term that formulaic scales by a constant is not described in this way; such a design wraps formulaic's dense matrix.
+
 = Products
 
 Take term $t$ of the design. On row $i$, let $F_t (i)$ be the combined level of its factors, $N_t (i)$ the product of its numeric variables, and $C_t$ the Kronecker product of the contrast matrices of its factors, with one row per combined level. The columns of the term are
@@ -66,9 +68,11 @@ In memory there are two sets of kernels:
   [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill, so that `0 * Inf` is `NaN` where the dense matrix has it.], [`r/src/kernels.c`],
 )
 
+The row kernels are R only. In Python, a design with a value that is not finite, or so large that a product could overflow, goes through blocks of the dense matrix, with NumPy's results.
+
 *Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`r/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
 
-*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )`). The default is half of the available threads.
+*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `xtx.threads()` in Python). The default is half of the available threads.
 
 The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`r/R/algebra.R`; `r/R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
 

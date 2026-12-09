@@ -14,7 +14,7 @@ options(width = 200)
 
 #title()
 
-These recipes build estimators from the #link("../operations.html#columns")[columns and groupings]. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages.
+These recipes build estimators from the #link("../operations.html#columns")[columns and groupings]. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages. The examples are in R: the Python package has no columns or groupings.
 
 = Data
 

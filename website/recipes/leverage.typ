@@ -16,6 +16,8 @@ options(width = 200)
 
 #title()
 
+The examples are in R.
+
 ```r
 library(xtx)
 d <- data.frame(

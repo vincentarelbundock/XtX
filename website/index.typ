@@ -1,7 +1,7 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [xtx])
+#set document(title: [xtx: fast operations on design matrices in R and Python])
 #metadata((title: "Introduction")) <website-metadata>
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
@@ -19,11 +19,11 @@ Many statistical and machine learning tasks require users to build a "model matr
 
 Building $X$ with `model.matrix()` can be very expensive in terms of CPU and memory because every factor becomes one dummy column per level, and every interaction a product of columns. The result is mostly zeros and repeated values, often many times larger than the data it came from.
 
-`xtx` creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a #link("python.html")[Python package], which share the same C kernels.
+`xtx` creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a Python package, which share the same C kernels (see #link("operations.html#r-and-python")[R and Python]).
 
-- *Fast.* On models with factors, common tasks run about 8 to 100 times faster than in base R, and 4 to 25 times faster in Python than with formulaic's dense or sparse matrices; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is up to 50 percent faster on some of them.
+- *Fast.* On models with factors, common tasks run about 9 to 100 times faster than in base R (1.5 times for a sparse model matrix), and 4 to 25 times faster in Python than with formulaic's dense or sparse matrices; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is up to 50 percent faster on some of them.
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python.
-- *In or out of core.* Design matrices can be built lazily from in-memory data frames or from out-of-core data stored in DuckDB or Parquet.
+- *In or out of core.* Design matrices can be built lazily from in-memory data frames or, in R, from out-of-core data stored in DuckDB or Parquet.
 
 The next figure shows timings for some common tasks. Note that the x-axis is on a log scale, so small visual differences can be very meaningful in practice.
 
@@ -178,6 +178,8 @@ remotes::install_github("vincentarelbundock/xtx/r")
 ```bash
 pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
 ```
+
+The package needs NumPy, SciPy (whose BLAS the kernels call), pandas and formulaic 1.x. Data frames can be pandas or polars.
   ]
 ]
 
@@ -186,10 +188,10 @@ pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
 #table(
   columns: (auto, 1fr),
   align: (left, left),
-  [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads. In Python, the matrix has the same bits and column names as formulaic's `model_matrix()`.],
-  [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction.],
+  [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads. In Python, `np.asarray(D)` has the same bits and column names as formulaic's `model_matrix()`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same dtypes and model spec.],
+  [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction. In Python, `D.with_data()` uses the levels, contrasts and transform state (`poly()`, `center()`, `bs()`) of the training data.],
   [*Algebra*], [Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with `NA` and `NaN` in the same places.],
-  [*Sparse*], [Sparse model matrices hold the same non-zero values as the dense ones, bit for bit.],
+  [*Sparse*], [In R, sparse model matrices hold the same non-zero values as the dense ones, bit for bit. In Python, `D.to_formulaic("sparse")` forms the dense matrix first.],
 )
 
 The test suites check these on hundreds of random formulas and data sets, in both languages.

@@ -15,7 +15,7 @@ options(width = 200)
 
 #title()
 
-This page lists what works on a design matrix `D` (from `design_matrix()`), on columns and on groupings. The R package exports six functions; everything else is a method of a base R function. The tabs give the #link("python.html")[Python package]'s equivalents, where it has them: columns and groupings are R only. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("benchmarks.html")[Benchmarks] times them. None of these forms the dense matrix, except `as.matrix()`.
+This page lists what works on a design matrix `D` (from `design_matrix()`), on columns and on groupings. The R package exports six functions; everything else is a method of a base R function. The tabs give the Python equivalents, where they exist; what is R only is listed in #link("#r-and-python")[R and Python]. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("benchmarks.html")[Benchmarks] times them. None of these forms the dense matrix, except `as.matrix()` (`np.asarray()` in Python).
 
 = Designs
 
@@ -47,7 +47,7 @@ qr.coef(qr(D), y)                  # also qr.fitted(), qr.resid(), qr.qty(),
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-np.asarray(D)                      # the dense matrix, identical to formulaic's
+np.asarray(D); D.to_numpy()        # the dense matrix, identical to formulaic's
 D.to_formulaic()                   #   as formulaic's ModelMatrix (pandas,
 D.to_formulaic("sparse")           #   polars, numpy or sparse output)
 D @ B                              # X B
@@ -121,7 +121,7 @@ spec <- design_matrix(fit, output = "plan")  # prepare once, reuse per batch
 design_matrix(X)                             # a dense numeric matrix, as a design
 design_groups(D, key)                        # a grouping of the rows
 design_statistic(D, "sum", by = g)           # sums or means, by group, weighted
-design_moments(D, y, w)                      # X'WX, X'Wy, y'Wy in one pass
+design_moments(D, y, w)                      # X'WX, X'Wy, y'Wy and tss in one pass
 quadratic_diagonal(D, V)                     # diag(X V X'), e.g. leverages
 design_finite(D)                             # are all entries finite?
 ```
@@ -134,9 +134,10 @@ design_finite(D)                             # are all entries finite?
 xtx.design_matrix("y ~ x * f", d)            # from a formula and data (pandas, polars)
 xtx.design_matrix(D, nd)                     # new rows, coded as for training
 D.with_data(nd)                              #   the same
+xtx.design_matrix(D.model_spec, nd)          # from formulaic's model spec, prepared once
 xtx.design_matrix(X)                         # a dense numeric matrix, as a design
 xtx.design_statistic(D, "sum", by=g, w=w)    # sums or means, by group, weighted
-xtx.design_moments(D, y, w)                  # X'WX, X'Wy, y'Wy in one pass
+xtx.design_moments(D, y, w)                  # X'WX, X'Wy, y'Wy and tss in one pass
 xtx.quadratic_diagonal(D, V)                 # diag(X V X'), e.g. leverages
 xtx.design_finite(D)                         # are all entries finite?
 ```
@@ -145,6 +146,8 @@ xtx.design_finite(D)                         # are all entries finite?
 ]
 
 `design_statistic()` takes the groups as a grouping, as a vector with one value per row (in memory) or as a column name (remotely), and gives one row per group, as `rowsum()`. To weight the sums, scale the design first: `design_statistic(w * D, "sum", by = g)`; for weighted means, pass the weights: `design_statistic(D, "mean", by = g, w = w)`.
+
+In Python, `by` is one group label per row (an array, a pandas or polars Series), and the groups come in sorted order. The weights `w` apply to sums too: `"sum"` gives the sums of `w * x`, and `"mean"` the weighted means.
 
 Reference: #link("reference/design_matrix.html")[design_matrix], #link("reference/design_groups.html")[design_groups], #link("reference/design_statistic.html")[design_statistic], #link("reference/design_moments.html")[design_moments], #link("reference/design_algebra.html")[quadratic_diagonal], #link("reference/design_finite.html")[design_finite].
 
@@ -171,9 +174,18 @@ xtx.threads(4)               # threads for the dense matrix, products
                              #   and grouped sums:
                              #   an integer, 0 for all, or a fraction
                              #   of them; the default is half
+xtx.threads()                # the number in use
 ```
 ]
   ]
 ]
 
-See #link("benchmarks.html#threads")[Threads] and #link("recipes/algebra.html#repeated-rows")[Repeated rows].
+`xtx.dedup` is R only. See #link("benchmarks.html#threads")[Threads] and #link("recipes/algebra.html#repeated-rows")[Repeated rows].
+
+= R and Python
+
+The Python package covers designs in memory and the operations in the Python tabs above. It has no remote designs (DuckDB, Parquet), no `qr()`, no sparse matrices (`D.to_formulaic("sparse")` forms the dense matrix first), no selection of rows or columns, no arithmetic on designs, no `within()`, no columns or `with()`, and no groupings: `design_statistic()` takes the group labels directly. It builds designs from formulas and formulaic model specs, not from fitted models.
+
+Its reference is formulaic's `model_matrix()`, where the R package's is `stats::model.matrix()`. The two formula languages differ: column names, the default treatment of a numeric factor, `C()`, and the transformations available (formulaic has `bs()` and `cr()` where R has `splines::ns()`). The same formula need not give the same matrix in both languages.
+
+Both packages compute products with the same C kernels, and split the work the same way for a given number of threads (see #link("architecture.html#shared-c-core")[Shared C core]).

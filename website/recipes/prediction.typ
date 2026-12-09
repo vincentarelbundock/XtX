@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-These recipes build the design of new data from a fitted model's own encoding, then compute predictions, their standard errors and counterfactual predictions. Each one checks a small example against base R, then times both on 200,000 rows and 119 columns, on one thread.
+These recipes build the design of new data from a fitted model's own encoding, then compute predictions, their standard errors and counterfactual predictions. Each one checks a small example against base R (in Python, against NumPy on the dense matrix). The benchmarks time R on 200,000 rows and 119 columns, on one thread; the Python timings are on the #link("../benchmarks.html")[Benchmarks] page.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -68,14 +68,14 @@ Dp.with_data(nd).to_formulaic()
   ]
 ]
 
-A fitted model works too, and gives the same result:
+In R, a fitted model works too, and gives the same result:
 
 ```r
 fit <- lm(y ~ poly(x, 2) + f, d)
 identical(as.matrix(design_matrix(Dp, nd)), as.matrix(design_matrix(fit, newdata = nd)), num.eq = FALSE)
 ```
 
-When you have many batches, prepare once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, batch)` for each batch. The benchmark below does this for a 100-row batch.
+When you have many batches, prepare once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, batch)` for each batch. In Python, pass the model spec instead: `xtx.design_matrix(D.model_spec, batch)`. The benchmark below does this for a 100-row batch.
 
 #bench("reuse")
 
@@ -156,7 +156,7 @@ For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictio
 
 = Counterfactual predictions
 
-`within()` gives a design new values of some of its variables, with the same rows, columns and set-up (in Python, `D.with_data()` on the modified data). An input of a transformation, such as `x` in `splines::ns(x, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x` set to one value in every row are one product:
+`within()` gives a design new values of some of its variables, with the same rows, columns and set-up (in Python, `D.with_data()` on the modified data). An input of a transformation, such as `x` in `splines::ns(x, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x` set to one value in every row are one product. The Python example uses formulaic's `cr()`, a natural cubic spline, because formulaic has no `ns()`:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -180,4 +180,4 @@ D0 @ beta
   ]
 ]
 
-The other variables are shared with `D`, not copied, so designs at many values of `x` cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: `quadratic_diagonal(within(D, x <- 1) - D0, vcov(fit))`.
+The other variables are shared with `D`, not copied, so designs at many values of `x` cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: `quadratic_diagonal(within(D, x <- 1) - D0, vcov(fit))` (R only: Python designs have no arithmetic).

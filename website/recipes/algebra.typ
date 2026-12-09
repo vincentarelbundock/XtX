@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-These examples go with the #link("../operations.html")[Operations] page. The benchmarks run on the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process each.
+These examples go with the #link("../operations.html")[Operations] page. The benchmarks run on the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process each. The examples are in R.
 
 ```r
 library(xtx)

@@ -208,7 +208,7 @@ time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
-The charts above time one step at a time. Here each task starts from the data frame or from a fitted model, so its time includes building the matrix, and the chart adds the memory allocated. The model is the one with factors, except for the sparse matrix, which crosses the two factors (`y ~ x + f1 * f2`, 1,001 columns), where a sparse matrix pays off. The fitted model and its plan are prepared before timing:
+The charts above time one step at a time. Here each task starts from the data frame or from a fitted model, so its time includes building the matrix, and the chart adds the memory allocated. The model is the one with factors. The fitted model and its plan are prepared before timing:
 
 #calepin.setup(fenced-chunks: false)
 ```r
@@ -230,7 +230,7 @@ s <- read.csv(file.path("benchmarks", "results", "summary.csv"), check.names = F
 task_cmd <- c(
     "Predictions on new data" = "predict(fit, d)\ndesign_matrix(plan, d) %*% coef(fit)",
     "Standard errors of predictions" = "predict(fit, d, se.fit = TRUE)$se.fit\nsqrt(quadratic_diagonal(design_matrix(plan, d), vcov(fit)))",
-    "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(y ~ x + f1 * f2, d)\nas(design_matrix(y ~ x + f1 * f2, d), "CsparseMatrix")',
+    "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(f, d)\nas(design_matrix(f, d), "CsparseMatrix")',
     "Least squares coefficients" = "X <- model.matrix(f, d); solve(crossprod(X), crossprod(X, d$y))\nqr.coef(qr(design_matrix(f, d)), d$y)")
 stopifnot(identical(s$Task, names(task_cmd)))
 # "135ms, 388MB": the median time and the memory
@@ -259,7 +259,7 @@ ggplot(long, aes(value, task, fill = package)) +
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 8 to 100 times faster. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
+From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 9 to 100 times faster on predictions, their standard errors and least squares. On the sparse matrix it is about 1.5 times faster: `Matrix::sparse.model.matrix()` also skips the zeros, and with 119 columns there are few to skip. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
   ]
 
   #calepin.elements.tab("Python")[

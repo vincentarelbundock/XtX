@@ -1,4 +1,4 @@
-title = "xtx"
+title = "xtx: fast operations on design matrices in R and Python"
 description = "Exact and fast model matrices for R and Python."
 base-url = "https://vincentarelbundock.github.io/xtx"
 search = "pagefind"
@@ -35,9 +35,6 @@ fold = true
 
   [[sidebar.section.item]]
   target = "operations.typ"
-
-  [[sidebar.section.item]]
-  target = "python.typ"
 
   [[sidebar.section.item]]
   target = "benchmarks.typ"

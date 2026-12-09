@@ -47,7 +47,7 @@ identical(as.matrix(D), model.matrix(~ x + group, d))
 
 ## Python
 
-The Python package builds design matrices identical, bit for bit, to those of formulaic's `model_matrix()`, and computes the same products without them. See [`python/README.md`](python/README.md) and the [Python page](https://vincentarelbundock.github.io/xtx/python.html) of the documentation.
+The Python package builds design matrices identical, bit for bit, to those of formulaic's `model_matrix()`, and computes the same products without them. See [`python/README.md`](python/README.md) and the [documentation](https://vincentarelbundock.github.io/xtx), whose pages have R and Python tabs.
 
 ```bash
 pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
