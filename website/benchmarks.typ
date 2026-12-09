@@ -133,7 +133,7 @@ bar_chart("From a data frame")
 
 #link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them, with 1,000 groups and random weights, on prebuilt matrices: `collapse` on the dense matrix and `xtx` on the design matrix, so that neither time includes building the matrix. Both run on one thread, on the two models above. Shorter bars are better.
 
-`xtx` is faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip, and `collapse` is faster: four to five times on column and grouped means, three times on grouped sums, and about as fast on weighted column sums.
+`xtx` is several times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip, and both read every value: `xtx` is faster on weighted column sums and slightly faster on grouped sums and means, and `collapse` is faster on plain column means.
 
 #calepin.chunk(
   echo: false,
@@ -141,7 +141,7 @@ bar_chart("From a data frame")
   fig-width: "100%",
   fig-device-width: 11,
   fig-device-height: 4.5,
-  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is faster, and the numeric model, where collapse is faster.",
+  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is several times faster, and the numeric model, where the two are close.",
 )[
 ```r
 collapse_chart()
