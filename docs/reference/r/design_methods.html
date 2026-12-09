@@ -3053,6 +3053,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.RemoteDesign.html" aria-label="RemoteDesign">RemoteDesign</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3213,9 +3217,9 @@ D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">model.matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-21">ncol</span>(D))
 <span class="calepin-syntax-scope-21">all.equal</span>(D <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> X <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(X))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(Intercept)           x          f2          f3          f4        x:f2 
- 1.00000000  0.02638968  0.25000000  0.25000000  0.25000000  0.06423836 
+ 1.00000000  0.02472666  0.25000000  0.25000000  0.25000000 -0.06429491 
        x:f3        x:f4 
--0.01616932 -0.03568316</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">J <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">transform</span>(d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> x <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">1</span>)) <span class="calepin-syntax-scope-24">-</span> D
+-0.01412658  0.03767039</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">J <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">transform</span>(d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> x <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">1</span>)) <span class="calepin-syntax-scope-24">-</span> D
 <span class="calepin-syntax-scope-21">crossprod</span>(J<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            [,1]
 (Intercept)    0
 x            100
@@ -3225,15 +3229,15 @@ f4             0
 x:f2          25
 x:f3          25
 x:f4          25</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f2</span><span class="calepin-syntax-scope-4">"</span>)]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            x f2
-1 -0.10316724  0
-2  0.18992518  0
-3  0.02129629  0</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">as</span>(D[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> ]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">CsparseMatrix</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>5 x 8 sparse Matrix of class "dgCMatrix"
+1  1.14159220  0
+2  0.08571298  0
+3 -0.27892740  0</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">as</span>(D[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> ]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">CsparseMatrix</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>5 x 8 sparse Matrix of class "dgCMatrix"
   (Intercept)           x f2 f3 f4 x:f2 x:f3 x:f4
-1           1 -0.10316724  .  .  .    .    .    .
-2           1  0.18992518  .  .  .    .    .    .
-3           1  0.02129629  .  .  .    .    .    .
-4           1 -1.50255429  .  .  .    .    .    .
-5           1  1.09016821  .  .  .    .    .    .</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
+1           1  1.14159220  .  .  .    .    .    .
+2           1  0.08571298  .  .  .    .    .    .
+3           1 -0.27892740  .  .  .    .    .    .
+4           1  1.13870387  .  .  .    .    .    .
+5           1 -1.25646059  .  .  .    .    .    .</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-2">##</span><span class="calepin-syntax-scope-1"> QR decomposition and least squares</span>
 <span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
 d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">25</span>))
@@ -3425,6 +3429,13 @@ D0 <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-synta
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             
