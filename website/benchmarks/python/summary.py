@@ -4,7 +4,7 @@
 # data; formulaic's dense output goes to NumPy, its sparse output to SciPy.
 y = big.y.to_numpy()
 spec = model_matrix(fo, big).rhs.model_spec   # prepared once
-D0 = xtx.design_matrix(fo, big)               # prepared once
+D0 = XtX.design_matrix(fo, big)               # prepared once
 beta = np.linalg.solve(D0.crossprod(), D0.T @ y)
 e = y - D0 @ beta
 V = (e @ e / (n - D0.p)) * np.linalg.inv(D0.crossprod())
@@ -13,17 +13,17 @@ tasks = {
     "Predictions on new data": (
         lambda: spec.get_model_matrix(big, output="numpy") @ beta,
         lambda: spec.get_model_matrix(big, output="sparse") @ beta,
-        lambda: xtx.design_matrix(D0, big) @ beta),
+        lambda: XtX.design_matrix(D0, big) @ beta),
     "Standard errors of predictions": (
         lambda: (lambda X: np.sqrt(((X @ V) * X).sum(axis=1)))(spec.get_model_matrix(big, output="numpy")),
         lambda: (lambda Xs: np.sqrt(np.asarray(Xs.multiply(Xs @ V).sum(axis=1)).ravel()))(
             spec.get_model_matrix(big, output="sparse").__wrapped__),
-        lambda: np.sqrt(xtx.quadratic_diagonal(xtx.design_matrix(D0, big), V))),
+        lambda: np.sqrt(XtX.quadratic_diagonal(XtX.design_matrix(D0, big), V))),
     "Least squares coefficients": (
         lambda: (lambda X: np.linalg.solve(X.T @ X, X.T @ y))(model_matrix(fo, big, output="numpy").rhs),
         lambda: (lambda Xs: np.linalg.solve((Xs.T @ Xs).toarray(), Xs.T @ y))(
             model_matrix(fo, big, output="sparse").rhs.__wrapped__),
-        lambda: (lambda D: np.linalg.solve(D.crossprod(), D.T @ y))(xtx.design_matrix(fo, big))),
+        lambda: (lambda D: np.linalg.solve(D.crossprod(), D.T @ y))(XtX.design_matrix(fo, big))),
 }
 
 
@@ -39,5 +39,5 @@ for task, (dense, sparse, design) in tasks.items():
     rows.append({"Task": task,
                  "formulaic + NumPy": fmt(median_time(dense, 5)),
                  "formulaic sparse + SciPy": fmt(median_time(sparse, 5)),
-                 "xtx": fmt(median_time(design, 5))})
+                 "XtX": fmt(median_time(design, 5))})
 result = pd.DataFrame(rows)

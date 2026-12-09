@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 set.seed(4)
 n <- 200
@@ -49,7 +49,7 @@ check_fit(fit, coef(fit), predict(fit, nd), "glm")
 fit <- lm(update(rhs, y ~ .), d, contrasts = list(f = "contr.sum", ch = "contr.helmert"))
 check_fit(fit, coef(fit), predict(fit, nd), "lm with contrasts")
 fit <- lm(y ~ x, d)
-expect_null(xtx:::design_parts(fit)$contrasts)
+expect_null(XtX:::design_parts(fit)$contrasts)
 check_fit(fit, coef(fit), predict(fit, nd), "lm without factors")
 
 if (requireNamespace("MASS", quietly = TRUE)) {
@@ -116,7 +116,7 @@ if (requireNamespace("glmmTMB", quietly = TRUE)) {
               "glmmTMB zi", component = "zi")
     expect_error(plan_of(fit, component = "disp"), "no fixed effects")
     # contrasts the user did not supply are fixed by the plan
-    expect_identical(xtx:::design_parts(fit)$contrasts, list(f = "contr.treatment"))
+    expect_identical(XtX:::design_parts(fit)$contrasts, list(f = "contr.treatment"))
 }
 
 if (requireNamespace("MASS", quietly = TRUE)) {
@@ -197,7 +197,7 @@ if (requireNamespace("pscl", quietly = TRUE)) {
 # a plan without training data prepares its fast path on first use
 # (plans are memoized on their pieces, so an equal model fitted above would
 # hand back its warmed plan: start from an empty cache)
-xtx:::xtx_plan_cache_clear()
+XtX:::xtx_plan_cache_clear()
 fit <- lm(update(rhs, y ~ .), d)
 p <- plan_of(fit)
 expect_null(p$fast)
@@ -242,7 +242,7 @@ expect_true(strict_identical(as.matrix(design_matrix(p, d[1:3, ])), reference(p,
 
 # a custom method; malformed parts are rejected
 design_parts.my_model <- function(model, ...) model$parts
-registerS3method("design_parts", "my_model", design_parts.my_model, asNamespace("xtx"))
+registerS3method("design_parts", "my_model", design_parts.my_model, asNamespace("XtX"))
 obj <- structure(list(parts = list(terms = terms(y ~ x + f), xlevels = list(f = letters[1:3]),
                                    contrasts = list(f = "contr.sum"))),
                  class = "my_model")
@@ -298,7 +298,7 @@ expect_true(strict_identical(X, reference(p, nd)))
 expect_error(plan_of(structure(list(), class = "not_a_model")), "terms\\(\\) method")
 
 # plans of fitted models are memoized on their pieces
-xtx:::xtx_plan_cache_clear()
+XtX:::xtx_plan_cache_clear()
 fit1 <- lm(update(rhs, y ~ .), d)
 p1 <- plan_of(fit1)
 invisible(design_matrix(p1, nd))

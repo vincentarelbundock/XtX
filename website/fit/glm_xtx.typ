@@ -70,7 +70,7 @@ On rows in a database, an iteration is a few queries: the checks of the working 
 The same call fits data that stay in a DuckDB table or in Parquet files (see #link("../out-of-core.html")[out-of-core data]).
 
 ```r
-library(xtx)
+library(XtX)
 library(xtx.fit)
 con <- DBI::dbConnect(duckdb::duckdb())
 set.seed(1)

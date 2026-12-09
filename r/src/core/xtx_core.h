@@ -1,5 +1,5 @@
 /*
- *  xtx core: the column-structured kernels of xtx, in plain C.
+ *  XtX core: the column-structured kernels of XtX, in plain C.
  *
  *  Nothing here depends on R or Python.  A host (the R package, the Python
  *  extension) describes a design as an sctx -- per term, the integer codes

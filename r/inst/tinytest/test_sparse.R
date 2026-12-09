@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 if (!requireNamespace("Matrix", quietly = TRUE)) exit_file("Matrix not installed")
 
 sparse_of <- function(x) methods::as(x, "CsparseMatrix")
@@ -49,7 +49,7 @@ expect_identical(Matrix::nnzero(sparse_of(rep(1, 100) * X0 - X0)), 0L)
 
 # dense fallback and dimensions
 fit <- stats::lm(y ~ i1 + f1, data = tr)
-Dfit <- xtx:::xtx_dense_design(stats::model.matrix(fit))
+Dfit <- XtX:::xtx_dense_design(stats::model.matrix(fit))
 expect_true(same_sparse(sparse_of(Dfit), dense_ref(Dfit)))
 S <- sparse_of(design_matrix(y ~ f1 * f2, tr))
 expect_identical(dim(S), dim(design_matrix(y ~ f1 * f2, tr)))
@@ -59,7 +59,7 @@ D <- design_matrix(y ~ f1 * f2 + x1, tr)
 expect_true(same_sparse(methods::as(D, "dgCMatrix"), methods::as(D, "CsparseMatrix")))
 J <- runif(nrow(tr)) * D
 expect_true(same_sparse(methods::as(J, "dgCMatrix"), dense_ref(J)))
-expect_false("xtx_sparse" %in% getNamespaceExports("xtx"))
+expect_false("xtx_sparse" %in% getNamespaceExports("XtX"))
 
 ## crossprod(W, D) with a sparse W (Matrix): t(W) %*% X without the dense
 ## design, rows of D feeding several results, as the dense product

@@ -4,7 +4,7 @@
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 con <- test_con()
 same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
@@ -68,7 +68,7 @@ for (mode in list(TRUE, FALSE, "auto")) {
 ## compress, nor ask; products of a design with few numeric columns (here 3
 ## distinct products of numeric variables) neither
 D <- suppressMessages(design_matrix(fo, con, table = "d"))
-expect_equal(xtx:::xtx_compress_numeric(D), 3L)
+expect_equal(XtX:::xtx_compress_numeric(D), 3L)
 for (e in list(quote(design_statistic(D, "sum", by = "g")), quote(colMeans(D)), quote(crossprod(D, "w" * D)),
                quote(crossprod(D, "y")))) {
     q <- queries(eval(e), xtx.remote_compress = "auto")
@@ -81,7 +81,7 @@ for (e in list(quote(design_statistic(D, "sum", by = "g")), quote(colMeans(D)), 
 fw <- ~ (xd + I(xd^2) + I(xd^3)) * (xe + I(xe^2))
 DW <- suppressMessages(design_matrix(fw, con, table = "d"))
 MW <- as.matrix(design_matrix(fw, d))
-expect_equal(xtx:::xtx_compress_numeric(DW), 11L)
+expect_equal(XtX:::xtx_compress_numeric(DW), 11L)
 q <- queries(crossprod(DW, "w" * DW), xtx.remote_compress = "auto")
 expect_true(same(q$value, crossprod(MW, d$w * MW)))
 expect_true(length(q$sql) > 1L && grouped_scan(q$sql[length(q$sql)]))
@@ -95,7 +95,7 @@ expect_false(grouped_scan(q$sql))
 ## more patterns than 1% of the rows (here with f, 45 for 2000 rows): not
 ## compressed, though a glm fit (ratio 0.2) would be; an unweighted lm (ratio
 ## 1e-3) would not, nor a weighted one
-cap <- function(D, op) xtx:::xtx_compress_cap(D, "auto", op = op)
+cap <- function(D, op) XtX:::xtx_compress_cap(D, "auto", op = op)
 DW2 <- suppressMessages(design_matrix(update(fw, ~ . + f), con, table = "d"))
 MW2 <- as.matrix(design_matrix(update(fw, ~ . + f), d))
 q <- queries(crossprod(DW2), xtx.remote_compress = "auto")
@@ -107,7 +107,7 @@ expect_null(cap(DW2, "lm"))
 expect_null(cap(DW2, "wlm"))
 ## the option xtx.remote_compress_ratio caps every ratio (never
 ## raises one)
-rule <- xtx:::xtx_compress_rule
+rule <- XtX:::xtx_compress_rule
 expect_null(rule("colsums"))
 expect_equal(rule("products"), list(numeric = 8L, ratio = 1e-2))
 expect_equal(rule("glm"), list(numeric = 0L, ratio = 0.2))
@@ -127,7 +127,7 @@ expect_true(all(is.na(xm)))
 D2 <- design_matrix(~ xc + f, con, table = "d")
 M2 <- as.matrix(design_matrix(~ xc + f, d))
 expect_true(same(with_opts(crossprod(D2), xtx.remote_compress = TRUE), crossprod(M2)))
-expect_null(xtx:::xtx_sql_moments(D2, cap = 10))
+expect_null(XtX:::xtx_sql_moments(D2, cap = 10))
 
 ## ---- a trial that fails is discarded in the database ----
 ## The cells of a trial are counted where they are computed: when there are
@@ -177,7 +177,7 @@ expect_identical(r$log$rows, c(0L, 1L, 1L, nrow(unique(d[c("xd", "xe")]))))
 ## cells the estimate promised. The trial returns nothing and the ordinary
 ## scan (one row: the design has no factor) gives the products
 DW <- suppressMessages(design_matrix(fw, con, table = "d"))
-key <- paste(c(DW$filter, xtx:::xtx_compress_keys(DW)), collapse = "\r")
+key <- paste(c(DW$filter, XtX:::xtx_compress_keys(DW)), collapse = "\r")
 DW$cache$worth[[key]] <- c(est = 5, rows = n)
 r <- fetched(crossprod(DW, "w" * DW), xtx.remote_compress = "auto", xtx.remote_compress_max = 10)
 expect_true(same(r$value, crossprod(MW, d$w * MW)))
@@ -185,27 +185,27 @@ expect_identical(trial(r), c(FALSE, TRUE, FALSE))
 expect_identical(r$log$rows, c(0L, 0L, 1L))
 ## and the fits' patterns (xtx_fit_suffstats() calls xtx_sql_patterns()):
 ## NULL, with nothing fetched, over the cap
-pt <- fetched(xtx:::xtx_sql_patterns(DW, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"), xtx.remote_compress_max = 10)
+pt <- fetched(XtX:::xtx_sql_patterns(DW, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"), xtx.remote_compress_max = 10)
 expect_null(pt$value)
 expect_identical(pt$log$rows[trial(pt)], 0L)
-pt <- fetched(xtx:::xtx_sql_patterns(DW, "CAST(s.y AS DOUBLE)", mode = TRUE))
+pt <- fetched(XtX:::xtx_sql_patterns(DW, "CAST(s.y AS DOUBLE)", mode = TRUE))
 expect_identical(nrow(pt$value$x), 15L)
 expect_identical(pt$log$rows[trial(pt)], 15L)
 ## automatic, factors only: their levels (6 cells, at most 0.2 n for glm)
 ## decide without the estimate query; with a numeric column the estimate
 ## runs
 DF <- suppressMessages(design_matrix(~ f + lg, con, table = "d"))
-q <- queries(xtx:::xtx_sql_patterns(DF, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"))
+q <- queries(XtX:::xtx_sql_patterns(DF, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"))
 expect_identical(nrow(q$value$x), 6L)
 expect_false(any(grepl("approx_count_distinct", q$sql, fixed = TRUE)))
 DX <- suppressMessages(design_matrix(~ f + xd, con, table = "d"))
-q <- queries(xtx:::xtx_sql_patterns(DX, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"))
+q <- queries(XtX:::xtx_sql_patterns(DX, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"))
 expect_true(any(grepl("approx_count_distinct", q$sql, fixed = TRUE)))
 ## (lm's ratio, 1e-3 of 2000 rows, is below the 6 cells: the estimate runs)
-q <- queries(xtx:::xtx_sql_patterns(DF, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "lm"))
+q <- queries(XtX:::xtx_sql_patterns(DF, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "lm"))
 expect_true(any(grepl("approx_count_distinct", q$sql, fixed = TRUE)))
 ## weighted, every row its own cell: the second pass is never run
-pt <- fetched(xtx:::xtx_sql_patterns(D2, "CAST(s.y AS DOUBLE)", "CAST(s.w AS DOUBLE)", mode = TRUE))
+pt <- fetched(XtX:::xtx_sql_patterns(D2, "CAST(s.y AS DOUBLE)", "CAST(s.w AS DOUBLE)", mode = TRUE))
 expect_null(pt$value)
 expect_identical(pt$count, 1L)
 expect_identical(pt$log$rows, 0L)

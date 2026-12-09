@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 old_threads <- design_threads()
 

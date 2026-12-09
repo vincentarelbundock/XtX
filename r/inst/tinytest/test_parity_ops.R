@@ -5,7 +5,7 @@
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 con <- test_con()
 same <- function(a, b, tol = 1e-8) isTRUE(all.equal(unname(a), unname(b), tolerance = tol, check.attributes = FALSE))
@@ -113,11 +113,11 @@ for (fname in names(formulas)) for (src in names(sources)) {
     expect_true(same(crossprod(Ds), crossprod(X[dk$x > 0, ])), info = paste(info, "D[SQL, ]"))
     expect_error(D[1:3, ], "not by position")
     expect_error(D[rep(TRUE, nrow(D)), ], "not by position")
-    pos <- xtx:::xtx_p_column(D, "s.x > 0")
+    pos <- XtX:::xtx_p_column(D, "s.x > 0")
     expect_true(same(crossprod(D[pos, ]), crossprod(X[dk$x > 0, ])), info = paste(info, "D[column, ]"))
     expect_equal(nrow(D[pos, ]), sum(dk$x > 0), info = paste(info, "nrow(D[column, ])"))
-    fr <- xtx:::finite_rows(D)
-    expect_equal(unname(design_statistic(col_ifelse(fr, 1, 0), "sum")), sum(xtx:::finite_rows(M)),
+    fr <- XtX:::finite_rows(D)
+    expect_equal(unname(design_statistic(col_ifelse(fr, 1, 0), "sum")), sum(XtX:::finite_rows(M)),
                  info = paste(info, "finite_rows"))
     ## qr() and its methods
     q <- qr(D)

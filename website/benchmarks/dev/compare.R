@@ -1,7 +1,7 @@
-# Development benchmark: before/after between two versions of xtx
+# Development benchmark: before/after between two versions of XtX
 # =========================================================================
 #
-# Compare two installed libraries (each containing xtx):
+# Compare two installed libraries (each containing XtX):
 #
 #   Rscript website/benchmarks/dev/compare.R --base <libpath> --new <libpath>
 #
@@ -16,7 +16,7 @@
 # The fit cases (fe, glm, nofe, remote) call xtx.fit::lm_xtx() and
 # xtx.fit::glm_xtx(): xtx.fit must be installed, in <libpath> or in the
 # default library (the worker puts <libpath> first, so xtx.fit runs on the
-# xtx of the library being timed). Refs build xtx only.
+# XtX of the library being timed). Refs build XtX only.
 #
 # Options (defaults in brackets):
 #   --cases fe,glm,...  groups or case names [all]. Groups: fe (FE OLS), glm
@@ -29,7 +29,7 @@
 #   --limit 60          seconds: a warmup slower than this is reported alone
 #   --fixest-limit 5    same for the fixest timing (difficult 3FE: 30-50 s/call)
 #   --no-fixest         skip fixest timing and references (d_ref then empty)
-#   --threads 1         threads for xtx, fixest, data.table, DuckDB,
+#   --threads 1         threads for XtX, fixest, data.table, DuckDB,
 #                       OpenMP and BLAS [1]
 #   --core 2            taskset CPU list ("2", "2-5"); "none" to not pin [2]
 #   --csv path          CSV output [~/.cache/xtx-bench/results/<time>.csv]
@@ -118,7 +118,7 @@ build_lib <- function(ref) {
     repo <- system2("git", c("-C", here, "rev-parse", "--show-toplevel"), stdout = TRUE)
     sha <- system2("git", c("-C", repo, "rev-parse", "--verify", paste0(ref, "^{commit}")), stdout = TRUE)
     lib <- file.path(opt$cache, "libs", substr(sha, 1, 12))
-    if (file.exists(file.path(lib, "xtx", "DESCRIPTION"))) {
+    if (file.exists(file.path(lib, "XtX", "DESCRIPTION"))) {
         message("using cached build of ", ref, " (", substr(sha, 1, 12), "): ", lib)
         return(lib)
     }
@@ -144,8 +144,8 @@ base <- if (!is.null(opt$base_ref)) build_lib(opt$base_ref) else opt$base
 new <- if (!is.null(opt$new_ref)) build_lib(opt$new_ref) else opt$new
 if (is.null(base)) stop("give --base <lib> or --base-ref <ref>")
 for (l in c(base, new))
-    if (!file.exists(file.path(l, "xtx", "DESCRIPTION")))
-        stop("no xtx in library ", l)
+    if (!file.exists(file.path(l, "XtX", "DESCRIPTION")))
+        stop("no XtX in library ", l)
 base <- normalizePath(base)
 if (!is.null(new)) new <- normalizePath(new)
 

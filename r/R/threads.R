@@ -1,7 +1,7 @@
-#' Number of threads used by xtx
+#' Number of threads used by XtX
 #'
 #' Resolves the option `xtx.threads` (see the section Options of
-#' [xtx-package]) into a number of threads, or sets that option after
+#' [XtX-package]) into a number of threads, or sets that option after
 #' checking the value. Users set the option directly with
 #' `options(xtx.threads = )`; this function is exported for the package
 #' 'xtx.fit', whose own kernels need the resolved number.

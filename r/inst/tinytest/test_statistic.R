@@ -3,7 +3,7 @@
 ## grouped (a G x k matrix, or a list of them), with weights, against plain R
 ## on the dense matrix: colSums(), colMeans() and rowsum().
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 ## values equal up to rounding, attributes checked apart
 same <- function(a, b, info = NULL) expect_equal(a, b, check.attributes = FALSE, info = info)
@@ -259,8 +259,8 @@ expect_error(colSums(D, group = g), "design_statistic")
 expect_error(colMeans(D, group = g), "design_statistic")
 expect_error(rowSums(D, group = g), "unused argument")
 expect_error(colSums(X, group = g))
-expect_false(any(c("group_sums", "group_means", "col_sums", "design_group_sums") %in% getNamespaceExports("xtx")))
-expect_true("design_statistic" %in% getNamespaceExports("xtx"))
+expect_false(any(c("group_sums", "group_means", "col_sums", "design_group_sums") %in% getNamespaceExports("XtX")))
+expect_true("design_statistic" %in% getNamespaceExports("XtX"))
 
 ## ---- 11. on DuckDB: the same results, up to rounding ----
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))

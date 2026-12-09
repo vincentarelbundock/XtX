@@ -21,7 +21,7 @@ These recipes build estimators from the #link("../operations.html#columns")[colu
 The same data, as a data frame and as a DuckDB table: an outcome `y` with a few gross outliers, a numeric and a categorical regressor, and 40 clusters.
 
 ```r
-library(xtx)
+library(XtX)
 set.seed(48)
 n <- 5000
 d <- data.frame(

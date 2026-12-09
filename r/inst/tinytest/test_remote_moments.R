@@ -3,7 +3,7 @@
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 con <- test_con()
 same <- function(a, b, tol = 1e-7) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
@@ -39,14 +39,14 @@ dd <- DBI::dbReadTable(con, "d")
 ## the safety net after the GROUP BY: more than n / 2 patterns
 op <- options(xtx.remote_compress_ratio = 1, xtx.remote_compress_max = 1e9)
 D <- design_matrix(y ~ id + f1, con, table = "d")
-expect_null(xtx:::xtx_sql_patterns(D, "CAST(s.y AS DOUBLE)"))
+expect_null(XtX:::xtx_sql_patterns(D, "CAST(s.y AS DOUBLE)"))
 options(op)
 
 ## compressed products agree with the uncompressed ones
 for (engine in "auto") {
     D <- suppressMessages(design_matrix(y ~ poly(xd, 2) * f2 + f1, con, table = "d", engine = engine))
-    m1 <- xtx:::xtx_remote_moments(D, ys = "s.y", w = "s.w")
-    m0 <- no_compress(xtx:::xtx_remote_moments(D, ys = "s.y", w = "s.w"))
+    m1 <- XtX:::xtx_remote_moments(D, ys = "s.y", w = "s.w")
+    m0 <- no_compress(XtX:::xtx_remote_moments(D, ys = "s.y", w = "s.w"))
     expect_true(same(m1$xtx, m0$xtx) && same(m1$xty, m0$xty) && same(m1$yty, m0$yty), info = engine)
     expect_equal(m1$n, m0$n, info = engine)
     expect_true(same(m1$sumw, m0$sumw), info = engine)

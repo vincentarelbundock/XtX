@@ -13,5 +13,5 @@ res <- bench::mark(
     base_cluster_vcov(X, e, big$cl, XtXi),
     fast_cluster_vcov(DX, e, big$cl, XtXi),
     iterations = iters(5), check = close)
-# xtx: the first call on a fresh design, and the repeated time (setup.R)
+# XtX: the first call on a fresh design, and the repeated time (setup.R)
 with_first(res, first_call(function(D) fast_cluster_vcov(D, e, big$cl, XtXi), iterations = 5))

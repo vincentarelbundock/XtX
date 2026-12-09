@@ -1,7 +1,7 @@
 # Bar charts of the least squares comparison (bench/ols/results.csv, written
 # by bench/ols/run.sh), for one mode (the site shows "formula"): the median
 # time and the peak memory of each method on each design, fastest first, one
-# row per design, time and memory in columns. xtx in green, every other method (base R
+# row per design, time and memory in columns. XtX in green, every other method (base R
 # included) in grey, no legend. A method whose coefficients differ from lm()'s is
 # marked, one that stopped with an error is listed without a bar. Sourced by
 # fit/lm_xtx.typ when the site is built.
@@ -13,7 +13,7 @@ ols_chart <- function(res, mode) {
     r <- r[order(match(r$family, names(fam)), r$p), ]
     r$design <- paste0(fam[r$family], ", ", r$p, " columns")
     r$design <- factor(r$design, unique(r$design))
-    r$who <- ifelse(r$method == "xtx qr()", "xtx",
+    r$who <- ifelse(r$method == "XtX qr()", "XtX",
                     ifelse(r$method == "lm()", "Base R", "Other packages"))
     num <- function(v) format(signif(v, 3), big.mark = ",", drop0trailing = TRUE, trim = TRUE)
     ## fastest first within each design (an error last), the same order in
@@ -34,8 +34,8 @@ ols_chart <- function(res, mode) {
         facet_wrap(~ panel, ncol = 2, scales = "free") +
         scale_y_discrete(labels = setNames(r$method, r$key)) +
         scale_x_continuous(expand = expansion(mult = c(0, 0.45)), labels = scales::label_comma(), n.breaks = 3) +
-        scale_fill_manual(values = c("xtx" = "#18756d", "Base R" = "#a9a9a9", "Other packages" = "#a9a9a9"),
-                          breaks = c("xtx", "Base R", "Other packages")) +
+        scale_fill_manual(values = c("XtX" = "#18756d", "Base R" = "#a9a9a9", "Other packages" = "#a9a9a9"),
+                          breaks = c("XtX", "Base R", "Other packages")) +
         labs(x = NULL, y = NULL, fill = NULL) +
         theme_minimal(base_size = 13) +
         theme(legend.position = "none",

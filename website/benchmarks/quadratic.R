@@ -7,5 +7,5 @@ res <- bench::mark(
     "rowSums((X %*% V) * X)"    = base_diagonal(X, V),
     "quadratic_diagonal(DX, V)" = quadratic_diagonal(DX, V),
     iterations = iters(5), check = close)
-# xtx: the first call on a fresh design, and the repeated time (setup.R)
+# XtX: the first call on a fresh design, and the repeated time (setup.R)
 with_first(res, first_call(function(D) quadratic_diagonal(D, V), iterations = 5))

@@ -1,6 +1,6 @@
-## Names after the rename design.matrix -> xtx (Kata design.matrix#c8wd).
+## Names after the rename design.matrix -> XtX (Kata design.matrix#c8wd).
 ## Public functions kept their names (design_matrix(), design_column(),
-## col_*(), group_*(), ...). Everything else moved to the xtx prefix:
+## col_*(), group_*(), ...). Everything else moved to the XtX prefix:
 ##
 ##   classes   design_matrix -> xtx_matrix, dm_remote -> xtx_remote,
 ##             dm_remote_table -> xtx_remote_table, design_column ->
@@ -28,7 +28,7 @@
 ## The fitting layers followed: weighted least squares, the input stage,
 ## the GLM families on columns, the absorption of fixed effects and
 ## their C kernels (the solver of the reduced system, the fused kernels of
-## the fits) are in xtx.fit, internals xf_*. xtx keeps the designs, their
+## the fits) are in xtx.fit, internals xf_*. XtX keeps the designs, their
 ## products and decompositions, columns, groupings and remote designs, and
 ## has a documented public function for each operation xtx.fit is written
 ## with: bare group codes and keys (group_codes.R), rows with their columns
@@ -36,7 +36,7 @@
 ## path of design_frame() (remote_resolve.R). No internal function is
 ## exported.
 
-#' xtx: Exact and Fast Model Matrices
+#' XtX: Exact and Fast Model Matrices
 #'
 #' Builds model matrices that are identical, bit for bit, to those of
 #' [stats::model.matrix()], faster, and offers algebra on the design
@@ -60,7 +60,7 @@
 #' identical for a given number of threads, and can differ in the last
 #' digits between numbers of threads. Small problems run on one thread.
 #'
-#' @useDynLib xtx, .registration = TRUE, .fixes = "C_"
+#' @useDynLib XtX, .registration = TRUE, .fixes = "C_"
 #' @import stats
 #' @keywords internal
 "_PACKAGE"

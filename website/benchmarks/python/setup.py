@@ -1,7 +1,7 @@
 # The Python benchmarks run on top of this file, as the R ones run on top of
 # setup.R: the same data (200,000 rows, five numeric variables, factors of 10
 # and 5 levels, 1,000 clusters), the same model with factors, one thread, and
-# the same timings: the median of repeated runs, and for xtx the first call
+# the same timings: the median of repeated runs, and for XtX the first call
 # of an operation on a freshly built design.
 import gc
 import os
@@ -13,9 +13,9 @@ import pandas as pd
 import scipy.sparse
 from formulaic import model_matrix
 
-import xtx
+import XtX
 
-xtx.threads(1)
+XtX.threads(1)
 
 # BENCH_SIZE=quick (make bench-py-quick) checks the scripts on fewer rows and
 # at most 3 iterations; run.py then saves the results outside results/.
@@ -41,7 +41,7 @@ fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 # matrix (SciPy CSC), and the design matrix
 X = model_matrix(fo, big).rhs.to_numpy(dtype=np.float64)
 Xs = model_matrix(fo, big, output="sparse").rhs.__wrapped__
-DX = xtx.design_matrix(fo, big)
+DX = XtX.design_matrix(fo, big)
 
 
 def _once(f):
@@ -57,7 +57,7 @@ def median_time(f, iterations=10):
     return statistics.median(_once(f) for _ in range(iters(iterations)))
 
 
-def first_call(op, make=lambda: xtx.design_matrix(fo, big), iterations=10):
+def first_call(op, make=lambda: XtX.design_matrix(fo, big), iterations=10):
     """The first call of op(D) on a fresh design (built by make(), outside
     the timer), and a repeated call on the same design: the median times in
     seconds, as first_call() in setup.R."""

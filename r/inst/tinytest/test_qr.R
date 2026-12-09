@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 # Least squares through qr() on a design matrix agrees with qr() on the
 # dense matrix, up to rounding: same rank and pivot, coefficients (NA for
@@ -152,7 +152,7 @@ expect_equal(sol, solve.qr(qr(as.matrix(Dw)), dw$y), check.attributes = FALSE)
 
 # 9. The methods dispatch through the package namespace
 q9 <- qr(D1)
-expect_equal(xtx::qr.coef(q9, d1$y), qr.coef(q9, d1$y))
+expect_equal(XtX::qr.coef(q9, d1$y), qr.coef(q9, d1$y))
 
 # Roborev 1272 regressions -------------------------------------------------
 

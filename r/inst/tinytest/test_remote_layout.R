@@ -6,9 +6,9 @@
 ## extractor), and the design must be that of model.matrix().
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
-library(xtx)
+library(XtX)
 source("helpers.R")
-ns <- asNamespace("xtx")
+ns <- asNamespace("XtX")
 
 con <- test_con()
 set.seed(11)

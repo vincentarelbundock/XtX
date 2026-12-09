@@ -13,7 +13,7 @@
 suppressMessages({
     library(DBI)
     library(duckdb)
-    library(xtx)
+    library(XtX)
     library(xtx.fit)
 })
 args <- commandArgs(trailingOnly = TRUE)
@@ -34,7 +34,7 @@ dbExecute(con, sprintf(paste("CREATE TABLE d AS SELECT 'l' || %s AS f1, 'l' || %
                              "1 + %s AS w, %s AS g FROM range(%.0f) t(i)"),
                        h(1, 5), h(2, 4), h(3, K), h(4, K), sig, u(101), u(102), sig, h(103, 3), h(104, 10), n))
 
-ns <- asNamespace("xtx")
+ns <- asNamespace("XtX")
 log <- new.env()
 log$rows <- list()
 log$explain <- NULL   # a function(sql) -> file name, or NULL
@@ -56,8 +56,8 @@ wrap <- function(fun) {
 }
 orig_q <- ns$xtx_query
 orig_e <- ns$xtx_execute
-utils::assignInNamespace("xtx_query", wrap(orig_q), "xtx")
-utils::assignInNamespace("xtx_execute", wrap(orig_e), "xtx")
+utils::assignInNamespace("xtx_query", wrap(orig_q), "XtX")
+utils::assignInNamespace("xtx_execute", wrap(orig_e), "XtX")
 
 ## a label for a statement
 label <- function(sql) {

@@ -2,10 +2,10 @@
 ## and design_patterns(). Only exported functions are called here (and base
 ## R / stats), in memory and on a DuckDB table.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
-expect_true("design_statistic" %in% getNamespaceExports("xtx"))
-expect_false(any(c("design_parts", "design_patterns") %in% getNamespaceExports("xtx")))
+expect_true("design_statistic" %in% getNamespaceExports("XtX"))
+expect_false(any(c("design_parts", "design_patterns") %in% getNamespaceExports("XtX")))
 
 same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
 
@@ -290,7 +290,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
                                           paste(sprintf("%s AS c%d", ri$sql$x, 1:3), collapse = ", "), ri$select, ri$filter))
     expect_identical(unname(as.matrix(gi[-1L])), unname(cbind(1, di$x, di$z)))
     ## and finite_rows(), built on it, still flags the row
-    expect_identical(as.vector(xtx:::finite_rows(Di)) == 1, c(TRUE, FALSE, TRUE, TRUE))
+    expect_identical(as.vector(XtX:::finite_rows(Di)) == 1, c(TRUE, FALSE, TRUE, TRUE))
     ## one-hot columns (dummies) test their level instead of reading a list
     ## or a joined table of every level: text, ENUM of the levels, ENUM of
     ## other values, logical, integer, interactions with numeric variables;

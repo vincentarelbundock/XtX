@@ -5,7 +5,7 @@
 ## FALSE), design_statistic() of a list of columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 same <- function(a, b, tol = 1e-8) isTRUE(all.equal(as.vector(a), as.vector(b), tolerance = tol))
 

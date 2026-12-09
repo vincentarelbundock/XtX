@@ -9,7 +9,7 @@
 
 #title()
 
-This page describes how `xtx` is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the #link("https://github.com/vincentarelbundock/xtx")[repository]: the R package is in `r/`, the Python package in `python/`, and the C kernels they share in `c/`.
+This page describes how `XtX` is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the #link("https://github.com/vincentarelbundock/XtX")[repository]: the R package is in `r/`, the Python package in `python/`, and the C kernels they share in `c/`.
 
 = Overview
 
@@ -45,7 +45,7 @@ The fill performs the same floating point operations as R, cell by cell. Only th
 
 *Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, newdata)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`r/R/parts.R`).
 
-*Python.* formulaic builds a model matrix in three steps: it evaluates each factor of the formula, decides which categorical factors lose a level so that the matrix is structurally full rank, and multiplies the encoded factors of each term column by column. The Python package runs formulaic's own code for the first two steps and replaces the third (`python/src/xtx/_formulaic.py`). A numeric factor gives its encoded columns. A categorical factor gives integer codes and a small table: the encoded row of each level, obtained by running formulaic's encoder on the levels themselves, so that its entries are those formulaic puts in the matrix, whatever the contrasts. The dense fill multiplies the factors of each term in the order formulaic does (the factors with several columns, then the product of those with one column), which is why `np.asarray(D)` is identical bit for bit. A term that formulaic scales by a constant is not described in this way; such a design wraps formulaic's dense matrix.
+*Python.* formulaic builds a model matrix in three steps: it evaluates each factor of the formula, decides which categorical factors lose a level so that the matrix is structurally full rank, and multiplies the encoded factors of each term column by column. The Python package runs formulaic's own code for the first two steps and replaces the third (`python/src/XtX/_formulaic.py`). A numeric factor gives its encoded columns. A categorical factor gives integer codes and a small table: the encoded row of each level, obtained by running formulaic's encoder on the levels themselves, so that its entries are those formulaic puts in the matrix, whatever the contrasts. The dense fill multiplies the factors of each term in the order formulaic does (the factors with several columns, then the product of those with one column), which is why `np.asarray(D)` is identical bit for bit. A term that formulaic scales by a constant is not described in this way; such a design wraps formulaic's dense matrix.
 
 = Products
 
@@ -72,7 +72,7 @@ The row kernels are R only. In Python, a design with a value that is not finite,
 
 *Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`r/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
 
-*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `xtx.threads()` in Python). The default is half of the available threads.
+*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.threads()` in Python). The default is half of the available threads.
 
 The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`r/R/algebra.R`; `r/R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
 
@@ -88,12 +88,12 @@ The structured kernels are plain C, shared by the R and Python packages: `c/incl
   columns: (auto, 1fr, auto),
   [*Host*], [*Hooks*], [*Source*],
   [R], [`R_alloc()`, `Rf_error()`, R's BLAS. The terms come from R's set-up list.], [`r/src/host.c`, `r/src/structured.c`],
-  [Python], [A per-thread arena, `longjmp()` to the wrapper (which raises), SciPy's BLAS. The terms come from formulaic's scoped terms.], [`python/src/xtx/_core.c`, `python/src/xtx/_formulaic.py`],
+  [Python], [A per-thread arena, `longjmp()` to the wrapper (which raises), SciPy's BLAS. The terms come from formulaic's scoped terms.], [`python/src/XtX/_core.c`, `python/src/XtX/_formulaic.py`],
 )
 
-The work-splitting rules (`xtx_reduce_threads()`, `xtx_chunk_start()`) are in the core header, so both packages split a product the same way and give the same results for a given number of threads. The products with the contrasts that follow the moments are small dense operations, written in each language (`r/R/structured.R`, `python/src/xtx/_ops.py`).
+The work-splitting rules (`xtx_reduce_threads()`, `xtx_chunk_start()`) are in the core header, so both packages split a product the same way and give the same results for a given number of threads. The products with the contrasts that follow the moments are small dense operations, written in each language (`r/R/structured.R`, `python/src/XtX/_ops.py`).
 
-Each package must build from its own directory, so `r/src/core/` and `python/src/xtx/core/` are copies of `c/`, made by `make sync` at the root of the repository and committed. `make sync-check` fails when a copy differs from `c/`. Edit the files in `c/` only.
+Each package must build from its own directory, so `r/src/core/` and `python/src/XtX/core/` are copies of `c/`, made by `make sync` at the root of the repository and committed. `make sync-check` fails when a copy differs from `c/`. Edit the files in `c/` only.
 
 = Out-of-core data
 

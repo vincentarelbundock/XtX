@@ -1,5 +1,5 @@
 /*
- *  xtx core: sums of the design's columns by group, from its term
+ *  XtX core: sums of the design's columns by group, from its term
  *  structure (see structured.c), in one pass over the rows.
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).

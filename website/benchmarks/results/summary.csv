@@ -1,4 +1,4 @@
-"Task","Base R","xtx"
+"Task","Base R","XtX"
 "Predictions on new data","52.3ms, NA","3.13ms, NA"
 "Standard errors of predictions","138ms, NA","16.9ms, NA"
 "Sparse model matrix (vs. Matrix::sparse.model.matrix())","49.5ms, NA","33.9ms, NA"

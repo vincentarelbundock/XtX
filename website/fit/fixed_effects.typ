@@ -379,7 +379,7 @@ cat(machine, sep = "\n")
 
 = Solver
 
-`lm_xtx(y ~ x | f1 + f2)` absorbs the fixed effects without demeaning (`R/fe.R`, `R/absorb.R`, `R/absorb_db.R` and `src/fe_solver.c` of `xtx.fit`; `src/fe.c` of `xtx`). For the model $y = X b + F a + e$, with $F$ the dummies of the fixed effects and $W$ the weights, let
+`lm_xtx(y ~ x | f1 + f2)` absorbs the fixed effects without demeaning (`R/fe.R`, `R/absorb.R`, `R/absorb_db.R` and `src/fe_solver.c` of `xtx.fit`; `src/fe.c` of `XtX`). For the model $y = X b + F a + e$, with $F$ the dummies of the fixed effects and $W$ the weights, let
 
 $ S = F' W X, quad s = F' W y, quad K = F' W F. $
 

@@ -1,9 +1,9 @@
 .PHONY: sync sync-check install test py-install py-test bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
 
-# The C core is edited in c/ only: r/src/core and python/src/xtx/core are
+# The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
 CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c
-CORE_COPIES = r/src/core python/src/xtx/core
+CORE_COPIES = r/src/core python/src/XtX/core
 
 sync: ## Copy the C core (c/) into the R and Python packages
 	@for d in $(CORE_COPIES); do mkdir -p $$d && cp $(CORE_FILES) $$d/; done
@@ -17,7 +17,7 @@ install: sync ## Install the R package
 	R CMD INSTALL r
 
 test: install ## Run the R tests (tinytest)
-	cd r && Rscript -e 'tinytest::test_package("xtx")'
+	cd r && Rscript -e 'tinytest::test_package("XtX")'
 
 # The Python package, in a virtual environment of its own (python/.venv,
 # made with uv): editable, so that python/src is what runs. The site's
@@ -32,7 +32,7 @@ py-install: sync ## Install the Python package (editable) into python/.venv
 py-test: ## Run the Python tests
 	$(PYTHON) -m pytest python/tests
 
-# The website covers xtx only. The xtx.fit pages (website/fit,
+# The website covers XtX only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources
 # but are excluded from the build (calepin.toml), and their benchmarks
 # (lm, glm, fixed_effects, bootstrap, bench/ols, bench/compression) run
@@ -42,7 +42,7 @@ XTX_FIT_DIR ?= ../xtx.fit
 install-fit: ## Install xtx.fit from XTX_FIT_DIR (after xtx)
 	R CMD INSTALL $(XTX_FIT_DIR)
 
-reference: ## Reference pages with typst-doc: r/man into website/reference/r, python/src/xtx into website/reference/python
+reference: ## Reference pages with typst-doc: r/man into website/reference/r, python/src/XtX into website/reference/python
 	./website/reference.sh
 
 # Benchmarks never run when the site builds: the pages read saved results.

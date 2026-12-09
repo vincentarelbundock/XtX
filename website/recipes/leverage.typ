@@ -23,7 +23,7 @@ The examples use the data of the benchmarks: 200,000 rows with five numeric vari
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-library(xtx)
+library(XtX)
 set.seed(1)
 n <- 2e5
 d <- data.frame(
@@ -39,7 +39,7 @@ d <- data.frame(
 ```python
 import numpy as np
 import pandas as pd
-import xtx
+import XtX
 rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
@@ -67,10 +67,10 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = xtx.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
+D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
 X = np.asarray(D)
 a = np.sum((X @ np.linalg.inv(X.T @ X)) * X, axis=1)   # the diagonal of X (X'X)^-1 X'
-b = xtx.quadratic_diagonal(D, np.linalg.inv(D.crossprod()))
+b = XtX.quadratic_diagonal(D, np.linalg.inv(D.crossprod()))
 np.allclose(a, b)
 ```
   ]
@@ -78,6 +78,6 @@ np.allclose(a, b)
 
 `hatvalues()` works from the QR decomposition stored in the fit. Both manual calculations start with a prebuilt design and the same precomputed inverse crossproduct.
 
-The benchmark runs in a fresh R process. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
+The benchmark runs in a fresh R process. The `XtX` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
 
 #bench("leverage")

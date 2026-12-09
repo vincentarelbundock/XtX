@@ -1,8 +1,8 @@
 ## The fused in-memory kernels (src/fused.c) give exactly what the R
 ## expressions they replace give. (Those of the fits: xtx.fit, test_kernels.R.)
 source("helpers.R")
-library(xtx)
-ns <- asNamespace("xtx")
+library(XtX)
+ns <- asNamespace("XtX")
 cl <- function(nm) get(paste0("C_", nm), ns)
 
 set.seed(11)

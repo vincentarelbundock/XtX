@@ -25,7 +25,7 @@ factor `f` among the regressors:
 Identical coefficients. With thousands of columns, the time goes to the p × p
 cross-product and its factorization, not to the sums; the structured kernel
 pays off with few columns and many rows, which never reach these limits.
-(Measured with an older installed xtx; the conclusion does not depend on it.)
+(Measured with an older installed XtX; the conclusion does not depend on it.)
 
 **Decision.** Keep both limits and the row-kernel fallback, which also covers
 non-finite or extreme values and combined designs, and serves as an

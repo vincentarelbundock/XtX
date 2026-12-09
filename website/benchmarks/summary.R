@@ -15,7 +15,7 @@ marks <- list(
     "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = warm_mark(
         Matrix::sparse.model.matrix(fo, big),
         as(design_matrix(fo, big), "CsparseMatrix")),
-    # Both solve the normal equations: xtx's qr() is the Cholesky factor of
+    # Both solve the normal equations: XtX's qr() is the Cholesky factor of
     # X'X (with lm()'s pivoting and a refinement step), so base R does the
     # same on the dense matrix, rather than lm(), which runs a Householder QR
     # and computes residuals, effects and the model frame as well.
@@ -26,5 +26,5 @@ cell <- function(m, i) paste0(format(m$median[i]), ", ", format(m$mem_alloc[i]))
 data.frame(
     Task = names(marks),
     "Base R" = sapply(marks, cell, i = 1),
-    "xtx" = sapply(marks, cell, i = 2),
+    "XtX" = sapply(marks, cell, i = 2),
     check.names = FALSE)

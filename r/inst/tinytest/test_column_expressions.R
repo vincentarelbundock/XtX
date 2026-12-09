@@ -4,7 +4,7 @@
 ## after matching on a key read in the same query (`id`); the data has
 ## repeated predictor values, and one fixture has no unique key at all.
 source("helpers.R")
-library(xtx)
+library(XtX)
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 
@@ -74,7 +74,7 @@ expect_true(all(rq$log$fn == "dbGetQuery"))
 expect_identical(list(pp, qq), before)
 ## the final read compiles both products over one relation: each once
 sql <- rq$log$sql[3L]
-node <- function(col) names(xtx:::xtx_frame_nodes(unclass(col)$frame))
+node <- function(col) names(XtX:::xtx_frame_nodes(unclass(col)$frame))
 count <- function(pattern, x) lengths(regmatches(x, gregexpr(pattern, x)))
 expect_equal(count(paste0(" AS \"?", node(pp), "_1"), sql), 1L)
 expect_equal(count(paste0(" AS \"?", node(qq), "_1"), sql), 1L)
@@ -104,7 +104,7 @@ l2 <- group_lookup(c(-5, 5), g2)
 ref2 <- c(-5, 5)[(m1 > 0) + 1]
 expect_true(same(by_id(l2), ref2))
 ## nested: a lookup keyed by a lookup
-l3 <- xtx:::xtx_c_lookup(c(100, 200, 300, 400), xtx:::xtx_c_lookup(4:1, g$codes))
+l3 <- XtX:::xtx_c_lookup(c(100, 200, 300, 400), XtX:::xtx_c_lookup(4:1, g$codes))
 expect_true(same(by_id(l3), c(400, 300, 200, 100)[match(d$g, c("k1", "k2", "k3", "k4"))]))
 ## all of them with products, in either order of reading
 e1 <- l1 + l2 + l3 + pp - qq
@@ -307,25 +307,25 @@ expect_true(same(by_id(stb + pb + lb), 2 * mb + 1 - ref1))
 expect_true(same(by_id(sta - 1), m1))
 ## (distinct internal names: the nodes and tables of the two never meet)
 expect_false(any(node(pa) %in% node(pb)))
-expect_false(identical(xtx:::xtx_frame_root(unclass(sta)$frame)$select, xtx:::xtx_frame_root(unclass(stb)$frame)$select))
+expect_false(identical(XtX:::xtx_frame_root(unclass(sta)$frame)$select, XtX:::xtx_frame_root(unclass(stb)$frame)$select))
 expect_error(sta + stb, "different remote designs")
 
 ## ---- the response of a QR is known by its identity, not its SQL text ----
 y1 <- design_column(D, "y")
 q <- qr(D)
-qy <- xtx:::xtx_qr_for(D, 1e-7, y1)
-expect_equal(xtx:::xtx_qr_xty(qy, D, y1), crossprod(D, y1), check.attributes = FALSE)
+qy <- XtX:::xtx_qr_for(D, 1e-7, y1)
+expect_equal(XtX:::xtx_qr_xty(qy, D, y1), crossprod(D, y1), check.attributes = FALSE)
 ## the same SQL text over another stored relation is another response
 DBI::dbWriteTable(con, "dz", transform(d, v = y))
 Dz <- design_matrix(y ~ x * f, con, table = "dz")
 vz <- design_column(Dz, "v")
-qz <- xtx:::xtx_qr_for(Dz, 1e-7, vz)
+qz <- XtX:::xtx_qr_for(Dz, 1e-7, vz)
 out <- design_output(Dz, list(w = vz * 3), design = TRUE)   # a design whose data has another `v`? no: `w`
 vw <- design_column(out, DBI::SQL("w"))
-expect_false(identical(xtx:::xtx_column_key(vz), xtx:::xtx_column_key(vw)))
-expect_identical(xtx:::xtx_column_key(vz), xtx:::xtx_column_key(design_column(Dz, "v")))
-k1 <- xtx:::xtx_column_key(col_compute(vz, name = "zz1", nm = "val"))
-k2 <- xtx:::xtx_column_key(col_compute(vz * 2, name = "zz2", nm = "val"))
+expect_false(identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(vw)))
+expect_identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(design_column(Dz, "v")))
+k1 <- XtX:::xtx_column_key(col_compute(vz, name = "zz1", nm = "val"))
+k2 <- XtX:::xtx_column_key(col_compute(vz * 2, name = "zz2", nm = "val"))
 expect_identical(k1$sql, k2$sql)                           # the same text
 expect_false(identical(k1, k2))                            # two responses
 
@@ -341,7 +341,7 @@ expect_equal(by_id(col_compute(x > 0) * 2), rx * 2)
 expect_equal(by_id(col_compute(x > 0, table = FALSE) + 1), rx + 1)
 expect_equal(by_id(design_subset(D, cols = list(b = x > 0))$cols$b + 1), rx + 1)
 expect_equal(by_id_sub(design_subset(D, x > -1, cols = list(b = x > 0))$cols$b + 1), (rx + 1)[d$x > -1])
-expect_equal(by_id(xtx:::xtx_c_col(lg, 2) + 1), rz + 1)
+expect_equal(by_id(XtX:::xtx_c_col(lg, 2) + 1), rz + 1)
 expect_equal(by_id(col_compute(lg)[, 2] + col_compute(lg, table = FALSE)[, 1]), rz + rx)
 st_l <- col_compute(x > 0, name = "lgl_t", nm = "pos")
 expect_equal(by_id(st_l + 1), rx + 1)
@@ -353,7 +353,7 @@ expect_equal(by_id((!!x) + 1), (!!d$x) + 1)
 expect_equal(by_id(!z), as.numeric(!d$z))
 expect_equal(by_id(!!z), as.numeric(!!d$z))
 expect_equal(by_id(!!(x > 0)), as.numeric(rx))
-expect_identical(unclass(!is.na(z))$sql, unclass(xtx:::xtx_c_present(z))$sql)
+expect_identical(unclass(!is.na(z))$sql, unclass(XtX:::xtx_c_present(z))$sql)
 ## is.na() by the type of the column, through slicing and translation
 key <- design_key(D, c("s", "f", "i", "z"))
 ref_na <- unname(as.matrix(is.na(d[c("s", "f", "i", "z")])) * 1)

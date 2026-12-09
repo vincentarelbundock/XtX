@@ -1,5 +1,5 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
-## no internal function of xtx): col_math(), col_pmin() and col_pmax(checked
+## no internal function of XtX): col_math(), col_pmin() and col_pmax(checked
 ## = FALSE), design_moments(), qr(D, y =), pivoted_chol(), design_subset()
 ## (with keep = NULL: the alignment), design_key(), is.na() of a key,
 ## key_codes(), design_statistic() and the group functions on bare codes,
@@ -7,7 +7,7 @@
 ## remote path of design_frame() with
 ## design_resolve(response =). In memory and on DuckDB, against base R.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 same <- function(a, b, tol = 1e-10) isTRUE(all.equal(as.vector(a), as.vector(b), tolerance = tol))
 
@@ -129,22 +129,22 @@ expect_true(same(gs[[1L]], rowsum(d$y[ok], d$a[ok])))
 expect_true(same(gs[[2L]], rowsum(d$y[ok], d$b[ok])))
 ## grouped sums of the design, for several groupings
 Xs <- as.matrix(s$x)
-dg <- xtx:::design_group_sums(s$x, list(g, gb), w = s$cols$w, extra = s$cols$y)
+dg <- XtX:::design_group_sums(s$x, list(g, gb), w = s$cols$w, extra = s$cols$y)
 expect_true(same(dg[[1L]]$S, rowsum(s$cols$w * Xs, d$a[ok])))
 expect_true(same(dg[[2L]]$n, rowsum(s$cols$w, d$b[ok])))
 expect_true(same(dg[[1L]]$extra, rowsum(s$cols$w * s$cols$y, d$a[ok])))
-fs <- xtx:::design_group_sums(s$x, list(g, gb), w = s$cols$w, extra = s$cols$y, pairs = list(c(1L, 2L)))
+fs <- XtX:::design_group_sums(s$x, list(g, gb), w = s$cols$w, extra = s$cols$y, pairs = list(c(1L, 2L)))
 expect_true(same(fs$gs[[1L]]$S, dg[[1L]]$S))
 expect_true(same(fs$gs[[2L]]$n, dg[[2L]]$n))
 expect_identical(length(fs$ct), 1L)
 ## groupings of design_groups(), alone or with bare codes
 sD <- design_matrix(y ~ x + f, d[ok, ])
 gg <- design_groups(sD, d[ok, "b", drop = FALSE])
-dq <- xtx:::design_group_sums(sD, list(g, gg), w = s$cols$w, extra = s$cols$y)
+dq <- XtX:::design_group_sums(sD, list(g, gg), w = s$cols$w, extra = s$cols$y)
 expect_true(same(dq[[1L]]$S, dg[[1L]]$S))
 expect_true(same(dq[[2L]]$S, dg[[2L]]$S))
 expect_true(same(dq[[2L]]$extra, dg[[2L]]$extra))
-expect_error(xtx:::design_group_sums(sD, list(1)), "design_groups")
+expect_error(XtX:::design_group_sums(sD, list(1)), "design_groups")
 
 ## ---- remote: the same on DuckDB ----
 if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -206,11 +206,11 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(as.matrix(group_crosstab(gr, gbr)), table(d$a[ok], d$b[ok])))
     gsr <- design_statistic(s2$cols$y, "sum", by = list(gr, gbr))
     expect_true(same(gsr[[2L]], rowsum(d$y[ok], d$b[ok])))
-    dgr <- xtx:::design_group_sums(s2$x, list(gr, gbr), w = s2$cols$w)
+    dgr <- XtX:::design_group_sums(s2$x, list(gr, gbr), w = s2$cols$w)
     expect_true(same(dgr[[1L]]$S, dg[[1L]]$S, 1e-8))
     ## (a grouping of design_groups() with bare codes)
     ggr <- design_groups(R, "b")
-    dgg <- xtx:::design_group_sums(R, list(ggr), w = wr)
+    dgg <- XtX:::design_group_sums(R, list(ggr), w = wr)
     expect_true(same(dgg[[1L]]$n, rowsum(d$w, d$b)))
     lk <- group_lookup(seq_len(gr$G) * 10, gr)
     expect_true(same(sum(lk), sum(match(d$a[ok], ref) * 10)))

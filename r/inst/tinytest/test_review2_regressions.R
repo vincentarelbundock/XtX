@@ -1,6 +1,6 @@
 # Regression tests for the findings of Roborev job 1265.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 set.seed(11)
 d <- fuzz_data(50, special = FALSE)

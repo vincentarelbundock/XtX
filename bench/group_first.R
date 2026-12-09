@@ -1,7 +1,7 @@
 # Grouping identical rows before building designs: a marginaleffects-style
 # average comparison with delta-method SEs. Run with: Rscript bench/group_first.R
-suppressMessages({library(xtx); library(marginaleffects)})
-design_row_groups <- xtx:::design_row_groups
+suppressMessages({library(XtX); library(marginaleffects)})
+design_row_groups <- XtX:::design_row_groups
 set.seed(1); N <- 1e6
 d <- data.frame(f1 = factor(sample(sprintf("r%02d", 1:20), N, TRUE)), age = sample(18:90, N, TRUE),
                 sex = sample(c("m", "f"), N, TRUE), edu = factor(sample(1:5, N, TRUE)))

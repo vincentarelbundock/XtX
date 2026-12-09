@@ -84,7 +84,7 @@ long$key <- factor(paste(long$model, long$method), rev(unique(paste(r$model, r$e
 long$panel <- factor(paste0(long$model, "\n", long$measure),
                      as.vector(t(outer(unique(r$model), c("Median time, ms", "Memory allocated, MB"), paste, sep = "\n"))))
 long$xtx <- grepl("xtx", long$method)
-ggplot(long, aes(ifelse(is.na(value), 0, value), key, fill = xtx)) +
+ggplot(long, aes(ifelse(is.na(value), 0, value), key, fill = XtX)) +
     geom_col(width = 0.7) +
     geom_text(aes(label = label), hjust = -0.12, size = 4, colour = "grey30") +
     facet_wrap(~ panel, ncol = 1, scales = "free") +

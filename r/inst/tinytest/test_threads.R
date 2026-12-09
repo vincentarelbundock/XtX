@@ -4,7 +4,7 @@
 # number of threads; with one thread they are those of the single-threaded
 # kernels; with different numbers of threads they agree up to rounding.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 old_threads <- design_threads()
 old_opts <- options(xtx.dedup = FALSE)
@@ -73,8 +73,8 @@ if (at_home() && file.exists(ref_file)) {
 }
 
 # several threads (when OpenMP is available)
-if (.Call(xtx:::C_xtx_omp_max_threads) > 1L) {
-    nmax <- min(4L, .Call(xtx:::C_xtx_omp_max_threads))
+if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
+    nmax <- min(4L, .Call(XtX:::C_xtx_omp_max_threads))
     for (nt in unique(c(2L, nmax))) {
         design_threads(nt)
         ra <- reductions()

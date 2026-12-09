@@ -1,15 +1,15 @@
 ## Lookup columns (R/primitives_lookup.R): xtx_c_lookup(), xtx_c_cbind() and
 ## xtx_c_const(), in memory against base R, and remotely against memory.
 source("helpers.R")
-library(xtx)
-xtx_c_lookup <- xtx:::xtx_c_lookup
-xtx_c_cbind <- xtx:::xtx_c_cbind
-xtx_c_const <- xtx:::xtx_c_const
-xtx_p_column <- xtx:::xtx_p_column
-xtx_p_collect <- xtx:::xtx_p_collect
-xtx_p_mult <- xtx:::xtx_p_mult
-xtx_p_groupsum <- xtx:::xtx_p_groupsum
-xtx_colsum <- xtx:::xtx_colsum
+library(XtX)
+xtx_c_lookup <- XtX:::xtx_c_lookup
+xtx_c_cbind <- XtX:::xtx_c_cbind
+xtx_c_const <- XtX:::xtx_c_const
+xtx_p_column <- XtX:::xtx_p_column
+xtx_p_collect <- XtX:::xtx_p_collect
+xtx_p_mult <- XtX:::xtx_p_mult
+xtx_p_groupsum <- XtX:::xtx_p_groupsum
+xtx_colsum <- XtX:::xtx_colsum
 
 set.seed(11)
 n <- 200
@@ -41,7 +41,7 @@ expect_equal(xtx_c_lookup(cbind(lvals, 2 * lvals), d[c("a", "b")], lv), cbind(re
              check.attributes = FALSE)
 ## xtx_p_materialize() and xtx_c_freeze(table = TRUE) are identities in memory
 Dm <- design_matrix(~ x, d)
-expect_identical(xtx:::xtx_p_materialize(Dm), Dm)
+expect_identical(XtX:::xtx_p_materialize(Dm), Dm)
 expect_identical(col_compute(d$x), d$x)
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -68,15 +68,15 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     got <- xtx_p_collect(xtx_c_cbind(row, lkm2))
     expect_equal(unname(got[order(got[, 1]), 2:3]), unname(cbind(ref_lv, 2 * ref_lv)))
     ## a design and its columns over a table of its rows: the same values
-    Ds <- xtx:::xtx_p_subset(D, DBI::SQL("s.code > 2"))
-    Dt <- xtx:::xtx_p_materialize(Ds)
+    Ds <- XtX:::xtx_p_subset(D, DBI::SQL("s.code > 2"))
+    Dt <- XtX:::xtx_p_materialize(Ds)
     expect_true(grepl("^SELECT \\* FROM", Dt$src$select))
-    expect_equal(xtx:::xtx_nrows(Dt), sum(d$code > 2))
+    expect_equal(XtX:::xtx_nrows(Dt), sum(d$code > 2))
     expect_equal(crossprod(Dt), crossprod(Ds))
-    xt <- xtx:::xtx_c_on(rc("s.x * 2"), Dt)
+    xt <- XtX:::xtx_c_on(rc("s.x * 2"), Dt)
     expect_equal(xtx_colsum(xt), 2 * sum(d$x[d$code > 2]))
     ## a frozen column as a table: same sums, rows of the design only
-    fz <- xtx:::xtx_c_freeze(xtx:::xtx_c_on(rc("s.x + 1"), Ds), table = TRUE)
+    fz <- XtX:::xtx_c_freeze(XtX:::xtx_c_on(rc("s.x + 1"), Ds), table = TRUE)
     expect_equal(xtx_colsum(fz), sum(d$x[d$code > 2] + 1))
     expect_true(grepl("^SELECT \\* FROM", unclass(fz)$frame$src$select))
     ## chained on a product: the lookup keeps the columns of the later frame
@@ -97,13 +97,13 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## integer codes stay integer remotely
     colname <- function(v) gsub("^\\(s\\.|\"|\\)$", "", unclass(v)$sql)
     ci <- xtx_c_lookup(1:7, rc("s.code + 1"))
-    expect_equal(xtx:::xtx_frame_nodes(unclass(ci)$frame)[[1L]]$ref$type, "integer")
-    fr <- xtx:::xtx_frame_ready(unclass(ci)$frame, unclass(ci)$sql)
+    expect_equal(XtX:::xtx_frame_nodes(unclass(ci)$frame)[[1L]]$ref$type, "integer")
+    fr <- XtX:::xtx_frame_ready(unclass(ci)$frame, unclass(ci)$sql)
     expect_true(is.integer(DBI::dbGetQuery(con, sprintf("SELECT %s AS v FROM (%s) AS s", unclass(ci)$sql, fr$src$select))$v))
     ## xtx_c_groupsums(): several coded groupings and a total in one query,
     ## as xtx_p_groupsum() and xtx_colsum() (NA for a group with a missing value)
-    xtx_c_codes <- xtx:::xtx_c_codes
-    xtx_c_groupsums <- xtx:::xtx_c_groupsums
+    xtx_c_codes <- XtX:::xtx_c_codes
+    xtx_c_groupsums <- XtX:::xtx_c_groupsums
     g1 <- xtx_c_codes(rc("s.code + 1"), 7L)
     g2 <- xtx_c_codes(rc("s.b"), 4L)
     m1 <- xtx_c_codes(d$code + 1L, 7L)
@@ -120,20 +120,20 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(r, m)
     expect_true(is.na(xtx_c_groupsums(lk, list(g1), total = lk)$total))
     ## coded crosstabs: the remote one as in memory
-    xtx_p_crosstab <- xtx:::xtx_p_crosstab
+    xtx_p_crosstab <- XtX:::xtx_p_crosstab
     expect_equal(xtx_p_crosstab(g1, g2, rc("s.x")), xtx_p_crosstab(m1, m2, d$x))
     expect_equal(xtx_p_crosstab(g2, g1), xtx_p_crosstab(m2, m1))
     ## xtx_p_materialize(x, cols): the data columns and the internal columns
     ## that the design or `cols` read
     lkc <- xtx_c_lookup(vals, rc("s.code"))
     ## (the design with the nodes of both lookups)
-    Dl <- xtx:::xtx_design_with(D, list(lk2, lkc))
-    Dk <- xtx:::xtx_p_materialize(Dl, cols = list(lkc))
+    Dl <- XtX:::xtx_design_with(D, list(lk2, lkc))
+    Dk <- XtX:::xtx_p_materialize(Dl, cols = list(lkc))
     nm <- names(Dk$src$types)
     expect_true(all(names(d) %in% nm))
     expect_true(colname(lkc) %in% nm)
     expect_false(colname(lk2) %in% nm)
-    got <- xtx_p_collect(xtx_c_cbind(xtx:::xtx_c_on(row, Dk), xtx:::xtx_c_on(lkc, Dk)))
+    got <- xtx_p_collect(xtx_c_cbind(XtX:::xtx_c_on(row, Dk), XtX:::xtx_c_on(lkc, Dk)))
     expect_equal(got[order(got[, 1]), 2], ref_codes)
     expect_equal(crossprod(Dk), crossprod(D))
     ## columns of one design combine whatever was read before: lk and lk2
@@ -178,8 +178,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_identical(list(lk, lk2), before)
 
     ## ---- nodes: products, lookups and projections ----
-    xtx_c_freeze <- xtx:::xtx_c_freeze
-    nodes <- function(v) names(xtx:::xtx_frame_nodes(unclass(v)$frame))
+    xtx_c_freeze <- XtX:::xtx_c_freeze
+    nodes <- function(v) names(XtX:::xtx_frame_nodes(unclass(v)$frame))
     ## a product is a node of its column; arithmetic keeps it; reading
     ## changes neither
     pa <- xtx_p_mult(D, c(1, 1))
@@ -191,7 +191,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_identical(pa, pa0)
     ## the SQL of a read names each node once, and only the nodes it reads
     pq <- xtx_c_cbind(pa, xtx_p_mult(D, c(0, 1)))
-    fr <- xtx:::xtx_frame_ready(unclass(pq)$frame, unclass(pq[, 1] - pq[, 1])$sql)
+    fr <- XtX:::xtx_frame_ready(unclass(pq)$frame, unclass(pq[, 1] - pq[, 1])$sql)
     expect_equal(lengths(regmatches(fr$src$select, gregexpr(paste0(" AS \"?", nodes(pa), "_1"), fr$src$select))), 1L)
     expect_false(grepl(nodes(pq)[2L], fr$src$select, fixed = TRUE))
     ## two products and a lookup, none read
@@ -235,16 +235,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(nviews(), v0)
     ## xtx_c_on(): a column carries over to a design made from its own (with
     ## its nodes), and not to another design
-    Ds2 <- xtx:::xtx_p_subset(D, DBI::SQL("s.code > 2"))
-    on2 <- xtx:::xtx_c_on(xtx_p_mult(D, c(1, 2)), Ds2)
+    Ds2 <- XtX:::xtx_p_subset(D, DBI::SQL("s.code > 2"))
+    on2 <- XtX:::xtx_c_on(xtx_p_mult(D, c(1, 2)), Ds2)
     expect_equal(xtx_colsum(on2), sum(1 + 2 * d$x[d$code > 2]))
-    expect_error(xtx:::xtx_c_on(xtx_p_mult(Ds2, c(1, 0)), D), "another remote design")
+    expect_error(XtX:::xtx_c_on(xtx_p_mult(Ds2, c(1, 0)), D), "another remote design")
     expect_error(xtx_p_mult(Ds2, c(1, 0)) + xtx_p_mult(D, c(1, 0)), "different remote designs")
     ## xtx_p_materialize(x, cols) copies the columns of the nodes it is given
     lk8 <- xtx_c_lookup(vals, rc("s.code"))
-    Dm8 <- xtx:::xtx_p_materialize(D, cols = list(lk8))
+    Dm8 <- XtX:::xtx_p_materialize(D, cols = list(lk8))
     expect_true(colname(lk8) %in% names(Dm8$src$types))
-    got <- xtx_p_collect(xtx_c_cbind(xtx:::xtx_c_on(row, Dm8), xtx:::xtx_c_on(lk8, Dm8)))
+    got <- xtx_p_collect(xtx_c_cbind(XtX:::xtx_c_on(row, Dm8), XtX:::xtx_c_on(lk8, Dm8)))
     expect_equal(got[order(got[, 1]), 2], ref_codes)
     test_con_done(con)
 }
@@ -264,7 +264,7 @@ local({
     for (d in list(data.frame(a = sample(9, n, TRUE), b = sample(c("y", "X", "z"), n, TRUE)),
                    data.frame(a = sample(4000, n, TRUE), b = sample(4000, n, TRUE)),
                    data.frame(a = sample(60, n, TRUE), b = round(rnorm(n), 1), c = sample(c(TRUE, FALSE), n, TRUE)))) {
-        cd <- xtx:::xtx_fe_code_term(d, names(d))
+        cd <- XtX:::xtx_fe_code_term(d, names(d))
         r <- ref(d)
         expect_identical(cd$codes, r$codes)
         expect_identical(cd$G, r$G)
@@ -289,7 +289,7 @@ local({
     new$x[16:20] <- 99
     ref <- function(d, l) match(do.call(paste, c(d, sep = "\r")), do.call(paste, c(l, sep = "\r")))
     for (v in list(c("a", "s"), c("s", "x"), c("a", "x", "b"), c("a", "b", "x", "s"))) {
-        got <- xtx:::xtx_match_keys(new[v], lv[v])
+        got <- XtX:::xtx_match_keys(new[v], lv[v])
         want <- ref(new[v], lv[v])
         want[!stats::complete.cases(new[v])] <- NA_integer_
         expect_identical(got, want)
@@ -300,9 +300,9 @@ local({
     n5[1:5, 3] <- -1L
     w5 <- ref(n5, l5)
     expect_true(prod(vapply(l5, function(v) length(unique(v)), 1)) > 2^52)
-    expect_identical(xtx:::xtx_match_keys(n5, l5), w5)
+    expect_identical(XtX:::xtx_match_keys(n5, l5), w5)
     expect_true(all(is.na(w5[1:5])) && !anyNA(w5[-(1:5)]))
     ## integers against doubles: matched on their values
-    expect_identical(xtx:::xtx_match_keys(data.frame(a = c(2L, 5L), b = c("u", "v")),
+    expect_identical(XtX:::xtx_match_keys(data.frame(a = c(2L, 5L), b = c("u", "v")),
                                           data.frame(a = c(5, 2), b = c("v", "u"))), c(2L, 1L))
 })

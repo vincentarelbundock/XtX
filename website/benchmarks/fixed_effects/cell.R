@@ -45,7 +45,7 @@ if (remote) {
 suppressPackageStartupMessages(switch(package,
     "lm_xtx" = ,
     "lm_xtx (DuckDB)" = {
-        library(xtx)
+        library(XtX)
         library(xtx.fit)
         options(xtx.threads = 1)
     },

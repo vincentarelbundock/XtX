@@ -1,8 +1,8 @@
 # The C kernels of the fixed-effect fits (src/fe.c) against the R code
 # they replace.
 source("helpers.R")
-library(xtx)
-ns <- asNamespace("xtx")
+library(XtX)
+ns <- asNamespace("XtX")
 
 # ---- FE codes (xtx_fe_code()): direct indexing or hashing, rows per level
 # the codes as sort(unique()) and match() give them (factors: level order)
@@ -143,8 +143,8 @@ local({
     n <- 2e4
     X <- matrix(rnorm(n * 6), n)
     codes <- sample.int(2e4, n, TRUE)
-    one <- .Call(xtx:::C_xtx_fe_gsum, codes, 20000L, X, 1L)
-    expect_identical(.Call(xtx:::C_xtx_fe_gsum, codes, 20000L, X, 4L), one)
+    one <- .Call(XtX:::C_xtx_fe_gsum, codes, 20000L, X, 1L)
+    expect_identical(.Call(XtX:::C_xtx_fe_gsum, codes, 20000L, X, 4L), one)
     r <- rowsum(X, codes)
     ref <- matrix(0, 20000L, 6L)
     ref[as.integer(rownames(r)), ] <- r

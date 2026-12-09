@@ -31,7 +31,7 @@
 }
 
 // The standard bar chart of a results file, drawn by chart.R: one bar per
-// command, xtx in green, time and memory side by side. `xtx` and `labels` are
+// command, XtX in green, time and memory side by side. `XtX` and `labels` are
 // R code passed to bench_chart().
 #let bench-chart(name, xtx: none, labels: none, alt: none) = {
   let n = csv("/benchmarks/results/" + name + ".csv").len() - 1
@@ -44,7 +44,7 @@
     fig-width: "100%",
     fig-device-width: 10,
     fig-device-height: 1.2 + 0.55 * n,
-    fig-alt-text: if alt != none { alt } else { "Bar chart of the median time and the memory allocated by each command of the benchmark " + name + ", xtx in green." },
+    fig-alt-text: if alt != none { alt } else { "Bar chart of the median time and the memory allocated by each command of the benchmark " + name + ", XtX in green." },
   )[#raw("source(file.path(if (dir.exists(\"benchmarks\")) \"benchmarks\" else \"../benchmarks\", \"chart.R\"))\nbench_chart(" + args + ")", lang: "r", block: true)]
 }
 

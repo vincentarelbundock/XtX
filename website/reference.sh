@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Write the reference pages of the website with typst-doc: the Rd files of
 # the R package (r/man) into website/reference/r, and the docstrings of the
-# Python package (python/src/xtx) into website/reference/python. typst-doc
+# Python package (python/src/XtX) into website/reference/python. typst-doc
 # writes one Typst file per topic; this adds what a calepin page needs:
 # the runtime import and <website-metadata> with a short sidebar title.
 # Set TYPST_DOC to use another typst-doc binary.
@@ -14,8 +14,8 @@ TYPST_DOC=${TYPST_DOC:-typst-doc}
 title_of() {
     case "$1" in
         design_methods) echo "Base R methods" ;;
-        xtx.Design) echo "Design" ;;
-        xtx.*) echo "${1#xtx.}" ;;
+        XtX.Design) echo "Design" ;;
+        XtX.*) echo "${1#XtX.}" ;;
         *) echo "$1" ;;
     esac
 }
@@ -25,9 +25,9 @@ convert() {
     local input=$1 out=$2
     rm -rf "$out"
     "$TYPST_DOC" "$input" -o "$out"
-    rm -f "$out/index.typ" "$out/xtx.typ"
+    rm -f "$out/index.typ" "$out/XtX.typ"
     # the methods of a class, on the page of the class, one level down
-    for cls in "$out"/xtx.[A-Z]*.typ; do
+    for cls in "$out"/XtX.[A-Z]*.typ; do
         [ -e "$cls" ] || continue
         base=$(basename "$cls" .typ)
         case "$base" in *.*.*) continue ;; esac
@@ -46,8 +46,8 @@ convert() {
             printf '#import "/.calepin/calepin.typ" as calepin\n#show: calepin.document\n\n'
             printf '#metadata((title: "%s")) <website-metadata>\n\n' "$(title_of "$name")"
             case "$out" in
-                */r) printf '```r\n#| echo: false\nlibrary(xtx)\n```\n\n' ;;
-                */python) printf '```python\n#| echo: false\nimport numpy as np\nimport pandas as pd\nimport xtx\n```\n\n' ;;
+                */r) printf '```r\n#| echo: false\nlibrary(XtX)\n```\n\n' ;;
+                */python) printf '```python\n#| echo: false\nimport numpy as np\nimport pandas as pd\nimport XtX\n```\n\n' ;;
             esac
             # a cross-reference is a link to the page of its topic: each page
             # is compiled on its own, so labels of other pages do not exist
@@ -60,4 +60,4 @@ convert() {
 }
 
 convert r/man website/reference/r
-convert python/src/xtx website/reference/python
+convert python/src/XtX website/reference/python

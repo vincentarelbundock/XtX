@@ -23,7 +23,7 @@ The examples use the data of the benchmarks: 200,000 rows with five numeric vari
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-library(xtx)
+library(XtX)
 set.seed(1)
 n <- 2e5
 d <- data.frame(
@@ -39,7 +39,7 @@ d <- data.frame(
 ```python
 import numpy as np
 import pandas as pd
-import xtx
+import XtX
 rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
@@ -70,7 +70,7 @@ Xn[, 1:6]
 
   #calepin.elements.tab("Python")[
 ```python
-Dp = xtx.design_matrix("y ~ poly(x1, 2) + f1 + f2", d)
+Dp = XtX.design_matrix("y ~ poly(x1, 2) + f1 + f2", d)
 nd = pd.DataFrame({"x1": [0.0, 1.0], "f1": "a01", "f2": "b"})
 Xn = Dp.with_data(nd).to_formulaic()
 Xn.shape
@@ -86,7 +86,7 @@ fit <- lm(y ~ poly(x1, 2) + f1 + f2, d)
 identical(as.matrix(design_matrix(Dp, nd)), as.matrix(design_matrix(fit, newdata = nd)), num.eq = FALSE)
 ```
 
-When you have many batches, prepare once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, batch)` for each batch. In Python, pass the model spec instead: `xtx.design_matrix(D.model_spec, batch)`. The benchmark below does this for a 100-row batch.
+When you have many batches, prepare once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, batch)` for each batch. In Python, pass the model spec instead: `XtX.design_matrix(D.model_spec, batch)`. The benchmark below does this for a 100-row batch.
 
 #bench("reuse")
 
@@ -111,7 +111,7 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = xtx.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
+D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
 beta = np.linalg.solve(D.crossprod(), D.T @ d.y)   # least squares
 def fast_predict(D, beta, newdata):
     return D.with_data(newdata) @ beta
@@ -153,7 +153,7 @@ e = d.y.to_numpy() - D @ beta
 sigma2 = e @ e / (D.n - D.p)
 V = sigma2 * np.linalg.inv(D.crossprod())         # vcov of the coefficients
 def fast_predict_se(D, V, newdata):
-    return np.sqrt(xtx.quadratic_diagonal(D.with_data(newdata), V))
+    return np.sqrt(XtX.quadratic_diagonal(D.with_data(newdata), V))
 
 X = np.asarray(D)
 np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
@@ -183,7 +183,7 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = xtx.design_matrix("y ~ cr(x1, df=3) + f1 + f2", d)
+D = XtX.design_matrix("y ~ cr(x1, df=3) + f1 + f2", d)
 beta = np.linalg.lstsq(np.asarray(D), d.y, rcond=None)[0]
 D0 = D.with_data(d.assign(x1=0.0))                 # the knots of the training data
 (D0 @ beta)[:5]

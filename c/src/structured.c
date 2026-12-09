@@ -1,5 +1,5 @@
 /*
- *  xtx core: column-structured algebra on a plain design.
+ *  XtX core: column-structured algebra on a plain design.
  *
  *  Row i of term t of the dense matrix is the Kronecker product of its
  *  components' rows.  Split the components into factors and numerics:

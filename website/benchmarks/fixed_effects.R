@@ -1,6 +1,6 @@
 # Fixed-effects OLS: lm_xtx() against other R packages, after the
 # benchmark of pyfixest (itself adapted from Kyle Butts' fixest_benchmarks).
-# lm_xtx() is in the package xtx.fit, which must be installed (with xtx).
+# lm_xtx() is in the package xtx.fit, which must be installed (with XtX).
 # The full run is one command, pinned to one core:
 #
 #   taskset -c 2 Rscript website/benchmarks/run.R fixed_effects
@@ -18,7 +18,7 @@
 # Data: each (process, n) dataset is simulated once (fixed_effects/simulate.R,
 # with the data generating process of fixed_effects/dgp.R and the same seed
 # for every cell) and saved as Parquet in a cache folder, FE_BENCH_CACHE
-# (default tools::R_user_dir("xtx", "cache")/fixed_effects). The
+# (default tools::R_user_dir("XtX", "cache")/fixed_effects). The
 # file name holds the process, n, the numbers of regressors and a hash of
 # dgp.R and simulate.R: editing either makes new files (delete the folder
 # to reclaim the space). One file holds the responses for every k (y_<k>),
@@ -104,7 +104,7 @@ scale_provisional <- quick || !setequal(scale_sizes, scale$n)
 stopifnot(all(grids %in% c("main", "scale")), all(packages %in% full$package), all(dgps %in% processes),
           !anyNA(c(sizes, ks, scale_sizes)))
 
-cache <- Sys.getenv("FE_BENCH_CACHE", file.path(tools::R_user_dir("xtx", "cache"), "fixed_effects"))
+cache <- Sys.getenv("FE_BENCH_CACHE", file.path(tools::R_user_dir("XtX", "cache"), "fixed_effects"))
 dir.create(cache, showWarnings = FALSE, recursive = TRUE)
 cache <- normalizePath(cache)
 # A short hash of some files: part of the cache keys
@@ -222,7 +222,7 @@ coef_diff <- function(b, r) {
     signif(max(abs(split_num(b) - split_num(r))), 3)
 }
 
-deps <- list("lm_xtx" = c("xtx", "xtx.fit"), "lm_xtx (DuckDB)" = c("xtx", "xtx.fit", "duckdb"),
+deps <- list("lm_xtx" = c("XtX", "xtx.fit"), "lm_xtx (DuckDB)" = c("XtX", "xtx.fit", "duckdb"),
              "feols" = "fixest", "dbreg (DuckDB)" = c("dbreg", "duckdb"))
 cpu <- tryCatch(trimws(sub(".*:", "", grep("^model name", readLines("/proc/cpuinfo"), value = TRUE)[1])),
                 error = function(e) "unknown")

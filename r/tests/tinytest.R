@@ -20,9 +20,9 @@ if (requireNamespace("tinytest", quietly = TRUE)) {
         cl <- parallel::makeCluster(ncpu, outfile = "")
         parallel::clusterCall(cl, function(n) options(xtx.threads = n),
                               max(1L, cores %/% ncpu))
-        tryCatch(tinytest::test_package("xtx", ncpu = cl),
+        tryCatch(tinytest::test_package("XtX", ncpu = cl),
                  finally = parallel::stopCluster(cl))
     } else {
-        tinytest::test_package("xtx")
+        tinytest::test_package("XtX")
     }
 }

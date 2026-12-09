@@ -1,6 +1,6 @@
-title = "xtx: fast operations on design matrices in R and Python"
+title = "XtX: fast operations on design matrices in R and Python"
 description = "Exact and fast model matrices for R and Python."
-base-url = "https://vincentarelbundock.github.io/xtx"
+base-url = "https://vincentarelbundock.github.io/XtX"
 search = "pagefind"
 # Do not publish the Typst sources (and so no HTML/Source picker).
 typ = false
@@ -12,7 +12,7 @@ exclude = ["fit/**", "reference-fit/**", "recipes/bootstrap.typ"]
 [menus]
 
   [[menus.social]]
-  target = "https://github.com/vincentarelbundock/xtx"
+  target = "https://github.com/vincentarelbundock/XtX"
   label = "{icon:github}"
   aria-label = "GitHub"
 

@@ -7,11 +7,11 @@
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")
-library(xtx)
+library(XtX)
 
-expect_true("design_statistic" %in% getNamespaceExports("xtx"))
-expect_false(any(c("col_ifelse", "col_pmin", "col_pmax") %in% getNamespaceExports("xtx")))
-expect_false(any(c("col_sums", "group_sums", "group_means", "design_group_sums") %in% getNamespaceExports("xtx")))
+expect_true("design_statistic" %in% getNamespaceExports("XtX"))
+expect_false(any(c("col_ifelse", "col_pmin", "col_pmax") %in% getNamespaceExports("XtX")))
+expect_false(any(c("col_sums", "group_sums", "group_means", "design_group_sums") %in% getNamespaceExports("XtX")))
 
 ## Values whose sums and products are exact in any order, so that remote
 ## results are identical() to R's.

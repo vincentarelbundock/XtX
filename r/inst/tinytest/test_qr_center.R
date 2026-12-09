@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 # In memory, qr() of a design with numeric variables far from zero factors
 # the X'X of the centered design (as remote designs do), so that R, hence
@@ -62,7 +62,7 @@ for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x)) {
 # (design.matrix#r6g7) the shifted design is X T on every row: T is found
 # on prototypes built, like the shifted design, from the frame's columns as
 # stored; such designs are now centered (no guard)
-ns <- asNamespace("xtx")
+ns <- asNamespace("XtX")
 for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x, y ~ I(x^2) + f, y ~ log(x) * I(x^2))) {
     info <- paste(deparse(fo), "X T")
     D <- design_matrix(fo, dc)
@@ -122,7 +122,7 @@ idx <- unique(round(seq(1, n, length.out = 1e5)))
 expect_identical(length(idx), 100000L)
 mf <- Dl$vars
 attr(mf, "terms") <- Dl$training_terms
-mn <- xtx:::xtx_center_means(mf, as.integer(seq.int(1, n, length.out = 1e5) + 0.5))
+mn <- XtX:::xtx_center_means(mf, as.integer(seq.int(1, n, length.out = 1e5) + 0.5))
 expect_identical(mn$num, c("x", "u"))
 expect_identical(mn$shift, c(x = mean(dl$x[idx])))
 ctr <- design_center(Dl)
@@ -135,8 +135,8 @@ expect_equal(as.vector(as.matrix(ctr$x)[1:50, ]), as.vector((as.matrix(Dl) %*% c
 ds <- dl[1:2000, ]
 ms <- ds
 attr(ms, "terms") <- terms(y ~ x + u + f + l)
-expect_identical(xtx:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
-expect_null(xtx:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
+expect_identical(XtX:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
+expect_null(XtX:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
 expect_null(design_center(design_matrix(y ~ u + f, ds)))
 
 # design_center(x, moments = ): the mean and spread of the numeric variables
@@ -156,7 +156,7 @@ cnm <- colnames(Dm)
 G <- crossprod(Dm)
 called <- 0L
 mom <- function() { called <<- called + 1L; G }
-sm <- xtx:::xtx_center_sums(Dm$setup, G, n2)
+sm <- XtX:::xtx_center_sums(Dm$setup, G, n2)
 expect_identical(sort(names(sm)), sort(c("x", "u", "v", "log(v + 10)")))
 for (nm in c("x", "u", "v")) {
     expect_equal(sm[[nm]][["mean"]], mean(dm[[nm]]), tolerance = 1e-12)

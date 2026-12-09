@@ -1,20 +1,20 @@
 ## The primitive layer of the fitting core (R/primitives.R): in-memory
 ## methods against base R, and the remote methods against them.
 source("helpers.R")
-library(xtx)
-xtx_p_mult <- xtx:::xtx_p_mult
-xtx_p_scale <- xtx:::xtx_p_scale
-xtx_p_crossprod <- xtx:::xtx_p_crossprod
-xtx_p_colsums <- xtx:::xtx_p_colsums
-xtx_p_groupsum <- xtx:::xtx_p_groupsum
-xtx_p_crosstab <- xtx:::xtx_p_crosstab
-xtx_p_quad <- xtx:::xtx_p_quad
-xtx_p_patterns <- xtx:::xtx_p_patterns
+library(XtX)
+xtx_p_mult <- XtX:::xtx_p_mult
+xtx_p_scale <- XtX:::xtx_p_scale
+xtx_p_crossprod <- XtX:::xtx_p_crossprod
+xtx_p_colsums <- XtX:::xtx_p_colsums
+xtx_p_groupsum <- XtX:::xtx_p_groupsum
+xtx_p_crosstab <- XtX:::xtx_p_crosstab
+xtx_p_quad <- XtX:::xtx_p_quad
+xtx_p_patterns <- XtX:::xtx_p_patterns
 xtx_p_output <- design_output
-xtx_p_column <- xtx:::xtx_p_column
-xtx_p_collect <- xtx:::xtx_p_collect
-xtx_colsum <- xtx:::xtx_colsum
-xtx_p_colnorms <- xtx:::xtx_p_colnorms
+xtx_p_column <- XtX:::xtx_p_column
+xtx_p_collect <- XtX:::xtx_p_collect
+xtx_colsum <- XtX:::xtx_colsum
+xtx_p_colnorms <- XtX:::xtx_p_colnorms
 same <- function(a, b, tol = 1e-8) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
 
 set.seed(5)
@@ -28,7 +28,7 @@ V <- crossprod(matrix(rnorm(ncol(X)^2), ncol(X)))
 
 ## no function of the package takes `along` (nh9e: a remote product or
 ## lookup finds its frame at its first use)
-ns <- asNamespace("xtx")
+ns <- asNamespace("XtX")
 fns <- Filter(function(f) is.function(get(f, envir = ns)), ls(ns, all.names = TRUE))
 expect_identical(fns[vapply(fns, function(f) "along" %in% names(formals(get(f, envir = ns))), NA)],
                  character(0))
@@ -91,8 +91,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(xtx_colsum(q * r), sum(rowSums((Xr %*% V) * Xr) * (dd$y - Xr %*% b))))
     expect_true(same(xtx_p_colnorms(xtx_p_mult(R, B)), sqrt(colSums((Xr %*% B)^2))))
     expect_true(same(sort(xtx_p_collect(r)), sort(drop(dd$y - Xr %*% b))))
-    expect_true(same(xtx_colsum(xtx:::xtx_c_pnorm(y)), sum(pnorm(dd$y)), 1e-13))
-    expect_true(same(xtx_colsum(xtx:::xtx_c_qnorm(w)), sum(qnorm(dd$w)), 1e-13))
+    expect_true(same(xtx_colsum(XtX:::xtx_c_pnorm(y)), sum(pnorm(dd$y)), 1e-13))
+    expect_true(same(xtx_colsum(XtX:::xtx_c_qnorm(w)), sum(qnorm(dd$w)), 1e-13))
     ## row-wise output: a table with the columns of the data
     tab <- xtx_p_output(R, list(.r = r, .q = q))
     o <- as.data.frame(tab)
@@ -106,11 +106,11 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
 }
 
 ## ---- contract extensions: coded groups, subsets, arguments ----
-xtx_c_codes <- xtx:::xtx_c_codes
-xtx_p_colsums_groups <- xtx:::xtx_p_colsums_groups
-xtx_p_subset <- xtx:::xtx_p_subset
+xtx_c_codes <- XtX:::xtx_c_codes
+xtx_p_colsums_groups <- XtX:::xtx_p_colsums_groups
+xtx_p_subset <- XtX:::xtx_p_subset
 xtx_p_resolve <- design_resolve
-xtx_c_cbind <- xtx:::xtx_c_cbind
+xtx_c_cbind <- XtX:::xtx_c_cbind
 cg <- xtx_c_codes(d$g, 7L)
 cf <- xtx_c_codes(match(d$f, c("a", "b", "c")), 3L)
 expect_true(same(xtx_p_groupsum(cbind(d$y, d$w), cg), rowsum(cbind(d$y, d$w), d$g)))
@@ -150,7 +150,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(gsr[[1]]$S, rowsum(dd$w * Xr, dd$g)) && same(gsr[[2]]$extra, rowsum(dd$w * dd$y, dd$f)))
     expect_true(same(gsr[[1]]$n, drop(rowsum(dd$w, dd$g))))
     ## a group with a missing value sums to NA, as rowsum()
-    yn <- xtx:::xtx_c_ifelse(xtx_p_column(R, 's."g"') == 3, xtx:::xtx_p_column(R, "CAST(NULL AS DOUBLE)"), y)
+    yn <- XtX:::xtx_c_ifelse(xtx_p_column(R, 's."g"') == 3, XtX:::xtx_p_column(R, "CAST(NULL AS DOUBLE)"), y)
     expect_identical(unname(is.na(xtx_p_groupsum(yn, xtx_p_column(R, 's."g"'))[, 1])), sort(unique(dd$g)) == 3)
     ## crosstab labels as in memory
     ct <- xtx_p_crosstab(xtx_p_column(R, 's."f"'), xtx_p_column(R, 's."g"'))
@@ -159,7 +159,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Rs <- xtx_p_subset(R, xtx_p_column(R, 'CAST(s."x" AS DOUBLE)') > 0)
     expect_true(same(crossprod(Rs), crossprod(Xr[dd$x > 0, ])))
     expect_true(same(crossprod(xtx_p_subset(R, DBI::SQL("x > 0"))), crossprod(Xr[dd$x > 0, ])))
-    expect_true(same(xtx_colsum(xtx:::xtx_c_on(y, Rs)), sum(dd$y[dd$x > 0])))
+    expect_true(same(xtx_colsum(XtX:::xtx_c_on(y, Rs)), sum(dd$y[dd$x > 0])))
     ## arguments: SQL, translatable R, and R evaluated in batches
     myf <- function(v) v^2 + 1
     rr <- xtx_p_resolve(R, list(a = quote(2 * w), b = DBI::SQL("x + 1"), c = quote(myf(x)), s = quote(x > 0)),
@@ -176,6 +176,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
                         compress = TRUE, keys = kzr)
     lpr <- lm.wfit(as.matrix(ptr$x), ptr$z, ptr$w)
     expect_true(same(coef(lpr), coef(lm(y ~ xd + f, dd, weights = w, offset = round(x)))))
-    expect_true(same(xtx:::xtx_p_collect(xtx:::xtx_c_lgamma(w))[1:3], lgamma(dd$w[1:3])))
+    expect_true(same(XtX:::xtx_p_collect(XtX:::xtx_c_lgamma(w))[1:3], lgamma(dd$w[1:3])))
     test_con_done(con)
 }

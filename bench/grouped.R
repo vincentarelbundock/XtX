@@ -41,7 +41,7 @@ if (!nzchar(Sys.getenv("XTX_BENCH_WORKER"))) {
 
 lib <- Sys.getenv("XTX_BENCH_LIB")
 if (nzchar(lib)) .libPaths(c(lib, .libPaths()))
-suppressMessages({library(xtx); library(Matrix)})
+suppressMessages({library(XtX); library(Matrix)})
 has_collapse <- requireNamespace("collapse", quietly = TRUE)
 reps <- as.integer(Sys.getenv("REPS", "5"))
 n <- as.numeric(Sys.getenv("N", "1e6"))
@@ -53,9 +53,9 @@ ms <- function(e) {
 }
 ## grouped sums of a design by a vector: design_statistic(), or group_sums()
 ## in builds before it, or colSums(x, group =) before that
-gsum <- if ("design_statistic" %in% getNamespaceExports("xtx")) {
+gsum <- if ("design_statistic" %in% getNamespaceExports("XtX")) {
     function(x, g) design_statistic(x, "sum", by = g)
-} else if ("group_sums" %in% getNamespaceExports("xtx")) {
+} else if ("group_sums" %in% getNamespaceExports("XtX")) {
     function(x, g) group_sums(x, g)
 } else {
     function(x, g) colSums(x, group = g)
@@ -105,13 +105,13 @@ out["sums of D by vector: 2e3 groups"] <- ms(gsum(D, d$firm))
 out["sums of D by vector: 1e5 groups"] <- ms(gsum(D, d$id))
 out["sums of D1 - D0 by vector: 2e3"] <- ms(gsum(D1 - D0, d$firm))
 out["sums of D1 - D0 by vector: 1e5"] <- ms(gsum(D1 - D0, d$id))
-if (any(c("design_statistic", "group_means") %in% getNamespaceExports("xtx"))) {
+if (any(c("design_statistic", "group_means") %in% getNamespaceExports("XtX"))) {
     gf <- design_groups(D1col, d["firm"])
     out["sums of D by grouping: 2e3"] <- ms(gsum(D, gf))
     out["sums of D by grouping: 1e5"] <- ms(gsum(D, gi))
 }
-out["design_group_sums: 2 groupings"] <- ms(xtx:::design_group_sums(D, list(xtx:::xtx_c_codes(gi$codes, gi$G),
-                                                                            xtx:::xtx_c_codes(d$firm, 2000L))))
+out["design_group_sums: 2 groupings"] <- ms(XtX:::design_group_sums(D, list(XtX:::xtx_c_codes(gi$codes, gi$G),
+                                                                            XtX:::xtx_c_codes(d$firm, 2000L))))
 
 ## sparse aggregation: each row in two results
 W <- sparseMatrix(i = c(seq_len(n), sample(n)), j = c(d$firm, sample(2000, n, TRUE)), x = 1, dims = c(n, 2000))

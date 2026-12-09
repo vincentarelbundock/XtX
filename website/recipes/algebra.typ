@@ -16,14 +16,14 @@ options(width = 200)
 
 #title()
 
-A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `xtx` handles repeated rows. It goes with the #link("../operations.html")[Operations] page.
+A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `XtX` handles repeated rows. It goes with the #link("../operations.html")[Operations] page.
 
 The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). The benchmarks run on one thread, in a fresh R process each. Sparse matrices and repeated rows are R only.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-library(xtx)
+library(XtX)
 library(Matrix)
 set.seed(1)
 n <- 2e5
@@ -42,7 +42,7 @@ D <- design_matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
 ```python
 import numpy as np
 import pandas as pd
-import xtx
+import XtX
 rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
@@ -51,7 +51,7 @@ d = pd.DataFrame({
     "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 11)], n)),  # 10 levels
     "f2": pd.Categorical(rng.choice(list("abcde"), n)),                          # 5 levels
     "cl": rng.integers(1, 1001, n)})
-D = xtx.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
+D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
 X = np.asarray(D)
 ```
   ]
@@ -68,7 +68,7 @@ The dense matrix is `X <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)`
 #table(
   columns: (auto, auto),
   align: (left, left),
-  [*xtx*], [*Base R*],
+  [*XtX*], [*Base R*],
   [`as.matrix(D)`], [`X`],
   [`as(D, "CsparseMatrix")`], [`as(X, "CsparseMatrix")`],
   [`D[i, ]`], [`X[i, , drop = FALSE]`],
@@ -100,7 +100,7 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
 #table(
   columns: (auto, auto),
   align: (left, left),
-  [*xtx*], [*NumPy and pandas*],
+  [*XtX*], [*NumPy and pandas*],
   [`np.asarray(D)`; `D.to_numpy()`], [`X`],
   [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`],
   [`D.with_data(new)`], [`X` for `new`, coded as for `d`],
@@ -109,10 +109,10 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
   [`D.crossprod()`], [`X.T @ X`],
   [`D.crossprod(w)`], [`X.T @ (w[:, None] * X)`],
   [`D.sum(); D.mean(axis=1)`], [`X.sum(0); X.mean(1)`],
-  [`xtx.design_statistic(D, "sum", by=g)`], [`pd.DataFrame(X).groupby(g).sum()`],
-  [`xtx.design_statistic(D, "sum", by=g, w=w)`], [`pd.DataFrame(w[:, None] * X).groupby(g).sum()`],
-  [`xtx.quadratic_diagonal(D, V)`], [`((X @ V) * X).sum(1)`],
-  [`xtx.design_finite(D)`], [`np.isfinite(X).all()`],
+  [`XtX.design_statistic(D, "sum", by=g)`], [`pd.DataFrame(X).groupby(g).sum()`],
+  [`XtX.design_statistic(D, "sum", by=g, w=w)`], [`pd.DataFrame(w[:, None] * X).groupby(g).sum()`],
+  [`XtX.quadratic_diagonal(D, V)`], [`((X @ V) * X).sum(1)`],
+  [`XtX.design_finite(D)`], [`np.isfinite(X).all()`],
 )
   ]
 ]
@@ -130,13 +130,13 @@ b <- as(D, "CsparseMatrix")
 identical(a, b)
 ```
 
-`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the model with factors of the #link("../performance.html#models")[Performance] page (28 columns) and checks that all four methods produce the same dimensions and entries. `xtx` fills the matrix one column at a time and keeps the non-zero entries, so it never holds the dense matrix.
+`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the model with factors of the #link("../performance.html#models")[Performance] page (28 columns) and checks that all four methods produce the same dimensions and entries. `XtX` fills the matrix one column at a time and keeps the non-zero entries, so it never holds the dense matrix.
 
 #bench("sparse")
 
 = Repeated rows
 
-When rows have identical predictor values, `xtx` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
+When rows have identical predictor values, `XtX` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
 
 Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here, the quadratic form of `D1 - D0`, the difference of two designs with a factor set to two levels, has 1,000 patterns over 200,000 rows.
 

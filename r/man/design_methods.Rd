@@ -392,8 +392,8 @@ methods give its results.
 \strong{Calling the methods.} \code{qr.coef()}, \code{qr.fitted()}, \code{qr.resid()},
 \code{qr.qty()}, \code{qr.qy()}, \code{qr.Q()} and \code{qr.R()} are S4 generics created by
 this package (as the Matrix package does for its decompositions): they
-dispatch when xtx is attached, or when called as
-\code{xtx::qr.coef()}. Calls to \code{base::qr.coef()} (for example from
+dispatch when XtX is attached, or when called as
+\code{XtX::qr.coef()}. Calls to \code{base::qr.coef()} (for example from
 code in another package that imports base's function) do not dispatch,
 and stop because the object is not a base QR decomposition. \code{qr()} and
 \code{solve()} are S3 generics and always dispatch.

@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 # design_replace(): the design of a model at other values of some of its
 # variables, from the values of the variables of its model frame.
@@ -65,8 +65,8 @@ B3 <- matrix(rnorm(ncol(D3) * 3), ncol = 3)
 for (a0 in c(0.05, 0.5, 0.97)) {
     vals <- list("splines::ns(a, 4)" = eval(pv3[[3L]], list(a = a0)), a = a0)
     Dr <- design_replace(D3, vals)
-    expect_false(is.null(xtx:::xtx_fold_of(Dr)), info = paste("folded at", a0))
-    expect_true(ncol(xtx:::xtx_fold_of(Dr)$red) < ncol(Dr))
+    expect_false(is.null(XtX:::xtx_fold_of(Dr)), info = paste("folded at", a0))
+    expect_true(ncol(XtX:::xtx_fold_of(Dr)$red) < ncol(Dr))
     X <- stats::model.matrix(fit3, data = transform(d3, a = a0))
     expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0)
     expect_equal(unname(drop(Dr %*% b3)), unname(drop(X %*% b3)), tolerance = 1e-12)
@@ -80,7 +80,7 @@ for (a0 in c(0.05, 0.5, 0.97)) {
 # turns folding off; a value per row is not folded
 Dr1 <- design_replace(D3, list(a = 0.3, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.3))))
 Dr2 <- design_replace(D3, list(a = 0.6, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.6))))
-expect_identical(xtx:::xtx_fold_of(Dr1)$red, xtx:::xtx_fold_of(Dr2)$red)
+expect_identical(XtX:::xtx_fold_of(Dr1)$red, XtX:::xtx_fold_of(Dr2)$red)
 old <- options(xtx.fold = FALSE)
 expect_null(design_replace(D3, list(a = 0.3))$fold)
 options(old)
@@ -88,7 +88,7 @@ expect_null(design_replace(D3, list(a = runif(n)))$fold)
 # a copy of a folded design with other variables ignores the fold
 Dc <- Dr1
 Dc$vars$z <- Dc$vars$z + 1
-expect_null(xtx:::xtx_fold_of(Dc))
+expect_null(XtX:::xtx_fold_of(Dc))
 # a design of the fast path of a plan (variables in a list, the terms in the
 # plan): replaced and folded as well
 invisible(design_matrix(fit3, newdata = d3))
@@ -120,7 +120,7 @@ for (fo in forms) {
     for (lev in levels(d4$f)) {
         Dr <- design_replace(D4, list(f = factor(lev, levels = levels(d4$f))))
         info <- paste(deparse(fo), "f =", lev)
-        expect_false(is.null(xtx:::xtx_fold_of(Dr)), info = info)
+        expect_false(is.null(XtX:::xtx_fold_of(Dr)), info = info)
         X <- mm_new(fit4, transform(d4, f = factor(lev, levels = levels(d4$f))))
         expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0, info = info)
         expect_equal(unname(drop(Dr %*% b4)), unname(drop(X %*% b4)), tolerance = 1e-12, info = info)
@@ -136,7 +136,7 @@ pv5 <- attr(terms(fit5), "predvars")
 Dr <- design_replace(D5, list(l = factor("TRUE", levels = c("FALSE", "TRUE")), f = factor("3", levels = levels(d4$f)),
                               "splines::ns(x, 3)" = eval(pv5[[3L]], list(x = 0.2))))
 X <- mm_new(fit5, transform(d4, l = TRUE, f = factor("3", levels = levels(d4$f)), x = 0.2))
-expect_false(is.null(xtx:::xtx_fold_of(Dr)))
+expect_false(is.null(XtX:::xtx_fold_of(Dr)))
 expect_equal(unname(drop(Dr %*% b5)), unname(drop(X %*% b5)), tolerance = 1e-12)
 expect_equal(unname(design_statistic(Dr, "sum", by = d4$g)), unname(rowsum(X, d4$g)), tolerance = 1e-12)
 
@@ -151,7 +151,7 @@ n <- 5000L
 d6 <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n), u = rnorm(n), f = gl(5, n / 5),
                  g = factor(sample(c("p", "q", "r"), n, TRUE)))
 fo6 <- y ~ x * f + x:z + u + g
-full_ok <- function(D) .Call(xtx:::C_xtx_struct_ok, D$setup, D$vars, 2^23, NULL)[[1L]]
+full_ok <- function(D) .Call(XtX:::C_xtx_struct_ok, D$setup, D$vars, 2^23, NULL)[[1L]]
 with_val <- function(v, pos, val) { v[pos] <- val; v }
 bad_code <- function(f, pos, code) {
     v <- unclass(f)
@@ -180,14 +180,14 @@ bases <- list(ok = d6,
 p6 <- design_matrix(fo6, d6)
 for (bn in names(bases)) {
     D <- design_matrix(p6, bases[[bn]])
-    expect_identical(xtx:::xtx_struct_ok(D), full_ok(D), info = bn)
+    expect_identical(XtX:::xtx_struct_ok(D), full_ok(D), info = bn)
     expect_false(is.null(D$cache$struct_scan), info = bn)
     for (cn in names(cases)) {
         info <- paste("base", bn, "case", cn)
         Dr <- design_replace(D, cases[[cn]])
         expect_false(is.null(Dr$cache$struct_scan), info = info)
         ref <- full_ok(Dr)
-        expect_identical(xtx:::xtx_struct_ok(Dr), ref, info = info)
+        expect_identical(XtX:::xtx_struct_ok(Dr), ref, info = info)
         # the same verdict as the design of the data with these values
         nd <- bases[[bn]]
         for (v in names(cases[[cn]])) nd[[v]] <- cases[[cn]][[v]]
@@ -197,19 +197,19 @@ for (bn in names(bases)) {
 # the expected verdicts on the base that passes, and repairs of the bases
 # that do not: a replaced variable that declined the base
 D <- design_matrix(p6, d6)
-xtx:::xtx_struct_ok(D)
-ok_cases <- vapply(cases, function(v) xtx:::xtx_struct_ok(design_replace(D, v)), NA)
+XtX:::xtx_struct_ok(D)
+ok_cases <- vapply(cases, function(v) XtX:::xtx_struct_ok(design_replace(D, v)), NA)
 expect_identical(names(ok_cases)[ok_cases], c("finite", "finite_factor", "zero", "x_large"))
 # (x_large declines the base whose z is large: their product in x:z)
 Dz <- design_matrix(p6, bases$z_large)
-expect_true(xtx:::xtx_struct_ok(Dz))
-expect_false(xtx:::xtx_struct_ok(design_replace(Dz, cases$x_large)))
+expect_true(XtX:::xtx_struct_ok(Dz))
+expect_false(XtX:::xtx_struct_ok(design_replace(Dz, cases$x_large)))
 for (bn in c("xz_large", "x_inf", "f_na")) {
     Db <- design_matrix(p6, bases[[bn]])
-    expect_false(xtx:::xtx_struct_ok(Db), info = bn)
+    expect_false(XtX:::xtx_struct_ok(Db), info = bn)
     v <- substr(bn, 1L, 1L)
-    expect_true(xtx:::xtx_struct_ok(design_replace(Db, setNames(list(d6[[v]]), v))), info = bn)
-    expect_false(xtx:::xtx_struct_ok(design_replace(Db, list(u = d6$u))), info = bn)
+    expect_true(XtX:::xtx_struct_ok(design_replace(Db, setNames(list(d6[[v]]), v))), info = bn)
+    expect_false(XtX:::xtx_struct_ok(design_replace(Db, list(u = d6$u))), info = bn)
 }
 # design_matrix() checks a design when it builds it, so its replacements
 # get its scans; a design not yet checked (its cache emptied here) hands on
@@ -229,8 +229,8 @@ for (cn in c("finite", "finite_factor", "product")) {
     expect_equal(unname(drop(Dr %*% b6)), unname(drop(X %*% b6)), tolerance = 1e-10, info = cn)
 }
 Dr <- design_replace(D, list(x = with_val(rnorm(n), 5L, 1e45), f = factor("2", levels = levels(d6$f))))
-fo <- xtx:::xtx_fold_of(Dr)
+fo <- XtX:::xtx_fold_of(Dr)
 expect_false(is.null(fo))
 expect_false(is.null(fo$red$cache$struct_scan))
-expect_identical(xtx:::xtx_struct_ok(fo$red), full_ok(fo$red))
-expect_identical(xtx:::xtx_struct_ok(Dr), full_ok(Dr))
+expect_identical(XtX:::xtx_struct_ok(fo$red), full_ok(fo$red))
+expect_identical(XtX:::xtx_struct_ok(Dr), full_ok(Dr))

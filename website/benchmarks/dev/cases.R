@@ -2,7 +2,7 @@
 #
 # Each case is a function of the number of rows `n` that simulates its data
 # and returns a list:
-#   fit     function(): the xtx call that is timed; returns a
+#   fit     function(): the XtX call that is timed; returns a
 #           numeric vector (coefficients, or the flattened product), named
 #           when the reference has names.
 #   fixest  function() (optional): the fixest call that is timed (default
@@ -159,8 +159,8 @@ case_crossprod <- function(remote = FALSE) function(n) {
     d <- factor_dgp(n)
     tab <- if (remote) remote_table(d)
     list(
-        fit = if (remote) function() c(crossprod(xtx::design_matrix(f_nofe, con, table = tab)))
-              else function() c(crossprod(xtx::design_matrix(f_nofe, d))),
+        fit = if (remote) function() c(crossprod(XtX::design_matrix(f_nofe, con, table = tab)))
+              else function() c(crossprod(XtX::design_matrix(f_nofe, d))),
         ref = function() c(crossprod(stats::model.matrix(f_nofe, d))),
         ref_name = "dense", remote = remote)
 }
@@ -169,8 +169,8 @@ case_colsums <- function(remote = FALSE) function(n) {
     d <- factor_dgp(n)
     tab <- if (remote) remote_table(d)
     list(
-        fit = if (remote) function() c(design_statistic("x" * xtx::design_matrix(f_nofe, con, table = tab), "sum", by = "f3"))
-              else function() c(design_statistic(d$x * xtx::design_matrix(f_nofe, d), "sum", by = d$f3)),
+        fit = if (remote) function() c(design_statistic("x" * XtX::design_matrix(f_nofe, con, table = tab), "sum", by = "f3"))
+              else function() c(design_statistic(d$x * XtX::design_matrix(f_nofe, d), "sum", by = d$f3)),
         ref = function() c(rowsum(d$x * stats::model.matrix(f_nofe, d), d$f3)),
         ref_name = "dense", remote = remote)
 }

@@ -20,7 +20,7 @@ bench_mb <- function(x) bench_amount(x, c(B = 2^-20, KB = 2^-10, MB = 1, GB = 2^
 bench_fmt <- function(v) ifelse(is.na(v), "",
     ifelse(v < 0.01, "<0.01", format(signif(v, 3), big.mark = ",", scientific = FALSE, drop0trailing = TRUE, trim = TRUE)))
 
-# The label of a time bar: the time, and for xtx its repeated time when
+# The label of a time bar: the time, and for XtX its repeated time when
 # known. The bar is the first call of an operation on a fresh design
 # (first_call() in setup.R); later calls on the same design skip the scan of
 # its variables, and the label gives their time: "1.8 (repeated: 0.8)".
@@ -32,7 +32,7 @@ bench_time_label <- function(ms, repeated = NULL) {
     out
 }
 
-bench_colours <- c("xtx" = "#18756d", "Base R" = "#a9a9a9")
+bench_colours <- c("XtX" = "#18756d", "Base R" = "#a9a9a9")
 
 bench_theme <- function() {
     theme_minimal(base_size = 14) +
@@ -43,13 +43,13 @@ bench_theme <- function() {
 }
 
 # The standard chart: one bar per command, in the order given (first on top),
-# xtx in green and everything else in grey, with the median time and, when
+# XtX in green and everything else in grey, with the median time and, when
 # known, the memory allocated side by side. `res` has columns `command`, `ms`
 # (in the unit of `time`), optionally `MB` and `repeated` (the repeated time
-# of xtx, in the unit of `time`, given in the label), and `xtx` (logical).
+# of XtX, in the unit of `time`, given in the label), and `XtX` (logical).
 bench_bars <- function(res, time = "Median time, ms") {
     res$command <- factor(res$command, rev(unique(res$command)))
-    res$who <- ifelse(res$xtx, "xtx", "Base R")
+    res$who <- ifelse(res$xtx, "XtX", "Base R")
     long <- data.frame(res[c("command", "who")], measure = time, value = res$ms)
     if (!is.null(res$MB) && any(!is.na(res$MB)))
         long <- rbind(long, data.frame(res[c("command", "who")], measure = "Memory allocated, MB", value = res$MB))
@@ -71,7 +71,7 @@ bench_bars <- function(res, time = "Median time, ms") {
         theme(legend.position = "none")
 }
 
-# The chart of a results file of run.R (results/<name>.csv). `xtx` says which
+# The chart of a results file of run.R (results/<name>.csv). `XtX` says which
 # rows are xtx: a regular expression on the expression column, or a logical
 # vector; `labels`, if given, replaces the expressions on the axis. A
 # `repeated` column (with_first() in setup.R) is given in the labels.

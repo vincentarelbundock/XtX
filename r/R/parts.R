@@ -32,8 +32,8 @@
 #' @section Methods for other classes:
 #' `design_parts()` is an S3 generic: a package (or a user) adds support for
 #' its own model class by writing a method `design_parts.<class>()` and
-#' registering it (with `S3method(xtx::design_parts, <class>)` in
-#' the NAMESPACE of a package that only suggests \pkg{xtx}, or
+#' registering it (with `S3method(XtX::design_parts, <class>)` in
+#' the NAMESPACE of a package that only suggests \pkg{XtX}, or
 #' `S3method(design_parts, <class>)` when it imports it). [design_matrix()],
 #' and therefore `design_matrix(fit, newdata = ...)`, then work for that
 #' class. A method returns a list with elements:
@@ -81,7 +81,7 @@
 #'     list(terms = terms(model$formula), xlevels = model$levels,
 #'          contrasts = list(`factor(gear)` = "contr.treatment"))
 #' }
-#' # (in a package: S3method(xtx::design_parts, toyfit))
+#' # (in a package: S3method(XtX::design_parts, toyfit))
 #' .S3method("design_parts", "toyfit", design_parts.toyfit)
 #' p <- design_matrix(toy, output = "plan")
 #' as.matrix(design_matrix(p, head(mtcars)))

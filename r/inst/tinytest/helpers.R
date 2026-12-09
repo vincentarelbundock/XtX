@@ -7,7 +7,7 @@
 # all fixed-effect cases), the random-formula sweeps at full length and the
 # slow regression tests. Run it before every merge, the files in parallel
 # (4 worker processes, each limited to a share of the threads):
-#   XTX_TESTS=full Rscript -e 'cl <- parallel::makeCluster(4); invisible(parallel::clusterEvalQ(cl, { library(xtx); options(xtx.threads = max(1L, parallel::detectCores() %/% 4L)) })); tinytest::run_test_dir(normalizePath("inst/tinytest"), cluster = cl)'
+#   XTX_TESTS=full Rscript -e 'cl <- parallel::makeCluster(4); invisible(parallel::clusterEvalQ(cl, { library(XtX); options(xtx.threads = max(1L, parallel::detectCores() %/% 4L)) })); tinytest::run_test_dir(normalizePath("inst/tinytest"), cluster = cl)'
 # or one file after another (slower):
 #   XTX_TESTS=full Rscript -e 'tinytest::run_test_dir("inst/tinytest")'
 # tests/tinytest.R (R CMD check) runs the files in parallel the same way;
@@ -205,8 +205,8 @@ record_queries <- function(expr) {
 }
 
 # The plan of a formula and training data, or of a fitted model (internal
-# to xtx; users reach plans through design_matrix(, newdata = )).
-plan_of <- function(...) get("xtx_plan_of", asNamespace("xtx"))(...)
+# to XtX; users reach plans through design_matrix(, newdata = )).
+plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 
 # Functions that are internal since the export surface was cut to six
 # functions (design_matrix, design_groups, design_statistic, design_moments,
@@ -217,5 +217,5 @@ for (.xtx_nm in c("as_design", "col_compute", "col_const", "col_ifelse", "col_ma
                   "design_key", "key_codes", "design_output", "design_patterns", "design_relation",
                   "design_replace", "design_resolve", "design_subset", "design_threads",
                   "group_crosstab", "group_lookup", "group_nested", "pivoted_chol", "design_parts"))
-    assign(.xtx_nm, getFromNamespace(.xtx_nm, "xtx"))
+    assign(.xtx_nm, getFromNamespace(.xtx_nm, "XtX"))
 rm(.xtx_nm)

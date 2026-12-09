@@ -5,7 +5,7 @@
 ## design_statistic()/group_lookup()) that reproduces lm() with factor dummies on
 ## both backends. Only exported functions.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 same <- function(a, b, tol = 1e-8) isTRUE(all.equal(as.vector(a), as.vector(b), tolerance = tol))
 

@@ -4,9 +4,9 @@
 ## algebra of groupings (g %*% values, crossprod(g, x), w * g), in memory
 ## and on DuckDB.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
-expect_equal(sort(grep("^[a-z]", getNamespaceExports("xtx"), value = TRUE)),
+expect_equal(sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
              sort(c("design_finite", "design_groups", "design_matrix", "design_moments",
                     "design_statistic", "quadratic_diagonal", "colSums", "colMeans", "rowSums",
                     "rowMeans", "coerce", "qr.coef", "qr.fitted", "qr.resid", "qr.qty", "qr.qy",

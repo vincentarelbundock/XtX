@@ -68,7 +68,7 @@ $kappa$ is the condition number of the kept columns scaled to unit norm, estimat
 Least squares coefficients only need `X'X` and `X'y`, so `qr()` on a design matrix gives them without forming the dense matrix. With weights, use `qr(sqrt(w) * D)` and `sqrt(w) * y`.
 
 ```r
-library(xtx)
+library(XtX)
 D <- design_matrix(mpg ~ wt + hp + factor(cyl), mtcars)
 all.equal(coef(lm(mpg ~ wt + hp + factor(cyl), mtcars)), qr.coef(qr(D), mtcars$mpg))
 ```
@@ -125,7 +125,7 @@ cat(readLines(file.path(bench_dir, "machine.txt")), sep = "\n")
 The same call fits data that stay in a DuckDB table or in Parquet files (see #link("../out-of-core.html")[out-of-core data]).
 
 ```r
-library(xtx)
+library(XtX)
 library(xtx.fit)
 con <- DBI::dbConnect(duckdb::duckdb())
 set.seed(1)

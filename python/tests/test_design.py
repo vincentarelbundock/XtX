@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from formulaic import model_matrix
 
-import xtx
+import XtX
 
 FORMULAS = [
     "y ~ x + z",
@@ -68,7 +68,7 @@ def close(a, b, tol=1e-12):
 
 @pytest.mark.parametrize("formula", FORMULAS)
 def test_matrix_identical_to_formulaic(data, formula):
-    D = xtx.design_matrix(formula, data)
+    D = XtX.design_matrix(formula, data)
     mm = model_matrix(formula, data).rhs
     assert D.columns == list(mm.columns)
     assert same_bits(np.asarray(D), mm.to_numpy(dtype=np.float64))
@@ -77,7 +77,7 @@ def test_matrix_identical_to_formulaic(data, formula):
 
 @pytest.mark.parametrize("formula", FORMULAS)
 def test_products_match_dense(data, formula):
-    D = xtx.design_matrix(formula, data)
+    D = XtX.design_matrix(formula, data)
     X = np.asarray(D)
     p = D.p
     rng = np.random.default_rng(2)
@@ -98,10 +98,10 @@ def test_products_match_dense(data, formula):
     assert close(D.mean(), X.mean(axis=0))
     assert close(D.sum(axis=1), X.sum(axis=1))
     assert close(y @ D, y @ X)
-    assert close(xtx.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
+    assert close(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
     groups = pd.DataFrame(X).groupby(data.h.to_numpy()).sum()
-    assert close(xtx.design_statistic(D, by=data.h).to_numpy(), groups.to_numpy())
-    m = xtx.design_moments(D, y, w)
+    assert close(XtX.design_statistic(D, by=data.h).to_numpy(), groups.to_numpy())
+    m = XtX.design_moments(D, y, w)
     assert close(m["xtx"], X.T @ (X * w[:, None]))
     assert close(m["xty"], X.T @ (w * y))
     assert close(m["yty"], np.sum(w * y * y))
@@ -110,36 +110,36 @@ def test_products_match_dense(data, formula):
 
 
 def test_threads_give_identical_results(data):
-    D = xtx.design_matrix("y ~ g * h * x + poly(z, 2)", data)
+    D = XtX.design_matrix("y ~ g * h * x + poly(z, 2)", data)
     V = np.eye(D.p)
-    old = xtx.threads()
+    old = XtX.threads()
     try:
-        xtx.threads(1)
-        a = (D.crossprod(), D.T @ data.y.to_numpy(), xtx.quadratic_diagonal(D, V))
-        xtx.threads(4)
-        b = (D.crossprod(), D.T @ data.y.to_numpy(), xtx.quadratic_diagonal(D, V))
+        XtX.threads(1)
+        a = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
+        XtX.threads(4)
+        b = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
     finally:
-        xtx.threads(old)
+        XtX.threads(old)
     for u, v in zip(a, b):
         assert same_bits(u, v)
 
 
 def test_new_data_uses_training_state(data):
     f = "y ~ poly(x, 2) * g + center(z):h"
-    D = xtx.design_matrix(f, data)
+    D = XtX.design_matrix(f, data)
     mm = model_matrix(f, data).rhs
     new = data.iloc[:80]
     new = new[new.g != "a"]
     D2 = D.with_data(new)
     assert same_bits(np.asarray(D2), mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
     assert D2.columns == D.columns
-    D3 = xtx.design_matrix(D, new)
+    D3 = XtX.design_matrix(D, new)
     assert same_bits(np.asarray(D3), np.asarray(D2))
 
 
 def test_unseen_levels_are_zero_rows(data):
     f = "y ~ g * x + C(h, contr.sum):z"
-    D = xtx.design_matrix(f, data)
+    D = XtX.design_matrix(f, data)
     mm = model_matrix(f, data).rhs
     new = data.iloc[:30].copy()
     new["h"] = new["h"].astype(object)
@@ -159,7 +159,7 @@ def test_missing_values_dropped_like_formulaic(data):
     d.loc[5, "x"] = np.nan
     d["h"] = d["h"].astype(object)
     d.loc[9, "h"] = None
-    D = xtx.design_matrix("y ~ h * x", d)
+    D = XtX.design_matrix("y ~ h * x", d)
     mm = model_matrix("y ~ h * x", d).rhs
     assert D.shape == mm.shape
     assert list(D.index) == list(mm.index)
@@ -170,10 +170,10 @@ def test_non_finite_values_take_the_dense_path(data):
     d = data.copy()
     d.loc[3, "x"] = np.inf
     d.loc[4, "z"] = np.nan
-    D = xtx.design_matrix("y ~ g * x + z", d, na_action="ignore")
+    D = XtX.design_matrix("y ~ g * x + z", d, na_action="ignore")
     X = np.asarray(D)
     assert not D.structured
-    assert not xtx.design_finite(D)
+    assert not XtX.design_finite(D)
     with np.errstate(all="ignore"):
         G = X.T @ X
         assert np.array_equal(D.crossprod(), G, equal_nan=True)
@@ -182,40 +182,40 @@ def test_non_finite_values_take_the_dense_path(data):
 
 
 def test_design_finite(data):
-    assert xtx.design_finite(xtx.design_matrix("y ~ g * x", data))
+    assert XtX.design_finite(XtX.design_matrix("y ~ g * x", data))
     d = data.copy()
     d.loc[0, "x"] = 1e200
-    D = xtx.design_matrix("y ~ x:z:u", d)
-    assert xtx.design_finite(D) == bool(np.all(np.isfinite(np.asarray(D))))
+    D = XtX.design_matrix("y ~ x:z:u", d)
+    assert XtX.design_finite(D) == bool(np.all(np.isfinite(np.asarray(D))))
 
 
 def test_statistics(data):
-    D = xtx.design_matrix("y ~ g + x", data)
+    D = XtX.design_matrix("y ~ g + x", data)
     X = np.asarray(D)
     w = data.w.to_numpy()
-    s = xtx.design_statistic(D)
+    s = XtX.design_statistic(D)
     assert list(s.index) == D.columns
     assert close(s.to_numpy(), X.sum(axis=0))
-    m = xtx.design_statistic(D, "mean", w=w)
+    m = XtX.design_statistic(D, "mean", w=w)
     assert close(m.to_numpy(), (w @ X) / w.sum())
-    by = xtx.design_statistic(D, "mean", by=data.g, w=w)
+    by = XtX.design_statistic(D, "mean", by=data.g, w=w)
     sw = pd.Series(w).groupby(data.g.to_numpy(), observed=True).sum().to_numpy()
     exp = pd.DataFrame(X * w[:, None]).groupby(data.g.to_numpy(), observed=True).sum().to_numpy() / sw[:, None]
     assert close(by.to_numpy(), exp)
     assert list(by.index) == ["a", "b", "c", "d", "e"]
     with pytest.raises(ValueError):
-        xtx.design_statistic(D, "median")
+        XtX.design_statistic(D, "median")
 
 
 def test_dense_input():
     rng = np.random.default_rng(5)
     X = rng.normal(size=(500, 4))
-    D = xtx.design_matrix(X)
+    D = XtX.design_matrix(X)
     assert not D.structured
     assert close(D.crossprod(), X.T @ X)
     assert close(D @ np.ones(4), X.sum(axis=1))
-    assert close(xtx.quadratic_diagonal(D, np.eye(4)), np.sum(X * X, axis=1))
-    assert close(xtx.quadratic_diagonal(X, np.eye(4)), np.sum(X * X, axis=1))
+    assert close(XtX.quadratic_diagonal(D, np.eye(4)), np.sum(X * X, axis=1))
+    assert close(XtX.quadratic_diagonal(X, np.eye(4)), np.sum(X * X, axis=1))
 
 
 def test_polars(data):
@@ -223,7 +223,7 @@ def test_polars(data):
     pytest.importorskip("pyarrow")
     d = pl.from_pandas(data.assign(g=data.g.astype(str)))
     f = "y ~ g * x + h"
-    D = xtx.design_matrix(f, d)
+    D = XtX.design_matrix(f, d)
     mm = model_matrix(f, d).rhs
     assert D.columns == list(mm.columns)
     assert same_bits(np.asarray(D), np.asarray(mm.to_numpy(), dtype=np.float64))
@@ -260,7 +260,7 @@ INT_FORMULAS = ["y ~ k", "y ~ 0 + k", "y ~ 0 + k:b", "y ~ k * g", "y ~ 0 + k:g",
 @pytest.mark.parametrize("output", ["pandas", "numpy", "sparse"])
 @pytest.mark.parametrize("formula", FORMULAS + INT_FORMULAS)
 def test_to_formulaic(data, formula, output):
-    D = xtx.design_matrix(formula, data)
+    D = XtX.design_matrix(formula, data)
     assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, data, output=output).rhs)
 
 
@@ -269,22 +269,22 @@ def test_to_formulaic(data, formula, output):
 def test_to_formulaic_polars(data, formula, output):
     pl = pytest.importorskip("polars")
     ps = pl.from_pandas(data.assign(g=data.g.astype(str)))
-    D = xtx.design_matrix(formula, ps)
+    D = XtX.design_matrix(formula, ps)
     assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, ps, output=output).rhs)
 
 
 def test_to_formulaic_default_and_repr(data):
     sub = data.iloc[50:150]
-    D = xtx.design_matrix("y ~ g * k + x", sub)
+    D = XtX.design_matrix("y ~ g * k + x", sub)
     assert same_model_matrix(D.to_formulaic(), model_matrix("y ~ g * k + x", sub).rhs)
     nd = data.iloc[:10]
     mm = model_matrix("y ~ g * k + x", sub).rhs
     assert same_model_matrix(D.with_data(nd).to_formulaic(), mm.model_spec.get_model_matrix(nd))
     pl = pytest.importorskip("polars")
     ps = pl.from_pandas(sub.assign(g=sub.g.astype(str)))
-    assert same_model_matrix(xtx.design_matrix("y ~ g * k + x", ps).to_formulaic(),
+    assert same_model_matrix(XtX.design_matrix("y ~ g * k + x", ps).to_formulaic(),
                              model_matrix("y ~ g * k + x", ps).rhs)
-    X = xtx.design_matrix(np.ones((3, 2)))
+    X = XtX.design_matrix(np.ones((3, 2)))
     assert X.to_formulaic("numpy").shape == (3, 2)
     with pytest.raises(ValueError):
         D.to_formulaic("polars")
@@ -295,19 +295,19 @@ def test_to_formulaic_default_and_repr(data):
 
 
 def test_errors(data):
-    D = xtx.design_matrix("y ~ g + x", data)
+    D = XtX.design_matrix("y ~ g + x", data)
     with pytest.raises(ValueError):
         D @ np.ones(D.p + 1)
     with pytest.raises(ValueError):
         D.T @ np.ones(D.n + 1)
     with pytest.raises(ValueError):
-        xtx.quadratic_diagonal(D, np.eye(D.p + 1))
+        XtX.quadratic_diagonal(D, np.eye(D.p + 1))
     with pytest.raises(ValueError):
-        xtx.threads(-1)
+        XtX.threads(-1)
 
 
 def test_core_errors_raise():
-    from xtx import _core
+    from XtX import _core
 
     with pytest.raises(RuntimeError, match="invalid selected coefficient"):
         _core.selection_mode(np.ones(4), 2, np.array([5, 0], dtype=np.int32), np.ones(2))

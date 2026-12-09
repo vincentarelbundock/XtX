@@ -39,11 +39,11 @@ design_matrix(X)                             # a dense numeric matrix, as a desi
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-D = xtx.design_matrix("y ~ x * f", d)        # from a formula and data (pandas, polars)
-xtx.design_matrix(D, nd)                     # new rows, coded as for training
+D = XtX.design_matrix("y ~ x * f", d)        # from a formula and data (pandas, polars)
+XtX.design_matrix(D, nd)                     # new rows, coded as for training
 D.with_data(nd)                              #   the same
-xtx.design_matrix(D.model_spec, nd)          # formulaic's model spec, prepared once
-xtx.design_matrix(X)                         # a dense numeric matrix, as a design
+XtX.design_matrix(D.model_spec, nd)          # formulaic's model spec, prepared once
+XtX.design_matrix(X)                         # a dense numeric matrix, as a design
 ```
 ]
   ]
@@ -130,12 +130,12 @@ design_finite(D)                             # are all entries finite?
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-xtx.design_statistic(D, "sum", by=g)         # sums or means, by group
-xtx.design_statistic(D, "sum", by=g, w=w)    #   weighted sums
-xtx.design_statistic(D, "mean", by=g, w=w)   #   weighted means
-xtx.design_moments(D, y, w)                  # X'WX, X'Wy, y'Wy and tss in one pass
-xtx.quadratic_diagonal(D, V)                 # diag(X V X'), e.g. leverages
-xtx.design_finite(D)                         # are all entries finite?
+XtX.design_statistic(D, "sum", by=g)         # sums or means, by group
+XtX.design_statistic(D, "sum", by=g, w=w)    #   weighted sums
+XtX.design_statistic(D, "mean", by=g, w=w)   #   weighted means
+XtX.design_moments(D, y, w)                  # X'WX, X'Wy, y'Wy and tss in one pass
+XtX.quadratic_diagonal(D, V)                 # diag(X V X'), e.g. leverages
+XtX.design_finite(D)                         # are all entries finite?
 ```
 ]
   ]
@@ -162,9 +162,9 @@ options(xtx.threads = 4)     # an integer, 0 for all, or a fraction
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-xtx.threads(4)               # an integer, 0 for all, or a fraction
+XtX.threads(4)               # an integer, 0 for all, or a fraction
                              #   of them; the default is half
-xtx.threads()                # the number in use
+XtX.threads()                # the number in use
 ```
 ]
   ]

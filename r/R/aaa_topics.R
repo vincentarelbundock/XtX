@@ -143,8 +143,8 @@
 #' **Calling the methods.** `qr.coef()`, `qr.fitted()`, `qr.resid()`,
 #' `qr.qty()`, `qr.qy()`, `qr.Q()` and `qr.R()` are S4 generics created by
 #' this package (as the Matrix package does for its decompositions): they
-#' dispatch when xtx is attached, or when called as
-#' `xtx::qr.coef()`. Calls to `base::qr.coef()` (for example from
+#' dispatch when XtX is attached, or when called as
+#' `XtX::qr.coef()`. Calls to `base::qr.coef()` (for example from
 #' code in another package that imports base's function) do not dispatch,
 #' and stop because the object is not a base QR decomposition. `qr()` and
 #' `solve()` are S3 generics and always dispatch.

@@ -46,7 +46,7 @@
 suppressMessages({
     library(DBI)
     library(duckdb)
-    library(xtx)
+    library(XtX)
     library(xtx.fit)
 })
 
@@ -140,7 +140,7 @@ make_data <- function(con, n, r, kind, keytype) {
 ## time the "auto" decision: the internal query of the package, on a fresh
 ## design (no cache), with or without the group of colSums()
 time_decision <- function(D, group = NULL) {
-    ns <- asNamespace("xtx")
+    ns <- asNamespace("XtX")
     keys <- ns$xtx_compress_keys(D)
     g <- character()
     if (!is.null(group)) {

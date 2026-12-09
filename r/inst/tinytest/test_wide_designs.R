@@ -1,4 +1,4 @@
-library(xtx)
+library(XtX)
 source("helpers.R")
 set.seed(19)
 

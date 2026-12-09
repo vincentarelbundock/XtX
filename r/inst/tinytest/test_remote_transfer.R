@@ -8,7 +8,7 @@
 ## the size of what it returns.
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
-library(xtx)
+library(XtX)
 source("helpers.R")
 
 con <- test_con()

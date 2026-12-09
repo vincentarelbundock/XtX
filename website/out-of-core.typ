@@ -48,7 +48,7 @@ solve(XtX, crossprod(D, y))
 The same code, run on both, gives the same results:
 
 ```r
-library(xtx)
+library(XtX)
 set.seed(1)
 d <- data.frame(x = rnorm(1000), g = sample(c("a", "b", "c"), 1000, TRUE))
 d$y <- d$x + (d$g == "b") + rnorm(1000)
@@ -179,7 +179,7 @@ bench_bars(data.frame(
 # /proc on Linux: a computation run after another in the same process would
 # reuse memory that the allocator kept
 peak <- callr::r(function(pq) {
-    suppressMessages(library(xtx))
+    suppressMessages(library(XtX))
     mb <- function(key) as.numeric(gsub("[^0-9]", "", grep(key, readLines("/proc/self/status"), value = TRUE))) / 1024
     start <- mb("VmRSS")
     D <- design_matrix(y ~ x1 + x2 + x3, pq)

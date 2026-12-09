@@ -1,8 +1,8 @@
 # Grouping identical rows never changes results.
 source("helpers.R")
-library(xtx)
+library(XtX)
 ## the search of a costly row kernel, cost the square of a row
-search_groups <- function(D) { J <- xtx:::as_jac(D); xtx:::xtx_dedup_groups(J, cost = xtx:::xtx_row_cost(J)^2) }
+search_groups <- function(D) { J <- XtX:::as_jac(D); XtX:::xtx_dedup_groups(J, cost = XtX:::xtx_row_cost(J)^2) }
 old <- options(xtx.dedup = "auto")
 
 with_mode <- function(mode, f) {
@@ -110,8 +110,8 @@ for (k in 1:2) {
 }
 # a double column counts its distinct values (rows), not its type
 D <- design_matrix(~ poly(x50, 2) * f, dl)
-expect_true(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 5 * u + 1))
-expect_false(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 5 * u))
+expect_true(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u + 1))
+expect_false(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u))
 # designs of design_replace() share the counts of the variables they share
 D2 <- design_replace(D, list(f = factor(rep(1, 6000), levels = 1:5)))
 J2 <- 0.5 * D2 - 0.25 * D
@@ -119,14 +119,14 @@ memo <- attr(D$setup, "xtx_shared")
 key <- paste0("distinct", match("poly(x50, 2)", names(D$vars)))
 expect_true(identical(memo[[key]]$v, D2$vars[["poly(x50, 2)"]]))
 ## (f in each design: 5 levels each; the shared column once: 5 * 5 * u)
-expect_true(xtx:::xtx_dedup_bound_below(J2, 25 * u + 1))
-expect_false(xtx:::xtx_dedup_bound_below(J2, 25 * u))
+expect_true(XtX:::xtx_dedup_bound_below(J2, 25 * u + 1))
+expect_false(XtX:::xtx_dedup_bound_below(J2, 25 * u))
 options(op)
 
 # xtx_distinct_count(): by the bits (0 and -0, NA and NaN differ), rows of a
 # matrix, integers as doubles, factors by their levels and NA; a count
 # stopped at a limit is limit + 1
-cnt <- xtx:::xtx_distinct_count
+cnt <- XtX:::xtx_distinct_count
 expect_identical(cnt(c(0, -0, NA, NaN, 1, 1), Inf), 5)
 expect_identical(cnt(cbind(c(1, 1, 2), c(1, 3, 3)), Inf), 3)
 expect_identical(cnt(c(1L, 2L, 2L, NA), Inf), 3)
@@ -141,8 +141,8 @@ expect_equal(cnt(factor(c("a", NA), levels = c("a", "b", "c")), Inf, nlevs = 3L)
 # (design_row_groups(), which never stops early), on designs with few
 # patterns, many, exactly the limit and one more, and a numeric column
 # with few values whose rows still have many patterns.
-fit_groups <- function(D) xtx:::xtx_fit_groups(D, "auto")
-full_count <- function(D) length(xtx:::design_row_groups(D)$first)
+fit_groups <- function(D) XtX:::xtx_fit_groups(D, "auto")
+full_count <- function(D) length(XtX:::design_row_groups(D)$first)
 check_decision <- function(dd, f) {
     D1 <- design_matrix(f, dd)
     D2 <- design_matrix(f, dd)
@@ -150,7 +150,7 @@ check_decision <- function(dd, f) {
     U <- full_count(D2)
     n <- nrow(dd)
     expect_identical(is.null(g), U > 0.5 * n || U == n)
-    if (!is.null(g)) expect_identical(g$map, xtx:::design_row_groups(D2)$map)
+    if (!is.null(g)) expect_identical(g$map, XtX:::design_row_groups(D2)$map)
 }
 set.seed(77)
 n <- 1000L

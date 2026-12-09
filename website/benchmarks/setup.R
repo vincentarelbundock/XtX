@@ -1,4 +1,4 @@
-library(xtx)
+library(XtX)
 options(xtx.threads = 1)
 # Build the model frame exactly as model.matrix() does, so that comparisons
 # with functions that call it are fair, and compute every row.
@@ -48,7 +48,7 @@ first_call <- function(op, make = function() design_matrix(fo, big), iterations 
     apply(t, 1, median)
 }
 
-# A bench::mark() result as run.R saves it, with the median of the xtx row
+# A bench::mark() result as run.R saves it, with the median of the XtX row
 # (`row`) replaced by its first call and a `repeated` column with its
 # repeated time (`times`, from first_call()): the charts show the first call
 # and give the repeated time in the label.

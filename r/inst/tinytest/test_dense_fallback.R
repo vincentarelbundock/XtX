@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 # as_design(), plain matrices in the design functions, and
 # design_matrix(fallback = TRUE): one code path whether a design could be
@@ -67,8 +67,8 @@ expect_equal(design_statistic(J, "mean", by = g), rowsum(J, g) / as.vector(table
 expect_identical(colSums(J), base::colSums(J))
 expect_identical(colMeans(J), base::colMeans(J))
 codes <- structure(list(codes = as.integer(g), G = 3L), class = "xtx_codes")
-expect_equal(xtx:::design_group_sums(M, list(codes), w = w)[[1L]]$S,
-             xtx:::design_group_sums(S, list(codes), w = w)[[1L]]$S)
+expect_equal(XtX:::design_group_sums(M, list(codes), w = w)[[1L]]$S,
+             XtX:::design_group_sums(S, list(codes), w = w)[[1L]]$S)
 expect_error(quadratic_diagonal(matrix("a", 2, 2), diag(2)), "numeric")
 
 # design_matrix(fallback = TRUE)
@@ -78,7 +78,7 @@ expect_identical(as.matrix(design_matrix(m, newdata = d, fallback = TRUE)), as.m
 # while stats can still build its matrix): the dense matrix of
 # predict.lm(), as a design
 registerS3method("design_parts", "xtx_test_broken",
-                 function(model, ...) stop("cannot build"), envir = asNamespace("xtx"))
+                 function(model, ...) stop("cannot build"), envir = asNamespace("XtX"))
 obj <- structure(list(terms = terms(m), xlevels = m$xlevels, contrasts = m$contrasts),
                  class = "xtx_test_broken")
 nd <- d[c(3, 17, 40), ]

@@ -3,7 +3,7 @@
 ## positive semi-definite (it used to keep only the positive eigenvalues of
 ## V) and when V is not symmetric (only its symmetric part matters).
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 d <- data.frame(id = 1:2, y = c(0, 0), x = c(0, 2))
 V <- diag(c(1, -1))

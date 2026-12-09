@@ -1,14 +1,14 @@
 # Column and grouped statistics against collapse, on prebuilt matrices:
-# collapse on the dense matrix, xtx on the design, so that neither time
+# collapse on the dense matrix, XtX on the design, so that neither time
 # includes building the matrix. Two models with 28 columns: the model with
-# factors of setup.R (X, DX: mostly dummies, whose zeros xtx skips) and 118
+# factors of setup.R (X, DX: mostly dummies, whose zeros XtX skips) and 118
 # numeric variables with an intercept (no zeros to skip). Both packages run
 # on one thread. collapse runs with na.rm = FALSE: designs have no missing
 # values to skip, and its default (na.rm = TRUE) checks every value, which
 # makes its weighted sums about three times slower. Returns one row per
-# model, operation and package: the median time in milliseconds (for xtx,
+# model, operation and package: the median time in milliseconds (for XtX,
 # the first call on a fresh design, first_call() in setup.R), the repeated
-# median time of xtx and the memory allocated in MB.
+# median time of XtX and the memory allocated in MB.
 library(collapse)
 set_collapse(nthreads = 1)
 w <- runif(n)
@@ -42,7 +42,7 @@ time <- function(model, X, D, make) {
         ms <- as.numeric(res$median) * 1000
         xtx <- first_call(firsts[[op]], make, iterations = 20) * 1000
         data.frame(model = model, operation = op,
-                   package = c("collapse, dense matrix", "xtx, design matrix"),
+                   package = c("collapse, dense matrix", "XtX, design matrix"),
                    ms = signif(c(ms[1], xtx[["first"]]), 3),
                    repeated_ms = signif(c(NA, xtx[["repeated"]]), 3),
                    MB = signif(as.numeric(res$mem_alloc) / 2^20, 3))

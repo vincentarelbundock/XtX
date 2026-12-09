@@ -3,7 +3,7 @@
 ## col_compute(), as.data.frame(), print/format and x[, j]. The same chain of public calls
 ## gives the same values in memory and on DuckDB. Only exported functions.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 same <- function(a, b, tol = 1e-8) isTRUE(all.equal(as.vector(a), as.vector(b), tolerance = tol))
 

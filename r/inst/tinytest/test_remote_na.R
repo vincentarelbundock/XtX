@@ -6,16 +6,16 @@
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")
-library(xtx)
+library(XtX)
 
-xtx_p_column <- xtx:::xtx_p_column
-xtx_p_collect <- xtx:::xtx_p_collect
-xtx_c_cbind <- xtx:::xtx_c_cbind
-xtx_c_ifelse <- xtx:::xtx_c_ifelse
-xtx_c_count <- xtx:::xtx_c_count
-xtx_c_present <- xtx:::xtx_c_present
-xtx_c_is_finite <- xtx:::xtx_c_is_finite
-xtx_c_key <- xtx:::xtx_c_key
+xtx_p_column <- XtX:::xtx_p_column
+xtx_p_collect <- XtX:::xtx_p_collect
+xtx_c_cbind <- XtX:::xtx_c_cbind
+xtx_c_ifelse <- XtX:::xtx_c_ifelse
+xtx_c_count <- XtX:::xtx_c_count
+xtx_c_present <- XtX:::xtx_c_present
+xtx_c_is_finite <- XtX:::xtx_c_is_finite
+xtx_c_key <- XtX:::xtx_c_key
 ## a complete key, from is.na() of its variables (as xtx.fit computes it)
 key_complete <- function(key) {
     if (!inherits(key, "xtx_column")) return(stats::complete.cases(key))
@@ -24,7 +24,7 @@ key_complete <- function(key) {
     for (j in seq_len(ncol(na))[-1L]) ok <- ok & !na[, j]
     ok
 }
-xtx_colsum <- xtx:::xtx_colsum
+xtx_colsum <- XtX:::xtx_colsum
 
 vals <- c(NA, NaN, Inf, -Inf, 0, 1, -2.5)
 g <- expand.grid(a = vals, b = vals)
@@ -108,8 +108,8 @@ check(a^2, d$a^2, "^2")
 ## pmax/pmin (design.matrix#2tr6): NA or NaN where either side is missing,
 ## y's where both are (R's pmax takes the later missing argument), with
 ## nothing platform-dependent
-xtx_c_pmax <- xtx:::xtx_c_pmax
-xtx_c_pmin <- xtx:::xtx_c_pmin
+xtx_c_pmax <- XtX:::xtx_c_pmax
+xtx_c_pmin <- XtX:::xtx_c_pmin
 check(xtx_c_pmax(a, b), pmax(d$a, d$b), "pmax")
 check(xtx_c_pmin(a, b), pmin(d$a, d$b), "pmin")
 check(xtx_c_pmax(b, a), pmax(d$b, d$a), "pmax swapped")

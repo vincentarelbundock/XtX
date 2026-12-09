@@ -6,5 +6,5 @@ res <- bench::mark(
     "rowsum(w * X, g)" = rowsum(w * X, big$f2),
     'design_statistic(w * DX, "sum", by = g)' = design_statistic(w * DX, "sum", by = big$f2),
     iterations = iters(10), check = close)
-# xtx: the first call on a fresh design, and the repeated time (setup.R)
+# XtX: the first call on a fresh design, and the repeated time (setup.R)
 with_first(res, first_call(function(D) design_statistic(w * D, "sum", by = big$f2)))

@@ -6,7 +6,7 @@
 #   BENCH_SIZE=quick python website/benchmarks/python/run.py   # quick check
 #
 # Each benchmark runs in a fresh Python process, on top of setup.py, with
-# the BLAS and xtx on one thread, and leaves its results in a data frame,
+# the BLAS and XtX on one thread, and leaves its results in a data frame,
 # `result`, saved as results/python_<name>.csv. Quick results never go to
 # results/: they go to $BENCH_OUT/python (default $TMPDIR/xtx-bench-quick).
 # The website reads these files and never runs a benchmark itself.
@@ -55,7 +55,7 @@ import numpy as np
 import pandas as pd
 import scipy
 
-import xtx
+import XtX
 
 blas = np.show_config(mode="dicts")["Build Dependencies"]["blas"]
 (results / "python_machine.txt").write_text("\n".join([
@@ -63,7 +63,7 @@ blas = np.show_config(mode="dicts")["Build Dependencies"]["blas"]
     f"cores: {os.cpu_count()}",
     f"BLAS: {blas.get('name')} {blas.get('version', '')} (one thread)",
     f"numpy {np.__version__}, scipy {scipy.__version__}, pandas {pd.__version__}, "
-    f"formulaic {formulaic.__version__}, xtx {xtx.__version__}",
+    f"formulaic {formulaic.__version__}, XtX {XtX.__version__}",
     f"run: {datetime.date.today()}" + (" (quick: BENCH_SIZE=quick)" if size == "quick" else ""),
 ]) + "\n")
 if size == "quick":

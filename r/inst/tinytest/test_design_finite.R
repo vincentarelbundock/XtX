@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 # design_finite() agrees with the dense matrix: plain designs, row
 # subsets, scaled designs and combinations, non-finite and huge values,

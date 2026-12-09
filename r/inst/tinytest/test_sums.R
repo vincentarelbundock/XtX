@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 set.seed(3)
 d <- data.frame(x = rnorm(40), f = gl(4, 10), g = sample(c(3, 1, 2), 40, TRUE))
@@ -56,7 +56,7 @@ for (J in list(dense, -dense, w * dense, dense - w * dense)) {
 expect_equal(design_statistic(-D, "sum", by = d$g), rowsum(-X, d$g))
 expect_identical(dim(design_statistic(-D0, "sum", by = integer(0))), c(0L, ncol(D0)))
 for (X in list(matrix(.Machine$integer.max, 3L), matrix(TRUE, 3L))) {
-    dense <- xtx:::xtx_dense_design(X)
+    dense <- XtX:::xtx_dense_design(X)
     expect_identical(unname(design_statistic(dense, "sum", by = c(1L, 1L, 1L))), matrix(sum(as.double(X))))
 }
 
@@ -81,7 +81,7 @@ local({
     dat <- as.data.frame(matrix(rnorm(50), 5, 10))
     dat$y <- rnorm(5)
     D <- design_matrix(reformulate(paste0("V", 1:10), "y"), dat)
-    ok <- getFromNamespace("xtx_colsums_struct_ok", "xtx")
+    ok <- getFromNamespace("xtx_colsums_struct_ok", "XtX")
     expect_true(ok(D, 1e6))
     expect_true(ok(D, 5e6))
     expect_true(ok(D, c(5e6, 10)))

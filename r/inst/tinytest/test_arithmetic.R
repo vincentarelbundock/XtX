@@ -1,6 +1,6 @@
 source("helpers.R")
-library(xtx)
-design_row_groups <- xtx:::design_row_groups
+library(XtX)
+design_row_groups <- XtX:::design_row_groups
 
 set.seed(11)
 d <- data.frame(x = rnorm(30), f = gl(3, 10))

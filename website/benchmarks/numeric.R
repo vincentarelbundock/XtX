@@ -3,8 +3,8 @@
 # timings: building the matrix from the data frame, then each operation on
 # the prebuilt matrices (Xn dense, Dn the design matrix), whose building is
 # not timed. Returns one row per operation and package: the median time in
-# milliseconds (for xtx, the first call on a fresh design, first_call() in
-# setup.R, except for building the matrix), the repeated median time of xtx
+# milliseconds (for XtX, the first call on a fresh design, first_call() in
+# setup.R, except for building the matrix), the repeated median time of XtX
 # and the memory allocated in MB.
 p <- 27
 num <- as.data.frame(matrix(rnorm(n * p), n, p))
@@ -20,8 +20,8 @@ g <- sample(1:20, n, TRUE)
 V <- crossprod(matrix(rnorm(ncol(Xn)^2), ncol(Xn))) / ncol(Xn)
 base_diagonal <- function(X, V) rowSums((X %*% V) * X)
 
-# base R, then xtx (passed on as `...`, so that bench::mark() times the
-# expressions themselves); `first`, the xtx operation as a function of the
+# base R, then XtX (passed on as `...`, so that bench::mark() times the
+# expressions themselves); `first`, the XtX operation as a function of the
 # design, for its first call on a fresh design
 make <- function() design_matrix(fn, num)
 time <- function(operation, ..., first = NULL, check = close, iterations = 10) {
@@ -34,7 +34,7 @@ time <- function(operation, ..., first = NULL, check = close, iterations = 10) {
         repeated <- xtx[["repeated"]]
     }
     data.frame(operation = operation,
-               package = c("Base R, dense matrix", "xtx, design matrix"),
+               package = c("Base R, dense matrix", "XtX, design matrix"),
                ms = signif(ms, 3),
                repeated_ms = signif(c(NA, repeated), 3),
                MB = signif(as.numeric(res$mem_alloc) / 2^20, 3))

@@ -1,5 +1,5 @@
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 # compare numbers to rounding, with NA/NaN in the same places
 close_enough <- function(a, b, tol = 1e-10) {
@@ -95,7 +95,7 @@ expect_stdout(print(J), "combination of two designs")
 
 # dense fallback: non-formula objects
 fit <- stats::lm(y ~ i1 + f1, data = tr)
-Dd <- xtx:::xtx_dense_design(stats::model.matrix(fit))
+Dd <- XtX:::xtx_dense_design(stats::model.matrix(fit))
 expect_identical(Dd$path, "dense")
 check_design(Dd, "dense fallback")
 check_design(s0 * Dd, "dense jacobian")

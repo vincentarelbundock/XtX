@@ -1,6 +1,6 @@
 library(xtx.fit)
 # Every fitter at its package defaults: the options that setup.R sets for
-# xtx (its na.omit-copy shortcut off, deduplication off) back to theirs
+# XtX (its na.omit-copy shortcut off, deduplication off) back to theirs
 # (setup.R sets them for the matrix operations, to build the model frame
 # exactly as model.matrix() does; here that copy would be a cost that
 # lm_xtx() and glm_xtx() do not pay in use, as fixest does not).

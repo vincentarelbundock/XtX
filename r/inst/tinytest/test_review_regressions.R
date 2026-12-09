@@ -1,6 +1,6 @@
 # Regression tests for the findings of Roborev job 1262.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 close_na <- function(a, b, tol = 1e-10) {
     a <- unname(as.matrix(a)); b <- unname(as.matrix(b))
@@ -94,6 +94,6 @@ expect_true(strict_identical(as.matrix(design_matrix(fit)), stats::model.matrix(
 
 # 9. Zero-column dense designs keep their dimensions
 fit0 <- stats::lm(x ~ 0, data = dd)
-D9 <- xtx:::xtx_dense_design(stats::model.matrix(fit0))
+D9 <- XtX:::xtx_dense_design(stats::model.matrix(fit0))
 expect_identical(dim(crossprod(D9, rep(1, 10))), c(0L, 1L))
 expect_identical(dim(design_statistic(D9, "sum", by = rep(1:2, 5))), c(2L, 0L))

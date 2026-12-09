@@ -14,7 +14,7 @@ here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value =
 source(file.path(here, "designs.R"))
 family <- args[1]; width <- as.integer(args[2]); n <- as.numeric(args[3])
 iters <- as.integer(args[4]); mode <- args[5]; outdir <- args[6]; mi <- as.integer(args[7])
-suppressWarnings(suppressMessages({library(xtx); library(fixest); library(speedglm)}))
+suppressWarnings(suppressMessages({library(XtX); library(fixest); library(speedglm)}))
 stopifnot(Sys.getenv("OPENBLAS_NUM_THREADS") == "1", Sys.getenv("OMP_NUM_THREADS") == "1")
 options(xtx.threads = 1); setFixest_nthreads(1); data.table::setDTthreads(1)
 options(xtx.dedup = FALSE, xtx.skip_na_copy = FALSE)
@@ -22,10 +22,10 @@ dd <- make_data(family, width, n)
 d <- dd$data; fo <- dd$formula; y <- d$y
 method_names <- if (mode == "formula") {
     c("lm()", "RcppEigen QR", "RcppEigen Cholesky", "RcppArmadillo",
-      "speedglm", "MatrixModels", "fixest", "xtx qr()")
+      "speedglm", "MatrixModels", "fixest", "XtX qr()")
 } else {
     c("RcppEigen QR", "RcppEigen Cholesky", "RcppArmadillo",
-      "speedglm", "MatrixModels", "fixest", "xtx qr()")
+      "speedglm", "MatrixModels", "fixest", "XtX qr()")
 }
 m <- method_names[mi]
 if (mode == "formula") {
@@ -37,11 +37,11 @@ if (mode == "formula") {
         "speedglm" = function() coef(speedlm(fo, d)),
         "MatrixModels" = function() MatrixModels::glm4(fo, data = d, sparse = TRUE)@pred@coef,
         "fixest" = function() coef(feols(fo, d, notes = FALSE, warn = FALSE)),
-        "xtx qr()" = function() qr.coef(qr(design_matrix(fo, d)), y))
+        "XtX qr()" = function() qr.coef(qr(design_matrix(fo, d)), y))
 } else {
     ## build only the matrix this method uses, before timing
     if (m == "MatrixModels") SX <- Matrix::sparse.model.matrix(fo, d)
-    else if (m == "xtx qr()") D <- design_matrix(fo, d)
+    else if (m == "XtX qr()") D <- design_matrix(fo, d)
     else X <- model.matrix(fo, d)
     f <- switch(m,
         "RcppEigen QR" = function() RcppEigen::fastLmPure(X, y, method = 0L)$coefficients,
@@ -50,7 +50,7 @@ if (mode == "formula") {
         "speedglm" = function() coef(speedlm.fit(y, X, intercept = FALSE)),
         "MatrixModels" = function() MatrixModels:::lm.fit.sparse(SX, y),
         "fixest" = function() coef(feols.fit(y, X, notes = FALSE, warn = FALSE)),
-        "xtx qr()" = function() qr.coef(qr(D), y))
+        "XtX qr()" = function() qr.coef(qr(D), y))
 }
 ref <- readRDS(file.path(outdir, sprintf("ref_%s_%d.rds", family, width)))
 status_kb <- function(key) {

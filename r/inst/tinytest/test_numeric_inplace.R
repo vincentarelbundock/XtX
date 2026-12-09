@@ -7,7 +7,7 @@
 # the dense model matrix, the row kernel (xtx.structured = FALSE) and
 # several threads.
 source("helpers.R")
-library(xtx)
+library(XtX)
 
 old_threads <- design_threads()
 old_opts <- options(xtx.dedup = FALSE)
@@ -73,7 +73,7 @@ expect_identical(unname(as.matrix(design_statistic(D, "sum", by = d$g))[, 2L]), 
 expect_identical(unname(colSums(D)[2L]), sum(d$q))
 
 # several threads: repeatable, and the same sums up to rounding
-if (.Call(xtx:::C_xtx_omp_max_threads) > 1L) {
+if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
     m <- 40000
     dd <- data.frame(x1 = rnorm(m), x2 = rnorm(m), z = runif(m), g = sample(1:50, m, TRUE),
                      f = factor(sample(letters[1:4], m, TRUE)))
@@ -86,7 +86,7 @@ if (.Call(xtx:::C_xtx_omp_max_threads) > 1L) {
     }
     design_threads(1)
     r1 <- run()
-    design_threads(min(4L, .Call(xtx:::C_xtx_omp_max_threads)))
+    design_threads(min(4L, .Call(XtX:::C_xtx_omp_max_threads)))
     ra <- run()
     rb <- run()
     for (i in seq_along(r1)) {

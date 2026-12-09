@@ -1,5 +1,5 @@
 # Benchmarks against stats. Run with: Rscript bench/bench.R
-library(xtx)
+library(XtX)
 tm <- function(e, k = 5) { e <- substitute(e); env <- parent.frame(); min(replicate(k, system.time(eval(e, env))[[3]])) }
 us <- function(e, k = 2000) { e <- substitute(e); env <- parent.frame(); f <- function() eval(e, env); invisible(f()); 1e6 * system.time(for (i in seq_len(k)) f())[[3]] / k }
 set.seed(1)

@@ -1,13 +1,13 @@
-# xtx for Python
+# XtX for Python
 
-`xtx` builds model matrices from formulas that are identical, bit for bit, to those returned by [formulaic](https://matthewwardrop.github.io/formulaic/)'s `model_matrix()`. Its main benefit comes when the dense model matrix is only an intermediate input to something else: least squares needs `X'X` and `X'y`, predictions multiply it by coefficients, their standard errors need a quadratic form, and robust variances need sums of its rows by group. `xtx` computes these results directly from the factor codes and numeric columns, without forming the dense matrix, often an order of magnitude faster.
+`XtX` builds model matrices from formulas that are identical, bit for bit, to those returned by [formulaic](https://matthewwardrop.github.io/formulaic/)'s `model_matrix()`. Its main benefit comes when the dense model matrix is only an intermediate input to something else: least squares needs `X'X` and `X'y`, predictions multiply it by coefficients, their standard errors need a quadratic form, and robust variances need sums of its rows by group. `XtX` computes these results directly from the factor codes and numeric columns, without forming the dense matrix, often an order of magnitude faster.
 
-The kernels are the C core of the [R package of the same name](https://vincentarelbundock.github.io/xtx), shared by both: the same work splitting, so the same results for a given number of threads.
+The kernels are the C core of the [R package of the same name](https://vincentarelbundock.github.io/XtX), shared by both: the same work splitting, so the same results for a given number of threads.
 
 ## Installation
 
 ```bash
-pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
+pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 ```
 
 ## Example
@@ -15,11 +15,11 @@ pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
 ```python
 import numpy as np
 import pandas as pd
-import xtx
+import XtX
 from formulaic import model_matrix
 
 d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
-D = xtx.design_matrix("~ x + group", d)
+D = XtX.design_matrix("~ x + group", d)
 beta = np.array([10.0, 2.0, -1.0])
 D @ beta
 
@@ -37,12 +37,12 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 | `D.T @ Y` | `X'Y` |
 | `D.crossprod(w)` | `X' diag(w) X` |
 | `D.sum()`, `D.mean()` | column sums and means (optionally weighted) |
-| `xtx.quadratic_diagonal(D, V)` | `diag(X V X')`, the variance of predictions |
-| `xtx.design_moments(D, z, w)` | `X'WX`, `X'Wz`, `z'Wz` and the total sum of squares, in one pass |
-| `xtx.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
-| `xtx.design_finite(D)` | are all entries finite? |
+| `XtX.quadratic_diagonal(D, V)` | `diag(X V X')`, the variance of predictions |
+| `XtX.design_moments(D, z, w)` | `X'WX`, `X'Wz`, `z'Wz` and the total sum of squares, in one pass |
+| `XtX.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
+| `XtX.design_finite(D)` | are all entries finite? |
 
-`np.asarray(D)` forms the dense matrix, and `D.to_formulaic(output)` returns it as formulaic's `ModelMatrix`, exactly as `model_matrix(..., output=output)` would: a pandas or polars data frame, a NumPy array or a SciPy sparse matrix, with formulaic's dtypes and `model_spec`. The sparse matrix is built one column at a time, without the dense one. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `xtx.threads(n)` sets the number of threads.
+`np.asarray(D)` forms the dense matrix, and `D.to_formulaic(output)` returns it as formulaic's `ModelMatrix`, exactly as `model_matrix(..., output=output)` would: a pandas or polars data frame, a NumPy array or a SciPy sparse matrix, with formulaic's dtypes and `model_spec`. The sparse matrix is built one column at a time, without the dense one. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `XtX.threads(n)` sets the number of threads.
 
 ## Promises
 
@@ -52,7 +52,7 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 
 ## Development
 
-The C core lives in `c/` at the root of the repository; `python/src/xtx/core` is a copy made by `make sync` there.
+The C core lives in `c/` at the root of the repository; `python/src/XtX/core` is a copy made by `make sync` there.
 
 ```bash
 make py-install   # an editable install in python/.venv (with uv)

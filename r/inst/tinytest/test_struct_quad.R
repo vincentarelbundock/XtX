@@ -4,7 +4,7 @@
 ## of design_group_sums() for design_statistic(, by =)). Results agree with the
 ## dense computation and with the row kernels up to rounding, and a row's
 ## result does not depend on the other rows.
-library(xtx)
+library(XtX)
 set.seed(11)
 n <- 3000
 d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n),
@@ -30,9 +30,9 @@ for (contr in c("contr.treatment", "contr.sum")) {
         p <- ncol(X)
         V <- matrix(rnorm(p * p), p)        # any finite matrix: not symmetric
         ref <- unname(rowSums((X %*% V) * X))
-        st <- xtx:::xtx_struct_single(xtx:::as_jac(D))
+        st <- XtX:::xtx_struct_single(XtX:::as_jac(D))
         expect_false(is.null(st))
-        expect_true(close_rel(xtx:::xtx_struct_quad(st$design, V), ref))
+        expect_true(close_rel(XtX:::xtx_struct_quad(st$design, V), ref))
         expect_true(close_rel(quadratic_diagonal(D, V), ref))
         expect_true(close_rel(quadratic_diagonal(D, V), rows_kernel(function() quadratic_diagonal(D, V))))
         expect_true(close_rel(quadratic_diagonal(w * D, V), w^2 * ref))
@@ -79,8 +79,8 @@ options(xtx.dedup = FALSE)
 expect_identical(q_on, quadratic_diagonal(design_matrix(f, dd), V))
 
 ## tables too large for the cap: NULL, and the row kernel answers
-st <- xtx:::xtx_struct_single(xtx:::as_jac(D))
-expect_null(xtx:::xtx_struct_quad(st$design, V, cap = 10))
+st <- XtX:::xtx_struct_single(XtX:::as_jac(D))
+expect_null(XtX:::xtx_struct_quad(st$design, V, cap = 10))
 
 ## non-finite values are left to the row kernel: NaN where the dense
 ## computation has them
