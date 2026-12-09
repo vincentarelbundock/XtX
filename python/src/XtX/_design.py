@@ -586,9 +586,13 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     # R's rule (xtx_quad in primitives.R): the tables, unless the design is
     # wide and sparse and V symmetric (the row kernel is then faster, and
     # keeps the cancellation of a non-symmetric V in the tables).
-    if x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V)):
+    # The tables also need V within the range where their sums cannot
+    # overflow, and give way to the row kernel when they return non-finite
+    # values.
+    if (x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))
+            and _core.in_range(V, 1e-100, 1e100)):
         out = _ops.quad(x, V)
-        if out is not None:
+        if out is not None and _core.all_finite(out):
             return out
     if x._structure is not None:
         return _rows.quad(x, V)
