@@ -25,6 +25,41 @@ DX <- design_matrix(fo, big)
 delayedAssign("fit_big", lm(fo, big))
 delayedAssign("spec_big", design_matrix(fit_big, output = "plan"))
 
+# The first call of an operation on a design. The first operation on a new
+# design scans its variables and caches what it learns in the design, so
+# bench::mark(), which repeats the operation on one design, times only the
+# later calls. Base R and collapse keep no such cache: their repeated time is
+# also their first. first_call() builds a fresh design with make() before
+# each timing, outside the timer, collects garbage (as bench::mark() drops
+# iterations with a collection), and returns the median time of op(D) in
+# seconds.
+first_call <- function(op, make = function() design_matrix(fo, big), iterations = 10) {
+    t <- vapply(seq_len(iters(iterations)), function(i) {
+        D <- make()
+        invisible(gc(verbose = FALSE))
+        t0 <- bench::hires_time()
+        op(D)
+        as.numeric(bench::hires_time() - t0)
+    }, 0)
+    median(t)
+}
+
+# A bench::mark() result as run.R saves it, with the median of the xtx row
+# (`row`) replaced by its first call (seconds, from first_call()) and its
+# repeated median kept in a `repeated` column: the charts show the first
+# call and give the repeated time in the label.
+with_first <- function(res, first, row = 2L) {
+    out <- data.frame(
+        expression = format(res$expression),
+        min = format(res$min),
+        median = format(res$median),
+        repeated = "",
+        mem_alloc = format(res$mem_alloc))
+    out$repeated[row] <- out$median[row]
+    out$median[row] <- format(bench::as_bench_time(first))
+    out
+}
+
 # Checks for exact and approximate results
 same <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
 flat <- function(v) unname(c(unlist(v)))
