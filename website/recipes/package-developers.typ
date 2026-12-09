@@ -50,7 +50,7 @@ ols_cluster <- function(D, cl) {
     XtX <- crossprod(D)
     b <- drop(solve(XtX, crossprod(D, y)))
     e <- y - drop(D %*% b)                  # a column
-    S <- colSums(e * D, group = cl)         # G x p cluster scores
+    S <- group_sums(e * D, cl)         # G x p cluster scores
     G <- nrow(S)
     bread <- solve(XtX)
     V <- G / (G - 1) * bread %*% crossprod(S) %*% bread

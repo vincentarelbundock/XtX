@@ -74,9 +74,8 @@ for (J in list(D, w * D1 - D, dense)) {
 }
 expect_identical(dim(colMeans(D0, group = integer())), c(0L, ncol(D0)))
 
-expect_silent(rowsum(D, d$g))
-expect_identical(rowsum(D, d$g, reorder = FALSE),
-                 colSums(D, group = d$g, reorder = FALSE))
+## rowsum() on a design is no longer supported (group_sums())
+expect_error(rowsum(D, d$g))
 
 # ---- the bound of the structured grouped sums (xtx_colsums_struct_ok()):
 # relative to the G x p output, so that a grouping with millions of levels
@@ -90,4 +89,76 @@ local({
     expect_true(ok(D, 1e6))
     expect_true(ok(D, 5e6))
     expect_true(ok(D, c(5e6, 10)))
+})
+
+## grouped sums of a combination of two designs (the Jacobian of a
+## contrast): the sum of the scaled parts, structured or not
+local({
+    set.seed(21)
+    n <- 3000
+    d <- data.frame(y = rnorm(n), x1 = rnorm(n), f = factor(sample(letters[1:6], n, TRUE)),
+                    tr = factor(sample(c("a", "b"), n, TRUE)), g = sample(40, n, TRUE))
+    D <- design_matrix(y ~ tr * (x1 + f), d)
+    d1 <- d; d1$tr <- factor("b", levels = c("a", "b"))
+    d0 <- d; d0$tr <- factor("a", levels = c("a", "b"))
+    D1 <- design_matrix(D, d1); D0 <- design_matrix(D, d0)
+    X1 <- as.matrix(D1); X0 <- as.matrix(D0)
+    s1 <- runif(n); s0 <- runif(n)
+    for (st in c(TRUE, FALSE)) {
+        op <- options(xtx.structured = st)
+        expect_equal(colSums(D1 - D0, group = d$g), rowsum(X1 - X0, d$g), tolerance = 1e-12, info = st)
+        expect_equal(colSums(s1 * D1 - s0 * D0, group = d$g), rowsum(s1 * X1 - s0 * X0, d$g), tolerance = 1e-12, info = st)
+        expect_equal(colMeans(D1 - D0, group = d$f), rowsum(X1 - X0, d$f) / as.vector(table(d$f)), tolerance = 1e-12, info = st)
+        options(op)
+    }
+})
+
+## group_sums() and group_means(): designs, matrices and vectors, by a
+## grouping (every level, in level order, zeros for empty groups) or by a
+## plain vector (as rowsum()); a list of groupings; the deprecated colSums()
+local({
+    set.seed(5)
+    n <- 400
+    d <- data.frame(y = rnorm(n), x = rnorm(n), f = factor(sample(letters[1:4], n, TRUE)),
+                    g = sample(c(3, 1, 7), n, TRUE), h = sample(c("p", "q"), n, TRUE))
+    D <- design_matrix(y ~ x * f, d)
+    X <- as.matrix(D)
+    w <- runif(n)
+    g <- design_groups(D, d["g"])
+    ## a grouping: rows named by the levels, columns by the design
+    S <- group_sums(D, g)
+    expect_equal(S, rowsum(X, d$g), tolerance = 1e-12)
+    expect_identical(dimnames(S), list(c("1", "3", "7"), colnames(D)))
+    expect_equal(group_sums(w * D, g), rowsum(w * X, d$g), tolerance = 1e-12)
+    expect_equal(group_means(D, g), rowsum(X, d$g) / as.vector(table(d$g)), tolerance = 1e-12)
+    ## a grouping by two variables: rows unnamed
+    g2 <- design_groups(D, d[c("g", "h")])
+    expect_null(rownames(group_sums(D, g2)))
+    expect_identical(colnames(group_sums(D, g2)), colnames(D))
+    ## coded against known levels: a level with no rows sums to zero
+    gl <- design_groups(D, d["g"], levels = data.frame(g = c(1, 3, 5, 7)))
+    Sl <- group_sums(D, gl)
+    expect_identical(rownames(Sl), c("1", "3", "5", "7"))
+    expect_true(all(Sl["5", ] == 0))
+    expect_equal(Sl[-3, ], S, tolerance = 1e-12)
+    expect_true(all(is.nan(group_means(D, gl)["5", ])))
+    ## a plain vector: as rowsum(), and missing groups are an error
+    expect_equal(group_sums(D, d$h), rowsum(X, d$h), tolerance = 1e-12)
+    expect_equal(group_sums(X, d$f), rowsum(X, d$f), tolerance = 1e-12)
+    expect_equal(group_sums(d$y, d$h), rowsum(d$y, d$h), tolerance = 1e-12)
+    expect_equal(group_means(d$y, d$h), rowsum(d$y, d$h) / as.vector(table(d$h)), tolerance = 1e-12)
+    hn <- d$h
+    hn[3] <- NA
+    expect_error(group_sums(D, hn), "missing values")
+    expect_error(group_sums(D, d$h[-1]), "one value per row")
+    ## columns by a grouping
+    expect_equal(group_sums(cbind(a = d$y, b = d$x), g), rowsum(cbind(a = d$y, b = d$x), d$g), tolerance = 1e-12)
+    ## a list of groupings: one matrix per grouping
+    L <- group_sums(D, list(g, g2))
+    expect_equal(L[[1L]], S, tolerance = 1e-12)
+    expect_equal(L[[2L]], group_sums(D, g2), tolerance = 1e-12)
+    Lm <- group_means(d$y, list(g, g2))
+    expect_equal(Lm[[1L]], group_means(d$y, g), tolerance = 1e-12)
+    ## a grouping of other rows
+    expect_error(group_sums(design_matrix(y ~ x, d[1:10, ]), g), "groups 400 rows")
 })

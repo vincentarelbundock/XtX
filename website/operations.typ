@@ -30,7 +30,7 @@ crossprod(D)                    # X'X, an ordinary matrix
 crossprod(D, w)                 # X'w
 crossprod(D, w * D)             # the weighted X'WX
 colSums(D); colMeans(D)         # column sums and means
-colSums(D, group = g)           # one row per group, as rowsum()
+group_sums(D, g)           # one row per group, as rowsum()
 rowSums(D); rowMeans(D)         # row sums and means
 c * D; D / k; D1 + D2; D1 - D2  # arithmetic: a design
 D[i, ]                          # a design of the selected rows
@@ -40,7 +40,7 @@ qr.coef(qr(D), y)               # also qr.fitted(), qr.resid(), qr.qty(),
 ```
 ]
 
-Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. To weight rows in sums, multiply by a vector first: `colSums(w * D, group = g)`.
+Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. To weight rows in sums, multiply by a vector first: `group_sums(w * D, g)`.
 
 Reference: #link("reference/sparse.html")[sparse], #link("reference/design_algebra.html")[design_algebra], #link("reference/design_arithmetic.html")[design_arithmetic], #link("reference/sub-.xtx_matrix.html")[row selection], #link("reference/design_qr.html")[design_qr].
 

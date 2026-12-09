@@ -122,12 +122,10 @@ expect_true(same(as.matrix(group_crosstab(g, gb, s$cols$w)), xtabs(w ~ a + b, d[
 expect_identical(group_lookup(seq_len(g$G) * 10, g), match(d$a[ok], ref) * 10)
 expect_false(group_nested(g, gb))
 expect_true(group_nested(g, g))
-## several groupings and a total in one call
-gs <- group_sums(s$cols$y, list(g, gb), total = s$cols$y^2)
-expect_true(same(gs$groups[[1L]], rowsum(d$y[ok], d$a[ok])))
-expect_true(same(gs$groups[[2L]], rowsum(d$y[ok], d$b[ok])))
-expect_true(same(gs$total, sum(d$y[ok]^2)))
-expect_error(group_sums(d$y, design_groups(D, d["b"]), total = d$y), "list of groupings")
+## several groupings in one call
+gs <- group_sums(s$cols$y, list(g, gb))
+expect_true(same(gs[[1L]], rowsum(d$y[ok], d$a[ok])))
+expect_true(same(gs[[2L]], rowsum(d$y[ok], d$b[ok])))
 ## grouped sums of the design, for several groupings
 Xs <- as.matrix(s$x)
 dg <- design_group_sums(s$x, list(g, gb), w = s$cols$w, extra = s$cols$y)
@@ -205,9 +203,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(group_sums(s2$cols$y, gr), rowsum(d$y[ok], d$a[ok])))
     gbr <- key_codes(s2$cols$b)$codes
     expect_true(same(as.matrix(group_crosstab(gr, gbr)), table(d$a[ok], d$b[ok])))
-    gsr <- group_sums(s2$cols$y, list(gr, gbr), total = s2$cols$y^2)
-    expect_true(same(gsr$groups[[2L]], rowsum(d$y[ok], d$b[ok])))
-    expect_true(same(gsr$total, sum(d$y[ok]^2)))
+    gsr <- group_sums(s2$cols$y, list(gr, gbr))
+    expect_true(same(gsr[[2L]], rowsum(d$y[ok], d$b[ok])))
     dgr <- design_group_sums(s2$x, list(gr, gbr), w = s2$cols$w)
     expect_true(same(dgr[[1L]]$S, dg[[1L]]$S, 1e-8))
     ## (a grouping of design_groups() with bare codes)

@@ -108,7 +108,7 @@ A grouping assigns an integer code to each row (`R/groups_public.R`). In memory 
   columns: (auto, 1fr),
   [*Function*], [*Result*],
   [`design_groups(D, key)`], [The codes, the number of groups and the levels],
-  [`group_sums(col, g)`], [Sums of columns within groups: one `GROUP BY` remotely, one pass in C in memory],
+  [`group_sums(x, g)`], [Sums of a design or of columns within groups: one `GROUP BY` remotely, one pass in C in memory],
   [`group_crosstab(g1, g2, w)`], [A sparse matrix of weighted counts for each pair of groups],
   [`group_lookup(values, g)`], [The column `values[codes]`],
   [`group_nested(g1, g2)`], [Whether each group of `g1` lies within one group of `g2`],

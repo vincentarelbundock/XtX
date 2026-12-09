@@ -67,7 +67,7 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
     if (ld > n) ld = n;
     double *buf = (double *) R_alloc((size_t) ld * p, sizeof(double));
     SEXP out = PROTECT(allocMatrix(REALSXP, n, k));
-    const double *X = REAL(X_), *scale = REAL(scale_);
+    const double *X = REAL_RO(X_), *scale = REAL_RO(scale_);
     double *Y = REAL(out);
     int stride = XLENGTH(scale_) != 1;
     const double one = 1.0, zero = 0.0;
@@ -1646,7 +1646,7 @@ SEXP xtx_min_nonzero(SEXP setup, SEXP vars)
    value. */
 SEXP xtx_all_finite(SEXP x)
 {
-    const double *v = REAL(x);
+    const double *v = REAL_RO(x);
     R_xlen_t n = XLENGTH(x);
     for (R_xlen_t i0 = 0; i0 < n; i0 += 4096) {
 	R_xlen_t i1 = n - i0 < 4096 ? n : i0 + 4096, i = i0;
@@ -1668,7 +1668,7 @@ SEXP xtx_all_finite(SEXP x)
 SEXP xtx_col_norms(SEXP x)
 {
     int nr = nrows(x), nc = ncols(x);
-    const double *v = REAL(x);
+    const double *v = REAL_RO(x);
     SEXP out = PROTECT(allocVector(REALSXP, nc));
     double *o = REAL(out);
     for (int j = 0; j < nc; j++) {
@@ -1695,6 +1695,6 @@ SEXP xtx_col_norms(SEXP x)
 SEXP xtx_in_range(SEXP x, SEXP lo_, SEXP hi_)
 {
     double lo = asReal(lo_), hi = asReal(hi_), mn, mx;
-    if (!range_scan(REAL(x), XLENGTH(x), &mn, &mx)) return ScalarLogical(0);
+    if (!range_scan(REAL_RO(x), XLENGTH(x), &mn, &mx)) return ScalarLogical(0);
     return ScalarLogical(!(mx > hi) && !(mn < lo));
 }
