@@ -1,0 +1,36 @@
+#!/bin/sh
+# Refuse a commit that stages the C core (c/) without its committed copies
+# (r/src/core, python/src/XtX/core) being identical to it. The check reads the
+# index, not the working tree, so that what is committed is what is compared.
+# The file lists come from CORE_FILES and CORE_COPIES in the Makefile.
+
+set -eu
+
+# Only commits that touch the core (or its copies) need the check.
+staged=$(git diff --cached --name-only)
+touches=0
+for p in $staged; do
+	case $p in
+		c/*|r/src/core/*|python/src/XtX/core/*) touches=1 ;;
+	esac
+done
+[ "$touches" -eq 1 ] || exit 0
+
+makefile=$(git show :Makefile)
+core_files=$(printf '%s\n' "$makefile" | sed -n 's/^CORE_FILES[[:space:]]*=[[:space:]]*//p')
+core_copies=$(printf '%s\n' "$makefile" | sed -n 's/^CORE_COPIES[[:space:]]*=[[:space:]]*//p')
+
+status=0
+for f in $core_files; do
+	name=$(basename "$f")
+	# Blob ids are equal exactly when the staged contents are equal.
+	src=$(git rev-parse -q --verify ":$f" || true)
+	for d in $core_copies; do
+		copy=$(git rev-parse -q --verify ":$d/$name" || true)
+		if [ -z "$src" ] || [ "$src" != "$copy" ]; then
+			echo "pre-commit: $d/$name differs from staged $f (or is not staged): run make sync and stage the copies" >&2
+			status=1
+		fi
+	done
+done
+exit $status

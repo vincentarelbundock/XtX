@@ -14,14 +14,6 @@
 #include <Rmath.h>
 #include "xtx.h"
 
-/* R's sum() of doubles: long double accumulation, +-Inf beyond DBL_MAX */
-static double xtx_ld_value(long double s)
-{
-    if (s > DBL_MAX) return R_PosInf;
-    if (s < -DBL_MAX) return R_NegInf;
-    return (double) s;
-}
-
 /* xtx_c_ifelse() in memory: `no` (recycled) with `yes` (recycled) where test
    is TRUE and NA where test is NA.  test logical; yes, no doubles. */
 SEXP xtx_ifelse(SEXP test_, SEXP yes_, SEXP no_)
@@ -71,27 +63,8 @@ SEXP xtx_fe_moments(SEXP z_, SEXP w_)
     const double *z = REAL_RO(z_);
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
-    long double s1 = 0.0, s2 = 0.0, s3 = 0.0, s4 = 0.0;
-    for (R_xlen_t i = 0; i < n; i++) {
-	double wz = w ? w[i] * z[i] : z[i];
-	double q = wz * z[i];
-	s1 += q;
-	if (w) s2 += w[i];
-	s3 += wz;
-    }
-    double sw = w ? xtx_ld_value(s2) : (double) n;
-    double ybar = xtx_ld_value(s3) / sw;
-    for (R_xlen_t i = 0; i < n; i++) {
-	double d = z[i] - ybar;
-	double d2 = d * d;
-	double t = w ? w[i] * d2 : d2;
-	s4 += t;
-    }
     SEXP out = PROTECT(allocVector(REALSXP, 4));
-    REAL(out)[0] = xtx_ld_value(s1);
-    REAL(out)[1] = w ? xtx_ld_value(s2) : 0.0;
-    REAL(out)[2] = xtx_ld_value(s3);
-    REAL(out)[3] = xtx_ld_value(s4);
+    xtx_core_moments(z, w, n, REAL(out));
     UNPROTECT(1);
     return out;
 }

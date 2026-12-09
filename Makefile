@@ -1,8 +1,8 @@
-.PHONY: sync sync-check install test py-install py-test bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check hooks install test py-install py-test bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
-CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c
+CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/chol.c
 CORE_COPIES = r/src/core python/src/XtX/core
 
 sync: ## Copy the C core (c/) into the R and Python packages
@@ -12,6 +12,9 @@ sync-check: ## Fail if a copy of the C core differs from c/
 	@for d in $(CORE_COPIES); do for f in $(CORE_FILES); do \
 	  cmp -s $$f $$d/$$(basename $$f) || { echo "$$d/$$(basename $$f) differs from $$f: run make sync"; exit 1; }; \
 	done; done
+
+hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees of the repo)
+	git config core.hooksPath tools/hooks
 
 install: sync ## Install the R package
 	R CMD INSTALL r
@@ -29,7 +32,7 @@ py-install: sync ## Install the Python package (editable) into python/.venv
 	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest polars pyarrow
 	uv pip install --python $(PYTHON) --no-build-isolation -e python
 
-py-test: ## Run the Python tests
+py-test: sync-check ## Run the Python tests (after checking the copies of the C core)
 	$(PYTHON) -m pytest python/tests
 
 # The website covers XtX only. The xtx.fit pages (website/fit,

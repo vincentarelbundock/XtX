@@ -35,29 +35,12 @@
 
 /* The kernels that index by code (accumulators, ranks, markers) check
    the codes first: an integer vector with every value in 1..G (no NA).
-   One branch-free pass over the codes, small next to the kernels. */
+   The loops are in the core (groups.c); the functions here unpack the
+   R objects, check their shapes and allocate the results. */
 void xtx_check_codes(SEXP codes_, int G)
 {
     if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
-    R_xlen_t n = XLENGTH(codes_);
-    const int *c = INTEGER_RO(codes_);
-    unsigned int g = G > 0 ? (unsigned int) G : 0u;
-    int ok = 1;
-    for (R_xlen_t i = 0; i < n; i++) ok &= ((unsigned int) c[i] - 1u) < g;
-    if (!ok) error("internal error: codes outside 1..G");
-}
-
-/* G x k matrix of sums of the columns of W (n x k) within codes 1..G.  On
-   several threads: fixed row chunks with their own sums, added in chunk
-   order (xtx_reduce_threads()); one thread is the single-threaded pass. */
-static void gsum_rows(const int *codes, R_xlen_t n, int G, int k, const double *w,
-		      R_xlen_t i0, R_xlen_t i1, double *o)
-{
-    for (int j = 0; j < k; j++) {
-	const double *wj = w + (R_xlen_t)j * n;
-	double *oj = o + (R_xlen_t)j * G;
-	for (R_xlen_t i = i0; i < i1; i++) oj[codes[i] - 1] += wj[i];
-    }
+    xtx_codes_check(INTEGER_RO(codes_), XLENGTH(codes_), G);
 }
 
 SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
@@ -65,206 +48,44 @@ SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
     R_xlen_t n = XLENGTH(codes_);
     int G = asInteger(G_), k = ncols(W);
     if (nrows(W) != n) error("non-conformable arguments");
-    xtx_check_codes(codes_, G);
-    const int *codes = INTEGER(codes_);
-    const double *w = REAL_RO(W);
+    if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
     SEXP out = PROTECT(allocMatrix(REALSXP, G, k));
-    double *o = REAL(out);
-    R_xlen_t len = (R_xlen_t) G * k;
-    memset(o, 0, sizeof(double) * (size_t) len);
-    int nt = asInteger(nthreads_);
-    int T = xtx_reduce_threads(nt, n, (double) n * k, (double) len);
-    /* Columns on threads (Tc of them, ceil(k / Tc) passes over the rows,
-       no extra work, the sums of one thread) or chunks of rows (T, k / T
-       passes, then T - 1 copies of the G x k sums to add up, each costing
-       G k / n passes): the split with less work. */
-    int Tc = n >= XTX_RED_MIN_ROWS ? xtx_worker_count(nt, k) : 1;
-    double cost_col = (double) ((k + Tc - 1) / Tc),
-	cost_row = (double) k / T + (double) (T - 1) * (double) len / (double) n;
-    if (Tc > 1 && cost_col <= cost_row) {
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(Tc) schedule(dynamic, 1)
-#endif
-	for (int j = 0; j < k; j++)
-	    gsum_rows(codes, n, G, 1, w + (R_xlen_t) j * n, 0, n, o + (R_xlen_t) j * G);
-    } else if (T == 1) {
-	gsum_rows(codes, n, G, k, w, 0, n, o);
-    } else {
-	double **acc = xtx_chunk_acc(o, T, len);
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
-#endif
-	for (int t = 0; t < T; t++) {
-	    if (t > 0) xtx_zero(acc[t], len);
-	    gsum_rows(codes, n, G, k, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1), acc[t]);
-	}
-	xtx_combine(acc, T, len);
-    }
+    xtx_group_sum(INTEGER_RO(codes_), n, G, k, REAL_RO(W), asInteger(nthreads_), REAL(out));
     UNPROTECT(1);
     return out;
 }
 
-/* Crosstabs of codes a (1..Ga) with each of the codes b_1, ..., b_K
-   (1..Gb_k), weights w (NULL for 1): for each k, list(p, j, x), the
-   compressed rows (by a) of the Ga x Gb_k matrix of the sums of w, j
-   0-based and sorted within rows.  The rows are taken by level of a (in
-   row order: as they come when a is sorted, as in panel data, otherwise
-   after a stable counting sort); within a level, a marker array over b_k
-   finds each pair's entry, so that every entry is the sum of its rows in
-   row order, and the level's entries are then sorted by b_k.  On several
-   threads, each takes a range of levels of a (about n / T rows): the
-   entries are the same on any number of threads. */
-typedef struct { int j; double x; } ct_entry;
-
-static int ct_cmp(const void *u, const void *v)
-{
-    int a = ((const ct_entry *) u)->j, b = ((const ct_entry *) v)->j;
-    return (a > b) - (a < b);
-}
-
-/* sort entries jj[0..m), xx[0..m) by jj (unique) */
-static void ct_sort(int *jj, double *xx, R_xlen_t m, ct_entry *tmp)
-{
-    int sorted = 1;
-    for (R_xlen_t e = 1; e < m; e++) if (jj[e] < jj[e - 1]) { sorted = 0; break; }
-    if (sorted) return;
-    if (m <= 32) {
-	for (R_xlen_t e = 1; e < m; e++) {
-	    int jv = jj[e];
-	    double xv = xx[e];
-	    R_xlen_t f = e;
-	    while (f > 0 && jj[f - 1] > jv) { jj[f] = jj[f - 1]; xx[f] = xx[f - 1]; f--; }
-	    jj[f] = jv;
-	    xx[f] = xv;
-	}
-	return;
-    }
-    for (R_xlen_t e = 0; e < m; e++) { tmp[e].j = jj[e]; tmp[e].x = xx[e]; }
-    qsort(tmp, (size_t) m, sizeof(ct_entry), ct_cmp);
-    for (R_xlen_t e = 0; e < m; e++) { jj[e] = tmp[e].j; xx[e] = tmp[e].x; }
-}
-
+/* Weighted crosstabs of a with each of b_1, ..., b_K: for each k,
+   list(p, j, x), see xtx_crosstab_begin() in the core. */
 SEXP xtx_fe_crosstabs(SEXP a_, SEXP bs_, SEXP w_, SEXP Ga_, SEXP Gb_, SEXP nthreads_)
 {
     R_xlen_t n = XLENGTH(a_);
     int Ga = asInteger(Ga_), K = LENGTH(bs_);
-    const int *a = INTEGER(a_), *Gb = INTEGER(Gb_);
+    const int *Gb = INTEGER(Gb_);
     const double *w = isNull(w_) ? NULL : REAL_RO(w_);
     if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
     if (LENGTH(Gb_) != K) error("internal error: one G per code vector");
-    xtx_check_codes(a_, Ga);
+    if (TYPEOF(a_) != INTSXP) error("internal error: codes must be integer");
     const int **b = (const int **) R_alloc(K > 0 ? K : 1, sizeof(int *));
     for (int k = 0; k < K; k++) {
 	if (XLENGTH(VECTOR_ELT(bs_, k)) != n) error("internal error: one code per row");
-	xtx_check_codes(VECTOR_ELT(bs_, k), Gb[k]);
+	if (TYPEOF(VECTOR_ELT(bs_, k)) != INTSXP) error("internal error: codes must be integer");
 	b[k] = INTEGER(VECTOR_ELT(bs_, k));
     }
-    /* the rows by level of a: start[g] .. start[g + 1] in ord (or in the
-       rows themselves when a is sorted) */
-    R_xlen_t *start = (R_xlen_t *) R_alloc((size_t) Ga + 1, sizeof(R_xlen_t));
-    memset(start, 0, sizeof(R_xlen_t) * ((size_t) Ga + 1));
-    int sorted = 1;
-    for (R_xlen_t i = 0; i < n; i++) {
-	start[a[i]]++;
-	if (i > 0 && a[i] < a[i - 1]) sorted = 0;
-    }
-    for (int g = 1; g <= Ga; g++) start[g] += start[g - 1];
-    int *ord = NULL;
-    if (!sorted) {
-	R_xlen_t *pos = (R_xlen_t *) R_alloc((size_t) Ga + 1, sizeof(R_xlen_t));
-	memcpy(pos, start, sizeof(R_xlen_t) * ((size_t) Ga + 1));
-	ord = (int *) R_alloc((size_t) n, sizeof(int));
-	for (R_xlen_t i = 0; i < n; i++) ord[pos[a[i] - 1]++] = (int) i;
-    }
-#define ROW(t) (sorted ? (t) : (R_xlen_t) ord[t])
-    int T = xtx_worker_count(asInteger(nthreads_), n / XTX_RED_MIN_ROWS);
-    if (T > Ga) T = Ga > 0 ? Ga : 1;
-    /* levels of thread t: lv[t] .. lv[t + 1], about n / T rows each */
-    int *lv = (int *) R_alloc((size_t) T + 1, sizeof(int));
-    lv[0] = 0;
-    for (int t = 1; t < T; t++) {
-	R_xlen_t target = (R_xlen_t) ((double) n * t / T);
-	int g = lv[t - 1];
-	while (g < Ga && start[g] < target) g++;
-	lv[t] = g;
-    }
-    lv[T] = Ga;
-    /* per thread and b_k: a marker (level of a + 1) and a position */
-    int Gmax = 1;
-    for (int k = 0; k < K; k++) if (Gb[k] > Gmax) Gmax = Gb[k];
-    int **mark = (int **) R_alloc((size_t) T, sizeof(int *));
-    R_xlen_t **pos = (R_xlen_t **) R_alloc((size_t) T, sizeof(R_xlen_t *));
-    for (int t = 0; t < T; t++) {
-	mark[t] = (int *) R_alloc((size_t) Gmax + 1, sizeof(int));
-	pos[t] = (R_xlen_t *) R_alloc((size_t) Gmax + 1, sizeof(R_xlen_t));
-    }
+    xtx_crosstab *P = xtx_crosstab_begin(INTEGER_RO(a_), n, Ga, K, b, Gb, asInteger(nthreads_));
     SEXP out = PROTECT(allocVector(VECSXP, K));
-    /* the largest level, for the sorting buffers */
-    R_xlen_t mmax = 0;
-    for (int g = 0; g < Ga; g++) if (start[g + 1] - start[g] > mmax) mmax = start[g + 1] - start[g];
-    ct_entry **tmp = (ct_entry **) R_alloc((size_t) T, sizeof(ct_entry *));
-    for (int t = 0; t < T; t++)
-	tmp[t] = mmax > 32 ? (ct_entry *) R_alloc((size_t) mmax, sizeof(ct_entry)) : NULL;
     for (int k = 0; k < K; k++) {
-	const int *bk = b[k];
 	SEXP pk = PROTECT(allocVector(INTSXP, (R_xlen_t) Ga + 1));
-	int *pp = INTEGER(pk);
-	pp[0] = 0;
-	/* count the pairs of each level */
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
-#endif
-	for (int t = 0; t < T; t++) {
-	    int *mk = mark[t];
-	    for (int g = 0; g <= Gb[k]; g++) mk[g] = 0;
-	    for (int g = lv[t]; g < lv[t + 1]; g++) {
-		int c = 0;
-		for (R_xlen_t q = start[g]; q < start[g + 1]; q++) {
-		    int bi = bk[ROW(q)];
-		    if (mk[bi] != g + 1) { mk[bi] = g + 1; c++; }
-		}
-		pp[g + 1] = c;
-	    }
-	}
-	double nnz = 0.0;
-	for (int g = 0; g < Ga; g++) nnz += pp[g + 1];
-	if (nnz > INT_MAX) error("the crosstab has too many entries");
-	for (int g = 0; g < Ga; g++) pp[g + 1] += pp[g];
-	SEXP jk = PROTECT(allocVector(INTSXP, pp[Ga]));
-	SEXP xk = PROTECT(allocVector(REALSXP, pp[Ga]));
-	int *jj = INTEGER(jk);
-	double *xx = REAL(xk);
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
-#endif
-	for (int t = 0; t < T; t++) {
-	    int *mk = mark[t];
-	    R_xlen_t *ps = pos[t];
-	    for (int g = 0; g <= Gb[k]; g++) mk[g] = 0;
-	    for (int g = lv[t]; g < lv[t + 1]; g++) {
-		R_xlen_t e0 = pp[g], e = e0;
-		for (R_xlen_t q = start[g]; q < start[g + 1]; q++) {
-		    R_xlen_t i = ROW(q);
-		    int bi = bk[i];
-		    if (mk[bi] != g + 1) {
-			mk[bi] = g + 1;
-			ps[bi] = e;
-			jj[e] = bi - 1;
-			xx[e] = 0.0;
-			e++;
-		    }
-		    xx[ps[bi]] += w ? w[i] : 1.0;
-		}
-		ct_sort(jj + e0, xx + e0, e - e0, tmp[t]);
-	    }
-	}
+	xtx_len nnz = xtx_crosstab_count(P, k, INTEGER(pk));
+	SEXP jk = PROTECT(allocVector(INTSXP, nnz));
+	SEXP xk = PROTECT(allocVector(REALSXP, nnz));
+	xtx_crosstab_fill(P, k, w, INTEGER(pk), INTEGER(jk), REAL(xk));
 	SEXP ok = SET_VECTOR_ELT(out, k, allocVector(VECSXP, 3));
 	SET_VECTOR_ELT(ok, 0, pk);
 	SET_VECTOR_ELT(ok, 1, jk);
 	SET_VECTOR_ELT(ok, 2, xk);
 	UNPROTECT(3);
     }
-#undef ROW
     UNPROTECT(1);
     return out;
 }
@@ -275,35 +96,16 @@ SEXP xtx_fe_crosstabs(SEXP a_, SEXP bs_, SEXP w_, SEXP Ga_, SEXP Gb_, SEXP nthre
 SEXP xtx_codes_valid(SEXP codes_, SEXP G_, SEXP na_ok_)
 {
     if (TYPEOF(codes_) != INTSXP) return ScalarLogical(0);
-    R_xlen_t n = XLENGTH(codes_);
-    const int *c = INTEGER_RO(codes_);
-    int G = asInteger(G_), na_ok = asLogical(na_ok_) == TRUE;
-    unsigned int g = G > 0 ? (unsigned int) G : 0u;
-    int ok = 1;
-    if (na_ok) {
-	for (R_xlen_t i = 0; i < n; i++) ok &= (((unsigned int) c[i] - 1u) < g) | (c[i] == NA_INTEGER);
-    } else {
-	for (R_xlen_t i = 0; i < n; i++) ok &= ((unsigned int) c[i] - 1u) < g;
-    }
-    return ScalarLogical(ok);
+    return ScalarLogical(xtx_codes_in_range(INTEGER_RO(codes_), XLENGTH(codes_), asInteger(G_), asLogical(na_ok_) == TRUE));
 }
 
 /* Is code b nested in code a (each level of b in one level of a)? */
 SEXP xtx_fe_nested(SEXP a_, SEXP b_, SEXP Gb_)
 {
     R_xlen_t n = XLENGTH(a_);
-    int Gb = asInteger(Gb_);
     if (XLENGTH(b_) != n) error("internal error: one code per row");
-    xtx_check_codes(b_, Gb);
-    const int *a = INTEGER(a_), *b = INTEGER(b_);
-    int *first = (int *) R_alloc((size_t) Gb + 1, sizeof(int));
-    for (int g = 0; g <= Gb; g++) first[g] = 0;
-    for (R_xlen_t i = 0; i < n; i++) {
-	int *f = first + b[i];
-	if (!*f) *f = a[i];
-	else if (*f != a[i]) return ScalarLogical(0);
-    }
-    return ScalarLogical(1);
+    if (TYPEOF(b_) != INTSXP) error("internal error: codes must be integer");
+    return ScalarLogical(xtx_group_nested(INTEGER(a_), INTEGER(b_), n, asInteger(Gb_)));
 }
 
 /* values[codes], NA for codes out of 1..length(values) or NA. */
@@ -313,18 +115,8 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
     int mat = isMatrix(values_);
     R_xlen_t n = XLENGTH(codes_), G = mat ? nrows(values_) : XLENGTH(values_);
     int K = mat ? ncols(values_) : 1;
-    const double *v = REAL_RO(values_);
-    const int *c = INTEGER_RO(codes_);
     SEXP out = PROTECT(mat ? allocMatrix(REALSXP, n, K) : allocVector(REALSXP, n));
-    double *o = REAL(out);
-    for (int j = 0; j < K; j++) {
-	const double *vj = v + (R_xlen_t) j * G;
-	double *oj = o + (R_xlen_t) j * n;
-	for (R_xlen_t i = 0; i < n; i++) {
-	    int k = c[i];
-	    oj[i] = (k == NA_INTEGER || k < 1 || k > G) ? NA_REAL : vj[k - 1];
-	}
-    }
+    xtx_group_lookup(REAL_RO(values_), G, K, INTEGER_RO(codes_), n, NA_REAL, REAL(out));
     UNPROTECT(1);
     return out;
 }
@@ -443,7 +235,8 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 }
 
 /* Codes of the values of an FE variable (no missing values), and the rows
-   per level (for the removal of singletons), in one pass over the rows:
+   per level (for the removal of singletons), in one pass over the rows
+   (the loops are in the core, groups.c):
 
    xtx_fe_code(v, maxrange): v integer, logical or double.  When v is
    integer valued with a range below maxrange, by direct indexing: codes
@@ -459,124 +252,29 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 
    xtx_fe_recode(codes, rank): rank[codes], in place on a fresh copy. */
 
-static inline uint64_t fe_mix(uint64_t h)
-{
-    h ^= h >> 33;
-    h *= 0xff51afd7ed558ccdULL;
-    h ^= h >> 33;
-    h *= 0xc4ceb9fe1a85ec53ULL;
-    h ^= h >> 33;
-    return h;
-}
-
-typedef struct { uint64_t key; int g; } fe_slot; /* g: level + 1, 0 empty */
-
 static SEXP fe_code_hash(SEXP v)
 {
     R_xlen_t n = XLENGTH(v);
     int str = TYPEOF(v) == STRSXP, isi = TYPEOF(v) == INTSXP || TYPEOF(v) == LGLSXP;
-    const double *x = str || isi ? NULL : REAL_RO(v);
-    const int *xi = isi ? INTEGER_RO(v) : NULL;
-    const SEXP *sx = str ? STRING_PTR_RO(v) : NULL;
-    /* open addressing on the keys (pointers to cached strings, integers,
-       or the bits of doubles with -0 as 0: equal keys, equal values),
-       load at most 1/2; a run of equal keys skips the table */
-    size_t cap = 1024;
-    fe_slot *slot = (fe_slot *) calloc(cap, sizeof(fe_slot));
-    R_xlen_t ucap = 1024;
-    R_xlen_t *first = (R_xlen_t *) malloc((size_t) ucap * sizeof(R_xlen_t));
-    uint64_t *ukey = (uint64_t *) malloc((size_t) ucap * sizeof(uint64_t));
-    int *cnt = (int *) malloc((size_t) ucap * sizeof(int));
-#define FE_FREE() do { free(slot); free(first); free(ukey); free(cnt); } while (0)
-    if (!slot || !first || !ukey || !cnt) { FE_FREE(); error("cannot allocate the codes"); }
+    const void *x = str ? (const void *) STRING_PTR_RO(v)
+	: isi ? (const void *) INTEGER_RO(v) : (const void *) REAL_RO(v);
     SEXP codes = PROTECT(allocVector(INTSXP, n));
-    int *cd = INTEGER(codes);
-    int G = 0, bad = 0, glast = -1;
-    uint64_t klast = 0;
-    for (R_xlen_t i = 0; i < n; i++) {
-	uint64_t key;
-	if (str) {
-	    if (sx[i] == NA_STRING) { bad = 1; break; }
-	    key = (uint64_t) (uintptr_t) sx[i];
-	} else if (isi) {
-	    if (xi[i] == NA_INTEGER) { bad = 1; break; }
-	    key = (uint64_t) (int64_t) xi[i];
-	} else {
-	    double a = x[i];
-	    if (ISNAN(a)) { bad = 1; break; }
-	    if (a == 0.0) a = 0.0; /* -0 */
-	    memcpy(&key, &a, sizeof(key));
-	}
-	int g;
-	if (glast >= 0 && key == klast) {
-	    g = glast;
-	} else {
-	    size_t mask = cap - 1, h = (size_t) fe_mix(key) & mask;
-	    for (;;) {
-		if (slot[h].g == 0) {
-		    if (G == INT_MAX - 1) { bad = 1; break; }
-		    if (G >= ucap) {
-			ucap *= 2;
-			R_xlen_t *f2 = (R_xlen_t *) realloc(first, (size_t) ucap * sizeof(R_xlen_t));
-			if (f2) first = f2;
-			uint64_t *k2 = (uint64_t *) realloc(ukey, (size_t) ucap * sizeof(uint64_t));
-			if (k2) ukey = k2;
-			int *c2 = (int *) realloc(cnt, (size_t) ucap * sizeof(int));
-			if (c2) cnt = c2;
-			if (!f2 || !k2 || !c2) { FE_FREE(); error("cannot allocate the codes"); }
-		    }
-		    first[G] = i;
-		    ukey[G] = key;
-		    cnt[G] = 0;
-		    g = G++;
-		    slot[h].key = key;
-		    slot[h].g = g + 1;
-		    if ((size_t) G * 2 > cap) {
-			/* grow and rehash */
-			size_t nc = cap * 2;
-			fe_slot *ns = (fe_slot *) calloc(nc, sizeof(fe_slot));
-			if (!ns) { FE_FREE(); error("cannot allocate the codes"); }
-			for (int u = 0; u < G; u++) {
-			    size_t hh = (size_t) fe_mix(ukey[u]) & (nc - 1);
-			    while (ns[hh].g) hh = (hh + 1) & (nc - 1);
-			    ns[hh].key = ukey[u];
-			    ns[hh].g = u + 1;
-			}
-			free(slot);
-			slot = ns;
-			cap = nc;
-		    }
-		    break;
-		}
-		if (slot[h].key == key) { g = slot[h].g - 1; break; }
-		h = (h + 1) & mask;
-	    }
-	    if (bad) break;
-	    glast = g;
-	    klast = key;
-	}
-	cd[i] = g + 1;
-	cnt[g]++;
-    }
-    free(ukey);
-    ukey = NULL;
-    free(slot);
-    slot = NULL;
-    if (bad) {
-	FE_FREE();
+    xtx_len *first;
+    int *cnt;
+    int G = xtx_code_hash(str ? XTX_KIND_PTR : isi ? XTX_KIND_INT : XTX_KIND_DOUBLE, x, n,
+			  (const void *) NA_STRING, INTEGER(codes), &first, &cnt);
+    if (G < 0) {
 	UNPROTECT(1);
 	return R_NilValue;
     }
     SEXP vals = PROTECT(allocVector(str ? STRSXP : isi ? INTSXP : REALSXP, G));
     SEXP counts = PROTECT(allocVector(INTSXP, G));
     for (int g = 0; g < G; g++) {
-	if (str) SET_STRING_ELT(vals, g, sx[first[g]]);
-	else if (isi) INTEGER(vals)[g] = xi[first[g]];
-	else REAL(vals)[g] = x[first[g]];
+	if (str) SET_STRING_ELT(vals, g, STRING_ELT(v, first[g]));
+	else if (isi) INTEGER(vals)[g] = INTEGER_RO(v)[first[g]];
+	else REAL(vals)[g] = REAL_RO(v)[first[g]];
 	INTEGER(counts)[g] = cnt[g];
     }
-    FE_FREE();
-#undef FE_FREE
     SEXP out = PROTECT(allocVector(VECSXP, 5));
     SET_VECTOR_ELT(out, 0, codes);
     SET_VECTOR_ELT(out, 1, ScalarInteger(G));
@@ -593,74 +291,27 @@ SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
     double maxrange = asReal(maxrange_);
     if (n == 0) return R_NilValue;
     if (TYPEOF(v) == STRSXP) return fe_code_hash(v);
-    double lo, hi;
     int isint = TYPEOF(v) == INTSXP || TYPEOF(v) == LGLSXP;
-    if (isint) {
-	const int *x = INTEGER_RO(v);
-	int a = x[0], b = x[0];
-	for (R_xlen_t i = 0; i < n; i++) {
-	    if (x[i] == NA_INTEGER) return R_NilValue;
-	    if (x[i] < a) a = x[i];
-	    if (x[i] > b) b = x[i];
-	}
-	lo = a; hi = b;
-    } else if (TYPEOF(v) == REALSXP) {
-	const double *x = REAL_RO(v);
-	lo = x[0]; hi = x[0];
-	for (R_xlen_t i = 0; i < n; i++) {
-	    double a = x[i];
-	    if (ISNAN(a)) return R_NilValue;
-	    if (!R_FINITE(a) || fabs(a) > 4.5e15 || a != (double)(long long) a) return fe_code_hash(v);
-	    if (a < lo) lo = a;
-	    if (a > hi) hi = a;
-	}
-    } else {
-	return R_NilValue;
-    }
-    double range = hi - lo + 1;
-    if (range > maxrange || range > INT_MAX / 2) return fe_code_hash(v);
-    int R = (int) range;
+    if (!isint && TYPEOF(v) != REALSXP) return R_NilValue;
+    int kind = isint ? XTX_KIND_INT : XTX_KIND_DOUBLE;
+    const void *x = isint ? (const void *) INTEGER_RO(v) : (const void *) REAL_RO(v);
+    double lo = 0;
+    int R = 0;
+    int mode = xtx_code_scan(kind, x, n, maxrange, &lo, &R);
+    if (mode == 0) return R_NilValue;
+    if (mode == 2) return fe_code_hash(v);
     int *map = (int *) R_alloc((size_t) R, sizeof(int));
-    memset(map, 0, sizeof(int) * (size_t) R);
-    /* map[r]: the rows with value lo + r */
-    if (isint) {
-	const int *x = INTEGER_RO(v);
-	int a = (int) lo;
-	for (R_xlen_t i = 0; i < n; i++) map[x[i] - a]++;
-    } else {
-	const double *x = REAL_RO(v);
-	for (R_xlen_t i = 0; i < n; i++) map[(int) (x[i] - lo)]++;
-    }
-    int G = 0;
-    for (int r = 0; r < R; r++) if (map[r]) G++;
+    int G = xtx_code_direct_count(kind, x, n, lo, R, map);
     SEXP vals = PROTECT(allocVector(TYPEOF(v) == REALSXP ? REALSXP : INTSXP, G));
     SEXP counts = PROTECT(allocVector(INTSXP, G));
-    int g = 0;
-    for (int r = 0; r < R; r++) {
-	if (!map[r]) continue;
-	INTEGER(counts)[g] = map[r];
-	if (TYPEOF(v) == REALSXP) REAL(vals)[g] = lo + r;
-	else INTEGER(vals)[g] = (int) lo + r;
-	map[r] = ++g;
-    }
+    xtx_code_direct_levels(kind, lo, R, map, INTEGER(counts),
+			   TYPEOF(v) == REALSXP ? (void *) REAL(vals) : (void *) INTEGER(vals));
     /* The input already is the code vector for a dense range from 1: it is
        returned as the codes, shared with the caller's data, so the codes
        must never be modified in place (xtx_fe_recode() copies). */
     int reuse = G == R && lo == 1 && TYPEOF(v) == INTSXP && !ANY_ATTRIB(v);
     SEXP codes = PROTECT(reuse ? v : allocVector(INTSXP, n));
-    if (!reuse) {
-	int *cd = INTEGER(codes);
-	if (isint) {
-	    const int *x = INTEGER_RO(v);
-	    int a = (int) lo;
-	    if (G == R) for (R_xlen_t i = 0; i < n; i++) cd[i] = x[i] - a + 1;
-	    else for (R_xlen_t i = 0; i < n; i++) cd[i] = map[x[i] - a];
-	} else {
-	    const double *x = REAL_RO(v);
-	    if (G == R) for (R_xlen_t i = 0; i < n; i++) cd[i] = (int) (x[i] - lo) + 1;
-	    else for (R_xlen_t i = 0; i < n; i++) cd[i] = map[(int) (x[i] - lo)];
-	}
-    }
+    if (!reuse) xtx_code_direct_fill(kind, x, n, lo, R, G, map, INTEGER(codes));
     SEXP out = PROTECT(allocVector(VECSXP, 4));
     SET_VECTOR_ELT(out, 0, codes);
     SET_VECTOR_ELT(out, 1, ScalarInteger(G));
@@ -673,24 +324,16 @@ SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
 SEXP xtx_fe_recode(SEXP codes_, SEXP rank_)
 {
     R_xlen_t n = XLENGTH(codes_);
-    xtx_check_codes(codes_, LENGTH(rank_));
-    const int *c = INTEGER_RO(codes_), *rk = INTEGER_RO(rank_);
+    if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
     SEXP out = PROTECT(allocVector(INTSXP, n));
-    int *o = INTEGER(out);
-    for (R_xlen_t i = 0; i < n; i++) o[i] = rk[c[i] - 1];
+    xtx_code_recode(INTEGER_RO(codes_), n, INTEGER_RO(rank_), LENGTH(rank_), INTEGER(out));
     UNPROTECT(1);
     return out;
 }
 
 /* Combined codes of two codings, a (1..Ga) and b (1..Gb), as the levels of
-   the pairs (a, b) that occur, in lexicographic order (the order of
-   (a - 1) Gb + b): codes 1..G, G, the first row of each level (1-based)
-   and its number of rows. With codes sorted as levels, the result is
-   sorted as the levels of the pairs; applied in turn, as the levels of a
-   key of several variables. Direct indexing when the table of the Ga Gb
-   pairs is no larger than the memory of a sort of the rows, else a
-   counting sort of the rows by b, then (stably) by a, which lists them in
-   the order of the pairs: no hashing, no comparison sort.
+   the pairs (a, b) that occur (see xtx_code_pair() in the core): codes
+   1..G, G, the first row of each level (1-based) and its number of rows.
 
    .Call(C_xtx_fe_code_pair, a, Ga, b, Gb) */
 SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
@@ -698,74 +341,11 @@ SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
     R_xlen_t n = XLENGTH(a_);
     if (XLENGTH(b_) != n) error("internal error: one code per row");
     if (n > INT_MAX) error("too many rows");
-    int Ga = asInteger(Ga_), Gb = asInteger(Gb_);
-    xtx_check_codes(a_, Ga);
-    xtx_check_codes(b_, Gb);
-    const int *a = INTEGER_RO(a_), *b = INTEGER_RO(b_);
-    uint64_t P = (uint64_t) Ga * (uint64_t) Gb;
+    if (TYPEOF(a_) != INTSXP || TYPEOF(b_) != INTSXP) error("internal error: codes must be integer");
     SEXP codes = PROTECT(allocVector(INTSXP, n));
-    int *cd = INTEGER(codes);
-    int G = 0;
     int *first, *cnt;
-    /* the direct table (P ints) when it takes no more memory than the
-       counting sort (two orders of the rows and a count per level) */
-    if (P <= (uint64_t) 2 * (uint64_t) n + (uint64_t) (Ga > Gb ? Ga : Gb) + 1) {
-	/* direct: map[key] counts the rows, then holds the level + 1 */
-	int *map = (int *) R_alloc((size_t) P, sizeof(int));
-	memset(map, 0, sizeof(int) * (size_t) P);
-	for (R_xlen_t i = 0; i < n; i++) {
-	    int k = (a[i] - 1) * Gb + (b[i] - 1);
-	    cd[i] = k;
-	    map[k]++;
-	}
-	for (uint64_t k = 0; k < P; k++) if (map[k]) G++;
-	first = (int *) R_alloc((size_t) G + 1, sizeof(int));
-	cnt = (int *) R_alloc((size_t) G + 1, sizeof(int));
-	int g = 0;
-	for (uint64_t k = 0; k < P; k++) {
-	    if (!map[k]) continue;
-	    cnt[g] = map[k];
-	    map[k] = ++g;
-	}
-	for (int u = 0; u < G; u++) first[u] = 0;
-	for (R_xlen_t i = 0; i < n; i++) {
-	    int u = map[cd[i]];
-	    cd[i] = u;
-	    if (!first[u - 1]) first[u - 1] = (int) i + 1;
-	}
-    } else {
-	/* counting sort: the rows by b, then stably by a, so in the order of
-	   (a, b) and, within a pair, of the rows; a level is a run of equal
-	   pairs, its first row the first of the run */
-	int M = (Ga > Gb ? Ga : Gb) + 1;
-	int *pos = (int *) R_alloc((size_t) M, sizeof(int));
-	int *tmp = (int *) R_alloc((size_t) n, sizeof(int));
-	int *ord = (int *) R_alloc((size_t) n, sizeof(int));
-	memset(pos, 0, sizeof(int) * (size_t) M);
-	for (R_xlen_t i = 0; i < n; i++) pos[b[i]]++;
-	for (int k = 1, s = 0; k <= Gb; k++) { int c = pos[k]; pos[k] = s; s += c; }
-	for (R_xlen_t i = 0; i < n; i++) tmp[pos[b[i]]++] = (int) i;
-	memset(pos, 0, sizeof(int) * (size_t) M);
-	for (R_xlen_t i = 0; i < n; i++) pos[a[i]]++;
-	for (int k = 1, s = 0; k <= Ga; k++) { int c = pos[k]; pos[k] = s; s += c; }
-	for (R_xlen_t r = 0; r < n; r++) { int i = tmp[r]; ord[pos[a[i]]++] = i; }
-	/* levels: runs of equal pairs (at most n) */
-	first = tmp;
-	cnt = (int *) R_alloc((size_t) n, sizeof(int));
-	int pa = 0, pb = 0;
-	for (R_xlen_t r = 0; r < n; r++) {
-	    int i = ord[r];
-	    if (a[i] != pa || b[i] != pb) {
-		pa = a[i];
-		pb = b[i];
-		first[G] = i + 1;
-		cnt[G] = 0;
-		G++;
-	    }
-	    cd[i] = G;
-	    cnt[G - 1]++;
-	}
-    }
+    int G = xtx_code_pair(INTEGER_RO(a_), asInteger(Ga_), INTEGER_RO(b_), asInteger(Gb_), n,
+			  INTEGER(codes), &first, &cnt);
     SEXP fst = PROTECT(allocVector(INTSXP, G));
     SEXP counts = PROTECT(allocVector(INTSXP, G));
     memcpy(INTEGER(fst), first, sizeof(int) * (size_t) G);
@@ -779,47 +359,3 @@ SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
     return out;
 }
 
-/* The G x p sums of a design within groups from the Q x G sums of its
-   cells (xtx_fe_struct_gsum()): S = t(M) T, T the Q x p contraction of
-   the cells with the contrasts (compressed columns Tp, Ti, Tx, 0-based),
-   the same for every group.
-
-   .Call(C_xtx_gsum_contract, M, Tp, Ti, Tx) */
-SEXP xtx_gsum_contract(SEXP M_, SEXP Tp_, SEXP Ti_, SEXP Tx_)
-{
-    int Qm = nrows(M_), G = ncols(M_), p = LENGTH(Tp_) - 1;
-    const double *M = REAL_RO(M_), *Tx = REAL_RO(Tx_);
-    const int *Tp = INTEGER_RO(Tp_), *Ti = INTEGER_RO(Ti_);
-    for (int k = 0; k < Tp[p]; k++)
-	if (Ti[k] < 0 || Ti[k] >= Qm) error("internal error: contraction outside the cells");
-    SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
-    double *o = REAL(out);
-    /* groups in blocks whose cells (Qm B doubles) fit in a level 2 cache
-       of 256 KB, so that each block of M is read from memory once while
-       the p columns of S are written */
-    int B = 32768 / (Qm > 0 ? Qm : 1);
-    if (B < 1) B = 1;
-    for (int g0 = 0; g0 < G; g0 += B) {
-	int nb = G - g0 < B ? G - g0 : B;
-	const double *Mb = M + (size_t) g0 * Qm;
-	for (int j = 0; j < p; j++) {
-	    double *oj = o + (size_t) j * G + g0;
-	    if (Tp[j] == Tp[j + 1]) {
-		for (int g = 0; g < nb; g++) oj[g] = 0.0;
-		continue;
-	    }
-	    for (int k = Tp[j]; k < Tp[j + 1]; k++) {
-		const double *mq = Mb + Ti[k];
-		double w = Tx[k];
-		if (k == Tp[j]) {
-		    if (w == 1.0) for (int g = 0; g < nb; g++) oj[g] = mq[(size_t) g * Qm];
-		    else for (int g = 0; g < nb; g++) oj[g] = w * mq[(size_t) g * Qm];
-		} else {
-		    for (int g = 0; g < nb; g++) oj[g] += w * mq[(size_t) g * Qm];
-		}
-	    }
-	}
-    }
-    UNPROTECT(1);
-    return out;
-}

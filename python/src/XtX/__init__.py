@@ -2,6 +2,7 @@
 
 Build a design matrix from a formula and data with :func:`design_matrix`.
 Its matrix is identical, bit for bit, to formulaic's ``model_matrix()``;
+its QR factorization is :func:`qr`;
 products with it (``D @ B``, ``D.T @ Y``, ``D.crossprod()``, column sums,
 :func:`quadratic_diagonal`, :func:`design_moments`, :func:`design_statistic`)
 are computed from the factor codes and numeric columns, without forming
@@ -17,13 +18,19 @@ from ._design import (
     quadratic_diagonal,
     threads,
 )
+from ._groups import Groups, design_groups
+from ._qr import DesignQR, qr
 
 __all__ = [
     "Design",
+    "DesignQR",
+    "Groups",
     "design_finite",
+    "design_groups",
     "design_matrix",
     "design_moments",
     "design_statistic",
+    "qr",
     "quadratic_diagonal",
     "threads",
 ]

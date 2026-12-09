@@ -1,0 +1,580 @@
+/*
+ *  XtX core: groupings: codes, grouped sums, crosstabs, lookups, nesting (Kata a2yq; see xtx_core.h).
+ *
+ *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
+ */
+
+#include "xtx_core.h"
+#include <string.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <math.h>
+#include <stdint.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+/* The integer NA of the hosts (R's NA_INTEGER, and the value NumPy's
+   int32 arrays use for it by convention). */
+#define XTX_NA_INT INT_MIN
+
+/* ------------------------------------------------------------------------
+   Codes: validity checks
+   ------------------------------------------------------------------------ */
+
+/* One branch-free pass over the codes, small next to the kernels that
+   index by code. */
+int xtx_codes_in_range(const int *c, xtx_len n, int G, int na_ok)
+{
+    unsigned int g = G > 0 ? (unsigned int) G : 0u;
+    int ok = 1;
+    if (na_ok) {
+	for (xtx_len i = 0; i < n; i++) ok &= (((unsigned int) c[i] - 1u) < g) | (c[i] == XTX_NA_INT);
+    } else {
+	for (xtx_len i = 0; i < n; i++) ok &= ((unsigned int) c[i] - 1u) < g;
+    }
+    return ok;
+}
+
+void xtx_codes_check(const int *c, xtx_len n, int G)
+{
+    if (!xtx_codes_in_range(c, n, G, 0)) xtx_error("internal error: codes outside 1..G");
+}
+
+/* ------------------------------------------------------------------------
+   Grouped sums of the columns of a matrix
+   ------------------------------------------------------------------------ */
+
+/* G x k matrix of sums of the columns of W (n x k) within codes 1..G.  On
+   several threads: fixed row chunks with their own sums, added in chunk
+   order (xtx_reduce_threads()); one thread is the single-threaded pass. */
+static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w,
+		      xtx_len i0, xtx_len i1, double *o)
+{
+    for (int j = 0; j < k; j++) {
+	const double *wj = w + (xtx_len) j * n;
+	double *oj = o + (xtx_len) j * G;
+	for (xtx_len i = i0; i < i1; i++) oj[codes[i] - 1] += wj[i];
+    }
+}
+
+void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int nt, double *o)
+{
+    xtx_codes_check(codes, n, G);
+    xtx_len len = (xtx_len) G * k;
+    memset(o, 0, sizeof(double) * (size_t) len);
+    int T = xtx_reduce_threads(nt, n, (double) n * k, (double) len);
+    /* Columns on threads (Tc of them, ceil(k / Tc) passes over the rows,
+       no extra work, the sums of one thread) or chunks of rows (T, k / T
+       passes, then T - 1 copies of the G x k sums to add up, each costing
+       G k / n passes): the split with less work. */
+    int Tc = n >= XTX_RED_MIN_ROWS ? xtx_worker_count(nt, k) : 1;
+    double cost_col = (double) ((k + Tc - 1) / Tc),
+	cost_row = (double) k / T + (double) (T - 1) * (double) len / (double) n;
+    if (Tc > 1 && cost_col <= cost_row) {
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(Tc) schedule(dynamic, 1)
+#endif
+	for (int j = 0; j < k; j++)
+	    gsum_rows(codes, n, G, 1, w + (xtx_len) j * n, 0, n, o + (xtx_len) j * G);
+    } else if (T == 1) {
+	gsum_rows(codes, n, G, k, w, 0, n, o);
+    } else {
+	double **acc = xtx_chunk_acc(o, T, len);
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(T) schedule(static)
+#endif
+	for (int t = 0; t < T; t++) {
+	    if (t > 0) xtx_zero(acc[t], len);
+	    gsum_rows(codes, n, G, k, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1), acc[t]);
+	}
+	xtx_combine(acc, T, len);
+    }
+}
+
+/* ------------------------------------------------------------------------
+   Weighted crosstabs, as compressed sparse rows
+   ------------------------------------------------------------------------ */
+
+/* Crosstabs of codes a (1..Ga) with each of the codes b_1, ..., b_K
+   (1..Gb_k), weights w (NULL for 1): for each k, the compressed rows (by
+   a) of the Ga x Gb_k matrix of the sums of w, j 0-based and sorted
+   within rows.  The rows are taken by level of a (in row order: as they
+   come when a is sorted, as in panel data, otherwise after a stable
+   counting sort); within a level, a marker array over b_k finds each
+   pair's entry, so that every entry is the sum of its rows in row order,
+   and the level's entries are then sorted by b_k.  On several threads,
+   each takes a range of levels of a (about n / T rows): the entries are
+   the same on any number of threads. */
+typedef struct { int j; double x; } ct_entry;
+
+static int ct_cmp(const void *u, const void *v)
+{
+    int a = ((const ct_entry *) u)->j, b = ((const ct_entry *) v)->j;
+    return (a > b) - (a < b);
+}
+
+/* sort entries jj[0..m), xx[0..m) by jj (unique) */
+static void ct_sort(int *jj, double *xx, xtx_len m, ct_entry *tmp)
+{
+    int sorted = 1;
+    for (xtx_len e = 1; e < m; e++) if (jj[e] < jj[e - 1]) { sorted = 0; break; }
+    if (sorted) return;
+    if (m <= 32) {
+	for (xtx_len e = 1; e < m; e++) {
+	    int jv = jj[e];
+	    double xv = xx[e];
+	    xtx_len f = e;
+	    while (f > 0 && jj[f - 1] > jv) { jj[f] = jj[f - 1]; xx[f] = xx[f - 1]; f--; }
+	    jj[f] = jv;
+	    xx[f] = xv;
+	}
+	return;
+    }
+    for (xtx_len e = 0; e < m; e++) { tmp[e].j = jj[e]; tmp[e].x = xx[e]; }
+    qsort(tmp, (size_t) m, sizeof(ct_entry), ct_cmp);
+    for (xtx_len e = 0; e < m; e++) { jj[e] = tmp[e].j; xx[e] = tmp[e].x; }
+}
+
+struct xtx_crosstab {
+    xtx_len n;
+    int Ga, K, T, sorted;
+    const int *const *b;
+    const int *Gb;
+    xtx_len *start;     /* the rows of level g: start[g] .. start[g + 1] */
+    int *ord;           /* ... in ord (NULL when a is sorted) */
+    int *lv;            /* levels of thread t: lv[t] .. lv[t + 1] */
+    int **mark;         /* per thread: a marker (level of a + 1) over b_k */
+    xtx_len **pos;      /* ... and a position */
+    ct_entry **tmp;     /* sorting buffers for the largest level */
+};
+
+#define CT_ROW(P, t) ((P)->sorted ? (t) : (xtx_len) (P)->ord[t])
+
+xtx_crosstab *xtx_crosstab_begin(const int *a, xtx_len n, int Ga, int K, const int *const *b,
+				 const int *Gb, int nthreads)
+{
+    xtx_codes_check(a, n, Ga);
+    for (int k = 0; k < K; k++) xtx_codes_check(b[k], n, Gb[k]);
+    xtx_crosstab *P = (xtx_crosstab *) xtx_alloc(1, sizeof(xtx_crosstab));
+    P->n = n;
+    P->Ga = Ga;
+    P->K = K;
+    P->b = b;
+    P->Gb = Gb;
+    xtx_len *start = (xtx_len *) xtx_alloc((size_t) Ga + 1, sizeof(xtx_len));
+    memset(start, 0, sizeof(xtx_len) * ((size_t) Ga + 1));
+    int sorted = 1;
+    for (xtx_len i = 0; i < n; i++) {
+	start[a[i]]++;
+	if (i > 0 && a[i] < a[i - 1]) sorted = 0;
+    }
+    for (int g = 1; g <= Ga; g++) start[g] += start[g - 1];
+    int *ord = NULL;
+    if (!sorted) {
+	xtx_len *pos = (xtx_len *) xtx_alloc((size_t) Ga + 1, sizeof(xtx_len));
+	memcpy(pos, start, sizeof(xtx_len) * ((size_t) Ga + 1));
+	ord = (int *) xtx_alloc((size_t) n, sizeof(int));
+	for (xtx_len i = 0; i < n; i++) ord[pos[a[i] - 1]++] = (int) i;
+    }
+    P->start = start;
+    P->ord = ord;
+    P->sorted = sorted;
+    int T = xtx_worker_count(nthreads, n / XTX_RED_MIN_ROWS);
+    if (T > Ga) T = Ga > 0 ? Ga : 1;
+    P->T = T;
+    int *lv = (int *) xtx_alloc((size_t) T + 1, sizeof(int));
+    lv[0] = 0;
+    for (int t = 1; t < T; t++) {
+	xtx_len target = (xtx_len) ((double) n * t / T);
+	int g = lv[t - 1];
+	while (g < Ga && start[g] < target) g++;
+	lv[t] = g;
+    }
+    lv[T] = Ga;
+    P->lv = lv;
+    int Gmax = 1;
+    for (int k = 0; k < K; k++) if (Gb[k] > Gmax) Gmax = Gb[k];
+    P->mark = (int **) xtx_alloc((size_t) T, sizeof(int *));
+    P->pos = (xtx_len **) xtx_alloc((size_t) T, sizeof(xtx_len *));
+    for (int t = 0; t < T; t++) {
+	P->mark[t] = (int *) xtx_alloc((size_t) Gmax + 1, sizeof(int));
+	P->pos[t] = (xtx_len *) xtx_alloc((size_t) Gmax + 1, sizeof(xtx_len));
+    }
+    xtx_len mmax = 0;
+    for (int g = 0; g < Ga; g++) if (start[g + 1] - start[g] > mmax) mmax = start[g + 1] - start[g];
+    P->tmp = (ct_entry **) xtx_alloc((size_t) T, sizeof(ct_entry *));
+    for (int t = 0; t < T; t++)
+	P->tmp[t] = mmax > 32 ? (ct_entry *) xtx_alloc((size_t) mmax, sizeof(ct_entry)) : NULL;
+    return P;
+}
+
+xtx_len xtx_crosstab_count(const xtx_crosstab *P, int k, int *pp)
+{
+    const int *bk = P->b[k];
+    int Ga = P->Ga, T = P->T;
+    const int *lv = P->lv;
+    const xtx_len *start = P->start;
+    pp[0] = 0;
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(T) schedule(static)
+#endif
+    for (int t = 0; t < T; t++) {
+	int *mk = P->mark[t];
+	for (int g = 0; g <= P->Gb[k]; g++) mk[g] = 0;
+	for (int g = lv[t]; g < lv[t + 1]; g++) {
+	    int c = 0;
+	    for (xtx_len q = start[g]; q < start[g + 1]; q++) {
+		int bi = bk[CT_ROW(P, q)];
+		if (mk[bi] != g + 1) { mk[bi] = g + 1; c++; }
+	    }
+	    pp[g + 1] = c;
+	}
+    }
+    double nnz = 0.0;
+    for (int g = 0; g < Ga; g++) nnz += pp[g + 1];
+    if (nnz > INT_MAX) xtx_error("the crosstab has too many entries");
+    for (int g = 0; g < Ga; g++) pp[g + 1] += pp[g];
+    return pp[Ga];
+}
+
+void xtx_crosstab_fill(const xtx_crosstab *P, int k, const double *w, const int *pp, int *jj, double *xx)
+{
+    const int *bk = P->b[k];
+    int T = P->T;
+    const int *lv = P->lv;
+    const xtx_len *start = P->start;
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(T) schedule(static)
+#endif
+    for (int t = 0; t < T; t++) {
+	int *mk = P->mark[t];
+	xtx_len *ps = P->pos[t];
+	for (int g = 0; g <= P->Gb[k]; g++) mk[g] = 0;
+	for (int g = lv[t]; g < lv[t + 1]; g++) {
+	    xtx_len e0 = pp[g], e = e0;
+	    for (xtx_len q = start[g]; q < start[g + 1]; q++) {
+		xtx_len i = CT_ROW(P, q);
+		int bi = bk[i];
+		if (mk[bi] != g + 1) {
+		    mk[bi] = g + 1;
+		    ps[bi] = e;
+		    jj[e] = bi - 1;
+		    xx[e] = 0.0;
+		    e++;
+		}
+		xx[ps[bi]] += w ? w[i] : 1.0;
+	    }
+	    ct_sort(jj + e0, xx + e0, e - e0, P->tmp[t]);
+	}
+    }
+}
+
+/* ------------------------------------------------------------------------
+   Nesting and lookups
+   ------------------------------------------------------------------------ */
+
+/* Is code b nested in code a (each level of b in one level of a)? */
+int xtx_group_nested(const int *a, const int *b, xtx_len n, int Gb)
+{
+    xtx_codes_check(b, n, Gb);
+    int *first = (int *) xtx_alloc((size_t) Gb + 1, sizeof(int));
+    for (int g = 0; g <= Gb; g++) first[g] = 0;
+    for (xtx_len i = 0; i < n; i++) {
+	int *f = first + b[i];
+	if (!*f) *f = a[i];
+	else if (*f != a[i]) return 0;
+    }
+    return 1;
+}
+
+/* values[codes], `na` for codes out of 1..G or NA. */
+void xtx_group_lookup(const double *v, xtx_len G, int K, const int *c, xtx_len n, double na, double *o)
+{
+    for (int j = 0; j < K; j++) {
+	const double *vj = v + (xtx_len) j * G;
+	double *oj = o + (xtx_len) j * n;
+	for (xtx_len i = 0; i < n; i++) {
+	    int k = c[i];
+	    oj[i] = (k == XTX_NA_INT || k < 1 || k > G) ? na : vj[k - 1];
+	}
+    }
+}
+
+/* ------------------------------------------------------------------------
+   Codes of a grouping variable
+   ------------------------------------------------------------------------ */
+
+static inline uint64_t fe_mix(uint64_t h)
+{
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+    return h;
+}
+
+typedef struct { uint64_t key; int g; } fe_slot; /* g: level + 1, 0 empty */
+
+int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *lo_out, int *R_out)
+{
+    double lo, hi;
+    if (n == 0) return 0;
+    if (kind == XTX_KIND_INT) {
+	const int *xi = (const int *) x;
+	int a = xi[0], b = xi[0];
+	for (xtx_len i = 0; i < n; i++) {
+	    if (xi[i] == XTX_NA_INT) return 0;
+	    if (xi[i] < a) a = xi[i];
+	    if (xi[i] > b) b = xi[i];
+	}
+	lo = a; hi = b;
+    } else if (kind == XTX_KIND_DOUBLE) {
+	const double *xd = (const double *) x;
+	lo = xd[0]; hi = xd[0];
+	for (xtx_len i = 0; i < n; i++) {
+	    double a = xd[i];
+	    if (isnan(a)) return 0;
+	    if (!isfinite(a) || fabs(a) > 4.5e15 || a != (double)(long long) a) return 2;
+	    if (a < lo) lo = a;
+	    if (a > hi) hi = a;
+	}
+    } else {
+	return 2;
+    }
+    double range = hi - lo + 1;
+    if (range > maxrange || range > INT_MAX / 2) return 2;
+    *lo_out = lo;
+    *R_out = (int) range;
+    return 1;
+}
+
+int xtx_code_direct_count(int kind, const void *x, xtx_len n, double lo, int R, int *map)
+{
+    memset(map, 0, sizeof(int) * (size_t) R);
+    /* map[r]: the rows with value lo + r */
+    if (kind == XTX_KIND_INT) {
+	const int *xi = (const int *) x;
+	int a = (int) lo;
+	for (xtx_len i = 0; i < n; i++) map[xi[i] - a]++;
+    } else {
+	const double *xd = (const double *) x;
+	for (xtx_len i = 0; i < n; i++) map[(int) (xd[i] - lo)]++;
+    }
+    int G = 0;
+    for (int r = 0; r < R; r++) if (map[r]) G++;
+    return G;
+}
+
+void xtx_code_direct_levels(int kind, double lo, int R, int *map, int *counts, void *vals)
+{
+    int g = 0;
+    for (int r = 0; r < R; r++) {
+	if (!map[r]) continue;
+	counts[g] = map[r];
+	if (kind == XTX_KIND_DOUBLE) ((double *) vals)[g] = lo + r;
+	else ((int *) vals)[g] = (int) lo + r;
+	map[r] = ++g;
+    }
+}
+
+void xtx_code_direct_fill(int kind, const void *x, xtx_len n, double lo, int R, int G, const int *map, int *cd)
+{
+    if (kind == XTX_KIND_INT) {
+	const int *xi = (const int *) x;
+	int a = (int) lo;
+	if (G == R) for (xtx_len i = 0; i < n; i++) cd[i] = xi[i] - a + 1;
+	else for (xtx_len i = 0; i < n; i++) cd[i] = map[xi[i] - a];
+    } else {
+	const double *xd = (const double *) x;
+	if (G == R) for (xtx_len i = 0; i < n; i++) cd[i] = (int) (xd[i] - lo) + 1;
+	else for (xtx_len i = 0; i < n; i++) cd[i] = map[(int) (xd[i] - lo)];
+    }
+}
+
+int xtx_code_hash(int kind, const void *x, xtx_len n, const void *na, int *cd, xtx_len **first_out, int **counts_out)
+{
+    int isi = kind == XTX_KIND_INT, str = kind == XTX_KIND_PTR;
+    const double *xd = kind == XTX_KIND_DOUBLE ? (const double *) x : NULL;
+    const int *xi = isi ? (const int *) x : NULL;
+    const void *const *sx = str ? (const void *const *) x : NULL;
+    /* open addressing on the keys (pointers to cached strings, integers,
+       or the bits of doubles with -0 as 0: equal keys, equal values),
+       load at most 1/2; a run of equal keys skips the table */
+    size_t cap = 1024;
+    fe_slot *slot = (fe_slot *) calloc(cap, sizeof(fe_slot));
+    xtx_len ucap = 1024;
+    xtx_len *first = (xtx_len *) malloc((size_t) ucap * sizeof(xtx_len));
+    uint64_t *ukey = (uint64_t *) malloc((size_t) ucap * sizeof(uint64_t));
+    int *cnt = (int *) malloc((size_t) ucap * sizeof(int));
+#define FE_FREE() do { free(slot); free(first); free(ukey); free(cnt); } while (0)
+    if (!slot || !first || !ukey || !cnt) { FE_FREE(); xtx_error("cannot allocate the codes"); }
+    int G = 0, bad = 0, glast = -1;
+    uint64_t klast = 0;
+    for (xtx_len i = 0; i < n; i++) {
+	uint64_t key;
+	if (str) {
+	    if (sx[i] == na) { bad = 1; break; }
+	    key = (uint64_t) (uintptr_t) sx[i];
+	} else if (isi) {
+	    if (xi[i] == XTX_NA_INT) { bad = 1; break; }
+	    key = (uint64_t) (int64_t) xi[i];
+	} else {
+	    double a = xd[i];
+	    if (isnan(a)) { bad = 1; break; }
+	    if (a == 0.0) a = 0.0; /* -0 */
+	    memcpy(&key, &a, sizeof(key));
+	}
+	int g;
+	if (glast >= 0 && key == klast) {
+	    g = glast;
+	} else {
+	    size_t mask = cap - 1, h = (size_t) fe_mix(key) & mask;
+	    for (;;) {
+		if (slot[h].g == 0) {
+		    if (G == INT_MAX - 1) { bad = 1; break; }
+		    if (G >= ucap) {
+			ucap *= 2;
+			xtx_len *f2 = (xtx_len *) realloc(first, (size_t) ucap * sizeof(xtx_len));
+			if (f2) first = f2;
+			uint64_t *k2 = (uint64_t *) realloc(ukey, (size_t) ucap * sizeof(uint64_t));
+			if (k2) ukey = k2;
+			int *c2 = (int *) realloc(cnt, (size_t) ucap * sizeof(int));
+			if (c2) cnt = c2;
+			if (!f2 || !k2 || !c2) { FE_FREE(); xtx_error("cannot allocate the codes"); }
+		    }
+		    first[G] = i;
+		    ukey[G] = key;
+		    cnt[G] = 0;
+		    g = G++;
+		    slot[h].key = key;
+		    slot[h].g = g + 1;
+		    if ((size_t) G * 2 > cap) {
+			/* grow and rehash */
+			size_t nc = cap * 2;
+			fe_slot *ns = (fe_slot *) calloc(nc, sizeof(fe_slot));
+			if (!ns) { FE_FREE(); xtx_error("cannot allocate the codes"); }
+			for (int u = 0; u < G; u++) {
+			    size_t hh = (size_t) fe_mix(ukey[u]) & (nc - 1);
+			    while (ns[hh].g) hh = (hh + 1) & (nc - 1);
+			    ns[hh].key = ukey[u];
+			    ns[hh].g = u + 1;
+			}
+			free(slot);
+			slot = ns;
+			cap = nc;
+		    }
+		    break;
+		}
+		if (slot[h].key == key) { g = slot[h].g - 1; break; }
+		h = (h + 1) & mask;
+	    }
+	    if (bad) break;
+	    glast = g;
+	    klast = key;
+	}
+	cd[i] = g + 1;
+	cnt[g]++;
+    }
+    if (bad) {
+	FE_FREE();
+	return -1;
+    }
+    xtx_len *fo = (xtx_len *) xtx_alloc((size_t) G + 1, sizeof(xtx_len));
+    int *co = (int *) xtx_alloc((size_t) G + 1, sizeof(int));
+    memcpy(fo, first, sizeof(xtx_len) * (size_t) G);
+    memcpy(co, cnt, sizeof(int) * (size_t) G);
+    FE_FREE();
+#undef FE_FREE
+    *first_out = fo;
+    *counts_out = co;
+    return G;
+}
+
+void xtx_code_recode(const int *c, xtx_len n, const int *rank, int Gr, int *o)
+{
+    xtx_codes_check(c, n, Gr);
+    for (xtx_len i = 0; i < n; i++) o[i] = rank[c[i] - 1];
+}
+
+/* Combined codes of two codings, a (1..Ga) and b (1..Gb), as the levels of
+   the pairs (a, b) that occur, in lexicographic order (the order of
+   (a - 1) Gb + b): codes 1..G, G, the first row of each level (1-based)
+   and its number of rows. With codes sorted as levels, the result is
+   sorted as the levels of the pairs; applied in turn, as the levels of a
+   key of several variables. Direct indexing when the table of the Ga Gb
+   pairs is no larger than the memory of a sort of the rows, else a
+   counting sort of the rows by b, then (stably) by a, which lists them in
+   the order of the pairs: no hashing, no comparison sort. */
+int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *cd, int **first_out, int **counts_out)
+{
+    if (n > INT_MAX) xtx_error("too many rows");
+    xtx_codes_check(a, n, Ga);
+    xtx_codes_check(b, n, Gb);
+    uint64_t P = (uint64_t) Ga * (uint64_t) Gb;
+    int G = 0;
+    int *first, *cnt;
+    /* the direct table (P ints) when it takes no more memory than the
+       counting sort (two orders of the rows and a count per level) */
+    if (P <= (uint64_t) 2 * (uint64_t) n + (uint64_t) (Ga > Gb ? Ga : Gb) + 1) {
+	/* direct: map[key] counts the rows, then holds the level + 1 */
+	int *map = (int *) xtx_alloc((size_t) P, sizeof(int));
+	memset(map, 0, sizeof(int) * (size_t) P);
+	for (xtx_len i = 0; i < n; i++) {
+	    int k = (a[i] - 1) * Gb + (b[i] - 1);
+	    cd[i] = k;
+	    map[k]++;
+	}
+	for (uint64_t k = 0; k < P; k++) if (map[k]) G++;
+	first = (int *) xtx_alloc((size_t) G + 1, sizeof(int));
+	cnt = (int *) xtx_alloc((size_t) G + 1, sizeof(int));
+	int g = 0;
+	for (uint64_t k = 0; k < P; k++) {
+	    if (!map[k]) continue;
+	    cnt[g] = map[k];
+	    map[k] = ++g;
+	}
+	for (int u = 0; u < G; u++) first[u] = 0;
+	for (xtx_len i = 0; i < n; i++) {
+	    int u = map[cd[i]];
+	    cd[i] = u;
+	    if (!first[u - 1]) first[u - 1] = (int) i + 1;
+	}
+    } else {
+	/* counting sort: the rows by b, then stably by a, so in the order of
+	   (a, b) and, within a pair, of the rows; a level is a run of equal
+	   pairs, its first row the first of the run */
+	int M = (Ga > Gb ? Ga : Gb) + 1;
+	int *pos = (int *) xtx_alloc((size_t) M, sizeof(int));
+	int *tmp = (int *) xtx_alloc((size_t) n, sizeof(int));
+	int *ord = (int *) xtx_alloc((size_t) n, sizeof(int));
+	memset(pos, 0, sizeof(int) * (size_t) M);
+	for (xtx_len i = 0; i < n; i++) pos[b[i]]++;
+	for (int k = 1, s = 0; k <= Gb; k++) { int c = pos[k]; pos[k] = s; s += c; }
+	for (xtx_len i = 0; i < n; i++) tmp[pos[b[i]]++] = (int) i;
+	memset(pos, 0, sizeof(int) * (size_t) M);
+	for (xtx_len i = 0; i < n; i++) pos[a[i]]++;
+	for (int k = 1, s = 0; k <= Ga; k++) { int c = pos[k]; pos[k] = s; s += c; }
+	for (xtx_len r = 0; r < n; r++) { int i = tmp[r]; ord[pos[a[i]]++] = i; }
+	/* levels: runs of equal pairs (at most n) */
+	first = tmp;
+	cnt = (int *) xtx_alloc((size_t) n, sizeof(int));
+	int pa = 0, pb = 0;
+	for (xtx_len r = 0; r < n; r++) {
+	    int i = ord[r];
+	    if (a[i] != pa || b[i] != pb) {
+		pa = a[i];
+		pb = b[i];
+		first[G] = i + 1;
+		cnt[G] = 0;
+		G++;
+	    }
+	    cd[i] = G;
+	    cnt[G - 1]++;
+	}
+    }
+    *first_out = first;
+    *counts_out = cnt;
+    return G;
+}

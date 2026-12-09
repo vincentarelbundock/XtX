@@ -111,7 +111,7 @@ for (contrast in c("contr.treatment", "contr.helmert")) {
     D <- design_matrix(~ f, d, contrasts.arg = list(f = contrast))
     b <- seq_len(ncol(D))
     expect_equal(D %*% b, unname(as.matrix(D) %*% b))
-    terms <- attr(D$setup, "xtx_shared")$prediction_info
-    map <- terms[[length(terms)]]$selection[[1L]]
+    terms <- XtX:::xtx_struct_info(D)
+    map <- .Call(XtX:::C_xtx_contrast_selection, terms[[length(terms)]]$fcm[[1L]])
     expect_identical(!is.null(map), contrast == "contr.treatment")
 }
