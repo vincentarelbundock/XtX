@@ -1,4 +1,4 @@
-.PHONY: sync sync-check install test py-install py-test install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check install test py-install py-test bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
 
 # The C core is edited in c/ only: r/src/core and python/src/xtx/core are
 # copies (committed, so that each package builds from its own directory).
@@ -61,6 +61,12 @@ bench-ols: install ## Run the least squares comparison (fresh process per method
 
 bench-quick: install ## Quick check of every published benchmark; results outside the repository
 	BENCH_SIZE=quick Rscript website/benchmarks/run.R $(B)
+
+bench-py: py-install ## Run the Python benchmarks (all, or B=operations; BENCH_SIZE=quick|full)
+	BENCH_SIZE=$(BENCH_SIZE) $(PYTHON) website/benchmarks/python/run.py $(B)
+
+bench-py-quick: py-install ## Quick check of the Python benchmarks; results outside the repository
+	BENCH_SIZE=quick $(PYTHON) website/benchmarks/python/run.py $(B)
 
 # DUCKDB_R_HOME: duckdb's own default folder, named explicitly so that it
 # does not print a notice about it (with its path) in the output of the pages.

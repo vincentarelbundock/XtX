@@ -391,7 +391,11 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         spec_overrides = {"na_action": na_action, "ensure_full_rank": ensure_full_rank}
     S = F.build(formula, data, context=context, **spec_overrides)
     if S is not None:
-        return Design(structure=S)
+        D = Design(structure=S)
+        # scan the variables now, as the R package does: the kernels the
+        # products use are known when the design is built
+        D.structured
+        return D
     # a term the structure does not describe: formulaic's dense matrix
     from formulaic import model_matrix
 

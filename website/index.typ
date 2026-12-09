@@ -21,12 +21,14 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 
 `xtx` creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a #link("python.html")[Python package], which share the same C kernels.
 
-- *Fast.* On models with factors, common tasks run about 8 to 100 times faster than in base R, and the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster.
+- *Fast.* On models with factors, common tasks run about 8 to 100 times faster than in base R, and 4 to 25 times faster in Python than with formulaic's dense or sparse matrices; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is up to 50 percent faster on some of them.
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python.
 - *In or out of core.* Design matrices can be built lazily from in-memory data frames or from out-of-core data stored in DuckDB or Parquet.
 
 The next figure shows timings for some common tasks. Note that the x-axis is on a log scale, so small visual differences can be very meaningful in practice.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 #calepin.chunk(
   echo: false,
   results: "render",
@@ -67,8 +69,27 @@ ggplot(long, aes(value, task, fill = package)) +
     theme(legend.position = "bottom", axis.text.y = element_text(colour = "grey20"))
 ```
 ]
+  ]
 
-The tasks run on one thread with 200,000 rows and 119 columns; the #link("benchmarks.html")[Benchmarks] page times each step.
+  #calepin.elements.tab("Python")[
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 10,
+  fig-device-height: 4,
+  fig-alt-text: "Time for three tasks in Python: formulaic's dense matrix with NumPy, its sparse matrix with SciPy, and xtx, on a log scale.",
+)[
+```r
+source(file.path("benchmarks", "chart.R"))
+source(file.path("benchmarks", "python_chart.R"))
+py_task_chart(log = TRUE)
+```
+]
+  ]
+]
+
+The tasks run on one thread with 200,000 rows and 119 columns; the #link("benchmarks.html")[Benchmarks] page times each step, in R and in Python.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r

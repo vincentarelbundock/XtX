@@ -11,6 +11,13 @@
   calepin.setup(fenced-chunks: true)
 }
 
+// Display a Python benchmark script (benchmarks/python/), the same way.
+#let bench-code-py(name) = {
+  calepin.setup(fenced-chunks: false)
+  raw(read("/benchmarks/python/" + name + ".py"), lang: "python", block: true)
+  calepin.setup(fenced-chunks: true)
+}
+
 #let bench-table(name, code-column: true) = {
   let rows = csv("/benchmarks/results/" + name + ".csv")
   let ncol = rows.at(0).len()
