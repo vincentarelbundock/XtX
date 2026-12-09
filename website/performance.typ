@@ -23,7 +23,7 @@ Where the speed comes from:
 - *Repeated rows (R only).* When a combination of designs such as `D1 - D0` has few distinct rows, `xtx` computes each distinct row once and reuses the result.
 - *No repeated missing-value checks (R only).* Base R scans the whole matrix for missing values before every product. `xtx` checks once, when it builds the design.
 
-Where NumPy wins or ties: simple products such as `X b` and `X' w`, on purely numeric designs and on designs with few factor columns. NumPy multiplies a matrix it has already built, while `xtx` rebuilds blocks of it every time. `collapse` in R is also faster at column and grouped sums of a prebuilt matrix, and `Matrix` at building a sparse matrix.
+Where NumPy wins or ties: simple products such as `X b` and `X' w`, on purely numeric designs and on designs with few factor columns. NumPy multiplies a matrix it has already built, while `xtx` rebuilds blocks of it every time. `collapse` in R is also faster at column and grouped sums of a prebuilt matrix.
 
 The benchmarks run on one thread, on data with 200,000 rows, five numeric variables and two factors. The tabs switch every section of the page between R and Python.
 
@@ -212,7 +212,7 @@ plan <- design_matrix(fit, output = "plan")  # the columns of the model, prepare
   fig-width: "100%",
   fig-device-width: 11,
   fig-device-height: 4.5,
-  fig-alt-text: "Bar charts of the median time and of the memory allocated by four whole tasks, with base R and with xtx: predictions on new data, their standard errors, a sparse model matrix and least squares coefficients. xtx is faster on predictions, their standard errors and least squares, and slower on the sparse matrix.",
+  fig-alt-text: "Bar charts of the median time and of the memory allocated by four whole tasks, with base R and with xtx: predictions on new data, their standard errors, a sparse model matrix and least squares coefficients. xtx is faster on all four.",
 )[
 ```r
 s <- read.csv(file.path("benchmarks", "results", "summary.csv"), check.names = FALSE)
@@ -248,7 +248,7 @@ ggplot(long, aes(value, task, fill = package)) +
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 18 times faster on predictions, 7.5 times on their standard errors and 1.7 times on least squares. On the sparse matrix it is slower: `Matrix::sparse.model.matrix()` takes about two thirds of its time. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
+From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 15 times faster on predictions, 8 times on their standard errors and 1.7 times on least squares. It builds the sparse matrix about 1.5 times faster than `Matrix::sparse.model.matrix()`. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
   ]
 
   #calepin.elements.tab("Python")[

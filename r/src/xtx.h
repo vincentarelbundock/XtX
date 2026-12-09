@@ -32,6 +32,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho);
 SEXP xtx_vars(SEXP setup, SEXP vars);
 SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads);
 SEXP xtx_fill_columns(SEXP, SEXP, SEXP);
+SEXP xtx_sparse_columns(SEXP, SEXP);
 SEXP xtx_scaled_dense_mult(SEXP, SEXP, SEXP);
 SEXP xtx_numeric_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);

@@ -26,6 +26,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 9},
     {"xtx_symmetric", (DL_FUNC) &xtx_symmetric, 1},
     {"xtx_jac_sparse", (DL_FUNC) &xtx_jac_sparse, 6},
+    {"xtx_sparse_columns", (DL_FUNC) &xtx_sparse_columns, 2},
     {"xtx_jac_dense", (DL_FUNC) &xtx_jac_dense, 7},
     {"xtx_row_groups", (DL_FUNC) &xtx_row_groups, 8},
     {"xtx_distinct_rows", (DL_FUNC) &xtx_distinct_rows, 2},

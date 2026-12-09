@@ -20,6 +20,7 @@
  *  (at your option) any later version.
  */
 
+#include <stdlib.h>
 #include <string.h>
 #include <limits.h>
 #include <R.h>
@@ -498,67 +499,148 @@ static void addvar(double *x, R_xlen_t ldx, int nr, int ncx,
     }
 }
 
-/* Fill only the requested columns. Within a term the first variable's
-   column varies fastest. Decode those indices, then reuse the dense fill
-   operations in the same order (including their handling of missing codes). */
+/* One column of the dense matrix into dst (n values), with the operations
+   of the dense fill in the same order (including their handling of missing
+   codes). Within a term the first variable's column varies fastest; start
+   holds the first column of each term. converted is scratch for integer
+   numeric variables (n doubles, allocated on first use). */
+typedef struct {
+    SEXP setup, vars;
+    int n, nv, nt;
+    const int *fac, *assign, *nlevs, *width;
+    int *start;
+    double *converted;
+} colfill;
+
+static void colfill_init(colfill *F, SEXP setup, SEXP vars)
+{
+    F->setup = setup;
+    F->vars = vars;
+    F->n = nrows(VECTOR_ELT(vars, 0));
+    F->nv = asInteger(VECTOR_ELT(setup, XTX_SETUP_NVAR));
+    F->nt = asInteger(VECTOR_ELT(setup, XTX_SETUP_NTERMS));
+    F->fac = F->nt ? INTEGER(VECTOR_ELT(setup, XTX_SETUP_FACTORS)) : NULL;
+    F->assign = INTEGER(VECTOR_ELT(setup, XTX_SETUP_ASSIGN));
+    F->nlevs = INTEGER(VECTOR_ELT(setup, XTX_SETUP_NLEVS));
+    F->width = INTEGER(VECTOR_ELT(setup, XTX_SETUP_COLUMNS));
+    const int *count = INTEGER(VECTOR_ELT(setup, XTX_SETUP_COUNT));
+    F->start = (int *) R_alloc(F->nt + 1, sizeof(int));
+    F->start[0] = asInteger(VECTOR_ELT(setup, XTX_SETUP_INTERCEPT));
+    for (int t = 0; t < F->nt; t++) F->start[t + 1] = F->start[t] + count[t];
+    F->converted = NULL;
+}
+
+static void colfill_column(colfill *F, int col, double *dst)
+{
+    int n = F->n, nv = F->nv;
+    if (col < 0 || col >= F->start[F->nt]) error("column index out of bounds");
+    int t = F->assign[col] - 1;
+    if (t < 0) {
+        for (int r = 0; r < n; r++) dst[r] = 1.0;
+        return;
+    }
+    int rem = col - F->start[t], first = 1;
+    for (int i = 0; i < nv; i++) {
+        int f = F->fac[i + (R_xlen_t) t * nv];
+        if (!f || !F->width[i]) continue;
+        SEXP v = VECTOR_ELT(F->vars, i);
+        if (F->nlevs[i]) {
+            SEXP cm = VECTOR_ELT(VECTOR_ELT(F->setup, f == 1 ? XTX_SETUP_CONTR1 : XTX_SETUP_CONTR2), i);
+            int nr = nrows(cm), nc = ncols(cm), adj = isLogical(v);
+            const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
+            const int *codes = adj ? LOGICAL(v) : INTEGER(v);
+            if (first) firstfactor(dst, n, n, 0, c, nr, 1, codes, adj);
+            else addfactor(dst, n, n, 1, c, nr, 1, codes, adj);
+            rem /= nc;
+        } else {
+            int nc = F->width[i];
+            R_xlen_t offset = (R_xlen_t) (rem % nc) * n;
+            const double *c;
+            if (TYPEOF(v) == INTSXP) {
+                if (!F->converted) F->converted = (double *) R_alloc(n, sizeof(double));
+                const int *iv = INTEGER(v) + offset;
+                for (int r = 0; r < n; r++)
+                    F->converted[r] = iv[r] == NA_INTEGER ? NA_REAL : (double) iv[r];
+                c = F->converted;
+            } else {
+                c = REAL(v) + offset;
+            }
+            if (first) firstvar(dst, n, n, 0, c, n, 1);
+            else addvar(dst, n, n, 1, c, n, 1);
+            rem /= nc;
+        }
+        first = 0;
+    }
+}
+
+/* Fill only the requested columns. */
 SEXP xtx_fill_columns(SEXP setup, SEXP vars, SEXP cols)
 {
-    int n = nrows(VECTOR_ELT(vars, 0)), k = LENGTH(cols);
-    int nv = asInteger(VECTOR_ELT(setup, XTX_SETUP_NVAR));
-    int nt = asInteger(VECTOR_ELT(setup, XTX_SETUP_NTERMS));
-    const int *fac = nt ? INTEGER(VECTOR_ELT(setup, XTX_SETUP_FACTORS)) : NULL;
-    const int *assign = INTEGER(VECTOR_ELT(setup, XTX_SETUP_ASSIGN));
-    const int *count = INTEGER(VECTOR_ELT(setup, XTX_SETUP_COUNT));
-    const int *nlevs = INTEGER(VECTOR_ELT(setup, XTX_SETUP_NLEVS));
-    const int *width = INTEGER(VECTOR_ELT(setup, XTX_SETUP_COLUMNS));
-    int *start = (int *) R_alloc(nt + 1, sizeof(int));
-    start[0] = asInteger(VECTOR_ELT(setup, XTX_SETUP_INTERCEPT));
-    for (int t = 0; t < nt; t++) start[t + 1] = start[t] + count[t];
-    SEXP out = PROTECT(allocMatrix(REALSXP, n, k));
-    double *converted = NULL;
-    for (int j = 0; j < k; j++) {
-        int col = INTEGER(cols)[j] - 1;
-        if (col < 0 || col >= start[nt]) error("column index out of bounds");
-        int t = assign[col] - 1;
-        double *dst = REAL(out) + (R_xlen_t) j * n;
-        if (t < 0) {
-            for (int r = 0; r < n; r++) dst[r] = 1.0;
-            continue;
-        }
-        int rem = col - start[t], first = 1;
-        for (int i = 0; i < nv; i++) {
-            int f = fac[i + (R_xlen_t) t * nv];
-            if (!f || !width[i]) continue;
-            SEXP v = VECTOR_ELT(vars, i);
-            if (nlevs[i]) {
-                SEXP cm = VECTOR_ELT(VECTOR_ELT(setup, f == 1 ? XTX_SETUP_CONTR1 : XTX_SETUP_CONTR2), i);
-                int nr = nrows(cm), nc = ncols(cm), adj = isLogical(v);
-                const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
-                const int *codes = adj ? LOGICAL(v) : INTEGER(v);
-                if (first) firstfactor(dst, n, n, 0, c, nr, 1, codes, adj);
-                else addfactor(dst, n, n, 1, c, nr, 1, codes, adj);
-                rem /= nc;
-            } else {
-                int nc = width[i];
-                R_xlen_t offset = (R_xlen_t) (rem % nc) * n;
-                const double *c;
-                if (TYPEOF(v) == INTSXP) {
-                    if (!converted) converted = (double *) R_alloc(n, sizeof(double));
-                    const int *iv = INTEGER(v) + offset;
-                    for (int r = 0; r < n; r++)
-                        converted[r] = iv[r] == NA_INTEGER ? NA_REAL : (double) iv[r];
-                    c = converted;
-                } else {
-                    c = REAL(v) + offset;
-                }
-                if (first) firstvar(dst, n, n, 0, c, n, 1);
-                else addvar(dst, n, n, 1, c, n, 1);
-                rem /= nc;
-            }
-            first = 0;
-        }
-    }
+    colfill F;
+    colfill_init(&F, setup, vars);
+    int k = LENGTH(cols);
+    SEXP out = PROTECT(allocMatrix(REALSXP, F.n, k));
+    for (int j = 0; j < k; j++)
+        colfill_column(&F, INTEGER(cols)[j] - 1, REAL(out) + (R_xlen_t) j * F.n);
     UNPROTECT(1);
+    return out;
+}
+
+/* Compressed sparse column form of the matrix of a plain design:
+   list(p, i, x), 0-based. Each column is filled as by xtx_fill_columns()
+   (the values of the dense matrix, bit for bit), then its exact zeros (+0
+   and -0) are dropped, as as(<matrix>, "CsparseMatrix") does; NA and NaN
+   are kept. One pass over the columns, with one dense column at a time;
+   the entries grow in buffers, copied once into the result. */
+SEXP xtx_sparse_columns(SEXP setup, SEXP vars)
+{
+    colfill F;
+    colfill_init(&F, setup, vars);
+    int n = F.n, p = LENGTH(VECTOR_ELT(setup, XTX_SETUP_XNAMES));
+    double *col = (double *) R_alloc(n > 0 ? n : 1, sizeof(double));
+    SEXP colp = PROTECT(allocVector(INTSXP, (R_xlen_t) p + 1));
+    int *cp = INTEGER(colp);
+    size_t cap = (size_t) n > 1024 ? (size_t) n : 1024, nnz = 0;
+    int *ii = (int *) malloc(cap * sizeof(int));
+    double *xx = (double *) malloc(cap * sizeof(double));
+    if (!ii || !xx) { free(ii); free(xx); error("cannot allocate the sparse matrix"); }
+    cp[0] = 0;
+    for (int j = 0; j < p; j++) {
+        colfill_column(&F, j, col);
+        if (nnz + (size_t) n > cap) {
+            while (nnz + (size_t) n > cap) cap *= 2;
+            int *ii2 = (int *) realloc(ii, cap * sizeof(int));
+            if (ii2) ii = ii2;
+            double *xx2 = ii2 ? (double *) realloc(xx, cap * sizeof(double)) : NULL;
+            if (!ii2 || !xx2) { free(ii); free(xx); error("cannot allocate the sparse matrix"); }
+            xx = xx2;
+        }
+        for (int r = 0; r < n; r++) {
+            double v = col[r];
+            if (v == 0.0) continue;
+            ii[nnz] = r;
+            xx[nnz] = v;
+            nnz++;
+        }
+        if (nnz > INT_MAX) {
+            free(ii); free(xx);
+            error("the sparse matrix would have more than %d non-zero entries", INT_MAX);
+        }
+        cp[j + 1] = (int) nnz;
+    }
+    SEXP ri = PROTECT(allocVector(INTSXP, (R_xlen_t) nnz));
+    SEXP rx = PROTECT(allocVector(REALSXP, (R_xlen_t) nnz));
+    if (nnz) {
+        memcpy(INTEGER(ri), ii, nnz * sizeof(int));
+        memcpy(REAL(rx), xx, nnz * sizeof(double));
+    }
+    free(ii);
+    free(xx);
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SET_VECTOR_ELT(out, 0, colp);
+    SET_VECTOR_ELT(out, 1, ri);
+    SET_VECTOR_ELT(out, 2, rx);
+    UNPROTECT(4);
     return out;
 }
 

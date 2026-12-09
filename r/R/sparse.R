@@ -35,7 +35,14 @@ xtx_sparse <- function(x) {
         X <- methods::as(as.matrix(J), "dMatrix")
         return(methods::as(methods::as(X, "generalMatrix"), "CsparseMatrix"))
     }
-    parts <- do.call(.Call, c(list(C_xtx_jac_sparse), jac_args(J)))
+    parts <- if (!xtx_is_comb(x) && !inherits(x, "xtx_remote") && !identical(x$path, "dense")) {
+        ## a plain design: column by column, from the fill of D[, j]
+        sp <- .Call(C_xtx_sparse_columns, x$setup, x$vars)
+        ## two NaN operands can propagate different payloads in the dense
+        ## fill of an interaction (see xtx_p_columns()): the row kernel then
+        if (anyNA(sp[[3L]]) && any(base::colSums(x$setup$factors != 0L) > 1L)) NULL else sp
+    }
+    if (is.null(parts)) parts <- do.call(.Call, c(list(C_xtx_jac_sparse), jac_args(J)))
     d <- dim(x)
     dn <- dimnames(x)
     if (is.null(dn[[1L]]) && is.null(dn[[2L]])) dn <- list(NULL, NULL)
