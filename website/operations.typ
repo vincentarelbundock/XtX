@@ -15,7 +15,7 @@ options(width = 200)
 
 #title()
 
-This page lists what works on a design matrix `D`. The first sections cover what both packages do, with the R and Python code in tabs: building a design, multiplying it, summarizing it, and choosing the number of threads. The R package does more, and the later sections cover what is R only: subsets, arithmetic and sparse matrices, the QR decomposition, fitted models, columns, groupings, repeated rows and out-of-core data. The last section explains how the two packages differ.
+This page lists what works on a design matrix `D`. The sections with R and Python code in tabs cover what both packages do: building a design, multiplying it, summarizing it, choosing the number of threads, selecting and scaling rows, the QR decomposition and groupings. The sections after "R only" cover what Python lacks: column selection and arithmetic between designs, fitted models, columns, repeated-row compression and out-of-core data. The last section explains how the two packages differ.
 
 None of these operations forms the dense matrix, except `as.matrix()` in R and `np.asarray()` in Python. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("performance.html")[Performance] times them.
 
@@ -141,7 +141,7 @@ XtX.design_finite(D)                         # are all entries finite?
   ]
 ]
 
-`design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. In R, the groups can also be a grouping or, remotely, a column name (see #link("#groupings")[Groupings]).
+`design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. The groups can also be a grouping (see #link("#groupings")[Groupings]) or, in R remotely, a column name.
 
 Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_moments.html")[design_moments], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/design_finite.html")[design_finite].
 
@@ -172,43 +172,119 @@ XtX.threads()                # the number in use
 
 See #link("performance.html#threads")[Threads].
 
+= Rows and scaling
+
+A design can be subset by rows and scaled by row, without forming the matrix: the variables are subset, and a scale is carried and applied by every product. The results are designs, and the matrix of a subset is identical, bit for bit, to the same rows of the dense matrix.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+#calepin.chunk(eval: false)[
+```r
+D[i, ]                             # a design of the selected rows (1-based, negative drops)
+c * D; D / k; -D                   # row scaling by a number or one value per row
+```
+]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+D[i]                               # a design of the selected rows (0-based; slice,
+                                   #   integers or booleans; repeats allowed)
+c * D; D / k; -D                   # row scaling by a number or one value per row
+```
+]
+  ]
+]
+
+Weights are a row scale: `crossprod(D, w * D)` and `D.crossprod(w)` are the same product. A selection keeps the scales of its rows. In Python, `D[i]` always has two dimensions, and columns cannot be selected.
+
+Reference: #link("reference/r/design_methods.html")[Base R methods].
+
+= QR decomposition
+
+`qr()` decomposes a design without forming $X$ or $Q$, from $X'X$, with the pivoting rule of `lm()`. The usual functions take the result in R, and the Python result has the same methods.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+#calepin.chunk(eval: false)[
+```r
+q <- qr(D)                         # QR decomposition, without forming X or Q
+qr.coef(q, y)                      # also qr.fitted(), qr.resid(), qr.qty(),
+                                   #   qr.qy(), qr.Q(), qr.R(), solve()
+```
+]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+q = XtX.qr(D)                      # QR decomposition, without forming X or Q
+q.coef(y)                          # also q.fitted(), q.resid(), q.qty(), q.qy(),
+                                   #   q.Q(), q.R(), q.solve(); q.rank, q.pivot
+```
+]
+  ]
+]
+
+Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. The Python result differs from R's in three ways: `q.pivot` is 0-based, `q.coef()` gives `nan` where R gives `NA`, and a design whose squares overflow or underflow is rescaled by powers of two, where R falls back to the dense QR. A design made from a numeric matrix is also centered before the factorization in Python, which R does not do. #link("architecture.html#least-squares")[Architecture] explains how the decomposition works.
+
+Reference: #link("reference/r/design_methods.html")[QR decomposition].
+
+= Groupings
+
+A grouping gives each row the number $1..G$ of its group, from one or more key variables, for fixed-effect and cluster computations. It is the $n times G$ indicator matrix of its groups, and the matrix operators work on it without forming that matrix.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+#calepin.chunk(eval: false)[
+```r
+g <- design_groups(D, key)  # key: values in memory, a column name remotely
+crossprod(g, x)             # G x k sums of a design or columns, by group
+crossprod(w * g, x)         #   weighted
+crossprod(g1, g2)           # sparse G1 x G2 row counts
+g %*% values                # each row gets the value of its group
+```
+]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+g = XtX.design_groups(D, key)   # key: an array, a Series, a DataFrame or a list of them
+g.T @ D; g.T @ Y                # G x k sums of a design or an array, by group
+XtX.design_statistic(D, "sum", by=g)   # the same, as a data frame (also "mean", w=)
+g1.T @ g2                       # sparse G1 x G2 row counts
+g @ values                      # each row gets the value of its group
+```
+]
+  ]
+]
+
+A grouping has `codes`, `G`, `levels` (the key values of each group), `n` and `design` (a list in R, a `Groups` in Python; the codes are `1..G` in both). Results with one row per group are in code order: row `l` is the `l`-th row of `levels`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (in R remotely `D[DBI::SQL("cl IS NOT NULL"), ]`, in Python `D[mask]`). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` in R (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]). In Python the key is always given by its values, since a design keeps its terms and not the variables of its formula; `levels=` codes the rows against the levels of an earlier grouping.
+
+Reference: #link("reference/r/design_groups.html")[design_groups].
+
 = R only
 
 The rest of the page is R only.
 
-== Subsets and arithmetic
+== Arithmetic and columns of the matrix
 
-A design can be subset by rows or columns, scaled and combined with other designs, and given new values of its variables. The results are designs, and the dense and sparse matrices and the selected columns are identical, bit for bit, to those of base R on the dense matrix.
+A design can be selected by columns, combined with other designs, and given new values of its variables. The dense and sparse matrices and the selected columns are identical, bit for bit, to those of base R on the dense matrix.
 
 #calepin.chunk(eval: false)[
 ```r
-D[i, ]                             # a design of the selected rows
 D[, j]                             # columns of the matrix, by number or name
-c * D; D / k; D1 + D2; D1 - D2     # arithmetic: a design
+D1 + D2; D1 - D2                   # arithmetic between designs: a design
 within(D, x <- 0)                  # new values of variables, same set-up
 as(D, "CsparseMatrix")             # the sparse matrix, identical to converting it
 ```
 ]
 
-`within()` works in memory. An assignment to an input of a transformation, such as `x` in `ns(x, 3)`, computes the transformation again with the parameters of the training data, so `within(D, x <- 0) %*% beta` gives the predictions at `x = 0`. The difference of two such designs is the Jacobian of a comparison (see #link("recipes/prediction.html#counterfactual-predictions")[Counterfactual predictions]).
+`within()` works in memory. An assignment to an input of a transformation, such as `x` in `ns(x, 3)`, computes the transformation again with the parameters of the training data, so `within(D, x <- 0) %*% beta` gives the predictions at `x = 0`. The difference of two such designs is the Jacobian of a comparison (see #link("recipes/prediction.html#counterfactual-predictions")[Counterfactual predictions]). In Python, `D.to_formulaic("sparse")` gives a SciPy sparse matrix.
 
 Reference: #link("reference/r/design_methods.html")[Base R methods].
-
-== QR decomposition
-
-`qr()` decomposes a design without forming $X$ or $Q$, and the usual functions take the result.
-
-#calepin.chunk(eval: false)[
-```r
-qr(D)                              # QR decomposition, without forming X or Q
-qr.coef(qr(D), y)                  # also qr.fitted(), qr.resid(), qr.qty(),
-                                   #   qr.qy(), qr.Q(), qr.R(), solve()
-```
-]
-
-Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. #link("architecture.html#least-squares")[Architecture] explains how the decomposition works.
-
-Reference: #link("reference/r/design_methods.html")[QR decomposition].
 
 == Fitted models
 
@@ -244,24 +320,6 @@ Missing values follow R, also in a database: SQL `NULL` is `NA`, `NaN` stays `Na
 
 Reference: #link("reference/r/design_methods.html")[Base R methods].
 
-== Groupings
-
-A grouping gives each row the number $1..G$ of its group, from one or more key variables, for fixed-effect and cluster computations. It is the $n times G$ indicator matrix of its groups, and the matrix operators work on it without forming that matrix.
-
-#calepin.chunk(eval: false)[
-```r
-g <- design_groups(D, key)  # key: values in memory, a column name remotely
-crossprod(g, x)             # G x k sums of a design or columns, by group
-crossprod(w * g, x)         #   weighted
-crossprod(g1, g2)           # sparse G1 x G2 row counts
-g %*% values                # each row gets the value of its group
-```
-]
-
-A grouping is a list with `codes`, `G`, `levels` (the key values of each group), `n` and `design`. Results with one row per group are in code order: row `l` is `g$levels[l, ]`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (remotely `D[DBI::SQL("cl IS NOT NULL"), ]`). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]).
-
-Reference: #link("reference/r/design_groups.html")[design_groups].
-
 == Repeated rows
 
 When a design has far fewer distinct rows than rows, the kernels can compute once per distinct row, with results identical bit for bit. This pays on combinations of designs, such as `D1 - D0`; designs built from a formula cost so little per row that they rarely need it:
@@ -272,7 +330,7 @@ options(xtx.dedup = "auto")  # "auto", TRUE or FALSE
 ```
 ]
 
-See #link("recipes/algebra.html#repeated-rows")[Repeated rows].
+See #link("recipes/algebra.html#repeated-rows")[Repeated rows]. Python has no such option; `XtX.design_row_groups(D)` returns the groups of identical rows (`codes`, `first` and `counts`, 0-based), found by the same core kernel, to compute once per distinct row and expand with `result[g.codes]`.
 
 == Out of core
 
