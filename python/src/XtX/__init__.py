@@ -17,10 +17,13 @@ from ._design import (
     quadratic_diagonal,
     threads,
 )
+from ._groups import Groups, design_groups
 
 __all__ = [
     "Design",
+    "Groups",
     "design_finite",
+    "design_groups",
     "design_matrix",
     "design_moments",
     "design_statistic",
