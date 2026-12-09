@@ -180,7 +180,8 @@ xtx_sql_request <- function(D, op, req) {
 ## expression per column of B; joins, the joins they read, or ""). Each term
 ## adds N_t times the row of C_t B_t of the row's combined level: read off
 ## a list of values by its index (the code of a variable: an ENUM by its
-## position in the type, a logical as 1 or 2), or, when a factor of the term has no such code (text), from a table joined on the
+## position in the type, a logical as 1 or 2), or, when a factor of the term
+## has no such code (text), from a table joined on the
 ## keys, one join per set of factors shared by the terms that have them.
 ## The keys and numeric variables are those of the base query
 ## (xtx_sql_base()), written in place. The caller selects the expressions
@@ -214,6 +215,7 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
           lapply(seq_along(st), function(k) if (has[k]) { C <- st[[k]]$C; storage.mode(C) <- "double"; C }),
           lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$cols)),
           B, isTRUE(select))
+}
 
 ## ---- y0cf: column sums with totals and missing-value terms; compressed patterns ----
 

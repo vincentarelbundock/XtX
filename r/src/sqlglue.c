@@ -365,6 +365,7 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP kwp, SEXP levels, SEXP is_enum, SEXP dict, S
     }
     UNPROTECT(1);
     return out;
+}
 
 /* ---- y0cf ---- */
 
