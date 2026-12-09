@@ -122,7 +122,7 @@ b <- as(D, "CsparseMatrix")
 identical(a, b)
 ```
 
-`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses a factor interaction and checks that all four methods produce the same dimensions and entries.
+`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the model with factors of the #link("../performance.html#models")[Performance] page (119 columns) and checks that all four methods produce the same dimensions and entries. On this model, `Matrix` and `MatrixModels` build the sparse matrix faster than `xtx`, whose advantage is in computing without any matrix.
 
 #bench("sparse")
 

@@ -9,7 +9,7 @@ fast_sparse <- function(formula, data) {
     as(D, "CsparseMatrix")
 }
 
-sfo <- y ~ x + f1 * f2
+sfo <- fo
 reference <- fast_sparse(sfo, big)
 same_entries <- function(x) {
     identical(dim(x), dim(reference)) && Matrix::nnzero(x - reference) == 0
