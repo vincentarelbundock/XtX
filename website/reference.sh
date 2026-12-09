@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Convert the Rd files of xtx to Typst reference pages for the website:
-# man/*.Rd into website/reference/. (website/reference-fit/, the pages of
+# r/man/*.Rd into website/reference/. (website/reference-fit/, the pages of
 # xtx.fit, is no longer built or regenerated.) rd2qmd writes plain Typst;
 # this adds what a calepin site page needs: the runtime import,
 # <website-metadata> with a short sidebar title, and a hidden chunk that
@@ -33,4 +33,4 @@ convert() {
     done
 }
 
-convert man website/reference 'library(xtx)'
+convert r/man website/reference 'library(xtx)'

@@ -129,7 +129,9 @@ build_lib <- function(ref) {
     status <- system(sprintf("git -C %s archive %s | tar -x -C %s", shQuote(repo), sha, shQuote(src)))
     if (status != 0) stop("git archive failed for ", ref)
     log <- file.path(lib, "..", paste0(basename(lib), ".install.log"))
-    status <- system2("R", c("CMD", "INSTALL", "--no-test-load", "-l", shQuote(lib), shQuote(src)),
+    # the package is in r/ since the monorepo layout, at the root before
+    pkg <- if (file.exists(file.path(src, "r", "DESCRIPTION"))) file.path(src, "r") else src
+    status <- system2("R", c("CMD", "INSTALL", "--no-test-load", "-l", shQuote(lib), shQuote(pkg)),
                       stdout = log, stderr = log)
     if (status != 0) {
         unlink(lib, recursive = TRUE)

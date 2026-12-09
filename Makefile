@@ -1,7 +1,7 @@
 .PHONY: install install-fit reference website serve bench bench-ols bench-quick
 
 install: ## Install the package
-	R CMD INSTALL .
+	R CMD INSTALL r
 
 # The website covers xtx only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources
@@ -13,7 +13,7 @@ XTX_FIT_DIR ?= ../xtx.fit
 install-fit: ## Install xtx.fit from XTX_FIT_DIR (after xtx)
 	R CMD INSTALL $(XTX_FIT_DIR)
 
-reference: ## Convert man/*.Rd of xtx to website/reference/*.typ
+reference: ## Convert r/man/*.Rd of xtx to website/reference/*.typ
 	./website/reference.sh
 
 # Benchmarks never run when the site builds: the pages read saved results.
