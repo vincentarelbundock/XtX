@@ -578,4 +578,222 @@ static inline double xtx_core_ld_value(long double s)
 void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out);
 /* end jbye */
 
+/* begin 3x7y */
+/* ------------------------------------------------------------------------
+   Remote assembly (assemble.c): X'X, X'y and sums of columns by group of a
+   design whose rows stay in a database.  The database returns, for each
+   pair of terms, the sums of the products of the terms' numeric columns by
+   cell of the combined levels of their factors (a scan: GROUP BY over the
+   factors' codes), the cells as integer codes and the sums; the same
+   moments the kernels above accumulate from rows.  The host builds the
+   terms (no rows), passes the cells, and gets the products.
+
+   A term is an sterm made with the builders above (xtx_core_term_begin(),
+   _factor(), _numeric(), _end(), _intercept()) with no data (code and
+   numeric pointers NULL); its numeric products are numbered u = 0 ..
+   ns - 1 as in the moments (the first numeric component varying fastest).
+   When the host does not have a factor's contrasts one by one (nothing
+   but the term's contrast matrix), the term is "general": its factors are
+   given with their levels only (nrc; fnc = 1, cm = NULL), it has no
+   numeric component (ns = 1: one term per numeric product u), and the
+   design's C[t] holds its contrast matrix, L x count, L the product of its
+   factors' levels (the first factor fastest), in the columns off ..
+   off + count - 1 of the design (zero where the term has none).
+   ------------------------------------------------------------------------ */
+typedef struct {
+    int p;                  /* columns of the design */
+    int nt;                 /* terms */
+    int nvar;               /* variables: the length of the cells' code arrays */
+    sterm *t;               /* the terms, in the order of their columns */
+    const double *const *C; /* per term: NULL, or the contrast matrix of a general term; NULL for none */
+    double cap;             /* the most doubles of a dense table of cells (0: 2^23) */
+    xtx_len ndense, ndirect; /* out: the tables built, and the sums of cells added one by one */
+} xtx_rdesign;
+
+/* The cells of one sum: n cells with the 1-based levels of the variables
+   (code[v], an array of n ints, or NULL when the cells do not carry
+   variable v; a level outside 1 .. L, or missing (INT_MIN), leaves the cell
+   out) and the sum of each (m).  Gram: the sums of N_u(t1) N_v(t2) w, for
+   the numeric products u of term t1 and v of term t2.  X'y: of N_u(t1) w y_k
+   (t2, u2 unused).  Sums by group: of N_u(t1) w, in group grp[i] of cell i
+   (0-based), k unused.  Cells repeating a level of the others (a cell
+   split by a variable the sum does not depend on) are added. */
+typedef struct {
+    int t1, u1, t2, u2, k;
+    xtx_len n;
+    const int *const *code;
+    const int *grp;
+    const double *m;
+} xtx_ritem;
+
+/* G (p x p) = X'WX from the sums of the pairs of terms; G is written. Per
+   pair of terms, the sums go into a dense table [L_s, Lx, ns, nt] (the
+   moments' layout) and are contracted by the kernels above when the table
+   has at most cap doubles and both terms have their contrasts; else each
+   cell is added to the block (its sum times the contrast entries of its
+   level on each side), so that the memory follows the cells and not the
+   product of the levels. */
+void xtx_core_remote_gram(xtx_rdesign *D, int ni, const xtx_ritem *it, double *G);
+/* out (p x K) = X'WY from the sums of the terms by cell (K responses; item k). */
+void xtx_core_remote_xty(xtx_rdesign *D, int K, int ni, const xtx_ritem *it, double *out);
+/* out (G x p) = the sums of the design's columns within G groups. */
+void xtx_core_remote_gsum(xtx_rdesign *D, int G, int ni, const xtx_ritem *it, double *out);
+/* The rules for missing values (what an SQL scan cannot say): set to `na`
+   the rows and columns of X'X, the rows of X'y and the rows and columns of
+   Y'Y of the columns nacol (0-based, nna of them); the columns of X'y and
+   Y'Y of the responses with ymiss[k] != 0; and everything when naw (a
+   missing weight).  Any of xtx, xty, yty may be NULL. */
+void xtx_core_remote_na(int p, int K, const int *nacol, int nna, const int *ymiss, int naw,
+			double na, double *xtx, double *xty, double *yty);
+/* The same for sums by group (G x p): the columns nacol in the groups
+   gna[g] != 0 (every group when gna is NULL); everything when naw. */
+void xtx_core_remote_na_gsum(int G, int p, const int *nacol, int nna, const int *gna, int naw,
+			     double na, double *out);
+
+/* Pieces of the kernels above that the assembly reuses. */
+void xtx_core_gram_contract(const sctx *S, const double *const *acc, double *G);
+void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double *M,
+			 int nx, const int *xpos, double *G, int p);
+int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
+void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
+/* end 3x7y */
+
+/* begin m6nd */
+/* SQL generator of remote designs (sql.c; DuckDB dialect).  From a
+   description of a design (variables, the factors S and numeric columns M of
+   each part of each term, the source SELECT and the row filter) and a request
+   (moments, column sums), it writes the base statement and the scan
+   statements, merging the sums under a cap of cells, and says where each
+   sum is in the results.  No host types: strings are NUL-terminated UTF-8,
+   arrays are plain C arrays.  The objects are malloc'ed (they outlive a call
+   into the core) and freed by their *_free(); what a function returns as
+   `char *` is xtx_alloc()ed (valid until the host's call ends), what an
+   accessor returns as `const char *` points into the object.  Builder
+   functions return 0 (NULL) when memory runs out and never call xtx_error().
+   Numeric expressions and the row filter are SQL strings translated by the
+   host; levels, contrasts and the assembly of the results are not here. */
+
+/* The identifiers DuckDB's R driver quotes: a name that is not a plain word
+   ([A-Za-z_][A-Za-z0-9_]*) or that is a keyword (case-insensitive).  A set
+   of keywords from the host (duckdb_keywords()), or NULL for the list
+   compiled in (DuckDB 1.x, every category). */
+typedef struct xtx_sql_kw xtx_sql_kw;
+xtx_sql_kw *xtx_sql_kw_new(int n, const char *const *words);
+void xtx_sql_kw_free(xtx_sql_kw *kw);
+/* name, quoted if need be (a copy). */
+char *xtx_sql_quote(const xtx_sql_kw *kw, const char *name);
+
+/* Kinds of variable and types of their source column. */
+enum { XTX_SQL_FACTOR = 1, XTX_SQL_LOGICAL = 2, XTX_SQL_NUMERIC = 3 };
+enum { XTX_SQL_COL_OTHER = 0, XTX_SQL_COL_LOGICAL = 1, XTX_SQL_COL_TEXT = 2 /* character or ENUM */ };
+
+/* The description.  `kw` is borrowed (NULL: compiled in); `n`: the number of
+   rows used (for the trial of compressed products; 0 if unknown). */
+typedef struct xtx_sql xtx_sql;
+xtx_sql *xtx_sql_new(const xtx_sql_kw *kw, const char *select, const char *filter, double n);
+void xtx_sql_free(xtx_sql *g);
+/* A variable (ids 1, 2, ... in the order added).  A factor or logical one has
+   its source column `col` (raw name), the type `coltype` of that column and
+   its number of levels; a numeric one nsql expressions over the source
+   `s`, one per column.  Returns the id, 0 on failure. */
+int xtx_sql_add_var(xtx_sql *g, int kind, const char *col, int coltype, int nlevels,
+		    int nsql, const char *const *sql);
+/* A part of a term (parts are 1, 2, ... in order added): its factor
+   variables S (ids), its numeric columns M (names in the base statement,
+   e.g. __xtx_v3), the strides of S (optional, NULL) and its number of
+   design columns (0: the part has none and is left out of every sum).
+   Returns the part number, 0 on failure. */
+int xtx_sql_add_part(xtx_sql *g, int nS, const int *S, int nM, const char *const *M,
+		     const double *strides, int ncols);
+int xtx_sql_nvars(const xtx_sql *g);
+int xtx_sql_nparts(const xtx_sql *g);
+
+/* Names in the base statement: the column of variable j, or of column u (from
+   1) of a variable with k numeric columns, is __xtx_v<j> or __xtx_v<j>_<u>. */
+char *xtx_sql_vname(int j, int k, int u);
+/* The key of factor or logical variable j as SQL over the source `s`. */
+char *xtx_sql_key(const xtx_sql *g, int j);
+/* The base statement: for each row used the keys __xtx_c<j> and the numeric
+   columns of the variables, after the `extra` named expressions over the
+   source (doubles, except those with asis[i] != 0). */
+char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
+		   const char *const *exprs, const int *asis);
+/* SUM operand: the product of the columns M (sorted by bytes), the
+   responses y and the weights __xtx_w; CAST(1 AS DOUBLE) when empty. */
+char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, int w);
+/* 1 where expression e is NULL or NaN, else 0, as SQL. */
+char *xtx_sql_missing(const char *e);
+
+/* A scan: many sums of the rows of a base statement at once, each an item
+   (set U of factor variables, expression), in few statements.  Statement k
+   (0-based) returns the cells (key columns __xtx_c<j>, after the `by`
+   columns) and the sums __xtx_m1, __xtx_m2, ... .  With several sets in a
+   statement, a column __xtx_gs (GROUPING() as an integer) tells them apart:
+   the rows of set o (1-based within the statement) are those with
+   __xtx_gs = mask[o - 1].  The item (ids from 1) is the column col (1-based:
+   __xtx_m<col>) of the rows of set `owner` of its statement; the caller adds
+   the rows of a set that is within a larger one. */
+typedef struct xtx_sqlscan xtx_sqlscan;
+/* `cells[j - 1]`: levels of variable j (at least 1).  `by`: base columns that
+   split every sum.  `limit`: for the trial of compressed products (cap on
+   the cells, or < 0 for none; with the rows `n`, 0 if unknown). */
+xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int nby,
+			     const char *const *by, double limit, double n);
+void xtx_sqlscan_free(xtx_sqlscan *sc);
+/* Add an item: the sum of `expr` (agg != 0) or the aggregate `expr`, within
+   the cells of the variables U.  Returns its id, 0 on failure. */
+int xtx_sqlscan_add(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int agg);
+/* Plan the statements (once; adding an item replans).  Returns their
+   number, -1 on failure. */
+int xtx_sqlscan_plan(xtx_sqlscan *sc);
+const char *xtx_sqlscan_sql(xtx_sqlscan *sc, int k);
+/* Number of sets of statement k and their GROUPING() masks (0, NULL: no
+   __xtx_gs). */
+int xtx_sqlscan_nmask(xtx_sqlscan *sc, int k);
+const int *xtx_sqlscan_mask(xtx_sqlscan *sc, int k);
+/* Statement (0-based), column and owner set (1-based) of item id. */
+void xtx_sqlscan_item(xtx_sqlscan *sc, int id, int *stmt, int *col, int *owner);
+/* The base statement and the columns that split the sums. */
+const char *xtx_sqlscan_base(const xtx_sqlscan *sc);
+int xtx_sqlscan_nitems(const xtx_sqlscan *sc);
+/* The factor variables of the item's set (sorted); returns their number. */
+int xtx_sqlscan_set(const xtx_sqlscan *sc, int id, const int **U);
+
+/* Requests: the scan of a product of the design (parts as described,
+   no missing-value terms: na = "omit").  The items carry a role the client
+   reads them by: with (a, b) the parts s, t (1-based) of a Gram block, the
+   part t and response k of X'y, the responses k, l of Y'Y (k >= l), the
+   response k. */
+enum { XTX_SQL_ROLE_N = 1,    /* rows */
+       XTX_SQL_ROLE_SW,       /* sum of the weights (cells: of the cell) */
+       XTX_SQL_ROLE_NAW,      /* missing weights */
+       XTX_SQL_ROLE_NAY,      /* missing responses: a = k */
+       XTX_SQL_ROLE_SY,       /* sum of the first response (sum_y) */
+       XTX_SQL_ROLE_CY,       /* compressed: sum of the weighted response, a = k */
+       XTX_SQL_ROLE_GRAM,     /* a = s, b = t, s <= t */
+       XTX_SQL_ROLE_XTY,      /* a = t, b = k */
+       XTX_SQL_ROLE_YTY,      /* a = k, b = l */
+       XTX_SQL_ROLE_TERM };   /* column sums of part a (a = 0: compressed, sum of the weights) */
+typedef struct {
+    int nys;                  /* responses: SQL over the source, columns __xtx_y<k> */
+    const char *const *ys;
+    const char *w, *wy;       /* weights, response weights (NULL: none) */
+    int gram, sum_y;
+    double cap;               /* compressed products: cap on the cells (< 0: not) */
+} xtx_sql_moments_req;
+xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q);
+/* Column sums within the values of `group` (SQL over the source; NULL: none),
+   weights `w` (NULL: none), compressed with `cap` (< 0: not). */
+xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const char *w, double cap);
+/* Role, a and b of item id of a scan made by a request (0 if none). */
+void xtx_sqlscan_role(const xtx_sqlscan *sc, int id, int *role, int *a, int *b);
+/* For a compressed request: the factors S and numeric columns `by` that
+   make the cells (those of the parts that have columns). */
+int xtx_sql_cells(const xtx_sql *g, int *nS, const int **S, int *nby, const char *const **by);
+/* end m6nd */
+
+/* begin c190 */
+/* (Python remote designs, if they need core declarations) */
+/* end c190 */
+
 #endif

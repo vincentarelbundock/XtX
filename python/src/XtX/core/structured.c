@@ -1128,11 +1128,36 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
 		    }
 	    }
     }
-    memset(Gout, 0, sizeof(double) * (size_t) S->p * S->p);
-    q = 0;
+    xtx_core_gram_contract(S, (const double *const *) acc, Gout);
+}
+
+/* The contraction half of xtx_core_struct_gram(): G (p x p) from the
+   moments acc[q] of the pairs of terms (s <= t, in order t = 0.., s =
+   0..t) in the layout above.  The remote assembly (assemble.c) has the
+   same moments from the sums of a scan. */
+void xtx_core_gram_contract(const sctx *S, const double *const *acc, double *G)
+{
+    memset(G, 0, sizeof(double) * (size_t) S->p * S->p);
+    int q = 0;
     for (int t = 0; t < S->nt; t++)
-	for (int s = 0; s <= t; s++, q++)
-	    gram_block(&S->t[s], &S->t[t], s == t, acc[q], GP.nx[q], GP.xpos[q], Gout, S->p);
+	for (int s = 0; s <= t; s++, q++) {
+	    int nx = 0, xpos[SMAXC], xstr[SMAXC];
+	    if (s < t) extra_factors(&S->t[s], &S->t[t], &nx, xpos, xstr);
+	    gram_block(&S->t[s], &S->t[t], s == t, acc[q], nx, xpos, G, S->p);
+	}
+}
+
+/* One block of the contraction, for the host assembling moments itself:
+   gram_block() and extra_factors() (see there). */
+void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double *M,
+			 int nx, const int *xpos, double *G, int p)
+{
+    gram_block(A, B, same, M, nx, xpos, G, p);
+}
+
+int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride)
+{
+    return extra_factors(A, B, nx, pos, stride);
 }
 
 /* Terms that X'Y reads in place: the intercept and a single numeric

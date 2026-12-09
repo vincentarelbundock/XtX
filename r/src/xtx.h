@@ -90,4 +90,21 @@ SEXP xtx_levels_unused(SEXP, SEXP);
 SEXP xtx_omp_max_threads(void);
 /* error unless the integer vector codes is in 1..G (no NA), fe.c */
 void xtx_check_codes(SEXP codes, int G);
+/* 3x7y */
+SEXP xtx_remote_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_remote_xty(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_remote_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
+/* m6nd */
+SEXP xtx_c_sql_kw(SEXP);
+SEXP xtx_c_sql_quote(SEXP, SEXP);
+SEXP xtx_c_sql_key1(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_missing(SEXP);
+SEXP xtx_c_sql_prod(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_request(SEXP, SEXP, SEXP, SEXP);
+
 #endif

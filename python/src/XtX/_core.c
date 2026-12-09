@@ -1797,6 +1797,825 @@ static PyObject *py_in_range(PyObject *self, PyObject *args)
     return PyBool_FromLong(ok && !(mx > hi) && !(mn < lo));
 }
 
+/* ------------------------------------------------------------------------
+   Remote designs (Kata c190): the SQL generator (core/sql.c) and the
+   assembly of products from the sums a database returns (core/assemble.c).
+   Everything the core reads is copied out of Python objects first into
+   plain C arrays (kept in a pool freed on every path), so that the calls
+   into the core run without the GIL and no Python object is touched
+   inside them.  The generator's objects are malloc'ed: they are freed
+   after the call, also when the core raised (xtx_error()).
+   ------------------------------------------------------------------------ */
+
+typedef struct { void **p; size_t n, cap; } pool;
+
+static void *pool_alloc(pool *P, size_t bytes)
+{
+    void *q;
+    if (P->n == P->cap) {
+	size_t cap = P->cap ? 2 * P->cap : 64;
+	void **np = (void **) realloc(P->p, cap * sizeof(void *));
+	if (!np) { PyErr_NoMemory(); return NULL; }
+	P->p = np;
+	P->cap = cap;
+    }
+    q = calloc(bytes ? bytes : 1, 1);
+    if (!q) { PyErr_NoMemory(); return NULL; }
+    P->p[P->n++] = q;
+    return q;
+}
+
+static void pool_free(pool *P)
+{
+    while (P->n) free(P->p[--P->n]);
+    free(P->p);
+    P->p = NULL;
+    P->cap = 0;
+}
+
+/* A list or tuple as a fast sequence, kept alive in `keepl` (borrowed from it). */
+static PyObject *seq_of(PyObject *o, PyObject *keepl, const char *what)
+{
+    PyObject *s = PySequence_Fast(o, what);
+    if (!s) return NULL;
+    if (PyList_Append(keepl, s) < 0) { Py_DECREF(s); return NULL; }
+    Py_DECREF(s);
+    return s;
+}
+
+static const char *str_of(PyObject *o)
+{
+    if (!PyUnicode_Check(o)) { PyErr_SetString(PyExc_TypeError, "expected a string"); return NULL; }
+    return PyUnicode_AsUTF8(o);
+}
+
+/* A sequence of strings as an array of C strings (borrowed). */
+static const char **strings_of(pool *P, PyObject *keepl, PyObject *o, Py_ssize_t *n)
+{
+    PyObject *s = seq_of(o, keepl, "expected a sequence of strings");
+    if (!s) return NULL;
+    *n = PySequence_Fast_GET_SIZE(s);
+    const char **out = (const char **) pool_alloc(P, (size_t) *n * sizeof(char *));
+    if (!out) return NULL;
+    for (Py_ssize_t i = 0; i < *n; i++)
+	if (!(out[i] = str_of(PySequence_Fast_GET_ITEM(s, i)))) return NULL;
+    return out;
+}
+
+static int *ints_of(pool *P, PyObject *keepl, PyObject *o, Py_ssize_t *n)
+{
+    PyObject *s = seq_of(o, keepl, "expected a sequence of integers");
+    if (!s) return NULL;
+    *n = PySequence_Fast_GET_SIZE(s);
+    int *out = (int *) pool_alloc(P, (size_t) *n * sizeof(int));
+    if (!out) return NULL;
+    for (Py_ssize_t i = 0; i < *n; i++) {
+	long v = PyLong_AsLong(PySequence_Fast_GET_ITEM(s, i));
+	if (v == -1 && PyErr_Occurred()) return NULL;
+	out[i] = (int) v;
+    }
+    return out;
+}
+
+static double *doubles_of(pool *P, PyObject *keepl, PyObject *o, Py_ssize_t *n)
+{
+    PyObject *s = seq_of(o, keepl, "expected a sequence of numbers");
+    if (!s) return NULL;
+    *n = PySequence_Fast_GET_SIZE(s);
+    double *out = (double *) pool_alloc(P, (size_t) *n * sizeof(double));
+    if (!out) return NULL;
+    for (Py_ssize_t i = 0; i < *n; i++) {
+	out[i] = PyFloat_AsDouble(PySequence_Fast_GET_ITEM(s, i));
+	if (out[i] == -1.0 && PyErr_Occurred()) return NULL;
+    }
+    return out;
+}
+
+/* The keywords: None (the list compiled into the core) or a list of words. */
+typedef struct { int given, n; const char **w; xtx_sql_kw *kw; } kwset;
+
+static int kwset_parse(kwset *K, pool *P, PyObject *keepl, PyObject *o)
+{
+    Py_ssize_t n;
+    K->given = o != Py_None;
+    K->kw = NULL;
+    K->n = 0;
+    K->w = NULL;
+    if (!K->given) return 0;
+    K->w = strings_of(P, keepl, o, &n);
+    if (!K->w) return -1;
+    K->n = (int) n;
+    return 0;
+}
+
+/* (in the job) */
+static int kwset_make(kwset *K)
+{
+    if (!K->given) return 1;
+    K->kw = xtx_sql_kw_new(K->n, K->w);
+    return K->kw != NULL;
+}
+
+typedef struct { kwset *K; int n; const char *const *x; char **out; int ok; } quote_job;
+static void do_quote(void *v)
+{
+    quote_job *a = v;
+    if (!kwset_make(a->K)) return;
+    for (int i = 0; i < a->n; i++) {
+	char *q = xtx_sql_quote(a->K->kw, a->x[i]);
+	if (!q) return;
+	a->out[i] = strdup(q);
+	if (!a->out[i]) return;
+    }
+    a->ok = 1;
+}
+
+static PyObject *strings_to_list(char **s, int n)
+{
+    PyObject *out = PyList_New(n);
+    if (!out) return NULL;
+    for (int i = 0; i < n; i++) {
+	PyObject *u = PyUnicode_FromString(s[i]);
+	if (!u) { Py_DECREF(out); return NULL; }
+	PyList_SET_ITEM(out, i, u);
+    }
+    return out;
+}
+
+static void free_strings(char **s, int n)
+{
+    if (!s) return;
+    for (int i = 0; i < n; i++) free(s[i]);
+    free(s);
+}
+
+/* sql_quote(keywords, names): the names as DuckDB's driver quotes identifiers. */
+static PyObject *py_sql_quote(PyObject *self, PyObject *args)
+{
+    PyObject *kw_o, *names_o, *keepl = PyList_New(0), *out = NULL;
+    pool P = {0};
+    kwset K = {0};
+    quote_job job = {0};
+    Py_ssize_t n;
+    char **res = NULL;
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OO", &kw_o, &names_o)) goto done;
+    if (kwset_parse(&K, &P, keepl, kw_o) < 0) goto done;
+    job.x = strings_of(&P, keepl, names_o, &n);
+    if (!job.x) goto done;
+    res = (char **) calloc(n > 0 ? (size_t) n : 1, sizeof(char *));
+    if (!res) { PyErr_NoMemory(); goto done; }
+    job.K = &K;
+    job.n = (int) n;
+    job.out = res;
+    if (run_core(do_quote, &job) < 0) goto done;
+    if (!job.ok) { PyErr_NoMemory(); goto done; }
+    out = strings_to_list(res, (int) n);
+done:
+    if (K.kw) xtx_sql_kw_free(K.kw);
+    free_strings(res, (int) n);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
+typedef struct { int n; const int *j, *k, *u; char **out; int ok; } vname_job;
+static void do_vnames(void *v)
+{
+    vname_job *a = v;
+    for (int i = 0; i < a->n; i++) {
+	char *s = xtx_sql_vname(a->j[i], a->k[i], a->u[i]);
+	if (!s) return;
+	a->out[i] = strdup(s);
+	if (!a->out[i]) return;
+    }
+    a->ok = 1;
+}
+
+/* sql_vnames(j, k, u): the names in the base statement of the numeric
+   columns u (from 1) of variables j with k columns each. */
+static PyObject *py_sql_vnames(PyObject *self, PyObject *args)
+{
+    PyObject *j_o, *k_o, *u_o, *keepl = PyList_New(0), *out = NULL;
+    pool P = {0};
+    Py_ssize_t n, n2, n3;
+    char **res = NULL;
+    vname_job job = {0};
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OOO", &j_o, &k_o, &u_o)) goto done;
+    job.j = ints_of(&P, keepl, j_o, &n);
+    job.k = job.j ? ints_of(&P, keepl, k_o, &n2) : NULL;
+    job.u = job.k ? ints_of(&P, keepl, u_o, &n3) : NULL;
+    if (!job.u) goto done;
+    if (n != n2 || n != n3) { PyErr_SetString(PyExc_ValueError, "j, k and u must have one length"); goto done; }
+    res = (char **) calloc(n > 0 ? (size_t) n : 1, sizeof(char *));
+    if (!res) { PyErr_NoMemory(); goto done; }
+    job.n = (int) n;
+    job.out = res;
+    if (run_core(do_vnames, &job) < 0) goto done;
+    if (!job.ok) { PyErr_NoMemory(); goto done; }
+    out = strings_to_list(res, (int) n);
+done:
+    free_strings(res, (int) n);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
+/* The description of a design for the generator, as plain arrays:
+   (select, filter, n, kinds, cols, coltypes, nlevels, sql, S, M, strides,
+   ncols): per variable its kind, source column (None for a numeric
+   variable), type of the column, number of levels and SQL expressions;
+   per part its factors S (variable ids), numeric columns M, strides and
+   number of design columns. */
+typedef struct {
+    const char *select, *filter;
+    double n;
+    int nvar, npart;
+    int *kind, *coltype, *nlev, *nsql, *pnS, *pnM, *pcols;
+    const char **col;
+    const char ***sql;
+    int **pS;
+    const char ***pM;
+    double **pstr;
+    int *pnstr;
+} sqldesc;
+
+static int sqldesc_parse(sqldesc *d, pool *P, PyObject *keepl, PyObject *o)
+{
+    PyObject *a = seq_of(o, keepl, "invalid design description");
+    if (!a) return -1;
+    if (PySequence_Fast_GET_SIZE(a) != 12) { PyErr_SetString(PyExc_ValueError, "invalid design description"); return -1; }
+#define ITEM(i) PySequence_Fast_GET_ITEM(a, i)
+    if (!(d->select = str_of(ITEM(0))) || !(d->filter = str_of(ITEM(1)))) return -1;
+    d->n = PyFloat_AsDouble(ITEM(2));
+    if (d->n == -1.0 && PyErr_Occurred()) return -1;
+    Py_ssize_t nv, t;
+    int *kind = ints_of(P, keepl, ITEM(3), &nv);
+    if (!kind) return -1;
+    PyObject *cols = seq_of(ITEM(4), keepl, "invalid columns");
+    int *coltype = cols ? ints_of(P, keepl, ITEM(5), &t) : NULL;
+    int *nlev = coltype ? ints_of(P, keepl, ITEM(6), &t) : NULL;
+    PyObject *vsql = nlev ? seq_of(ITEM(7), keepl, "invalid expressions") : NULL;
+    if (!vsql) return -1;
+    if (PySequence_Fast_GET_SIZE(cols) != nv || PySequence_Fast_GET_SIZE(vsql) != nv) {
+	PyErr_SetString(PyExc_ValueError, "invalid design description");
+	return -1;
+    }
+    d->nvar = (int) nv;
+    d->kind = kind;
+    d->coltype = coltype;
+    d->nlev = nlev;
+    d->col = (const char **) pool_alloc(P, (size_t) nv * sizeof(char *));
+    d->nsql = (int *) pool_alloc(P, (size_t) nv * sizeof(int));
+    d->sql = (const char ***) pool_alloc(P, (size_t) nv * sizeof(char **));
+    if (!d->col || !d->nsql || !d->sql) return -1;
+    for (Py_ssize_t i = 0; i < nv; i++) {
+	PyObject *c = PySequence_Fast_GET_ITEM(cols, i), *e = PySequence_Fast_GET_ITEM(vsql, i);
+	Py_ssize_t ne = 0;
+	d->col[i] = c == Py_None ? NULL : str_of(c);
+	if (c != Py_None && !d->col[i]) return -1;
+	d->sql[i] = e == Py_None ? NULL : strings_of(P, keepl, e, &ne);
+	if (e != Py_None && !d->sql[i]) return -1;
+	d->nsql[i] = (int) ne;
+    }
+    PyObject *pS = seq_of(ITEM(8), keepl, "invalid parts"), *pM = pS ? seq_of(ITEM(9), keepl, "invalid parts") : NULL,
+	     *pst = pM ? seq_of(ITEM(10), keepl, "invalid parts") : NULL;
+    if (!pst) return -1;
+    int *pcols = ints_of(P, keepl, ITEM(11), &t);
+    if (!pcols) return -1;
+    Py_ssize_t np = PySequence_Fast_GET_SIZE(pS);
+    if (PySequence_Fast_GET_SIZE(pM) != np || PySequence_Fast_GET_SIZE(pst) != np || t != np) {
+	PyErr_SetString(PyExc_ValueError, "invalid design description");
+	return -1;
+    }
+    d->npart = (int) np;
+    d->pcols = pcols;
+    d->pnS = (int *) pool_alloc(P, (size_t) np * sizeof(int));
+    d->pnM = (int *) pool_alloc(P, (size_t) np * sizeof(int));
+    d->pnstr = (int *) pool_alloc(P, (size_t) np * sizeof(int));
+    d->pS = (int **) pool_alloc(P, (size_t) np * sizeof(int *));
+    d->pM = (const char ***) pool_alloc(P, (size_t) np * sizeof(char **));
+    d->pstr = (double **) pool_alloc(P, (size_t) np * sizeof(double *));
+    if (!d->pnS || !d->pnM || !d->pnstr || !d->pS || !d->pM || !d->pstr) return -1;
+    for (Py_ssize_t i = 0; i < np; i++) {
+	Py_ssize_t m;
+	d->pS[i] = ints_of(P, keepl, PySequence_Fast_GET_ITEM(pS, i), &m);
+	if (!d->pS[i]) return -1;
+	d->pnS[i] = (int) m;
+	d->pM[i] = strings_of(P, keepl, PySequence_Fast_GET_ITEM(pM, i), &m);
+	if (!d->pM[i]) return -1;
+	d->pnM[i] = (int) m;
+	d->pstr[i] = doubles_of(P, keepl, PySequence_Fast_GET_ITEM(pst, i), &m);
+	if (!d->pstr[i]) return -1;
+	d->pnstr[i] = (int) m;
+    }
+#undef ITEM
+    return 0;
+}
+
+/* The generator from a description (in the job: it malloc()s, and xtx_error() may be raised later); NULL on failure. */
+static xtx_sql *sqldesc_make(const sqldesc *d, const xtx_sql_kw *kw)
+{
+    xtx_sql *g = xtx_sql_new(kw, d->select, d->filter, d->n);
+    if (!g) return NULL;
+    for (int i = 0; i < d->nvar; i++)
+	if (!xtx_sql_add_var(g, d->kind[i], d->col[i], d->coltype[i], d->nlev[i], d->nsql[i], d->sql[i])) {
+	    xtx_sql_free(g);
+	    return NULL;
+	}
+    for (int i = 0; i < d->npart; i++)
+	if (!xtx_sql_add_part(g, d->pnS[i], d->pS[i], d->pnM[i], d->pM[i], d->pnstr[i] ? d->pstr[i] : NULL, d->pcols[i])) {
+	    xtx_sql_free(g);
+	    return NULL;
+	}
+    return g;
+}
+
+typedef struct {
+    const sqldesc *d;
+    kwset *K;
+    int moments;
+    xtx_sql_moments_req q;
+    const char *group, *w;
+    double cap;
+    /* out: freed by the caller, whatever happened */
+    xtx_sql *g;
+    xtx_sqlscan *sc;
+    int nst, ok;
+} sql_job;
+
+static void do_sql_request(void *v)
+{
+    sql_job *a = v;
+    if (!kwset_make(a->K)) return;
+    a->g = sqldesc_make(a->d, a->K->kw);
+    if (!a->g) return;
+    a->sc = a->moments ? xtx_sql_moments_scan(a->g, &a->q) : xtx_sql_colsums_scan(a->g, a->group, a->w, a->cap);
+    if (!a->sc) return;
+    a->nst = xtx_sqlscan_plan(a->sc);
+    a->ok = a->nst >= 0;
+}
+
+static PyObject *int_list(const int *x, int n)
+{
+    PyObject *out = PyList_New(n);
+    if (!out) return NULL;
+    for (int i = 0; i < n; i++) {
+	PyObject *v = PyLong_FromLong(x[i]);
+	if (!v) { Py_DECREF(out); return NULL; }
+	PyList_SET_ITEM(out, i, v);
+    }
+    return out;
+}
+
+/* The plan of a planned scan as Python objects:
+   (base, [sql per statement], [masks per statement], [(stmt, col, owner) per
+   item], [(role, a, b) per item], [the factor variables of each item's set]). */
+static PyObject *scan_plan(xtx_sqlscan *sc, int nst)
+{
+    int ni = xtx_sqlscan_nitems(sc);
+    PyObject *sql = PyList_New(nst), *masks = PyList_New(nst), *items = PyList_New(ni), *roles = PyList_New(ni),
+	     *sets = PyList_New(ni), *out = NULL;
+    if (!sql || !masks || !items || !roles || !sets) goto done;
+    for (int k = 0; k < nst; k++) {
+	PyObject *s = PyUnicode_FromString(xtx_sqlscan_sql(sc, k));
+	PyObject *m = s ? int_list(xtx_sqlscan_mask(sc, k), xtx_sqlscan_nmask(sc, k)) : NULL;
+	if (!m) { Py_XDECREF(s); goto done; }
+	PyList_SET_ITEM(sql, k, s);
+	PyList_SET_ITEM(masks, k, m);
+    }
+    for (int i = 0; i < ni; i++) {
+	int stmt, col, owner, role, ra, rb;
+	const int *U;
+	xtx_sqlscan_item(sc, i + 1, &stmt, &col, &owner);
+	xtx_sqlscan_role(sc, i + 1, &role, &ra, &rb);
+	int m = xtx_sqlscan_set(sc, i + 1, &U);
+	PyObject *it = Py_BuildValue("(iii)", stmt, col, owner), *ro = it ? Py_BuildValue("(iii)", role, ra, rb) : NULL,
+		 *st = ro ? int_list(U, m) : NULL;
+	if (!st) { Py_XDECREF(it); Py_XDECREF(ro); goto done; }
+	PyList_SET_ITEM(items, i, it);
+	PyList_SET_ITEM(roles, i, ro);
+	PyList_SET_ITEM(sets, i, st);
+    }
+    out = Py_BuildValue("(sOOOOO)", xtx_sqlscan_base(sc), sql, masks, items, roles, sets);
+done:
+    Py_XDECREF(sql);
+    Py_XDECREF(masks);
+    Py_XDECREF(items);
+    Py_XDECREF(roles);
+    Py_XDECREF(sets);
+    return out;
+}
+
+/* sql_request(keywords, description, op, request): the plan of the scan of
+   a request of the generator.  op "moments": request (ys, w, wy, gram,
+   sum_y, cap); "colsums": (group, w, cap).  w, wy and group may be None;
+   cap None: not compressed.  See scan_plan() for the result. */
+static PyObject *py_sql_request(PyObject *self, PyObject *args)
+{
+    PyObject *kw_o, *desc_o, *req_o, *keepl = PyList_New(0), *out = NULL;
+    const char *op;
+    pool P = {0};
+    kwset K = {0};
+    sqldesc d = {0};
+    sql_job job = {0};
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OOsO", &kw_o, &desc_o, &op, &req_o)) goto done;
+    if (kwset_parse(&K, &P, keepl, kw_o) < 0 || sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
+    job.d = &d;
+    job.K = &K;
+    job.moments = strcmp(op, "moments") == 0;
+    if (!job.moments && strcmp(op, "colsums") != 0) { PyErr_SetString(PyExc_ValueError, "unknown request"); goto done; }
+    {
+	PyObject *r = seq_of(req_o, keepl, "invalid request");
+	if (!r) goto done;
+	if (job.moments) {
+	    Py_ssize_t K_;
+	    PyObject *w = NULL, *wy = NULL, *cap = NULL;
+	    int gram, sum_y;
+	    PyObject *ys;
+	    if (PySequence_Fast_GET_SIZE(r) != 6) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
+	    ys = PySequence_Fast_GET_ITEM(r, 0);
+	    w = PySequence_Fast_GET_ITEM(r, 1);
+	    wy = PySequence_Fast_GET_ITEM(r, 2);
+	    gram = PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 3));
+	    sum_y = PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 4));
+	    cap = PySequence_Fast_GET_ITEM(r, 5);
+	    if (gram < 0 || sum_y < 0) goto done;
+	    job.q.ys = strings_of(&P, keepl, ys, &K_);
+	    if (!job.q.ys) goto done;
+	    job.q.nys = (int) K_;
+	    job.q.w = w == Py_None ? NULL : str_of(w);
+	    job.q.wy = wy == Py_None ? NULL : str_of(wy);
+	    if ((w != Py_None && !job.q.w) || (wy != Py_None && !job.q.wy)) goto done;
+	    job.q.gram = gram;
+	    job.q.sum_y = sum_y;
+	    job.q.cap = -1.0;
+	    if (cap != Py_None) {
+		job.q.cap = PyFloat_AsDouble(cap);
+		if (job.q.cap == -1.0 && PyErr_Occurred()) goto done;
+	    }
+	} else {
+	    PyObject *g, *w, *cap;
+	    if (PySequence_Fast_GET_SIZE(r) != 3) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
+	    g = PySequence_Fast_GET_ITEM(r, 0);
+	    w = PySequence_Fast_GET_ITEM(r, 1);
+	    cap = PySequence_Fast_GET_ITEM(r, 2);
+	    job.group = g == Py_None ? NULL : str_of(g);
+	    job.w = w == Py_None ? NULL : str_of(w);
+	    if ((g != Py_None && !job.group) || (w != Py_None && !job.w)) goto done;
+	    job.cap = -1.0;
+	    if (cap != Py_None) {
+		job.cap = PyFloat_AsDouble(cap);
+		if (job.cap == -1.0 && PyErr_Occurred()) goto done;
+	    }
+	}
+    }
+    {
+	int rc = run_core(do_sql_request, &job);
+	if (rc == 0 && !job.ok) PyErr_NoMemory();
+	if (rc == 0 && job.ok) out = scan_plan(job.sc, job.nst);
+    }
+done:
+    if (job.sc) xtx_sqlscan_free(job.sc);
+    if (job.g) xtx_sql_free(job.g);
+    if (K.kw) xtx_sql_kw_free(K.kw);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
+/* ---- the assembly ---------------------------------------------------- */
+
+typedef struct {
+    pool P;
+    PyObject *keep;
+    xtx_rdesign D;
+    xtx_ritem *it;
+    int ni;
+} remote;
+
+static void remote_free(remote *R)
+{
+    pool_free(&R->P);
+    Py_XDECREF(R->keep);
+    R->keep = NULL;
+}
+
+/* A contiguous array of the given type, kept alive in R->keep; its data. */
+static void *keep_array(remote *R, PyObject *o, int type, Py_ssize_t *len, int fortran)
+{
+    PyArrayObject *a = as_array(o, type, fortran, 1);
+    if (!a) return NULL;
+    if (len) *len = PyArray_SIZE(a);
+    void *p = PyArray_DATA(a);
+    if (PyList_Append(R->keep, (PyObject *) a) < 0) { Py_DECREF(a); return NULL; }
+    Py_DECREF(a);
+    return p;
+}
+
+/* The terms: a list per term of (off, count, kind, var, size, fnc, cm, C):
+   the components in the order of the term (kind 0 a factor with `size`
+   levels and the contrast matrix cm[c] of `fnc` columns, or no cm for a
+   general term; kind 1 a numeric variable with `size` columns), `var`
+   their 0-based variables, and C the contrast matrix of a general term. */
+static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
+{
+    PyObject *dl = seq_of(desc, R->keep, "invalid terms");
+    if (!dl) return -1;
+    Py_ssize_t nt = PySequence_Fast_GET_SIZE(dl);
+    xtx_rdesign *D = &R->D;
+    D->p = p;
+    D->nt = (int) nt;
+    D->nvar = nvar;
+    D->cap = cap;
+    D->ndense = D->ndirect = 0;
+    D->t = (sterm *) pool_alloc(&R->P, (size_t) nt * sizeof(sterm));
+    const double **C = (const double **) pool_alloc(&R->P, (size_t) nt * sizeof(double *));
+    if (!D->t || !C) return -1;
+    D->C = (const double *const *) C;
+    size_t total = 0;
+    for (Py_ssize_t t = 0; t < nt; t++) {
+	PyObject *el = seq_of(PySequence_Fast_GET_ITEM(dl, t), R->keep, "invalid term");
+	if (!el) return -1;
+	if (PySequence_Fast_GET_SIZE(el) != 8) { PyErr_SetString(PyExc_ValueError, "invalid term"); return -1; }
+	Py_ssize_t nc = PySequence_Size(PySequence_Fast_GET_ITEM(el, 2));
+	if (nc < 0) return -1;
+	if (nc >= SMAXC) { PyErr_SetString(PyExc_ValueError, "a term has too many variables"); return -1; }
+	if (nc > 0) total += xtx_core_term_store((int) nc);
+    }
+    char *store = (char *) pool_alloc(&R->P, total);
+    if (!store) return -1;
+    for (Py_ssize_t t = 0; t < nt; t++) {
+	/* (kept until the call returns, like every sequence here: a term that
+	   is not a list or tuple is converted to a new list) */
+	PyObject *el = seq_of(PySequence_Fast_GET_ITEM(dl, t), R->keep, "invalid term");
+	if (!el) return -1;
+	long off = PyLong_AsLong(PySequence_Fast_GET_ITEM(el, 0)), count = PyLong_AsLong(PySequence_Fast_GET_ITEM(el, 1));
+	if ((off == -1 || count == -1) && PyErr_Occurred()) return -1;
+	Py_ssize_t nc, n2;
+	int *kind = ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 2), &nc);
+	int *var = kind ? ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 3), &n2) : NULL;
+	if (!var) return -1;
+	int *size = ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 4), &n2);
+	int *fnc = size ? ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 5), &n2) : NULL;
+	if (!fnc) return -1;
+	PyObject *cm = PySequence_Fast_GET_ITEM(el, 6), *Cm = PySequence_Fast_GET_ITEM(el, 7), *cml = NULL;
+	if (cm != Py_None) {
+	    cml = seq_of(cm, R->keep, "invalid contrasts");
+	    if (!cml) return -1;
+	}
+	sterm *T = &D->t[t];
+	if (nc == 0) {
+	    xtx_core_term_intercept(T, (int) off);
+	    T->count = (int) count;
+	} else {
+	    xtx_core_term_begin(T, (int) off, (int) count, (int) nc, store);
+	    store += xtx_core_term_store((int) nc);
+	    for (Py_ssize_t c = 0; c < nc; c++) {
+		if (var[c] < 0 || var[c] >= nvar) {
+		    PyErr_SetString(PyExc_ValueError, "a term has a variable the design does not have");
+		    return -1;
+		}
+		if (kind[c] == 0) {
+		    const double *m = NULL;
+		    if (cml) {
+			PyObject *mo = PySequence_Fast_GET_ITEM(cml, c);
+			if (mo != Py_None) {
+			    m = (const double *) keep_array(R, mo, NPY_FLOAT64, NULL, 1);
+			    if (!m) return -1;
+			}
+		    }
+		    xtx_core_term_factor(T, var[c], 1, NULL, 0, m, size[c], fnc[c]);
+		} else {
+		    xtx_core_term_numeric(T, var[c], NULL, size[c]);
+		}
+	    }
+	    xtx_core_term_end(T);
+	}
+	C[t] = NULL;
+	if (Cm != Py_None) {
+	    C[t] = (const double *) keep_array(R, Cm, NPY_FLOAT64, NULL, 1);
+	    if (!C[t]) return -1;
+	}
+    }
+    return 0;
+}
+
+/* The items: (t1, u1, t2, u2, k, vars, codes, grp, m): the terms (0-based)
+   and numeric products, the response, the variables whose codes the cells
+   carry and their (1-based) codes, the group of each cell (0-based) or
+   None, and the sums. */
+static int remote_items(remote *R, PyObject *items, int nvar)
+{
+    PyObject *il = seq_of(items, R->keep, "invalid items");
+    if (!il) return -1;
+    Py_ssize_t ni = PySequence_Fast_GET_SIZE(il);
+    R->ni = (int) ni;
+    R->it = (xtx_ritem *) pool_alloc(&R->P, (size_t) ni * sizeof(xtx_ritem));
+    if (!R->it) return -1;
+    for (Py_ssize_t j = 0; j < ni; j++) {
+	PyObject *el = seq_of(PySequence_Fast_GET_ITEM(il, j), R->keep, "invalid item");
+	if (!el) return -1;
+	if (PySequence_Fast_GET_SIZE(el) != 9) { PyErr_SetString(PyExc_ValueError, "invalid item"); return -1; }
+	xtx_ritem *x = &R->it[j];
+	long v[5];
+	for (int q = 0; q < 5; q++) {
+	    v[q] = PyLong_AsLong(PySequence_Fast_GET_ITEM(el, q));
+	    if (v[q] == -1 && PyErr_Occurred()) return -1;
+	}
+	x->t1 = (int) v[0]; x->u1 = (int) v[1]; x->t2 = (int) v[2]; x->u2 = (int) v[3]; x->k = (int) v[4];
+	Py_ssize_t nv, len;
+	int *vars = ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 5), &nv);
+	if (!vars) return -1;
+	PyObject *codes = seq_of(PySequence_Fast_GET_ITEM(el, 6), R->keep, "invalid codes");
+	if (!codes) return -1;
+	if (PySequence_Fast_GET_SIZE(codes) != nv) { PyErr_SetString(PyExc_ValueError, "invalid item"); return -1; }
+	const double *m = (const double *) keep_array(R, PySequence_Fast_GET_ITEM(el, 8), NPY_FLOAT64, &len, 0);
+	if (!m) return -1;
+	x->n = len;
+	x->m = m;
+	const int **code = (const int **) pool_alloc(&R->P, (size_t) (nvar > 0 ? nvar : 1) * sizeof(int *));
+	if (!code) return -1;
+	for (Py_ssize_t c = 0; c < nv; c++) {
+	    Py_ssize_t cl;
+	    if (vars[c] < 0 || vars[c] >= nvar) {
+		PyErr_SetString(PyExc_ValueError, "a cell has a variable the design does not have");
+		return -1;
+	    }
+	    code[vars[c]] = (const int *) keep_array(R, PySequence_Fast_GET_ITEM(codes, c), NPY_INT32, &cl, 0);
+	    if (!code[vars[c]]) return -1;
+	    if (cl != len) { PyErr_SetString(PyExc_ValueError, "the codes of the cells do not match their sums"); return -1; }
+	}
+	x->code = code;
+	PyObject *g = PySequence_Fast_GET_ITEM(el, 7);
+	x->grp = NULL;
+	if (g != Py_None) {
+	    Py_ssize_t gl;
+	    x->grp = (const int *) keep_array(R, g, NPY_INT32, &gl, 0);
+	    if (!x->grp) return -1;
+	    if (gl != len) { PyErr_SetString(PyExc_ValueError, "the groups of the cells do not match their sums"); return -1; }
+	}
+    }
+    return 0;
+}
+
+static int remote_open(remote *R)
+{
+    memset(R, 0, sizeof *R);
+    R->keep = PyList_New(0);
+    return R->keep ? 0 : -1;
+}
+
+typedef struct { remote *R; int K, G; double *out; } rjob;
+static void do_rgram(void *v) { rjob *a = v; xtx_core_remote_gram(&a->R->D, a->R->ni, a->R->it, a->out); }
+static void do_rxty(void *v) { rjob *a = v; xtx_core_remote_xty(&a->R->D, a->K, a->R->ni, a->R->it, a->out); }
+static void do_rgsum(void *v) { rjob *a = v; xtx_core_remote_gsum(&a->R->D, a->G, a->R->ni, a->R->it, a->out); }
+
+/* remote_gram(terms, items, p, nvar, cap) -> (X'WX (p x p), tables built, pairs added cell by cell);
+   remote_xty(terms, items, p, nvar, K, cap) -> (p x K, ...);
+   remote_gsum(terms, items, p, nvar, G, cap) -> (G x p, ...). */
+static PyObject *remote_product(PyObject *args, int which)
+{
+    PyObject *terms, *items, *out = NULL, *res = NULL;
+    int p, nvar, K = 0;
+    double cap;
+    remote R;
+    if (remote_open(&R) < 0) return NULL;
+    if (which == 0 ? !PyArg_ParseTuple(args, "OOiid", &terms, &items, &p, &nvar, &cap)
+		   : !PyArg_ParseTuple(args, "OOiiid", &terms, &items, &p, &nvar, &K, &cap)) goto done;
+    if (remote_terms(&R, terms, p, nvar, cap) < 0 || remote_items(&R, items, nvar) < 0) goto done;
+    {
+	npy_intp dims[2] = {which == 2 ? K : p, which == 0 ? p : which == 1 ? K : p};
+	out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+	if (!out) goto done;
+	rjob job = {&R, K, K, (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(which == 0 ? do_rgram : which == 1 ? do_rxty : do_rgsum, &job) < 0) goto done;
+    }
+    res = Py_BuildValue("(Onn)", out, (Py_ssize_t) R.D.ndense, (Py_ssize_t) R.D.ndirect);
+done:
+    Py_XDECREF(out);
+    remote_free(&R);
+    return res;
+}
+
+static PyObject *py_remote_gram(PyObject *self, PyObject *args) { return remote_product(args, 0); }
+static PyObject *py_remote_xty(PyObject *self, PyObject *args) { return remote_product(args, 1); }
+static PyObject *py_remote_gsum(PyObject *self, PyObject *args) { return remote_product(args, 2); }
+
+typedef struct {
+    int p, K, G, nna, naw;
+    const int *nacol, *ymiss, *gna;
+    double *xtx, *xty, *yty, *out;
+} najob;
+static void do_rna(void *v)
+{
+    najob *a = v;
+    xtx_core_remote_na(a->p, a->K, a->nacol, a->nna, a->ymiss, a->naw, NAN, a->xtx, a->xty, a->yty);
+}
+static void do_rna_gsum(void *v)
+{
+    najob *a = v;
+    xtx_core_remote_na_gsum(a->G, a->p, a->nacol, a->nna, a->gna, a->naw, NAN, a->out);
+}
+
+/* A float64 copy of a matrix in Fortran order (a new reference), None for None. */
+static PyArrayObject *copy_matrix(PyObject *o)
+{
+    return (PyArrayObject *) PyArray_FromAny(o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
+					     NPY_ARRAY_F_CONTIGUOUS | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_ALIGNED, NULL);
+}
+
+/* remote_na(xtx, xty, yty, cols, ymiss, naw, p, K) -> (xtx, xty, yty): copies with the rules for
+   missing values applied (cols: 0-based columns with a missing value; ymiss: a flag per response). */
+static PyObject *py_remote_na(PyObject *self, PyObject *args)
+{
+    PyObject *a[3], *cols_o, *ym_o, *keepl = PyList_New(0), *out = NULL;
+    PyArrayObject *c[3] = {NULL, NULL, NULL};
+    int naw, p, K;
+    pool P = {0};
+    najob job = {0};
+    Py_ssize_t nna, nym;
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OOOOOpii", &a[0], &a[1], &a[2], &cols_o, &ym_o, &naw, &p, &K)) goto done;
+    job.nacol = ints_of(&P, keepl, cols_o, &nna);
+    job.ymiss = job.nacol ? ints_of(&P, keepl, ym_o, &nym) : NULL;
+    if (!job.ymiss) goto done;
+    if (nym < K) { PyErr_SetString(PyExc_ValueError, "one flag per response"); goto done; }
+    for (int i = 0; i < 3; i++) {
+	if (a[i] == Py_None) continue;
+	c[i] = copy_matrix(a[i]);
+	if (!c[i]) goto done;
+	if (PyArray_NDIM(c[i]) != 2 || PyArray_DIM(c[i], 0) != (i == 2 ? K : p) ||
+	    PyArray_DIM(c[i], 1) != (i == 0 ? p : K)) {
+	    PyErr_SetString(PyExc_ValueError, "unexpected shape");
+	    goto done;
+	}
+    }
+    for (Py_ssize_t i = 0; i < nna; i++)
+	if (((int *) job.nacol)[i] < 0 || ((int *) job.nacol)[i] >= p) {
+	    PyErr_SetString(PyExc_ValueError, "column out of range");
+	    goto done;
+	}
+    job.p = p; job.K = K; job.nna = (int) nna; job.naw = naw;
+    job.xtx = c[0] ? (double *) PyArray_DATA(c[0]) : NULL;
+    job.xty = c[1] ? (double *) PyArray_DATA(c[1]) : NULL;
+    job.yty = c[2] ? (double *) PyArray_DATA(c[2]) : NULL;
+    if (run_core(do_rna, &job) < 0) goto done;
+    out = PyTuple_New(3);
+    if (!out) goto done;
+    for (int i = 0; i < 3; i++) {
+	PyObject *o = c[i] ? (PyObject *) c[i] : Py_None;
+	Py_INCREF(o);
+	PyTuple_SET_ITEM(out, i, o);
+    }
+done:
+    for (int i = 0; i < 3; i++) Py_XDECREF(c[i]);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
+/* remote_na_gsum(sums, cols, gna, naw) -> a copy of the (G x p) sums with the rules for missing
+   values applied: cols the 0-based columns with a missing value, gna a flag per group (None: all). */
+static PyObject *py_remote_na_gsum(PyObject *self, PyObject *args)
+{
+    PyObject *s_o, *cols_o, *gna_o, *keepl = PyList_New(0), *out = NULL;
+    PyArrayObject *s = NULL;
+    int naw;
+    pool P = {0};
+    najob job = {0};
+    Py_ssize_t nna, ng;
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OOOp", &s_o, &cols_o, &gna_o, &naw)) goto done;
+    s = copy_matrix(s_o);
+    if (!s) goto done;
+    if (PyArray_NDIM(s) != 2) { PyErr_SetString(PyExc_ValueError, "expected a matrix"); goto done; }
+    job.G = (int) PyArray_DIM(s, 0);
+    job.p = (int) PyArray_DIM(s, 1);
+    job.nacol = ints_of(&P, keepl, cols_o, &nna);
+    if (!job.nacol) goto done;
+    for (Py_ssize_t i = 0; i < nna; i++)
+	if (job.nacol[i] < 0 || job.nacol[i] >= job.p) { PyErr_SetString(PyExc_ValueError, "column out of range"); goto done; }
+    if (gna_o != Py_None) {
+	job.gna = ints_of(&P, keepl, gna_o, &ng);
+	if (!job.gna) goto done;
+	if (ng != job.G) { PyErr_SetString(PyExc_ValueError, "one flag per group"); goto done; }
+    }
+    job.nna = (int) nna;
+    job.naw = naw;
+    job.out = (double *) PyArray_DATA(s);
+    if (run_core(do_rna_gsum, &job) < 0) goto done;
+    out = (PyObject *) s;
+    s = NULL;
+done:
+    Py_XDECREF(s);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
@@ -1836,6 +2655,17 @@ static PyMethodDef methods[] = {
     /* (keep this line between the w0a0 and jbye entries) */
     /* jbye */
     {"moments", py_moments, METH_VARARGS, "Response moments of z: sum w z^2, sum w, sum w z, sum w (z - zbar)^2."},
+    /* 3x7y */
+    /* m6nd */
+    /* c190 */
+    {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},
+    {"sql_vnames", py_sql_vnames, METH_VARARGS, "Names of numeric columns in the base statement."},
+    {"sql_request", py_sql_request, METH_VARARGS, "The scan statements and item map of a request."},
+    {"remote_gram", py_remote_gram, METH_VARARGS, "X'WX of a remote design from the sums by cell."},
+    {"remote_xty", py_remote_xty, METH_VARARGS, "X'WY of a remote design from the sums by cell."},
+    {"remote_gsum", py_remote_gsum, METH_VARARGS, "Sums of the columns by group of a remote design."},
+    {"remote_na", py_remote_na, METH_VARARGS, "The rules for missing values on X'X, X'y and Y'Y."},
+    {"remote_na_gsum", py_remote_na_gsum, METH_VARARGS, "The rules for missing values on sums by group."},
     {NULL, NULL, 0, NULL}
 };
 

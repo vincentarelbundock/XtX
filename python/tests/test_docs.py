@@ -22,6 +22,8 @@ def _tests():
 
 @pytest.mark.parametrize("test", list(_tests()), ids=lambda t: t.name)
 def test_docstring_examples(test):
+    if any("duckdb" in e.source for e in test.examples):
+        pytest.importorskip("duckdb")
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE)
     runner.run(test)
     assert runner.failures == 0
@@ -33,4 +35,6 @@ def test_readme_blocks(path):
     ns = {}
     text = (ROOT / path).read_text()
     for block in re.findall(r"```python\n(.*?)```", text, re.S):
+        if "import duckdb" in block:
+            pytest.importorskip("duckdb")
         exec(compile(block, path, "exec"), ns)

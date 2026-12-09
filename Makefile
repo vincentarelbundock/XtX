@@ -2,7 +2,7 @@
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
-CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/chol.c
+CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/chol.c c/src/assemble.c c/src/sql.c
 CORE_COPIES = r/src/core python/src/XtX/core
 
 sync: ## Copy the C core (c/) into the R and Python packages
@@ -29,7 +29,7 @@ PYTHON ?= python/.venv/bin/python
 
 py-install: sync ## Install the Python package (editable) into python/.venv
 	test -x $(PYTHON) || uv venv python/.venv
-	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest polars pyarrow
+	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest polars pyarrow duckdb
 	uv pip install --python $(PYTHON) --no-build-isolation -e python
 
 py-test: sync-check ## Run the Python tests (after checking the copies of the C core)
