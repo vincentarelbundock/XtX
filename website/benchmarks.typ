@@ -152,7 +152,7 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
   fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is several times faster, and the numeric model, where collapse is somewhat faster.",
 )[
 ```r
-time_chart(col_res, "collapse, dense matrix", "#d08c3d",
+time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
            c("collapse on X, the dense model matrix", "xtx on D, the design matrix"), collapse_cmd)
 ```
 ]
