@@ -478,16 +478,36 @@ SEXP xtx_contract_quad_sparse(SEXP setup, SEXP vars)
     return ScalarLogical(r);
 }
 
+/* The part of xtx_contract_gsum() that depends on the design only, as a
+   double vector (the host caches it per design). */
+SEXP xtx_contract_gsum_plan(SEXP setup, SEXP vars)
+{
+    sctx S;
+    build_sctx(&S, setup, vars);
+    R_xlen_t n = (R_xlen_t) (xtx_core_gsum_plan_size(&S) / sizeof(double));
+    SEXP plan = PROTECT(allocVector(REALSXP, n));
+    xtx_core_gsum_plan(&S, REAL(plan));
+    UNPROTECT(2);
+    return plan;
+}
+
 /* The G x p sums of the columns within groups from the Q x G cells M of
-   xtx_fe_struct_gsum(). */
-SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_)
+   xtx_fe_struct_gsum(), with the plan of xtx_contract_gsum_plan() (NULL:
+   made here). */
+SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_, SEXP plan_)
 {
     sctx S;
     build_sctx(&S, setup, vars);
     if (!isReal(M_) || !isMatrix(M_)) error("internal error: the cells must be a double matrix");
     int G = ncols(M_);
     SEXP out = PROTECT(allocMatrix(REALSXP, G, S.p));
-    xtx_core_gsum_contract(&S, REAL_RO(M_), nrows(M_), G, REAL(out));
+    if (plan_ == R_NilValue) {
+	xtx_core_gsum_contract(&S, REAL_RO(M_), nrows(M_), G, REAL(out));
+    } else {
+	if (!isReal(plan_) || (size_t) XLENGTH(plan_) * sizeof(double) < xtx_core_gsum_plan_size(&S))
+	    error("internal error: the plan does not fit the design");
+	xtx_core_gsum_apply(&S, REAL_RO(plan_), REAL_RO(M_), nrows(M_), G, REAL(out));
+    }
     UNPROTECT(2);
     return out;
 }
