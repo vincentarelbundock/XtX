@@ -14,13 +14,11 @@ options(width = 200)
 
 #title()
 
-#calepin.elements.callout(kind: "note", title: "Python")[
-Out-of-core designs are mostly R. The Python package has the core of it: `design_matrix(formula, con, table = "d")` with a DuckDB connection gives a design whose `crossprod()`, `D.T @ y`, column sums and `design_statistic()` (also by group and with weights) are computed in the database, with the same SQL generator and assembly as R. `design_matrix(formula, "path/*.parquet")` also takes Parquet paths (a string with globs, or a list), as in R, and `design_moments()` works on a remote design. Python also has lazy columns (`D @ b`, `D.sum(axis=1)`, `quadratic_diagonal(D, V)`, arithmetic and `exp`, `log`, `sqrt`, `abs`, and `D.column(expr)`, R's `with(D, expr)`, translated to SQL; `np.asarray(col)` evaluates them). Compression works in Python too (`design_matrix(..., compress = "auto" | True | False)`, the same statements and rule as R). Python does not have the rest of this page: row selection, columns stored in tables, comparisons and `with_data()`. Everything below is R.
-]
-
-When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `"d.parquet"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported.
+When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `"d.parquet"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages in R and the duckdb package in Python, and only DuckDB connections are supported.
 
 #calepin.setup(fenced-chunks: false)
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 #table(
   columns: (1fr, 1fr),
   [*In memory*], [*Out of core*],
@@ -43,10 +41,38 @@ XtX <- crossprod(D)
 solve(XtX, crossprod(D, y))
 ```],
 )
+  ]
+  #calepin.elements.tab("Python")[
+#table(
+  columns: (1fr, 1fr),
+  [*In memory*], [*Out of core*],
+  [```python
+data = d
+y = d.y
+```],
+  [```python
+data = "d.parquet"
+y = "y"
+```],
+  [```python
+D = XtX.design_matrix("y ~ x + g", data)
+XX = D.crossprod()
+np.linalg.solve(XX, D.T @ y)
+```],
+  [```python
+D = XtX.design_matrix("y ~ x + g", data)
+XX = D.crossprod()
+np.linalg.solve(XX, D.T @ y)
+```],
+)
+  ]
+]
 #calepin.setup(fenced-chunks: true)
 
-The same code, run on both, gives the same results:
+In Python, the response of a remote design is the name of a column of the table (or a SQL expression of its columns), because there is no vector to pass. The same code, run on both, gives the same results:
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
 set.seed(1)
@@ -77,19 +103,75 @@ A DuckDB table takes a connection and the name of the table (or a `sql` query) i
 D <- design_matrix(y ~ x + g, con, table = "d")
 all.equal(drop(solve(crossprod(D), crossprod(D, "y"))), run(d)$coef)
 ```
+  ]
+  #calepin.elements.tab("Python")[
+```python
+import os, tempfile
+import duckdb
+import numpy as np
+import pandas as pd
+import XtX
+
+rng = np.random.default_rng(1)
+d = pd.DataFrame({"x": rng.normal(size=1000), "g": rng.choice(list("abc"), 1000)})
+d["y"] = d.x + (d.g == "b") + rng.normal(size=1000)
+d["id"] = np.arange(1000)
+d["w"] = rng.uniform(0.5, 2, 1000)
+
+# the same rows, in a DuckDB table and in a Parquet file
+con = duckdb.connect()
+con.register("d_df", d)
+con.execute("CREATE TABLE d AS SELECT * FROM d_df")
+pq = os.path.join(tempfile.mkdtemp(), "d.parquet")
+con.execute(f"COPY d TO '{pq}' (FORMAT PARQUET)")
+
+def run(data, y):
+    D = XtX.design_matrix("y ~ x + g", data)
+    XX = D.crossprod()
+    return XX, D.mean(), np.linalg.solve(XX, D.T @ y)
+
+[np.allclose(a, b) for a, b in zip(run(d, d.y), run(pq, "y"))]
+run(pq, "y")[2]
+```
+
+Parquet paths are a string with globs, or a list of them. A DuckDB table takes a connection and the name of the table (or a `sql` query) in place of the file:
+
+```python
+D = XtX.design_matrix("y ~ x + g", con, table = "d")
+np.allclose(np.linalg.solve(D.crossprod(), D.T @ "y"), run(d, d.y)[2])
+```
+  ]
+]
 
 = Algebra in the database
 
-The operations of the #link("operations.html")[Operations] page work as in memory. Where a vector would weight or group the rows, give a column name or a `DBI::SQL()` expression, and select rows with a SQL condition:
+The operations of the #link("operations.html")[Operations] page work as in memory. Where a vector would weight or group the rows, give a column name or, in R, a `DBI::SQL()` expression:
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 crossprod(D, "w" * D)                   # X'WX, weighted by the column w
 design_statistic(D, "sum", by = "g")    # sums by the values of g
 D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
 ```
+  ]
+  #calepin.elements.tab("Python")[
+```python
+D = XtX.design_matrix("y ~ x + g", con, table = "d")
+D.crossprod("w")                        # X'WX, weighted by the column w
+XtX.design_statistic(D, "sum", by = "g")  # sums by the values of g
+D.sum(weights = "w")                    # weighted column sums
+XtX.design_moments(D, "y")["tss"]       # X'X, X'y, y'y and the total sum of squares, in two scans
+```
+  ]
+]
 
-SQL computes factors, character and logical columns, numeric columns, interactions, and `log()`, `exp()`, `sqrt()` and `abs()`. Any other term, such as `poly()` or `splines::ns()`, is evaluated in R once, batch by batch, into a temporary table, which the design then reads like the others. `summary()` shows which terms SQL computes:
+Row selection with a SQL condition (the last R line) is R only; see #link("operations.html#r-and-python")[R and Python].
 
+SQL computes factors, character and logical columns, numeric columns, interactions, and `log()`, `exp()`, `sqrt()` and `abs()`. In R, any other term, such as `poly()` or `splines::ns()`, is evaluated in R once, batch by batch, into a temporary table, which the design then reads like the others, and `summary()` shows which terms SQL computes. Python raises an error on such a term.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 summary(design_matrix(y ~ splines::ns(x, 3) + g, con, table = "d"))
 ```
@@ -100,11 +182,23 @@ To fit in R and score in the database, pass a fitted model (or a design) in plac
 fit <- lm(y ~ x + g, d)
 design_matrix(fit, con, table = "d") %*% coef(fit)
 ```
+  ]
+  #calepin.elements.tab("Python")[
+Scoring a fitted model in the database is R only: a remote design is built from a formula, and `D @ b` takes the coefficients.
+
+```python
+b = np.linalg.solve(D.crossprod(), D.T @ "y")
+D @ b
+```
+  ]
+]
 
 = Columns
 
-A result with one value per row, such as `D %*% beta`, is a column: a SQL expression over the rows, which nothing evaluates until a sum, a product or `as.vector()` asks for its values. `with(D, expr)` makes a column from any R expression over the data and other columns of the design. `as.data.frame()` reads values with columns of the data that identify the rows, since remote rows have no order, and `compute` stores a column in a table, so that later queries read it instead of computing it again:
+A result with one value per row, such as `D %*% beta` (`D @ beta` in Python), is a column: a SQL expression over the rows, which nothing evaluates until a sum, a product or `as.vector()` (`np.asarray()`) asks for its values. `with(D, expr)` (`D.column(expr)`) makes a column from an expression over the data and, in R, other columns of the design. Remote rows have no order, so the values come with columns of the data that identify the rows: `as.data.frame()` in R and `to_frame()` in Python take `keep` for them. In R, `compute` stores a column in a table, so that later queries read it instead of computing it again:
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 beta <- solve(crossprod(D), crossprod(D, "y"))
 r <- with(D, y - D %*% beta)
@@ -114,8 +208,21 @@ r2 <- with(D, r^2, compute = TRUE)              # a temporary table
 sum(r2)
 rt <- with(D, r, compute = "resid", nm = "resid") # a permanent table
 ```
+  ]
+  #calepin.elements.tab("Python")[
+```python
+beta = np.linalg.solve(D.crossprod(), D.T @ "y")
+r = D.column("y") - D @ beta
+r
+r.to_frame(keep = "id", nm = "resid").head()
+np.mean(np.asarray(r) ** 2)
+```
+  ]
+]
 
-A column is valid while its connection is open: the views and temporary tables it reads belong to the session of the connection. To keep values, store them in a permanent table with `compute = "name"`, or read them into R.
+The Python columns have arithmetic and `exp`, `log`, `sqrt` and `abs`; the rest of the R column functions are listed in #link("operations.html#r-and-python")[R and Python].
+
+A column is valid while its connection is open: the views and temporary tables it reads belong to the session of the connection. To keep values, store them in a permanent table with `compute = "name"` (R), or read them into memory.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -123,9 +230,17 @@ DBI::dbDisconnect(con)
 ```
 ]
 
+#calepin.chunk(echo: false, results: "hide")[
+```python
+con.close()
+```
+]
+
 The recipes show a whole estimator on a database: #link("recipes/standard_errors.html#on-a-database")[robust standard errors].
 
 = Larger data
+
+This section is R only (see #link("operations.html#r-and-python")[R and Python]).
 
 A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process, so that its memory does not count in the measurements below.
 
@@ -202,11 +317,10 @@ When the data fit comfortably in memory, a data frame is faster: an in-memory co
 
 = Differences
 
-- Results with one value per row, such as `D %*% beta`, are columns in the database, not vectors, until their values are read (see #link("#columns")[Columns]). They have no row order: rows are matched to the data through its columns.
-- Compression (`options(xtx.remote_compress = )`) decides with rules of its own on a database (see #link("architecture.html#compression")[Compression]); the results are the same either way.
-- `within()`, which gives a design new values of its variables, works only in memory: to score other values in the database, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
-- Variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.
-- Missing values follow R: SQL `NULL` is `NA`, and a sum returns `NA` where `sum()` does.
-- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details.
+- Compression decides with rules of its own on a database (R: `options(xtx.remote_compress = )`, Python: the `compress` argument of `design_matrix()`; see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- `within()` and `with_data()`, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
+- In R, variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.
+- Missing values: rows with a missing value in a variable of the formula are dropped, as in memory. In R, SQL `NULL` in a column is `NA`, and a sum returns `NA` where `sum()` does; in Python it is `nan`.
+- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See the remote-data sections of `?design_matrix`.
 
 How the SQL is built, and when the rows are compressed, is in #link("architecture.html#out-of-core-data")[Architecture].
