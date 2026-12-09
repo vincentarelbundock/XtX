@@ -10,9 +10,10 @@
 
 #title()
 
-This page times six common operations twice: once with base R, which builds the full matrix first, and once with `xtx`, which works from the design matrix instead. The data have 200,000 rows, and everything runs on one thread. There are two models with the same 119 columns: one with factors, one with numeric variables only.
+This page makes two comparisons, on data with 200,000 rows, on one thread:
 
-Every operation starts from the formula and the data frame: the matrix is built and then used once, as when predicting on a new batch of data. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better. A second chart times column and grouped statistics against #link("https://sebkrantz.github.io/collapse/")[`collapse`].
+- *Against base R, from the data frame.* Each time includes building the matrix: base R builds the dense matrix with `model.matrix()`, `xtx` builds the design matrix with `design_matrix()`, and each then computes the same result. This is the cost when the matrix is built to be used once, as when predicting on a new batch of data.
+- *Against `collapse`, on prebuilt matrices.* The matrices are built once, before timing: `collapse` works on the dense matrix and `xtx` on the design matrix, and the times are those of the computation alone.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -61,16 +62,18 @@ bar_chart <- function(start) {
     none <- aggregate(value ~ model + measure, long, function(v) all(is.na(v)), na.action = na.pass)
     none <- none[none$value, ]
     p <- ggplot(long[!is.na(long$value), ], aes(value, operation, fill = package)) +
+        labs(title = "From the data frame: building the matrix is part of every bar") +
         geom_col(position = position_dodge(width = 0.75), width = 0.7) +
         geom_text(aes(label = label), position = position_dodge(width = 0.75), hjust = -0.12, size = 3.4, colour = "grey30") +
         geom_blank(data = long, aes(y = operation)) +
         facet_grid(model ~ measure, scales = "free", space = "free_y", switch = "y") +
         scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
         scale_fill_manual(values = c("xtx, design matrix" = "#18756d", "Base R, dense matrix" = "#a9a9a9"),
-                          breaks = c("Base R, dense matrix", "xtx, design matrix")) +
+                          breaks = c("Base R, dense matrix", "xtx, design matrix"),
+                          labels = c("Base R: model.matrix(), then compute", "xtx: design_matrix(), then compute")) +
         labs(x = NULL, y = NULL, fill = NULL) +
         theme_minimal(base_size = 14) +
-        theme(legend.position = "none",
+        theme(legend.position = "bottom", plot.title = element_text(size = 14, colour = "grey30"), plot.title.position = "plot",
               panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
               panel.spacing = unit(1.5, "lines"),
               strip.text = element_text(face = "bold", hjust = 0),
@@ -97,10 +100,12 @@ collapse_chart <- function() {
         facet_wrap(~ model) +
         scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
         scale_fill_manual(values = c("xtx, design matrix" = "#18756d", "collapse, dense matrix" = "#d08c3d"),
-                          breaks = c("collapse, dense matrix", "xtx, design matrix")) +
-        labs(x = "Median time, ms", y = NULL, fill = NULL) +
+                          breaks = c("collapse, dense matrix", "xtx, design matrix"),
+                          labels = c("collapse on X, the prebuilt dense matrix", "xtx on D, the prebuilt design matrix")) +
+        labs(title = "Prebuilt matrices: building them is not timed",
+             x = "Median time, ms", y = NULL, fill = NULL) +
         theme_minimal(base_size = 14) +
-        theme(legend.position = "bottom",
+        theme(legend.position = "bottom", plot.title = element_text(size = 14, colour = "grey30"), plot.title.position = "plot",
               panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
               panel.spacing = unit(1.5, "lines"),
               strip.text = element_text(face = "bold", hjust = 0),
@@ -114,7 +119,18 @@ collapse_chart <- function() {
 - *Numeric and factors.* The model is `y ~ x * f1 + f2`, with a factor of 50 levels and one of 20. All but two of its 119 columns are factor dummies and their interactions with `x`, so each row has only a few non-zero entries, which `xtx` skips.
 - *Numeric only.* The model has 118 numeric variables and an intercept: as many columns, but no zeros to skip.
 
-= Results
+= Against base R, from the data frame
+
+Each bar times the whole expression, formula and data frame to result:
+
+#calepin.setup(fenced-chunks: false)
+```r
+crossprod(model.matrix(f, d))    # base R: build the dense matrix, then compute
+crossprod(design_matrix(f, d))   # xtx: build the design matrix, then compute
+```
+#calepin.setup(fenced-chunks: true)
+
+The first row, "Build the matrix", times the first step alone: `model.matrix()` against `design_matrix()`. (For the numeric model, `xtx`'s bar is `as.matrix(design_matrix())`, the dense matrix itself.) Building the dense matrix is a large part of every base R bar below it. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better.
 
 #calepin.chunk(
   echo: false,
@@ -131,7 +147,19 @@ bar_chart("From a data frame")
 
 = Against collapse
 
-#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them, with 1,000 groups and random weights, on prebuilt matrices: `collapse` on the dense matrix and `xtx` on the design matrix, so that neither time includes building the matrix. Both run on one thread, on the two models above. Shorter bars are better.
+#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. Here both matrices are built once, before timing, and each bar times the computation alone:
+
+#calepin.setup(fenced-chunks: false)
+```r
+X <- model.matrix(f, d)          # built once, not timed
+D <- design_matrix(f, d)         # built once, not timed
+
+collapse::fmean(X, g)            # timed: collapse on the dense matrix
+group_means(D, g)                # timed: xtx on the design matrix
+```
+#calepin.setup(fenced-chunks: true)
+
+The chart times four statistics, with 1,000 groups and random weights, on the two models above. Shorter bars are better.
 
 `xtx` is several times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip, and both read every value: `xtx` is faster on weighted column sums and slightly faster on grouped sums and means, and `collapse` is faster on plain column means.
 
