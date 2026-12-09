@@ -172,19 +172,23 @@ static inline void xtx_zero(double *x, xtx_len len)
 #define SMAXC 32
 #define BLOCK 2048
 
+/* The per-component arrays of a term have ncap entries (its number of
+   components, at most SMAXC - 1), in storage the host provides
+   (xtx_core_term_store()), so that a term takes the memory of the
+   components it has rather than of SMAXC. */
 typedef struct {
-    int L, ns, nf, nn, kc, count, off;
-    const int *code[SMAXC];
-    int fvar[SMAXC];     /* index of each factor's variable (shared across terms) */
-    int fsel[SMAXC];     /* which contrast of that variable (1: full rank, 2: indicator), for the host */
-    int adj[SMAXC], lstride[SMAXC], nrc[SMAXC], fnc[SMAXC], fstride[SMAXC];
-    const double *cm[SMAXC];
-    const double *num[SMAXC];
-    int nvar[SMAXC];     /* index of each numeric's variable */
-    int nnc[SMAXC], nstride[SMAXC];
+    int L, ns, nf, nn, kc, count, off, ncap;
+    const int **code;
+    int *fvar;           /* index of each factor's variable (shared across terms) */
+    int *fsel;           /* which contrast of that variable (1: full rank, 2: indicator), for the host */
+    int *adj, *lstride, *nrc, *fnc, *fstride;
+    const double **cm;
+    const double **num;
+    int *nvar;           /* index of each numeric's variable */
+    int *nnc, *nstride;
     /* the components in the order they were added (the formula's): kind
        (0 factor, 1 numeric) and index among the factors or numerics */
-    int ckind[SMAXC], cidx[SMAXC];
+    int *ckind, *cidx;
 } sterm;
 
 typedef struct {
@@ -196,8 +200,13 @@ typedef struct {
 /* Building an sctx, term by term: xtx_core_term_begin() starts term t at
    column `off` with `count` columns, then each component is added in the
    order of the formula's variables.  xtx_core_term_end() sets the counts
-   (or marks the term too large for the structured kernels: L = -1). */
-void xtx_core_term_begin(sterm *T, int off, int count);
+   (or marks the term too large for the structured kernels: L = -1).
+   `store` holds the arrays of the term's `ncomp` components (at most
+   SMAXC - 1): xtx_core_term_store(ncomp) bytes, aligned for a pointer,
+   that must outlive the term (a multiple of 16 bytes, so that the stores
+   of several terms can follow one another in one block). */
+size_t xtx_core_term_store(int ncomp);
+void xtx_core_term_begin(sterm *T, int off, int count, int ncomp, void *store);
 void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logical,
 			  const double *cm, int nrc, int fnc);
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc);

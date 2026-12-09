@@ -286,6 +286,7 @@ static void do_sel(void *v) { sel_job *a = v; xtx_core_selection_mode(a->X, a->R
 
 typedef struct {
     sctx S;
+    char *store;      /* the terms' component arrays (xtx_core_term_store()) */
     PyObject *keep;   /* list of the arrays the terms point to */
 } design;
 
@@ -293,6 +294,8 @@ static void design_free(design *D)
 {
     PyMem_Free(D->S.t);
     D->S.t = NULL;
+    PyMem_Free(D->store);
+    D->store = NULL;
     Py_XDECREF(D->keep);
     D->keep = NULL;
 }
@@ -321,6 +324,7 @@ static int keep(design *D, PyArrayObject *a)
 static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 {
     D->S.t = NULL;
+    D->store = NULL;
     D->keep = PyList_New(0);
     if (!D->keep) return -1;
     if (!PyList_Check(terms)) {
@@ -333,6 +337,18 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
     D->S.nt = 0;
     D->S.t = (sterm *) PyMem_Calloc(nt > 0 ? nt : 1, sizeof(sterm));
     if (!D->S.t) { PyErr_NoMemory(); return -1; }
+    /* one block for the components of all terms, each term's part sized
+       to its components */
+    size_t total = 0;
+    for (Py_ssize_t k = 0; k < nt; k++) {
+	PyObject *term = PyList_GET_ITEM(terms, k);
+	PyObject *comps = PyTuple_Check(term) && PyTuple_GET_SIZE(term) == 3 ? PyTuple_GET_ITEM(term, 2) : NULL;
+	Py_ssize_t nc = comps && PyList_Check(comps) ? PyList_GET_SIZE(comps) : 0;
+	if (nc > 0 && nc < SMAXC) total += xtx_core_term_store((int) nc);
+    }
+    D->store = (char *) PyMem_Calloc(total > 0 ? total : 1, 1);
+    if (!D->store) { PyErr_NoMemory(); return -1; }
+    char *store = D->store;
     for (Py_ssize_t k = 0; k < nt; k++) {
 	PyObject *term = PyList_GET_ITEM(terms, k);
 	int off, count;
@@ -345,7 +361,8 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	    PyErr_SetString(PyExc_ValueError, "a term has too many variables");
 	    return -1;
 	}
-	xtx_core_term_begin(T, off, count);
+	xtx_core_term_begin(T, off, count, (int) nc, store);
+	store += xtx_core_term_store((int) nc);
 	for (Py_ssize_t c = 0; c < nc; c++) {
 	    PyObject *comp = PyList_GET_ITEM(comps, c);
 	    const char *kind;

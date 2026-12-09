@@ -101,6 +101,16 @@ void build_sctx(sctx *S, SEXP setup, SEXP vars)
     S->p = LENGTH(VECTOR_ELT(setup, XTX_SETUP_XNAMES));
     S->t = (sterm *) R_alloc(nterms + 1, sizeof(sterm));
     S->nt = 0;
+    /* one block for the components of all terms, each term's part sized
+       to its components (xtx_core_term_store()) */
+    size_t total = 0;
+    for (int k = 0; k < nterms; k++) {
+	if (k == rhs_response || count[k] <= 0) continue;
+	int nc = 0;
+	for (int i = 0; i < nVar; i++) if (fac[i + k * nVar] && columns[i] != 0) nc++;
+	total += xtx_core_term_store(nc);
+    }
+    char *store = (char *) R_alloc(total > 0 ? total : 1, 1);
     int off = 0;
     if (intercept) {
 	xtx_core_term_intercept(&S->t[S->nt++], 0);
@@ -109,7 +119,10 @@ void build_sctx(sctx *S, SEXP setup, SEXP vars)
     for (int k = 0; k < nterms; k++) {
 	if (k == rhs_response || count[k] <= 0) continue;
 	sterm *T = &S->t[S->nt++];
-	xtx_core_term_begin(T, off, count[k]);
+	int nc = 0;
+	for (int i = 0; i < nVar; i++) if (fac[i + k * nVar] && columns[i] != 0) nc++;
+	xtx_core_term_begin(T, off, count[k], nc, store);
+	store += xtx_core_term_store(nc);
 	off += count[k];
 	for (int i = 0; i < nVar; i++) {
 	    int fik = fac[i + k * nVar];

@@ -62,18 +62,37 @@ static int clamp_int(double x)
     return x > INT_MAX / 2 ? 1 : (int) x;
 }
 
-void xtx_core_term_begin(sterm *T, int off, int count)
+/* The arrays of a term's components: 3 of pointers, then 12 of ints. */
+size_t xtx_core_term_store(int ncomp)
+{
+    size_t b = (size_t) (ncomp > 0 ? ncomp : 0) * (3 * sizeof(void *) + 12 * sizeof(int));
+    return (b + 15) / 16 * 16;
+}
+
+void xtx_core_term_begin(sterm *T, int off, int count, int ncomp, void *store)
 {
     memset(T, 0, sizeof(sterm));
     T->off = off;
     T->count = count;
     T->L = 1; T->ns = 1; T->kc = 1;
+    if (ncomp >= SMAXC) xtx_error("internal error: term with too many variables");
+    if (ncomp <= 0) return;
+    T->ncap = ncomp;
+    size_t m = (size_t) ncomp;
+    void **pp = (void **) store;
+    T->code = (const int **) pp; pp += m;
+    T->cm = (const double **) pp; pp += m;
+    T->num = (const double **) pp; pp += m;
+    int *ip = (int *) pp;
+    int **f[12] = {&T->fvar, &T->fsel, &T->adj, &T->lstride, &T->nrc, &T->fnc,
+		   &T->fstride, &T->nvar, &T->nnc, &T->nstride, &T->ckind, &T->cidx};
+    for (int j = 0; j < 12; j++) { *f[j] = ip; ip += m; }
 }
 
 void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logical,
 			  const double *cm, int nrc, int fnc)
 {
-    if (T->nf + T->nn >= SMAXC) xtx_error("internal error: term with too many variables");
+    if (T->nf + T->nn >= T->ncap) xtx_error("internal error: term with too many variables");
     double L, kc, ns, stride;
     term_sizes(T, &L, &kc, &ns, &stride);
     int c = T->nf++;
@@ -94,7 +113,7 @@ void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logic
 
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc)
 {
-    if (T->nf + T->nn >= SMAXC) xtx_error("internal error: term with too many variables");
+    if (T->nf + T->nn >= T->ncap) xtx_error("internal error: term with too many variables");
     double L, kc, ns, stride;
     term_sizes(T, &L, &kc, &ns, &stride);
     int c = T->nn++;
@@ -1002,14 +1021,13 @@ static void add_columns(sctx *S, const double *y, int K)
 {
     sterm *t = (sterm *) xtx_alloc(S->nt + K > 0 ? S->nt + K : 1, sizeof(sterm));
     if (S->nt > 0) memcpy(t, S->t, sizeof(sterm) * (size_t) S->nt);
+    size_t sz = xtx_core_term_store(1);
+    char *store = (char *) xtx_alloc(K > 0 ? (size_t) K : 1, sz);
     for (int k = 0; k < K; k++) {
 	sterm *T = &t[S->nt + k];
-	memset(T, 0, sizeof(sterm));
-	T->L = 1; T->ns = 1; T->kc = 1; T->count = 1; T->off = S->p + k;
-	T->nn = 1;
-	T->num[0] = y + (xtx_len) k * S->n;
-	T->nnc[0] = 1;
-	T->nstride[0] = 1;
+	xtx_core_term_begin(T, S->p + k, 1, 1, store + (size_t) k * sz);
+	xtx_core_term_numeric(T, 0, y + (xtx_len) k * S->n, 1);
+	xtx_core_term_end(T);
     }
     S->t = t;
     S->nt += K;
