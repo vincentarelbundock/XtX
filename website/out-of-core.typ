@@ -14,7 +14,11 @@ options(width = 200)
 
 #title()
 
-When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `"d.parquet"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported. Out-of-core designs are R only.
+#calepin.elements.callout(kind: "note", title: "R only")[
+Out-of-core designs work only in R for now. The Python package builds designs from data frames in memory.
+]
+
+When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `"d.parquet"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported.
 
 #calepin.setup(fenced-chunks: false)
 #table(

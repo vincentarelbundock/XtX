@@ -58,7 +58,7 @@ crossprod(D)                     # timed: xtx on the design matrix
 ```
 #calepin.setup(fenced-chunks: true)
 
-In R, `xtx` is compared with base R, then with #link("https://sebkrantz.github.io/collapse/")[`collapse`]. In Python, it is compared with NumPy on formulaic's dense matrix and with SciPy on formulaic's sparse matrix. A last chart times whole tasks, from the data to the result, with the memory they use. In every chart, a label gives the commands that are timed: the other packages', then the one of `xtx`.
+In R, `xtx` is compared with base R; in Python, with NumPy on formulaic's dense matrix and with SciPy on formulaic's sparse matrix. *Operations* times each step on its own, and *Tasks* times whole tasks, from the data to the result. In R, `xtx` is also compared with #link("https://sebkrantz.github.io/collapse/")[`collapse`] on column and grouped statistics. In every chart, a label gives the commands that are timed: the other packages', then the one of `xtx`.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -131,7 +131,7 @@ time_chart <- function(res, other, colour, labels, commands) {
 - *Numeric and factors.* The model is `y ~ x * f1 + f2`, with a factor of 50 levels and one of 20. All but two of its 119 columns are factor dummies and their interactions with `x`, so each row has only a few non-zero entries, which `xtx` skips.
 - *Numeric only.* The model has 118 numeric variables and an intercept: as many columns, but no zeros to skip.
 
-= One step at a time
+= Operations
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -178,37 +178,11 @@ On the numeric model there are no zeros to skip. `xtx` evaluates the variables w
   ]
 ]
 
-= collapse
-
-These benchmarks are in R only.
-
-#calepin.elements.callout(kind: "note", title: "Dense matrix or design")[
-`collapse` runs on `X`, a dense matrix that must first be built with a call like `model.matrix()`; the times below leave that step out. `xtx` runs on the design `D` and never needs to materialize the dense matrix, which can save a lot of time and memory: see the `model.matrix()` row of the chart above.
-]
-
-#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights; for `xtx`, the first call on a new design, with the time of a repeated call in parentheses. `collapse` runs with `na.rm = FALSE`: a design has no missing values to skip, and the default, `na.rm = TRUE`, checks every value, which makes its weighted sums about three times slower.
-
-#calepin.chunk(
-  echo: false,
-  results: "render",
-  fig-width: "100%",
-  fig-device-width: 11,
-  fig-device-height: 4.5,
-  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is faster, and the numeric model, where collapse is faster.",
-)[
-```r
-time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
-           c("collapse on X, the dense model matrix", "xtx on D, the design matrix"), collapse_cmd)
-```
-]
-
-`xtx` is about 2 to 4.5 times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip and both read every value: `collapse` is faster on all four statistics, by about 5 to 25 percent.
-
-= Whole tasks
+= Tasks
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
-The charts above time one step at a time. Here each task starts from the data frame or from a fitted model, so its time includes building the matrix, and the chart adds the memory allocated. The model is the one with factors. The fitted model and its plan are prepared before timing:
+The charts in #link("#operations")[Operations] time one step at a time. Here each task starts from the data frame or from a fitted model, so its time includes building the matrix, and the chart adds the memory allocated. The model is the one with factors. The fitted model and its plan are prepared before timing:
 
 #calepin.setup(fenced-chunks: false)
 ```r
@@ -288,6 +262,32 @@ py_task_chart()
 From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `xtx` is about 15 to 25 times faster than the dense matrix with NumPy, and about 4 to 12 times faster than the sparse matrix with SciPy. Python has no sparse model matrix task: the Python package does not build sparse matrices without the dense one (`D.to_formulaic("sparse")` forms it first). The memory allocated is not measured.
   ]
 ]
+
+= collapse
+
+These benchmarks are in R only.
+
+#calepin.elements.callout(kind: "note", title: "Dense matrix or design")[
+`collapse` runs on `X`, a dense matrix that must first be built with a call like `model.matrix()`; the times below leave that step out. `xtx` runs on the design `D` and never needs to materialize the dense matrix, which can save a lot of time and memory: see the `model.matrix()` row of the R chart in #link("#operations")[Operations].
+]
+
+#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights; for `xtx`, the first call on a new design, with the time of a repeated call in parentheses. `collapse` runs with `na.rm = FALSE`: a design has no missing values to skip, and the default, `na.rm = TRUE`, checks every value, which makes its weighted sums about three times slower.
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 11,
+  fig-device-height: 4.5,
+  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is faster, and the numeric model, where collapse is faster.",
+)[
+```r
+time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
+           c("collapse on X, the dense model matrix", "xtx on D, the design matrix"), collapse_cmd)
+```
+]
+
+`xtx` is about 2 to 4.5 times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip and both read every value: `collapse` is faster on all four statistics, by about 5 to 25 percent.
 
 = Threads
 
