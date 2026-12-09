@@ -545,8 +545,8 @@ quadratic_diagonal <- function(x, V) {
 ## change). In "auto" mode the search is made only when it pays for itself:
 ## with `cost` the work of the kernel per row (in the units of
 ## xtx_row_cost()), U distinct rows save (n - U) * cost and the search costs
-## n * xtx_dedup_hash_cost (see there), so it pays when U is below
-## n * (1 - xtx_dedup_hash_cost / cost). U is not known before the search;
+## n * xtx_dedup_hash_cost(U) (see there), so it pays when U is below
+## xtx_dedup_limit(n, cost). U is not known before the search;
 ## xtx_dedup_bound_below() bounds it from above by the product of the
 ## distinct values of each input (cheap, and cached per column), and the
 ## search is made when that bound is below the limit. Rows that repeat
@@ -572,11 +572,11 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf, force = FALSE, max_rat
         g <- xtx_groups_from_designs(J)
         if (!is.null(g) && !always) {
             U <- length(g$first)
-            if (rule && U >= n * (1 - xtx_dedup_hash_cost / cost)) return(NULL)
+            if (rule && U >= xtx_dedup_limit(n, cost)) return(NULL)
             if (!rule && U > max_ratio * n) g <- FALSE
         }
         if (is.null(g)) {
-            if (rule && !xtx_dedup_bound_below(J, n * (1 - xtx_dedup_hash_cost / cost)))
+            if (rule && !xtx_dedup_bound_below(J, xtx_dedup_limit(n, cost)))
                 return(NULL)
             g <- do.call(.Call, c(list(C_xtx_row_groups), jac_args(J),
                                   list(NULL, if (rule || always) 1 else max_ratio)))
@@ -621,21 +621,56 @@ xtx_groups_from_designs <- function(J) {
 }
 
 ## The cost of the search for identical rows per row (hashing the row,
-## confirming the match, and expanding the results by the map), in units of
-## the `cost` that callers of xtx_dedup_groups() give: the entries of the
-## row kernels (xtx_row_cost()), squared for quadratic_diagonal() and the
-## Gram product. Measured in December 2026 (one thread, x86-64, 1e6 rows
-## with every row distinct, the worst case for the search): the search
-## takes 540 to 660 ns per row (the hash table no longer fits in the
-## cache), the quadratic row kernel (C_xtx_jac_quad) 3.2 to 8.8 ns per unit
-## of `cost`, which gives 75 to 175 for ~ x1 * f, ~ x1 + x2 + x3 + f,
-## ~ (x1 + x2) * f * g, ~ poly(x1, 3) * f and a scaled difference of two
-## designs. The product kernel (C_xtx_jac_mult, `cost` the entries times
-## the columns of the coefficients) costs 18 to 34 ns per unit, which gives
-## 20 to 30: one constant cannot fit both, and the larger one is kept, so
-## that the search is made only when it pays for every kernel (products
-## then need more columns of coefficients than they would to pay).
-xtx_dedup_hash_cost <- 100
+## confirming the match, and expanding the results by the map) when U rows
+## are distinct, in units of the `cost` that callers of xtx_dedup_groups()
+## give: the entries of the row kernels (xtx_row_cost()), squared for
+## quadratic_diagonal() and the Gram product. It grows with the hash table
+## (U) as it leaves the caches. Measured in December 2026 on one core of
+## an x86-64 machine (taskset, one thread, little other load), with 1e6
+## rows and U from 50 to 1e6, against the quadratic row kernel
+## (C_xtx_jac_quad), in ns per row for the search and per unit of `cost`
+## for the kernel:
+##   U                 1e3   3e3   1e4   2e4   5e4   1e5   2e5  4.3e5  1e6
+##   ~ x1 * f, search    8    11    10    13    16    19    25    39    31
+##     H (kernel 3.4) 2.4   3.3   3.0   3.9   4.8   5.7   7.4  11.4   9.2
+##   ~ poly(x1, 3) * f  13    17    22    29    33    38    44    65    48
+##     H (kernel 1.4) 9.4  11.8  15.4  20.3  23.8  27.0  31.7  46.9  34.1
+## (search 8 to 16 ns per row below 1e3 as well; at 3e5 rows the same
+## curve). The search cost rises smoothly with log U rather than in one
+## step, and the kernel's cost per unit of `cost` depends on the width of
+## the rows (its work per row is spread over more entries), so H is taken
+## from the wider design, which is the larger: the points below (rounded;
+## below 1e3 the largest value measured there, 11 at U = 60), interpolated
+## linearly in log10(U), constant beyond the ends.
+## (Under heavy load from other processes the search was up to ten times
+## slower and the kernel much less: H is then underestimated.)
+xtx_dedup_cost_points <- list(log10U = log10(c(1e3, 3e3, 1e4, 2e4, 5e4, 1e5, 2e5, 4.3e5)),
+                              H = c(11, 12, 15, 20, 24, 27, 32, 47))
+xtx_dedup_hash_cost <- function(U) {
+    x <- xtx_dedup_cost_points$log10U
+    H <- xtx_dedup_cost_points$H
+    u <- log10(max(U, 1))
+    k <- findInterval(u, x)
+    if (k == 0L) return(H[1L])
+    if (k == length(x)) return(H[k])
+    H[k] + (H[k + 1L] - H[k]) * (u - x[k]) / (x[k + 1L] - x[k])
+}
+
+## The number of distinct rows below which the search pays, for n rows and
+## the work `cost` per row: the largest U with
+## U < n * (1 - xtx_dedup_hash_cost(U) / cost). The right side decreases
+## as U grows, so it is found by bisection on log(U); 0 when no U qualifies.
+xtx_dedup_limit <- function(n, cost) {
+    pays <- function(U) U < n * (1 - xtx_dedup_hash_cost(U) / cost)
+    if (!(n >= 1) || !pays(1)) return(0)
+    if (pays(n)) return(n)
+    lo <- 0; hi <- log(n) # pays(exp(lo)), not pays(exp(hi))
+    for (k in 1:30) {
+        mid <- (lo + hi) / 2
+        if (pays(exp(mid))) lo <- mid else hi <- mid
+    }
+    exp(lo)
+}
 
 ## Is the number of distinct rows of the inputs of J certainly below
 ## `limit`? The rows have at most as many patterns as the product of the
@@ -718,7 +753,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
     if (!is.null(hit) && xtx_same_bits(hit$v, v) && (hit$exact || hit$count > limit))
         return(hit$count)
     if (nlevs > 0L) {
-        count <- nlevs + anyNA(v)
+        count <- nlevs + anyNA(unclass(v)) # (anyNA() of a factor dispatches is.na())
         exact <- TRUE
     } else {
         count <- .Call(C_xtx_distinct_rows, v, limit)

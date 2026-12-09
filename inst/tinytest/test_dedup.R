@@ -57,21 +57,71 @@ expect_true(strict_identical(with_mode(TRUE, function() quadratic_diagonal(J_on,
 expect_equal(with_mode(TRUE, function() crossprod(J_on, rep(1, nrow(d)))),
              with_mode(FALSE, function() crossprod(J_off, rep(1, nrow(d)))), tolerance = 1e-10)
 
-# auto mode: no groups when every row is distinct (and the failure is cached)
+# auto mode: no groups when every row is distinct
 du <- data.frame(x = rnorm(5000), f = gl(5, 1000))
 Du <- design_matrix(~ x * f, du)
 q <- quadratic_diagonal(Du, diag(ncol(Du)))
-expect_false(is.list(Du$cache$groups)) # not attempted (cheap rows) or attempted and cached as FALSE
+expect_null(Du$cache$groups) # no search
 expect_true(strict_identical(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(~ x * f, du), diag(ncol(Du))))))
 
 options(old)
 
-# a costly kernel on distinct rows: attempted, given up, failure cached
+# a costly kernel on distinct rows: no search of the rows either. The bound
+# on the distinct rows (the product of the distinct values of each input)
+# stops counting the values of x as soon as the search can no longer pay,
+# long before the end of the column, and nothing is cached as the groups.
 op <- options(xtx.dedup = "auto")
 Dd <- design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum"))
-invisible(quadratic_diagonal(Dd, diag(ncol(Dd))))
-expect_identical(Dd$cache$groups, FALSE)
+qd <- quadratic_diagonal(Dd, diag(ncol(Dd)))
+expect_null(Dd$cache$groups)
+memo <- attr(Dd$setup, "xtx_shared")
+cnt <- memo[[paste0("distinct", match("poly(x, 3)", names(Dd$vars)))]]
+expect_false(cnt$exact)
+expect_true(cnt$count < nrow(du) / 2)
+expect_true(strict_identical(qd, with_mode(TRUE, function()
+    quadratic_diagonal(design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum")), diag(ncol(Dd))))))
 options(op)
+
+# The bound sees repeated rows of factors and of numeric columns with few
+# values, which are still grouped in auto mode; results are the same bit
+# for bit with the groups forced on or off.
+op <- options(xtx.dedup = "auto")
+set.seed(32)
+dl <- data.frame(f = factor(sample(5, 6000, TRUE)), g = factor(sample(4, 6000, TRUE)),
+                 h = factor(sample(3, 6000, TRUE)), x50 = sample(rnorm(50), 6000, TRUE))
+for (f in list(~ f * g * h, ~ poly(x50, 2) * f)) {
+    D <- design_matrix(f, dl)
+    V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
+    q <- quadratic_diagonal(D, V)
+    expect_true(is.list(D$cache$groups))
+    expect_true(length(D$cache$groups$first) <= 250)
+    expect_true(strict_identical(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(f, dl), V))))
+    expect_true(strict_identical(q, with_mode(TRUE, function() quadratic_diagonal(design_matrix(f, dl), V))))
+}
+# a double column counts its distinct values (50), not its type
+D <- design_matrix(~ poly(x50, 2) * f, dl)
+expect_true(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 251))
+expect_false(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 250))
+# designs of design_replace() share the counts of the variables they share
+D2 <- design_replace(D, list(f = factor(rep(1, 6000), levels = 1:5)))
+J2 <- 0.5 * D2 - 0.25 * D
+memo <- attr(D$setup, "xtx_shared")
+key <- paste0("distinct", match("poly(x50, 2)", names(D$vars)))
+expect_true(identical(memo[[key]]$v, D2$vars[["poly(x50, 2)"]]))
+## (f in each design: 5 levels each; the shared column once: 5 * 5 * 50)
+expect_true(xtx:::xtx_dedup_bound_below(J2, 1251))
+expect_false(xtx:::xtx_dedup_bound_below(J2, 1250))
+options(op)
+
+# xtx_distinct_count(): by the bits (0 and -0, NA and NaN differ), rows of a
+# matrix, integers as doubles, factors by their levels and NA; a count
+# stopped at a limit is limit + 1
+cnt <- xtx:::xtx_distinct_count
+expect_identical(cnt(c(0, -0, NA, NaN, 1, 1), Inf), 4)
+expect_identical(cnt(cbind(c(1, 1, 2), c(1, 3, 3)), Inf), 3)
+expect_identical(cnt(c(1L, 2L, 2L, NA), Inf), 3)
+expect_identical(cnt(as.double(1:100), 10), 11)
+expect_equal(cnt(factor(c("a", NA), levels = c("a", "b", "c")), Inf, nlevs = 3L), 4)
 
 # The decision to fit on patterns (at most half as many patterns as rows,
 # xtx_fit_groups() in "auto" mode) uses a bound and an early stop: the
