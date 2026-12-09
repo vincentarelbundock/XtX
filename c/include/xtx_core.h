@@ -6,7 +6,7 @@
  *  and contrast matrices of its factors and the columns of its numeric
  *  variables -- and calls the xtx_core_* functions on it.  The host also
  *  provides the few services the kernels need (the "host hooks" below):
- *  scratch memory, errors, and four BLAS routines.
+ *  scratch memory, errors, and five BLAS routines.
  *
  *  This directory is the canonical copy.  r/src/core and python/src/XtX/core
  *  are copies made by `make sync` at the root of the repository: edit
