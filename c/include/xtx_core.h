@@ -44,24 +44,6 @@ void *xtx_mark(void);
 void xtx_release(void *mark);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn, format(printf, 1, 2)))
-/* ------------------------------------------------------------------------
-   Contraction: finished products from the moments (contract.c) (3fya, contract.c / rows.c / groups.c).
-   ------------------------------------------------------------------------ */
-/* begin 3fya */
-/* end 3fya */
-
-/* ------------------------------------------------------------------------
-   Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg, contract.c / rows.c / groups.c).
-   ------------------------------------------------------------------------ */
-/* begin xrtg */
-/* end xrtg */
-
-/* ------------------------------------------------------------------------
-   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq, contract.c / rows.c / groups.c).
-   ------------------------------------------------------------------------ */
-/* begin a2yq */
-/* end a2yq */
-
 #endif
 void xtx_error(const char *fmt, ...);
 
@@ -330,5 +312,108 @@ int xtx_core_gsum_rows(const sctx *S);
 void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
 			  const double *w, const double *Y, int K, int np, const int *pa,
 			  const int *pb, int nthreads, double **mats, double **cross);
+
+/* ------------------------------------------------------------------------
+   Contraction: finished products from the moments (contract.c) (3fya, contract.c / rows.c / groups.c).
+   ------------------------------------------------------------------------ */
+/* begin 3fya */
+/* end 3fya */
+
+/* ------------------------------------------------------------------------
+   Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg, contract.c / rows.c / groups.c).
+   ------------------------------------------------------------------------ */
+/* begin xrtg */
+/* The sparse rows of a factor's contrast matrix (nrc x nc): the non-zero
+   entries of row r are col/val[start[r] .. start[r + 1]); rowmax[r] is the
+   largest absolute finite entry and rowbad[r] says whether the row has a
+   non-finite one.  start holds doubles so that large matrices are indexed. */
+typedef struct {
+    const double *start;
+    const int *col;
+    const double *val;
+    const double *rowmax;
+    const int *rowbad;
+} xtx_crows;
+
+/* Cached sparse rows of the contrast `sel` of variable `var` (the fields
+   fvar and fsel of the sterm), or NULL: the core then builds them.  Lets a
+   host keep them across calls. */
+typedef const xtx_crows *(*xtx_crows_lookup)(void *arg, int var, int sel);
+
+/* The order of the multiplications that give a dense entry, which differs
+   by host: SEQUENTIAL multiplies the components one after the other, each
+   new value times the running product (R's model.matrix()); FORMULAIC
+   multiplies those with several columns, then those with one, and the two
+   products (see xtx_core_fill()).  The row entries are the dense matrix's
+   entries bit for bit when this is the host's order. */
+#define XTX_ROWS_SEQUENTIAL 0
+#define XTX_ROWS_FORMULAIC 1
+
+/* The rows of an sctx.  `na`: the value of a column whose factor code is
+   missing or out of range (NA_real_ in R, NaN in Python); `lookup` may be
+   NULL.  Allocated with xtx_alloc(); S and what it points to must outlive
+   it. */
+typedef struct xtx_rows xtx_rows;
+xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg);
+xtx_len xtx_rows_n(const xtx_rows *K);
+int xtx_rows_p(const xtx_rows *K);
+
+/* The columns of row i that can be non-zero, with their values, in
+   increasing order of column; returns how many.  With `force`, every
+   column.  cols and vals hold p entries. */
+int xtx_rows_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals);
+
+/* A Jacobian: rows s1[i] * x1_i + s2[i] * x2_i of one or two designs with
+   the same dimensions (d2 and the scales optional; a scale of length 1 is
+   a scalar).  Fill it with xtx_jrows_init(); a plain design is
+   (d, NULL, 0, NULL, NULL, 0). */
+typedef struct {
+    const xtx_rows *d[2];
+    const double *s[2];
+    int scalar[2];
+    int nd, p;
+    xtx_len n;
+} xtx_jrows;
+void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, const double *s1, xtx_len ns1,
+		    const xtx_rows *d2, const double *s2, xtx_len ns2);
+
+/* In the kernels below `rows` is NULL (rows 0 .. n - 1 of the design) or n
+   1-based row indices.  Each gives the result of the dense computation,
+   with the exact NaN and Inf semantics of the dense matrix: zero entries
+   are skipped only when that cannot change the result. */
+
+/* o = J B (n x K); B is p x K, any values (a non-finite one makes every
+   column of every row count). */
+void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double *B, int K,
+		   int nthreads, double *o);
+/* o = J' W, p x (K * G), column k + K g: W is n x K; with grp (n codes,
+   1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
+void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
+			const int *grp, int G, int nthreads, double *o);
+/* o = diag(J V J') (n) for a finite symmetric p x p V. */
+void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
+		   int nthreads, double *o);
+/* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n
+   weights, one per computed row. */
+void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
+		   const double *w, int nthreads, double *o);
+/* Compressed sparse columns of J (exact zeros dropped, NaN kept): the
+   count of entries per column (p + 1 doubles), then, with the column
+   pointers cp (p + 1) built from it, the row indices and values. */
+void xtx_rows_sparse_count(const xtx_jrows *J, double *cnt);
+void xtx_rows_sparse_fill(const xtx_jrows *J, const int *cp, int *ii, double *xx);
+/* The dense matrix of J (n x p); returns 1 when it has a NaN. */
+int xtx_rows_dense(const xtx_jrows *J, int nthreads, double *o);
+/* Mean number of entries per row over the first k rows. */
+double xtx_rows_entries_mean(const xtx_jrows *J, xtx_len k);
+/* o[i]: is every entry of row i finite (n values)? */
+void xtx_rows_finite(const xtx_jrows *J, int nthreads, int *o);
+/* end xrtg */
+
+/* ------------------------------------------------------------------------
+   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq, contract.c / rows.c / groups.c).
+   ------------------------------------------------------------------------ */
+/* begin a2yq */
+/* end a2yq */
 
 #endif
