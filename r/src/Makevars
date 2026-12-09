@@ -1,2 +1,9 @@
+# The shared C core is in core/ (a copy of c/ at the root of the
+# repository, made by `make sync`): its objects are listed with the
+# package's own.
+CORE_OBJECTS = core/structured.o core/gsum.o
+OBJECTS = fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o structured.o $(CORE_OBJECTS)
+
+PKG_CPPFLAGS = -Icore
 PKG_CFLAGS = $(SHLIB_OPENMP_CFLAGS)
 PKG_LIBS = $(SHLIB_OPENMP_CFLAGS) $(BLAS_LIBS) $(FLIBS)

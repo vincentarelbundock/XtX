@@ -1,6 +1,19 @@
-.PHONY: install install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check install install-fit reference website serve bench bench-ols bench-quick
 
-install: ## Install the package
+# The C core is edited in c/ only: r/src/core and python/src/xtx/core are
+# copies (committed, so that each package builds from its own directory).
+CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c
+CORE_COPIES = r/src/core python/src/xtx/core
+
+sync: ## Copy the C core (c/) into the R and Python packages
+	@for d in $(CORE_COPIES); do mkdir -p $$d && cp $(CORE_FILES) $$d/; done
+
+sync-check: ## Fail if a copy of the C core differs from c/
+	@for d in $(CORE_COPIES); do for f in $(CORE_FILES); do \
+	  cmp -s $$f $$d/$$(basename $$f) || { echo "$$d/$$(basename $$f) differs from $$f: run make sync"; exit 1; }; \
+	done; done
+
+install: sync ## Install the R package
 	R CMD INSTALL r
 
 # The website covers xtx only. The xtx.fit pages (website/fit,

@@ -351,175 +351,7 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
    P crosstabs.
    ------------------------------------------------------------------------ */
 
-/* A term summed column by column (a single numeric variable: one level,
-   one column), as for a dense matrix: the row loop below visits every term
-   of every row through its block, which costs several times more when
-   rows are dense.  Its sums by group go to a small accumulator, with those
-   of up to GSUM_COLS - 1 other such terms (in cache, where the Q x G matrix
-   is not), then to the matrix: each is still the sum over its rows in row
-   order, as in the row loop. */
-static int gsum_bycol(const sterm *T)
-{
-    return T->L == 1 && T->nf == 0 && T->ns == 1 && T->nn == 1 && T->nnc[0] == 1;
-}
-
-typedef struct {
-    const sctx *S;
-    const int *toff;
-    const int *bycol;    /* the terms summed column by column, nbc of them */
-    int nbc;
-    const int *rterm;    /* the terms of the row loop, nrt of them */
-    int nrt;
-    int nk, Q, K, offY, np;
-    int ncount;          /* 1: the sums of the weights by column too (no row loop) */
-    const int *const *codes;
-    const double *w, *Y;
-    const int *pa, *pb;  /* the pairs: codes indices */
-    const int *G;
-    const double *const *columns;
-} gsum_ctx;
-
-/* On a narrow additive numeric design, read each column in place and
-   compute a row's weighted values once for all groupings. */
-enum { GSUM_DIRECT_MAX = 8 };
-
-static void gsum_direct_rows(const gsum_ctx *C, R_xlen_t start, int nb, double **acc, const double *wb)
-{
-    int Q = C->Q;
-    for (int r = 0; r < nb; r++) {
-        double values[GSUM_DIRECT_MAX];
-        values[0] = wb[r];
-        for (int j = 1; j < Q; j++) values[j] = wb[r] * C->columns[j][start + r];
-        for (int k = 0; k < C->nk; k++) {
-            double *group = acc[k] + (size_t) Q * (C->codes[k][start + r] - 1);
-            for (int j = 0; j < Q; j++) group[j] += values[j];
-        }
-    }
-}
-
-/* Sums by group of m <= GSUM_COLS columns x (scaled by w, unless NULL)
-   over rows i0 .. i1 - 1, into d, G x m interleaved: the sums of group g
-   at d[m (g - 1) + c] (codes are 1..G).  One pass over the rows for the m
-   columns: a row reads its code and weight once, and its m sums share a
-   cache line, where m passes would read each code and weight m times and
-   touch m lines.  Each sum is still over its rows in row order. */
-enum { GSUM_COLS = 4 };
-
-static void gsum_cols(const int *ck, const double *w, const double *const *x, int m,
-		      R_xlen_t i0, R_xlen_t i1, double *d)
-{
-    d -= m;
-    if (m == GSUM_COLS) {
-	const double *x0 = x[0], *x1 = x[1], *x2 = x[2], *x3 = x[3];
-	if (w) {
-	    for (R_xlen_t i = i0; i < i1; i++) {
-		double wi = w[i], *a = d + (size_t) GSUM_COLS * ck[i];
-		a[0] += wi * x0[i];
-		a[1] += wi * x1[i];
-		a[2] += wi * x2[i];
-		a[3] += wi * x3[i];
-	    }
-	} else {
-	    for (R_xlen_t i = i0; i < i1; i++) {
-		double *a = d + (size_t) GSUM_COLS * ck[i];
-		a[0] += x0[i];
-		a[1] += x1[i];
-		a[2] += x2[i];
-		a[3] += x3[i];
-	    }
-	}
-	return;
-    }
-    for (R_xlen_t i = i0; i < i1; i++) {
-	double wi = w ? w[i] : 1.0, *a = d + (size_t) m * ck[i];
-	for (int c = 0; c < m; c++) a[c] += w ? wi * x[c][i] : x[c][i];
-    }
-}
-
-/* dacc: per effect k, nbc accumulators of G[k] doubles (zeroed here), in
-   blocks of GSUM_COLS columns (see gsum_cols()), then ncount more for the
-   sums of the weights.  With no term left to the row loop and no Y
-   (ncount), those sums are made by column too: the row loop would visit
-   a line of the Q x G matrix per row for them alone. */
-static void struct_gsum_rows(const gsum_ctx *C, R_xlen_t i0_, R_xlen_t i1, double **acc, double **pacc,
-			     int **F, double **N, double *wb, double **dacc)
-{
-    const sctx *S = C->S;
-    R_xlen_t n = S->n;
-    int Q = C->Q, K = C->K, offY = C->offY, nbc = C->nbc, nd = nbc + C->ncount;
-    /* the terms summed by column, each over all the rows of the chunk, so
-       that its accumulator stays in cache (codes are 1..G[k]) */
-    for (int k = 0; k < C->nk && nd > 0; k++) {
-	memset(dacc[k], 0, sizeof(double) * (size_t) nd * C->G[k]);
-	if (C->ncount) {
-	    const int *ck = C->codes[k];
-	    double *d = dacc[k] + (size_t) C->G[k] * nbc - 1;
-	    if (C->w) for (R_xlen_t i = i0_; i < i1; i++) d[ck[i]] += C->w[i];
-	    else for (R_xlen_t i = i0_; i < i1; i++) d[ck[i]] += 1.0;
-	}
-	const double *x[GSUM_COLS];
-	int m = 0, j = 0;
-	for (int t = 0; t < S->nt; t++) {
-	    if (!C->bycol[t]) continue;
-	    x[m++] = S->t[t].num[0];
-	    if (m == GSUM_COLS || j + m == nbc) {
-		gsum_cols(C->codes[k], C->w, x, m, i0_, i1, dacc[k] + (size_t) C->G[k] * j);
-		j += m;
-		m = 0;
-	    }
-	}
-    }
-    for (R_xlen_t i0 = i0_; i0 < i1; i0 += BLOCK) {
-	int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
-	for (int t = 0; !C->columns && t < S->nt; t++)
-	    if (C->toff[t] >= 0 && !C->bycol[t]) term_block(&S->t[t], n, i0, nb, F[t], N[t]);
-	for (int r = 0; r < nb; r++) wb[r] = C->w ? C->w[i0 + r] : 1.0;
-	if (C->columns) gsum_direct_rows(C, i0, nb, acc, wb);
-	for (int k = 0; !C->columns && !C->ncount && k < C->nk; k++) {
-	    const int *ck = C->codes[k] + i0;
-	    double *a = acc[k];
-	    for (int r = 0; r < nb; r++) {
-		double wi = wb[r];
-		double *base = a + (size_t) Q * (ck[r] - 1);
-		base[0] += wi;
-		for (int it = 0; it < C->nrt; it++) {
-		    int t = C->rterm[it], o = C->toff[t];
-		    const sterm *Tt = &S->t[t];
-		    int L = Tt->L, f = F[t][r];
-		    const double *Nt = N[t] + r;
-		    for (int u = 0; u < Tt->ns; u++)
-			base[o + f + L * u] += wi * Nt[(size_t) u * BLOCK];
-		}
-		for (int j = 0; j < K; j++)
-		    base[offY + j] += wi * C->Y[i0 + r + (R_xlen_t) j * n];
-	    }
-	}
-	for (int q = 0; q < C->np; q++) {
-	    const int *ca = C->codes[C->pa[q]] + i0, *cb = C->codes[C->pb[q]] + i0;
-	    size_t Gb = (size_t) C->G[C->pb[q]];
-	    double *a = pacc[q];
-	    for (int r = 0; r < nb; r++) a[(size_t) (ca[r] - 1) * Gb + (cb[r] - 1)] += wb[r];
-	}
-    }
-    /* the column sums to their rows of the matrices (zero until now) */
-    for (int k = 0; k < C->nk && nd > 0; k++) {
-	int Gk = C->G[k];
-	if (C->ncount) {
-	    const double *d = dacc[k] + (size_t) Gk * nbc;
-	    for (int g = 0; g < Gk; g++) acc[k][(size_t) Q * g] = d[g];
-	}
-	for (int t = 0, j = 0; t < S->nt; t++) {
-	    if (!C->bycol[t]) continue;
-	    /* column j: in the block that starts at column j0, of m columns */
-	    int j0 = j - j % GSUM_COLS, m = nbc - j0 < GSUM_COLS ? nbc - j0 : GSUM_COLS;
-	    const double *d = dacc[k] + (size_t) Gk * j0 + (j - j0);
-	    double *a = acc[k] + C->toff[t];
-	    for (int g = 0; g < Gk; g++) a[(size_t) Q * g] = d[(size_t) m * g];
-	    j++;
-	}
-    }
-}
-
+/* (the kernel is xtx_core_struct_gsum(), core/gsum.c) */
 SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SEXP Y_, SEXP terms_,
 		       SEXP pairs_, SEXP nthreads_)
 {
@@ -545,39 +377,8 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     if (K && nrows(Y_) != n) error("internal error: one row of Y per row");
     int np = isNull(pairs_) ? 0 : ncols(pairs_);
     const int *pr = np ? INTEGER(pairs_) : NULL;
-    /* term offsets: the intercept (no component) is covered by row 0 */
-    int *toff = (int *) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(int));
-    int Q = 1;
-    double work = 1.0;
-    for (int t = 0; t < S.nt; t++) {
-	const sterm *Tt = &S.t[t];
-	if (Tt->nf == 0 && Tt->nn == 0) { toff[t] = -1; continue; }
-	if (Tt->L < 0) error("internal error: term too large for the structured kernel");
-	toff[t] = Q;
-	Q += Tt->L * Tt->ns;
-	work += Tt->ns + Tt->nf + Tt->nn;
-    }
-    int offY = Q;
-    Q += K;
-    const double *columns[GSUM_DIRECT_MAX];
-    int direct_cols = nk > 1 && Q >= 3 && Q <= GSUM_DIRECT_MAX;
-    for (int t = 0; direct_cols && t < S.nt; t++) {
-        if (toff[t] < 0) continue;
-        const sterm *term = &S.t[t];
-        direct_cols = term->nf == 0 && term->nn == 1 && term->nnc[0] == term->ns;
-        if (direct_cols)
-            for (int j = 0; j < term->ns; j++) columns[toff[t] + j] = term->num[0] + (R_xlen_t) j * n;
-    }
-    if (direct_cols)
-        for (int j = 0; j < K; j++) columns[offY + j] = Y + (R_xlen_t) j * n;
-    int *bycol = (int *) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nbc = 0;
-    int *rterm = (int *) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nrt = 0;
-    for (int t = 0; !direct_cols && t < S.nt; t++) {
-	nbc += bycol[t] = toff[t] >= 0 && gsum_bycol(&S.t[t]);
-	if (toff[t] >= 0 && !bycol[t]) rterm[nrt++] = t;
-    }
-    int ncount = !direct_cols && nrt == 0 && K == 0;
-    const int **codes = (const int **) R_alloc(nk, sizeof(int *));
+    int Q = xtx_core_gsum_rows(&S) + K;
+    const int **codes = (const int **) R_alloc(nk > 0 ? nk : 1, sizeof(int *));
     for (int k = 0; k < nk; k++) {
 	SEXP ck = VECTOR_ELT(codes_, k);
 	if (XLENGTH(ck) != n) error("internal error: one code per row");
@@ -590,14 +391,6 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	pb[q] = pr[2 * q + 1];
 	if (pa[q] < 0 || pa[q] >= nk || pb[q] < 0 || pb[q] >= nk) error("internal error: pairs");
     }
-    /* one accumulator: the nk matrices, then the np dense crosstabs */
-    R_xlen_t *off = (R_xlen_t *) R_alloc((size_t) nk + np + 1, sizeof(R_xlen_t));
-    off[0] = 0;
-    for (int k = 0; k < nk; k++) off[k + 1] = off[k] + (R_xlen_t) Q * G[k];
-    for (int q = 0; q < np; q++) off[nk + q + 1] = off[nk + q] + (R_xlen_t) G[pa[q]] * G[pb[q]];
-    R_xlen_t len = off[nk + np];
-    work = (double) n * (nk * (work + K) + np);
-    int T = xtx_reduce_threads(asInteger(nthreads_), n, work, (double) len);
     SEXP out = PROTECT(allocVector(VECSXP, nk + np));
     double **mats = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
     for (int k = 0; k < nk; k++) {
@@ -605,66 +398,17 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	mats[k] = REAL(m);
 	memset(mats[k], 0, sizeof(double) * (size_t) Q * G[k]);
     }
-    /* one thread and no crosstabs: the sums go to the matrices; otherwise
-       each chunk sums into a contiguous buffer (chunk 0's: buf0), and the
-       buffers are added in chunk order */
-    int direct = T == 1 && np == 0;
-    double *buf0 = NULL;
-    if (!direct) {
-	buf0 = (double *) R_alloc((size_t) (len > 0 ? len : 1), sizeof(double));
-	memset(buf0, 0, sizeof(double) * (size_t) len);
+    double **cross = (double **) R_alloc(np > 0 ? np : 1, sizeof(double *));
+    for (int q = 0; q < np; q++) {
+	size_t len = (size_t) G[pa[q]] * G[pb[q]];
+	cross[q] = (double *) R_alloc(len > 0 ? len : 1, sizeof(double));
+	memset(cross[q], 0, sizeof(double) * len);
     }
-    double ***acc = (double ***) R_alloc(T, sizeof(double **));
-    double ***pacc = (double ***) R_alloc(T, sizeof(double **));
-    double **bufs = (double **) R_alloc(T, sizeof(double *));
-    int ***F = (int ***) R_alloc(T, sizeof(int **));
-    double ***N = (double ***) R_alloc(T, sizeof(double **));
-    double **wb = (double **) R_alloc(T, sizeof(double *));
-    double ***dacc = (double ***) R_alloc(T, sizeof(double **));
-    int nta = S.nt > 0 ? S.nt : 1;
-    for (int t = 0; t < T; t++) {
-	acc[t] = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
-	pacc[t] = (double **) R_alloc(np > 0 ? np : 1, sizeof(double *));
-	if (direct) {
-	    bufs[t] = NULL;
-	    for (int k = 0; k < nk; k++) acc[t][k] = mats[k];
-	} else {
-	    bufs[t] = t == 0 ? buf0 : (double *) R_alloc((size_t) (len > 0 ? len : 1), sizeof(double));
-	    for (int k = 0; k < nk; k++) acc[t][k] = bufs[t] + off[k];
-	    for (int q = 0; q < np; q++) pacc[t][q] = bufs[t] + off[nk + q];
-	}
-	F[t] = (int **) R_alloc(nta, sizeof(int *));
-	N[t] = (double **) R_alloc(nta, sizeof(double *));
-	for (int u = 0; !direct_cols && u < S.nt; u++) {
-	    F[t][u] = (int *) R_alloc(BLOCK, sizeof(int));
-	    N[t][u] = (double *) R_alloc((size_t) BLOCK * (S.t[u].ns > 0 ? S.t[u].ns : 1), sizeof(double));
-	}
-	wb[t] = (double *) R_alloc(BLOCK, sizeof(double));
-	dacc[t] = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
-	for (int k = 0; k < nk; k++)
-	    dacc[t][k] = nbc + ncount > 0 ? (double *) R_alloc((size_t) (nbc + ncount) * G[k], sizeof(double)) : NULL;
-    }
-    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nk, Q, K, offY, np, ncount, (const int *const *) codes, w, Y,
-                   pa, pb, G, direct_cols ? columns : NULL };
-    if (T == 1) {
-	struct_gsum_rows(&C, 0, n, acc[0], pacc[0], F[0], N[0], wb[0], dacc[0]);
-    } else {
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
-#endif
-	for (int t = 0; t < T; t++) {
-	    if (t > 0) xtx_zero(bufs[t], len);
-	    struct_gsum_rows(&C, xtx_chunk_start(n, T, t, BLOCK), xtx_chunk_start(n, T, t + 1, BLOCK),
-			     acc[t], pacc[t], F[t], N[t], wb[t], dacc[t]);
-	}
-	xtx_combine(bufs, T, len);
-    }
-    if (!direct)
-	for (int k = 0; k < nk; k++) memcpy(mats[k], buf0 + off[k], sizeof(double) * (size_t) Q * G[k]);
+    xtx_core_struct_gsum(&S, nk, codes, G, w, Y, K, np, pa, pb, asInteger(nthreads_), mats, cross);
     /* the dense crosstabs, compressed */
     for (int q = 0; q < np; q++) {
 	int Ga = G[pa[q]], Gb = G[pb[q]];
-	const double *d = buf0 + off[nk + q];
+	const double *d = cross[q];
 	R_xlen_t nnz = 0, tot = (R_xlen_t) Ga * Gb;
 	for (R_xlen_t e = 0; e < tot; e++) nnz += d[e] != 0.0;
 	if (nnz > INT_MAX) error("the crosstab has too many entries");

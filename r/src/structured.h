@@ -1,35 +1,16 @@
 /*
- *  xtx: the term structure of a plain design (structured.c),
- *  shared with the fixed-effect kernels (fe.c).
+ *  xtx: the term structure of a plain design (core/xtx_core.h), built
+ *  from the set-up list of R (structured.c), shared with the fixed-effect
+ *  kernels (fe.c).
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 #ifndef XTX_STRUCTURED_H
 #define XTX_STRUCTURED_H
 #include <Rinternals.h>
+#include "xtx_core.h"
 
-#define SMAXC 32
-#define BLOCK 2048
-
-typedef struct {
-    int L, ns, nf, nn, kc, count, off;
-    const int *code[SMAXC];
-    int fvar[SMAXC];     /* index of each factor's variable (shared across terms) */
-    SEXP fcm[SMAXC];     /* each factor's contrast matrix */
-    int adj[SMAXC], lstride[SMAXC], nrc[SMAXC], fnc[SMAXC], fstride[SMAXC];
-    const double *cm[SMAXC];
-    const double *num[SMAXC];
-    int nvar[SMAXC];     /* index of each numeric's variable */
-    int nnc[SMAXC], nstride[SMAXC];
-} sterm;
-
-typedef struct {
-    R_xlen_t n;
-    int p, nt;
-    sterm *t;
-} sctx;
-
+/* Leaves one object PROTECTed (the coerced variables). */
 void build_sctx(sctx *S, SEXP setup, SEXP vars);
-void term_block(const sterm *T, R_xlen_t n, R_xlen_t i0, int nb, int *F, double *N);
 
 #endif

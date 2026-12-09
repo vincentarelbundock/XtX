@@ -2,90 +2,11 @@
 #define XTX_H
 #include <Rinternals.h>
 
-/* Ceiling division for nonnegative row counts and positive block sizes. */
-static inline R_xlen_t xtx_block_count(R_xlen_t rows, R_xlen_t size)
-{
-    return rows == 0 ? 0 : 1 + (rows - 1) / size;
-}
-
-static inline int xtx_worker_count(int requested, R_xlen_t units)
-{
-#ifdef _OPENMP
-    if (requested > 1 && units > 1)
-        return requested < units ? requested : (int) units;
-#endif
-    return 1;
-}
-
-/* Reductions (sums over rows) on several threads: the rows are split into
-   T chunks whose boundaries depend only on the number of rows and T, each
-   chunk is summed into its own accumulator, and the accumulators are added
-   in chunk order afterwards.  Results are identical for a given T (which
-   depends only on the requested threads and the problem's dimensions);
-   with T = 1 the code path is the single-threaded one.
-
-   xtx_reduce_threads(): T for a reduction over `rows` rows costing `work`
-   multiply-adds in all, with accumulators of `acc` doubles.  One thread for
-   small problems (fewer than XTX_RED_MIN_ROWS rows or XTX_RED_MIN_WORK
-   multiply-adds per thread), and fewer threads when the extra accumulators
-   would take more than XTX_RED_MAX_BYTES, or adding them up would cost more
-   than a quarter of the work. */
-#define XTX_RED_MIN_ROWS 8192
-#define XTX_RED_MIN_WORK 2.5e5
-#define XTX_RED_MAX_BYTES 268435456.0
-
-static inline int xtx_reduce_threads(int requested, R_xlen_t rows, double work, double acc)
-{
-    int T = xtx_worker_count(requested, rows / XTX_RED_MIN_ROWS);
-    while (T > 1) {
-	double extra = (double) (T - 1) * acc;
-	if (work >= XTX_RED_MIN_WORK * T && extra * sizeof(double) <= XTX_RED_MAX_BYTES &&
-	    4.0 * extra <= work)
-	    break;
-	T--;
-    }
-    return T;
-}
-
-/* First row of chunk t of T (t = T gives `rows`): chunks are whole blocks
-   of `unit` rows, as even as possible. */
-static inline R_xlen_t xtx_chunk_start(R_xlen_t rows, int T, int t, R_xlen_t unit)
-{
-    R_xlen_t nb = xtx_block_count(rows, unit);
-    R_xlen_t i = (nb * t / T) * unit;
-    return i < rows ? i : rows;
-}
-
-/* acc[0][j] += acc[1][j] + ... + acc[T - 1][j], in that order, j < len. */
-static inline void xtx_combine(double **acc, int T, R_xlen_t len)
-{
-    if (T <= 1) return;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static) if(len >= 65536)
-#endif
-    for (R_xlen_t j = 0; j < len; j++) {
-	double s = acc[0][j];
-	for (int t = 1; t < T; t++) s += acc[t][j];
-	acc[0][j] = s;
-    }
-}
-
-/* Accumulators for chunks 1 .. T - 1 (chunk 0 uses `first`): acc[t]
-   points to `len` doubles, which the chunk zeroes (xtx_zero()) on its
-   thread. */
-static inline double **xtx_chunk_acc(double *first, int T, R_xlen_t len)
-{
-    double **acc = (double **) R_alloc(T, sizeof(double *));
-    acc[0] = first;
-    for (int t = 1; t < T; t++)
-	acc[t] = (double *) R_alloc(len > 0 ? len : 1, sizeof(double));
-    return acc;
-}
-
-static inline void xtx_zero(double *x, R_xlen_t len)
-{
-    for (R_xlen_t j = 0; j < len; j++) x[j] = 0.0;
-}
+/* The work splitting helpers (xtx_block_count(), xtx_reduce_threads(),
+   xtx_chunk_start(), xtx_combine(), ...) and the term structure are those
+   of the shared C core (core/xtx_core.h), so that R and Python split the
+   same work the same way. */
+#include "xtx_core.h"
 
 /* Slots of the list returned by xtx_setup(), in order.  Designs saved
    before the contrast cache was introduced stop at XTX_SETUP_NTERMS: check
