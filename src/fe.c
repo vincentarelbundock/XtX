@@ -351,9 +351,24 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
    P crosstabs.
    ------------------------------------------------------------------------ */
 
+/* A term summed column by column (a single numeric variable: one level,
+   one column), as for a dense matrix: the row loop below visits every term
+   of every row through its block, which costs several times more when
+   rows are dense.  Its sums by group go to a contiguous accumulator of G
+   doubles (in cache, where the Q x G matrix is not), then to the matrix:
+   each is still the sum over its rows in row order, as in the row loop. */
+static int gsum_bycol(const sterm *T)
+{
+    return T->L == 1 && T->nf == 0 && T->ns == 1 && T->nn == 1 && T->nnc[0] == 1;
+}
+
 typedef struct {
     const sctx *S;
     const int *toff;
+    const int *bycol;    /* the terms summed column by column, nbc of them */
+    int nbc;
+    const int *rterm;    /* the terms of the row loop, nrt of them */
+    int nrt;
     int nk, Q, K, offY, np;
     const int *const *codes;
     const double *w, *Y;
@@ -361,16 +376,30 @@ typedef struct {
     const int *G;
 } gsum_ctx;
 
+/* dacc: per effect k, nbc accumulators of G[k] doubles (zeroed here) */
 static void struct_gsum_rows(const gsum_ctx *C, R_xlen_t i0_, R_xlen_t i1, double **acc, double **pacc,
-			     int **F, double **N, double *wb)
+			     int **F, double **N, double *wb, double **dacc)
 {
     const sctx *S = C->S;
     R_xlen_t n = S->n;
-    int Q = C->Q, K = C->K, offY = C->offY;
+    int Q = C->Q, K = C->K, offY = C->offY, nbc = C->nbc;
+    /* the terms summed by column, each over all the rows of the chunk, so
+       that its accumulator stays in cache (codes are 1..G[k]) */
+    for (int k = 0; k < C->nk && nbc > 0; k++) {
+	memset(dacc[k], 0, sizeof(double) * (size_t) nbc * C->G[k]);
+	const int *ck = C->codes[k];
+	for (int t = 0, j = 0; t < S->nt; t++) {
+	    if (!C->bycol[t]) continue;
+	    const double *x = S->t[t].num[0];
+	    double *d = dacc[k] + (size_t) C->G[k] * j++ - 1;
+	    if (C->w) for (R_xlen_t i = i0_; i < i1; i++) d[ck[i]] += C->w[i] * x[i];
+	    else for (R_xlen_t i = i0_; i < i1; i++) d[ck[i]] += x[i];
+	}
+    }
     for (R_xlen_t i0 = i0_; i0 < i1; i0 += BLOCK) {
 	int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
 	for (int t = 0; t < S->nt; t++)
-	    if (C->toff[t] >= 0) term_block(&S->t[t], n, i0, nb, F[t], N[t]);
+	    if (C->toff[t] >= 0 && !C->bycol[t]) term_block(&S->t[t], n, i0, nb, F[t], N[t]);
 	for (int r = 0; r < nb; r++) wb[r] = C->w ? C->w[i0 + r] : 1.0;
 	for (int k = 0; k < C->nk; k++) {
 	    const int *ck = C->codes[k] + i0;
@@ -379,9 +408,8 @@ static void struct_gsum_rows(const gsum_ctx *C, R_xlen_t i0_, R_xlen_t i1, doubl
 		double wi = wb[r];
 		double *base = a + (size_t) Q * (ck[r] - 1);
 		base[0] += wi;
-		for (int t = 0; t < S->nt; t++) {
-		    int o = C->toff[t];
-		    if (o < 0) continue;
+		for (int it = 0; it < C->nrt; it++) {
+		    int t = C->rterm[it], o = C->toff[t];
 		    const sterm *Tt = &S->t[t];
 		    int L = Tt->L, f = F[t][r];
 		    const double *Nt = N[t] + r;
@@ -397,6 +425,16 @@ static void struct_gsum_rows(const gsum_ctx *C, R_xlen_t i0_, R_xlen_t i1, doubl
 	    size_t Gb = (size_t) C->G[C->pb[q]];
 	    double *a = pacc[q];
 	    for (int r = 0; r < nb; r++) a[(size_t) (ca[r] - 1) * Gb + (cb[r] - 1)] += wb[r];
+	}
+    }
+    /* the column sums to their rows of the matrices (zero until now) */
+    for (int k = 0; k < C->nk && nbc > 0; k++) {
+	int Gk = C->G[k];
+	for (int t = 0, j = 0; t < S->nt; t++) {
+	    if (!C->bycol[t]) continue;
+	    const double *d = dacc[k] + (size_t) Gk * j++;
+	    double *a = acc[k] + C->toff[t];
+	    for (int g = 0; g < Gk; g++) a[(size_t) Q * g] = d[g];
 	}
     }
 }
@@ -440,6 +478,12 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     }
     int offY = Q;
     Q += K;
+    int *bycol = (int *) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nbc = 0;
+    int *rterm = (int *) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nrt = 0;
+    for (int t = 0; t < S.nt; t++) {
+	nbc += bycol[t] = toff[t] >= 0 && gsum_bycol(&S.t[t]);
+	if (toff[t] >= 0 && !bycol[t]) rterm[nrt++] = t;
+    }
     const int **codes = (const int **) R_alloc(nk, sizeof(int *));
     for (int k = 0; k < nk; k++) {
 	SEXP ck = VECTOR_ELT(codes_, k);
@@ -483,6 +527,7 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     int ***F = (int ***) R_alloc(T, sizeof(int **));
     double ***N = (double ***) R_alloc(T, sizeof(double **));
     double **wb = (double **) R_alloc(T, sizeof(double *));
+    double ***dacc = (double ***) R_alloc(T, sizeof(double **));
     int nta = S.nt > 0 ? S.nt : 1;
     for (int t = 0; t < T; t++) {
 	acc[t] = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
@@ -502,10 +547,13 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	    N[t][u] = (double *) R_alloc((size_t) BLOCK * (S.t[u].ns > 0 ? S.t[u].ns : 1), sizeof(double));
 	}
 	wb[t] = (double *) R_alloc(BLOCK, sizeof(double));
+	dacc[t] = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
+	for (int k = 0; k < nk; k++)
+	    dacc[t][k] = nbc > 0 ? (double *) R_alloc((size_t) nbc * G[k], sizeof(double)) : NULL;
     }
-    gsum_ctx C = { &S, toff, nk, Q, K, offY, np, (const int *const *) codes, w, Y, pa, pb, G };
+    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nk, Q, K, offY, np, (const int *const *) codes, w, Y, pa, pb, G };
     if (T == 1) {
-	struct_gsum_rows(&C, 0, n, acc[0], pacc[0], F[0], N[0], wb[0]);
+	struct_gsum_rows(&C, 0, n, acc[0], pacc[0], F[0], N[0], wb[0], dacc[0]);
     } else {
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
@@ -513,7 +561,7 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	for (int t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(bufs[t], len);
 	    struct_gsum_rows(&C, xtx_chunk_start(n, T, t, BLOCK), xtx_chunk_start(n, T, t + 1, BLOCK),
-			     acc[t], pacc[t], F[t], N[t], wb[t]);
+			     acc[t], pacc[t], F[t], N[t], wb[t], dacc[t]);
 	}
 	xtx_combine(bufs, T, len);
     }
