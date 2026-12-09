@@ -100,11 +100,13 @@ xtx_assemble_gsum <- function(D, items, G) {
 ## missing weight. Any of xtx, xty, yty may be NULL.
 xtx_assemble_na <- function(D, xtx, xty, yty, cols, ymiss, naw) {
     K <- if (is.null(xty)) 0L else ncol(xty)
+    if (!length(cols) && !any(ymiss) && !isTRUE(naw)) return(list(xtx = xtx, xty = xty, yty = yty))
     r <- .Call(C_xtx_remote_na, xtx, xty, yty, as.integer(cols), as.logical(ymiss), isTRUE(naw), D$p, K)
     list(xtx = r[[1L]], xty = r[[2L]], yty = r[[3L]])
 }
 
 ## The same for sums by group (G x p): `gna` a logical per group (NULL: all).
 xtx_assemble_na_gsum <- function(sums, cols, gna, naw) {
+    if (!length(cols) && !isTRUE(naw)) return(sums)
     .Call(C_xtx_remote_na_gsum, sums, as.integer(cols), gna, isTRUE(naw))
 }
