@@ -15,7 +15,7 @@ options(width = 200)
 
 #title()
 
-This page lists what works on a design matrix `D`. The first sections cover what both packages do, with the R and Python code in tabs: building a design, multiplying it, summarizing it, and choosing the number of threads. The R package does more, and the later sections cover what is R only: sparse matrices, arithmetic on designs, least squares, columns, groupings and fitted models. The last section explains how the two packages differ.
+This page lists what works on a design matrix `D`. The first sections cover what both packages do, with the R and Python code in tabs: building a design, multiplying it, summarizing it, and choosing the number of threads. The R package does more, and the later sections cover what is R only: selection, arithmetic and sparse matrices, the QR decomposition, fitted models, columns, groupings, and out-of-core data. The last section explains how the two packages differ.
 
 None of these operations forms the dense matrix, except `as.matrix()` in R and `np.asarray()` in Python. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("benchmarks.html")[Benchmarks] times them.
 
@@ -194,7 +194,7 @@ as(D, "CsparseMatrix")             # the sparse matrix, identical to converting 
 
 Reference: #link("reference/sub-.xtx_matrix.html")[selection], #link("reference/design_arithmetic.html")[design_arithmetic], #link("reference/with.xtx_matrix.html")[within], #link("reference/sparse.html")[sparse].
 
-== Least squares
+== QR decomposition
 
 `qr()` decomposes a design without forming $X$ or $Q$, and the usual functions take the result.
 
