@@ -3,8 +3,11 @@
 # includes building the matrix. Two models with 119 columns: the model with
 # factors of setup.R (X, DX: mostly dummies, whose zeros xtx skips) and 118
 # numeric variables with an intercept (no zeros to skip). Both packages run
-# on one thread. Returns one row per model, operation and package: the
-# median time in milliseconds and the memory allocated in MB.
+# on one thread. collapse runs with na.rm = FALSE: designs have no missing
+# values to skip, and its default (na.rm = TRUE) checks every value, which
+# makes its weighted sums about three times slower. Returns one row per
+# model, operation and package: the median time in milliseconds and the
+# memory allocated in MB.
 library(collapse)
 set_collapse(nthreads = 1)
 w <- runif(n)
@@ -18,15 +21,15 @@ Dn <- design_matrix(fn, num)
 
 time <- function(model, X, D) {
     ops <- list(
-        "colMeans(D)" = bench::mark(fmean(X), colMeans(D),
+        "colMeans(D)" = bench::mark(fmean(X, na.rm = FALSE), colMeans(D),
                                     iterations = iters(20), check = close),
-        "colSums(w * D)" = bench::mark(fsum(X, w = w), colSums(w * D),
+        "colSums(w * D)" = bench::mark(fsum(X, w = w, na.rm = FALSE), colSums(w * D),
                                        iterations = iters(20), check = close),
         'design_statistic(D, "mean", by = g)' = bench::mark(
-            fmean(X, g), design_statistic(D, "mean", by = g),
+            fmean(X, g, na.rm = FALSE), design_statistic(D, "mean", by = g),
             iterations = iters(20), check = close),
         'design_statistic(w * D, "sum", by = g)' = bench::mark(
-            fsum(X, g, w), design_statistic(w * D, "sum", by = g),
+            fsum(X, g, w, na.rm = FALSE), design_statistic(w * D, "sum", by = g),
             iterations = iters(20), check = close))
     do.call(rbind, lapply(names(ops), function(op) {
         res <- ops[[op]]
