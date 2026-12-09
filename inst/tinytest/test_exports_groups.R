@@ -78,6 +78,23 @@ bad_g <- unique(g$codes[c(1, 7)])
 expect_true(all(is.na(sn[bad_g, 1])))
 expect_true(all(!is.na(sn[-bad_g, 1])))
 
+## Plain dense designs use the fixed-order grouped-sum kernel, independently
+## of the requested thread count.  These values distinguish row chunking in
+## the kernel from summing rows in order.
+dense_group_results <- local({
+    old <- options(xtx.threads = 4L)
+    on.exit(options(old))
+    n_dense <- 1000000L
+    codes <- rep.int(1L, n_dense)
+    at <- c(1L, 500001L, 500002L)
+    vapply(list(c(1e16, -1e16, 1), c(-1e308, 1e308, 1e308)), function(values) {
+        X <- matrix(0, n_dense, 1L)
+        X[at, 1L] <- values
+        group_sums(as_design(X), codes)[1L, 1L]
+    }, numeric(1))
+})
+expect_identical(dense_group_results, c(1, 1e308))
+
 ## group_lookup: values[codes]
 vals <- c(10, 20, 30, 40, 50)
 expect_identical(group_lookup(vals, g), vals[g$codes])
