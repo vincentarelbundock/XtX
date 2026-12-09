@@ -154,8 +154,24 @@ xtx_compress_cap <- function(D, mode = xtx_compress_mode(), group = character(),
     rule <- xtx_compress_rule(op)
     if (is.null(rule) || xtx_compress_numeric(D) < rule$numeric) return(NULL)
     cols <- xtx_compress_keys(D)
-    if (length(c(cols, group)) && !xtx_compress_worth(D, cols, n, group, rule$ratio)) return(NULL)
+    if (length(c(cols, group)) && !xtx_compress_bounded(D, n, group, rule$ratio) &&
+        !xtx_compress_worth(D, cols, n, group, rule$ratio)) return(NULL)
     min(n / 2, getOption("xtx.remote_compress_max", 1e6))
+}
+
+## Do the levels alone show that compression pays, with no query? With no
+## numeric column in the products and no other key (`group`), the cells of
+## the scan (xtx_sql_cells()) are at most the combinations of the levels
+## of the factors (missing values are not cells: only na.omit designs are
+## compressed), which xtx_compress_ok() then judges as it would the
+## estimate. The estimate (xtx_compress_estimate()) is a full scan, about
+## a quarter of the time of a compressed lm on 1e8 rows of Parquet.
+xtx_compress_bounded <- function(D, n, group, ratio) {
+    if (length(group)) return(FALSE)
+    ck <- xtx_sql_cells(D, cap = n)
+    if (length(ck$by)) return(FALSE)
+    cells <- prod(vapply(D$vars[ck$S], function(v) max(1, length(v$levels)), 0))
+    xtx_compress_ok(c(est = cells, rows = n), ratio)
 }
 
 ## The keys of the cells of the scan: S, the factors of the design (every

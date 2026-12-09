@@ -795,19 +795,25 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
             }
             next
         }
-        ## one-hot columns (one level has a value, the others zero: the
-        ## dummies of selected columns): a test of that level, whose size
-        ## does not grow with the levels, instead of a list or a joined
-        ## table of all of them per column (20 MB of SQL and 50x the time
-        ## for the dummies of 1,000 levels)
-        hot <- used[colSums(V[, used, drop = FALSE] != 0) == 1L]
+        ## sparse columns (few levels have a value, the others zero: the
+        ## dummies of selected columns, sum-to-zero contrasts): a test of
+        ## each such level, instead of a list or a joined table of all of
+        ## them per column (20 MB of SQL and 50x the time for the dummies of
+        ## 1,000 levels). Per row and column, a list or a join costs about
+        ## 0.03 ns per level, a test about 0.06-0.08 ns per factor tested
+        ## (DuckDB 1.x, 1e6 rows): tests while they are at most half the
+        ## levels.
+        nz <- colSums(V[, used, drop = FALSE] != 0)
+        hot <- used[nz > 0L & (nz == 1L | 2 * nz * length(Tt$S) <= Tt$Lt)]
         for (j in hot) {
-            a <- which(V[, j] != 0) - 1
-            f <- paste(vapply(seq_along(Tt$S), function(i) {
-                sprintf("CAST(%s AS DOUBLE)", level_test(Tt$S[i], (a %/% Tt$strides[i]) %% Tt$L[i] + 1))
-            }, ""), collapse = " * ")
-            pieces[[j]] <- c(pieces[[j]], if (V[a + 1, j] == 1) paste0(N, f)
-                                          else sprintf("%s%s * %s", N, xtx_sql_double(V[a + 1, j]), f))
+            terms <- vapply(which(V[, j] != 0) - 1, function(a) {
+                f <- paste(vapply(seq_along(Tt$S), function(i) {
+                    sprintf("CAST(%s AS DOUBLE)", level_test(Tt$S[i], (a %/% Tt$strides[i]) %% Tt$L[i] + 1))
+                }, ""), collapse = " * ")
+                if (V[a + 1, j] == 1) f else sprintf("%s * %s", xtx_sql_double(V[a + 1, j]), f)
+            }, "")
+            pieces[[j]] <- c(pieces[[j]], if (length(terms) == 1L) paste0(N, terms)
+                                          else sprintf("%s(%s)", N, paste(terms, collapse = " + ")))
         }
         used <- setdiff(used, hot)
         if (!length(used)) next
