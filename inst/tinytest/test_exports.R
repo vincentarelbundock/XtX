@@ -290,5 +290,39 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     expect_identical(unname(as.matrix(gi[-1L])), unname(cbind(1, di$x, di$z)))
     ## and finite_rows(), built on it, still flags the row
     expect_identical(as.vector(xtx:::finite_rows(Di)) == 1, c(TRUE, FALSE, TRUE, TRUE))
+    ## one-hot columns (dummies) test their level instead of reading a list
+    ## or a joined table of every level: text, ENUM of the levels, ENUM of
+    ## other values, logical, integer, interactions with numeric variables;
+    ## Helmert columns (not one-hot) are still read off a list or a join.
+    ## NULL where the factor is missing (na.pass), as the dense matrix has NA.
+    set.seed(8)
+    n1 <- 60
+    d1 <- data.frame(id = seq_len(n1), x = rnorm(n1), f = sample(c("a", "b", "c", "d"), n1, TRUE),
+                     e = sample(c("p", "q", "r"), n1, TRUE), e2 = sample(c("k", "m"), n1, TRUE),
+                     b = sample(c(TRUE, FALSE), n1, TRUE), k = sample(c(2L, 5L, 9L), n1, TRUE),
+                     h = sample(c("u", "v", "w"), n1, TRUE), stringsAsFactors = FALSE)
+    d1$f[c(3, 17)] <- NA
+    d1$b[5] <- NA
+    DBI::dbWriteTable(con, "d1", d1)
+    DBI::dbExecute(con, "CREATE TYPE e_t AS ENUM ('p', 'q', 'r')")
+    DBI::dbExecute(con, "CREATE TYPE e2_t AS ENUM ('z', 'm', 'k')")
+    DBI::dbExecute(con, "ALTER TABLE d1 ALTER e TYPE e_t")
+    DBI::dbExecute(con, "ALTER TABLE d1 ALTER e2 TYPE e2_t")
+    fo1 <- ~ f + e + e2 + b + factor(k) + f:x + e:b + h
+    d1m <- d1
+    d1m$e <- factor(d1m$e, levels = c("p", "q", "r"))
+    d1m$e2 <- factor(d1m$e2)
+    spec1 <- design_matrix(fo1, d1m[!is.na(d1m$f) & !is.na(d1m$b), ], contrasts.arg = list(h = "contr.helmert"))
+    M1 <- as.matrix(design_matrix(spec1, d1m, na.action = na.pass))
+    M1 <- matrix(M1, nrow(M1))
+    D1 <- design_matrix(spec1, con, table = "d1", na.action = na.pass)
+    r1 <- design_relation(D1, list(x = design_columns(D1), id = design_key(D1, "id")))
+    g1 <- DBI::dbGetQuery(r1$con, sprintf("SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1", r1$sql$id,
+                                          paste(sprintf("%s AS c%d", r1$sql$x, seq_len(ncol(M1))), collapse = ", "),
+                                          r1$select, r1$filter))
+    expect_equal(unname(as.matrix(g1[-1L])), unname(M1), tolerance = 1e-14)
+    expect_identical(is.na(unname(as.matrix(g1[-1L]))), is.na(unname(M1)))
+    ## the dummies need no table of levels: only h's Helmert columns do
+    expect_identical(lengths(regmatches(r1$select, gregexpr("LEFT JOIN (VALUES", r1$select, fixed = TRUE))), 1L)
     DBI::dbDisconnect(con)
 }
