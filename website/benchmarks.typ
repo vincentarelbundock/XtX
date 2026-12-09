@@ -79,7 +79,7 @@ time_chart <- function(res, other, colour, labels) {
 - *Numeric and factors.* The model is `y ~ x * f1 + f2`, with a factor of 50 levels and one of 20. All but two of its 119 columns are factor dummies and their interactions with `x`, so each row has only a few non-zero entries, which `xtx` skips.
 - *Numeric only.* The model has 118 numeric variables and an intercept: as many columns, but no zeros to skip.
 
-= Against base R
+= Base R
 
 The first row times building the matrix; the other rows time each operation on the prebuilt matrices. Each panel has its own scale. Shorter bars are better.
 
@@ -99,7 +99,7 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 
 On the model with factors, `xtx` is faster at every step, by a factor of about 4 to build the matrix and of 10 to 40 on the operations, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: `xtx` builds its matrix faster, since it does not form the dense matrix, is faster on grouped sums, somewhat faster on `quadratic_diagonal()`, and about as fast on `crossprod()`. On `%*%` and `crossprod(D, w)`, most of the difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once. The products themselves run at about the speed of the BLAS used here, R's reference BLAS on one thread; an optimized BLAS would be faster.
 
-= Against collapse
+= collapse
 
 #link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights:
 
