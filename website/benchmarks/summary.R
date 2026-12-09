@@ -5,7 +5,6 @@ warm_mark <- function(...) {
     for (e in exprs) invisible(eval(e, parent.frame()))
     bench::mark(..., iterations = iters(5), check = FALSE)
 }
-w <- rnorm(n)
 sfo <- y ~ x + f1 * f2
 marks <- list(
     "Predictions on new data" = warm_mark(
@@ -14,9 +13,6 @@ marks <- list(
     "Standard errors of predictions" = warm_mark(
         predict(fit_big, big, se.fit = TRUE)$se.fit,
         sqrt(quadratic_diagonal(design_matrix(spec_big, big), vcov(fit_big)))),
-    "Grouped weighted sums (cluster-robust variance)" = warm_mark(
-        rowsum(w * model.matrix(fo, big), big$cl),
-        design_statistic(w * design_matrix(fo, big), "sum", by = big$cl)),
     "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = warm_mark(
         Matrix::sparse.model.matrix(sfo, big),
         as(design_matrix(sfo, big), "CsparseMatrix")),

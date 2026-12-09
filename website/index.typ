@@ -4,8 +4,6 @@
 #set document(title: [xtx])
 #metadata((title: "Introduction")) <website-metadata>
 
-#import "/benchmarks/bench.typ": bench-table
-
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
 
 
@@ -71,49 +69,7 @@ ggplot(times, aes(rows, ms, colour = method)) +
 ```
 ]
 
-Time and memory for other tasks, on data with 200,000 rows and 119 columns, on one thread (`xtx` in green, base R in grey):
-
-#calepin.chunk(
-  echo: false,
-  results: "render",
-  fig-width: "100%",
-  fig-device-width: 10,
-  fig-device-height: 4.5,
-  fig-alt-text: "Bar charts of the median time and the memory of five tasks for base R and xtx: predictions on new data, their standard errors, grouped weighted sums, a sparse model matrix and least squares coefficients. xtx is many times faster and uses far less memory on each.",
-)[
-```r
-library(ggplot2)
-s <- read.csv("benchmarks/results/summary.csv", check.names = FALSE)
-num <- function(x, unit) {
-    v <- as.numeric(sub("[^0-9.]+$", "", x)); u <- sub("^[0-9.]+", "", x)
-    v * c(ms = 1, s = 1e3, MB = 1, GB = 1024, KB = 1 / 1024)[u]
-}
-parts <- function(col) do.call(rbind, strsplit(s[[col]], ", "))
-long <- do.call(rbind, lapply(c("Base R", "xtx"), function(pkg) {
-    p <- parts(pkg)
-    rbind(data.frame(task = s$Task, package = pkg, measure = "Median time, ms", value = num(p[, 1]), label = p[, 1]),
-          data.frame(task = s$Task, package = pkg, measure = "Memory, MB", value = num(p[, 2]), label = p[, 2]))
-}))
-long$task <- factor(sub(" \\(vs\\. .*\\)$", "", long$task), rev(unique(sub(" \\(vs\\. .*\\)$", "", s$Task))))
-long$measure <- factor(long$measure, c("Median time, ms", "Memory, MB"))
-long$package <- factor(long$package, c("xtx", "Base R"))
-ggplot(long, aes(value, task, fill = package)) +
-    geom_col(position = position_dodge(width = 0.75), width = 0.7) +
-    geom_text(aes(label = label), position = position_dodge(width = 0.75), hjust = -0.12, size = 3.6, colour = "grey30") +
-    facet_wrap(~ measure, scales = "free_x") +
-    scale_x_continuous(expand = expansion(mult = c(0, 0.35)), labels = scales::label_comma()) +
-    scale_fill_manual(values = c("xtx" = "#18756d", "Base R" = "#a9a9a9"), breaks = c("Base R", "xtx")) +
-    labs(x = NULL, y = NULL, fill = NULL) +
-    theme_minimal(base_size = 14) +
-    theme(legend.position = "none",
-          panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
-          panel.spacing = unit(2, "lines"), strip.text = element_text(face = "bold", hjust = 0))
-```
-]
-
-Base R uses `lm()`, `predict()`, `Matrix::sparse.model.matrix()` and `rowsum()` on the dense model matrix.
-
-When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page gives the details.
+When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page times each step, and whole tasks with the memory they use.
 
 = Guarantees
 
@@ -130,6 +86,6 @@ The test suite checks these on hundreds of random formulas and data sets.
 
 = Setup
 
-The benchmarks on this site ran on:
+The benchmark on this page ran on:
 
 #raw(read("/benchmarks/results/machine.txt"), block: true)
