@@ -1037,6 +1037,154 @@ static PyObject *py_max_threads(PyObject *self, PyObject *args)
 }
 
 /* ------------------------------------------------------------------------
+   Finished products (the contraction is in core/contract.c)
+   ------------------------------------------------------------------------ */
+
+typedef struct { const sctx *S; const double *Y; int K, T; double *o; } cxty_job;
+static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, a->T, a->o); }
+typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
+static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
+typedef struct { const sctx *S; const double *V; double cap; int T, ok; double *o; } cquad_job;
+static void do_cquad(void *v) { cquad_job *a = v; a->ok = xtx_core_quad(a->S, a->V, a->cap, a->T, a->o); }
+typedef struct { const sctx *S; const double *M; int ldm, G; double *o; } cgsum_job;
+static void do_cgsum(void *v) { cgsum_job *a = v; xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o); }
+
+/* contract_xty(n, p, terms, Y, threads): X'Y (p x K); Y None: the column sums. */
+static PyObject *py_contract_xty(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p, nthreads, K;
+    PyObject *terms, *Y_o, *out = NULL;
+    PyArrayObject *Y = NULL;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "niOOi", &n, &p, &terms, &Y_o, &nthreads)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto fail;
+    if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
+    if (!Y) K = 1;
+    npy_intp dims[2] = {p, K};
+    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out) goto fail;
+    {
+	cxty_job job = {&D.S, Y ? (const double *) PyArray_DATA(Y) : NULL, K, threads_of(nthreads),
+			(double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_cxty, &job) < 0) goto fail;
+    }
+    Py_XDECREF(Y);
+    design_free(&D);
+    return out;
+fail:
+    Py_XDECREF(Y);
+    Py_XDECREF(out);
+    design_free(&D);
+    return NULL;
+}
+
+/* contract_mult(n, p, terms, B, threads): X B (n x K), B p x K. */
+static PyObject *py_contract_mult(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p, nthreads;
+    PyObject *terms, *B_o, *out = NULL;
+    PyArrayObject *B = NULL;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "niOOi", &n, &p, &terms, &B_o, &nthreads)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto fail;
+    B = as_array(B_o, NPY_FLOAT64, 1, 1);
+    if (!B) goto fail;
+    if (PyArray_DIM(B, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row of B per column of the design"); goto fail; }
+    int K = PyArray_NDIM(B) == 2 ? (int) PyArray_DIM(B, 1) : 1;
+    npy_intp dims[2] = {n, K};
+    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out) goto fail;
+    {
+	cmult_job job = {&D.S, (const double *) PyArray_DATA(B), K, threads_of(nthreads),
+			 (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_cmult, &job) < 0) goto fail;
+    }
+    Py_XDECREF(B);
+    design_free(&D);
+    return out;
+fail:
+    Py_XDECREF(B);
+    Py_XDECREF(out);
+    design_free(&D);
+    return NULL;
+}
+
+/* contract_quad(n, p, terms, V, cap, threads): diag(X V X'), or None when
+   the tables would hold more than cap doubles. */
+static PyObject *py_contract_quad(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p, nthreads;
+    double cap;
+    PyObject *terms, *V_o, *out = NULL;
+    PyArrayObject *V = NULL;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "niOOdi", &n, &p, &terms, &V_o, &cap, &nthreads)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto fail;
+    V = (PyArrayObject *) PyArray_FromAny(V_o, PyArray_DescrFromType(NPY_FLOAT64), 2, 2,
+					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
+    if (!V) goto fail;
+    if (PyArray_DIM(V, 0) != p || PyArray_DIM(V, 1) != p) {
+	PyErr_SetString(PyExc_ValueError, "V must be p x p");
+	goto fail;
+    }
+    out = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0);
+    if (!out) goto fail;
+    {
+	cquad_job job = {&D.S, (const double *) PyArray_DATA(V), cap, threads_of(nthreads), 0,
+			 (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_cquad, &job) < 0) goto fail;
+	if (!job.ok) {
+	    Py_DECREF(out);
+	    out = Py_None;
+	    Py_INCREF(out);
+	}
+    }
+    Py_XDECREF(V);
+    design_free(&D);
+    return out;
+fail:
+    Py_XDECREF(V);
+    Py_XDECREF(out);
+    design_free(&D);
+    return NULL;
+}
+
+/* contract_gsum(n, p, terms, M): the G x p sums of the design's columns
+   within groups from the Q x G matrix M of gsum(). */
+static PyObject *py_contract_gsum(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p;
+    PyObject *terms, *M_o, *out = NULL;
+    PyArrayObject *M = NULL;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "niOO", &n, &p, &terms, &M_o)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto fail;
+    M = (PyArrayObject *) PyArray_FromAny(M_o, PyArray_DescrFromType(NPY_FLOAT64), 2, 2,
+					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
+    if (!M) goto fail;
+    npy_intp dims[2] = {PyArray_DIM(M, 1), p};
+    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out) goto fail;
+    {
+	cgsum_job job = {&D.S, (const double *) PyArray_DATA(M), (int) PyArray_DIM(M, 0),
+			 (int) PyArray_DIM(M, 1), (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_cgsum, &job) < 0) goto fail;
+    }
+    Py_XDECREF(M);
+    design_free(&D);
+    return out;
+fail:
+    Py_XDECREF(M);
+    Py_XDECREF(out);
+    design_free(&D);
+    return NULL;
+}
+
+/* ------------------------------------------------------------------------
    Groupings (a2yq): grouped sums, crosstabs, lookups, nesting, codes.
    Codes are int32 arrays with values 1..G (the host's conversions are
    here, the loops in core/groups.c).
@@ -1377,6 +1525,10 @@ static PyMethodDef methods[] = {
     {"mult", py_mult, METH_VARARGS, "X B from per-term tables."},
     {"quad", py_quad, METH_VARARGS, "diag(X S X') from tables."},
     /* 3fya */
+    {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
+    {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
+    {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
+    {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"dense_columns", py_dense_columns, METH_VARARGS, "Columns of the dense part."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group."},
     {"kron_mode", py_kron_mode, METH_VARARGS, "One mode of a Kronecker product."},

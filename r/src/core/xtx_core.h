@@ -317,6 +317,31 @@ void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const 
    Contraction: finished products from the moments (contract.c) (3fya).
    ------------------------------------------------------------------------ */
 /* begin 3fya */
+/* Finished products from the moments of the kernels above: each calls the
+   moment kernel and contracts its result with the factors' contrast
+   matrices (sterm.cm), one Kronecker mode at a time.  Scratch is
+   xtx_alloc()ed.  A matrix is column-major. */
+
+/* out = X'Y (p x K); Y n x K, or NULL: the column sums of X (K = 1). */
+void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *out);
+
+/* o = X B (n x K), B p x K. */
+void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o);
+
+/* o = diag(X V X') (n), V p x p finite.  Returns 0, leaving o untouched,
+   when the tables of the factors' terms would hold more than `cap` doubles
+   (the caller then uses a row kernel). */
+int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o);
+
+/* Is the design wide with few non-zeros per row, so that a row kernel
+   beats xtx_core_quad()?  The maximum support over all levels, so that
+   the answer is the same on a subset of rows. */
+int xtx_core_quad_sparse_rows(const sctx *S);
+
+/* o = the G x p sums of the design's columns within groups, from the
+   Q x G cells of xtx_core_struct_gsum() (M, leading dimension ldm >= Q;
+   the rows after those of the terms, the sums of Y, are ignored). */
+void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o);
 /* end 3fya */
 
 /* ------------------------------------------------------------------------

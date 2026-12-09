@@ -407,3 +407,74 @@ SEXP xtx_in_range(SEXP x, SEXP lo_, SEXP hi_)
     return ScalarLogical(!(mx > hi) && !(mn < lo));
 }
 
+
+/* ---- finished products (the contraction is in core/contract.c) ---- */
+
+/* X'Y (p x K), Y an n x K double matrix or vector; NULL: the column sums. */
+SEXP xtx_contract_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
+{
+    sctx S;
+    build_sctx(&S, setup, vars);
+    int K = 1;
+    const double *Y = NULL;
+    if (Y_ != R_NilValue) {
+	if (!isReal(Y_) || nrows(Y_) != S.n) error("non-conformable arguments");
+	K = ncols(Y_);
+	Y = REAL_RO(Y_);
+    }
+    SEXP out = PROTECT(allocMatrix(REALSXP, S.p, K));
+    xtx_core_xty(&S, Y, K, asInteger(nthreads_), REAL(out));
+    UNPROTECT(2);
+    return out;
+}
+
+/* X B (n x K), B a p x K double matrix. */
+SEXP xtx_contract_mult(SEXP setup, SEXP vars, SEXP B_, SEXP nthreads_)
+{
+    sctx S;
+    build_sctx(&S, setup, vars);
+    if (!isReal(B_) || !isMatrix(B_) || nrows(B_) != S.p) error("non-conformable arguments");
+    int K = ncols(B_);
+    SEXP out = PROTECT(allocMatrix(REALSXP, S.n, K));
+    xtx_core_mult(&S, REAL_RO(B_), K, asInteger(nthreads_), REAL(out));
+    UNPROTECT(2);
+    return out;
+}
+
+/* diag(X V X') for a finite p x p double V, or NULL when the tables would
+   hold more than cap doubles. */
+SEXP xtx_contract_quad(SEXP setup, SEXP vars, SEXP V_, SEXP cap_, SEXP nthreads_)
+{
+    sctx S;
+    build_sctx(&S, setup, vars);
+    if (!isReal(V_) || !isMatrix(V_) || nrows(V_) != S.p || ncols(V_) != S.p)
+	error("non-conformable arguments");
+    SEXP out = PROTECT(allocVector(REALSXP, S.n));
+    int ok = xtx_core_quad(&S, REAL_RO(V_), asReal(cap_), asInteger(nthreads_), REAL(out));
+    UNPROTECT(2);
+    return ok ? out : R_NilValue;
+}
+
+/* Is the row kernel better than the tables for diag(X V X')? */
+SEXP xtx_contract_quad_sparse(SEXP setup, SEXP vars)
+{
+    sctx S;
+    build_sctx(&S, setup, vars);
+    int r = xtx_core_quad_sparse_rows(&S);
+    UNPROTECT(1);
+    return ScalarLogical(r);
+}
+
+/* The G x p sums of the columns within groups from the Q x G cells M of
+   xtx_fe_struct_gsum(). */
+SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_)
+{
+    sctx S;
+    build_sctx(&S, setup, vars);
+    if (!isReal(M_) || !isMatrix(M_)) error("internal error: the cells must be a double matrix");
+    int G = ncols(M_);
+    SEXP out = PROTECT(allocMatrix(REALSXP, G, S.p));
+    xtx_core_gsum_contract(&S, REAL_RO(M_), nrows(M_), G, REAL(out));
+    UNPROTECT(2);
+    return out;
+}
