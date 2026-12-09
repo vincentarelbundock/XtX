@@ -1661,7 +1661,9 @@ void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, cons
 /* The dense model matrix, block of rows by block of rows: column
    off_t + colmap_t[u, k] of row i is the product of the term's components'
    values for (u, k) -- the numeric columns' values and the factors'
-   contrast entries -- taken in the order the components were added. */
+   contrast entries -- in formulaic's order: the components with several
+   columns in the order they were added, times the product of the
+   components with one column, also in that order. */
 void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 {
     xtx_len n = S->n, nblocks = xtx_block_count(n, BLOCK);
@@ -1698,7 +1700,9 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 		    }
 		    for (int r = 0; r < nb; r++) {
 			xtx_len i = i0 + r;
-			double v = 0.0;
+			/* vm: the components with several columns; vs: those with one */
+			double vm = 0.0, vs = 0.0;
+			int hm = 0, hs = 0;
 			for (int c = 0; c < nc; c++) {
 			    int j = T->cidx[c];
 			    double e;
@@ -1710,9 +1714,16 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 				int a = cd == INT_MIN ? -1 : cd + T->adj[j] - 1;
 				e = a >= 0 && a < T->nrc[j] ? T->cm[j][a + (xtx_len) T->nrc[j] * fk[j]] : NAN;
 			    }
-			    v = c == 0 ? e : v * e;
+			    int width = T->ckind[c] ? T->nnc[j] : T->fnc[j];
+			    if (width == 1) {
+				vs = hs ? vs * e : e;
+				hs = 1;
+			    } else {
+				vm = hm ? vm * e : e;
+				hm = 1;
+			    }
 			}
-			col[r] = v;
+			col[r] = hm ? (hs ? vm * vs : vm) : vs;
 		    }
 		}
 	    }

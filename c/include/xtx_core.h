@@ -288,8 +288,11 @@ void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int
 /* The dense model matrix X (n x p, column-major; every entry is written):
    X[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k], each entry
    the product of its components' values (numeric values and contrast
-   entries) taken in the order the components were added, from the first:
-   ((v_1 v_2) v_3) ..., as a model matrix multiplies its columns. */
+   entries) in the order formulaic multiplies them: the product of the
+   components with several columns, in the order they were added, times
+   the product of the components with one column, in that order:
+   ((m_1 m_2) ...) ((s_1 s_2) ...). (The R package has its own fill, in
+   the order of R's model.matrix().) */
 void xtx_core_fill(const sctx *S, int nthreads, double *X);
 
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing

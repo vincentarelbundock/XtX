@@ -1,0 +1,94 @@
+"""Random formulas on random data, compared with formulaic bit for bit.
+
+The formulas combine numeric, integer, boolean, string and categorical
+variables (with an unused category), contrasts and stateful transforms,
+in interactions of up to three factors; half the data sets have NaN, +-Inf,
+-0.0 and values near the limits of a double. Each case checks the dense
+matrix, its column names, to_formulaic()'s dtypes and index, one thread
+against four, and new data (with unseen levels and missing values), or that
+both packages raise.
+"""
+
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+from formulaic import model_matrix
+
+import xtx
+
+ATOMS = ["x1", "x2", "x3", "k", "b", "s", "c", "C(s, contr.sum)", "C(c, contr.helmert)", "C(k)",
+         "poly(x3, 2)", "center(x2)", "I(x1 * 2)", "scale(x3)", "bs(x3, df=3)", "np.exp(x2)",
+         "C(s, contr.poly)"]
+CASES = 300
+
+
+def bits(a):
+    return np.ascontiguousarray(a, dtype=np.float64).view(np.int64)
+
+
+def random_data(rng, n, special):
+    def num():
+        v = rng.normal(size=n) * 10.0 ** rng.integers(-3, 4)
+        if special:
+            m = rng.random(n)
+            v[m < 0.02] = np.nan
+            v[(m >= 0.02) & (m < 0.03)] = np.inf
+            v[(m >= 0.03) & (m < 0.04)] = -np.inf
+            v[(m >= 0.04) & (m < 0.08)] = -0.0
+            v[(m >= 0.08) & (m < 0.09)] = 1e200
+        return v
+
+    levels = list("pqrstu")[: rng.integers(2, 7)]
+    s = rng.choice(levels, n).astype(object)
+    if special and rng.random() < 0.5:
+        s[rng.random(n) < 0.03] = None
+    c = pd.Categorical(rng.choice(list("ABCD"), n), categories=list("ABCDE"))
+    return pd.DataFrame({"x1": num(), "x2": num(), "x3": rng.uniform(size=n),
+                         "k": rng.integers(1, 5, n), "b": rng.random(n) < 0.5, "s": s, "c": c})
+
+
+def random_formula(rng):
+    terms = [":".join(rng.choice(ATOMS, rng.integers(1, 4), replace=False))
+             for _ in range(rng.integers(1, 5))]
+    f = " + ".join(terms)
+    return "0 + " + f if rng.random() < 0.25 else f
+
+
+def outcome(f):
+    try:
+        return f(), None
+    except Exception as e:  # the type of error, to compare
+        return None, type(e).__name__
+
+
+@pytest.mark.parametrize("seed", range(CASES))
+def test_random_formula_identical_to_formulaic(seed):
+    rng = np.random.default_rng(seed)
+    special = seed % 2 == 1
+    d = random_data(rng, int(rng.integers(30, 400)), special)
+    new = random_data(rng, 20, special)
+    f = random_formula(rng)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mm, ref_err = outcome(lambda: model_matrix(f, d))
+        D, err = outcome(lambda: xtx.design_matrix(f, d))
+        assert (ref_err is None) == (err is None), (f, ref_err, err)
+        if ref_err is not None:
+            return
+        assert D.columns == list(mm.columns), f
+        assert np.array_equal(bits(np.asarray(D)), bits(mm.to_numpy(dtype=np.float64))), f
+        F = D.to_formulaic()
+        assert list(F.dtypes) == list(mm.dtypes) and F.index.equals(mm.index), f
+        before = xtx.threads()
+        try:
+            xtx.threads(4)
+            assert np.array_equal(bits(np.asarray(xtx.design_matrix(f, d))), bits(np.asarray(D))), f
+        finally:
+            xtx.threads(before)
+        ref_new, ref_err = outcome(lambda: mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
+        got_new, err = outcome(lambda: np.asarray(D.with_data(new)))
+        assert (ref_err is None) == (err is None), (f, ref_err, err)
+        if ref_err is None:
+            assert np.array_equal(bits(got_new), bits(ref_new)), f
