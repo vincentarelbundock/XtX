@@ -42,6 +42,7 @@ import pandas as pd
 
 from . import _core
 from . import _formulaic as F
+from . import _remote_compress
 
 _INT_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
                 "UBIGINT", "UHUGEINT")
@@ -317,6 +318,9 @@ class RemoteDesign:
         ys = [self._expr(y, "y") for y in ys]
         w = None if w is None else self._expr(w, "w")
         K = len(ys)
+        out = _remote_compress.moments(self, ys, w, gram)  # compressed products, when R would
+        if out is not None:
+            return out
         _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, None))
         gitems, xitems, total = [], [], {}
         n = sw = 0.0
@@ -363,6 +367,9 @@ class RemoteDesign:
         grouped = group is not None
         g = self._expr(group, "by") if grouped else None
         w = None if w is None else self._expr(w, "w")
+        out = _remote_compress.colsums(self, g, w, mean)  # compressed column sums, when R would
+        if out is not None:
+            return out
         base, roles, sets, get = self._scan("colsums", (g, w, None))
         titems, naw, nrows, ntot = [], False, None, None
         for i, (role, a, b) in enumerate(roles):
@@ -539,7 +546,8 @@ def _filter(vars_: list[_Var], kw: list | None) -> str:
 
 
 def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | None = None, *,
-                  na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False) -> RemoteDesign:
+                  na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False,
+                  compress: Any = "auto") -> RemoteDesign:
     """See :func:`XtX.design_matrix`."""
     if (table is None) == (sql is None):
         raise ValueError("Give the remote rows as exactly one of `table` (a table or view name) or `sql` (a SELECT query).")
@@ -633,4 +641,6 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
     n = int(run(f"SELECT COUNT(*) FROM ({select}) AS s WHERE {filt}").fetchall()[0][0])
     if n == 0:
         raise ValueError("The remote data has no rows with every variable of the formula present.")
-    return RemoteDesign(con, select, types, S, order, filt, n, kw, log, ids)
+    D = RemoteDesign(con, select, types, S, order, filt, n, kw, log, ids)
+    _remote_compress.attach(D, table, compress)
+    return D

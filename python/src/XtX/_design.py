@@ -510,7 +510,7 @@ class Transposed:
 
 def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
                   na_action: str = "drop", ensure_full_rank: bool = True,
-                  table: str | None = None, sql: str | None = None) -> Design:
+                  table: str | None = None, sql: str | None = None, compress: Any = "auto") -> Design:
     """Build a design matrix without forming it.
 
     Parameters
@@ -534,6 +534,14 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     table, sql
         With a DuckDB connection as `data`: the name of a table or view, or
         a ``SELECT`` query, holding the rows (exactly one of the two).
+    compress
+        For a remote design: whether its products are computed from the distinct rows of the design (cells of
+        the factors' levels and the values of the numeric variables) instead of the rows.  ``"auto"`` (the
+        default, R's ``xtx.remote_compress``) compresses ``crossprod()`` and ``D.T @ y`` when the design has at
+        least 8 numeric columns and an estimate says that there are few distinct rows (at most 1% of the
+        rows, and at most ``XtX._remote_compress.OPTIONS["max"]``, 1e6); column sums are not compressed.
+        ``True`` (``"always"``) compresses unless every row is distinct, ``False`` (``"never"``) never.  The
+        products are the same either way, up to rounding.  The mode is also the attribute ``D.compress``.
 
     Returns
     -------
@@ -564,7 +572,7 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         from ._remote import remote_design
 
         return remote_design(formula, data, table=table, sql=sql, na_action=na_action,
-                             ensure_full_rank=ensure_full_rank)
+                             ensure_full_rank=ensure_full_rank, compress=compress)
     if table is not None or sql is not None:
         raise ValueError("`table` and `sql` need a DuckDB connection as `data`.")
     if data is None:
