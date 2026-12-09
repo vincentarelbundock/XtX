@@ -188,10 +188,10 @@ The package needs NumPy, SciPy (whose BLAS the kernels call), pandas and formula
 #table(
   columns: (auto, 1fr),
   align: (left, left),
-  [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads. In Python, `np.asarray(D)` has the same bits and column names as formulaic's `model_matrix()`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same dtypes and model spec.],
+  [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads (the dense fill does not depend on it). In Python, `np.asarray(D)` has the same bits and column names as formulaic's `model_matrix()`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same dtypes and model spec.],
   [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction. In Python, `D.with_data()` uses the levels, contrasts and transform state (`poly()`, `center()`, `bs()`) of the training data.],
   [*Algebra*], [Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with `NA` and `NaN` in the same places.],
-  [*Sparse*], [In R, sparse model matrices hold the same non-zero values as the dense ones, bit for bit. In Python, `D.to_formulaic("sparse")` forms the dense matrix first.],
+  [*Sparse*], [In R, sparse model matrices hold the same non-zero values as the dense ones, bit for bit. In Python, `D.to_formulaic("sparse")` builds the sparse matrix one column at a time, without the dense one.],
 )
 
 The test suites check these on hundreds of random formulas and data sets, in both languages.

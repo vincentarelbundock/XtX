@@ -80,4 +80,4 @@ XtX.design_statistic(D, "sum", by=df["g"])
 XtX.threads(4)
 ```
 
-Subsets, arithmetic on designs, `qr()`, fitted models, columns, groupings and out-of-core data are R only. See [`python/README.md`](python/README.md).
+Python has `qr()`, row selection `D[i]`, row scaling `s * D` and groupings. Arithmetic between designs (`D1 - D0`), `within()`, designs of fitted models, columns and out-of-core data are R only. See [`python/README.md`](python/README.md). To work on the code, see [`CONTRIBUTING.md`](CONTRIBUTING.md).

@@ -6,9 +6,9 @@
  *  and contrast matrices of its factors and the columns of its numeric
  *  variables -- and calls the xtx_core_* functions on it.  The host also
  *  provides the few services the kernels need (the "host hooks" below):
- *  scratch memory, errors, and four BLAS routines.
+ *  scratch memory, errors, and five BLAS routines.
  *
- *  This directory is the canonical copy.  r/src/core and python/src/core
+ *  This directory is the canonical copy.  r/src/core and python/src/XtX/core
  *  are copies made by `make sync` at the root of the repository: edit
  *  the files here.
  *
@@ -25,7 +25,7 @@
 typedef ptrdiff_t xtx_len;
 
 /* ------------------------------------------------------------------------
-   Host hooks: defined once by each host (r/src/host.c, python/src/host.c).
+   Host hooks: defined once by each host (r/src/host.c, python/src/XtX/_core.c).
 
    xtx_alloc(): scratch memory that the host frees when the call into the
    core returns (R_alloc() in R); never returns NULL.  xtx_mark() and

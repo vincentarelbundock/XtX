@@ -86,6 +86,24 @@ class Design:
     :func:`quadratic_diagonal`, :func:`design_statistic` -- are computed from
     the factor codes and numeric columns without forming it; they agree
     with the products of the dense matrix up to rounding.
+
+    Rows can be selected, ``D[i]``, and scaled, ``s * D``, without forming
+    the matrix (see :meth:`__getitem__` and :meth:`__mul__`). :func:`qr`
+    gives its QR factorization and :func:`design_groups` groups its rows.
+
+    Attributes
+    ----------
+    n, p : int
+        The number of rows and columns of the matrix (``shape`` is ``(n, p)``).
+    columns : list of str
+        The column names, those of formulaic's matrix.
+    model_spec : formulaic.ModelSpec or None
+        What :meth:`with_data` applies to new data (None for a design made
+        from a numeric matrix).
+    index :
+        The row index of the data (pandas), or None.
+    structured : bool
+        Whether the products use the structured kernels (see the property).
     """
 
     __array_priority__ = 100
