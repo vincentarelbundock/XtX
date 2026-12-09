@@ -15,22 +15,95 @@ options(width = 200)
 
 #title()
 
-The `xtx` package builds model matrices that are identical, bit for bit, to those returned by `stats::model.matrix()`, and computes products, sums and quadratic forms of them without forming the dense matrix. It is an extremely fast way to compute design matrices and compute standard `X'X`-style transformations, both in and out of memory.
+Many statistical and machine learning tasks require users to build a "model matrix" $X$, with one column per term of a formula. For example, least squares coefficients need $X^top X$ and $X^top y$, predictions need $X beta$, their standard errors need the diagonal of $X V X^top$, and cluster-robust variances need sums of the rows of $X$ by cluster.
+
+Building $X$ with `model.matrix()` can be very expensive in terms of CPU and memory because every factor becomes one dummy column per level, and every interaction a product of columns. The result is mostly zeros and repeated values, often many times larger than the data it came from.
+
+The `xtx` package creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$.
+
+- *Fast.* Many common operations are 10 to 100 times faster and use 10 to 100 times less memory.
+- *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()`.
+- *In or out of core.* Design matrices can be built lazily from in-memory data frames or from out-of-core data stored in DuckDB or Parquet.
+
+The next figure shows timings and memory use for some common tasks. Note that the x-axis is on a log scale, so small visual differences can be very meaningful in practice.
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 10,
+  fig-device-height: 4.5,
+  fig-alt-text: "Time and memory for four tasks, base R against xtx, on a log scale.",
+)[
+```r
+library(ggplot2)
+s <- read.csv("benchmarks/results/summary.csv", check.names = FALSE)
+unit <- c(ns = 1e-6, "µs" = 1e-3, us = 1e-3, ms = 1, s = 1e3,
+          KB = 1e-3, MB = 1, GB = 1e3)
+num <- function(x) {
+    x <- trimws(x)
+    as.numeric(sub("[^0-9.]+$", "", x)) * unit[sub("^[0-9.]+", "", x)]
+}
+long <- do.call(rbind, lapply(c("Base R", "xtx"), function(p) {
+    parts <- do.call(rbind, strsplit(s[[p]], ",\\s*"))
+    rbind(
+        data.frame(task = s$Task, package = p, metric = "Time (ms)",
+                   value = num(parts[, 1]), label = trimws(parts[, 1])),
+        data.frame(task = s$Task, package = p, metric = "Memory (MB)",
+                   value = num(parts[, 2]), label = trimws(parts[, 2])))
+}))
+long$task <- sub(" \\(vs\\..*\\)$", "", long$task)
+long$task <- factor(long$task, rev(unique(long$task)))
+long$metric <- factor(long$metric, c("Time (ms)", "Memory (MB)"))
+long$package <- factor(long$package, c("xtx", "Base R"))
+
+ggplot(long, aes(value, task, fill = package)) +
+    geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+    geom_text(aes(label = label), position = position_dodge(width = 0.8),
+              hjust = -0.1, size = 3.5) +
+    facet_wrap(~ metric, scales = "free_x") +
+    scale_x_log10(expand = expansion(mult = c(0, 0.25))) +
+    scale_fill_manual(values = c("Base R" = "#a9a9a9", "xtx" = "#18756d")) +
+    guides(fill = guide_legend(reverse = TRUE)) +
+    labs(x = "Log scale", y = NULL, fill = NULL) +
+    theme_minimal(base_size = 14) +
+    theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+```
+]
+
+The tasks run on one thread with 200,000 rows and 119 columns; the #link("benchmarks.html")[Benchmarks] page times each step.
+
+#calepin.chunk(echo: false, results: "hide")[
+```r
+set.seed(1)
+n <- 1000
+d <- data.frame(
+    x = rnorm(n),
+    f1 = factor(sample(letters[1:5], n, TRUE)),
+    f2 = factor(sample(LETTERS[1:3], n, TRUE)))
+d$y <- d$x + as.integer(d$f1) + rnorm(n)
+cl <- sample(1:50, n, TRUE)
+fit <- lm(y ~ x * f1 + f2, d)
+beta <- coef(fit)
+V <- vcov(fit)
+e <- residuals(fit)
+newdata <- d[1:5, ]
+```
+]
 
 ```r
 library(xtx)
-f <- mpg ~ wt + hp + factor(cyl)
-X <- model.matrix(f, mtcars)     # base R: the dense model matrix
-D <- design_matrix(f, mtcars)    # xtx: the design matrix
-identical(as.matrix(D), X)
-all.equal(crossprod(D), crossprod(X))
+D <- design_matrix(y ~ x * f1 + f2, d)    # or "d.parquet", or a DuckDB table
+
+XtX <- crossprod(D)                        # X'X
+QR <- qr(D)                                # least squares QR
+yhat <- D %*% beta                         # predictions
+se <- sqrt(quadratic_diagonal(D, V))       # diag(X V X'): standard errors
+S <- design_statistic(e * D, "sum", by = cl)  # cluster sums for robust variances
+D_new <- design_matrix(fit, newdata)       # a fitted model's columns on new data
+
+identical(as.matrix(D), model.matrix(y ~ x * f1 + f2, d))
 ```
-
-- *In or out of memory.* The same calls run on data frames, DuckDB tables and Parquet files, with the same results in memory and in the database.
-- *Speed.* Products, least squares inputs, predictions and robust variances are computed directly from the factor codes and numeric variables, without building the dense matrix.
-- *Memory.* The design stores only the codes, the numeric variables and the contrast matrices, not the dense matrix.
-
-Use `xtx` when the model matrix is only an intermediate input to something else. When the dense matrix itself is what you need, there is no step to skip. If you already have the dense matrix `X`, use it directly.
 
 = Installation
 
@@ -39,37 +112,6 @@ Use `xtx` when the model matrix is only an intermediate input to something else.
 # install.packages("remotes")
 remotes::install_github("vincentarelbundock/xtx")
 ```
-
-More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives).
-
-= Performance
-
-The plot compares prediction time on new batches of rows for two numeric predictors and for a numeric predictor interacting with a 20-level factor. Both methods reuse the fitted model's terms, factor coding, and coefficients. Timing starts after one-time setup and includes multiplying by the coefficients. The package uses one thread.
-
-#calepin.chunk(
-  echo: false,
-  results: "render",
-  fig-width: "100%",
-  fig-device-width: 10,
-  fig-device-height: 5,
-  fig-alt-text: "Median prediction time by batch size for base R and design_matrix().",
-)[
-```r
-library(ggplot2)
-times <- read.csv("benchmarks/results/batch_timing.csv")
-ggplot(times, aes(rows, ms, colour = method)) +
-    geom_line(linewidth = 1) + geom_point(size = 2.5) +
-    facet_wrap(~ model) +
-    expand_limits(y = 0) +
-    scale_x_continuous(labels = scales::label_comma()) +
-    scale_colour_manual(values = c("model.matrix()" = "#ad481e", "design_matrix()" = "#18756d")) +
-    labs(title = "Predicting on new batches of rows",
-         x = "Rows per batch", y = "Median prediction time (ms)", colour = NULL) +
-    theme_minimal(base_size = 14) + theme(legend.position = "bottom")
-```
-]
-
-When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page times each step, and whole tasks with the memory they use.
 
 = Guarantees
 
@@ -86,6 +128,6 @@ The test suite checks these on hundreds of random formulas and data sets.
 
 = Setup
 
-The benchmark on this page ran on:
+The benchmarks on this page ran on:
 
 #raw(read("/benchmarks/results/machine.txt"), block: true)
