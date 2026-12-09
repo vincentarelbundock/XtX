@@ -23,8 +23,15 @@
 #include <stdint.h>
 #include <R.h>
 #include <Rinternals.h>
+#include <Rversion.h>
 #include "xtx.h"
 #include "structured.h"
+
+/* ATTRIB() is not part of the API from R 4.6 (not declared on macOS and
+   Windows); ANY_ATTRIB(), its replacement, exists from R 4.5.0. */
+#if R_VERSION < R_Version(4, 5, 0)
+#define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
+#endif
 
 /* The kernels that index by code (accumulators, ranks, markers) check
    the codes first: an integer vector with every value in 1..G (no NA).
@@ -639,7 +646,7 @@ SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
     /* The input already is the code vector for a dense range from 1: it is
        returned as the codes, shared with the caller's data, so the codes
        must never be modified in place (xtx_fe_recode() copies). */
-    int reuse = G == R && lo == 1 && TYPEOF(v) == INTSXP && ATTRIB(v) == R_NilValue;
+    int reuse = G == R && lo == 1 && TYPEOF(v) == INTSXP && !ANY_ATTRIB(v);
     SEXP codes = PROTECT(reuse ? v : allocVector(INTSXP, n));
     if (!reuse) {
 	int *cd = INTEGER(codes);
