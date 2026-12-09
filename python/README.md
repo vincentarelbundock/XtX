@@ -42,7 +42,6 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 | `XtX.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
 | `g.T @ D`, `g.T @ Y`, `g @ v`, `g1.T @ g2` | grouped sums, the value of each row's group, and crosstabs of groupings (see below) |
 | `XtX.design_finite(D)` | are all entries finite? |
-| `g = XtX.design_row_groups(D)` | the groups of identical rows (same factor codes, numeric values and row scale, by their bits): `g.codes` (int32, `0..U-1`, in order of first appearance), `g.first` (0-based index of each group's first row) and `g.counts`; compute once per distinct row and expand with `result[g.codes]` |
 | `q = XtX.qr(D, tol=1e-7)` | the QR factorization, as R's `qr(D)`, from `X'X`: `q.rank`, `q.pivot` (0-based, `lm()`'s rule), `q.coef(y)`, `q.fitted(y)`, `q.resid(y)`, `q.qty(y)`, `q.qy(z)`, `q.Q()`, `q.R()`, `q.solve(b)`; weights are a row scale, `XtX.qr(D * np.sqrt(w))` |
 | `D[i]` | the design of rows `i` (slice, integers, booleans; 0-based, repeats allowed), subsetting the variables and never the dense matrix |
 | `s * D`, `D * s`, `D / s`, `-D` | row scaling by a number or one value per row; every product above is that of the scaled matrix, and `D[i]` keeps the scales of the selected rows |
@@ -96,7 +95,7 @@ XtX.design_statistic(D, "mean", by=g, w=None)
 
 ## Compared with the R package
 
-The two packages share the C kernels, and give the same results bit for bit at one thread on the shared test cases (`r/inst/golden`). Python lacks what is built on R's model frame and its objects: arithmetic between designs (`D1 - D0`), `within()`, column selection (`D[, j]`), columns (`with()`), designs of fitted models, the compression of a fit by repeated rows (`xtx.dedup`; the grouping itself, `design_row_groups()`, is internal in R and public in Python), and out-of-core designs (DuckDB tables and Parquet files). Formulas follow formulaic, not `model.matrix()`, so the same formula need not give the same matrix. A grouping's key is given by its values, not by the name of a variable.
+The two packages share the C kernels, and give the same results bit for bit at one thread on the shared test cases (`r/inst/golden`). Python lacks what is built on R's model frame and its objects: arithmetic between designs (`D1 - D0`), `within()`, column selection (`D[, j]`), columns (`with()`), designs of fitted models, the compression of a fit by repeated rows (`xtx.dedup`; the grouping of identical rows is in the core, internal in both packages), and out-of-core designs (DuckDB tables and Parquet files). Formulas follow formulaic, not `model.matrix()`, so the same formula need not give the same matrix. A grouping's key is given by its values, not by the name of a variable.
 
 ## Development
 

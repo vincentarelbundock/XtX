@@ -1,10 +1,11 @@
-"""design_row_groups(): groups of identical rows, against a numpy oracle."""
+"""design_row_groups() (internal): groups of identical rows, against a numpy oracle."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
 import XtX
+from XtX._rowgroups import design_row_groups
 
 RNG = np.random.default_rng(272)
 N = 600
@@ -28,7 +29,7 @@ def oracle(X):
 
 
 def check(D, X):
-    g = XtX.design_row_groups(D)
+    g = design_row_groups(D)
     codes, first, counts = oracle(X)
     np.testing.assert_array_equal(g.codes, codes)
     np.testing.assert_array_equal(g.first, first)
@@ -53,10 +54,10 @@ def test_scales():
     w = np.tile([1.0, 2.0, 3.0, 0.5], N // 4)
     check(D * w, np.asarray(D * w))
     # a constant scale does not split groups
-    assert XtX.design_row_groups(D * 2.0).U == XtX.design_row_groups(D).U
+    assert design_row_groups(D * 2.0).U == design_row_groups(D).U
     # a scale that differs within a design group does
     s = np.arange(1, N + 1, dtype=float)
-    assert XtX.design_row_groups(D * s).U == N
+    assert design_row_groups(D * s).U == N
     # row subsets and negation
     check(D[10:300], np.asarray(D)[10:300])
     check(-D, np.asarray(-D))
@@ -64,7 +65,7 @@ def test_scales():
 
 def test_zero_and_negative_zero_differ():
     d = pd.DataFrame({"x": [0.0, -0.0, 0.0, 1.0]})
-    g = XtX.design_row_groups(XtX.design_matrix("~ x", d))
+    g = design_row_groups(XtX.design_matrix("~ x", d))
     # the bits differ: -0 is its own group, as in R
     assert g.U == 3 and list(g.codes) == [0, 1, 0, 2]
 
@@ -73,11 +74,11 @@ def test_dense_and_edge_cases():
     A = RNG.integers(0, 3, size=(50, 2)).astype(float)
     check(XtX.design_matrix(A), A)
     d = pd.DataFrame({"x": np.arange(5.0), "f": list("ababa")})
-    g = XtX.design_row_groups(XtX.design_matrix("~ f", d))
+    g = design_row_groups(XtX.design_matrix("~ f", d))
     assert list(g.codes) == [0, 1, 0, 1, 0] and list(g.first) == [0, 1] and list(g.counts) == [3, 2]
-    g = XtX.design_row_groups(XtX.design_matrix("~ 1", d))
+    g = design_row_groups(XtX.design_matrix("~ 1", d))
     assert g.U == 1 and list(g.counts) == [5]
-    g = XtX.design_row_groups(XtX.design_matrix("~ x", d.iloc[:0]))
+    g = design_row_groups(XtX.design_matrix("~ x", d.iloc[:0]))
     assert g.U == 0 and len(g.codes) == 0
 
 
@@ -86,12 +87,12 @@ def test_large_distinct():
     n = 50000
     d = pd.DataFrame({"x": RNG.normal(size=n), "f": RNG.choice(list("abc"), n)})
     D = XtX.design_matrix("~ x + f", d)
-    g = XtX.design_row_groups(D)
+    g = design_row_groups(D)
     assert g.U == n and (g.codes == np.arange(n)).all()
 
 
 def test_nan_keys():
     # a dense design is grouped by the bits of its entries: NaN equals NaN
     A = np.array([[np.nan, 1.0], [1.0, 1.0], [np.nan, 1.0], [1.0, np.nan]])
-    g = XtX.design_row_groups(XtX.design_matrix(A))
+    g = design_row_groups(XtX.design_matrix(A))
     assert list(g.codes) == [0, 1, 0, 2]

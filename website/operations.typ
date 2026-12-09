@@ -330,7 +330,7 @@ options(xtx.dedup = "auto")  # "auto", TRUE or FALSE
 ```
 ]
 
-See #link("recipes/algebra.html#repeated-rows")[Repeated rows]. Python has no such option; `XtX.design_row_groups(D)` returns the groups of identical rows (`codes`, `first` and `counts`, 0-based), found by the same core kernel, to compute once per distinct row and expand with `result[g.codes]`.
+See #link("recipes/algebra.html#repeated-rows")[Repeated rows]. Python has no such option.
 
 == Out of core
 

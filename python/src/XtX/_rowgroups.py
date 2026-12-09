@@ -1,5 +1,7 @@
 """Groups of identical rows of a design (a port of R's design_row_groups()).
 
+Internal, as in R: neither function is exported from XtX.
+
 Two rows of a design give the same row in the model matrix, and in every
 row-wise computation, when the inputs their entries depend on have the same
 bits: the codes of the factors, the values of the numeric variables, and the
@@ -98,8 +100,9 @@ def design_row_groups(D) -> RowGroups:
     Examples
     --------
     >>> import pandas as pd, XtX
+    >>> from XtX._rowgroups import design_row_groups
     >>> d = pd.DataFrame({"x": [1.0, 2, 3] * 4, "f": ["a"] * 6 + ["b"] * 6})
-    >>> g = XtX.design_row_groups(XtX.design_matrix("~ x * f", d))
+    >>> g = design_row_groups(XtX.design_matrix("~ x * f", d))
     >>> g.codes
     array([0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 4, 5], dtype=int32)
     >>> g.counts

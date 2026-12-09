@@ -70,7 +70,7 @@ In memory there are two sets of kernels:
 
 Both packages use the row kernels: in Python, a design with a value that is not finite, or so large that a product could overflow, goes through them too, and Jacobians of two designs (`D1 - D0`) are R only.
 
-*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so Python has it as `XtX.design_row_groups()`, without the option, which R uses to decide when to compress. An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
+*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so both packages use the same kernel; in both it is internal (Python has no `xtx.dedup` option yet). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
 
 *Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.threads()` in Python). The default is half of the available threads.
 
