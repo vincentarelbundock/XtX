@@ -18,17 +18,20 @@ options(width = 200)
 
 The leverage of an observation, its hat value, measures how much it pulls its own fitted value. Hat values are the diagonal of $X (X^top X)^(-1) X^top$, an $n times n$ matrix; `quadratic_diagonal()` computes the diagonal alone, without forming $X$.
 
-The example uses the eight rows below, small enough to check the result against base R, or against NumPy on the dense matrix in Python. The benchmarks use other data: the 200,000 rows of the #link("../performance.html#code")[benchmark setup], with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies), on one thread.
+The examples use the data of the benchmarks: 200,000 rows with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies). Each one checks the result against base R, or against NumPy on the dense matrix in Python, and its benchmark times it on one thread.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
+set.seed(1)
+n <- 2e5
 d <- data.frame(
-    y = c(0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2),
-    x = c(-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4),
-    f = factor(c("a", "b", "c", "a", "b", "c", "a", "b")),
-    cl = c(1, 1, 2, 2, 3, 3, 4, 4))
+    y = rnorm(n),
+    x = rnorm(n),
+    f1 = factor(sample(sprintf("a%02d", 1:50), n, TRUE)),  # 50 levels
+    f2 = factor(sample(letters[1:20], n, TRUE)),           # 20 levels
+    cl = sample(1:1000, n, TRUE))                          # 1,000 clusters
 ```
   ]
 
@@ -37,11 +40,14 @@ d <- data.frame(
 import numpy as np
 import pandas as pd
 import xtx
+rng = np.random.default_rng(1)
+n = 200_000
 d = pd.DataFrame({
-    "y": [0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2],
-    "x": [-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4],
-    "f": ["a", "b", "c", "a", "b", "c", "a", "b"],
-    "cl": [1, 1, 2, 2, 3, 3, 4, 4]})
+    "y": rng.normal(size=n),
+    "x": rng.normal(size=n),
+    "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 51)], n)),
+    "f2": pd.Categorical(rng.choice(list("abcdefghijklmnopqrst"), n)),
+    "cl": rng.integers(1, 1001, n)})
 ```
   ]
 ]
@@ -51,7 +57,7 @@ The hat values of a linear model are the diagonal of `X (X'X)^-1 X'`. In R, `(X'
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-fit <- lm(y ~ x + f, d)
+fit <- lm(y ~ x * f1 + f2, d)
 D <- design_matrix(fit, newdata = d)
 a <- hatvalues(fit)
 b <- quadratic_diagonal(D, vcov(fit) / sigma(fit)^2)
@@ -61,9 +67,9 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = xtx.design_matrix("y ~ x + f", d)
+D = xtx.design_matrix("y ~ x * f1 + f2", d)
 X = np.asarray(D)
-a = np.diag(X @ np.linalg.inv(X.T @ X) @ X.T)
+a = np.sum((X @ np.linalg.inv(X.T @ X)) * X, axis=1)   # the diagonal of X (X'X)^-1 X'
 b = xtx.quadratic_diagonal(D, np.linalg.inv(D.crossprod()))
 np.allclose(a, b)
 ```

@@ -18,20 +18,23 @@ options(width = 200)
 
 A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `xtx` handles repeated rows. It goes with the #link("../operations.html")[Operations] page.
 
-The examples use the eight rows below, small enough to check each result by eye. The benchmarks use other data: the 200,000 rows of the #link("../performance.html#code")[benchmark setup], on one thread, in a fresh R process each. Sparse matrices and repeated rows are R only.
+The examples use the data of the benchmarks: 200,000 rows with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies). The benchmarks run on one thread, in a fresh R process each. Sparse matrices and repeated rows are R only.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
 library(Matrix)
+set.seed(1)
+n <- 2e5
 d <- data.frame(
-    y = c(0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2),
-    x = c(-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4),
-    f = factor(c("a", "b", "c", "a", "b", "c", "a", "b")),
-    cl = c(1, 1, 2, 2, 3, 3, 4, 4))
-M <- model.matrix(y ~ x * f, d)
-D <- design_matrix(y ~ x * f, d)
+    y = rnorm(n),
+    x = rnorm(n),
+    f1 = factor(sample(sprintf("a%02d", 1:50), n, TRUE)),  # 50 levels
+    f2 = factor(sample(letters[1:20], n, TRUE)),           # 20 levels
+    cl = sample(1:1000, n, TRUE))                          # 1,000 clusters
+M <- model.matrix(y ~ x * f1 + f2, d)
+D <- design_matrix(y ~ x * f1 + f2, d)
 ```
   ]
 
@@ -40,12 +43,15 @@ D <- design_matrix(y ~ x * f, d)
 import numpy as np
 import pandas as pd
 import xtx
+rng = np.random.default_rng(1)
+n = 200_000
 d = pd.DataFrame({
-    "y": [0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2],
-    "x": [-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4],
-    "f": ["a", "b", "c", "a", "b", "c", "a", "b"],
-    "cl": [1, 1, 2, 2, 3, 3, 4, 4]})
-D = xtx.design_matrix("y ~ x * f", d)
+    "y": rng.normal(size=n),
+    "x": rng.normal(size=n),
+    "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 51)], n)),
+    "f2": pd.Categorical(rng.choice(list("abcdefghijklmnopqrst"), n)),
+    "cl": rng.integers(1, 1001, n)})
+D = xtx.design_matrix("y ~ x * f1 + f2", d)
 X = np.asarray(D)
 ```
   ]
@@ -57,7 +63,7 @@ Each operation on a design `D` gives the result of the code on the dense matrix:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
-The dense matrix is `X <- model.matrix(y ~ x * f, d)`.
+The dense matrix is `X <- model.matrix(y ~ x * f1 + f2, d)`.
 
 #table(
   columns: (auto, auto),
@@ -89,14 +95,14 @@ The dense matrix is `X <- model.matrix(y ~ x * f, d)`.
   ]
 
   #calepin.elements.tab("Python")[
-The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x * f", d)`. `g` is one group label per row and `w` one weight per row.
+The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x * f1 + f2", d)`. `g` is one group label per row and `w` one weight per row.
 
 #table(
   columns: (auto, auto),
   align: (left, left),
   [*xtx*], [*NumPy and pandas*],
   [`np.asarray(D)`; `D.to_numpy()`], [`X`],
-  [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x * f", d)`],
+  [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x * f1 + f2", d)`],
   [`D.with_data(new)`], [`X` for `new`, coded as for `d`],
   [`D @ B`], [`X @ B`],
   [`D.T @ y`], [`X.T @ y`],

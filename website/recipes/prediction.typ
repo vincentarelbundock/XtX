@@ -18,17 +18,20 @@ options(width = 200)
 
 A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions, their standard errors, and counterfactual predictions, all without forming the dense matrix.
 
-The examples use the eight rows below, small enough to check each result against base R, or against NumPy on the dense matrix in Python. The benchmarks use other data: the 200,000 rows of the #link("../performance.html#code")[benchmark setup], with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies), on one thread. They time R; the Python timings are on the #link("../performance.html")[Performance] page.
+The examples use the data of the benchmarks: 200,000 rows with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the #link("../performance.html")[Performance] page.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
+set.seed(1)
+n <- 2e5
 d <- data.frame(
-    y = c(0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2),
-    x = c(-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4),
-    f = factor(c("a", "b", "c", "a", "b", "c", "a", "b")),
-    cl = c(1, 1, 2, 2, 3, 3, 4, 4))
+    y = rnorm(n),
+    x = rnorm(n),
+    f1 = factor(sample(sprintf("a%02d", 1:50), n, TRUE)),  # 50 levels
+    f2 = factor(sample(letters[1:20], n, TRUE)),           # 20 levels
+    cl = sample(1:1000, n, TRUE))                          # 1,000 clusters
 ```
   ]
 
@@ -37,11 +40,14 @@ d <- data.frame(
 import numpy as np
 import pandas as pd
 import xtx
+rng = np.random.default_rng(1)
+n = 200_000
 d = pd.DataFrame({
-    "y": [0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2],
-    "x": [-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4],
-    "f": ["a", "b", "c", "a", "b", "c", "a", "b"],
-    "cl": [1, 1, 2, 2, 3, 3, 4, 4]})
+    "y": rng.normal(size=n),
+    "x": rng.normal(size=n),
+    "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 51)], n)),
+    "f2": pd.Categorical(rng.choice(list("abcdefghijklmnopqrst"), n)),
+    "cl": rng.integers(1, 1001, n)})
 ```
   ]
 ]
@@ -49,22 +55,26 @@ d = pd.DataFrame({
 
 = New data
 
-To make predictions, new rows must be turned into columns exactly as the training rows were. Here, `poly(x, 2)` must use the training polynomial, and `f` must keep one column per training level even though the new data only contain `"b"`. Pass the training design and the new data to `design_matrix()`, then use `as.matrix()` to display the columns.
+To make predictions, new rows must be turned into columns exactly as the training rows were. Here, `poly(x, 2)` must use the training polynomial, and `f1` and `f2` must keep one column per training level even though the new data contain only one level of each: the two new rows still have 71 columns. Pass the training design and the new data to `design_matrix()`, then use `as.matrix()` to display the first columns.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-Dp <- design_matrix(y ~ poly(x, 2) + f, d)
-nd <- data.frame(x = c(0, 1), f = "b")
-as.matrix(design_matrix(Dp, nd))
+Dp <- design_matrix(y ~ poly(x, 2) + f1 + f2, d)
+nd <- data.frame(x = c(0, 1), f1 = "a01", f2 = "b")
+Xn <- as.matrix(design_matrix(Dp, nd))
+dim(Xn)
+Xn[, 1:6]
 ```
   ]
 
   #calepin.elements.tab("Python")[
 ```python
-Dp = xtx.design_matrix("y ~ poly(x, 2) + f", d)
-nd = pd.DataFrame({"x": [0.0, 1.0], "f": "b"})
-Dp.with_data(nd).to_formulaic()
+Dp = xtx.design_matrix("y ~ poly(x, 2) + f1 + f2", d)
+nd = pd.DataFrame({"x": [0.0, 1.0], "f1": "a01", "f2": "b"})
+Xn = Dp.with_data(nd).to_formulaic()
+Xn.shape
+Xn.iloc[:, :6]
 ```
   ]
 ]
@@ -72,7 +82,7 @@ Dp.with_data(nd).to_formulaic()
 In R, a fitted model works too, and gives the same result:
 
 ```r
-fit <- lm(y ~ poly(x, 2) + f, d)
+fit <- lm(y ~ poly(x, 2) + f1 + f2, d)
 identical(as.matrix(design_matrix(Dp, nd)), as.matrix(design_matrix(fit, newdata = nd)), num.eq = FALSE)
 ```
 
@@ -92,7 +102,7 @@ fast_predict <- function(fit, newdata) {
     drop(D %*% coef(fit))
 }
 
-fit <- lm(y ~ x + f, d)
+fit <- lm(y ~ x * f1 + f2, d)
 a <- predict(fit, d)
 b <- fast_predict(fit, d)
 all.equal(a, b, check.attributes = FALSE)
@@ -101,7 +111,7 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = xtx.design_matrix("y ~ x + f", d)
+D = xtx.design_matrix("y ~ x * f1 + f2", d)
 beta = np.linalg.solve(D.crossprod(), D.T @ d.y)   # least squares
 def fast_predict(D, beta, newdata):
     return D.with_data(newdata) @ beta
@@ -130,7 +140,7 @@ fast_predict_se <- function(fit, newdata) {
     sqrt(quadratic_diagonal(D, vcov(fit)))
 }
 
-fit <- lm(y ~ x + f, d)
+fit <- lm(y ~ x * f1 + f2, d)
 a <- base_predict_se(fit, d)
 b <- fast_predict_se(fit, d)
 all.equal(a, b, check.attributes = FALSE)
@@ -162,7 +172,7 @@ For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictio
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-fit <- lm(y ~ splines::ns(x, 3) + f, d)
+fit <- lm(y ~ splines::ns(x, 3) + f1 + f2, d)
 D <- design_matrix(fit)
 D0 <- within(D, x <- 0)
 a <- predict(fit, transform(d, x = 0))
@@ -173,10 +183,10 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = xtx.design_matrix("y ~ cr(x, df=3) + f", d)
+D = xtx.design_matrix("y ~ cr(x, df=3) + f1 + f2", d)
 beta = np.linalg.lstsq(np.asarray(D), d.y, rcond=None)[0]
 D0 = D.with_data(d.assign(x=0.0))                 # the knots of the training data
-D0 @ beta
+(D0 @ beta)[:5]
 ```
   ]
 ]
