@@ -1063,8 +1063,20 @@ typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_jo
 static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
 typedef struct { const sctx *S; const double *V; double cap; int T, ok; double *o; } cquad_job;
 static void do_cquad(void *v) { cquad_job *a = v; a->ok = xtx_core_quad(a->S, a->V, a->cap, a->T, a->o); }
-typedef struct { const sctx *S; const double *M; int ldm, G; double *o; } cgsum_job;
-static void do_cgsum(void *v) { cgsum_job *a = v; xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o); }
+typedef struct { const sctx *S; const double *plan, *M; size_t plan_n; int ldm, G; double *o; } cgsum_job;
+static void do_cgsum(void *v)
+{
+    cgsum_job *a = v;
+    if (a->plan) xtx_core_gsum_apply(a->S, a->plan, (xtx_len) a->plan_n, a->M, a->ldm, a->G, a->o);
+    else xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o);
+}
+typedef struct { const sctx *S; double *plan; size_t n; } cgplan_job;
+static void do_cgplan(void *v)
+{
+    cgplan_job *a = v;
+    if (a->plan) xtx_core_gsum_plan(a->S, a->plan);
+    else a->n = xtx_core_gsum_plan_size(a->S) / sizeof(double);
+}
 
 /* contract_xty(n, p, terms, Y, threads): X'Y (p x K); Y None: the column sums. */
 static PyObject *py_contract_xty(PyObject *self, PyObject *args)
@@ -1187,33 +1199,70 @@ static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
     return PyBool_FromLong(r);
 }
 
-/* contract_gsum(n, p, terms, M): the G x p sums of the design's columns
-   within groups from the Q x G matrix M of gsum(). */
+/* contract_gsum_plan(n, p, terms): the part of contract_gsum() that
+   depends on the design only, as a float64 array (cache it per design). */
+static PyObject *py_contract_gsum_plan(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p;
+    PyObject *terms, *out = NULL;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto fail;
+    {
+	cgplan_job job = {&D.S, NULL, 0};
+	if (run_core(do_cgplan, &job) < 0) goto fail;
+	npy_intp dims[1] = {(npy_intp) job.n};
+	out = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
+	if (!out) goto fail;
+	job.plan = (double *) PyArray_DATA((PyArrayObject *) out);
+	if (run_core(do_cgplan, &job) < 0) goto fail;
+    }
+    design_free(&D);
+    return out;
+fail:
+    Py_XDECREF(out);
+    design_free(&D);
+    return NULL;
+}
+
+/* contract_gsum(n, p, terms, M[, plan]): the G x p sums of the design's
+   columns within groups from the Q x G matrix M of gsum(); plan: that of
+   contract_gsum_plan() for the same design. */
 static PyObject *py_contract_gsum(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
     int p;
-    PyObject *terms, *M_o, *out = NULL;
-    PyArrayObject *M = NULL;
+    PyObject *terms, *M_o, *plan_o = Py_None, *out = NULL;
+    PyArrayObject *M = NULL, *plan = NULL;
     design D = {0};
-    if (!PyArg_ParseTuple(args, "niOO", &n, &p, &terms, &M_o)) return NULL;
+    if (!PyArg_ParseTuple(args, "niOO|O", &n, &p, &terms, &M_o, &plan_o)) return NULL;
     if (design_build(&D, n, p, terms) < 0) goto fail;
     M = (PyArrayObject *) PyArray_FromAny(M_o, PyArray_DescrFromType(NPY_FLOAT64), 2, 2,
 					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
     if (!M) goto fail;
+    if (plan_o != Py_None) {
+	plan = (PyArrayObject *) PyArray_FromAny(plan_o, PyArray_DescrFromType(NPY_FLOAT64), 1, 1,
+						 NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
+	if (!plan) goto fail;
+    }
     npy_intp dims[2] = {PyArray_DIM(M, 1), p};
     out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
     if (!out) goto fail;
     {
-	cgsum_job job = {&D.S, (const double *) PyArray_DATA(M), (int) PyArray_DIM(M, 0),
+	cgsum_job job = {&D.S, plan ? (const double *) PyArray_DATA(plan) : NULL,
+			 (const double *) PyArray_DATA(M),
+			 plan ? (size_t) PyArray_DIM(plan, 0) : 0, (int) PyArray_DIM(M, 0),
 			 (int) PyArray_DIM(M, 1), (double *) PyArray_DATA((PyArrayObject *) out)};
 	if (run_core(do_cgsum, &job) < 0) goto fail;
     }
     Py_XDECREF(M);
+    Py_XDECREF(plan);
     design_free(&D);
     return out;
 fail:
     Py_XDECREF(M);
+    Py_XDECREF(plan);
     Py_XDECREF(out);
     design_free(&D);
     return NULL;
@@ -1763,6 +1812,7 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
+    {"contract_gsum_plan", py_contract_gsum_plan, METH_VARARGS, "The design-only part of contract_gsum, to cache."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"dense_columns", py_dense_columns, METH_VARARGS, "Columns of the dense part."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group."},

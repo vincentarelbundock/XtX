@@ -1569,9 +1569,10 @@ xtx_gsums_memory <- function(D, w, groups, extra = NULL, pairs = list()) {
         }
         ## the rows of the cells before the K extra columns
         q <- nrow(M[[1L]]) - (if (is.null(Y)) 0L else NCOL(Y))
+        plan <- xtx_gsum_plan(D)
         gs <- lapply(seq_along(groups), function(k) {
             m <- M[[k]]
-            list(S = .Call(C_xtx_contract_gsum, D$setup, D$vars, m), n = m[1L, ],
+            list(S = .Call(C_xtx_contract_gsum, D$setup, D$vars, m, plan), n = m[1L, ],
                  extra = if (is.null(Y)) NULL else t(m[q + seq_len(NCOL(Y)), , drop = FALSE]))
         })
         return(list(gs = gs, ct = ct))
