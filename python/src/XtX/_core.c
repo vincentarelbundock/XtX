@@ -1067,9 +1067,7 @@ typedef struct { const sctx *S; const double *plan, *M; size_t plan_n; int ldm, 
 static void do_cgsum(void *v)
 {
     cgsum_job *a = v;
-    if (a->plan && a->plan_n * sizeof(double) < xtx_core_gsum_plan_size(a->S))
-	xtx_error("the plan does not fit the design");
-    if (a->plan) xtx_core_gsum_apply(a->S, a->plan, a->M, a->ldm, a->G, a->o);
+    if (a->plan) xtx_core_gsum_apply(a->S, a->plan, (xtx_len) a->plan_n, a->M, a->ldm, a->G, a->o);
     else xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o);
 }
 typedef struct { const sctx *S; double *plan; size_t n; } cgplan_job;

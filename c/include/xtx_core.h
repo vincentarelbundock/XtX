@@ -356,10 +356,11 @@ void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, doub
    once: xtx_core_gsum_plan_size() is the size in bytes of the plan,
    xtx_core_gsum_plan() fills a buffer of that size (doubles, for the
    alignment) and xtx_core_gsum_apply() is xtx_core_gsum_contract() with
-   the plan.  The plan is valid for the design it was made from. */
+   the plan (nplan: its length in doubles, checked against the design).
+   The plan is valid for the design it was made from. */
 size_t xtx_core_gsum_plan_size(const sctx *S);
 void xtx_core_gsum_plan(const sctx *S, double *plan);
-void xtx_core_gsum_apply(const sctx *S, const double *plan, const double *M, int ldm, int G, double *o);
+void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const double *M, int ldm, int G, double *o);
 /* end 3fya */
 
 /* ------------------------------------------------------------------------

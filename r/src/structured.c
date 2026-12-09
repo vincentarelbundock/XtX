@@ -504,9 +504,8 @@ SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_, SEXP plan_)
     if (plan_ == R_NilValue) {
 	xtx_core_gsum_contract(&S, REAL_RO(M_), nrows(M_), G, REAL(out));
     } else {
-	if (!isReal(plan_) || (size_t) XLENGTH(plan_) * sizeof(double) < xtx_core_gsum_plan_size(&S))
-	    error("internal error: the plan does not fit the design");
-	xtx_core_gsum_apply(&S, REAL_RO(plan_), REAL_RO(M_), nrows(M_), G, REAL(out));
+	if (!isReal(plan_)) error("internal error: the plan must be a double vector");
+	xtx_core_gsum_apply(&S, REAL_RO(plan_), (xtx_len) XLENGTH(plan_), REAL_RO(M_), nrows(M_), G, REAL(out));
     }
     UNPROTECT(2);
     return out;
