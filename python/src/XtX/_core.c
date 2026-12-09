@@ -1545,6 +1545,9 @@ static PyMethodDef methods[] = {
     {"group_code", py_group_code, METH_VARARGS, "Codes of an integer or float vector."},
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},
+    /* w0a0 */
+    /* (keep this line between the w0a0 and jbye entries) */
+    /* jbye */
     {NULL, NULL, 0, NULL}
 };
 

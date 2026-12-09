@@ -508,4 +508,16 @@ void xtx_code_recode(const int *codes, xtx_len n, const int *rank, int Gr, int *
 int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *codes, int **first, int **counts);
 /* end a2yq */
 
+/* ------------------------------------------------------------------------
+   Pivoted Cholesky factorization (chol.c) (w0a0).
+   ------------------------------------------------------------------------ */
+/* begin w0a0 */
+/* end w0a0 */
+
+/* ------------------------------------------------------------------------
+   Response moments (structured.c) (jbye).
+   ------------------------------------------------------------------------ */
+/* begin jbye */
+/* end jbye */
+
 #endif

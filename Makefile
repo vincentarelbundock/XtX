@@ -2,7 +2,7 @@
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
-CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c
+CORE_FILES = c/include/xtx_core.h c/src/structured.c c/src/gsum.c c/src/contract.c c/src/rows.c c/src/groups.c c/src/chol.c
 CORE_COPIES = r/src/core python/src/XtX/core
 
 sync: ## Copy the C core (c/) into the R and Python packages

@@ -11,7 +11,7 @@ openmp = dependency('openmp', required: false)
 # repository (`make sync` there), so that the sdist builds on its own.
 py.extension_module('_core',
   ['src/XtX/_core.c', 'src/XtX/core/structured.c', 'src/XtX/core/gsum.c',
-   'src/XtX/core/contract.c', 'src/XtX/core/rows.c', 'src/XtX/core/groups.c'],
+   'src/XtX/core/contract.c', 'src/XtX/core/rows.c', 'src/XtX/core/groups.c', 'src/XtX/core/chol.c'],
   include_directories: include_directories('src/XtX'),
   dependencies: [py.dependency(), numpy, openmp],
   install: true,
