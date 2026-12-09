@@ -18,7 +18,7 @@ options(width = 200)
 
 A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions, their standard errors, and counterfactual predictions, all without forming the dense matrix.
 
-Each recipe checks a small example against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on 200,000 rows and 119 columns, on one thread; the Python timings are on the #link("../performance.html")[Performance] page.
+The examples use the eight rows below, small enough to check each result against base R, or against NumPy on the dense matrix in Python. The benchmarks use other data: the 200,000 rows of the #link("../performance.html#code")[benchmark setup], with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies), on one thread. They time R; the Python timings are on the #link("../performance.html")[Performance] page.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -46,7 +46,6 @@ d = pd.DataFrame({
   ]
 ]
 
-The benchmarks run on top of the #link("../performance.html#code")[benchmark setup], in a fresh R process each.
 
 = New data
 

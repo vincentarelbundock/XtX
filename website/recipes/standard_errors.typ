@@ -18,7 +18,7 @@ options(width = 200)
 
 Robust standard errors need more than $X^top X$: they need products of the design scaled by the residuals, and sums of its rows within clusters. `xtx` computes both without forming the dense matrix, in memory and, in R, on data that stay in a database.
 
-The examples check `xtx` against base R, or against NumPy and pandas on the dense matrix in Python. The database section is R only.
+The examples use the eight rows below, small enough to check each result against base R, or against NumPy and pandas on the dense matrix in Python. The benchmarks use other data: the 200,000 rows of the #link("../performance.html#code")[benchmark setup], with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies), on one thread. The database section is R only.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -91,7 +91,7 @@ np.allclose(a, b)
   ]
 ]
 
-The benchmark runs on top of the #link("../performance.html#code")[benchmark setup], in a fresh R process, on 200,000 rows and 119 columns, on one thread. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
+The benchmark runs in a fresh R process. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
 
 #bench("cluster")
 

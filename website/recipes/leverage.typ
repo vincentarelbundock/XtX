@@ -18,7 +18,7 @@ options(width = 200)
 
 The leverage of an observation, its hat value, measures how much it pulls its own fitted value. Hat values are the diagonal of $X (X^top X)^(-1) X^top$, an $n times n$ matrix; `quadratic_diagonal()` computes the diagonal alone, without forming $X$.
 
-The example checks `xtx` against base R, or against NumPy on the dense matrix in Python.
+The example uses the eight rows below, small enough to check the result against base R, or against NumPy on the dense matrix in Python. The benchmarks use other data: the 200,000 rows of the #link("../performance.html#code")[benchmark setup], with one numeric variable and two factors, and the model `y ~ x * f1 + f2` (119 columns, all but two of them factor dummies), on one thread.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -72,6 +72,6 @@ np.allclose(a, b)
 
 `hatvalues()` works from the QR decomposition stored in the fit. Both manual calculations start with a prebuilt design and the same precomputed inverse crossproduct.
 
-The benchmark runs on top of the #link("../performance.html#code")[benchmark setup], in a fresh R process, on 200,000 rows and 119 columns, on one thread. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
+The benchmark runs in a fresh R process. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
 
 #bench("leverage")
