@@ -108,7 +108,7 @@ For `X'X`, the design matrix adds up the products of each row's few non-zero ent
 
 `qr(D)` decomposes a design matrix without forming `X` or `Q`, and the usual functions accept the result: `qr.coef()`, `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()`, `qr.Q()`, `qr.R()` and `solve()`. `R` is the Cholesky factor of `crossprod(D)`, with columns pivoted as in `qr()` and `lm()`, and `Q` is `X R^-1`, never formed. Coefficients are refined from the residuals `y - X b`, which recovers much of the accuracy that the normal equations lose on badly conditioned designs. Columns whose residual norm is close to the tolerance are checked against the data, so aliased columns are those of `qr()`.
 
-Results agree with `qr(as.matrix(D))` up to floating point rounding, not bit for bit. Signs of the rows of `R` (and of the columns of `Q`) can differ, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows, since the complete `Q` is never formed. See #link("../reference/design_qr.html")[`design_qr`]. The #link("../fit/lm_xtx.html#least-squares")[`lm_xtx()` page] benchmarks it against other least squares implementations.
+Results agree with `qr(as.matrix(D))` up to floating point rounding, not bit for bit. Signs of the rows of `R` (and of the columns of `Q`) can differ, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows, since the complete `Q` is never formed. See #link("../reference/design_qr.html")[`design_qr`].
 
 ```r
 a <- qr(M)
@@ -228,7 +228,7 @@ all.equal(crossprod("w" * D, "y"), crossprod(X, d$w * d$y), check.attributes = F
 all.equal(group_sums(D, "cl"), rowsum(X, d$cl), check.attributes = FALSE)
 ```
 
-When the rows have few distinct design patterns (factors and discrete numeric variables), these products and `lm_xtx()` run one `GROUP BY` over the input columns of the design, and compute the result from the design of the patterns, in memory. The option `xtx.remote_compress` controls this.
+When the rows have few distinct design patterns (factors and discrete numeric variables), these products run one `GROUP BY` over the input columns of the design, and compute the result from the design of the patterns, in memory. The option `xtx.remote_compress` controls this.
 
 = Database columns
 

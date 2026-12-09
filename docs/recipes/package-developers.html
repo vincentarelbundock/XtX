@@ -3012,35 +3012,6 @@ html:not([data-theme]) {
                     
 
 
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0" open>
     <summary>Recipes</summary>
 
@@ -3067,10 +3038,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="bootstrap.html" aria-label="Bootstrap">Bootstrap</a></li>
-
-    
 </ul>
 
 
@@ -3089,11 +3056,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/as_design.html" aria-label="as_design">as_design</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/design_algebra.html" aria-label="%*%.xtx_matrix">%*%.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3137,44 +3112,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/design_replace.html" aria-label="design_replace">design_replace</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/sub-.xtx_matrix.html" aria-label="[.xtx_matrix">[.xtx_matrix</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Reference: xtx.fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/demean_xtx.html" aria-label="demean_xtx">demean_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/glm_xtx.html" aria-label="glm_xtx">glm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/lm_xtx.html" aria-label="lm_xtx">lm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/remote_fits.html" aria-label="remote_fits">remote_fits</a></li>
 
     
 </ul>
@@ -3209,7 +3155,7 @@ D_db  <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-sy
     XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)
     b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(XtX<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> y)))
     e <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">drop</span>(D <span class="calepin-syntax-scope-24">%*%</span> b)                  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a column</span>
-    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">colSums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> cl)         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> G x p cluster scores</span>
+    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">group_sums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> cl)         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> G x p cluster scores</span>
     G <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">nrow</span>(S)
     bread <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">solve</span>(XtX)
     V <span class="calepin-syntax-scope-27">&lt;-</span> G <span class="calepin-syntax-scope-24">/</span> (G <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>) <span class="calepin-syntax-scope-24">*</span> bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
@@ -3374,27 +3320,6 @@ r</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3405,20 +3330,6 @@ r</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             

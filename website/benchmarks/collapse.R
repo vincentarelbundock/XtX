@@ -1,0 +1,38 @@
+# Column and grouped statistics against collapse, on prebuilt matrices:
+# collapse on the dense matrix, xtx on the design, so that neither time
+# includes building the matrix. Two models with 119 columns: the model with
+# factors of setup.R (X, DX: mostly dummies, whose zeros xtx skips) and 118
+# numeric variables with an intercept (no zeros to skip). Both packages run
+# on one thread. Returns one row per model, operation and package: the
+# median time in milliseconds and the memory allocated in MB.
+library(collapse)
+set_collapse(nthreads = 1)
+w <- runif(n)
+g <- big$cl  # 1,000 groups
+
+p <- 118
+num <- as.data.frame(matrix(rnorm(n * p), n, p))
+fn <- reformulate(names(num))
+Xn <- model.matrix(fn, num)
+Dn <- design_matrix(fn, num)
+
+time <- function(model, X, D) {
+    ops <- list(
+        "colMeans(D)" = bench::mark(fmean(X), colMeans(D),
+                                    iterations = iters(20), check = close),
+        "colSums(w * D)" = bench::mark(fsum(X, w = w), colSums(w * D),
+                                       iterations = iters(20), check = close),
+        "group_means(D, g)" = bench::mark(fmean(X, g), group_means(D, g),
+                                          iterations = iters(20), check = close),
+        "group_sums(w * D, g)" = bench::mark(fsum(X, g, w), group_sums(w * D, g),
+                                             iterations = iters(20), check = close))
+    do.call(rbind, lapply(names(ops), function(op) {
+        res <- ops[[op]]
+        data.frame(model = model, operation = op,
+                   package = c("collapse, dense matrix", "xtx, design matrix"),
+                   ms = signif(as.numeric(res$median) * 1000, 3),
+                   MB = signif(as.numeric(res$mem_alloc) / 2^20, 3))
+    }))
+}
+rbind(time("Numeric and factors", X, DX),
+      time("Numeric only", Xn, Dn))

@@ -4,9 +4,9 @@
     
     
     
-    <meta name="description" content="lm_xtx() and glm_xtx() take vcov = &quot;iid&quot; (the default) and, with fixed effects (y ~ x | fe), vcov = ~cl, for standard errors clustered by a variable; without fixed effects, vcov other than &quot;iid&quot; is an error. The last section computes heteroskedasticity-consistent and clustered…">
-    <meta property="og:description" content="lm_xtx() and glm_xtx() take vcov = &quot;iid&quot; (the default) and, with fixed effects (y ~ x | fe), vcov = ~cl, for standard errors clustered by a variable; without fixed effects, vcov other than &quot;iid&quot; is an error. The last section computes heteroskedasticity-consistent and clustered…">
-    <meta name="twitter:description" content="lm_xtx() and glm_xtx() take vcov = &quot;iid&quot; (the default) and, with fixed effects (y ~ x | fe), vcov = ~cl, for standard errors clustered by a variable; without fixed effects, vcov other than &quot;iid&quot; is an error. The last section computes heteroskedasticity-consistent and clustered…">
+    <meta name="description" content="Robust covariance matrices are products and grouped sums of the design, scaled by the residuals. The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.">
+    <meta property="og:description" content="Robust covariance matrices are products and grouped sums of the design, scaled by the residuals. The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.">
+    <meta name="twitter:description" content="Robust covariance matrices are products and grouped sums of the design, scaled by the residuals. The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.">
     
     
     
@@ -2938,35 +2938,6 @@ html:not([data-theme]) {
                     
 
 
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0" open>
     <summary>Recipes</summary>
 
@@ -2993,10 +2964,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="standard_errors.html" aria-label="Standard errors" class="active" aria-current="page">Standard errors</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="bootstrap.html" aria-label="Bootstrap">Bootstrap</a></li>
-
-    
 </ul>
 
 
@@ -3015,11 +2982,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/as_design.html" aria-label="as_design">as_design</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/design_algebra.html" aria-label="%*%.xtx_matrix">%*%.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3063,6 +3038,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/design_replace.html" aria-label="design_replace">design_replace</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
@@ -3078,54 +3057,20 @@ html:not([data-theme]) {
 
 
                     
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Reference: xtx.fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/demean_xtx.html" aria-label="demean_xtx">demean_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/glm_xtx.html" aria-label="glm_xtx">glm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/lm_xtx.html" aria-label="lm_xtx">lm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/remote_fits.html" aria-label="remote_fits">remote_fits</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
                 
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="standard-errors">Standard errors</h1><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx.fit)
-d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(
+            <h1 id="standard-errors">Standard errors</h1><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(
     <span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">8</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">9</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">2</span>)<span class="calepin-syntax-scope-26">,</span>
     <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">7</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">9</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">4</span>)<span class="calepin-syntax-scope-26">,</span>
     <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">factor</span>(<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">c</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">c</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>))<span class="calepin-syntax-scope-26">,</span>
-    <span class="calepin-syntax-scope-28">cl</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>))</code></pre></div><p><code>lm_xtx()</code> and <code>glm_xtx()</code> take <code>vcov = "iid"</code> (the default) and, with fixed effects (<code>y ~ x | fe</code>), <code>vcov = ~cl</code>, for standard errors clustered by a variable; without fixed effects, <code>vcov</code> other than <code>"iid"</code> is an error. The last section computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.</p><h2 id="by-hand">By hand</h2><p>The cluster-robust covariance matrix is the sandwich <code>B M B</code>, with bread <code>B = (X'X)^-1</code> and meat <code>M = S'S</code>, where row <code>c</code> of <code>S</code> sums <code>e_i x_i</code> over the observations in cluster <code>c</code> (without a small-sample correction). The same function works on the dense model matrix and on the design matrix.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">base_cluster_vcov</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">e</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">cluster</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">bread</span>) {
+    <span class="calepin-syntax-scope-28">cl</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>))</code></pre></div><p>Robust covariance matrices are products and grouped sums of the design, scaled by the residuals. The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.</p><h2 id="by-hand">By hand</h2><p>The cluster-robust covariance matrix is the sandwich <code>B M B</code>, with bread <code>B = (X'X)^-1</code> and meat <code>M = S'S</code>, where row <code>c</code> of <code>S</code> sums <code>e_i x_i</code> over the observations in cluster <code>c</code> (without a small-sample correction). The same function works on the dense model matrix and on the design matrix.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">base_cluster_vcov</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">e</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">cluster</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">bread</span>) {
     S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rowsum</span>(e <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> cluster)
     bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
 }
 <span class="calepin-syntax-scope-20">fast_cluster_vcov</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">e</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">cluster</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">bread</span>) {
-    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">colSums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> cluster)
+    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">group_sums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> cluster)
     bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
 }
 fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d)
@@ -3150,7 +3095,6 @@ bench::<span class="calepin-syntax-scope-22">mark</span>(
     <span class="calepin-syntax-scope-22">fast_cluster_vcov</span>(DX<span class="calepin-syntax-scope-26">,</span> e<span class="calepin-syntax-scope-26">,</span> big<span class="calepin-syntax-scope-6">$</span>cl<span class="calepin-syntax-scope-26">,</span> XtXi)<span class="calepin-syntax-scope-26">,</span>
     <span class="calepin-syntax-scope-28">iterations</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">iters</span>(<span class="calepin-syntax-scope-23">5</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check</span> <span class="calepin-syntax-scope-27">=</span> close)
 </code></pre></div><table><thead><tr><th><strong>expression</strong></th><th><strong>min</strong></th><th><strong>median</strong></th><th><strong>mem_alloc</strong></th></tr></thead><tbody><tr><td><code>base_cluster_vcov(X, e, big$cl, XtXi)</code></td><td>64.1ms</td><td>64.32ms</td><td>186.5MB</td></tr><tr><td><code>fast_cluster_vcov(DX, e, big$cl, XtXi)</code></td><td>4.8ms</td><td>6.11ms</td><td>16.3MB</td></tr></tbody></table><h2 id="on-a-database">On a database</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx)
-<span class="calepin-syntax-scope-21">library</span>(xtx.fit)
 con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
 <span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
 n <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-23">10000</span>
@@ -3162,18 +3106,18 @@ d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">runif</span>(n<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>)<span class="calepin-syntax-scope-26">,</span>
     <span class="calepin-syntax-scope-28">cl</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">sample</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">50</span><span class="calepin-syntax-scope-26">,</span> n<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-11">TRUE</span>))
 d<span class="calepin-syntax-scope-6">$</span>y <span class="calepin-syntax-scope-27">&lt;-</span> d<span class="calepin-syntax-scope-6">$</span>x <span class="calepin-syntax-scope-24">+</span> d<span class="calepin-syntax-scope-6">$</span>z <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">rnorm</span>(n) <span class="calepin-syntax-scope-24">*</span> (<span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">abs</span>(d<span class="calepin-syntax-scope-6">$</span>x))
-d<span class="calepin-syntax-scope-6">$</span>k <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rpois</span>(n<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">exp</span>(<span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> d<span class="calepin-syntax-scope-6">$</span>z))
 DBI::<span class="calepin-syntax-scope-22">dbWriteTable</span>(con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
-</code></pre></div><p><code>residuals()</code> of a remote fit returns the remote design with two more columns, <code>.fitted</code> and <code>.resid</code>, which can scale its rows. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in <code>sandwich::vcovCL()</code>) covariance matrices follow:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
-R <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">residuals</span>(fit)
-bread <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">vcov</span>(fit) <span class="calepin-syntax-scope-24">/</span> <span class="calepin-syntax-scope-21">sigma</span>(fit)<span class="calepin-syntax-scope-24">^</span><span class="calepin-syntax-scope-23">2</span>
-n <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">nobs</span>(fit)
-k <span class="calepin-syntax-scope-27">&lt;-</span> fit<span class="calepin-syntax-scope-6">$</span>rank
+</code></pre></div><p>The coefficients come from <code>X'X</code> and <code>X'y</code>, computed in the database. The residuals <code>e</code> are then a column in the database, a SQL expression that scales the rows of the design. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in <code>sandwich::vcovCL()</code>) covariance matrices follow:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
+bread <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">solve</span>(<span class="calepin-syntax-scope-21">crossprod</span>(D))
+b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>))
+e <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">-</span> D <span class="calepin-syntax-scope-24">%*%</span> b
+n <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">nrow</span>(D)
+k <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">ncol</span>(D)
 
-meat <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(R<span class="calepin-syntax-scope-26">,</span> DBI::<span class="calepin-syntax-scope-22">SQL</span>(<span class="calepin-syntax-scope-4">'</span><span class="calepin-syntax-scope-3">".resid" * ".resid"</span><span class="calepin-syntax-scope-4">'</span>) <span class="calepin-syntax-scope-24">*</span> R)
+meat <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> e <span class="calepin-syntax-scope-24">*</span> e <span class="calepin-syntax-scope-24">*</span> D)
 V_hc1 <span class="calepin-syntax-scope-27">&lt;-</span> n <span class="calepin-syntax-scope-24">/</span> (n <span class="calepin-syntax-scope-24">-</span> k) <span class="calepin-syntax-scope-24">*</span> bread <span class="calepin-syntax-scope-24">%*%</span> meat <span class="calepin-syntax-scope-24">%*%</span> bread
 
-scores <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">colSums</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">.resid</span><span class="calepin-syntax-scope-4">"</span> <span class="calepin-syntax-scope-24">*</span> R<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>)
+scores <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">group_sums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>)
 G <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">nrow</span>(scores)
 V_cl <span class="calepin-syntax-scope-27">&lt;-</span> G <span class="calepin-syntax-scope-24">/</span> (G <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>) <span class="calepin-syntax-scope-24">*</span> (n <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>) <span class="calepin-syntax-scope-24">/</span> (n <span class="calepin-syntax-scope-24">-</span> k) <span class="calepin-syntax-scope-24">*</span> bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(scores) <span class="calepin-syntax-scope-24">%*%</span> bread
 <span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">HC1</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">diag</span>(V_hc1)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">CR1</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">diag</span>(V_cl)))
@@ -3271,27 +3215,6 @@ B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3302,20 +3225,6 @@ B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             
@@ -3449,10 +3358,10 @@ B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="bootstrap.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="../reference/as_design.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">Bootstrap</span>
+            <span class="calepin-website-page-nav-title">as_design</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

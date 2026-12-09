@@ -2939,35 +2939,6 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2993,10 +2964,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="../recipes/bootstrap.html" aria-label="Bootstrap">Bootstrap</a></li>
-
-    
 </ul>
 
 
@@ -3015,11 +2982,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="as_design.html" aria-label="as_design">as_design</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="design_algebra.html" aria-label="%*%.xtx_matrix">%*%.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3063,44 +3038,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_replace.html" aria-label="design_replace">design_replace</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="sub-.xtx_matrix.html" aria-label="[.xtx_matrix">[.xtx_matrix</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Reference: xtx.fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/demean_xtx.html" aria-label="demean_xtx">demean_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/glm_xtx.html" aria-label="glm_xtx">glm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/lm_xtx.html" aria-label="lm_xtx">lm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/remote_fits.html" aria-label="remote_fits">remote_fits</a></li>
 
     
 </ul>
@@ -3117,7 +3063,9 @@ html:not([data-theme]) {
         <main class="calepin-website-main calepin-content" data-pagefind-body>
             <h2 id="groupings-of-the-rows-of-a-design">Groupings of the rows of a design</h2><h3 id="description">Description</h3><p>A <em>grouping</em> gives each row of a design the number of its group, from the values of one or more key variables: integer codes <code>1..G</code>, one per level of the key. Grouped sums, crosstabs, lookups of a value per group and nesting tests then work from the codes, in memory and on a remote design (see <a href="design_remote.typ"><code>design_remote</code></a>) with the same code and the same results. These are the operations fixed-effect estimators are built from: for instance, the within transformation of a column is <code>y - group_lookup(group_sums(y, g) / n_g, g)</code>.</p><h3 id="usage">Usage</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_groups</span>(x<span class="calepin-syntax-scope-26">,</span> key<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">levels</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)
 
-<span class="calepin-syntax-scope-22">group_sums</span>(col<span class="calepin-syntax-scope-26">,</span> g<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">total</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)
+<span class="calepin-syntax-scope-22">group_sums</span>(x<span class="calepin-syntax-scope-26">,</span> g)
+
+<span class="calepin-syntax-scope-22">group_means</span>(x<span class="calepin-syntax-scope-26">,</span> g)
 
 <span class="calepin-syntax-scope-22">group_crosstab</span>(g1<span class="calepin-syntax-scope-26">,</span> g2<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)
 
@@ -3130,7 +3078,7 @@ html:not([data-theme]) {
 
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S3 method for class 'xtx_groups'</span>
 <span class="calepin-syntax-scope-21">print</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span>)
-</code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>For <code>design_groups()</code>, a design: a <code>design_matrix</code> or a remote design (a row scale, <code>s * D</code>, is ignored). For <code>format()</code> and <code>print()</code>, a grouping.</td></tr><tr><td><code>key</code></td><td>The key: one or more variables whose combinations of values are the groups. A character vector is a vector of variable <em>names</em>: of the remote data for a remote design (columns of any type); in memory, of the variables of the model frame of the design (the response and the variables of the formula), the only data a design in memory keeps. In memory, a key can also be given by its values: a vector (numeric, logical, factor) with one value per row of <code>x</code>, or a data frame (such as <code>d["firm"]</code>) or a list of such vectors (strings as values must be in a data frame or a list, since a character vector is a vector of names). For a remote design, also a <code>DBI::SQL()</code> expression over the columns of the remote data, or a <a href="design_column.typ"><code>design_column()</code></a> of <code>x</code> (each of its columns a key variable). A list combines several of these.</td></tr><tr><td><code>levels</code></td><td><code>NULL</code>, or the levels of a grouping made before (its <code>levels</code>, a data frame with one column per key variable): the rows of <code>x</code> are then coded against those levels, as new data against the levels of a fit, instead of the levels that occur in <code>x</code>. Rows whose key is missing or not among <code>levels</code> get the code <code>NA</code> (no error): such a grouping works with <code>group_lookup()</code> (<code>NA</code> for those rows) and the predictions of <code>xtx.fit::lm_xtx()</code> with fixed effects, not with <code>group_sums()</code>, <code>group_crosstab()</code> or <code>group_nested()</code>. Names may change before the first release.</td></tr><tr><td><code>col</code></td><td>A column: in memory a numeric (or logical) vector with one value per row, or a matrix or data frame of such columns; for a remote design a <a href="design_column.typ"><code>design_column()</code></a> (with one or more columns). A character vector of names, or a <code>DBI::SQL()</code> expression, is taken as <code>design_column(g$design, .)</code> (in memory, variables of the model frame). A list of columns is bound into one with several columns. A single number is a constant column: <code>group_sums(1, g)</code> counts the rows of each group.</td></tr><tr><td><code>g, g1, g2</code></td><td>Groupings made by <code>design_groups()</code>, of the same design, or bare codes (see <a href="design_key.typ"><code>key_codes()</code></a>), which are used as given, without the checks. For <code>group_sums()</code>, <code>g</code> can also be a list of groupings: the sums within each of them, from one pass over the rows.</td></tr><tr><td><code>total</code></td><td>For <code>group_sums()</code> with a list of groupings: <code>NULL</code>, or a column whose sum over all rows is computed in the same pass.</td></tr><tr><td><code>w</code></td><td>Optional weights, a column in the same form as <code>col</code> (one column). Without <code>w</code>, the counts of rows.</td></tr><tr><td><code>values</code></td><td>The value of each group: a numeric vector of length <code>G</code>, or a matrix (or data frame) with <code>G</code> rows for several columns, in code order. Missing values give missing values.</td></tr><tr><td><code>...</code></td><td>Not used.</td></tr></tbody></table><h3 id="value">Value</h3><p><code>design_groups()</code>: a grouping (see <em>The grouping object</em>). <code>group_sums()</code> with a list of groupings: a list with <code>groups</code> (one matrix of sums per grouping) and <code>total</code>. <code>group_sums()</code>: a <code>G x k</code> numeric matrix, <code>k</code> the number of columns of <code>col</code>. <code>group_crosstab()</code>: a <code>G1 x G2</code> <a href="https://rdrr.io/pkg/Matrix/man/dgCMatrix-class.html"><code>Matrix::dgCMatrix</code></a> of the sums of <code>w</code> (counts without <code>w</code>) in each pair of groups; pairs with no row are not stored. <code>group_lookup()</code>: a column (in memory a double vector, or a matrix for a matrix of <code>values</code>; remotely a <a href="design_column.typ"><code>design_column()</code></a>). <code>group_nested()</code>: <code>TRUE</code> or <code>FALSE</code>.</p><h3 id="details">Details</h3><ul><li><code>design_groups(x, key)</code> makes the grouping of the rows of design <code>x</code> by <code>key</code>.</li><li><code>group_sums(col, g)</code>: the sums of a column (or several) within each group, a <code>G x k</code> matrix (one query remotely).</li><li><code>group_crosstab(g1, g2, w)</code>: the (weighted) number of rows in each pair of groups, a sparse <code>G1 x G2</code> <a href="https://rdrr.io/pkg/Matrix/man/dgCMatrix-class.html"><code>Matrix::dgCMatrix</code></a>.</li><li><code>group_lookup(values, g)</code>: the column whose value in a row is the value of its group, <code>values[codes]</code>.</li><li><code>group_nested(g1, g2)</code>: is <code>g1</code> nested in <code>g2</code> (does each group of <code>g1</code> lie within one group of <code>g2</code>)?</li></ul><h3 id="the-grouping-object">The grouping object</h3><p>A list of class <code>xtx_groups</code> with elements</p><dl><dt><code>codes</code></dt><dd>The group of each row, integers <code>1..G</code>: in memory an integer vector with one value per row of the design; for a remote design, a <a href="design_column.typ"><code>design_column()</code></a> (lazy: a join of the rows with a table of the levels, made when its values are first needed). <code>codes</code> is a column like any other: <code>as.vector(g$codes)</code> reads it.</dd><dt><code>G</code></dt><dd>The number of groups (an integer).</dd><dt><code>levels</code></dt><dd>A data frame with <code>G</code> rows, one column per key variable: the values of the key in each group, in code order (row <code>l</code> is group <code>l</code>).</dd><dt><code>n</code></dt><dd>The number of rows of the design (remotely, <code>NULL</code> when not yet known).</dd><dt><code>design</code></dt><dd>The design.</dd></dl><p>Treat it as read-only: the functions check that the codes are within <code>1..G</code> before they use them.</p><h3 id="levels-and-their-order">Levels and their order</h3><p>The groups are the combinations of key values that occur in the rows of the design, sorted as the levels of fixed effects are sorted (as <code>xtx.fit::lm_xtx()</code> numbers them): by the first key variable, then the second, and so on; numbers in increasing order, strings in the C locale (as <code>sort(method = "radix")</code>: upper case before lower case), <code>FALSE</code> before <code>TRUE</code>. Logical keys give integer levels <code>0</code> and <code>1</code>. Factors in memory are sorted in the order of their levels; a remote data source has no factors (strings, and DuckDB <code>ENUM</code> columns, are sorted as strings): for the same groups on both backends, use character keys, or factors whose levels are sorted.</p><h3 id="missing-keys">Missing keys</h3><p>Every row of the design must have a group: a key with a missing value (<code>NA</code> or <code>NaN</code> in memory, SQL <code>NULL</code> or <code>NaN</code> remotely) in a row of the design is an error, on both backends. Fits with fixed effects drop such rows; a grouping has no rows of its own, so select the rows first: for a remote design, <code>D[DBI::SQL("k IS NOT NULL"), ]</code>; in memory, make the design from the rows with a key. Missing values in the <em>columns</em> are kept: as <a href="https://rdrr.io/r/base/rowsum.html"><code>rowsum()</code></a> does, <code>group_sums()</code> gives <code>NA</code> for a group with a missing value, and <code>group_crosstab()</code> an <code>NA</code> count for a pair with a missing weight.</p><h3 id="rows-designs-and-backends">Rows, designs and backends</h3><p>In memory, columns are plain vectors (or matrices) with one value per row of the design, in the order of its rows. For a remote design, columns are <a href="design_column.typ"><code>design_column()</code></a>s of that design (or, where a column is expected, the name of a column of the remote data or a <code>DBI::SQL()</code> expression): remote rows have no order, so a vector in R cannot be matched with them, and results with one value per row (<code>group_lookup()</code>) are columns. A grouping combines only with columns and groupings of the design it was made from (a row selection <code>D[i, ]</code> is another design; in memory, where columns are plain vectors, only their length is checked); an in-memory grouping does not combine with remote columns, nor the converse. Results with one row per group (<code>group_sums()</code>, <code>group_crosstab()</code>) are in code order, in R, without dimension names: row <code>l</code> is <code>g$levels[l, ]</code>. Both backends give the same values, up to rounding of the sums.</p><p>A remote grouping is valid while its connection is open (see <a href="design_column.typ"><code>design_column()</code></a>, <em>Lifetime</em>): <code>design_groups()</code> reads the levels (one <code>SELECT DISTINCT</code>) and writes them to a temporary table, and each use joins that table to the rows, in the query that reads them.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
+</code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>For <code>design_groups()</code>, a design: a <code>design_matrix</code> or a remote design (a row scale, <code>s * D</code>, is ignored). For <code>group_sums()</code> and <code>group_means()</code>, a design (all its columns, possibly scaled or a difference of two designs), or a column: in memory a numeric (or logical) vector with one value per row, or a matrix or data frame of such columns; for a remote design a <a href="design_column.typ"><code>design_column()</code></a> (with one or more columns). A character vector of names, or a <code>DBI::SQL()</code> expression, is taken as <code>design_column(g$design, .)</code> (in memory, variables of the model frame). A list of columns is bound into one with several columns. A single number is a constant column: <code>group_sums(1, g)</code> counts the rows of each group. For <code>format()</code> and <code>print()</code>, a grouping.</td></tr><tr><td><code>key</code></td><td>The key: one or more variables whose combinations of values are the groups. A character vector is a vector of variable <em>names</em>: of the remote data for a remote design (columns of any type); in memory, of the variables of the model frame of the design (the response and the variables of the formula), the only data a design in memory keeps. In memory, a key can also be given by its values: a vector (numeric, logical, factor) with one value per row of <code>x</code>, or a data frame (such as <code>d["firm"]</code>) or a list of such vectors (strings as values must be in a data frame or a list, since a character vector is a vector of names). For a remote design, also a <code>DBI::SQL()</code> expression over the columns of the remote data, or a <a href="design_column.typ"><code>design_column()</code></a> of <code>x</code> (each of its columns a key variable). A list combines several of these.</td></tr><tr><td><code>levels</code></td><td><code>NULL</code>, or the levels of a grouping made before (its <code>levels</code>, a data frame with one column per key variable): the rows of <code>x</code> are then coded against those levels, as new data against the levels of a fit, instead of the levels that occur in <code>x</code>. Rows whose key is missing or not among <code>levels</code> get the code <code>NA</code> (no error): such a grouping works with <code>group_lookup()</code> (<code>NA</code> for those rows) and the predictions of <code>xtx.fit::lm_xtx()</code> with fixed effects, not with <code>group_sums()</code>, <code>group_crosstab()</code> or <code>group_nested()</code>. Names may change before the first release.</td></tr><tr><td><code>g, g1, g2</code></td><td>Groupings made by <code>design_groups()</code>, of the same design, or bare codes (see <a href="design_key.typ"><code>key_codes()</code></a>), which are used as given, without the checks. For <code>group_sums()</code> and <code>group_means()</code>, <code>g</code> can also be a list of groupings (the sums within each of them, from one pass over the rows), or, in memory, a vector of groups with one value per row (any atomic type; for a remote design, a column name or a <code>DBI::SQL()</code> expression).</td></tr><tr><td><code>w</code></td><td>Optional weights, a column in the same form as <code>x</code> (one column). Without <code>w</code>, the counts of rows.</td></tr><tr><td><code>values</code></td><td>The value of each group: a numeric vector of length <code>G</code>, or a matrix (or data frame) with <code>G</code> rows for several columns, in code order. Missing values give missing values.</td></tr><tr><td><code>...</code></td><td>Not used.</td></tr></tbody></table><h3 id="value">Value</h3><p><code>design_groups()</code>: a grouping (see <em>The grouping object</em>). <code>group_sums()</code> and <code>group_means()</code>: a <code>G x k</code> numeric matrix, <code>k</code> the number of columns of <code>x</code> (see <em>Rows, designs and backends</em> for its rows and names); with a list of groupings, a list of such matrices. Means of a group without rows are <code>NaN</code>. <code>group_crosstab()</code>: a <code>G1 x G2</code> <a href="https://rdrr.io/pkg/Matrix/man/dgCMatrix-class.html"><code>Matrix::dgCMatrix</code></a> of the sums of <code>w</code> (counts without <code>w</code>) in each pair of groups; pairs with no row are not stored. <code>group_lookup()</code>: a column (in memory a double vector, or a matrix for a matrix of <code>values</code>; remotely a <a href="design_column.typ"><code>design_column()</code></a>). <code>group_nested()</code>: <code>TRUE</code> or <code>FALSE</code>.</p><h3 id="details">Details</h3><ul><li><code>design_groups(x, key)</code> makes the grouping of the rows of design <code>x</code> by <code>key</code>.</li><li><code>group_sums(x, g)</code>: the sums within each group of a design (all its columns, without forming them: a scaled design <code>w * D</code> gives weighted sums, a difference <code>D1 - D0</code> the sums of a contrast) or of columns, a <code>G x k</code> matrix (one query remotely). <code>g</code> can also be a plain vector of groups, in memory, as for <a href="https://rdrr.io/r/base/rowsum.html"><code>rowsum()</code></a>.</li><li><code>group_means(x, g)</code>: the same sums divided by the number of rows in each group.</li><li><code>group_crosstab(g1, g2, w)</code>: the (weighted) number of rows in each pair of groups, a sparse <code>G1 x G2</code> <a href="https://rdrr.io/pkg/Matrix/man/dgCMatrix-class.html"><code>Matrix::dgCMatrix</code></a>.</li><li><code>group_lookup(values, g)</code>: the column whose value in a row is the value of its group, <code>values[codes]</code>.</li><li><code>group_nested(g1, g2)</code>: is <code>g1</code> nested in <code>g2</code> (does each group of <code>g1</code> lie within one group of <code>g2</code>)?</li></ul><h3 id="the-grouping-object">The grouping object</h3><p>A list of class <code>xtx_groups</code> with elements</p><dl><dt><code>codes</code></dt><dd>The group of each row, integers <code>1..G</code>: in memory an integer vector with one value per row of the design; for a remote design, a <a href="design_column.typ"><code>design_column()</code></a> (lazy: a join of the rows with a table of the levels, made when its values are first needed). <code>codes</code> is a column like any other: <code>as.vector(g$codes)</code> reads it.</dd><dt><code>G</code></dt><dd>The number of groups (an integer).</dd><dt><code>levels</code></dt><dd>A data frame with <code>G</code> rows, one column per key variable: the values of the key in each group, in code order (row <code>l</code> is group <code>l</code>).</dd><dt><code>n</code></dt><dd>The number of rows of the design (remotely, <code>NULL</code> when not yet known).</dd><dt><code>design</code></dt><dd>The design.</dd></dl><p>Treat it as read-only: the functions check that the codes are within <code>1..G</code> before they use them.</p><h3 id="levels-and-their-order">Levels and their order</h3><p>The groups are the combinations of key values that occur in the rows of the design, sorted as the levels of fixed effects are sorted (as <code>xtx.fit::lm_xtx()</code> numbers them): by the first key variable, then the second, and so on; numbers in increasing order, strings in the C locale (as <code>sort(method = "radix")</code>: upper case before lower case), <code>FALSE</code> before <code>TRUE</code>. Logical keys give integer levels <code>0</code> and <code>1</code>. Factors in memory are sorted in the order of their levels; a remote data source has no factors (strings, and DuckDB <code>ENUM</code> columns, are sorted as strings): for the same groups on both backends, use character keys, or factors whose levels are sorted.</p><h3 id="missing-keys">Missing keys</h3><p>Every row of the design must have a group: a key with a missing value (<code>NA</code> or <code>NaN</code> in memory, SQL <code>NULL</code> or <code>NaN</code> remotely) in a row of the design is an error, on both backends. Fits with fixed effects drop such rows; a grouping has no rows of its own, so select the rows first: for a remote design, <code>D[DBI::SQL("k IS NOT NULL"), ]</code>; in memory, make the design from the rows with a key. A plain vector <code>g</code> with a missing value is an error too. Missing values in the <em>columns</em> are kept: as <a href="https://rdrr.io/r/base/rowsum.html"><code>rowsum()</code></a> does, <code>group_sums()</code> gives <code>NA</code> for a group with a missing value, and <code>group_crosstab()</code> an <code>NA</code> count for a pair with a missing weight.</p><h3 id="rows-designs-and-backends">Rows, designs and backends</h3><p>In memory, columns are plain vectors (or matrices) with one value per row of the design, in the order of its rows. For a remote design, columns are <a href="design_column.typ"><code>design_column()</code></a>s of that design (or, where a column is expected, the name of a column of the remote data or a <code>DBI::SQL()</code> expression): remote rows have no order, so a vector in R cannot be matched with them, and results with one value per row (<code>group_lookup()</code>) are columns. A grouping combines only with columns and groupings of the design it was made from (a row selection <code>D[i, ]</code> is another design; in memory, where columns are plain vectors, only their length is checked); an in-memory grouping does not combine with remote columns, nor the converse. Results with one row per group (<code>group_sums()</code>, <code>group_crosstab()</code>) are in code order, in R: row <code>l</code> is <code>g$levels[l, ]</code>, every group (with no row in it, a group of a grouping made with <code>levels</code> sums to zero). The rows of <code>group_sums()</code> are named by the levels for a key of one variable (unnamed for several), and its columns by the columns of the design (or of a matrix). With a plain vector <code>g</code>, the groups are those that occur, sorted, and the rows are named by them, as <a href="https://rdrr.io/r/base/rowsum.html"><code>rowsum()</code></a> does. Both backends give the same values, up to rounding of the sums.</p><p>A remote grouping is valid while its connection is open (see <a href="design_column.typ"><code>design_column()</code></a>, <em>Lifetime</em>): <code>design_groups()</code> reads the levels (one <code>SELECT DISTINCT</code>) and writes them to a temporary table, and each use joins that table to the rows, in the query that reads them.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
 d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">200</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">200</span>)<span class="calepin-syntax-scope-26">,</span>
                 <span class="calepin-syntax-scope-28">firm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">sample</span>(<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">c</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">200</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-11">TRUE</span>))
 d<span class="calepin-syntax-scope-6">$</span>region <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">ifelse</span>(d<span class="calepin-syntax-scope-6">$</span>firm <span class="calepin-syntax-scope-24">%in%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">north</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">south</span><span class="calepin-syntax-scope-4">"</span>)
@@ -3152,11 +3100,25 @@ g</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
   1    a
   2    b
   3    c
-  4    d</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_sums</span>(<span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>           [,1]
-[1,]  3.2529864
-[2,] -0.7321121
-[3,] -6.6558674
-[4,] 11.2429221</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">within_slope</span>(D<span class="calepin-syntax-scope-26">,</span> g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] -0.01708062</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> firm<span class="calepin-syntax-scope-26">,</span> d))[[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] -0.01708062</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_nested</span>(g<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">design_groups</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">region</span><span class="calepin-syntax-scope-4">"</span>]))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
+  4    d</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_sums</span>(<span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>        [,1]
+a  3.2529864
+b -0.7321121
+c -6.6558674
+d 11.2429221</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">within_slope</span>(D<span class="calepin-syntax-scope-26">,</span> g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] -0.01708062</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> firm<span class="calepin-syntax-scope-26">,</span> d))[[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] -0.01708062</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
+<span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> all the columns of a design, by firm; weighted; or by a plain vector</span>
+<span class="calepin-syntax-scope-22">group_sums</span>(D<span class="calepin-syntax-scope-26">,</span> g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x
+a          53 10.5871890
+b          52 -7.8572930
+c          42  5.8648649
+d          53 -0.4672214</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_means</span>(<span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">200</span>) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)           x
+a   0.4590020  0.09175383
+b   0.4930295 -0.02167980
+c   0.5120832  0.05873594
+d   0.4629622  0.02181610</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_sums</span>(D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>firm)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x
+a          53 10.5871890
+b          52 -7.8572930
+c          42  5.8648649
+d          53 -0.4672214</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_nested</span>(g<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">design_groups</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">region</span><span class="calepin-syntax-scope-4">"</span>]))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-10">if</span> (<span class="calepin-syntax-scope-21">requireNamespace</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">duckdb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">quietly</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)) {
     con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
     DBI::<span class="calepin-syntax-scope-22">dbWriteTable</span>(con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
@@ -3327,20 +3289,6 @@ g</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3351,27 +3299,6 @@ g</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             

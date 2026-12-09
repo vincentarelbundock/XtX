@@ -60,10 +60,15 @@ if (!capabilities("profmem")) {
 # (the chart helpers, *_chart.R, are sourced by the pages, not benchmarks)
 scripts <- setdiff(sub("\\.R$", "", list.files(".", "\\.R$")), c("setup", "run"))
 scripts <- scripts[!grepl("_chart$", scripts)]
+# The model-fitting benchmarks are not on the site: they run only when
+# named (Rscript run.R lm)
+fit_only <- c("lm", "glm", "fixed_effects", "bootstrap")
 if (length(wanted) > 0) {
     unknown <- setdiff(wanted, scripts)
     if (length(unknown) > 0) stop("unknown benchmark(s): ", paste(unknown, collapse = ", "))
     scripts <- wanted
+} else {
+    scripts <- setdiff(scripts, fit_only)
 }
 results <- if (bench_size == "full") file.path(here, "results") else {
     tmp <- Sys.getenv("TMPDIR")

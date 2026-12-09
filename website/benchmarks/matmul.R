@@ -1,7 +1,7 @@
+# On prebuilt matrices (setup.R): X, the dense model matrix, and DX, the
+# design matrix. Building them is not timed (see construction.R).
 beta <- rnorm(ncol(X))
 bench::mark(
-    "model.matrix, then %*%"  = model.matrix(fo, big) %*% beta,
-    "design_matrix, then %*%" = design_matrix(fo, big) %*% beta,
-    "prebuilt X"              = X %*% beta,
-    "prebuilt design matrix"  = DX %*% beta,
+    "X %*% beta"  = X %*% beta,
+    "DX %*% beta" = DX %*% beta,
     iterations = iters(10), check = close)

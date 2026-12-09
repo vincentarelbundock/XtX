@@ -128,7 +128,7 @@ A variable that SQL cannot compute, such as a call to an R function with no tran
 
 When the data have few patterns, the scan also groups by the numeric variables of the design. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells (`R/remote_compress.R`).
 
-With `options(xtx.remote_compress = "auto")`, the default, each operation has its own rule, because compression does not pay equally: column sums have no products to save, while a GLM reads the patterns at every iteration. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
+With `options(xtx.remote_compress = "auto")`, the default, each operation has its own rule, because compression does not pay equally: column sums have no products to save, while `crossprod()` saves one product per pair of columns. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
 
 #site-diagram("remote-compress")
 
@@ -151,5 +151,3 @@ The cost is a few passes over the rows, and memory of order $p^2$. The result wo
 - Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. In memory, `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns.
 - Memory is of order $p^2$ for $X'X$. A design with very many columns is not the intended use.
 - Out-of-core data must be in DuckDB, or in Parquet files that DuckDB reads.
-
-The companion package `xtx.fit` fits models with the exported functions of `xtx` only: see #link("fit/lm_xtx.html")[`lm_xtx()`] and #link("fit/fixed_effects.html")[fixed effects].

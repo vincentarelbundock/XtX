@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# Convert the Rd files of both packages to Typst reference pages for the
-# website: man/*.Rd of xtx into website/reference/, and man/*.Rd of xtx.fit
-# into website/reference-fit/ (from the xtx.fit source tree: XTX_FIT_DIR,
-# default ../xtx.fit next to this repository). rd2qmd writes plain Typst;
+# Convert the Rd files of xtx to Typst reference pages for the website:
+# man/*.Rd into website/reference/. (website/reference-fit/, the pages of
+# xtx.fit, is no longer built or regenerated.) rd2qmd writes plain Typst;
 # this adds what a calepin site page needs: the runtime import,
 # <website-metadata> with a short sidebar title, and a hidden chunk that
-# attaches the package(s) before the examples run.
+# attaches the package before the examples run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-fit_dir=${XTX_FIT_DIR:-../xtx.fit}
 
 # convert <man dir> <out dir> <R code of the hidden setup chunk>
 convert() {
@@ -36,8 +34,3 @@ convert() {
 }
 
 convert man website/reference 'library(xtx)'
-if [ ! -d "$fit_dir/man" ]; then
-    echo "reference.sh: no xtx.fit sources at $fit_dir (set XTX_FIT_DIR)" >&2
-    exit 1
-fi
-convert "$fit_dir/man" website/reference-fit 'library(xtx)\nlibrary(xtx.fit)'

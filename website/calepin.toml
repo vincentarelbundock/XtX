@@ -1,9 +1,13 @@
 title = "xtx"
-description = "Exact and fast model matrices for R, and model fitting on them (xtx.fit)."
+description = "Exact and fast model matrices for R."
 base-url = "https://vincentarelbundock.github.io/xtx"
 search = "pagefind"
 # Do not publish the Typst sources (and so no HTML/Source picker).
 typ = false
+
+# The xtx.fit pages stay in the sources but are no longer built.
+[pages]
+exclude = ["fit/**", "reference-fit/**", "recipes/bootstrap.typ"]
 
 [menus]
 
@@ -42,18 +46,6 @@ fold = true
   target = "architecture.typ"
 
 [[sidebar.section]]
-title = "Fit"
-
-  [[sidebar.section.item]]
-  target = "fit/lm_xtx.typ"
-
-  [[sidebar.section.item]]
-  target = "fit/glm_xtx.typ"
-
-  [[sidebar.section.item]]
-  target = "fit/fixed_effects.typ"
-
-[[sidebar.section]]
 title = "Recipes"
 
   [[sidebar.section.item]]
@@ -71,17 +63,8 @@ title = "Recipes"
   [[sidebar.section.item]]
   target = "recipes/standard_errors.typ"
 
-  [[sidebar.section.item]]
-  target = "recipes/bootstrap.typ"
-
 [[sidebar.section]]
 title = "Reference: xtx"
 
   [[sidebar.section.item]]
   glob = "reference/*.typ"
-
-[[sidebar.section]]
-title = "Reference: xtx.fit"
-
-  [[sidebar.section.item]]
-  glob = "reference-fit/*.typ"

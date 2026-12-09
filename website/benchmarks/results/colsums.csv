@@ -1,5 +1,3 @@
 "expression","min","median","mem_alloc"
-"model.matrix, then rowsum","189.68ms","191.1ms","395.05MB"
-"design_matrix, then colSums"," 14.87ms"," 21.46ms"," 37.2MB"
-"prebuilt X"," 35.96ms"," 66.15ms","183.89MB"
-"prebuilt design matrix","  3.96ms","  4.59ms","  5.64MB"
+"rowsum(w * X, g)","71.36ms","73.84ms","NA"
+"group_sums(w * DX, g)"," 4.09ms"," 5.17ms","NA"

@@ -19,6 +19,15 @@ options(width = 200)
 
 The `xtx` package builds model matrices that are identical, bit for bit, to those returned by `stats::model.matrix()`, and computes products, sums and quadratic forms of them without forming the dense matrix. It is an extremely fast way to compute design matrices and compute standard `X'X`-style transformations, both in and out of memory.
 
+```r
+library(xtx)
+f <- mpg ~ wt + hp + factor(cyl)
+X <- model.matrix(f, mtcars)     # base R: the dense model matrix
+D <- design_matrix(f, mtcars)    # xtx: the design matrix
+identical(as.matrix(D), X)
+all.equal(crossprod(D), crossprod(X))
+```
+
 - *In or out of memory.* The same calls run on data frames, DuckDB tables and Parquet files, with the same results in memory and in the database.
 - *Speed.* Products, least squares inputs, predictions and robust variances are computed directly from the factor codes and numeric variables, without building the dense matrix.
 - *Memory.* The design stores only the codes, the numeric variables and the contrast matrices, not the dense matrix.
@@ -31,23 +40,9 @@ Use `xtx` when the model matrix is only an intermediate input to something else.
 #| eval: false
 # install.packages("remotes")
 remotes::install_github("vincentarelbundock/xtx")
-remotes::install_github("vincentarelbundock/xtx.fit")  # model fitting
 ```
 
-= Example
-
-Build a design with an intercept, a numeric predictor, and a two-level factor. Multiplying it by a coefficient vector gives one linear prediction per row.
-
-```r
-library(xtx)
-
-d <- data.frame(x = c(1, 2, 3), group = factor(c("a", "b", "a")))
-D <- design_matrix(~ x + group, d)
-beta <- c("(Intercept)" = 10, x = 2, groupb = -1)
-drop(D %*% beta)
-```
-
-More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("recipes/bootstrap.html")[Bootstrap], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives). The companion package #link("https://github.com/vincentarelbundock/xtx.fit")[`xtx.fit`] fits #link("fit/lm_xtx.html")[linear models], #link("fit/glm_xtx.html")[generalized linear models] and models with #link("fit/fixed_effects.html")[fixed effects] on these designs, in memory or in DuckDB.
+More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives).
 
 = Performance
 
@@ -118,7 +113,7 @@ ggplot(long, aes(value, task, fill = package)) +
 
 Base R uses `lm()`, `predict()`, `Matrix::sparse.model.matrix()` and `rowsum()` on the dense model matrix.
 
-When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page and the #link("fit/fixed_effects.html")[fixed effects benchmark] give the details.
+When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page gives the details.
 
 = Guarantees
 

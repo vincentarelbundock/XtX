@@ -2939,35 +2939,6 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2993,10 +2964,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="../recipes/bootstrap.html" aria-label="Bootstrap">Bootstrap</a></li>
-
-    
 </ul>
 
 
@@ -3015,11 +2982,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="as_design.html" aria-label="as_design">as_design</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="design_algebra.html" aria-label="%*%.xtx_matrix" class="active" aria-current="page">%*%.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3063,6 +3038,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_replace.html" aria-label="design_replace">design_replace</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
@@ -3078,50 +3057,20 @@ html:not([data-theme]) {
 
 
                     
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Reference: xtx.fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/demean_xtx.html" aria-label="demean_xtx">demean_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/glm_xtx.html" aria-label="glm_xtx">glm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/lm_xtx.html" aria-label="lm_xtx">lm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/remote_fits.html" aria-label="remote_fits">remote_fits</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
                 
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="algebra-on-design-matrices-without-forming-the-dense-matrix">Algebra on design matrices without forming the dense matrix</h2><h3 id="description">Description</h3><p>Products with a <code>design_matrix</code> are computed directly from the factor codes and numeric variables, with the usual base R operators:</p><h3 id="usage">Usage</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S3 method for class 'xtx_matrix'</span>
-<span class="calepin-syntax-scope-21">rowsum</span>(x<span class="calepin-syntax-scope-26">,</span> group<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">reorder</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">na.rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span>)
-
-<span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S4 method for signature 'xtx_matrix'</span>
+            <h2 id="algebra-on-design-matrices-without-forming-the-dense-matrix">Algebra on design matrices without forming the dense matrix</h2><h3 id="description">Description</h3><p>Products with a <code>design_matrix</code> are computed directly from the factor codes and numeric variables, with the usual base R operators:</p><h3 id="usage">Usage</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S4 method for signature 'xtx_matrix'</span>
 <span class="calepin-syntax-scope-21">colSums</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">na.rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">dims</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">reorder</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)
 
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S4 method for signature 'xtx_matrix'</span>
+<span class="calepin-syntax-scope-21">colMeans</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">na.rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">dims</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">reorder</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)
+
+<span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S4 method for signature 'matrix'</span>
+<span class="calepin-syntax-scope-21">colSums</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">na.rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">dims</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">reorder</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)
+
+<span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S4 method for signature 'matrix'</span>
 <span class="calepin-syntax-scope-21">colMeans</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">na.rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">dims</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">reorder</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)
 
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S4 method for signature 'xtx_matrix'</span>
@@ -3137,43 +3086,43 @@ x <span class="calepin-syntax-scope-24">%*%</span> y
 
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> S3 method for class 'xtx_matrix'</span>
 <span class="calepin-syntax-scope-21">crossprod</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span>)
-</code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>A <code>design_matrix</code>.</td></tr><tr><td><code>group</code></td><td>A vector or factor with one value per row, as in <a href="https://rdrr.io/pkg/base/man/rowsum.html"><code>base::rowsum()</code></a>.</td></tr><tr><td><code>reorder</code></td><td>As in <a href="https://rdrr.io/pkg/base/man/rowsum.html"><code>base::rowsum()</code></a>: if <code>TRUE</code>, the groups are sorted; otherwise they are in order of first appearance.</td></tr><tr><td><code>na.rm, dims</code></td><td>Only the defaults are supported.</td></tr><tr><td><code>...</code></td><td>Not used.</td></tr><tr><td><code>V</code></td><td>A square numeric matrix with <code>ncol(x)</code> rows.</td></tr><tr><td><code>y</code></td><td>For <code>%*%</code>, a numeric vector of length <code>ncol(x)</code> or a matrix with <code>ncol(x)</code> rows (the coefficients). For <code>crossprod()</code>, a numeric vector with one value per row or a matrix with <code>nrow(x)</code> rows (the weights), another <code>design_matrix</code> with the same rows, or <code>NULL</code> for <code>t(X) %*% X</code>.</td></tr></tbody></table><h3 id="value">Value</h3><p><code>rowsum()</code>: a matrix with one row per group and the columns of <code>x</code>. <code>colSums()</code> and <code>colMeans()</code>: a vector with one value per column, or with <code>group</code>, a matrix with one row per observed group (sorted by default). <code>rowSums()</code>, <code>rowMeans()</code> and <code>quadratic_diagonal()</code>: a vector with one value per row (for a remote design, a column: see <a href="design_column.typ"><code>design_column</code></a>).</p><h3 id="details">Details</h3><ul><li><code>x %*% beta</code>: <code>X %*% beta</code>, an <code>nrow(x)</code> by <code>ncol(beta)</code> matrix.</li><li><code>crossprod(x, w)</code>: <code>t(X) %*% w</code>, an <code>ncol(x)</code> by <code>ncol(w)</code> matrix.</li><li><code>crossprod(x)</code> and <code>crossprod(x, y)</code> with <code>y</code> another <code>design_matrix</code> with the same rows: <code>t(X) %*% X</code> and <code>t(X) %*% Y</code>, ordinary base R matrices. Weighted crossproducts are <code>crossprod(x, w * x)</code> or <code>crossprod(sqrt(w) * x)</code>. The result can go straight to <a href="https://rdrr.io/r/base/chol.html"><code>chol()</code></a>, <a href="https://rdrr.io/r/base/chol2inv.html"><code>chol2inv()</code></a>, <a href="https://rdrr.io/r/base/eigen.html"><code>eigen()</code></a> or <a href="https://rdrr.io/r/base/solve.html"><code>solve()</code></a> see also <a href="design_qr.typ"><code>qr()</code></a> for least squares.</li><li><code>colSums(x, group = g)</code> and <code>colMeans(x, group = g)</code> summarize each design column within groups of rows. Group order, row names and missing group handling follow <a href="https://rdrr.io/pkg/base/man/rowsum.html"><code>base::rowsum()</code></a>. For weighted sums, use <code>colSums(w * x, group = g)</code>. For design matrices, <code>rowsum(x, g)</code> is deprecated in favor of <code>colSums(x, group = g)</code>.</li><li><code>colSums(x)</code>, <code>colMeans(x)</code>, <code>rowSums(x)</code> and <code>rowMeans(x)</code>: as for the dense matrix (without <code>na.rm</code> or <code>dims</code>).</li><li><code>quadratic_diagonal(x, V)</code>: <code>rowSums((X %*% V) * X)</code>, the diagonal of <code>X V X'</code>. For a Jacobian and a coefficient covariance matrix, these are the variances of unit-level estimates.</li></ul><p>The results agree with the same computation on the dense matrix up to floating point rounding (the order of the sums differs), with <code>NA</code> and <code>NaN</code> in the same places. Only <code>design %*% beta</code>, <code>crossprod(design, w)</code> and <code>crossprod(design, design)</code> are supported, with a design first.</p><p><code>beta</code> and <code>V</code> must be finite: the kernels skip structural zeros, so <code>0 * Inf</code> terms that the dense product would turn into <code>NaN</code> are not computed.</p><p>Designs that the kernels cannot handle (non-formula objects, terms with more than 32 variables) fall back to dense algebra.</p><p><strong>Identical rows.</strong> Many data sets have far fewer distinct covariate patterns than rows. The kernels can group rows whose inputs (factor codes, numeric values, scales and group) have the same bits, compute once per pattern, and expand. Row-wise results (<code>%*%</code>, <code>quadratic_diagonal()</code>) are then identical bit for bit to computing every row; <code>crossprod()</code> and grouped column summaries first sum the weights within each pattern, which changes only the rounding. The groups are found once per object and cached. The option <code>xtx.dedup</code> controls this: <code>"auto"</code> (default) groups when the work per row is large enough to pay for hashing it and at most half the rows are distinct, <code>TRUE</code> always groups and <code>FALSE</code> never does.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">25</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>))
+</code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>A <code>design_matrix</code>.</td></tr><tr><td><code>group</code></td><td>Deprecated (see <a href="design_groups.typ"><code>group_sums()</code></a>): a vector or factor with one value per row, as in <a href="https://rdrr.io/pkg/base/man/rowsum.html"><code>base::rowsum()</code></a>.</td></tr><tr><td><code>reorder</code></td><td>As in <a href="https://rdrr.io/pkg/base/man/rowsum.html"><code>base::rowsum()</code></a>: if <code>TRUE</code>, the groups are sorted; otherwise they are in order of first appearance.</td></tr><tr><td><code>na.rm, dims</code></td><td>Only the defaults are supported.</td></tr><tr><td><code>...</code></td><td>Not used.</td></tr><tr><td><code>V</code></td><td>A square numeric matrix with <code>ncol(x)</code> rows.</td></tr><tr><td><code>y</code></td><td>For <code>%*%</code>, a numeric vector of length <code>ncol(x)</code> or a matrix with <code>ncol(x)</code> rows (the coefficients). For <code>crossprod()</code>, a numeric vector with one value per row or a matrix with <code>nrow(x)</code> rows (the weights), another <code>design_matrix</code> with the same rows, or <code>NULL</code> for <code>t(X) %*% X</code>. <code>crossprod(w, x)</code>, with the weights first and a design second, is <code>t(w) %*% X</code>, the transpose of <code>crossprod(x, w)</code>.</td></tr></tbody></table><h3 id="value">Value</h3><p><code>colSums()</code> and <code>colMeans()</code>: a vector with one value per column, or with <code>group</code>, a matrix with one row per observed group (sorted by default). <code>rowSums()</code>, <code>rowMeans()</code> and <code>quadratic_diagonal()</code>: a vector with one value per row (for a remote design, a column: see <a href="design_column.typ"><code>design_column</code></a>).</p><h3 id="details">Details</h3><ul><li><code>x %*% beta</code>: <code>X %*% beta</code>, an <code>nrow(x)</code> by <code>ncol(beta)</code> matrix.</li><li><code>crossprod(x, w)</code>: <code>t(X) %*% w</code>, an <code>ncol(x)</code> by <code>ncol(w)</code> matrix.</li><li><code>crossprod(w, x)</code>: <code>t(w) %*% X</code>, an <code>ncol(w)</code> by <code>ncol(x)</code> matrix (the transpose of <code>crossprod(x, w)</code>), as for a Jacobian pulled back through a contrast matrix. <code>w</code> can be a sparse matrix of the Matrix package (rows of the design that feed several results, with weights): the result is a base matrix, computed from grouped sums without the dense design.</li><li><code>crossprod(x)</code> and <code>crossprod(x, y)</code> with <code>y</code> another <code>design_matrix</code> with the same rows: <code>t(X) %*% X</code> and <code>t(X) %*% Y</code>, ordinary base R matrices. Weighted crossproducts are <code>crossprod(x, w * x)</code> or <code>crossprod(sqrt(w) * x)</code>. The result can go straight to <a href="https://rdrr.io/r/base/chol.html"><code>chol()</code></a>, <a href="https://rdrr.io/r/base/chol2inv.html"><code>chol2inv()</code></a>, <a href="https://rdrr.io/r/base/eigen.html"><code>eigen()</code></a> or <a href="https://rdrr.io/r/base/solve.html"><code>solve()</code></a> see also <a href="design_qr.typ"><code>qr()</code></a> for least squares.</li><li><code>colSums(x, group = g)</code> and <code>colMeans(x, group = g)</code> (deprecated: use <a href="design_groups.typ"><code>group_sums()</code></a> and <a href="design_groups.typ"><code>group_means()</code></a>) summarize each design column within groups of rows, with the group order, row names and missing groups of <a href="https://rdrr.io/pkg/base/man/rowsum.html"><code>base::rowsum()</code></a>. <code>rowsum(x, g)</code> on a design is no longer supported.</li><li><code>colSums(x)</code>, <code>colMeans(x)</code>, <code>rowSums(x)</code> and <code>rowMeans(x)</code>: as for the dense matrix (without <code>na.rm</code> or <code>dims</code>).</li><li><code>quadratic_diagonal(x, V)</code>: <code>rowSums((X %*% V) * X)</code>, the diagonal of <code>X V X'</code>. For a Jacobian and a coefficient covariance matrix, these are the variances of unit-level estimates.</li></ul><p><code>quadratic_diagonal()</code>, and <code>colSums()</code> and <code>colMeans()</code> with <code>group</code>, also accept a plain numeric matrix, so that code which sometimes holds a design and sometimes a dense matrix (see <a href="as_design.typ"><code>as_design()</code></a>) needs one path.</p><p>The results agree with the same computation on the dense matrix up to floating point rounding (the order of the sums differs), with <code>NA</code> and <code>NaN</code> in the same places. Only <code>design %*% beta</code>, <code>crossprod(design, w)</code> and <code>crossprod(design, design)</code> are supported, with a design first.</p><p><code>beta</code> and <code>V</code> must be finite: the kernels skip structural zeros, so <code>0 * Inf</code> terms that the dense product would turn into <code>NaN</code> are not computed.</p><p>Designs that the kernels cannot handle (non-formula objects, terms with more than 32 variables) fall back to dense algebra.</p><p><strong>Identical rows.</strong> Many data sets have far fewer distinct covariate patterns than rows. The kernels can group rows whose inputs (factor codes, numeric values, scales and group) have the same bits, compute once per pattern, and expand. Row-wise results (<code>%*%</code>, <code>quadratic_diagonal()</code>) are then identical bit for bit to computing every row; <code>crossprod()</code> and grouped column summaries first sum the weights within each pattern, which changes only the rounding. The groups are found once per object and cached. The option <code>xtx.dedup</code> controls this: <code>"auto"</code> (default) groups when the work saved on the rows that repeat certainly pays for hashing every row, judging the number of distinct rows by the distinct values of each input (rows that repeat although each input has many values, such as continuous variables that repeat together, are not grouped), <code>TRUE</code> always groups and <code>FALSE</code> never does.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">25</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">model.matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-21">ncol</span>(D))
 <span class="calepin-syntax-scope-21">all.equal</span>(D <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> X <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                   [,1]
 (Intercept) 100.0000000
-x             7.7233640
+x            -0.2952212
 f2           25.0000000
 f3           25.0000000
 f4           25.0000000
-x:f2          3.1387740
-x:f3         -0.3589648
-x:f4         -1.4718389</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x   f2   f3   f4        x:f2        x:f3        x:f4
-1           1 0.03879948 0.24 0.26 0.24  0.10978334 -0.04226191 -0.09166674
-2           1 0.11566780 0.26 0.24 0.26 -0.04700786  0.03508261  0.06222996</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colSums</span>(<span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">100</span>) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)        x       f2       f3       f4       x:f2      x:f3
-1    25.09991 1.368334 7.009462 5.869795 6.422019  5.0302276 -2.228573
-2    23.01031 4.045035 4.151888 7.006311 4.741107 -0.6547905  0.861846
+x:f2          2.1198268
+x:f3          0.5936251
+x:f4          1.1944426</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_means</span>(D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)           x   f2   f3   f4       x:f2         x:f3        x:f4
+1           1 -0.04700951 0.24 0.26 0.24 0.01210959 -0.001467467 -0.01449388
+2           1  0.04110509 0.26 0.24 0.26 0.03028694  0.013339969  0.03838273</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">group_sums</span>(<span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">100</span>) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)        x       f2       f3       f4     x:f2        x:f3
+1    22.60175 1.850731 6.163380 6.173916 4.626296 -1.37277  0.75864768
+2    27.39489 2.759117 7.480361 5.678183 6.605076  3.05526 -0.01555114
        x:f4
-1 -3.199012
-2  1.614595</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code> (Intercept)            x           f2           f3           f4         x:f2 
- 1.000000000  0.077233640  0.250000000  0.250000000  0.250000000  0.031387740 
+1 1.1676403
+2 0.5374889</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code> (Intercept)            x           f2           f3           f4         x:f2 
+ 1.000000000 -0.002952212  0.250000000  0.250000000  0.250000000  0.021198268 
         x:f3         x:f4 
--0.003589648 -0.014718389</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">diag</span>(<span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  [1]  1.981857  1.925055  1.015618  1.179836  1.006622  1.506516  5.404155
-  [8]  1.732480  1.481643  1.654843  1.969192  1.012388  1.840816  1.916221
- [15]  2.039226  1.237500  1.042037  1.000089  2.022699  1.461222  1.000089
- [22]  1.011244  1.060614  1.054249  1.000926  4.127691  2.138117  2.051263
- [29]  2.307018  2.051205  4.124731  4.705273  7.883113  5.902455  2.002776
- [36]  2.188005  2.454771  3.031109  3.961700  2.138122  2.299640  2.839388
- [43]  4.738900  2.064470  4.943106  5.586174  4.030195  4.189623 10.503185
- [50]  2.020339  3.163575  3.326441  2.719783  2.092991  5.140569  2.053230
- [57]  7.595006  3.027900  2.184455  2.562062  8.691730  3.534391  6.832058
- [64]  2.137206  2.263510  5.270538  2.327324  2.188197  2.462336 10.116666
- [71]  2.002322  2.044445  4.404783  2.049557  2.123394  2.625914  2.472333
- [78]  2.222208  2.005514  2.516019  2.312805  2.868898  6.870452  2.269452
- [85]  2.588990  2.506619  2.653742  2.108427  2.000210  4.850510  7.365215
- [92]  3.321804  4.276259  2.014309 10.306114  4.286382 13.360381  3.832068
- [99]  2.074048  5.862517</code></pre></div>
+ 0.005936251  0.011944426</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">diag</span>(<span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  [1]  1.034028  1.590461  1.566089  1.458711  4.399423  2.049803  2.036638
+  [8]  1.732790  1.375685  1.246474  1.030474  1.080271  1.345127  2.928630
+ [15]  2.693011  1.157675  3.955149  1.689438  1.066514  1.768761  1.102066
+ [22]  1.074823  1.005697  1.811303  1.526569  4.181629  2.414189  5.813150
+ [29]  6.268861  7.647115  3.527565  4.787356  2.000425  6.073484  2.413951
+ [36]  3.646574  2.699444  5.528157  8.027239  2.988929 10.201871  4.613555
+ [43]  2.100052  2.002342 14.995218  2.080896  6.842469  2.659358  2.004250
+ [50]  4.195349  2.607351  2.817226  2.371884  2.337702  2.689009  4.036732
+ [57]  2.804109  2.670306  3.876017  6.620335  2.593123  3.953663  3.025865
+ [64]  7.131491  2.210966  2.508809 10.424723  2.006576  5.462721  2.046979
+ [71]  2.308225  3.438114  4.118519  2.105631  3.894186  2.573513  9.193859
+ [78]  3.192644  2.101125  8.968323  7.808200  2.913854  2.957436  6.270821
+ [85]  2.000061  2.372579  5.540562  2.140206  5.474478  2.146163  2.080756
+ [92]  2.060931  2.223217  3.079092  3.883800  4.220493  2.255429  3.874032
+ [99]  5.236724  2.557087</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3289,27 +3238,6 @@ x:f4         -1.4718389</code></pre></div><div class="sourceCode" data-lang="R">
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3320,20 +3248,6 @@ x:f4         -1.4718389</code></pre></div><div class="sourceCode" data-lang="R">
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             
@@ -3446,10 +3360,10 @@ x:f4         -1.4718389</code></pre></div><div class="sourceCode" data-lang="R">
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="design_arithmetic.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="design_all_finite.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">Ops.xtx_matrix</span>
+            <span class="calepin-website-page-nav-title">design_all_finite</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

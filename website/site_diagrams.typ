@@ -32,10 +32,10 @@
 )
 
 #let _remote_compress = _diagram(
-  _n((0, 0), "op", [`crossprod()`, `colSums()`, `lm_xtx()`, `glm_xtx()`], detail: [an operation on a remote design], width: 105pt, name: <call>),
+  _n((0, 0), "op", [`crossprod()`, `colSums()`, `colMeans()`], detail: [an operation on a remote design], width: 105pt, name: <call>),
   _n((1, 0), "dec", [Never?], detail: [`xtx.remote_compress = FALSE` (or `compress = FALSE`), rows kept with `na.pass`, or fewer than 2 rows], width: 125pt, name: <off>),
   _n((2, 0), "dec", [Always?], detail: [`xtx.remote_compress = TRUE` (or `compress = TRUE`): limit is the number of rows], width: 125pt, name: <on>),
-  _n((3, 0), "op", [Rule of the operation], detail: [`colSums()`, `colMeans()`: never · `crossprod()`: 8 numeric columns, 1% of the rows · `glm_xtx()`: 20% · `lm_xtx()`: 0.1% · weighted `lm_xtx()`: 8 numeric columns, 0.1%], width: 145pt, name: <rule>),
+  _n((3, 0), "op", [Rule of the operation], detail: [`colSums()`, `colMeans()`: never · `crossprod()`: 8 numeric columns, 1% of the rows], width: 145pt, name: <rule>),
   _n((2, 1), "op", [Scan by pattern], detail: [`GROUP BY` the factors and numeric variables of the design], width: 125pt, name: <trial>),
   _n((3, 1), "dec", [Rule met?], detail: [enough numeric columns; no `DOUBLE` column with more distinct values than half a sample of rows; `approx_count_distinct()` $<=$ the rule's share of the rows and $<= 10^6$ (limit: half the rows, $<= 10^6$)], width: 145pt, name: <cond>),
   _n((2, 2), "dec", [Too many cells?], detail: [more than the limit, or as many as rows], width: 125pt, name: <lim>),
@@ -61,7 +61,7 @@
 
 #let _alt = (
   crossprod: "Flowchart of crossprod() of a design. In memory: the structured kernel when it applies and its result is finite; otherwise the row kernel when the design comes from a formula with at most 32 variables in a term, on the distinct rows when the option xtx.dedup finds few of them; otherwise dense algebra. For a remote design: one scan grouped by the factors and numeric variables when the product is compressed, otherwise one statement with GROUP BY GROUPING SETS over the factor cells of each pair of terms, with the contrasts applied in R.",
-  remote-compress: "Flowchart of the decision to compress an operation on a remote design. No compression when xtx.remote_compress is FALSE, rows with missing values are kept, or there are fewer than two rows. With TRUE the scan is always tried. With auto, the rule of the operation applies: never for column sums; for crossprod(), at least 8 numeric columns and patterns at most 1% of the rows; 20% for glm_xtx(); 0.1% for lm_xtx(). A DOUBLE column with many distinct values rules compression out, then an estimate of the number of patterns must be within the rule and at most one million. The scan groups by the factors and numeric variables, and falls back to the ordinary scan when it finds more cells than its limit.",
+  remote-compress: "Flowchart of the decision to compress an operation on a remote design. No compression when xtx.remote_compress is FALSE, rows with missing values are kept, or there are fewer than two rows. With TRUE the scan is always tried. With auto, the rule of the operation applies: never for column sums; for crossprod(), at least 8 numeric columns and patterns at most 1% of the rows. A DOUBLE column with many distinct values rules compression out, then an estimate of the number of patterns must be within the rule and at most one million. The scan groups by the factors and numeric variables, and falls back to the ordinary scan when it finds more cells than its limit.",
 )
 
 #let site-diagram(which) = context {

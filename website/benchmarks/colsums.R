@@ -1,7 +1,8 @@
+# On prebuilt matrices (setup.R): X, the dense model matrix, and DX, the
+# design matrix. Building them is not timed (see construction.R). Sums of
+# the weighted rows within the 20 levels of f2.
 w <- rnorm(n)
 bench::mark(
-    "model.matrix, then rowsum"   = rowsum(w * model.matrix(fo, big), big$f2),
-    "design_matrix, then colSums" = colSums(w * design_matrix(fo, big), group = big$f2),
-    "prebuilt X"                  = rowsum(w * X, big$f2),
-    "prebuilt design matrix"      = colSums(w * DX, group = big$f2),
+    "rowsum(w * X, g)"     = rowsum(w * X, big$f2),
+    "group_sums(w * DX, g)" = group_sums(w * DX, big$f2),
     iterations = iters(10), check = close)
