@@ -274,7 +274,7 @@ py_task_chart()
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `xtx` is about 2 to 5 times faster than the dense matrix with NumPy, and about 6 to 10 times faster than the sparse matrix with SciPy. Python has no sparse model matrix task: the Python package does not build sparse matrices without the dense one (`D.to_formulaic("sparse")` forms it first). The memory allocated is not measured.
+From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `xtx` is about 2 to 5 times faster than the dense matrix with NumPy, and about 6 to 10 times faster than the sparse matrix with SciPy. There is no sparse model matrix task in Python. `D.to_formulaic("sparse")` builds the sparse matrix one column at a time, without the dense one, in about half the time of formulaic's sparse output on this model. The memory allocated is not measured.
   ]
 ]
 

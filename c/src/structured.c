@@ -1668,12 +1668,57 @@ void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, cons
     }
 }
 
-/* The dense model matrix, block of rows by block of rows: column
-   off_t + colmap_t[u, k] of row i is the product of the term's components'
-   values for (u, k) -- the numeric columns' values and the factors'
-   contrast entries -- in formulaic's order: the components with several
-   columns in the order they were added, times the product of the
+/* Rows i0 to i0 + nb - 1 of the column of term T for factor-contrast
+   column k and numeric product u, into col: the product of the term's
+   components' values for (u, k) -- the numeric columns' values and the
+   factors' contrast entries -- in formulaic's order: the components with
+   several columns in the order they were added, times the product of the
    components with one column, also in that order. */
+static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0, int nb,
+			     double *col)
+{
+    int nc = T->nf + T->nn;
+    if (nc == 0) {
+	for (int r = 0; r < nb; r++) col[r] = 1.0;
+	return;
+    }
+    /* the column of each factor's contrast for combined column k */
+    int rem = k, fk[SMAXC];
+    for (int f = 0; f < T->nf; f++) { fk[f] = rem % T->fnc[f]; rem /= T->fnc[f]; }
+    /* the column of each numeric variable for numeric product u */
+    int remu = u, nu[SMAXC];
+    for (int q = 0; q < T->nn; q++) { nu[q] = remu % T->nnc[q]; remu /= T->nnc[q]; }
+    for (int r = 0; r < nb; r++) {
+	xtx_len i = i0 + r;
+	/* vm: the components with several columns; vs: those with one */
+	double vm = 0.0, vs = 0.0;
+	int hm = 0, hs = 0;
+	for (int c = 0; c < nc; c++) {
+	    int j = T->cidx[c];
+	    double e;
+	    if (T->ckind[c]) {
+		e = T->num[j][i + n * nu[j]];
+	    } else {
+		/* (a missing or unknown level: NaN) */
+		int cd = T->code[j][i];
+		int a = cd == INT_MIN ? -1 : cd + T->adj[j] - 1;
+		e = a >= 0 && a < T->nrc[j] ? T->cm[j][a + (xtx_len) T->nrc[j] * fk[j]] : NAN;
+	    }
+	    int width = T->ckind[c] ? T->nnc[j] : T->fnc[j];
+	    if (width == 1) {
+		vs = hs ? vs * e : e;
+		hs = 1;
+	    } else {
+		vm = hm ? vm * e : e;
+		hm = 1;
+	    }
+	}
+	col[r] = hm ? (hs ? vm * vs : vm) : vs;
+    }
+}
+
+/* The dense model matrix, block of rows by block of rows: column
+   off_t + colmap_t[u, k] of row i is fill_term_column() for (u, k). */
 void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 {
     xtx_len n = S->n, nblocks = xtx_block_count(n, BLOCK);
@@ -1694,49 +1739,32 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 	for (int t = 0; t < S->nt; t++) {
 	    const sterm *T = &S->t[t];
 	    const int *m = cmap[t];
-	    int nc = T->nf + T->nn;
-	    for (int k = 0; k < T->kc; k++) {
-		/* the column of each factor's contrast for combined column k */
-		int rem = k, fk[SMAXC];
-		for (int f = 0; f < T->nf; f++) { fk[f] = rem % T->fnc[f]; rem /= T->fnc[f]; }
-		for (int u = 0; u < T->ns; u++) {
-		    /* the column of each numeric variable for numeric product u */
-		    int remu = u, nu[SMAXC];
-		    for (int q = 0; q < T->nn; q++) { nu[q] = remu % T->nnc[q]; remu /= T->nnc[q]; }
-		    double *col = X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0;
-		    if (nc == 0) {
-			for (int r = 0; r < nb; r++) col[r] = 1.0;
-			continue;
-		    }
-		    for (int r = 0; r < nb; r++) {
-			xtx_len i = i0 + r;
-			/* vm: the components with several columns; vs: those with one */
-			double vm = 0.0, vs = 0.0;
-			int hm = 0, hs = 0;
-			for (int c = 0; c < nc; c++) {
-			    int j = T->cidx[c];
-			    double e;
-			    if (T->ckind[c]) {
-				e = T->num[j][i + n * nu[j]];
-			    } else {
-				/* (a missing or unknown level: NaN) */
-				int cd = T->code[j][i];
-				int a = cd == INT_MIN ? -1 : cd + T->adj[j] - 1;
-				e = a >= 0 && a < T->nrc[j] ? T->cm[j][a + (xtx_len) T->nrc[j] * fk[j]] : NAN;
-			    }
-			    int width = T->ckind[c] ? T->nnc[j] : T->fnc[j];
-			    if (width == 1) {
-				vs = hs ? vs * e : e;
-				hs = 1;
-			    } else {
-				vm = hm ? vm * e : e;
-				hm = 1;
-			    }
-			}
-			col[r] = hm ? (hs ? vm * vs : vm) : vs;
-		    }
-		}
-	    }
+	    for (int k = 0; k < T->kc; k++)
+		for (int u = 0; u < T->ns; u++)
+		    fill_term_column(T, n, k, u, i0, nb, X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0);
 	}
     }
+}
+
+/* Column j of the dense model matrix, all n rows, into dst: the values of
+   xtx_core_fill(), bit for bit. */
+void xtx_core_fill_column(const sctx *S, int j, double *dst)
+{
+    for (int t = 0; t < S->nt; t++) {
+	const sterm *T = &S->t[t];
+	int w = T->ns * T->kc;
+	if (j < T->off || j >= T->off + w) continue;
+	int *m = (int *) xtx_alloc((size_t) (w > 0 ? w : 1), sizeof(int));
+	xtx_core_colmap(T, m);
+	for (int k = 0; k < T->kc; k++)
+	    for (int u = 0; u < T->ns; u++)
+		if (T->off + m[u + k * T->ns] == j) {
+		    for (xtx_len i0 = 0; i0 < S->n; i0 += BLOCK) {
+			int nb = (int) (S->n - i0 < BLOCK ? S->n - i0 : BLOCK);
+			fill_term_column(T, S->n, k, u, i0, nb, dst + i0);
+		    }
+		    return;
+		}
+    }
+    xtx_error("internal error: column %d of the design is in no term", j);
 }

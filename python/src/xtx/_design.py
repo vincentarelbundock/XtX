@@ -204,7 +204,7 @@ class Design:
         if output == "narwhals" and self._backend is None:
             raise ValueError('`output="narwhals"` needs a design built from a data frame narwhals supports, '
                              'such as polars; for pandas data, use "pandas".')
-        X = self.to_numpy()
+        X = None if output == "sparse" else self.to_numpy()
         if self._structure is not None:
             dtypes = self._structure.column_dtypes(output)
         elif self._dtypes is not None and output in ("pandas", "narwhals"):
@@ -226,12 +226,25 @@ class Design:
             if output == "numpy":
                 m = np.ascontiguousarray(X, dtype=dt)
             else:
-                import scipy.sparse
-
-                m = scipy.sparse.csc_matrix(X, dtype=dt)
+                m = self._to_csc(dt)
         if spec is not None and spec.output != output:
             spec = spec.update(output=output)
         return ModelMatrix(m, spec=spec)
+
+    def _to_csc(self, dtype: Any) -> Any:
+        """The matrix as a SciPy CSC matrix, as ``scipy.sparse.csc_matrix()``
+        gives it from the dense matrix, built one column at a time."""
+        import scipy.sparse
+
+        parts = None
+        if self._dense is None:
+            parts = _core.sparse(self.n, self.p, self._core_terms())
+        if parts is None:
+            return scipy.sparse.csc_matrix(self.to_numpy(), dtype=dtype)
+        indptr, indices, data = parts
+        if data.dtype != dtype:
+            data = data.astype(dtype)
+        return scipy.sparse.csc_matrix((data, indices, indptr), shape=(self.n, self.p))
 
     def __repr__(self) -> str:
         kind = "structured" if self._structure is not None else "dense"

@@ -297,6 +297,10 @@ void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int
    the order of R's model.matrix().) */
 void xtx_core_fill(const sctx *S, int nthreads, double *X);
 
+/* Column j (0-based) of the dense matrix, all n rows, into dst (n doubles):
+   the values of xtx_core_fill(), bit for bit. */
+void xtx_core_fill_column(const sctx *S, int j, double *dst);
+
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
    code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted
    sums by group: row 0 the sums of w, then each term's moments [L, ns]

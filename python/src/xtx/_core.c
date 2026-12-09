@@ -20,6 +20,7 @@
 #include <Python.h>
 #define NPY_NO_DEPRECATED_API NPY_1_7_API_VERSION
 #include <numpy/arrayobject.h>
+#include <limits.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -191,6 +192,46 @@ static int run_core(void (*job)(void *), void *arg)
 /* The calls into the core, as jobs for run_core(). */
 typedef struct { const sctx *S; int T; double *X; } fill_job;
 static void do_fill(void *v) { fill_job *a = v; xtx_core_fill(a->S, a->T, a->X); }
+
+/* The compressed sparse columns of the dense matrix: each column filled
+   by xtx_core_fill_column() (the values of xtx_core_fill(), bit for bit),
+   then its exact zeros (+0 and -0) dropped, as scipy.sparse.csc_matrix()
+   does on the dense matrix; NaN is kept. One dense column at a time; the
+   entries grow in buffers (malloc), which the caller frees. status: 0, or
+   1 out of memory, 2 more entries than an int32 index holds. */
+typedef struct {
+    const sctx *S; int p; int *indptr;
+    int *ii; double *xx; size_t cap, nnz; double *col; int status;
+} sparse_job;
+static void do_sparse(void *v)
+{
+    sparse_job *a = v;
+    xtx_len n = a->S->n;
+    a->indptr[0] = 0;
+    for (int j = 0; j < a->p; j++) {
+	xtx_core_fill_column(a->S, j, a->col);
+	if (a->nnz + (size_t) n > a->cap) {
+	    size_t cap = a->cap;
+	    while (a->nnz + (size_t) n > cap) cap *= 2;
+	    int *ii = (int *) realloc(a->ii, cap * sizeof(int));
+	    if (!ii) { a->status = 1; return; }
+	    a->ii = ii;
+	    double *xx = (double *) realloc(a->xx, cap * sizeof(double));
+	    if (!xx) { a->status = 1; return; }
+	    a->xx = xx;
+	    a->cap = cap;
+	}
+	for (xtx_len r = 0; r < n; r++) {
+	    double x = a->col[r];
+	    if (x == 0.0) continue;
+	    a->ii[a->nnz] = (int) r;
+	    a->xx[a->nnz] = x;
+	    a->nnz++;
+	}
+	if (a->nnz > INT_MAX) { a->status = 2; return; }
+	a->indptr[j + 1] = (int) a->nnz;
+    }
+}
 
 typedef struct { const sctx *S; double cap; xtx_scan *scans; int ok; } ok_job;
 static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->cap, a->scans); }
@@ -405,6 +446,57 @@ static PyObject *py_fill(PyObject *self, PyObject *args)
 fail:
     design_free(&D);
     Py_XDECREF(out);
+    return NULL;
+}
+
+/* (indptr, indices, data) of the CSC form of the dense matrix, int32
+   indices; None when the matrix has more non-zero entries than int32
+   holds. */
+static PyObject *py_sparse(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p;
+    PyObject *terms, *indptr = NULL, *indices = NULL, *data = NULL;
+    design D = {0};
+    sparse_job job = {0};
+    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto fail;
+    npy_intp dp = (npy_intp) p + 1;
+    indptr = PyArray_EMPTY(1, &dp, NPY_INT32, 0);
+    if (!indptr) goto fail;
+    job.S = &D.S;
+    job.p = p;
+    job.indptr = (int *) PyArray_DATA((PyArrayObject *) indptr);
+    job.cap = n > 1024 ? (size_t) n : 1024;
+    job.ii = (int *) malloc(job.cap * sizeof(int));
+    job.xx = (double *) malloc(job.cap * sizeof(double));
+    job.col = (double *) malloc((n > 0 ? (size_t) n : 1) * sizeof(double));
+    if (!job.ii || !job.xx || !job.col) { PyErr_NoMemory(); goto fail; }
+    if (run_core(do_sparse, &job) < 0) goto fail;
+    if (job.status == 1) { PyErr_NoMemory(); goto fail; }
+    if (job.status == 2) {
+	free(job.ii); free(job.xx); free(job.col);
+	design_free(&D);
+	Py_DECREF(indptr);
+	Py_RETURN_NONE;
+    }
+    npy_intp dn = (npy_intp) job.nnz;
+    indices = PyArray_EMPTY(1, &dn, NPY_INT32, 0);
+    data = PyArray_EMPTY(1, &dn, NPY_FLOAT64, 0);
+    if (!indices || !data) goto fail;
+    if (job.nnz) {
+	memcpy(PyArray_DATA((PyArrayObject *) indices), job.ii, job.nnz * sizeof(int));
+	memcpy(PyArray_DATA((PyArrayObject *) data), job.xx, job.nnz * sizeof(double));
+    }
+    free(job.ii); free(job.xx); free(job.col);
+    design_free(&D);
+    return Py_BuildValue("NNN", indptr, indices, data);
+fail:
+    free(job.ii); free(job.xx); free(job.col);
+    design_free(&D);
+    Py_XDECREF(indptr);
+    Py_XDECREF(indices);
+    Py_XDECREF(data);
     return NULL;
 }
 
@@ -850,6 +942,7 @@ static PyObject *py_max_threads(PyObject *self, PyObject *args)
 
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
+    {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
     {"colmaps", py_colmaps, METH_VARARGS, "The column map of each term."},
     {"gram", py_gram, METH_VARARGS, "[X Y]' diag(w) [X Y]."},
