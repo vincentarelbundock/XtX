@@ -4,8 +4,6 @@
 \alias{design_algebra}
 \alias{colSums,xtx_matrix-method}
 \alias{colMeans,xtx_matrix-method}
-\alias{colSums,matrix-method}
-\alias{colMeans,matrix-method}
 \alias{rowSums,xtx_matrix-method}
 \alias{rowMeans,xtx_matrix-method}
 \alias{quadratic_diagonal}
@@ -13,13 +11,9 @@
 \alias{crossprod.xtx_matrix}
 \title{Algebra on design matrices without forming the dense matrix}
 \usage{
-\S4method{colSums}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
+\S4method{colSums}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ...)
 
-\S4method{colMeans}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
-
-\S4method{colSums}{matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
-
-\S4method{colMeans}{matrix}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
+\S4method{colMeans}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ...)
 
 \S4method{rowSums}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ...)
 
@@ -33,12 +27,6 @@ quadratic_diagonal(x, V)
 }
 \arguments{
 \item{x}{A \code{design_matrix}.}
-
-\item{group}{Deprecated (see \code{\link[=group_sums]{group_sums()}}): a vector or factor with one
-value per row, as in \code{\link[base:rowsum]{base::rowsum()}}.}
-
-\item{reorder}{As in \code{\link[base:rowsum]{base::rowsum()}}: if \code{TRUE}, the groups are sorted;
-otherwise they are in order of first appearance.}
 
 \item{na.rm, dims}{Only the defaults are supported.}
 
@@ -54,8 +42,7 @@ another \code{design_matrix} with the same rows, or \code{NULL} for \code{t(X) \
 \code{t(w) \%*\% X}, the transpose of \code{crossprod(x, w)}.}
 }
 \value{
-\code{colSums()} and \code{colMeans()}: a vector with one value per column, or with
-\code{group}, a matrix with one row per observed group (sorted by default).
+\code{colSums()} and \code{colMeans()}: a vector with one value per column.
 \code{rowSums()}, \code{rowMeans()} and \code{quadratic_diagonal()}: a vector with one
 value per row (for a remote design, a column: see \link{design_column}).
 }
@@ -78,20 +65,18 @@ matrices. Weighted crossproducts are \code{crossprod(x, w * x)} or
 \code{crossprod(sqrt(w) * x)}. The result can go straight to \code{\link[=chol]{chol()}},
 \code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; see also \link[=design_qr]{qr()} for
 least squares.
-\item \code{colSums(x, group = g)} and \code{colMeans(x, group = g)} (deprecated: use
-\code{\link[=group_sums]{group_sums()}} and \code{\link[=group_means]{group_means()}}) summarize each design column within
-groups of rows, with the group order, row names and missing groups of
-\code{\link[base:rowsum]{base::rowsum()}}. \code{rowsum(x, g)} on a design is no longer supported.
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for the
-dense matrix (without \code{na.rm} or \code{dims}).
+dense matrix (without \code{na.rm} or \code{dims}; other arguments are an error).
+Sums and means within groups of rows, or weighted, are
+\code{\link[=design_statistic]{design_statistic()}}. \code{rowsum(x, g)} on a design is not supported.
 \item \code{quadratic_diagonal(x, V)}: \code{rowSums((X \%*\% V) * X)}, the diagonal of
 \verb{X V X'}. For a Jacobian and a coefficient covariance matrix, these are
 the variances of unit-level estimates.
 }
 
-\code{quadratic_diagonal()}, and \code{colSums()} and \code{colMeans()} with \code{group},
-also accept a plain numeric matrix, so that code which sometimes holds a
-design and sometimes a dense matrix (see \code{\link[=as_design]{as_design()}}) needs one path.
+\code{quadratic_diagonal()} and \code{\link[=design_statistic]{design_statistic()}} also accept a plain
+numeric matrix, so that code which sometimes holds a design and sometimes
+a dense matrix (see \code{\link[=as_design]{as_design()}}) needs one path.
 
 The results agree with the same computation on the dense matrix up to
 floating point rounding (the order of the sums differs), with \code{NA} and
@@ -126,8 +111,8 @@ X <- model.matrix(~ x * f, d)
 b <- rnorm(ncol(D))
 all.equal(D \%*\% b, X \%*\% b, check.attributes = FALSE)
 crossprod(D, rep(1, 100))
-group_means(D, d$g)
-group_sums(runif(100) * D, d$g)
 colMeans(D)
+design_statistic(D, "mean", by = d$g)
+design_statistic(runif(100) * D, "sum", by = d$g)
 quadratic_diagonal(D, diag(ncol(D)))
 }

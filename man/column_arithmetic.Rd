@@ -7,7 +7,6 @@
 \alias{col_ifelse}
 \alias{col_pmin}
 \alias{col_pmax}
-\alias{col_sums}
 \alias{col_const}
 \alias{cbind.xtx_column}
 \alias{rowSums,xtx_column-method}
@@ -23,8 +22,6 @@ col_pmin(a, b, checked = TRUE)
 
 col_pmax(a, b, checked = TRUE)
 
-col_sums(..., na.rm = FALSE)
-
 col_const(like, value)
 
 \method{cbind}{xtx_column}(..., deparse.level = 1)
@@ -32,12 +29,11 @@ col_const(like, value)
 \S4method{rowSums}{xtx_column}(x, na.rm = FALSE, dims = 1, ...)
 }
 \arguments{
-\item{...}{For \code{col_sums()}, columns or numbers, optionally named. For
-\code{cbind()}, columns or numbers. For the methods, as in base R.}
+\item{...}{For \code{cbind()}, columns or numbers. For the methods, as in base
+R.}
 
-\item{na.rm}{For \code{col_sums()}, drop \code{NA} and \code{NaN} values (as \code{sum()}):
-\code{TRUE} or \code{FALSE}, or one value per argument (names may change before
-the first release). For \code{rowSums()}, only the default.}
+\item{na.rm}{For the \code{Summary} methods and \code{mean()}, drop \code{NA} and \code{NaN}
+values (as base R). For \code{rowSums()}, only the default.}
 
 \item{x}{A remote column.}
 
@@ -68,8 +64,7 @@ memory the same values.}
 }
 \value{
 \code{col_ifelse()}, \code{col_pmin()}, \code{col_pmax()}: a column (a double
-vector in memory, a \code{design_column} remotely). \code{col_sums()}: a double
-vector. The \code{Summary} methods and \code{mean()}: a number, two for
+vector in memory, a \code{design_column} remotely). The \code{Summary} methods and \code{mean()}: a number, two for
 \code{range()}, a logical value for \code{any()} and \code{all()}.
 }
 \description{
@@ -77,9 +72,10 @@ Base R functions work on the columns of a design (see \link{design_column}):
 in memory a column is a numeric vector, and remotely a \code{design_column}
 has methods for the same functions, which compute in the database and
 return the same values as base R on the vector. Together with
-\code{col_ifelse()}, \code{col_pmin()}, \code{col_pmax()} and \code{col_sums()}, which
-cover what base R cannot dispatch on, the same code runs on a data frame
-and on a database table.
+\code{col_ifelse()}, \code{col_pmin()} and \code{col_pmax()}, which cover what base R
+cannot dispatch on, and \code{\link[=design_statistic]{design_statistic()}} for the sums or means of
+several columns in one query, the same code runs on a data frame and on
+a database table.
 }
 \section{Base generics on remote columns}{
 
@@ -133,11 +129,9 @@ numbers. In memory as \code{\link[=ifelse]{ifelse()}}, but always a double vecto
 the attributes of \code{test}.
 \item \code{col_pmin(a, b)}, \code{col_pmax(a, b)}: the parallel minimum and maximum of
 two columns, or of a column and a number, as \code{\link[=pmin]{pmin()}} and \code{\link[=pmax]{pmax()}}.
-\item \code{col_sums(...)}: the sums of several columns (each over all its
-values, as \code{sum()}), in one query remotely: a named double vector, one
-value per argument, named after the argument (\code{col_sums(n = 1 + 0 * r, rss = r^2)}), or after the variable for a bare name. \code{na.rm} can
-differ by argument: \code{col_sums(dev, col_ifelse(cond, 1, 0), na.rm = c(FALSE, TRUE))} counts the rows where \code{cond} is \code{TRUE} (\code{NA} counting as
-\code{FALSE}) in the query that sums \code{dev}.
+\item The sums of several columns in one query are
+\code{design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0, z)), "sum")} (see \code{\link[=design_statistic]{design_statistic()}}): one value per column, named
+after the list. Missing values are replaced first with \code{col_ifelse()}.
 \item \code{col_const(like, value)}: a constant column with the rows of \code{like} (a
 column or a design): \code{rep(value, n)} in memory (names may change before
 the first release).
@@ -167,7 +161,7 @@ sum(z)
 sum(z, na.rm = TRUE)
 range(z, na.rm = TRUE)
 mean(round(y / 4, 1))
-col_sums(n = !is.na(z), total = col_ifelse(is.na(z), 0, z))
+design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0, z)), "sum")
 col_pmax(y, 3)
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -180,7 +174,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     sum(zr, na.rm = TRUE)
     range(zr, na.rm = TRUE)
     mean(round(yr / 4, 1))
-    col_sums(n = !is.na(zr), total = col_ifelse(is.na(zr), 0, zr))
+    design_statistic(list(n = !is.na(zr), total = col_ifelse(is.na(zr), 0, zr)), "sum")
     sort(as.vector(col_pmax(yr, 3)))
     DBI::dbDisconnect(con)
 }

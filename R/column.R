@@ -56,8 +56,8 @@
 #'   sums or means of several columns at once, or within groups.
 #' * `e * D` (or `D / w`), with `e` a column of a remote design `D`: the
 #'   design with rows scaled by the column, as for a vector in memory (for
-#'   instance `design_statistic(e * D, "sum", by = "cl")`, or `crossprod(D, w
-#'   * D)`).
+#'   instance `design_statistic(e * D, "sum", by = "cl")`, or
+#'   `crossprod(D, w * D)`).
 #'
 #' @section Getting values:
 #' * `as.vector(x)`: the values in R, a double vector, for a column with one
