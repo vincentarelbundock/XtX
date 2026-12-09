@@ -1221,29 +1221,6 @@ char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char 
     return sb_take(&b);
 }
 
-char *xtx_sql_within(const xtx_sql_kw *kw, const char *base, int nkc, const char *const *kc)
-{
-    sbuf b;
-    int j;
-    sb_init(&b);
-    sb_printf(&b, "WITH b AS (%s), p AS (SELECT ", base);
-    for (j = 0; j < nkc; j++) { quote_into(&b, kw, kc[j]); sb_puts(&b, ", "); }
-    sb_puts(&b, "SUM(__xtx_w * __xtx_y1) / SUM(__xtx_w) AS __xtx_m FROM b");
-    if (nkc) sb_puts(&b, " GROUP BY ALL");
-    sb_puts(&b, ") SELECT ");
-    for (j = 0; j < nkc; j++) { sb_puts(&b, "b."); quote_into(&b, kw, kc[j]); sb_puts(&b, ", "); }
-    sb_puts(&b, "SUM(b.__xtx_w * pow(b.__xtx_y1 - p.__xtx_m, 2)) AS __xtx_within FROM b JOIN p ON ");
-    if (!nkc) sb_puts(&b, "TRUE");
-    for (j = 0; j < nkc; j++) {
-	if (j) sb_puts(&b, " AND ");
-	sb_puts(&b, "b."); quote_into(&b, kw, kc[j]);
-	sb_puts(&b, " IS NOT DISTINCT FROM p."); quote_into(&b, kw, kc[j]);
-    }
-    sb_puts(&b, " WHERE b.__xtx_w <> 0");
-    if (nkc) sb_puts(&b, " GROUP BY ALL");
-    return sb_take(&b);
-}
-
 /* ---- y0cf: column sums with group totals and missing-value terms; compressed patterns ---- */
 
 /* The same add, for an aggregate expression (no SUM around it). */

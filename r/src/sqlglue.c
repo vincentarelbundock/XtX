@@ -324,8 +324,6 @@ SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
     } else if (strcmp(o, "all_ok") == 0 || strcmp(o, "filter_ok") == 0) {
 	const char **c = cstrs(VECTOR_ELT(a, 0), &n1);
 	s = o[0] == 'a' ? xtx_sql_all_ok(n1, c) : xtx_sql_filter_ok(n1, c);
-    } else if (strcmp(o, "na_flag") == 0) {
-	s = xtx_sql_na_flag(cstr(VECTOR_ELT(a, 0), 0));
     } else if (strcmp(o, "na_terms") == 0) {
 	const char **c = cstrs(VECTOR_ELT(a, 1), &n1);
 	s = xtx_sql_na_terms(cstr(VECTOR_ELT(a, 0), 0), n1, c);
@@ -350,9 +348,6 @@ SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
 	const char **k = cstrs(VECTOR_ELT(a, 2), &n1);
 	const char **g = cstrs(VECTOR_ELT(a, 3), &n2);
 	s = xtx_sql_est_patterns(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, k, n2, g);
-    } else if (strcmp(o, "within") == 0) {
-	const char **k = cstrs(VECTOR_ELT(a, 1), &n1);
-	s = xtx_sql_within(kw, cstr(VECTOR_ELT(a, 0), 0), n1, k);
     } else {
 	Rf_error("unknown statement");
     }

@@ -28,7 +28,6 @@ expect_identical(txt(D0, "filter_ok", c("TRUE", "TRUE")), "TRUE")
 expect_identical(txt(D0, "filter_ok", character()), "TRUE")
 
 ## missing-value queries
-expect_identical(txt(D0, "na_flag", "c"), "CASE WHEN COALESCE(c, FALSE) THEN 0 ELSE 1 END")
 expect_identical(txt(D0, "na_terms", "SELECT * FROM t", c("c1", "c2")),
                  paste0("SELECT SUM(CASE WHEN COALESCE(c1, FALSE) THEN 0 ELSE 1 END) AS __xtx_bad1, ",
                         "SUM(CASE WHEN COALESCE(c2, FALSE) THEN 0 ELSE 1 END) AS __xtx_bad2 FROM (SELECT * FROM t) AS s"))
@@ -50,7 +49,7 @@ expect_identical(txt(D0, "levels", "SELECT 1", "f", c("s.a", "s.b"), TRUE),
                         "COUNT(*) AS n FROM ( SELECT 1 ) AS s WHERE f GROUP BY ALL"))
 expect_identical(txt(D0, "tuple", c("s.a", "s.b")), "hex(create_sort_key(s.a, 'ASC NULLS LAST', s.b, 'ASC NULLS LAST'))")
 
-## the compression estimate and the weighted pass
+## the compression estimate
 expect_identical(txt(D0, "est_sample", "SELECT 1", NULL, 100, c("x", "y z"), "TRUE"),
                  paste0("SELECT COUNT(*) AS n, approx_count_distinct(s.x) AS d1, approx_count_distinct(s.\"y z\") AS d2 ",
                         "FROM (SELECT 1) AS s TABLESAMPLE 10000 ROWS WHERE TRUE"))
@@ -60,13 +59,6 @@ expect_identical(txt(D0, "est_patterns", "SELECT 1", "TRUE", c("x", "g"), c("z +
                  "SELECT COUNT(*) AS n, approx_count_distinct(hash(s.x, s.g, (z + 1))) AS est FROM (SELECT 1) AS s WHERE TRUE")
 expect_identical(txt(D0, "est_patterns", "SELECT 1", "TRUE", character(), "z"),
                  "SELECT COUNT(*) AS n, approx_count_distinct(hash((z))) AS est FROM (SELECT 1) AS s WHERE TRUE")
-expect_identical(txt(D0, "within", "BASE", c("__xtx_c1", "k")),
-                 paste0("WITH b AS (BASE), p AS (SELECT __xtx_c1, k, SUM(__xtx_w * __xtx_y1) / SUM(__xtx_w) AS __xtx_m FROM b GROUP BY ALL) ",
-                        "SELECT b.__xtx_c1, b.k, SUM(b.__xtx_w * pow(b.__xtx_y1 - p.__xtx_m, 2)) AS __xtx_within FROM b JOIN p ",
-                        "ON b.__xtx_c1 IS NOT DISTINCT FROM p.__xtx_c1 AND b.k IS NOT DISTINCT FROM p.k WHERE b.__xtx_w <> 0 GROUP BY ALL"))
-expect_identical(txt(D0, "within", "BASE", character()),
-                 paste0("WITH b AS (BASE), p AS (SELECT SUM(__xtx_w * __xtx_y1) / SUM(__xtx_w) AS __xtx_m FROM b) ",
-                        "SELECT SUM(b.__xtx_w * pow(b.__xtx_y1 - p.__xtx_m, 2)) AS __xtx_within FROM b JOIN p ON TRUE WHERE b.__xtx_w <> 0"))
 
 ## on a design: the statements run, and the na.pass request leaves out the terms with a missing value
 set.seed(1)

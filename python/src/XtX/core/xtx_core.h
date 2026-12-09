@@ -849,8 +849,6 @@ char *xtx_sql_est_sample(const xtx_sql_kw *kw, const char *select, const char *b
 			 int ndbl, const char *const *dbl, const char *filter);
 char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char *filter,
 			   int nkeys, const char *const *keys, int ngroup, const char *const *group);
-/* Weighted sum of squares of the response around the means of the cells (the columns `kc` of base statement `base`). */
-char *xtx_sql_within(const xtx_sql_kw *kw, const char *base, int nkc, const char *const *kc);
 /* The scan of a moments request with na.pass: bad[t] != 0 leaves part t (0-based) out of the Gram and X'y items. */
 xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad);
 /* ---- y0cf: column sums with group totals and missing-value terms; compressed
