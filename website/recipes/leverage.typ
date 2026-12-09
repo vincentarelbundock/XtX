@@ -18,7 +18,6 @@ options(width = 200)
 
 ```r
 library(xtx)
-library(xtx.fit)
 d <- data.frame(
     y = c(0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2),
     x = c(-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4),

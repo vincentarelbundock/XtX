@@ -2939,35 +2939,6 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2993,10 +2964,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="../recipes/bootstrap.html" aria-label="Bootstrap">Bootstrap</a></li>
-
-    
 </ul>
 
 
@@ -3015,11 +2982,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="as_design.html" aria-label="as_design">as_design</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="design_algebra.html" aria-label="%*%.xtx_matrix">%*%.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3063,44 +3038,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_replace.html" aria-label="design_replace">design_replace</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="sub-.xtx_matrix.html" aria-label="[.xtx_matrix">[.xtx_matrix</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Reference: xtx.fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/demean_xtx.html" aria-label="demean_xtx">demean_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/glm_xtx.html" aria-label="glm_xtx">glm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/lm_xtx.html" aria-label="lm_xtx">lm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/remote_fits.html" aria-label="remote_fits">remote_fits</a></li>
 
     
 </ul>
@@ -3150,7 +3096,7 @@ as.vector(r)                      # the values, in R</code></pre></div><h3 id="m
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">solve</span>(<span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-6">$</span>y))
 r <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">-</span> D <span class="calepin-syntax-scope-24">%*%</span> b
-<span class="calepin-syntax-scope-21">head</span>(<span class="calepin-syntax-scope-21">as.vector</span>(r))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1]  0.6703291 -0.7465384  0.4548103 -0.4913662  1.0561337 -0.1395747</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
+<span class="calepin-syntax-scope-21">head</span>(<span class="calepin-syntax-scope-21">as.vector</span>(r))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1]  0.4145409  0.5831473 -0.3841767 -1.2177945  0.5034281  2.0506955</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-10">if</span> (<span class="calepin-syntax-scope-21">requireNamespace</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">duckdb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">quietly</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)) {
     con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
     d<span class="calepin-syntax-scope-6">$</span>id <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">seq_len</span>(<span class="calepin-syntax-scope-21">nrow</span>(d))
@@ -3307,20 +3253,6 @@ r <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3331,27 +3263,6 @@ r <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             

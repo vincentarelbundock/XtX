@@ -1,17 +1,12 @@
 # A purely numeric design: 118 numeric columns and an intercept, as many
 # columns as the design with factors of the other benchmarks. Returns one
 # row per operation, starting point and package: the median time in
-# milliseconds and the memory allocated in MB. The last rows are model
-# fits from the data frame: lm() and glm() against lm_xtx() and glm_xtx()
-# (package xtx.fit).
-library(xtx.fit)
+# milliseconds and the memory allocated in MB.
 p <- 118
 num <- as.data.frame(matrix(rnorm(n * p), n, p))
 names(num) <- paste0("x", seq_len(p))
 fn <- reformulate(names(num), "y")
 num$y <- rnorm(n)
-num$yb <- as.integer(num$y + num$x1 > 0)
-fb <- reformulate(names(num)[seq_len(p)], "yb")
 Xn <- model.matrix(fn, num)
 Dn <- design_matrix(fn, num)
 
@@ -60,10 +55,4 @@ rbind(
          base_diagonal(model.matrix(fn, num), V),
          quadratic_diagonal(design_matrix(fn, num), V),
          base_diagonal(Xn, V),
-         quadratic_diagonal(Dn, V), iterations = 5),
-    time("lm()",
-         coef(lm(fn, num)),
-         coef(lm_xtx(fn, num)), start = "From a data frame"),
-    time("glm(, binomial)",
-         coef(glm(fb, binomial, num)),
-         coef(glm_xtx(fb, binomial, num)), iterations = 5, start = "From a data frame"))
+         quadratic_diagonal(Dn, V), iterations = 5))

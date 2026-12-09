@@ -2939,35 +2939,6 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2993,10 +2964,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="../recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="../recipes/bootstrap.html" aria-label="Bootstrap">Bootstrap</a></li>
-
-    
 </ul>
 
 
@@ -3015,11 +2982,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="as_design.html" aria-label="as_design">as_design</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="design_algebra.html" aria-label="%*%.xtx_matrix">%*%.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3063,44 +3038,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_replace.html" aria-label="design_replace">design_replace</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="sub-.xtx_matrix.html" aria-label="[.xtx_matrix" class="active" aria-current="page">[.xtx_matrix</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Reference: xtx.fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/demean_xtx.html" aria-label="demean_xtx">demean_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/glm_xtx.html" aria-label="glm_xtx">glm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/lm_xtx.html" aria-label="lm_xtx">lm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference-fit/remote_fits.html" aria-label="remote_fits">remote_fits</a></li>
 
     
 </ul>
@@ -3120,9 +3066,9 @@ x[i<span class="calepin-syntax-scope-26">,</span> j<span class="calepin-syntax-s
 </code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>A <code>design_matrix</code>.</td></tr><tr><td><code>i</code></td><td>Rows to keep.</td></tr><tr><td><code>j</code></td><td>Not supported: columns cannot be selected.</td></tr><tr><td><code>...</code></td><td>Not used.</td></tr><tr><td><code>drop</code></td><td>Ignored: the result is always a design matrix.</td></tr></tbody></table><h3 id="value">Value</h3><p>A <code>design_matrix</code> with <code>length(i)</code> rows (or the number selected).</p><h3 id="details">Details</h3><p>Only rows can be selected. <code>i</code> can be positive integers (repeats allowed), negative integers or a logical vector, as for a matrix; missing values are not allowed.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">6</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 <span class="calepin-syntax-scope-21">as.matrix</span>(D[<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)<span class="calepin-syntax-scope-26">,</span> ])
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x f2 f3 x:f2     x:f3
-2           1 0.05231378  0  0    0 0.000000
-5           1 1.08060588  0  1    0 1.080606
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)         x f2 f3 x:f2      x:f3
+2           1 1.0962193  0  0    0 0.0000000
+5           1 0.2906841  0  1    0 0.2906841
 attr(,"assign")
 [1] 0 1 2 2 3 3
 attr(,"contrasts")
@@ -3341,47 +3287,9 @@ attr(,"contrasts")$f
     
         
         
-        
-            
-        
-        
-    
-        
-        
             
             
         
-        
-        
-    
-        
-        
-            
-            
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
         
         
     
@@ -3400,13 +3308,7 @@ attr(,"contrasts")$f
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="../reference-fit/demean_xtx.html" role="button">
-          <span class="calepin-website-page-nav-content">
-            <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">demean_xtx</span>
-          </span>
-          <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
-        </a>
+        <span class="calepin-website-page-nav-empty" aria-hidden="true"></span>
         
       </div>
     </footer>

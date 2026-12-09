@@ -2939,35 +2939,6 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="fit/lm_xtx.html" aria-label="lm_xtx()">lm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="fit/glm_xtx.html" aria-label="glm_xtx()">glm_xtx()</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="fit/fixed_effects.html" aria-label="Fixed effects">Fixed effects</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -2993,10 +2964,6 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="recipes/standard_errors.html" aria-label="Standard errors">Standard errors</a></li>
 
     
-    
-<li class="calepin-website-sidebar-link"><a href="recipes/bootstrap.html" aria-label="Bootstrap">Bootstrap</a></li>
-
-    
 </ul>
 
 
@@ -3015,11 +2982,19 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/as_design.html" aria-label="as_design">as_design</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="reference/design_algebra.html" aria-label="%*%.xtx_matrix">%*%.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3063,6 +3038,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/design_replace.html" aria-label="design_replace">design_replace</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
@@ -3078,53 +3057,17 @@ html:not([data-theme]) {
 
 
                     
-                    
-
-
-<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
-    <summary>Reference: xtx.fit</summary>
-
-
-<ul>
-    
-    
-<li class="calepin-website-sidebar-link"><a href="reference-fit/demean_xtx.html" aria-label="demean_xtx">demean_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="reference-fit/glm_xtx.html" aria-label="glm_xtx">glm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="reference-fit/lm_xtx.html" aria-label="lm_xtx">lm_xtx</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="reference-fit/remote_fits.html" aria-label="remote_fits">remote_fits</a></li>
-
-    
-</ul>
-
-
-
-</details>
-
-
-                    
                 
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="out-of-core-data">Out-of-core data</h1><p>When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here <code>d</code> is a data frame and <code>"d.parquet"</code> a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported.</p><table><tr><td><strong>In memory</strong></td><td><strong>Out of core</strong></td></tr><tr><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">data <span class="calepin-syntax-scope-27">&lt;-</span> d</code></pre></div></td><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">data <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d.parquet</span><span class="calepin-syntax-scope-4">"</span></code></pre></div></td></tr><tr><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">f <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g
-D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(f<span class="calepin-syntax-scope-26">,</span> data)
-<span class="calepin-syntax-scope-21">crossprod</span>(D)
-fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(f<span class="calepin-syntax-scope-26">,</span> data)
-<span class="calepin-syntax-scope-21">coef</span>(fit)</code></pre></div></td><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">f <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g
-D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(f<span class="calepin-syntax-scope-26">,</span> data)
-<span class="calepin-syntax-scope-21">crossprod</span>(D)
-fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(f<span class="calepin-syntax-scope-26">,</span> data)
-<span class="calepin-syntax-scope-21">coef</span>(fit)</code></pre></div></td></tr></table><p>The same code, run on both, gives the same results:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx.fit)
-<span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
+            <h1 id="out-of-core-data">Out-of-core data</h1><p>When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here <code>d</code> is a data frame and <code>"d.parquet"</code> a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported.</p><table><tr><td><strong>In memory</strong></td><td><strong>Out of core</strong></td></tr><tr><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">data <span class="calepin-syntax-scope-27">&lt;-</span> d</code></pre></div></td><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">data <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d.parquet</span><span class="calepin-syntax-scope-4">"</span></code></pre></div></td></tr><tr><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g<span class="calepin-syntax-scope-26">,</span> data)
+y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
+XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)
+<span class="calepin-syntax-scope-21">solve</span>(XtX<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> y))</code></pre></div></td><td><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g<span class="calepin-syntax-scope-26">,</span> data)
+y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
+XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)
+<span class="calepin-syntax-scope-21">solve</span>(XtX<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> y))</code></pre></div></td></tr></table><p>The same code, run on both, gives the same results:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
 d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">1000</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">sample</span>(<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">c</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1000</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-11">TRUE</span>))
 d<span class="calepin-syntax-scope-6">$</span>y <span class="calepin-syntax-scope-27">&lt;-</span> d<span class="calepin-syntax-scope-6">$</span>x <span class="calepin-syntax-scope-24">+</span> (d<span class="calepin-syntax-scope-6">$</span>g <span class="calepin-syntax-scope-24">==</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">1000</span>)
 
@@ -3135,15 +3078,15 @@ pq <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-synta
 <span class="calepin-syntax-scope-21">invisible</span>(DBI::<span class="calepin-syntax-scope-22">dbExecute</span>(con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">sprintf</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">COPY d TO '%s' (FORMAT PARQUET)</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> pq)))
 
 <span class="calepin-syntax-scope-20">run</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">data</span>) {
-    f <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g
-    D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(f<span class="calepin-syntax-scope-26">,</span> data)
-    fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(f<span class="calepin-syntax-scope-26">,</span> data)
-    <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">crossprod</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">coef</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">coef</span>(fit)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">vcov</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">vcov</span>(fit))
+    D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g<span class="calepin-syntax-scope-26">,</span> data)
+    y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
+    XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)
+    <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">crossprod</span> <span class="calepin-syntax-scope-27">=</span> XtX<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">means</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">colMeans</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">coef</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(XtX<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> y))))
 }
 <span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-22">run</span>(d)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">run</span>(pq))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">run</span>(pq)<span class="calepin-syntax-scope-6">$</span>coef</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(Intercept)           x          gb          gc 
--0.01855994  1.05812702  1.00542578  0.02189204</code></pre></div><p>A DuckDB table takes a connection and the name of the table (or a <code>sql</code> query) in place of the file:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
-<span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">coef</span>(fit)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">run</span>(d)<span class="calepin-syntax-scope-6">$</span>coef)
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>The recipes show more on a database: <a href="recipes/algebra.html#duckdb-and-parquet">designs, algebra and columns</a>, <a href="fit/lm_xtx.html#on-a-database">linear models</a>, <a href="fit/glm_xtx.html#on-a-database">generalized linear models</a> and <a href="recipes/standard_errors.html#on-a-database">robust standard errors</a>.</p><h2 id="larger-data">Larger data</h2><p>A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process, so that its memory does not count in the measurements below.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(tictoc)
+-0.01855994  1.05812702  1.00542578  0.02189204</code></pre></div><p>A DuckDB table takes a connection and the name of the table (or a <code>sql</code> query) in place of the file:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> g<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
+<span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(<span class="calepin-syntax-scope-21">crossprod</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">run</span>(d)<span class="calepin-syntax-scope-6">$</span>coef)
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>The recipes show more on a database: <a href="recipes/algebra.html#duckdb-and-parquet">designs, algebra and columns</a> and <a href="recipes/standard_errors.html#on-a-database">robust standard errors</a>.</p><h2 id="larger-data">Larger data</h2><p>A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process, so that its memory does not count in the measurements below.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(tictoc)
 pq <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">file.path</span>(<span class="calepin-syntax-scope-21">tempdir</span>()<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">big.parquet</span><span class="calepin-syntax-scope-4">"</span>)
 callr::<span class="calepin-syntax-scope-22">r</span>(<span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">pq</span>) {
     con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
@@ -3155,19 +3098,24 @@ callr::<span class="calepin-syntax-scope-22">r</span>(<span class="calepin-synta
 <span class="calepin-syntax-scope-3">      ) TO '</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> pq<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">' (FORMAT PARQUET)</span><span class="calepin-syntax-scope-4">"</span>))
     DBI::<span class="calepin-syntax-scope-22">dbDisconnect</span>(con)
 }<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-8">list</span>(pq))
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>A linear model on the 100 million rows is one pass over the file, which keeps only a few sums:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">tic</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">lm_xtx()</span><span class="calepin-syntax-scope-4">"</span>)
-fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(y <span class="calepin-syntax-scope-6">~</span> x1 <span class="calepin-syntax-scope-24">+</span> x2 <span class="calepin-syntax-scope-24">+</span> x3<span class="calepin-syntax-scope-26">,</span> pq)
-<span class="calepin-syntax-scope-22">toc</span>()
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>lm_xtx(): 1.369 sec elapsed</code></pre></div><p>With individual and year fixed effects, the fit takes more time and memory, because it estimates one effect per individual: DuckDB groups the 100 million rows by individual into a table of 10 million rows of sums, the effects of the individuals are eliminated from those sums, and the fit makes a second pass over the rows to refine the coefficients from the residuals.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">tic</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">lm_xtx(), fixed effects</span><span class="calepin-syntax-scope-4">"</span>)
-fit_fe <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(y <span class="calepin-syntax-scope-6">~</span> x1 <span class="calepin-syntax-scope-24">+</span> x2 <span class="calepin-syntax-scope-24">+</span> x3 <span class="calepin-syntax-scope-24">|</span> id <span class="calepin-syntax-scope-24">+</span> year<span class="calepin-syntax-scope-26">,</span> pq)
-<span class="calepin-syntax-scope-22">toc</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>lm_xtx(), fixed effects: 15.767 sec elapsed</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
-<span class="calepin-syntax-scope-21">coef</span>(fit_fe)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>        x1         x2         x3 
- 0.9999771  1.9999804 -0.9999233</code></pre></div><p>Run on its own, each fit raised the memory of the R process (R and DuckDB) by 1,015 MB at its peak for the linear model, and by 10.2 GB with fixed effects.</p><p>DuckDB may use up to 80% of the RAM by default, and with fixed effects it uses it to group the rows by individual. On a small or busy machine, cap it with <code>memory_limit</code> on the connection: DuckDB then spills to a folder in R’s temporary directory, which needs free disk space (<code>temp_directory</code> chooses another), and the fit takes longer.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>(<span class="calepin-syntax-scope-28">config</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">memory_limit</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">2GB</span><span class="calepin-syntax-scope-4">"</span>)))
-<span class="calepin-syntax-scope-22">tic</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">lm_xtx(), fixed effects, memory_limit = 2GB</span><span class="calepin-syntax-scope-4">"</span>)
-fit_cap <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">lm_xtx</span>(y <span class="calepin-syntax-scope-6">~</span> x1 <span class="calepin-syntax-scope-24">+</span> x2 <span class="calepin-syntax-scope-24">+</span> x3 <span class="calepin-syntax-scope-24">|</span> id <span class="calepin-syntax-scope-24">+</span> year<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span>
-                  <span class="calepin-syntax-scope-28">sql</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">paste0</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">SELECT * FROM read_parquet('</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> pq<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">')</span><span class="calepin-syntax-scope-4">"</span>))
-<span class="calepin-syntax-scope-22">toc</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>lm_xtx(), fixed effects, memory_limit = 2GB: 66.174 sec elapsed</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">DBI::<span class="calepin-syntax-scope-22">dbDisconnect</span>(con)
-<span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">coef</span>(fit_cap)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(fit_fe))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>With the cap, the fit raised the memory of the R process by 2.5 GB at its peak.</p><p>When the data fit comfortably in memory, a data frame is faster: an in-memory fit needs room for the data and a few times their size. Out-of-core data are for files larger than memory, or for when memory must stay bounded. The <a href="fit/fixed_effects.html#at-scale">fixed effects benchmark</a> compares the two at 10 and 50 million rows.</p><h2 id="differences">Differences</h2><ul><li><code>model.frame()</code> is not available for a remote fit, and <code>model</code> is ignored: the data stay in the database (<code>fit$data$design</code> is the remote design of the fit).</li><li>Results with one value per row are tables in the database, not vectors: <code>fitted()</code> (<code>.fitted</code>, <code>.resid</code>), <code>predict()</code> (<code>.fitted</code>; <code>se.fit</code> as a column <code>.se.fit</code> with attributes <code>df</code> and <code>residual.scale</code>; <code>.nonestim</code> instead of the attribute <code>"non-estim"</code>), and <code>residuals()</code>, a remote design.</li><li>These tables have no row order: rows are matched to the data through its columns, which every table keeps.</li><li><code>compress = "auto"</code> decides with rules of its own on a database (see <a href="architecture.html#compression">Compression</a>); the results are the same either way.</li><li>Variables, responses, <code>weights</code>, <code>offset</code> and <code>subset</code> without a SQL translation are evaluated in R, in batches of <code>getOption("xtx.chunk_size", 250000)</code> rows. <code>as.matrix()</code> refuses to collect more than 100,000 rows unless <code>force = TRUE</code>.</li><li>Missing values follow R: SQL <code>NULL</code> is <code>NA</code>, and a sum returns <code>NA</code> where <code>sum()</code> does.</li><li>Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, <code>NaN</code> and <code>Inf</code> can land in other places than in the dense computation. See <code>?design_remote</code> for the details, and <code>?xtx.fit::remote_fits</code> for the fits on remote data.</li></ul><p>How the SQL is built, and when the rows are compressed, is in <a href="architecture.html#out-of-core-data">Architecture</a>.</p>
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p><code>crossprod()</code> on the 100 million rows is one pass over the file, which keeps only a few sums, and so are the least squares coefficients from <code>X'X</code> and <code>X'y</code>:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x1 <span class="calepin-syntax-scope-24">+</span> x2 <span class="calepin-syntax-scope-24">+</span> x3<span class="calepin-syntax-scope-26">,</span> pq)
+<span class="calepin-syntax-scope-22">tic</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">crossprod()</span><span class="calepin-syntax-scope-4">"</span>)
+XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)
+<span class="calepin-syntax-scope-22">toc</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>crossprod(): 0.45 sec elapsed</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
+<span class="calepin-syntax-scope-22">tic</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">least squares</span><span class="calepin-syntax-scope-4">"</span>)
+<span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(XtX<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(Intercept)          x1          x2          x3 
+  2.0501702   0.9997663   2.0000472  -1.0001344</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">toc</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>least squares: 0.507 sec elapsed</code></pre></div><p>Sums by group run in DuckDB too, and only the result comes back:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">tic</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">group_sums() by year</span><span class="calepin-syntax-scope-4">"</span>)
+<span class="calepin-syntax-scope-22">group_sums</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">year</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)      x1      x2      x3
+0       1e+07 4999856 4999812 5000458
+1       1e+07 4998110 4999814 4999185
+2       1e+07 4999441 4999691 4999283
+3       1e+07 4999984 5000942 5000993
+4       1e+07 4999202 4999944 5000084
+5       1e+07 5000056 4999121 5000049
+6       1e+07 4999674 5000728 5000644
+7       1e+07 4998860 5000488 4997257
+8       1e+07 5001297 5001344 5001133
+9       1e+07 4999488 5001365 4998530</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">toc</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>group_sums() by year: 0.491 sec elapsed</code></pre></div><p>Run on its own, the least squares computation raised the memory of the R process (R and DuckDB) by 1.0 GB at its peak.</p><p>DuckDB may use up to 80% of the RAM by default. On a small or busy machine, cap it with <code>memory_limit</code> on a connection of your own, and pass the files as a query: <code>design_matrix(f, con, sql = "SELECT * FROM read_parquet('big.parquet')")</code>. DuckDB then spills to a folder in R’s temporary directory when it needs to, which needs free disk space (<code>temp_directory</code> chooses another).</p><p>When the data fit comfortably in memory, a data frame is faster: an in-memory computation needs room for the data and a few times their size. Out-of-core data are for files larger than memory, or for when memory must stay bounded.</p><h2 id="differences">Differences</h2><ul><li>Results with one value per row, such as <code>D %*% beta</code>, are columns in the database, not vectors, until their values are read (see <a href="recipes/algebra.html#database-columns">database columns</a>). They have no row order: rows are matched to the data through its columns.</li><li>Compression (<code>options(xtx.remote_compress = )</code>) decides with rules of its own on a database (see <a href="architecture.html#compression">Compression</a>); the results are the same either way.</li><li>Variables without a SQL translation are evaluated in R, in batches of <code>getOption("xtx.chunk_size", 250000)</code> rows. <code>as.matrix()</code> refuses to collect more than 100,000 rows unless <code>force = TRUE</code>.</li><li>Missing values follow R: SQL <code>NULL</code> is <code>NA</code>, and a sum returns <code>NA</code> where <code>sum()</code> does.</li><li>Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, <code>NaN</code> and <code>Inf</code> can land in other places than in the dense computation. See <code>?design_remote</code> for the details.</li></ul><p>How the SQL is built, and when the rows are compressed, is in <a href="architecture.html#out-of-core-data">Architecture</a>.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3220,41 +3168,6 @@ fit_cap <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             

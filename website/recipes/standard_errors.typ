@@ -18,7 +18,6 @@ options(width = 200)
 
 ```r
 library(xtx)
-library(xtx.fit)
 d <- data.frame(
     y = c(0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2),
     x = c(-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4),
@@ -26,7 +25,7 @@ d <- data.frame(
     cl = c(1, 1, 2, 2, 3, 3, 4, 4))
 ```
 
-`lm_xtx()` and `glm_xtx()` take `vcov = "iid"` (the default) and, with fixed effects (`y ~ x | fe`), `vcov = ~cl`, for standard errors clustered by a variable; without fixed effects, `vcov` other than `"iid"` is an error. The last section computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
+Robust covariance matrices are products and grouped sums of the design, scaled by the residuals. The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
 
 = By hand
 
@@ -57,7 +56,6 @@ The benchmark runs on top of the #link("../benchmarks.html#code")[benchmark setu
 
 ```r
 library(xtx)
-library(xtx.fit)
 con <- DBI::dbConnect(duckdb::duckdb())
 set.seed(1)
 n <- 10000
@@ -69,23 +67,23 @@ d <- data.frame(
     w = runif(n, 0.5, 2),
     cl = sample(1:50, n, TRUE))
 d$y <- d$x + d$z + rnorm(n) * (1 + abs(d$x))
-d$k <- rpois(n, exp(0.2 * d$z))
 DBI::dbWriteTable(con, "d", d)
 ```
 
-`residuals()` of a remote fit returns the remote design with two more columns, `.fitted` and `.resid`, which can scale its rows. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
+The coefficients come from `X'X` and `X'y`, computed in the database. The residuals `e` are then a column in the database, a SQL expression that scales the rows of the design. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
 
 ```r
-fit <- lm_xtx(y ~ x + f, con, table = "d")
-R <- residuals(fit)
-bread <- vcov(fit) / sigma(fit)^2
-n <- nobs(fit)
-k <- fit$rank
+D <- design_matrix(y ~ x + f, con, table = "d")
+bread <- solve(crossprod(D))
+b <- drop(bread %*% crossprod(D, "y"))
+e <- design_column(D, "y") - D %*% b
+n <- nrow(D)
+k <- ncol(D)
 
-meat <- crossprod(R, DBI::SQL('".resid" * ".resid"') * R)
+meat <- crossprod(D, e * e * D)
 V_hc1 <- n / (n - k) * bread %*% meat %*% bread
 
-scores <- group_sums(".resid" * R, "cl")
+scores <- group_sums(e * D, "cl")
 G <- nrow(scores)
 V_cl <- G / (G - 1) * (n - 1) / (n - k) * bread %*% crossprod(scores) %*% bread
 sqrt(cbind(HC1 = diag(V_hc1), CR1 = diag(V_cl)))

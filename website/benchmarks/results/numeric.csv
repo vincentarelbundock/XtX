@@ -21,7 +21,3 @@
 "quadratic_diagonal()","From a data frame","xtx, design matrix",333,742
 "quadratic_diagonal()","From a prebuilt design matrix","Base R, dense matrix",221,365
 "quadratic_diagonal()","From a prebuilt design matrix","xtx, design matrix",220,7.25
-"lm()","From a data frame","Base R, dense matrix",1210,1110
-"lm()","From a data frame","xtx, design matrix",184,747
-"glm(, binomial)","From a data frame","Base R, dense matrix",5790,3090
-"glm(, binomial)","From a data frame","xtx, design matrix",823,1030

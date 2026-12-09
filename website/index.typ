@@ -31,7 +31,6 @@ Use `xtx` when the model matrix is only an intermediate input to something else.
 #| eval: false
 # install.packages("remotes")
 remotes::install_github("vincentarelbundock/xtx")
-remotes::install_github("vincentarelbundock/xtx.fit")  # model fitting
 ```
 
 = Example
@@ -47,7 +46,7 @@ beta <- c("(Intercept)" = 10, x = 2, groupb = -1)
 drop(D %*% beta)
 ```
 
-More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("recipes/bootstrap.html")[Bootstrap], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives). The companion package #link("https://github.com/vincentarelbundock/xtx.fit")[`xtx.fit`] fits #link("fit/lm_xtx.html")[linear models], #link("fit/glm_xtx.html")[generalized linear models] and models with #link("fit/fixed_effects.html")[fixed effects] on these designs, in memory or in DuckDB.
+More examples: #link("recipes/algebra.html")[Algebra] (products, `crossprod()`, `qr()`, sparse matrices, new data), #link("recipes/prediction.html")[Prediction], #link("out-of-core.html")[Out-of-core data] (DuckDB and Parquet), and #link("recipes/package-developers.html")[Estimators] (building estimators from the primitives).
 
 = Performance
 
@@ -118,7 +117,7 @@ ggplot(long, aes(value, task, fill = package)) +
 
 Base R uses `lm()`, `predict()`, `Matrix::sparse.model.matrix()` and `rowsum()` on the dense model matrix.
 
-When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page and the #link("fit/fixed_effects.html")[fixed effects benchmark] give the details.
+When you need the dense matrix, `as.matrix()` returns the identical matrix. The #link("benchmarks.html")[Benchmarks] page gives the details.
 
 = Guarantees
 

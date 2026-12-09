@@ -12,11 +12,7 @@
 
 This page times six common operations twice: once with base R, which builds the full matrix first, and once with `xtx`, which works from the design matrix instead. The data have 200,000 rows, and everything runs on one thread. There are two models with the same 119 columns: one with factors, one with numeric variables only.
 
-Every operation starts from the formula and the data frame: the matrix is built and then used once, as when predicting on a new batch of data. For the model with factors, the chart also times predictions on new data, their standard errors and leverage from a fitted `lm()`, against the same quantities computed on the design matrix. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better.
-
-#calepin.elements.callout(kind: "tip", title: [Model fits])[
-The benchmarks of model fitting, against base R and other packages, have their own pages: #link("fit/lm_xtx.html#benchmark")[linear models], #link("fit/glm_xtx.html#benchmark")[generalized linear models] and #link("fit/fixed_effects.html#benchmark")[fixed effects].
-]
+Every operation starts from the formula and the data frame: the matrix is built and then used once, as when predicting on a new batch of data. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better. A second chart times column and grouped statistics against #link("https://sebkrantz.github.io/collapse/")[`collapse`].
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -41,26 +37,8 @@ fac <- do.call(rbind, lapply(names(ops), function(f) {
                package = rep(c("Base R, dense matrix", "xtx, design matrix"), length.out = nrow(r)),
                start = rep(starts, each = 2)[seq_len(nrow(r))])
 }))
-# Model fits and what follows them, from a data frame: base R (first row of
-# each file) against xtx and xtx.fit (last row); leverage.csv has a middle
-# row, base R's formula on the prebuilt matrix, left out here
-fits <- c(predict = "predict(fit, newdata)",
-          predict_se = "predict(, se.fit = TRUE)", leverage = "hatvalues()")
-fac <- rbind(fac, do.call(rbind, lapply(names(fits), function(f) {
-    r <- read.csv(file.path("benchmarks", "results", paste0(f, ".csv")), colClasses = "character")
-    # (lm.csv and glm.csv have other fitters and a second model, ten numeric
-    # predictors: base R and xtx.fit on the model with factors here)
-    if (!is.null(r$model))
-        r <- r[r$model == r$model[1L] & r$expression %in% c("lm()", "lm_xtx()", "glm()", "glm_xtx()"), ]
-    k <- c(1, nrow(r))
-    data.frame(operation = fits[[f]], ms = ms(r$median[k]), MB = mb(r$mem_alloc[k]),
-               package = c("Base R, dense matrix", "xtx, design matrix"), start = starts[1])
-})))
 fac$model <- models[1]
 num <- read.csv(file.path("benchmarks", "results", "numeric.csv"))
-# (model fits have their own pages)
-num <- num[!num$operation %in% c("lm()", "glm(, binomial)"), ]
-num$start[num$start == "Model fits, from a data frame"] <- starts[1]
 if (is.null(num$MB)) num$MB <- NA_real_
 num$model <- models[2]
 all_res <- rbind(fac, num[names(fac)])
@@ -76,7 +54,7 @@ bar_chart <- function(start) {
     long <- rbind(transform(res, measure = "Median time, ms", value = ms),
                   transform(res, measure = "Memory allocated, MB", value = MB))
     long$label <- fmt(long$value)
-    long$operation <- factor(long$operation, rev(intersect(c(ops, fits), long$operation)))
+    long$operation <- factor(long$operation, rev(intersect(ops, long$operation)))
     long$model <- factor(long$model, models)
     long$measure <- factor(long$measure, c("Median time, ms", "Memory allocated, MB"))
     long$package <- factor(long$package, c("xtx, design matrix", "Base R, dense matrix"))
@@ -105,6 +83,29 @@ bar_chart <- function(start) {
                            hjust = 0, vjust = 0, size = 3.6, colour = "grey45", lineheight = 1)
     p
 }
+# Against collapse (collapse.R): time only, on prebuilt matrices, one
+# panel per model
+col <- read.csv(file.path("benchmarks", "results", "collapse.csv"))
+collapse_chart <- function() {
+    col$label <- fmt(col$ms)
+    col$operation <- factor(col$operation, rev(unique(col$operation)))
+    col$model <- factor(col$model, models)
+    col$package <- factor(col$package, c("xtx, design matrix", "collapse, dense matrix"))
+    ggplot(col, aes(ms, operation, fill = package)) +
+        geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+        geom_text(aes(label = label), position = position_dodge(width = 0.75), hjust = -0.12, size = 3.4, colour = "grey30") +
+        facet_wrap(~ model) +
+        scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
+        scale_fill_manual(values = c("xtx, design matrix" = "#18756d", "collapse, dense matrix" = "#d08c3d"),
+                          breaks = c("collapse, dense matrix", "xtx, design matrix")) +
+        labs(x = "Median time, ms", y = NULL, fill = NULL) +
+        theme_minimal(base_size = 14) +
+        theme(legend.position = "bottom",
+              panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+              panel.spacing = unit(1.5, "lines"),
+              strip.text = element_text(face = "bold", hjust = 0),
+              axis.text.y = element_text(family = "mono", colour = "grey20"))
+}
 ```
 ]
 
@@ -121,12 +122,35 @@ bar_chart <- function(start) {
   fig-width: "100%",
   fig-device-width: 11,
   fig-device-height: 10,
-  fig-alt-text: "Bar charts of the median time and the memory allocated by base R on the dense model matrix and by xtx on the design matrix, starting from a data frame, for six matrix operations and for model fits and post-estimation, with the model with factors in the first row and the numeric model in the second.",
+  fig-alt-text: "Bar charts of the median time and the memory allocated by base R on the dense model matrix and by xtx on the design matrix, starting from a data frame, for six matrix operations, with the model with factors in the first row and the numeric model in the second.",
 )[
 ```r
 bar_chart("From a data frame")
 ```
 ]
+
+= Against collapse
+
+#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them, with 1,000 groups and random weights, on prebuilt matrices: `collapse` on the dense matrix and `xtx` on the design matrix, so that neither time includes building the matrix. Both run on one thread, on the two models above. Shorter bars are better.
+
+`xtx` is faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip, and `collapse` is faster: four to five times on column and grouped means, three times on grouped sums, and about as fast on weighted column sums.
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 11,
+  fig-device-height: 4.5,
+  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is faster, and the numeric model, where collapse is faster.",
+)[
+```r
+collapse_chart()
+```
+]
+
+The `collapse` benchmark ran on:
+
+#raw(read("/benchmarks/results/collapse_machine.txt"), block: true)
 
 = Notes
 
@@ -136,7 +160,7 @@ bar_chart("From a data frame")
 
 = Code
 
-Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,000 rows, the model with factors (`fo`), its prebuilt dense and design matrices (`X`, `DX`), and the checks for exact (`same()`) and approximate (`close()`) results. Everything runs on one thread, `xtx` and the BLAS. `setup.R` also sets `options(xtx.skip_na_copy = FALSE, xtx.dedup = FALSE)`, so that `xtx` builds the model frame exactly as `model.matrix()` does and computes every row. `run.R` saves the time and the memory allocated of each benchmark (`bench::mark()`'s `median` and `mem_alloc`, the memory allocated by R, which needs an R build with `capabilities("profmem")`) in CSV files that the chart above reads. `make bench` runs them all; the scripts are read from #link("https://github.com/vincentarelbundock/xtx/tree/main/website/benchmarks")[`website/benchmarks`] when the site is built.
+Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,000 rows, the model with factors (`fo`), its prebuilt dense and design matrices (`X`, `DX`), and the checks for exact (`same()`) and approximate (`close()`) results. Everything runs on one thread, `xtx` and the BLAS. `setup.R` also sets `options(xtx.skip_na_copy = FALSE, xtx.dedup = FALSE)`, so that `xtx` builds the model frame exactly as `model.matrix()` does and computes every row. `run.R` saves the time and the memory allocated of each benchmark (`bench::mark()`'s `median` and `mem_alloc`, the memory allocated by R, which needs an R build with `capabilities("profmem")`) in CSV files that the charts above read. `make bench` runs them all; the scripts are read from #link("https://github.com/vincentarelbundock/xtx/tree/main/website/benchmarks")[`website/benchmarks`] when the site is built.
 
 `setup.R`:
 
@@ -166,21 +190,13 @@ Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,0
 
 #bench-code("quadratic")
 
-`predict.R`:
-
-#bench-code("predict")
-
-`predict_se.R`:
-
-#bench-code("predict_se")
-
-`leverage.R`:
-
-#bench-code("leverage")
-
 `numeric.R`:
 
 #bench-code("numeric")
+
+`collapse.R`:
+
+#bench-code("collapse")
 
 `run.R`:
 

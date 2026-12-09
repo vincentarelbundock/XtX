@@ -27,18 +27,16 @@ data <- d
 data <- "d.parquet"
 ```],
   [```r
-f <- y ~ x + g
-D <- design_matrix(f, data)
-crossprod(D)
-fit <- lm_xtx(f, data)
-coef(fit)
+D <- design_matrix(y ~ x + g, data)
+y <- design_column(D, "y")
+XtX <- crossprod(D)
+solve(XtX, crossprod(D, y))
 ```],
   [```r
-f <- y ~ x + g
-D <- design_matrix(f, data)
-crossprod(D)
-fit <- lm_xtx(f, data)
-coef(fit)
+D <- design_matrix(y ~ x + g, data)
+y <- design_column(D, "y")
+XtX <- crossprod(D)
+solve(XtX, crossprod(D, y))
 ```],
 )
 #calepin.setup(fenced-chunks: true)
@@ -47,7 +45,6 @@ The same code, run on both, gives the same results:
 
 ```r
 library(xtx)
-library(xtx.fit)
 set.seed(1)
 d <- data.frame(x = rnorm(1000), g = sample(c("a", "b", "c"), 1000, TRUE))
 d$y <- d$x + (d$g == "b") + rnorm(1000)
@@ -59,10 +56,10 @@ pq <- file.path(tempdir(), "d.parquet")
 invisible(DBI::dbExecute(con, sprintf("COPY d TO '%s' (FORMAT PARQUET)", pq)))
 
 run <- function(data) {
-    f <- y ~ x + g
-    D <- design_matrix(f, data)
-    fit <- lm_xtx(f, data)
-    list(crossprod = crossprod(D), coef = coef(fit), vcov = vcov(fit))
+    D <- design_matrix(y ~ x + g, data)
+    y <- design_column(D, "y")
+    XtX <- crossprod(D)
+    list(crossprod = XtX, means = colMeans(D), coef = drop(solve(XtX, crossprod(D, y))))
 }
 all.equal(run(d), run(pq))
 run(pq)$coef
@@ -71,8 +68,8 @@ run(pq)$coef
 A DuckDB table takes a connection and the name of the table (or a `sql` query) in place of the file:
 
 ```r
-fit <- lm_xtx(y ~ x + g, con, table = "d")
-all.equal(coef(fit), run(d)$coef)
+D <- design_matrix(y ~ x + g, con, table = "d")
+all.equal(drop(solve(crossprod(D), crossprod(D, "y"))), run(d)$coef)
 ```
 
 #calepin.chunk(echo: false, results: "hide")[
@@ -81,7 +78,7 @@ DBI::dbDisconnect(con)
 ```
 ]
 
-The recipes show more on a database: #link("recipes/algebra.html#duckdb-and-parquet")[designs, algebra and columns], #link("fit/lm_xtx.html#on-a-database")[linear models], #link("fit/glm_xtx.html#on-a-database")[generalized linear models] and #link("recipes/standard_errors.html#on-a-database")[robust standard errors].
+The recipes show more on a database: #link("recipes/algebra.html#duckdb-and-parquet")[designs, algebra and columns] and #link("recipes/standard_errors.html#on-a-database")[robust standard errors].
 
 = Larger data
 
@@ -102,89 +99,60 @@ callr::r(function(pq) {
 }, list(pq))
 ```
 
-A linear model on the 100 million rows is one pass over the file, which keeps only a few sums:
+`crossprod()` on the 100 million rows is one pass over the file, which keeps only a few sums, and so are the least squares coefficients from `X'X` and `X'y`:
 
 ```r
-tic("lm_xtx()")
-fit <- lm_xtx(y ~ x1 + x2 + x3, pq)
+D <- design_matrix(y ~ x1 + x2 + x3, pq)
+tic("crossprod()")
+XtX <- crossprod(D)
+toc()
+
+tic("least squares")
+drop(solve(XtX, crossprod(D, "y")))
 toc()
 ```
 
-With individual and year fixed effects, the fit takes more time and memory, because it estimates one effect per individual: DuckDB groups the 100 million rows by individual into a table of 10 million rows of sums, the effects of the individuals are eliminated from those sums, and the fit makes a second pass over the rows to refine the coefficients from the residuals.
+Sums by group run in DuckDB too, and only the result comes back:
 
 ```r
-tic("lm_xtx(), fixed effects")
-fit_fe <- lm_xtx(y ~ x1 + x2 + x3 | id + year, pq)
+tic("group_sums() by year")
+group_sums(D, "year")
 toc()
-
-coef(fit_fe)
 ```
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
-# peak memory of a fresh R process (R and DuckDB) during each fit, from
-# /proc on Linux: a fit run after another in the same process would reuse
-# memory that the allocator kept, so each runs on its own
-peak <- function(task) callr::r(function(task, pq) {
-    suppressMessages(library(xtx.fit))
+# peak memory of a fresh R process (R and DuckDB) during X'X and X'y, from
+# /proc on Linux: a computation run after another in the same process would
+# reuse memory that the allocator kept
+peak <- callr::r(function(pq) {
+    suppressMessages(library(xtx))
     mb <- function(key) as.numeric(gsub("[^0-9]", "", grep(key, readLines("/proc/self/status"), value = TRUE))) / 1024
     start <- mb("VmRSS")
-    f <- y ~ x1 + x2 + x3
-    sql <- paste0("SELECT * FROM read_parquet('", pq, "')")
-    if (task == "lm") lm_xtx(f, pq)
-    if (task == "fe") lm_xtx(update(f, . ~ . | id + year), pq)
-    if (task == "cap") {
-        con <- DBI::dbConnect(duckdb::duckdb(config = list(memory_limit = "2GB")))
-        lm_xtx(update(f, . ~ . | id + year), con, sql = sql)
-    }
+    D <- design_matrix(y ~ x1 + x2 + x3, pq)
+    solve(crossprod(D), crossprod(D, "y"))
     mb("VmHWM") - start
-}, list(task, pq))
-mem <- list(lm = peak("lm"), fe = peak("fe"), cap = peak("cap"))
+}, list(pq))
 ```
 ]
 
 #calepin.chunk(echo: false, results: "typst")[
 ```r
 gb <- function(mb) if (mb >= 1024) sprintf("%.1f GB", mb / 1024) else sprintf("%s MB", format(round(mb), big.mark = ","))
-cat(sprintf("Run on its own, each fit raised the memory of the R process (R and DuckDB) by %s at its peak for the linear model, and by %s with fixed effects.\n",
-            gb(mem$lm), gb(mem$fe)))
+cat(sprintf("Run on its own, the least squares computation raised the memory of the R process (R and DuckDB) by %s at its peak.\n", gb(peak)))
 ```
 ]
 
-DuckDB may use up to 80% of the RAM by default, and with fixed effects it uses it to group the rows by individual. On a small or busy machine, cap it with `memory_limit` on the connection: DuckDB then spills to a folder in R's temporary directory, which needs free disk space (`temp_directory` chooses another), and the fit takes longer.
+DuckDB may use up to 80% of the RAM by default. On a small or busy machine, cap it with `memory_limit` on a connection of your own, and pass the files as a query: `design_matrix(f, con, sql = "SELECT * FROM read_parquet('big.parquet')")`. DuckDB then spills to a folder in R's temporary directory when it needs to, which needs free disk space (`temp_directory` chooses another).
 
-```r
-con <- DBI::dbConnect(duckdb::duckdb(config = list(memory_limit = "2GB")))
-tic("lm_xtx(), fixed effects, memory_limit = 2GB")
-fit_cap <- lm_xtx(y ~ x1 + x2 + x3 | id + year, con,
-                  sql = paste0("SELECT * FROM read_parquet('", pq, "')"))
-toc()
-DBI::dbDisconnect(con)
-all.equal(coef(fit_cap), coef(fit_fe))
-```
-
-#calepin.chunk(echo: false, results: "typst")[
-```r
-cat(sprintf("With the cap, the fit raised the memory of the R process by %s at its peak.\n", gb(mem$cap)))
-```
-]
-
-When the data fit comfortably in memory, a data frame is faster: an in-memory fit needs room for the data and a few times their size. Out-of-core data are for files larger than memory, or for when memory must stay bounded. The #link("fit/fixed_effects.html#at-scale")[fixed effects benchmark] compares the two at 10 and 50 million rows.
+When the data fit comfortably in memory, a data frame is faster: an in-memory computation needs room for the data and a few times their size. Out-of-core data are for files larger than memory, or for when memory must stay bounded.
 
 = Differences
 
-- `model.frame()` is not available for a remote fit, and `model` is ignored: the data stay in the database (`fit$data$design` is the remote design of the fit).
-- Results with one value per row are tables in the database, not vectors: `fitted()` (`.fitted`, `.resid`), `predict()` (`.fitted`; `se.fit` as a column `.se.fit` with attributes `df` and `residual.scale`; `.nonestim` instead of the attribute `"non-estim"`), and `residuals()`, a remote design.
-- These tables have no row order: rows are matched to the data through its columns, which every table keeps.
-- `compress = "auto"` decides with rules of its own on a database (see #link("architecture.html#compression")[Compression]); the results are the same either way.
-- Variables, responses, `weights`, `offset` and `subset` without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.
+- Results with one value per row, such as `D %*% beta`, are columns in the database, not vectors, until their values are read (see #link("recipes/algebra.html#database-columns")[database columns]). They have no row order: rows are matched to the data through its columns.
+- Compression (`options(xtx.remote_compress = )`) decides with rules of its own on a database (see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- Variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.
 - Missing values follow R: SQL `NULL` is `NA`, and a sum returns `NA` where `sum()` does.
-- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details, and `?xtx.fit::remote_fits` for the fits on remote data.
+- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details.
 
 How the SQL is built, and when the rows are compressed, is in #link("architecture.html#out-of-core-data")[Architecture].
-
-#calepin.chunk(echo: false, results: "hide")[
-```r
-DBI::dbDisconnect(con)
-```
-]
