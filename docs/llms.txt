@@ -18,6 +18,7 @@
 - [Design](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Design.html): def crossprod(self, w: Any = None)
 - [DesignQR](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignQR.html): def coef(self, y: Any)
 - [Groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Groups.html): def matmul(self, values: Any)
+- [RemoteDesign](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html): def crossprod(self, w: Any = None)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html): def designfinite(x: Design)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html): def designgroups(D: Any, key: Any, levels: pd.DataFrame | None = None)
 - [design_matrix](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_matrix.html): def designmatrix( formula: Any, data: Any = None,

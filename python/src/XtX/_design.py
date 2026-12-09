@@ -509,7 +509,8 @@ class Transposed:
 
 
 def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
-                  na_action: str = "drop", ensure_full_rank: bool = True) -> Design:
+                  na_action: str = "drop", ensure_full_rank: bool = True,
+                  table: str | None = None, sql: str | None = None) -> Design:
     """Build a design matrix without forming it.
 
     Parameters
@@ -522,18 +523,50 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         A 2-d numeric array is wrapped as a dense design.
     data
         A pandas or polars data frame, or anything formulaic accepts.
+        Or a DuckDB connection (with `table` or `sql`): the rows then stay
+        in the database and the result is a :class:`RemoteDesign`; see
+        below.
     context
         Extra names for the formula's expressions.
     na_action, ensure_full_rank
         As in ``formulaic.model_matrix()``.
+
+    table, sql
+        With a DuckDB connection as `data`: the name of a table or view, or
+        a ``SELECT`` query, holding the rows (exactly one of the two).
 
     Returns
     -------
     Design
         Its matrix, ``np.asarray(D)``, is identical bit for bit to
         ``formulaic.model_matrix(formula, data).rhs``, with the same column
-        names (``D.columns``).
+        names (``D.columns``).  With a DuckDB connection, a
+        :class:`~XtX._remote.RemoteDesign`: ``crossprod()``, ``D.T @ y`` and
+        column sums, computed by the database (see its documentation for
+        what is supported).
+
+    Examples
+    --------
+    >>> import duckdb, pandas as pd, numpy as np
+    >>> import XtX
+    >>> con = duckdb.connect()
+    >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "f": list("abab")})
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> D = XtX.design_matrix("y ~ x + f", con, table="d")
+    >>> D.columns
+    ['Intercept', 'x', 'f[T.b]']
+    >>> np.allclose(D.crossprod(), XtX.design_matrix("y ~ x + f", d).crossprod())
+    True
     """
+    from ._remote import is_connection
+
+    if is_connection(data):
+        from ._remote import remote_design
+
+        return remote_design(formula, data, table=table, sql=sql, na_action=na_action,
+                             ensure_full_rank=ensure_full_rank)
+    if table is not None or sql is not None:
+        raise ValueError("`table` and `sql` need a DuckDB connection as `data`.")
     if data is None:
         X = np.asarray(formula, dtype=np.float64)
         if X.ndim != 2:
@@ -689,6 +722,12 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
     """
     if stat not in ("sum", "mean"):
         raise ValueError('`stat` must be "sum" or "mean".')
+    from ._remote import RemoteDesign
+
+    if isinstance(x, RemoteDesign):
+        if by is not None and not isinstance(by, str):
+            raise TypeError("For a remote design `by` is a column of the table, or a SQL expression (a string).")
+        return x._statistic(stat, by, w)
     if not isinstance(x, Design):
         x = design_matrix(x)
     wv = _as_weights(w, x.n)

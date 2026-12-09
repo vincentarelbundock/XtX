@@ -15,7 +15,7 @@ options(width = 200)
 
 #title()
 
-This page lists what works on a design matrix `D`. The sections with R and Python code in tabs cover what both packages do: building a design, multiplying it, summarizing it, choosing the number of threads, selecting and scaling rows, the QR decomposition and groupings. The sections after "R only" cover what Python lacks: column selection and arithmetic between designs, fitted models, columns, repeated-row compression and out-of-core data. The last section explains how the two packages differ.
+This page lists what works on a design matrix `D`. The sections with R and Python code in tabs cover what both packages do: building a design, multiplying it, summarizing it, choosing the number of threads, selecting and scaling rows, the QR decomposition and groupings. The sections after "R only" cover what Python lacks: column selection and arithmetic between designs, fitted models, columns, repeated-row compression and most out-of-core features (Python has `crossprod()`, `D.T @ y`, column sums and `design_statistic()` of DuckDB tables). The last section explains how the two packages differ.
 
 None of these operations forms the dense matrix, except `as.matrix()` in R and `np.asarray()` in Python. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("performance.html")[Performance] times them.
 
@@ -334,7 +334,7 @@ See #link("recipes/algebra.html#repeated-rows")[Repeated rows]. Python has no su
 
 == Out of core
 
-Designs can also be built from DuckDB tables or Parquet files, whose rows stay in the database, where products and sums run: see #link("out-of-core.html")[Out-of-core data].
+Designs can also be built from DuckDB tables or Parquet files, whose rows stay in the database, where products and sums run (in Python, DuckDB tables only, for `crossprod()`, `D.T @ y` and sums): see #link("out-of-core.html")[Out-of-core data].
 
 = R and Python
 

@@ -8,6 +8,7 @@ The kernels are the C core of the [R package of the same name](https://vincentar
 
 ```bash
 pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
+pip install duckdb   # optional: designs of rows that stay in a DuckDB table (see below)
 ```
 
 ## Example
@@ -87,6 +88,25 @@ g.T @ XtX.design_groups(D, d["x"] > 1)   # crosstab: a SciPy sparse G1 x G2 matr
 XtX.design_statistic(D, "mean", by=g, w=None)
 ```
 
+## Data in DuckDB
+
+With a DuckDB connection in place of a data frame, the rows stay in the database: `X'X`, `X'y` and column sums are computed there (one `GROUP BY` scan of the table) and only the sums by cell of the factors' levels come back. The SQL is written by the C core, the same generator as the R package's remote designs, and the products are assembled by the same code.
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.register("df", pd.DataFrame({"y": [1.0, 2, 4, 3, 6, 5], "x": [1.0, 2, 3, 5, 1, 2], "g": list("aabbcc"), "w": [1.0, 2, 1, 2, 1, 2]}))
+con.execute("CREATE TABLE d AS SELECT * FROM df")
+R = XtX.design_matrix("y ~ x + g", con, table="d")     # or sql="SELECT ..."
+R.crossprod()            # X'X
+R.T @ "y"                # X'y: a column or a SQL expression of the table (a list: several responses)
+XtX.design_statistic(R, "mean", by="g")   # column means within the values of a column
+R.crossprod("w")         # weights: a column or SQL expression of the table
+```
+
+Supported: `R.crossprod(w)`, `R.T @ y`, `R.sum(weights=)`, `R.mean(weights=)` and `XtX.design_statistic(R, "sum" | "mean", by=<column or SQL expression>, w=)`; factors (text and ENUM columns, `C(column)` of text, boolean and integer columns, with formulaic's levels and contrasts, interactions included) and numeric expressions with `+ - * / **`, `log`, `exp`, `sqrt`, `abs` (also `np.log` ...), `I()` and constants, translated with R's rules at zero and below (`log(0)` is `-Inf`); anything else raises `NotImplementedError`. Rows with a missing value in a variable of the formula are dropped (`na = "omit"`); a missing `y` or weight gives `NaN`. The response of the formula is ignored. A boolean column is read as 0/1, as formulaic does. R only for now: row selection and scaling of a remote design, `D @ B`, the QR, groupings, `design_moments`, `quadratic_diagonal`, columns, the compression of products by distinct rows, Parquet paths and `with_data()`.
+
 ## Promises
 
 1. **Exact.** `np.asarray(D)` is identical, bit for bit, to `formulaic.model_matrix(formula, data).rhs`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same column names and dtypes, for pandas and polars data, any contrasts, and stateful transforms such as `poly()`, `center()` and `bs()`.
@@ -95,7 +115,7 @@ XtX.design_statistic(D, "mean", by=g, w=None)
 
 ## Compared with the R package
 
-The two packages share the C kernels, and give the same results bit for bit at one thread on the shared test cases (`r/inst/golden`). Python lacks what is built on R's model frame and its objects: arithmetic between designs (`D1 - D0`), `within()`, column selection (`D[, j]`), columns (`with()`), designs of fitted models, the compression of a fit by repeated rows (`xtx.dedup`; the grouping of identical rows is in the core, internal in both packages), and out-of-core designs (DuckDB tables and Parquet files). Formulas follow formulaic, not `model.matrix()`, so the same formula need not give the same matrix. A grouping's key is given by its values, not by the name of a variable.
+The two packages share the C kernels, and give the same results bit for bit at one thread on the shared test cases (`r/inst/golden`). Python lacks what is built on R's model frame and its objects: arithmetic between designs (`D1 - D0`), `within()`, column selection (`D[, j]`), columns (`with()`), designs of fitted models, the compression of a fit by repeated rows (`xtx.dedup`; the grouping of identical rows is in the core, internal in both packages), and most of the out-of-core designs (Python has `X'X`, `X'y` and column sums of DuckDB tables, see above; not Parquet paths, row selection, columns or compression). Formulas follow formulaic, not `model.matrix()`, so the same formula need not give the same matrix. A grouping's key is given by its values, not by the name of a variable.
 
 ## Development
 
