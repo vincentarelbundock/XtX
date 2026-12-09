@@ -5,7 +5,7 @@
 # several widths, plus one rank-deficient design. See cell.R for what is
 # measured.
 #
-# Fair: one thread everywhere; xtx's na.omit-copy shortcut off;
+# Fair: one thread everywhere;
 # one fresh R process per method and design; every result checked against
 # lm(). Processes run one at a time on one fast core (this machine is
 # hybrid: cores 0, 2, 4, 6 are fast). Several workers on separate fast cores
@@ -28,6 +28,8 @@ cores=${1:-"0"}
 size=${BENCH_SIZE:-full}
 out=$(mktemp -d)
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+# Modes: OLS_MODES="formula prebuilt" by default; the site shows formula.
+modes=${OLS_MODES:-"formula prebuilt"}
 # Rows: 50,000 by default (OLS_BENCH_N): the slowest implementations take
 # seconds per fit at the widest designs, and each fit is timed several times
 # in a fresh process, so larger data mostly add waiting.
@@ -57,8 +59,10 @@ jobs_file="$out/jobs"
 : > "$jobs_file"
 for d in "${designs[@]}"; do echo "ref $d" >> "$jobs_file"; done
 for d in "${designs[@]}"; do
-  for mi in 1 2 3 4 5 6 7 8; do echo "cell $d formula $mi" >> "$jobs_file"; done
-  for mi in 1 2 3 4 5 6 7; do echo "cell $d prebuilt $mi" >> "$jobs_file"; done
+  for mode in $modes; do
+    if [ "$mode" = formula ]; then k=8; else k=7; fi
+    for mi in $(seq 1 $k); do echo "cell $d $mode $mi" >> "$jobs_file"; done
+  done
 done
 expected=$(grep -c '^cell' "$jobs_file")
 

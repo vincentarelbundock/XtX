@@ -1,20 +1,20 @@
 # Charts of the Python benchmarks (python/run.py), drawn in R like the others:
 # results/python_operations.csv (one step at a time) and
 # results/python_summary.csv (whole tasks). Sourced after chart.R.
-py_packages <- c("NumPy, dense matrix", "SciPy, sparse matrix", "XtX, design matrix")
-py_colours <- setNames(c("#a9a9a9", "#d9d9d9", bench_colours[["XtX"]]), py_packages)
+py_packages <- c("NumPy, dense matrix", "XtX, design matrix")
+py_colours <- setNames(c("#a9a9a9", bench_colours[["XtX"]]), py_packages)
 py_models <- c("Numeric and factors", "Numeric only")
 
-# The commands of each operation: NumPy on formulaic's dense matrix X, SciPy
-# on its sparse matrix Xs, XtX on the design D
+# The commands of each operation: NumPy on formulaic's dense matrix X, XtX on
+# the design D
 py_cmd <- c(
-    "build" = 'model_matrix(f, d)\nmodel_matrix(f, d, output="sparse")\nxtx.design_matrix(f, d)',
-    "X @ b" = "X @ b\nXs @ b\nD @ b",
-    "X.T @ w" = "X.T @ w\nXs.T @ w\nD.T @ w",
-    "mean" = "X.mean(axis=0)\nXs.mean(axis=0)\nD.mean()",
-    "X.T @ X" = "X.T @ X\nXs.T @ Xs\nD.crossprod()",
-    "grouped sum" = 'pd.DataFrame(w[:, None] * X).groupby(g).sum()\nindicator(g).T @ Xs.multiply(w[:, None])\nxtx.design_statistic(D, "sum", by=g, w=w)',
-    "quadratic" = "((X @ V) * X).sum(axis=1)\nXs.multiply(Xs @ V).sum(axis=1)\nxtx.quadratic_diagonal(D, V)")
+    "build" = 'model_matrix(f, d)\nXtX.design_matrix(f, d)',
+    "X @ b" = "X @ b\nD @ b",
+    "X.T @ w" = "X.T @ w\nD.T @ w",
+    "mean" = "X.mean(axis=0)\nD.mean()",
+    "X.T @ X" = "X.T @ X\nD.crossprod()",
+    "grouped sum" = 'pd.DataFrame(w[:, None] * X).groupby(g).sum()\nXtX.design_statistic(D, "sum", by=g, w=w)',
+    "quadratic" = "((X @ V) * X).sum(axis=1)\nXtX.quadratic_diagonal(D, V)")
 
 py_operations_chart <- function() {
     res <- read.csv(file.path(bench_dir, "results", "python_operations.csv"))
@@ -31,22 +31,23 @@ py_operations_chart <- function() {
         scale_x_continuous(expand = expansion(mult = c(0, 0.85)), labels = scales::label_comma()) +
         scale_y_discrete(labels = py_cmd) +
         scale_fill_manual(values = py_colours, breaks = py_packages,
-                          labels = c("NumPy on X, dense", "SciPy on Xs, sparse", "XtX on D, design matrix")) +
+                          labels = c("NumPy on X, dense", "XtX on D, design matrix")) +
         labs(x = "Median time, ms", y = NULL, fill = NULL) +
         bench_theme() +
         theme(legend.position = "bottom", axis.text.y = element_text(size = 9.5))
 }
 
 py_task_cmd <- c(
-    "Predictions on new data" = 'spec.get_model_matrix(d, output="numpy") @ beta\nspec.get_model_matrix(d, output="sparse") @ beta\nxtx.design_matrix(D, d) @ beta',
-    "Standard errors of predictions" = "X = spec.get_model_matrix(d, ...); sqrt(((X @ V) * X).sum(axis=1))\nthe same with Xs, sparse\nsqrt(XtX.quadratic_diagonal(XtX.design_matrix(D, d), V))",
-    "Least squares coefficients" = "X = model_matrix(f, d, ...); solve(X.T @ X, X.T @ y)\nthe same with Xs, sparse\nD = XtX.design_matrix(f, d); solve(D.crossprod(), D.T @ y)")
+    "Predictions on new data" = 'spec.get_model_matrix(d, output="numpy") @ beta\nXtX.design_matrix(D, d) @ beta',
+    "Standard errors of predictions" = "X = spec.get_model_matrix(d, ...); sqrt(((X @ V) * X).sum(axis=1))\nsqrt(XtX.quadratic_diagonal(XtX.design_matrix(D, d), V))",
+    "Least squares coefficients" = "X = model_matrix(f, d, ...); solve(X.T @ X, X.T @ y)\nD = XtX.design_matrix(f, d); solve(D.crossprod(), D.T @ y)")
 
-# `log`: a log scale (the introduction's chart)
-py_task_chart <- function(log = FALSE) {
+# `log`: a log scale; `commands`: the code of each task as the axis labels
+# (the performance page) rather than the task names (the introduction)
+py_task_chart <- function(log = FALSE, commands = !log) {
     s <- read.csv(file.path(bench_dir, "results", "python_summary.csv"), check.names = FALSE)
     stopifnot(identical(s$Task, names(py_task_cmd)))
-    cols <- c("formulaic + NumPy" = py_packages[1], "formulaic sparse + SciPy" = py_packages[2], "XtX" = py_packages[3])
+    cols <- c("formulaic + NumPy" = py_packages[1], "XtX" = py_packages[2])
     long <- do.call(rbind, lapply(names(cols), function(k)
         data.frame(task = s$Task, package = cols[[k]], ms = bench_ms(s[[k]]), label = trimws(s[[k]]))))
     long$task <- factor(long$task, rev(s$Task))
@@ -54,16 +55,16 @@ py_task_chart <- function(log = FALSE) {
     p <- ggplot(long, aes(ms, task, fill = package)) +
         geom_col(position = position_dodge(width = 0.85), width = 0.8) +
         geom_text(aes(label = label), position = position_dodge(width = 0.85), hjust = -0.12, size = 3.4, colour = "grey30") +
-        scale_y_discrete(labels = if (log) waiver() else py_task_cmd) +
+        scale_y_discrete(labels = if (commands) py_task_cmd else waiver()) +
         scale_fill_manual(values = py_colours, breaks = py_packages,
-                          labels = c("formulaic's dense matrix + NumPy", "formulaic's sparse matrix + SciPy", "XtX")) +
+                          labels = c("formulaic's dense matrix + NumPy", "XtX")) +
         labs(x = if (log) "Median time, ms (log scale)" else "Median time, ms", y = NULL, fill = NULL) +
         bench_theme() +
         theme(legend.position = "bottom")
     if (log) {
         p + scale_x_log10(expand = expansion(mult = c(0, 0.25))) + theme(axis.text.y = element_text(family = "sans"))
     } else {
-        p + scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
-            theme(axis.text.y = element_text(size = 9.5))
+        p <- p + scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma())
+        if (commands) p + theme(axis.text.y = element_text(size = 9.5)) else p + theme(axis.text.y = element_text(family = "sans"))
     }
 }

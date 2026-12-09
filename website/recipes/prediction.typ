@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [Prediction])
-#metadata((title: "Prediction")) <website-metadata>
+#set document(title: [Predictions])
+#metadata((title: "Predictions")) <website-metadata>
 
 #import "/benchmarks/bench.typ": bench, bench-table, bench-code
 
@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions, their standard errors, and counterfactual predictions, all without forming the dense matrix.
+A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions and counterfactual predictions, without forming the dense matrix. Their standard errors are in the #link("standard_errors.html#predictions")[Standard errors] recipes.
 
 The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against base R, or against NumPy on the dense matrix in Python. The benchmarks time R on one thread; the Python timings are on the #link("../performance.html")[Performance] page.
 
@@ -124,46 +124,6 @@ np.allclose(fast_predict(D, beta, d), np.asarray(D) @ beta)
 For repeated batches, prepare the specification once and reuse it:
 
 #bench("predict")
-
-= Standard errors
-
-The standard errors of the predictions are the square roots of the diagonal of `X V X'`, where `V` is the variance-covariance matrix of the coefficients.
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-```r
-base_predict_se <- function(fit, newdata) {
-    predict(fit, newdata, se.fit = TRUE)$se.fit
-}
-fast_predict_se <- function(fit, newdata) {
-    D <- design_matrix(fit, newdata = newdata)
-    sqrt(quadratic_diagonal(D, vcov(fit)))
-}
-
-fit <- lm(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
-a <- base_predict_se(fit, d)
-b <- fast_predict_se(fit, d)
-all.equal(a, b, check.attributes = FALSE)
-```
-  ]
-
-  #calepin.elements.tab("Python")[
-```python
-e = d.y.to_numpy() - D @ beta
-sigma2 = e @ e / (D.n - D.p)
-V = sigma2 * np.linalg.inv(D.crossprod())         # vcov of the coefficients
-def fast_predict_se(D, V, newdata):
-    return np.sqrt(XtX.quadratic_diagonal(D.with_data(newdata), V))
-
-X = np.asarray(D)
-np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
-```
-  ]
-]
-
-For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictions and standard errors. The helper computes only the standard errors and reuses a prepared design specification.
-
-#bench("predict_se")
 
 = Counterfactual predictions
 

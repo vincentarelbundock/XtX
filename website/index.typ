@@ -21,11 +21,11 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 
 `XtX` creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a Python package, which share the same C kernels (see #link("operations.html#r-and-python")[R and Python]).
 
-- *Fast.* On a typical model with factors, common tasks run about 1.3 to 17 times faster than in base R, and 2 to 10 times faster in Python than with formulaic's dense or sparse matrices; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is up to 30 percent faster on some of them.
+- *Fast.* On a typical model with factors, common tasks run about 1.7 to 22 times faster than in base R, and 3 to 5 times faster in Python than with formulaic's dense matrix; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is faster on simple products, up to twice as fast.
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python.
 - *In or out of core.* Design matrices can be built lazily from in-memory data frames or, in R, from out-of-core data stored in DuckDB or Parquet.
 
-The next figure shows timings for some common tasks. Note that the x-axis is on a log scale, so small visual differences can be very meaningful in practice.
+The next figure shows timings for some common tasks, with the package defaults. Part of the gain on least squares comes from building the model frame without the copy of the data that `model.frame()` makes when no row is dropped; with missing values, the rows must be subset, and that part of the gain disappears (last task).
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -34,8 +34,8 @@ The next figure shows timings for some common tasks. Note that the x-axis is on 
   results: "render",
   fig-width: "100%",
   fig-device-width: 10,
-  fig-device-height: 4.5,
-  fig-alt-text: "Time for four tasks, base R against XtX, on a log scale.",
+  fig-device-height: 5.2,
+  fig-alt-text: "Time and memory for five tasks, base R against XtX.",
 )[
 ```r
 source(file.path("benchmarks", "chart.R"))
@@ -61,10 +61,10 @@ ggplot(long, aes(value, task, fill = package)) +
     geom_text(aes(label = label), position = position_dodge(width = 0.8),
               hjust = -0.1, size = 3.5) +
     facet_wrap(~ metric, scales = "free_x") +
-    scale_x_log10(expand = expansion(mult = c(0, 0.25))) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
     scale_fill_manual(values = bench_colours) +
     guides(fill = guide_legend(reverse = TRUE)) +
-    labs(x = "Log scale", y = NULL, fill = NULL) +
+    labs(x = NULL, y = NULL, fill = NULL) +
     bench_theme() +
     theme(legend.position = "bottom", axis.text.y = element_text(colour = "grey20"))
 ```
@@ -78,12 +78,12 @@ ggplot(long, aes(value, task, fill = package)) +
   fig-width: "100%",
   fig-device-width: 10,
   fig-device-height: 4,
-  fig-alt-text: "Time for three tasks in Python: formulaic's dense matrix with NumPy, its sparse matrix with SciPy, and XtX, on a log scale.",
+  fig-alt-text: "Time for three tasks in Python: formulaic's dense matrix with NumPy, and XtX.",
 )[
 ```r
 source(file.path("benchmarks", "chart.R"))
 source(file.path("benchmarks", "python_chart.R"))
-py_task_chart(log = TRUE)
+py_task_chart(commands = FALSE)
 ```
 ]
   ]
@@ -135,8 +135,8 @@ se <- sqrt(quadratic_diagonal(D, V))          # diag(X V X'): standard errors
 S <- design_statistic(e * D, "sum", by = cl)  # cluster sums for robust variances
 D_new <- design_matrix(fit, newdata)          # a fitted model's columns on new data
 
-identical(as.matrix(D), X)                    # bit for bit
-all.equal(crossprod(D), crossprod(X))         # up to rounding
+c(matrix = identical(as.matrix(D), X),          # bit for bit
+  crossprod = all.equal(crossprod(D), crossprod(X)))  # up to rounding
 ```
   ]
 

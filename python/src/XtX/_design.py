@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -88,6 +89,8 @@ class Design:
     """
 
     __array_priority__ = 100
+    # numpy defers `x * D` (x a numpy scalar or array) to D.__rmul__
+    __array_ufunc__ = None
 
     def __init__(self, structure: F.Structure | None = None, dense: np.ndarray | None = None,
                  names: list[str] | None = None, spec: Any = None, index: Any = None,
@@ -108,6 +111,7 @@ class Design:
             self.model_spec = spec
             self.index = index
         self._cache: dict[str, Any] = {}
+        self._scale: np.ndarray | None = None  # one factor per row, or None for 1
 
     # ------------------------------------------------------------------
     # The structure
@@ -145,6 +149,8 @@ class Design:
         regrouping the products could overflow (the products then go
         through blocks of the dense matrix, with the same results as numpy
         on the dense matrix)."""
+        if self._scale is not None:
+            return self._unscaled().structured
         if self._structure is None:
             return False
         ok = self._cache.get("struct_ok")
@@ -154,6 +160,8 @@ class Design:
         return ok
 
     def _fill_rows(self, i0: int, i1: int) -> np.ndarray:
+        if self._scale is not None:
+            return self._scale[i0:i1, None] * self._unscaled()._fill_rows(i0, i1)
         if self._dense is not None:
             return self._dense[i0:i1]
         if i0 == 0 and i1 == self.n:
@@ -176,6 +184,8 @@ class Design:
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64)."""
+        if self._scale is not None:
+            return self._scale[:, None] * self._unscaled().to_numpy()
         if self._dense is not None:
             return np.array(self._dense, dtype=np.float64)
         return self._fill_rows(0, self.n)
@@ -196,6 +206,8 @@ class Design:
         """
         from formulaic import ModelMatrix
 
+        if self._scale is not None:
+            raise ValueError("a scaled design is not a formulaic model matrix; use `np.asarray(D)`.")
         spec = self.model_spec
         if output is None:
             output = spec.output if spec is not None and spec.output in _OUTPUTS else "pandas"
@@ -248,6 +260,7 @@ class Design:
 
     def __repr__(self) -> str:
         kind = "structured" if self._structure is not None else "dense"
+        kind += ", scaled" if self._scale is not None else ""
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
         return f"<XtX.Design: {self.n} x {self.p} ({kind}): {cols}>"
 
@@ -257,6 +270,9 @@ class Design:
 
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
+        if self._scale is not None:
+            out = self._unscaled() @ B
+            return self._scale * out if out.ndim == 1 else self._scale[:, None] * out
         b = np.asarray(B, dtype=np.float64)
         vec = b.ndim == 1
         if vec:
@@ -286,6 +302,8 @@ class Design:
     def crossprod(self, w: Any = None) -> np.ndarray:
         """X' diag(w) X (p x p); w optional weights, one per row."""
         w = _as_weights(w, self.n)
+        if self._scale is not None:
+            return self._unscaled().crossprod(self._scale**2 * (1.0 if w is None else w))
         if self.structured and (w is None or _core.all_finite(w)):
             return _ops.gram(self, w)
         G = np.zeros((self.p, self.p))
@@ -298,6 +316,8 @@ class Design:
         if axis == 1:
             return self @ np.ones(self.p)
         w = _as_weights(weights, self.n)
+        if self._scale is not None:
+            return self._unscaled().sum(weights=self._scale * (1.0 if w is None else w))
         if w is None:
             if self.structured:
                 return _ops.xty(self, None)[:, 0]
@@ -321,6 +341,100 @@ class Design:
         transforms such as ``poly()`` or ``center()`` are those of the
         original data)."""
         return design_matrix(self, data, context=context)
+
+    # ------------------------------------------------------------------
+    # Rows: selection and scaling (R: `D[i, ]` and `s * D`)
+    # ------------------------------------------------------------------
+
+    def _unscaled(self) -> "Design":
+        """The same design without its row scale (sharing the structure and
+        the caches, which do not depend on the scale)."""
+        out = object.__new__(Design)
+        out.__dict__.update(self.__dict__)
+        out._scale = None
+        return out
+
+    def __getitem__(self, i: Any) -> "Design":
+        """Select rows, as numpy does: ``D[i]`` is the design of the rows
+        ``i`` of the matrix, and ``np.asarray(D[i])`` equals ``np.asarray(D)[i]``
+        exactly. ``i`` is a slice, an integer, or an array or list of integers
+        (0-based, negative ones counting from the end, repeats allowed) or of
+        booleans (one per row). The result always has two dimensions (a single
+        integer gives a one-row design, as ``D[[i]]``). The columns are those
+        of ``D``; the variables are subset, never the dense matrix. A row scale
+        is kept for the selected rows. R's ``D[i, ]`` is the same with 1-based
+        positions, where negative ones drop rows.
+        """
+        if isinstance(i, tuple):
+            if len(i) == 2 and isinstance(i[1], slice) and i[1] == slice(None):
+                i = i[0]
+            else:
+                raise TypeError("Select rows with `D[i]`; columns cannot be selected.")
+        if isinstance(i, list) or hasattr(i, "to_numpy"):
+            i = np.asarray(i.to_numpy() if hasattr(i, "to_numpy") else i)
+            if i.size == 0:
+                i = i.astype(np.intp)
+        rows = np.arange(self.n)[i]
+        rows = np.ascontiguousarray(np.atleast_1d(rows), dtype=np.intp)
+        out = self._rows(rows)
+        if self._scale is not None:
+            out._scale = np.ascontiguousarray(self._scale[rows])
+        return out
+
+    def _rows(self, rows: np.ndarray) -> "Design":
+        """The unscaled design of the rows ``rows`` (valid positions)."""
+        base = self._unscaled()
+        index = base.index
+        if index is not None and hasattr(index, "take"):
+            index = index.take(rows)
+        elif index is not None:
+            index = None
+        if base._structure is None:
+            return Design(dense=np.asfortranarray(base._dense[rows]), names=base.columns, spec=base.model_spec,
+                          index=index, dtypes=base._dtypes, backend=base._backend)
+        S = base._structure
+        terms = []
+        for t in S.terms:
+            comps = []
+            for c in t.components:
+                if c.kind == "f":
+                    comps.append(replace(c, codes=np.ascontiguousarray(c.codes[rows])))
+                else:
+                    comps.append(replace(c, values=np.asfortranarray(c.values[rows])))
+            terms.append(replace(t, components=comps))
+        return Design(structure=replace(S, terms=terms, n=len(rows), index=index))
+
+    def _scaled(self, s: Any) -> "Design":
+        a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s)
+        if a.dtype.kind not in "biuf" or a.ndim > 1 or a.size not in (1, self.n):
+            raise ValueError(f"A design can only be scaled by a number or a numeric vector of length {self.n} "
+                             "(one value per row).")
+        a = a.astype(np.float64).reshape(-1)
+        if a.size == 1:
+            a = np.full(self.n, a[0])
+        out = self._unscaled()
+        out._scale = np.ascontiguousarray(a if self._scale is None else self._scale * a)
+        return out
+
+    def __mul__(self, s: Any) -> "Design":
+        """``D * s`` (and ``s * D``): scale row i by ``s[i]``, ``s`` a number
+        or one value per row. Every product (``D @ B``, ``D.T @ Y``,
+        ``crossprod``, sums, ...) is that of the scaled matrix, computed
+        without forming it; scales multiply, and survive ``D[i]``."""
+        return self._scaled(s)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, s: Any) -> "Design":
+        """``D / s``: scale row i by ``1 / s[i]``."""
+        a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s, dtype=np.float64)
+        return self._scaled(1.0 / a)
+
+    def __neg__(self) -> "Design":
+        return self._scaled(-1.0)
+
+    def __pos__(self) -> "Design":
+        return self
 
 
 class Transposed:
@@ -346,6 +460,9 @@ class Transposed:
         if isinstance(Y, Design):
             Y = Y.to_numpy()
         y, vec = _as_float_matrix(Y, D.n, "Y")
+        if D._scale is not None:
+            out = D._unscaled().T @ np.asfortranarray(D._scale[:, None] * y)
+            return out[:, 0] if vec else out
         if D.structured and _core.all_finite(y):
             out = _ops.xty(D, y)
         else:
@@ -450,6 +567,8 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
         raise ValueError(f"`V` must be {x.p} x {x.p}.")
     if not np.all(np.isfinite(V)):
         raise ValueError("`V` must be finite.")
+    if x._scale is not None:
+        return x._scale**2 * quadratic_diagonal(x._unscaled(), V)
     if x.structured:
         out = _ops.quad(x, V)
         if out is not None:
@@ -473,6 +592,21 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     if zc.shape[1] != 1:
         raise ValueError("`z` must be one column.")
     w = _as_weights(w, x.n)
+    if x._scale is not None:
+        # X'WX and X'Wz of the scaled matrix: weights s^2 w, and z scaled by 1/s
+        # is avoided (s may be 0) by using X'(s w z) directly
+        sw = x._scale**2 * (1.0 if w is None else w)
+        out = {"xtx": x._unscaled().crossprod(sw),
+               "xty": x._unscaled().T @ (x._scale * (1.0 if w is None else w) * zc[:, 0]),
+               "yty": float(np.sum((1.0 if w is None else w) * zc[:, 0] ** 2))}
+        if centered:
+            zz = zc[:, 0]
+            if w is None:
+                out["tss"] = float(np.sum((zz - zz.mean()) ** 2))
+            else:
+                zbar = np.sum(w * zz) / np.sum(w)
+                out["tss"] = float(np.sum(w * (zz - zbar) ** 2))
+        return out
     if x.structured and _core.all_finite(zc) and (w is None or _core.all_finite(w)):
         G = _ops.gram(x, w, zc)
     else:
@@ -532,6 +666,10 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
         raise ValueError("`by` has missing values.")
     G = len(uniques)
     codes = np.ascontiguousarray(codes.astype(np.int32) + 1)
+    wtot = wv  # the weights of the means; the sums also carry the row scale
+    if x._scale is not None:
+        wv = x._scale * (1.0 if wv is None else wv)
+        x = x._unscaled()
     if x.structured and (wv is None or _core.all_finite(wv)):
         S = _ops.gsum(x, codes, G, wv)
     else:
@@ -540,7 +678,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
             Xw = X if wv is None else X * wv[i0:i1, None]
             np.add.at(S, codes[i0:i1] - 1, Xw)
     if stat == "mean":
-        tot = np.bincount(codes - 1, weights=wv, minlength=G)
+        tot = np.bincount(codes - 1, weights=wtot, minlength=G)
         with np.errstate(invalid="ignore", divide="ignore"):
             S = S / tot[:, None]
     return pd.DataFrame(S, columns=x.columns, index=pd.Index(uniques, name="by"))
@@ -554,6 +692,9 @@ def design_finite(x: Design) -> bool:
         return bool(np.all(np.isfinite(np.asarray(x, dtype=np.float64))))
     if x.n == 0 or x.p == 0:
         return True
+    if x._scale is not None:
+        # exact: the scaled entries, a block of rows at a time
+        return all(bool(np.all(np.isfinite(X))) for _, _, X in _ops.dense_chunks(x))
     if x.structured:
         return True
     if x._structure is not None:

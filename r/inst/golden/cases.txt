@@ -1,0 +1,9 @@
+numerics	y ~ x + z
+numerics_nocpt	y ~ 0 + x + z
+factor	y ~ f + x
+factor_nocpt	y ~ 0 + f + x
+two_factors	y ~ f + g + x
+factor_x_num	y ~ f * x
+num_x_num	y ~ x * z
+factor_x_fac	y ~ f * g
+mixed	y ~ f * x + g + z

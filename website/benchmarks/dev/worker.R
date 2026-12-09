@@ -21,7 +21,7 @@ fixest_limit <- as.numeric(args[9])
 
 .libPaths(c(lib, .libPaths()))
 suppressPackageStartupMessages({
-    library(xtx, lib.loc = lib)
+    library(XtX, lib.loc = lib)
     library(fixest)
 })
 options(xtx.threads = threads)

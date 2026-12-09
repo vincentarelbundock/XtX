@@ -10,12 +10,11 @@
 
 #title()
 
-`XtX` is fastest where a model matrix wastes the most: on factors, whose dummy columns are mostly zeros. It is also often faster on numeric data, but by less, and NumPy wins some simple products there. This page explains why, then times each operation and a few complete tasks against base R in R, and against NumPy, SciPy and formulaic in Python.
+`XtX` is fastest where a model matrix wastes the most: on factors, whose dummy columns are mostly zeros. It is also often faster on numeric data, but by less, and NumPy wins some simple products there. This page explains why, then times each operation and a few complete tasks against base R in R, and against NumPy and formulaic in Python.
 
 Where the speed comes from:
 
 - *Factor dummies.* A design with factors is mostly zeros and repeated dummy values. `XtX` keeps each factor as integer codes and works from small tables with one entry per level, so it never touches the zeros. NumPy and base R run dense matrix products over every zero.
-- *Against sparse matrices.* Sparse storage skips the zeros but still visits every nonzero dummy entry. `XtX`'s per-level tables do less work for cross-products, grouped sums, column means and quadratic forms. SciPy keeps up on simple products like `X b`, where there is nothing to share across levels.
 - *A cheaper method for the quadratic form.* The usual code, `((X @ V) * X).sum(1)` in NumPy or `rowSums((X %*% V) * X)` in R, does a full matrix product. `XtX` does half the work by using only one triangle of `V`, which is symmetric. That isn't quite a fair comparison, because users could do the same through a triangular product (SciPy's in Python), and then NumPy would be a bit faster on purely numeric data.
 - *Grouped sums.* `XtX` adds rows straight into their groups, instead of building the dense matrix and grouping it afterwards.
 - *Building the design.* `XtX` stores factor codes and the numeric columns, not the full matrix, so it has much less to write.
@@ -73,7 +72,7 @@ crossprod(D)                     # timed: XtX on the design matrix
 ```
 #calepin.setup(fenced-chunks: true)
 
-In R, `XtX` is compared with base R; in Python, with NumPy on formulaic's dense matrix and with SciPy on formulaic's sparse matrix. *Operations* times each step on its own, and *Tasks* times whole tasks, from the data to the result. In R, `XtX` is also compared with #link("https://sebkrantz.github.io/collapse/")[`collapse`] on column and grouped statistics. In every chart, a label gives the commands that are timed: the other packages', then the one of `XtX`.
+In R, `XtX` is compared with base R; in Python, with NumPy on formulaic's dense matrix. *Operations* times each step on its own, and *Tasks* times whole tasks, from the data to the result. In R, `XtX` is also compared with #link("https://sebkrantz.github.io/collapse/")[`collapse`] on column and grouped statistics. In every chart, a label gives the commands that are timed: the other packages', then the one of `XtX`.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -166,13 +165,13 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 ```
 ]
 
-On the model with factors, `XtX` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 1.5 to 2 on the simple products, 4 to 6 on the column means and grouped sums, and 11 on `quadratic_diagonal()`. Creating the design takes about half the time of `model.matrix()`. The design does not hold the dense matrix, but building it with `as.matrix()` is also faster than `model.matrix()` (see #link("#threads")[Threads]).
+On the model with factors, `XtX` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 1.7 on `crossprod(D)`, 2.4 to 3.2 on the other products, 3 on the column means and grouped sums, and 10 on `quadratic_diagonal()`. Creating the design takes about a tenth of the time of `model.matrix()`: it never fills the dense matrix, and it builds the model frame without the copy of the data that `na.omit()` makes when no row has a missing value. The design does not hold the dense matrix, but building it with `as.matrix()` is also faster than `model.matrix()` (see #link("#threads")[Threads]).
 
-On the numeric model there are no zeros to skip. Creating the design, scan included, takes about three quarters of the time of `model.matrix()`. `XtX` is about 1.3 to 1.5 times faster than base R on the products, about three times faster on `quadratic_diagonal()`, which takes a triangular matrix product (half the work of `X %*% V`), and faster on the other operations. On `%*%` and `crossprod(D, w)`, part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `XtX` checks a design once, when it builds it. Products of dense blocks, in base R and in `XtX`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `XtX` adds in double precision.
+On the numeric model there are no zeros to skip. Creating the design, scan included, takes about a sixth of the time of `model.matrix()`, mostly because it skips that copy. `XtX` is about 1.8 times faster than base R on `%*%`, 1.2 times on `crossprod(D, w)` and about as fast on `crossprod(D)`; it is about three times faster on `quadratic_diagonal()`, which takes a triangular matrix product (half the work of `X %*% V`), 1.5 times on the column means and 5 times on the grouped sums. On `%*%` and `crossprod(D, w)`, part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `XtX` checks a design once, when it builds it. Products of dense blocks, in base R and in `XtX`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `XtX` adds in double precision.
   ]
 
   #calepin.elements.tab("Python")[
-The first row times building the matrix; the other rows time each operation on prebuilt matrices: `X`, formulaic's dense matrix as a NumPy array, `Xs`, its sparse matrix (SciPy, compressed columns), and `D`, the design. For `XtX`, the bar is the first call on a new design, with the time of a repeated call in parentheses. The numeric model has no sparse matrix: it has no zeros. Shorter bars are better.
+The first row times building the matrix; the other rows time each operation on prebuilt matrices: `X`, formulaic's dense matrix as a NumPy array, and `D`, the design. For `XtX`, the bar is the first call on a new design, with the time of a repeated call in parentheses. Shorter bars are better.
 
 #calepin.chunk(
   echo: false,
@@ -180,16 +179,16 @@ The first row times building the matrix; the other rows time each operation on p
   fig-width: "100%",
   fig-device-width: 12,
   fig-device-height: 9,
-  fig-alt-text: "Bar charts of the median time of building the matrix and of six operations on prebuilt matrices, NumPy on formulaic's dense matrix, SciPy on its sparse matrix and XtX on the design matrix, for the model with factors and the numeric model.",
+  fig-alt-text: "Bar charts of the median time of building the matrix and of six operations on prebuilt matrices, NumPy on formulaic's dense matrix and XtX on the design matrix, for the model with factors and the numeric model.",
 )[
 ```r
 py_operations_chart()
 ```
 ]
 
-On the model with factors, `XtX` builds the design about 2.3 times faster than formulaic builds its dense matrix, and 5 times faster than its sparse matrix. Against NumPy on the dense matrix, it is about even on `X b` and `X' w`, somewhat faster on the column means and `X'X`, and 4 to 8 times faster on the grouped sums and the quadratic form. The sparse matrix skips the zeros too: `XtX` is about 3 to 16 times faster than SciPy on the column means, `X'X`, the grouped sums and the quadratic form, which it computes from tables of the factor levels, about even on `X' w`, and slower on `X b`, where SciPy's product over the non-zero entries has nothing to factorize.
+On the model with factors, `XtX` builds the design about 1.8 times faster than formulaic builds its dense matrix. Against NumPy on the dense matrix, it is about even on `X' w`, somewhat faster on `X b` and `X'X`, twice as fast on the column means, and 5 to 7 times faster on the quadratic form and the grouped sums.
 
-On the numeric model there are no zeros to skip. `XtX` evaluates the variables with formulaic's own code, so building the design takes as long as building the dense matrix. NumPy runs each product as one call to OpenBLAS on the whole matrix; `XtX` goes through blocks of rows, and is about 20 to 30 percent slower on `X b`, `X' w` and `X'X`, and about as fast on the column means. It is faster on the quadratic form, by a factor of about 2.8, because a triangular matrix product does half the work of `X @ V`, and about 4 times faster on grouped sums than pandas.
+On the numeric model there are no zeros to skip. `XtX` evaluates the variables with formulaic's own code, so building the design takes as long as building the dense matrix. NumPy runs each product as one call to OpenBLAS on the whole matrix; `XtX` goes through blocks of rows, and is slower: by about 20 percent on the column means, 35 to 40 percent on `X b` and `X'X`, and twice as slow on `X' w`. It is faster on the quadratic form, by a factor of about 1.7, because a triangular matrix product does half the work of `X @ V`, and about 5 times faster on grouped sums than pandas.
   ]
 ]
 
@@ -248,7 +247,7 @@ ggplot(long, aes(value, task, fill = package)) +
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `XtX` is about 17 times faster on predictions, 8 times on their standard errors and 1.3 times on least squares. It builds the sparse matrix about 1.5 times faster than `Matrix::sparse.model.matrix()`. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
+From top to bottom: predictions on new data, their standard errors, a sparse model matrix, least squares coefficients, and least squares coefficients with 5% of the rows missing a value. `XtX` is about 22 times faster on predictions, 10 times on their standard errors, and 4 times on least squares; with missing values, the rows must be subset and the gain falls to 1.7 times. It builds the sparse matrix about 2.6 times faster than `Matrix::sparse.model.matrix()`. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
   ]
 
   #calepin.elements.tab("Python")[
@@ -267,14 +266,14 @@ D = XtX.design_matrix(f, d)               # XtX: the same
   fig-width: "100%",
   fig-device-width: 12,
   fig-device-height: 4.5,
-  fig-alt-text: "Bar chart of the median time of three whole tasks in Python: predictions on new data, their standard errors and least squares coefficients, with formulaic's dense matrix and NumPy, its sparse matrix and SciPy, and xtx.",
+  fig-alt-text: "Bar chart of the median time of three whole tasks in Python: predictions on new data, their standard errors and least squares coefficients, with formulaic's dense matrix and NumPy, and with XtX.",
 )[
 ```r
 py_task_chart()
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `XtX` is about 2 to 5 times faster than the dense matrix with NumPy, and about 6 to 10 times faster than the sparse matrix with SciPy. There is no sparse model matrix task in Python. `D.to_formulaic("sparse")` builds the sparse matrix one column at a time, without the dense one, in about half the time of formulaic's sparse output on this model. The memory allocated is not measured.
+From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `XtX` is about 3 to 5 times faster than the dense matrix with NumPy. The memory allocated is not measured.
   ]
 ]
 
@@ -302,7 +301,7 @@ time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
 ```
 ]
 
-`collapse` is faster on all four statistics, on both models: by about 10 to 50 percent on the column sums and means, and up to 70 percent on the first grouped call of `XtX`, which then reuses what it learned about the groups. With 28 columns, the dummy columns of the model with factors leave few zeros for `XtX` to skip, while `collapse` reads the prebuilt matrix in one pass.
+On the model with factors, `XtX` is about 1.5 times faster than `collapse` on the column sums and means, about as fast on the first grouped call, and about 20 percent faster on repeated grouped calls, which reuse what `XtX` learned about the groups. On the numeric model, where there are no zeros to skip, `collapse` is about 20 to 30 percent faster on the column sums and means, and `XtX` about as fast or a little faster on the grouped statistics.
 
 = Threads
 
@@ -334,7 +333,7 @@ The Python benchmarks ran on this one:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
-Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,000 rows, the model with factors (`fo`), its prebuilt dense and design matrices (`X`, `DX`), and the checks for exact (`same()`) and approximate (`close()`) results. Everything runs on one thread, `XtX` and the BLAS. `setup.R` also sets `options(xtx.skip_na_copy = FALSE, xtx.dedup = FALSE)`, so that `XtX` builds the model frame exactly as `model.matrix()` does and computes every row, and defines `first_call()`, which times an operation on a freshly built design (its first call) and then again on the same design (a repeated call). `run.R` saves the time and the memory allocated of each benchmark (`bench::mark()`'s `median` and `mem_alloc`, the memory allocated by R, which needs an R build with `capabilities("profmem")`) in CSV files that the charts above read (the charts show the time). `make bench` runs them all; the scripts are read from #link("https://github.com/vincentarelbundock/XtX/tree/main/website/benchmarks")[`website/benchmarks`] when the site is built.
+Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,000 rows, the model with factors (`fo`), its prebuilt dense and design matrices (`X`, `DX`), and the checks for exact (`same()`) and approximate (`close()`) results. Everything runs on one thread, `XtX` and the BLAS. `setup.R` also sets `options(xtx.dedup = FALSE)`, so that `XtX` computes every row rather than once per distinct row, and defines `first_call()`, which times an operation on a freshly built design (its first call) and then again on the same design (a repeated call). `run.R` saves the time and the memory allocated of each benchmark (`bench::mark()`'s `median` and `mem_alloc`, the memory allocated by R, which needs an R build with `capabilities("profmem")`) in CSV files that the charts above read (the charts show the time). `make bench` runs them all; the scripts are read from #link("https://github.com/vincentarelbundock/XtX/tree/main/website/benchmarks")[`website/benchmarks`] when the site is built.
 
 `setup.R`:
 
@@ -386,7 +385,7 @@ Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,0
   ]
 
   #calepin.elements.tab("Python")[
-Each Python benchmark runs in a fresh process on top of `setup.py`, shown first: the same data and model, formulaic's dense and sparse matrices and the design prebuilt (`X`, `Xs`, `DX`), `first_call()`, which times an operation on a freshly built design and again on the same design, and a check that every result agrees with the dense computation. `XtX`, NumPy and SciPy run on one thread (`XtX.threads(1)`, and `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` set by `run.py`). `run.py` saves the median times in CSV files that the charts above read; `make bench-py` runs them all. The scripts are in #link("https://github.com/vincentarelbundock/XtX/tree/main/website/benchmarks/python")[`website/benchmarks/python`].
+Each Python benchmark runs in a fresh process on top of `setup.py`, shown first: the same data and model, formulaic's dense matrix and the design prebuilt (`X`, `DX`), `first_call()`, which times an operation on a freshly built design and again on the same design, and a check that every result agrees with the dense computation. `XtX` and NumPy run on one thread (`XtX.threads(1)`, and `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` set by `run.py`). `run.py` saves the median times in CSV files that the charts above read; `make bench-py` runs them all. The scripts are in #link("https://github.com/vincentarelbundock/XtX/tree/main/website/benchmarks/python")[`website/benchmarks/python`].
 
 #bench-code-py("setup")
 
