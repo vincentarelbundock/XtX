@@ -266,6 +266,11 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     got2 <- DBI::dbGetQuery(r2$con, sprintf("SELECT %s AS id, %s AS a, %s AS b FROM (%s) AS s WHERE %s ORDER BY 1", r2$sql$id,
                                             r2$sql$x[1L], r2$sql$x[2L], r2$select, r2$filter))
     expect_equal(unname(as.matrix(got2[-1L])), unname(Xm[, c(4L, 2L)]), tolerance = 1e-14)
+    ## Repeated remote columns retain the requested order.
+    r3 <- design_relation(Dr, list(x = design_columns(Dr, c(4L, 4L, 2L)), id = design_key(Dr, "id")))
+    got3 <- DBI::dbGetQuery(r3$con, sprintf("SELECT %s AS id, %s AS a, %s AS b, %s AS c FROM (%s) AS s WHERE %s ORDER BY 1",
+                                            r3$sql$id, r3$sql$x[1L], r3$sql$x[2L], r3$sql$x[3L], r3$select, r3$filter))
+    expect_equal(unname(as.matrix(got3[-1L])), unname(Xm[, c(4L, 4L, 2L)]), tolerance = 1e-14)
     ## the SQL of the columns of numeric variables: the variable itself (as
     ## products with unit vectors, every variable times a constant)
     Dn <- design_matrix(y ~ x + z, con, table = "dc")

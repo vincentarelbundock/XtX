@@ -16,7 +16,7 @@ bad$l[4:5] <- NA
 Db <- design_matrix(D, bad)
 for (x in list(D, Db, Db[integer(), ], -Db, d$x * D - Db)) {
     X <- as.matrix(x)
-    for (j in list(integer(), c(1L, 1L), rev(seq_len(ncol(x))))) {
+    for (j in list(integer(), c(1L, 1L), seq_len(ncol(x)), rev(seq_len(ncol(x))))) {
         expect_true(strict_identical(design_columns(x, j), X[, j, drop = FALSE]))
     }
 }

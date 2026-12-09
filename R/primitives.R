@@ -1090,10 +1090,21 @@ xtx_p_mult <- function(x, B, select = FALSE) {
 ## the time of the grouped sums of ten numeric columns over 1e6 rows in
 ## DuckDB), and NaN at the rows where another variable is infinite.
 xtx_p_columns <- function(x, cols) {
-    if (inherits(x, "xtx_remote"))
-        return(xtx_p_mult(x, diag(1, ncol(x))[, cols, drop = FALSE], select = TRUE))
-    if (identical(cols, seq_len(ncol(x))) || identical(x$path, "dense"))
+    if (inherits(x, "xtx_remote")) {
+        ## Build the selector directly, keeping order and repeated columns.
+        B <- matrix(0, nrow = ncol(x), ncol = length(cols))
+        if (length(cols)) B[cbind(cols, seq_along(cols))] <- 1
+        return(xtx_p_mult(x, B, select = TRUE))
+    }
+    if (identical(x$path, "dense"))
         return(as.matrix(x)[, cols, drop = FALSE])
+    if (identical(cols, seq_len(ncol(x)))) {
+        out <- as.matrix(x)
+        if (xtx_is_comb(x)) return(out[, cols, drop = FALSE])
+        attr(out, "assign") <- NULL
+        attr(out, "contrasts") <- NULL
+        return(out)
+    }
     if (xtx_is_comb(x)) {
         out <- xtx_p_columns(x$design, cols)
         dn <- dimnames(out)
