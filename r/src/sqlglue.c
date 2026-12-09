@@ -1,0 +1,288 @@
+/*
+ *  xtx: R entry points of the SQL generator of the C core (core/sql.c).
+ *
+ *  The description of a design arrives as plain vectors (see xtx_sql_args() in R/remote_generate.R), the
+ *  generator is built and used inside one call, and its memory is freed before any R object is made (so
+ *  that an R error cannot leak it).  Statements are the generator's, character for character.
+ *
+ *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
+ */
+
+#include <stdlib.h>
+#include <string.h>
+#include <R.h>
+#include <Rinternals.h>
+#include "xtx.h"
+
+static void kw_finalize(SEXP p)
+{
+    xtx_sql_kw *kw = (xtx_sql_kw *) R_ExternalPtrAddr(p);
+    if (kw) xtx_sql_kw_free(kw);
+    R_ClearExternalPtr(p);
+}
+
+/* A set of keywords (character vector) as an external pointer. */
+SEXP xtx_c_sql_kw(SEXP words)
+{
+    int n = LENGTH(words), i;
+    const char **w = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
+    xtx_sql_kw *kw;
+    SEXP p;
+    for (i = 0; i < n; i++) w[i] = CHAR(STRING_ELT(words, i));
+    kw = xtx_sql_kw_new(n, w);
+    if (!kw) Rf_error("out of memory");
+    p = PROTECT(R_MakeExternalPtr(kw, R_NilValue, R_NilValue));
+    R_RegisterCFinalizerEx(p, kw_finalize, TRUE);
+    UNPROTECT(1);
+    return p;
+}
+
+static const xtx_sql_kw *get_kw(SEXP p)
+{
+    if (p == R_NilValue) return NULL;
+    if (TYPEOF(p) != EXTPTRSXP) Rf_error("invalid set of keywords");
+    return (const xtx_sql_kw *) R_ExternalPtrAddr(p);
+}
+
+static const char *cstr(SEXP x, int i) { return CHAR(STRING_ELT(x, i)); }
+
+SEXP xtx_c_sql_quote(SEXP kwp, SEXP x)
+{
+    const xtx_sql_kw *kw = get_kw(kwp);
+    int n = LENGTH(x), i;
+    SEXP out = PROTECT(allocVector(STRSXP, n));
+    for (i = 0; i < n; i++) {
+	char *q = xtx_sql_quote(kw, cstr(x, i));
+	if (!q) Rf_error("out of memory");
+	SET_STRING_ELT(out, i, mkChar(q));
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP xtx_c_sql_key1(SEXP kwp, SEXP kind, SEXP col, SEXP coltype)
+{
+    xtx_sql *g = xtx_sql_new(get_kw(kwp), "", "", 0);
+    char *k = NULL;
+    if (g && xtx_sql_add_var(g, asInteger(kind), cstr(col, 0), asInteger(coltype), 0, 0, NULL)) k = xtx_sql_key(g, 1);
+    xtx_sql_free(g);
+    if (!k) Rf_error("out of memory");
+    return ScalarString(mkChar(k));
+}
+
+SEXP xtx_c_sql_vnames(SEXP j, SEXP k, SEXP u)
+{
+    int n = LENGTH(j), i;
+    SEXP out = PROTECT(allocVector(STRSXP, n));
+    for (i = 0; i < n; i++) {
+	char *s = xtx_sql_vname(INTEGER(j)[i], INTEGER(k)[i], INTEGER(u)[i]);
+	if (!s) Rf_error("out of memory");
+	SET_STRING_ELT(out, i, mkChar(s));
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP xtx_c_sql_missing(SEXP e)
+{
+    int n = LENGTH(e), i;
+    SEXP out = PROTECT(allocVector(STRSXP, n));
+    for (i = 0; i < n; i++) {
+	char *s = xtx_sql_missing(cstr(e, i));
+	if (!s) Rf_error("out of memory");
+	SET_STRING_ELT(out, i, mkChar(s));
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+/* y, if any, are the responses; w: with weights. */
+SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w)
+{
+    int nM = LENGTH(M), nY = LENGTH(y), i;
+    const char **m = (const char **) R_alloc((size_t) (nM > 0 ? nM : 1), sizeof(char *));
+    const char **yy = (const char **) R_alloc((size_t) (nY > 0 ? nY : 1), sizeof(char *));
+    char *s;
+    for (i = 0; i < nM; i++) m[i] = cstr(M, i);
+    for (i = 0; i < nY; i++) yy[i] = cstr(y, i);
+    s = xtx_sql_prod(nM, m, nY, yy, asLogical(w) == TRUE);
+    if (!s) Rf_error("out of memory");
+    return ScalarString(mkChar(s));
+}
+
+/* The description from the list of vectors made by xtx_sql_args(); NULL on failure. */
+static xtx_sql *gen_from(SEXP a, SEXP kwp)
+{
+    SEXP kinds = VECTOR_ELT(a, 3), cols = VECTOR_ELT(a, 4), coltypes = VECTOR_ELT(a, 5), nlev = VECTOR_ELT(a, 6),
+	 vsql = VECTOR_ELT(a, 7), pS = VECTOR_ELT(a, 8), pM = VECTOR_ELT(a, 9), pstr = VECTOR_ELT(a, 10),
+	 pcols = VECTOR_ELT(a, 11);
+    xtx_sql *g = xtx_sql_new(get_kw(kwp), cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0),
+			     asReal(VECTOR_ELT(a, 2)));
+    int i, u;
+    if (!g) return NULL;
+    for (i = 0; i < LENGTH(kinds); i++) {
+	SEXP e = VECTOR_ELT(vsql, i);
+	int ns = e == R_NilValue ? 0 : LENGTH(e);
+	const char **sql = (const char **) R_alloc((size_t) (ns > 0 ? ns : 1), sizeof(char *));
+	for (u = 0; u < ns; u++) sql[u] = cstr(e, u);
+	if (!xtx_sql_add_var(g, INTEGER(kinds)[i], STRING_ELT(cols, i) == NA_STRING ? NULL : cstr(cols, i),
+			     INTEGER(coltypes)[i], INTEGER(nlev)[i], ns, sql)) { xtx_sql_free(g); return NULL; }
+    }
+    for (i = 0; i < LENGTH(pS); i++) {
+	SEXP S = VECTOR_ELT(pS, i), M = VECTOR_ELT(pM, i), st = VECTOR_ELT(pstr, i);
+	int nM = LENGTH(M);
+	const char **m = (const char **) R_alloc((size_t) (nM > 0 ? nM : 1), sizeof(char *));
+	for (u = 0; u < nM; u++) m[u] = cstr(M, u);
+	if (!xtx_sql_add_part(g, LENGTH(S), INTEGER(S), nM, m, LENGTH(st) ? REAL(st) : NULL, INTEGER(pcols)[i])) {
+	    xtx_sql_free(g);
+	    return NULL;
+	}
+    }
+    return g;
+}
+
+/* base: the statement; extra: names, exprs and asis flags of the extra columns. */
+SEXP xtx_c_sql_base(SEXP a, SEXP kwp, SEXP names, SEXP exprs, SEXP asis)
+{
+    int n = LENGTH(names), i;
+    const char **nm = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
+    const char **ex = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
+    int *as = (int *) R_alloc((size_t) (n > 0 ? n : 1), sizeof(int));
+    xtx_sql *g = gen_from(a, kwp);
+    char *s = NULL;
+    for (i = 0; i < n; i++) { nm[i] = cstr(names, i); ex[i] = cstr(exprs, i); as[i] = LOGICAL(asis)[i] == TRUE; }
+    if (g) s = xtx_sql_base(g, n, nm, ex, as);
+    xtx_sql_free(g);
+    if (!s) Rf_error("out of memory");
+    return ScalarString(mkChar(s));
+}
+
+/* The plan of a scan as R objects, then the scan freed: list(sql, masks, items (stmt, col, owner),
+   roles (role, a, b), sets).  `base`: NULL or the base statement to return. */
+static SEXP scan_result(xtx_sqlscan *sc, const char *base)
+{
+    int nst, ni, k, i;
+    SEXP out, sql, masks, items, roles, sets, nm;
+    nst = xtx_sqlscan_plan(sc);
+    if (nst < 0) { xtx_sqlscan_free(sc); Rf_error("out of memory"); }
+    ni = xtx_sqlscan_nitems(sc);
+    /* copy into scratch before freeing */
+    {
+	const char **q = (const char **) R_alloc((size_t) (nst > 0 ? nst : 1), sizeof(char *));
+	int **mk = (int **) R_alloc((size_t) (nst > 0 ? nst : 1), sizeof(int *));
+	int *nmk = (int *) R_alloc((size_t) (nst > 0 ? nst : 1), sizeof(int));
+	int *it = (int *) R_alloc((size_t) (3 * ni + 1), sizeof(int));
+	int *ro = (int *) R_alloc((size_t) (3 * ni + 1), sizeof(int));
+	int **us = (int **) R_alloc((size_t) (ni + 1), sizeof(int *));
+	int *nus = (int *) R_alloc((size_t) (ni + 1), sizeof(int));
+	for (k = 0; k < nst; k++) {
+	    size_t len = strlen(xtx_sqlscan_sql(sc, k)) + 1;
+	    char *c = (char *) R_alloc(len, 1);
+	    memcpy(c, xtx_sqlscan_sql(sc, k), len);
+	    q[k] = c;
+	    nmk[k] = xtx_sqlscan_nmask(sc, k);
+	    mk[k] = (int *) R_alloc((size_t) (nmk[k] + 1), sizeof(int));
+	    for (i = 0; i < nmk[k]; i++) mk[k][i] = xtx_sqlscan_mask(sc, k)[i];
+	}
+	for (i = 0; i < ni; i++) {
+	    const int *U;
+	    int stmt, col, owner, role, ra, rb, m;
+	    xtx_sqlscan_item(sc, i + 1, &stmt, &col, &owner);
+	    xtx_sqlscan_role(sc, i + 1, &role, &ra, &rb);
+	    it[i] = stmt; it[ni + i] = col; it[2 * ni + i] = owner;
+	    ro[i] = role; ro[ni + i] = ra; ro[2 * ni + i] = rb;
+	    m = xtx_sqlscan_set(sc, i + 1, &U);
+	    us[i] = (int *) R_alloc((size_t) (m + 1), sizeof(int));
+	    memcpy(us[i], U, (size_t) m * sizeof(int));
+	    nus[i] = m;
+	}
+	{
+	    size_t len = strlen(xtx_sqlscan_base(sc)) + 1;
+	    char *c = (char *) R_alloc(len, 1);
+	    memcpy(c, xtx_sqlscan_base(sc), len);
+	    base = c;
+	}
+	xtx_sqlscan_free(sc);
+	out = PROTECT(allocVector(VECSXP, 6));
+	nm = PROTECT(allocVector(STRSXP, 6));
+	{
+	    const char *names[6] = {"base", "sql", "masks", "items", "roles", "sets"};
+	    for (i = 0; i < 6; i++) SET_STRING_ELT(nm, i, mkChar(names[i]));
+	}
+	setAttrib(out, R_NamesSymbol, nm);
+	SET_VECTOR_ELT(out, 0, ScalarString(mkChar(base)));
+	sql = allocVector(STRSXP, nst);
+	SET_VECTOR_ELT(out, 1, sql);
+	for (k = 0; k < nst; k++) SET_STRING_ELT(sql, k, mkChar(q[k]));
+	masks = allocVector(VECSXP, nst);
+	SET_VECTOR_ELT(out, 2, masks);
+	for (k = 0; k < nst; k++) {
+	    SEXP v = allocVector(INTSXP, nmk[k]);
+	    SET_VECTOR_ELT(masks, k, v);
+	    for (i = 0; i < nmk[k]; i++) INTEGER(v)[i] = mk[k][i];
+	}
+	items = allocMatrix(INTSXP, ni, 3);
+	SET_VECTOR_ELT(out, 3, items);
+	memcpy(INTEGER(items), it, (size_t) (3 * ni) * sizeof(int));
+	roles = allocMatrix(INTSXP, ni, 3);
+	SET_VECTOR_ELT(out, 4, roles);
+	memcpy(INTEGER(roles), ro, (size_t) (3 * ni) * sizeof(int));
+	sets = allocVector(VECSXP, ni);
+	SET_VECTOR_ELT(out, 5, sets);
+	for (i = 0; i < ni; i++) {
+	    SEXP v = allocVector(INTSXP, nus[i]);
+	    SET_VECTOR_ELT(sets, i, v);
+	    if (nus[i]) memcpy(INTEGER(v), us[i], (size_t) nus[i] * sizeof(int));
+	}
+    }
+    UNPROTECT(2);
+    return out;
+}
+
+/* A plain scan: the items U (list of integer vectors), expressions and whether each is summed. */
+SEXP xtx_c_sql_scan(SEXP base, SEXP cells, SEXP by, SEXP limit, SEXP n, SEXP U, SEXP expr, SEXP agg)
+{
+    int nby = LENGTH(by), ni = LENGTH(U), i;
+    const char **b = (const char **) R_alloc((size_t) (nby > 0 ? nby : 1), sizeof(char *));
+    double lim = ISNAN(asReal(limit)) ? -1.0 : asReal(limit);
+    xtx_sqlscan *sc;
+    for (i = 0; i < nby; i++) b[i] = cstr(by, i);
+    sc = xtx_sqlscan_new(cstr(base, 0), LENGTH(cells), INTEGER(cells), nby, b, lim, asReal(n));
+    if (!sc) Rf_error("out of memory");
+    for (i = 0; i < ni; i++)
+	if (!xtx_sqlscan_add(sc, LENGTH(VECTOR_ELT(U, i)), INTEGER(VECTOR_ELT(U, i)), cstr(expr, i), LOGICAL(agg)[i] == TRUE)) {
+	    xtx_sqlscan_free(sc);
+	    Rf_error("out of memory");
+	}
+    return scan_result(sc, NULL);
+}
+
+/* A request of the generator.  op "moments": req = list(ys, w, wy, gram, sum_y, cap); "colsums": list(group, w, cap).
+   cap NA: not compressed. */
+SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
+{
+    xtx_sql *g = gen_from(a, kwp);
+    xtx_sqlscan *sc = NULL;
+    if (!g) Rf_error("out of memory");
+    if (strcmp(cstr(op, 0), "moments") == 0) {
+	SEXP ys = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1), wy = VECTOR_ELT(req, 2);
+	xtx_sql_moments_req q;
+	int K = LENGTH(ys), k;
+	const char **y = (const char **) R_alloc((size_t) (K > 0 ? K : 1), sizeof(char *));
+	for (k = 0; k < K; k++) y[k] = cstr(ys, k);
+	q.nys = K; q.ys = y;
+	q.w = w == R_NilValue ? NULL : cstr(w, 0);
+	q.wy = wy == R_NilValue ? NULL : cstr(wy, 0);
+	q.gram = asLogical(VECTOR_ELT(req, 3)) == TRUE;
+	q.sum_y = asLogical(VECTOR_ELT(req, 4)) == TRUE;
+	q.cap = ISNAN(asReal(VECTOR_ELT(req, 5))) ? -1.0 : asReal(VECTOR_ELT(req, 5));
+	sc = xtx_sql_moments_scan(g, &q);
+    } else {
+	SEXP gr = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1);
+	double cap = ISNAN(asReal(VECTOR_ELT(req, 2))) ? -1.0 : asReal(VECTOR_ELT(req, 2));
+	sc = xtx_sql_colsums_scan(g, gr == R_NilValue ? NULL : cstr(gr, 0), w == R_NilValue ? NULL : cstr(w, 0), cap);
+    }
+    xtx_sql_free(g);
+    if (!sc) Rf_error("out of memory");
+    return scan_result(sc, NULL);
+}
