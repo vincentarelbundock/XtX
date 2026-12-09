@@ -42,11 +42,11 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 | `xtx.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
 | `xtx.design_finite(D)` | are all entries finite? |
 
-`np.asarray(D)` forms the dense matrix, and `D.to_pandas()` names its columns as formulaic does. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `xtx.threads(n)` sets the number of threads.
+`np.asarray(D)` forms the dense matrix, and `D.to_formulaic(output)` returns it as formulaic's `ModelMatrix`, exactly as `model_matrix(..., output=output)` would: a pandas or polars data frame, a NumPy array or a SciPy sparse matrix, with formulaic's dtypes and `model_spec`. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `xtx.threads(n)` sets the number of threads.
 
 ## Promises
 
-1. **Exact.** `np.asarray(D)` is identical, bit for bit, to `formulaic.model_matrix(formula, data).rhs`, with the same column names, for pandas and polars data, any contrasts, and stateful transforms such as `poly()`, `center()` and `bs()`.
+1. **Exact.** `np.asarray(D)` is identical, bit for bit, to `formulaic.model_matrix(formula, data).rhs`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same column names and dtypes, for pandas and polars data, any contrasts, and stateful transforms such as `poly()`, `center()` and `bs()`.
 2. **New data.** `D.with_data(new)` uses the levels, contrasts and transform state of the original data.
 3. **Algebra.** Products computed without the dense matrix agree with numpy on the dense matrix up to floating point rounding, and are identical for any number of threads.
 

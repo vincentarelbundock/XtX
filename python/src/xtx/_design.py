@@ -73,6 +73,9 @@ def _as_weights(w: Any, n: int) -> np.ndarray | None:
     return a
 
 
+_OUTPUTS = ("pandas", "numpy", "sparse", "narwhals")
+
+
 class Design:
     """A model matrix, described by its terms instead of stored.
 
@@ -87,9 +90,12 @@ class Design:
     __array_priority__ = 100
 
     def __init__(self, structure: F.Structure | None = None, dense: np.ndarray | None = None,
-                 names: list[str] | None = None, spec: Any = None, index: Any = None):
+                 names: list[str] | None = None, spec: Any = None, index: Any = None,
+                 dtypes: list[np.dtype] | None = None, backend: Any = None):
         self._structure = structure
         self._dense = dense
+        self._dtypes = dtypes
+        self._backend = structure.backend if structure is not None else backend
         if structure is not None:
             self.n = structure.n
             self.p = len(structure.names)
@@ -178,9 +184,54 @@ class Design:
         X = self.to_numpy()
         return X if dtype is None else X.astype(dtype, copy=False)
 
-    def to_pandas(self) -> pd.DataFrame:
-        """The dense matrix as a data frame, named as formulaic names it."""
-        return pd.DataFrame(self.to_numpy(), columns=self.columns, index=self.index)
+    def to_formulaic(self, output: str | None = None) -> Any:
+        """The dense matrix as formulaic's ``ModelMatrix``: what
+        ``model_matrix(formula, data, output=output).rhs`` returns, with the
+        same values, column names, dtypes, index and ``model_spec``.
+
+        ``output`` is ``"pandas"`` (a data frame), ``"numpy"``, ``"sparse"``
+        (a SciPy CSC matrix) or ``"narwhals"`` (a data frame of the type of
+        the data, such as polars); by default, the output of the design's
+        model spec, as formulaic chooses it for the data.
+        """
+        from formulaic import ModelMatrix
+
+        spec = self.model_spec
+        if output is None:
+            output = spec.output if spec is not None and spec.output in _OUTPUTS else "pandas"
+        if output not in _OUTPUTS:
+            raise ValueError(f"`output` must be one of {', '.join(map(repr, _OUTPUTS))}.")
+        if output == "narwhals" and self._backend is None:
+            raise ValueError('`output="narwhals"` needs a design built from a data frame narwhals supports, '
+                             'such as polars; for pandas data, use "pandas".')
+        X = self.to_numpy()
+        if self._structure is not None:
+            dtypes = self._structure.column_dtypes(output)
+        elif self._dtypes is not None and output in ("pandas", "narwhals"):
+            dtypes = self._dtypes
+        else:
+            dtypes = [np.dtype(np.float64)] * self.p
+        if output == "pandas":
+            m = pd.DataFrame(X, columns=self.columns, index=self.index)
+            cast = {nm: dt for nm, dt in zip(self.columns, dtypes) if dt != np.float64}
+            if cast:
+                m = m.astype(cast)
+        elif output == "narwhals":
+            import narwhals as nw
+
+            cols = {nm: X[:, j].astype(dt) for j, (nm, dt) in enumerate(zip(self.columns, dtypes))}
+            m = nw.from_dict(cols, backend=self._backend).to_native()
+        else:
+            dt = np.result_type(*dtypes) if dtypes else np.dtype(np.float64)
+            if output == "numpy":
+                m = np.ascontiguousarray(X, dtype=dt)
+            else:
+                import scipy.sparse
+
+                m = scipy.sparse.csc_matrix(X, dtype=dt)
+        if spec is not None and spec.output != output:
+            spec = spec.update(output=output)
+        return ModelMatrix(m, spec=spec)
 
     def __repr__(self) -> str:
         kind = "structured" if self._structure is not None else "dense"
@@ -348,7 +399,23 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     if hasattr(mm, "rhs"):
         mm = mm.rhs
     return Design(dense=np.asfortranarray(mm.to_numpy(dtype=np.float64)), names=list(mm.columns),
-                  spec=mm.model_spec, index=getattr(mm, "index", None))
+                  spec=mm.model_spec, index=getattr(mm, "index", None),
+                  dtypes=_frame_dtypes(mm.__wrapped__), backend=F.narwhals_backend(data))
+
+
+def _frame_dtypes(m: Any) -> list[np.dtype] | None:
+    """The numpy dtypes of the columns of a data frame (pandas or another
+    type narwhals knows), or None for a matrix."""
+    if isinstance(m, pd.DataFrame):
+        return [np.dtype(dt) for dt in m.dtypes]
+    if hasattr(m, "schema"):
+        try:
+            import narwhals as nw
+
+            return [np.dtype(dt) for dt in nw.from_native(m, eager_only=True).to_pandas().dtypes]
+        except Exception:
+            return None
+    return None
 
 
 def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:

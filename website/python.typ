@@ -46,11 +46,15 @@ D = xtx.design_matrix("y ~ x * f1 + f2", d)
 D
 ```
 
-The matrix is formulaic's, bit for bit, with the same column names:
+The matrix is formulaic's, bit for bit, with the same column names. `D.to_formulaic()` returns it as formulaic's `ModelMatrix`, with the same dtypes and model spec (`output=` gives a NumPy array, a SciPy sparse matrix or, for polars data, a polars data frame):
 
 ```python
 X = model_matrix("y ~ x * f1 + f2", d).rhs.to_numpy()
 np.array_equal(np.asarray(D), X), D.columns[:4]
+```
+
+```python
+D.to_formulaic().iloc[:3, :5]
 ```
 
 Products are computed from the factor codes and numeric columns, without the matrix, and agree with numpy on the matrix up to rounding:
@@ -90,7 +94,8 @@ D.with_data(new) @ beta
   [`xtx.design_matrix(formula, data)`], [A design; the response, if any, is ignored],
   [`xtx.design_matrix(D, newdata)`, `D.with_data(newdata)`], [The same design on new rows],
   [`xtx.design_matrix(X)`], [A dense numeric matrix, as a design],
-  [`np.asarray(D)`, `D.to_pandas()`], [The dense matrix, identical to formulaic's],
+  [`np.asarray(D)`, `D.to_numpy()`], [The dense matrix, identical to formulaic's],
+  [`D.to_formulaic(output)`], [formulaic's `ModelMatrix`, as `model_matrix(..., output=output)` returns it: a pandas (default) or polars data frame, a NumPy array or a SciPy sparse matrix, with the same dtypes and `model_spec`],
   [`D @ B`, `A @ D`], [$X B$, $A X$],
   [`D.T @ Y`], [$X' Y$],
   [`D.crossprod(w)`], [$X' W X$],

@@ -61,6 +61,14 @@ class Component:
     contrast: np.ndarray | None = None  # levels x columns, float64, Fortran
     levels: list[Any] | None = None
     values: np.ndarray | None = None  # n x columns, float64, Fortran
+    dtypes: list[np.dtype] = field(default_factory=list)  # of formulaic's encoded columns
+
+    def column_dtypes(self, output: str) -> list[np.dtype]:
+        """The dtypes of formulaic's encoded columns for an output: a
+        categorical factor's dummies are floats in a sparse matrix."""
+        if output == "sparse" and self.kind == "f":
+            return [np.dtype(np.float64)] * len(self.names)
+        return self.dtypes
 
 
 @dataclass
@@ -74,6 +82,20 @@ class Term:
     @property
     def count(self) -> int:
         return len(self.names)
+
+    def column_dtypes(self, output: str) -> list[np.dtype]:
+        """formulaic's dtypes of the columns: the type of the product of
+        the factors' columns, in the order of the names."""
+        if not self.components:
+            # the intercept: ones, integer in a sparse matrix
+            return [np.dtype(np.int64 if output == "sparse" else np.float64)]
+        # formulaic multiplies the product by the scale (1): booleans become
+        # integers
+        return [
+            np.result_type(np.result_type(*p[::-1]), np.int64) if np.result_type(*p) == np.bool_
+            else np.result_type(*p[::-1])
+            for p in itertools.product(*(c.column_dtypes(output) for c in reversed(self.components)))
+        ]
 
     def core(self) -> tuple:
         comps = []
@@ -93,6 +115,10 @@ class Structure:
     nvar: int
     spec: ModelSpec
     index: Any
+    backend: Any = None  # narwhals' implementation of the data, if narwhals encoded it
+
+    def column_dtypes(self, output: str) -> list[np.dtype]:
+        return [dt for t in self.terms for dt in t.column_dtypes(output)]
 
 
 def rhs_formula(formula: Any) -> Any:
@@ -114,6 +140,25 @@ def _columns(values: Any) -> np.ndarray:
     if hasattr(values, "to_numpy"):
         values = values.to_numpy()
     return np.asarray(values, dtype=np.float64).reshape(-1)
+
+
+def _dtype(values: Any) -> np.dtype:
+    """The dtype of an encoded column, as formulaic keeps it."""
+    if isinstance(values, FactorValues):
+        values = values.__wrapped__
+    dt = getattr(values, "dtype", None)
+    if dt is None:
+        return np.asarray(values).dtype
+    try:
+        return np.dtype(dt)
+    except TypeError:
+        pass
+    if getattr(dt, "numpy_dtype", None) is not None:  # a pandas extension dtype
+        return np.dtype(dt.numpy_dtype)
+    try:  # polars and other series: the numpy type of an empty slice
+        return np.dtype(values[:0].to_numpy().dtype)
+    except Exception:
+        return np.dtype(np.float64)
 
 
 def _drop(values: Any, drop_rows: list[int]) -> Any:
@@ -159,6 +204,7 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     levels = list(state["categories"])
     encoded = _encode_levels(spec, ev, pd.Series(pd.Categorical(levels, categories=levels)), reduced)
     names = list(encoded)
+    dtypes = [_dtype(v) for v in encoded.values()]
     if names:
         table = np.column_stack([_columns(v) for v in encoded.values()])
     else:
@@ -177,7 +223,7 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
         )
         table = np.vstack([table, np.zeros((1, table.shape[1]))])
         codes[unseen] = len(levels) + 1
-    return codes, levels, np.asfortranarray(table, dtype=np.float64), names
+    return codes, levels, np.asfortranarray(table, dtype=np.float64), names, dtypes
 
 
 def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Structure | None:
@@ -229,8 +275,9 @@ def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides
                 kind = ev.metadata.kind
                 var = variables.setdefault(ev.expr, len(variables))
                 if kind is Factor.Kind.CATEGORICAL:
-                    codes, levels, table, names = _categorical(spec, ev, sf.reduced, drop_rows)
-                    comps.append(Component("f", var, ev.expr, names, codes=codes, contrast=table, levels=levels))
+                    codes, levels, table, names, dtypes = _categorical(spec, ev, sf.reduced, drop_rows)
+                    comps.append(Component("f", var, ev.expr, names, codes=codes, contrast=table, levels=levels,
+                                           dtypes=dtypes))
                 elif kind is Factor.Kind.NUMERICAL:
                     encoded = mat._encode_evaled_factor(ev, spec, drop_rows, reduced_rank=sf.reduced)
                     names = list(encoded)
@@ -242,7 +289,8 @@ def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides
                         if col.shape[0] != n:
                             return None
                         vals[:, j] = col
-                    comps.append(Component("n", var, ev.expr, names, values=vals))
+                    comps.append(Component("n", var, ev.expr, names, values=vals,
+                                           dtypes=[_dtype(v) for v in encoded.values()]))
                 else:
                     return None
             # formulaic's column names: the product of the factors' columns,
@@ -277,4 +325,19 @@ def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides
     if isinstance(data, pd.DataFrame):
         index = data.index.delete(drop_rows) if drop_rows else data.index
     names = [nm for t in terms for nm in t.names]
-    return Structure(terms=terms, names=names, n=n, nvar=len(variables), spec=spec, index=index)
+    return Structure(terms=terms, names=names, n=n, nvar=len(variables), spec=spec, index=index,
+                     backend=narwhals_backend(data))
+
+
+def narwhals_backend(data: Any) -> Any:
+    """The implementation narwhals finds for a data frame (polars, pyarrow,
+    ...), which formulaic's "narwhals" output returns; None for pandas,
+    which formulaic encodes itself."""
+    if isinstance(data, pd.DataFrame) or isinstance(data, dict):
+        return None
+    try:
+        import narwhals as nw
+
+        return nw.from_native(data, eager_only=True).implementation
+    except Exception:
+        return None

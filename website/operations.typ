@@ -48,7 +48,8 @@ qr.coef(qr(D), y)                  # also qr.fitted(), qr.resid(), qr.qty(),
 #calepin.chunk(eval: false)[
 ```python
 np.asarray(D)                      # the dense matrix, identical to formulaic's
-D.to_pandas()                      #   as a data frame, with its column names
+D.to_formulaic()                   #   as formulaic's ModelMatrix (pandas,
+D.to_formulaic("sparse")           #   polars, numpy or sparse output)
 D @ B                              # X B
 A @ D                              # A X
 D.T @ Y                            # X'Y

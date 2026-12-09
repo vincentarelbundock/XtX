@@ -63,7 +63,7 @@ as.matrix(design_matrix(Dp, nd))
 ```python
 Dp = xtx.design_matrix("y ~ poly(x, 2) + f", d)
 nd = pd.DataFrame({"x": [0.0, 1.0], "f": "b"})
-Dp.with_data(nd).to_pandas()
+Dp.with_data(nd).to_formulaic()
 ```
   ]
 ]

@@ -230,11 +230,66 @@ def test_polars(data):
     assert D.structured
 
 
-def test_to_pandas_and_repr(data):
-    D = xtx.design_matrix("y ~ g + x", data)
-    df = D.to_pandas()
-    assert list(df.columns) == D.columns
-    assert df.index.equals(data.index)
+def same_model_matrix(a, b):
+    """Two formulaic ModelMatrix objects: same type, dtypes, names, index,
+    values (bit for bit) and model spec output."""
+    wa, wb = a.__wrapped__, b.__wrapped__
+    assert type(wa) is type(wb)
+    assert a.model_spec.output == b.model_spec.output
+    assert list(a.model_spec.column_names) == list(b.model_spec.column_names)
+    if hasattr(wa, "schema"):  # polars
+        assert wa.columns == wb.columns and wa.schema == wb.schema
+        assert same_bits(wa.to_numpy().astype(np.float64), wb.to_numpy().astype(np.float64))
+    elif isinstance(wa, pd.DataFrame):
+        assert list(wa.columns) == list(wb.columns)
+        assert list(wa.dtypes) == list(wb.dtypes)
+        assert wa.index.equals(wb.index)
+        assert same_bits(wa.to_numpy(dtype=np.float64), wb.to_numpy(dtype=np.float64))
+    else:
+        assert wa.dtype == wb.dtype
+        if hasattr(wa, "toarray"):
+            wa, wb = wa.toarray(), wb.toarray()
+        assert same_bits(wa, wb)
+    return True
+
+
+# integer and boolean variables: formulaic keeps integer dtypes
+INT_FORMULAS = ["y ~ k", "y ~ 0 + k", "y ~ 0 + k:b", "y ~ k * g", "y ~ 0 + k:g", "y ~ 0 + b", "y ~ I(k * 2) + center(k)"]
+
+
+@pytest.mark.parametrize("output", ["pandas", "numpy", "sparse"])
+@pytest.mark.parametrize("formula", FORMULAS + INT_FORMULAS)
+def test_to_formulaic(data, formula, output):
+    D = xtx.design_matrix(formula, data)
+    assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, data, output=output).rhs)
+
+
+@pytest.mark.parametrize("output", ["narwhals", "pandas", "numpy", "sparse"])
+@pytest.mark.parametrize("formula", FORMULAS + INT_FORMULAS)
+def test_to_formulaic_polars(data, formula, output):
+    pl = pytest.importorskip("polars")
+    ps = pl.from_pandas(data.assign(g=data.g.astype(str)))
+    D = xtx.design_matrix(formula, ps)
+    assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, ps, output=output).rhs)
+
+
+def test_to_formulaic_default_and_repr(data):
+    sub = data.iloc[50:150]
+    D = xtx.design_matrix("y ~ g * k + x", sub)
+    assert same_model_matrix(D.to_formulaic(), model_matrix("y ~ g * k + x", sub).rhs)
+    nd = data.iloc[:10]
+    mm = model_matrix("y ~ g * k + x", sub).rhs
+    assert same_model_matrix(D.with_data(nd).to_formulaic(), mm.model_spec.get_model_matrix(nd))
+    pl = pytest.importorskip("polars")
+    ps = pl.from_pandas(sub.assign(g=sub.g.astype(str)))
+    assert same_model_matrix(xtx.design_matrix("y ~ g * k + x", ps).to_formulaic(),
+                             model_matrix("y ~ g * k + x", ps).rhs)
+    X = xtx.design_matrix(np.ones((3, 2)))
+    assert X.to_formulaic("numpy").shape == (3, 2)
+    with pytest.raises(ValueError):
+        D.to_formulaic("polars")
+    with pytest.raises(ValueError):
+        D.to_formulaic("narwhals")  # pandas data
     assert "Design" in repr(D)
     assert D.T.shape == (D.p, D.n)
 
