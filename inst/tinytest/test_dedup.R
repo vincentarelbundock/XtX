@@ -89,35 +89,40 @@ op <- options(xtx.dedup = "auto")
 set.seed(32)
 dl <- data.frame(f = factor(sample(5, 6000, TRUE)), g = factor(sample(4, 6000, TRUE)),
                  h = factor(sample(3, 6000, TRUE)), x50 = sample(rnorm(50), 6000, TRUE))
-for (f in list(~ f * g * h, ~ poly(x50, 2) * f)) {
+## (poly() can give equal inputs rows that differ in the last bits: the
+## distinct rows of its matrix, not the 50 values of x50)
+u <- nrow(unique(unclass(poly(dl$x50, 2))))
+most <- c(5 * 4 * 3, 5 * u)
+for (k in 1:2) {
+    f <- list(~ f * g * h, ~ poly(x50, 2) * f)[[k]]
     D <- design_matrix(f, dl)
     V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
     q <- quadratic_diagonal(D, V)
     expect_true(is.list(D$cache$groups))
-    expect_true(length(D$cache$groups$first) <= 250)
+    expect_true(length(D$cache$groups$first) <= most[k])
     expect_true(strict_identical(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(f, dl), V))))
     expect_true(strict_identical(q, with_mode(TRUE, function() quadratic_diagonal(design_matrix(f, dl), V))))
 }
-# a double column counts its distinct values (50), not its type
+# a double column counts its distinct values (rows), not its type
 D <- design_matrix(~ poly(x50, 2) * f, dl)
-expect_true(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 251))
-expect_false(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 250))
+expect_true(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 5 * u + 1))
+expect_false(xtx:::xtx_dedup_bound_below(xtx:::as_jac(D), 5 * u))
 # designs of design_replace() share the counts of the variables they share
 D2 <- design_replace(D, list(f = factor(rep(1, 6000), levels = 1:5)))
 J2 <- 0.5 * D2 - 0.25 * D
 memo <- attr(D$setup, "xtx_shared")
 key <- paste0("distinct", match("poly(x50, 2)", names(D$vars)))
 expect_true(identical(memo[[key]]$v, D2$vars[["poly(x50, 2)"]]))
-## (f in each design: 5 levels each; the shared column once: 5 * 5 * 50)
-expect_true(xtx:::xtx_dedup_bound_below(J2, 1251))
-expect_false(xtx:::xtx_dedup_bound_below(J2, 1250))
+## (f in each design: 5 levels each; the shared column once: 5 * 5 * u)
+expect_true(xtx:::xtx_dedup_bound_below(J2, 25 * u + 1))
+expect_false(xtx:::xtx_dedup_bound_below(J2, 25 * u))
 options(op)
 
 # xtx_distinct_count(): by the bits (0 and -0, NA and NaN differ), rows of a
 # matrix, integers as doubles, factors by their levels and NA; a count
 # stopped at a limit is limit + 1
 cnt <- xtx:::xtx_distinct_count
-expect_identical(cnt(c(0, -0, NA, NaN, 1, 1), Inf), 4)
+expect_identical(cnt(c(0, -0, NA, NaN, 1, 1), Inf), 5)
 expect_identical(cnt(cbind(c(1, 1, 2), c(1, 3, 3)), Inf), 3)
 expect_identical(cnt(c(1L, 2L, 2L, NA), Inf), 3)
 expect_identical(cnt(as.double(1:100), 10), 11)

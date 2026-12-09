@@ -251,7 +251,7 @@ SEXP xtx_distinct_rows(SEXP x, SEXP limit_)
     K.nint = 0; K.ndbl = 0;
     K.ic = NULL;
     K.dc = (const double **) R_alloc(nc, sizeof(double *));
-    const double *p = REAL(v);
+    const double *p = REAL_RO(v);
     for (int j = 0; j < nc; j++) add_dbl(&K, p + (R_xlen_t) j * n);
     int *mp = (int *) R_alloc(n, sizeof(int));
     R_xlen_t U = hash_rows(&K, n, limit, 0, mp);
