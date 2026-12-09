@@ -3,7 +3,7 @@
 Data and expected results shared by the R and Python test suites
 (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Both
 recompute the results with XtX at one thread and compare bit for bit (the
-Python test lists the operations that are only close, `NOT_YET_BITWISE`).
+Python test has a set of operations that are only close, `NOT_YET_BITWISE`, which is empty).
 
 Numbers are stored as hex floats (R `sprintf("%a", x)`, read back with
 `as.numeric("0x...")`; Python `float.fromhex`), so they are exact and need no

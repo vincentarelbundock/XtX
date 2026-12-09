@@ -28,11 +28,11 @@ Three choices follow:
   [*Layer*], [*Role*], [*Source*],
   [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`r/R/frame.R`, `r/R/prep.R`, `r/R/plan.R`, `r/R/parts.R`],
   [Design], [Checks, contrasts and column names as in R. The dense fill.], [`r/R/design_matrix.R`, `r/src/modelmatrix.c`],
-  [Kernels], [Products with a design in memory, from codes and numbers], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `r/src/kernels.c`, `r/src/groups.c`],
+  [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
-  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `r/src/fe.c`],
+  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
   [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`],
-  [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`],
+  [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`],
 )
 
 = Designs
@@ -64,13 +64,13 @@ In memory there are two sets of kernels:
 #table(
   columns: (auto, 1fr, auto),
   [*Kernels*], [*Used when*], [*Source*],
-  [Structured], [Every input is finite and no product can overflow. They use the factorization above, and agree with the dense computation up to rounding.], [`c/src/structured.c`, `c/src/gsum.c`],
-  [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill, so that `0 * Inf` is `NaN` where the dense matrix has it.], [`r/src/kernels.c`],
+  [Structured], [Every input is finite and no product can overflow. They use the factorization above, and agree with the dense computation up to rounding.], [`c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`],
+  [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill of the host (R's or formulaic's), so that `0 * Inf` is `NaN` where the dense matrix has it.], [`c/src/rows.c`, `r/src/kernels.c`],
 )
 
-The row kernels are R only. In Python, a design with a value that is not finite, or so large that a product could overflow, goes through blocks of the dense matrix, with NumPy's results.
+Both packages use the row kernels: in Python, a design with a value that is not finite, or so large that a product could overflow, goes through them too, and Jacobians of two designs (`D1 - D0`) are R only.
 
-*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`r/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
+*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so both packages use the same kernel; in both it is internal (Python has no `xtx.dedup` option yet). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
 
 *Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.threads()` in Python). The default is half of the available threads.
 
@@ -82,7 +82,18 @@ The functions are listed in #link("operations.html#products-and-sums")[Operation
 
 = Shared C core
 
-The structured kernels are plain C, shared by the R and Python packages: `c/include/xtx_core.h` and `c/src/`. They include no R or Python header. A host describes a design to them as a list of terms, each with the integer codes and contrast matrix of its factors and the columns of its numeric variables, and provides the few services they need, the "host hooks": scratch memory freed when the call returns, errors, and four BLAS routines.
+The kernels are plain C, shared by the R and Python packages: `c/include/xtx_core.h` and `c/src/`. They include no R or Python header. A host describes a design to them as a list of terms, each with the integer codes and contrast matrix of its factors and the columns of its numeric variables, and provides the few services they need, the "host hooks": scratch memory freed when the call returns, errors, and five BLAS routines.
+
+#table(
+  columns: (auto, 1fr),
+  [*File*], [*Holds*],
+  [`structured.c`], [The structured kernels: sums of the numeric products within factor levels (the moments), the dense fill, and the checks that decide whether they apply. Response moments (`xtx_core_moments()`)],
+  [`contract.c`], [Contraction of the moments with the contrasts, one Kronecker mode at a time: $X' Y$, $X B$, $"diag"(X V X')$ and grouped sums as finished products],
+  [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill],
+  [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
+  [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
+  [`chol.c`], [Pivoted Cholesky factor with the limited pivoting of `lm()`, the core of `qr()`],
+)
 
 #table(
   columns: (auto, 1fr, auto),
@@ -91,9 +102,9 @@ The structured kernels are plain C, shared by the R and Python packages: `c/incl
   [Python], [A per-thread arena, `longjmp()` to the wrapper (which raises), SciPy's BLAS. The terms come from formulaic's scoped terms.], [`python/src/XtX/_core.c`, `python/src/XtX/_formulaic.py`],
 )
 
-The work-splitting rules (`xtx_reduce_threads()`, `xtx_chunk_start()`) are in the core header, so both packages split a product the same way and give the same results for a given number of threads. The products with the contrasts that follow the moments are small dense operations, written in each language (`r/R/structured.R`, `python/src/XtX/_ops.py`).
+The work-splitting rules (`xtx_reduce_threads()`, `xtx_chunk_start()`) are in the core header, so both packages split a product the same way and give the same results for a given number of threads. The contraction with the contrasts is in the core too (`contract.c`); what stays in each language is the choice of kernel (`r/R/structured.R`, `python/src/XtX/_ops.py`) and the algebra above it. At one thread, the two packages agree bit for bit on the shared test cases (`r/inst/golden`).
 
-Each package must build from its own directory, so `r/src/core/` and `python/src/XtX/core/` are copies of `c/`, made by `make sync` at the root of the repository and committed. `make sync-check` fails when a copy differs from `c/`. Edit the files in `c/` only.
+Each package must build from its own directory, so `r/src/core/` and `python/src/XtX/core/` are copies of `c/`, made by `make sync` at the root of the repository and committed. `make sync-check` fails when a copy differs from `c/`, and the pre-commit hook (`make hooks`) refuses a commit that stages them out of step. Edit the files in `c/` only. See `CONTRIBUTING.md`.
 
 = Out-of-core data
 
@@ -155,18 +166,18 @@ A numeric column is a distinct product of numeric variables in a term. The share
 
 = Least squares
 
-`qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`).
+`qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`; in Python `XtX.qr()`, `python/src/XtX/_qr.py`). Both packages use the same pivoted Cholesky routine of the core (`c/src/chol.c`).
 
 - $R$ is the Cholesky factor of $X'X$, from `crossprod()`.
 - Columns are pivoted with the rule of `lm()`. Columns close to the tolerance are checked against the data, because $X'X$ alone is not accurate enough to judge them.
 - Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$.
-- Numeric variables far from zero are centered when that is an exact linear transform of the design (`r/R/center.R`). This keeps $X'X$ accurate. Remote designs are centered whenever possible. Designs in memory are centered only when $X'X$ is badly conditioned.
+- Numeric variables far from zero are centered when that is an exact linear transform of the design (`r/R/center.R`). This keeps $X'X$ accurate. Remote designs are centered whenever possible. Designs in memory are centered only when $X'X$ is badly conditioned. In Python, a design made from a numeric matrix with a first column of ones is centered too, which R does not do.
 
 The cost is a few passes over the rows, and memory of order $p^2$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
 
 = Costs
 
 - Only the dense matrix is exact. Products and `qr()` agree with the dense computation up to rounding, not bit for bit.
-- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. In memory, `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns.
+- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. In memory, R's `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns; Python's rescales the columns by powers of two instead, and undoes the scaling in the results.
 - Memory is of order $p^2$ for $X'X$. A design with very many columns is not the intended use.
 - Out-of-core data must be in DuckDB, or in Parquet files that DuckDB reads.

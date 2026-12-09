@@ -222,10 +222,21 @@ semantics (contrasts, levels, stateful transforms) stay where they belong,
 and the description is the contract between them. A hand port (a) is the
 one to avoid: it doubles the maintenance of tuned SQL.
 
-Not decided here, for Vincent: whether the client assembly step (sums to
-X'X) also moves to the core (I say yes; it removes the Matrix dependency),
-and whether DuckDB-only is acceptable for the generator (I assume yes,
-since remote is DuckDB-only today).
+Decided by Vincent, 2026-12-09: the client assembly step (sums to X'X)
+moves to the core too, which removes the Matrix dependency from this path;
+the generator is DuckDB-only at first, as remote designs are today.
+
+Status, 2026-12-09 (Kata xfhj): steps 1-3 below are done. The SQL log is
+the internal option `xtx.sql_log`; the corpus (15 cases) is in
+`r/inst/remote-golden/` and checked by `test_remote_golden.R`; the
+description is `xtx_remote_describe(D)` (`xtx_remote_spec` was already
+taken); the Python prototype, `notes/remote-spec/proto.py`, reproduces the
+statements as text and the products exactly from the description alone,
+in about 270 lines of generator, so option (b) stands. Unlike the sketch
+above, numeric expressions and the row filter travel as SQL strings
+translated by the host, not as an AST. See `notes/remote-spec/README.md`
+for what the prototype leaves out and what the C generator must own
+(identifier quoting, byte order of sorted names).
 
 First small, verifiable step (no behavior change, R only):
 

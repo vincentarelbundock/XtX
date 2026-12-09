@@ -211,7 +211,7 @@ plan <- design_matrix(fit, output = "plan")  # the columns of the model, prepare
   fig-width: "100%",
   fig-device-width: 11,
   fig-device-height: 4.5,
-  fig-alt-text: "Bar charts of the median time and of the memory allocated by four whole tasks, with base R and with XtX: predictions on new data, their standard errors, a sparse model matrix and least squares coefficients. XtX is faster on all four.",
+  fig-alt-text: "Bar charts of the median time and of the memory allocated by five whole tasks, with base R and with XtX: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients without and with missing values. XtX is faster on all five.",
 )[
 ```r
 s <- read.csv(file.path("benchmarks", "results", "summary.csv"), check.names = FALSE)
@@ -219,7 +219,8 @@ task_cmd <- c(
     "Predictions on new data" = "predict(fit, d)\ndesign_matrix(plan, d) %*% coef(fit)",
     "Standard errors of predictions" = "predict(fit, d, se.fit = TRUE)$se.fit\nsqrt(quadratic_diagonal(design_matrix(plan, d), vcov(fit)))",
     "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(f, d)\nas(design_matrix(f, d), "CsparseMatrix")',
-    "Least squares coefficients" = "X <- model.matrix(f, d); solve(crossprod(X), crossprod(X, d$y))\nqr.coef(qr(design_matrix(f, d)), d$y)")
+    "Least squares coefficients" = "X <- model.matrix(f, d); solve(crossprod(X), crossprod(X, d$y))\nqr.coef(qr(design_matrix(f, d)), d$y)",
+    "Least squares coefficients, with missing values" = "mf <- model.frame(f, d); X <- model.matrix(terms(mf), mf); solve(...)\nD <- design_matrix(f, d); qr.coef(qr(D), with(D, y))")
 stopifnot(identical(s$Task, names(task_cmd)))
 # "135ms, 388MB": the median time and the memory
 parts <- function(col) do.call(rbind, strsplit(s[[col]], ", "))

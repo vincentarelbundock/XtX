@@ -1,0 +1,46 @@
+# Contributing
+
+## Layout
+
+- `c/`: the C core shared by both packages (`c/include/xtx_core.h`, `c/src/*.c`). Plain C: no R or Python header. Edit the core here only.
+- `r/`: the R package. `python/`: the Python package.
+- `r/src/core/` and `python/src/XtX/core/`: committed copies of `c/`, so that each package builds from its own directory. Never edit them.
+- `website/`: the site sources (Typst, built with calepin); `docs/` is the built site, committed for GitHub Pages. `notes/`: design notes and measured dead ends.
+
+## Working on the core
+
+```bash
+make sync         # copy c/ into r/src/core and python/src/XtX/core
+make sync-check   # fail if a copy differs from c/
+make hooks        # once per clone: git refuses a commit whose staged core copies differ from c/
+```
+
+After editing `c/`, run `make sync` and commit the copies with the change. `make py-test` runs `make sync-check` first. After a change to a header (`*.h`), delete the stale objects before reinstalling the R package: `find r/src -name '*.o' -delete -o -name '*.so' -delete`.
+
+A host (R: `r/src/host.c`, `r/src/structured.c`, `r/src/kernels.c`; Python: `python/src/XtX/_core.c`) provides scratch memory, errors and BLAS, and describes a design to the core as a list of terms. The files of the core and what they hold are listed on the architecture page of the website.
+
+## Tests
+
+```bash
+make py-install   # editable install in python/.venv (needs uv)
+make py-test      # pytest python/tests
+
+make test         # install the R package, run tinytest (the fast tier)
+XTX_TESTS=full make test   # the full tier (Parquet, parity loops, slow regressions)
+R CMD check r
+```
+
+The R and Python suites share golden fixtures, `r/inst/golden`: data and expected results that both packages recompute at one thread and compare bit for bit (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Regenerate them only when the cases change, or on purpose when R's results change, with `Rscript inst/golden/make.R` from `r/` (XtX installed), then run both suites. The diff of `results.txt` is the review. See `r/inst/golden/README.md`.
+
+Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact SQL statements and products of 15 designs on a small DuckDB table, checked by `r/inst/tinytest/test_remote_golden.R`. A change to the SQL the engine sends shows up there; regenerate with `Rscript inst/remote-golden/make.R` from `r/` when the change is intended, and review the diff of `statements.txt`.
+
+## Documentation
+
+- R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.
+- Python: docstrings (numpydoc sections); examples in them run as doctests in `python/tests/test_docs.py`, with the examples of both READMEs.
+- `README.md` and `python/README.md`: update them in the same commit as a public change.
+- Website: `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings.
+
+## Benchmarks
+
+`make bench` (R, website results) and `make bench-py` (Python) save the results the site reads; `make bench-quick` and `make bench-py-quick` run small grids outside the repository. Run them on a quiet machine.

@@ -18,7 +18,7 @@ options(width = 200)
 
 A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `XtX` handles repeated rows. It goes with the #link("../operations.html")[Operations] page.
 
-The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). The benchmarks run on one thread, in a fresh R process each. Sparse matrices and repeated rows are R only.
+The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). The benchmarks run on one thread, in a fresh R process each. The sparse matrix and repeated rows benchmarks are R only.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

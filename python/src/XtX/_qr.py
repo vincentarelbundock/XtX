@@ -629,6 +629,35 @@ def qr(D: Any, tol: float = 1e-7) -> DesignQR:
     ``qr()`` of the same design), and the coefficients are refined to the
     accuracy of a dense QR. A design whose squares overflow or underflow
     is factored with its columns scaled by powers of two.
+
+    Differences from R's ``qr()`` of an ``XtX`` design:
+
+    * ``pivot`` is 0-based (R's is 1-based), and ``rank`` columns are kept.
+    * ``coef()`` gives NaN for an aliased column, where R gives NA.
+    * A design made from a plain numeric matrix whose first column is all
+      ones is centered: every other column is shifted by its (weighted)
+      mean, an exact transform that keeps ``X'X`` accurate when the columns
+      are far from zero (R does not center such designs). A design made from a
+      formula is centered as in R, by shifting the numeric variables whose
+      mean is large against their spread, when that is an exact transform.
+    * When the squares of the entries overflow or underflow, the columns
+      are rescaled by powers of two, an exact scaling undone in the
+      results. R falls back to the dense ``qr()`` of the matrix.
+    * Non-finite entries are an error, as in R. There is no complete ``Q``:
+      ``Q()`` is ``n x rank``, ``qty()`` returns the first ``rank`` entries
+      and ``qy()`` takes ``rank`` values. Signs of ``R``, ``Q`` and ``qty()``
+      can differ from a Householder QR (the diagonal of ``R`` is positive).
+
+    Examples
+    --------
+    >>> import numpy as np, pandas as pd, XtX
+    >>> d = pd.DataFrame({"y": [1.0, 2, 4, 3, 6], "x": [1.0, 2, 3, 4, 5]})
+    >>> d["x2"] = 2 * d["x"]
+    >>> q = XtX.qr(XtX.design_matrix("~ x + x2", d))
+    >>> q.rank, q.pivot
+    (2, array([0, 1, 2]))
+    >>> q.coef(d["y"].to_numpy())
+    array([-0.1,  1.1,  nan])
     """
     if not isinstance(D, Design):
         D = design_matrix(D)

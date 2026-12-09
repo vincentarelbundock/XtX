@@ -28,20 +28,6 @@ xtx_struct_ok <- function(d) {
     r[[1L]]
 }
 
-## The one-time work of the structured kernels on a new design: the scan of
-## its variables (xtx_struct_ok()) and the term layout (xtx_struct_info()),
-## both cached. design_matrix() runs it when it builds a design of at least
-## xtx_prepare_rows rows (xtx_kernel_prepare_built()), so that the design's
-## first operation costs what later ones do, and the cost of the scan is
-## part of building the design rather than of whatever operation happens to
-## come first; a smaller design scans at its first structured operation.
-## (Designs derived from another, by design_replace() or row subsetting,
-## still scan lazily: they reuse the scans of the variables they share.)
-xtx_kernel_prepare <- function(d) {
-    if (xtx_struct_ok(d)) xtx_struct_info(d)
-    invisible(d)
-}
-
 ## Term descriptions: off, colmap (0-based), fvar (the variable of each
 ## factor), fcm (their contrast matrices; C_t is their Kronecker product, the
 ## first factor varying fastest), cols (1-based global columns, ns x kc) and
@@ -113,6 +99,17 @@ xtx_quad_sparse_rows <- function(d) {
     sparse <- .Call(C_xtx_contract_quad_sparse, d$setup, d$vars)
     if (!is.null(cache)) cache$quad_sparse <- sparse
     sparse
+}
+
+## The part of the grouped-sum contraction that depends on the design only (the
+## non-zero entries of the terms' contrasts), cached like the above.
+xtx_gsum_plan <- function(d) {
+    cache <- attr(d$setup, "xtx_shared")
+    if (is.null(cache)) cache <- d$cache
+    if (!is.null(cache$gsum_plan)) return(cache$gsum_plan)
+    plan <- .Call(C_xtx_contract_gsum_plan, d$setup, d$vars)
+    if (!is.null(cache)) cache$gsum_plan <- plan
+    plan
 }
 
 ## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL

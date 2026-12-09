@@ -86,6 +86,24 @@ class Design:
     :func:`quadratic_diagonal`, :func:`design_statistic` -- are computed from
     the factor codes and numeric columns without forming it; they agree
     with the products of the dense matrix up to rounding.
+
+    Rows can be selected, ``D[i]``, and scaled, ``s * D``, without forming
+    the matrix (see :meth:`__getitem__` and :meth:`__mul__`). :func:`qr`
+    gives its QR factorization and :func:`design_groups` groups its rows.
+
+    Attributes
+    ----------
+    n, p : int
+        The number of rows and columns of the matrix (``shape`` is ``(n, p)``).
+    columns : list of str
+        The column names, those of formulaic's matrix.
+    model_spec : formulaic.ModelSpec or None
+        What :meth:`with_data` applies to new data (None for a design made
+        from a numeric matrix).
+    index :
+        The row index of the data (pandas), or None.
+    structured : bool
+        Whether the products use the structured kernels (see the property).
     """
 
     __array_priority__ = 100
@@ -586,9 +604,13 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     # R's rule (xtx_quad in primitives.R): the tables, unless the design is
     # wide and sparse and V symmetric (the row kernel is then faster, and
     # keeps the cancellation of a non-symmetric V in the tables).
-    if x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V)):
+    # The tables also need V within the range where their sums cannot
+    # overflow, and give way to the row kernel when they return non-finite
+    # values.
+    if (x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))
+            and _core.in_range(V, 1e-100, 1e100)):
         out = _ops.quad(x, V)
-        if out is not None:
+        if out is not None and _core.all_finite(out):
             return out
     if x._structure is not None:
         return _rows.quad(x, V)
