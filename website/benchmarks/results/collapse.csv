@@ -1,17 +1,17 @@
 "model","operation","package","ms","MB"
-"Numeric and factors","colMeans(D)","collapse, dense matrix",4.47,NA
-"Numeric and factors","colMeans(D)","xtx, design matrix",1.59,NA
-"Numeric and factors","colSums(w * D)","collapse, dense matrix",17,NA
-"Numeric and factors","colSums(w * D)","xtx, design matrix",1.67,NA
-"Numeric and factors","design_statistic(D, ""mean"", by = g)","collapse, dense matrix",11.4,NA
-"Numeric and factors","design_statistic(D, ""mean"", by = g)","xtx, design matrix",3.26,NA
-"Numeric and factors","design_statistic(w * D, ""sum"", by = g)","collapse, dense matrix",15.6,NA
-"Numeric and factors","design_statistic(w * D, ""sum"", by = g)","xtx, design matrix",3.68,NA
-"Numeric only","colMeans(D)","collapse, dense matrix",4.29,NA
-"Numeric only","colMeans(D)","xtx, design matrix",6.28,NA
-"Numeric only","colSums(w * D)","collapse, dense matrix",17,NA
-"Numeric only","colSums(w * D)","xtx, design matrix",6.42,NA
-"Numeric only","design_statistic(D, ""mean"", by = g)","collapse, dense matrix",11.4,NA
-"Numeric only","design_statistic(D, ""mean"", by = g)","xtx, design matrix",10,NA
-"Numeric only","design_statistic(w * D, ""sum"", by = g)","collapse, dense matrix",14.9,NA
-"Numeric only","design_statistic(w * D, ""sum"", by = g)","xtx, design matrix",11.9,NA
+"Numeric and factors","colMeans(D)","collapse, dense matrix",5.06,NA
+"Numeric and factors","colMeans(D)","xtx, design matrix",0.594,NA
+"Numeric and factors","colSums(w * D)","collapse, dense matrix",6.14,NA
+"Numeric and factors","colSums(w * D)","xtx, design matrix",1.8,NA
+"Numeric and factors","design_statistic(D, ""mean"", by = g)","collapse, dense matrix",8.5,NA
+"Numeric and factors","design_statistic(D, ""mean"", by = g)","xtx, design matrix",3.3,NA
+"Numeric and factors","design_statistic(w * D, ""sum"", by = g)","collapse, dense matrix",10.6,NA
+"Numeric and factors","design_statistic(w * D, ""sum"", by = g)","xtx, design matrix",3.99,NA
+"Numeric only","colMeans(D)","collapse, dense matrix",4.14,NA
+"Numeric only","colMeans(D)","xtx, design matrix",5.34,NA
+"Numeric only","colSums(w * D)","collapse, dense matrix",5.47,NA
+"Numeric only","colSums(w * D)","xtx, design matrix",7.17,NA
+"Numeric only","design_statistic(D, ""mean"", by = g)","collapse, dense matrix",8.76,NA
+"Numeric only","design_statistic(D, ""mean"", by = g)","xtx, design matrix",10.3,NA
+"Numeric only","design_statistic(w * D, ""sum"", by = g)","collapse, dense matrix",10.8,NA
+"Numeric only","design_statistic(w * D, ""sum"", by = g)","xtx, design matrix",12.8,NA

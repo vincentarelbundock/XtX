@@ -52,6 +52,11 @@ xtx_struct_info <- function(d) {
         t
     })
     attr(info, "Q") <- 2 + sum(vapply(info, function(Tt) Tt$L * Tt$ns, 0))
+    ## the terms with no factor (their moments are their columns' values)
+    ## and their columns, for one assignment in xtx_struct_xty()
+    plain <- which(vapply(info, function(Tt) Tt$nf == 0L, NA))
+    attr(info, "plain") <- plain
+    attr(info, "plain_cols") <- unlist(lapply(info[plain], function(Tt) Tt$cols))
     if (!is.null(cache)) cache$struct_info <- info
     info
 }
@@ -79,12 +84,19 @@ xtx_struct_gram <- function(d, w = NULL, Y = NULL) {
 }
 
 ## t(X) %*% Y, Y an n x K finite matrix.
+## Y NULL: a column of ones (column sums, without reading a vector of ones).
 xtx_struct_xty <- function(d, Y) {
     info <- xtx_struct_info(d)
     mom <- .Call(C_xtx_struct_xty, d$setup, d$vars, Y, design_threads())
-    K <- ncol(Y)
+    K <- if (is.null(Y)) 1L else ncol(Y)
     out <- matrix(0, ncol(d), K)
-    for (t in seq_along(info)) {
+    terms <- seq_along(info)
+    plain <- attr(info, "plain")
+    if (K == 1L && length(plain)) {
+        out[attr(info, "plain_cols"), 1L] <- unlist(mom[plain], use.names = FALSE)
+        terms <- terms[-plain]
+    }
+    for (t in terms) {
         Tt <- info[[t]]
         out[Tt$cols, ] <- xtx_struct_contract(mom[[t]], Tt, K)
     }

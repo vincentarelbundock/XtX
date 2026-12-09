@@ -467,6 +467,14 @@ xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
 }
 
 xtx_col_sums <- function(x) {
+    ## an unscaled structured design sums its columns in place (one pass
+    ## over each variable, no vector of ones to read)
+    st <- xtx_struct_single(as_jac(x))
+    if (!is.null(st) && is.null(st$scale)) {
+        out <- xtx_struct_xty(st$design, NULL)[, 1L]
+        names(out) <- colnames(x)
+        return(out)
+    }
     out <- xtx_crossprod(x, rep(1, nrow(x)))[, 1L]
     names(out) <- colnames(x)
     out

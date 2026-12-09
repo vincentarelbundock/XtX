@@ -71,10 +71,10 @@ base_cmd <- c(
     'design_statistic(w * D, "sum", by = g)' = 'rowsum(w * X, g)\ndesign_statistic(w * D, "sum", by = g)',
     "quadratic_diagonal()" = "rowSums((X %*% V) * X)\nquadratic_diagonal(D, V)")
 collapse_cmd <- c(
-    "colMeans(D)" = "fmean(X)\ncolMeans(D)",
-    "colSums(w * D)" = "fsum(X, w = w)\ncolSums(w * D)",
-    'design_statistic(D, "mean", by = g)' = 'fmean(X, g)\ndesign_statistic(D, "mean", by = g)',
-    'design_statistic(w * D, "sum", by = g)' = 'fsum(X, g, w)\ndesign_statistic(w * D, "sum", by = g)')
+    "colMeans(D)" = "fmean(X, na.rm = FALSE)\ncolMeans(D)",
+    "colSums(w * D)" = "fsum(X, w = w, na.rm = FALSE)\ncolSums(w * D)",
+    'design_statistic(D, "mean", by = g)' = 'fmean(X, g, na.rm = FALSE)\ndesign_statistic(D, "mean", by = g)',
+    'design_statistic(w * D, "sum", by = g)' = 'fsum(X, g, w, na.rm = FALSE)\ndesign_statistic(w * D, "sum", by = g)')
 fmt <- function(x) vapply(x, function(v)
     if (v < 0.01) "<0.01"
     else format(signif(v, 3), big.mark = ",", scientific = FALSE, drop0trailing = TRUE, trim = TRUE), "")
@@ -132,7 +132,11 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
 
 = collapse
 
-#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights.
+#calepin.elements.callout(kind: "note", title: "Dense matrix or design")[
+`collapse` runs on `X`, a dense matrix that must first be built with a call like `model.matrix()`; the times below leave that step out. `xtx` runs on the design `D` and never needs to materialize the dense matrix, which can save a lot of time and memory: see the `model.matrix()` row of the chart above.
+]
+
+#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights. `collapse` runs with `na.rm = FALSE`: a design has no missing values to skip, and the default, `na.rm = TRUE`, checks every value, which makes its weighted sums about three times slower.
 
 #calepin.chunk(
   echo: false,
@@ -140,7 +144,7 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
   fig-width: "100%",
   fig-device-width: 11,
   fig-device-height: 4.5,
-  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is several times faster, and the numeric model, where the two are close.",
+  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is several times faster, and the numeric model, where collapse is somewhat faster.",
 )[
 ```r
 time_chart(col_res, "collapse, dense matrix", "#d08c3d",
@@ -148,7 +152,7 @@ time_chart(col_res, "collapse, dense matrix", "#d08c3d",
 ```
 ]
 
-`xtx` is several times faster on the model with factors. On the numeric model both read every value: `xtx` is faster on weighted column sums and slightly faster on grouped sums and means, and `collapse` is faster on plain column means.
+`xtx` is several times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip and both read every value: `collapse` is faster on all four statistics, by about 15 to 35 percent.
 
 = Whole tasks
 
