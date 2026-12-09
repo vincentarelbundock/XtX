@@ -19,6 +19,26 @@ D <- design_matrix(fo, d)
 X <- as.matrix(D)
 w <- d$w
 
+## designs of numeric variables only, summed by group a few columns at a
+## time (every number of columns left over), the counts by column too:
+## each sum over its rows in row order, as rowsum() adds them
+old_threads <- options(xtx.threads = 1)
+for (p in 1:9) {
+    dn <- as.data.frame(matrix(rnorm(n * p), n, p))
+    Dn <- design_matrix(reformulate(names(dn)), dn)
+    Xn <- as.matrix(Dn)
+    for (icpt in c(TRUE, FALSE)) {
+        Dk <- if (icpt) Dn else Dn[, -1L]
+        Xk <- if (icpt) Xn else Xn[, -1L, drop = FALSE]
+        info <- paste(p, "variables, intercept:", icpt)
+        expect_identical(unname(design_statistic(Dk, "sum", by = d$a)), unname(rowsum(Xk, d$a)), info = info)
+        expect_identical(unname(design_statistic(w * Dk, "sum", by = d$a)), unname(rowsum(w * Xk, d$a)), info = info)
+        expect_identical(unname(design_statistic(Dk, "mean", by = d$a)),
+                         unname(rowsum(Xk, d$a) / as.double(table(d$a))), info = info)
+    }
+}
+options(old_threads)
+
 g <- design_groups(D, d["a"])
 g2 <- design_groups(D, d["b"])
 lv <- g$levels$a

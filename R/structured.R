@@ -83,12 +83,12 @@ xtx_struct_gram <- function(d, w = NULL, Y = NULL) {
     .Call(C_xtx_struct_gram, d$setup, d$vars, if (is.null(w)) NULL else as.double(w), Y, design_threads())
 }
 
-## t(X) %*% Y, Y an n x K finite matrix.
+## t(X) %*% Y, Y an n x K finite matrix (a vector: one column).
 ## Y NULL: a column of ones (column sums, without reading a vector of ones).
 xtx_struct_xty <- function(d, Y) {
     info <- xtx_struct_info(d)
     mom <- .Call(C_xtx_struct_xty, d$setup, d$vars, Y, design_threads())
-    K <- if (is.null(Y)) 1L else ncol(Y)
+    K <- if (is.null(Y)) 1L else NCOL(Y)
     out <- matrix(0, ncol(d), K)
     terms <- seq_along(info)
     plain <- attr(info, "plain")

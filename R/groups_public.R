@@ -187,8 +187,9 @@ design_groups <- function(x, key, levels = NULL) {
 }
 
 ## The sums within the groups of g (see design_statistic()): a G x k matrix,
-## or a list of them for a list of groupings.
-xtx_group_sums <- function(x, g) {
+## or a list of them for a list of groupings. `mean`: the means instead, for
+## a vector g only (its codes made once for the sums and the counts).
+xtx_group_sums <- function(x, g, mean = FALSE) {
     ## bare codes (key_codes()): unchecked
     if (xtx_is_codes(g)) {
         ## (a design: its kernels for coded groups, as for a grouping below,
@@ -258,6 +259,7 @@ xtx_group_sums <- function(x, g) {
     gc <- xtx_vector_codes(g)
     S <- xtx_group_sums_codes(x, gc$codes, length(gc$levels))
     dimnames(S) <- list(as.character(gc$levels), colnames(x))
+    if (mean) S <- S / as.double(gc$counts %||% tabulate(gc$codes, nbins = length(gc$levels)))
     S
 }
 

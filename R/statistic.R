@@ -101,6 +101,8 @@ design_statistic <- function(x, stat = "sum", by = NULL, w = NULL) {
     ## (remotely, by a column: one query for the sums and the counts)
     if (inherits(x, "xtx_remote") && xtx_is_group_name(by))
         return(xtx_remote_colsums(x, by, TRUE, mean = TRUE))
+    ## (a vector of groups in memory: its codes once for the sums and counts)
+    if (is.atomic(by) && !inherits(x, "xtx_remote")) return(xtx_group_sums(x, by, mean = TRUE))
     S <- xtx_group_sums(x, by)
     n <- if (is.list(by) && is.null(oldClass(by))) lapply(by, xtx_groups_counts, x = x)
          else xtx_groups_counts(x, by)

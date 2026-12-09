@@ -365,13 +365,15 @@ xtx_group_summary <- function(x, group, reorder = TRUE, mean = FALSE) {
 ## sorted values that occur (reorder = TRUE), or the order of first
 ## appearance. Integer codes 1..G with every code present (sorted groups,
 ## as with reorder = TRUE) are their own codes: no unique(), sort() or
-## match().
+## match(), and their counts (rows per group) come with them.
 xtx_vector_codes <- function(group, reorder = TRUE) {
     n <- length(group)
     if (is.integer(group) && reorder && n > 0L) {
         r <- range(group, na.rm = FALSE)
-        if (!anyNA(r) && r[1L] == 1L && r[2L] <= n && all(tabulate(group, nbins = r[2L]) > 0L))
-            return(list(codes = group, levels = seq_len(r[2L])))
+        if (!anyNA(r) && r[1L] == 1L && r[2L] <= n) {
+            counts <- tabulate(group, nbins = r[2L])
+            if (all(counts > 0L)) return(list(codes = group, levels = seq_len(r[2L]), counts = counts))
+        }
     }
     ugroup <- unique(group)
     if (reorder) ugroup <- sort(ugroup, na.last = TRUE, method = "quick")
@@ -469,11 +471,15 @@ xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
 }
 
 xtx_col_sums <- function(x) {
-    ## an unscaled structured design sums its columns in place (one pass
-    ## over each variable, no vector of ones to read)
+    ## a structured design sums its columns in place (one pass over each
+    ## variable): unscaled, without a vector of ones to read; scaled, with
+    ## its scale as the other operand (s * x, as t(s * X) %*% 1 has it)
     st <- xtx_struct_single(as_jac(x))
-    if (!is.null(st) && is.null(st$scale)) {
-        out <- xtx_struct_xty(st$design, NULL)[, 1L]
+    if (!is.null(st)) {
+        s <- st$scale
+        if (!is.null(s)) s <- if (is.double(s) && length(s) == nrow(x) && is.null(attributes(s))) s
+                              else rep_len(as.double(s), nrow(x))
+        out <- xtx_struct_xty(st$design, s)[, 1L]
         names(out) <- colnames(x)
         return(out)
     }
