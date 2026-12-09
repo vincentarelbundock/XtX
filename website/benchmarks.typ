@@ -22,8 +22,7 @@ d <- data.frame(
     x = rnorm(n),
     f1 = factor(sample(sprintf("a%02d", 1:50), n, TRUE)),  # 50 levels
     f2 = factor(sample(letters[1:20], n, TRUE)))           # 20 levels
-f <- y ~ x * f1 + f2      # the model with factors
-fs <- y ~ x + f1 * f2     # the formula of the sparse matrix, with 1,001 columns
+f <- y ~ x * f1 + f2      # the model with factors: 119 columns
 ```
   ]
 
@@ -209,7 +208,7 @@ time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
-The charts above time one step at a time. Here each task starts from the data frame or from a fitted model, so its time includes building the matrix, and the chart adds the memory allocated. The model is the one with factors; the sparse matrix is the one of `fs`, with 1,001 columns. The fitted model and its plan are prepared before timing:
+The charts above time one step at a time. Here each task starts from the data frame or from a fitted model, so its time includes building the matrix, and the chart adds the memory allocated. The model is the one with factors, except for the sparse matrix, which crosses the two factors (`y ~ x + f1 * f2`, 1,001 columns), where a sparse matrix pays off. The fitted model and its plan are prepared before timing:
 
 #calepin.setup(fenced-chunks: false)
 ```r
@@ -231,7 +230,7 @@ s <- read.csv(file.path("benchmarks", "results", "summary.csv"), check.names = F
 task_cmd <- c(
     "Predictions on new data" = "predict(fit, d)\ndesign_matrix(plan, d) %*% coef(fit)",
     "Standard errors of predictions" = "predict(fit, d, se.fit = TRUE)$se.fit\nsqrt(quadratic_diagonal(design_matrix(plan, d), vcov(fit)))",
-    "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(fs, d)\nas(design_matrix(fs, d), "CsparseMatrix")',
+    "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(y ~ x + f1 * f2, d)\nas(design_matrix(y ~ x + f1 * f2, d), "CsparseMatrix")',
     "Least squares coefficients" = "X <- model.matrix(f, d); solve(crossprod(X), crossprod(X, d$y))\nqr.coef(qr(design_matrix(f, d)), d$y)")
 stopifnot(identical(s$Task, names(task_cmd)))
 # "135ms, 388MB": the median time and the memory
