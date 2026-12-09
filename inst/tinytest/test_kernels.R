@@ -20,12 +20,12 @@ check_design <- function(D, info) {
     w <- rnorm(n)
     W <- matrix(rnorm(3 * n), n)
     V <- crossprod(matrix(rnorm(p * p), p))
-    g <- sample(c("a", "b", NA), n, TRUE)
+    g <- sample(c("a", "b", "c"), n, TRUE)
     expect_true(close_enough(D %*% b, X %*% b), info = paste(info, "mult"))
     expect_true(close_enough(D %*% B, X %*% B), info = paste(info, "mult matrix"))
     expect_true(close_enough(crossprod(D, w), crossprod(X, w)), info = paste(info, "crossprod"))
     expect_true(close_enough(crossprod(D, W), crossprod(X, W)), info = paste(info, "crossprod matrix"))
-    expect_true(close_enough(suppressWarnings(colSums(w * D, group = g)), suppressWarnings(rowsum(w * X, g))),
+    expect_true(close_enough(design_statistic(w * D, "sum", by = g), rowsum(w * X, g)),
                 info = paste(info, "rowsum"))
     expect_true(close_enough(colSums(D), colSums(X)), info = paste(info, "colSums"))
     expect_true(close_enough(rowMeans(D), rowMeans(X)), info = paste(info, "rowMeans"))

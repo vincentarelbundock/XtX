@@ -67,8 +67,8 @@ budget(crossprod("w" * D, "y"), terms, 12L, 2L, crossprod(d$w * M, d$y), "(wX)'y
 budget(colSums(D), terms, 8L, 1L, colSums(M), "colSums")
 budget(colMeans("w" * D), terms, 9L, 2L, colMeans(d$w * M), "colMeans, scaled")
 ## sums within groups: by group and term
-budget(colSums(D, group = "grp"), G * terms, 4L, 4L, rowsum(M, d$grp), "colSums by group")
-budget(colMeans("w" * D, group = "grp"), G * terms, 4L, 5L,
+budget(design_statistic(D, "sum", by = "grp"), G * terms, 4L, 4L, rowsum(M, d$grp), "colSums by group")
+budget(design_statistic("w" * D, "mean", by = "grp"), G * terms, 4L, 5L,
        rowsum(d$w * M, d$grp) / as.vector(table(d$grp)), "colMeans by group, scaled")
 ## X'X: a block of two factors needs their crosstab, so the cells of the
 ## pairs of terms; never those of the three factors together

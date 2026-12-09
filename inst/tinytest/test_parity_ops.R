@@ -84,12 +84,12 @@ for (fname in names(formulas)) for (src in names(sources)) {
     ## sums and means
     expect_true(same(colSums(D), colSums(X)), info = paste(info, "colSums"))
     expect_true(same(colMeans(D), colMeans(X)), info = paste(info, "colMeans"))
-    expect_true(same(colSums("w" * D, group = "g"), colSums(dk$w * M, group = dk$g)), info = paste(info, "colSums group"))
-    expect_true(same(colMeans(D, group = "f"), colMeans(M, group = dk$f)), info = paste(info, "colMeans group"))
+    expect_true(same(design_statistic("w" * D, "sum", by = "g"), design_statistic(dk$w * M, "sum", by = dk$g)), info = paste(info, "colSums group"))
+    expect_true(same(design_statistic(D, "mean", by = "f"), design_statistic(M, "mean", by = dk$f)), info = paste(info, "colMeans group"))
     expect_true(same(colSums("w" * D), colSums(dk$w * M)), info = paste(info, "colSums weighted"))
-    expect_true(same(colMeans("w" * D, group = "g"), colMeans(dk$w * M, group = dk$g)),
+    expect_true(same(design_statistic("w" * D, "mean", by = "g"), design_statistic(dk$w * M, "mean", by = dk$g)),
                 info = paste(info, "colMeans weighted group"))
-    expect_true(same(colSums(D, group = DBI::SQL("g % 2")), colSums(M, group = dk$g %% 2)),
+    expect_true(same(design_statistic(D, "sum", by = DBI::SQL("g % 2")), design_statistic(M, "sum", by = dk$g %% 2)),
                 info = paste(info, "colSums SQL group"))
     expect_true(same(by_id(rowSums(D), ".rowsum"), rowSums(X)), info = paste(info, "rowSums"))
     expect_true(same(by_id(rowMeans(D), ".rowmean"), rowMeans(X)), info = paste(info, "rowMeans"))
@@ -117,7 +117,7 @@ for (fname in names(formulas)) for (src in names(sources)) {
     expect_true(same(crossprod(D[pos, ]), crossprod(X[dk$x > 0, ])), info = paste(info, "D[column, ]"))
     expect_equal(nrow(D[pos, ]), sum(dk$x > 0), info = paste(info, "nrow(D[column, ])"))
     fr <- xtx:::finite_rows(D)
-    expect_equal(unname(col_sums(col_ifelse(fr, 1, 0))), sum(xtx:::finite_rows(M)),
+    expect_equal(unname(design_statistic(col_ifelse(fr, 1, 0), "sum")), sum(xtx:::finite_rows(M)),
                  info = paste(info, "finite_rows"))
     ## qr() and its methods
     q <- qr(D)

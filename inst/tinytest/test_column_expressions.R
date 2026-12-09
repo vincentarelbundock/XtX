@@ -197,7 +197,7 @@ expect_equal(nrow(Ds), n)
 expect_error(pp + Ds %*% b1, "different remote designs")
 expect_error(pp + design_column(Ds, "y"), "different remote designs")
 expect_error(crossprod(Ds, pp), "different remote designs")
-expect_error(group_sums(Ds %*% b1, g), "another remote design")
+expect_error(design_statistic(Ds %*% b1, "sum", by = g), "another remote design")
 D2 <- design_matrix(y ~ x * f, con, table = "d")          # same data and formula
 expect_error(pp + D2 %*% b1, "different remote designs")
 con2 <- DBI::dbConnect(duckdb::duckdb())

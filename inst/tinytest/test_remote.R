@@ -44,15 +44,26 @@ check_remote <- function(Dr, M, dd, rows, info) {
     expect_true(same(crossprod("w" * Dr, "x1"), crossprod(M, w * dd$x1[rows])), info = paste(info, "X'Wx"))
     expect_true(same(colSums(Dr), colSums(M)), info = paste(info, "colSums"))
     g <- dd$g[rows]
-    wg <- if (anyNA(g)) "missing values" else NA
-    a <- capture(function() colSums(Dr, group = "g"))
-    b <- capture(function() colSums(M, group = g))
-    expect_true(same(a$value, b$value), info = paste(info, "colSums(group)"))
+    ## a missing group in a plain vector is an error: compare on the rows
+    ## that have a group
+    keep <- which(!is.na(g))
+    if (length(keep) < length(g)) {
+        expect_error(design_statistic(M, "sum", by = g), "missing values", info = info)
+        Drk <- Dr[DBI::SQL("g IS NOT NULL"), ]
+        Mk <- M[keep, ]
+    } else {
+        Drk <- Dr
+        Mk <- M
+    }
+    gk <- g[keep]
+    a <- capture(function() design_statistic(Drk, "sum", by = "g"))
+    b <- capture(function() design_statistic(Mk, "sum", by = gk))
+    expect_true(same(a$value, b$value), info = paste(info, "design_statistic(by)"))
     expect_identical(rownames(a$value), rownames(b$value), info = paste(info, "group names"))
     expect_identical(a$warnings, b$warnings, info = paste(info, "group warning"))
-    a <- suppressWarnings(colMeans("w" * Dr, group = "g"))
-    b <- suppressWarnings(colMeans(dd$w[rows] * M, group = g))
-    expect_true(same(a, b), info = paste(info, "colMeans(group, weights)"))
+    a <- suppressWarnings(design_statistic("w" * Drk, "mean", by = "g"))
+    b <- suppressWarnings(design_statistic(dd$w[rows][keep] * Mk, "mean", by = gk))
+    expect_true(same(a, b), info = paste(info, "design_statistic(mean, by, weights)"))
     beta <- rnorm(ncol(M))
     p <- as.data.frame(Dr %*% beta, keep = "id")
     p <- p[order(p$id), ]
@@ -141,8 +152,8 @@ for (engine in "auto") {
     expect_equal(nrow(Dr), 5)
     expect_true(same(crossprod(Dr), crossprod(M)), info = engine)
     expect_identical(is.na(crossprod(Dr)), is.na(crossprod(M)), info = engine)
-    expect_true(same(colSums(Dr, group = "g"), colSums(M, group = nd$g)), info = engine)
-    expect_identical(is.na(colSums(Dr, group = "g")), is.na(colSums(M, group = nd$g)), info = engine)
+    expect_true(same(design_statistic(Dr, "sum", by = "g"), design_statistic(M, "sum", by = nd$g)), info = engine)
+    expect_identical(is.na(design_statistic(Dr, "sum", by = "g")), is.na(design_statistic(M, "sum", by = nd$g)), info = engine)
     p <- as.data.frame(Dr %*% seq_len(4), keep = "z")
     p <- p[order(p$z), ]
     expect_identical(is.na(p$.fitted), c(FALSE, TRUE, TRUE, TRUE, FALSE), info = engine)
@@ -304,8 +315,8 @@ for (engine in "sql") {
     expect_true(same(crossprod(D, sw * D), crossprod(X, (1 + abs(dk$x)) * X)), info = engine)
     expect_true(same(crossprod(sw * D, "y"), crossprod(X, (1 + abs(dk$x)) * dk$y)), info = engine)
     expect_true(same(crossprod(D, DBI::SQL("y * x")), crossprod(X, dk$y * dk$x)), info = engine)
-    expect_true(same(colSums(D, group = DBI::SQL("cl % 3")), rowsum(X, dk$cl %% 3)), info = engine)
-    expect_true(same(colMeans(DBI::SQL("2 * x") * D, group = "cl"),
+    expect_true(same(design_statistic(D, "sum", by = DBI::SQL("cl % 3")), rowsum(X, dk$cl %% 3)), info = engine)
+    expect_true(same(design_statistic(DBI::SQL("2 * x") * D, "mean", by = "cl"),
                      rowsum(2 * dk$x * X, dk$cl) / as.vector(table(dk$cl))), info = engine)
 }
 expect_error(DBI::SQL("nope + 1") * design_matrix(y ~ x, con, table = "ds"), "invalid SQL expression")
