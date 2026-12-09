@@ -49,9 +49,9 @@ for (fo in formulas) {
     expect_true(close(D %*% b, X %*% b), info = paste(lab, "X b"))
     expect_true(close(D %*% cbind(b, rev(b)), X %*% cbind(b, rev(b))), info = paste(lab, "X B"))
     # grouped sums against the dense matrix
-    expect_true(close(design_statistic(D, "sum", by = d$g), rowsum(X, d$g)), info = paste(lab, "group_sums"))
-    expect_true(close(design_statistic(w * D, "sum", by = d$g), rowsum(w * X, d$g)), info = paste(lab, "weighted group_sums"))
-    expect_true(close(design_statistic(D, "mean", by = d$g), rowsum(X, d$g) / cnt), info = paste(lab, "group_means"))
+    expect_true(close(design_statistic(D, "sum", by = d$g), rowsum(X, d$g)), info = paste(lab, "grouped sums"))
+    expect_true(close(design_statistic(w * D, "sum", by = d$g), rowsum(w * X, d$g)), info = paste(lab, "weighted grouped sums"))
+    expect_true(close(design_statistic(D, "mean", by = d$g), rowsum(X, d$g) / cnt), info = paste(lab, "grouped means"))
     # two groupings in one pass
     two <- design_statistic(w * D, "sum", by = list(design_groups(D, d["g"]), design_groups(D, d["h"])))
     expect_true(close(two[[1L]], rowsum(w * X, d$g)), info = paste(lab, "two groupings, first"))
