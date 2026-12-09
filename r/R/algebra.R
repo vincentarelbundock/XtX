@@ -221,10 +221,11 @@ jac_kernel_ok <- function(J) {
 #' **Identical rows.** Many data sets have far fewer distinct covariate
 #' patterns than rows. The kernels can group rows whose inputs (factor
 #' codes, numeric values, scales and group) have the same bits, compute
-#' once per pattern, and expand. Row-wise results (`%*%`, `quadratic_diagonal()`)
-#' are then identical bit for bit to computing every row; `crossprod()` and
-#' grouped column summaries first sum the weights within each pattern, which changes
-#' only the rounding. The groups are found once per object and cached.
+#' once per pattern, and expand. `%*%` is then identical bit for bit to
+#' computing every row. `quadratic_diagonal()` computes the distinct rows by
+#' blocks with a matrix product, and `crossprod()` and grouped column
+#' summaries first sum the weights within each pattern: these change only the
+#' rounding. The groups are found once per object and cached.
 #' The option `xtx.dedup` controls this:
 #' `"auto"` (default) groups when the work saved on the rows that repeat
 #' certainly pays for hashing every row, judging the number of distinct rows

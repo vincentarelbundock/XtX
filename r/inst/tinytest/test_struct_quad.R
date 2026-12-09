@@ -47,20 +47,21 @@ for (contr in c("contr.treatment", "contr.sum")) {
     options(oc)
 }
 
-## a row's result is the same bit for bit whatever its position and the
-## other rows, with any number of threads
+## a row's result is the same bit for bit for any number of threads; its
+## position in a block of rows can change its last bits (the dense part is
+## a matrix product by block of rows)
 f <- y ~ poly(x, 3) * f1 + z:f2 + z
 D <- design_matrix(f, d)
 V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
 q <- quadratic_diagonal(D, V)
 i <- sample(n, 700)
-expect_identical(quadratic_diagonal(D[i, ], V), q[i])
+expect_true(close_rel(quadratic_diagonal(D[i, ], V), q[i]))
 dm <- cbind(d, matrix(rnorm(n * 20), n, dimnames = list(NULL, paste0("v", 1:20))))
 many <- reformulate(c(paste0("v", 1:20), "f1"), "y")   # enough dense columns for the BLAS
 Dm <- design_matrix(many, dm)
 Vm <- crossprod(matrix(rnorm(ncol(Dm)^2), ncol(Dm))) / ncol(Dm)
 qm <- quadratic_diagonal(Dm, Vm)
-expect_identical(quadratic_diagonal(Dm[i, ], Vm), qm[i])
+expect_true(close_rel(quadratic_diagonal(Dm[i, ], Vm), qm[i]))
 expect_true(close_rel(qm, rowSums((as.matrix(Dm) %*% Vm) * as.matrix(Dm))))
 ot <- options(xtx.threads = 1L)
 q1 <- quadratic_diagonal(Dm, Vm)
@@ -68,14 +69,14 @@ options(xtx.threads = 3L)
 expect_identical(quadratic_diagonal(Dm, Vm), q1)
 options(ot)
 
-## with groups of identical rows: the same results bit for bit
+## with groups of identical rows: the same results up to rounding
 dd <- d[sample(60, n, TRUE), ]
 Dd <- design_matrix(f, dd)
 options(xtx.dedup = TRUE)
 q_on <- quadratic_diagonal(Dd, V)
 expect_true(is.list(Dd$cache$groups))
 options(xtx.dedup = FALSE)
-expect_identical(q_on, quadratic_diagonal(design_matrix(f, dd), V))
+expect_true(close_rel(q_on, quadratic_diagonal(design_matrix(f, dd), V)))
 
 ## tables too large for the cap: NULL, and the row kernel answers
 st <- xtx:::xtx_struct_single(xtx:::as_jac(D))

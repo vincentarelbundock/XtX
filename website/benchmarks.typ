@@ -151,9 +151,9 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 ```
 ]
 
-On the model with factors, `xtx` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 8 to 35 on the operations. Creating the design takes about a quarter of the time of `model.matrix()`, but the design does not hold the dense matrix: building that matrix, with `as.matrix()`, takes about as long as `model.matrix()` (see #link("#threads")[Threads]).
+On the model with factors, `xtx` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 8 to 100 on the operations. Creating the design takes about a quarter of the time of `model.matrix()`, but the design does not hold the dense matrix: building that matrix, with `as.matrix()`, takes about as long as `model.matrix()` (see #link("#threads")[Threads]).
 
-On the numeric model there are no zeros to skip. Creating the design, scan included, takes less than half the time of `model.matrix()`. `xtx` is about as fast as base R on `crossprod()`, somewhat faster on `quadratic_diagonal()`, and faster on the other operations. On `%*%` and `crossprod(D, w)`, part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once, when it builds it. Products of dense blocks, in base R and in `xtx`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
+On the numeric model there are no zeros to skip. Creating the design, scan included, takes less than half the time of `model.matrix()`. `xtx` is about as fast as base R on `crossprod()`, about three times faster on `quadratic_diagonal()`, which takes a triangular matrix product (half the work of `X %*% V`), and faster on the other operations. On `%*%` and `crossprod(D, w)`, part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once, when it builds it. Products of dense blocks, in base R and in `xtx`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
   ]
 
   #calepin.elements.tab("Python")[
@@ -172,9 +172,9 @@ py_operations_chart()
 ```
 ]
 
-On the model with factors, `xtx` builds the design about 8 times faster than formulaic builds its dense matrix, and 3.5 times faster than its sparse matrix. It is faster than NumPy on the dense matrix at every operation, by a factor of about 5 to 35. The sparse matrix skips the zeros too, and SciPy is a closer competitor: `xtx` is about 2 to 20 times faster on the column means, `X'X`, the grouped sums and the quadratic form, which it computes from tables of the factor levels, about even on `X' w`, and somewhat slower on `X b`, where SciPy's product over the non-zero entries has nothing to factorize.
+On the model with factors, `xtx` builds the design about 8 times faster than formulaic builds its dense matrix, and 3.5 times faster than its sparse matrix. It is faster than NumPy on the dense matrix at every operation, by a factor of about 5 to 70. The sparse matrix skips the zeros too, and SciPy is a closer competitor: `xtx` is about 2 to 45 times faster on the column means, `X'X`, the grouped sums and the quadratic form, which it computes from tables of the factor levels, about even on `X' w`, and somewhat slower on `X b`, where SciPy's product over the non-zero entries has nothing to factorize.
 
-On the numeric model there are no zeros to skip. `xtx` evaluates the variables with formulaic's own code, so building the design takes as long as building the dense matrix. NumPy runs each product as one call to OpenBLAS on the whole matrix; `xtx` goes through blocks of rows, and is about 10 to 50 percent slower on the products and the quadratic form, about as fast on the column means, and several times faster on grouped sums than pandas.
+On the numeric model there are no zeros to skip. `xtx` evaluates the variables with formulaic's own code, so building the design takes as long as building the dense matrix. NumPy runs each product as one call to OpenBLAS on the whole matrix; `xtx` goes through blocks of rows, and is about 10 to 30 percent slower on `X b`, `X' w` and `X'X`, and about as fast on the column means. It is faster on the quadratic form, by a factor of about 1.75, because a triangular matrix product does half the work of `X @ V`, and about 6 times faster on grouped sums than pandas.
   ]
 ]
 
@@ -259,7 +259,7 @@ py_task_chart()
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `xtx` is about 15 to 25 times faster than the dense matrix with NumPy, and about 4 to 12 times faster than the sparse matrix with SciPy. Python has no sparse model matrix task: the Python package does not build sparse matrices without the dense one (`D.to_formulaic("sparse")` forms it first). The memory allocated is not measured.
+From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `xtx` is about 18 to 35 times faster than the dense matrix with NumPy, and about 5 to 17 times faster than the sparse matrix with SciPy. Python has no sparse model matrix task: the Python package does not build sparse matrices without the dense one (`D.to_formulaic("sparse")` forms it first). The memory allocated is not measured.
   ]
 ]
 

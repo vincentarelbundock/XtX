@@ -98,11 +98,14 @@ typedef void (*dgemv_t)(char *, int *, int *, double *, double *, int *, double 
 typedef void (*dsyrk_t)(char *, char *, int *, int *, double *, double *, int *, double *,
 			double *, int *);
 typedef double (*ddot_t)(int *, double *, int *, double *, int *);
+typedef void (*dtrmm_t)(char *, char *, char *, char *, int *, int *, double *, double *,
+			int *, double *, int *);
 
 static dgemm_t blas_dgemm;
 static dgemv_t blas_dgemv;
 static dsyrk_t blas_dsyrk;
 static ddot_t blas_ddot;
+static dtrmm_t blas_dtrmm;
 
 void xtx_dgemm(const char *transa, const char *transb, int m, int n, int k,
 	       double alpha, const double *A, int lda, const double *B, int ldb,
@@ -130,6 +133,13 @@ double xtx_ddot(int n, const double *x, int incx, const double *y, int incy)
     return blas_ddot(&n, (double *) x, &incx, (double *) y, &incy);
 }
 
+void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
+	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
+{
+    blas_dtrmm((char *) side, (char *) uplo, (char *) transa, (char *) diag, &m, &n, &alpha,
+	       (double *) A, &lda, B, &ldb);
+}
+
 static void *blas_pointer(PyObject *capi, const char *name)
 {
     PyObject *cap = PyDict_GetItemString(capi, name);
@@ -151,8 +161,9 @@ static int load_blas(void)
     blas_dgemv = blas_dgemm ? (dgemv_t) blas_pointer(capi, "dgemv") : NULL;
     blas_dsyrk = blas_dgemv ? (dsyrk_t) blas_pointer(capi, "dsyrk") : NULL;
     blas_ddot = blas_dsyrk ? (ddot_t) blas_pointer(capi, "ddot") : NULL;
+    blas_dtrmm = blas_ddot ? (dtrmm_t) blas_pointer(capi, "dtrmm") : NULL;
     Py_DECREF(capi);
-    return blas_ddot ? 0 : -1;
+    return blas_dtrmm ? 0 : -1;
 }
 
 /* Run job(arg) with the core's error handling: the GIL is released while

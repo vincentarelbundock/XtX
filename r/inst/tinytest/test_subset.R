@@ -86,7 +86,7 @@ expect_true(is.list(sub$cache$groups))
 expect_identical(sub$cache$groups$map, match(Dg$cache$groups$map[ig], unique(Dg$cache$groups$map[ig])))
 q_carried <- quadratic_diagonal(sub, Vg)
 options(xtx.dedup = FALSE)
-expect_true(strict_identical(q_carried, quadratic_diagonal(Dg[ig, ], Vg)))
+expect_equal(q_carried, quadratic_diagonal(Dg[ig, ], Vg), tolerance = 1e-10)
 options(op)
 
 # dense designs (non-default model.matrix methods) are subset too

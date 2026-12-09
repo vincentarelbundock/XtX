@@ -98,10 +98,11 @@ more than 32 variables) fall back to dense algebra.
 \strong{Identical rows.} Many data sets have far fewer distinct covariate
 patterns than rows. The kernels can group rows whose inputs (factor
 codes, numeric values, scales and group) have the same bits, compute
-once per pattern, and expand. Row-wise results (\code{\%*\%}, \code{quadratic_diagonal()})
-are then identical bit for bit to computing every row; \code{crossprod()} and
-grouped column summaries first sum the weights within each pattern, which changes
-only the rounding. The groups are found once per object and cached.
+once per pattern, and expand. \code{\%*\%} is then identical bit for bit to
+computing every row. \code{quadratic_diagonal()} computes the distinct rows by
+blocks with a matrix product, and \code{crossprod()} and grouped column
+summaries first sum the weights within each pattern: these change only the
+rounding. The groups are found once per object and cached.
 The option \code{xtx.dedup} controls this:
 \code{"auto"} (default) groups when the work saved on the rows that repeat
 certainly pays for hashing every row, judging the number of distinct rows

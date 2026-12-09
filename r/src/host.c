@@ -67,3 +67,10 @@ double xtx_ddot(int n, const double *x, int incx, const double *y, int incy)
 {
     return F77_CALL(ddot)(&n, x, &incx, y, &incy);
 }
+
+void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
+	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
+{
+    F77_CALL(dtrmm)(side, uplo, transa, diag, &m, &n, &alpha, A, &lda, B, &ldb
+		    FCONE FCONE FCONE FCONE);
+}

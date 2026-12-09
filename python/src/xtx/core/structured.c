@@ -1426,9 +1426,9 @@ static double *alloc_aligned(size_t len)
 
      x' S x = z' S_dd z + 2 sum_t z' S_dt x_t + sum_{s, t} x_s' S_st x_t.
 
-   The first part is a matrix-vector product and a
-   dot product for each row (BLAS); the other
-   two read tables built in R from S and the contrasts:
+   The first part is a triangular matrix product for each block of rows
+   (BLAS), so a row's last bits can depend on its place in the block; the
+   other two read tables built by the host from S and the contrasts:
      A[[t]]     [qd, L_t, ns_t]: S_dt contracted with C_t,
      Mself[[t]] [L_t, ns_t, ns_t]: C_t[F, ] S_tt C_t[F, ]' for each level F,
      Mpair[[j]] [L_s, L_t, ns_s, ns_t] for the pair pairs[, j] = (s, t),
@@ -1451,19 +1451,23 @@ void xtx_core_struct_quad(const sctx *Sp, const double *Sdd_in, const double *co
 	Bk[t] = alloc_blocks(&S, &DP[t]);
     }
     int qd = DP[0].q;
-    double *Sdd = NULL;
+    /* z' S_dd z = sum_j z_j w_j with w = z U, U the upper triangle of S_dd
+       with its off-diagonal entries doubled: a triangular product (half the
+       work of S_dd z), one block of rows at a time. */
+    double *U = NULL;
     if (qd > 0) {
-	Sdd = alloc_aligned((size_t) qd * qd);
-	memcpy(Sdd, Sdd_in, sizeof(double) * (size_t) qd * qd);
+	U = alloc_aligned((size_t) qd * qd);
+	for (int j = 0; j < qd; j++)
+	    for (int i = 0; i < qd; i++)
+		U[i + (size_t) qd * j] = i < j ? 2.0 * Sdd_in[i + (size_t) qd * j]
+		    : i == j ? Sdd_in[i + (size_t) qd * j] : 0.0;
     }
-    /* per thread: Z by row (qd x BLOCK), one row z, and S_dd z */
+    /* per thread: Z' (qd x BLOCK, a row of Z per column), and W' = U' Z' */
     double **Zt = (double **) xtx_alloc(nthreads, sizeof(double *));
-    double **Zr = (double **) xtx_alloc(nthreads, sizeof(double *));
-    double **Zs = (double **) xtx_alloc(nthreads, sizeof(double *));
+    double **Wt = (double **) xtx_alloc(nthreads, sizeof(double *));
     for (int t = 0; t < nthreads; t++) {
 	Zt[t] = qd > 0 ? (double *) xtx_alloc((size_t) BLOCK * qd, sizeof(double)) : NULL;
-	Zr[t] = qd > 0 ? alloc_aligned((size_t) qd) : NULL;
-	Zs[t] = qd > 0 ? alloc_aligned((size_t) qd) : NULL;
+	Wt[t] = qd > 0 ? (double *) xtx_alloc((size_t) BLOCK * qd, sizeof(double)) : NULL;
     }
     const double **atab = (const double **) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(double *));
     const double **stab = (const double **) xtx_alloc(S.nt > 0 ? S.nt : 1, sizeof(double *));
@@ -1494,16 +1498,22 @@ void xtx_core_struct_quad(const sctx *Sp, const double *Sdd_in, const double *co
 		const double *z = Dt->buf + (size_t) j * BLOCK;
 		for (int r = 0; r < nb; r++) w[j + (size_t) qd * r] = z[r];
 	    }
-	    /* z' S_dd z, one row at a time on a copy of the row at a fixed
-	       address: the result for a row does not depend on its position
-	       or on the other rows, so that it is the same bit for bit when
-	       only the distinct rows of a design are computed. */
-	    double one = 1.0, zero = 0.0, *zc = Zr[th], *sz = Zs[th];
-	    int inc = 1;
+	    /* z' S_dd z for the rows of the block: W' = U' Z', then for each
+	       row r the dot product of column r of Z' and of W'. Every call
+	       has the same shape, a full block (the last one padded with
+	       zeros): a multithreaded BLAS, which splits a product according
+	       to its shape and to whether it is called from a parallel region,
+	       then gives the same result whatever the number of threads of
+	       xtx, as the other kernels do. */
+	    double *W = Wt[th];
+	    memcpy(W, w, sizeof(double) * (size_t) qd * nb);
+	    if (nb < BLOCK) memset(W + (size_t) qd * nb, 0, sizeof(double) * (size_t) qd * (BLOCK - nb));
+	    xtx_dtrmm("L", "U", "T", "N", qd, BLOCK, 1.0, U, qd, W, qd);
 	    for (int r = 0; r < nb; r++) {
-		memcpy(zc, w + (size_t) qd * r, sizeof(double) * qd);
-		xtx_dgemv("N", qd, qd, one, Sdd, qd, zc, inc, zero, sz, inc);
-		ob[r] += xtx_ddot(qd, zc, inc, sz, inc);
+		const double *z = w + (size_t) qd * r, *wr = W + (size_t) qd * r;
+		double acc = 0.0;
+		for (int j = 0; j < qd; j++) acc += z[j] * wr[j];
+		ob[r] += acc;
 	    }
 	}
 	for (int t = 0; t < S.nt; t++) {

@@ -81,8 +81,8 @@ identical(a, b)
 
 = Repeated rows
 
-When rows have identical predictor values, `xtx` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
+When rows have identical predictor values, `xtx` can compute the result once per distinct row and reuse it for every matching row. `D %*% b` stays identical bit for bit; `quadratic_diagonal()` and the sums change only in the last bits. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
 
-Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here, 5,000 patterns repeat over 200,000 rows.
+Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here, 5,000 patterns repeat over 200,000 rows: computing every row is fast enough that the search costs more than it saves on the first call, and the cached call is about twice as fast.
 
 #bench("dedup")

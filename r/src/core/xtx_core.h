@@ -55,6 +55,8 @@ void xtx_dgemv(const char *trans, int m, int n, double alpha, const double *A,
 void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
 	       const double *A, int lda, double beta, double *C, int ldc);
 double xtx_ddot(int n, const double *x, int incx, const double *y, int incy);
+void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
+	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb);
 
 /* ------------------------------------------------------------------------
    Work splitting on several threads (OpenMP), shared by every kernel so
