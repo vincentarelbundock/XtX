@@ -18,7 +18,7 @@
 #' values of one or more key variables: integer codes `1..G`, one per level
 #' of the key. Grouped sums, lookups of a value per group and crosstabs then
 #' work from the codes, in memory and on a remote design (see
-#' [design_remote]) with the same code and the same results. A grouping is
+#' [design_matrix()]) with the same code and the same results. A grouping is
 #' the `n x G` indicator matrix of its groups, and the operators of base R
 #' work on it as on that matrix, without forming it (see the section on algebra with groupings):
 #'
@@ -72,7 +72,7 @@
 #' @section Rows, designs and backends:
 #' In memory, columns are plain vectors (or matrices) with one value per row
 #' of the design, in the order of its rows. For a remote design, columns are
-#' remote columns of that design (see [with.xtx_matrix()]; or, where a
+#' remote columns of that design (see [design_methods]; or, where a
 #' column is expected, the name of a column of the remote data or a
 #' `DBI::SQL()` expression): remote rows have no order, so a vector in R
 #' cannot be matched with them, and results with one value per row

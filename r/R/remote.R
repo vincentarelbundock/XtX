@@ -13,181 +13,6 @@
 ## batch, into columns of a temporary table (xtx_remote_evaluate()), and is
 ## then a column like any other.
 
-#' Out-of-core designs on DuckDB
-#'
-#' With a DBI connection to DuckDB, or the path of Parquet files, as `data`,
-#' [design_matrix()] returns a *remote design*: the rows stay in the
-#' database, and products with the design run there, so that data larger
-#' than memory can be used.
-#'
-#' ```
-#' design_matrix(formula, con, table = "flights")
-#' design_matrix(formula, con, sql = "SELECT * FROM flights WHERE year > 2000")
-#' design_matrix(formula, "path/to/*.parquet")
-#' design_matrix(spec, con, table = "new_flights")   # fit in R, score in the database
-#' ```
-#'
-#' @section Sources:
-#' `con` must be a [DBI][DBI::dbConnect()] connection to DuckDB (packages
-#' DBI and duckdb). Give either `table`, the name of a table or view (a
-#' character string or a [DBI::Id()]), or `sql`, a `SELECT` query. A
-#' character vector of Parquet paths (globs allowed) opens a private
-#' in-memory DuckDB connection that reads them with `read_parquet()`; it is
-#' closed when the design is garbage collected.
-#'
-#' @section Training and new data:
-#' With a formula, the design is learned from the remote data, as
-#' `design_matrix(formula, data)` learns it from a data frame:
-#' * Levels: those of an `ENUM` column (a factor in R) are its declared
-#'   levels; those of a character column are its distinct values in the rows
-#'   used, sorted as [factor()] sorts them in R (not by SQL collation).
-#'   Logical columns are factors with levels `FALSE` and `TRUE`.
-#' * Rows: rows with a missing value (SQL `NULL`, or `NaN`) in any model
-#'   variable, response included, are dropped, as [stats::na.omit()] drops
-#'   them.
-#' * Transformations whose parameters depend on the data, such as
-#'   [stats::poly()], [splines::ns()] or [scale()], are fitted as
-#'   [stats::model.frame()] fits them, on the whole of their input columns:
-#'   those columns (only those) are read into R once. To avoid this, fit
-#'   the specification in R, on a sample or on other data, and pass it
-#'   instead of the formula.
-#' * Variables computed by an R expression that yields a factor, such as
-#'   `factor(cyl)` or `interaction(a, b)`, take the levels that the
-#'   expression gives on the distinct values of its input columns.
-#'
-#' With a specification (a design, a plan, a fitted model or another remote
-#' design), the levels, contrasts and transformation parameters come from
-#' it, and the remote data is only scored. Levels absent from the
-#' specification raise the error that [stats::model.frame()] raises, and
-#' columns of another type than in training (a numeric variable stored as
-#' text, say) the error of [stats::predict.lm()]. As in memory, the rows
-#' with missing values are kept by default (`na.action = na.pass`): their
-#' predictions are `NULL`, and products involving their columns are `NA`.
-#' With `na.action = na.omit`, they are dropped.
-#'
-#' @section Engine:
-#' Products with a remote design are computed in DuckDB. SQL computes
-#' factors, character and logical columns, numeric columns, interactions,
-#' `factor(x)`, `as.factor(x)` and `as.character(x)` of a text, factor or
-#' integer column (with the levels R gives them: in numeric order for
-#' `factor()` of an integer column, sorted as text for `as.character()`),
-#' and numeric expressions built from `+`, `-`, `*`, `/`, `^`, [I()], [log()]
-#' (with base 2, 10 or a number), [log2()], [log10()], [exp()], [sqrt()] and
-#' [abs()]. Any other variable, such as [stats::poly()], [splines::ns()],
-#' `factor()` of a numeric expression or with `levels`, or a function of
-#' yours, is evaluated in R once, in batches
-#' of `chunk_size` rows, and written with the columns of the remote data to
-#' a temporary table (one pass over the data, and a copy of it in the
-#' database), whose columns the design then reads like any others; a
-#' message names the first such term. The expression is evaluated on the
-#' rows where its input columns are present, and a row where it gives `NA`
-#' is a row with a missing value. With `engine = "sql"`, such a formula is
-#' refused instead. `summary(D)` shows, for each term, whether SQL computes
-#' it, and `summary(D, sql = TRUE)` the generated SQL.
-#'
-#' A term whose factors have more than about eight million combined
-#' level-column cells is refused; for a factor with many levels, use a
-#' grouping instead (see [design_groups()]).
-#'
-#' @section Operations:
-#' The operations of a design in memory (see [design_methods]), computed in the database:
-#' * `crossprod(D)`: `X'X`; `crossprod(D, "y")`: `X'y` for one or more
-#'   columns of the remote data (or a `DBI::SQL()` expression).
-#' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
-#'   expression over the columns), `2 * D`, `D / "w"` and `-D` scale each
-#'   row, as `w * D` with a numeric vector in memory. So `crossprod(D, "w" *
-#'   D)` is `X'WX`, `crossprod("w" * D, "y")` is `X'Wy` and
-#'   `design_statistic("w" * D, "sum", by = "g")` the weighted sums within
-#'   groups. Only one design is involved: `crossprod(x, y)` needs `y` to be
-#'   `x` with other scales.
-#' * `colSums(D)` and `colMeans(D)`; within groups, or weighted,
-#'   [design_statistic()] with `by` a grouping or `"g"` (a column, or a
-#'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
-#'   them).
-#' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and
-#'   `quadratic_diagonal(D, V)`: a remote column (see [with.xtx_matrix()]),
-#'   a lazy SQL expression over the rows of the design, where a design in
-#'   memory returns a vector. Arithmetic on it builds another column;
-#'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`
-#'   reads them with columns of the remote data (to join them back), and
-#'   `with(D, p, compute = "preds")` stores it in a table. `with(D, y)`
-#'   makes a column from a column of the remote data, and `D[, j]` from
-#'   columns of the design. Columns of one design
-#'   combine, separate products included (`D %*% b1 + D %*% b2`): a
-#'   product is SQL that each query reading it computes over the rows of
-#'   the design, with the other columns of that query; reading a column
-#'   creates nothing in the database.
-#' * `as.matrix(D)` collects the rows and builds the dense matrix, only when
-#'   there are at most `getOption("xtx.remote_max_rows", 1e5)` rows
-#'   or with `force = TRUE`.
-#' * `design_matrix(D, newdata)` applies the design to a data frame, and
-#'   `design_matrix(D, con, table = ...)` to other remote data.
-#' * `summary(D)`: the engine and, for each term, whether SQL computes it.
-#'
-#' @section Compression:
-#' When the rows have few distinct *design patterns* (the same factor levels
-#' and the same values of the numeric variables of the design, as with
-#' factors and discrete numeric variables), `crossprod()`, `colSums()`,
-#' and `colMeans()` can compress: the one scan
-#' of the rows also groups by the numeric variables, which returns each
-#' pattern with its number of rows and the sums of the weights and
-#' responses, and the result is computed from the design of the patterns,
-#' in memory. The option `xtx.remote_compress` controls it.
-#' `TRUE` always compresses (unless every row is distinct); `FALSE` never
-#' does. With `"auto"` (default), the choice depends on the operation:
-#' * `colSums()` and `colMeans()` are never compressed (grouping by the
-#'   numeric variables costs more than it saves);
-#' * `crossprod()` is compressed only for designs with many numeric columns
-#'   (currently at least 8 distinct products of numeric variables; the
-#'   threshold is provisional), where compression saves many per-row
-#'   products, and when the patterns are at most 1% of the rows. Other
-#'   designs skip the decision entirely.
-#'
-#' These thresholds are provisional. The option
-#' `xtx.remote_compress_ratio` (unset by default), when set, caps
-#' every one of these ratios: under `"auto"`, the patterns must then also be
-#' at most that fraction of the rows.
-#'
-#' In every case the number of patterns must also be at most
-#' `getOption("xtx.remote_compress_max", 1e6)`. To decide, a design
-#' with a continuous numeric column (a `DOUBLE` column with many distinct
-#' values in a sample of the rows) is not compressed, at almost no cost;
-#' otherwise the number of patterns is estimated over all the rows
-#' (`approx_count_distinct()`). Designs that keep rows with missing values
-#' (`na.action = na.pass`) are not compressed.
-#'
-#' Remote designs keep only the *Algebra* promise of the package: results
-#' agree with the in-memory computation up to floating point rounding. With
-#' infinite values in the data, the placement of `NaN` and `Inf` in sums can
-#' differ from the dense computation, and `NaN` may appear where the dense
-#' result has `NA`.
-#'
-#' @section Arguments of remote data:
-#' With remote data, [design_matrix()] takes, through `...`: `table` or `sql` (the remote rows: a
-#' table name, or a `SELECT` query; not with Parquet paths), `engine`
-#' (`"auto"`, or `"sql"` to refuse variables that must be evaluated in R)
-#' and `chunk_size` (rows per batch when variables are evaluated in R,
-#' default `getOption("xtx.chunk_size", 250000)`).
-#' @aliases coerce,xtx_remote,CsparseMatrix-method coerce,xtx_remote,dgCMatrix-method
-#' @examples
-#' if (requireNamespace("duckdb", quietly = TRUE)) {
-#'     con <- DBI::dbConnect(duckdb::duckdb())
-#'     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
-#'     DBI::dbWriteTable(con, "d", d)
-#'     D <- design_matrix(y ~ x * f, con, table = "d")
-#'     D
-#'     beta <- solve(crossprod(D), crossprod(D, "y"))
-#'     p <- D %*% beta
-#'     p
-#'     head(as.vector(p))
-#'     r <- with(D, y - p)
-#'     head(as.data.frame(r, nm = "resid"))
-#'     summary(D)
-#'     DBI::dbDisconnect(con)
-#' }
-#' @name design_remote
-NULL
-
 ## Is `x` remote data for design_matrix()? (A character vector is never
 ## valid data for model.frame(), so it can only mean Parquet paths.)
 xtx_is_remote_source <- function(x) {
@@ -975,11 +800,7 @@ xtx_remote_colsums <- function(x, group, reorder, mean) {
 
 setOldClass("xtx_remote")
 
-#' @rdname design_remote
-#' @param x,object A remote design.
-#' @param na.rm,dims Only the defaults are supported.
-#' @param ... Not used. For `colSums()`, `colMeans()`, `rowSums()` and `rowMeans()`, an extra argument is
-#'   an error.
+#' @rdname design_methods
 #' @export
 setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("colSums", ...)
@@ -987,7 +808,7 @@ setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_remote_colsums(x, NULL, TRUE, mean = FALSE)
 })
 
-#' @rdname design_remote
+#' @rdname design_methods
 #' @export
 setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("colMeans", ...)
@@ -995,7 +816,7 @@ setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_remote_colsums(x, NULL, TRUE, mean = TRUE)
 })
 
-#' @rdname design_remote
+#' @rdname design_methods
 #' @export
 setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("rowSums", ...)
@@ -1003,7 +824,7 @@ setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_column_label(xtx_p_mult(x, rep(1, ncol(x))), ".rowsum")
 })
 
-#' @rdname design_remote
+#' @rdname design_methods
 #' @export
 setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("rowMeans", ...)
@@ -1050,9 +871,7 @@ xtx_remote_collect <- function(x, force = FALSE) {
     if (is.null(sc)) cd$design else chunk$`__xtx_scale`[cd$keep] * cd$design
 }
 
-#' @rdname design_remote
-#' @param sql For `summary()`: also print the generated SQL (the query that
-#'   computes the model variables, and the aggregates of `crossprod()`).
+#' @rdname design_methods
 #' @export
 summary.xtx_remote <- function(object, sql = FALSE, ...) {
     x <- object

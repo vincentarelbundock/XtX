@@ -25,7 +25,7 @@ every case, structured when a formula allows it and dense otherwise.}
 
 \item{data}{A data frame, as in \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
 new data to apply it to. A DuckDB connection (with \code{table} or \code{sql} in
-\code{...}) or Parquet paths give a remote design: see \link{design_remote}.}
+\code{...}) or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
@@ -37,7 +37,7 @@ has one row per row of \code{data}.}
 component, such as \code{component = "precision"} for a beta regression.
 Without \code{newdata}, passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} for non-formula objects;
 otherwise ignored, as in \code{model.matrix.default()}. For remote data,
-\code{table}, \code{sql}, \code{engine} and \code{chunk_size} (see \link{design_remote}).}
+\code{table}, \code{sql}, \code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}).}
 
 \item{newdata}{A new batch of observations. For a fitted model,
 \code{design_matrix(fit, newdata = batch)} uses its training encoding.
@@ -133,7 +133,94 @@ not computed again, with the terms, levels and contrasts of the model. A model t
 does not store its frame (fitted with \code{model = FALSE}, say) is an error:
 give the data with \code{newdata}. The design keeps its plan, so that it can
 be reused on new data and given new values of its variables with
-\code{within()} (see \code{\link[=with.xtx_matrix]{with.xtx_matrix()}}).
+\code{within()} (see \link{design_methods}).
+}
+
+\section{Remote data}{
+
+With a DBI connection to DuckDB, or the path of Parquet files, as \code{data},
+\code{\link[=design_matrix]{design_matrix()}} returns a \emph{remote design}: the rows stay in the
+database, and products with the design run there, so that data larger
+than memory can be used.
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{design_matrix(formula, con, table = "flights")
+design_matrix(formula, con, sql = "SELECT * FROM flights WHERE year > 2000")
+design_matrix(formula, "path/to/*.parquet")
+design_matrix(spec, con, table = "new_flights")   # fit in R, score in the database
+}\if{html}{\out{</div>}}
+
+With remote data, \code{\link[=design_matrix]{design_matrix()}} takes, through \code{...}: \code{table} or \code{sql} (the remote rows: a
+table name, or a \code{SELECT} query; not with Parquet paths), \code{engine}
+(\code{"auto"}, or \code{"sql"} to refuse variables that must be evaluated in R)
+and \code{chunk_size} (rows per batch when variables are evaluated in R,
+default \code{getOption("xtx.chunk_size", 250000)}).
+
+\code{con} must be a \link[DBI:dbConnect]{DBI} connection to DuckDB (packages
+DBI and duckdb). Give either \code{table}, the name of a table or view (a
+character string or a \code{\link[DBI:Id]{DBI::Id()}}), or \code{sql}, a \code{SELECT} query. A
+character vector of Parquet paths (globs allowed) opens a private
+in-memory DuckDB connection that reads them with \code{read_parquet()}; it is
+closed when the design is garbage collected.
+}
+
+\section{Levels, rows and new data of remote data}{
+
+With a formula, the design is learned from the remote data, as
+\code{design_matrix(formula, data)} learns it from a data frame:
+\itemize{
+\item Levels: those of an \code{ENUM} column (a factor in R) are its declared
+levels; those of a character column are its distinct values in the rows
+used, sorted as \code{\link[=factor]{factor()}} sorts them in R (not by SQL collation).
+Logical columns are factors with levels \code{FALSE} and \code{TRUE}.
+\item Rows: rows with a missing value (SQL \code{NULL}, or \code{NaN}) in any model
+variable, response included, are dropped, as \code{\link[stats:na.omit]{stats::na.omit()}} drops
+them.
+\item Transformations whose parameters depend on the data, such as
+\code{\link[stats:poly]{stats::poly()}}, \code{\link[splines:ns]{splines::ns()}} or \code{\link[=scale]{scale()}}, are fitted as
+\code{\link[stats:model.frame]{stats::model.frame()}} fits them, on the whole of their input columns:
+those columns (only those) are read into R once. To avoid this, fit
+the specification in R, on a sample or on other data, and pass it
+instead of the formula.
+\item Variables computed by an R expression that yields a factor, such as
+\code{factor(cyl)} or \code{interaction(a, b)}, take the levels that the
+expression gives on the distinct values of its input columns.
+}
+
+With a specification (a design, a plan, a fitted model or another remote
+design), the levels, contrasts and transformation parameters come from
+it, and the remote data is only scored. Levels absent from the
+specification raise the error that \code{\link[stats:model.frame]{stats::model.frame()}} raises, and
+columns of another type than in training (a numeric variable stored as
+text, say) the error of \code{\link[stats:predict.lm]{stats::predict.lm()}}. As in memory, the rows
+with missing values are kept by default (\code{na.action = na.pass}): their
+predictions are \code{NULL}, and products involving their columns are \code{NA}.
+With \code{na.action = na.omit}, they are dropped.
+}
+
+\section{What SQL computes for remote data}{
+
+Products with a remote design are computed in DuckDB. SQL computes
+factors, character and logical columns, numeric columns, interactions,
+\code{factor(x)}, \code{as.factor(x)} and \code{as.character(x)} of a text, factor or
+integer column (with the levels R gives them: in numeric order for
+\code{factor()} of an integer column, sorted as text for \code{as.character()}),
+and numeric expressions built from \code{+}, \code{-}, \code{*}, \code{/}, \code{^}, \code{\link[=I]{I()}}, \code{\link[=log]{log()}}
+(with base 2, 10 or a number), \code{\link[=log2]{log2()}}, \code{\link[=log10]{log10()}}, \code{\link[=exp]{exp()}}, \code{\link[=sqrt]{sqrt()}} and
+\code{\link[=abs]{abs()}}. Any other variable, such as \code{\link[stats:poly]{stats::poly()}}, \code{\link[splines:ns]{splines::ns()}},
+\code{factor()} of a numeric expression or with \code{levels}, or a function of
+yours, is evaluated in R once, in batches
+of \code{chunk_size} rows, and written with the columns of the remote data to
+a temporary table (one pass over the data, and a copy of it in the
+database), whose columns the design then reads like any others; a
+message names the first such term. The expression is evaluated on the
+rows where its input columns are present, and a row where it gives \code{NA}
+is a row with a missing value. With \code{engine = "sql"}, such a formula is
+refused instead. \code{summary(D)} shows, for each term, whether SQL computes
+it, and \code{summary(D, sql = TRUE)} the generated SQL.
+
+A term whose factors have more than about eight million combined
+level-column cells is refused; for a factor with many levels, use a
+grouping instead (see \code{\link[=design_groups]{design_groups()}}).
 }
 
 \examples{
@@ -149,4 +236,21 @@ as.matrix(D_new)
 # a dense matrix, as a design
 M <- design_matrix(X)
 M \%*\% c(1, 2, 3, 4)
+
+# a remote design: the rows stay in DuckDB
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
+    DBI::dbWriteTable(con, "d", d)
+    D <- design_matrix(y ~ x * f, con, table = "d")
+    D
+    beta <- solve(crossprod(D), crossprod(D, "y"))
+    p <- D \%*\% beta
+    p
+    head(as.vector(p))
+    r <- with(D, y - p)
+    head(as.data.frame(r, nm = "resid"))
+    summary(D)
+    DBI::dbDisconnect(con)
+}
 }

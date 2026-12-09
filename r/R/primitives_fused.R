@@ -24,7 +24,7 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' @param x A design: a `design_matrix` or a remote design, unscaled.
 #' @param z The response: in memory a numeric vector with one value per row
 #'   of `x`; for a remote design a column of `x`, such as `with(x, y)` (see
-#'   [with.xtx_matrix()]).
+#'   [design_methods]).
 #' @param w Weights, in the same form as `z`, or `NULL`.
 #' @param n The number of rows (default: those of `x`).
 #' @param centered Compute the total sum of squares around the mean

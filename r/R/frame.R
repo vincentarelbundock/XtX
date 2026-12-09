@@ -76,7 +76,7 @@
 #' `formula` and `data`:
 #'
 #' * `formula`: a model formula. The design is that of its right-hand side
-#'   (see [design_remote]).
+#'   (see [design_matrix()]).
 #' * `weights`, `offset`, `subset`: taken unevaluated, as `model.frame()`
 #'   takes them: the name of a column, a `DBI::SQL()` expression, or an R
 #'   expression over the columns. Expressions with a SQL translation run in
@@ -88,7 +88,7 @@
 #'   of [stats::lm()] when a row has a missing value), or their names.
 #' * `contrasts`: as the `contrasts.arg` of [stats::model.matrix()].
 #' * `table`, `sql`, `engine`, `chunk_size`: as [design_matrix()] takes
-#'   them for remote data (see [design_remote]).
+#'   them for remote data (see [design_matrix()]).
 #' * other arguments: bare names of columns that are not in the model but
 #'   must not be missing on the rows used (the variables of fixed effects
 #'   or clusters, say), as `model.frame()` keeps the extra variables it is

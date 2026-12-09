@@ -446,7 +446,7 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #' @param x A `design_matrix`, a remote design or a numeric matrix.
 #' @param V A square numeric matrix with `ncol(x)` rows.
 #' @return A vector with one value per row (for a remote design, a column:
-#'   see [with.xtx_matrix()]).
+#'   see [design_methods]).
 #' @examples
 #' d <- data.frame(x = rnorm(100), f = gl(4, 25))
 #' D <- design_matrix(~ x * f, d)
@@ -734,12 +734,6 @@ xtx_row_cost <- function(J) {
 }
 
 #' @rdname design_methods
-#' @param y For `%*%`, a numeric vector of length `ncol(x)` or a matrix with
-#'   `ncol(x)` rows (the coefficients). For `crossprod()`, a numeric vector
-#'   with one value per row or a matrix with `nrow(x)` rows (the weights),
-#'   another `design_matrix` with the same rows, or `NULL` for `t(X) %*% X`.
-#'   `crossprod(w, x)`, with the weights first and a design second, is
-#'   `t(w) %*% X`, the transpose of `crossprod(x, w)`.
 #' @export
 `%*%.xtx_matrix` <- function(x, y) {
     if (!inherits(x, "xtx_matrix"))
@@ -748,7 +742,6 @@ xtx_row_cost <- function(J) {
 }
 
 #' @rdname design_methods
-#' @param ... Not used.
 #' @method crossprod xtx_matrix
 #' @export
 crossprod.xtx_matrix <- function(x, y = NULL, ...) {

@@ -107,7 +107,7 @@ D.sum(axis=1); D.mean(axis=1)      # row sums and means
   ]
 ]
 
-Reference: #link("reference/r/design_methods.html")[design_algebra].
+Reference: #link("reference/r/design_methods.html")[Base R methods].
 
 = Summaries
 
@@ -192,7 +192,7 @@ as(D, "CsparseMatrix")             # the sparse matrix, identical to converting 
 
 `within()` works in memory. An assignment to an input of a transformation, such as `x` in `ns(x, 3)`, computes the transformation again with the parameters of the training data, so `within(D, x <- 0) %*% beta` gives the predictions at `x = 0`. The difference of two such designs is the Jacobian of a comparison (see #link("recipes/prediction.html#counterfactual-predictions")[Counterfactual predictions]).
 
-Reference: #link("reference/r/design_methods.html")[selection], #link("reference/r/design_methods.html")[design_arithmetic], #link("reference/r/with.xtx_matrix.html")[within], #link("reference/r/design_methods.html")[sparse].
+Reference: #link("reference/r/design_methods.html")[Base R methods].
 
 == QR decomposition
 
@@ -208,7 +208,7 @@ qr.coef(qr(D), y)                  # also qr.fitted(), qr.resid(), qr.qty(),
 
 Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. #link("architecture.html#least-squares")[Architecture] explains how the decomposition works.
 
-Reference: #link("reference/r/design_qr.html")[design_qr].
+Reference: #link("reference/r/design_methods.html")[QR decomposition].
 
 == Fitted models
 
@@ -242,7 +242,7 @@ with(D, x, compute = "t")           #   or in a permanent one
 
 Missing values follow R, also in a database: SQL `NULL` is `NA`, `NaN` stays `NaN`, and the summaries give `NA` where base R does. Remotely, an expression without a SQL translation (a function of yours) is evaluated in R, batch by batch, with a message. Columns of one design combine into one statement, also when they come from separate products; columns of two designs, or stored separately with `compute`, do not. A column is valid while its connection is open, and printing it shows its dimensions and SQL without reading a row (see #link("out-of-core.html#columns")[Columns]).
 
-Reference: #link("reference/r/with.xtx_matrix.html")[with].
+Reference: #link("reference/r/design_methods.html")[Base R methods].
 
 == Groupings
 
@@ -260,7 +260,7 @@ g %*% values                # each row gets the value of its group
 
 A grouping is a list with `codes`, `G`, `levels` (the key values of each group), `n` and `design`. Results with one row per group are in code order: row `l` is `g$levels[l, ]`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (remotely `D[DBI::SQL("cl IS NOT NULL"), ]`). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` (see #link("recipes/package-developers.html#the-within-transformation")[the within transformation]).
 
-Reference: #link("reference/r/design_groups.html")[design_groups], #link("reference/r/design_groups.html")[group_algebra].
+Reference: #link("reference/r/design_groups.html")[design_groups].
 
 == Repeated rows
 

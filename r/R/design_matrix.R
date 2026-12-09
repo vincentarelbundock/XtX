@@ -13,7 +13,7 @@
 #'   every case, structured when a formula allows it and dense otherwise.
 #' @param data A data frame, as in [stats::model.matrix()]. For a design or plan, the
 #'   new data to apply it to. A DuckDB connection (with `table` or `sql` in
-#'   `...`) or Parquet paths give a remote design: see [design_remote].
+#'   `...`) or Parquet paths give a remote design: see [design_matrix()].
 #' @param newdata A new batch of observations. For a fitted model,
 #'   `design_matrix(fit, newdata = batch)` uses its training encoding.
 #'   Omitting both data arguments for a fitted model gives the design of the
@@ -38,7 +38,7 @@
 #'   component, such as `component = "precision"` for a beta regression.
 #'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
 #'   otherwise ignored, as in `model.matrix.default()`. For remote data,
-#'   `table`, `sql`, `engine` and `chunk_size` (see [design_remote]).
+#'   `table`, `sql`, `engine` and `chunk_size` (see [design_matrix()]).
 #'
 #' @return With `output = "design"`, a design matrix object; with `"plan"`, a
 #'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
@@ -81,7 +81,7 @@
 #' does not store its frame (fitted with `model = FALSE`, say) is an error:
 #' give the data with `newdata`. The design keeps its plan, so that it can
 #' be reused on new data and given new values of its variables with
-#' `within()` (see [with.xtx_matrix()]).
+#' `within()` (see [design_methods]).
 #'
 #' @details
 #' For a formula, `as.matrix(design_matrix(f, d))` is identical to
@@ -105,6 +105,86 @@
 #'   kernels for products with finite designs (see [design_methods]).
 #' * `xtx.dedup`: see [design_methods].
 #'
+#' @section Remote data:
+#' With a DBI connection to DuckDB, or the path of Parquet files, as `data`,
+#' [design_matrix()] returns a *remote design*: the rows stay in the
+#' database, and products with the design run there, so that data larger
+#' than memory can be used.
+#'
+#' ```
+#' design_matrix(formula, con, table = "flights")
+#' design_matrix(formula, con, sql = "SELECT * FROM flights WHERE year > 2000")
+#' design_matrix(formula, "path/to/*.parquet")
+#' design_matrix(spec, con, table = "new_flights")   # fit in R, score in the database
+#' ```
+#'
+#' With remote data, [design_matrix()] takes, through `...`: `table` or `sql` (the remote rows: a
+#' table name, or a `SELECT` query; not with Parquet paths), `engine`
+#' (`"auto"`, or `"sql"` to refuse variables that must be evaluated in R)
+#' and `chunk_size` (rows per batch when variables are evaluated in R,
+#' default `getOption("xtx.chunk_size", 250000)`).
+#'
+#' `con` must be a [DBI][DBI::dbConnect()] connection to DuckDB (packages
+#' DBI and duckdb). Give either `table`, the name of a table or view (a
+#' character string or a [DBI::Id()]), or `sql`, a `SELECT` query. A
+#' character vector of Parquet paths (globs allowed) opens a private
+#' in-memory DuckDB connection that reads them with `read_parquet()`; it is
+#' closed when the design is garbage collected.
+#'
+#' @section Levels, rows and new data of remote data:
+#' With a formula, the design is learned from the remote data, as
+#' `design_matrix(formula, data)` learns it from a data frame:
+#' * Levels: those of an `ENUM` column (a factor in R) are its declared
+#'   levels; those of a character column are its distinct values in the rows
+#'   used, sorted as [factor()] sorts them in R (not by SQL collation).
+#'   Logical columns are factors with levels `FALSE` and `TRUE`.
+#' * Rows: rows with a missing value (SQL `NULL`, or `NaN`) in any model
+#'   variable, response included, are dropped, as [stats::na.omit()] drops
+#'   them.
+#' * Transformations whose parameters depend on the data, such as
+#'   [stats::poly()], [splines::ns()] or [scale()], are fitted as
+#'   [stats::model.frame()] fits them, on the whole of their input columns:
+#'   those columns (only those) are read into R once. To avoid this, fit
+#'   the specification in R, on a sample or on other data, and pass it
+#'   instead of the formula.
+#' * Variables computed by an R expression that yields a factor, such as
+#'   `factor(cyl)` or `interaction(a, b)`, take the levels that the
+#'   expression gives on the distinct values of its input columns.
+#'
+#' With a specification (a design, a plan, a fitted model or another remote
+#' design), the levels, contrasts and transformation parameters come from
+#' it, and the remote data is only scored. Levels absent from the
+#' specification raise the error that [stats::model.frame()] raises, and
+#' columns of another type than in training (a numeric variable stored as
+#' text, say) the error of [stats::predict.lm()]. As in memory, the rows
+#' with missing values are kept by default (`na.action = na.pass`): their
+#' predictions are `NULL`, and products involving their columns are `NA`.
+#' With `na.action = na.omit`, they are dropped.
+#'
+#' @section What SQL computes for remote data:
+#' Products with a remote design are computed in DuckDB. SQL computes
+#' factors, character and logical columns, numeric columns, interactions,
+#' `factor(x)`, `as.factor(x)` and `as.character(x)` of a text, factor or
+#' integer column (with the levels R gives them: in numeric order for
+#' `factor()` of an integer column, sorted as text for `as.character()`),
+#' and numeric expressions built from `+`, `-`, `*`, `/`, `^`, [I()], [log()]
+#' (with base 2, 10 or a number), [log2()], [log10()], [exp()], [sqrt()] and
+#' [abs()]. Any other variable, such as [stats::poly()], [splines::ns()],
+#' `factor()` of a numeric expression or with `levels`, or a function of
+#' yours, is evaluated in R once, in batches
+#' of `chunk_size` rows, and written with the columns of the remote data to
+#' a temporary table (one pass over the data, and a copy of it in the
+#' database), whose columns the design then reads like any others; a
+#' message names the first such term. The expression is evaluated on the
+#' rows where its input columns are present, and a row where it gives `NA`
+#' is a row with a missing value. With `engine = "sql"`, such a formula is
+#' refused instead. `summary(D)` shows, for each term, whether SQL computes
+#' it, and `summary(D, sql = TRUE)` the generated SQL.
+#'
+#' A term whose factors have more than about eight million combined
+#' level-column cells is refused; for a factor with many levels, use a
+#' grouping instead (see [design_groups()]).
+#'
 #' @examples
 #' d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))
 #' X <- as.matrix(design_matrix(y ~ x * f, d))
@@ -118,6 +198,23 @@
 #' # a dense matrix, as a design
 #' M <- design_matrix(X)
 #' M %*% c(1, 2, 3, 4)
+#'
+#' # a remote design: the rows stay in DuckDB
+#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#'     con <- DBI::dbConnect(duckdb::duckdb())
+#'     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
+#'     DBI::dbWriteTable(con, "d", d)
+#'     D <- design_matrix(y ~ x * f, con, table = "d")
+#'     D
+#'     beta <- solve(crossprod(D), crossprod(D, "y"))
+#'     p <- D %*% beta
+#'     p
+#'     head(as.vector(p))
+#'     r <- with(D, y - p)
+#'     head(as.data.frame(r, nm = "resid"))
+#'     summary(D)
+#'     DBI::dbDisconnect(con)
+#' }
 #' @export
 design_matrix <- function(object, data = environment(object),
                           contrasts.arg = NULL, xlev = NULL,

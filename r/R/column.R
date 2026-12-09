@@ -12,7 +12,7 @@
 #' Columns of a design
 #'
 #' A *column* holds one value per row of a design. In memory it is a plain
-#' numeric vector. For a remote design (see [design_remote]), it is a
+#' numeric vector. For a remote design (see [design_matrix()]), it is a
 #' `design_column`: a lazy SQL expression over the rows of the design, which
 #' nothing evaluates until its values are asked for. Products with a remote
 #' design return one, arithmetic on it builds a new one, and the base
@@ -233,7 +233,7 @@ xtx_column_valid <- function(x) {
     invisible(con)
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 as.vector.xtx_column <- function(x, mode = "any") {
     k <- xtx_ncols(x)
@@ -244,7 +244,7 @@ as.vector.xtx_column <- function(x, mode = "any") {
     as.vector(xtx_p_collect(x), mode)
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 as.matrix.xtx_column <- function(x, ...) {
     xtx_column_valid(x)
@@ -300,7 +300,7 @@ col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TR
                                 lgl = xtx_column_lgl(x), type = xtx_column_type(x)), nm)
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ..., keep = NULL, nm = NULL) {
     xtx_column_valid(x)
@@ -323,10 +323,7 @@ as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ...,
                          fr$src$select, fr$filter))
 }
 
-#' @rdname with.xtx_matrix
-#' @param i Not supported for a remote column (remote rows have no order).
-#' @param j Indices (numeric or logical) of columns of `x`.
-#' @param drop Not used.
+#' @rdname design_methods
 #' @export
 `[.xtx_column` <- function(x, i, j, ..., drop = TRUE) {
     if (!missing(i))
@@ -340,7 +337,7 @@ as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ...,
     xtx_column_pick(x, idx)
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 format.xtx_column <- function(x, ...) {
     fr <- unclass(x)$frame
@@ -359,7 +356,7 @@ format.xtx_column <- function(x, ...) {
     c(top, body)
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 print.xtx_column <- function(x, ...) {
     cat(format(x), sep = "\n")

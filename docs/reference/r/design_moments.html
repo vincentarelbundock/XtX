@@ -3012,23 +3012,11 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="design_qr.html" aria-label="design_qr">design_qr</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="design_remote.html" aria-label="Out-of-core designs">Out-of-core designs</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="with.xtx_matrix.html" aria-label="Columns: with() and within()">Columns: with() and within()</a></li>
 
     
 </ul>
@@ -3088,7 +3076,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="design_moments">Moments of a design and a response</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_moments</span>(x<span class="calepin-syntax-scope-26">,</span> z<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">centered</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)</code></pre></div><h3 id="description">Description</h3><p><code>design_moments()</code> computes the weighted moments of a least squares problem, <code>X'WX</code>, <code>X'Wz</code> and <code>z'Wz</code>, and the total sum of squares of <code>z</code> around its weighted mean (computed in a separate pass around that mean, which keeps its accuracy when the mean is large next to the variation). In memory these are one cross-product of <code>[X z]</code> (<code>X'WX</code> and <code>X'Wz</code> in one pass over the rows, when the structured kernels apply; otherwise two products with the design) and one pass over <code>z</code>; for a remote design, one scan for the moments and one for the total sum of squares.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design: a <code>design_matrix</code> or a remote design, unscaled.</td></tr><tr><td><code>z</code></td><td>The response: in memory a numeric vector with one value per row of <code>x</code>; for a remote design a column of <code>x</code>, such as <code>with(x, y)</code> (see <code>with.xtx_matrix()</code>).</td></tr><tr><td><code>w</code></td><td>Weights, in the same form as <code>z</code>, or <code>NULL</code>.</td></tr><tr><td><code>n</code></td><td>The number of rows (default: those of <code>x</code>).</td></tr><tr><td><code>centered</code></td><td>Compute the total sum of squares around the mean (<code>FALSE</code>: the moments only, for a remote design).</td></tr></table><h3 id="value">Value</h3><p>A list with <code>xtx</code> (<code>X'WX</code>), <code>xty</code> (<code>X'Wz</code>, one column), <code>yty</code> (<code>z'Wz</code>) and <code>tss</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">50</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">50</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">10</span>))
+            <h2 id="design_moments">Moments of a design and a response</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_moments</span>(x<span class="calepin-syntax-scope-26">,</span> z<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">centered</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)</code></pre></div><h3 id="description">Description</h3><p><code>design_moments()</code> computes the weighted moments of a least squares problem, <code>X'WX</code>, <code>X'Wz</code> and <code>z'Wz</code>, and the total sum of squares of <code>z</code> around its weighted mean (computed in a separate pass around that mean, which keeps its accuracy when the mean is large next to the variation). In memory these are one cross-product of <code>[X z]</code> (<code>X'WX</code> and <code>X'Wz</code> in one pass over the rows, when the structured kernels apply; otherwise two products with the design) and one pass over <code>z</code>; for a remote design, one scan for the moments and one for the total sum of squares.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design: a <code>design_matrix</code> or a remote design, unscaled.</td></tr><tr><td><code>z</code></td><td>The response: in memory a numeric vector with one value per row of <code>x</code>; for a remote design a column of <code>x</code>, such as <code>with(x, y)</code> (see <a href="design_methods.html"><code>design_methods</code></a>).</td></tr><tr><td><code>w</code></td><td>Weights, in the same form as <code>z</code>, or <code>NULL</code>.</td></tr><tr><td><code>n</code></td><td>The number of rows (default: those of <code>x</code>).</td></tr><tr><td><code>centered</code></td><td>Compute the total sum of squares around the mean (<code>FALSE</code>: the moments only, for a remote design).</td></tr></table><h3 id="value">Value</h3><p>A list with <code>xtx</code> (<code>X'WX</code>), <code>xty</code> (<code>X'Wz</code>, one column), <code>yty</code> (<code>z'Wz</code>) and <code>tss</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">50</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">50</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">10</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d)
 m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_moments</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y))
 <span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">unname</span>(<span class="calepin-syntax-scope-21">solve</span>(m<span class="calepin-syntax-scope-6">$</span>xtx<span class="calepin-syntax-scope-26">,</span> m<span class="calepin-syntax-scope-6">$</span>xty)[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>])<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">unname</span>(<span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d))))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div>
@@ -3289,27 +3277,6 @@ m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
         
     
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
 
     
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
@@ -3325,10 +3292,10 @@ m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="design_qr.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="design_statistic.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">design_qr</span>
+            <span class="calepin-website-page-nav-title">design_statistic</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

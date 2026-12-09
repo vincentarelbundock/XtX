@@ -30,14 +30,14 @@
 #' Missing values propagate, as in [sum()] and [rowsum()]: a column (of a
 #' group) with a missing value gives `NA`. There is no `na.rm`: replace the
 #' missing values first, with `with(D, ifelse(is.na(v), 0, v))` (see
-#' [with.xtx_matrix()]), and count the values that are present with
+#' [design_methods]), and count the values that are present with
 #' `!is.na(v)`. A group without rows has the mean `NaN`.
 #'
 #' @param x A design (a `design_matrix` or a remote design: all its columns,
 #'   possibly scaled, `s * D`, or a difference of two designs, `D1 - D0`), or
 #'   columns: in memory a numeric (or logical) vector with one value per row,
 #'   a matrix or a data frame; for a remote design a remote column (see
-#'   [with.xtx_matrix()]; with one or more columns). A list of columns is bound side by side into one
+#'   [design_methods]; with one or more columns). A list of columns is bound side by side into one
 #'   (a number in it is a constant column), and its names name the result.
 #'   With a grouping in `by`, also a character vector of column names or a
 #'   `DBI::SQL()` expression (taken as a column of `g$design`), or a

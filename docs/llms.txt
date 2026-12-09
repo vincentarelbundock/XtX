@@ -26,8 +26,5 @@
 - [design_matrix](https://vincentarelbundock.github.io/xtx/reference/r/design_matrix.html): designmatrix( object, data = environment(object), contrasts.arg = NULL, xlev = NULL, na.action = stats::na.pass, ..., newdata = NULL, output = c("design", "plan", "matrix"), fallback = FALSE
 - [Base R methods](https://vincentarelbundock.github.io/xtx/reference/r/design_methods.html): Ops(e1, e2)
 - [design_moments](https://vincentarelbundock.github.io/xtx/reference/r/design_moments.html): designmoments(x, z, w = NULL, n = NULL, centered = TRUE)
-- [design_qr](https://vincentarelbundock.github.io/xtx/reference/r/design_qr.html): qr(x, tol = 1e-07, ...)
-- [Out-of-core designs](https://vincentarelbundock.github.io/xtx/reference/r/design_remote.html): colSums(x, na.rm = FALSE, dims = 1, ...)
 - [design_statistic](https://vincentarelbundock.github.io/xtx/reference/r/design_statistic.html): designstatistic(x, stat = "sum", by = NULL, w = NULL)
 - [quadratic_diagonal](https://vincentarelbundock.github.io/xtx/reference/r/quadratic_diagonal.html): quadraticdiagonal(x, V)
-- [Columns: with() and within()](https://vincentarelbundock.github.io/xtx/reference/r/with.xtx_matrix.html): as.vector(x, mode = "any")

@@ -20,7 +20,7 @@
 #'   crossproducts are `crossprod(x, w * x)`; [design_moments()] computes
 #'   `X'WX`, `X'Wz` and `z'Wz` in one pass. The result can go to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; for least squares, see
-#'   [qr()][design_qr].
+#'   [qr()][design_methods].
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
 #'   groups of rows, or weighted, are [design_statistic()]; the diagonal of
@@ -63,8 +63,7 @@
 #'
 #' `x[, j]` gives the columns `j` of the model matrix, as `as.matrix(x)[, j]`
 #' would, without forming the other columns: in memory a numeric matrix,
-#' for a remote design (see [design_remote]) a column (see
-#' [with.xtx_matrix()]). `j` can be positive or negative integers, a
+#' for a remote design a column (see *Columns*). `j` can be positive or negative integers, a
 #' logical vector or column names. `x[i, j]` selects the rows, then the
 #' columns.
 #'
@@ -90,32 +89,67 @@
 #' controls this: `"auto"` (default) groups when the work saved certainly
 #' pays for hashing every row, `TRUE` always groups and `FALSE` never does.
 #'
-#' @param x A design: a `design_matrix`, or a remote design for `[`.
-#' @param na.rm,dims Only the defaults are supported.
-#' @return `%*%` and `crossprod()`: base R matrices. `colSums()` and
-#'   `colMeans()`: a vector with one value per column; `rowSums()` and
-#'   `rowMeans()`: one value per row (for a remote design, a column).
-#'   Arithmetic and `x[i, ]`: a design. `x[, j]`: a numeric matrix in memory,
-#'   a column remotely. `as(x, "CsparseMatrix")`: a `dgCMatrix` with the
-#'   row and column names of `as.matrix(x)`.
-#' @examples
-#' d <- data.frame(x = rnorm(100), f = gl(4, 25))
-#' D <- design_matrix(~ x * f, d)
-#' X <- model.matrix(~ x * f, d)
-#' b <- rnorm(ncol(D))
-#' all.equal(D %*% b, X %*% b, check.attributes = FALSE)
-#' all.equal(crossprod(D), crossprod(X))
-#' colMeans(D)
-#' J <- design_matrix(D, transform(d, x = x + 1)) - D
-#' crossprod(J, rep(1, 100))
-#' D[1:3, c("x", "f2")]
-#' as(D[1:5, ], "CsparseMatrix")
-#' @aliases coerce,xtx_matrix,CsparseMatrix-method coerce,xtx_matrix,dgCMatrix-method
-#' @name design_methods
-NULL
-
-#' Columns of a design from R expressions
+#' @section QR decomposition:
+#' `qr(x)` decomposes a `design_matrix` as `X P = Q R` without forming the
+#' dense matrix `X` or the `n` by `p` matrix `Q`. It returns an object of
+#' class `"xtx_qr"`, which the usual base R functions accept: `qr.coef()`,
+#' `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()`, `qr.Q()`, `qr.R()` and
+#' `solve()`. This gives least squares coefficients, fitted values and
+#' residuals at the cost of a few passes over the rows.
 #'
+#' **Method.** `R` is the Cholesky factor of `X'X`, computed by
+#' `crossprod(x)` without forming `X`. Columns are pivoted as in
+#' `qr(as.matrix(x))` (LINPACK's limited pivoting, used by [lm()]): they
+#' are taken in order, and a column whose residual norm is below `tol`
+#' times its norm is moved to the end and counts as aliased. From `X'X`, a
+#' residual norm is accurate only to about `sqrt(.Machine$double.eps)`
+#' times the column norm, which cannot separate an aliased column from one
+#' just above `tol`; the residual norms of such columns are computed from
+#' the data (one product with `x` per block of columns). `Q` is
+#' `X[, pivot] %*% solve(R)`, never formed. Coefficients solve the normal
+#' equations and are then refined from the residuals `y - X b`, each step
+#' costing one `x %*% b` and one `crossprod(x, r)`. Refinement recovers
+#' much of the accuracy that the normal equations lose on badly conditioned
+#' designs. When `X'X` is badly conditioned and numeric variables are far
+#' from zero (`x + 1e7`), the values of `R` come from the `X'X` of the
+#' design with those variables centered, when that is an exact linear
+#' transform `X T` of the design (`R` is then `R~ T^-1`); the columns kept
+#' and their order still come from `X'X`.
+#'
+#' **Agreement with `qr()`.** Results agree with those of
+#' `qr(as.matrix(x))` up to floating point rounding, not bit for bit. On
+#' badly conditioned designs the coefficients agree to fewer digits than
+#' with a Householder QR. A column whose residual norm is within rounding
+#' of `tol` can be aliased by one decomposition and not the other. Rows of `R` can
+#' differ in sign (the diagonal here is positive), and so can the columns
+#' of `Q` and the values of `qr.qty()`. For an aliased design, the block of
+#' `R` for the aliased columns is zero.
+#'
+#' **What is not formed.** The complete `Q` (`n` by `n`) is never formed,
+#' so:
+#' * `qr.Q(q)` returns the `n` by `rank` matrix of the first `rank` columns
+#'   of `Q`, which spans the columns of `X`; `complete = TRUE` is not
+#'   supported.
+#' * `qr.qty(q, y)` returns the first `rank` rows of `t(Q) %*% y`.
+#' * `qr.qy(q, y)` takes `y` with `rank` rows and returns `Q[, 1:rank] %*% y`.
+#' * `qr.fitted()` only supports `k = q$rank`.
+#'
+#' Non-finite entries in `x` are an error, as in [qr()]. `y` must be finite.
+#' When `X'X` cannot represent the columns' scale (entries whose squares
+#' overflow or underflow, around `1e154` and `1e-154`), `qr()` falls back
+#' to the dense QR of `qr(as.matrix(x))`, kept in the object, and the
+#' methods give its results.
+#'
+#' **Calling the methods.** `qr.coef()`, `qr.fitted()`, `qr.resid()`,
+#' `qr.qty()`, `qr.qy()`, `qr.Q()` and `qr.R()` are S4 generics created by
+#' this package (as the Matrix package does for its decompositions): they
+#' dispatch when xtx is attached, or when called as
+#' `xtx::qr.coef()`. Calls to `base::qr.coef()` (for example from
+#' code in another package that imports base's function) do not dispatch,
+#' and stop because the object is not a base QR decomposition. `qr()` and
+#' `solve()` are S3 generics and always dispatch.
+#'
+#' @section Columns:
 #' `with(D, expr)` evaluates an R expression over the variables of a design
 #' and returns a *column*, one value per row of the design. In memory, it is
 #' ordinary R: `expr` is evaluated with the variables of the model frame of
@@ -124,7 +158,7 @@ NULL
 #' `with()` is called, and the result is whatever R returns. A design in
 #' memory keeps only the variables of its model frame: other columns of the
 #' data are used from the calling environment (`d$id`). For a remote
-#' design (see [design_remote]), the same expression becomes a lazy SQL
+#' design (see [design_matrix()]), the same expression becomes a lazy SQL
 #' expression over the rows of the design, which nothing evaluates until
 #' its values are asked for. So the same code runs on a data frame and on a
 #' DuckDB table:
@@ -138,6 +172,41 @@ NULL
 #'
 #' `within(D, a <- value)` returns the design with new values of some of its
 #' variables (see *Replacing variables*).
+#'
+#' @section Remote designs:
+#' The operations of a design in memory (see [design_methods]), computed in the database:
+#' * `crossprod(D)`: `X'X`; `crossprod(D, "y")`: `X'y` for one or more
+#'   columns of the remote data (or a `DBI::SQL()` expression).
+#' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
+#'   expression over the columns), `2 * D`, `D / "w"` and `-D` scale each
+#'   row, as `w * D` with a numeric vector in memory. So `crossprod(D, "w" *
+#'   D)` is `X'WX`, `crossprod("w" * D, "y")` is `X'Wy` and
+#'   `design_statistic("w" * D, "sum", by = "g")` the weighted sums within
+#'   groups. Only one design is involved: `crossprod(x, y)` needs `y` to be
+#'   `x` with other scales.
+#' * `colSums(D)` and `colMeans(D)`; within groups, or weighted,
+#'   [design_statistic()] with `by` a grouping or `"g"` (a column, or a
+#'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
+#'   them).
+#' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and
+#'   `quadratic_diagonal(D, V)`: a remote column (see [design_methods]),
+#'   a lazy SQL expression over the rows of the design, where a design in
+#'   memory returns a vector. Arithmetic on it builds another column;
+#'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`
+#'   reads them with columns of the remote data (to join them back), and
+#'   `with(D, p, compute = "preds")` stores it in a table. `with(D, y)`
+#'   makes a column from a column of the remote data, and `D[, j]` from
+#'   columns of the design. Columns of one design
+#'   combine, separate products included (`D %*% b1 + D %*% b2`): a
+#'   product is SQL that each query reading it computes over the rows of
+#'   the design, with the other columns of that query; reading a column
+#'   creates nothing in the database.
+#' * `as.matrix(D)` collects the rows and builds the dense matrix, only when
+#'   there are at most `getOption("xtx.remote_max_rows", 1e5)` rows
+#'   or with `force = TRUE`.
+#' * `design_matrix(D, newdata)` applies the design to a data frame, and
+#'   `design_matrix(D, con, table = ...)` to other remote data.
+#' * `summary(D)`: the engine and, for each term, whether SQL computes it.
 #'
 #' @section Remote columns:
 #' In the expression, the names of columns of the remote data are columns
@@ -217,12 +286,78 @@ NULL
 #' the rows of two tables): store one column made from both. In memory,
 #' `compute` is ignored.
 #'
-#' @section Lifetime:
+#' @section Lifetime of a remote column:
 #' A remote column is valid while its connection is open: the temporary
 #' tables it reads live in the session of that connection. To keep values
 #' beyond the session, store them in a permanent table (`compute = "name"`)
 #' or read them with `as.data.frame()`.
 #'
+#' @section Compression of remote designs:
+#' When the rows have few distinct *design patterns* (the same factor levels
+#' and the same values of the numeric variables of the design, as with
+#' factors and discrete numeric variables), `crossprod()`, `colSums()`,
+#' and `colMeans()` can compress: the one scan
+#' of the rows also groups by the numeric variables, which returns each
+#' pattern with its number of rows and the sums of the weights and
+#' responses, and the result is computed from the design of the patterns,
+#' in memory. The option `xtx.remote_compress` controls it.
+#' `TRUE` always compresses (unless every row is distinct); `FALSE` never
+#' does. With `"auto"` (default), the choice depends on the operation:
+#' * `colSums()` and `colMeans()` are never compressed (grouping by the
+#'   numeric variables costs more than it saves);
+#' * `crossprod()` is compressed only for designs with many numeric columns
+#'   (currently at least 8 distinct products of numeric variables; the
+#'   threshold is provisional), where compression saves many per-row
+#'   products, and when the patterns are at most 1% of the rows. Other
+#'   designs skip the decision entirely.
+#'
+#' These thresholds are provisional. The option
+#' `xtx.remote_compress_ratio` (unset by default), when set, caps
+#' every one of these ratios: under `"auto"`, the patterns must then also be
+#' at most that fraction of the rows.
+#'
+#' In every case the number of patterns must also be at most
+#' `getOption("xtx.remote_compress_max", 1e6)`. To decide, a design
+#' with a continuous numeric column (a `DOUBLE` column with many distinct
+#' values in a sample of the rows) is not compressed, at almost no cost;
+#' otherwise the number of patterns is estimated over all the rows
+#' (`approx_count_distinct()`). Designs that keep rows with missing values
+#' (`na.action = na.pass`) are not compressed.
+#'
+#' Remote designs keep only the *Algebra* promise of the package: results
+#' agree with the in-memory computation up to floating point rounding. With
+#' infinite values in the data, the placement of `NaN` and `Inf` in sums can
+#' differ from the dense computation, and `NaN` may appear where the dense
+#' result has `NA`.
+#'
+#' @param x A design (in memory or remote); for the methods of columns, a
+#'   column.
+#' @param y For `%*%`, a numeric vector of length `ncol(x)` or a matrix with
+#'   `ncol(x)` rows (the coefficients). For `crossprod()`, a numeric vector
+#'   with one value per row or a matrix with `nrow(x)` rows (the weights),
+#'   another `design_matrix` with the same rows, or `NULL` for `t(X) %*% X`;
+#'   remotely, column names. For the QR methods, the response for
+#'   `qr.coef()`, `qr.fitted()`, `qr.resid()` and `qr.qty()` (`nrow(x)`
+#'   rows), or the values to multiply by `Q` for `qr.qy()` (`rank` rows).
+#' @param object For `summary()`, a remote design.
+#' @param sql For `summary()`: also print the generated SQL (the query that
+#'   computes the model variables, and the aggregates of `crossprod()`).
+#' @param na.rm Only the default, except for the `Summary` methods and
+#'   `mean()` of a column: drop `NA` and `NaN` values, as base R.
+#' @param dims Only the default.
+#' @param i Rows to keep. Not supported for a remote column (remote rows
+#'   have no order).
+#' @param j Columns to extract; for a column with several, indices of its
+#'   columns.
+#' @param drop Ignored: `x[i, ]` is always a design, `x[, j]` always a
+#'   matrix (in memory) or a column (remotely), even for one column.
+#' @param tol For `qr()`, the tolerance for detecting aliased columns, as in
+#'   [qr()].
+#' @param qr A `"xtx_qr"` object, from `qr()` on a design.
+#' @param k The rank for `qr.fitted()`; only `qr$rank` is supported.
+#' @param complete,Dvec Not supported; only the defaults are accepted.
+#' @param a,b For `solve()`: a `"xtx_qr"` object and the right-hand side,
+#'   as in [solve.qr()].
 #' @param data A design: a `design_matrix` or a remote design (`with()`); a
 #'   `design_matrix` in memory (`within()`).
 #' @param expr An R expression: for `with()`, the column to compute; for
@@ -232,7 +367,6 @@ NULL
 #'   permanent table to store it in (see *Storing a column*).
 #' @param overwrite With `compute` a table name: replace a table of that
 #'   name if it exists.
-#' @param x For the methods of columns, a column.
 #' @param mode As in [as.vector()].
 #' @param row.names,optional Not used.
 #' @param keep For `as.data.frame()`: names of columns of the remote data to
@@ -243,23 +377,58 @@ NULL
 #'   column of the data, else `.value`): of the data frame for
 #'   `as.data.frame()`, of the permanent table for `with()` with `compute` a
 #'   table name.
-#' @param i Not supported for a remote column (remote rows have no order).
-#' @param j Indices (numeric or logical) of columns of `x`.
-#' @param drop Not used.
-#' @param na.rm For the `Summary` methods and `mean()`, drop `NA` and `NaN`
-#'   values (as base R). For `rowSums()`, only the default.
 #' @param trim Only `0` is supported for a remote column.
 #' @param deparse.level Not used.
-#' @param dims For `rowSums()`, only the default.
-#' @param ... For `cbind()`, columns or numbers. Otherwise not used, or as
-#'   in base R.
-#' @return `with()`: in memory, the value of `expr`; remotely, a column (or a
+#' @param ... Not used (an extra argument to `colSums()` and friends is an
+#'   error), except: for `cbind()`, columns or numbers; for `qr()` on a
+#'   remote design, `y`, a column of the design whose products `X'y` are
+#'   computed in the scan that computes `X'X`, and kept for
+#'   `qr.coef(qr, y)` on that column.
+#' @return `%*%` and `crossprod()`: base R matrices. `colSums()` and
+#'   `colMeans()`: a vector with one value per column; `rowSums()` and
+#'   `rowMeans()`: one value per row (for a remote design, a column).
+#'   Arithmetic and `x[i, ]`: a design. `x[, j]`: a numeric matrix in memory,
+#'   a column remotely. `as(x, "CsparseMatrix")`: a `dgCMatrix` with the
+#'   row and column names of `as.matrix(x)`.
+#'   `qr()`: An object of class `"xtx_qr"`: a list with `design` (`x`),
+#'   `R` (the `p` by `p` upper triangular factor, columns in pivoted
+#'   order), `rank`, `pivot` and `tol`. For a remote design, also the sums
+#'   that its scan computed: `weight_sum` (the sum of the weights of the
+#'   rows: their number for an unscaled design) and, with `y`,
+#'   `response_ss` (the sum of squares of `y`). `qr.coef()` on a remote design returns the
+#'   coefficients with an attribute `"moments"`: a list with `b` (the
+#'   coefficients of the kept columns), `h` (their `X'y`) and `G` (their
+#'   `X'X`), from which sums of squares follow without another pass over
+#'   the rows (`y'y - sum(b * h)` is the residual sum of squares); these
+#'   are those of the centered design when the factor is.
+#'   `with()`, `within()` and the methods of columns: `with()`: in memory, the value of `expr`; remotely, a column (or a
 #'   number, for an expression that uses no column). `within()`: a design
 #'   with the rows and columns of `data`. `as.vector()`: a double vector
 #'   (one column). `as.matrix()`: an `n x k` double matrix.
 #'   `as.data.frame()`: a data frame. The `Summary` methods and `mean()`: a
 #'   number, two for `range()`, a logical value for `any()` and `all()`.
 #' @examples
+#' d <- data.frame(x = rnorm(100), f = gl(4, 25))
+#' D <- design_matrix(~ x * f, d)
+#' X <- model.matrix(~ x * f, d)
+#' b <- rnorm(ncol(D))
+#' all.equal(D %*% b, X %*% b, check.attributes = FALSE)
+#' all.equal(crossprod(D), crossprod(X))
+#' colMeans(D)
+#' J <- design_matrix(D, transform(d, x = x + 1)) - D
+#' crossprod(J, rep(1, 100))
+#' D[1:3, c("x", "f2")]
+#' as(D[1:5, ], "CsparseMatrix")
+#'
+#' ## QR decomposition and least squares
+#' set.seed(1)
+#' d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
+#' D <- design_matrix(y ~ x * f, d)
+#' q <- qr(D)
+#' all.equal(qr.coef(q, d$y), coef(lm(y ~ x * f, d)))
+#' all.equal(qr.fitted(q, d$y), unname(fitted(lm(y ~ x * f, d))))
+#'
+#' ## columns
 #' d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
 #' D <- design_matrix(y ~ x * f, d)
 #' b <- solve(crossprod(D), crossprod(D, d$y))
@@ -285,6 +454,7 @@ NULL
 #'     head(as.data.frame(r, keep = "id", nm = "resid"))
 #'     DBI::dbDisconnect(con)
 #' }
-#' @name with.xtx_matrix
-#' @aliases with.xtx_remote within.xtx_matrix
+#' @aliases coerce,xtx_matrix,CsparseMatrix-method coerce,xtx_matrix,dgCMatrix-method coerce,xtx_remote,CsparseMatrix-method coerce,xtx_remote,dgCMatrix-method with.xtx_remote within.xtx_matrix
+#' @name design_methods
 NULL
+

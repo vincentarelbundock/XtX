@@ -13,7 +13,7 @@ quadratic_diagonal(x, V)
 }
 \value{
 A vector with one value per row (for a remote design, a column:
-see \code{\link[=with.xtx_matrix]{with.xtx_matrix()}}).
+see \link{design_methods}).
 }
 \description{
 \code{quadratic_diagonal(x, V)} is \code{rowSums((X \%*\% V) * X)}, the diagonal of

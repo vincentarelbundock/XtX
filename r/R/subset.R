@@ -1,8 +1,4 @@
 #' @rdname design_methods
-#' @param i Rows to keep.
-#' @param j Columns to extract.
-#' @param drop Ignored: `x[i, ]` is always a design, `x[, j]` always a
-#'   matrix (in memory) or a column (remotely), even for one column.
 #' @export
 `[.xtx_matrix` <- function(x, i, j, ..., drop = FALSE) {
     n_index <- nargs() - as.integer(!missing(drop))

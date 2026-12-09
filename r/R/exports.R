@@ -59,7 +59,7 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #'
 #' In memory, the patterns are found from the factor codes and numeric
 #' variables of the design, without forming the dense matrix. For a remote
-#' design (see [design_remote]), the database groups the rows by the factors
+#' design (see [design_matrix()]), the database groups the rows by the factors
 #' and numeric variables of the design in one scan, and only the patterns are
 #' returned to R. Both give the same patterns and the same statistics, up to
 #' rounding and the order of the patterns.
@@ -84,7 +84,7 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #'   relative to rows): in memory, following the option
 #'   `xtx.dedup` (see [design_methods]) and at most half as many
 #'   patterns as rows; remotely, following the option
-#'   `xtx.remote_compress` (see [design_remote]). The two backends
+#'   `xtx.remote_compress` (see [design_matrix()]). The two backends
 #'   can therefore decide differently with `"auto"`. With `TRUE`, the
 #'   patterns are returned unless every row is a pattern of its own. With
 #'   `FALSE`, `NULL` is returned.

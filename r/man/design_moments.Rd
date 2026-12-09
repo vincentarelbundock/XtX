@@ -11,7 +11,7 @@ design_moments(x, z, w = NULL, n = NULL, centered = TRUE)
 
 \item{z}{The response: in memory a numeric vector with one value per row
 of \code{x}; for a remote design a column of \code{x}, such as \code{with(x, y)} (see
-\code{\link[=with.xtx_matrix]{with.xtx_matrix()}}).}
+\link{design_methods}).}
 
 \item{w}{Weights, in the same form as \code{z}, or \code{NULL}.}
 

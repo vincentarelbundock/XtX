@@ -3012,23 +3012,11 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="design_qr.html" aria-label="design_qr">design_qr</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="design_remote.html" aria-label="Out-of-core designs">Out-of-core designs</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal" class="active" aria-current="page">quadratic_diagonal</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="with.xtx_matrix.html" aria-label="Columns: with() and within()">Columns: with() and within()</a></li>
 
     
 </ul>
@@ -3088,7 +3076,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="quadratic_diagonal">The diagonal of a quadratic form of a design</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(x<span class="calepin-syntax-scope-26">,</span> V)</code></pre></div><h3 id="description">Description</h3><p><code>quadratic_diagonal(x, V)</code> is <code>rowSums((X %*% V) * X)</code>, the diagonal of <code>X V X'</code>, without forming <code>X</code> or the <code>n</code> by <code>n</code> matrix. For a Jacobian and a coefficient covariance matrix, these are the variances of unit-level estimates: predictions, their contrasts, leverage.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A <code>design_matrix</code>, a remote design or a numeric matrix.</td></tr><tr><td><code>V</code></td><td>A square numeric matrix with <code>ncol(x)</code> rows.</td></tr></table><h3 id="details">Details</h3><p>The dense columns of the design go through a triangular matrix product by blocks of rows (half the work of <code>X %*% V</code>), and the factors through tables of their levels. The result agrees with the dense computation up to floating point rounding, with <code>NA</code> and <code>NaN</code> in the same places; a row’s last bits can depend on its place in a block of rows, never on the number of threads. <code>V</code> must be finite. A plain numeric matrix <code>x</code> is accepted too, so that code which sometimes holds a design and sometimes a dense matrix needs one path.</p><h3 id="value">Value</h3><p>A vector with one value per row (for a remote design, a column: see <code>with.xtx_matrix()</code>).</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">25</span>))
+            <h2 id="quadratic_diagonal">The diagonal of a quadratic form of a design</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(x<span class="calepin-syntax-scope-26">,</span> V)</code></pre></div><h3 id="description">Description</h3><p><code>quadratic_diagonal(x, V)</code> is <code>rowSums((X %*% V) * X)</code>, the diagonal of <code>X V X'</code>, without forming <code>X</code> or the <code>n</code> by <code>n</code> matrix. For a Jacobian and a coefficient covariance matrix, these are the variances of unit-level estimates: predictions, their contrasts, leverage.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A <code>design_matrix</code>, a remote design or a numeric matrix.</td></tr><tr><td><code>V</code></td><td>A square numeric matrix with <code>ncol(x)</code> rows.</td></tr></table><h3 id="details">Details</h3><p>The dense columns of the design go through a triangular matrix product by blocks of rows (half the work of <code>X %*% V</code>), and the factors through tables of their levels. The result agrees with the dense computation up to floating point rounding, with <code>NA</code> and <code>NaN</code> in the same places; a row’s last bits can depend on its place in a block of rows, never on the number of threads. <code>V</code> must be finite. A plain numeric matrix <code>x</code> is accepted too, so that code which sometimes holds a design and sometimes a dense matrix needs one path.</p><h3 id="value">Value</h3><p>A vector with one value per row (for a remote design, a column: see <a href="design_methods.html"><code>design_methods</code></a>).</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">100</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">25</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">model.matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 V <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(<span class="calepin-syntax-scope-21">matrix</span>(<span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-21">ncol</span>(D)<span class="calepin-syntax-scope-24">^</span><span class="calepin-syntax-scope-23">2</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(D)))
@@ -3235,20 +3223,6 @@ V <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3259,13 +3233,6 @@ V <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
             
             
-        
-        
-            
-        
-        
-    
-        
         
         
             
@@ -3329,10 +3296,10 @@ V <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="with.xtx_matrix.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="../python/xtx.Design.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">Columns: with() and within()</span>
+            <span class="calepin-website-page-nav-title">Design</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

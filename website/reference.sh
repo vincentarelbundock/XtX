@@ -14,8 +14,6 @@ TYPST_DOC=${TYPST_DOC:-typst-doc}
 title_of() {
     case "$1" in
         design_methods) echo "Base R methods" ;;
-        with.xtx_matrix) echo "Columns: with() and within()" ;;
-        design_remote) echo "Out-of-core designs" ;;
         xtx.Design) echo "Design" ;;
         xtx.*) echo "${1#xtx.}" ;;
         *) echo "$1" ;;

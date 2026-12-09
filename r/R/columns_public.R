@@ -228,7 +228,7 @@ xtx_summary_aggregates <- function(args, what) {
 #' @noRd
 NULL
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 Summary.xtx_column <- function(..., na.rm = FALSE) {
     gen <- .Generic
@@ -273,7 +273,7 @@ Summary.xtx_column <- function(..., na.rm = FALSE) {
         all = if (sum(s$nfalse) > 0) FALSE else if (miss) NA else TRUE)
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 mean.xtx_column <- function(x, trim = 0, na.rm = FALSE, ...) {
     if (!identical(trim, 0) && !identical(trim, 0L))
@@ -555,7 +555,7 @@ col_const <- function(like, value) {
     xtx_c_const(like, value)
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 cbind.xtx_column <- function(..., deparse.level = 1) {
     args <- list(...)
@@ -565,7 +565,7 @@ cbind.xtx_column <- function(..., deparse.level = 1) {
 
 methods::setOldClass("xtx_column")
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 setMethod("rowSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_defaults_only(na.rm, dims)

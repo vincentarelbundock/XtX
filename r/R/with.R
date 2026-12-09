@@ -1,13 +1,13 @@
 ## with() and within() on designs: R expressions over the variables of a
 ## design, evaluated in memory, translated to SQL remotely.
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 with.xtx_matrix <- function(data, expr, compute = FALSE, overwrite = FALSE, ...) {
     xtx_with(data, substitute(expr), parent.frame())
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 with.xtx_remote <- function(data, expr, compute = FALSE, overwrite = FALSE, nm = NULL, ...) {
     out <- xtx_with(data, substitute(expr), parent.frame())
@@ -122,7 +122,7 @@ xtx_with_remote <- function(x, e, env) {
     r$cols$value
 }
 
-#' @rdname with.xtx_matrix
+#' @rdname design_methods
 #' @export
 within.xtx_matrix <- function(data, expr, ...) {
     x <- data

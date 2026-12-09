@@ -3012,23 +3012,11 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="design_qr.html" aria-label="design_qr">design_qr</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="design_remote.html" aria-label="Out-of-core designs">Out-of-core designs</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="design_statistic.html" aria-label="design_statistic" class="active" aria-current="page">design_statistic</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="with.xtx_matrix.html" aria-label="Columns: with() and within()">Columns: with() and within()</a></li>
 
     
 </ul>
@@ -3088,7 +3076,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="design_statistic">Column statistics of a design, within groups and weighted</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">stat</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)</code></pre></div><h3 id="description">Description</h3><p>The sum or the mean of each column of a design, or of columns, over all the rows or within groups of rows, optionally weighted: one query remotely, without forming the design. Where base R has a generic, <code>colSums()</code>, <code>colMeans()</code>, <code>sum()</code>, <code>mean()</code>, that is the path; <code>design_statistic()</code> covers groups, weights and statistics base R has no generic for.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design (a <code>design_matrix</code> or a remote design: all its columns, possibly scaled, <code>s * D</code>, or a difference of two designs, <code>D1 - D0</code>), or columns: in memory a numeric (or logical) vector with one value per row, a matrix or a data frame; for a remote design a remote column (see <code>with.xtx_matrix()</code>; with one or more columns). A list of columns is bound side by side into one (a number in it is a constant column), and its names name the result. With a grouping in <code>by</code>, also a character vector of column names or a <code>DBI::SQL()</code> expression (taken as a column of <code>g$design</code>), or a single number, a constant column: <code>design_statistic(1, "sum", by = g)</code> counts the rows of each group.</td></tr><tr><td><code>stat</code></td><td>The statistic, one string: <code>"sum"</code> (default) or <code>"mean"</code>.</td></tr><tr><td><code>by</code></td><td><code>NULL</code> (all the rows), or the groups: a grouping made by <code>design_groups()</code>, a list of groupings (the statistic within each of them, from one pass over the rows), in memory a vector of groups with one value per row (any atomic type, as for <code>rowsum()</code>), for a remote design a column name or a <code>DBI::SQL()</code> expression.</td></tr><tr><td><code>w</code></td><td><code>NULL</code>, or weights: one column over the rows of <code>x</code>, in the same form as a column <code>x</code> (in memory a numeric vector with one value per row; for a remote design a remote column, a column name or a <code>DBI::SQL()</code> expression). See <em>Weights versus scaling</em>.</td></tr></table><h3 id="details">Details</h3><p>Statistics are per column: <code>design_statistic()</code> sums each column down its rows. Products across columns (a column times a coefficient vector) go through <code>%*%</code> (see <a href="design_methods.html"><code>design_methods</code></a>).</p><h3 id="value">Value</h3><p>With <code>by = NULL</code>, a numeric vector with one value per column of <code>x</code>, named by the columns (unnamed for a bare vector or an unnamed column). With <code>by</code> a grouping, a vector or a column name, a <code>G x k</code> numeric matrix, one row per group and one column per column of <code>x</code> (see <em>Rows, designs and backends</em> in <a href="design_groups.html"><code>design_groups</code></a> for its rows and names). With <code>by</code> a list of groupings, a list of such matrices. The shape depends on <code>by</code> only, never on <code>stat</code> or <code>w</code>.</p><h3 id="weights-versus-scaling">Weights versus scaling</h3><p>Scaling a design changes its data; <code>w</code> weights the statistic. With weights <code>w</code>, <code>"sum"</code> is <code>sum(w * x)</code>, the same value as the statistic of the scaled design <code>w * D</code> without <code>w</code>, and <code>"mean"</code> is <code>sum(w * x) / sum(w)</code> (within each group; a zero total weight gives <code>NaN</code>). So <code>design_statistic(w * D, "mean", by = g)</code> is <code>sum(w * x) / n_g</code>, and <code>design_statistic(D, "mean", by = g, w = w)</code> is <code>sum(w * x) / sum(w)</code>.</p><h3 id="missing-values">Missing values</h3><p>Missing values propagate, as in <code>sum()</code> and <code>rowsum()</code>: a column (of a group) with a missing value gives <code>NA</code>. There is no <code>na.rm</code>: replace the missing values first, with <code>with(D, ifelse(is.na(v), 0, v))</code> (see <code>with.xtx_matrix()</code>), and count the values that are present with <code>!is.na(v)</code>. A group without rows has the mean <code>NaN</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
+            <h2 id="design_statistic">Column statistics of a design, within groups and weighted</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">stat</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)</code></pre></div><h3 id="description">Description</h3><p>The sum or the mean of each column of a design, or of columns, over all the rows or within groups of rows, optionally weighted: one query remotely, without forming the design. Where base R has a generic, <code>colSums()</code>, <code>colMeans()</code>, <code>sum()</code>, <code>mean()</code>, that is the path; <code>design_statistic()</code> covers groups, weights and statistics base R has no generic for.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design (a <code>design_matrix</code> or a remote design: all its columns, possibly scaled, <code>s * D</code>, or a difference of two designs, <code>D1 - D0</code>), or columns: in memory a numeric (or logical) vector with one value per row, a matrix or a data frame; for a remote design a remote column (see <a href="design_methods.html"><code>design_methods</code></a> with one or more columns). A list of columns is bound side by side into one (a number in it is a constant column), and its names name the result. With a grouping in <code>by</code>, also a character vector of column names or a <code>DBI::SQL()</code> expression (taken as a column of <code>g$design</code>), or a single number, a constant column: <code>design_statistic(1, "sum", by = g)</code> counts the rows of each group.</td></tr><tr><td><code>stat</code></td><td>The statistic, one string: <code>"sum"</code> (default) or <code>"mean"</code>.</td></tr><tr><td><code>by</code></td><td><code>NULL</code> (all the rows), or the groups: a grouping made by <code>design_groups()</code>, a list of groupings (the statistic within each of them, from one pass over the rows), in memory a vector of groups with one value per row (any atomic type, as for <code>rowsum()</code>), for a remote design a column name or a <code>DBI::SQL()</code> expression.</td></tr><tr><td><code>w</code></td><td><code>NULL</code>, or weights: one column over the rows of <code>x</code>, in the same form as a column <code>x</code> (in memory a numeric vector with one value per row; for a remote design a remote column, a column name or a <code>DBI::SQL()</code> expression). See <em>Weights versus scaling</em>.</td></tr></table><h3 id="details">Details</h3><p>Statistics are per column: <code>design_statistic()</code> sums each column down its rows. Products across columns (a column times a coefficient vector) go through <code>%*%</code> (see <a href="design_methods.html"><code>design_methods</code></a>).</p><h3 id="value">Value</h3><p>With <code>by = NULL</code>, a numeric vector with one value per column of <code>x</code>, named by the columns (unnamed for a bare vector or an unnamed column). With <code>by</code> a grouping, a vector or a column name, a <code>G x k</code> numeric matrix, one row per group and one column per column of <code>x</code> (see <em>Rows, designs and backends</em> in <a href="design_groups.html"><code>design_groups</code></a> for its rows and names). With <code>by</code> a list of groupings, a list of such matrices. The shape depends on <code>by</code> only, never on <code>stat</code> or <code>w</code>.</p><h3 id="weights-versus-scaling">Weights versus scaling</h3><p>Scaling a design changes its data; <code>w</code> weights the statistic. With weights <code>w</code>, <code>"sum"</code> is <code>sum(w * x)</code>, the same value as the statistic of the scaled design <code>w * D</code> without <code>w</code>, and <code>"mean"</code> is <code>sum(w * x) / sum(w)</code> (within each group; a zero total weight gives <code>NaN</code>). So <code>design_statistic(w * D, "mean", by = g)</code> is <code>sum(w * x) / n_g</code>, and <code>design_statistic(D, "mean", by = g, w = w)</code> is <code>sum(w * x) / sum(w)</code>.</p><h3 id="missing-values">Missing values</h3><p>Missing values propagate, as in <code>sum()</code> and <code>rowsum()</code>: a column (of a group) with a missing value gives <code>NA</code>. There is no <code>na.rm</code>: replace the missing values first, with <code>with(D, ifelse(is.na(v), 0, v))</code> (see <a href="design_methods.html"><code>design_methods</code></a>), and count the values that are present with <code>!is.na(v)</code>. A group without rows has the mean <code>NaN</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">1</span>)
 d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">200</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">200</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">200</span>)<span class="calepin-syntax-scope-26">,</span>
                 <span class="calepin-syntax-scope-28">firm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">sample</span>(<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">c</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">200</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-11">TRUE</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x<span class="calepin-syntax-scope-26">,</span> d)
@@ -3272,20 +3260,6 @@ This persists across sessions and is shared with the DuckDB CLI and other client
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3296,13 +3270,6 @@ This persists across sessions and is shared with the DuckDB CLI and other client
         
             
             
-        
-        
-            
-        
-        
-    
-        
         
         
             
@@ -3363,11 +3330,11 @@ This persists across sessions and is shared with the DuckDB CLI and other client
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_remote.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_moments.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">Out-of-core designs</span>
+            <span class="calepin-website-page-nav-title">design_moments</span>
           </span>
         </a>
         

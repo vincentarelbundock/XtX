@@ -11,7 +11,7 @@ design_statistic(x, stat = "sum", by = NULL, w = NULL)
 possibly scaled, \code{s * D}, or a difference of two designs, \code{D1 - D0}), or
 columns: in memory a numeric (or logical) vector with one value per row,
 a matrix or a data frame; for a remote design a remote column (see
-\code{\link[=with.xtx_matrix]{with.xtx_matrix()}}; with one or more columns). A list of columns is bound side by side into one
+\link{design_methods}; with one or more columns). A list of columns is bound side by side into one
 (a number in it is a constant column), and its names name the result.
 With a grouping in \code{by}, also a character vector of column names or a
 \code{DBI::SQL()} expression (taken as a column of \code{g$design}), or a
@@ -67,7 +67,7 @@ the scaled design \code{w * D} without \code{w}, and \code{"mean"} is \code{sum(
 Missing values propagate, as in \code{\link[=sum]{sum()}} and \code{\link[=rowsum]{rowsum()}}: a column (of a
 group) with a missing value gives \code{NA}. There is no \code{na.rm}: replace the
 missing values first, with \code{with(D, ifelse(is.na(v), 0, v))} (see
-\code{\link[=with.xtx_matrix]{with.xtx_matrix()}}), and count the values that are present with
+\link{design_methods}), and count the values that are present with
 \code{!is.na(v)}. A group without rows has the mean \code{NaN}.
 }
 
