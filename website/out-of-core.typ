@@ -69,7 +69,7 @@ np.linalg.solve(XX, D.T @ y)
 ]
 #calepin.setup(fenced-chunks: true)
 
-In Python, the response of a remote design is the name of a column of the table (or a SQL expression of its columns), because there is no vector to pass. The same code, run on both, gives the same results:
+In Python, the response of a remote design is the name of a column of the table, a SQL expression of its columns, or a lazy column of the design such as `D.column("y") - D @ b` (see #link("#columns")[Columns]), because there is no vector to pass. The same code, run on both, gives the same results:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -145,7 +145,7 @@ np.allclose(np.linalg.solve(D.crossprod(), D.T @ "y"), run(d, d.y)[2])
 
 = Algebra in the database
 
-The operations of the #link("operations.html")[Operations] page work as in memory. Where a vector would weight or group the rows, give a column name or, in R, a `DBI::SQL()` expression:
+The operations of the #link("operations.html")[Operations] page work as in memory. Where a vector would weight or group the rows, give a column name, a column of the design (`D.column(...)`, `D @ b`) or, in R, a `DBI::SQL()` expression:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

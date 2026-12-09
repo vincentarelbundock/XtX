@@ -406,7 +406,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Design arithmetic], [`D[, j]`, `D1 - D0`], [--],
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Out of core: tables, Parquet], [DuckDB tables (`table =`, `sql =`) and Parquet paths], [DuckDB tables (`table=`, `sql=`) and Parquet paths],
-  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_moments()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_moments()`],
+  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_moments()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_moments()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`compress = "auto"`, `TRUE`, `FALSE`], [`compress="auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [--],
