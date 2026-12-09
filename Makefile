@@ -42,7 +42,7 @@ XTX_FIT_DIR ?= ../xtx.fit
 install-fit: ## Install xtx.fit from XTX_FIT_DIR (after xtx)
 	R CMD INSTALL $(XTX_FIT_DIR)
 
-reference: ## Convert r/man/*.Rd of xtx to website/reference/*.typ
+reference: ## Reference pages with typst-doc: r/man into website/reference/r, python/src/xtx into website/reference/python
 	./website/reference.sh
 
 # Benchmarks never run when the site builds: the pages read saved results.

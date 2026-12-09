@@ -4,6 +4,9 @@
 \alias{design_groups}
 \alias{format.xtx_groups}
 \alias{print.xtx_groups}
+\alias{\%*\%.xtx_groups}
+\alias{crossprod.xtx_groups}
+\alias{Ops.xtx_groups}
 \title{Groupings of the rows of a design}
 \usage{
 design_groups(x, key, levels = NULL)
@@ -11,6 +14,12 @@ design_groups(x, key, levels = NULL)
 \method{format}{xtx_groups}(x, ...)
 
 \method{print}{xtx_groups}(x, ...)
+
+\method{\%*\%}{xtx_groups}(x, y)
+
+\method{crossprod}{xtx_groups}(x, y = NULL, ...)
+
+\method{Ops}{xtx_groups}(e1, e2)
 }
 \arguments{
 \item{x}{For \code{design_groups()}, a design: a \code{design_matrix} or a remote
@@ -39,6 +48,11 @@ grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
 \code{\link[=design_statistic]{design_statistic()}} or \code{crossprod()}.}
 
 \item{...}{Not used.}
+
+\item{y}{For the algebra with groupings: a grouping, design, column or
+values, as in the section on it.}
+
+\item{e1, e2}{For \code{*}, a grouping and its weights.}
 }
 \value{
 \code{design_groups()}: a grouping (see \emph{The grouping object}).
@@ -50,7 +64,7 @@ of the key. Grouped sums, lookups of a value per group and crosstabs then
 work from the codes, in memory and on a remote design (see
 \link{design_remote}) with the same code and the same results. A grouping is
 the \verb{n x G} indicator matrix of its groups, and the operators of base R
-work on it as on that matrix, without forming it (see \link{group_algebra}):
+work on it as on that matrix, without forming it (see the section on algebra with groupings):
 }
 \details{
 \itemize{
@@ -131,6 +145,34 @@ to a temporary table, and each use joins that table to the rows, in the
 query that reads them.
 }
 
+\section{Algebra with groupings}{
+
+A grouping of \code{n} rows into \code{G} groups (see \code{\link[=design_groups]{design_groups()}}) is the
+\verb{n x G} indicator matrix of its groups, and the base R operators give the
+operations on groups, from the codes, without forming that matrix:
+\itemize{
+\item \code{g \%*\% values}: the value of its group in each row, \code{values[codes]} (a
+column: a vector in memory, a remote column for a remote design).
+\code{values} holds one value per group (a vector of length \code{G}), or one row
+per group for several columns (a matrix or data frame with \code{G} rows),
+in code order. The within (demeaning) transformation of a column \code{y} is
+\code{y - g \%*\% design_statistic(y, "mean", by = g)}.
+\item \code{crossprod(g, x)}: the sums of the columns of \code{x} within each group, a
+\verb{G x k} matrix, as \code{design_statistic(x, "sum", by = g)} (\code{x} a design
+or columns).
+\item \code{crossprod(g1, g2)}: the number of rows in each pair of groups, a sparse
+\verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix} (pairs with no row are not
+stored). \code{g1} is nested in \code{g2} (each group of \code{g1} lies within one
+group of \code{g2}) when it has \code{G1} non-zero entries:
+\code{length(crossprod(g1, g2)@x) == g1$G}.
+\item \code{w * g} (or \code{g * w}): the grouping with weights \code{w}, one value per row
+(a numeric vector in memory, a remote column remotely), for
+\code{crossprod()}: \code{crossprod(w * g, x)} is the weighted sums
+\code{design_statistic(x, "sum", by = g, w = w)} and \code{crossprod(g1, w * g2)}
+the sums of the weights in each pair of groups.
+}
+}
+
 \examples{
 set.seed(1)
 d <- data.frame(y = rnorm(200), x = rnorm(200),
@@ -169,4 +211,14 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     crossprod(gr, design_groups(R, c("region", "firm")))
     DBI::dbDisconnect(con)
 }
+set.seed(1)
+d <- data.frame(y = rnorm(20), x = rnorm(20), firm = rep(c("a", "b"), 10),
+                w = runif(20))
+D <- design_matrix(y ~ x, d)
+g <- design_groups(D, d["firm"])
+y <- with(D, y)
+yt <- y - g \%*\% design_statistic(y, "mean", by = g)
+crossprod(g, D)
+crossprod(d$w * g, D)
+crossprod(g, design_groups(D, data.frame(pos = d$x > 0)))
 }

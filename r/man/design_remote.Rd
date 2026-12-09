@@ -117,8 +117,7 @@ grouping instead (see \code{\link[=design_groups]{design_groups()}}).
 
 \section{Operations}{
 
-The operations of a design in memory (see \link{design_algebra} and
-\link{design_arithmetic}), computed in the database:
+The operations of a design in memory (see \link{design_methods}), computed in the database:
 \itemize{
 \item \code{crossprod(D)}: \verb{X'X}; \code{crossprod(D, "y")}: \verb{X'y} for one or more
 columns of the remote data (or a \code{DBI::SQL()} expression).

@@ -90,8 +90,7 @@
 #' grouping instead (see [design_groups()]).
 #'
 #' @section Operations:
-#' The operations of a design in memory (see [design_algebra] and
-#' [design_arithmetic]), computed in the database:
+#' The operations of a design in memory (see [design_methods]), computed in the database:
 #' * `crossprod(D)`: `X'X`; `crossprod(D, "y")`: `X'y` for one or more
 #'   columns of the remote data (or a `DBI::SQL()` expression).
 #' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
@@ -1015,7 +1014,7 @@ setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
 ## The rows of a remote design where a logical remote column, or a
 ## DBI::SQL() predicate over its data, is TRUE (see xtx_p_subset()). Numeric
 ## indices are refused: remote rows have no order.
-#' @rdname sub-.xtx_matrix
+#' @rdname design_methods
 #' @export
 `[.xtx_remote` <- function(x, i, j, ..., drop = FALSE) {
     if (!missing(i)) {

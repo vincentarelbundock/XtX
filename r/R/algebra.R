@@ -3,46 +3,10 @@
 NULL
 setOldClass("xtx_matrix")
 
-#' Arithmetic on design matrices
-#'
-#' Scaling rows and adding or subtracting design matrices gives another
-#' `design_matrix`, still without forming the dense matrix. Row `i` of the
-#' result is `s1[i] * x1_i + s2[i] * x2_i`, where `x1_i` and `x2_i` are rows of
-#' at most two designs with the same rows and columns.
-#'
-#' * `s * D` and `D * s`: scale the rows of `D` by `s`, a number or a numeric
-#'   vector with one value per row.
-#' * `D / s`: the same with `1 / s`.
-#' * `-D`: the same with `-1`.
-#' * `D1 + D2` and `D1 - D2`: add or subtract two design matrices with the same
-#'   rows and columns.
-#'
-#' This covers the Jacobians used for delta-method standard errors: the
-#' Jacobian of predictions from a model with a linear predictor is
-#' `dmu * D`, where `dmu` is the derivative of the inverse link, and the
-#' Jacobian of a comparison between two counterfactual data sets is
-#' `dmu1 * D1 - dmu0 * D0`. It also covers weighted designs, such as
-#' `w * D` in `crossprod(D, w * D)`.
-#'
-#' Scales are combined before any product is taken: `as.matrix(s2 * (s1 * D))`
-#' is `(s2 * s1) * as.matrix(D)`. A result that would combine more than two
-#' designs is an error.
-#'
-#' @param e1,e2 A `design_matrix`, or a number or numeric vector for `*`
-#'   and `/`.
-#' @return A `design_matrix`.
-#' @examples
-#' d <- data.frame(x = rnorm(50), f = gl(5, 10))
-#' p <- design_matrix(~ x * f, d)
-#' X0 <- design_matrix(p, d)
-#' X1 <- design_matrix(p, transform(d, x = x + 1))
-#' J <- X1 - X0
-#' V <- diag(10) / 100
-#' quadratic_diagonal(J, V)
-#' @name design_arithmetic
-NULL
 
-#' @rdname design_arithmetic
+#' @rdname design_methods
+#' @param e1,e2 For arithmetic, a `design_matrix`, or a number or numeric vector
+#'   for `*` and `/`.
 #' @export
 Ops.xtx_matrix <- function(e1, e2) {
     op <- .Generic
@@ -174,85 +138,6 @@ jac_kernel_ok <- function(J) {
     kernel_ok(J$design) && (is.null(J$design2) || kernel_ok(J$design2))
 }
 
-#' Algebra on design matrices without forming the dense matrix
-#'
-#' Products with a `design_matrix` are computed directly from
-#' the factor codes and numeric variables, with the usual base R operators:
-#'
-#' * `x %*% beta`: `X %*% beta`, an `nrow(x)` by `ncol(beta)` matrix.
-#' * `crossprod(x, w)`: `t(X) %*% w`, an `ncol(x)` by `ncol(w)` matrix.
-#' * `crossprod(w, x)`: `t(w) %*% X`, an `ncol(w)` by `ncol(x)` matrix (the
-#'   transpose of `crossprod(x, w)`), as for a Jacobian pulled back through a
-#'   contrast matrix. `w` can be a sparse matrix of the Matrix package (rows
-#'   of the design that feed several results, with weights): the result is a
-#'   base matrix, computed from grouped sums without the dense design.
-#' * `crossprod(x)` and `crossprod(x, y)` with `y` another `design_matrix`
-#'   with the same rows: `t(X) %*% X` and `t(X) %*% Y`, ordinary base R
-#'   matrices. Weighted crossproducts are `crossprod(x, w * x)` or
-#'   `crossprod(sqrt(w) * x)`; [design_moments()] computes `X'WX`, `X'Wz`
-#'   and `z'Wz` together, in one pass. The result can go straight to [chol()],
-#'   [chol2inv()], [eigen()] or [solve()]; see also [qr()][design_qr] for
-#'   least squares.
-#' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for the
-#'   dense matrix (without `na.rm` or `dims`; other arguments are an error).
-#'   Sums and means within groups of rows, or weighted, are
-#'   [design_statistic()]. `rowsum(x, g)` on a design is not supported.
-#' * `quadratic_diagonal(x, V)`: `rowSums((X %*% V) * X)`, the diagonal of
-#'   `X V X'`. For a Jacobian and a coefficient covariance matrix, these are
-#'   the variances of unit-level estimates.
-#'
-#' `quadratic_diagonal()` and [design_statistic()] also accept a plain
-#' numeric matrix, so that code which sometimes holds a design and sometimes
-#' a dense matrix (see the argument `object` of [design_matrix()]) needs one
-#' path.
-#'
-#' The results agree with the same computation on the dense matrix up to
-#' floating point rounding (the order of the sums differs), with `NA` and
-#' `NaN` in the same places. Only `design %*% beta`, `crossprod(design, w)`
-#' and `crossprod(design, design)` are supported, with a design first.
-#'
-#' `beta` and `V` must be finite: the kernels skip structural zeros, so
-#' `0 * Inf` terms that the dense product would turn into `NaN` are not
-#' computed.
-#'
-#' Designs that the kernels cannot handle (non-formula objects, terms with
-#' more than 32 variables) fall back to dense algebra.
-#'
-#' **Identical rows.** Many data sets have far fewer distinct covariate
-#' patterns than rows. The kernels can group rows whose inputs (factor
-#' codes, numeric values, scales and group) have the same bits, compute
-#' once per pattern, and expand. Row-wise results (`%*%`, `quadratic_diagonal()`)
-#' are then identical bit for bit to computing every row; `crossprod()` and
-#' grouped column summaries first sum the weights within each pattern, which changes
-#' only the rounding. Designs built from a formula rarely need it: their kernels
-#' cost little per row, and `quadratic_diagonal()` computes every row of them.
-#' It pays on combinations of designs, such as `s1 * D1 - s0 * D0`. The groups are found once per object and cached.
-#' The option `xtx.dedup` controls this:
-#' `"auto"` (default) groups when the work saved on the rows that repeat
-#' certainly pays for hashing every row, judging the number of distinct rows
-#' by the distinct values of each input (rows that repeat although each
-#' input has many values, such as continuous variables that repeat
-#' together, are not grouped), `TRUE` always groups and `FALSE` never does.
-#'
-#' @param x A `design_matrix`.
-#' @param na.rm,dims Only the defaults are supported.
-#' @param V A square numeric matrix with `ncol(x)` rows.
-#' @return `colSums()` and `colMeans()`: a vector with one value per column.
-#'   `rowSums()`, `rowMeans()` and `quadratic_diagonal()`: a vector with one
-#'   value per row (for a remote design, a column: see [with.xtx_matrix()]).
-#' @examples
-#' d <- data.frame(x = rnorm(100), f = gl(4, 25), g = gl(2, 1, 100))
-#' D <- design_matrix(~ x * f, d)
-#' X <- model.matrix(~ x * f, d)
-#' b <- rnorm(ncol(D))
-#' all.equal(D %*% b, X %*% b, check.attributes = FALSE)
-#' crossprod(D, rep(1, 100))
-#' colMeans(D)
-#' design_statistic(D, "mean", by = d$g)
-#' design_statistic(runif(100) * D, "sum", by = d$g)
-#' quadratic_diagonal(D, diag(ncol(D)))
-#' @name design_algebra
-NULL
 
 ## X %*% B for a design matrix: an n x K matrix.
 xtx_mult <- function(x, beta) {
@@ -509,7 +394,7 @@ xtx_no_extra_args <- function(fun, ...) {
     stop(sprintf("unused argument: `%s`.", bad), call. = FALSE)
 }
 
-#' @rdname design_algebra
+#' @rdname design_methods
 #' @importFrom methods setMethod
 #' @export
 setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
@@ -518,7 +403,7 @@ setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_col_sums(x)
 })
 
-#' @rdname design_algebra
+#' @rdname design_methods
 #' @export
 setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("colMeans", ...)
@@ -526,7 +411,7 @@ setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_col_sums(x) / nrow(x)
 })
 
-#' @rdname design_algebra
+#' @rdname design_methods
 #' @export
 setMethod("rowSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("rowSums", ...)
@@ -534,7 +419,7 @@ setMethod("rowSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_row_sums(x)
 })
 
-#' @rdname design_algebra
+#' @rdname design_methods
 #' @export
 setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("rowMeans", ...)
@@ -542,7 +427,33 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_row_sums(x) / ncol(x)
 })
 
-#' @rdname design_algebra
+#' The diagonal of a quadratic form of a design
+#'
+#' `quadratic_diagonal(x, V)` is `rowSums((X %*% V) * X)`, the diagonal of
+#' `X V X'`, without forming `X` or the `n` by `n` matrix. For a Jacobian
+#' and a coefficient covariance matrix, these are the variances of
+#' unit-level estimates: predictions, their contrasts, leverage.
+#'
+#' The dense columns of the design go through a triangular matrix product
+#' by blocks of rows (half the work of `X %*% V`), and the factors through
+#' tables of their levels. The result agrees with the dense computation up
+#' to floating point rounding, with `NA` and `NaN` in the same places; a
+#' row's last bits can depend on its place in a block of rows, never on the
+#' number of threads. `V` must be finite. A plain numeric matrix `x` is
+#' accepted too, so that code which sometimes holds a design and sometimes
+#' a dense matrix needs one path.
+#'
+#' @param x A `design_matrix`, a remote design or a numeric matrix.
+#' @param V A square numeric matrix with `ncol(x)` rows.
+#' @return A vector with one value per row (for a remote design, a column:
+#'   see [with.xtx_matrix()]).
+#' @examples
+#' d <- data.frame(x = rnorm(100), f = gl(4, 25))
+#' D <- design_matrix(~ x * f, d)
+#' X <- model.matrix(~ x * f, d)
+#' V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
+#' all.equal(quadratic_diagonal(D, V), rowSums((X %*% V) * X),
+#'           check.attributes = FALSE)
 #' @export
 quadratic_diagonal <- function(x, V) {
     if (!inherits(x, c("xtx_matrix", "xtx_remote")))
@@ -789,7 +700,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
 #' numeric values and scales) have the same bits, and therefore give the
 #' same row in the model matrix and in every row-wise computation. Use it to
 #' compute once per distinct row and expand, or to weight distinct rows by
-#' their counts when averaging. The kernels in [design_algebra] use the same
+#' their counts when averaging. The kernels in [design_methods] use the same
 #' groups (see the option `xtx.dedup`); they are found once per
 #' object and cached.
 #'
@@ -822,7 +733,7 @@ xtx_row_cost <- function(J) {
     m
 }
 
-#' @rdname design_algebra
+#' @rdname design_methods
 #' @param y For `%*%`, a numeric vector of length `ncol(x)` or a matrix with
 #'   `ncol(x)` rows (the coefficients). For `crossprod()`, a numeric vector
 #'   with one value per row or a matrix with `nrow(x)` rows (the weights),
@@ -836,7 +747,7 @@ xtx_row_cost <- function(J) {
     xtx_mult(x, y)
 }
 
-#' @rdname design_algebra
+#' @rdname design_methods
 #' @param ... Not used.
 #' @method crossprod xtx_matrix
 #' @export
@@ -853,7 +764,7 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
     xtx_crossprod(x, y)
 }
 
-#' @rdname design_algebra
+#' @rdname design_methods
 #' @importClassesFrom Matrix sparseMatrix
 #' @exportMethod crossprod
 setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_matrix"),

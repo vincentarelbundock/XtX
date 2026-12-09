@@ -20,7 +20,7 @@
 #' work from the codes, in memory and on a remote design (see
 #' [design_remote]) with the same code and the same results. A grouping is
 #' the `n x G` indicator matrix of its groups, and the operators of base R
-#' work on it as on that matrix, without forming it (see [group_algebra]):
+#' work on it as on that matrix, without forming it (see the section on algebra with groupings):
 #'
 #' * `design_statistic(x, "sum", by = g)`, or `crossprod(g, x)`: the sums of
 #'   the columns of `x` (a design, without forming it, or columns) within
@@ -650,8 +650,7 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 
 ## ---- groupings as indicator matrices ----
 
-#' Algebra with groupings
-#'
+#' @section Algebra with groupings:
 #' A grouping of `n` rows into `G` groups (see [design_groups()]) is the
 #' `n x G` indicator matrix of its groups, and the base R operators give the
 #' operations on groups, from the codes, without forming that matrix:
@@ -676,10 +675,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #'   `design_statistic(x, "sum", by = g, w = w)` and `crossprod(g1, w * g2)`
 #'   the sums of the weights in each pair of groups.
 #'
-#' @param x,y Groupings, designs, columns or values, as above.
-#' @param e1,e2 A grouping and its weights.
-#' @param ... Not used.
-#' @return See above.
+#' @param y For the algebra with groupings: a grouping, design, column or
+#'   values, as in the section on it.
+#' @param e1,e2 For `*`, a grouping and its weights.
 #' @examples
 #' set.seed(1)
 #' d <- data.frame(y = rnorm(20), x = rnorm(20), firm = rep(c("a", "b"), 10),
@@ -691,7 +689,7 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #' crossprod(g, D)
 #' crossprod(d$w * g, D)
 #' crossprod(g, design_groups(D, data.frame(pos = d$x > 0)))
-#' @name group_algebra
+#' @rdname design_groups
 #' @export
 `%*%.xtx_groups` <- function(x, y) {
     if (!inherits(x, "xtx_groups") || inherits(y, "xtx_groups"))
@@ -700,7 +698,7 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
     group_lookup(y, x)
 }
 
-#' @rdname group_algebra
+#' @rdname design_groups
 #' @method crossprod xtx_groups
 #' @export
 crossprod.xtx_groups <- function(x, y = NULL, ...) {
@@ -719,7 +717,7 @@ crossprod.xtx_groups <- function(x, y = NULL, ...) {
     design_statistic(y, "sum", by = x, w = w)
 }
 
-#' @rdname group_algebra
+#' @rdname design_groups
 #' @export
 Ops.xtx_groups <- function(e1, e2) {
     if (.Generic != "*" || nargs() != 2L)

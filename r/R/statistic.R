@@ -16,7 +16,7 @@
 #'
 #' Statistics are per column: `design_statistic()` sums each column down its
 #' rows. Products across columns (a column times a coefficient vector) go
-#' through `%*%` (see [design_algebra]).
+#' through `%*%` (see [design_methods]).
 #'
 #' @section Weights versus scaling:
 #' Scaling a design changes its data; `w` weights the statistic. With

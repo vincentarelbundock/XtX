@@ -1,42 +1,8 @@
-#' Select rows and columns of a design matrix
-#'
-#' `x[i, ]` keeps the rows `i` of a design matrix, without forming the dense
-#' matrix: the factor codes and numeric variables of the selected rows are
-#' copied, and every product and summary works on the result as on any
-#' other design. For a design built by applying a plan to `newdata`,
-#' `design_matrix(plan, newdata)[i, ]` is identical to
-#' `design_matrix(plan, newdata[i, ])`, row names included, in the strict
-#' sense described in [design_matrix()]. Scaled rows and combinations of two
-#' designs keep their scales for the selected rows.
-#'
-#' `x[, j]` gives the columns `j` of the model matrix, as `as.matrix(x)[, j]`
-#' would, without forming the other columns: in memory a numeric matrix (the
-#' selected columns are filled directly), for a remote design (see
-#' [design_remote]) a column with one SQL expression per selected column, the
-#' expression of that column's own term (see [with.xtx_matrix()] for
-#' columns). `x[i, j]` selects the rows, then the columns.
-#'
-#' `i` can be positive integers (repeats allowed), negative integers or a
-#' logical vector, as for a matrix; missing values are not allowed. Rows of
-#' a remote design have no order: they are selected by a logical remote
-#' column or a `DBI::SQL()` predicate. `j` can be positive or negative
-#' integers, a logical vector or column names.
-#'
-#' @param x A design: a `design_matrix` or a remote design.
+#' @rdname design_methods
 #' @param i Rows to keep.
 #' @param j Columns to extract.
-#' @param ... Not used.
 #' @param drop Ignored: `x[i, ]` is always a design, `x[, j]` always a
 #'   matrix (in memory) or a column (remotely), even for one column.
-#' @return `x[i, ]`: a design with the selected rows (a remote design for a
-#'   remote design). `x[, j]` and `x[i, j]`: a numeric matrix in memory, a
-#'   column remotely.
-#' @examples
-#' d <- data.frame(x = rnorm(6), f = gl(3, 2))
-#' D <- design_matrix(~ x * f, d)
-#' as.matrix(D[c(2, 5), ])
-#' D[, c("x", "f2")]
-#' D[1:2, 2]
 #' @export
 `[.xtx_matrix` <- function(x, i, j, ..., drop = FALSE) {
     n_index <- nargs() - as.integer(!missing(drop))

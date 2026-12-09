@@ -92,8 +92,8 @@ asked for in \code{xlev}. The result is identical either way; set \code{FALSE}
 to build the frame with \code{model.frame()} itself, for example in
 benchmarks against functions that call it.
 \item \code{xtx.structured} (default \code{TRUE}): use the column-structured
-kernels for products with finite designs (see \link{design_algebra}).
-\item \code{xtx.dedup}: see \link{design_algebra}.
+kernels for products with finite designs (see \link{design_methods}).
+\item \code{xtx.dedup}: see \link{design_methods}.
 }
 }
 \section{Reusing a design or a fitted model on new data}{

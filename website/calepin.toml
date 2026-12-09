@@ -64,7 +64,13 @@ title = "Recipes"
   target = "recipes/standard_errors.typ"
 
 [[sidebar.section]]
-title = "Reference: xtx"
+title = "Reference: R"
 
   [[sidebar.section.item]]
-  glob = "reference/*.typ"
+  glob = "reference/r/*.typ"
+
+[[sidebar.section]]
+title = "Reference: Python"
+
+  [[sidebar.section.item]]
+  glob = "reference/python/*.typ"

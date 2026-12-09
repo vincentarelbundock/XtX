@@ -51,7 +51,7 @@ generic for.
 \details{
 Statistics are per column: \code{design_statistic()} sums each column down its
 rows. Products across columns (a column times a coefficient vector) go
-through \code{\%*\%} (see \link{design_algebra}).
+through \code{\%*\%} (see \link{design_methods}).
 }
 \section{Weights versus scaling}{
 

@@ -117,7 +117,7 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
   ]
 ]
 
-`qr(D)` never forms `X` or `Q`, so `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows, and the signs of the rows of `R` (and of the columns of `Q`) can differ from `qr(X)`; see #link("../reference/design_qr.html")[`design_qr`]. To run any of these on a DuckDB table or on Parquet files, see #link("../out-of-core.html")[Out-of-core data].
+`qr(D)` never forms `X` or `Q`, so `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows, and the signs of the rows of `R` (and of the columns of `Q`) can differ from `qr(X)`; see #link("../reference/r/design_qr.html")[`design_qr`]. To run any of these on a DuckDB table or on Parquet files, see #link("../out-of-core.html")[Out-of-core data].
 
 = Sparse matrices
 

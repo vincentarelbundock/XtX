@@ -102,8 +102,8 @@
 #'   to build the frame with `model.frame()` itself, for example in
 #'   benchmarks against functions that call it.
 #' * `xtx.structured` (default `TRUE`): use the column-structured
-#'   kernels for products with finite designs (see [design_algebra]).
-#' * `xtx.dedup`: see [design_algebra].
+#'   kernels for products with finite designs (see [design_methods]).
+#' * `xtx.dedup`: see [design_methods].
 #'
 #' @examples
 #' d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))
@@ -359,7 +359,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
 #' Wrap a dense matrix as a design
 #'
 #' `as_design()` returns a `design_matrix` backed by a dense numeric matrix:
-#' every operation of a design ([design_algebra], [design_arithmetic],
+#' every operation of a design ([design_methods]: products, arithmetic,
 #' row subsetting, [design_statistic()]) works on it, through the dense
 #' computation. Code can then hold a design in every case, structured when
 #' [design_matrix()] can build one and dense otherwise, with one code path.

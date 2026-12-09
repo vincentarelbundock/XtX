@@ -82,7 +82,7 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #' @param compress `"auto"` (default), `TRUE` or `FALSE`. With `"auto"`, the
 #'   patterns are returned only when compression pays (few patterns
 #'   relative to rows): in memory, following the option
-#'   `xtx.dedup` (see [design_algebra]) and at most half as many
+#'   `xtx.dedup` (see [design_methods]) and at most half as many
 #'   patterns as rows; remotely, following the option
 #'   `xtx.remote_compress` (see [design_remote]). The two backends
 #'   can therefore decide differently with `"auto"`. With `TRUE`, the
