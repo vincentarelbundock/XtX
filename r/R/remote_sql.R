@@ -456,46 +456,36 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
     grouped <- !is.null(group)
     bad <- xtx_sql_na_terms(D)
     pbad <- xtx_sql_na_parts(D)
-    tn <- if (length(group_totals)) paste0("__xtx_total", seq_along(group_totals))
-    extra <- c(`__xtx_g` = group, `__xtx_w` = w, stats::setNames(group_totals, tn),
-               if (grouped && any(bad)) stats::setNames(
-                   sprintf("CASE WHEN COALESCE(%s, FALSE) THEN 0 ELSE 1 END",
-                           vapply(which(bad), function(k) xtx_sql_term_ok(D, k), "")), paste0("__xtx_bad", which(bad))))
-    ck <- xtx_sql_cells(D, cap)
-    sc <- xtx_sql_scan(D, xtx_sql_base(D, extra, asis = "__xtx_g"),
-                      vapply(D$vars, function(v) max(1L, length(v$levels)), 1L),
-                      by = c(if (grouped) "__xtx_g", ck$by), limit = cap)
-    u0 <- ck$S
-    total_ids <- vapply(tn, function(nm) sc$add(u0, nm), 1L)
-    null_ids <- vapply(tn, function(nm) sc$add(u0, sprintf("CASE WHEN %s IS NULL THEN 1 ELSE 0 END", nm)), 1L)
-    idn <- sc$add(u0, "1")
-    idw <- if (hasw) sc$add(u0, xtx_sql_missing("__xtx_w"))
-    idb <- if (grouped) vapply(which(bad), function(k) sc$add(u0, sprintf("__xtx_bad%d", k)), 1L)
+    ntot <- length(group_totals)
     ## (within groups, a term with missing values is summed where it has none)
+    p <- xtx_sql_colsums_plan(D, group, w, group_totals, if (grouped) which(bad) else integer(), grouped | !pbad, cap)
+    r <- xtx_sql_run(D, p)
+    item <- function(role, a = 0L) xtx_sql_item_of(p, role, a)
+    total_ids <- vapply(seq_len(ntot), function(j) item("TOTAL", j), 1L)
+    null_ids <- vapply(seq_len(ntot), function(j) item("TOTALNULL", j), 1L)
+    idn <- item("N")
+    idw <- if (hasw) item("NAW")
+    idb <- if (grouped) vapply(which(bad), function(k) item("BAD", k), 1L)
     use <- which(vapply(st, function(t) length(t$cols) > 0L, NA) & (grouped | !pbad))
     idt <- integer(length(st))
     if (is.null(cap)) {
-        for (t in use) idt[t] <- sc$add(st[[t]]$S, xtx_sql_prod(st[[t]]$M, hasw))
+        for (t in use) idt[t] <- item("TERM", t)
     } else {
         ## (compressed: the cells' sums of the weights)
-        ids <- sc$add(u0, xtx_sql_prod(character(), hasw))
-    }
-    sc$run()
-    if (!is.null(cap)) {
-        res <- sc$get(idn)$res
+        ids <- item("TERM")
+        res <- r$get(idn)$res
         X <- xtx_sql_cell_design(D, res, cap)
         if (is.null(X)) return(NULL)
-        X <- sc$get(ids)$m * X
     }
-    naw <- hasw && sc$total(idw) > 0
+    naw <- hasw && r$total(idw) > 0
     U <- xtx_sql_units(D)
     if (!grouped) {
         out <- stats::setNames(numeric(D$p), D$colnames)
         if (!is.null(cap)) {
-            out[] <- colSums(X)
+            out[] <- .Call(C_xtx_remote_cell_colsums, X, r$get(ids)$m, 0L, NULL)
         } else if (length(use)) {
             items <- lapply(use, function(t) {
-                g <- sc$get(idt[t])
+                g <- r$get(idt[t])
                 xtx_sql_item(U, t, NA, g, grp = integer(length(g$m)))
             })
             out[] <- xtx_assemble_gsum(D, items, 1L)
@@ -504,29 +494,29 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         names(out) <- D$colnames
         return(if (mean) out / D$n else out)
     }
-    ug <- unique(sc$get(idn)$res$`__xtx_g`)
+    ug <- unique(r$get(idn)$res$`__xtx_g`)
     if (anyNA(ug)) warning("missing values for 'group'", call. = FALSE)
     ug <- sort(ug, na.last = TRUE, method = "quick")
     G <- length(ug)
     ## sums of an item within the groups
     by_group <- function(id) {
-        g <- sc$get(id)
+        g <- r$get(id)
         xtx_sql_fold(match(g$res$`__xtx_g`, ug) - 1, g$m, G)
     }
     out <- matrix(0, G, D$p, dimnames = list(as.character(ug), D$colnames))
-    if (!is.null(cap)) out[] <- rowsum(X, match(res$`__xtx_g`, ug), reorder = TRUE)
+    if (!is.null(cap)) out[] <- .Call(C_xtx_remote_cell_colsums, X, r$get(ids)$m, G, as.integer(match(res$`__xtx_g`, ug) - 1L))
     terms <- use[idt[use] > 0L]
     ## With only scalar numeric terms, the scan groups solely by __xtx_g.
     ## Every sum comes from the same result rows, one per output group.
     direct <- length(terms) && all(vapply(st[terms], function(t)
         !length(t$S) && length(t$cols) == 1L && identical(as.vector(t$C), 1), NA))
     if (direct) {
-        rows <- match(ug, sc$get(idn)$res$`__xtx_g`)
-        for (t in terms) out[, st[[t]]$cols] <- sc$get(idt[t])$m[rows]
+        rows <- match(ug, r$get(idn)$res$`__xtx_g`)
+        for (t in terms) out[, st[[t]]$cols] <- r$get(idt[t])$m[rows]
     } else if (length(terms)) {
         ## (rows with a missing factor are left out; their groups are set to NA below)
         items <- lapply(terms, function(t) {
-            g <- sc$get(idt[t])
+            g <- r$get(idt[t])
             xtx_sql_item(U, t, NA, g, grp = match(g$res$`__xtx_g`, ug) - 1L)
         })
         out[] <- xtx_assemble_gsum(D, items, G)
@@ -537,12 +527,12 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
     out <- xtx_assemble_na_gsum(out, integer(), NULL, naw)
     dimnames(out) <- nadim
     if (mean) out <- out / by_group(idn)
-    if (!length(tn)) return(out)
-    totals <- matrix(0, G, length(tn))
-    for (j in seq_along(tn)) {
+    if (!ntot) return(out)
+    totals <- matrix(0, G, ntot)
+    for (j in seq_len(ntot)) {
         if (direct) {
-            values <- sc$get(total_ids[j])$m[rows]
-            missing <- sc$get(null_ids[j])$m[rows] > 0
+            values <- r$get(total_ids[j])$m[rows]
+            missing <- r$get(null_ids[j])$m[rows] > 0
         } else {
             values <- by_group(total_ids[j])
             missing <- by_group(null_ids[j]) > 0

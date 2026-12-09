@@ -175,3 +175,52 @@ xtx_sql_request <- function(D, op, req) {
     }
     .Call(C_xtx_c_sql_request, xtx_sql_args(D), xtx_sql_kw(D), op, r)
 }
+
+## ---- y0cf: column sums with totals and missing-value terms; compressed patterns ----
+
+## The XTX_SQL_ROLE_* of the generator (core/xtx_core.h) that the plans below are read by.
+xtx_sql_roles <- c(N = 1L, SW = 2L, NAW = 3L, TERM = 10L, TOTAL = 20L, TOTALNULL = 21L, BAD = 22L,
+                   PAT_N = 23L, PAT_SW = 24L, PAT_SY = 25L, PAT_WITHIN = 26L)
+
+## The item (row of the plan) with role `role` and first index `a`, or integer(0).
+xtx_sql_item_of <- function(p, role, a = 0L) which(p$roles[, 1L] == xtx_sql_roles[[role]] & p$roles[, 2L] == a)
+
+## Run the statements of a plan from the generator (xtx_c_sql_colsums_ex() and the like):
+## list(get(id) = list(res, m), total(id)), as the closures of xtx_sql_scan(). The rows of
+## the sets of a statement are told apart by __xtx_gs, as there.
+xtx_sql_run <- function(D, p) {
+    out <- vector("list", nrow(p$items))
+    for (k in seq_along(p$sql)) {
+        res <- xtx_sql_decode(D, xtx_query(D, p$sql[k]))
+        masks <- p$masks[[k]]
+        parts <- if (!length(masks)) list(res)
+                 else lapply(masks, function(m) res[res$`__xtx_gs` == m, , drop = FALSE])
+        for (i in which(p$items[, 1L] == k - 1L)) {
+            r <- parts[[p$items[i, 3L]]]
+            m <- as.double(r[[paste0("__xtx_m", p$items[i, 2L])]])
+            m[is.na(m)] <- 0
+            out[[i]] <- list(res = r, m = m)
+        }
+    }
+    list(get = function(id) out[[id]], total = function(id) sum(out[[id]]$m))
+}
+
+## The plan of xtx_sql_colsums(): the group, weights, SQL of the group totals, the terms
+## (numbers) with missing values and the SQL that is true where all of each is present,
+## which parts to sum (a logical per part), the cell cap (NULL: not compressed).
+xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use, cap) {
+    ok <- vapply(bad, function(k) xtx_sql_term_ok(D, k), "")
+    .Call(C_xtx_c_sql_colsums_ex, xtx_sql_args(D), xtx_sql_kw(D),
+          list(group, w, as.character(unname(totals)), as.integer(bad), as.character(ok), as.logical(use),
+               if (is.null(cap)) NA_real_ else as.numeric(cap)))
+}
+
+## The plan of xtx_sql_patterns(): the response z, weights w, SQL of the keys and the cell cap.
+xtx_sql_patterns_plan <- function(D, z, w, keys, cap) {
+    .Call(C_xtx_c_sql_patterns, xtx_sql_args(D), xtx_sql_kw(D), z, w, as.character(keys), as.numeric(cap))
+}
+
+## The weighted second pass of patterns, around the means of the cells of the plan `p`.
+xtx_sql_patterns_pass <- function(D, p, nkeys) {
+    .Call(C_xtx_c_sql_patterns_pass, xtx_sql_args(D), xtx_sql_kw(D), p$base, as.integer(nkeys))
+}

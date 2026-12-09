@@ -7,6 +7,7 @@
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 
+#include <stdio.h>
 #include <string.h>
 #include <limits.h>
 #include <R.h>
@@ -197,6 +198,81 @@ SEXP xtx_remote_na_gsum(SEXP sums, SEXP cols, SEXP gna, SEXP naw)
     }
     SEXP out = PROTECT(duplicate(sums));
     xtx_core_remote_na_gsum(G, p, nacol, nna, g, asLogical(naw) == 1, NA_REAL, REAL(out));
+    UNPROTECT(1);
+    return out;
+}
+
+/* ---- y0cf: the design of compressed cells and their column sums ---- */
+
+/* The values of a column of cells as ints (a missing value INT_MIN) or doubles, converted if need be. */
+static const int *as_ints(SEXP x)
+{
+    int n = LENGTH(x);
+    if (TYPEOF(x) == INTSXP) return INTEGER(x);
+    if (TYPEOF(x) != REALSXP) error("internal error: a column of codes of the cells is not numeric");
+    int *z = (int *) R_alloc(n > 0 ? n : 1, sizeof(int));
+    for (int i = 0; i < n; i++) z[i] = ISNAN(REAL(x)[i]) ? INT_MIN : (int) REAL(x)[i];
+    return z;
+}
+
+static const double *as_doubles(SEXP x)
+{
+    int n = LENGTH(x);
+    if (TYPEOF(x) == REALSXP) return REAL(x);
+    if (TYPEOF(x) != INTSXP && TYPEOF(x) != LGLSXP) error("internal error: a numeric column of the cells is not numeric");
+    double *z = (double *) R_alloc(n > 0 ? n : 1, sizeof(double));
+    for (int i = 0; i < n; i++) z[i] = INTEGER(x)[i] == NA_INTEGER ? NA_REAL : (double) INTEGER(x)[i];
+    return z;
+}
+
+/* The design of the cells of a scan: parts = list per part of list(col (1-based design columns),
+   S (variables, from 1), strides, M (names of the numeric columns), C (L x ncol)); `res` the data frame of the
+   cells (codes __xtx_c<j>, numeric columns by name). */
+SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
+{
+    int G = LENGTH(res) ? LENGTH(VECTOR_ELT(res, 0)) : 0, p = asInteger(p_), np = LENGTH(parts);
+    SEXP nms = getAttrib(res, R_NamesSymbol);
+    xtx_cellpart *q = (xtx_cellpart *) R_alloc(np > 0 ? np : 1, sizeof(xtx_cellpart));
+    for (int t = 0; t < np; t++) {
+	SEXP el = VECTOR_ELT(parts, t), col = VECTOR_ELT(el, 0), S = VECTOR_ELT(el, 1), st = VECTOR_ELT(el, 2),
+	     M = VECTOR_ELT(el, 3), C = VECTOR_ELT(el, 4);
+	int nS = LENGTH(S), nM = LENGTH(M);
+	int *cc = (int *) R_alloc(LENGTH(col) > 0 ? LENGTH(col) : 1, sizeof(int));
+	const int **code = (const int **) R_alloc(nS > 0 ? nS : 1, sizeof(int *));
+	const double **mv = (const double **) R_alloc(nM > 0 ? nM : 1, sizeof(double *));
+	for (int j = 0; j < LENGTH(col); j++) cc[j] = INTEGER(col)[j] - 1;
+	for (int s = 0; s < nS; s++) {
+	    char nm[32];
+	    snprintf(nm, sizeof nm, "__xtx_c%d", INTEGER(S)[s]);
+	    code[s] = NULL;
+	    for (int c = 0; c < LENGTH(res); c++)
+		if (strcmp(CHAR(STRING_ELT(nms, c)), nm) == 0) { code[s] = as_ints(VECTOR_ELT(res, c)); break; }
+	    if (!code[s]) error("internal error: the cells have no codes for variable %d", INTEGER(S)[s]);
+	}
+	for (int m = 0; m < nM; m++) {
+	    mv[m] = NULL;
+	    for (int c = 0; c < LENGTH(res); c++)
+		if (strcmp(CHAR(STRING_ELT(nms, c)), CHAR(STRING_ELT(M, m))) == 0) {
+		    mv[m] = as_doubles(VECTOR_ELT(res, c));
+		    break;
+		}
+	    if (!mv[m]) error("internal error: the cells have no column %s", CHAR(STRING_ELT(M, m)));
+	}
+	q[t].ncol = LENGTH(col); q[t].col = cc; q[t].nS = nS; q[t].code = code; q[t].strides = REAL(st);
+	q[t].nM = nM; q[t].M = mv; q[t].L = nrows(C); q[t].C = REAL(C);
+    }
+    SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
+    xtx_core_cell_design(G, p, np, q, NA_REAL, REAL(out));
+    UNPROTECT(1);
+    return out;
+}
+
+/* The column sums of w X (w: the weights of the cells) overall (grp NULL: a vector of p) or within `ng` groups. */
+SEXP xtx_remote_cell_colsums(SEXP X, SEXP w, SEXP ng_, SEXP grp)
+{
+    int G = nrows(X), p = ncols(X), ng = isNull(grp) ? 0 : asInteger(ng_);
+    SEXP out = PROTECT(isNull(grp) ? allocVector(REALSXP, p) : allocMatrix(REALSXP, ng, p));
+    xtx_core_cell_colsums(G, p, REAL(X), isNull(w) ? NULL : REAL(w), ng, isNull(grp) ? NULL : INTEGER(grp), REAL(out));
     UNPROTECT(1);
     return out;
 }
