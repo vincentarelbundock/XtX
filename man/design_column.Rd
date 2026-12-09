@@ -120,11 +120,13 @@ the same design, comparisons, \code{&}, \code{|}, \code{!}, \code{\link[=is.na]{
 (\code{exp()}, \code{log()} with a base (a number or a column), \code{sqrt()}, \code{abs()}, ...), with R's
 missing values (SQL \code{NULL} is \code{NA}, and \code{NaN} stays \code{NaN}).
 \code{col_ifelse()}, \code{col_pmin()} and \code{col_pmax()} combine columns, and
-\code{sum()}, \code{mean()}, \code{min()}, \code{range()}, \code{any()}, ... and \code{col_sums()}
-summarize them, in one query: see \link{column_arithmetic}.
+\code{sum()}, \code{mean()}, \code{min()}, \code{range()}, \code{any()}, ... summarize them, in
+one query (see \link{column_arithmetic}), and \code{\link[=design_statistic]{design_statistic()}} gives the
+sums or means of several columns at once, or within groups.
 \item \code{e * D} (or \code{D / w}), with \code{e} a column of a remote design \code{D}: the
 design with rows scaled by the column, as for a vector in memory (for
-instance \code{colSums(e * D, group = "cl")}, or \code{crossprod(D, w * D)}).
+instance \code{design_statistic(e * D, "sum", by = "cl")}, or
+\code{crossprod(D, w * D)}).
 }
 }
 

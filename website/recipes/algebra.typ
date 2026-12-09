@@ -121,20 +121,20 @@ all.equal(abs(qr.R(a)), abs(qr.R(b)), check.attributes = FALSE)
 
 = Sums and means
 
-The row and column summaries of base R work on design matrices. For sums within groups, `group_sums()` and `group_means()` take one group label per row and give one row per group, as with `base::rowsum()` (or a grouping from `design_groups()`, coded once and reused, which gives every level in level order). Group sums are a building block of cluster-robust standard errors and subgroup averages.
+The row and column summaries of base R work on design matrices. For sums within groups, `design_statistic(x, "sum", by = g)` and `design_statistic(x, "mean", by = g)` take one group label per row and give one row per group, as with `base::rowsum()` (or a grouping from `design_groups()`, coded once and reused, which gives every level in level order). Group sums are a building block of cluster-robust standard errors and subgroup averages.
 
 ```r
 sites <- data.frame(site = c("B", "A", "B", "B", "A"), x = c(2, 10, 4, 6, 20))
 Ds <- design_matrix(~ x, sites)
 
 colMeans(Ds)
-group_sums(Ds, sites$site)
-group_means(Ds, sites$site)
+design_statistic(Ds, "sum", by = sites$site)
+design_statistic(Ds, "mean", by = sites$site)
 
-all.equal(group_sums(Ds, sites$site), rowsum(model.matrix(~ x, sites), sites$site))
+all.equal(design_statistic(Ds, "sum", by = sites$site), rowsum(model.matrix(~ x, sites), sites$site))
 ```
 
-To weight the rows, multiply the design by a vector first, as in `group_sums(w * D, g)`.
+To weight the rows, multiply the design by a vector first, as in `design_statistic(w * D, "sum", by = g)`.
 
 = Quadratic diagonal
 
@@ -225,7 +225,7 @@ X <- model.matrix(y ~ x * f + log(z), d)
 all.equal(crossprod(D), crossprod(X), check.attributes = FALSE)
 all.equal(crossprod(D, "w" * D), crossprod(X, d$w * X), check.attributes = FALSE)
 all.equal(crossprod("w" * D, "y"), crossprod(X, d$w * d$y), check.attributes = FALSE)
-all.equal(group_sums(D, "cl"), rowsum(X, d$cl), check.attributes = FALSE)
+all.equal(design_statistic(D, "sum", by = "cl"), rowsum(X, d$cl), check.attributes = FALSE)
 ```
 
 When the rows have few distinct design patterns (factors and discrete numeric variables), these products run one `GROUP BY` over the input columns of the design, and compute the result from the design of the patterns, in memory. The option `xtx.remote_compress` controls this.

@@ -16,7 +16,7 @@ marks <- list(
         sqrt(quadratic_diagonal(design_matrix(spec_big, big), vcov(fit_big)))),
     "Grouped weighted sums (cluster-robust variance)" = warm_mark(
         rowsum(w * model.matrix(fo, big), big$cl),
-        colSums(w * design_matrix(fo, big), group = big$cl)),
+        design_statistic(w * design_matrix(fo, big), "sum", by = big$cl)),
     "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = warm_mark(
         Matrix::sparse.model.matrix(sfo, big),
         as(design_matrix(sfo, big), "CsparseMatrix")),

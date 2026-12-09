@@ -27,10 +27,11 @@ time <- function(operation, ..., check = close, iterations = 10) {
                ms = signif(as.numeric(res$median) * 1000, 3),
                MB = signif(as.numeric(res$mem_alloc) / 2^20, 3))
 }
+grouped <- 'design_statistic(w * D, "sum", by = g)'
 rbind(
-    time("model.matrix()",       model.matrix(fn, num),        design_matrix(fn, num), check = FALSE),
-    time("%*%",                  Xn %*% beta,                  Dn %*% beta),
-    time("crossprod(D, w)",      crossprod(Xn, w),             crossprod(Dn, w)),
-    time("crossprod(D)",         crossprod(Xn),                crossprod(Dn)),
-    time("group_sums(w * D, g)", rowsum(w * Xn, g),            group_sums(w * Dn, g)),
-    time("quadratic_diagonal()", base_diagonal(Xn, V),         quadratic_diagonal(Dn, V), iterations = 5))
+    time("model.matrix()",       model.matrix(fn, num), design_matrix(fn, num), check = FALSE),
+    time("%*%",                  Xn %*% beta,           Dn %*% beta),
+    time("crossprod(D, w)",      crossprod(Xn, w),      crossprod(Dn, w)),
+    time("crossprod(D)",         crossprod(Xn),         crossprod(Dn)),
+    time(grouped,                rowsum(w * Xn, g),     design_statistic(w * Dn, "sum", by = g)),
+    time("quadratic_diagonal()", base_diagonal(Xn, V),  quadratic_diagonal(Dn, V), iterations = 5))

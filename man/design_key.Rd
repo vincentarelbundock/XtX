@@ -3,18 +3,14 @@
 \name{design_key}
 \alias{design_key}
 \alias{key_codes}
-\alias{design_group_sums}
 \title{Keys and bare group codes}
 \usage{
 design_key(x, vars, data = NULL)
 
 key_codes(key)
-
-design_group_sums(x, groups, w = NULL, extra = NULL, pairs = NULL)
 }
 \arguments{
-\item{x}{A design: a \code{design_matrix} or a remote design. \code{design_group_sums()}
-also accepts a plain numeric matrix (see \code{\link[=as_design]{as_design()}}).}
+\item{x}{A design: a \code{design_matrix} or a remote design.}
 
 \item{vars}{The names of the variables of the key.}
 
@@ -22,28 +18,11 @@ also accepts a plain numeric matrix (see \code{\link[=as_design]{as_design()}}).
 model frame the design keeps).}
 
 \item{key}{A key, from \code{design_key()}.}
-
-\item{groups}{A list of groupings over the rows of \code{x}: bare codes, or
-groupings of \code{\link[=design_groups]{design_groups()}}.}
-
-\item{w}{Weights, a column over the rows of \code{x}, or \code{NULL}.}
-
-\item{extra}{\code{NULL}, or columns to sum within groups with the columns of
-the design.}
-
-\item{pairs}{\code{NULL}, or a list of pairs of indices of \code{groups} whose
-crosstabs are wanted: the sums and the crosstabs then come from one
-fused pass in memory, with \code{w} the weights of every sum.}
 }
 \value{
 \code{design_key()}: a key. \code{key_codes()}: a list with \code{codes} (bare codes), \code{levels} (a data
 frame, one row per group in code order, with one column per variable of
 the key) and \code{n} (the rows per group).
-\code{design_group_sums()}: without \code{pairs}, a
-list with, per grouping, \code{S} (a \code{G} by \code{ncol(x)} matrix of sums of
-the columns of \code{x}, scaled by \code{w}), \code{n} (the sums of the weights) and
-\code{extra}; with \code{pairs}, a list with \code{gs} (that list) and \code{ct} (one
-sparse crosstab per pair).
 }
 \description{
 The groupings of \code{\link[=design_groups]{design_groups()}} are checked and complete: every row
@@ -59,9 +38,6 @@ rows of a design, of any type: a data frame in memory, a
 per variable.
 \item \code{key_codes()} codes the combinations of values of a key that has no
 missing value: the bare codes, the levels and the rows per level.
-\item \code{design_group_sums()} computes, for several groupings at once, the
-sums of the columns of a design (and of its weights and other columns)
-within groups, and the crosstabs of pairs of groupings.
 }
 
 Bare codes (class \code{xtx_codes}) are a list with \code{codes} and \code{G}, the
@@ -69,9 +45,9 @@ number of groups. In memory \code{codes} is an integer vector in \verb{1..G}.
 Remotely it is a column of the source (the key itself, or one sort key
 for a key of several variables) with \code{levels}, so that the database
 groups on stored values and no join is needed; results come back in the
-order of the levels. \code{\link[=group_sums]{group_sums()}}, \code{\link[=group_crosstab]{group_crosstab()}}, \code{\link[=group_lookup]{group_lookup()}}
-and \code{\link[=group_nested]{group_nested()}} accept bare codes, without checking them, as does
-\code{design_group_sums()}, which also takes groupings of \code{\link[=design_groups]{design_groups()}}.
+order of the levels. \code{\link[=design_statistic]{design_statistic()}} (as \code{by}), \code{\link[=group_crosstab]{group_crosstab()}},
+\code{\link[=group_lookup]{group_lookup()}} and \code{\link[=group_nested]{group_nested()}} accept bare codes, without checking
+them.
 
 Names may change before the first release.
 }
@@ -83,6 +59,6 @@ ok <- !is.na(d$id)
 s <- design_subset(D, ok, list(k = k, y = d$y))
 cd <- key_codes(s$cols$k)
 cd$levels
-group_sums(s$cols$y, cd$codes)
+design_statistic(s$cols$y, "sum", by = cd$codes)
 }
 \keyword{internal}

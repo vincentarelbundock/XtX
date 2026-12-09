@@ -1,7 +1,7 @@
 ## Column arithmetic for package developers (Kata design.matrix#tapx): the
 ## Summary group, mean(), round/signif/trunc/gamma/lgamma on remote columns,
 ## and the exported helpers col_ifelse(), col_pmin(), col_pmax(),
-## col_sums(). Each result on a DuckDB table is compared with base R on the
+## design_statistic() of columns. Each result on a DuckDB table is compared with base R on the
 ## same values in memory (where a column is a plain vector), over NA, NaN,
 ## Inf and -Inf. Only exported functions (and base R, DBI) are called.
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
@@ -9,7 +9,8 @@ if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quie
 source("helpers.R")
 library(xtx)
 
-expect_true(all(c("col_ifelse", "col_pmin", "col_pmax", "col_sums") %in% getNamespaceExports("xtx")))
+expect_true(all(c("col_ifelse", "col_pmin", "col_pmax", "design_statistic") %in% getNamespaceExports("xtx")))
+expect_false(any(c("col_sums", "group_sums", "group_means", "design_group_sums") %in% getNamespaceExports("xtx")))
 
 ## Values whose sums and products are exact in any order, so that remote
 ## results are identical() to R's.
@@ -117,7 +118,7 @@ nq <- function(f) {
 expect_identical(nq(function() sum(a, b, a * b, na.rm = TRUE)), 1L)
 expect_identical(nq(function() range(a, b)), 1L)
 expect_identical(nq(function() mean(a, na.rm = TRUE)), 1L)
-expect_identical(nq(function() col_sums(a, b, n = is.na(a))), 1L)
+expect_identical(nq(function() design_statistic(list(a = a, b = b, n = is.na(a)), "sum")), 1L)
 
 ## multi-column columns: every value of every column, as sum() of a matrix
 M <- design_matrix(y ~ id, d)
@@ -130,7 +131,10 @@ expect_identical(max(Pr, 1000), max(Pm, 1000))
 expect_equal(mean(Pr), mean(Pm))
 expect_identical(prod(Pr[, 1]), prod(Pm[, 1]))
 expect_identical(all(Pr > -1000), all(Pm > -1000))
-expect_identical(col_sums(P = Pr, a = 2), c(P = sum(Pm), a = 2))
+## (a list of columns: one value per column, a number is a constant column)
+Ps <- unname(design_statistic(list(P = Pr, a = 2), "sum"))
+expect_equal(sum(Ps[1:3]), sum(Pm))
+expect_equal(Ps[4L], 2 * nrow(d))
 ## two separate products of one design, summarized together
 expect_identical(sum(R %*% c(1, 0), R %*% c(0, 1)), sum(M %*% c(1, 0), M %*% c(0, 1)))
 
@@ -218,22 +222,26 @@ P2 <- as.data.frame(col_pmax(Pr[, 1:2], 3), keep = "id", nm = c("p1", "p2"))
 P2 <- P2[order(P2$id), ]
 expect_identical(unname(cbind(P2$p1, P2$p2)), pmax(Pm[, 1:2], 3))
 
-## col_sums(): one value per argument, named after the arguments
-## (no argument mixes NA and NaN, whose sum in R depends on the platform)
-sums <- function(a, b) col_sums(n = is.finite(a), s = col_ifelse(is.finite(a), a, 0),
-                                 a = col_ifelse(is.nan(a), 0, a), b = col_ifelse(is.na(b), -1, b), 2)
-expect_identical(sums(a, b), sums(d$a, d$b))
-expect_identical(names(sums(a, b)), c("n", "s", "a", "b", ""))
-bare <- function(a, b) col_sums(a, b, 2)
-expect_identical(names(bare(a, b)), c("a", "b", ""))
-expect_identical(col_sums(a, b, na.rm = TRUE), col_sums(a = d$a, b = d$b, na.rm = TRUE))
-expect_identical(col_sums(is.na(a), is.nan(a)), c(sum(is.na(d$a)), sum(is.nan(d$a))) + 0)
-expect_identical(col_sums(), numeric())
-expect_null(names(col_sums(a + 0, 1)))
+## design_statistic() of a list of columns: one value per column, named by
+## the list (no column mixes NA and NaN, whose sum in R depends on the platform)
+sums <- function(a, b) design_statistic(list(n = is.finite(a), s = col_ifelse(is.finite(a), a, 0),
+                                             a = col_ifelse(is.nan(a), 0, a), b = col_ifelse(is.na(b), -1, b), 2), "sum")
+expect_identical(unname(sums(a, b)), unname(sums(d$a, d$b)))
+expect_identical(unname(sums(a, b))[5L], 2 * nrow(d))
+expect_identical(names(sums(a, b))[1:4], c("n", "s", "a", "b"))
+bare <- function(a, b) design_statistic(list(a = a, b = b, 2), "sum")
+expect_identical(names(bare(a, b))[1:2], c("a", "b"))
+## (no na.rm: col_ifelse(is.na(.), 0, .) does it)
+dropna <- function(a, b) design_statistic(list(a = col_ifelse(is.na(a), 0, a), b = col_ifelse(is.na(b), 0, b)), "sum")
+expect_identical(dropna(a, b), dropna(d$a, d$b))
+expect_identical(unname(design_statistic(list(is.na(a), is.nan(a)), "sum")),
+                 c(sum(is.na(d$a)), sum(is.nan(d$a))) + 0)
+expect_null(names(design_statistic(list(a + 0, 1), "sum")))
 ## (a mix of NA and NaN: NA remotely; R's sum depends on the platform)
-expect_true(is.na(col_sums(a)))
-expect_true(is.na(col_sums(d$a)))
-expect_identical(col_sums(x = col_ifelse(is.na(a), 0, a)), c(x = sum(ifelse(is.na(d$a), 0, d$a))))
+expect_true(is.na(design_statistic(a, "sum")))
+expect_true(is.na(design_statistic(d$a, "sum")))
+expect_identical(design_statistic(list(x = col_ifelse(is.na(a), 0, a)), "sum"),
+                 c(x = sum(ifelse(is.na(d$a), 0, d$a))))
 
 ## ---- errors: columns of two designs, vectors with remote columns, designs ----
 R2 <- design_matrix(y ~ id, con, table = "d")
@@ -241,12 +249,11 @@ a2 <- design_column(R2, "a")
 expect_error(col_pmin(a, a2), "different remote designs")
 expect_error(col_pmax(a, a2), "different remote designs")
 expect_error(col_ifelse(a > 0, a2, 0), "different remote designs")
-expect_error(col_sums(a, a2), "different remote designs")
+expect_error(design_statistic(list(a, a2), "sum"), "different remote designs")
 expect_error(sum(a, a2), "different remote designs")
 expect_error(col_pmin(a, d$b), "combine only with numbers")
 expect_error(col_ifelse(a > 0, d$b, 0), "combine only with numbers")
 expect_error(sum(a, "x"), "combine only with numbers")
-expect_error(col_sums(R), "is a design")
 expect_error(col_pmin(R, 1), "is a design")
 expect_error(col_pmin("x", 1), "must be a column or a number")
 expect_error(col_ifelse("x", 1, 0), "logical")
@@ -257,7 +264,7 @@ Mq <- design_matrix(y ~ x, dd)
 bq <- drop(solve(crossprod(Mq), crossprod(Mq, dd$y)))
 scores <- function(D, g) {
     e <- design_column(D, "y") - drop(D %*% bq)
-    list(S = unname(colSums(e * D, group = g)), S2 = unname(colSums(D * e, group = g)),
+    list(S = unname(design_statistic(e * D, "sum", by = g)), S2 = unname(design_statistic(D * e, "sum", by = g)),
          xwx = crossprod(D, design_column(D, "y")^2 * D),
          xdx = crossprod(D, D / (1 + design_column(D, "y")^2)))
 }
@@ -272,7 +279,7 @@ ols_cluster <- function(D, cl) {
     XtX <- crossprod(D)
     b <- drop(solve(XtX, crossprod(D, y)))
     e <- y - drop(D %*% b)
-    S <- colSums(e * D, group = cl)
+    S <- design_statistic(e * D, "sum", by = cl)
     G <- nrow(S)
     bread <- solve(XtX)
     V <- G / (G - 1) * bread %*% crossprod(S) %*% bread
@@ -288,7 +295,7 @@ huber_step <- function(D, b, k = 1.345) {
     w <- col_pmin(1, k / u)
     b1 <- drop(solve(crossprod(D, w * D), crossprod(D, w * y)))
     list(coef = b1, scale = s, range = range(e),
-         sums = col_sums(downweighted = u > k, weight = w, big = col_ifelse(abs(e) > 10, 1, 0)))
+         sums = design_statistic(list(downweighted = u > k, weight = w, big = col_ifelse(abs(e) > 10, 1, 0)), "sum"))
 }
 set.seed(48)
 n <- 2000
@@ -315,11 +322,11 @@ hr <- huber_step(Dr, fm[, "estimate"])
 expect_equal(hr, hm)
 expect_identical(hr$sums[["big"]], hm$sums[["big"]])
 within_slope <- function(D, g) {
-    n_g <- group_sums(1, g)[, 1]
-    demean <- function(v) v - group_lookup(group_sums(v, g)[, 1] / n_g, g)
+    n_g <- design_statistic(1, "sum", by = g)[, 1]
+    demean <- function(v) v - group_lookup(design_statistic(v, "sum", by = g)[, 1] / n_g, g)
     yt <- demean(design_column(D, "y"))
     xt <- demean(design_column(D, "x"))
-    col <- col_sums(xy = xt * yt, xx = xt^2)
+    col <- design_statistic(list(xy = xt * yt, xx = xt^2), "sum")
     col[["xy"]] / col[["xx"]]
 }
 ws_m <- within_slope(Dm, design_groups(Dm, dw["cl"]))

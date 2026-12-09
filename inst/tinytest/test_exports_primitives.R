@@ -2,7 +2,7 @@
 ## are in xtx.fit, which tests its own API): design_resolve(),
 ## design_patterns(fit =, check =), design_output(),
 ## col_const(), cbind() and rowSums() of columns, col_compute(table =
-## FALSE), col_sums() with one na.rm per argument, design_groups(levels =).
+## FALSE), design_statistic() of a list of columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
 source("helpers.R")
 library(xtx)
@@ -37,12 +37,11 @@ expect_identical(col_const(M, 2), rep(2, n))
 expect_identical(col_const(d$y, 0), rep(0, n))
 expect_error(col_const(M, 1:2))
 expect_identical(col_compute(d$y, table = FALSE), d$y)
-expect_error(col_sums(d$y, na.rm = c(TRUE, FALSE)), "one value per argument")
-## one na.rm per argument
+## missing values propagate; col_ifelse(is.na(v), 0, v) drops them, per column
 yn <- d$y
 yn[3] <- NA
-expect_equal(unname(col_sums(yn, yn, na.rm = c(FALSE, TRUE))), c(NA, sum(yn, na.rm = TRUE)))
-expect_equal(unname(col_sums(a = yn, b = d$y, na.rm = c(TRUE, FALSE))), c(sum(yn, na.rm = TRUE), sum(d$y)))
+expect_equal(unname(design_statistic(list(yn, col_ifelse(is.na(yn), 0, yn)), "sum")), c(NA, sum(yn, na.rm = TRUE)))
+expect_equal(unname(design_statistic(list(a = col_ifelse(is.na(yn), 0, yn), b = d$y), "sum")), c(sum(yn, na.rm = TRUE), sum(d$y)))
 
 ## ---- design_output() ----
 ref <- lm(y ~ x + f, d, weights = w)
@@ -60,7 +59,7 @@ Mn <- design_matrix(y ~ x + f, nd)
 gn <- design_groups(Mn, nd["a"], levels = g$levels)
 expect_identical(gn$codes, match(nd$a, g$levels$a))
 expect_equal(group_lookup(seq_len(g$G) * 10, gn), match(nd$a, g$levels$a) * 10)
-expect_error(group_sums(1, gn), "no level")
+expect_error(design_statistic(1, "sum", by = gn), "no level")
 
 ## ---- remote: the same on DuckDB ----
 if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -78,13 +77,13 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(pc), 2 * sum(d$y)))
     expect_error(col_compute(yr, name = "t", table = FALSE), "only with")
     ynr <- col_ifelse(design_column(R, "id") == 3, NA, yr)
-    expect_equal(unname(col_sums(ynr, ynr, yr, na.rm = c(FALSE, TRUE, FALSE))), c(NA, sum(yn, na.rm = TRUE), sum(d$y)))
+    expect_equal(unname(design_statistic(list(ynr, col_ifelse(is.na(ynr), 0, ynr), yr), "sum")), c(NA, sum(yn, na.rm = TRUE), sum(d$y)))
     ## NaN without NA gives NaN, as in R; a count with NA rows (never NULL
     ## after !is.na()) counts them as FALSE
-    expect_true(is.nan(col_sums(col_ifelse(design_column(R, "id") == 3, NaN, yr))))
+    expect_true(is.nan(design_statistic(col_ifelse(design_column(R, "id") == 3, NaN, yr), "sum")))
     cond <- ynr > 0
-    expect_equal(unname(col_sums(cond & !is.na(cond))), sum(yn > 0, na.rm = TRUE))
-    expect_true(is.na(col_sums(cond)))
+    expect_equal(unname(design_statistic(cond & !is.na(cond), "sum")), sum(yn > 0, na.rm = TRUE))
+    expect_true(is.na(design_statistic(cond, "sum")))
     ## design_patterns(check = FALSE)
     Rp <- design_matrix(y ~ f, con, table = "d")
     q1 <- design_patterns(Rp, "y", compress = TRUE)

@@ -4,7 +4,7 @@ base_cluster_vcov <- function(X, e, cluster, bread) {
     bread %*% crossprod(S) %*% bread
 }
 fast_cluster_vcov <- function(D, e, cluster, bread) {
-    S <- colSums(e * D, group = cluster)
+    S <- design_statistic(e * D, "sum", by = cluster)
     bread %*% crossprod(S) %*% bread
 }
 

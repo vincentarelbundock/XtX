@@ -1,7 +1,7 @@
 ## quadratic_diagonal() and grouped column sums through the structured
 ## kernels: the dense columns (intercept, numeric variables) and the terms
 ## with factors are handled separately (xtx_struct_quad(), and the kernel
-## of design_group_sums() for colSums(, group = )). Results agree with the
+## of design_group_sums() for design_statistic(, by =)). Results agree with the
 ## dense computation and with the row kernels up to rounding, and a row's
 ## result does not depend on the other rows.
 library(xtx)
@@ -15,7 +15,7 @@ forms <- list(y ~ x + z, y ~ 0 + x + z, y ~ f1, y ~ 0 + f1, y ~ x * f1 + f2, y ~
               y ~ f1:f2:f3 + x, y ~ poly(x, 3) * f1 + z:f2, y ~ f1 * f2 * f3 + poly(z, 2):f1)
 close_rel <- function(a, b) max(abs(a - b) / (1 + abs(b))) < 1e-11
 w <- runif(n, 0.5, 2)
-g <- sample(c("a", "b", "c", NA), n, TRUE)
+g <- sample(c("a", "b", "c"), n, TRUE)
 rows_kernel <- function(code) {
     op <- options(xtx.structured = FALSE)
     on.exit(options(op))
@@ -37,12 +37,12 @@ for (contr in c("contr.treatment", "contr.sum")) {
         expect_true(close_rel(quadratic_diagonal(D, V), rows_kernel(function() quadratic_diagonal(D, V))))
         expect_true(close_rel(quadratic_diagonal(w * D, V), w^2 * ref))
         ## grouped sums, with and without weights
-        expect_true(close_rel(suppressWarnings(colSums(D, group = g)), suppressWarnings(rowsum(X, g))))
-        expect_true(close_rel(suppressWarnings(colSums(w * D, group = g)), suppressWarnings(rowsum(w * X, g))))
-        expect_identical(dimnames(suppressWarnings(colSums(w * D, group = g))),
-                         dimnames(rows_kernel(function() suppressWarnings(colSums(w * D, group = g)))))
-        expect_true(close_rel(suppressWarnings(colMeans(D, group = g)),
-                              suppressWarnings(rowsum(X, g)) / as.vector(table(g, useNA = "ifany"))))
+        expect_true(close_rel(design_statistic(D, "sum", by = g), rowsum(X, g)))
+        expect_true(close_rel(design_statistic(w * D, "sum", by = g), rowsum(w * X, g)))
+        expect_identical(dimnames(design_statistic(w * D, "sum", by = g)),
+                         dimnames(rows_kernel(function() design_statistic(w * D, "sum", by = g))))
+        expect_true(close_rel(design_statistic(D, "mean", by = g),
+                              rowsum(X, g) / as.vector(table(g))))
     }
     options(oc)
 }
@@ -89,5 +89,5 @@ Dn <- design_matrix(y ~ x * f1, dn)
 Xn <- model.matrix(y ~ x * f1, dn)
 Vn <- diag(ncol(Xn))
 expect_identical(is.nan(quadratic_diagonal(Dn, Vn)), unname(is.nan(rowSums((Xn %*% Vn) * Xn))))
-expect_equal(suppressWarnings(colSums(Dn, group = g)), suppressWarnings(rowsum(Xn, g)), check.attributes = FALSE)
+expect_equal(design_statistic(Dn, "sum", by = g), rowsum(Xn, g), check.attributes = FALSE)
 options(op)

@@ -46,7 +46,7 @@ q <- queries(crossprod(D, "w" * D), xtx.remote_compress = TRUE)
 expect_true(same(q$value, crossprod(M, d$w * M)))
 expect_equal(length(q$sql), 1L)
 expect_true(grouped_scan(q$sql))
-q <- queries(colSums("w" * D, group = "g"), xtx.remote_compress = TRUE)
+q <- queries(design_statistic("w" * D, "sum", by = "g"), xtx.remote_compress = TRUE)
 expect_true(same(q$value, rowsum(d$w * M, d$g)))
 expect_true(grouped_scan(q$sql))
 
@@ -58,7 +58,7 @@ for (mode in list(TRUE, FALSE, "auto")) {
                      crossprod(M, d$w * M)), info = info)
     expect_true(same(with_opts(crossprod(D, "y"), xtx.remote_compress = mode), crossprod(M, d$y)),
                 info = info)
-    expect_true(same(with_opts(colSums("w" * D, group = "g"), xtx.remote_compress = mode),
+    expect_true(same(with_opts(design_statistic("w" * D, "sum", by = "g"), xtx.remote_compress = mode),
                      rowsum(d$w * M, d$g)), info = info)
     expect_true(same(with_opts(colSums(D), xtx.remote_compress = mode), colSums(M)), info = info)
     expect_true(same(with_opts(colMeans(D), xtx.remote_compress = mode), colMeans(M)), info = info)
@@ -69,7 +69,7 @@ for (mode in list(TRUE, FALSE, "auto")) {
 ## distinct products of numeric variables) neither
 D <- suppressMessages(design_matrix(fo, con, table = "d"))
 expect_equal(xtx:::xtx_compress_numeric(D), 3L)
-for (e in list(quote(colSums(D, group = "g")), quote(colMeans(D)), quote(crossprod(D, "w" * D)),
+for (e in list(quote(design_statistic(D, "sum", by = "g")), quote(colMeans(D)), quote(crossprod(D, "w" * D)),
                quote(crossprod(D, "y")))) {
     q <- queries(eval(e), xtx.remote_compress = "auto")
     expect_equal(length(q$sql), 1L, info = deparse(e))
@@ -89,7 +89,7 @@ q <- queries(crossprod(DW, "y"), xtx.remote_compress = "auto")
 expect_true(same(q$value, crossprod(MW, d$y)))
 expect_equal(length(q$sql), 1L)
 expect_true(grouped_scan(q$sql))
-q <- queries(colSums(DW, group = "g"), xtx.remote_compress = "auto")
+q <- queries(design_statistic(DW, "sum", by = "g"), xtx.remote_compress = "auto")
 expect_true(same(q$value, rowsum(MW, d$g)))
 expect_false(grouped_scan(q$sql))
 ## more patterns than 1% of the rows (here with f, 45 for 2000 rows): not
@@ -149,7 +149,7 @@ expect_identical(r$log$rows, c(0L, 3L))
 r <- fetched(crossprod(D2, "y"), xtx.remote_compress = TRUE)
 expect_true(same(r$value, crossprod(M2, d$y)))
 expect_identical(r$log$rows, c(0L, 3L))
-r <- fetched(colSums(D2, group = "g"), xtx.remote_compress = TRUE)
+r <- fetched(design_statistic(D2, "sum", by = "g"), xtx.remote_compress = TRUE)
 expect_true(same(r$value, rowsum(M2, d$g)))
 expect_identical(r$log$rows[trial(r)], 0L)
 expect_true(all(r$log$rows <= 6L * 3L))
@@ -161,7 +161,7 @@ expect_true(same(r$value, crossprod(M, d$w * M)))
 expect_identical(trial(r), c(FALSE, TRUE))
 expect_identical(r$log$rows, c(0L, nrow(unique(d[c("xd", "f", "lg")]))))
 ## forced off: no trial at all
-for (e in list(quote(crossprod(D2)), quote(crossprod(D, "w" * D)), quote(colSums(D, group = "g")))) {
+for (e in list(quote(crossprod(D2)), quote(crossprod(D, "w" * D)), quote(design_statistic(D, "sum", by = "g")))) {
     r <- fetched(eval(e), xtx.remote_compress = FALSE)
     expect_false(any(trial(r)), info = deparse(e))
     expect_true(all(r$log$rows <= 6L * 3L * 2L), info = deparse(e))

@@ -25,7 +25,7 @@
 ##                    (15 numeric columns).
 ## The realized ratio (distinct design patterns / rows) is measured and
 ## recorded. y = signal + uniform noise, yb binary (logistic), w in 1:3,
-## g with 10 groups (colSums(group = "g")).
+## g with 10 groups (design_statistic(D, "sum", by = "g")).
 ##
 ## Modes: compressed (compress = TRUE and option
 ## xtx.remote_compress = TRUE) and uncompressed (FALSE / FALSE).
@@ -166,7 +166,7 @@ op_fun <- function(con, op, dat, D, mode) {
     fob <- stats::as.formula(paste("yb ~", dat$rhs))
     f <- switch(op,
         crossprod = function() crossprod(D),
-        colSums_group = function() colSums(D, group = "g"),
+        colSums_group = function() design_statistic(D, "sum", by = "g"),
         lm = function() lm_xtx(fo, con, table = "d", compress = mode),
         wlm = function() lm_xtx(fo, con, table = "d", weights = "w", compress = mode),
         glm = function() suppressWarnings(glm_xtx(fob, binomial, con, table = "d", compress = mode)),

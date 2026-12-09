@@ -48,7 +48,7 @@ X4 <- as.matrix(D4)
 for (bad in c(NA, Inf, NaN)) {
     w4 <- c(bad, 1, 2, 3)
     expect_true(close_na(crossprod(D4, w4), crossprod(X4, w4)), info = paste("weight", bad))
-    expect_true(close_na(t(colSums(w4 * D4, group = c(1, 1, 2, 2))),
+    expect_true(close_na(t(design_statistic(w4 * D4, "sum", by = c(1, 1, 2, 2))),
                          cbind(crossprod(X4[1:2, ], w4[1:2]), crossprod(X4[3:4, ], w4[3:4]))))
 }
 
@@ -96,4 +96,4 @@ expect_true(strict_identical(as.matrix(design_matrix(fit)), stats::model.matrix(
 fit0 <- stats::lm(x ~ 0, data = dd)
 D9 <- xtx:::xtx_dense_design(stats::model.matrix(fit0))
 expect_identical(dim(crossprod(D9, rep(1, 10))), c(0L, 1L))
-expect_identical(dim(colSums(D9, group = rep(1:2, 5))), c(2L, 0L))
+expect_identical(dim(design_statistic(D9, "sum", by = rep(1:2, 5))), c(2L, 0L))

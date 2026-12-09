@@ -11,9 +11,9 @@
 \alias{summary.xtx_remote}
 \title{Out-of-core designs on DuckDB}
 \usage{
-\S4method{colSums}{xtx_remote}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
+\S4method{colSums}{xtx_remote}(x, na.rm = FALSE, dims = 1, ...)
 
-\S4method{colMeans}{xtx_remote}(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE)
+\S4method{colMeans}{xtx_remote}(x, na.rm = FALSE, dims = 1, ...)
 
 \S4method{rowSums}{xtx_remote}(x, na.rm = FALSE, dims = 1, ...)
 
@@ -26,13 +26,8 @@
 
 \item{na.rm, dims}{Only the defaults are supported.}
 
-\item{...}{Not used.}
-
-\item{group}{Deprecated (use \code{\link[=group_sums]{group_sums()}}): for \code{colSums()} and \code{colMeans()}, the name of a column of the
-remote data whose values define the groups, or a SQL expression over
-its columns (\code{DBI::SQL()}).}
-
-\item{reorder}{Only \code{TRUE} (groups sorted) is supported.}
+\item{...}{Not used. For \code{colSums()}, \code{colMeans()}, \code{rowSums()} and \code{rowMeans()}, an extra argument is
+an error.}
 
 \item{sql}{For \code{summary()}: also print the generated SQL (the query that
 computes the model variables, and the aggregates of \code{crossprod()}).}
@@ -129,12 +124,14 @@ The operations of a design in memory (see \link{design_algebra} and
 columns of the remote data (or a \code{DBI::SQL()} expression).
 \item Scaled rows: \code{"w" * D} (a column name), \code{DBI::SQL("1 / v") * D} (an
 expression over the columns), \code{2 * D}, \code{D / "w"} and \code{-D} scale each
-row, as \code{w * D} with a numeric vector in memory. So \code{crossprod(D, "w" * D)} is \verb{X'WX}, \code{crossprod("w" * D, "y")} is \verb{X'Wy} and \code{group_sums("w" * D, "g")} the weighted sums within groups. Only one design is
-involved: \code{crossprod(x, y)} needs \code{y} to be \code{x} with other scales.
-\item \code{colSums(D)} and \code{colMeans(D)}; within groups, \code{\link[=group_sums]{group_sums()}} and
-\code{\link[=group_means]{group_means()}} with a grouping or with \code{"g"} (a column, or a
+row, as \code{w * D} with a numeric vector in memory. So \code{crossprod(D, "w" * D)} is \verb{X'WX}, \code{crossprod("w" * D, "y")} is \verb{X'Wy} and
+\code{design_statistic("w" * D, "sum", by = "g")} the weighted sums within
+groups. Only one design is involved: \code{crossprod(x, y)} needs \code{y} to be
+\code{x} with other scales.
+\item \code{colSums(D)} and \code{colMeans(D)}; within groups, or weighted,
+\code{\link[=design_statistic]{design_statistic()}} with \code{by} a grouping or \code{"g"} (a column, or a
 \code{DBI::SQL()} expression: the groups sorted as \code{\link[base:rowsum]{base::rowsum()}} sorts
-them). \code{colSums(D, group = "g")} is deprecated.
+them).
 \item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and
 \code{quadratic_diagonal(D, V)}: a remote column (\link{design_column}), a
 lazy SQL expression over the rows of the design, where a design in

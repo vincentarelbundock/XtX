@@ -82,7 +82,7 @@ Dw <- suppressMessages(design_matrix(~ f1 + f2 + (xd1 + I(xd1^2) + I(xd1^3)) * (
 ops <- list(
     crossprod = function(m) crossprod(D),
     crossprod_wide = function(m) crossprod(Dw),
-    colSums_group = function(m) colSums(D, group = "g"),
+    colSums_group = function(m) design_statistic(D, "sum", by = "g"),
     lm = function(m) lm_xtx(y ~ f1 + f2 + xd1 + xd2, con, table = "d", compress = m),
     wlm = function(m) lm_xtx(y ~ f1 + f2 + xd1 + xd2, con, table = "d", weights = "w", compress = m),
     glm = function(m) glm_xtx(yb ~ f1 + f2 + xd1 + xd2, binomial, con, table = "d", compress = m),

@@ -4,9 +4,9 @@
     
     
     
-    <meta name="description" content="as_design() returns a design_matrix backed by a dense numeric matrix: every operation of a design (design_algebra, design_arithmetic, row subsetting, design_group_sums()) works on it, through the dense computation. Code can then hold a design in every case, structured when…">
-    <meta property="og:description" content="as_design() returns a design_matrix backed by a dense numeric matrix: every operation of a design (design_algebra, design_arithmetic, row subsetting, design_group_sums()) works on it, through the dense computation. Code can then hold a design in every case, structured when…">
-    <meta name="twitter:description" content="as_design() returns a design_matrix backed by a dense numeric matrix: every operation of a design (design_algebra, design_arithmetic, row subsetting, design_group_sums()) works on it, through the dense computation. Code can then hold a design in every case, structured when…">
+    <meta name="description" content="as_design() returns a design_matrix backed by a dense numeric matrix: every operation of a design (design_algebra, design_arithmetic, row subsetting, design_statistic()) works on it, through the dense computation. Code can then hold a design in every case, structured when…">
+    <meta property="og:description" content="as_design() returns a design_matrix backed by a dense numeric matrix: every operation of a design (design_algebra, design_arithmetic, row subsetting, design_statistic()) works on it, through the dense computation. Code can then hold a design in every case, structured when…">
+    <meta name="twitter:description" content="as_design() returns a design_matrix backed by a dense numeric matrix: every operation of a design (design_algebra, design_arithmetic, row subsetting, design_statistic()) works on it, through the dense computation. Code can then hold a design in every case, structured when…">
     
     
     
@@ -3042,6 +3042,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
@@ -3061,7 +3065,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="wrap-a-dense-matrix-as-a-design">Wrap a dense matrix as a design</h2><h3 id="description">Description</h3><p><code>as_design()</code> returns a <code>design_matrix</code> backed by a dense numeric matrix: every operation of a design (<a href="design_algebra.typ"><code>design_algebra</code></a>, <a href="design_arithmetic.typ"><code>design_arithmetic</code></a>, row subsetting, <a href="design_key.typ"><code>design_group_sums()</code></a>) works on it, through the dense computation. Code can then hold a design in every case, structured when <a href="design_matrix.typ"><code>design_matrix()</code></a> can build one and dense otherwise, with one code path.</p><h3 id="usage">Usage</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">as_design</span>(x)
+            <h2 id="wrap-a-dense-matrix-as-a-design">Wrap a dense matrix as a design</h2><h3 id="description">Description</h3><p><code>as_design()</code> returns a <code>design_matrix</code> backed by a dense numeric matrix: every operation of a design (<a href="design_algebra.typ"><code>design_algebra</code></a>, <a href="design_arithmetic.typ"><code>design_arithmetic</code></a>, row subsetting, <a href="design_statistic.typ"><code>design_statistic()</code></a>) works on it, through the dense computation. Code can then hold a design in every case, structured when <a href="design_matrix.typ"><code>design_matrix()</code></a> can build one and dense otherwise, with one code path.</p><h3 id="usage">Usage</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">as_design</span>(x)
 </code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>A numeric matrix (its column names, if any, must be unique), or a <code>design_matrix</code> (returned unchanged).</td></tr></tbody></table><h3 id="value">Value</h3><p>A <code>design_matrix</code>. <code>as.matrix()</code> gives back <code>x</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">model.matrix</span>(<span class="calepin-syntax-scope-6">~</span> x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">4</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">as_design</span>(X)
 D <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>     [,1]
@@ -3178,6 +3182,13 @@ D <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-s
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

@@ -2,8 +2,6 @@
 % Please edit documentation in R/groups_public.R
 \name{design_groups}
 \alias{design_groups}
-\alias{group_sums}
-\alias{group_means}
 \alias{group_crosstab}
 \alias{group_lookup}
 \alias{group_nested}
@@ -12,10 +10,6 @@
 \title{Groupings of the rows of a design}
 \usage{
 design_groups(x, key, levels = NULL)
-
-group_sums(x, g)
-
-group_means(x, g)
 
 group_crosstab(g1, g2, w = NULL)
 
@@ -29,17 +23,8 @@ group_nested(g1, g2)
 }
 \arguments{
 \item{x}{For \code{design_groups()}, a design: a \code{design_matrix} or a remote
-design (a row scale, \code{s * D}, is ignored). For \code{group_sums()} and
-\code{group_means()}, a design (all its columns, possibly scaled or a
-difference of two designs), or a column: in memory a numeric (or
-logical) vector with one value per row, or a matrix or data frame of
-such columns; for a remote design a \code{\link[=design_column]{design_column()}} (with one or more
-columns). A character vector of names, or a \code{DBI::SQL()} expression, is
-taken as \code{design_column(g$design, .)} (in memory, variables of the
-model frame). A list of columns is bound into one with several
-columns. A single number is a constant column: \code{group_sums(1, g)}
-counts the rows of each group. For \code{format()} and \code{print()}, a
-grouping.}
+design (a row scale, \code{s * D}, is ignored). For \code{format()} and
+\code{print()}, a grouping.}
 
 \item{key}{The key: one or more variables whose combinations of values
 are the groups. A character vector is a vector of variable \emph{names}: of
@@ -61,31 +46,27 @@ of a fit, instead of the levels that occur in \code{x}. Rows whose key is
 missing or not among \code{levels} get the code \code{NA} (no error): such a
 grouping works with \code{group_lookup()} (\code{NA} for those rows) and
 the predictions of \code{xtx.fit::lm_xtx()} with fixed effects, not with
-\code{group_sums()}, \code{group_crosstab()} or \code{group_nested()}. Names may change before the first release.}
+\code{\link[=design_statistic]{design_statistic()}}, \code{group_crosstab()} or \code{group_nested()}. Names may change before the first release.}
 
-\item{g, g1, g2}{Groupings made by \code{design_groups()}, of the same design,
-or bare codes (see \code{\link[=key_codes]{key_codes()}}), which are used as given, without
-the checks. For \code{group_sums()} and \code{group_means()}, \code{g} can also be a
-list of groupings (the sums within each of them, from one pass over the
-rows), or, in memory, a vector of groups with one value per row (any
-atomic type; for a remote design, a column name or a \code{DBI::SQL()}
-expression).}
-
-\item{w}{Optional weights, a column in the same form as \code{x} (one
-column). Without \code{w}, the counts of rows.}
+\item{w}{Optional weights for \code{group_crosstab()}, one column: in memory a
+numeric vector with one value per row; for a remote grouping a
+\code{\link[=design_column]{design_column()}}, a column name or a \code{DBI::SQL()} expression. Without
+\code{w}, the counts of rows.}
 
 \item{values}{The value of each group: a numeric vector of length \code{G}, or
 a matrix (or data frame) with \code{G} rows for several columns, in code
 order. Missing values give missing values.}
 
+\item{g, g1, g2}{Groupings made by \code{design_groups()}, of the same design,
+or bare codes (see \code{\link[=key_codes]{key_codes()}}), which are used as given, without
+the checks. The same forms, and lists of groupings, are the \code{by} of
+\code{\link[=design_statistic]{design_statistic()}}.}
+
 \item{...}{Not used.}
 }
 \value{
 \code{design_groups()}: a grouping (see \emph{The grouping object}).
-\code{group_sums()} and \code{group_means()}: a \verb{G x k} numeric matrix, \code{k} the
-number of columns of \code{x} (see \emph{Rows, designs and backends} for its
-rows and names); with a list of groupings, a list of such matrices.
-Means of a group without rows are \code{NaN}. \code{group_crosstab()}: a \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix} of the
+\code{group_crosstab()}: a \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix} of the
 sums of \code{w} (counts without \code{w}) in each pair of groups; pairs with no
 row are not stored. \code{group_lookup()}: a column (in memory a double
 vector, or a matrix for a matrix of \code{values}; remotely a
@@ -98,19 +79,16 @@ of the key. Grouped sums, crosstabs, lookups of a value per group and
 nesting tests then work from the codes, in memory and on a remote design
 (see \link{design_remote}) with the same code and the same results. These are
 the operations fixed-effect estimators are built from: for instance, the
-within transformation of a column is \code{y - group_lookup(group_sums(y, g) / n_g, g)}.
+within transformation of a column is \code{y - group_lookup(design_statistic(y, "mean", by = g)[, 1], g)}.
 }
 \details{
 \itemize{
 \item \code{design_groups(x, key)} makes the grouping of the rows of design \code{x} by
 \code{key}.
-\item \code{group_sums(x, g)}: the sums within each group of a design (all its
-columns, without forming them: a scaled design \code{w * D} gives weighted
-sums, a difference \code{D1 - D0} the sums of a contrast) or of columns, a
-\verb{G x k} matrix (one query remotely). \code{g} can also be a plain vector of
-groups, in memory, as for \code{\link[=rowsum]{rowsum()}}.
-\item \code{group_means(x, g)}: the same sums divided by the number of rows in
-each group.
+\item Sums and means within each group, of a design (all its columns, without
+forming them) or of columns, are \code{\link[=design_statistic]{design_statistic()}} with \code{by = g}:
+\code{design_statistic(x, "sum", by = g)} is a \verb{G x k} matrix (one query
+remotely).
 \item \code{group_crosstab(g1, g2, w)}: the (weighted) number of rows in each pair
 of groups, a sparse \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix}.
 \item \code{group_lookup(values, g)}: the column whose value in a row is the value
@@ -161,11 +139,10 @@ Every row of the design must have a group: a key with a missing value
 design is an error, on both backends. Fits with fixed effects drop such
 rows; a grouping has no rows of its own, so select the rows first: for a
 remote design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the
-design from the rows with a key. A plain vector \code{g} with a missing value
-is an error too. Missing values in the \emph{columns} are
-kept: as \code{\link[=rowsum]{rowsum()}} does, \code{group_sums()} gives \code{NA} for a group with a
-missing value, and \code{group_crosstab()} an \code{NA} count for a pair with a
-missing weight.
+design from the rows with a key. A plain vector of groups (\code{by} of
+\code{\link[=design_statistic]{design_statistic()}}) with a missing value is an error too. Missing values
+in the \emph{columns} are kept: as \code{\link[=rowsum]{rowsum()}} does, \code{design_statistic(x, "sum", by = g)} gives \code{NA} for a group with a missing value, and
+\code{group_crosstab()} an \code{NA} count for a pair with a missing weight.
 }
 
 \section{Rows, designs and backends}{
@@ -180,13 +157,14 @@ grouping combines only with columns and groupings of the design it was
 made from (a row selection \code{D[i, ]} is another design; in memory, where
 columns are plain vectors, only their length is checked); an in-memory
 grouping does not combine with remote columns, nor the converse. Results
-with one row per group (\code{group_sums()}, \code{group_crosstab()}) are in code
-order, in R: row \code{l} is \code{g$levels[l, ]}, every group (with no row in it,
-a group of a grouping made with \code{levels} sums to zero). The rows of
-\code{group_sums()} are named by the levels for a key of one variable
-(unnamed for several), and its columns by the columns of the design (or
-of a matrix). With a plain vector \code{g}, the groups are those that occur,
-sorted, and the rows are named by them, as \code{\link[=rowsum]{rowsum()}} does. Both
+with one row per group (\code{\link[=design_statistic]{design_statistic()}} with \code{by = g},
+\code{group_crosstab()}) are in code order, in R: row \code{l} is \code{g$levels[l, ]},
+every group (with no row in it, a group of a grouping made with \code{levels}
+sums to zero). The rows of \code{design_statistic(x, "sum", by = g)} are named
+by the levels for a key of one variable (unnamed for several), and its
+columns by the columns of the design (or of a matrix, or the names of a
+list of columns). With a plain vector \code{by}, the groups are those that
+occur, sorted, and the rows are named by them, as \code{\link[=rowsum]{rowsum()}} does. Both
 backends give the same values, up to rounding of the sums.
 
 A remote grouping is valid while its connection is open (see
@@ -205,8 +183,7 @@ D <- design_matrix(y ~ x, d)
 # the same code for both backends: the within (one-way fixed effect)
 # slope of y on x
 within_slope <- function(D, g) {
-    n_g <- group_sums(1, g)[, 1]      # rows per group
-    demean <- function(v) v - group_lookup(group_sums(v, g)[, 1] / n_g, g)
+    demean <- function(v) v - group_lookup(design_statistic(v, "mean", by = g)[, 1], g)
     yt <- demean(design_column(D, "y"))
     xt <- demean(design_column(D, "x"))
     sum(xt * yt) / sum(xt * xt)
@@ -214,14 +191,14 @@ within_slope <- function(D, g) {
 
 g <- design_groups(D, d["firm"])
 g
-group_sums(design_column(D, "y"), g)
+design_statistic(design_column(D, "y"), "sum", by = g)
 within_slope(D, g)
 coef(lm(y ~ x + firm, d))[["x"]]
 
 # all the columns of a design, by firm; weighted; or by a plain vector
-group_sums(D, g)
-group_means(runif(200) * D, g)
-group_sums(D, d$firm)
+design_statistic(D, "sum", by = g)
+design_statistic(D, "mean", by = g, w = runif(200))
+design_statistic(D, "sum", by = d$firm)
 group_nested(g, design_groups(D, d["region"]))
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -230,7 +207,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     R <- design_matrix(y ~ x, con, table = "d")
     gr <- design_groups(R, "firm")
     gr$levels
-    group_sums("y", gr)
+    design_statistic("y", "sum", by = gr)
     within_slope(R, gr)
     group_nested(gr, design_groups(R, "region"))
     group_crosstab(gr, design_groups(R, c("region", "firm")))

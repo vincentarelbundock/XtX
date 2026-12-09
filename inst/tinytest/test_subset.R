@@ -68,8 +68,8 @@ expect_equal(as.matrix((2 * D)[i, ]), 2 * as.matrix(D[i, ]), check.attributes = 
 
 # grouped column sums and sparse matrices of a subset
 g <- sample(c("a", "b", "c"), length(i), TRUE)
-expect_equal(colSums(D[i, ], group = g), rowsum(X[i, ], g), check.attributes = FALSE)
-expect_equal(colSums(J[i, ], group = g), rowsum(M[i, ], g), check.attributes = FALSE)
+expect_equal(design_statistic(D[i, ], "sum", by = g), rowsum(X[i, ], g), check.attributes = FALSE)
+expect_equal(design_statistic(J[i, ], "sum", by = g), rowsum(M[i, ], g), check.attributes = FALSE)
 expect_true(strict_identical(as(D[i, ], "CsparseMatrix"), as(as.matrix(D[i, ]), "CsparseMatrix")))
 
 # cached groups of identical rows carry over, renumbered, without changing results

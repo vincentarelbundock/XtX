@@ -3042,6 +3042,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/sparse.html" aria-label="coerce,xtx_matrix,CsparseMatrix-method">coerce,xtx_matrix,CsparseMatrix-method</a></li>
 
     
@@ -3070,7 +3074,7 @@ html:not([data-theme]) {
     bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
 }
 <span class="calepin-syntax-scope-20">fast_cluster_vcov</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">e</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">cluster</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">bread</span>) {
-    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">group_sums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> cluster)
+    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_statistic</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> cluster)
     bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
 }
 fit <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d)
@@ -3085,7 +3089,7 @@ b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
 }
 <span class="calepin-syntax-scope-20">fast_cluster_vcov</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">e</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">cluster</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">bread</span>) {
-    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">colSums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">group</span> <span class="calepin-syntax-scope-27">=</span> cluster)
+    S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_statistic</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> cluster)
     bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
 }
 
@@ -3117,7 +3121,7 @@ k <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 meat <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> e <span class="calepin-syntax-scope-24">*</span> e <span class="calepin-syntax-scope-24">*</span> D)
 V_hc1 <span class="calepin-syntax-scope-27">&lt;-</span> n <span class="calepin-syntax-scope-24">/</span> (n <span class="calepin-syntax-scope-24">-</span> k) <span class="calepin-syntax-scope-24">*</span> bread <span class="calepin-syntax-scope-24">%*%</span> meat <span class="calepin-syntax-scope-24">%*%</span> bread
 
-scores <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">group_sums</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>)
+scores <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_statistic</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>)
 G <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">nrow</span>(scores)
 V_cl <span class="calepin-syntax-scope-27">&lt;-</span> G <span class="calepin-syntax-scope-24">/</span> (G <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>) <span class="calepin-syntax-scope-24">*</span> (n <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>) <span class="calepin-syntax-scope-24">/</span> (n <span class="calepin-syntax-scope-24">-</span> k) <span class="calepin-syntax-scope-24">*</span> bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(scores) <span class="calepin-syntax-scope-24">%*%</span> bread
 <span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">HC1</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">diag</span>(V_hc1)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">CR1</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">diag</span>(V_cl)))
@@ -3225,6 +3229,13 @@ B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

@@ -342,7 +342,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
 #'
 #' `as_design()` returns a `design_matrix` backed by a dense numeric matrix:
 #' every operation of a design ([design_algebra], [design_arithmetic],
-#' row subsetting, [design_group_sums()]) works on it, through the dense
+#' row subsetting, [design_statistic()]) works on it, through the dense
 #' computation. Code can then hold a design in every case, structured when
 #' [design_matrix()] can build one and dense otherwise, with one code path.
 #'

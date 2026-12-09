@@ -16,7 +16,7 @@ A \code{design_matrix}. \code{as.matrix()} gives back \code{x}.
 \description{
 \code{as_design()} returns a \code{design_matrix} backed by a dense numeric matrix:
 every operation of a design (\link{design_algebra}, \link{design_arithmetic},
-row subsetting, \code{\link[=design_group_sums]{design_group_sums()}}) works on it, through the dense
+row subsetting, \code{\link[=design_statistic]{design_statistic()}}) works on it, through the dense
 computation. Code can then hold a design in every case, structured when
 \code{\link[=design_matrix]{design_matrix()}} can build one and dense otherwise, with one code path.
 }

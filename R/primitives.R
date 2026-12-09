@@ -216,8 +216,8 @@
 ##   (D, "col" / SQL() / column)
 ##   crossprod(D, numeric w)      no row alignment remotely: error; done (error)
 ##                                use a column or s * D
-##   colSums/colMeans(s * D,      vectors / G x p matrices          done
-##     group = col)
+##   colSums/colMeans(s * D),     vectors / G x p matrices          done
+##     design_statistic(by = col)
 ##   rowSums/rowMeans(D)          column (labels .rowsum/.rowmean)  done
 ##   quadratic_diagonal(D, V)     column (label .quad)              done
 ##   design_column(D, "y"/SQL())  column of the remote data         done
@@ -873,8 +873,11 @@ xtx_c_cbind <- function(...) {
     f <- do.call(xtx_column_frame, args)
     if (is.null(f)) return(do.call(cbind, args))
     ## (the expressions of columns as they are: already parenthesized)
-    out <- xtx_column(f, unlist(lapply(args, function(a) if (xtx_is_column(a)) "" else xtx_column_operand(a))),
-             notnull = unlist(lapply(args, function(a) if (xtx_is_column(a)) unclass(a)$notnull else !is.na(a))),
+    ## (one placeholder and one flag per output column: a column argument
+    ## may have several)
+    out <- xtx_column(f, unlist(lapply(args, function(a) if (xtx_is_column(a)) rep("", xtx_ncols(a)) else xtx_column_operand(a))),
+             notnull = unlist(lapply(args, function(a) if (xtx_is_column(a)) rep_len(unclass(a)$notnull %||% FALSE, xtx_ncols(a))
+                                                       else !is.na(a))),
              lgl = unlist(lapply(args, xtx_operand_lgl)),
              type = unlist(lapply(args, function(a) if (xtx_is_column(a)) xtx_column_type(a) else "")))
     out <- unclass(out)
@@ -1004,8 +1007,8 @@ xtx_p_crossprod <- function(x, y = NULL) {
 
 xtx_p_colsums <- function(x, group = NULL) {
     if (is.null(group)) return(colSums(x))
-    ## (the grouped sums of the deprecated colSums(x, group =), without its
-    ## warning: an internal caller)
+    ## (the groups of a vector as rowsum(): NA a group of its own, with its
+    ## warning)
     if (inherits(x, "xtx_remote")) return(xtx_remote_colsums(x, group, TRUE, mean = FALSE))
     xtx_group_summary(if (is.matrix(x)) as_design(x) else x, group, TRUE)
 }

@@ -37,7 +37,7 @@ base_cluster_vcov <- function(X, e, cluster, bread) {
     bread %*% crossprod(S) %*% bread
 }
 fast_cluster_vcov <- function(D, e, cluster, bread) {
-    S <- group_sums(e * D, cluster)
+    S <- design_statistic(e * D, "sum", by = cluster)
     bread %*% crossprod(S) %*% bread
 }
 fit <- lm(y ~ x + f, d)
@@ -83,7 +83,7 @@ k <- ncol(D)
 meat <- crossprod(D, e * e * D)
 V_hc1 <- n / (n - k) * bread %*% meat %*% bread
 
-scores <- group_sums(e * D, "cl")
+scores <- design_statistic(e * D, "sum", by = "cl")
 G <- nrow(scores)
 V_cl <- G / (G - 1) * (n - 1) / (n - k) * bread %*% crossprod(scores) %*% bread
 sqrt(cbind(HC1 = diag(V_hc1), CR1 = diag(V_cl)))

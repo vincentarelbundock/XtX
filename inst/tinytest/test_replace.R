@@ -22,7 +22,7 @@ for (a0 in c(0.1, 0.5, 0.93)) {
     nd <- transform(d, a = a0)
     expect_equal(unname(as.matrix(Dr)), ref_at(nd), tolerance = 1e-14, info = paste("a =", a0))
     expect_equal(drop(Dr %*% b), drop(ref_at(nd) %*% b), tolerance = 1e-12)
-    expect_equal(unname(colSums(Dr, group = d$f)), unname(rowsum(ref_at(nd), d$f)), tolerance = 1e-12)
+    expect_equal(unname(design_statistic(Dr, "sum", by = d$f)), unname(rowsum(ref_at(nd), d$f)), tolerance = 1e-12)
 }
 # one value per row, an integer variable given doubles, and a factor
 a1 <- runif(n)
@@ -73,8 +73,8 @@ for (a0 in c(0.05, 0.5, 0.97)) {
     expect_equal(unname(Dr %*% B3), unname(X %*% B3), tolerance = 1e-12)
     w3 <- runif(n)
     expect_equal(unname(drop((w3 * Dr) %*% b3)), unname(drop(w3 * (X %*% b3))), tolerance = 1e-12)
-    expect_equal(unname(colSums(w3 * Dr, group = d3$g)), unname(rowsum(w3 * X, d3$g)), tolerance = 1e-12)
-    expect_equal(unname(colSums(Dr, group = d3$f)), unname(rowsum(X, d3$f)), tolerance = 1e-12)
+    expect_equal(unname(design_statistic(w3 * Dr, "sum", by = d3$g)), unname(rowsum(w3 * X, d3$g)), tolerance = 1e-12)
+    expect_equal(unname(design_statistic(Dr, "sum", by = d3$f)), unname(rowsum(X, d3$f)), tolerance = 1e-12)
 }
 # the reduced design is kept for the next values; option xtx.fold = FALSE
 # turns folding off; a value per row is not folded
@@ -124,7 +124,7 @@ for (fo in forms) {
         X <- mm_new(fit4, transform(d4, f = factor(lev, levels = levels(d4$f))))
         expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0, info = info)
         expect_equal(unname(drop(Dr %*% b4)), unname(drop(X %*% b4)), tolerance = 1e-12, info = info)
-        expect_equal(unname(colSums(w4 * Dr, group = d4$g)), unname(rowsum(w4 * X, d4$g)), tolerance = 1e-12, info = info)
+        expect_equal(unname(design_statistic(w4 * Dr, "sum", by = d4$g)), unname(rowsum(w4 * X, d4$g)), tolerance = 1e-12, info = info)
     }
 }
 # a logical variable (a factor of the design) and a factor folded with a
@@ -138,7 +138,7 @@ Dr <- design_replace(D5, list(l = factor("TRUE", levels = c("FALSE", "TRUE")), f
 X <- mm_new(fit5, transform(d4, l = TRUE, f = factor("3", levels = levels(d4$f)), x = 0.2))
 expect_false(is.null(xtx:::xtx_fold_of(Dr)))
 expect_equal(unname(drop(Dr %*% b5)), unname(drop(X %*% b5)), tolerance = 1e-12)
-expect_equal(unname(colSums(Dr, group = d4$g)), unname(rowsum(X, d4$g)), tolerance = 1e-12)
+expect_equal(unname(design_statistic(Dr, "sum", by = d4$g)), unname(rowsum(X, d4$g)), tolerance = 1e-12)
 
 # xtx_struct_ok() of a replaced design reuses the scans of the variables it
 # shares with a design already checked and scans only the replaced ones; the
