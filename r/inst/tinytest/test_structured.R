@@ -294,7 +294,12 @@ for (n in c(1L, 2L, 7L, 8L, 9L, 15L, 16L, 17L, 4095L, 4096L, 4097L, 4103L, 8200L
 }
 expect_identical(scan_of(numeric(20)), c(1, 1))
 expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200))
-# design_matrix() scans when it builds a design
-D <- design_matrix(~ x, data.frame(x = c(numeric(19), -3e-200)))
+# design_matrix() scans when it builds a design of at least 10,000 rows
+D <- design_matrix(~ x, data.frame(x = c(numeric(19999), -3e-200)))
 expect_false(is.null(D$cache$struct_scan))
+expect_identical(D$cache$struct_scan[[2L]][[1L]], c(3e-200, 3e-200))
+# and a smaller design at its first structured operation
+D <- design_matrix(~ x, data.frame(x = c(numeric(19), -3e-200)))
+expect_true(is.null(D$cache$struct_scan))
+invisible(crossprod(D))
 expect_identical(D$cache$struct_scan[[2L]][[1L]], c(3e-200, 3e-200))

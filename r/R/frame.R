@@ -68,7 +68,6 @@
 #' `[.data.frame` are not the ones this package was written for, or if a
 #' self-test at load finds a difference, the corresponding shortcut is
 #' turned off; without shortcuts, `design_frame()` is `model.frame()`.
-#' Option `xtx.skip_na_copy = FALSE` turns both shortcuts off.
 #'
 #' **Remote data.** `data` is looked at first (it is evaluated before the
 #' other arguments, after `formula`). When it is a DuckDB connection or a
@@ -173,8 +172,7 @@ design_frame <- function(...) {
         }
     }
     frame <- the$frame
-    if (!is.null(frame) && isTRUE(getOption("xtx.skip_na_copy", TRUE)) &&
-        xtx_frame_default_is_stats(frame$original, caller)) {
+    if (!is.null(frame) && xtx_frame_default_is_stats(frame$original, caller)) {
         ## S3 dispatch looks for methods in the calling environment before
         ## the registered ones: with the patched function there under the
         ## name `model.frame.default`, it is found where stats' default
