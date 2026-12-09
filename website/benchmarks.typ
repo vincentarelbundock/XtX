@@ -97,7 +97,7 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 ```
 ]
 
-On the model with factors, `xtx` is faster at every step, by a factor of about 4 to build the matrix and of 10 to 40 on the operations, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: `xtx` builds its matrix faster, since it does not form the dense matrix, and is faster on grouped and weighted sums, somewhat faster on `quadratic_diagonal()`, about as fast on `crossprod()`, and slower on `%*%`.
+On the model with factors, `xtx` is faster at every step, by a factor of about 4 to build the matrix and of 10 to 40 on the operations, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: `xtx` builds its matrix faster, since it does not form the dense matrix, is faster on grouped sums, somewhat faster on `quadratic_diagonal()`, and about as fast on `crossprod()`. On `%*%` and `crossprod(D, w)`, most of the difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once. The products themselves run at about the speed of the BLAS used here, R's reference BLAS on one thread; an optimized BLAS would be faster.
 
 = Against collapse
 
