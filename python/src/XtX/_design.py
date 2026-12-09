@@ -678,13 +678,13 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
 
     Examples
     --------
-    >>> import duckdb, pandas as pd, numpy as np
+    >>> import duckdb, pandas as pd, numpy as np, XtX
     >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "w": [1.0, 2.0, 1.0, 2.0]})
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> R = design_matrix("y ~ x", con, table="d")
-    >>> m = design_moments(R, "y", "w")
-    >>> m2 = design_moments(design_matrix("y ~ x", d), d["y"].to_numpy(), d["w"].to_numpy())
+    >>> R = XtX.design_matrix("y ~ x", con, table="d")
+    >>> m = XtX.design_moments(R, "y", "w")
+    >>> m2 = XtX.design_moments(XtX.design_matrix("y ~ x", d), d["y"].to_numpy(), d["w"].to_numpy())
     >>> bool(np.allclose(m["tss"], m2["tss"]) and np.allclose(m["xtx"], m2["xtx"]))
     True
     """
