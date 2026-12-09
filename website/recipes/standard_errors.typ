@@ -16,7 +16,9 @@ options(width = 200)
 
 #title()
 
-Each example checks `xtx` against base R (in Python, against NumPy and pandas on the dense matrix). The database section is R only.
+Robust standard errors need more than $X^top X$: they need products of the design scaled by the residuals, and sums of its rows within clusters. `xtx` computes both without forming the dense matrix, in memory and, in R, on data that stay in a database.
+
+The examples check `xtx` against base R, or against NumPy and pandas on the dense matrix in Python. The database section is R only.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -44,7 +46,7 @@ d = pd.DataFrame({
   ]
 ]
 
-Robust covariance matrices are products and grouped sums of the design, scaled by the residuals. The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
+The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
 
 = By hand
 

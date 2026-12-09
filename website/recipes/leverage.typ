@@ -16,7 +16,9 @@ options(width = 200)
 
 #title()
 
-Each example checks `xtx` against base R (in Python, against NumPy on the dense matrix).
+The leverage of an observation, its hat value, measures how much it pulls its own fitted value. Hat values are the diagonal of $X (X^top X)^(-1) X^top$, an $n times n$ matrix; `quadratic_diagonal()` computes the diagonal alone, without forming $X$.
+
+The example checks `xtx` against base R, or against NumPy on the dense matrix in Python.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
