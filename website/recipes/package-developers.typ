@@ -49,7 +49,7 @@ ols_cluster <- function(D, cl) {
     y <- design_column(D, "y")
     XtX <- crossprod(D)
     b <- drop(solve(XtX, crossprod(D, y)))
-    e <- y - drop(D %*% b)                  # a column
+    e <- y - drop(D %*% b)                       # a column
     S <- design_statistic(e * D, "sum", by = cl) # G x p cluster scores
     G <- nrow(S)
     bread <- solve(XtX)
@@ -91,13 +91,13 @@ huber_step <- function(D, b, k = 1.345) {
     e <- col_compute(y - drop(D %*% b))
     s <- sqrt(sum(e^2) / (nrow(D) - ncol(D)))
     u <- abs(e) / s
-    w <- col_pmin(1, k / u)                 # Huber weights
+    w <- col_pmin(1, k / u) # Huber weights
     b1 <- drop(solve(crossprod(D, w * D), crossprod(D, w * y)))
     list(coef = b1,
          scale = s,
          range = range(e),
          sums = design_statistic(list(downweighted = u > k, weight = w,
-                         big = col_ifelse(abs(e) > 10, 1, 0)), "sum"))
+                                      big = col_ifelse(abs(e) > 10, 1, 0)), "sum"))
 }
 
 b0 <- fit_mem[, "estimate"]
@@ -118,11 +118,11 @@ rbind(ols = b0, huber = step_db$coef,
 
 Fixed-effect estimators work from groupings, described in #link("../operations.html#groupings")[Operations].
 
-The within (one-way fixed effect) slope of `y` on `x` demeans both columns by cluster, $tilde(y) = y - "group_lookup"("design_statistic"(y, "sum", by: g) \/ n_g, g)$, and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. `g$G` is the number of groups and `g$levels` the key values of each group, in code order.
+The within (one-way fixed effect) slope of `y` on `x` demeans both columns by cluster, $tilde(y) = y - "group_lookup"("design_statistic"(y, "sum", "by" = g) \/ n_g, g)$, and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. `g$G` is the number of groups and `g$levels` the key values of each group, in code order.
 
 ```r
 within_slope <- function(D, g) {
-    n_g <- design_statistic(1, "sum", by = g)[, 1] # rows per cluster
+    n_g <- design_statistic(1, "sum", by = g)[, 1]                # rows per cluster
     demean <- function(v) v - group_lookup(design_statistic(v, "sum", by = g)[, 1] / n_g, g)
     yt <- demean(design_column(D, "y"))
     xt <- demean(design_column(D, "x"))

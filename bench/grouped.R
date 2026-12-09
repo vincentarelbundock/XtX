@@ -85,10 +85,10 @@ out["match: newdata firm x s"] <- ms(design_groups(D1col, nd[c("firm", "s")], le
 ## grouped sums and lookups of plain columns
 gi <- design_groups(D1col, d["id"])
 X <- as.matrix(d[c("y", "x1", "x2")])
-out['design_statistic: 3 cols, 1e5 groups'] <- ms(design_statistic(X, "sum", by = gi))
-out["lookup: 3 cols, 1e5 groups"] <- ms(group_lookup(design_statistic(X, "sum", by = gi), gi))
-ni <- design_statistic(1, "sum", by = gi)[, 1L]
-out["within: 3 cols, 1e5 groups"] <- ms(X - group_lookup(design_statistic(X, "sum", by = gi) / ni, gi))
+out["sums of 3 cols by grouping: 1e5 groups"] <- ms(gsum(X, gi))
+out["lookup: 3 cols, 1e5 groups"] <- ms(group_lookup(gsum(X, gi), gi))
+ni <- gsum(1, gi)[, 1L]
+out["within: 3 cols, 1e5 groups"] <- ms(X - group_lookup(gsum(X, gi) / ni, gi))
 if (has_collapse) {
     gc_ <- collapse::GRP(d$id)
     out["  collapse::fsum 3 cols"] <- ms(collapse::fsum(X, gc_))
@@ -105,10 +105,10 @@ out["sums of D by vector: 2e3 groups"] <- ms(gsum(D, d$firm))
 out["sums of D by vector: 1e5 groups"] <- ms(gsum(D, d$id))
 out["sums of D1 - D0 by vector: 2e3"] <- ms(gsum(D1 - D0, d$firm))
 out["sums of D1 - D0 by vector: 1e5"] <- ms(gsum(D1 - D0, d$id))
-if ("design_statistic" %in% getNamespaceExports("xtx")) {
+if (any(c("design_statistic", "group_means") %in% getNamespaceExports("xtx"))) {
     gf <- design_groups(D1col, d["firm"])
-    out['design_statistic(D, "sum", by = grouping): 2e3'] <- ms(design_statistic(D, "sum", by = gf))
-    out['design_statistic(D, "sum", by = grouping): 1e5'] <- ms(design_statistic(D, "sum", by = gi))
+    out["sums of D by grouping: 2e3"] <- ms(gsum(D, gf))
+    out["sums of D by grouping: 1e5"] <- ms(gsum(D, gi))
 }
 out["design_group_sums: 2 groupings"] <- ms(xtx:::design_group_sums(D, list(xtx:::xtx_c_codes(gi$codes, gi$G),
                                                                             xtx:::xtx_c_codes(d$firm, 2000L))))
