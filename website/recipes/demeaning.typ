@@ -14,12 +14,14 @@ options(width = 200)
 
 #title()
 
-Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row's group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the #link("../operations.html#groupings")[groupings] of `XtX`, the group means are grouped sums, and the transformation is written once for a data frame and a database table. The examples are in R: the Python package has no columns or groupings. The remote examples need the DBI and duckdb packages.
+Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row's group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the #link("../operations.html#groupings")[groupings] of `XtX`, the group means are grouped sums, and the transformation is written once for a data frame and, in R, for a database table. The remote examples need the DBI and duckdb packages. In Python, groupings are available in memory only (see #link("../operations.html#r-and-python")[R and Python]).
 
 = Data
 
-The same data, as a data frame and as a DuckDB table: an outcome `y`, a numeric regressor `x`, and 40 clusters, each with its own intercept.
+The same data, as a data frame and, in R, as a DuckDB table: an outcome `y`, a numeric regressor `x`, and 40 clusters, each with its own intercept.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
 set.seed(48)
@@ -36,22 +38,55 @@ DBI::dbWriteTable(con, "d", d)
 D_mem <- design_matrix(y ~ x + f, d)
 D_db  <- design_matrix(y ~ x + f, con, table = "d")
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import pandas as pd
+import XtX
+rng = np.random.default_rng(48)
+n = 5000
+d = pd.DataFrame({
+    "x": rng.normal(size=n),
+    "f": rng.choice(["a", "b", "c"], n),
+    "cl": rng.integers(1, 41, n)})
+d["y"] = 1 + d["x"] + (d["f"] == "b") + rng.normal(size=40)[d["cl"] - 1] + rng.normal(size=n)
+
+D = XtX.design_matrix("y ~ x + f", d)
+```
+  ]
+]
 
 = Groupings
 
-`design_groups()` codes the groups of a key: in memory from its values, remotely from the name of a column. `g$G` is the number of groups and `g$levels` the key value of each group, in code order. A grouping acts as the $n times G$ indicator matrix of its groups, so `g %*% m` gives each row the value of its group in `m`.
+`design_groups()` codes the groups of a key: in memory from its values, in R remotely from the name of a column. `g$G` (`g.G` in Python) is the number of groups and `g$levels` the key value of each group, in code order. A grouping acts as the $n times G$ indicator matrix of its groups: `g %*% m` (`g @ m`) gives each row the value of its group in `m`.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 g_mem <- design_groups(D_mem, d["cl"])
 g_db  <- design_groups(D_db, "cl")
 g_db$G
 head(g_db$levels)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+g = XtX.design_groups(D, d["cl"])
+g.G
+g.levels.head()
+```
+  ]
+]
 
 = The within transformation
 
-A column minus its group means is `v - g %*% design_statistic(v, "mean", by = g)`. The within (one-way fixed effect) slope of `y` on `x` demeans both and regresses one on the other; `design_statistic(list(...), "sum")` reads the two sums it needs in one query remotely.
+A column minus its group means is `v - g %*% design_statistic(v, "mean", by = g)` in R. The within (one-way fixed effect) slope of `y` on `x` demeans both and regresses one on the other; `design_statistic(list(...), "sum")` reads the two sums it needs in one query remotely. In Python, `design_statistic()` takes a design, so the group means of a vector are `g.T @ v` divided by the group sizes, and `D.column()` gives the variables.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 within_slope <- function(D, g) {
     demean <- function(v) v - g %*% design_statistic(v, "mean", by = g)[, 1]
@@ -66,8 +101,26 @@ c(memory = within_slope(D_mem, g_mem),
   lm = coef(lm(y ~ x + factor(cl), d))[["x"]])
 all.equal(within_slope(D_mem, g_mem), within_slope(D_db, g_db))
 ```
+  ]
 
-`lm()` gets the same slope from a design with one dummy column per cluster; the within transformation never forms those columns.
+  #calepin.elements.tab("Python")[
+```python
+def within_slope(D, g):
+    size = g.T @ np.ones(D.n)
+    def demean(v):
+        return v - g @ ((g.T @ v) / size)
+    yt = demean(D.column("y"))
+    xt = demean(D.column("x"))
+    return (xt @ yt) / (xt @ xt)
+
+X = np.column_stack([d["x"], pd.get_dummies(d["cl"]).to_numpy(float)])
+b_lm = np.linalg.lstsq(X, d["y"].to_numpy(), rcond=None)[0][0]   # one dummy column per cluster
+within_slope(D, g), b_lm
+```
+  ]
+]
+
+`lm()` (or least squares on the dummy columns) gets the same slope from a design with one dummy column per cluster; the within transformation never forms those columns.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r

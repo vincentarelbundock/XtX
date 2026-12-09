@@ -16,9 +16,9 @@ options(width = 200)
 
 #title()
 
-Standard errors need more than the coefficients: the diagonal of $X V X^top$ for predictions and leverage, and, for robust standard errors, products of the design scaled by the residuals and sums of its rows within clusters. `XtX` computes all of them without forming the dense matrix, in memory and, in R, on data that stay in a database.
+Standard errors need more than the coefficients: the diagonal of $X V X^top$ for predictions and leverage, and, for robust standard errors, products of the design scaled by the residuals and sums of its rows within clusters. `XtX` computes all of them without forming the dense matrix, in memory and on data that stay in a database.
 
-The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each one checks its result against base R, or against NumPy and pandas on the dense matrix in Python, and its benchmark times it on one thread. The database section is R only.
+The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each one checks its result against base R, or against NumPy and pandas on the dense matrix in Python, and its benchmark times it on one thread.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -169,8 +169,10 @@ The benchmark runs in a fresh R process. The `XtX` bar times the first call on a
 
 = On a database
 
-In R, the same computations run on a DuckDB table, with the data left in the database. The remote examples need the DBI and duckdb packages.
+The same computations run on a DuckDB table, with the data left in the database. The remote examples need the DBI and duckdb packages in R, and duckdb in Python.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
 set.seed(1)
@@ -185,9 +187,31 @@ d <- data.frame(
 d$y <- d$x + d$z + rnorm(n) * (1 + abs(d$x))
 DBI::dbWriteTable(con, "d", d)
 ```
+  ]
 
-The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, a SQL expression that scales the rows of the design. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
+  #calepin.elements.tab("Python")[
+```python
+import duckdb
+con = duckdb.connect()
+m = 10000
+db = pd.DataFrame({
+    "id": np.arange(1, m + 1),
+    "x": rng.normal(size=m),
+    "z": rng.integers(1, 6, m),
+    "f": rng.choice(["a", "b", "c"], m),
+    "w": rng.uniform(0.5, 2, m),
+    "cl": rng.integers(1, 51, m)})
+db["y"] = db["x"] + db["z"] + rng.normal(size=m) * (1 + np.abs(db["x"]))
+_ = con.register("db", db)
+_ = con.execute("CREATE TABLE d AS SELECT * FROM db")
+```
+  ]
+]
 
+The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database. In R, `e * D` scales the rows of the design by that column. A Python design has no row scaling, and a weight must be a column of the table or a SQL expression of its columns, so the residual is written as SQL text, from the coefficients. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 D <- design_matrix(y ~ x + f, con, table = "d")
 bread <- solve(crossprod(D))
@@ -204,9 +228,32 @@ G <- nrow(scores)
 V_cl <- G / (G - 1) * (n - 1) / (n - k) * bread %*% crossprod(scores) %*% bread
 sqrt(cbind(HC1 = diag(V_hc1), CR1 = diag(V_cl)))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+Dr = XtX.design_matrix("y ~ x + f", con, table="d")
+bread_r = np.linalg.inv(Dr.crossprod())
+b_r = bread_r @ (Dr.T @ "y")
+n_r, k_r = Dr.n, Dr.p
+cols = ["1", "x", "(f = 'b')::INT", "(f = 'c')::INT"]      # the columns of the design, in SQL
+e_r = "y - (" + " + ".join(f"({float(b)!r}) * {c}" for b, c in zip(b_r, cols)) + ")"
+
+meat = Dr.crossprod(f"({e_r}) * ({e_r})")
+V_hc1 = n_r / (n_r - k_r) * bread_r @ meat @ bread_r
+
+scores = XtX.design_statistic(Dr, "sum", by="cl", w=e_r).to_numpy()
+G = scores.shape[0]
+V_cl = G / (G - 1) * (n_r - 1) / (n_r - k_r) * bread_r @ scores.T @ scores @ bread_r
+np.sqrt(np.column_stack([np.diag(V_hc1), np.diag(V_cl)]))
+```
+  ]
+]
 
 The same computation on the dense model matrix:
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 l <- lm(y ~ x + f, d)
 X <- model.matrix(l)
@@ -216,9 +263,29 @@ S <- rowsum(e * X, d$cl)
 c(HC1 = all.equal(V_hc1, n / (n - k) * B %*% crossprod(X, e^2 * X) %*% B, check.attributes = FALSE),
   CR1 = all.equal(V_cl, G / (G - 1) * (n - 1) / (n - k) * B %*% crossprod(S) %*% B, check.attributes = FALSE))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+X = np.asarray(XtX.design_matrix("y ~ x + f", db))
+y_db = db["y"].to_numpy()
+e_db = y_db - X @ np.linalg.lstsq(X, y_db, rcond=None)[0]
+B = np.linalg.inv(X.T @ X)
+S = pd.DataFrame(e_db[:, None] * X).groupby(db["cl"].to_numpy()).sum().to_numpy()
+[np.allclose(V_hc1, n_r / (n_r - k_r) * B @ (X.T @ (e_db[:, None] ** 2 * X)) @ B),
+ np.allclose(V_cl, G / (G - 1) * (n_r - 1) / (n_r - k_r) * B @ S.T @ S @ B)]
+```
+  ]
+]
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
 DBI::dbDisconnect(con)
+```
+]
+
+#calepin.chunk(echo: false, results: "hide")[
+```python
+con.close()
 ```
 ]
