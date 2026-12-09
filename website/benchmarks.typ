@@ -10,20 +10,26 @@
 
 #title()
 
-Each benchmark times one step on its own, on data with 200,000 rows, on one thread:
+`model.matrix()` builds the dense model matrix `X`; `design_matrix()` builds the design matrix `D`, which holds the same matrix without forming it. Operations on `D` give the results of the same operations on `X`:
+
+```r
+library(xtx)
+f <- mpg ~ wt + hp + factor(cyl)
+X <- model.matrix(f, mtcars)     # base R: the dense model matrix
+D <- design_matrix(f, mtcars)    # xtx: the design matrix
+
+identical(as.matrix(D), X)
+crossprod(D)
+all.equal(crossprod(D), crossprod(X))
+w <- mtcars$wt
+all.equal(crossprod(D, w), crossprod(X, w))
+all.equal(group_sums(D, mtcars$gear), rowsum(X, mtcars$gear))
+```
+
+The benchmarks time each step on its own, on data with 200,000 rows, on one thread:
 
 - *Building the matrix*: `model.matrix()` against `design_matrix()`, from the formula and the data frame.
-- *Operations on prebuilt matrices*: the dense model matrix `X` and the design matrix `D` are built once, before timing, and each bar times the operation alone. The cost of an operation from the data frame is the building time plus the operation time.
-
-#calepin.setup(fenced-chunks: false)
-```r
-X <- model.matrix(f, d)          # timed on its own (first row of the base R chart)
-D <- design_matrix(f, d)         # timed on its own (first row of the base R chart)
-
-crossprod(X)                     # timed: base R on the dense matrix
-crossprod(D)                     # timed: xtx on the design matrix
-```
-#calepin.setup(fenced-chunks: true)
+- *Operations on prebuilt matrices*: `X` and `D` are built once, before timing, and each bar times the operation alone, such as `crossprod(X)` against `crossprod(D)`. The cost of an operation from the data frame is the building time plus the operation time.
 
 `xtx` is compared with base R, then with #link("https://sebkrantz.github.io/collapse/")[`collapse`].
 
