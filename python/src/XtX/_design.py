@@ -130,6 +130,11 @@ class Design:
             self.index = index
         self._cache: dict[str, Any] = {}
         self._scale: np.ndarray | None = None  # one factor per row, or None for 1
+        # what column() reads: (data, positions in it of the rows the design kept, positions among those of the
+        # rows selected by D[i] or None, context); the data by reference, not copied
+        self._src: tuple | None = None
+        if structure is not None and structure.data is not None and structure.kept is not None:
+            self._src = (structure.data, structure.kept, None, structure.context)
 
     # ------------------------------------------------------------------
     # The structure
@@ -368,6 +373,39 @@ class Design:
         original data)."""
         return design_matrix(self, data, context=context)
 
+    def column(self, expr: str) -> np.ndarray:
+        """An expression of the variables of the data, one value per row of the design (R's ``with(D, expr)``).
+
+        ``expr`` is any Python expression whose names are the columns of the data the design was built from (numpy
+        arrays of the rows the design kept, after ``na_action`` dropped rows), ``np``, the names of the
+        design's ``context``, and ``log`` (natural), ``exp``, ``sqrt`` and ``I`` as in a formula, so that an
+        expression means the same on a remote design.  The result is a float64 vector that lines up with the rows of ``np.asarray(D)``
+        (and of ``D[i]``: the expression is evaluated over the rows ``i``, as R's ``with(D[i, ], expr)``, so an
+        aggregate such as ``x.mean()`` is over those rows), as in ``y - D @ b``.  A bare column name gives that column.  A row scale (``s * D``) is ignored, as R's
+        ``with()`` reads the variables, not the matrix.
+
+        The design keeps a reference to its data (no copy), so the data is not freed while the design lives.
+        A design made from a numeric matrix has no data and raises an error.
+
+        Examples
+        --------
+        >>> import pandas as pd, numpy as np
+        >>> import XtX
+        >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, np.nan, 3.0, 5.0]})
+        >>> D = XtX.design_matrix("y ~ x", d)
+        >>> D.column("y - 2 * x")
+        array([-1., -2., -7.])
+        """
+        if not isinstance(expr, str):
+            raise TypeError("`expr` must be a string: an expression of the variables of the data.")
+        if self._src is None:
+            if self._structure is None and self._dense is not None and self.model_spec is None:
+                raise ValueError("This design has no data (built from a matrix): use the vectors themselves.")
+            raise ValueError("This design has no data to evaluate `expr` on: the rows it kept in the data could "
+                             "not be found (a design with a term that formulaic builds densely).")
+        data, kept, sel, context = self._src
+        return _evaluate_column(expr, data, kept if sel is None else kept[sel], context)
+
     # ------------------------------------------------------------------
     # Rows: selection and scaling (R: `D[i, ]` and `s * D`)
     # ------------------------------------------------------------------
@@ -415,9 +453,14 @@ class Design:
             index = index.take(rows)
         elif index is not None:
             index = None
+        src = base._src
+        if src is not None:
+            src = (src[0], src[1], rows if src[2] is None else src[2][rows], src[3])
         if base._structure is None:
-            return Design(dense=np.asfortranarray(base._dense[rows]), names=base.columns, spec=base.model_spec,
-                          index=index, dtypes=base._dtypes, backend=base._backend)
+            out = Design(dense=np.asfortranarray(base._dense[rows]), names=base.columns, spec=base.model_spec,
+                         index=index, dtypes=base._dtypes, backend=base._backend)
+            out._src = src
+            return out
         S = base._structure
         terms = []
         for t in S.terms:
@@ -428,7 +471,9 @@ class Design:
                 else:
                     comps.append(replace(c, values=np.asfortranarray(c.values[rows])))
             terms.append(replace(t, components=comps))
-        return Design(structure=replace(S, terms=terms, n=len(rows), index=index))
+        out = Design(structure=replace(S, terms=terms, n=len(rows), index=index))
+        out._src = src
+        return out
 
     def _scaled(self, s: Any) -> "Design":
         a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s)
@@ -506,6 +551,62 @@ class Transposed:
 # ----------------------------------------------------------------------
 # Public functions
 # ----------------------------------------------------------------------
+
+
+class _Variables(dict):
+    """The data's columns for ``eval``, read on first use (and only the ones the expression names), on the rows
+    `kept`."""
+
+    def __init__(self, data: Any, kept: np.ndarray):
+        super().__init__()
+        self._data, self._kept = data, kept
+
+    def __missing__(self, name: str) -> Any:
+        try:
+            v = _data_column(self._data, name)
+        except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+            raise KeyError(name) from None
+        v = v[self._kept]
+        self[name] = v
+        return v
+
+
+def _data_column(data: Any, name: str) -> np.ndarray:
+    """A column of the data as a numpy array (pandas, polars through narwhals, or a dict of arrays)."""
+    if isinstance(data, pd.DataFrame):
+        s = data[name]
+        if isinstance(s, pd.DataFrame):
+            raise KeyError(name)
+        if getattr(s.dtype, "numpy_dtype", None) is not None and s.dtype.kind in "biuf":  # (nullable: NaN)
+            return s.to_numpy(dtype=np.float64, na_value=np.nan)
+        return s.to_numpy()
+    if isinstance(data, dict):
+        return np.asarray(data[name])
+    import narwhals as nw
+
+    return nw.from_native(data, eager_only=True).get_column(name).to_numpy()
+
+
+def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | None) -> np.ndarray:
+    # (the functions of the formula language that the remote translation also reads: log is the natural log)
+    scope = {"log": np.log, "exp": np.exp, "sqrt": np.sqrt, "I": lambda x: x}
+    scope.update(context or {})
+    scope["np"] = np
+    vars_ = _Variables(data, kept)
+    try:
+        res = eval(expr, scope, vars_)
+    except NameError as e:
+        raise ValueError(f"`{expr}`: {e} (the variables of the data, `np` and the design's context are the "
+                         "names an expression can use).") from None
+    if isinstance(res, (pd.Series, pd.Index)):
+        res = res.to_numpy()
+    res = np.asarray(res)
+    n = len(kept)
+    if res.dtype.kind not in "biuf":
+        raise TypeError(f"`{expr}` is not numeric (its values are {res.dtype}): `column()` returns a float64 vector.")
+    if res.shape != (n,):
+        raise ValueError(f"`{expr}` must give one value per row ({n} rows), not an array of shape {res.shape}.")
+    return res.astype(np.float64)
 
 
 def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
@@ -611,9 +712,14 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     mm = model_matrix(F.rhs_formula(formula), data, context=context, **spec_overrides)
     if hasattr(mm, "rhs"):
         mm = mm.rhs
-    return Design(dense=np.asfortranarray(mm.to_numpy(dtype=np.float64)), names=list(mm.columns),
-                  spec=mm.model_spec, index=getattr(mm, "index", None),
-                  dtypes=_frame_dtypes(mm.__wrapped__), backend=F.narwhals_backend(data))
+    D = Design(dense=np.asfortranarray(mm.to_numpy(dtype=np.float64)), names=list(mm.columns),
+               spec=mm.model_spec, index=getattr(mm, "index", None),
+               dtypes=_frame_dtypes(mm.__wrapped__), backend=F.narwhals_backend(data))
+    # the rows formulaic kept, for D.column()
+    kept = F.kept_rows(formula, data, context, **spec_overrides)
+    if kept is not None and len(kept) == D.n:
+        D._src = (data, kept, None, context)
+    return D
 
 
 def _frame_dtypes(m: Any) -> list[np.dtype] | None:

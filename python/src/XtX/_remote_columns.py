@@ -443,16 +443,26 @@ _NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "
 
 
 def design_column(D: Any, column: str) -> RemoteColumn:
-    """A column of the remote data of the design, as a double (numeric and boolean columns), or a SQL expression
-    over its columns (a string that is not a column name), as SQL computes it.  Over the rows of the design (its
-    filter)."""
+    """A column of the remote data of the design, as a double (numeric and boolean columns), or an expression of its
+    columns, over the rows of the design (its filter).
+
+    A string that is not a column name goes first through the translator that formula terms use (numeric columns,
+    ``+ - * / **``, ``log`` (the natural log, R's at zero and below), ``exp``, ``sqrt``, ``abs``, ``np.<fn>``,
+    ``I()`` and numbers: R's ``with(D, expr)``).  Only a string the translator cannot translate is used as SQL
+    text, as SQL computes it (there ``log()`` is DuckDB's, base 10)."""
+    from ._remote import _Translator
+
     if not isinstance(column, str):
-        raise TypeError("`column` must be a column of the table, or a SQL expression of its columns (a string).")
+        raise TypeError("`column` must be a column of the table, or an expression of its columns (a string).")
     if column in D._types:
         if D._types[column].split("(")[0] not in _NUMERIC:
             raise ValueError(f"column `{column}` is not numeric ({D._types[column]}).")
         return RemoteColumn(D, ["CAST(s.%s AS DOUBLE)" % _quote(D._kw, [column])[0]], (), vec=True, label=[column])
-    return RemoteColumn(D, [column], (), vec=True)
+    try:
+        sql = _Translator(D._types, D._kw)(column)
+    except NotImplementedError:  # (includes _Untranslatable: no translation, so SQL text)
+        return RemoteColumn(D, [column], (), vec=True)
+    return RemoteColumn(D, [sql], (), vec=True)
 
 
 def row_sums(D: Any, mean: bool = False) -> RemoteColumn:
