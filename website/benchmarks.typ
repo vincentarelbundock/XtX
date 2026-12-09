@@ -28,7 +28,9 @@ fs <- y ~ x + f1 * f2     # the formula of the sparse matrix, with 1,001 columns
 Most of them time one step on its own:
 
 - *Building the matrix*: `model.matrix()` against `design_matrix()`, from the formula and the data frame.
-- *Operations on prebuilt matrices*: the dense model matrix `X` and the design matrix `D` are built once, before timing, and each bar times the operation alone. The cost of an operation from the data frame is the building time plus the operation time.
+- *Operations on prebuilt matrices*: the dense model matrix `X` and the design matrix `D` are built before timing, and each bar times the operation alone. The cost of an operation from the data frame is the building time plus the operation time.
+
+The first operation on a new design scans its variables, once, and keeps what it learns in the design; later operations on the same design skip the scan. Base R and `collapse` keep nothing between calls. So each `xtx` bar times the first call on a freshly built design, which is what one operation from the data costs, and its label gives the time of a repeated call on the same design in parentheses, which is what each further operation costs, as in iterative algorithms.
 
 #calepin.setup(fenced-chunks: false)
 ```r
@@ -52,17 +54,23 @@ ops <- c(construction = "model.matrix()", matmul = "%*%", crossprod_w = "crosspr
          crossprod = "crossprod(D)", colsums = 'design_statistic(w * D, "sum", by = g)', quadratic = "quadratic_diagonal()")
 fac <- do.call(rbind, lapply(names(ops), function(f) {
     r <- read.csv(file.path("benchmarks", "results", paste0(f, ".csv")), colClasses = "character")
-    data.frame(model = models[1], operation = ops[[f]], ms = ms(r$median),
+    # xtx: the first call on a fresh design, and its repeated time (none
+    # for building the matrix)
+    repeated <- if (is.null(r$repeated)) NA else ms(r$repeated)
+    data.frame(model = models[1], operation = ops[[f]], ms = ms(r$median), repeated = repeated,
                package = c("Base R, dense matrix", "xtx, design matrix"))
 }))
 num <- read.csv(file.path("benchmarks", "results", "numeric.csv"))
 num$model <- models[2]
+num$repeated <- num$repeated_ms
 # column means, both models (colmeans.R), placed after crossprod(D, w)
 cm <- read.csv(file.path("benchmarks", "results", "colmeans.csv"))
+cm$repeated <- cm$repeated_ms
 base_res <- rbind(fac, num[names(fac)], cm[names(fac)])
 base_ops <- c(ops[1:3], "colMeans(D)", ops[4:6])
 base_res <- base_res[order(match(base_res$operation, base_ops)), ]
 col_res <- read.csv(file.path("benchmarks", "results", "collapse.csv"))
+col_res$repeated <- col_res$repeated_ms
 # y-axis labels: the two commands of each row, the other package's, then xtx's
 base_cmd <- c(
     "model.matrix()" = "X <- model.matrix(f, d)\nD <- design_matrix(f, d)",
@@ -82,7 +90,7 @@ fmt <- bench_fmt
 # the label of each operation
 time_chart <- function(res, other, colour, labels, commands) {
     stopifnot(res$operation %in% names(commands))
-    res$label <- fmt(res$ms)
+    res$label <- bench_time_label(res$ms, res$repeated)
     res$operation <- factor(res$operation, rev(unique(res$operation)))
     res$model <- factor(res$model, models)
     res$package <- factor(res$package, c("xtx, design matrix", other))
@@ -90,7 +98,7 @@ time_chart <- function(res, other, colour, labels, commands) {
         geom_col(position = position_dodge(width = 0.75), width = 0.7) +
         geom_text(aes(label = label), position = position_dodge(width = 0.75), hjust = -0.12, size = 3.4, colour = "grey30") +
         facet_wrap(~ model, scales = "free_x") +
-        scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
+        scale_x_continuous(expand = expansion(mult = c(0, 0.85)), labels = scales::label_comma()) +
         scale_y_discrete(labels = commands) +
         scale_fill_manual(values = setNames(c(bench_colours[["xtx"]], colour), c("xtx, design matrix", other)),
                           breaks = c(other, "xtx, design matrix"), labels = labels) +
@@ -108,7 +116,7 @@ time_chart <- function(res, other, colour, labels, commands) {
 
 = Base R
 
-The first row times building the matrix; the other rows time each operation on the prebuilt matrices. Each panel has its own scale. Shorter bars are better.
+The first row times building the matrix; the other rows time each operation on the prebuilt matrices, for `xtx` its first call on a new design, with the time of a repeated call in parentheses. Each panel has its own scale. Shorter bars are better.
 
 #calepin.chunk(
   echo: false,
@@ -124,7 +132,9 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 ```
 ]
 
-On the model with factors, `xtx` is faster at every step, by a factor of about 4 to build the matrix and of 10 to 40 on the operations, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: `xtx` builds its matrix faster, since it does not form the dense matrix, is faster on column means and grouped sums, somewhat faster on `quadratic_diagonal()`, and about as fast on `crossprod()`. On `%*%` and `crossprod(D, w)`, most of the difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once. The products themselves run at about the speed of the BLAS used here, R's reference BLAS on one thread; an optimized BLAS would be faster. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
+On the model with factors, `xtx` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 6 to 40 on the first call of an operation, more on repeated calls. Creating the design takes about a quarter of the time of `model.matrix()`, but the design does not hold the dense matrix: building that matrix, with `as.matrix()`, takes about as long as `model.matrix()` (see #link("#threads")[Threads]).
+
+On the numeric model there are no zeros to skip, and the first call pays for the scan of 118 numeric variables. `xtx` is then about 3 times slower than base R on `%*%` and `crossprod(D, w)`, somewhat slower on `crossprod()`, about as fast on column means, somewhat faster on `quadratic_diagonal()` and faster on grouped sums. On repeated calls it is faster than base R on every operation, only slightly on `crossprod()`. Part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once, on its first use. Products of dense blocks, in base R and in `xtx`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
 
 = collapse
 
@@ -132,7 +142,7 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
 `collapse` runs on `X`, a dense matrix that must first be built with a call like `model.matrix()`; the times below leave that step out. `xtx` runs on the design `D` and never needs to materialize the dense matrix, which can save a lot of time and memory: see the `model.matrix()` row of the chart above.
 ]
 
-#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights. `collapse` runs with `na.rm = FALSE`: a design has no missing values to skip, and the default, `na.rm = TRUE`, checks every value, which makes its weighted sums about three times slower.
+#link("https://sebkrantz.github.io/collapse/")[`collapse`] computes column and grouped statistics quickly in C, on a dense matrix. The chart times four of them on the prebuilt matrices, with 1,000 groups and random weights; for `xtx`, the first call on a new design, with the time of a repeated call in parentheses. `collapse` runs with `na.rm = FALSE`: a design has no missing values to skip, and the default, `na.rm = TRUE`, checks every value, which makes its weighted sums about three times slower.
 
 #calepin.chunk(
   echo: false,
@@ -140,7 +150,7 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
   fig-width: "100%",
   fig-device-width: 11,
   fig-device-height: 4.5,
-  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is several times faster, and the numeric model, where collapse is somewhat faster.",
+  fig-alt-text: "Bar charts of the median time of column means, weighted column sums, grouped means and grouped weighted sums, computed by collapse on the prebuilt dense matrix and by xtx on the prebuilt design matrix, for the model with factors, where xtx is faster, and the numeric model, where collapse is faster.",
 )[
 ```r
 time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
@@ -148,7 +158,7 @@ time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
 ```
 ]
 
-`xtx` is several times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip and both read every value: `collapse` is faster on all four statistics, by about 15 to 35 percent.
+`xtx` is about 2 to 3.5 times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: on the first call, which scans the variables, `collapse` is about 4 to 6.5 times faster; on repeated calls the two are about as fast, within about 10 percent either way.
 
 = Whole tasks
 
@@ -224,7 +234,7 @@ The whole tasks ran on this one:
 
 = Code
 
-Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,000 rows, the model with factors (`fo`), its prebuilt dense and design matrices (`X`, `DX`), and the checks for exact (`same()`) and approximate (`close()`) results. Everything runs on one thread, `xtx` and the BLAS. `setup.R` also sets `options(xtx.skip_na_copy = FALSE, xtx.dedup = FALSE)`, so that `xtx` builds the model frame exactly as `model.matrix()` does and computes every row. `run.R` saves the time and the memory allocated of each benchmark (`bench::mark()`'s `median` and `mem_alloc`, the memory allocated by R, which needs an R build with `capabilities("profmem")`) in CSV files that the charts above read (the charts show the time). `make bench` runs them all; the scripts are read from #link("https://github.com/vincentarelbundock/xtx/tree/main/website/benchmarks")[`website/benchmarks`] when the site is built.
+Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,000 rows, the model with factors (`fo`), its prebuilt dense and design matrices (`X`, `DX`), and the checks for exact (`same()`) and approximate (`close()`) results. Everything runs on one thread, `xtx` and the BLAS. `setup.R` also sets `options(xtx.skip_na_copy = FALSE, xtx.dedup = FALSE)`, so that `xtx` builds the model frame exactly as `model.matrix()` does and computes every row, and defines `first_call()`, which times an operation on a freshly built design (its first call) and then again on the same design (a repeated call). `run.R` saves the time and the memory allocated of each benchmark (`bench::mark()`'s `median` and `mem_alloc`, the memory allocated by R, which needs an R build with `capabilities("profmem")`) in CSV files that the charts above read (the charts show the time). `make bench` runs them all; the scripts are read from #link("https://github.com/vincentarelbundock/xtx/tree/main/website/benchmarks")[`website/benchmarks`] when the site is built.
 
 `setup.R`:
 

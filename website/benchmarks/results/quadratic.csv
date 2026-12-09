@@ -1,3 +1,3 @@
-"expression","min","median","mem_alloc"
-"rowSums((X %*% V) * X)","271.64ms","284.3ms","NA"
-"quadratic_diagonal(DX, V)","  6.51ms","  6.8ms","NA"
+"expression","min","median","repeated","mem_alloc"
+"rowSums((X %*% V) * X)","274.3ms","281.04ms","","NA"
+"quadratic_diagonal(DX, V)","  7.47ms","6.93ms","6.51ms","NA"

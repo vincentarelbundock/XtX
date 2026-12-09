@@ -6,8 +6,10 @@ fast_leverage <- function(D, XtXi) {
     quadratic_diagonal(D, XtXi)
 }
 
-bench::mark(
+res <- bench::mark(
     hatvalues(fit_big),
     base_leverage(X, XtXi),
     fast_leverage(DX, XtXi),
     iterations = iters(5), check = close)
+# xtx: the first call on a fresh design, and the repeated time (setup.R)
+with_first(res, first_call(function(D) fast_leverage(D, XtXi), iterations = 5), row = 3L)
