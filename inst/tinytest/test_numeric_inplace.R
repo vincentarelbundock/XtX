@@ -1,6 +1,6 @@
 # Column-wise paths of the structured kernels: X'Y (crossprod(D, Y),
-# colSums(), colMeans()) sums the intercept and each single numeric
-# variable in place, and the grouped sums (group_sums(), group_means())
+# colSums(), colMeans()) and X B (%*%) use the intercept and each single
+# numeric variable in place, and the grouped sums (group_sums(), group_means())
 # sum each single numeric variable column by column. Designs that mix
 # these terms with factors, interactions, matrix-valued variables and
 # transformations, with and without weights and an intercept, against
@@ -44,6 +44,10 @@ for (fo in formulas) {
     expect_true(close(colSums(w * D), colSums(w * X)), info = paste(lab, "weighted colSums"))
     expect_true(close(crossprod(D, Y), crossprod(X, Y)), info = paste(lab, "X'Y"))
     expect_true(close(crossprod(D, d$y), crossprod(X, d$y)), info = paste(lab, "X'y"))
+    # X B, one and two columns
+    b <- seq_len(ncol(X)) / ncol(X) - 0.5
+    expect_true(close(D %*% b, X %*% b), info = paste(lab, "X b"))
+    expect_true(close(D %*% cbind(b, rev(b)), X %*% cbind(b, rev(b))), info = paste(lab, "X B"))
     # grouped sums against the dense matrix
     expect_true(close(group_sums(D, d$g), rowsum(X, d$g)), info = paste(lab, "group_sums"))
     expect_true(close(group_sums(w * D, d$g), rowsum(w * X, d$g)), info = paste(lab, "weighted group_sums"))
@@ -77,6 +81,7 @@ if (.Call(xtx:::C_xtx_omp_max_threads) > 1L) {
     run <- function() {
         D <- design_matrix(~ x1 + x2 + z + f, dd)
         list(colSums(D), colSums(ww * D), crossprod(D, cbind(dd$x1, dd$z)),
+             D %*% seq_len(ncol(D)), D %*% cbind(1, seq_len(ncol(D))),
              group_sums(ww * D, dd$g), group_means(D, dd$g))
     }
     design_threads(1)
