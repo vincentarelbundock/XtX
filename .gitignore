@@ -82,3 +82,11 @@ vignettes/*.pdf
 
 # local library
 /.rlib/
+
+# python
+/python/build/
+/python/dist/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/

@@ -1,0 +1,28 @@
+[build-system]
+build-backend = "mesonpy"
+requires = ["meson-python>=0.15", "numpy>=2.0"]
+
+[project]
+name = "xtx"
+version = "0.0.1"
+description = "Exact and fast model matrices: products with the design without forming it"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+authors = [{ name = "Vincent Arel-Bundock" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.25", "scipy>=1.11", "pandas>=2.0", "formulaic>=1.1,<2"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.urls]
+Homepage = "https://vincentarelbundock.github.io/xtx"
+Source = "https://github.com/vincentarelbundock/xtx"
+
+[dependency-groups]
+test = ["pytest>=8", "polars>=1.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

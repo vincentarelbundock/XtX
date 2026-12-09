@@ -1,0 +1,60 @@
+# xtx for Python
+
+`xtx` builds model matrices from formulas that are identical, bit for bit, to those returned by [formulaic](https://matthewwardrop.github.io/formulaic/)'s `model_matrix()`. Its main benefit comes when the dense model matrix is only an intermediate input to something else: least squares needs `X'X` and `X'y`, predictions multiply it by coefficients, their standard errors need a quadratic form, and robust variances need sums of its rows by group. `xtx` computes these results directly from the factor codes and numeric columns, without forming the dense matrix, often an order of magnitude faster.
+
+The kernels are the C core of the [R package of the same name](https://vincentarelbundock.github.io/xtx), shared by both: the same work splitting, so the same results for a given number of threads.
+
+## Installation
+
+```bash
+pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
+```
+
+## Example
+
+```python
+import numpy as np
+import pandas as pd
+import xtx
+from formulaic import model_matrix
+
+d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
+D = xtx.design_matrix("~ x + group", d)
+beta = np.array([10.0, 2.0, -1.0])
+D @ beta
+
+new = pd.DataFrame({"x": [4.0, 5.0], "group": "a"})
+D.with_data(new) @ beta
+
+np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
+```
+
+## What it computes without the matrix
+
+| Expression | Result |
+| --- | --- |
+| `D @ B` | `X B` (a vector of coefficients or a matrix) |
+| `D.T @ Y` | `X'Y` |
+| `D.crossprod(w)` | `X' diag(w) X` |
+| `D.sum()`, `D.mean()` | column sums and means (optionally weighted) |
+| `xtx.quadratic_diagonal(D, V)` | `diag(X V X')`, the variance of predictions |
+| `xtx.design_moments(D, z, w)` | `X'WX`, `X'Wz`, `z'Wz` and the total sum of squares, in one pass |
+| `xtx.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
+| `xtx.design_finite(D)` | are all entries finite? |
+
+`np.asarray(D)` forms the dense matrix, and `D.to_pandas()` names its columns as formulaic does. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `xtx.threads(n)` sets the number of threads.
+
+## Promises
+
+1. **Exact.** `np.asarray(D)` is identical, bit for bit, to `formulaic.model_matrix(formula, data).rhs`, with the same column names, for pandas and polars data, any contrasts, and stateful transforms such as `poly()`, `center()` and `bs()`.
+2. **New data.** `D.with_data(new)` uses the levels, contrasts and transform state of the original data.
+3. **Algebra.** Products computed without the dense matrix agree with numpy on the dense matrix up to floating point rounding, and are identical for any number of threads.
+
+## Development
+
+The C core lives in `c/` at the root of the repository; `python/src/xtx/core` is a copy made by `make sync` there.
+
+```bash
+pip install --no-build-isolation -e python   # needs meson-python, numpy
+pytest python/tests
+```

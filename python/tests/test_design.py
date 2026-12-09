@@ -1,0 +1,258 @@
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+from formulaic import model_matrix
+
+import xtx
+
+FORMULAS = [
+    "y ~ x + z",
+    "y ~ g + x",
+    "y ~ g * h + x",
+    "y ~ g:x + h * z",
+    "y ~ 0 + g + h",
+    "y ~ g:h",
+    "y ~ 0 + g:h",
+    "y ~ x:z:u",
+    "y ~ g:x:z",
+    "y ~ x:g:z + h",
+    "y ~ C(g, contr.sum) * x",
+    "y ~ C(h, contr.helmert):z + g",
+    "y ~ C(g, contr.poly):x:u",
+    "y ~ poly(x, 3) + g",
+    "y ~ poly(x, 2):g",
+    "y ~ np.log(z) * h",
+    "y ~ center(x) + scale(z):g",
+    "y ~ b * x",
+    "y ~ C(k) + x",
+    "y ~ bs(z, df=4):h",
+    "y ~ g * h * x",
+    "y ~ (g + h + x)**2",
+    "y ~ x + I(x**2):g",
+    "y ~ 1",
+    "y ~ 0 + x",
+]
+
+
+@pytest.fixture(scope="module")
+def data():
+    rng = np.random.default_rng(1)
+    n = 6000
+    return pd.DataFrame(
+        dict(
+            y=rng.normal(size=n),
+            x=rng.normal(size=n) * 3,
+            z=rng.uniform(size=n),
+            u=rng.normal(size=n),
+            g=pd.Categorical(rng.choice(list("abcde"), n)),
+            h=rng.choice(list("XYZ"), n),
+            k=rng.choice([1, 2, 3, 4], n),
+            b=rng.choice([True, False], n),
+            w=rng.uniform(size=n),
+        )
+    )
+
+
+def same_bits(a, b):
+    a = np.ascontiguousarray(a, dtype=np.float64)
+    b = np.ascontiguousarray(b, dtype=np.float64)
+    return a.shape == b.shape and np.array_equal(a.view(np.int64), b.view(np.int64))
+
+
+def close(a, b, tol=1e-12):
+    a, b = np.asarray(a), np.asarray(b)
+    return a.shape == b.shape and np.max(np.abs(a - b), initial=0) <= tol * max(1.0, np.max(np.abs(b), initial=0))
+
+
+@pytest.mark.parametrize("formula", FORMULAS)
+def test_matrix_identical_to_formulaic(data, formula):
+    D = xtx.design_matrix(formula, data)
+    mm = model_matrix(formula, data).rhs
+    assert D.columns == list(mm.columns)
+    assert same_bits(np.asarray(D), mm.to_numpy(dtype=np.float64))
+    assert D._structure is not None
+
+
+@pytest.mark.parametrize("formula", FORMULAS)
+def test_products_match_dense(data, formula):
+    D = xtx.design_matrix(formula, data)
+    X = np.asarray(D)
+    p = D.p
+    rng = np.random.default_rng(2)
+    B = rng.normal(size=(p, 3))
+    V = rng.normal(size=(p, p))
+    V = V @ V.T
+    w = data.w.to_numpy()
+    y = data.y.to_numpy()
+    assert D.structured
+    assert close(D.crossprod(), X.T @ X)
+    assert close(D.crossprod(w), X.T @ (X * w[:, None]))
+    assert close(D.T @ y, X.T @ y)
+    assert close(D.T @ np.c_[y, w], X.T @ np.c_[y, w])
+    assert close(D @ B, X @ B)
+    assert close(D @ B[:, 0], X @ B[:, 0])
+    assert close(D.sum(), X.sum(axis=0))
+    assert close(D.sum(weights=w), w @ X)
+    assert close(D.mean(), X.mean(axis=0))
+    assert close(D.sum(axis=1), X.sum(axis=1))
+    assert close(y @ D, y @ X)
+    assert close(xtx.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
+    groups = pd.DataFrame(X).groupby(data.h.to_numpy()).sum()
+    assert close(xtx.design_statistic(D, by=data.h).to_numpy(), groups.to_numpy())
+    m = xtx.design_moments(D, y, w)
+    assert close(m["xtx"], X.T @ (X * w[:, None]))
+    assert close(m["xty"], X.T @ (w * y))
+    assert close(m["yty"], np.sum(w * y * y))
+    zbar = np.sum(w * y) / np.sum(w)
+    assert close(m["tss"], np.sum(w * (y - zbar) ** 2))
+
+
+def test_threads_give_identical_results(data):
+    D = xtx.design_matrix("y ~ g * h * x + poly(z, 2)", data)
+    V = np.eye(D.p)
+    old = xtx.threads()
+    try:
+        xtx.threads(1)
+        a = (D.crossprod(), D.T @ data.y.to_numpy(), xtx.quadratic_diagonal(D, V))
+        xtx.threads(4)
+        b = (D.crossprod(), D.T @ data.y.to_numpy(), xtx.quadratic_diagonal(D, V))
+    finally:
+        xtx.threads(old)
+    for u, v in zip(a, b):
+        assert same_bits(u, v)
+
+
+def test_new_data_uses_training_state(data):
+    f = "y ~ poly(x, 2) * g + center(z):h"
+    D = xtx.design_matrix(f, data)
+    mm = model_matrix(f, data).rhs
+    new = data.iloc[:80]
+    new = new[new.g != "a"]
+    D2 = D.with_data(new)
+    assert same_bits(np.asarray(D2), mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
+    assert D2.columns == D.columns
+    D3 = xtx.design_matrix(D, new)
+    assert same_bits(np.asarray(D3), np.asarray(D2))
+
+
+def test_unseen_levels_are_zero_rows(data):
+    f = "y ~ g * x + C(h, contr.sum):z"
+    D = xtx.design_matrix(f, data)
+    mm = model_matrix(f, data).rhs
+    new = data.iloc[:30].copy()
+    new["h"] = new["h"].astype(object)
+    new["g"] = new["g"].astype(object)
+    new.loc[new.index[0], "g"] = "zzz"
+    new.loc[new.index[2], "h"] = "Q"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        D2 = D.with_data(new)
+        X2 = mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64)
+    assert same_bits(np.asarray(D2), X2)
+    assert close(D2.crossprod(), X2.T @ X2)
+
+
+def test_missing_values_dropped_like_formulaic(data):
+    d = data.copy()
+    d.loc[5, "x"] = np.nan
+    d["h"] = d["h"].astype(object)
+    d.loc[9, "h"] = None
+    D = xtx.design_matrix("y ~ h * x", d)
+    mm = model_matrix("y ~ h * x", d).rhs
+    assert D.shape == mm.shape
+    assert list(D.index) == list(mm.index)
+    assert same_bits(np.asarray(D), mm.to_numpy(dtype=np.float64))
+
+
+def test_non_finite_values_take_the_dense_path(data):
+    d = data.copy()
+    d.loc[3, "x"] = np.inf
+    d.loc[4, "z"] = np.nan
+    D = xtx.design_matrix("y ~ g * x + z", d, na_action="ignore")
+    X = np.asarray(D)
+    assert not D.structured
+    assert not xtx.design_finite(D)
+    with np.errstate(all="ignore"):
+        G = X.T @ X
+        assert np.array_equal(D.crossprod(), G, equal_nan=True)
+        b = np.ones(D.p)
+        assert np.array_equal(D @ b, X @ b, equal_nan=True)
+
+
+def test_design_finite(data):
+    assert xtx.design_finite(xtx.design_matrix("y ~ g * x", data))
+    d = data.copy()
+    d.loc[0, "x"] = 1e200
+    D = xtx.design_matrix("y ~ x:z:u", d)
+    assert xtx.design_finite(D) == bool(np.all(np.isfinite(np.asarray(D))))
+
+
+def test_statistics(data):
+    D = xtx.design_matrix("y ~ g + x", data)
+    X = np.asarray(D)
+    w = data.w.to_numpy()
+    s = xtx.design_statistic(D)
+    assert list(s.index) == D.columns
+    assert close(s.to_numpy(), X.sum(axis=0))
+    m = xtx.design_statistic(D, "mean", w=w)
+    assert close(m.to_numpy(), (w @ X) / w.sum())
+    by = xtx.design_statistic(D, "mean", by=data.g, w=w)
+    sw = pd.Series(w).groupby(data.g.to_numpy(), observed=True).sum().to_numpy()
+    exp = pd.DataFrame(X * w[:, None]).groupby(data.g.to_numpy(), observed=True).sum().to_numpy() / sw[:, None]
+    assert close(by.to_numpy(), exp)
+    assert list(by.index) == ["a", "b", "c", "d", "e"]
+    with pytest.raises(ValueError):
+        xtx.design_statistic(D, "median")
+
+
+def test_dense_input():
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(500, 4))
+    D = xtx.design_matrix(X)
+    assert not D.structured
+    assert close(D.crossprod(), X.T @ X)
+    assert close(D @ np.ones(4), X.sum(axis=1))
+    assert close(xtx.quadratic_diagonal(D, np.eye(4)), np.sum(X * X, axis=1))
+    assert close(xtx.quadratic_diagonal(X, np.eye(4)), np.sum(X * X, axis=1))
+
+
+def test_polars(data):
+    pl = pytest.importorskip("polars")
+    pytest.importorskip("pyarrow")
+    d = pl.from_pandas(data.assign(g=data.g.astype(str)))
+    f = "y ~ g * x + h"
+    D = xtx.design_matrix(f, d)
+    mm = model_matrix(f, d).rhs
+    assert D.columns == list(mm.columns)
+    assert same_bits(np.asarray(D), np.asarray(mm.to_numpy(), dtype=np.float64))
+    assert D.structured
+
+
+def test_to_pandas_and_repr(data):
+    D = xtx.design_matrix("y ~ g + x", data)
+    df = D.to_pandas()
+    assert list(df.columns) == D.columns
+    assert df.index.equals(data.index)
+    assert "Design" in repr(D)
+    assert D.T.shape == (D.p, D.n)
+
+
+def test_errors(data):
+    D = xtx.design_matrix("y ~ g + x", data)
+    with pytest.raises(ValueError):
+        D @ np.ones(D.p + 1)
+    with pytest.raises(ValueError):
+        D.T @ np.ones(D.n + 1)
+    with pytest.raises(ValueError):
+        xtx.quadratic_diagonal(D, np.eye(D.p + 1))
+    with pytest.raises(ValueError):
+        xtx.threads(-1)
+
+
+def test_core_errors_raise():
+    from xtx import _core
+
+    with pytest.raises(RuntimeError, match="invalid selected coefficient"):
+        _core.selection_mode(np.ones(4), 2, np.array([5, 0], dtype=np.int32), np.ones(2))

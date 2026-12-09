@@ -180,6 +180,9 @@ typedef struct {
     const double *num[SMAXC];
     int nvar[SMAXC];     /* index of each numeric's variable */
     int nnc[SMAXC], nstride[SMAXC];
+    /* the components in the order they were added (the formula's): kind
+       (0 factor, 1 numeric) and index among the factors or numerics */
+    int ckind[SMAXC], cidx[SMAXC];
 } sterm;
 
 typedef struct {
@@ -282,10 +285,11 @@ int xtx_core_selection(const double *A, int l, int k, int *col, double *val);
 void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int *col,
 			     const double *val, double *o);
 
-/* The dense model matrix X (n x p, column-major, zeroed by the caller is
-   not needed): X[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k],
-   the products taken first numeric first, then the contrast entries first
-   factor first. */
+/* The dense model matrix X (n x p, column-major; every entry is written):
+   X[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k], each entry
+   the product of its components' values (numeric values and contrast
+   entries) taken in the order the components were added, from the first:
+   ((v_1 v_2) v_3) ..., as a model matrix multiplies its columns. */
 void xtx_core_fill(const sctx *S, int nthreads, double *X);
 
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing

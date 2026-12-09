@@ -77,6 +77,8 @@ void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logic
     double L, kc, ns, stride;
     term_sizes(T, &L, &kc, &ns, &stride);
     int c = T->nf++;
+    T->ckind[T->nf + T->nn - 1] = 0;
+    T->cidx[T->nf + T->nn - 1] = c;
     T->code[c] = code;
     T->fvar[c] = var;
     T->fsel[c] = sel;
@@ -96,6 +98,8 @@ void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc)
     double L, kc, ns, stride;
     term_sizes(T, &L, &kc, &ns, &stride);
     int c = T->nn++;
+    T->ckind[T->nf + T->nn - 1] = 1;
+    T->cidx[T->nf + T->nn - 1] = c;
     T->num[c] = x;
     T->nvar[c] = var;
     T->nnc[c] = nnc;
@@ -1655,10 +1659,9 @@ void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, cons
 }
 
 /* The dense model matrix, block of rows by block of rows: column
-   off_t + colmap_t[u, k] of row i is N_t(i)[u] * C_t[F_t(i), k], with
-   C_t[F, k] the product of the factors' contrast entries, first factor
-   first.  The numeric products are those of the other kernels
-   (numeric_products(): first numeric first). */
+   off_t + colmap_t[u, k] of row i is the product of the term's components'
+   values for (u, k) -- the numeric columns' values and the factors'
+   contrast entries -- taken in the order the components were added. */
 void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 {
     xtx_len n = S->n, nblocks = xtx_block_count(n, BLOCK);
@@ -1670,45 +1673,44 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 	cmap[t] = (int *) xtx_alloc((size_t) T->ns * (T->kc > 0 ? T->kc : 1), sizeof(int));
 	xtx_core_colmap(T, cmap[t]);
     }
-    int **Fb = (int **) xtx_alloc((size_t) nthreads * nta, sizeof(int *));
-    double **Nb = (double **) xtx_alloc((size_t) nthreads * nta, sizeof(double *));
-    for (int h = 0; h < nthreads; h++)
-	for (int t = 0; t < S->nt; t++) {
-	    Fb[h * nta + t] = (int *) xtx_alloc(BLOCK, sizeof(int));
-	    Nb[h * nta + t] = (double *) xtx_alloc((size_t) BLOCK * S->t[t].ns, sizeof(double));
-	}
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
     for (xtx_len b = 0; b < nblocks; b++) {
-	int th = 0;
-#ifdef _OPENMP
-	th = omp_get_thread_num();
-#endif
 	xtx_len i0 = b * BLOCK;
 	int nb = (int) (n - i0 < BLOCK ? n - i0 : BLOCK);
 	for (int t = 0; t < S->nt; t++) {
 	    const sterm *T = &S->t[t];
-	    int *F = Fb[th * nta + t];
-	    double *N = Nb[th * nta + t];
-	    term_block(T, n, i0, nb, F, N);
 	    const int *m = cmap[t];
+	    int nc = T->nf + T->nn;
 	    for (int k = 0; k < T->kc; k++) {
-		/* the contrast entry of each factor for combined column k */
+		/* the column of each factor's contrast for combined column k */
 		int rem = k, fk[SMAXC];
 		for (int f = 0; f < T->nf; f++) { fk[f] = rem % T->fnc[f]; rem /= T->fnc[f]; }
 		for (int u = 0; u < T->ns; u++) {
+		    /* the column of each numeric variable for numeric product u */
+		    int remu = u, nu[SMAXC];
+		    for (int q = 0; q < T->nn; q++) { nu[q] = remu % T->nnc[q]; remu /= T->nnc[q]; }
 		    double *col = X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0;
-		    const double *Nu = N + (size_t) u * BLOCK;
-		    if (T->nf == 0) {
-			memcpy(col, Nu, sizeof(double) * nb);
+		    if (nc == 0) {
+			for (int r = 0; r < nb; r++) col[r] = 1.0;
 			continue;
 		    }
 		    for (int r = 0; r < nb; r++) {
-			double v = Nu[r];
-			for (int f = 0; f < T->nf; f++) {
-			    int a = T->code[f][i0 + r] + T->adj[f] - 1;
-			    v *= T->cm[f][a + (xtx_len) T->nrc[f] * fk[f]];
+			xtx_len i = i0 + r;
+			double v = 0.0;
+			for (int c = 0; c < nc; c++) {
+			    int j = T->cidx[c];
+			    double e;
+			    if (T->ckind[c]) {
+				e = T->num[j][i + n * nu[j]];
+			    } else {
+				/* (a missing or unknown level: NaN) */
+				int cd = T->code[j][i];
+				int a = cd == INT_MIN ? -1 : cd + T->adj[j] - 1;
+				e = a >= 0 && a < T->nrc[j] ? T->cm[j][a + (xtx_len) T->nrc[j] * fk[j]] : NAN;
+			    }
+			    v = c == 0 ? e : v * e;
 			}
 			col[r] = v;
 		    }

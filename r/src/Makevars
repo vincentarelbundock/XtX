@@ -7,3 +7,9 @@ OBJECTS = fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o st
 PKG_CPPFLAGS = -Icore
 PKG_CFLAGS = $(SHLIB_OPENMP_CFLAGS)
 PKG_LIBS = $(SHLIB_OPENMP_CFLAGS) $(BLAS_LIBS) $(FLIBS)
+
+# Every object depends on the headers (the core's term structure is shared):
+# an in-place build after a change to a header rebuilds them all.  (With a
+# rule here, the default target must be named first: all.)
+all: $(SHLIB)
+$(OBJECTS): xtx.h structured.h core/xtx_core.h
