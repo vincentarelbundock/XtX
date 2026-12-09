@@ -512,6 +512,15 @@ int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *co
    Pivoted Cholesky factorization (chol.c) (w0a0).
    ------------------------------------------------------------------------ */
 /* begin w0a0 */
+/* Pivoted Cholesky factor of G (p x p, column-major) with the limited
+   pivoting of LINPACK's dqrdc2; the rule, the suspect band and the results
+   are described in chol.c.  lo and hi: p values each, or both NULL for no
+   band; dres: p values (NaN: not known).  Output: R (p x p), pivot (p) and
+   suspects (p; the first *nsus are set), the last two 1-based.  Returns the
+   rank. */
+int xtx_core_chol_pivot(int p, const double *G, const double *scale, double tol, int ties,
+			const double *lo, const double *hi, int lup, const double *dres,
+			double *R, int *pivot, int *suspects, int *nsus);
 /* end w0a0 */
 
 /* ------------------------------------------------------------------------

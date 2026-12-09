@@ -321,36 +321,12 @@ SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     return out;
 }
 
-/* Pivoted Cholesky factor of a symmetric p x p matrix G with the limited
-   column pivoting of LINPACK's dqrdc2 (as in qr() and lm()): columns are
-   taken in order, and a column that fails the rule below is moved to the
-   end, after the columns already moved.  As in dqrdc2, columns are tested
-   only until `lup` columns are taken; the rest stay in place.
-
-   Rule: column j, whose squared residual norm after projection on the
-   columns already taken is d, is taken when scale[j] > 0 and
-   d > tol * scale[j] (ties = 0) or d >= tol * scale[j] (ties = 1).  The two
-   callers (xtx_pivchol() in R):
-   * qr() (xtx_qr_chol()): G = X'X, scale = diag(G), tol = tol^2 of qr(),
-     ties = 1 (dqrdc2 keeps a column whose residual norm equals tol times
-     its norm);
-   * fixed effects (xf_fe_pivchol() of xtx.fit): G = X'MX (the FE absorbed), scale the
-     variances before absorption, tol = collin.tol, ties = 0 (fixest).
-
-   Suspect band (lo, hi: p values each, or length 0 for none): from G, d is
-   accurate only to rounding, so a column with lo[j] <= d <= hi[j] cannot be
-   judged from G.  Unless `dres[j]` (its squared residual norm, computed
-   from the data by the caller) is given, such a column is provisionally
-   moved and listed in the result for the caller to check.  With dres[j],
-   d = dres[j] and the column is taken when scale[j] > 0, d > 0 and the rule
-   holds, with R[j, j] = sqrt(d).  (qr() passes lo = -Inf and
-   hi = susp * G[j, j], susp >= 100 tol^2, so that every column taken from
-   G is clearly above tol, and a zero norm in G, which can be underflow, is
-   always a suspect; FE passes a narrow band around tol * scale[j].)
-
-   Returns list(R, rank, pivot, suspects): R is p x p upper triangular in
-   pivoted order, with zeros in the block of the moved columns' residuals;
-   pivot and suspects are 1-based. */
+/* Pivoted Cholesky factor with the limited column pivoting of dqrdc2 (as in
+   qr() and lm()): the loop is xtx_core_chol_pivot() of the shared core
+   (core/chol.c), which describes the rule, the suspect band and the
+   arguments.  Returns list(R, rank, pivot, suspects): R is p x p upper
+   triangular in pivoted order, with zeros in the block of the moved
+   columns' residuals; pivot and suspects are 1-based. */
 SEXP xtx_chol_pivot(SEXP G_, SEXP scale_, SEXP tol_, SEXP ties_, SEXP lo_, SEXP hi_, SEXP lup_,
 		   SEXP dres_)
 {
@@ -359,88 +335,20 @@ SEXP xtx_chol_pivot(SEXP G_, SEXP scale_, SEXP tol_, SEXP ties_, SEXP lo_, SEXP 
     if (XLENGTH(dres_) != p || XLENGTH(scale_) != p) error("internal error: dres and scale must have p values");
     int band = XLENGTH(lo_) > 0;
     if (band && (XLENGTH(lo_) != p || XLENGTH(hi_) != p)) error("internal error: lo and hi must have p values");
-    const double *G = REAL_RO(G_), *dres = REAL_RO(dres_), *scale = REAL_RO(scale_);
-    const double *lo = band ? REAL_RO(lo_) : NULL, *hi = band ? REAL_RO(hi_) : NULL;
-    double tol = asReal(tol_);
-    int ties = asLogical(ties_) == TRUE;
     int lup = asInteger(lup_);
     if (lup == NA_INTEGER || lup > p) lup = p;
     int p1 = p > 0 ? p : 1;
-    int *acc = (int *) R_alloc(p1, sizeof(int));
-    int *rej = (int *) R_alloc(p1, sizeof(int));
     int *sus = (int *) R_alloc(p1, sizeof(int));
-    int *rest = (int *) R_alloc(p1, sizeof(int));
-    double *R = (double *) R_alloc((size_t) p * p1, sizeof(double));
-    double *x = (double *) R_alloc(p1, sizeof(double));
-    int k = 0, nrej = 0, nsus = 0, nrest = 0;
-
-    for (int j = 0; j < p; j++) {
-	if (k >= lup) {
-	    rest[nrest++] = j;
-	    continue;
-	}
-	double gjj = G[j + (R_xlen_t) j * p];
-	/* forward substitution: x = R11^-T G[acc, j] */
-	double ss = 0.0;
-	for (int a = 0; a < k; a++) {
-	    double s = G[acc[a] + (R_xlen_t) j * p];
-	    const double *ra = R + (size_t) a * p;
-	    for (int b = 0; b < a; b++) s -= ra[b] * x[b];
-	    x[a] = s / ra[a];
-	    ss += x[a] * x[a];
-	}
-	double d = gjj - ss;
-	double thr = tol * scale[j];
-	int take;
-	if (!ISNAN(dres[j])) {
-	    /* judged from the data by the caller (a zero residual never
-	       counts) */
-	    d = dres[j];
-	    take = scale[j] > 0.0 && d > 0.0 && R_FINITE(d) && (ties ? d >= thr : d > thr);
-	} else if (band && lo[j] <= d && d <= hi[j]) {
-	    /* within rounding of the rule: the caller checks it against the
-	       data */
-	    take = 0;
-	    sus[nsus++] = j;
-	} else {
-	    take = scale[j] > 0.0 && R_FINITE(d) && (ties ? d >= thr : d > thr);
-	}
-	if (take) {
-	    double *rk = R + (size_t) k * p;
-	    for (int a = 0; a < k; a++) rk[a] = x[a];
-	    rk[k] = sqrt(d);
-	    acc[k++] = j;
-	} else {
-	    rej[nrej++] = j;
-	}
-    }
-
     SEXP out = PROTECT(allocVector(VECSXP, 4));
     SEXP Rout = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, p, p));
-    double *ro = REAL(Rout);
-    memset(ro, 0, sizeof(double) * (size_t) p * p);
-    for (int a = 0; a < k; a++)
-	for (int b = 0; b <= a; b++)
-	    ro[b + (R_xlen_t) a * p] = R[b + (size_t) a * p];
-    /* columns not taken, in pivoted order (untested, then moved):
-       R12 = R11^-T G[acc, j] */
     int *pv = INTEGER(SET_VECTOR_ELT(out, 2, allocVector(INTSXP, p)));
-    for (int a = 0; a < k; a++) pv[a] = acc[a] + 1;
-    for (int q = 0; q < nrest; q++) pv[k + q] = rest[q] + 1;
-    for (int q = 0; q < nrej; q++) pv[k + nrest + q] = rej[q] + 1;
-    for (int q = k; q < p; q++) {
-	int j = pv[q] - 1;
-	double *col = ro + (R_xlen_t) q * p;
-	for (int a = 0; a < k; a++) {
-	    double s = G[acc[a] + (R_xlen_t) j * p];
-	    const double *ra = R + (size_t) a * p;
-	    for (int b = 0; b < a; b++) s -= ra[b] * col[b];
-	    col[a] = s / ra[a];
-	}
-    }
+    int nsus = 0;
+    int k = xtx_core_chol_pivot(p, REAL_RO(G_), REAL_RO(scale_), asReal(tol_), asLogical(ties_) == TRUE,
+				band ? REAL_RO(lo_) : NULL, band ? REAL_RO(hi_) : NULL, lup,
+				REAL_RO(dres_), REAL(Rout), pv, sus, &nsus);
     SET_VECTOR_ELT(out, 1, ScalarInteger(k));
     int *sv = INTEGER(SET_VECTOR_ELT(out, 3, allocVector(INTSXP, nsus)));
-    for (int q = 0; q < nsus; q++) sv[q] = sus[q] + 1;
+    for (int q = 0; q < nsus; q++) sv[q] = sus[q];
     UNPROTECT(1);
     return out;
 }
