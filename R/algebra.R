@@ -444,13 +444,14 @@ xtx_group_sums_codes <- function(x, codes, G) {
     unname(out)
 }
 
-## Sums by group of a design whose terms are all backed by dense matrices
-## (as_design()), or NULL for any other design. Each term is one product with
-## a sparse n x G indicator whose values are the term's row scale, which
-## reads the dense matrix in place: no scaled n x p copy, and one pass over
-## it, several times faster than base::rowsum() on the scaled matrix.
+## Sums by group for dense-backed designs. One thread accumulates a plain
+## matrix in row order, including when large values cancel. For scaled and
+## combined designs, a sparse indicator carries each term's row scales so
+## the product reads the dense matrix without making a scaled copy.
 xtx_group_sums_dense <- function(x, codes, G) {
     if (!inherits(x, "xtx_matrix")) return(NULL)
+    if (identical(x$path, "dense") && is.double(x$dense) && !is.object(x$dense))
+        return(.Call(C_xtx_fe_gsum, codes, as.integer(G), x$dense, 1L))
     terms <- xtx_terms(x)
     if (!all(vapply(terms, function(t) identical(t$design$path, "dense"), NA))) return(NULL)
     n <- nrow(x)
