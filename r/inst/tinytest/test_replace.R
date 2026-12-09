@@ -211,11 +211,16 @@ for (bn in c("xz_large", "x_inf", "f_na")) {
     expect_true(xtx:::xtx_struct_ok(design_replace(Db, setNames(list(d6[[v]]), v))), info = bn)
     expect_false(xtx:::xtx_struct_ok(design_replace(Db, list(u = d6$u))), info = bn)
 }
-# a design not yet checked hands on nothing, and the products of replaced
-# designs agree with the dense ones; a folded design's reduced design too
+# design_matrix() checks a design when it builds it, so its replacements
+# get its scans; a design not yet checked (its cache emptied here) hands on
+# nothing; and the products of replaced designs agree with the dense ones;
+# a folded design's reduced design too
 D <- design_matrix(p6, d6)
-expect_true(is.null(design_replace(D, list(x = d6$x))$cache$struct_scan))
-xtx:::xtx_struct_ok(D)
+expect_false(is.null(D$cache$struct_scan))
+expect_false(is.null(design_replace(D, list(x = d6$x))$cache$struct_scan))
+D0 <- design_matrix(p6, d6)
+rm(list = ls(D0$cache), envir = D0$cache)
+expect_true(is.null(design_replace(D0, list(x = d6$x))$cache$struct_scan))
 b6 <- rnorm(ncol(D))
 for (cn in c("finite", "finite_factor", "product")) {
     Dr <- design_replace(D, cases[[cn]])

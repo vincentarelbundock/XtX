@@ -259,3 +259,42 @@ X <- as.matrix(D)
 b <- rnorm(ncol(X))
 expect_true(close_to(D %*% b, X %*% b))
 expect_true(close_to(design_statistic(D, "sum", by = ds$f), rowsum(X, ds$f)))
+
+# The scan of a numeric variable (range_scan() in src/structured.c, with
+# SSE2 vectors of two values in four chains, then scalar chains for the
+# rest of each chunk of 4096): the smallest non-zero and the largest
+# absolute value, 1 for either when there is none, or nothing when a value
+# is not finite. design_matrix() scans when it builds a design. Checked
+# against R at every position of a vector, a chain and a chunk.
+scan_ref <- function(x) {
+    if (!all(is.finite(x))) return(numeric(0))
+    a <- abs(x)
+    nz <- a[a > 0]
+    c(if (length(nz)) min(nz) else 1, if (any(a > 0)) max(a) else 1)
+}
+# (rows with NA or NaN leave the model frame, so values are given by
+# within(), which scans the variable it replaces, on a design of as many
+# rows)
+scan_of <- function(vals) {
+    D <- within(design_matrix(~ x, data.frame(x = as.numeric(seq_along(vals)))), x <- vals)
+    xtx:::xtx_struct_ok(D)
+    D$cache$struct_scan[[2L]][[which(names(D$vars) == "x")]]
+}
+set.seed(78)
+for (n in c(1L, 2L, 7L, 8L, 9L, 15L, 16L, 17L, 4095L, 4096L, 4097L, 4103L, 8200L)) {
+    x <- rnorm(n) * 10^runif(n, -5, 5)
+    expect_identical(scan_of(x), scan_ref(x), info = paste("n =", n))
+    for (pos in unique(pmin(n, c(1L, 2L, 3L, 8L, 9L, 4096L, 4097L, n)))) {
+        for (v in c(0, -0, 5e-324, -1e-310, 1e300, -1e300, Inf, -Inf, NaN, NA)) {
+            xb <- x
+            xb[pos] <- v
+            expect_identical(scan_of(xb), scan_ref(xb), info = paste("n =", n, "pos =", pos, "value =", v))
+        }
+    }
+}
+expect_identical(scan_of(numeric(20)), c(1, 1))
+expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200))
+# design_matrix() scans when it builds a design
+D <- design_matrix(~ x, data.frame(x = c(numeric(19), -3e-200)))
+expect_false(is.null(D$cache$struct_scan))
+expect_identical(D$cache$struct_scan[[2L]][[1L]], c(3e-200, 3e-200))

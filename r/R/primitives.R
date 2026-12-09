@@ -1613,18 +1613,27 @@ xtx_gsum_map <- function(D) {
             xx[[t]] <- 1
             next
         }
-        Ct <- if (Tt$nf == 0L) matrix(1)
-              else Reduce(function(a, b) Matrix::kronecker(b, a),
-                          lapply(Tt$fcm, function(cm) methods::as(cm, "CsparseMatrix")))
-        ## (general, with every entry stored: no unit diagonal)
-        Ct <- methods::as(methods::as(methods::as(Ct, "CsparseMatrix"), "generalMatrix"), "TsparseMatrix")
-        keep <- Ct@x != 0
-        f <- Ct@i[keep]
-        kk <- Ct@j[keep] + 1L
+        if (Tt$nf == 0L) {
+            ## a term without factors: C_t is the 1 x 1 matrix 1 (no
+            ## conversion to a sparse matrix, which costs more than the rest
+            ## of the map on designs of many numeric variables)
+            f <- 0L
+            kk <- 1L
+            cx <- 1
+        } else {
+            Ct <- Reduce(function(a, b) Matrix::kronecker(b, a),
+                         lapply(Tt$fcm, function(cm) methods::as(cm, "CsparseMatrix")))
+            ## (general, with every entry stored: no unit diagonal)
+            Ct <- methods::as(methods::as(methods::as(Ct, "CsparseMatrix"), "generalMatrix"), "TsparseMatrix")
+            keep <- Ct@x != 0
+            f <- Ct@i[keep]
+            kk <- Ct@j[keep] + 1L
+            cx <- as.double(Ct@x[keep])
+        }
         u <- rep(seq_len(Tt$ns) - 1L, each = length(f))
         ii[[t]] <- q + 1L + rep(f, Tt$ns) + Tt$L * u
         jj[[t]] <- Tt$cols[cbind(u + 1L, rep(kk, Tt$ns))]
-        xx[[t]] <- rep(as.double(Ct@x[keep]), Tt$ns)
+        xx[[t]] <- rep(cx, Tt$ns)
         q <- q + Tt$L * Tt$ns
     }
     T <- Matrix::sparseMatrix(i = unlist(ii), j = unlist(jj), x = unlist(xx), dims = c(q, ncol(D)))
