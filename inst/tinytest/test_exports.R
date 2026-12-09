@@ -300,7 +300,8 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     d1 <- data.frame(id = seq_len(n1), x = rnorm(n1), f = sample(c("a", "b", "c", "d"), n1, TRUE),
                      e = sample(c("p", "q", "r"), n1, TRUE), e2 = sample(c("k", "m"), n1, TRUE),
                      b = sample(c(TRUE, FALSE), n1, TRUE), k = sample(c(2L, 5L, 9L), n1, TRUE),
-                     h = sample(c("u", "v", "w"), n1, TRUE), stringsAsFactors = FALSE)
+                     h = sample(c("u", "v", "w"), n1, TRUE), q = sample(sprintf("q%02d", 1:12), n1, TRUE),
+                     stringsAsFactors = FALSE)
     d1$f[c(3, 17)] <- NA
     d1$b[5] <- NA
     DBI::dbWriteTable(con, "d1", d1)
@@ -308,11 +309,11 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     DBI::dbExecute(con, "CREATE TYPE e2_t AS ENUM ('z', 'm', 'k')")
     DBI::dbExecute(con, "ALTER TABLE d1 ALTER e TYPE e_t")
     DBI::dbExecute(con, "ALTER TABLE d1 ALTER e2 TYPE e2_t")
-    fo1 <- ~ f + e + e2 + b + factor(k) + f:x + e:b + h
+    fo1 <- ~ f + e + e2 + b + factor(k) + f:x + e:b + h + q
     d1m <- d1
     d1m$e <- factor(d1m$e, levels = c("p", "q", "r"))
     d1m$e2 <- factor(d1m$e2)
-    spec1 <- design_matrix(fo1, d1m[!is.na(d1m$f) & !is.na(d1m$b), ], contrasts.arg = list(h = "contr.helmert"))
+    spec1 <- design_matrix(fo1, d1m[!is.na(d1m$f) & !is.na(d1m$b), ], contrasts.arg = list(h = "contr.helmert", q = "contr.sum"))
     M1 <- as.matrix(design_matrix(spec1, d1m, na.action = na.pass))
     M1 <- matrix(M1, nrow(M1))
     D1 <- design_matrix(spec1, con, table = "d1", na.action = na.pass)
@@ -324,5 +325,13 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     expect_identical(is.na(unname(as.matrix(g1[-1L]))), is.na(unname(M1)))
     ## the dummies need no table of levels: only h's Helmert columns do
     expect_identical(lengths(regmatches(r1$select, gregexpr("LEFT JOIN (VALUES", r1$select, fixed = TRUE))), 1L)
+    ## q's sum-to-zero columns (two levels each of 12) test their levels
+    expect_true(grepl("= 'q12' AS DOUBLE)", r1$select, fixed = TRUE))
+    ## a product with dense coefficients (lists and joins) agrees as well
+    beta1 <- rnorm(ncol(M1))
+    rp <- design_relation(D1, list(x = D1 %*% beta1, id = design_key(D1, "id")))
+    gp <- DBI::dbGetQuery(rp$con, sprintf("SELECT %s AS id, %s AS p FROM (%s) AS s WHERE %s ORDER BY 1", rp$sql$id,
+                                          rp$sql$x, rp$select, rp$filter))
+    expect_equal(gp$p, drop(M1 %*% beta1), tolerance = 1e-12)
     DBI::dbDisconnect(con)
 }
