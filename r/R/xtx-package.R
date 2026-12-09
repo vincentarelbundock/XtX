@@ -30,11 +30,12 @@
 ## their C kernels (the solver of the reduced system, the fused kernels of
 ## the fits) are in xtx.fit, internals xf_*. XtX keeps the designs, their
 ## products and decompositions, columns, groupings and remote designs, and
-## has a documented public function for each operation xtx.fit is written
-## with: bare group codes and keys (group_codes.R), rows with their columns
-## (rows.R), col_math(), design_moments(), pivoted_chol(), and the remote
-## path of design_frame() (remote_resolve.R). No internal function is
-## exported.
+## has an internal function for each operation xtx.fit is written with:
+## bare group codes and keys (group_codes.R), rows with their columns
+## (rows.R), col_math(), pivoted_chol(), and the remote path of
+## design_frame() (remote_resolve.R). Only design_matrix(), design_groups(),
+## design_statistic(), design_moments(), design_finite() and
+## quadratic_diagonal() are exported.
 
 #' XtX: Exact and Fast Model Matrices
 #'
