@@ -797,7 +797,7 @@ SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
 	for (R_xlen_t i = 0; i < n; i++) {
 	    double a = x[i];
 	    if (ISNAN(a)) return R_NilValue;
-	    if (!isfinite(a) || fabs(a) > 4.5e15 || a != (double)(long long) a) return fe_code_hash(v);
+	    if (!R_FINITE(a) || fabs(a) > 4.5e15 || a != (double)(long long) a) return fe_code_hash(v);
 	    if (a < lo) lo = a;
 	    if (a > hi) hi = a;
 	}
@@ -830,7 +830,9 @@ SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
 	else INTEGER(vals)[g] = (int) lo + r;
 	map[r] = ++g;
     }
-    /* The input already is the code vector for a dense range from 1. */
+    /* The input already is the code vector for a dense range from 1: it is
+       returned as the codes, shared with the caller's data, so the codes
+       must never be modified in place (xtx_fe_recode() copies). */
     int reuse = G == R && lo == 1 && TYPEOF(v) == INTSXP && ATTRIB(v) == R_NilValue;
     SEXP codes = PROTECT(reuse ? v : allocVector(INTSXP, n));
     if (!reuse) {

@@ -28,6 +28,10 @@ cases <- list(
     fac = factor(sample(letters, n, TRUE), levels = rev(letters)),
     fac_unused = factor(sample(c("x", "y"), n, TRUE), levels = c("y", "q", "x")),
     lgl = sample(c(TRUE, FALSE), n, TRUE),
+    int_dense1 = c(1:60, sample(1:60, n - 60, TRUE)),
+    int_dense_shift = c(11:70, sample(11:70, n - 60, TRUE)),
+    int_gaps = sample(c(1:20, 31:40), n, TRUE),
+    dbl_dense1 = as.double(c(1:60, sample(1:60, n - 60, TRUE))),
     const = rep(7, n),
     many = sample(1e5, n, TRUE) + 0.5)
 for (nm in names(cases)) {
@@ -39,6 +43,17 @@ for (nm in names(cases)) {
     expect_identical(a$levels, b$levels, info = nm)
     expect_identical(a$n, tabulate(b$codes, b$G), info = nm)
 }
+# codes that are the input itself (integers 1..G, all present): the input
+# is unchanged, and so is the result when the input is later modified
+v <- c(1:60, sample(1:60, n - 60, TRUE))
+v0 <- v + 0L
+a <- ns$xtx_fe_code(v)
+expect_identical(v, v0)
+v[1] <- 2L
+expect_identical(a$codes, v0)
+fv <- factor(sample(letters, n, TRUE), levels = letters)
+fv[1:26] <- letters
+expect_identical(ns$xtx_fe_code(fv)$codes, as.integer(fv))
 # a string in two encodings: one level, as match() has it
 lat <- rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9)))
 Encoding(lat) <- "latin1"
