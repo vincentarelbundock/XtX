@@ -44,6 +44,11 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_struct_mult", (DL_FUNC) &xtx_struct_mult, 5},
     {"xtx_struct_quad", (DL_FUNC) &xtx_struct_quad, 8},
     /* 3fya */
+    {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 4},
+    {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 4},
+    {"xtx_contract_quad", (DL_FUNC) &xtx_contract_quad, 5},
+    {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 2},
+    {"xtx_contract_gsum", (DL_FUNC) &xtx_contract_gsum, 3},
     {"xtx_kron_mode", (DL_FUNC) &xtx_kron_mode, 3},
     {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 2},
     {"xtx_all_finite", (DL_FUNC) &xtx_all_finite, 1},

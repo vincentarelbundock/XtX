@@ -57,6 +57,11 @@ SEXP xtx_struct_xty(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_mult(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_quad(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 /* 3fya */
+SEXP xtx_contract_xty(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_contract_mult(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_contract_quad(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_contract_quad_sparse(SEXP, SEXP);
+SEXP xtx_contract_gsum(SEXP, SEXP, SEXP);
 SEXP xtx_kron_mode(SEXP, SEXP, SEXP);
 SEXP xtx_min_nonzero(SEXP, SEXP);
 SEXP xtx_all_finite(SEXP);
