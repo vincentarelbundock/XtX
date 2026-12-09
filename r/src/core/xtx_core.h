@@ -815,6 +815,40 @@ void xtx_sqlscan_role(const xtx_sqlscan *sc, int id, int *role, int *a, int *b);
 /* For a compressed request: the factors S and numeric columns `by` that
    make the cells (those of the parts that have columns). */
 int xtx_sql_cells(const xtx_sql *g, int *nS, const int **S, int *nby, const char *const **by);
+/* h7xr: predictions of a remote design (X B as SQL) */
+/* The expression of each column of X B over the base statement, and the joins
+   they read: each term adds N_t times the row of C_t B_t of the row's
+   combined level, read off a list of values, tested level by level for
+   sparse columns, or joined from a VALUES table on the keys (text factors).
+   With `select` (B selects columns of the design) its zeros are not
+   coefficients, so a column is the expression of its own term alone.  The
+   description `g` (variables, parts) is borrowed and must outlive the
+   object; the arrays given to the setters and to build() are borrowed until
+   build() returns. */
+typedef struct xtx_sqlpred xtx_sqlpred;
+xtx_sqlpred *xtx_sqlpred_new(const xtx_sql *g, int select);
+void xtx_sqlpred_free(xtx_sqlpred *q);
+/* Factor or logical variable j: its levels (text, in the order of the codes),
+   and for a column of ENUM type (`is_enum`) the type's values `dict` (NULL:
+   not known), whose position gives the code in constant time.  Returns 0 on
+   failure. */
+int xtx_sqlpred_levels(xtx_sqlpred *q, int j, int nlev, const char *const *levels,
+		       int is_enum, int ndict, const char *const *dict);
+/* Part t (as added to the description) of Lt combined levels, L the number of
+   levels of each of its factors (first varying fastest), C its contrasts
+   (Lt x ncols, column-major) and cols the rows of B (1-based) of its ncols
+   design columns.  A part without columns needs no call.  Returns 0 on
+   failure. */
+int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *C, const int *cols);
+/* Build for B (p x K, column-major).  Returns 0, -1 when memory runs out, or
+   -2 when the description is incomplete (levels or a part's contrasts
+   missing, a numeric column the variables do not have). */
+int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B);
+/* Expression k (0-based) and the joins (" LEFT JOIN ... ", or "") of the last build. */
+const char *xtx_sqlpred_expr(const xtx_sqlpred *q, int k);
+const char *xtx_sqlpred_joins(const xtx_sqlpred *q);
+
+
 /* wby8: na.pass, DISTINCT/count queries and the compression estimate.  Every statement is the text the R engine
    sent before; `select` is the source SELECT and `filter` the row filter (SQL strings of the host).  Column names
    are raw (quoted here by `kw`, NULL: the compiled-in list). */

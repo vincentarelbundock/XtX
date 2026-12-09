@@ -296,6 +296,86 @@ SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
     return scan_result(sc, NULL);
 }
 
+/* ---- h7xr: predictions ---- */
+
+static const char *ustr(SEXP x, int i) { return translateCharUTF8(STRING_ELT(x, i)); }
+
+/* The strings of a character vector (or NULL) as UTF-8 scratch. */
+static const char **ustrs(SEXP x, int *n)
+{
+    const char **out;
+    int i;
+    *n = x == R_NilValue ? 0 : LENGTH(x);
+    out = (const char **) R_alloc((size_t) (*n > 0 ? *n : 1), sizeof(char *));
+    for (i = 0; i < *n; i++) out[i] = ustr(x, i);
+    return out;
+}
+
+/* X B as SQL: list(preds, joins).  a: the description (xtx_sql_args()); levels (list of character or NULL per
+   variable), is_enum, dict (list), then per part (NULL where it has no columns) L, C (matrix) and cols; B a numeric
+   matrix; select a flag. */
+SEXP xtx_c_sql_predict(SEXP a, SEXP kwp, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SEXP Cs, SEXP cols, SEXP B,
+		       SEXP select)
+{
+    xtx_sql *g = gen_from(a, kwp);
+    xtx_sqlpred *q = NULL;
+    int nv = LENGTH(levels), np = LENGTH(Ls), K = ncols(B), p = nrows(B), j, rc = -1, ok = 1;
+    const char **ex = NULL;
+    const char *jn = NULL;
+    SEXP out, preds;
+    if (g) q = xtx_sqlpred_new(g, asLogical(select) == TRUE);
+    if (q) {
+	for (j = 0; j < nv && ok; j++) {
+	    int nl, nd;
+	    const char **l = ustrs(VECTOR_ELT(levels, j), &nl);
+	    const char **d = ustrs(VECTOR_ELT(dict, j), &nd);
+	    if (!xtx_sqlpred_levels(q, j + 1, nl, l, LOGICAL(is_enum)[j] == TRUE,
+				    VECTOR_ELT(dict, j) == R_NilValue ? 0 : nd,
+				    VECTOR_ELT(dict, j) == R_NilValue ? NULL : d)) ok = 0;
+	}
+	for (j = 0; j < np && ok; j++) {
+	    SEXP L = VECTOR_ELT(Ls, j);
+	    if (L == R_NilValue) continue;
+	    if (!xtx_sqlpred_part(q, j + 1, nrows(VECTOR_ELT(Cs, j)), INTEGER(L), REAL(VECTOR_ELT(Cs, j)),
+				  INTEGER(VECTOR_ELT(cols, j)))) ok = 0;
+	}
+	if (ok) rc = xtx_sqlpred_build(q, K, p, REAL(B));
+    }
+    if (rc == 0) {
+	size_t len;
+	char *c;
+	ex = (const char **) R_alloc((size_t) (K > 0 ? K : 1), sizeof(char *));
+	for (j = 0; j < K; j++) {
+	    len = strlen(xtx_sqlpred_expr(q, j)) + 1;
+	    c = (char *) R_alloc(len, 1);
+	    memcpy(c, xtx_sqlpred_expr(q, j), len);
+	    ex[j] = c;
+	}
+	len = strlen(xtx_sqlpred_joins(q)) + 1;
+	c = (char *) R_alloc(len, 1);
+	memcpy(c, xtx_sqlpred_joins(q), len);
+	jn = c;
+    }
+    xtx_sqlpred_free(q);
+    xtx_sql_free(g);
+    if (rc == -2) Rf_error("incomplete description of the design for the predictions");
+    if (rc != 0) Rf_error("out of memory");
+    out = PROTECT(allocVector(VECSXP, 2));
+    preds = allocVector(STRSXP, K);
+    SET_VECTOR_ELT(out, 0, preds);
+    for (j = 0; j < K; j++) SET_STRING_ELT(preds, j, mkCharCE(ex[j], CE_UTF8));
+    SET_VECTOR_ELT(out, 1, ScalarString(mkCharCE(jn, CE_UTF8)));
+    {
+	SEXP nm = PROTECT(allocVector(STRSXP, 2));
+	SET_STRING_ELT(nm, 0, mkChar("preds"));
+	SET_STRING_ELT(nm, 1, mkChar("joins"));
+	setAttrib(out, R_NamesSymbol, nm);
+	UNPROTECT(1);
+    }
+    UNPROTECT(1);
+    return out;
+}
+
 /* wby8: the statements about missing values, DISTINCT/count queries and the compression estimate (one entry
    point: `op` names the builder, `a` is the list of its arguments; see xtx_sql_text() in R/remote_generate.R).
    Strings are character vectors, or NULL where the builder allows none. */
