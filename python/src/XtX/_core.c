@@ -2658,6 +2658,9 @@ static PyMethodDef methods[] = {
     /* 3x7y */
     /* m6nd */
     /* c190 */
+    /* 6099 */
+    /* 0hc1 */
+    /* e711 */
     {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},
     {"sql_vnames", py_sql_vnames, METH_VARARGS, "Names of numeric columns in the base statement."},
     {"sql_request", py_sql_request, METH_VARARGS, "The scan statements and item map of a request."},
