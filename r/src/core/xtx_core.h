@@ -44,24 +44,6 @@ void *xtx_mark(void);
 void xtx_release(void *mark);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn, format(printf, 1, 2)))
-/* ------------------------------------------------------------------------
-   Contraction: finished products from the moments (contract.c) (3fya, contract.c / rows.c / groups.c).
-   ------------------------------------------------------------------------ */
-/* begin 3fya */
-/* end 3fya */
-
-/* ------------------------------------------------------------------------
-   Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg, contract.c / rows.c / groups.c).
-   ------------------------------------------------------------------------ */
-/* begin xrtg */
-/* end xrtg */
-
-/* ------------------------------------------------------------------------
-   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq, contract.c / rows.c / groups.c).
-   ------------------------------------------------------------------------ */
-/* begin a2yq */
-/* end a2yq */
-
 #endif
 void xtx_error(const char *fmt, ...);
 
@@ -330,5 +312,23 @@ int xtx_core_gsum_rows(const sctx *S);
 void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
 			  const double *w, const double *Y, int K, int np, const int *pa,
 			  const int *pb, int nthreads, double **mats, double **cross);
+
+/* ------------------------------------------------------------------------
+   Contraction: finished products from the moments (contract.c) (3fya).
+   ------------------------------------------------------------------------ */
+/* begin 3fya */
+/* end 3fya */
+
+/* ------------------------------------------------------------------------
+   Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg).
+   ------------------------------------------------------------------------ */
+/* begin xrtg */
+/* end xrtg */
+
+/* ------------------------------------------------------------------------
+   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
+   ------------------------------------------------------------------------ */
+/* begin a2yq */
+/* end a2yq */
 
 #endif
