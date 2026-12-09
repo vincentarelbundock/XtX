@@ -49,7 +49,10 @@ check_remote <- function(Dr, M, dd, rows, info) {
     b <- capture(function() colSums(M, group = g))
     expect_true(same(a$value, b$value), info = paste(info, "colSums(group)"))
     expect_identical(rownames(a$value), rownames(b$value), info = paste(info, "group names"))
-    expect_identical(a$warnings, b$warnings, info = paste(info, "group warning"))
+    ## (the deprecation of colSums(group =) is shown once per session: only
+    ## the first of the two calls gives it)
+    nodep <- function(w) grep("is deprecated", w, value = TRUE, invert = TRUE, fixed = TRUE)
+    expect_identical(nodep(a$warnings), nodep(b$warnings), info = paste(info, "group warning"))
     a <- suppressWarnings(colMeans("w" * Dr, group = "g"))
     b <- suppressWarnings(colMeans(dd$w[rows] * M, group = g))
     expect_true(same(a, b), info = paste(info, "colMeans(group, weights)"))
