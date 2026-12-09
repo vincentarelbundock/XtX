@@ -260,6 +260,8 @@ First small, verifiable step (no behavior change, R only):
 
 ## 5. Plan after step 1 (2026-12-09)
 
+Status, 2026-12-09: (a) 3x7y, (b) m6nd and (c) c190 are in main (ff10dc0). A second round moves the rest of R's remote statements into the core: column-sum extras, group totals and the patterns scan (y0cf, done), predictions (h7xr) and na.pass, DISTINCT/COUNT queries and the compression estimate (wby8).
+
 Three issues under Kata ww1z, in this order of dependence: (a) and (b)
 can run in parallel, (c) needs both.
 
