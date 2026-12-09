@@ -80,4 +80,4 @@ XtX.design_statistic(D, "sum", by=df["g"])
 XtX.threads(4)
 ```
 
-Python has `qr()`, row selection `D[i]`, row scaling `s * D` and groupings. Arithmetic between designs (`D1 - D0`), `within()`, designs of fitted models, columns and out-of-core data are R only. See [`python/README.md`](python/README.md). To work on the code, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Python has `qr()`, row selection `D[i]`, row scaling `s * D` and groupings. Python also has designs over DuckDB tables (`XtX.design_matrix(formula, con, table=...)`: `crossprod()`, `D.T @ y`, column sums and grouped statistics, computed in the database with the same SQL generator and assembly as R). Arithmetic between designs (`D1 - D0`), `within()`, designs of fitted models, columns, Parquet sources and compression of remote data are R only. See [`python/README.md`](python/README.md). To work on the code, see [`CONTRIBUTING.md`](CONTRIBUTING.md).

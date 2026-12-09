@@ -145,7 +145,7 @@ xtx_response_result <- function(D, spec, cols, yk = 1L) {
     } else if (spec$kind == "factor") {
         col <- spec$present
         q <- xtx_qi(D, col)
-        vals <- xtx_query(D, sprintf("SELECT DISTINCT s.%s AS v FROM (%s) AS s WHERE %s", q, D$src$select, D$filter))$v
+        vals <- xtx_query(D, xtx_sql_distinct(D, D$src$select, D$filter, col, alias = "v"))$v
         proto <- D$src$proto[[col]]
         f <- if (is.factor(proto) && !isTRUE(spec$text)) factor(as.character(vals), levels = levels(proto))
              else factor(if (isTRUE(spec$text)) as.character(vals) else vals)
@@ -296,14 +296,13 @@ xtx_remote_frame <- function(formula, src, args, env, dots = list(), contrasts =
 
 ## na.fail and na.pass: the errors of lm() when rows have missing values.
 xtx_remote_fit_na <- function(D, res, na, args, offt) {
-    total <- as.numeric(xtx_query(D, sprintf("SELECT COUNT(*) AS n FROM (%s) AS s", D$src$select))$n)
+    total <- as.numeric(xtx_query(D, xtx_sql_count(D, D$src$select))$n)
     if (total == D$n) return(invisible())
     if (na == "fail") stop("missing values in object", call. = FALSE)
     bad <- function(nm) {
         r <- res[[nm]]
         if (is.null(r)) return(FALSE)
-        as.numeric(xtx_query(D, sprintf("SELECT COUNT(*) AS n FROM (%s) AS s WHERE (%s) IS NULL OR isnan(%s)",
-                                       D$src$select, r$sql, r$sql))$n) > 0
+        as.numeric(xtx_query(D, xtx_sql_count_missing(D, D$src$select, r$sql))$n) > 0
     }
     if (any(vapply(c("y", "a", "b", "offset", offt), bad, NA))) stop("NA/NaN/Inf in 'y'", call. = FALSE)
     if (bad("weights")) stop("missing or negative weights not allowed", call. = FALSE)

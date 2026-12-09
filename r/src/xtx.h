@@ -110,6 +110,8 @@ SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_request(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 
+
+SEXP xtx_c_sql_text(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_colsums_ex(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_patterns(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_patterns_pass(SEXP, SEXP, SEXP, SEXP);

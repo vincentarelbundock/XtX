@@ -270,26 +270,16 @@ xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case) {
 ## counts as present when all its input columns are, as do the columns of
 ## a "present" variable (FE variables, a factor response).
 xtx_remote_var_ok <- function(D, v) {
-    types <- D$src$types
-    cond <- switch(v$kind,
-        factor = , logical = sprintf("s.%s IS NOT NULL", xtx_qi(D, v$col)),
-        numeric = sprintf("(%s) IS NOT NULL AND NOT isnan(%s)", v$sql, v$sql),
-        other = , present = vapply(v$inputs, function(col) {
-            q <- xtx_qi(D, col)
-            if (types[[col]] == "double") sprintf("s.%s IS NOT NULL AND NOT isnan(s.%s)", q, q)
-            else sprintf("s.%s IS NOT NULL", q)
-        }, ""))
-    cond <- unique(cond)
-    if (!length(cond)) "TRUE" else paste(sprintf("(%s)", cond), collapse = " AND ")
+    inputs <- if (xtx_sql_kind(v$kind) > 3L) as.character(v$inputs)
+    xtx_sql_text(D, "var_ok", xtx_sql_kind(v$kind), v$col, as.character(v$sql), inputs,
+                 vapply(inputs, function(col) identical(D$src$types[[col]], "double"), NA, USE.NAMES = FALSE))
 }
 
 ## WHERE clause: the rows used. With na.omit, the rows with no missing model
 ## variable; with na.pass (a specification scoring remote data), all rows.
 xtx_remote_filter <- function(D) {
     if (identical(D$na, "pass")) return("TRUE")
-    cond <- unique(vapply(D$vars, function(v) xtx_remote_var_ok(D, v), ""))
-    cond <- setdiff(cond, "TRUE")
-    if (!length(cond)) "TRUE" else paste(sprintf("(%s)", cond), collapse = " AND ")
+    xtx_sql_text(D, "filter_ok", vapply(D$vars, function(v) xtx_remote_var_ok(D, v), "", USE.NAMES = FALSE))
 }
 
 ## Variables of a terms object, with their predvars.
@@ -500,8 +490,7 @@ xtx_remote_finish <- function(D, engine) {
     D$assign <- if (is.null(proto$setup)) attr(proto$dense, "assign") else proto$setup$assign
     D$colnames <- colnames(proto)
     D$p <- length(D$colnames)
-    D$n <- as.numeric(xtx_query(D, sprintf("SELECT COUNT(*) AS n FROM (%s) AS s WHERE %s",
-                                           D$src$select, D$filter))$n)
+    D$n <- as.numeric(xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
     D$cache <- new.env(parent = emptyenv())
     ## identifies the design through copies with scaled rows
     D$id <- xtx_tmp_name("xtx")
@@ -514,8 +503,7 @@ xtx_remote_finish <- function(D, engine) {
 
 ## Distinct values of columns, in the rows used.
 xtx_remote_distinct <- function(D, cols) {
-    xtx_query(D, sprintf("SELECT DISTINCT %s FROM (%s) AS s WHERE %s",
-                        paste0("s.", xtx_qi(D, cols), collapse = ", "), D$src$select, D$filter))
+    xtx_query(D, xtx_sql_distinct(D, D$src$select, D$filter, cols))
 }
 
 ## The columns that the model variables read.

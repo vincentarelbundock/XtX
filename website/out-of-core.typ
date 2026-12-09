@@ -14,7 +14,7 @@ options(width = 200)
 
 #title()
 
-#calepin.elements.callout(kind: "note", title: "R only")[
+#calepin.elements.callout(kind: "note", title: "Python")[
 Out-of-core designs are mostly R. The Python package has the core of it: `design_matrix(formula, con, table = "d")` with a DuckDB connection gives a design whose `crossprod()`, `D.T @ y`, column sums and `design_statistic()` (also by group and with weights) are computed in the database, with the same SQL generator and assembly as R. Python does not have the rest of this page: Parquet paths, row selection, columns, compression and `with_data()`. Everything below is R.
 ]
 
