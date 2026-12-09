@@ -79,6 +79,14 @@ design_replace <- function(x, values) {
 ## fast path of a plan applied to new data keeps only the plan).
 xtx_design_terms <- function(x) x$training_terms %||% x$plan$terms
 
+## terms(D): the terms of a design, with the predvars that fix the parameters
+## of its transformations (see design_matrix()).
+#' @exportS3Method stats::terms
+terms.xtx_matrix <- function(x, ...) xtx_design_terms(x)
+
+#' @exportS3Method stats::terms
+terms.xtx_remote <- function(x, ...) xtx_design_terms(x)
+
 ## Is `new` one value (row) for a numeric variable `old` of a design with n > 1
 ## rows, or one level for a factor (see design_replace())?
 xtx_is_single <- function(old, new, n) {

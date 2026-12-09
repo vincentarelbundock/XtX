@@ -41,7 +41,10 @@
 #'   `table`, `sql`, `engine` and `chunk_size` (see [design_remote]).
 #'
 #' @return With `output = "design"`, a design matrix object; with `"plan"`, a
-#'   reusable specification; with `"matrix"`, a base R matrix.
+#'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
+#'   design gives its terms, with the `predvars` attribute that fixes the
+#'   parameters of transformations such as [stats::poly()] to the training
+#'   data.
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data

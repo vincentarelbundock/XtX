@@ -144,3 +144,11 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
                  check.attributes = FALSE)
     test_con_done(con)
 }
+
+# terms(): the terms of a design, with the predvars of its transformations
+d_t <- data.frame(y = rnorm(20), x = rnorm(20), f = gl(2, 10))
+fit_t <- lm(y ~ poly(x, 2) + f, d_t)
+tt_t <- terms(design_matrix(fit_t, newdata = d_t[1:3, ]))
+expect_inherits(tt_t, "terms")
+expect_equal(attr(tt_t, "predvars"), attr(delete.response(terms(fit_t)), "predvars"))
+expect_equal(attr(terms(design_matrix(y ~ x, d_t)), "term.labels"), "x")

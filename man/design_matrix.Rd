@@ -60,7 +60,10 @@ raised if stats fails as well.}
 }
 \value{
 With \code{output = "design"}, a design matrix object; with \code{"plan"}, a
-reusable specification; with \code{"matrix"}, a base R matrix.
+reusable specification; with \code{"matrix"}, a base R matrix. \code{terms()} of a
+design gives its terms, with the \code{predvars} attribute that fixes the
+parameters of transformations such as \code{\link[stats:poly]{stats::poly()}} to the training
+data.
 }
 \description{
 \code{design_matrix()} takes the same arguments as \code{\link[stats:model.matrix]{stats::model.matrix()}} and
