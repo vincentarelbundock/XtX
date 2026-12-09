@@ -1,0 +1,329 @@
+"""Remote designs: the rows stay in DuckDB (XtX._remote)."""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import XtX
+
+duckdb = pytest.importorskip("duckdb")
+
+GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "remote-golden"
+RTOL = 1e-12
+
+
+def _frame(n=400, seed=1, na=False):
+    rng = np.random.default_rng(seed)
+    d = pd.DataFrame({
+        "y": rng.normal(size=n),
+        "y2": rng.normal(size=n),
+        "x": rng.normal(size=n),
+        "z": rng.uniform(0.5, 2.0, size=n),
+        "f": rng.choice(["a", "b", "c", "d"], size=n),
+        "h": rng.choice(["u", "v", "w"], size=n),
+        "lg": rng.random(n) < 0.4,
+        "k": rng.integers(1, 5, size=n),
+        "w": rng.uniform(0.5, 2.0, size=n),
+        "g": rng.integers(0, 4, size=n),
+    })
+    if na:
+        d.loc[rng.choice(n, 25, replace=False), "x"] = np.nan
+        d.loc[rng.choice(n, 20, replace=False), "f"] = None
+    return d
+
+
+@pytest.fixture
+def con():
+    c = duckdb.connect()
+    yield c
+    c.close()
+
+
+def _load(con, d, name="d"):
+    con.register("__tmp", d)
+    con.execute(f"CREATE OR REPLACE TABLE {name} AS SELECT * FROM __tmp")
+    con.unregister("__tmp")
+    # what the in-memory design sees: the table as DuckDB returns it
+    return con.execute(f"SELECT * FROM {name}").df()
+
+
+def _same(a, b, rtol=RTOL):
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    assert a.shape == b.shape
+    scale = max(np.nanmax(np.abs(b)), 1e-300)
+    assert np.array_equal(np.isnan(a), np.isnan(b))
+    assert np.nanmax(np.abs(a - b)) <= rtol * scale
+
+
+FORMULAS = [
+    "y ~ x + z",
+    "y ~ f + x",
+    "y ~ f * x",
+    "y ~ f * h",
+    "y ~ f + h + x",
+    "y ~ f:h + x",
+    "y ~ 0 + f + x",
+    "y ~ lg + x",
+    "y ~ C(lg) + x",
+    "y ~ C(k) + x",
+    "y ~ np.log(z) + I(x ** 2) + np.sqrt(z) + abs(x) + I(np.exp(x) / 3)",
+    "y ~ f * np.log(z)",
+    "y ~ f:h:x",
+]
+
+
+@pytest.mark.parametrize("formula", FORMULAS)
+def test_products_match_memory(con, formula):
+    d = _frame()
+    df = _load(con, d)
+    D = XtX.design_matrix(formula, con, table="d")
+    E = XtX.design_matrix(formula, df)
+    assert D.columns == E.columns
+    assert D.shape == E.shape
+    _same(D.crossprod(), E.crossprod())
+    _same(D.T @ "y", E.T @ df["y"].to_numpy())
+    _same(D.T @ ["y", "y2"], E.T @ df[["y", "y2"]].to_numpy())
+    _same(D.sum(), E.sum())
+    _same(D.mean(), E.mean())
+    # a SQL expression of the table as the response
+    _same(D.T @ "y * 2 + x", E.T @ (df["y"] * 2 + df["x"]).to_numpy())
+
+
+@pytest.mark.parametrize("formula", ["y ~ f * x", "y ~ f + h + x", "y ~ lg + x"])
+def test_weights(con, formula):
+    df = _load(con, _frame())
+    D = XtX.design_matrix(formula, con, table="d")
+    E = XtX.design_matrix(formula, df)
+    w = df["w"].to_numpy()
+    _same(D.crossprod("w"), E.crossprod(w))
+    _same(D.sum(weights="w"), E.sum(weights=w))
+    _same(D.mean(weights="w"), E.mean(weights=w))
+    _same(D.crossprod("w * 2"), E.crossprod(w * 2))
+
+
+@pytest.mark.parametrize("by", ["g", "f", "k"])
+@pytest.mark.parametrize("formula", ["y ~ f * x", "y ~ h + x + z"])
+def test_grouped_sums(con, formula, by):
+    df = _load(con, _frame())
+    D = XtX.design_matrix(formula, con, table="d")
+    E = XtX.design_matrix(formula, df)
+    for stat in ("sum", "mean"):
+        a = XtX.design_statistic(D, stat, by=by)
+        b = XtX.design_statistic(E, stat, by=df[by])
+        assert list(a.columns) == list(b.columns)
+        assert list(a.index) == list(b.index)
+        _same(a.to_numpy(), b.to_numpy())
+        a = XtX.design_statistic(D, stat, by=by, w="w")
+        b = XtX.design_statistic(E, stat, by=df[by], w=df["w"].to_numpy())
+        _same(a.to_numpy(), b.to_numpy())
+    _same(XtX.design_statistic(D, "mean").to_numpy(), XtX.design_statistic(E, "mean").to_numpy())
+    _same(XtX.design_statistic(D, "sum", w="w").to_numpy(), XtX.design_statistic(E, "sum", w=df["w"].to_numpy()).to_numpy())
+
+
+def test_missing_values(con):
+    d = _frame(na=True)
+    df = _load(con, d)
+    formula = "y ~ f * x + h"
+    D = XtX.design_matrix(formula, con, table="d")
+    E = XtX.design_matrix(formula, df)
+    assert D.n == E.n < len(df)
+    keep = E.index
+    assert D.columns == E.columns
+    _same(D.crossprod(), E.crossprod())
+    # the rows of the design are those with every variable present
+    _same(D.T @ "y", E.T @ df.loc[keep, "y"].to_numpy())
+    _same(D.crossprod("w"), E.crossprod(df.loc[keep, "w"].to_numpy()))
+    _same(XtX.design_statistic(D, "sum", by="g").to_numpy(),
+          XtX.design_statistic(E, "sum", by=df.loc[keep, "g"]).to_numpy())
+
+
+def test_missing_response_and_weight(con):
+    d = _frame()
+    d.loc[3, "y"] = np.nan
+    d.loc[5, "w"] = np.nan
+    _load(con, d)
+    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    # a missing response: its column of X'y is missing, as in R; a missing weight: everything is
+    out = D.T @ ["y", "y2"]
+    assert np.isnan(out[:, 0]).all() and np.isfinite(out[:, 1]).all()
+    assert np.isnan(D.crossprod("w")).all()
+    assert np.isnan(D.sum(weights="w")).all()
+    assert np.isfinite(D.crossprod()).all()
+
+
+def test_query_source(con):
+    df = _load(con, _frame())
+    D = XtX.design_matrix("y ~ f + x", con, sql="SELECT * FROM d WHERE g < 2")
+    E = XtX.design_matrix("y ~ f + x", df[df["g"] < 2])
+    _same(D.crossprod(), E.crossprod())
+    assert D.n == E.n
+
+
+def test_enum_levels_follow_the_type(con):
+    d = _frame()
+    con.execute("CREATE TYPE lv AS ENUM ('d', 'c', 'b', 'a')")
+    _load(con, d)
+    con.execute("CREATE TABLE e AS SELECT * REPLACE (CAST(f AS lv) AS f) FROM d")
+    df = con.execute("SELECT * FROM e").df()
+    D = XtX.design_matrix("y ~ f + x", con, table="e")
+    E = XtX.design_matrix("y ~ f + x", df)
+    assert D.columns == E.columns
+    _same(D.crossprod(), E.crossprod())
+
+
+def test_levels_ordered_as_formulaic(con):
+    # text sorts as strings; a boolean has False before True; integers sort as numbers
+    df = _load(con, _frame().assign(f=lambda t: t["f"].map({"a": "10", "b": "9", "c": "Z", "d": "a"})))
+    for formula in ["y ~ f + lg + C(k)", "y ~ C(k):f"]:
+        D = XtX.design_matrix(formula, con, table="d")
+        E = XtX.design_matrix(formula, df)
+        assert D.columns == E.columns
+        _same(D.crossprod(), E.crossprod())
+
+
+def test_high_cardinality_pair_takes_the_direct_path(con):
+    rng = np.random.default_rng(3)
+    n = 12000
+    d = pd.DataFrame({"y": rng.normal(size=n), "a": rng.integers(0, 4000, n).astype(str),
+                      "b": rng.integers(0, 4000, n).astype(str)})
+    df = _load(con, d)
+    D = XtX.design_matrix("y ~ a + b", con, table="d")
+    E = XtX.design_matrix("y ~ a + b", df)
+    _same(D.crossprod(), E.crossprod())
+    # the table of cells of the pair (a, b) has about 3500 x 3500 entries: more than the core's cap
+    assert D._paths[1] > 0
+
+
+def test_low_cardinality_pair_takes_the_dense_path(con):
+    df = _load(con, _frame())
+    D = XtX.design_matrix("y ~ f + h", con, table="d")
+    D.crossprod()
+    assert D._paths[0] > 0 and D._paths[1] == 0
+
+
+def test_errors(con):
+    _load(con, _frame())
+    D = lambda f, **k: XtX.design_matrix(f, con, **({"table": "d"} | k))
+    with pytest.raises(NotImplementedError, match="no SQL translation"):
+        D("y ~ np.sin(x)")
+    with pytest.raises(NotImplementedError, match="no SQL translation"):
+        D("y ~ x.clip(0, 1)")
+    with pytest.raises(NotImplementedError, match="not a column"):
+        D("y ~ nope")
+    with pytest.raises(NotImplementedError):
+        D("y ~ poly(x, 2)")
+    with pytest.raises(ValueError, match="exactly one"):
+        XtX.design_matrix("y ~ x", con)
+    with pytest.raises(ValueError, match="exactly one"):
+        XtX.design_matrix("y ~ x", con, table="d", sql="SELECT 1")
+    with pytest.raises(ValueError, match="DuckDB connection"):
+        XtX.design_matrix("y ~ x", _frame(), table="d")
+    with pytest.raises(NotImplementedError):
+        D("y ~ x", na_action="ignore")
+    X = D("y ~ f + x")
+    with pytest.raises(TypeError):
+        X.T @ 3
+    with pytest.raises(duckdb.Error):
+        X.T @ "no_such_column"
+    with pytest.raises(NotImplementedError):
+        X.sum(axis=1)
+    with pytest.raises(ValueError, match="no rows"):
+        XtX.design_matrix("y ~ x", con, sql="SELECT * FROM d WHERE g < 0")
+    with pytest.raises(TypeError):
+        XtX.design_statistic(X, "sum", by=np.arange(3))
+
+
+def test_null_group_values_raise(con):
+    d = _frame()
+    d["gg"] = d["g"].astype("Int64")
+    d.loc[2, "gg"] = pd.NA
+    _load(con, d)
+    X = XtX.design_matrix("y ~ f + x", con, table="d")
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_statistic(X, "sum", by="gg")
+
+
+def test_python_exception_frees(con):
+    # a failing statement (after the plan was made) leaves nothing behind: run many times
+    _load(con, _frame())
+    X = XtX.design_matrix("y ~ f * h + x", con, table="d")
+    for _ in range(200):
+        with pytest.raises(duckdb.Error):
+            X.T @ "nope"
+    _same(X.crossprod(), X.crossprod())
+
+
+# ---- the golden corpus of the R package ------------------------------------
+
+def _statements():
+    lines, out, i = (GOLDEN / "statements.txt").read_text().split("\n"), {}, 0
+    while i < len(lines) and lines[i]:
+        _, case, kind, k = lines[i].split(" ")
+        out.setdefault(case, {})[kind] = lines[i + 1:i + 1 + int(k)]
+        i += int(k) + 1
+    return out
+
+
+def _products():
+    lines, out = (GOLDEN / "products.txt").read_text().split("\n"), {}
+    for i in range(0, len(lines) - 1, 2):
+        _, case, key, nr, nc = lines[i].split(" ")
+        v = [float.fromhex(x) for x in lines[i + 1].split()]
+        out.setdefault(case, {})[key] = np.array(v).reshape(int(nc), int(nr)).T
+    return out
+
+
+# case: (formula, operation, response/group, weights, mean).  Cases Python cannot express: `logical`
+# (R reads a logical column as a factor with the levels FALSE and TRUE; formulaic reads it as 0/1, or
+# as a factor of the levels present with C()), `wy` (response weights), `compressed*` (not supported).
+CORPUS = {
+    "numeric": ("y ~ x1 + x2", "moments", ["y"], None),
+    "one_factor": ("y ~ f1 + x1", "moments", ["y"], None),
+    "interaction": ("y ~ f1 * f2", "moments", ["y"], None),
+    "three_factors": ("y ~ f1 + f2 + f3 + x1", "moments", ["y"], None),
+    "grouping_sets": ("y ~ f1 + f2 + f3 + f4", "moments", ["y"], None),
+    "factor_x_num": ("y ~ f1 * x1", "moments", ["y"], None),
+    "expressions": ("y ~ np.log(x2) + I(x1 ** 2) + np.sqrt(x2)", "moments", ["y"], None),
+    "weights": ("y ~ f1 + x1", "moments", ["y"], "w"),
+    "two_responses": ("y ~ f1 + x1", "moments", ["y", "y2"], None),
+    "colsums_group": ("y ~ f1 + x1", "colsums", "g", None),
+    "colsums_mean_w": ("y ~ f1 * x1", "colsums", None, "w"),
+}
+
+
+@pytest.fixture(scope="module")
+def golden():
+    c = duckdb.connect()
+    c.execute(f"""CREATE TABLE d AS SELECT * FROM read_csv('{GOLDEN / "data.csv"}', header = true,
+        columns = {{'y': 'DOUBLE', 'y2': 'DOUBLE', 'x1': 'DOUBLE', 'x2': 'DOUBLE', 'f1': 'VARCHAR', 'f2': 'VARCHAR',
+        'f3': 'VARCHAR', 'f4': 'VARCHAR', 'lg': 'BOOLEAN', 'w': 'DOUBLE', 'g': 'INTEGER'}})""")
+    yield c
+    c.close()
+
+
+@pytest.mark.skipif(not GOLDEN.exists(), reason="the R corpus is not in this tree")
+@pytest.mark.parametrize("case", list(CORPUS))
+def test_statements_equal_r(golden, case):
+    formula, op, arg, w = CORPUS[case]
+    from XtX._remote import remote_design
+
+    # (the response is a variable of R's description: the base statement reads it, and the filter drops its NULLs)
+    D = remote_design(formula, golden, table="d", _lhs=True)
+    D._log.clear()
+    if op == "moments":
+        out = D._moments(arg, w, True)
+    else:
+        out = D._colsums(arg, w, case.startswith("colsums_mean"))
+    # (the mean within weights adds a query of its own for the sum of the weights)
+    want_sql = _statements()[case]["scan"]
+    scans = [q for q in D._log if q.startswith("WITH b AS")]
+    assert scans[:len(want_sql)] == want_sql
+    want = _products()[case]
+    if op == "moments":
+        for key in ("xtx", "xty", "yty"):
+            _same(out[key], want[key], 1e-10)
+        assert out["n"] == want["n"][0, 0]
+    elif isinstance(out, tuple):
+        _same(out[1], want["sums"], 1e-10)
