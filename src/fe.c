@@ -780,18 +780,11 @@ SEXP xtx_fe_recode(SEXP codes_, SEXP rank_)
    and its number of rows. With codes sorted as levels, the result is
    sorted as the levels of the pairs; applied in turn, as the levels of a
    key of several variables. Direct indexing when the table of the Ga Gb
-   pairs is no larger than a hash table of n pairs, else hashing of the
-   pairs that occur and a sort of their keys.
+   pairs is no larger than the memory of a sort of the rows, else a
+   counting sort of the rows by b, then (stably) by a, which lists them in
+   the order of the pairs: no hashing, no comparison sort.
 
    .Call(C_xtx_fe_code_pair, a, Ga, b, Gb) */
-typedef struct { uint64_t key; int g; } pair_key;
-
-static int pair_cmp(const void *u, const void *v)
-{
-    uint64_t a = ((const pair_key *) u)->key, b = ((const pair_key *) v)->key;
-    return (a > b) - (a < b);
-}
-
 SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
 {
     R_xlen_t n = XLENGTH(a_);
@@ -807,10 +800,8 @@ SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
     int G = 0;
     int *first, *cnt;
     /* the direct table (P ints) when it takes no more memory than the
-       hash table would for n distinct pairs (2n slots of a pair_key):
-       it is then also faster, a pass over at most 8 table entries per
-       row against a random probe per row */
-    if (P * sizeof(int) <= (uint64_t) 2 * (uint64_t) n * sizeof(pair_key)) {
+       counting sort (two orders of the rows and a count per level) */
+    if (P <= (uint64_t) 2 * (uint64_t) n + (uint64_t) (Ga > Gb ? Ga : Gb) + 1) {
 	/* direct: map[key] counts the rows, then holds the level + 1 */
 	int *map = (int *) R_alloc((size_t) P, sizeof(int));
 	memset(map, 0, sizeof(int) * (size_t) P);
@@ -835,75 +826,37 @@ SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
 	    if (!first[u - 1]) first[u - 1] = (int) i + 1;
 	}
     } else {
-	/* hashed: levels in order of first appearance, then sorted by key */
-	size_t cap = 1024;
-	pair_key *slot = (pair_key *) calloc(cap, sizeof(pair_key));
-	size_t ucap = 1024;
-	pair_key *uk = (pair_key *) malloc(ucap * sizeof(pair_key));
-	int *ufirst = (int *) malloc(ucap * sizeof(int));
-	int *ucnt = (int *) malloc(ucap * sizeof(int));
-#define PAIR_FREE() do { free(slot); free(uk); free(ufirst); free(ucnt); } while (0)
-	if (!slot || !uk || !ufirst || !ucnt) { PAIR_FREE(); error("cannot allocate the codes"); }
-	for (R_xlen_t i = 0; i < n; i++) {
-	    uint64_t key = (uint64_t) (a[i] - 1) * (uint64_t) Gb + (uint64_t) (b[i] - 1);
-	    size_t mask = cap - 1, h = (size_t) fe_mix(key + 1) & mask;
-	    int g;
-	    for (;;) {
-		if (slot[h].g == 0) {
-		    if ((size_t) G >= ucap) {
-			ucap *= 2;
-			pair_key *u2 = (pair_key *) realloc(uk, ucap * sizeof(pair_key));
-			if (u2) uk = u2;
-			int *f2 = (int *) realloc(ufirst, ucap * sizeof(int));
-			if (f2) ufirst = f2;
-			int *c2 = (int *) realloc(ucnt, ucap * sizeof(int));
-			if (c2) ucnt = c2;
-			if (!u2 || !f2 || !c2) { PAIR_FREE(); error("cannot allocate the codes"); }
-		    }
-		    g = G++;
-		    uk[g].key = key;
-		    uk[g].g = g;
-		    ufirst[g] = (int) i + 1;
-		    ucnt[g] = 0;
-		    slot[h].key = key;
-		    slot[h].g = g + 1;
-		    if ((size_t) G * 2 > cap) {
-			size_t nc = cap * 2;
-			pair_key *ns = (pair_key *) calloc(nc, sizeof(pair_key));
-			if (!ns) { PAIR_FREE(); error("cannot allocate the codes"); }
-			for (int u = 0; u < G; u++) {
-			    size_t hh = (size_t) fe_mix(uk[u].key + 1) & (nc - 1);
-			    while (ns[hh].g) hh = (hh + 1) & (nc - 1);
-			    ns[hh].key = uk[u].key;
-			    ns[hh].g = u + 1;
-			}
-			free(slot);
-			slot = ns;
-			cap = nc;
-		    }
-		    break;
-		}
-		if (slot[h].key == key) { g = slot[h].g - 1; break; }
-		h = (h + 1) & mask;
+	/* counting sort: the rows by b, then stably by a, so in the order of
+	   (a, b) and, within a pair, of the rows; a level is a run of equal
+	   pairs, its first row the first of the run */
+	int M = (Ga > Gb ? Ga : Gb) + 1;
+	int *pos = (int *) R_alloc((size_t) M, sizeof(int));
+	int *tmp = (int *) R_alloc((size_t) n, sizeof(int));
+	int *ord = (int *) R_alloc((size_t) n, sizeof(int));
+	memset(pos, 0, sizeof(int) * (size_t) M);
+	for (R_xlen_t i = 0; i < n; i++) pos[b[i]]++;
+	for (int k = 1, s = 0; k <= Gb; k++) { int c = pos[k]; pos[k] = s; s += c; }
+	for (R_xlen_t i = 0; i < n; i++) tmp[pos[b[i]]++] = (int) i;
+	memset(pos, 0, sizeof(int) * (size_t) M);
+	for (R_xlen_t i = 0; i < n; i++) pos[a[i]]++;
+	for (int k = 1, s = 0; k <= Ga; k++) { int c = pos[k]; pos[k] = s; s += c; }
+	for (R_xlen_t r = 0; r < n; r++) { int i = tmp[r]; ord[pos[a[i]]++] = i; }
+	/* levels: runs of equal pairs (at most n) */
+	first = tmp;
+	cnt = (int *) R_alloc((size_t) n, sizeof(int));
+	int pa = 0, pb = 0;
+	for (R_xlen_t r = 0; r < n; r++) {
+	    int i = ord[r];
+	    if (a[i] != pa || b[i] != pb) {
+		pa = a[i];
+		pb = b[i];
+		first[G] = i + 1;
+		cnt[G] = 0;
+		G++;
 	    }
-	    cd[i] = g;
-	    ucnt[g]++;
+	    cd[i] = G;
+	    cnt[G - 1]++;
 	}
-	free(slot);
-	slot = NULL;
-	qsort(uk, (size_t) G, sizeof(pair_key), pair_cmp);
-	int *rank = (int *) R_alloc((size_t) G + 1, sizeof(int));
-	first = (int *) R_alloc((size_t) G + 1, sizeof(int));
-	cnt = (int *) R_alloc((size_t) G + 1, sizeof(int));
-	for (int r = 0; r < G; r++) {
-	    int u = uk[r].g;
-	    rank[u] = r + 1;
-	    first[r] = ufirst[u];
-	    cnt[r] = ucnt[u];
-	}
-	PAIR_FREE();
-#undef PAIR_FREE
-	for (R_xlen_t i = 0; i < n; i++) cd[i] = rank[cd[i]];
     }
     SEXP fst = PROTECT(allocVector(INTSXP, G));
     SEXP counts = PROTECT(allocVector(INTSXP, G));
