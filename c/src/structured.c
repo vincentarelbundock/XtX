@@ -1768,3 +1768,32 @@ void xtx_core_fill_column(const sctx *S, int j, double *dst)
     }
     xtx_error("internal error: column %d of the design is in no term", j);
 }
+
+/* The response moments of a response in one or two passes over the rows
+   (see xtx_core_moments() in xtx_core.h).  The arithmetic is that of the
+   R expressions it replaces, one operation per statement, in the same
+   order, so that the hosts agree bit for bit.  This is the loop that
+   design_moments() in Python and xtx_fe_moments() in R both use. */
+void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out)
+{
+    long double s1 = 0.0, s2 = 0.0, s3 = 0.0, s4 = 0.0;
+    for (xtx_len i = 0; i < n; i++) {
+	double wz = w ? w[i] * z[i] : z[i];
+	double q = wz * z[i];
+	s1 += q;
+	if (w) s2 += w[i];
+	s3 += wz;
+    }
+    double sw = w ? xtx_core_ld_value(s2) : (double) n;
+    double ybar = xtx_core_ld_value(s3) / sw;
+    for (xtx_len i = 0; i < n; i++) {
+	double d = z[i] - ybar;
+	double d2 = d * d;
+	double t = w ? w[i] * d2 : d2;
+	s4 += t;
+    }
+    out[0] = xtx_core_ld_value(s1);
+    out[1] = w ? xtx_core_ld_value(s2) : 0.0;
+    out[2] = xtx_core_ld_value(s3);
+    out[3] = xtx_core_ld_value(s4);
+}
