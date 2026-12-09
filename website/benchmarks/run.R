@@ -57,8 +57,10 @@ if (!capabilities("profmem")) {
     warning("this R build lacks profmem support: the mem_alloc column will be NA", call. = FALSE)
 }
 
-# (the chart helpers, chart.R and *_chart.R, are sourced by the pages, not benchmarks)
-scripts <- setdiff(sub("\\.R$", "", list.files(".", "\\.R$")), c("setup", "run"))
+# (the chart helpers, chart.R and *_chart.R, are sourced by the pages, not
+# benchmarks; lmXtX.R defines the function of the least squares page and of
+# bench/ols)
+scripts <- setdiff(sub("\\.R$", "", list.files(".", "\\.R$")), c("setup", "run", "lmXtX"))
 scripts <- scripts[!grepl("(^|_)chart$", scripts)]
 # The model-fitting benchmarks are not on the site: they run only when
 # named (Rscript run.R lm)

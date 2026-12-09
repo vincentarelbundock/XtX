@@ -1,3 +1,3 @@
 "expression","min","median","repeated","mem_alloc"
-"X %*% beta","2.3ms","2.44ms","","NA"
-"DX %*% beta","1.25ms","1.21ms","1.18ms","NA"
+"X %*% beta","  3.52ms","3.82ms","","1.53MB"
+"DX %*% beta","989.5µs","1.29ms","1.25ms","1.82MB"

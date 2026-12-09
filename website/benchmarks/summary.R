@@ -5,6 +5,8 @@ warm_mark <- function(...) {
     for (e in exprs) invisible(eval(e, parent.frame()))
     bench::mark(..., iterations = iters(5), check = FALSE)
 }
+big_na <- big
+big_na$x3[sample(nrow(big), nrow(big) %/% 20)] <- NA
 marks <- list(
     "Predictions on new data" = warm_mark(
         predict(fit_big, big),
@@ -21,7 +23,14 @@ marks <- list(
     # and computes residuals, effects and the model frame as well.
     "Least squares coefficients" = warm_mark(
         { X <- model.matrix(fo, big); drop(solve(crossprod(X), crossprod(X, big$y))) },
-        qr.coef(qr(design_matrix(fo, big)), big$y)))
+        qr.coef(qr(design_matrix(fo, big)), big$y)),
+    # The same with 5% of the rows missing x3: model.frame() drops them, so
+    # XtX subsets the data as base R does (with no missing value, it skips
+    # the copy that na.omit() makes of the whole frame).
+    "Least squares coefficients, with missing values" = warm_mark(
+        { mf <- model.frame(fo, big_na); X <- model.matrix(attr(mf, "terms"), mf)
+          drop(solve(crossprod(X), crossprod(X, model.response(mf)))) },
+        { D <- design_matrix(fo, big_na); qr.coef(qr(D), with(D, y)) }))
 cell <- function(m, i) paste0(format(m$median[i]), ", ", format(m$mem_alloc[i]))
 data.frame(
     Task = names(marks),

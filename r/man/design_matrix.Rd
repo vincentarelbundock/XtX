@@ -84,13 +84,6 @@ the same floating point operations as R for every cell.
 
 \strong{Options.}
 \itemize{
-\item \code{xtx.skip_na_copy} (default \code{TRUE}): build model frames with
-a faster \code{\link[stats:model.frame]{stats::model.frame()}}, which returns the same model frame without the copy of the whole frame that
-\code{\link[stats:na.omit]{stats::na.omit()}} and \code{\link[stats:na.exclude]{stats::na.exclude()}} make when they remove
-nothing, and without recoding factors that already have the levels
-asked for in \code{xlev}. The result is identical either way; set \code{FALSE}
-to build the frame with \code{model.frame()} itself, for example in
-benchmarks against functions that call it.
 \item \code{xtx.structured} (default \code{TRUE}): use the column-structured
 kernels for products with finite designs (see \link{design_methods}).
 \item \code{xtx.dedup}: see \link{design_methods}.

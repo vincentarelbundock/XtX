@@ -254,13 +254,6 @@ local({
     expect_identical(stats::model.frame(f1, d), "the caller's default method")
 })
 
-# option: without the shortcuts, model.frame() itself
-options(xtx.skip_na_copy = FALSE)
-for (cs in cases[seq(1, length(cases), by = 7)]) {
-    expect_true(do.call(same_frame, c(list(cs$f, cs$d), cs$args)), info = cs$label)
-}
-options(xtx.skip_na_copy = NULL)
-
 # Through design_matrix() and plans ---------------------------------------------
 same_matrix <- function(f, d, ...) {
     args <- list(f, d, ...)
