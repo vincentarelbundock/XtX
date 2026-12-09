@@ -949,12 +949,15 @@ static PyMethodDef methods[] = {
     {"xty", py_xty, METH_VARARGS, "Moments of X'Y by term."},
     {"mult", py_mult, METH_VARARGS, "X B from per-term tables."},
     {"quad", py_quad, METH_VARARGS, "diag(X S X') from tables."},
+    /* 3fya */
     {"dense_columns", py_dense_columns, METH_VARARGS, "Columns of the dense part."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group."},
     {"kron_mode", py_kron_mode, METH_VARARGS, "One mode of a Kronecker product."},
     {"selection", py_selection, METH_VARARGS, "A contrast as a selection, or None."},
     {"selection_mode", py_selection_mode, METH_VARARGS, "A mode contracted with a selection."},
+    /* xrtg */
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
+    /* a2yq */
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},
     {NULL, NULL, 0, NULL}
 };

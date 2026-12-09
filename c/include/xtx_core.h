@@ -44,6 +44,24 @@ void *xtx_mark(void);
 void xtx_release(void *mark);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn, format(printf, 1, 2)))
+/* ------------------------------------------------------------------------
+   Contraction: finished products from the moments (contract.c) (3fya, contract.c / rows.c / groups.c).
+   ------------------------------------------------------------------------ */
+/* begin 3fya */
+/* end 3fya */
+
+/* ------------------------------------------------------------------------
+   Row-entry kernels: designs the structured kernels decline (rows.c) (xrtg, contract.c / rows.c / groups.c).
+   ------------------------------------------------------------------------ */
+/* begin xrtg */
+/* end xrtg */
+
+/* ------------------------------------------------------------------------
+   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq, contract.c / rows.c / groups.c).
+   ------------------------------------------------------------------------ */
+/* begin a2yq */
+/* end a2yq */
+
 #endif
 void xtx_error(const char *fmt, ...);
 

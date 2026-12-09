@@ -34,6 +34,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_finite", (DL_FUNC) &xtx_jac_finite, 7},
     {"xtx_jac_gram", (DL_FUNC) &xtx_jac_gram, 15},
     {"xtx_chol_pivot", (DL_FUNC) &xtx_chol_pivot, 8},
+    /* xrtg */
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 4},
     {"xtx_selection_mode", (DL_FUNC) &xtx_selection_mode, 3},
     {"xtx_contrast_selection", (DL_FUNC) &xtx_contrast_selection, 1},
@@ -42,6 +43,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_struct_xty", (DL_FUNC) &xtx_struct_xty, 4},
     {"xtx_struct_mult", (DL_FUNC) &xtx_struct_mult, 5},
     {"xtx_struct_quad", (DL_FUNC) &xtx_struct_quad, 8},
+    /* 3fya */
     {"xtx_kron_mode", (DL_FUNC) &xtx_kron_mode, 3},
     {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 2},
     {"xtx_all_finite", (DL_FUNC) &xtx_all_finite, 1},
@@ -60,6 +62,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_fe_code_pair", (DL_FUNC) &xtx_fe_code_pair, 4},
     {"xtx_gsum_contract", (DL_FUNC) &xtx_gsum_contract, 4},
     {"xtx_fe_lookup", (DL_FUNC) &xtx_fe_lookup, 2},
+    /* a2yq */
     {"xtx_ifelse", (DL_FUNC) &xtx_ifelse, 3},
     {"xtx_notnan", (DL_FUNC) &xtx_notnan, 1},
     {"xtx_fe_moments", (DL_FUNC) &xtx_fe_moments, 2},
