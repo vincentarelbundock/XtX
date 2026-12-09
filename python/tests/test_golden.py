@@ -3,8 +3,7 @@
 The data and the expected results are written by r/inst/golden/make.R as hex
 floats, computed in R at threads = 1. Here XtX for Python recomputes them and
 the results are compared bit for bit, except the operations listed in
-NOT_YET_BITWISE: those agree to rounding only, because the two packages do
-not yet share the C loop that computes them. Empty it when they do.
+NOT_YET_BITWISE (empty now): operations that agree to rounding only, if any.
 """
 
 from pathlib import Path
@@ -24,11 +23,10 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Operations that agree with R to rounding only (rtol 1e-13), not bitwise.
-# Entries are a key (all cases) or a (case, key) pair. Today only the
-# response moment yty = z'Wz differs: numpy's pairwise sum against R's
-# sequential loop (xtx_fe_moments, r/src/fused.c). Kata follow-up: share
-# that loop in the C core and use it in design_moments.
-NOT_YET_BITWISE = {"mo_yty", "w_mo_yty"}
+# Entries are a key (all cases) or a (case, key) pair. Empty: the response
+# moments (yty, tss) come from the same C loop in R and Python
+# (xtx_core_moments, c/src/structured.c), so they agree bit for bit.
+NOT_YET_BITWISE = set()
 
 
 def _hex(tokens):

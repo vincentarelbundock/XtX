@@ -18,12 +18,15 @@ from ._design import (
     quadratic_diagonal,
     threads,
 )
+from ._groups import Groups, design_groups
 from ._qr import DesignQR, qr
 
 __all__ = [
     "Design",
     "DesignQR",
+    "Groups",
     "design_finite",
+    "design_groups",
     "design_matrix",
     "design_moments",
     "design_statistic",

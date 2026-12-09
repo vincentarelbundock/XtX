@@ -211,9 +211,8 @@ for (bn in c("xz_large", "x_inf", "f_na")) {
     expect_true(XtX:::xtx_struct_ok(design_replace(Db, setNames(list(d6[[v]]), v))), info = bn)
     expect_false(XtX:::xtx_struct_ok(design_replace(Db, list(u = d6$u))), info = bn)
 }
-# a checked design hands its scans on to its replacements (design_matrix()
-# checks a design of 10,000 rows or more when it builds it, a smaller one at
-# its first structured operation: here, explicitly); a design not yet
+# a checked design hands its scans on to its replacements (a design is
+# checked at its first structured operation: here, explicitly); a design not yet
 # checked (its cache emptied here) hands on nothing; and the products of
 # replaced designs agree with the dense ones; a folded design's reduced
 # design too

@@ -40,12 +40,32 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 | `XtX.quadratic_diagonal(D, V)` | `diag(X V X')`, the variance of predictions |
 | `XtX.design_moments(D, z, w)` | `X'WX`, `X'Wz`, `z'Wz` and the total sum of squares, in one pass |
 | `XtX.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
+| `g.T @ D`, `g.T @ Y`, `g @ v`, `g1.T @ g2` | grouped sums, the value of each row's group, and crosstabs of groupings (see below) |
 | `XtX.design_finite(D)` | are all entries finite? |
 | `q = XtX.qr(D, tol=1e-7)` | the QR factorization, as R's `qr(D)`, from `X'X`: `q.rank`, `q.pivot` (0-based, `lm()`'s rule), `q.coef(y)`, `q.fitted(y)`, `q.resid(y)`, `q.qty(y)`, `q.qy(z)`, `q.Q()`, `q.R()`, `q.solve(b)`; weights are a row scale, `XtX.qr(D * np.sqrt(w))` |
 | `D[i]` | the design of rows `i` (slice, integers, booleans; 0-based, repeats allowed), subsetting the variables and never the dense matrix |
 | `s * D`, `D * s`, `D / s`, `-D` | row scaling by a number or one value per row; every product above is that of the scaled matrix, and `D[i]` keeps the scales of the selected rows |
 
 `np.asarray(D)` forms the dense matrix, and `D.to_formulaic(output)` returns it as formulaic's `ModelMatrix`, exactly as `model_matrix(..., output=output)` would: a pandas or polars data frame, a NumPy array or a SciPy sparse matrix, with formulaic's dtypes and `model_spec`. The sparse matrix is built one column at a time, without the dense one. Designs whose variables are not all finite, or so large that a product could overflow, go through blocks of the dense matrix instead, with numpy's results. `XtX.threads(n)` sets the number of threads.
+
+## Groupings
+
+`XtX.design_groups(D, key)` gives each row of a design the number of its group, from the values of one or more key variables (an array or Series with one value per row, or a DataFrame, dict or list of them). A design in Python keeps only its terms, not the variables of its formula, so the key is always given by its values. The result is a `Groups` with `codes` (int32, `1..G`), `G`, `levels` (a DataFrame with one column per key variable, row `l` being group `l + 1`), `n` and `design`.
+
+Levels are the combinations that occur, sorted by the first key, then the second, and so on: numbers increasing, strings in byte order (upper case before lower case), `False` before `True`, pandas categoricals in the order of their categories. A missing key value is an error. `levels=` codes the rows against the levels of an earlier grouping (code 0 for rows that match none; such a grouping works with `g @ values` only).
+
+A grouping acts as its `n x G` indicator matrix without forming it:
+
+```python
+d = pd.DataFrame({"y": [1.0, 2, 3, 4], "x": [1.0, 0, 2, 5], "firm": ["b", "a", "b", "a"]})
+D = XtX.design_matrix("y ~ x", d)
+g = XtX.design_groups(D, d["firm"])
+g.T @ D                              # sums of the columns of D within groups (G x p)
+g.T @ d["y"].to_numpy()              # the same for an array
+g @ np.array([10.0, 20.0])           # the value of each row's group (one value per group)
+g.T @ XtX.design_groups(D, d["x"] > 1)   # crosstab: a SciPy sparse G1 x G2 matrix
+XtX.design_statistic(D, "mean", by=g, w=None)
+```
 
 ## Promises
 

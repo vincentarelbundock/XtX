@@ -1,129 +1,129 @@
 "mode","family","width","n","p","method","runs","ms","ms_min","ms_max","MB","matches_lm","note"
-"formula","aliased",49,50000,49,"lmXtX()",11,6.23,6.13,9.16,6,TRUE,NA
-"formula","aliased",49,50000,49,"RcppEigen Cholesky",11,11.35,11.23,17.9,23.9,FALSE,NA
-"formula","aliased",49,50000,49,"speedglm",11,19.31,18.99,32.67,36.6,TRUE,NA
-"formula","aliased",49,50000,49,"fixest",11,21.34,21.12,34.42,55.3,FALSE,NA
-"formula","aliased",49,50000,49,"RcppEigen QR",11,29.63,29.31,39.4,42,FALSE,NA
-"formula","aliased",49,50000,49,"lm()",11,31.2,30.86,43.24,43.6,TRUE,NA
-"formula","aliased",49,50000,49,"RcppArmadillo",11,52.44,52.13,62.93,42.9,FALSE,NA
+"formula","aliased",49,50000,49,"lmXtX()",11,6.37,6.2,9.28,5.8,TRUE,NA
+"formula","aliased",49,50000,49,"RcppEigen Cholesky",11,12.51,11.72,18.16,23.9,FALSE,NA
+"formula","aliased",49,50000,49,"speedglm",11,19.34,18.99,32.58,36.6,TRUE,NA
+"formula","aliased",49,50000,49,"fixest",11,21.4,21.18,35.12,55.3,FALSE,NA
+"formula","aliased",49,50000,49,"lm()",11,31.58,30.72,41.87,43.6,TRUE,NA
+"formula","aliased",49,50000,49,"RcppEigen QR",11,32.24,30.15,40.18,42,FALSE,NA
+"formula","aliased",49,50000,49,"RcppArmadillo",11,53.76,52.38,61.65,42.6,FALSE,NA
 "formula","aliased",49,50000,49,"MatrixModels",NA,NA,NA,NA,NA,NA,"leading principal minor of order 43 is not positive"
-"formula","factor",5,50000,5,"RcppEigen Cholesky",11,2.92,2.81,5.83,8.1,TRUE,NA
-"formula","factor",5,50000,5,"lmXtX()",11,3.05,2.92,5.07,5.2,TRUE,NA
-"formula","factor",5,50000,5,"RcppEigen QR",11,3.3,3.18,6.76,9.6,TRUE,NA
-"formula","factor",5,50000,5,"RcppArmadillo",11,3.62,3.54,7.31,10.6,TRUE,NA
-"formula","factor",5,50000,5,"speedglm",11,3.92,3.8,7.36,10.9,TRUE,NA
-"formula","factor",5,50000,5,"lm()",11,4.21,4.04,7.52,11.7,TRUE,NA
-"formula","factor",5,50000,5,"fixest",11,4.73,4.54,6.75,5.8,TRUE,NA
-"formula","factor",5,50000,5,"MatrixModels",11,18.39,17.82,30.1,30.1,TRUE,NA
-"formula","factor",20,50000,20,"lmXtX()",11,3.03,2.98,5.06,5.4,TRUE,NA
-"formula","factor",20,50000,20,"RcppEigen Cholesky",11,4.76,4.62,7.98,13.9,TRUE,NA
-"formula","factor",20,50000,20,"speedglm",11,6.76,6.31,11.73,19.5,TRUE,NA
-"formula","factor",20,50000,20,"RcppEigen QR",11,8.15,8,13.55,21,TRUE,NA
-"formula","factor",20,50000,20,"fixest",11,8.46,8.29,13.05,17.2,TRUE,NA
-"formula","factor",20,50000,20,"RcppArmadillo",11,9.21,9.01,14.84,22.1,TRUE,NA
-"formula","factor",20,50000,20,"lm()",11,9.3,9.1,15.11,23.1,TRUE,NA
-"formula","factor",20,50000,20,"MatrixModels",11,17.7,17.43,29.48,30.8,TRUE,NA
-"formula","factor",50,50000,50,"lmXtX()",11,3.15,3.08,5.46,5.4,TRUE,NA
-"formula","factor",50,50000,50,"RcppEigen Cholesky",11,11.54,11.33,17.47,25.2,TRUE,NA
-"formula","factor",50,50000,50,"speedglm",11,14.13,13.75,26.97,36.8,TRUE,NA
-"formula","factor",50,50000,50,"fixest",11,16.07,15.73,25.11,43.4,TRUE,NA
-"formula","factor",50,50000,50,"MatrixModels",11,17.85,17.44,30.24,30.9,TRUE,NA
-"formula","factor",50,50000,50,"lm()",11,30.61,29.78,41.73,44.1,TRUE,NA
-"formula","factor",50,50000,50,"RcppEigen QR",11,30.78,29.59,40.6,43.8,TRUE,NA
-"formula","factor",50,50000,50,"RcppArmadillo",11,39.83,31.24,44.75,44.3,TRUE,NA
-"formula","factor",100,50000,100,"lmXtX()",11,3.54,3.47,5.73,6.1,TRUE,NA
-"formula","factor",100,50000,100,"MatrixModels",11,17.73,17.44,29.52,30.9,TRUE,NA
-"formula","factor",100,50000,100,"speedglm",11,28.54,27.99,39.62,66.1,TRUE,NA
-"formula","factor",100,50000,100,"RcppEigen Cholesky",11,38.49,38.26,41.4,42.9,TRUE,NA
-"formula","factor",100,50000,100,"fixest",11,47.82,47.23,49.62,79.3,TRUE,NA
-"formula","factor",100,50000,100,"lm()",11,125.83,124.62,138.85,82.3,TRUE,NA
-"formula","factor",100,50000,100,"RcppArmadillo",11,138.72,137.23,143.52,82.1,TRUE,NA
-"formula","factor",100,50000,100,"RcppEigen QR",11,151.16,148.36,155.85,80.6,TRUE,NA
-"formula","interaction",6,50000,6,"lmXtX()",11,2.79,2.68,4.56,4.3,TRUE,NA
-"formula","interaction",6,50000,6,"RcppEigen Cholesky",11,3,2.93,5.95,8.4,TRUE,NA
-"formula","interaction",6,50000,6,"RcppEigen QR",11,3.5,3.46,6.77,10.3,TRUE,NA
-"formula","interaction",6,50000,6,"RcppArmadillo",11,3.85,3.76,7.44,11.3,TRUE,NA
-"formula","interaction",6,50000,6,"speedglm",11,4.13,4.03,7.65,11.4,TRUE,NA
-"formula","interaction",6,50000,6,"lm()",11,4.37,4.24,7.68,12.4,TRUE,NA
-"formula","interaction",6,50000,6,"fixest",11,5.03,4.95,7.32,6.4,TRUE,NA
-"formula","interaction",6,50000,6,"MatrixModels",11,22.19,22.05,33.16,27.4,TRUE,NA
-"formula","interaction",20,50000,20,"lmXtX()",11,3.59,3.49,5.74,5.3,TRUE,NA
-"formula","interaction",20,50000,20,"RcppEigen Cholesky",11,4.67,4.59,8.12,13.9,TRUE,NA
-"formula","interaction",20,50000,20,"speedglm",11,6.29,6.26,11.44,19.5,TRUE,NA
-"formula","interaction",20,50000,20,"RcppEigen QR",11,8.16,8,13.75,21,TRUE,NA
-"formula","interaction",20,50000,20,"fixest",11,9.1,8.92,14.24,17.1,TRUE,NA
-"formula","interaction",20,50000,20,"RcppArmadillo",11,9.12,8.95,14.84,22.1,TRUE,NA
-"formula","interaction",20,50000,20,"lm()",11,9.18,9,15.04,23.1,TRUE,NA
-"formula","interaction",20,50000,20,"MatrixModels",11,22.73,22.41,33.89,27.3,TRUE,NA
-"formula","interaction",50,50000,50,"lmXtX()",11,3.71,3.56,6.35,5.3,TRUE,NA
-"formula","interaction",50,50000,50,"RcppEigen Cholesky",11,11.43,11.32,17.5,25.2,TRUE,NA
-"formula","interaction",50,50000,50,"speedglm",11,15.95,15.69,29.1,38.9,TRUE,NA
-"formula","interaction",50,50000,50,"fixest",11,18.44,18.09,28.17,43.9,TRUE,NA
-"formula","interaction",50,50000,50,"MatrixModels",11,23.5,22.8,34.07,27.4,TRUE,NA
-"formula","interaction",50,50000,50,"lm()",11,29.62,29.22,41.58,44.1,TRUE,NA
-"formula","interaction",50,50000,50,"RcppEigen QR",11,29.8,29.55,39.3,43.6,TRUE,NA
-"formula","interaction",50,50000,50,"RcppArmadillo",11,31.36,31.05,43.29,44.3,TRUE,NA
-"formula","interaction",100,50000,100,"lmXtX()",11,4.1,3.88,6.48,5.9,TRUE,NA
-"formula","interaction",100,50000,100,"MatrixModels",11,23.45,23.19,34.2,29,TRUE,NA
-"formula","interaction",100,50000,100,"speedglm",11,30.37,30.06,42.38,67.9,TRUE,NA
-"formula","interaction",100,50000,100,"RcppEigen Cholesky",11,38.52,38.25,41.02,42.8,TRUE,NA
-"formula","interaction",100,50000,100,"fixest",11,52.09,51.67,54.8,79.6,TRUE,NA
-"formula","interaction",100,50000,100,"lm()",11,127.29,124.64,135.02,82.3,TRUE,NA
-"formula","interaction",100,50000,100,"RcppArmadillo",11,141.26,138.33,163.02,82.2,TRUE,NA
-"formula","interaction",100,50000,100,"RcppEigen QR",11,149.79,148.14,166.19,80.7,TRUE,NA
-"formula","mixed",25,50000,25,"lmXtX()",11,4,3.81,5.9,5.4,TRUE,NA
-"formula","mixed",25,50000,25,"RcppEigen Cholesky",11,6.22,6.1,11.56,22,TRUE,NA
-"formula","mixed",25,50000,25,"speedglm",11,8.14,7.97,13.59,28.7,TRUE,NA
-"formula","mixed",25,50000,25,"fixest",11,10.86,10.76,16.51,28.3,TRUE,NA
-"formula","mixed",25,50000,25,"RcppEigen QR",11,15.08,13.82,19.36,30.8,TRUE,NA
-"formula","mixed",25,50000,25,"RcppArmadillo",11,16.37,12.25,20.16,31.6,TRUE,NA
-"formula","mixed",25,50000,25,"lm()",11,17.93,17.54,22.78,32.5,TRUE,NA
-"formula","mixed",25,50000,25,"MatrixModels",11,34.78,34.19,45.5,39.1,TRUE,NA
-"formula","mixed",50,50000,50,"lmXtX()",11,10.37,10.06,12.68,5.8,TRUE,NA
-"formula","mixed",50,50000,50,"speedglm",11,21.16,20.62,35.94,57.7,TRUE,NA
-"formula","mixed",50,50000,50,"RcppEigen Cholesky",11,22.59,21.02,34.57,55.9,TRUE,NA
-"formula","mixed",50,50000,50,"lm()",11,36.7,36.23,52.28,74.8,TRUE,NA
-"formula","mixed",50,50000,50,"RcppEigen QR",11,48.37,47.23,55.14,74.6,TRUE,NA
-"formula","mixed",50,50000,50,"RcppArmadillo",11,52.98,51.42,58.15,75.9,TRUE,NA
-"formula","mixed",50,50000,50,"fixest",11,64.28,63.4,73.52,40.2,TRUE,NA
-"formula","mixed",50,50000,50,"MatrixModels",11,291.46,260.79,371.3,148.1,TRUE,NA
-"formula","mixed",100,50000,100,"lmXtX()",11,30.31,29.6,35.08,9.4,TRUE,NA
-"formula","mixed",100,50000,100,"speedglm",11,54.36,53.41,88.41,104.5,TRUE,NA
-"formula","mixed",100,50000,100,"RcppEigen Cholesky",11,60.78,56.6,79.93,83.6,TRUE,NA
-"formula","mixed",100,50000,100,"lm()",11,149.84,148.09,164.71,121.5,TRUE,NA
-"formula","mixed",100,50000,100,"RcppArmadillo",11,162.03,159.31,182.91,122.8,TRUE,NA
-"formula","mixed",100,50000,100,"RcppEigen QR",11,176.82,174.19,195.76,121.4,TRUE,NA
-"formula","mixed",100,50000,100,"fixest",11,253.09,248.44,255.37,78.5,TRUE,NA
-"formula","mixed",100,50000,100,"MatrixModels",3,1708.24,1629.44,1756.24,422.7,TRUE,NA
-"formula","numeric",5,50000,5,"lmXtX()",11,2.35,2.28,4.01,5,TRUE,NA
-"formula","numeric",5,50000,5,"RcppEigen Cholesky",11,3.15,3.09,6.76,12.4,TRUE,NA
-"formula","numeric",5,50000,5,"RcppEigen QR",11,3.52,3.44,6.81,14.2,TRUE,NA
-"formula","numeric",5,50000,5,"speedglm",11,3.82,3.74,7.68,14.2,TRUE,NA
-"formula","numeric",5,50000,5,"RcppArmadillo",11,3.83,3.78,7.73,14.9,TRUE,NA
-"formula","numeric",5,50000,5,"lm()",11,4.08,4.02,7.36,14.9,TRUE,NA
-"formula","numeric",5,50000,5,"fixest",11,4.51,4.45,6.65,7.3,TRUE,NA
-"formula","numeric",5,50000,5,"MatrixModels",11,25.49,23.84,33.73,36.2,TRUE,NA
-"formula","numeric",20,50000,20,"lmXtX()",11,4.93,4.62,6.96,5.3,TRUE,NA
-"formula","numeric",20,50000,20,"RcppEigen Cholesky",11,7.67,7.56,20.45,41.4,TRUE,NA
-"formula","numeric",20,50000,20,"speedglm",11,10.53,10.35,22.47,41.7,TRUE,NA
-"formula","numeric",20,50000,20,"RcppArmadillo",11,12.05,11.83,26.25,49.5,TRUE,NA
-"formula","numeric",20,50000,20,"lm()",11,13.32,13.23,26.29,39.9,TRUE,NA
-"formula","numeric",20,50000,20,"RcppEigen QR",11,14.14,11.67,24.97,48.5,TRUE,NA
-"formula","numeric",20,50000,20,"fixest",11,15.17,15.01,19.53,18.7,TRUE,NA
-"formula","numeric",20,50000,20,"MatrixModels",11,137.32,135.77,210.51,98.4,TRUE,NA
-"formula","numeric",50,50000,50,"lmXtX()",11,11.61,11.48,14.38,6.2,TRUE,NA
-"formula","numeric",50,50000,50,"RcppEigen Cholesky",11,23.32,23.11,43.44,65.9,TRUE,NA
-"formula","numeric",50,50000,50,"speedglm",11,31.86,31.63,49.42,67.9,TRUE,NA
-"formula","numeric",50,50000,50,"lm()",11,48.58,47.86,68.31,85,TRUE,NA
-"formula","numeric",50,50000,50,"RcppEigen QR",11,49.19,48.72,64.49,84.7,TRUE,NA
-"formula","numeric",50,50000,50,"RcppArmadillo",11,51.71,51.34,67.02,86.2,TRUE,NA
-"formula","numeric",50,50000,50,"fixest",11,63.27,63.01,71.65,41.6,TRUE,NA
-"formula","numeric",50,50000,50,"MatrixModels",5,726.9,699.59,738.69,226.2,TRUE,NA
-"formula","numeric",100,50000,100,"lmXtX()",11,28.98,28.62,33.05,9.2,TRUE,NA
-"formula","numeric",100,50000,100,"speedglm",11,59.27,58.71,91.72,114.2,TRUE,NA
-"formula","numeric",100,50000,100,"RcppEigen Cholesky",11,61.19,59.51,84.93,112.5,TRUE,NA
-"formula","numeric",100,50000,100,"lm()",11,146.04,144.7,174.77,150.6,TRUE,NA
-"formula","numeric",100,50000,100,"RcppArmadillo",11,157.58,155.63,182.2,151.8,TRUE,NA
-"formula","numeric",100,50000,100,"RcppEigen QR",11,170.55,168.18,194.76,150.4,TRUE,NA
-"formula","numeric",100,50000,100,"fixest",11,250.13,248.34,252.79,79.9,TRUE,NA
-"formula","numeric",100,50000,100,"MatrixModels",3,2321.7,2321.46,2406.71,531.4,TRUE,NA
+"formula","factor",5,50000,5,"RcppEigen Cholesky",11,2.89,2.81,5.71,8.1,TRUE,NA
+"formula","factor",5,50000,5,"lmXtX()",11,3.21,3.14,5.07,5.1,TRUE,NA
+"formula","factor",5,50000,5,"RcppEigen QR",11,3.32,3.18,6.44,9.8,TRUE,NA
+"formula","factor",5,50000,5,"RcppArmadillo",11,3.64,3.53,6.82,10.6,TRUE,NA
+"formula","factor",5,50000,5,"speedglm",11,3.93,3.8,6.8,10.9,TRUE,NA
+"formula","factor",5,50000,5,"lm()",11,4.22,4.11,7.5,11.7,TRUE,NA
+"formula","factor",5,50000,5,"fixest",11,4.79,4.7,6.86,5.7,TRUE,NA
+"formula","factor",5,50000,5,"MatrixModels",11,18.33,17.94,29.28,30.1,TRUE,NA
+"formula","factor",20,50000,20,"lmXtX()",11,3.01,2.96,4.97,5.1,TRUE,NA
+"formula","factor",20,50000,20,"RcppEigen Cholesky",11,4.96,4.92,8.35,13.9,TRUE,NA
+"formula","factor",20,50000,20,"speedglm",11,6.32,6.19,11.33,19.6,TRUE,NA
+"formula","factor",20,50000,20,"fixest",11,8.51,8.27,12.8,17.1,TRUE,NA
+"formula","factor",20,50000,20,"RcppEigen QR",11,8.75,8.33,13.88,21,TRUE,NA
+"formula","factor",20,50000,20,"RcppArmadillo",11,9.58,9.46,15.29,22.1,TRUE,NA
+"formula","factor",20,50000,20,"lm()",11,9.75,9.44,15.48,23.1,TRUE,NA
+"formula","factor",20,50000,20,"MatrixModels",11,18.08,17.52,29.73,30.8,TRUE,NA
+"formula","factor",50,50000,50,"lmXtX()",11,3.2,3.09,5.49,5.2,TRUE,NA
+"formula","factor",50,50000,50,"RcppEigen Cholesky",11,11.72,11.29,18.19,25.2,TRUE,NA
+"formula","factor",50,50000,50,"speedglm",11,14.13,13.78,26.85,36.7,TRUE,NA
+"formula","factor",50,50000,50,"fixest",11,15.87,15.65,26.48,43.4,TRUE,NA
+"formula","factor",50,50000,50,"MatrixModels",11,17.87,17.47,29.85,30.9,TRUE,NA
+"formula","factor",50,50000,50,"lm()",11,30.28,29.57,41.79,44.1,TRUE,NA
+"formula","factor",50,50000,50,"RcppEigen QR",11,30.87,29.71,40.63,43.9,TRUE,NA
+"formula","factor",50,50000,50,"RcppArmadillo",11,40.47,32.01,44.6,44.4,TRUE,NA
+"formula","factor",100,50000,100,"lmXtX()",11,3.89,3.52,5.57,6.1,TRUE,NA
+"formula","factor",100,50000,100,"MatrixModels",11,18.42,17.98,29.7,30.9,TRUE,NA
+"formula","factor",100,50000,100,"speedglm",11,28.66,28.07,40.16,66.1,TRUE,NA
+"formula","factor",100,50000,100,"RcppEigen Cholesky",11,38.31,38.16,41.38,42.8,TRUE,NA
+"formula","factor",100,50000,100,"fixest",11,48.02,46.58,49.15,79.3,TRUE,NA
+"formula","factor",100,50000,100,"lm()",11,126.7,124.85,130.85,82.3,TRUE,NA
+"formula","factor",100,50000,100,"RcppArmadillo",11,142.89,138.48,155.34,82,TRUE,NA
+"formula","factor",100,50000,100,"RcppEigen QR",11,153.2,150.05,155.16,80.8,TRUE,NA
+"formula","interaction",6,50000,6,"lmXtX()",11,2.9,2.74,4.64,4.5,TRUE,NA
+"formula","interaction",6,50000,6,"RcppEigen Cholesky",11,3.06,2.94,6.22,8.4,TRUE,NA
+"formula","interaction",6,50000,6,"RcppEigen QR",11,3.65,3.45,6.53,10.3,TRUE,NA
+"formula","interaction",6,50000,6,"RcppArmadillo",11,3.94,3.81,7.13,11.3,TRUE,NA
+"formula","interaction",6,50000,6,"speedglm",11,4.33,4.06,7.21,11.4,TRUE,NA
+"formula","interaction",6,50000,6,"lm()",11,4.63,4.3,7.59,12.4,TRUE,NA
+"formula","interaction",6,50000,6,"fixest",11,5.16,4.96,7.86,6.4,TRUE,NA
+"formula","interaction",6,50000,6,"MatrixModels",11,22.64,22.05,32.53,27.4,TRUE,NA
+"formula","interaction",20,50000,20,"lmXtX()",11,3.82,3.73,5.77,5.1,TRUE,NA
+"formula","interaction",20,50000,20,"RcppEigen Cholesky",11,4.84,4.68,8.7,13.9,TRUE,NA
+"formula","interaction",20,50000,20,"speedglm",11,6.35,6.23,11.13,19.5,TRUE,NA
+"formula","interaction",20,50000,20,"RcppEigen QR",11,8.54,8.23,13.72,21,TRUE,NA
+"formula","interaction",20,50000,20,"RcppArmadillo",11,9.04,8.97,14.99,22.1,TRUE,NA
+"formula","interaction",20,50000,20,"lm()",11,9.35,9.11,14.92,23.1,TRUE,NA
+"formula","interaction",20,50000,20,"fixest",11,9.44,9.05,14.25,17.1,TRUE,NA
+"formula","interaction",20,50000,20,"MatrixModels",11,23.1,22.71,34.89,27.3,TRUE,NA
+"formula","interaction",50,50000,50,"lmXtX()",11,3.68,3.61,5.59,5.1,TRUE,NA
+"formula","interaction",50,50000,50,"RcppEigen Cholesky",11,11.48,11.31,17.44,25.2,TRUE,NA
+"formula","interaction",50,50000,50,"speedglm",11,16.3,16.07,28.92,38.9,TRUE,NA
+"formula","interaction",50,50000,50,"fixest",11,18.95,18.1,28.66,43.8,TRUE,NA
+"formula","interaction",50,50000,50,"MatrixModels",11,23.7,23.25,35.16,27.4,TRUE,NA
+"formula","interaction",50,50000,50,"lm()",11,29.85,29.38,40.87,44.1,TRUE,NA
+"formula","interaction",50,50000,50,"RcppEigen QR",11,30.37,29.81,40.61,43.7,TRUE,NA
+"formula","interaction",50,50000,50,"RcppArmadillo",11,32.42,31.35,42.75,44.5,TRUE,NA
+"formula","interaction",100,50000,100,"lmXtX()",11,4.12,3.9,6.36,5.8,TRUE,NA
+"formula","interaction",100,50000,100,"MatrixModels",11,24.56,23.4,33.62,29,TRUE,NA
+"formula","interaction",100,50000,100,"speedglm",11,30.98,29.98,41.46,67.9,TRUE,NA
+"formula","interaction",100,50000,100,"RcppEigen Cholesky",11,39.02,38.09,41.02,42.8,TRUE,NA
+"formula","interaction",100,50000,100,"fixest",11,50.03,49.67,53.62,79.6,TRUE,NA
+"formula","interaction",100,50000,100,"lm()",11,125.35,124.08,132.93,82.3,TRUE,NA
+"formula","interaction",100,50000,100,"RcppArmadillo",11,144.38,139.52,165.3,82.2,TRUE,NA
+"formula","interaction",100,50000,100,"RcppEigen QR",11,153.08,150.93,164.17,80.7,TRUE,NA
+"formula","mixed",25,50000,25,"lmXtX()",11,4.27,3.86,5.68,5.4,TRUE,NA
+"formula","mixed",25,50000,25,"RcppEigen Cholesky",11,6.48,6.15,11.9,22,TRUE,NA
+"formula","mixed",25,50000,25,"speedglm",11,8.26,8.03,13.41,28.8,TRUE,NA
+"formula","mixed",25,50000,25,"fixest",11,12.01,11.52,16.69,28.4,TRUE,NA
+"formula","mixed",25,50000,25,"RcppEigen QR",11,15.54,13.97,18.68,30.7,TRUE,NA
+"formula","mixed",25,50000,25,"RcppArmadillo",11,16.68,12.53,20.03,31.5,TRUE,NA
+"formula","mixed",25,50000,25,"lm()",11,17.92,17.69,22.55,32.5,TRUE,NA
+"formula","mixed",25,50000,25,"MatrixModels",11,36.91,35.99,48.94,39.1,TRUE,NA
+"formula","mixed",50,50000,50,"lmXtX()",11,10.55,10.25,13.5,5.8,TRUE,NA
+"formula","mixed",50,50000,50,"RcppEigen Cholesky",11,21.52,20.66,34.05,55.9,TRUE,NA
+"formula","mixed",50,50000,50,"speedglm",11,21.6,21.2,35.48,57.7,TRUE,NA
+"formula","mixed",50,50000,50,"lm()",11,48.2,45.15,59.29,74.8,TRUE,NA
+"formula","mixed",50,50000,50,"RcppArmadillo",11,53.4,51.22,56.03,76,TRUE,NA
+"formula","mixed",50,50000,50,"RcppEigen QR",11,58.03,49.8,64.55,74.7,TRUE,NA
+"formula","mixed",50,50000,50,"fixest",11,64.32,63.83,73.73,40.3,TRUE,NA
+"formula","mixed",50,50000,50,"MatrixModels",11,293.22,267.55,371.53,148.1,TRUE,NA
+"formula","mixed",100,50000,100,"lmXtX()",11,30.29,29.82,34.91,9.4,TRUE,NA
+"formula","mixed",100,50000,100,"speedglm",11,54.48,53.86,86.86,104.5,TRUE,NA
+"formula","mixed",100,50000,100,"RcppEigen Cholesky",11,61.48,56.22,79.27,83.6,TRUE,NA
+"formula","mixed",100,50000,100,"lm()",11,152.47,150.89,169.69,121.4,TRUE,NA
+"formula","mixed",100,50000,100,"RcppArmadillo",11,166.79,164.07,185.07,122.9,TRUE,NA
+"formula","mixed",100,50000,100,"RcppEigen QR",11,187.56,181.42,215.54,121.4,TRUE,NA
+"formula","mixed",100,50000,100,"fixest",11,252.64,251.58,256.02,78.4,TRUE,NA
+"formula","mixed",100,50000,100,"MatrixModels",3,1724.38,1633.4,1747.08,422.7,TRUE,NA
+"formula","numeric",5,50000,5,"lmXtX()",11,2.39,2.34,4.29,5,TRUE,NA
+"formula","numeric",5,50000,5,"RcppEigen Cholesky",11,3.14,3.08,7.02,12.4,TRUE,NA
+"formula","numeric",5,50000,5,"RcppEigen QR",11,3.57,3.47,6.99,14.4,TRUE,NA
+"formula","numeric",5,50000,5,"speedglm",11,3.91,3.79,7.65,14.2,TRUE,NA
+"formula","numeric",5,50000,5,"RcppArmadillo",11,3.92,3.82,7.74,14.9,TRUE,NA
+"formula","numeric",5,50000,5,"lm()",11,4.15,4.05,7.4,14.9,TRUE,NA
+"formula","numeric",5,50000,5,"fixest",11,4.6,4.48,6.83,7.2,TRUE,NA
+"formula","numeric",5,50000,5,"MatrixModels",11,25.6,24.1,34.38,36.2,TRUE,NA
+"formula","numeric",20,50000,20,"lmXtX()",11,5.02,4.75,6.81,5.6,TRUE,NA
+"formula","numeric",20,50000,20,"RcppEigen Cholesky",11,7.89,7.6,20.81,41.4,TRUE,NA
+"formula","numeric",20,50000,20,"speedglm",11,10.63,10.52,23.29,41.7,TRUE,NA
+"formula","numeric",20,50000,20,"RcppArmadillo",11,12.2,11.94,26.52,49.5,TRUE,NA
+"formula","numeric",20,50000,20,"lm()",11,13.54,13.18,27.58,39.9,TRUE,NA
+"formula","numeric",20,50000,20,"RcppEigen QR",11,14.37,11.8,25.27,48.5,TRUE,NA
+"formula","numeric",20,50000,20,"fixest",11,15.19,15,19.52,18.7,TRUE,NA
+"formula","numeric",20,50000,20,"MatrixModels",11,136.75,135.21,209.81,98.6,TRUE,NA
+"formula","numeric",50,50000,50,"lmXtX()",11,12.19,11.66,14.83,6.3,TRUE,NA
+"formula","numeric",50,50000,50,"RcppEigen Cholesky",11,24.28,23.37,43.14,65.9,TRUE,NA
+"formula","numeric",50,50000,50,"speedglm",11,31.67,31.05,47.77,67.9,TRUE,NA
+"formula","numeric",50,50000,50,"lm()",11,49.03,48.46,68.99,85,TRUE,NA
+"formula","numeric",50,50000,50,"RcppArmadillo",11,52.27,51.43,69.53,86.2,TRUE,NA
+"formula","numeric",50,50000,50,"RcppEigen QR",11,52.67,49.35,67.56,84.6,TRUE,NA
+"formula","numeric",50,50000,50,"fixest",11,63.58,63.28,71.84,41.6,TRUE,NA
+"formula","numeric",50,50000,50,"MatrixModels",5,728.58,701.35,741.42,226.2,TRUE,NA
+"formula","numeric",100,50000,100,"lmXtX()",11,29.27,28.72,33.6,9.2,TRUE,NA
+"formula","numeric",100,50000,100,"speedglm",11,59.39,58.87,92.44,114.2,TRUE,NA
+"formula","numeric",100,50000,100,"RcppEigen Cholesky",11,61.47,60.15,84.21,112.6,TRUE,NA
+"formula","numeric",100,50000,100,"lm()",11,147.12,146.18,174.75,150.6,TRUE,NA
+"formula","numeric",100,50000,100,"RcppArmadillo",11,159.94,157.8,184.3,152,TRUE,NA
+"formula","numeric",100,50000,100,"RcppEigen QR",11,176.36,173.41,202.71,150.5,TRUE,NA
+"formula","numeric",100,50000,100,"fixest",11,253.19,250.87,253.57,79.8,TRUE,NA
+"formula","numeric",100,50000,100,"MatrixModels",3,2324.48,2301.37,2389.48,531.5,TRUE,NA
