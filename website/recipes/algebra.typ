@@ -18,7 +18,7 @@ options(width = 200)
 
 A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `XtX` handles repeated rows. It goes with the #link("../operations.html")[Operations] page.
 
-The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). The benchmarks run on one thread, in a fresh R process each. The sparse matrix and repeated rows benchmarks are R only.
+The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). The benchmarks time R, on one thread, in a fresh R process each.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -95,7 +95,7 @@ The dense matrix is `X <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)`
   ]
 
   #calepin.elements.tab("Python")[
-The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`. `g` is one group label per row and `w` one weight per row.
+The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`. `i` is a vector of row numbers, `s` one scale per row, `g` one group label per row and `w` one weight per row.
 
 #table(
   columns: (auto, auto),
@@ -104,6 +104,9 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
   [`np.asarray(D)`; `D.to_numpy()`], [`X`],
   [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`],
   [`D.with_data(new)`], [`X` for `new`, coded as for `d`],
+  [`D.with_data(d.assign(x1=0))`], [`X` for `d.assign(x1=0)`, coded as for `d`],
+  [`D[i]`], [`X[i]`],
+  [`s * D; D / s`], [`s[:, None] * X; X / s[:, None]`],
   [`D @ B`], [`X @ B`],
   [`D.T @ y`], [`X.T @ y`],
   [`D.crossprod()`], [`X.T @ X`],
@@ -112,23 +115,43 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
   [`XtX.design_statistic(D, "sum", by=g)`], [`pd.DataFrame(X).groupby(g).sum()`],
   [`XtX.design_statistic(D, "sum", by=g, w=w)`], [`pd.DataFrame(w[:, None] * X).groupby(g).sum()`],
   [`XtX.quadratic_diagonal(D, V)`], [`((X @ V) * X).sum(1)`],
+  [`XtX.design_moments(D, y, w)`], [`X.T @ (w[:, None] * X); X.T @ (w * y); w @ y**2`],
   [`XtX.design_finite(D)`], [`np.isfinite(X).all()`],
+  [`XtX.qr(D)`], [`np.linalg.qr(X)`],
+  [`D.column("np.log(y)")`], [`np.log(d["y"])`],
+  [`G = XtX.design_groups(D, d["cl"])`], [the n x G indicator matrix of `d["cl"]`],
+  [`G.T @ D`], [`pd.DataFrame(X).groupby(d["cl"]).sum()`],
+  [`G @ v`], [`v[G.codes - 1]`],
+  [`G1.T @ G2`], [`pd.crosstab(k1, k2)`, SciPy sparse],
 )
   ]
 ]
 
-`qr(D)` never forms `X` or `Q`, so `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows, and the signs of the rows of `R` (and of the columns of `Q`) can differ from `qr(X)`; see #link("../reference/r/design_methods.html")[`design_qr`]. To run any of these on a DuckDB table or on Parquet files, see #link("../out-of-core.html")[Out-of-core data].
+`qr(D)` (`XtX.qr(D)` in Python) never forms `X` or `Q`, so `qr.Q()` and `qr.qty()` (`q.Q()` and `q.qty()`) return only the first `rank` columns or rows, and the signs of the rows of `R` (and of the columns of `Q`) can differ from `qr(X)`; see #link("../reference/r/design_methods.html")[`design_qr`]. To run any of these on a DuckDB table or on Parquet files, see #link("../out-of-core.html")[Out-of-core data].
 
 = Sparse matrices
 
-`as(D, "CsparseMatrix")` builds a sparse matrix without forming the dense one. It is identical to converting the dense model matrix.
+`as(D, "CsparseMatrix")` (`D.to_formulaic("sparse")` in Python) builds a sparse matrix without forming the dense one. It is identical to converting the dense model matrix.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 dense_to_sparse <- function(M) as(as(as(M, "dMatrix"), "generalMatrix"), "CsparseMatrix")
 a <- dense_to_sparse(M)
 b <- as(D, "CsparseMatrix")
 identical(a, b)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import scipy.sparse as sp
+a = sp.csc_matrix(X)
+b = D.to_formulaic("sparse")
+(a != b).nnz == 0
+```
+  ]
+]
 
 `Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the model with factors of the #link("../performance.html#models")[Performance] page (28 columns) and checks that all four methods produce the same dimensions and entries. `XtX` fills the matrix one column at a time and keeps the non-zero entries, so it never holds the dense matrix.
 
@@ -136,7 +159,7 @@ identical(a, b)
 
 = Repeated rows
 
-When rows have identical predictor values, `XtX` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
+When rows have identical predictor values, `XtX` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. This is R only (see #link("../operations.html#r-and-python")[R and Python]). The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
 
 Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here, the quadratic form of `D1 - D0`, the difference of two designs with a factor set to two levels, has 1,000 patterns over 200,000 rows.
 

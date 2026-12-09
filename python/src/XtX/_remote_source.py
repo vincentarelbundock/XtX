@@ -55,7 +55,7 @@ def parquet_design(formula: Any, paths: Any, *, table: str | None = None, sql: s
 def remote_moments(D: Any, z: Any, w: Any = None, centered: bool = True) -> dict[str, Any]:
     """design_moments() of a remote design: R's remote path, from the database.
 
-    ``z`` and ``w`` are a column or a SQL expression of the table.  Returns
+    ``z`` and ``w`` are a column or a SQL expression of the table, or a column of the design.  Returns
     ``xtx``, ``xty`` (a vector), ``yty``, ``n`` (the rows used), ``sumw`` (the
     sum of the weights; NaN if one is missing) and, with ``centered``,
     ``sumy`` (sum(w z)) and ``tss`` (sum(w (z - zbar)^2), zbar = sumy / sumw),
@@ -64,8 +64,19 @@ def remote_moments(D: Any, z: Any, w: Any = None, centered: bool = True) -> dict
     from . import _core
     from ._remote import _sql_double
 
-    if not isinstance(z, str):
-        raise TypeError("For a remote design, `z` must be a column of the table or a SQL expression (a string).")
+    from ._remote_columns import RemoteColumn
+
+    if not isinstance(z, (str, RemoteColumn)):
+        raise TypeError("For a remote design, `z` must be a column of the table, a SQL expression (a string) or a "
+                        "column of the design.")
+    with D._using(z, w):
+        return _remote_moments(D, z, w, centered)
+
+
+def _remote_moments(D: Any, z: Any, w: Any, centered: bool) -> dict[str, Any]:
+    from . import _core
+    from ._remote import _sql_double
+
     mo = D._moments([z], w, True, sum_y=centered)
     out = {"xtx": mo["xtx"], "xty": mo["xty"][:, 0], "yty": float(mo["yty"][0, 0]), "n": mo["n"],
            "sumw": mo["sumw"]}
@@ -81,7 +92,8 @@ def remote_moments(D: Any, z: Any, w: Any = None, centered: bool = True) -> dict
     wsql = None if w is None else D._expr(w, "w")
     # (the rows and the missing values are those of the moments: the same base statement)
     dev = "((%s) - %s)" % (ze, _sql_double(zbar))
-    base = _core.sql_request(D._kw, D._desc, "moments", ([dev], wsql, None, False, False, None))[0]
+    desc = D._desc_for(dev + " " + str(wsql))
+    base = _core.sql_request(D._kw, desc, "moments", ([dev], wsql, None, False, False, None))[0]
     scale = "" if w is None else " * __xtx_w"
     df = D._query(f"WITH b AS ({base}) SELECT SUM(__xtx_y1 * __xtx_y1{scale}) AS t FROM b")
     out["tss"] = float(df["t"].iloc[0])

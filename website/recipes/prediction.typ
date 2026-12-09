@@ -79,7 +79,7 @@ Xn.iloc[:, :6]
   ]
 ]
 
-In R, a fitted model works too, and gives the same result:
+A fitted model works too, and gives the same result (in R only: Python has no designs of fitted models):
 
 ```r
 fit <- lm(y ~ poly(x1, 2) + f1 + f2, d)
@@ -127,7 +127,7 @@ For repeated batches, prepare the specification once and reuse it:
 
 = Counterfactual predictions
 
-`within()` gives a design new values of some of its variables, with the same rows, columns and set-up (in Python, `D.with_data()` on the modified data). An input of a transformation, such as `x1` in `splines::ns(x1, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x1` set to one value in every row are one product. The Python example uses formulaic's `cr()`, a natural cubic spline, because formulaic has no `ns()`:
+`within()` gives a design new values of some of its variables, with the same rows, columns and set-up. In Python, `D.with_data(d.assign(...))` does the same. An input of a transformation, such as `x1` in `splines::ns(x1, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x1` set to one value in every row are one product. The Python example uses formulaic's `cr()`, a natural cubic spline, because formulaic has no `ns()`:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -151,4 +151,4 @@ D0 = D.with_data(d.assign(x1=0.0))                 # the knots of the training d
   ]
 ]
 
-The other variables are shared with `D`, not copied, so designs at many values of `x1` cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: `quadratic_diagonal(within(D, x <- 1) - D0, vcov(fit))` (R only: Python designs have no arithmetic).
+In R, the other variables are shared with `D`, not copied, so designs at many values of `x1` cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: `quadratic_diagonal(within(D, x1 <- 1) - D0, vcov(fit))`. Python designs have no arithmetic (see #link("../operations.html#r-and-python")[R and Python]).
