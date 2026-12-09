@@ -604,20 +604,17 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     if zc.shape[1] != 1:
         raise ValueError("`z` must be one column.")
     w = _as_weights(w, x.n)
+    # yty and tss come from the core's loop, which R runs too (bitwise equal)
+    mom = _core.moments(zc[:, 0], w)
     if x._scale is not None:
         # X'WX and X'Wz of the scaled matrix: weights s^2 w, and z scaled by 1/s
         # is avoided (s may be 0) by using X'(s w z) directly
         sw = x._scale**2 * (1.0 if w is None else w)
         out = {"xtx": x._unscaled().crossprod(sw),
                "xty": x._unscaled().T @ (x._scale * (1.0 if w is None else w) * zc[:, 0]),
-               "yty": float(np.sum((1.0 if w is None else w) * zc[:, 0] ** 2))}
+               "yty": mom[0]}
         if centered:
-            zz = zc[:, 0]
-            if w is None:
-                out["tss"] = float(np.sum((zz - zz.mean()) ** 2))
-            else:
-                zbar = np.sum(w * zz) / np.sum(w)
-                out["tss"] = float(np.sum(w * (zz - zbar) ** 2))
+            out["tss"] = mom[3]
         return out
     if x.structured and _core.all_finite(zc) and (w is None or _core.all_finite(w)):
         G = _ops.gram(x, w, zc)
@@ -634,14 +631,9 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
             A = np.column_stack([X, zc[i0:i1]])
             G += A.T @ (A if w is None else A * w[i0:i1, None])
     p = x.p
-    out = {"xtx": G[:p, :p], "xty": G[:p, p], "yty": float(G[p, p])}
+    out = {"xtx": G[:p, :p], "xty": G[:p, p], "yty": mom[0]}
     if centered:
-        zz = zc[:, 0]
-        if w is None:
-            out["tss"] = float(np.sum((zz - zz.mean()) ** 2))
-        else:
-            zbar = np.sum(w * zz) / np.sum(w)
-            out["tss"] = float(np.sum(w * (zz - zbar) ** 2))
+        out["tss"] = mom[3]
     return out
 
 

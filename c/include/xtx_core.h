@@ -518,6 +518,24 @@ int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *co
    Response moments (structured.c) (jbye).
    ------------------------------------------------------------------------ */
 /* begin jbye */
+#include <float.h>
+#include <math.h>
+
+/* A long double sum as R's sum() reports it: +-Inf beyond DBL_MAX.  The
+   moments below accumulate in long double, as R does, so that the hosts
+   return the same bits. */
+static inline double xtx_core_ld_value(long double s)
+{
+    if (s > DBL_MAX) return INFINITY;
+    if (s < -DBL_MAX) return -INFINITY;
+    return (double) s;
+}
+
+/* The response moments of z (n rows, w one weight per row or NULL), in
+   out[0..3]: sum(w z z), sum(w), sum(w z), and sum(w (z - zbar)^2) with
+   zbar = sum(w z) / sum(w) (n for no weights).  Sums in long double, in
+   row order; the last one is a second pass around zbar. */
+void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out);
 /* end jbye */
 
 #endif
