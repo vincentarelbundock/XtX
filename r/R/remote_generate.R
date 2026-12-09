@@ -67,7 +67,7 @@ xtx_sql_vnames <- function(j, k, u) {
 ## The key of a factor or logical variable is its column as stored (no
 ## join to a table of codes: GROUP BY over a raw column is cheapest), and
 ## xtx_sql_decode() turns the keys of a small aggregated result into codes;
-## xtx_sql_code() is the code as SQL, where a row needs it.
+## the code of a variable as SQL, where a row needs it, is the core's (xtx_sqlpred_*()).
 xtx_sql_base <- function(D, extra = character(), asis = character()) {
     nm <- names(extra) %||% character()
     .Call(C_xtx_c_sql_base, xtx_sql_args(D, parts = FALSE), xtx_sql_kw(D), nm, as.character(extra), nm %in% asis)
