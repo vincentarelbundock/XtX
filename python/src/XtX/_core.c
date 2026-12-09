@@ -2616,6 +2616,162 @@ done:
     return out;
 }
 
+/* ---- 6099: predictions of a remote design (X B as SQL) ---- */
+
+typedef struct {
+    const sqldesc *d;
+    kwset *K;
+    int nvar, npart, select, Kc, p;
+    const int *is_enum, *nlev, *ndict;
+    const char *const **lev, *const **dict;
+    const int *Lt, *ncol;
+    const int **L;
+    const double **C;
+    const int **cols;
+    const double *B;
+    /* out: freed by the caller, whatever happened */
+    char **expr, *joins;
+    xtx_sql *g;
+    xtx_sqlpred *q;
+    int rc;
+} pred_job;
+
+static void do_sql_predict(void *v)
+{
+    pred_job *a = v;
+    xtx_sqlpred *q;
+    a->rc = -1;
+    if (!kwset_make(a->K)) return;
+    /* (kept in the job: freed by the caller also when the core raised) */
+    a->g = sqldesc_make(a->d, a->K->kw);
+    if (a->g) a->q = xtx_sqlpred_new(a->g, a->select);
+    q = a->q;
+    if (q) {
+	int ok = 1;
+	for (int j = 0; j < a->nvar && ok; j++)
+	    if (!xtx_sqlpred_levels(q, j + 1, a->nlev[j], a->lev[j], a->is_enum[j], a->ndict[j], a->dict[j])) ok = 0;
+	for (int t = 0; t < a->npart && ok; t++)
+	    if (a->L[t] && !xtx_sqlpred_part(q, t + 1, a->Lt[t], a->L[t], a->C[t], a->cols[t])) ok = 0;
+	if (ok) a->rc = xtx_sqlpred_build(q, a->Kc, a->p, a->B);
+	if (a->rc == 0) {
+	    for (int k = 0; k < a->Kc; k++) {
+		a->expr[k] = strdup(xtx_sqlpred_expr(q, k));
+		if (!a->expr[k]) { a->rc = -1; break; }
+	    }
+	    a->joins = strdup(xtx_sqlpred_joins(q));
+	    if (!a->joins) a->rc = -1;
+	}
+    }
+}
+
+/* sql_predict(keywords, description, levels, is_enum, dict, L, C, cols, B, select) -> (expressions, joins):
+   X B as SQL for the rows of the source (xtx_sqlpred_*()).  levels, is_enum and dict have one entry per variable
+   (levels and dict: a list of strings or None); L, C and cols one per part (None for a part without columns): the
+   levels of each factor, the contrasts (levels x columns) and the 1-based rows of B of the columns; B is p x K. */
+static PyObject *py_sql_predict(PyObject *self, PyObject *args)
+{
+    PyObject *kw_o, *desc_o, *lev_o, *enum_o, *dict_o, *L_o, *C_o, *cols_o, *B_o, *sel_o, *keepl = PyList_New(0),
+	     *out = NULL;
+    pool P = {0};
+    kwset K = {0};
+    sqldesc d = {0};
+    pred_job job = {0};
+    PyArrayObject *B = NULL;
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OOOOOOOOOO", &kw_o, &desc_o, &lev_o, &enum_o, &dict_o, &L_o, &C_o, &cols_o, &B_o,
+			  &sel_o)) goto done;
+    if (kwset_parse(&K, &P, keepl, kw_o) < 0 || sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
+    {
+	Py_ssize_t nv = d.nvar, np = d.npart, n;
+	PyObject *lev = seq_of(lev_o, keepl, "invalid levels"), *en = lev ? seq_of(enum_o, keepl, "invalid types") : NULL,
+		 *dc = en ? seq_of(dict_o, keepl, "invalid dictionaries") : NULL,
+		 *Ls = dc ? seq_of(L_o, keepl, "invalid parts") : NULL, *Cs = Ls ? seq_of(C_o, keepl, "invalid parts") : NULL,
+		 *cl = Cs ? seq_of(cols_o, keepl, "invalid parts") : NULL;
+	int sel = PyObject_IsTrue(sel_o);
+	if (!cl || sel < 0) goto done;
+	if (PySequence_Fast_GET_SIZE(lev) != nv || PySequence_Fast_GET_SIZE(en) != nv ||
+	    PySequence_Fast_GET_SIZE(dc) != nv || PySequence_Fast_GET_SIZE(Ls) != np ||
+	    PySequence_Fast_GET_SIZE(Cs) != np || PySequence_Fast_GET_SIZE(cl) != np) {
+	    PyErr_SetString(PyExc_ValueError, "invalid description of the design for the predictions");
+	    goto done;
+	}
+	job.nvar = (int) nv;
+	job.npart = (int) np;
+	job.select = sel;
+	job.is_enum = (const int *) pool_alloc(&P, (size_t) nv * sizeof(int));
+	job.nlev = (const int *) pool_alloc(&P, (size_t) nv * sizeof(int));
+	job.ndict = (const int *) pool_alloc(&P, (size_t) nv * sizeof(int));
+	job.lev = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
+	job.dict = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
+	job.Lt = (const int *) pool_alloc(&P, (size_t) np * sizeof(int));
+	job.ncol = (const int *) pool_alloc(&P, (size_t) np * sizeof(int));
+	job.L = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
+	job.C = (const double **) pool_alloc(&P, (size_t) np * sizeof(double *));
+	job.cols = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
+	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict || !job.Lt || !job.ncol || !job.L || !job.C ||
+	    !job.cols) goto done;
+	for (Py_ssize_t j = 0; j < nv; j++) {
+	    PyObject *l = PySequence_Fast_GET_ITEM(lev, j), *dj = PySequence_Fast_GET_ITEM(dc, j);
+	    int e = PyObject_IsTrue(PySequence_Fast_GET_ITEM(en, j));
+	    if (e < 0) goto done;
+	    ((int *) job.is_enum)[j] = e;
+	    ((const char *const **) job.lev)[j] = l == Py_None ? NULL : strings_of(&P, keepl, l, &n);
+	    if (l != Py_None && !job.lev[j]) goto done;
+	    ((int *) job.nlev)[j] = l == Py_None ? 0 : (int) n;
+	    ((const char *const **) job.dict)[j] = dj == Py_None ? NULL : strings_of(&P, keepl, dj, &n);
+	    if (dj != Py_None && !job.dict[j]) goto done;
+	    ((int *) job.ndict)[j] = dj == Py_None ? 0 : (int) n;
+	}
+	for (Py_ssize_t t = 0; t < np; t++) {
+	    PyObject *l = PySequence_Fast_GET_ITEM(Ls, t), *c = PySequence_Fast_GET_ITEM(Cs, t),
+		     *k = PySequence_Fast_GET_ITEM(cl, t);
+	    if (l == Py_None) continue;
+	    job.L[t] = ints_of(&P, keepl, l, &n);
+	    if (!job.L[t]) goto done;
+	    PyArrayObject *Ca = as_array(c, NPY_FLOAT64, 1, 2);
+	    if (!Ca) goto done;
+	    if (PyList_Append(keepl, (PyObject *) Ca) < 0) { Py_DECREF(Ca); goto done; }
+	    Py_DECREF(Ca);
+	    if (PyArray_NDIM(Ca) != 2) { PyErr_SetString(PyExc_ValueError, "the contrasts of a part must be a matrix"); goto done; }
+	    job.Lt[t] = (int) PyArray_DIM(Ca, 0);
+	    job.C[t] = (const double *) PyArray_DATA(Ca);
+	    job.cols[t] = ints_of(&P, keepl, k, &n);
+	    if (!job.cols[t]) goto done;
+	    if (n != PyArray_DIM(Ca, 1)) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
+	}
+	B = as_array(B_o, NPY_FLOAT64, 1, 2);
+	if (!B) goto done;
+	if (PyArray_NDIM(B) != 2) { PyErr_SetString(PyExc_ValueError, "B must be a matrix"); goto done; }
+	job.p = (int) PyArray_DIM(B, 0);
+	job.Kc = (int) PyArray_DIM(B, 1);
+	job.B = (const double *) PyArray_DATA(B);
+	job.expr = (char **) calloc(job.Kc > 0 ? (size_t) job.Kc : 1, sizeof(char *));
+	if (!job.expr) { PyErr_NoMemory(); goto done; }
+    }
+    job.d = &d;
+    job.K = &K;
+    {
+	int rc = run_core(do_sql_predict, &job);
+	if (rc == 0 && job.rc == -2) PyErr_SetString(PyExc_ValueError, "incomplete description of the design for the predictions");
+	else if (rc == 0 && job.rc != 0) PyErr_NoMemory();
+	else if (rc == 0) {
+	    PyObject *ex = strings_to_list(job.expr, job.Kc);
+	    if (ex) out = Py_BuildValue("(Os)", ex, job.joins);
+	    Py_XDECREF(ex);
+	}
+    }
+done:
+    if (job.q) xtx_sqlpred_free(job.q);
+    if (job.g) xtx_sql_free(job.g);
+    free_strings(job.expr, job.Kc);
+    free(job.joins);
+    Py_XDECREF(B);
+    if (K.kw) xtx_sql_kw_free(K.kw);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
@@ -2659,6 +2815,7 @@ static PyMethodDef methods[] = {
     /* m6nd */
     /* c190 */
     /* 6099 */
+    {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
     /* e711 */
     {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},

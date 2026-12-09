@@ -207,7 +207,7 @@ class RemoteDesign:
     value in a variable of the formula are left out (``na = "omit"``); a
     missing ``y`` or weight gives NaN, as in R.  Not supported, unlike the
     in-memory :class:`Design`: row selection, scaling, ``D @ B``, QR,
-    groups, ``design_moments``, ``quadratic_diagonal`` and anything that
+    groups and anything that
     needs the rows themselves (R's remote designs have most of these).
 
     Attributes
@@ -419,15 +419,42 @@ class RemoteDesign:
 
     def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
         """Column sums, weighted by `weights` (a column or SQL expression of the table)."""
+        if axis == 1:  # (6099: a column)
+            from ._remote_columns import row_sums
+
+            return row_sums(self)
         if axis != 0:
-            raise NotImplementedError("row sums of a remote design are not supported.")
+            raise ValueError("`axis` must be 0 or 1.")
         return self._colsums(None, weights, False)
 
     def mean(self, axis: int = 0, weights: Any = None) -> np.ndarray:
         """Column means, weighted by `weights` (sum(w x) / sum(w))."""
+        if axis == 1:  # (6099: a column)
+            from ._remote_columns import row_sums
+
+            return row_sums(self, mean=True)
         if axis != 0:
-            raise NotImplementedError("row means of a remote design are not supported.")
+            raise ValueError("`axis` must be 0 or 1.")
         return self._colsums(None, weights, True)
+
+    def __matmul__(self, B: Any):
+        """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K
+        matrix for K columns)."""
+        from ._remote_columns import design_mult
+
+        return design_mult(self, B)
+
+    def _remote_quad(self, V: Any):
+        from ._remote_columns import quadratic_column
+
+        return quadratic_column(self, V)
+
+    def column(self, column: str):
+        """A column of the remote data (numeric or boolean, as a double), or a SQL expression of its columns, as a
+        lazy column over the rows of the design (for ``y - D @ b``)."""
+        from ._remote_columns import design_column
+
+        return design_column(self, column)
 
     @property
     def shape(self) -> tuple[int, int]:

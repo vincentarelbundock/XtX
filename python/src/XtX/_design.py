@@ -624,6 +624,8 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     coefficients. Computed from the factor codes and numeric columns, with
     small tables of V and the contrasts, without forming X.
     """
+    if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
+        return x._remote_quad(V)
     V = np.asarray(V, dtype=np.float64)
     if not isinstance(x, Design):
         X = np.asarray(x, dtype=np.float64)
