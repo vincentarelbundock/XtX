@@ -10,7 +10,22 @@
 
 #title()
 
-The benchmarks run on data with 200,000 rows, on one thread. Most of them time one step on its own:
+The benchmarks run on one thread, on data with 200,000 rows, a numeric variable and two factors:
+
+#calepin.setup(fenced-chunks: false)
+```r
+n <- 2e5
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    f1 = factor(sample(sprintf("a%02d", 1:50), n, TRUE)),  # 50 levels
+    f2 = factor(sample(letters[1:20], n, TRUE)))           # 20 levels
+f <- y ~ x * f1 + f2      # the model with factors
+fs <- y ~ x + f1 * f2     # the formula of the sparse matrix, with 1,001 columns
+```
+#calepin.setup(fenced-chunks: true)
+
+Most of them time one step on its own:
 
 - *Building the matrix*: `model.matrix()` against `design_matrix()`, from the formula and the data frame.
 - *Operations on prebuilt matrices*: the dense model matrix `X` and the design matrix `D` are built once, before timing, and each bar times the operation alone. The cost of an operation from the data frame is the building time plus the operation time.
@@ -143,7 +158,6 @@ The charts above time one step at a time. Here each task starts from the data fr
 ```r
 fit <- lm(f, d)
 plan <- design_matrix(fit, output = "plan")  # the columns of the model, prepared once
-fs <- y ~ x + f1 * f2                        # the formula of the sparse matrix
 ```
 #calepin.setup(fenced-chunks: true)
 
