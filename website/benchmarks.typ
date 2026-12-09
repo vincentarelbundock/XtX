@@ -30,7 +30,7 @@ starts <- c("From a data frame", "From a prebuilt design matrix")
 models <- c("Numeric and factors", "Numeric only")
 # The model with factors: each results file has base R then xtx, from a data
 # frame, then (but for the construction) the same two from a prebuilt matrix
-ops <- c(construction = "Build the matrix", matmul = "%*%", crossprod_w = "crossprod(D, w)",
+ops <- c(construction = "model.matrix()", matmul = "%*%", crossprod_w = "crossprod(D, w)",
          crossprod = "crossprod(D)", colsums = "colSums(w * D, group = )", quadratic = "quadratic_diagonal()")
 fac <- do.call(rbind, lapply(names(ops), function(f) {
     r <- read.csv(file.path("benchmarks", "results", paste0(f, ".csv")), colClasses = "character")
@@ -51,7 +51,7 @@ fmt <- function(x) vapply(x, function(v)
     else format(signif(v, 3), big.mark = ",", scientific = FALSE, drop0trailing = TRUE, trim = TRUE), "")
 bar_chart <- function(start) {
     res <- all_res[all_res$start == start, ]
-    res$operation[res$operation == "Build the dense matrix"] <- "Build the matrix"
+    res$operation[res$operation == "Build the dense matrix"] <- "model.matrix()"
     long <- rbind(transform(res, measure = "Median time, ms", value = ms),
                   transform(res, measure = "Memory allocated, MB", value = MB))
     long$label <- fmt(long$value)
@@ -130,7 +130,7 @@ crossprod(design_matrix(f, d))   # xtx: build the design matrix, then compute
 ```
 #calepin.setup(fenced-chunks: true)
 
-The first row, "Build the matrix", times the first step alone: `model.matrix()` against `design_matrix()`. (For the numeric model, `xtx`'s bar is `as.matrix(design_matrix())`, the dense matrix itself.) Building the dense matrix is a large part of every base R bar below it. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better.
+Building the dense matrix is a large part of every base R bar. The two models are in rows, time and memory in columns; `xtx` is in green, base R in grey. Shorter bars are better.
 
 #calepin.chunk(
   echo: false,
