@@ -579,7 +579,83 @@ void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out);
 /* end jbye */
 
 /* begin 3x7y */
-/* (remote assembly) */
+/* ------------------------------------------------------------------------
+   Remote assembly (assemble.c): X'X, X'y and sums of columns by group of a
+   design whose rows stay in a database.  The database returns, for each
+   pair of terms, the sums of the products of the terms' numeric columns by
+   cell of the combined levels of their factors (a scan: GROUP BY over the
+   factors' codes), the cells as integer codes and the sums; the same
+   moments the kernels above accumulate from rows.  The host builds the
+   terms (no rows), passes the cells, and gets the products.
+
+   A term is an sterm made with the builders above (xtx_core_term_begin(),
+   _factor(), _numeric(), _end(), _intercept()) with no data (code and
+   numeric pointers NULL); its numeric products are numbered u = 0 ..
+   ns - 1 as in the moments (the first numeric component varying fastest).
+   When the host does not have a factor's contrasts one by one (nothing
+   but the term's contrast matrix), the term is "general": its factors are
+   given with their levels only (nrc; fnc = 1, cm = NULL), it has no
+   numeric component (ns = 1: one term per numeric product u), and the
+   design's C[t] holds its contrast matrix, L x count, L the product of its
+   factors' levels (the first factor fastest), in the columns off ..
+   off + count - 1 of the design (zero where the term has none).
+   ------------------------------------------------------------------------ */
+typedef struct {
+    int p;                  /* columns of the design */
+    int nt;                 /* terms */
+    int nvar;               /* variables: the length of the cells' code arrays */
+    sterm *t;               /* the terms, in the order of their columns */
+    const double *const *C; /* per term: NULL, or the contrast matrix of a general term; NULL for none */
+    double cap;             /* the most doubles of a dense table of cells (0: 2^23) */
+    xtx_len ndense, ndirect; /* out: the tables built, and the sums of cells added one by one */
+} xtx_rdesign;
+
+/* The cells of one sum: n cells with the 1-based levels of the variables
+   (code[v], an array of n ints, or NULL when the cells do not carry
+   variable v; a level outside 1 .. L, or missing (INT_MIN), leaves the cell
+   out) and the sum of each (m).  Gram: the sums of N_u(t1) N_v(t2) w, for
+   the numeric products u of term t1 and v of term t2.  X'y: of N_u(t1) w y_k
+   (t2, u2 unused).  Sums by group: of N_u(t1) w, in group grp[i] of cell i
+   (0-based), k unused.  Cells repeating a level of the others (a cell
+   split by a variable the sum does not depend on) are added. */
+typedef struct {
+    int t1, u1, t2, u2, k;
+    xtx_len n;
+    const int *const *code;
+    const int *grp;
+    const double *m;
+} xtx_ritem;
+
+/* G (p x p) = X'WX from the sums of the pairs of terms; G is written. Per
+   pair of terms, the sums go into a dense table [L_s, Lx, ns, nt] (the
+   moments' layout) and are contracted by the kernels above when the table
+   has at most cap doubles and both terms have their contrasts; else each
+   cell is added to the block (its sum times the contrast entries of its
+   level on each side), so that the memory follows the cells and not the
+   product of the levels. */
+void xtx_core_remote_gram(xtx_rdesign *D, int ni, const xtx_ritem *it, double *G);
+/* out (p x K) = X'WY from the sums of the terms by cell (K responses; item k). */
+void xtx_core_remote_xty(xtx_rdesign *D, int K, int ni, const xtx_ritem *it, double *out);
+/* out (G x p) = the sums of the design's columns within G groups. */
+void xtx_core_remote_gsum(xtx_rdesign *D, int G, int ni, const xtx_ritem *it, double *out);
+/* The rules for missing values (what an SQL scan cannot say): set to `na`
+   the rows and columns of X'X, the rows of X'y and the rows and columns of
+   Y'Y of the columns nacol (0-based, nna of them); the columns of X'y and
+   Y'Y of the responses with ymiss[k] != 0; and everything when naw (a
+   missing weight).  Any of xtx, xty, yty may be NULL. */
+void xtx_core_remote_na(int p, int K, const int *nacol, int nna, const int *ymiss, int naw,
+			double na, double *xtx, double *xty, double *yty);
+/* The same for sums by group (G x p): the columns nacol in the groups
+   gna[g] != 0 (every group when gna is NULL); everything when naw. */
+void xtx_core_remote_na_gsum(int G, int p, const int *nacol, int nna, const int *gna, int naw,
+			     double na, double *out);
+
+/* Pieces of the kernels above that the assembly reuses. */
+void xtx_core_gram_contract(const sctx *S, const double *const *acc, double *G);
+void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double *M,
+			 int nx, const int *xpos, double *G, int p);
+int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
+void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
 /* end 3x7y */
 
 /* begin m6nd */

@@ -75,6 +75,11 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
     {"xtx_omp_max_threads", (DL_FUNC) &xtx_omp_max_threads, 0},
     /* 3x7y */
+    {"xtx_remote_gram", (DL_FUNC) &xtx_remote_gram, 5},
+    {"xtx_remote_xty", (DL_FUNC) &xtx_remote_xty, 6},
+    {"xtx_remote_gsum", (DL_FUNC) &xtx_remote_gsum, 6},
+    {"xtx_remote_na", (DL_FUNC) &xtx_remote_na, 8},
+    {"xtx_remote_na_gsum", (DL_FUNC) &xtx_remote_na_gsum, 4},
     /* m6nd */
     {"xtx_c_sql_kw", (DL_FUNC) &xtx_c_sql_kw, 1},
     {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 2},
