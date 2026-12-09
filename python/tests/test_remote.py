@@ -227,8 +227,8 @@ def test_errors(con):
         X.T @ 3
     with pytest.raises(duckdb.Error):
         X.T @ "no_such_column"
-    with pytest.raises(NotImplementedError):
-        X.sum(axis=1)
+    with pytest.raises(ValueError):
+        X.sum(axis=2)
     with pytest.raises(ValueError, match="no rows"):
         XtX.design_matrix("y ~ x", con, sql="SELECT * FROM d WHERE g < 0")
     with pytest.raises(TypeError):

@@ -2624,7 +2624,7 @@ typedef struct {
     int nvar, npart, select, Kc, p;
     const int *is_enum, *nlev, *ndict;
     const char *const **lev, *const **dict;
-    const int *Lt, *ncol;
+    int *Lt, *ncol;
     const int **L;
     const double **C;
     const int **cols;
@@ -2703,8 +2703,8 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	job.ndict = (const int *) pool_alloc(&P, (size_t) nv * sizeof(int));
 	job.lev = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
 	job.dict = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
-	job.Lt = (const int *) pool_alloc(&P, (size_t) np * sizeof(int));
-	job.ncol = (const int *) pool_alloc(&P, (size_t) np * sizeof(int));
+	job.Lt = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
+	job.ncol = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
 	job.L = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
 	job.C = (const double **) pool_alloc(&P, (size_t) np * sizeof(double *));
 	job.cols = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
