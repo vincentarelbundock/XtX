@@ -548,13 +548,14 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     Examples
     --------
     >>> import duckdb, pandas as pd, numpy as np
+    >>> import XtX
     >>> con = duckdb.connect()
     >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "f": list("abab")})
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> D = design_matrix("y ~ x + f", con, table="d")
+    >>> D = XtX.design_matrix("y ~ x + f", con, table="d")
     >>> D.columns
     ['Intercept', 'x', 'f[T.b]']
-    >>> np.allclose(D.crossprod(), design_matrix("y ~ x + f", d).crossprod())
+    >>> np.allclose(D.crossprod(), XtX.design_matrix("y ~ x + f", d).crossprod())
     True
     """
     from ._remote import is_connection

@@ -492,14 +492,14 @@ def _factors(formula: Any):
 
 
 def _classify(expr: str, types: dict[str, str], kw: list | None) -> _Var:
-    """What a factor of the formula is: a categorical variable (a bare column that is text, boolean
-    or an ENUM, or C(column)), or a numeric expression."""
+    """What a factor of the formula is: a categorical variable (a bare column that is text or an ENUM,
+    or C(column)), or a numeric expression."""
     e = expr.strip()
     if e.isidentifier() and e in types:
         k = _colkind(types[e])
-        if k in ("text", "bool"):
-            return _Var("factor", expr, col=e, coltype=2 if k == "text" else 0)
-        if k in ("int", "float"):
+        if k == "text":
+            return _Var("factor", expr, col=e, coltype=2)
+        if k in ("int", "float", "bool"):  # (formulaic reads a boolean column as 0/1)
             tr = _Translator(types, kw)
             return _Var("numeric", expr, sql=tr(e))
         raise NotImplementedError(f"column `{e}` has type {types[e]}, which remote designs do not support.")
