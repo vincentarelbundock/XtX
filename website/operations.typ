@@ -40,9 +40,9 @@ qr.coef(qr(D), y)                  # also qr.fitted(), qr.resid(), qr.qty(),
 ```
 ]
 
-Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. To weight rows in sums, multiply by a vector first: `design_statistic(w * D, "sum", by = g)`.
+Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. To weight rows in sums, multiply by a vector first: `design_statistic(w * D, "sum", by = g)`. For weighted means, pass the weights: `design_statistic(D, "mean", by = g, w = w)`.
 
-Reference: #link("reference/sparse.html")[sparse], #link("reference/design_algebra.html")[design_algebra], #link("reference/design_arithmetic.html")[design_arithmetic], #link("reference/sub-.xtx_matrix.html")[row selection], #link("reference/design_qr.html")[design_qr].
+Reference: #link("reference/sparse.html")[sparse], #link("reference/design_algebra.html")[design_algebra], #link("reference/design_arithmetic.html")[design_arithmetic], #link("reference/design_statistic.html")[design_statistic], #link("reference/sub-.xtx_matrix.html")[row selection], #link("reference/design_qr.html")[design_qr].
 
 Columns work with base R too:
 
@@ -97,7 +97,7 @@ col_compute(x, name = "t")             #   or in a permanent one
 
 Remotely, columns of one design combine into one statement, also when they come from separate products; columns of two designs, or stored separately with `col_compute()`, do not. A column is valid while its connection is open, and printing it shows its dimensions and SQL without reading a row (see #link("recipes/package-developers.html#lazy-columns")[lazy columns]).
 
-Reference: #link("reference/design_column.html")[design_column], #link("reference/column_arithmetic.html")[column_arithmetic].
+Reference: #link("reference/design_column.html")[design_column], #link("reference/column_arithmetic.html")[column_arithmetic], #link("reference/design_statistic.html")[design_statistic].
 
 == Groupings
 
@@ -105,18 +105,19 @@ A grouping gives each row the number $1..G$ of its group, from one or more key v
 
 #calepin.chunk(eval: false)[
 ```r
-g <- design_groups(D, key)         # key: values in memory, a column name remotely
-design_statistic(x, "sum", by = g) # G x k sums within groups, one query remotely
-design_statistic(1, "sum", by = g) # the number of rows in each group
-group_crosstab(g1, g2, w)          # sparse G1 x G2 (weighted) row counts
-group_lookup(values, g)            # each row gets the value of its group
-group_nested(g1, g2)               # is each group of g1 within one group of g2?
+g <- design_groups(D, key)                 # key: values in memory, a column name remotely
+design_statistic(x, "sum", by = g)         # G x k sums within groups, one query remotely
+design_statistic(x, "mean", by = g, w = w) # weighted means within groups
+design_statistic(1, "sum", by = g)         # the number of rows in each group
+group_crosstab(g1, g2, w)                  # sparse G1 x G2 (weighted) row counts
+group_lookup(values, g)                    # each row gets the value of its group
+group_nested(g1, g2)                       # is each group of g1 within one group of g2?
 ```
 ]
 
 A grouping is a list with `codes`, `G`, `levels` (the key values of each group), `n` and `design`. Results with one row per group are in code order: row `l` is `g$levels[l, ]`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (remotely `D[DBI::SQL("cl IS NOT NULL"), ]`). With `design_statistic(y, "sum", by = g)`, `group_lookup()` demeans by group: $tilde(y) = y - "group_lookup"("design_statistic"(y, "sum", "by" = g) \/ n_g, g)$, as in the #link("recipes/package-developers.html#the-within-transformation")[within transformation].
 
-Reference: #link("reference/design_groups.html")[design_groups].
+Reference: #link("reference/design_groups.html")[design_groups], #link("reference/design_statistic.html")[design_statistic].
 
 = Options
 
