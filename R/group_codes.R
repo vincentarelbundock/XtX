@@ -11,7 +11,7 @@
 #'
 #' * `design_key()` returns the values of variables of the data over the
 #'   rows of a design, of any type: a data frame in memory, a
-#'   [design_column()] with one SQL column per variable remotely.
+#'   `design_column()` with one SQL column per variable remotely.
 #'   `is.na()` of a remote key works on columns of any type, one result
 #'   per variable.
 #' * `key_codes()` codes the combinations of values of a key that has no
@@ -22,8 +22,8 @@
 #' Remotely it is a column of the source (the key itself, or one sort key
 #' for a key of several variables) with `levels`, so that the database
 #' groups on stored values and no join is needed; results come back in the
-#' order of the levels. [design_statistic()] (as `by`), [group_crosstab()],
-#' [group_lookup()] and [group_nested()] accept bare codes, without checking
+#' order of the levels. [design_statistic()] (as `by`), `group_crosstab()`,
+#' `group_lookup()` and `group_nested()` accept bare codes, without checking
 #' them.
 #'
 #' Names may change before the first release.
@@ -45,16 +45,14 @@
 #' cd <- key_codes(s$cols$k)
 #' cd$levels
 #' design_statistic(s$cols$y, "sum", by = cd$codes)
-#' @keywords internal
-#' @export
+#' @noRd
 design_key <- function(x, vars, data = NULL) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     checkmate::assert_character(vars, min.len = 1L, any.missing = FALSE)
     xtx_c_key(x, vars, data)
 }
 
-#' @rdname design_key
-#' @export
+#' @noRd
 key_codes <- function(key) xtx_c_dense_codes(key, raw = TRUE)
 
 ## The bare codes of a grouping of design_groups() (bare codes as they

@@ -99,7 +99,7 @@ expect_true(strict_identical(as.matrix(design_matrix(D[1:3, ], d[4:6, ])),
                              as.matrix(design_matrix(fit, newdata = d[4:6, ]))))
 
 # errors
-expect_error(D[, 1], "Only rows")
+expect_equal(D[, 1], as.matrix(D)[, 1, drop = FALSE], check.attributes = FALSE)
 expect_error(D[1:2], "x\\[i, \\]")
 expect_error(D[c(1, NA), ], "missing")
 expect_error(D[c(1, -2), ], "mix")

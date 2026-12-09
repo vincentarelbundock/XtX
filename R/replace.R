@@ -35,7 +35,7 @@
 #' D05 <- design_replace(D, list("splines::ns(a, 3)" = basis))
 #' all.equal(drop(D05 %*% coef(fit)),
 #'           unname(predict(fit, transform(d, a = 0.5))))
-#' @export
+#' @noRd
 design_replace <- function(x, values) {
     if (!inherits(x, "xtx_matrix") || xtx_is_comb(x) || identical(x$path, "dense") ||
         !is.list(x$vars) || is.null(names(x$vars)))

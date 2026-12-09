@@ -509,7 +509,7 @@ xtx_untranslated_engine <- function(items, dots) {
 #' SQL translation run in the database; the others are evaluated in R,
 #' batch by batch, into a temporary table, which becomes the source of the
 #' design returned); in memory, the arguments are evaluated in `data`.
-#' The remote path of [design_frame()] does the same for a formula and
+#' The remote path of `design_frame()` does the same for a formula and
 #' remote data, and builds the design too.
 #'
 #' Names may change before the first release.
@@ -525,19 +525,18 @@ xtx_untranslated_engine <- function(items, dots) {
 #' @param response For a remote design, `NULL` or the unevaluated left-hand
 #'   side of a formula (a column name, `cbind()` of two, an expression):
 #'   it is resolved by the types of its columns and returned as `response`,
-#'   as the remote path of [design_frame()] returns it. No rows are dropped:
+#'   as the remote path of `design_frame()` returns it. No rows are dropped:
 #'   the rows are those of `x`.
 #' @return A list with `x` (the design, on a new source when an argument
 #'   was evaluated in R), `cols` (a named list of columns: vectors in
-#'   memory, [design_column()]s remotely; `NULL` for absent arguments),
+#'   memory, `design_column()`s remotely; `NULL` for absent arguments),
 #'   `evaluated` (the arguments evaluated in R, with the reason) and, with
-#'   `response`, `response` (see [design_frame()]).
+#'   `response`, `response` (see `design_frame()`).
 #' @examples
 #' d <- data.frame(y = rnorm(5), x = 1:5)
 #' D <- design_matrix(y ~ x, d)
 #' design_resolve(D, list(w = quote(x / 2)), environment(), data = d)$cols$w
-#' @keywords internal
-#' @export
+#' @noRd
 design_resolve <- function(x, exprs, env = parent.frame(), logical = character(), data = NULL, response = NULL) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     checkmate::assert_list(exprs, names = "unique")

@@ -13,13 +13,13 @@ row <- function(task, stats, ours) res[[length(res) + 1L]] <<- data.frame(task, 
 cat("dense model matrix, n = 1e6 (seconds)\n")
 for (fo in list(y ~ x1 * f1 + f2, y ~ x1 * f1 + poly(z, 3))) {
     s <- tm(model.matrix(fo, D), 3)
-    for (th in c(1L, 4L, 16L)) { design_threads(th); row(sprintf("dense design %s, %d thr", deparse(fo), th), s, tm(as.matrix(design_matrix(fo, D)), 3)) }
+    for (th in c(1L, 4L, 16L)) { options(xtx.threads = th); row(sprintf("dense design %s, %d thr", deparse(fo), th), s, tm(as.matrix(design_matrix(fo, D)), 3)) }
 }
-design_threads(1L)
+options(xtx.threads = 1L)
 d5 <- D[1:1e5, ]
 s <- tm(model.matrix(~ f1 * f2, d5), 3)
-for (th in c(1L, 16L)) { design_threads(th); row(sprintf("dense design ~f1*f2 (n=1e5, p=1000), %d thr", th), s, tm(as.matrix(design_matrix(~ f1 * f2, d5)), 3)) }
-design_threads(1L)
+for (th in c(1L, 16L)) { options(xtx.threads = th); row(sprintf("dense design ~f1*f2 (n=1e5, p=1000), %d thr", th), s, tm(as.matrix(design_matrix(~ f1 * f2, d5)), 3)) }
+options(xtx.threads = 1L)
 
 cat("algebra, n = 1e6, y ~ x1 * f1 + f2 (seconds; stats column includes building X)\n")
 fo <- y ~ x1 * f1 + f2
@@ -30,9 +30,9 @@ tX <- tm(model.matrix(fo, D), 3)
 row("X %*% b", tX + tm(X %*% b), tm(design_matrix(fo, D) %*% b, 3))
 row("crossprod(X, w)", tX + tm(crossprod(X, w)), tm(crossprod(design_matrix(fo, D), w), 3))
 row("rowSums((X %*% V) * X)", tX + tm(rowSums((X %*% V) * X), 2), tm(quadratic_diagonal(design_matrix(fo, D), V), 3))
-design_threads(16L)
+options(xtx.threads = 16L)
 row("rowSums((X %*% V) * X), 16 thr", tX + tm(rowSums((X %*% V) * X), 2), tm(quadratic_diagonal(design_matrix(fo, D), V), 3))
-design_threads(1L)
+options(xtx.threads = 1L)
 P <- design_matrix(fo, D[1:1000, ])
 D1 <- transform(D, x1 = x1 + 1)
 s0 <- runif(N); s1 <- runif(N)

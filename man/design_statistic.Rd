@@ -10,32 +10,31 @@ design_statistic(x, stat = "sum", by = NULL, w = NULL)
 \item{x}{A design (a \code{design_matrix} or a remote design: all its columns,
 possibly scaled, \code{s * D}, or a difference of two designs, \code{D1 - D0}), or
 columns: in memory a numeric (or logical) vector with one value per row,
-a matrix or a data frame; for a remote design a \code{\link[=design_column]{design_column()}} (with
-one or more columns). A list of columns is bound side by side into one
+a matrix or a data frame; for a remote design a remote column (see
+\code{\link[=with.xtx_matrix]{with.xtx_matrix()}}; with one or more columns). A list of columns is bound side by side into one
 (a number in it is a constant column), and its names name the result.
 With a grouping in \code{by}, also a character vector of column names or a
-\code{DBI::SQL()} expression (taken as \code{design_column(g$design, .)}), or a
+\code{DBI::SQL()} expression (taken as a column of \code{g$design}), or a
 single number, a constant column: \code{design_statistic(1, "sum", by = g)}
 counts the rows of each group.}
 
 \item{stat}{The statistic, one string: \code{"sum"} (default) or \code{"mean"}.}
 
 \item{by}{\code{NULL} (all the rows), or the groups: a grouping made by
-\code{\link[=design_groups]{design_groups()}}, bare codes (see \code{\link[=key_codes]{key_codes()}}, used as given,
-without the checks), a list of groupings (the statistic within each of
+\code{\link[=design_groups]{design_groups()}}, a list of groupings (the statistic within each of
 them, from one pass over the rows), in memory a vector of groups with
 one value per row (any atomic type, as for \code{\link[=rowsum]{rowsum()}}), for a remote
 design a column name or a \code{DBI::SQL()} expression.}
 
 \item{w}{\code{NULL}, or weights: one column over the rows of \code{x}, in the same
 form as a column \code{x} (in memory a numeric vector with one value per
-row; for a remote design a \code{\link[=design_column]{design_column()}}, a column name or a
+row; for a remote design a remote column, a column name or a
 \code{DBI::SQL()} expression). See \emph{Weights versus scaling}.}
 }
 \value{
 With \code{by = NULL}, a numeric vector with one value per column of
 \code{x}, named by the columns (unnamed for a bare vector or an unnamed
-column). With \code{by} a grouping, bare codes, a vector or a column name, a
+column). With \code{by} a grouping, a vector or a column name, a
 \verb{G x k} numeric matrix, one row per group and one column per column of
 \code{x} (see \emph{Rows, designs and backends} in \link{design_groups} for its rows
 and names). With \code{by} a list of groupings, a list of such matrices. The
@@ -67,8 +66,8 @@ the scaled design \code{w * D} without \code{w}, and \code{"mean"} is \code{sum(
 
 Missing values propagate, as in \code{\link[=sum]{sum()}} and \code{\link[=rowsum]{rowsum()}}: a column (of a
 group) with a missing value gives \code{NA}. There is no \code{na.rm}: replace the
-missing values first, with \code{col_ifelse(is.na(v), 0, v)} (see
-\link{column_arithmetic}), and count the values that are present with
+missing values first, with \code{with(D, ifelse(is.na(v), 0, v))} (see
+\code{\link[=with.xtx_matrix]{with.xtx_matrix()}}), and count the values that are present with
 \code{!is.na(v)}. A group without rows has the mean \code{NaN}.
 }
 
@@ -87,9 +86,8 @@ design_statistic(d$w * D, "sum", by = g)     # the same numerators
 design_statistic(1, "sum", by = g)[, 1]      # rows per firm
 
 # columns, and missing values replaced first
-y <- design_column(D, "y")
-z <- col_ifelse(y > 1, NA, y)
-design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0, z)))
+z <- with(D, ifelse(y > 1, NA, y))
+design_statistic(list(n = !is.na(z), total = with(D, ifelse(is.na(z), 0, z))))
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb())
@@ -99,7 +97,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     design_statistic(R, "mean", by = gr)
     design_statistic(R, "mean", by = "firm", w = "w")
     design_statistic("y", "sum", by = gr)
-    design_statistic(design_column(R, "y"), "mean")
+    design_statistic(with(R, y), "mean")
     DBI::dbDisconnect(con)
 }
 }

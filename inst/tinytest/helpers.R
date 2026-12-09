@@ -207,3 +207,15 @@ record_queries <- function(expr) {
 # The plan of a formula and training data, or of a fitted model (internal
 # to xtx; users reach plans through design_matrix(, newdata = )).
 plan_of <- function(...) get("xtx_plan_of", asNamespace("xtx"))(...)
+
+# Functions that are internal since the export surface was cut to six
+# functions (design_matrix, design_groups, design_statistic, design_moments,
+# design_finite, quadratic_diagonal) and base R methods. The tests keep
+# exercising them directly.
+for (.xtx_nm in c("as_design", "col_compute", "col_const", "col_ifelse", "col_math", "col_pmax",
+                  "col_pmin", "design_center", "design_column", "design_columns", "design_frame",
+                  "design_key", "key_codes", "design_output", "design_patterns", "design_relation",
+                  "design_replace", "design_resolve", "design_subset", "design_threads",
+                  "group_crosstab", "group_lookup", "group_nested", "pivoted_chol", "design_parts"))
+    assign(.xtx_nm, getFromNamespace(.xtx_nm, "xtx"))
+rm(.xtx_nm)

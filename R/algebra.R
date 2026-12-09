@@ -189,7 +189,8 @@ jac_kernel_ok <- function(J) {
 #' * `crossprod(x)` and `crossprod(x, y)` with `y` another `design_matrix`
 #'   with the same rows: `t(X) %*% X` and `t(X) %*% Y`, ordinary base R
 #'   matrices. Weighted crossproducts are `crossprod(x, w * x)` or
-#'   `crossprod(sqrt(w) * x)`. The result can go straight to [chol()],
+#'   `crossprod(sqrt(w) * x)`; [design_moments()] computes `X'WX`, `X'Wz`
+#'   and `z'Wz` together, in one pass. The result can go straight to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; see also [qr()][design_qr] for
 #'   least squares.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for the
@@ -202,7 +203,8 @@ jac_kernel_ok <- function(J) {
 #'
 #' `quadratic_diagonal()` and [design_statistic()] also accept a plain
 #' numeric matrix, so that code which sometimes holds a design and sometimes
-#' a dense matrix (see [as_design()]) needs one path.
+#' a dense matrix (see the argument `object` of [design_matrix()]) needs one
+#' path.
 #'
 #' The results agree with the same computation on the dense matrix up to
 #' floating point rounding (the order of the sums differs), with `NA` and
@@ -235,7 +237,7 @@ jac_kernel_ok <- function(J) {
 #' @param V A square numeric matrix with `ncol(x)` rows.
 #' @return `colSums()` and `colMeans()`: a vector with one value per column.
 #'   `rowSums()`, `rowMeans()` and `quadratic_diagonal()`: a vector with one
-#'   value per row (for a remote design, a column: see [design_column]).
+#'   value per row (for a remote design, a column: see [with.xtx_matrix()]).
 #' @examples
 #' d <- data.frame(x = rnorm(100), f = gl(4, 25), g = gl(2, 1, 100))
 #' D <- design_matrix(~ x * f, d)
@@ -1082,10 +1084,10 @@ xtx_same_design <- function(a, b) {
 #' @examples
 #' fit <- lm(mpg ~ factor(cyl) * wt, data = mtcars)
 #' X <- design_matrix(fit)
-#' design_all_finite(X)
-#' design_all_finite(2 * X - X)
+#' design_finite(X)
+#' design_finite(2 * X - X)
 #' @export
-design_all_finite <- function(x) {
+design_finite <- function(x) {
     if (!inherits(x, "xtx_matrix")) {
         checkmate::assert_matrix(x, mode = "numeric")
         return(xtx_all_finite(x))

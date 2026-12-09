@@ -45,7 +45,7 @@ suppressMessages({library(xtx); library(Matrix)})
 has_collapse <- requireNamespace("collapse", quietly = TRUE)
 reps <- as.integer(Sys.getenv("REPS", "5"))
 n <- as.numeric(Sys.getenv("N", "1e6"))
-design_threads(1L)
+options(xtx.threads = 1L)
 ms <- function(e) {
     e <- substitute(e)
     env <- parent.frame()
@@ -86,9 +86,9 @@ out["match: newdata firm x s"] <- ms(design_groups(D1col, nd[c("firm", "s")], le
 gi <- design_groups(D1col, d["id"])
 X <- as.matrix(d[c("y", "x1", "x2")])
 out["sums of 3 cols by grouping: 1e5 groups"] <- ms(gsum(X, gi))
-out["lookup: 3 cols, 1e5 groups"] <- ms(group_lookup(gsum(X, gi), gi))
+out["lookup: 3 cols, 1e5 groups"] <- ms(gi %*% gsum(X, gi))
 ni <- gsum(1, gi)[, 1L]
-out["within: 3 cols, 1e5 groups"] <- ms(X - group_lookup(gsum(X, gi) / ni, gi))
+out["within: 3 cols, 1e5 groups"] <- ms(X - gi %*% (gsum(X, gi) / ni))
 if (has_collapse) {
     gc_ <- collapse::GRP(d$id)
     out["  collapse::fsum 3 cols"] <- ms(collapse::fsum(X, gc_))

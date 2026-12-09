@@ -29,34 +29,33 @@
 #' @section Missing values:
 #' Missing values propagate, as in [sum()] and [rowsum()]: a column (of a
 #' group) with a missing value gives `NA`. There is no `na.rm`: replace the
-#' missing values first, with `col_ifelse(is.na(v), 0, v)` (see
-#' [column_arithmetic]), and count the values that are present with
+#' missing values first, with `with(D, ifelse(is.na(v), 0, v))` (see
+#' [with.xtx_matrix()]), and count the values that are present with
 #' `!is.na(v)`. A group without rows has the mean `NaN`.
 #'
 #' @param x A design (a `design_matrix` or a remote design: all its columns,
 #'   possibly scaled, `s * D`, or a difference of two designs, `D1 - D0`), or
 #'   columns: in memory a numeric (or logical) vector with one value per row,
-#'   a matrix or a data frame; for a remote design a [design_column()] (with
-#'   one or more columns). A list of columns is bound side by side into one
+#'   a matrix or a data frame; for a remote design a remote column (see
+#'   [with.xtx_matrix()]; with one or more columns). A list of columns is bound side by side into one
 #'   (a number in it is a constant column), and its names name the result.
 #'   With a grouping in `by`, also a character vector of column names or a
-#'   `DBI::SQL()` expression (taken as `design_column(g$design, .)`), or a
+#'   `DBI::SQL()` expression (taken as a column of `g$design`), or a
 #'   single number, a constant column: `design_statistic(1, "sum", by = g)`
 #'   counts the rows of each group.
 #' @param stat The statistic, one string: `"sum"` (default) or `"mean"`.
 #' @param by `NULL` (all the rows), or the groups: a grouping made by
-#'   [design_groups()], bare codes (see [key_codes()], used as given,
-#'   without the checks), a list of groupings (the statistic within each of
+#'   [design_groups()], a list of groupings (the statistic within each of
 #'   them, from one pass over the rows), in memory a vector of groups with
 #'   one value per row (any atomic type, as for [rowsum()]), for a remote
 #'   design a column name or a `DBI::SQL()` expression.
 #' @param w `NULL`, or weights: one column over the rows of `x`, in the same
 #'   form as a column `x` (in memory a numeric vector with one value per
-#'   row; for a remote design a [design_column()], a column name or a
+#'   row; for a remote design a remote column, a column name or a
 #'   `DBI::SQL()` expression). See *Weights versus scaling*.
 #' @return With `by = NULL`, a numeric vector with one value per column of
 #'   `x`, named by the columns (unnamed for a bare vector or an unnamed
-#'   column). With `by` a grouping, bare codes, a vector or a column name, a
+#'   column). With `by` a grouping, a vector or a column name, a
 #'   `G x k` numeric matrix, one row per group and one column per column of
 #'   `x` (see *Rows, designs and backends* in [design_groups] for its rows
 #'   and names). With `by` a list of groupings, a list of such matrices. The
@@ -78,9 +77,8 @@
 #' design_statistic(1, "sum", by = g)[, 1]      # rows per firm
 #'
 #' # columns, and missing values replaced first
-#' y <- design_column(D, "y")
-#' z <- col_ifelse(y > 1, NA, y)
-#' design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0, z)))
+#' z <- with(D, ifelse(y > 1, NA, y))
+#' design_statistic(list(n = !is.na(z), total = with(D, ifelse(is.na(z), 0, z))))
 #'
 #' if (requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
@@ -90,7 +88,7 @@
 #'     design_statistic(R, "mean", by = gr)
 #'     design_statistic(R, "mean", by = "firm", w = "w")
 #'     design_statistic("y", "sum", by = gr)
-#'     design_statistic(design_column(R, "y"), "mean")
+#'     design_statistic(with(R, y), "mean")
 #'     DBI::dbDisconnect(con)
 #' }
 #' @export

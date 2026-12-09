@@ -24,7 +24,7 @@
 #' @importFrom methods as new setAs setOldClass
 #' @importMethodsFrom methods coerce
 #' @name sparse
-#' @aliases coerce,design_matrix,CsparseMatrix-method coerce,design_matrix,dgCMatrix-method
+#' @aliases coerce,xtx_matrix,CsparseMatrix-method coerce,xtx_matrix,dgCMatrix-method
 NULL
 
 ## the conversion behind as(<design_matrix>, "CsparseMatrix")

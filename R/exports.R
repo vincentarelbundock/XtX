@@ -67,9 +67,9 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #' @param x A design: a `design_matrix` built from a data frame, or a remote
 #'   design. Scaled designs (`s * D`) are not accepted.
 #' @param z The response. In memory, a numeric vector with one value per row
-#'   of `x` (such as a [design_column()] of `x`, or a product with it). For a
+#'   of `x` (such as a `design_column()` of `x`, or a product with it). For a
 #'   remote design, the name of a numeric column of the remote data, a
-#'   `DBI::SQL()` expression over its columns, or a [design_column()] of the
+#'   `DBI::SQL()` expression over its columns, or a `design_column()` of the
 #'   design (such as `design_column(x, "y") - x %*% b`). Missing or infinite
 #'   values are an error.
 #' @param w Optional weights, in the same form as `z`: finite and
@@ -78,7 +78,7 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #'   by their values. In memory, a numeric vector, matrix or data frame of
 #'   numeric columns with one row per row of `x`. For a remote design, the
 #'   names of numeric columns of the remote data, a `DBI::SQL()`
-#'   expression, or a [design_column()] of the design.
+#'   expression, or a `design_column()` of the design.
 #' @param compress `"auto"` (default), `TRUE` or `FALSE`. With `"auto"`, the
 #'   patterns are returned only when compression pays (few patterns
 #'   relative to rows): in memory, following the option
@@ -95,7 +95,7 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #' @param check Check the inputs (default). `FALSE` is for callers that
 #'   pass columns of `x` they have already checked, as `xtx.fit::lm_xtx()` and
 #'   `xtx.fit::glm_xtx()` do: `z`, `w` and `keys` are then a numeric vector (or
-#'   matrix, for `keys`) with one value per row in memory, [design_column()]s
+#'   matrix, for `keys`) with one value per row in memory, `design_column()`s
 #'   of `x` remotely, and they are used as given (remotely, without the query
 #'   that checks them). Names may change before the first release.
 #'
@@ -138,7 +138,7 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #'     nrow(pr$x)
 #'     DBI::dbDisconnect(con)
 #' }
-#' @export
+#' @noRd
 design_patterns <- function(x, z, w = NULL, keys = NULL, compress = "auto", fit = c("lm", "glm"),
                             check = TRUE) {
     if (!(isTRUE(compress) || isFALSE(compress) || identical(compress, "auto")))

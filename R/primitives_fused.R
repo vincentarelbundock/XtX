@@ -22,8 +22,9 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' squares.
 #'
 #' @param x A design: a `design_matrix` or a remote design, unscaled.
-#' @param z The response: a numeric vector with one value per row of `x` in
-#'   memory, a [design_column()] of `x` remotely.
+#' @param z The response: in memory a numeric vector with one value per row
+#'   of `x`; for a remote design a column of `x`, such as `with(x, y)` (see
+#'   [with.xtx_matrix()]).
 #' @param w Weights, in the same form as `z`, or `NULL`.
 #' @param n The number of rows (default: those of `x`).
 #' @param centered Compute the total sum of squares around the mean
@@ -33,9 +34,8 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' @examples
 #' d <- data.frame(y = rnorm(50), x = rnorm(50), f = gl(5, 10))
 #' D <- design_matrix(y ~ x + f, d)
-#' m <- design_moments(D, d$y)
+#' m <- design_moments(D, with(D, y))
 #' all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
-#' @keywords internal
 #' @export
 design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
     if (is.null(n)) n <- xtx_nrows(x)

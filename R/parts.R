@@ -85,7 +85,7 @@
 #' .S3method("design_parts", "toyfit", design_parts.toyfit)
 #' p <- design_matrix(toy, output = "plan")
 #' as.matrix(design_matrix(p, head(mtcars)))
-#' @export
+#' @noRd
 design_parts <- function(model, ...) {
     UseMethod("design_parts")
 }
@@ -123,8 +123,7 @@ xtx_parts_stored <- function(model) {
     xtx_parts(model[["terms"]], model[["xlevels"]], model[["contrasts"]])
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.default <- function(model, ...) {
     tt <- tryCatch(stats::terms(model), error = function(e) NULL)
     if (!inherits(tt, "terms")) {
@@ -147,44 +146,34 @@ design_parts.default <- function(model, ...) {
 ## Models that store `terms`, `xlevels` and `contrasts`, which their
 ## predict() methods use. (`contrasts` is absent when there are no factors.)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.lm <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.glm <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.polr <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.multinom <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.svyolr <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.clm <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.clmm <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.survreg <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.lm_robust <- function(model, ...) xtx_parts_stored(model)
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.iv_robust <- function(model, ...) {
     ## terms() folds the instruments into the formula; the regressors have
     ## their own terms, which predict.iv_robust() uses
@@ -192,8 +181,7 @@ design_parts.iv_robust <- function(model, ...) {
     xtx_parts(tt, model[["xlevels"]], model[["contrasts"]])
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.ivreg <- function(model, ...) {
     ## as predict.ivreg() in ivreg and AER, except that the parameters of
     ## transformations such as poly() are those of the training data: ivreg
@@ -204,8 +192,7 @@ design_parts.ivreg <- function(model, ...) {
     xtx_parts(tt, model[["levels"]], model[["contrasts"]][["regressors"]])
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.coxph <- function(model, ...) {
     ## as survival's model.matrix.coxph(): cluster() terms, and strata()
     ## terms that do not interact with others, are removed before the matrix
@@ -235,8 +222,7 @@ design_parts.coxph <- function(model, ...) {
     xtx_parts(tt, model[["xlevels"]], model[["contrasts"]], drop_intercept = TRUE)
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.lme <- function(model, ...) {
     ## as nlme's predict.lme() and predict.gls(): the levels are the row
     ## names of the stored contrast matrices (nlme stores no contrasts for
@@ -245,12 +231,10 @@ design_parts.lme <- function(model, ...) {
     xtx_parts(model[["terms"]], lapply(contrasts, rownames), contrasts)
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.gls <- design_parts.lme
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.merMod <- function(model, ...) {
     ## lme4 stores neither levels nor contrasts in the model object: the
     ## levels come from the model frame, the contrasts from the fixed-effects
@@ -260,8 +244,7 @@ design_parts.merMod <- function(model, ...) {
              attr(stats::model.matrix(model), "contrasts"))
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...) {
     component <- match.arg(component)
     info <- model[["modelInfo"]]
@@ -284,16 +267,14 @@ design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...
     xtx_parts(tt, stats::.getXlevels(tt, mf), contrasts)
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.betareg <- function(model, component = c("mean", "precision"), ...) {
     component <- match.arg(component)
     xtx_parts(model[["terms"]][[component]], model[["levels"]][[component]],
              model[["contrasts"]][[component]])
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.zeroinfl <- function(model, component = c("count", "zero"), ...) {
     ## as predict.zeroinfl() and predict.hurdle(): one set of levels, for
     ## all the variables of the model
@@ -302,12 +283,10 @@ design_parts.zeroinfl <- function(model, component = c("count", "zero"), ...) {
     xtx_parts(tt, model[["levels"]], model[["contrasts"]][[component]])
 }
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.hurdle <- design_parts.zeroinfl
 
-#' @rdname design_parts
-#' @export
+#' @exportS3Method
 design_parts.afex_aov <- function(model, ...) {
     design_parts(model[["lm"]], ...)
 }

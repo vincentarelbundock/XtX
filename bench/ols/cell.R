@@ -16,7 +16,7 @@ family <- args[1]; width <- as.integer(args[2]); n <- as.numeric(args[3])
 iters <- as.integer(args[4]); mode <- args[5]; outdir <- args[6]; mi <- as.integer(args[7])
 suppressWarnings(suppressMessages({library(xtx); library(fixest); library(speedglm)}))
 stopifnot(Sys.getenv("OPENBLAS_NUM_THREADS") == "1", Sys.getenv("OMP_NUM_THREADS") == "1")
-design_threads(1); setFixest_nthreads(1); data.table::setDTthreads(1)
+options(xtx.threads = 1); setFixest_nthreads(1); data.table::setDTthreads(1)
 options(xtx.dedup = FALSE, xtx.skip_na_copy = FALSE)
 dd <- make_data(family, width, n)
 d <- dd$data; fo <- dd$formula; y <- d$y

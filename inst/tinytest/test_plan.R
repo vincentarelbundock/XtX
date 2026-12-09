@@ -113,7 +113,7 @@ expect_identical(as.matrix(design_matrix(fit, newdata = b)), as.matrix(design_ma
 expect_identical(as.matrix(design_matrix(design_matrix(deferred, train), newdata = b)), as.matrix(design_matrix(trained, b)))
 expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
 ## (exported for package developers since jf7f)
-expect_true("design_parts" %in% getNamespaceExports("xtx"))
+expect_false("design_parts" %in% getNamespaceExports("xtx"))
 expect_false("design_plan" %in% getNamespaceExports("xtx"))
 
 ## output = : the design of a fitted model's training rows, plans, matrices

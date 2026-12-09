@@ -4,10 +4,10 @@
 # Set XTX_BENCH_THREADS to change the number of xtx workers.
 lib <- commandArgs(trailingOnly = TRUE)
 if (length(lib)) library(xtx, lib.loc = lib[[1L]]) else pkgload::load_all(".", export_all = FALSE)
-design_threads(as.integer(Sys.getenv("XTX_BENCH_THREADS", "1")))
+options(xtx.threads = as.integer(Sys.getenv("XTX_BENCH_THREADS", "1")))
 set.seed(420)
 cat(R.version.string, "\nBLAS:", unname(extSoftVersion()["BLAS"]),
-    "\nxtx threads:", design_threads(), "\n")
+    "\nxtx threads:", getOption("xtx.threads"), "\n")
 
 measure <- function(label, run) {
     invisible(run())
@@ -24,7 +24,7 @@ measure("colSums, two widely spaced integer IDs", function() design_statistic(D,
 d <- data.frame(x = rnorm(50000), f = factor(sample.int(200L, 50000, TRUE)))
 D <- design_matrix(~ x + f, d)
 j <- c(2L, 100L)
-measure("design_columns, 2 of 201 columns", function() design_columns(D, j))
+measure("D[, j], 2 of 201 columns", function() D[, j])
 
 n <- 500000L
 lv <- data.frame(id = seq_len(5000L) + 0.25)
@@ -61,6 +61,6 @@ rows <- sample.int(nrow(D), 100L)
 measure("subset, 100 of 1 million rows", function() D[rows, ])
 
 X <- matrix(rnorm(n * 40L), ncol = 40L)
-D <- runif(n) * as_design(X)
+D <- runif(n) * design_matrix(X)
 beta <- rnorm(ncol(D))
 measure("prediction, scaled dense 100k by 40", function() D %*% beta)

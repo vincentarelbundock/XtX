@@ -32,8 +32,7 @@
 #' D <- design_matrix(y ~ x, d)
 #' ctr <- design_center(D)
 #' colMeans(as.matrix(ctr$x))
-#' @keywords internal
-#' @export
+#' @noRd
 design_center <- function(x, cols = list(), moments = NULL) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     checkmate::assert_function(moments, null.ok = TRUE)

@@ -52,7 +52,7 @@
 #'   missing values (SQL `NULL` is `NA`, and `NaN` stays `NaN`).
 #'   `col_ifelse()`, `col_pmin()` and `col_pmax()` combine columns, and
 #'   `sum()`, `mean()`, `min()`, `range()`, `any()`, ... summarize them, in
-#'   one query (see [column_arithmetic]), and [design_statistic()] gives the
+#'   one query (see `column_arithmetic`), and [design_statistic()] gives the
 #'   sums or means of several columns at once, or within groups.
 #' * `e * D` (or `D / w`), with `e` a column of a remote design `D`: the
 #'   design with rows scaled by the column, as for a vector in memory (for
@@ -188,7 +188,7 @@
 #'     DBI::dbDisconnect(con)
 #' }
 #' @name design_column
-#' @export
+#' @noRd
 design_column <- function(x, column) {
     if (inherits(x, "xtx_remote")) {
         D <- xtx_remote_unscaled(x)
@@ -233,7 +233,7 @@ xtx_column_valid <- function(x) {
     invisible(con)
 }
 
-#' @rdname design_column
+#' @rdname with.xtx_matrix
 #' @export
 as.vector.xtx_column <- function(x, mode = "any") {
     k <- xtx_ncols(x)
@@ -244,7 +244,7 @@ as.vector.xtx_column <- function(x, mode = "any") {
     as.vector(xtx_p_collect(x), mode)
 }
 
-#' @rdname design_column
+#' @rdname with.xtx_matrix
 #' @export
 as.matrix.xtx_column <- function(x, ...) {
     xtx_column_valid(x)
@@ -257,8 +257,7 @@ as.matrix.xtx_column <- function(x, ...) {
     }
 }
 
-#' @rdname design_column
-#' @export
+#' @noRd
 col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TRUE) {
     ## (in memory a column is the vector itself: nothing to store)
     if (!xtx_is_column(x)) return(x)
@@ -301,7 +300,7 @@ col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TR
                                 lgl = xtx_column_lgl(x), type = xtx_column_type(x)), nm)
 }
 
-#' @rdname design_column
+#' @rdname with.xtx_matrix
 #' @export
 as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ..., keep = NULL, nm = NULL) {
     xtx_column_valid(x)
@@ -324,7 +323,7 @@ as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ...,
                          fr$src$select, fr$filter))
 }
 
-#' @rdname design_column
+#' @rdname with.xtx_matrix
 #' @param i Not supported for a remote column (remote rows have no order).
 #' @param j Indices (numeric or logical) of columns of `x`.
 #' @param drop Not used.
@@ -341,7 +340,7 @@ as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ...,
     xtx_column_pick(x, idx)
 }
 
-#' @rdname design_column
+#' @rdname with.xtx_matrix
 #' @export
 format.xtx_column <- function(x, ...) {
     fr <- unclass(x)$frame
@@ -360,7 +359,7 @@ format.xtx_column <- function(x, ...) {
     c(top, body)
 }
 
-#' @rdname design_column
+#' @rdname with.xtx_matrix
 #' @export
 print.xtx_column <- function(x, ...) {
     cat(format(x), sep = "\n")

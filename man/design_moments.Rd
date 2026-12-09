@@ -9,8 +9,9 @@ design_moments(x, z, w = NULL, n = NULL, centered = TRUE)
 \arguments{
 \item{x}{A design: a \code{design_matrix} or a remote design, unscaled.}
 
-\item{z}{The response: a numeric vector with one value per row of \code{x} in
-memory, a \code{\link[=design_column]{design_column()}} of \code{x} remotely.}
+\item{z}{The response: in memory a numeric vector with one value per row
+of \code{x}; for a remote design a column of \code{x}, such as \code{with(x, y)} (see
+\code{\link[=with.xtx_matrix]{with.xtx_matrix()}}).}
 
 \item{w}{Weights, in the same form as \code{z}, or \code{NULL}.}
 
@@ -37,7 +38,6 @@ squares.
 \examples{
 d <- data.frame(y = rnorm(50), x = rnorm(50), f = gl(5, 10))
 D <- design_matrix(y ~ x + f, d)
-m <- design_moments(D, d$y)
+m <- design_moments(D, with(D, y))
 all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
 }
-\keyword{internal}

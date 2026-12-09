@@ -1,0 +1,146 @@
+## The base R methods that replace exported functions: D[, j] (columns of
+## the design), with() (columns from R expressions), within() (designs with
+## new values of variables), design_matrix() of a numeric matrix, and the
+## algebra of groupings (g %*% values, crossprod(g, x), w * g), in memory
+## and on DuckDB.
+source("helpers.R")
+library(xtx)
+
+expect_equal(sort(grep("^[a-z]", getNamespaceExports("xtx"), value = TRUE)),
+             sort(c("design_finite", "design_groups", "design_matrix", "design_moments",
+                    "design_statistic", "quadratic_diagonal", "colSums", "colMeans", "rowSums",
+                    "rowMeans", "coerce", "qr.coef", "qr.fitted", "qr.resid", "qr.qty", "qr.qy",
+                    "qr.Q", "qr.R")))
+
+set.seed(3)
+n <- 60
+d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n) + 0.5, f = gl(3, 20),
+                firm = sample(c("a", "b", "c", "d"), n, TRUE), w = runif(n),
+                flag = sample(c(TRUE, FALSE), n, TRUE))
+fo <- y ~ x * f + log(z)
+D <- design_matrix(fo, d)
+X <- model.matrix(fo, d)
+
+## ---- D[, j] ----
+expect_equal(D[, 2:3], X[, 2:3], check.attributes = FALSE)
+expect_equal(D[, c("x", "f3")], X[, c("x", "f3")], check.attributes = FALSE)
+expect_equal(D[, -1], X[, -1], check.attributes = FALSE)
+expect_equal(D[, c(TRUE, FALSE)], X[, c(TRUE, FALSE)], check.attributes = FALSE)
+expect_equal(D[5:9, c("x", "log(z)")], X[5:9, c("x", "log(z)")], check.attributes = FALSE)
+expect_equal(D[d$x > 0, 2], X[d$x > 0, 2, drop = FALSE], check.attributes = FALSE)
+expect_error(D[, "nope"], "No column")
+expect_error(D[, c(1, -2)], "mix")
+expect_error(D[, 99], "out of bounds")
+expect_error(D[, NA], "missing")
+
+## ---- design_matrix() of a numeric matrix ----
+M <- design_matrix(X)
+expect_true(inherits(M, "xtx_matrix"))
+expect_identical(as.matrix(M), X)
+b <- seq_len(ncol(X)) / 10
+expect_equal(drop(M %*% b), drop(D %*% b))
+expect_equal(quadratic_diagonal(M, diag(ncol(X))), quadratic_diagonal(D, diag(ncol(X))))
+expect_error(design_matrix(X, d), "numeric matrix")
+
+## ---- with() in memory ----
+eta <- D %*% b
+expect_equal(drop(with(D, y - eta)), d$y - drop(eta))
+expect_equal(with(D, ifelse(y > 0, y, 0)), ifelse(d$y > 0, d$y, 0))
+expect_equal(with(D, `log(z)`), log(d$z))
+expect_equal(with(D, pnorm(x, sd = 2)), pnorm(d$x, sd = 2))
+expect_identical(as.character(with(D, f)), as.character(d$f))
+expect_error(with(M, y), "no variables")
+
+## ---- within() ----
+fit <- lm(y ~ splines::ns(x, 3) * f + log(z), data = d)
+DF <- design_matrix(fit)
+same_pred <- function(Dn, nd) isTRUE(all.equal(drop(Dn %*% coef(fit)), unname(predict(fit, nd))))
+## an input of a transformation: the basis computed again from the knots
+expect_true(same_pred(within(DF, x <- 0.5), transform(d, x = 0.5)))
+expect_true(same_pred(within(DF, x <- d$x + 1), transform(d, x = x + 1)))
+## a factor, by the label of a level
+expect_true(same_pred(within(DF, f <- "2"), transform(d, f = factor("2", levels = levels(f)))))
+## two variables at once, and a variable of the model frame by its name
+expect_true(same_pred(within(DF, { x <- 0; z <- 2 }), transform(d, x = 0, z = 2)))
+expect_true(same_pred(within(DF, `log(z)` <- log(3)), transform(d, z = 3)))
+## nothing changed: the design itself
+expect_identical(within(DF, NULL), DF)
+expect_error(within(DF, nope <- 1), "Not a variable")
+expect_error(within(DF, f <- "9"), "not a level")
+expect_error(within(M, x <- 1), "within")
+
+## ---- groupings as indicator matrices ----
+g <- design_groups(D, d["firm"])
+g2 <- design_groups(D, d["f"])
+y <- with(D, y)
+ybar <- design_statistic(y, "mean", by = g)
+expect_equal(drop(g %*% ybar), ave(d$y, d$firm))
+expect_equal(drop(y - g %*% ybar), d$y - ave(d$y, d$firm))
+expect_equal(crossprod(g, D), design_statistic(D, "sum", by = g))
+expect_equal(crossprod(g, y), design_statistic(y, "sum", by = g))
+expect_equal(crossprod(d$w * g, D), design_statistic(D, "sum", by = g, w = d$w))
+expect_equal(crossprod(g * d$w, D), design_statistic(D, "sum", by = g, w = d$w))
+expect_equal(as.matrix(crossprod(g, g2)), unclass(table(d$firm, d$f)), check.attributes = FALSE)
+expect_equal(as.matrix(crossprod(g, d$w * g2)), as.matrix(group_crosstab(g, g2, d$w)))
+expect_equal(as.matrix(crossprod(g)), diag(as.vector(table(d$firm))), check.attributes = FALSE)
+## nested: G1 non-zero entries
+gf <- design_groups(D, d[c("firm", "f")])
+expect_true(length(crossprod(gf, g)@x) == gf$G)
+expect_false(length(crossprod(g, g2)@x) == g$G)
+expect_error(g + 1, "only weights")
+expect_error(ybar %*% g, "grouping first")
+expect_error((d$w * g) %*% ybar, "without weights")
+
+## ---- remote ----
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- test_con()
+    DBI::dbWriteTable(con, "d", d)
+    R <- design_matrix(fo, con, table = "d")
+    expect_equal(as.matrix(R[, c("x", "f3")]), X[, c("x", "f3")], check.attributes = FALSE)
+    expect_equal(sort(as.vector(R[DBI::SQL("x > 0"), "x"])), sort(d$x[d$x > 0]))
+    etar <- R %*% b
+    r <- with(R, y - etar)
+    expect_true(inherits(r, "xtx_column"))
+    expect_equal(sum(r), sum(d$y - drop(eta)))
+    expect_equal(sum(with(R, ifelse(y > 0, y, 0))), sum(pmax(d$y, 0)))
+    expect_equal(sum(with(R, pmax(r, 0))), sum(pmax(d$y - drop(eta), 0)))
+    expect_equal(sum(with(R, pmin(r, 0, -1))), sum(pmin(d$y - drop(eta), -1)))
+    expect_equal(sum(with(R, pnorm(etar, mean = 1, sd = 2, lower.tail = FALSE))),
+                 sum(pnorm(drop(eta), 1, 2, lower.tail = FALSE)))
+    expect_equal(sum(with(R, qnorm(pnorm(x)))), sum(d$x))
+    expect_equal(sum(with(R, dnorm(x, sd = 2))), sum(dnorm(d$x, sd = 2)))
+    expect_equal(sum(with(R, pcauchy(x))), sum(pcauchy(d$x)))
+    expect_equal(sum(with(R, firm == "a")), sum(d$firm == "a"))
+    expect_equal(sum(with(R, flag)), sum(d$flag))
+    expect_equal(sum(with(R, DBI::SQL("x * 2"))), sum(d$x * 2))
+    expect_equal(with(R, pnorm(1.96)), pnorm(1.96))
+    ## pmax of columns never missing is DuckDB's greatest(), without guards
+    expect_true(grepl("greatest", unclass(with(R, pmax(x, 0)))$sql))
+    ## no SQL translation: evaluated in R into a table, combining with the
+    ## other columns of the design
+    expect_message(lp <- with(R, pnorm(x, log.p = TRUE)), "R")
+    expect_equal(sum(lp), sum(pnorm(d$x, log.p = TRUE)))
+    double_it <- function(v) { stopifnot(is.numeric(v)); v * 2 }
+    expect_message(with(R, double_it(x)), "R")
+    expect_equal(sum(with(R, double_it(x)) + r), sum(d$x * 2 + d$y - drop(eta)))
+    expect_error(with(R, double_it(r)))
+    ## stored in a table
+    rc <- with(R, r^2, compute = TRUE)
+    expect_equal(sum(rc), sum((d$y - drop(eta))^2))
+    rn <- with(R, r, compute = "resid_tbl")
+    expect_true(DBI::dbExistsTable(con, "resid_tbl"))
+    expect_error(with(R, r, compute = "resid_tbl"))
+    rn <- with(R, r, compute = "resid_tbl", overwrite = TRUE)
+    expect_equal(sum(rn), sum(r))
+    expect_error(within(R, x <- 1))
+    ## groupings
+    gr <- design_groups(R, "firm")
+    yr <- with(R, y)
+    dm <- yr - gr %*% design_statistic(yr, "mean", by = gr)
+    expect_equal(sum(dm^2), sum((d$y - ave(d$y, d$firm))^2))
+    expect_equal(crossprod(gr, R), crossprod(g, D), check.attributes = FALSE)
+    expect_equal(crossprod(with(R, w) * gr, R), crossprod(d$w * g, D), check.attributes = FALSE)
+    expect_equal(as.matrix(crossprod(gr, design_groups(R, "f"))), as.matrix(crossprod(g, g2)),
+                 check.attributes = FALSE)
+    test_con_done(con)
+}

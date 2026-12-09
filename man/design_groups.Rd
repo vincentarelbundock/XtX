@@ -2,20 +2,11 @@
 % Please edit documentation in R/groups_public.R
 \name{design_groups}
 \alias{design_groups}
-\alias{group_crosstab}
-\alias{group_lookup}
-\alias{group_nested}
 \alias{format.xtx_groups}
 \alias{print.xtx_groups}
 \title{Groupings of the rows of a design}
 \usage{
 design_groups(x, key, levels = NULL)
-
-group_crosstab(g1, g2, w = NULL)
-
-group_lookup(values, g)
-
-group_nested(g1, g2)
 
 \method{format}{xtx_groups}(x, ...)
 
@@ -36,65 +27,41 @@ logical, factor) with one value per row of \code{x}, or a data frame (such as
 \code{d["firm"]}) or a list of such vectors (strings as values must be in a
 data frame or a list, since a character vector is a vector of names).
 For a remote design, also a \code{DBI::SQL()} expression over the columns of
-the remote data, or a \code{\link[=design_column]{design_column()}} of \code{x} (each of its columns a
-key variable). A list combines several of these.}
+the remote data, or a remote column of \code{x} (each of its columns a key
+variable). A list combines several of these.}
 
 \item{levels}{\code{NULL}, or the levels of a grouping made before (its
 \code{levels}, a data frame with one column per key variable): the rows of
 \code{x} are then coded against those levels, as new data against the levels
 of a fit, instead of the levels that occur in \code{x}. Rows whose key is
 missing or not among \code{levels} get the code \code{NA} (no error): such a
-grouping works with \code{group_lookup()} (\code{NA} for those rows) and
-the predictions of \code{xtx.fit::lm_xtx()} with fixed effects, not with
-\code{\link[=design_statistic]{design_statistic()}}, \code{group_crosstab()} or \code{group_nested()}. Names may change before the first release.}
-
-\item{w}{Optional weights for \code{group_crosstab()}, one column: in memory a
-numeric vector with one value per row; for a remote grouping a
-\code{\link[=design_column]{design_column()}}, a column name or a \code{DBI::SQL()} expression. Without
-\code{w}, the counts of rows.}
-
-\item{values}{The value of each group: a numeric vector of length \code{G}, or
-a matrix (or data frame) with \code{G} rows for several columns, in code
-order. Missing values give missing values.}
-
-\item{g, g1, g2}{Groupings made by \code{design_groups()}, of the same design,
-or bare codes (see \code{\link[=key_codes]{key_codes()}}), which are used as given, without
-the checks. The same forms, and lists of groupings, are the \code{by} of
-\code{\link[=design_statistic]{design_statistic()}}.}
+grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
+\code{\link[=design_statistic]{design_statistic()}} or \code{crossprod()}.}
 
 \item{...}{Not used.}
 }
 \value{
 \code{design_groups()}: a grouping (see \emph{The grouping object}).
-\code{group_crosstab()}: a \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix} of the
-sums of \code{w} (counts without \code{w}) in each pair of groups; pairs with no
-row are not stored. \code{group_lookup()}: a column (in memory a double
-vector, or a matrix for a matrix of \code{values}; remotely a
-\code{\link[=design_column]{design_column()}}). \code{group_nested()}: \code{TRUE} or \code{FALSE}.
 }
 \description{
 A \emph{grouping} gives each row of a design the number of its group, from the
 values of one or more key variables: integer codes \verb{1..G}, one per level
-of the key. Grouped sums, crosstabs, lookups of a value per group and
-nesting tests then work from the codes, in memory and on a remote design
-(see \link{design_remote}) with the same code and the same results. These are
-the operations fixed-effect estimators are built from: for instance, the
-within transformation of a column is \code{y - group_lookup(design_statistic(y, "mean", by = g)[, 1], g)}.
+of the key. Grouped sums, lookups of a value per group and crosstabs then
+work from the codes, in memory and on a remote design (see
+\link{design_remote}) with the same code and the same results. A grouping is
+the \verb{n x G} indicator matrix of its groups, and the operators of base R
+work on it as on that matrix, without forming it (see \link{group_algebra}):
 }
 \details{
 \itemize{
-\item \code{design_groups(x, key)} makes the grouping of the rows of design \code{x} by
-\code{key}.
-\item Sums and means within each group, of a design (all its columns, without
-forming them) or of columns, are \code{\link[=design_statistic]{design_statistic()}} with \code{by = g}:
-\code{design_statistic(x, "sum", by = g)} is a \verb{G x k} matrix (one query
-remotely).
-\item \code{group_crosstab(g1, g2, w)}: the (weighted) number of rows in each pair
-of groups, a sparse \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix}.
-\item \code{group_lookup(values, g)}: the column whose value in a row is the value
-of its group, \code{values[codes]}.
-\item \code{group_nested(g1, g2)}: is \code{g1} nested in \code{g2} (does each group of \code{g1}
-lie within one group of \code{g2})?
+\item \code{design_statistic(x, "sum", by = g)}, or \code{crossprod(g, x)}: the sums of
+the columns of \code{x} (a design, without forming it, or columns) within
+each group, a \verb{G x k} matrix (one query remotely); \code{"mean"} for means.
+\item \code{g \%*\% values}: the value of its group in each row. The within
+(demeaning) transformation of a column is
+\code{y - g \%*\% design_statistic(y, "mean", by = g)}.
+\item \code{crossprod(g1, g2)}: the number of rows in each pair of groups, a sparse
+\verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix}.
 }
 }
 \section{The grouping object}{
@@ -103,9 +70,9 @@ A list of class \code{xtx_groups} with elements
 \describe{
 \item{\code{codes}}{The group of each row, integers \verb{1..G}: in memory an
 integer vector with one value per row of the design; for a remote
-design, a \code{\link[=design_column]{design_column()}} (lazy: a join of the rows with a table of
-the levels, made when its values are first needed). \code{codes} is a
-column like any other: \code{as.vector(g$codes)} reads it.}
+design, a remote column (lazy: a join of the rows with a table of the
+levels, made when its values are first needed). \code{as.vector(g$codes)}
+reads it.}
 \item{\code{G}}{The number of groups (an integer).}
 \item{\code{levels}}{A data frame with \code{G} rows, one column per key variable:
 the values of the key in each group, in code order (row \code{l} is group
@@ -114,16 +81,14 @@ the values of the key in each group, in code order (row \code{l} is group
 yet known).}
 \item{\code{design}}{The design.}
 }
-Treat it as read-only: the functions check that the codes are within
-\verb{1..G} before they use them.
+Treat it as read-only.
 }
 
 \section{Levels and their order}{
 
 The groups are the combinations of key values that occur in the rows of
-the design, sorted as the levels of fixed effects are sorted (as
-\code{xtx.fit::lm_xtx()} numbers them): by the first key variable, then the second,
-and so on; numbers in increasing order, strings in the C locale (as
+the design, sorted by the first key variable, then the second, and so on;
+numbers in increasing order, strings in the C locale (as
 \code{sort(method = "radix")}: upper case before lower case), \code{FALSE} before
 \code{TRUE}. Logical keys give integer levels \code{0} and \code{1}. Factors in memory
 are sorted in the order of their levels; a remote data source has no
@@ -136,41 +101,34 @@ levels are sorted.
 
 Every row of the design must have a group: a key with a missing value
 (\code{NA} or \code{NaN} in memory, SQL \code{NULL} or \code{NaN} remotely) in a row of the
-design is an error, on both backends. Fits with fixed effects drop such
-rows; a grouping has no rows of its own, so select the rows first: for a
-remote design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the
-design from the rows with a key. A plain vector of groups (\code{by} of
-\code{\link[=design_statistic]{design_statistic()}}) with a missing value is an error too. Missing values
-in the \emph{columns} are kept: as \code{\link[=rowsum]{rowsum()}} does, \code{design_statistic(x, "sum", by = g)} gives \code{NA} for a group with a missing value, and
-\code{group_crosstab()} an \code{NA} count for a pair with a missing weight.
+design is an error, on both backends. Select the rows first: for a remote
+design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the design from
+the rows with a key. Missing values in the \emph{columns} are kept: as
+\code{\link[=rowsum]{rowsum()}} does, \code{design_statistic(x, "sum", by = g)} gives \code{NA} for a
+group with a missing value.
 }
 
 \section{Rows, designs and backends}{
 
 In memory, columns are plain vectors (or matrices) with one value per row
 of the design, in the order of its rows. For a remote design, columns are
-\code{\link[=design_column]{design_column()}}s of that design (or, where a column is expected, the
-name of a column of the remote data or a \code{DBI::SQL()} expression): remote
-rows have no order, so a vector in R cannot be matched with them, and
-results with one value per row (\code{group_lookup()}) are columns. A
-grouping combines only with columns and groupings of the design it was
-made from (a row selection \code{D[i, ]} is another design; in memory, where
-columns are plain vectors, only their length is checked); an in-memory
-grouping does not combine with remote columns, nor the converse. Results
-with one row per group (\code{\link[=design_statistic]{design_statistic()}} with \code{by = g},
-\code{group_crosstab()}) are in code order, in R: row \code{l} is \code{g$levels[l, ]},
-every group (with no row in it, a group of a grouping made with \code{levels}
-sums to zero). The rows of \code{design_statistic(x, "sum", by = g)} are named
-by the levels for a key of one variable (unnamed for several), and its
-columns by the columns of the design (or of a matrix, or the names of a
-list of columns). With a plain vector \code{by}, the groups are those that
-occur, sorted, and the rows are named by them, as \code{\link[=rowsum]{rowsum()}} does. Both
-backends give the same values, up to rounding of the sums.
+remote columns of that design (see \code{\link[=with.xtx_matrix]{with.xtx_matrix()}}; or, where a
+column is expected, the name of a column of the remote data or a
+\code{DBI::SQL()} expression): remote rows have no order, so a vector in R
+cannot be matched with them, and results with one value per row
+(\code{g \%*\% values}) are columns. A grouping combines only with columns and
+groupings of the design it was made from (a row selection \code{D[i, ]} is
+another design). Results with one row per group are in code order: row
+\code{l} is \code{g$levels[l, ]}. The rows of \code{design_statistic(x, "sum", by = g)}
+are named by the levels for a key of one variable (unnamed for several),
+and its columns by the columns of the design (or of a matrix, or the
+names of a list of columns). Both backends give the same values, up to
+rounding of the sums.
 
-A remote grouping is valid while its connection is open (see
-\code{\link[=design_column]{design_column()}}, \emph{Lifetime}): \code{design_groups()} reads the levels (one
-\verb{SELECT DISTINCT}) and writes them to a temporary table, and each use
-joins that table to the rows, in the query that reads them.
+A remote grouping is valid while its connection is open:
+\code{design_groups()} reads the levels (one \verb{SELECT DISTINCT}) and writes them
+to a temporary table, and each use joins that table to the rows, in the
+query that reads them.
 }
 
 \examples{
@@ -183,15 +141,14 @@ D <- design_matrix(y ~ x, d)
 # the same code for both backends: the within (one-way fixed effect)
 # slope of y on x
 within_slope <- function(D, g) {
-    demean <- function(v) v - group_lookup(design_statistic(v, "mean", by = g)[, 1], g)
-    yt <- demean(design_column(D, "y"))
-    xt <- demean(design_column(D, "x"))
+    demean <- function(v) v - g \%*\% design_statistic(v, "mean", by = g)
+    yt <- demean(with(D, y))
+    xt <- demean(with(D, x))
     sum(xt * yt) / sum(xt * xt)
 }
 
 g <- design_groups(D, d["firm"])
 g
-design_statistic(design_column(D, "y"), "sum", by = g)
 within_slope(D, g)
 coef(lm(y ~ x + firm, d))[["x"]]
 
@@ -199,7 +156,7 @@ coef(lm(y ~ x + firm, d))[["x"]]
 design_statistic(D, "sum", by = g)
 design_statistic(D, "mean", by = g, w = runif(200))
 design_statistic(D, "sum", by = d$firm)
-group_nested(g, design_groups(D, d["region"]))
+crossprod(g, design_groups(D, d["region"]))
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb())
@@ -209,8 +166,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     gr$levels
     design_statistic("y", "sum", by = gr)
     within_slope(R, gr)
-    group_nested(gr, design_groups(R, "region"))
-    group_crosstab(gr, design_groups(R, c("region", "firm")))
+    crossprod(gr, design_groups(R, c("region", "firm")))
     DBI::dbDisconnect(con)
 }
 }

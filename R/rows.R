@@ -11,12 +11,12 @@
 #'
 #' @param x A design: a `design_matrix` or a remote design.
 #' @param keep The rows to keep: a logical vector in memory (missing values
-#'   count as `FALSE`), a logical [design_column()] of `x` remotely; or
+#'   count as `FALSE`), a logical `design_column()` of `x` remotely; or
 #'   `NULL`, to keep every row (the design and the columns as they are).
 #' @param cols Columns over the rows of `x`: a list, possibly nested, of
-#'   columns (vectors, matrices or data frames in memory, [design_column()]s
+#'   columns (vectors, matrices or data frames in memory, `design_column()`s
 #'   remotely) and `NULL`s. With `keep = NULL` it may also hold bare group
-#'   codes (see [key_codes()]), which are carried over; otherwise groupings
+#'   codes (see `key_codes()`), which are carried over; otherwise groupings
 #'   are refused, since codes change with the rows.
 #' @return A list with `x` (the design) and `cols` (the columns, in the
 #'   shape of `cols`).
@@ -25,8 +25,7 @@
 #' D <- design_matrix(y ~ x, d)
 #' s <- design_subset(D, d$x > 0, list(y = d$y))
 #' nrow(s$x) == length(s$cols$y)
-#' @keywords internal
-#' @export
+#' @noRd
 design_subset <- function(x, keep = NULL, cols = list()) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     if (is.null(keep)) return(list(x = x, cols = xtx_cols_map(cols, function(col) xtx_c_on(col, x))))
@@ -45,7 +44,7 @@ design_subset <- function(x, keep = NULL, cols = list()) {
 #' computations that stay in the database (tables of sums within the levels
 #' of a variable with too many levels to read, say), built on the columns
 #' of a design: products with the design (`x %*% b`), responses, weights
-#' and keys ([design_key()]).
+#' and keys (`design_key()`).
 #'
 #' The rows are those of
 #' `SELECT ... FROM (<select>) AS s WHERE <filter>`, and each expression
@@ -54,7 +53,7 @@ design_subset <- function(x, keep = NULL, cols = list()) {
 #'
 #' @param x A remote design.
 #' @param cols A named list of columns over the rows of `x`
-#'   ([design_column()]s), each with one or several SQL columns.
+#'   (`design_column()`s), each with one or several SQL columns.
 #' @return A list with `con` (the DBI connection), `select` and `filter`
 #'   (strings) and `sql`, a list named as `cols`: the SQL expressions of
 #'   each column, a character vector.
@@ -68,7 +67,7 @@ design_subset <- function(x, keep = NULL, cols = list()) {
 #'                                    r$sql$id, r$sql$xb, r$select, r$filter))
 #'     DBI::dbDisconnect(con)
 #' }
-#' @export
+#' @noRd
 design_relation <- function(x, cols) {
     checkmate::assert_class(x, "xtx_remote")
     checkmate::assert_list(cols, names = "unique", min.len = 1L)
@@ -86,8 +85,8 @@ design_relation <- function(x, cols) {
 #'
 #' `design_columns()` gives columns of the design itself (those of
 #' `as.matrix(x)`) as a column over its rows. In memory a partial selection
-#' fills the requested columns directly. A remote design gives a [design_column()]
-#' with one SQL expression per column, for [design_relation()] and the
+#' fills the requested columns directly. A remote design gives a `design_column()`
+#' with one SQL expression per column, for `design_relation()` and the
 #' computations that stay in the database.
 #' Each expression is that of the column's own term (its numeric variables
 #' times the contrast of the row's level). The product with a unit vector,
@@ -101,7 +100,7 @@ design_relation <- function(x, cols) {
 #' @param x A design: a `design_matrix` or a remote design.
 #' @param cols The columns: indices into `colnames(x)` (default: all).
 #' @return In memory a numeric matrix with one column per element of
-#'   `cols`; remotely a [design_column()] with as many columns.
+#'   `cols`; remotely a `design_column()` with as many columns.
 #' @examples
 #' d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))
 #' D <- design_matrix(y ~ x + f, d)
@@ -114,8 +113,7 @@ design_relation <- function(x, cols) {
 #'     design_relation(Dr, list(x = design_columns(Dr, 2:3)))$sql$x
 #'     DBI::dbDisconnect(con)
 #' }
-#' @keywords internal
-#' @export
+#' @noRd
 design_columns <- function(x, cols = seq_len(ncol(x))) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     checkmate::assert_integerish(cols, lower = 1L, upper = ncol(x), any.missing = FALSE)

@@ -47,7 +47,7 @@ another \code{design_matrix} with the same rows, or \code{NULL} for \code{t(X) \
 \value{
 \code{colSums()} and \code{colMeans()}: a vector with one value per column.
 \code{rowSums()}, \code{rowMeans()} and \code{quadratic_diagonal()}: a vector with one
-value per row (for a remote design, a column: see \link{design_column}).
+value per row (for a remote design, a column: see \code{\link[=with.xtx_matrix]{with.xtx_matrix()}}).
 }
 \description{
 Products with a \code{design_matrix} are computed directly from
@@ -65,7 +65,8 @@ base matrix, computed from grouped sums without the dense design.
 \item \code{crossprod(x)} and \code{crossprod(x, y)} with \code{y} another \code{design_matrix}
 with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}, ordinary base R
 matrices. Weighted crossproducts are \code{crossprod(x, w * x)} or
-\code{crossprod(sqrt(w) * x)}. The result can go straight to \code{\link[=chol]{chol()}},
+\code{crossprod(sqrt(w) * x)}; \code{\link[=design_moments]{design_moments()}} computes \verb{X'WX}, \verb{X'Wz}
+and \verb{z'Wz} together, in one pass. The result can go straight to \code{\link[=chol]{chol()}},
 \code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; see also \link[=design_qr]{qr()} for
 least squares.
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for the
@@ -79,7 +80,8 @@ the variances of unit-level estimates.
 
 \code{quadratic_diagonal()} and \code{\link[=design_statistic]{design_statistic()}} also accept a plain
 numeric matrix, so that code which sometimes holds a design and sometimes
-a dense matrix (see \code{\link[=as_design]{as_design()}}) needs one path.
+a dense matrix (see the argument \code{object} of \code{\link[=design_matrix]{design_matrix()}}) needs one
+path.
 
 The results agree with the same computation on the dense matrix up to
 floating point rounding (the order of the sums differs), with \code{NA} and

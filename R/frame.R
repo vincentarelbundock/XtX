@@ -112,7 +112,7 @@
 #'   * `x`: the remote design of the rows used.
 #'   * `response`: a list with `kind` and `ncol`, and by kind:
 #'     `"numeric"` (a numeric column or an expression) and `"logical"` (a
-#'     logical column, as 0/1): `y`, a [design_column()] (`ncol` is more
+#'     logical column, as 0/1): `y`, a `design_column()` (`ncol` is more
 #'     than 1 when an expression evaluated in R gave a matrix; `y` is then
 #'     its first column); `"factor"` (a character or factor column): `y`,
 #'     its values as a text column, which compares with a string
@@ -150,7 +150,7 @@
 #'     b <- solve(crossprod(fr$x), crossprod(fr$x, fr$response$y))
 #'     DBI::dbDisconnect(con)
 #' }
-#' @export
+#' @noRd
 design_frame <- function(...) {
     ## stats::model.frame() does the dispatch, called from an environment
     ## on top of the caller's, so that it finds every method where it

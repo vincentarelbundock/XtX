@@ -98,7 +98,7 @@ xtx_summary_aggregates <- function(args, what) {
 
 #' Summaries and arithmetic of columns
 #'
-#' Base R functions work on the columns of a design (see [design_column]):
+#' Base R functions work on the columns of a design (see `design_column`):
 #' in memory a column is a numeric vector, and remotely a `design_column`
 #' has methods for the same functions, which compute in the database and
 #' return the same values as base R on the vector. Together with
@@ -164,7 +164,7 @@ xtx_summary_aggregates <- function(args, what) {
 #'   them again.
 #' * `rowSums(x)`: the sums across the columns of a column with several
 #'   columns, a column.
-#' * `col_compute(x, name = NULL)` (see [design_column]): the column stored
+#' * `col_compute(x, name = NULL)` (see `design_column`): the column stored
 #'   once in a table, a temporary one or, with a `name`, a permanent table
 #'   of the connection, and a column that reads it, for a column that later
 #'   queries read several times. In memory it returns `x`.
@@ -225,9 +225,10 @@ xtx_summary_aggregates <- function(args, what) {
 #'     DBI::dbDisconnect(con)
 #' }
 #' @name column_arithmetic
+#' @noRd
 NULL
 
-#' @rdname column_arithmetic
+#' @rdname with.xtx_matrix
 #' @export
 Summary.xtx_column <- function(..., na.rm = FALSE) {
     gen <- .Generic
@@ -272,7 +273,7 @@ Summary.xtx_column <- function(..., na.rm = FALSE) {
         all = if (sum(s$nfalse) > 0) FALSE else if (miss) NA else TRUE)
 }
 
-#' @rdname column_arithmetic
+#' @rdname with.xtx_matrix
 #' @export
 mean.xtx_column <- function(x, trim = 0, na.rm = FALSE, ...) {
     if (!identical(trim, 0) && !identical(trim, 0L))
@@ -408,8 +409,7 @@ xtx_math_sql <- function(x, generic, ...) {
 
 ## ---- exported helpers ----
 
-#' @rdname column_arithmetic
-#' @export
+#' @noRd
 col_ifelse <- function(test, yes, no, missing = NULL) {
     if (!is.null(missing)) {
         checkmate::assert_number(missing, na.ok = TRUE)
@@ -432,8 +432,7 @@ col_ifelse <- function(test, yes, no, missing = NULL) {
     xtx_c_ifelse(test, yes, no)
 }
 
-#' @rdname column_arithmetic
-#' @export
+#' @noRd
 col_pmin <- function(a, b, checked = TRUE) {
     checkmate::assert_flag(checked)
     xtx_col_check(a, "a")
@@ -441,8 +440,7 @@ col_pmin <- function(a, b, checked = TRUE) {
     if (checked) xtx_c_pmin(a, b) else xtx_fast_pmin(a, b)
 }
 
-#' @rdname column_arithmetic
-#' @export
+#' @noRd
 col_pmax <- function(a, b, checked = TRUE) {
     checkmate::assert_flag(checked)
     xtx_col_check(a, "a")
@@ -455,12 +453,12 @@ col_pmax <- function(a, b, checked = TRUE) {
 #' `col_math()` applies to a column, in memory or remote, one of the
 #' functions that GLM families need and that have no generic in base R:
 #' the standard distribution functions, and forms of `log()` and
-#' `1 - exp(-x)` for values in a known range. See [column_arithmetic] for
+#' `1 - exp(-x)` for values in a known range. See `column_arithmetic` for
 #' the arithmetic of columns.
 #'
 #' Names may change before the first release.
 #'
-#' @param x A column: a numeric vector in memory, a [design_column()]
+#' @param x A column: a numeric vector in memory, a `design_column()`
 #'   remotely.
 #' @param fun `"pnorm"`, `"qnorm"`, `"dnorm"` and `"pcauchy"` (the standard
 #'   distributions, as [stats::pnorm()] and the others compute them);
@@ -472,8 +470,7 @@ col_pmax <- function(a, b, checked = TRUE) {
 #' @return A column (a double vector in memory, a `design_column` remotely).
 #' @examples
 #' col_math(c(-1, 0, 1), "pnorm")
-#' @keywords internal
-#' @export
+#' @noRd
 col_math <- function(x, fun = c("pnorm", "qnorm", "dnorm", "pcauchy", "log_positive", "lgamma_positive")) {
     fun <- match.arg(fun)
     xtx_col_check(x, "x")
@@ -550,8 +547,7 @@ xtx_column_sums <- function(cols, narm) {
     }, 0)
 }
 
-#' @rdname column_arithmetic
-#' @export
+#' @noRd
 col_const <- function(like, value) {
     checkmate::assert_number(value, na.ok = TRUE)
     if (!xtx_is_column(like) && !inherits(like, c("xtx_matrix", "xtx_remote")) && !is.numeric(like) && !is.logical(like))
@@ -559,7 +555,7 @@ col_const <- function(like, value) {
     xtx_c_const(like, value)
 }
 
-#' @rdname column_arithmetic
+#' @rdname with.xtx_matrix
 #' @export
 cbind.xtx_column <- function(..., deparse.level = 1) {
     args <- list(...)
@@ -569,7 +565,7 @@ cbind.xtx_column <- function(..., deparse.level = 1) {
 
 methods::setOldClass("xtx_column")
 
-#' @rdname column_arithmetic
+#' @rdname with.xtx_matrix
 #' @export
 setMethod("rowSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_defaults_only(na.rm, dims)

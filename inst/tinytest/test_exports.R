@@ -4,7 +4,8 @@
 source("helpers.R")
 library(xtx)
 
-expect_true(all(c("design_parts", "design_patterns", "design_statistic") %in% getNamespaceExports("xtx")))
+expect_true("design_statistic" %in% getNamespaceExports("xtx"))
+expect_false(any(c("design_parts", "design_patterns") %in% getNamespaceExports("xtx")))
 
 same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
 

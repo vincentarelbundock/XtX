@@ -9,7 +9,8 @@ if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quie
 source("helpers.R")
 library(xtx)
 
-expect_true(all(c("col_ifelse", "col_pmin", "col_pmax", "design_statistic") %in% getNamespaceExports("xtx")))
+expect_true("design_statistic" %in% getNamespaceExports("xtx"))
+expect_false(any(c("col_ifelse", "col_pmin", "col_pmax") %in% getNamespaceExports("xtx")))
 expect_false(any(c("col_sums", "group_sums", "group_means", "design_group_sums") %in% getNamespaceExports("xtx")))
 
 ## Values whose sums and products are exact in any order, so that remote

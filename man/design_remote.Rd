@@ -111,8 +111,8 @@ refused instead. \code{summary(D)} shows, for each term, whether SQL computes
 it, and \code{summary(D, sql = TRUE)} the generated SQL.
 
 A term whose factors have more than about eight million combined
-level-column cells is refused; for a factor with many levels, use fixed
-effects (\code{y ~ x | f} in \code{xtx.fit::lm_xtx()} and \code{xtx.fit::glm_xtx()}).
+level-column cells is refused; for a factor with many levels, use a
+grouping instead (see \code{\link[=design_groups]{design_groups()}}).
 }
 
 \section{Operations}{
@@ -133,14 +133,14 @@ groups. Only one design is involved: \code{crossprod(x, y)} needs \code{y} to be
 \code{DBI::SQL()} expression: the groups sorted as \code{\link[base:rowsum]{base::rowsum()}} sorts
 them).
 \item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and
-\code{quadratic_diagonal(D, V)}: a remote column (\link{design_column}), a
-lazy SQL expression over the rows of the design, where a design in
+\code{quadratic_diagonal(D, V)}: a remote column (see \code{\link[=with.xtx_matrix]{with.xtx_matrix()}}),
+a lazy SQL expression over the rows of the design, where a design in
 memory returns a vector. Arithmetic on it builds another column;
 \code{as.vector(p)} reads its values into R, \code{as.data.frame(p, keep = "id")}
 reads them with columns of the remote data (to join them back), and
-\code{\link[=col_compute]{col_compute()}} stores it in a table (temporary, or permanent with a
-\code{name}). \code{design_column(D, "y")}
-makes a column from a column of the remote data. Columns of one design
+\code{with(D, p, compute = "preds")} stores it in a table. \code{with(D, y)}
+makes a column from a column of the remote data, and \code{D[, j]} from
+columns of the design. Columns of one design
 combine, separate products included (\code{D \%*\% b1 + D \%*\% b2}): a
 product is SQL that each query reading it computes over the rows of
 the design, with the other columns of that query; reading a column
@@ -159,7 +159,7 @@ or with \code{force = TRUE}.
 When the rows have few distinct \emph{design patterns} (the same factor levels
 and the same values of the numeric variables of the design, as with
 factors and discrete numeric variables), \code{crossprod()}, \code{colSums()},
-\code{colMeans()}, \code{xtx.fit::lm_xtx()} and \code{xtx.fit::glm_xtx()} can compress: the one scan
+and \code{colMeans()} can compress: the one scan
 of the rows also groups by the numeric variables, which returns each
 pattern with its number of rows and the sums of the weights and
 responses, and the result is computed from the design of the patterns,
@@ -173,15 +173,7 @@ numeric variables costs more than it saves);
 (currently at least 8 distinct products of numeric variables; the
 threshold is provisional), where compression saves many per-row
 products, and when the patterns are at most 1\% of the rows. Other
-designs skip the decision entirely;
-\item \code{xtx.fit::glm_xtx()} is compressed when the patterns are at most 20\% of the
-rows (each IRLS iteration then reads the patterns instead of the rows);
-\item \code{xtx.fit::lm_xtx()} without weights is compressed when the patterns are at
-most 0.1\% of the rows;
-\item weighted \code{xtx.fit::lm_xtx()} is compressed only for designs with many numeric
-columns (as \code{crossprod()}), when the patterns are at most 0.1\% of the
-rows (the sum of squares within the patterns takes a second pass over
-the rows).
+designs skip the decision entirely.
 }
 
 These thresholds are provisional. The option
@@ -204,18 +196,9 @@ differ from the dense computation, and \code{NaN} may appear where the dense
 result has \code{NA}.
 }
 
-\section{Fits}{
-
-Linear and generalized linear models on remote data, with or without
-fixed effects, are in the package 'xtx.fit': \code{xtx.fit::lm_xtx()} and
-\code{xtx.fit::glm_xtx()}; its help page \code{remote_fits} describes how they run
-on the remote products and how they differ from fits in memory.
-}
-
 \section{Arguments of remote data}{
 
-With remote data, \code{\link[=design_matrix]{design_matrix()}}, \code{\link[=design_frame]{design_frame()}}, \code{xtx.fit::lm_xtx()}, \code{xtx.fit::glm_xtx()} and
-\code{predict()} take, through \code{...}: \code{table} or \code{sql} (the remote rows: a
+With remote data, \code{\link[=design_matrix]{design_matrix()}} takes, through \code{...}: \code{table} or \code{sql} (the remote rows: a
 table name, or a \code{SELECT} query; not with Parquet paths), \code{engine}
 (\code{"auto"}, or \code{"sql"} to refuse variables that must be evaluated in R)
 and \code{chunk_size} (rows per batch when variables are evaluated in R,
@@ -233,7 +216,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     p <- D \%*\% beta
     p
     head(as.vector(p))
-    r <- design_column(D, "y") - p
+    r <- with(D, y - p)
     head(as.data.frame(r, nm = "resid"))
     summary(D)
     DBI::dbDisconnect(con)

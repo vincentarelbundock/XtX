@@ -16,8 +16,7 @@
 #' old <- options(xtx.threads = 2)
 #' design_threads()
 #' options(old)
-#' @keywords internal
-#' @export
+#' @noRd
 design_threads <- function(n = NULL) {
     if (is.null(n)) {
         n <- getOption("xtx.threads")

@@ -1,4 +1,4 @@
-#' Select rows of a design matrix
+#' Select rows and columns of a design matrix
 #'
 #' `x[i, ]` keeps the rows `i` of a design matrix, without forming the dense
 #' matrix: the factor codes and numeric variables of the selected rows are
@@ -9,34 +9,75 @@
 #' sense described in [design_matrix()]. Scaled rows and combinations of two
 #' designs keep their scales for the selected rows.
 #'
-#' Only rows can be selected. `i` can be positive integers (repeats allowed),
-#' negative integers or a logical vector, as for a matrix; missing values
-#' are not allowed.
+#' `x[, j]` gives the columns `j` of the model matrix, as `as.matrix(x)[, j]`
+#' would, without forming the other columns: in memory a numeric matrix (the
+#' selected columns are filled directly), for a remote design (see
+#' [design_remote]) a column with one SQL expression per selected column, the
+#' expression of that column's own term (see [with.xtx_matrix()] for
+#' columns). `x[i, j]` selects the rows, then the columns.
 #'
-#' @param x A `design_matrix`.
+#' `i` can be positive integers (repeats allowed), negative integers or a
+#' logical vector, as for a matrix; missing values are not allowed. Rows of
+#' a remote design have no order: they are selected by a logical remote
+#' column or a `DBI::SQL()` predicate. `j` can be positive or negative
+#' integers, a logical vector or column names.
+#'
+#' @param x A design: a `design_matrix` or a remote design.
 #' @param i Rows to keep.
-#' @param j Not supported: columns cannot be selected.
+#' @param j Columns to extract.
 #' @param ... Not used.
-#' @param drop Ignored: the result is always a design matrix.
-#' @return A `design_matrix` with `length(i)` rows (or the number selected).
+#' @param drop Ignored: `x[i, ]` is always a design, `x[, j]` always a
+#'   matrix (in memory) or a column (remotely), even for one column.
+#' @return `x[i, ]`: a design with the selected rows (a remote design for a
+#'   remote design). `x[, j]` and `x[i, j]`: a numeric matrix in memory, a
+#'   column remotely.
 #' @examples
 #' d <- data.frame(x = rnorm(6), f = gl(3, 2))
 #' D <- design_matrix(~ x * f, d)
 #' as.matrix(D[c(2, 5), ])
+#' D[, c("x", "f2")]
+#' D[1:2, 2]
 #' @export
 `[.xtx_matrix` <- function(x, i, j, ..., drop = FALSE) {
-    if (!missing(j)) {
-        stop("Only rows of a design matrix can be selected, as in `x[i, ]`.", call. = FALSE)
-    }
     n_index <- nargs() - as.integer(!missing(drop))
     if (n_index < 3L) {
-        stop("Select rows with `x[i, ]`.", call. = FALSE)
+        stop("Select rows with `x[i, ]` and columns with `x[, j]`.", call. = FALSE)
     }
-    if (missing(i)) return(x)
-    idx <- xtx_row_index(i, nrow(x))
-    out <- xtx_rows(x, idx$rows, idx$dup)
-    xtx_carry_groups(x, out, idx$rows)
-    out
+    if (!missing(i)) {
+        idx <- xtx_row_index(i, nrow(x))
+        out <- xtx_rows(x, idx$rows, idx$dup)
+        xtx_carry_groups(x, out, idx$rows)
+        x <- out
+    }
+    if (missing(j)) return(x)
+    design_columns(x, xtx_col_index(j, colnames(x)))
+}
+
+## Positive column indices from a matrix-style column subscript (numbers,
+## logicals or names), as for a matrix.
+xtx_col_index <- function(j, cn) {
+    p <- length(cn)
+    if (is.character(j)) {
+        k <- match(j, cn)
+        if (anyNA(k)) stop(sprintf("No column %s in the design.", paste0("`", j[is.na(k)], "`", collapse = ", ")),
+                           call. = FALSE)
+        return(k)
+    }
+    if (is.logical(j)) {
+        if (anyNA(j)) stop("Column indices cannot be missing.", call. = FALSE)
+        if (length(j) > p) stop("Column index out of bounds.", call. = FALSE)
+        return(which(rep_len(j, p)))
+    }
+    if (!is.numeric(j) || anyNA(j)) stop("Columns are selected by numbers, logicals or names.", call. = FALSE)
+    j <- trunc(j)
+    if (any(j < 0)) {
+        if (any(j > 0)) stop("Cannot mix positive and negative column indices.", call. = FALSE)
+        if (any(-j > p)) stop("Column index out of bounds.", call. = FALSE)
+        return(setdiff(seq_len(p), -j))
+    }
+    j <- j[j != 0]
+    if (any(j > p)) stop("Column index out of bounds.", call. = FALSE)
+    as.integer(j)
 }
 
 ## Cached groups of identical rows carry over to the selected rows: rows in

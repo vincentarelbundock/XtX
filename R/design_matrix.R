@@ -7,6 +7,10 @@
 #' `design %*% beta` runs directly on the variables.
 #'
 #' @param object A model formula or `terms` object, a reusable design, or a fitted model.
+#'   A numeric matrix (its column names, if any, unique) is wrapped as a
+#'   design backed by that dense matrix: every operation of a design works on
+#'   it, through the dense computation, so that code can hold a design in
+#'   every case, structured when a formula allows it and dense otherwise.
 #' @param data A data frame, as in [stats::model.matrix()]. For a design or plan, the
 #'   new data to apply it to. A DuckDB connection (with `table` or `sql` in
 #'   `...`) or Parquet paths give a remote design: see [design_remote].
@@ -26,7 +30,8 @@
 #'   matrix, a base R matrix.
 #' @param fallback When `TRUE` and the design cannot be built (with
 #'   `output = "design"`), return the dense model matrix that stats builds
-#'   for the same request, wrapped by [as_design()], instead of an error. A
+#'   for the same request, wrapped as a design (as `design_matrix()` wraps a
+#'   numeric matrix), instead of an error. A
 #'   fitted model with `newdata` follows [stats::predict.lm()]. The error is
 #'   raised if stats fails as well.
 #' @param ... With a fitted model and `newdata`, arguments selecting the model
@@ -40,8 +45,7 @@
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data
-#' the way [stats::predict.lm()] does, from the pieces the model stores (see
-#' [design_parts()]): the terms, with the parameters of transformations such
+#' the way [stats::predict.lm()] does, from the pieces the model stores: the terms, with the parameters of transformations such
 #' as [stats::poly()] or [splines::ns()] fixed by the training data, the
 #' factor levels and the contrasts. `design_matrix(D, newdata = batch)` does
 #' the same from a design `D` built on training data. Its dense matrix is
@@ -70,10 +74,11 @@
 #' model frame the model stores (the `model` element of `lm`, `glm` and most
 #' fits, the `frame` of `glmmTMB` and `merMod` fits), whose variables are
 #' already evaluated, so that transformations such as [splines::ns()] are
-#' not computed again, with the pieces of [design_parts()]. A model that
+#' not computed again, with the terms, levels and contrasts of the model. A model that
 #' does not store its frame (fitted with `model = FALSE`, say) is an error:
 #' give the data with `newdata`. The design keeps its plan, so that it can
-#' be reused on new data and passed to [design_replace()].
+#' be reused on new data and given new values of its variables with
+#' `within()` (see [with.xtx_matrix()]).
 #'
 #' @details
 #' For a formula, `as.matrix(design_matrix(f, d))` is identical to
@@ -87,8 +92,7 @@
 #'
 #' **Options.**
 #' * `xtx.skip_na_copy` (default `TRUE`): build model frames with
-#'   [design_frame()], which returns the model frame of
-#'   [stats::model.frame()] without the copy of the whole frame that
+#'   a faster [stats::model.frame()], which returns the same model frame without the copy of the whole frame that
 #'   [stats::na.omit()] and [stats::na.exclude()] make when they remove
 #'   nothing, and without recoding factors that already have the levels
 #'   asked for in `xlev`. The result is identical either way; set `FALSE`
@@ -107,6 +111,10 @@
 #' D %*% c(1, 2, 3, 4)
 #' D_new <- design_matrix(D, d[1:3, ])
 #' as.matrix(D_new)
+#'
+#' # a dense matrix, as a design
+#' M <- design_matrix(X)
+#' M %*% c(1, 2, 3, 4)
 #' @export
 design_matrix <- function(object, data = environment(object),
                           contrasts.arg = NULL, xlev = NULL,
@@ -115,6 +123,11 @@ design_matrix <- function(object, data = environment(object),
                           fallback = FALSE) {
     output <- match.arg(output)
     checkmate::assert_flag(fallback)
+    if (is.matrix(object) && is.numeric(object)) {
+        if (!missing(data) || !is.null(newdata) || !identical(output, "design"))
+            stop("A numeric matrix is wrapped as a design as it is: no `data`, `newdata` or `output`.", call. = FALSE)
+        return(as_design(object))
+    }
     if (fallback && identical(output, "design")) {
         call <- match.call()
         call$fallback <- FALSE
@@ -354,7 +367,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
 #' D <- as_design(X)
 #' D %*% c(1, 2)
 #' quadratic_diagonal(c(1, 1, 2, 2) * D, diag(2))
-#' @export
+#' @noRd
 as_design <- function(x) {
     if (inherits(x, "xtx_matrix")) return(x)
     checkmate::assert_matrix(x, mode = "numeric")

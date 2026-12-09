@@ -86,8 +86,8 @@
 #' it, and `summary(D, sql = TRUE)` the generated SQL.
 #'
 #' A term whose factors have more than about eight million combined
-#' level-column cells is refused; for a factor with many levels, use fixed
-#' effects (`y ~ x | f` in `xtx.fit::lm_xtx()` and `xtx.fit::glm_xtx()`).
+#' level-column cells is refused; for a factor with many levels, use a
+#' grouping instead (see [design_groups()]).
 #'
 #' @section Operations:
 #' The operations of a design in memory (see [design_algebra] and
@@ -106,14 +106,14 @@
 #'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
 #'   them).
 #' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and
-#'   `quadratic_diagonal(D, V)`: a remote column ([design_column]), a
-#'   lazy SQL expression over the rows of the design, where a design in
+#'   `quadratic_diagonal(D, V)`: a remote column (see [with.xtx_matrix()]),
+#'   a lazy SQL expression over the rows of the design, where a design in
 #'   memory returns a vector. Arithmetic on it builds another column;
 #'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`
 #'   reads them with columns of the remote data (to join them back), and
-#'   [col_compute()] stores it in a table (temporary, or permanent with a
-#'   `name`). `design_column(D, "y")`
-#'   makes a column from a column of the remote data. Columns of one design
+#'   `with(D, p, compute = "preds")` stores it in a table. `with(D, y)`
+#'   makes a column from a column of the remote data, and `D[, j]` from
+#'   columns of the design. Columns of one design
 #'   combine, separate products included (`D %*% b1 + D %*% b2`): a
 #'   product is SQL that each query reading it computes over the rows of
 #'   the design, with the other columns of that query; reading a column
@@ -129,7 +129,7 @@
 #' When the rows have few distinct *design patterns* (the same factor levels
 #' and the same values of the numeric variables of the design, as with
 #' factors and discrete numeric variables), `crossprod()`, `colSums()`,
-#' `colMeans()`, `xtx.fit::lm_xtx()` and `xtx.fit::glm_xtx()` can compress: the one scan
+#' and `colMeans()` can compress: the one scan
 #' of the rows also groups by the numeric variables, which returns each
 #' pattern with its number of rows and the sums of the weights and
 #' responses, and the result is computed from the design of the patterns,
@@ -142,15 +142,7 @@
 #'   (currently at least 8 distinct products of numeric variables; the
 #'   threshold is provisional), where compression saves many per-row
 #'   products, and when the patterns are at most 1% of the rows. Other
-#'   designs skip the decision entirely;
-#' * `xtx.fit::glm_xtx()` is compressed when the patterns are at most 20% of the
-#'   rows (each IRLS iteration then reads the patterns instead of the rows);
-#' * `xtx.fit::lm_xtx()` without weights is compressed when the patterns are at
-#'   most 0.1% of the rows;
-#' * weighted `xtx.fit::lm_xtx()` is compressed only for designs with many numeric
-#'   columns (as `crossprod()`), when the patterns are at most 0.1% of the
-#'   rows (the sum of squares within the patterns takes a second pass over
-#'   the rows).
+#'   designs skip the decision entirely.
 #'
 #' These thresholds are provisional. The option
 #' `xtx.remote_compress_ratio` (unset by default), when set, caps
@@ -171,15 +163,8 @@
 #' differ from the dense computation, and `NaN` may appear where the dense
 #' result has `NA`.
 #'
-#' @section Fits:
-#' Linear and generalized linear models on remote data, with or without
-#' fixed effects, are in the package 'xtx.fit': `xtx.fit::lm_xtx()` and
-#' `xtx.fit::glm_xtx()`; its help page `remote_fits` describes how they run
-#' on the remote products and how they differ from fits in memory.
-#'
 #' @section Arguments of remote data:
-#' With remote data, [design_matrix()], [design_frame()], `xtx.fit::lm_xtx()`, `xtx.fit::glm_xtx()` and
-#' `predict()` take, through `...`: `table` or `sql` (the remote rows: a
+#' With remote data, [design_matrix()] takes, through `...`: `table` or `sql` (the remote rows: a
 #' table name, or a `SELECT` query; not with Parquet paths), `engine`
 #' (`"auto"`, or `"sql"` to refuse variables that must be evaluated in R)
 #' and `chunk_size` (rows per batch when variables are evaluated in R,
@@ -196,7 +181,7 @@
 #'     p <- D %*% beta
 #'     p
 #'     head(as.vector(p))
-#'     r <- design_column(D, "y") - p
+#'     r <- with(D, y - p)
 #'     head(as.data.frame(r, nm = "resid"))
 #'     summary(D)
 #'     DBI::dbDisconnect(con)
@@ -1030,14 +1015,17 @@ setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
 ## The rows of a remote design where a logical remote column, or a
 ## DBI::SQL() predicate over its data, is TRUE (see xtx_p_subset()). Numeric
 ## indices are refused: remote rows have no order.
+#' @rdname sub-.xtx_matrix
 #' @export
 `[.xtx_remote` <- function(x, i, j, ..., drop = FALSE) {
-    if (!missing(j)) stop("Remote designs keep all their columns: use `D[i, ]`.", call. = FALSE)
-    if (missing(i)) return(x)
-    if (is.numeric(i) || is.logical(i))
-        stop("Rows of a remote design are selected by a DBI::SQL() predicate or a logical remote column, not by position: remote rows have no order.",
-             call. = FALSE)
-    xtx_p_subset(x, i)
+    if (!missing(i)) {
+        if (is.numeric(i) || is.logical(i))
+            stop("Rows of a remote design are selected by a DBI::SQL() predicate or a logical remote column, not by position: remote rows have no order.",
+                 call. = FALSE)
+        x <- xtx_p_subset(x, i)
+    }
+    if (missing(j)) return(x)
+    design_columns(x, xtx_col_index(j, colnames(x)))
 }
 
 ## A sparse matrix of the collected rows, with the guard of as.matrix().

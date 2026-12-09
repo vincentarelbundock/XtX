@@ -62,7 +62,7 @@
 #' @param x A `design_matrix`.
 #' @param tol The tolerance for detecting aliased columns, as in [qr()].
 #' @param ... Not used, except `y` for a remote design: a column of the
-#'   design (a [design_column()]) whose products `X'y` are computed in the
+#'   design (see [with.xtx_matrix()]) whose products `X'y` are computed in the
 #'   scan that computes `X'X`, and kept for `qr.coef(qr, y)` on that column.
 #' @return An object of class `"xtx_qr"`: a list with `design` (`x`),
 #'   `R` (the `p` by `p` upper triangular factor, columns in pivoted
@@ -648,8 +648,7 @@ xtx_qr_dense <- function(x, tol) {
 #' ch <- pivoted_chol(G, diag(G), 1e-14)
 #' ch$rank
 #' ch$pivot
-#' @keywords internal
-#' @export
+#' @noRd
 pivoted_chol <- function(G, scale, tol, ties = c("keep", "drop"), band = NULL, recheck = NULL,
                        lup = ncol(G), dres = rep(NA_real_, ncol(G))) {
     ties <- match.arg(ties)

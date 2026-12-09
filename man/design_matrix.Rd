@@ -17,7 +17,11 @@ design_matrix(
 )
 }
 \arguments{
-\item{object}{A model formula or \code{terms} object, a reusable design, or a fitted model.}
+\item{object}{A model formula or \code{terms} object, a reusable design, or a fitted model.
+A numeric matrix (its column names, if any, unique) is wrapped as a
+design backed by that dense matrix: every operation of a design works on
+it, through the dense computation, so that code can hold a design in
+every case, structured when a formula allows it and dense otherwise.}
 
 \item{data}{A data frame, as in \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
 new data to apply it to. A DuckDB connection (with \code{table} or \code{sql} in
@@ -49,7 +53,8 @@ matrix, a base R matrix.}
 
 \item{fallback}{When \code{TRUE} and the design cannot be built (with
 \code{output = "design"}), return the dense model matrix that stats builds
-for the same request, wrapped by \code{\link[=as_design]{as_design()}}, instead of an error. A
+for the same request, wrapped as a design (as \code{design_matrix()} wraps a
+numeric matrix), instead of an error. A
 fitted model with \code{newdata} follows \code{\link[stats:predict.lm]{stats::predict.lm()}}. The error is
 raised if stats fails as well.}
 }
@@ -77,8 +82,7 @@ the same floating point operations as R for every cell.
 \strong{Options.}
 \itemize{
 \item \code{xtx.skip_na_copy} (default \code{TRUE}): build model frames with
-\code{\link[=design_frame]{design_frame()}}, which returns the model frame of
-\code{\link[stats:model.frame]{stats::model.frame()}} without the copy of the whole frame that
+a faster \code{\link[stats:model.frame]{stats::model.frame()}}, which returns the same model frame without the copy of the whole frame that
 \code{\link[stats:na.omit]{stats::na.omit()}} and \code{\link[stats:na.exclude]{stats::na.exclude()}} make when they remove
 nothing, and without recoding factors that already have the levels
 asked for in \code{xlev}. The result is identical either way; set \code{FALSE}
@@ -92,8 +96,7 @@ kernels for products with finite designs (see \link{design_algebra}).
 \section{Reusing a design or a fitted model on new data}{
 
 \code{design_matrix(fit, newdata = batch)} builds the model matrix of new data
-the way \code{\link[stats:predict.lm]{stats::predict.lm()}} does, from the pieces the model stores (see
-\code{\link[=design_parts]{design_parts()}}): the terms, with the parameters of transformations such
+the way \code{\link[stats:predict.lm]{stats::predict.lm()}} does, from the pieces the model stores: the terms, with the parameters of transformations such
 as \code{\link[stats:poly]{stats::poly()}} or \code{\link[splines:ns]{splines::ns()}} fixed by the training data, the
 factor levels and the contrasts. \code{design_matrix(D, newdata = batch)} does
 the same from a design \code{D} built on training data. Its dense matrix is
@@ -123,10 +126,11 @@ dense matrix is identical to \code{model.matrix(fit)}. It is built from the
 model frame the model stores (the \code{model} element of \code{lm}, \code{glm} and most
 fits, the \code{frame} of \code{glmmTMB} and \code{merMod} fits), whose variables are
 already evaluated, so that transformations such as \code{\link[splines:ns]{splines::ns()}} are
-not computed again, with the pieces of \code{\link[=design_parts]{design_parts()}}. A model that
+not computed again, with the terms, levels and contrasts of the model. A model that
 does not store its frame (fitted with \code{model = FALSE}, say) is an error:
 give the data with \code{newdata}. The design keeps its plan, so that it can
-be reused on new data and passed to \code{\link[=design_replace]{design_replace()}}.
+be reused on new data and given new values of its variables with
+\code{within()} (see \code{\link[=with.xtx_matrix]{with.xtx_matrix()}}).
 }
 
 \examples{
@@ -138,4 +142,8 @@ D <- design_matrix(y ~ x * f, d)
 D \%*\% c(1, 2, 3, 4)
 D_new <- design_matrix(D, d[1:3, ])
 as.matrix(D_new)
+
+# a dense matrix, as a design
+M <- design_matrix(X)
+M \%*\% c(1, 2, 3, 4)
 }

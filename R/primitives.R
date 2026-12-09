@@ -1271,7 +1271,7 @@ xtx_p_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, 
 #'
 #' @param x A design (`design_matrix` or remote design).
 #' @param cols A named list of columns of `x` (vectors in memory,
-#'   [design_column()]s remotely) or numbers.
+#'   `design_column()`s remotely) or numbers.
 #' @param memory In memory, a function of the data frame of `cols` that
 #'   returns the result (default: the data frame).
 #' @param na Remotely, the `na.action` whose [napredict()] method pads the
@@ -1286,8 +1286,7 @@ xtx_p_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, 
 #' D <- design_matrix(y ~ x, d)
 #' f <- drop(D %*% c(0, 1))
 #' head(design_output(D, list(.fitted = f, .resid = d$y - f)))
-#' @keywords internal
-#' @export
+#' @noRd
 design_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, attrs = list()) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     checkmate::assert_list(cols, names = "unique")
