@@ -116,6 +116,9 @@ class Structure:
     spec: ModelSpec
     index: Any
     backend: Any = None  # narwhals' implementation of the data, if narwhals encoded it
+    data: Any = None  # the data the design was built from (by reference: D.column() reads it)
+    kept: Any = None  # positions in `data` of the rows the design kept (after na_action dropped rows)
+    context: Any = None  # the extra names of the formula, which D.column() expressions see
 
     def column_dtypes(self, output: str) -> list[np.dtype]:
         return [dt for t in self.terms for dt in t.column_dtypes(output)]
@@ -226,10 +229,9 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     return codes, levels, np.asfortranarray(table, dtype=np.float64), names, dtypes
 
 
-def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Structure | None:
-    """The structure of formulaic's model matrix of `formula` on `data`
-    (`formula` may also be the ModelSpec of an earlier design), or None
-    when it has a term this module does not describe."""
+def _evaluate(formula: Any, data: Any, context: dict | None, **spec_overrides: Any):
+    """formulaic's materializer for `data`, the model spec and the positions of the rows that `na_action` drops
+    (None when the formula is not a single spec)."""
     mat_cls = FormulaMaterializer.for_data(data)
     mat = mat_cls(data, context=context or {})
     spec = ModelSpec.from_spec(rhs_formula(formula), context=mat.layered_context, **spec_overrides)
@@ -244,7 +246,30 @@ def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides
     drop_set: set[int] = set()
     for factor in factors:
         mat._evaluate_factor(factor, fe_spec, drop_set)
-    drop_rows = sorted(drop_set)
+    return mat, spec, fe_spec, sorted(drop_set)
+
+
+def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> np.ndarray | None:
+    """The positions in `data` of the rows a model matrix keeps (for a design that is not described by a
+    structure: it keeps formulaic's dense matrix); None when they cannot be found."""
+    try:
+        ev = _evaluate(formula, data, context, **spec_overrides)
+    except Exception:
+        return None
+    if ev is None:
+        return None
+    mat, _, _, drop_rows = ev
+    return np.setdiff1d(np.arange(mat.nrows), np.asarray(drop_rows, dtype=np.intp)).astype(np.intp)
+
+
+def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Structure | None:
+    """The structure of formulaic's model matrix of `formula` on `data`
+    (`formula` may also be the ModelSpec of an earlier design), or None
+    when it has a term this module does not describe."""
+    ev = _evaluate(formula, data, context, **spec_overrides)
+    if ev is None:
+        return None
+    mat, spec, fe_spec, drop_rows = ev
     spec.transform_state.update(fe_spec.transform_state)
 
     terms_in = mat._cluster_terms(spec.formula, cluster_by=spec.cluster_by)
@@ -325,8 +350,9 @@ def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides
     if isinstance(data, pd.DataFrame):
         index = data.index.delete(drop_rows) if drop_rows else data.index
     names = [nm for t in terms for nm in t.names]
+    kept = np.setdiff1d(np.arange(mat.nrows), np.asarray(drop_rows, dtype=np.intp)).astype(np.intp)
     return Structure(terms=terms, names=names, n=n, nvar=len(variables), spec=spec, index=index,
-                     backend=narwhals_backend(data))
+                     backend=narwhals_backend(data), data=data, kept=kept, context=context)
 
 
 def narwhals_backend(data: Any) -> Any:

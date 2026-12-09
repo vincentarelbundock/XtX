@@ -465,8 +465,26 @@ class RemoteDesign:
         return quadratic_column(self, V)
 
     def column(self, column: str):
-        """A column of the remote data (numeric or boolean, as a double), or a SQL expression of its columns, as a
-        lazy column over the rows of the design (for ``y - D @ b``)."""
+        """A column of the remote data, or an expression of its columns, as a lazy column over the rows of the
+        design (R's ``with(D, expr)``; for ``y - D @ b``).
+
+        A column name gives that column as a double (numeric and boolean columns).  Any other string is
+        translated as a formula term is (numeric columns, ``+ - * / **``, ``log``, ``exp``, ``sqrt``, ``abs``,
+        ``np.<fn>``, ``I()`` and numbers); ``log`` is the natural log, as in Python and R.  A string that has no
+        such translation is used as SQL text, where ``log()`` is DuckDB's base-10 logarithm: write ``ln()`` there.
+
+        Examples
+        --------
+        >>> import duckdb, pandas as pd, numpy as np
+        >>> import XtX
+        >>> con = duckdb.connect()
+        >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0]})
+        >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+        >>> D = XtX.design_matrix("y ~ x", con, table="d")
+        >>> z = D.column("log(y) + 2 * x")
+        >>> bool(np.allclose(np.sort(np.asarray(z)), np.sort(np.log(d.y) + 2 * d.x)))
+        True
+        """
         from ._remote_columns import design_column
 
         return design_column(self, column)
