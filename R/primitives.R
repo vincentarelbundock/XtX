@@ -873,8 +873,11 @@ xtx_c_cbind <- function(...) {
     f <- do.call(xtx_column_frame, args)
     if (is.null(f)) return(do.call(cbind, args))
     ## (the expressions of columns as they are: already parenthesized)
-    out <- xtx_column(f, unlist(lapply(args, function(a) if (xtx_is_column(a)) "" else xtx_column_operand(a))),
-             notnull = unlist(lapply(args, function(a) if (xtx_is_column(a)) unclass(a)$notnull else !is.na(a))),
+    ## (one placeholder and one flag per output column: a column argument
+    ## may have several)
+    out <- xtx_column(f, unlist(lapply(args, function(a) if (xtx_is_column(a)) rep("", xtx_ncols(a)) else xtx_column_operand(a))),
+             notnull = unlist(lapply(args, function(a) if (xtx_is_column(a)) rep_len(unclass(a)$notnull %||% FALSE, xtx_ncols(a))
+                                                       else !is.na(a))),
              lgl = unlist(lapply(args, xtx_operand_lgl)),
              type = unlist(lapply(args, function(a) if (xtx_is_column(a)) xtx_column_type(a) else "")))
     out <- unclass(out)

@@ -224,7 +224,11 @@ design_groups <- function(x, key, levels = NULL) {
 ## or a list of them for a list of groupings.
 xtx_group_sums <- function(x, g) {
     ## bare codes (key_codes()): unchecked
-    if (xtx_is_codes(g)) return(xtx_p_groupsum(x, g))
+    if (xtx_is_codes(g)) {
+        ## (a design: its kernels for coded groups; columns: unchecked)
+        if (xtx_is_design(x)) return(xtx_groups_dimnames(xtx_p_colsums_groups(x, list(g))[[1L]]$S, g, colnames(x)))
+        return(xtx_p_groupsum(x, g))
+    }
     ## a list of groupings: the sums within each, from one pass over the rows
     if (is.list(g) && is.null(oldClass(g))) {
         if (!length(g)) stop("`by` is an empty list of groupings.", call. = FALSE)
@@ -288,7 +292,10 @@ xtx_group_sums <- function(x, g) {
 
 ## the number of rows in each group of g (as the rows of xtx_group_sums(x, g))
 xtx_groups_counts <- function(x, g) {
-    if (inherits(g, "xtx_groups") || xtx_is_codes(g)) return(xtx_group_sums(1, g)[, 1L])
+    if (inherits(g, "xtx_groups")) return(xtx_group_sums(1, g)[, 1L])
+    ## (bare codes do not know the number of rows: a constant column like the
+    ## codes, an integer vector in memory or a remote column)
+    if (xtx_is_codes(g)) return(xtx_p_groupsum_codes(xtx_c_const(g$codes, 1), g)[, 1L])
     gc <- xtx_vector_codes(g)
     tabulate(gc$codes, nbins = length(gc$levels))
 }
