@@ -1,29 +1,29 @@
 model,operation,package,ms,repeated_ms
-Numeric and factors,build,"NumPy, dense matrix",20.28,
-Numeric and factors,build,"XtX, design matrix",10.98,
-Numeric and factors,X @ b,"NumPy, dense matrix",1.516,
-Numeric and factors,X @ b,"XtX, design matrix",1.095,1.059
-Numeric and factors,X.T @ w,"NumPy, dense matrix",1.351,
-Numeric and factors,X.T @ w,"XtX, design matrix",1.314,1.221
-Numeric and factors,mean,"NumPy, dense matrix",2.121,
-Numeric and factors,mean,"XtX, design matrix",1.114,1.041
-Numeric and factors,X.T @ X,"NumPy, dense matrix",4.872,
-Numeric and factors,X.T @ X,"XtX, design matrix",3.746,3.828
-Numeric and factors,grouped sum,"NumPy, dense matrix",20.72,
-Numeric and factors,grouped sum,"XtX, design matrix",3.284,3.162
-Numeric and factors,quadratic,"NumPy, dense matrix",22.49,
-Numeric and factors,quadratic,"XtX, design matrix",4.275,4.216
-Numeric only,build,"NumPy, dense matrix",20.82,
-Numeric only,build,"XtX, design matrix",21.04,
-Numeric only,X @ b,"NumPy, dense matrix",1.539,
-Numeric only,X @ b,"XtX, design matrix",2.088,1.861
-Numeric only,X.T @ w,"NumPy, dense matrix",1.352,
-Numeric only,X.T @ w,"XtX, design matrix",2.759,2.698
-Numeric only,mean,"NumPy, dense matrix",2.13,
-Numeric only,mean,"XtX, design matrix",2.527,2.487
-Numeric only,X.T @ X,"NumPy, dense matrix",5.11,
-Numeric only,X.T @ X,"XtX, design matrix",6.983,7.014
-Numeric only,grouped sum,"NumPy, dense matrix",19.2,
-Numeric only,grouped sum,"XtX, design matrix",4.016,3.953
-Numeric only,quadratic,"NumPy, dense matrix",22.23,
-Numeric only,quadratic,"XtX, design matrix",12.99,12.66
+Numeric and factors,build,"NumPy, dense matrix",19.89,
+Numeric and factors,build,"XtX, design matrix",11.59,
+Numeric and factors,X @ b,"NumPy, dense matrix",1.533,
+Numeric and factors,X @ b,"XtX, design matrix",1.203,1.036
+Numeric and factors,X.T @ w,"NumPy, dense matrix",1.368,
+Numeric and factors,X.T @ w,"XtX, design matrix",1.196,1.196
+Numeric and factors,mean,"NumPy, dense matrix",2.167,
+Numeric and factors,mean,"XtX, design matrix",1.021,1.024
+Numeric and factors,X.T @ X,"NumPy, dense matrix",5.076,
+Numeric and factors,X.T @ X,"XtX, design matrix",3.859,3.88
+Numeric and factors,grouped sum,"NumPy, dense matrix",19.61,
+Numeric and factors,grouped sum,"XtX, design matrix",3.752,3.768
+Numeric and factors,quadratic,"NumPy, dense matrix",22.52,
+Numeric and factors,quadratic,"XtX, design matrix",4.41,4.225
+Numeric only,build,"NumPy, dense matrix",21.74,
+Numeric only,build,"XtX, design matrix",22.91,
+Numeric only,X @ b,"NumPy, dense matrix",1.544,
+Numeric only,X @ b,"XtX, design matrix",2.047,1.878
+Numeric only,X.T @ w,"NumPy, dense matrix",1.371,
+Numeric only,X.T @ w,"XtX, design matrix",2.711,2.642
+Numeric only,mean,"NumPy, dense matrix",2.165,
+Numeric only,mean,"XtX, design matrix",2.445,2.402
+Numeric only,X.T @ X,"NumPy, dense matrix",5.102,
+Numeric only,X.T @ X,"XtX, design matrix",7.188,7.145
+Numeric only,grouped sum,"NumPy, dense matrix",19.79,
+Numeric only,grouped sum,"XtX, design matrix",3.933,3.925
+Numeric only,quadratic,"NumPy, dense matrix",22.46,
+Numeric only,quadratic,"XtX, design matrix",13.3,13.11
