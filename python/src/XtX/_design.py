@@ -523,9 +523,13 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         A 2-d numeric array is wrapped as a dense design.
     data
         A pandas or polars data frame, or anything formulaic accepts.
-        Or a DuckDB connection (with `table` or `sql`): the rows then stay
-        in the database and the result is a :class:`RemoteDesign`; see
-        below.
+        Or a DuckDB connection (with `table` or `sql`), or the path of
+        Parquet files (a string, globs allowed, or a list of them, as in R):
+        the rows then stay in the database and the result is a
+        :class:`RemoteDesign`; see below.  Parquet paths open a private
+        in-memory DuckDB connection that reads the files with
+        ``read_parquet()``; it is closed when the design is garbage
+        collected (`table` and `sql` are then refused).
     context
         Extra names for the formula's expressions.
     na_action, ensure_full_rank
@@ -559,7 +563,13 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     True
     """
     from ._remote import is_connection
+    from ._remote_source import is_parquet_source
 
+    if is_parquet_source(data):
+        from ._remote_source import parquet_design
+
+        return parquet_design(formula, data, table=table, sql=sql, na_action=na_action,
+                              ensure_full_rank=ensure_full_rank)
     if is_connection(data):
         from ._remote import remote_design
 
@@ -661,7 +671,31 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     Returns a dict with ``xtx`` (X'WX), ``xty`` (X'Wz), ``yty`` (z'Wz) and,
     with ``centered``, ``tss`` (the weighted sum of squares of z around its
     weighted mean, computed in a second pass around that mean).
+
+    On a remote design (see :func:`design_matrix`) the database computes them:
+    ``z`` and ``w`` are a column or a SQL expression of the table (a string),
+    one scan gives the moments and a second the total sum of squares.  The
+    dict also has ``n`` (the rows used), ``sumw`` and, with ``centered``,
+    ``sumy``, as in R.
+
+    Examples
+    --------
+    >>> import duckdb, pandas as pd, numpy as np, XtX
+    >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "w": [1.0, 2.0, 1.0, 2.0]})
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> R = XtX.design_matrix("y ~ x", con, table="d")
+    >>> m = XtX.design_moments(R, "y", "w")
+    >>> m2 = XtX.design_moments(XtX.design_matrix("y ~ x", d), d["y"].to_numpy(), d["w"].to_numpy())
+    >>> bool(np.allclose(m["tss"], m2["tss"]) and np.allclose(m["xtx"], m2["xtx"]))
+    True
     """
+    from ._remote import RemoteDesign
+
+    if isinstance(x, RemoteDesign):
+        from ._remote_source import remote_moments
+
+        return remote_moments(x, z, w, centered)
     if not isinstance(x, Design):
         x = design_matrix(x)
     zc, _ = _as_float_matrix(z, x.n, "z")
