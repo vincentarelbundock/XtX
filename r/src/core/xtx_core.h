@@ -515,6 +515,18 @@ void xtx_code_recode(const int *codes, xtx_len n, const int *rank, int Gr, int *
    fills codes (n ints), returns G, with the first row (1-based) of each level
    and its number of rows (scratch). */
 int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *codes, int **first, int **counts);
+/* Groups of identical rows.  The key columns are nint int32 columns ic[j] and
+   ndbl double columns dc[j], n values each: two rows are identical when all
+   their key columns have the same bits.  Returns the number U of distinct
+   rows, or -1 as soon as more than max_ratio * n are seen (map is then
+   partly written).  Else map (n ints, filled here) holds each row's 1-based
+   pattern id in order of first appearance, and *first (scratch, U ints) the
+   1-based first row of each pattern.  n beyond INT_MAX is an error. */
+xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *const *dc,
+		       xtx_len n, double max_ratio, int *map, int **first);
+/* The number of distinct rows of the ndbl double columns dc (by their bits),
+   or -1 as soon as more than `limit` are seen. */
+xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double limit);
 /* end a2yq */
 
 /* ------------------------------------------------------------------------
