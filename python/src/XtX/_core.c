@@ -1415,6 +1415,96 @@ done:
     return r;
 }
 
+/* row_groups(ints, dbls, n, max_ratio): the groups of identical rows by the
+   int32 key columns (a list of vectors) and the double key columns (a list
+   of vectors or matrices); (map, first), both 1-based, or None when more
+   than max_ratio * n distinct rows are seen. */
+typedef struct {
+    int nint, ndbl; const int **ic; const double **dc; npy_intp n; double ratio;
+    int *map; xtx_len U; int *first; /* malloc'd copy of the first rows */
+} grp_rows_job;
+static void grp_do_rows(void *v)
+{
+    grp_rows_job *s = v;
+    int *fst = NULL;
+    s->U = xtx_group_rows(s->nint, s->ic, s->ndbl, s->dc, s->n, s->ratio, s->map, &fst);
+    if (s->U > 0) {
+	s->first = (int *) malloc(sizeof(int) * (size_t) s->U);
+	if (!s->first) xtx_error("cannot allocate the first rows of the groups");
+	memcpy(s->first, fst, sizeof(int) * (size_t) s->U);
+    }
+}
+
+static PyObject *py_row_groups(PyObject *self, PyObject *args)
+{
+    PyObject *ints_o, *dbls_o, *map = NULL, *fst = NULL, *r = NULL;
+    Py_ssize_t n;
+    double ratio;
+    if (!PyArg_ParseTuple(args, "OOnd", &ints_o, &dbls_o, &n, &ratio)) return NULL;
+    PyObject *ints = PySequence_Fast(ints_o, "int32 key columns must be a list");
+    PyObject *dbls = PySequence_Fast(dbls_o, "double key columns must be a list");
+    PyObject *keep_arrays = PyList_New(0);
+    const int **ic = NULL;
+    const double **dc = NULL;
+    int *first_buf = NULL;
+    if (!ints || !dbls || !keep_arrays) goto done;
+    Py_ssize_t ni = PySequence_Fast_GET_SIZE(ints), nd = PySequence_Fast_GET_SIZE(dbls), cap = nd;
+    for (Py_ssize_t k = 0; k < nd; k++) {
+	PyArrayObject *a = as_array(PySequence_Fast_GET_ITEM(dbls, k), NPY_FLOAT64, 1, 1);
+	if (!a) goto done;
+	if (PyArray_DIM(a, 0) != n) { Py_DECREF(a); PyErr_SetString(PyExc_ValueError, "one value per row"); goto done; }
+	if (PyArray_NDIM(a) == 2) cap += PyArray_DIM(a, 1) - 1;
+	if (PyList_Append(keep_arrays, (PyObject *) a) < 0) { Py_DECREF(a); goto done; }
+	Py_DECREF(a);
+    }
+    ic = (const int **) PyMem_Malloc(sizeof(int *) * (size_t) (ni + 1));
+    dc = (const double **) PyMem_Malloc(sizeof(double *) * (size_t) (cap + 1));
+    if (!ic || !dc) { PyErr_NoMemory(); goto done; }
+    int nc = 0;
+    for (Py_ssize_t k = 0; k < nd; k++) {
+	PyArrayObject *a = (PyArrayObject *) PyList_GET_ITEM(keep_arrays, k);
+	npy_intp cols = PyArray_NDIM(a) == 2 ? PyArray_DIM(a, 1) : 1;
+	for (npy_intp j = 0; j < cols; j++) dc[nc++] = (const double *) PyArray_DATA(a) + j * n;
+    }
+    for (Py_ssize_t k = 0; k < ni; k++) {
+	PyArrayObject *a = as_array(PySequence_Fast_GET_ITEM(ints, k), NPY_INT32, 0, 1);
+	if (!a) goto done;
+	if (PyArray_NDIM(a) != 1 || PyArray_DIM(a, 0) != n) {
+	    Py_DECREF(a);
+	    PyErr_SetString(PyExc_ValueError, "one code per row");
+	    goto done;
+	}
+	ic[k] = (const int *) PyArray_DATA(a);
+	if (PyList_Append(keep_arrays, (PyObject *) a) < 0) { Py_DECREF(a); goto done; }
+	Py_DECREF(a);
+    }
+    {
+	npy_intp dims[1] = {n};
+	map = grp_new_array(1, dims, NPY_INT32, 0);
+	if (!map) goto done;
+	grp_rows_job job = {(int) ni, nc, ic, dc, n, ratio, (int *) grp_ARR_DATA(map), 0, NULL};
+	int rc = run_core(grp_do_rows, &job);
+	first_buf = job.first;
+	if (rc < 0) goto done;
+	if (job.U < 0) {
+	    r = Py_None;
+	    Py_INCREF(r);
+	    goto done;
+	}
+	dims[0] = (npy_intp) job.U;
+	fst = grp_new_array(1, dims, NPY_INT32, 0);
+	if (!fst) goto done;
+	if (job.U > 0) memcpy(grp_ARR_DATA(fst), first_buf, sizeof(int) * (size_t) job.U);
+	r = PyTuple_Pack(2, map, fst);
+    }
+done:
+    free(first_buf);
+    PyMem_Free(ic); PyMem_Free(dc);
+    Py_XDECREF(ints); Py_XDECREF(dbls); Py_XDECREF(keep_arrays);
+    Py_XDECREF(map); Py_XDECREF(fst);
+    return r;
+}
+
 typedef struct {
     int kind; const void *x; npy_intp n; double maxrange; int *codes;
     int mode, G; int *counts; void *vals;   /* malloc'd, freed by the caller */
@@ -1669,6 +1759,7 @@ static PyMethodDef methods[] = {
     {"group_nested", py_group_nested, METH_VARARGS, "Is the second code nested in the first?"},
     {"group_code", py_group_code, METH_VARARGS, "Codes of an integer or float vector."},
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
+    {"row_groups", py_row_groups, METH_VARARGS, "Groups of identical rows by integer and double key columns."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},
     /* w0a0 */
     {"chol_pivot", py_chol_pivot, METH_VARARGS, "Pivoted Cholesky factor with limited pivoting."},
