@@ -875,8 +875,11 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
     from ._remote import RemoteDesign
 
     if isinstance(x, RemoteDesign):
-        if by is not None and not isinstance(by, str):
-            raise TypeError("For a remote design `by` is a column of the table, or a SQL expression (a string).")
+        from ._remote_columns import RemoteColumn
+
+        if by is not None and not isinstance(by, (str, RemoteColumn)):
+            raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
+                            "column of the design.")
         return x._statistic(stat, by, w)
     if not isinstance(x, Design):
         x = design_matrix(x)

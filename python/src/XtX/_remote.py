@@ -33,6 +33,7 @@ duckdb is an optional dependency (``pip install XtX[remote]``).
 from __future__ import annotations
 
 import ast
+import contextlib
 import itertools
 from dataclasses import dataclass, field
 from typing import Any
@@ -198,7 +199,8 @@ class RemoteDesign:
 
     * ``D.crossprod(w=None)``: X'WX (p x p);
     * ``D.T @ y``: X'y, with ``y`` a column or a SQL expression of the table
-      (a string), or a list of such strings (p x K);
+      (a string), a column of the design (``D @ b``, ``D.column("y") - D @ b``: a :class:`RemoteColumn`), or a
+      list of them (p x K);
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., w=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
@@ -206,7 +208,9 @@ class RemoteDesign:
       of squares of ``z`` (two scans).
 
     ``w`` and ``weights`` are, like ``y``, a column or SQL expression of the
-    table.  Every product is one scan of the table.  Rows with a missing
+    table, or a column of the design (one value per row, for instance
+    weights computed from residuals: ``w = 1 / (1 + abs(D.column("y") - D @ b))``).  A
+    column of another design raises an error.  Every product is one scan of the table.  Rows with a missing
     value in a variable of the formula are left out (``na = "omit"``); a
     missing ``y`` or weight gives NaN, as in R.  Not supported, unlike the
     in-memory :class:`Design`: row selection, scaling, QR,
@@ -224,6 +228,7 @@ class RemoteDesign:
     def __init__(self, con: Any, source: str, types: dict[str, str], structure: F.Structure, variables: list[_Var],
                  filt: str, n: int, kw: list | None, log: list | None, ids: dict[int, int]):
         self._ids = ids
+        self._extra: tuple = ()
         self._con, self._source, self._types, self._kw = con, source, types, kw
         self._structure, self._vars, self._filter = structure, variables, filt
         self.n, self.p = n, len(structure.names)
@@ -270,17 +275,57 @@ class RemoteDesign:
         self._log.append(sql)
         return self._con.execute(sql).df()
 
+    @contextlib.contextmanager
+    def _using(self, *xs: Any):
+        """The scans inside the block read the nodes (the products and joins) that the lazy columns among `xs` name,
+        on top of the source of the design."""
+        from ._remote_columns import RemoteColumn, _merge_nodes
+
+        nodes: tuple = ()
+        for x in xs:
+            if isinstance(x, RemoteColumn):
+                if x._design is not self:
+                    raise ValueError("A column of another remote design cannot be used here (a subset or a design made "
+                                     "again from the same data is another design: make the column again on this one).")
+                nodes = _merge_nodes(nodes, x._nodes)
+        old, self._extra = self._extra, nodes
+        try:
+            yield
+        finally:
+            self._extra = old
+
+    def _desc_for(self, sql: str) -> tuple:
+        """The description with the source extended by the nodes of the lazy columns in use that `sql` names."""
+        if not self._extra:
+            return self._desc
+        from ._remote_columns import _nodes_used
+
+        src = self._source
+        for nd in _nodes_used(self._extra, sql):
+            src = "SELECT s.*, %s FROM (%s) AS s%s" % (nd.items, src, nd.join)
+        return (src,) + tuple(self._desc[1:])
+
     def _expr(self, x: Any, what: str) -> str:
-        """A column name or SQL expression of the table, as SQL over the source `s`."""
+        """A column name or SQL expression of the table (or a lazy column of the design), as SQL over the source
+        `s`."""
+        from ._remote_columns import RemoteColumn
+
+        if isinstance(x, RemoteColumn):
+            if x._design is not self:
+                raise ValueError(f"`{what}` is a column of another remote design.")
+            if x.k != 1:
+                raise ValueError(f"`{what}` must be one column, not {x.k}.")
+            return x._sql[0]
         if not isinstance(x, str):
-            raise TypeError(f"`{what}` must be a column of the table, or a SQL expression of its columns (a string).")
+            raise TypeError(f"`{what}` must be a column of the table, a SQL expression of its columns (a string) or a "
+                            "column of the design.")
         if x in self._types:
             return "s." + _quote(self._kw, [x])[0]
         return x
 
     def _scan(self, op: str, req: tuple):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
-        base, sqls, masks, items, roles, sets = _core.sql_request(self._kw, self._desc, op, req)
+        base, sqls, masks, items, roles, sets = _core.sql_request(self._kw, self._desc_for(repr(req)), op, req)
         results = [self._query(q) for q in sqls]
         for df in results:
             for nm in df.columns:
@@ -316,7 +361,11 @@ class RemoteDesign:
         return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, np.ascontiguousarray(m))
 
     # -- products ---------------------------------------------------------------
-    def _moments(self, ys: list[str], w: str | None, gram: bool, sum_y: bool = False):
+    def _moments(self, ys: list, w: Any, gram: bool, sum_y: bool = False):
+        with self._using(*ys, w):
+            return self._moments_in(ys, w, gram, sum_y)
+
+    def _moments_in(self, ys: list, w: Any, gram: bool, sum_y: bool = False):
         ys = [self._expr(y, "y") for y in ys]
         w = None if w is None else self._expr(w, "w")
         K = len(ys)
@@ -371,7 +420,11 @@ class RemoteDesign:
         """The transposed design: ``D.T @ y`` is X'y."""
         return RemoteTransposed(self)
 
-    def _colsums(self, group: str | None, w: str | None, mean: bool):
+    def _colsums(self, group: Any, w: Any, mean: bool):
+        with self._using(group, w):
+            return self._colsums_in(group, w, mean)
+
+    def _colsums_in(self, group: Any, w: Any, mean: bool):
         grouped = group is not None
         g = self._expr(group, "by") if grouped else None
         w = None if w is None else self._expr(w, "w")
@@ -521,8 +574,14 @@ class RemoteTransposed:
         D = self.design
         if y is D:
             return D.crossprod()
-        vec = isinstance(y, str)
-        ys = [y] if vec else list(y)
+        from ._remote_columns import RemoteColumn
+
+        if isinstance(y, RemoteColumn):  # (a column of the design: one response, or one per column of a matrix column)
+            vec = y._vec
+            ys = [y[:, j] for j in range(y.k)]
+        else:
+            vec = isinstance(y, str)
+            ys = [y] if vec else list(y)
         if not ys:
             raise ValueError("`y` must name at least one column or SQL expression.")
         out = D._moments(ys, None, False)["xty"]
