@@ -37,7 +37,7 @@ q_seeded <- quadratic_diagonal(J, V)
 op2 <- options(xtx.dedup = FALSE)
 q_plain <- quadratic_diagonal(stats::dlogis(e1) * X1 - stats::dlogis(e0) * X0, V)
 options(op2)
-expect_equal(q_seeded, q_plain, tolerance = 1e-10)
+expect_true(strict_identical(q_seeded, q_plain))
 
 # a scale that differs within a design group: not derived, hashed instead
 s_noise <- stats::dlogis(e0) + seq_len(nrow(d)) * 1e-9
@@ -46,7 +46,7 @@ expect_null(xtx:::xtx_groups_from_designs(J2))
 op2 <- options(xtx.dedup = FALSE)
 ref2 <- quadratic_diagonal(s_noise * X0, V)
 options(op2)
-expect_equal(quadratic_diagonal(J2, V), ref2, tolerance = 1e-10)
+expect_true(strict_identical(quadratic_diagonal(J2, V), ref2))
 
 # dense designs are refused
 fit <- stats::lm(y ~ x1, data = base)

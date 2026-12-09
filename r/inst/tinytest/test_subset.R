@@ -1,5 +1,7 @@
 source("helpers.R")
 library(xtx)
+## the search of a costly row kernel, cost the square of a row
+search_groups <- function(D) { J <- xtx:::as_jac(D); xtx:::xtx_dedup_groups(J, cost = xtx:::xtx_row_cost(J)^2) }
 
 # Row subsetting: design_matrix(plan, nd)[i, ] is design_matrix(plan, nd[i, ]),
 # in the strict sense, on fuzzed data and formulas with transformations,
@@ -78,7 +80,7 @@ dd <- dd[sample(400, 3000, TRUE), ]
 Dg <- design_matrix(design_matrix(y ~ f1 * f2 + o1, dd), dd)
 Vg <- diag(ncol(Dg))
 op <- options(xtx.dedup = TRUE)
-invisible(quadratic_diagonal(Dg, Vg))
+invisible(search_groups(Dg))
 expect_true(is.list(Dg$cache$groups))
 ig <- c(sample(3000, 500), 7, 7)
 sub <- Dg[ig, ]
@@ -86,7 +88,7 @@ expect_true(is.list(sub$cache$groups))
 expect_identical(sub$cache$groups$map, match(Dg$cache$groups$map[ig], unique(Dg$cache$groups$map[ig])))
 q_carried <- quadratic_diagonal(sub, Vg)
 options(xtx.dedup = FALSE)
-expect_equal(q_carried, quadratic_diagonal(Dg[ig, ], Vg), tolerance = 1e-10)
+expect_true(strict_identical(q_carried, quadratic_diagonal(Dg[ig, ], Vg)))
 options(op)
 
 # dense designs (non-default model.matrix methods) are subset too

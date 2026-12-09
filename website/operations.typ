@@ -264,7 +264,7 @@ Reference: #link("reference/design_groups.html")[design_groups], #link("referenc
 
 == Repeated rows
 
-When a design has far fewer distinct rows than rows, the kernels can compute once per distinct row. `D %*% b` stays identical bit for bit, and the other results change only in the last bits:
+When a design has far fewer distinct rows than rows, the kernels can compute once per distinct row, with results identical bit for bit. This pays on combinations of designs, such as `D1 - D0`; designs built from a formula cost so little per row that they rarely need it:
 
 #calepin.chunk(eval: false)[
 ```r

@@ -3,17 +3,22 @@ dup <- data.frame(
     f3 = factor(sample.int(5, n, TRUE)),
     f2 = factor(sample.int(20, n, TRUE)))
 pd <- design_matrix(~ f1 * f3 + f2, dup, contrasts.arg = list(f1 = "contr.sum", f3 = "contr.sum"))
-Vd <- diag(ncol(design_matrix(pd, dup[1:2, ])))
+## the Jacobian of the difference in predictions of a linear model with
+## f3 at its first and second level: rows repeat with f1 and f2
+lev <- levels(dup$f3)
+D1 <- design_matrix(pd, transform(dup, f3 = factor(lev[1], lev)))
+D0 <- design_matrix(pd, transform(dup, f3 = factor(lev[2], lev)))
+Vd <- diag(ncol(D1))
 
-quad <- function(mode, D = design_matrix(pd, dup)) {
+quad <- function(mode, J = D1 - D0) {
     op <- options(xtx.dedup = mode)
     on.exit(options(op))
-    quadratic_diagonal(D, Vd)
+    quadratic_diagonal(J, Vd)
 }
-D_cached <- design_matrix(pd, dup)
-invisible(quad("auto", D_cached))
+J_cached <- D1 - D0
+invisible(quad("auto", J_cached))
 bench::mark(
     "every row"              = quad(FALSE),
     "grouped, first call"    = quad("auto"),
-    "grouped, groups cached" = quad("auto", D_cached),
-    iterations = iters(5), check = close)
+    "grouped, groups cached" = quad("auto", J_cached),
+    iterations = iters(5), check = same)

@@ -1,7 +1,8 @@
-# Grouping identical rows never changes results, bit for bit, except the
-# last bits of quadratic_diagonal() (a matrix product by block of rows).
+# Grouping identical rows never changes results.
 source("helpers.R")
 library(xtx)
+## the search of a costly row kernel, cost the square of a row
+search_groups <- function(D) { J <- xtx:::as_jac(D); xtx:::xtx_dedup_groups(J, cost = xtx:::xtx_row_cost(J)^2) }
 old <- options(xtx.dedup = "auto")
 
 with_mode <- function(mode, f) {
@@ -26,8 +27,8 @@ for (k in 1:2) { # fresh objects, then cached groups
     V <- crossprod(matrix(rnorm(P * P), P))
     g <- sample(c("a", "b", "c"), nrow(d), TRUE)
     for (rep in 1:2) {
-        expect_equal(with_mode(TRUE, function() quadratic_diagonal(D_on, V)),
-                     with_mode(FALSE, function() quadratic_diagonal(D_off, V)), tolerance = 1e-10)
+        expect_true(strict_identical(with_mode(TRUE, function() quadratic_diagonal(D_on, V)),
+                                     with_mode(FALSE, function() quadratic_diagonal(D_off, V))))
         expect_true(strict_identical(with_mode(TRUE, function() D_on %*% b),
                                      with_mode(FALSE, function() D_off %*% b)))
         expect_true(strict_identical(with_mode(TRUE, function() D_on %*% B),
@@ -53,8 +54,8 @@ s0 <- rep_len(stats::runif(13), nrow(d))  # breaks some duplicate patterns
 J_on <- 0.5 * X1 - s0 * X0
 J_off <- 0.5 * X1 - s0 * X0
 V <- crossprod(matrix(rnorm(ncol(X0)^2), ncol(X0)))
-expect_equal(with_mode(TRUE, function() quadratic_diagonal(J_on, V)),
-             with_mode(FALSE, function() quadratic_diagonal(J_off, V)), tolerance = 1e-10)
+expect_true(strict_identical(with_mode(TRUE, function() quadratic_diagonal(J_on, V)),
+                             with_mode(FALSE, function() quadratic_diagonal(J_off, V))))
 expect_equal(with_mode(TRUE, function() crossprod(J_on, rep(1, nrow(d)))),
              with_mode(FALSE, function() crossprod(J_off, rep(1, nrow(d)))), tolerance = 1e-10)
 
@@ -63,7 +64,7 @@ du <- data.frame(x = rnorm(5000), f = gl(5, 1000))
 Du <- design_matrix(~ x * f, du)
 q <- quadratic_diagonal(Du, diag(ncol(Du)))
 expect_null(Du$cache$groups) # no search
-expect_equal(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(~ x * f, du), diag(ncol(Du)))), tolerance = 1e-10)
+expect_true(strict_identical(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(~ x * f, du), diag(ncol(Du))))))
 
 options(old)
 
@@ -74,18 +75,19 @@ options(old)
 op <- options(xtx.dedup = "auto")
 Dd <- design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum"))
 qd <- quadratic_diagonal(Dd, diag(ncol(Dd)))
+invisible(search_groups(Dd))
 expect_null(Dd$cache$groups)
 memo <- attr(Dd$setup, "xtx_shared")
 cnt <- memo[[paste0("distinct", match("poly(x, 3)", names(Dd$vars)))]]
 expect_false(cnt$exact)
 expect_true(cnt$count < nrow(du) / 2)
-expect_equal(qd, with_mode(TRUE, function()
-    quadratic_diagonal(design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum")), diag(ncol(Dd)))), tolerance = 1e-10)
+expect_true(strict_identical(qd, with_mode(TRUE, function()
+    quadratic_diagonal(design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum")), diag(ncol(Dd))))))
 options(op)
 
 # The bound sees repeated rows of factors and of numeric columns with few
-# values, which are still grouped in auto mode; results are the same, up
-# to rounding, with the groups forced on or off.
+# values, which are still grouped in auto mode; results are the same bit
+# for bit with the groups forced on or off.
 op <- options(xtx.dedup = "auto")
 set.seed(32)
 dl <- data.frame(f = factor(sample(5, 6000, TRUE)), g = factor(sample(4, 6000, TRUE)),
@@ -99,10 +101,12 @@ for (k in 1:2) {
     D <- design_matrix(f, dl)
     V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
     q <- quadratic_diagonal(D, V)
+    expect_null(D$cache$groups) # the structured kernel computes every row
+    invisible(search_groups(D))
     expect_true(is.list(D$cache$groups))
     expect_true(length(D$cache$groups$first) <= most[k])
-    expect_equal(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(f, dl), V)), tolerance = 1e-10)
-    expect_equal(q, with_mode(TRUE, function() quadratic_diagonal(design_matrix(f, dl), V)), tolerance = 1e-10)
+    expect_true(strict_identical(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(f, dl), V))))
+    expect_true(strict_identical(q, with_mode(TRUE, function() quadratic_diagonal(design_matrix(f, dl), V))))
 }
 # a double column counts its distinct values (rows), not its type
 D <- design_matrix(~ poly(x50, 2) * f, dl)

@@ -69,14 +69,14 @@ options(xtx.threads = 3L)
 expect_identical(quadratic_diagonal(Dm, Vm), q1)
 options(ot)
 
-## with groups of identical rows: the same results up to rounding
+## identical rows: computed every one, with no search for groups
 dd <- d[sample(60, n, TRUE), ]
 Dd <- design_matrix(f, dd)
 options(xtx.dedup = TRUE)
 q_on <- quadratic_diagonal(Dd, V)
-expect_true(is.list(Dd$cache$groups))
+expect_null(Dd$cache$groups)
 options(xtx.dedup = FALSE)
-expect_true(close_rel(q_on, quadratic_diagonal(design_matrix(f, dd), V)))
+expect_identical(q_on, quadratic_diagonal(design_matrix(f, dd), V))
 
 ## tables too large for the cap: NULL, and the row kernel answers
 st <- xtx:::xtx_struct_single(xtx:::as_jac(D))
