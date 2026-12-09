@@ -1290,8 +1290,14 @@ static double inplace_dot(const double *x, const double *y, int nb)
     return (s[0] + s[1]) + (s[2] + s[3]);
 }
 
+/* BLOCK ones: Y of X'Y when it is NULL (column sums), read from L1 by the
+   terms that are not summed in place. */
+static double ones_block[BLOCK];
+
 /* Rows i0 .. i1 - 1 (i0 a multiple of BLOCK) of the moments of X'Y, added
-   to ws->acc and ws->Gd (the dense part, qd x K). */
+   to ws->acc and ws->Gd (the dense part, qd x K).  Y NULL: one column of
+   ones (column sums), and the terms read in place are summed without
+   reading Y, one stream instead of two (the same sums: x * 1 is x). */
 static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
 		      R_xlen_t i1, mws *ws)
 {
@@ -1305,6 +1311,13 @@ static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
 	if (P->off[t] != -2) continue;
 	const sterm *T = &S->t[t];
 	double *M = ws->acc[t];
+	if (!Y) {
+	    for (R_xlen_t i0 = i0s; i0 < i1; i0 += BLOCK) {
+		int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
+		M[0] += T->nn ? inplace_dot(NULL, T->num[0] + i0, nb) : (double) nb;
+	    }
+	    continue;
+	}
 	for (int k = 0; k < K; k++) {
 	    const double *y = Y + (R_xlen_t) k * S->n;
 	    for (R_xlen_t i0 = i0s; i0 < i1; i0 += BLOCK) {
@@ -1319,8 +1332,8 @@ static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
 	    if (P->off[t] != -2) term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
 	if (qd > 0) {
 	    double one = 1.0;
-	    int ldy = (int) S->n, ld = BLOCK;
-	    F77_CALL(dgemm)("T", "N", &qd, &K, &nb, &one, P->buf, &ld, Y + i0, &ldy,
+	    int ldy = Y ? (int) S->n : BLOCK, ld = BLOCK;
+	    F77_CALL(dgemm)("T", "N", &qd, &K, &nb, &one, P->buf, &ld, Y ? Y + i0 : ones_block, &ldy,
 			    &one, ws->Gd, &qd FCONE FCONE);
 	}
 	for (int t = 0; t < S->nt; t++) {
@@ -1330,7 +1343,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
 	    const double *N = Bk[t].N;
 	    int ns = T->ns, L = T->L;
 	    for (int k = 0; k < K; k++) {
-		const double *y = Y + i0 + (R_xlen_t) k * S->n;
+		const double *y = Y ? Y + i0 + (R_xlen_t) k * S->n : ones_block;
 		for (int u = 0; u < ns; u++) {
 		    double *M = ws->acc[t] + (R_xlen_t) L * (u + (R_xlen_t) ns * k);
 		    if (L == 1) {
@@ -1347,14 +1360,21 @@ static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
 }
 
 /* Moments for X'Y (Y n x K): list per term of [L, ns, K] sums of
-   N[u] Y[, k] by level.  On several threads, as xtx_struct_gram(). */
+   N[u] Y[, k] by level; Y NULL: a column of ones (column sums).  On
+   several threads, as xtx_struct_gram(). */
 SEXP xtx_struct_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
 {
     sctx S;
     build_sctx(&S, setup, vars);
-    if (nrows(Y_) != S.n) error("non-conformable arguments");
-    int K = ncols(Y_);
-    const double *Y = REAL_RO(Y_);
+    int K = 1;
+    const double *Y = NULL;
+    if (Y_ == R_NilValue) {
+	if (ones_block[0] != 1.0) for (int r = 0; r < BLOCK; r++) ones_block[r] = 1.0;
+    } else {
+	if (nrows(Y_) != S.n) error("non-conformable arguments");
+	K = ncols(Y_);
+	Y = REAL_RO(Y_);
+    }
     SEXP out = PROTECT(allocVector(VECSXP, S.nt));
     int nta = S.nt > 0 ? S.nt : 1;
     R_xlen_t *len = (R_xlen_t *) R_alloc(nta, sizeof(R_xlen_t));
