@@ -22,10 +22,12 @@ time <- function(model, X, D) {
                                     iterations = iters(20), check = close),
         "colSums(w * D)" = bench::mark(fsum(X, w = w), colSums(w * D),
                                        iterations = iters(20), check = close),
-        'design_statistic(D, "mean", by = g)' = bench::mark(fmean(X, g), design_statistic(D, "mean", by = g),
-                                          iterations = iters(20), check = close),
-        'design_statistic(w * D, "sum", by = g)' = bench::mark(fsum(X, g, w), design_statistic(w * D, "sum", by = g),
-                                             iterations = iters(20), check = close))
+        'design_statistic(D, "mean", by = g)' = bench::mark(
+            fmean(X, g), design_statistic(D, "mean", by = g),
+            iterations = iters(20), check = close),
+        'design_statistic(w * D, "sum", by = g)' = bench::mark(
+            fsum(X, g, w), design_statistic(w * D, "sum", by = g),
+            iterations = iters(20), check = close))
     do.call(rbind, lapply(names(ops), function(op) {
         res <- ops[[op]]
         data.frame(model = model, operation = op,

@@ -105,7 +105,7 @@ On the model with factors, `xtx` is faster at every step, by a factor of about 4
 
 #calepin.setup(fenced-chunks: false)
 ```r
-collapse::fmean(X, g)            # collapse on the dense matrix
+collapse::fmean(X, g)               # collapse on the dense matrix
 design_statistic(D, "mean", by = g) # xtx on the design matrix
 ```
 #calepin.setup(fenced-chunks: true)

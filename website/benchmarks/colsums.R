@@ -3,6 +3,6 @@
 # the weighted rows within the 20 levels of f2.
 w <- rnorm(n)
 bench::mark(
-    "rowsum(w * X, g)"     = rowsum(w * X, big$f2),
+    "rowsum(w * X, g)" = rowsum(w * X, big$f2),
     'design_statistic(w * DX, "sum", by = g)' = design_statistic(w * DX, "sum", by = big$f2),
     iterations = iters(10), check = close)
