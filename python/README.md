@@ -96,7 +96,7 @@ XtX.design_statistic(D, "mean", by=g, w=None)
 
 ## Compared with the R package
 
-The two packages share the C kernels, and give the same results bit for bit at one thread on the shared test cases (`r/inst/golden`). Python lacks what is built on R's model frame and its objects: arithmetic between designs (`D1 - D0`), `within()`, column selection (`D[, j]`), columns (`with()`), designs of fitted models, grouping of repeated rows, and out-of-core designs (DuckDB tables and Parquet files). Formulas follow formulaic, not `model.matrix()`, so the same formula need not give the same matrix. A grouping's key is given by its values, not by the name of a variable.
+The two packages share the C kernels, and give the same results bit for bit at one thread on the shared test cases (`r/inst/golden`). Python lacks what is built on R's model frame and its objects: arithmetic between designs (`D1 - D0`), `within()`, column selection (`D[, j]`), columns (`with()`), designs of fitted models, the compression of a fit by repeated rows (`xtx.dedup`; the grouping itself, `design_row_groups()`, is internal in R and public in Python), and out-of-core designs (DuckDB tables and Parquet files). Formulas follow formulaic, not `model.matrix()`, so the same formula need not give the same matrix. A grouping's key is given by its values, not by the name of a variable.
 
 ## Development
 
