@@ -1836,6 +1836,9 @@ static PyMethodDef methods[] = {
     /* (keep this line between the w0a0 and jbye entries) */
     /* jbye */
     {"moments", py_moments, METH_VARARGS, "Response moments of z: sum w z^2, sum w, sum w z, sum w (z - zbar)^2."},
+    /* 3x7y */
+    /* m6nd */
+    /* c190 */
     {NULL, NULL, 0, NULL}
 };
 

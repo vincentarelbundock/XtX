@@ -578,4 +578,16 @@ static inline double xtx_core_ld_value(long double s)
 void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out);
 /* end jbye */
 
+/* begin 3x7y */
+/* (remote assembly) */
+/* end 3x7y */
+
+/* begin m6nd */
+/* (SQL generator) */
+/* end m6nd */
+
+/* begin c190 */
+/* (Python remote designs, if they need core declarations) */
+/* end c190 */
+
 #endif

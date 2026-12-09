@@ -74,6 +74,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 1},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
     {"xtx_omp_max_threads", (DL_FUNC) &xtx_omp_max_threads, 0},
+    /* 3x7y */
+    /* m6nd */
     {NULL, NULL, 0}
 };
 
