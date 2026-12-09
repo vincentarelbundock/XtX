@@ -9,6 +9,7 @@
 \alias{quadratic_diagonal}
 \alias{\%*\%.xtx_matrix}
 \alias{crossprod.xtx_matrix}
+\alias{crossprod,sparseMatrix,xtx_matrix-method}
 \title{Algebra on design matrices without forming the dense matrix}
 \usage{
 \S4method{colSums}{xtx_matrix}(x, na.rm = FALSE, dims = 1, ...)
@@ -24,6 +25,8 @@ quadratic_diagonal(x, V)
 \method{\%*\%}{xtx_matrix}(x, y)
 
 \method{crossprod}{xtx_matrix}(x, y = NULL, ...)
+
+\S4method{crossprod}{sparseMatrix,xtx_matrix}(x, y = NULL, ...)
 }
 \arguments{
 \item{x}{A \code{design_matrix}.}
