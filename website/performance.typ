@@ -10,7 +10,7 @@
 
 #title()
 
-The benchmarks run on one thread, on data with 200,000 rows, a numeric variable and two factors, in R and in Python. The tabs switch every section of the page between the two languages.
+`xtx` is fastest where a model matrix wastes the most: on factors, whose dummy columns are mostly zeros. It is also often faster on numeric data, but by less, and NumPy wins some simple products there. This page explains why, then times each operation and a few complete tasks against base R in R, and against NumPy, SciPy and formulaic in Python.
 
 Where the speed comes from:
 
@@ -24,6 +24,8 @@ Where the speed comes from:
 - *No repeated missing-value checks (R only).* Base R scans the whole matrix for missing values before every product. `xtx` checks once, when it builds the design.
 
 Where NumPy wins: simple products on purely numeric designs. NumPy multiplies a matrix it has already built, while `xtx` rebuilds blocks of it every time.
+
+The benchmarks run on one thread, on data with 200,000 rows, a numeric variable and two factors. The tabs switch every section of the page between R and Python.
 
 #calepin.setup(fenced-chunks: false)
 #calepin.elements.tabs(group: "lang")[
