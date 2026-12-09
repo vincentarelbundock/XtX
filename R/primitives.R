@@ -216,8 +216,8 @@
 ##   (D, "col" / SQL() / column)
 ##   crossprod(D, numeric w)      no row alignment remotely: error; done (error)
 ##                                use a column or s * D
-##   colSums/colMeans(s * D,      vectors / G x p matrices          done
-##     group = col)
+##   colSums/colMeans(s * D),     vectors / G x p matrices          done
+##     design_statistic(by = col)
 ##   rowSums/rowMeans(D)          column (labels .rowsum/.rowmean)  done
 ##   quadratic_diagonal(D, V)     column (label .quad)              done
 ##   design_column(D, "y"/SQL())  column of the remote data         done
@@ -1004,8 +1004,8 @@ xtx_p_crossprod <- function(x, y = NULL) {
 
 xtx_p_colsums <- function(x, group = NULL) {
     if (is.null(group)) return(colSums(x))
-    ## (the grouped sums of the deprecated colSums(x, group =), without its
-    ## warning: an internal caller)
+    ## (the groups of a vector as rowsum(): NA a group of its own, with its
+    ## warning)
     if (inherits(x, "xtx_remote")) return(xtx_remote_colsums(x, group, TRUE, mean = FALSE))
     xtx_group_summary(if (is.matrix(x)) as_design(x) else x, group, TRUE)
 }

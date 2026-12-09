@@ -192,19 +192,17 @@ jac_kernel_ok <- function(J) {
 #'   `crossprod(sqrt(w) * x)`. The result can go straight to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; see also [qr()][design_qr] for
 #'   least squares.
-#' * `colSums(x, group = g)` and `colMeans(x, group = g)` (deprecated: use
-#'   [group_sums()] and [group_means()]) summarize each design column within
-#'   groups of rows, with the group order, row names and missing groups of
-#'   [base::rowsum()]. `rowsum(x, g)` on a design is no longer supported.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for the
-#'   dense matrix (without `na.rm` or `dims`).
+#'   dense matrix (without `na.rm` or `dims`; other arguments are an error).
+#'   Sums and means within groups of rows, or weighted, are
+#'   [design_statistic()]. `rowsum(x, g)` on a design is not supported.
 #' * `quadratic_diagonal(x, V)`: `rowSums((X %*% V) * X)`, the diagonal of
 #'   `X V X'`. For a Jacobian and a coefficient covariance matrix, these are
 #'   the variances of unit-level estimates.
 #'
-#' `quadratic_diagonal()`, and `colSums()` and `colMeans()` with `group`,
-#' also accept a plain numeric matrix, so that code which sometimes holds a
-#' design and sometimes a dense matrix (see [as_design()]) needs one path.
+#' `quadratic_diagonal()` and [design_statistic()] also accept a plain
+#' numeric matrix, so that code which sometimes holds a design and sometimes
+#' a dense matrix (see [as_design()]) needs one path.
 #'
 #' The results agree with the same computation on the dense matrix up to
 #' floating point rounding (the order of the sums differs), with `NA` and
@@ -233,14 +231,9 @@ jac_kernel_ok <- function(J) {
 #' together, are not grouped), `TRUE` always groups and `FALSE` never does.
 #'
 #' @param x A `design_matrix`.
-#' @param group Deprecated (see [group_sums()]): a vector or factor with one
-#'   value per row, as in [base::rowsum()].
-#' @param reorder As in [base::rowsum()]: if `TRUE`, the groups are sorted;
-#'   otherwise they are in order of first appearance.
 #' @param na.rm,dims Only the defaults are supported.
 #' @param V A square numeric matrix with `ncol(x)` rows.
-#' @return `colSums()` and `colMeans()`: a vector with one value per column, or with
-#'   `group`, a matrix with one row per observed group (sorted by default).
+#' @return `colSums()` and `colMeans()`: a vector with one value per column.
 #'   `rowSums()`, `rowMeans()` and `quadratic_diagonal()`: a vector with one
 #'   value per row (for a remote design, a column: see [design_column]).
 #' @examples
@@ -250,9 +243,9 @@ jac_kernel_ok <- function(J) {
 #' b <- rnorm(ncol(D))
 #' all.equal(D %*% b, X %*% b, check.attributes = FALSE)
 #' crossprod(D, rep(1, 100))
-#' group_means(D, d$g)
-#' group_sums(runif(100) * D, d$g)
 #' colMeans(D)
+#' design_statistic(D, "mean", by = d$g)
+#' design_statistic(runif(100) * D, "sum", by = d$g)
 #' quadratic_diagonal(D, diag(ncol(D)))
 #' @name design_algebra
 NULL
@@ -485,68 +478,40 @@ xtx_row_sums <- function(x) {
     out
 }
 
+## Extra arguments to colSums() and friends of a design are an error, never
+## ignored: colSums(D, group = g) was once a grouped sum.
+xtx_no_extra_args <- function(fun, ...) {
+    if (!...length()) return(invisible())
+    ex <- as.list(substitute(list(...)))[-1L]
+    nm <- names(ex) %||% rep("", length(ex))
+    if ("group" %in% nm && fun %in% c("colSums", "colMeans"))
+        stop(sprintf("`group` is not supported: use design_statistic(x, \"%s\", by = group).",
+                     if (fun == "colSums") "sum" else "mean"), call. = FALSE)
+    bad <- if (nzchar(nm[1L])) nm[1L] else paste(deparse(ex[[1L]]), collapse = " ")
+    stop(sprintf("unused argument: `%s`.", bad), call. = FALSE)
+}
+
 #' @rdname design_algebra
 #' @importFrom methods setMethod
 #' @export
-setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
+setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("colSums", ...)
     xtx_defaults_only(na.rm, dims)
-    if (!is.null(group)) {
-        xtx_deprecated_group("colSums")
-        return(xtx_group_summary(x, group, reorder))
-    }
     xtx_col_sums(x)
 })
 
 #' @rdname design_algebra
 #' @export
-setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
+setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("colMeans", ...)
     xtx_defaults_only(na.rm, dims)
-    if (!is.null(group)) {
-        xtx_deprecated_group("colMeans")
-        return(xtx_group_summary(x, group, reorder, mean = TRUE))
-    }
     xtx_col_sums(x) / nrow(x)
 })
-
-## Plain numeric matrices: the grouped forms through a dense-backed design
-## (see as_design()), so that code can sum within groups without knowing
-## whether it holds a design or a matrix. Without `group`, base R as usual.
-
-#' @rdname design_algebra
-#' @export
-setMethod("colSums", "matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
-    if (is.null(group)) return(base::colSums(x, na.rm = na.rm, dims = dims))
-    xtx_defaults_only(na.rm, dims)
-    xtx_deprecated_group("colSums")
-    xtx_group_summary(as_design(x), group, reorder)
-})
-
-#' @rdname design_algebra
-#' @export
-setMethod("colMeans", "matrix", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
-    if (is.null(group)) return(base::colMeans(x, na.rm = na.rm, dims = dims))
-    xtx_defaults_only(na.rm, dims)
-    xtx_deprecated_group("colMeans")
-    xtx_group_summary(as_design(x), group, reorder, mean = TRUE)
-})
-
-## colSums(x, group =) and colMeans(x, group =) are deprecated in favour of
-## group_sums() and group_means(): a warning once per session and function.
-xtx_deprecated_group <- function(fun) {
-    key <- paste0("warned_", fun)
-    if (isTRUE(xtx_deprecation_state[[key]])) return(invisible())
-    xtx_deprecation_state[[key]] <- TRUE
-    new <- if (fun == "colSums") "group_sums" else "group_means"
-    warning(sprintf(paste0("`%s(x, group = g)` is deprecated: use `%s(x, g)`. With a vector `g`, the result is the ",
-                           "same, except that missing groups are an error; with a grouping from design_groups(), ",
-                           "the rows are every group, in level order. (This warning is shown once per session.)"),
-                    fun, new), call. = FALSE)
-}
-xtx_deprecation_state <- new.env(parent = emptyenv())
 
 #' @rdname design_algebra
 #' @export
 setMethod("rowSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("rowSums", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_row_sums(x)
 })
@@ -554,6 +519,7 @@ setMethod("rowSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #' @rdname design_algebra
 #' @export
 setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("rowMeans", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_row_sums(x) / ncol(x)
 })
