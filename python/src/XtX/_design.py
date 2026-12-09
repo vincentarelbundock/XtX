@@ -655,7 +655,8 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
     by
         None, or one group label per row (an array, a pandas Series, a
         polars Series): then one row of results per group, the groups in
-        sorted order.
+        sorted order. Or a :class:`Groups` made by :func:`design_groups`
+        on this design (rows in the order of its levels).
     w
         Optional weights: ``"sum"`` is sum(w x) and ``"mean"`` is
         sum(w x) / sum(w).
@@ -675,35 +676,47 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
         if stat == "mean":
             s = s / (x.n if wv is None else wv.sum())
         return pd.Series(s, index=x.columns)
-    if hasattr(by, "to_numpy"):
-        by = by.to_numpy()
-    by = np.asarray(by)
-    if by.shape[0] != x.n:
-        raise ValueError(f"`by` must have one value per row of the design ({x.n}).")
-    codes, uniques = pd.factorize(by, sort=True, use_na_sentinel=True)
-    if np.any(codes < 0):
-        raise ValueError("`by` has missing values.")
-    G = len(uniques)
-    codes = np.ascontiguousarray(codes.astype(np.int32) + 1)
-    wtot = wv  # the weights of the means; the sums also carry the row scale
+    from ._groups import Groups
+
+    if isinstance(by, Groups):
+        by._check_design(x)
+        codes, G, index = by._sum_codes(), by.G, by._index()
+    else:
+        if hasattr(by, "to_numpy"):
+            by = by.to_numpy()
+        by = np.asarray(by)
+        if by.shape[0] != x.n:
+            raise ValueError(f"`by` must have one value per row of the design ({x.n}).")
+        codes, uniques = pd.factorize(by, sort=True, use_na_sentinel=True)
+        if np.any(codes < 0):
+            raise ValueError("`by` has missing values.")
+        G = len(uniques)
+        codes = np.ascontiguousarray(codes.astype(np.int32) + 1)
+        index = pd.Index(uniques, name="by")
+    S = _group_sums(x, codes, G, wv)
+    if stat == "mean":
+        tot = np.bincount(codes - 1, weights=wv, minlength=G)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            S = S / tot[:, None]
+    return pd.DataFrame(S, columns=x.columns, index=index)
+
+
+def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
+    """Sums of the rows of a design within groups (G x p): `codes` 1..G, one
+    per row; `wv` optional weights, which multiply the row scale of `x`."""
     if x._scale is not None:
         wv = x._scale * (1.0 if wv is None else wv)
         x = x._unscaled()
     if x.structured and (wv is None or _core.all_finite(wv)):
-        S = _ops.gsum(x, codes, G, wv)
-    elif x._structure is not None:
+        return _ops.gsum(x, codes, G, wv)
+    if x._structure is not None:
         W = np.ones((x.n, 1)) if wv is None else wv.reshape(-1, 1)
-        S = _rows.crossprod(x, W, codes, G).T
-    else:
-        S = np.zeros((G, x.p))
-        for i0, i1, X in _ops.dense_chunks(x):
-            Xw = X if wv is None else X * wv[i0:i1, None]
-            np.add.at(S, codes[i0:i1] - 1, Xw)
-    if stat == "mean":
-        tot = np.bincount(codes - 1, weights=wtot, minlength=G)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            S = S / tot[:, None]
-    return pd.DataFrame(S, columns=x.columns, index=pd.Index(uniques, name="by"))
+        return _rows.crossprod(x, W, codes, G).T
+    S = np.zeros((G, x.p))
+    for i0, i1, X in _ops.dense_chunks(x):
+        Xw = X if wv is None else X * wv[i0:i1, None]
+        np.add.at(S, codes[i0:i1] - 1, Xw)
+    return S
 
 
 def design_finite(x: Design) -> bool:
