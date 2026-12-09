@@ -2348,10 +2348,10 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
     char *store = (char *) pool_alloc(&R->P, total);
     if (!store) return -1;
     for (Py_ssize_t t = 0; t < nt; t++) {
-	PyObject *el = PySequence_Fast_GET_ITEM(dl, t);
-	el = PySequence_Fast(el, "invalid term");  /* (a new reference to the kept sequence) */
+	/* (kept until the call returns, like every sequence here: a term that
+	   is not a list or tuple is converted to a new list) */
+	PyObject *el = seq_of(PySequence_Fast_GET_ITEM(dl, t), R->keep, "invalid term");
 	if (!el) return -1;
-	Py_DECREF(el);
 	long off = PyLong_AsLong(PySequence_Fast_GET_ITEM(el, 0)), count = PyLong_AsLong(PySequence_Fast_GET_ITEM(el, 1));
 	if ((off == -1 || count == -1) && PyErr_Occurred()) return -1;
 	Py_ssize_t nc, n2;
