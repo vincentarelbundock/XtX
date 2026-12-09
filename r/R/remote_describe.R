@@ -1,5 +1,6 @@
 ## The neutral description of a remote design (Kata xfhj, step 2 of
-## notes/remote-shared-sql.md): everything the SQL generators of the engine
+## notes/remote-shared-sql.md; not "spec": xtx_remote_spec() builds a design
+## for scoring): everything the SQL generators of the engine
 ## (xtx_sql_base(), xtx_sql_scan(), xtx_sql_moments(), xtx_sql_colsums()) read
 ## from a design, as plain data (lists, strings, numbers) that a program in
 ## another language can use to produce the same statements. Internal, and
@@ -19,7 +20,7 @@
 ## raw names: quoting is a rule of the SQL dialect, applied by the generator.
 ## The request (which sums, which responses and weights, the compression
 ## cap) is separate: see xtx_remote_request().
-xtx_remote_spec <- function(D) {
+xtx_remote_describe <- function(D) {
     I <- base::I
     vars <- lapply(seq_along(D$vars), function(j) {
         v <- D$vars[[j]]

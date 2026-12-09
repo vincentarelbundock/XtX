@@ -18,7 +18,7 @@ the statements, so that moving the generator to another implementation
   `sumw` of `xtx_sql_moments()`, or `sums` (and `keys`) of
   `xtx_sql_colsums()`.
 - `specs.jsonl`: one line per case with the neutral description of the design
-  (`xtx_remote_spec()`) and the request of the product
+  (`xtx_remote_describe()`) and the request of the product
   (`xtx_remote_request()`), as JSON. The Python prototype of
   `notes/remote-spec/` reads only this file and `data.csv`.
 

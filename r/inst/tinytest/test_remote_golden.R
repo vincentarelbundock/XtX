@@ -2,7 +2,7 @@
 ## README.md): the statements of building each design and of its product,
 ## and the products. A change of the generated SQL shows up here; regenerate
 ## the corpus with inst/remote-golden/make.R when the change is intended.
-## Also: the neutral description of a design (xtx_remote_spec()) holds
+## Also: the neutral description of a design (xtx_remote_describe()) holds
 ## everything the generators read: a design rebuilt from it alone sends the
 ## same statements and gives the same products.
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))

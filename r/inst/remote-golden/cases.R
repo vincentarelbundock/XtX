@@ -77,5 +77,5 @@ golden_run <- function(case, con) {
         s <- XtX:::xtx_sql_colsums(D, case$group, case$w, isTRUE(case$mean), cap = cap)
         values <- if (is.list(s)) list(sums = s$sums, keys = s$keys) else list(sums = s)
     }
-    list(spec = XtX:::xtx_remote_spec(D), request = req, setup = setup, scan = log$sql, values = values, D = D)
+    list(spec = XtX:::xtx_remote_describe(D), request = req, setup = setup, scan = log$sql, values = values, D = D)
 }
