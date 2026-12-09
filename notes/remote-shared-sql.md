@@ -257,3 +257,60 @@ First small, verifiable step (no behavior change, R only):
    generator (the script is its first prototype), before any C is written or
    any R code is replaced. If the script exceeds about 600 lines, reconsider
    (b) and look at (d).
+
+## 5. Plan after step 1 (2026-12-09)
+
+Three issues under Kata ww1z, in this order of dependence: (a) and (b)
+can run in parallel, (c) needs both.
+
+**(a) Assembly in the core, R switched to it.** The scan already returns,
+for each pair of terms, the sums by cell of the two terms' factors, with
+the levels as integer codes. These are the moments that the in-memory
+`xtx_core_struct_gram()` accumulates from the rows (its phase 1) before
+`gram_block()` contracts them with the Kronecker contrasts (phase 2). So:
+
+1. Split `xtx_core_struct_gram()` and the X'y kernel into accumulate and
+   contract, with in-memory results bitwise unchanged and no slowdown.
+2. A term structure without rows: the host builds the core's terms from
+   the description (`xtx_remote_describe(D)`): factors, levels,
+   contrasts, columns, no data.
+3. Two ways into the contraction, chosen per pair of terms. When the dense
+   table of the pair's cells is within the cap the in-memory path uses,
+   scatter the returned cells into it and call the existing contraction:
+   the products are then those the in-memory path computes from the same
+   sums. Otherwise add each returned cell straight into the block (its sum
+   times a row of each contrast matrix; one addition with treatment
+   contrasts), so that client memory follows the cells returned, not the
+   product of the levels (today's `Matrix::sparseMatrix`).
+4. The compressed path's cell table is a small design in memory: the
+   existing kernels with the cell weights.
+5. The rules for missing values (NA columns, missing responses or weights)
+   move into the core with the assembly.
+6. R's `xtx_sql_moments()` and `xtx_sql_colsums()` use it; the
+   `Matrix::sparseMatrix` calls of this path go. The statements of the
+   remote golden corpus stay identical; its products change in the last
+   bits once, deliberately (the core adds in another order than R's
+   `crossprod()`), reviewed by the diff.
+
+Everything that touches rows stays in DuckDB: reading, expressions, the NA
+filter, the products and the sums. The client holds the returned cells
+and the p x p result, as today.
+
+**(b) SQL generator in the core, R switched to it.** `c/src/sql.c`: from
+the description and a request (moments, column sums; cell cap; weights,
+responses), the base and scan statements, with GROUPING SETS merging under
+the cap, identifier quoting by DuckDB's keyword list, and names sorted by
+bytes. Numeric expressions and the row filter stay SQL strings translated
+by each host. R's `xtx_sql_base()`/`xtx_sql_scan()` statements come from
+it, identical to the corpus as text. What the prototype left out (na.pass,
+predict, the compression estimate, DISTINCT/count queries, group totals,
+compressed column sums) stays in R until a later step.
+
+**(c) Python remote designs.** `XtX.design_matrix(formula, con, table=...)`
+with a DuckDB connection (duckdb optional): formulaic terms to the
+description, statements from (b), assembly from (a). First scope: numeric
+expressions formulaic and the R translator share (`+ - * / ** log exp
+sqrt abs`), factors, interactions, weights; `crossprod`, `D.T @ y`, column
+sums. Variables that need host evaluation (`other` in R) raise. Checked
+against the R corpus: same statements for the same description, products
+to 1e-12. Python design columns (6099) follow.
