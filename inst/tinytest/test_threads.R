@@ -59,7 +59,10 @@ for (k in names(r1)) expect_true(strict_identical(r1[[k]], r1b[[k]]), info = pas
 # dense parts use BLAS, whose sums depend on the library). The file holds
 # r1 (without %*%) as computed by the package before multithreaded
 # reductions (main at 369557e), with this file's code up to `r1 <- ...`:
-# lapply(r1, function(v) sprintf("%a", as.vector(v))).
+# lapply(r1, function(v) sprintf("%a", as.vector(v))). The structured X'Y,
+# colSums and colMeans entries were recomputed when X'Y began to sum the
+# intercept and single numeric variables in place (four chains per block):
+# they moved by at most 1e-14 relative.
 ref_file <- "threads_ref.rds"
 if (at_home() && file.exists(ref_file)) {
     ref <- readRDS(ref_file)

@@ -295,22 +295,27 @@ typedef struct {
 } dpart;
 
 /* Number of dense columns (terms with one level), as dense_part() counts
-   them, without allocating its buffer. */
-static int dense_count(const sctx *S)
+   them, without allocating its buffer.  `skip` (NULL, or a flag per term)
+   leaves terms out of the dense part: the kernel computes them itself,
+   from the variable in place (see xty_inplace()). */
+static int dense_count(const sctx *S, const int *skip)
 {
     int q = 0;
     for (int t = 0; t < S->nt; t++)
-	if (S->t[t].L == 1) q += S->t[t].ns;
+	if (S->t[t].L == 1 && !(skip && skip[t])) q += S->t[t].ns;
     return q;
 }
 
-static dpart dense_part(const sctx *S)
+/* off[t]: the term's first column in the buffer; -1 for a term with
+   several levels; -2 for a term left out by `skip`, which has no block. */
+static dpart dense_part(const sctx *S, const int *skip)
 {
     dpart P;
     P.off = (int *) R_alloc(S->nt > 0 ? S->nt : 1, sizeof(int));
     P.q = 0;
     for (int t = 0; t < S->nt; t++) {
-	if (S->t[t].L == 1) { P.off[t] = P.q; P.q += S->t[t].ns; }
+	if (skip && skip[t]) P.off[t] = -2;
+	else if (S->t[t].L == 1) { P.off[t] = P.q; P.q += S->t[t].ns; }
 	else P.off[t] = -1;
     }
     P.buf = P.q > 0 ? (double *) R_alloc((size_t) BLOCK * P.q, sizeof(double)) : NULL;
@@ -321,6 +326,7 @@ static tblock *alloc_blocks(const sctx *S, const dpart *P)
 {
     tblock *B = (tblock *) R_alloc(S->nt > 0 ? S->nt : 1, sizeof(tblock));
     for (int t = 0; t < S->nt; t++) {
+	if (P->off[t] == -2) { B[t].F = NULL; B[t].N = NULL; continue; }
 	B[t].F = (int *) R_alloc(BLOCK, sizeof(int));
 	B[t].N = P->off[t] >= 0 ? P->buf + (size_t) BLOCK * P->off[t]
 	    : (double *) R_alloc((size_t) BLOCK * S->t[t].ns, sizeof(double));
@@ -968,9 +974,9 @@ typedef struct {
     int *Fx;
 } mws;
 
-static void alloc_mws(mws *ws, const sctx *S, int nacc)
+static void alloc_mws(mws *ws, const sctx *S, int nacc, const int *skip)
 {
-    ws->P = dense_part(S);
+    ws->P = dense_part(S, skip);
     ws->Bk = alloc_blocks(S, &ws->P);
     ws->acc = (double **) R_alloc(nacc > 0 ? nacc : 1, sizeof(double *));
     ws->Gd = ws->WB = ws->wN = NULL;
@@ -1193,7 +1199,7 @@ SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
 	    memset(acc0[q], 0, sizeof(double) * (size_t) len);
 	    work += (double) A->ns * B->ns + A->ns;
 	}
-    int qd = dense_count(&S);
+    int qd = dense_count(&S, NULL);
     R_xlen_t lg = (R_xlen_t) qd * qd;
     int T = 1, req = asInteger(nthreads_);
     if (req > 1)
@@ -1201,7 +1207,7 @@ SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
 			      (double) moment_total(np, GP.len, lg));
     mws *ws = (mws *) R_alloc(T, sizeof(mws));
     for (int t = 0; t < T; t++) {
-	alloc_mws(&ws[t], &S, np);
+	alloc_mws(&ws[t], &S, np, NULL);
 	ws[t].wN = (double *) R_alloc(BLOCK, sizeof(double));
 	ws[t].Fx = (int *) R_alloc(BLOCK, sizeof(int));
 	if (qd > 0 && w) ws[t].WB = (double *) R_alloc((size_t) BLOCK * qd, sizeof(double));
@@ -1254,6 +1260,36 @@ SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
     return G;
 }
 
+/* Terms that X'Y reads in place: the intercept and a single numeric
+   variable (one level, one column).  Their column of X is the variable
+   itself (or ones), so packing it in the BLAS block costs a copy of every
+   value and a second pass; summed in place it is one pass, as for a
+   dense matrix.  (The structured check has made every value finite.) */
+static int xty_inplace(const sterm *T)
+{
+    return T->L == 1 && T->nf == 0 && T->ns == 1 &&
+	(T->nn == 0 || (T->nn == 1 && T->nnc[0] == 1));
+}
+
+/* sum of x[r] * y[r] (x NULL: of y[r]) over r < nb, in four chains (eight
+   measured slower), in the same order on any number of threads (blocks
+   are fixed) */
+static double inplace_dot(const double *x, const double *y, int nb)
+{
+    double s[4] = {0, 0, 0, 0};
+    int r = 0;
+    if (x) {
+	for (; r + 4 <= nb; r += 4)
+	    for (int c = 0; c < 4; c++) s[c] += x[r + c] * y[r + c];
+	for (; r < nb; r++) s[0] += x[r] * y[r];
+    } else {
+	for (; r + 4 <= nb; r += 4)
+	    for (int c = 0; c < 4; c++) s[c] += y[r + c];
+	for (; r < nb; r++) s[0] += y[r];
+    }
+    return (s[0] + s[1]) + (s[2] + s[3]);
+}
+
 /* Rows i0 .. i1 - 1 (i0 a multiple of BLOCK) of the moments of X'Y, added
    to ws->acc and ws->Gd (the dense part, qd x K). */
 static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
@@ -1262,9 +1298,25 @@ static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
     const dpart *P = &ws->P;
     tblock *Bk = ws->Bk;
     int qd = P->q;
+    /* the terms read in place, one column at a time down the rows (which
+       the hardware prefetches as one stream), with the sums of the same
+       blocks, added in the same order, as the loop over blocks below */
+    for (int t = 0; t < S->nt; t++) {
+	if (P->off[t] != -2) continue;
+	const sterm *T = &S->t[t];
+	double *M = ws->acc[t];
+	for (int k = 0; k < K; k++) {
+	    const double *y = Y + (R_xlen_t) k * S->n;
+	    for (R_xlen_t i0 = i0s; i0 < i1; i0 += BLOCK) {
+		int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
+		M[k] += inplace_dot(T->nn ? T->num[0] + i0 : NULL, y + i0, nb);
+	    }
+	}
+    }
     for (R_xlen_t i0 = i0s; i0 < i1; i0 += BLOCK) {
 	int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
-	for (int t = 0; t < S->nt; t++) term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
+	for (int t = 0; t < S->nt; t++)
+	    if (P->off[t] != -2) term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
 	if (qd > 0) {
 	    double one = 1.0;
 	    int ldy = (int) S->n, ld = BLOCK;
@@ -1272,7 +1324,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, R_xlen_t i0s,
 			    &one, ws->Gd, &qd FCONE FCONE);
 	}
 	for (int t = 0; t < S->nt; t++) {
-	    if (P->off[t] >= 0) continue; /* dense part: BLAS */
+	    if (P->off[t] != -1) continue; /* dense part: BLAS; in place: above */
 	    const sterm *T = &S->t[t];
 	    const int *F = Bk[t].F;
 	    const double *N = Bk[t].N;
@@ -1314,14 +1366,16 @@ SEXP xtx_struct_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
 	memset(acc0[t], 0, sizeof(double) * (size_t) len[t]);
 	work += (double) S.t[t].ns * (K + 1);
     }
-    int qd = dense_count(&S);
+    int *inplace = (int *) R_alloc(nta, sizeof(int));
+    for (int t = 0; t < S.nt; t++) inplace[t] = xty_inplace(&S.t[t]);
+    int qd = dense_count(&S, inplace);
     R_xlen_t lg = (R_xlen_t) qd * K;
     int T = 1, req = asInteger(nthreads_);
     if (req > 1)
 	T = xtx_reduce_threads(req, S.n, (double) S.n * (work + 4.0 * S.nt + 1.0),
 			      (double) moment_total(S.nt, len, lg));
     mws *ws = (mws *) R_alloc(T, sizeof(mws));
-    for (int t = 0; t < T; t++) alloc_mws(&ws[t], &S, S.nt);
+    for (int t = 0; t < T; t++) alloc_mws(&ws[t], &S, S.nt, inplace);
     for (int a = 0; a < S.nt; a++) ws[0].acc[a] = acc0[a];
     if (qd > 0) {
 	ws[0].Gd = (double *) R_alloc((size_t) lg, sizeof(double));
@@ -1375,7 +1429,7 @@ SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
     dpart *DP = (dpart *) R_alloc(nthreads, sizeof(dpart));
     tblock **Bk = (tblock **) R_alloc(nthreads, sizeof(tblock *));
     for (int t = 0; t < nthreads; t++) {
-	DP[t] = dense_part(&S);
+	DP[t] = dense_part(&S, NULL);
 	Bk[t] = alloc_blocks(&S, &DP[t]);
     }
     int qd = DP[0].q;
@@ -1484,7 +1538,7 @@ SEXP xtx_struct_quad(SEXP setup, SEXP vars, SEXP Sdd_, SEXP A_, SEXP Mself_,
     dpart *DP = (dpart *) R_alloc(nthreads, sizeof(dpart));
     tblock **Bk = (tblock **) R_alloc(nthreads, sizeof(tblock *));
     for (int t = 0; t < nthreads; t++) {
-	DP[t] = dense_part(&S);
+	DP[t] = dense_part(&S, NULL);
 	Bk[t] = alloc_blocks(&S, &DP[t]);
     }
     int qd = DP[0].q, nfac = 0;

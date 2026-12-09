@@ -1,0 +1,94 @@
+# Column-wise paths of the structured kernels: X'Y (crossprod(D, Y),
+# colSums(), colMeans()) sums the intercept and each single numeric
+# variable in place, and the grouped sums (group_sums(), group_means())
+# sum each single numeric variable column by column. Designs that mix
+# these terms with factors, interactions, matrix-valued variables and
+# transformations, with and without weights and an intercept, against
+# the dense model matrix, the row kernel (xtx.structured = FALSE) and
+# several threads.
+source("helpers.R")
+library(xtx)
+
+old_threads <- design_threads()
+old_opts <- options(xtx.dedup = FALSE)
+
+close <- function(a, b, tol = 1e-10) isTRUE(all.equal(unname(as.matrix(a)), unname(as.matrix(b)), tolerance = tol))
+
+set.seed(7)
+n <- 3000
+d <- data.frame(
+    y = rnorm(n), x1 = rnorm(n), x2 = rnorm(n, 5), z = runif(n, 1, 2),
+    k = sample(1:9, n, TRUE),
+    f = factor(sample(letters[1:6], n, TRUE)),
+    g = sample(1:37, n, TRUE), h = sample(1:5, n, TRUE))
+w <- runif(n, -1, 2)
+Y <- cbind(d$y, d$z)
+G <- max(d$g)
+cnt <- tabulate(d$g, G)
+
+formulas <- list(
+    ~ x1 + x2 + z,                          # numeric only, with an intercept
+    ~ 0 + x1 + x2,                          # without an intercept
+    ~ x1 + k + log(z) + I(x2^2),            # integer variable, transformations
+    ~ x1 + poly(z, 2) + x2,                 # a matrix-valued variable (not in place)
+    ~ x1 * f + x2 + x1:x2,                  # with factors and interactions
+    ~ f + x1)                               # factor first
+
+for (fo in formulas) {
+    lab <- deparse(fo)
+    D <- design_matrix(fo, d)
+    X <- model.matrix(fo, d)
+    # X'Y and the column sums against the dense matrix
+    expect_true(close(colSums(D), colSums(X)), info = paste(lab, "colSums"))
+    expect_true(close(colMeans(D), colMeans(X)), info = paste(lab, "colMeans"))
+    expect_true(close(colSums(w * D), colSums(w * X)), info = paste(lab, "weighted colSums"))
+    expect_true(close(crossprod(D, Y), crossprod(X, Y)), info = paste(lab, "X'Y"))
+    expect_true(close(crossprod(D, d$y), crossprod(X, d$y)), info = paste(lab, "X'y"))
+    # grouped sums against the dense matrix
+    expect_true(close(group_sums(D, d$g), rowsum(X, d$g)), info = paste(lab, "group_sums"))
+    expect_true(close(group_sums(w * D, d$g), rowsum(w * X, d$g)), info = paste(lab, "weighted group_sums"))
+    expect_true(close(group_means(D, d$g), rowsum(X, d$g) / cnt), info = paste(lab, "group_means"))
+    # two groupings in one pass
+    two <- group_sums(w * D, list(design_groups(D, d["g"]), design_groups(D, d["h"])))
+    expect_true(close(two[[1L]], rowsum(w * X, d$g)), info = paste(lab, "two groupings, first"))
+    expect_true(close(two[[2L]], rowsum(w * X, d$h)), info = paste(lab, "two groupings, second"))
+    # the same on the row kernel
+    options(xtx.structured = FALSE)
+    expect_true(close(colSums(w * D), colSums(w * X)), info = paste(lab, "row kernel colSums"))
+    rk <- group_sums(w * D, d$g)
+    options(xtx.structured = TRUE)
+    expect_true(close(group_sums(w * D, d$g), rk), info = paste(lab, "structured vs row kernel"))
+}
+
+# a column summed in place, by group, in row order: the exact sums of a
+# variable whose values sum exactly (multiples of 1/8), however the rows
+# are grouped
+d$q <- sample(-40:40, n, TRUE) / 8
+D <- design_matrix(~ q, d)
+expect_identical(unname(as.matrix(group_sums(D, d$g))[, 2L]), as.vector(rowsum(d$q, d$g)))
+expect_identical(unname(colSums(D)[2L]), sum(d$q))
+
+# several threads: repeatable, and the same sums up to rounding
+if (.Call(xtx:::C_xtx_omp_max_threads) > 1L) {
+    m <- 40000
+    dd <- data.frame(x1 = rnorm(m), x2 = rnorm(m), z = runif(m), g = sample(1:50, m, TRUE),
+                     f = factor(sample(letters[1:4], m, TRUE)))
+    ww <- runif(m)
+    run <- function() {
+        D <- design_matrix(~ x1 + x2 + z + f, dd)
+        list(colSums(D), colSums(ww * D), crossprod(D, cbind(dd$x1, dd$z)),
+             group_sums(ww * D, dd$g), group_means(D, dd$g))
+    }
+    design_threads(1)
+    r1 <- run()
+    design_threads(min(4L, .Call(xtx:::C_xtx_omp_max_threads)))
+    ra <- run()
+    rb <- run()
+    for (i in seq_along(r1)) {
+        expect_true(strict_identical(ra[[i]], rb[[i]]), info = paste("threads, repeated:", i))
+        expect_equal(ra[[i]], r1[[i]], tolerance = 1e-10, info = paste("threads vs 1:", i))
+    }
+}
+
+design_threads(old_threads)
+options(old_opts)
