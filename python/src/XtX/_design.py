@@ -712,7 +712,7 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     mm = model_matrix(F.rhs_formula(formula), data, context=context, **spec_overrides)
     if hasattr(mm, "rhs"):
         mm = mm.rhs
-    D = Design(dense=np.asfortranarray(mm.to_numpy(dtype=np.float64)), names=list(mm.columns),
+    D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),
                spec=mm.model_spec, index=getattr(mm, "index", None),
                dtypes=_frame_dtypes(mm.__wrapped__), backend=F.narwhals_backend(data))
     # the rows formulaic kept, for D.column()

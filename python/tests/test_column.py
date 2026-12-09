@@ -147,3 +147,16 @@ def test_remote_log_is_natural_and_sql_fallback(con):
     assert sorted(np.asarray(D.column("x"))) == sorted(d.x)
     with pytest.raises(ValueError, match="not numeric"):
         D.column("f")
+
+
+def test_dense_fallback_polars():
+    # (formulaic's dense matrix for a term the structure does not describe, on polars data)
+    pl = pytest.importorskip("polars")
+    pdf = pd.DataFrame({"y": [1.0, 2.0, 3.0, 4.0, 5.0], "x": [1.0, 2.0, np.nan, 4.0, 6.0]})
+    d = pl.from_pandas(pdf)
+    D = XtX.design_matrix("y ~ 2:x", d)
+    ref = XtX.design_matrix("y ~ 2:x", pdf)
+    assert not D.structured
+    assert np.array_equal(np.asarray(D), np.asarray(ref))
+    assert D.columns == ref.columns
+    assert np.array_equal(D.column("y - x"), ref.column("y - x"))
