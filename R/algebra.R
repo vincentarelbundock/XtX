@@ -728,17 +728,16 @@ setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_matrix"),
 xtx_crossprod_sparse <- function(W, X) {
     n <- nrow(X)
     if (nrow(W) != n) stop("non-conformable arguments", call. = FALSE)
-    tx <- xtx_terms(X)
-    if (length(tx) > 1L)
-        return(Reduce(`+`, lapply(tx, function(t) xtx_crossprod_sparse(W, xtx_from_terms(list(t))))))
     G <- ncol(W)
     W <- methods::as(methods::as(methods::as(W, "dMatrix"), "generalMatrix"), "RsparseMatrix")
     nz <- diff(W@p)
     S <- matrix(0, G, ncol(X))
     if (length(W@x)) {
         p <- ncol(X)
-        Xd <- tx[[1L]]$design
-        per_row <- if (xtx_struct_ok(Xd)) 1 + sum(vapply(xtx_struct_info(Xd), function(t) t$ns, 1)) else p
+        tx <- xtx_terms(X)
+        per_row <- sum(vapply(tx, function(t) {
+            if (xtx_struct_ok(t$design)) 1 + sum(vapply(xtx_struct_info(t$design), function(u) u$ns, 1)) else p
+        }, 1))
         ## (rows with exactly l entries, l = 1..max; work with L layers:
         ## L n per_row, plus (1 + nz) p for each row with nz > L)
         rows <- tabulate(nz, max(nz))
@@ -750,18 +749,27 @@ xtx_crossprod_sparse <- function(W, X) {
             h <- which(heavy)
             S <- S + as.matrix(Matrix::crossprod(W[h, , drop = FALSE], as.matrix(X[h, , drop = FALSE])))
         }
-        i <- rep.int(seq_len(n), nz)
-        layer <- seq_along(i) - rep.int(W@p[-(n + 1L)], nz)
-        if (any(heavy)) layer[heavy[i]] <- 0L
         j <- W@j + 1L
+        one <- L == 1L && !any(heavy)
+        if (one) {
+            ## (at most one entry per row: the entries are the one layer)
+            i <- which(nz > 0L)
+        } else {
+            i <- rep.int(seq_len(n), nz)
+            layer <- seq_along(i) - rep.int(W@p[-(n + 1L)], nz)
+            if (any(heavy)) layer[heavy[i]] <- 0L
+        }
         for (l in seq_len(L)) {
-            k <- layer == l
+            k <- if (one) seq_along(i) else which(layer == l)
             codes <- rep.int(G + 1L, n)
             codes[i[k]] <- j[k]
             w <- numeric(n)
             w[i[k]] <- W@x[k]
-            gs <- design_group_sums(X, list(xtx_c_codes(codes, G + 1L)), w = w)[[1L]]$S
-            S <- S + gs[seq_len(G), , drop = FALSE]
+            ## (the design with the layer's weights as row scales, each part
+            ## scaled: xtx_group_sums_codes() takes each part's own path)
+            Xw <- xtx_from_terms(lapply(tx, function(t) list(design = t$design,
+                                                           scale = if (is.null(t$scale)) w else t$scale * w)))
+            S <- S + xtx_group_sums_codes(Xw, codes, G + 1L)[seq_len(G), , drop = FALSE]
         }
     }
     dimnames(S) <- list(colnames(W), colnames(X))
