@@ -766,6 +766,18 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
             codes[[as.character(j)]] <<- xtx_sql_code(D, j, key(j)) %||% NA_character_
         codes[[as.character(j)]]
     }
+    ## Is the row at level l of factor (or logical) j? NULL where j is
+    ## missing; every other key is a level (xtx_remote_finish() refuses new
+    ## ones). The code where it costs a constant (a logical, an ENUM of the
+    ## levels themselves), else the text against the level's, as the joins
+    ## below match it.
+    level_test <- function(j, l) {
+        v <- D$vars[[j]]
+        if (v$kind == "logical" ||
+            (identical(D$src$types[[v$col]], "factor") && identical(levels(D$src$proto[[v$col]]), v$levels)))
+            return(sprintf("%s = %d", code(j), l))
+        sprintf("CAST(%s AS VARCHAR) = %s", key(j), DBI::dbQuoteString(con, v$levels[l]))
+    }
     ## the joined tables: per set of factors, its key columns and values
     tabs <- list()
     for (k in seq_along(st)) {
@@ -783,6 +795,22 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
             }
             next
         }
+        ## one-hot columns (one level has a value, the others zero: the
+        ## dummies of selected columns): a test of that level, whose size
+        ## does not grow with the levels, instead of a list or a joined
+        ## table of all of them per column (20 MB of SQL and 50x the time
+        ## for the dummies of 1,000 levels)
+        hot <- used[colSums(V[, used, drop = FALSE] != 0) == 1L]
+        for (j in hot) {
+            a <- which(V[, j] != 0) - 1
+            f <- paste(vapply(seq_along(Tt$S), function(i) {
+                sprintf("CAST(%s AS DOUBLE)", level_test(Tt$S[i], (a %/% Tt$strides[i]) %% Tt$L[i] + 1))
+            }, ""), collapse = " * ")
+            pieces[[j]] <- c(pieces[[j]], if (V[a + 1, j] == 1) paste0(N, f)
+                                          else sprintf("%s%s * %s", N, xtx_sql_double(V[a + 1, j]), f))
+        }
+        used <- setdiff(used, hot)
+        if (!length(used)) next
         cs <- vapply(Tt$S, code, "")
         if (!anyNA(cs) && Tt$Lt <= xtx_sql_max_inline) {
             ## (0-based combined level, as in xtx_sql_level())
