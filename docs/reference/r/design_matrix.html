@@ -3123,20 +3123,20 @@ X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-21">identical</span>(X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">model.matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 D <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            [,1]
- [1,]  2.4711441
- [2,]  0.1001814
- [3,] -3.8255778
- [4,]  4.1231436
- [5,]  0.4426625
- [6,] 10.0274711
- [7,]  8.8235486
- [8,] 12.0396548
- [9,]  2.8251633
-[10,]  1.1731881</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> ])
-<span class="calepin-syntax-scope-21">as.matrix</span>(D_new)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x f2 x:f2
-1           1  0.7355721  0    0
-2           1 -0.4499093  0    0
-3           1 -2.4127889  0    0
+ [1,] -1.2224563
+ [2,]  1.2225080
+ [3,]  3.9192386
+ [4,]  2.5540770
+ [5,] -0.9356805
+ [6,]  3.2402320
+ [7,]  4.2909065
+ [8,] -5.1651841
+ [9,]  6.0318532
+[10,]  1.4046947</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> ])
+<span class="calepin-syntax-scope-21">as.matrix</span>(D_new)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)         x f2 x:f2
+1           1 -1.111228  0    0
+2           1  0.111254  0    0
+3           1  1.459619  0    0
 attr(,"assign")
 [1] 0 1 2 3
 attr(,"contrasts")
@@ -3145,16 +3145,16 @@ attr(,"contrasts")$f
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a dense matrix, as a design</span>
 M <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(X)
 M <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            [,1]
- [1,]  2.4711441
- [2,]  0.1001814
- [3,] -3.8255778
- [4,]  4.1231436
- [5,]  0.4426625
- [6,] 10.0274711
- [7,]  8.8235486
- [8,] 12.0396548
- [9,]  2.8251633
-[10,]  1.1731881</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
+ [1,] -1.2224563
+ [2,]  1.2225080
+ [3,]  3.9192386
+ [4,]  2.5540770
+ [5,] -0.9356805
+ [6,]  3.2402320
+ [7,]  4.2909065
+ [8,] -5.1651841
+ [9,]  6.0318532
+[10,]  1.4046947</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a remote design: the rows stay in DuckDB</span>
 <span class="calepin-syntax-scope-10">if</span> (<span class="calepin-syntax-scope-21">requireNamespace</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">duckdb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">quietly</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)) {
     con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
