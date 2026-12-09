@@ -8,6 +8,7 @@
  */
 
 #include <ctype.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -861,7 +862,7 @@ static char *yprod(int nM, const char *const *M, const char *y, int hasw, int ha
     return haswy ? xtx_sql_prod(nM, M, 2, ys, 0) : xtx_sql_prod(nM, M, 1, ys, hasw);
 }
 
-xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q)
+static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad)
 {
     xtx_sqlscan *sc = NULL;
     const char **names = NULL, **exprs = NULL, *by = NULL;
@@ -878,7 +879,7 @@ xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q
     exprs = (const char **) malloc((size_t) (K + 2) * sizeof(char *));
     ye = (char **) calloc((size_t) (K > 0 ? K : 1), sizeof(char *));
     if (!live || !names || !exprs || !ye) goto fail;
-    for (t = 0; t < g->npart; t++) if (g->part[t].ncols > 0) live[nlive++] = t;
+    for (t = 0; t < g->npart; t++) if (g->part[t].ncols > 0 && !(bad && bad[t])) live[nlive++] = t;
     if (compressed && xtx_sql_cells(g, &nS0, &S0, &nby, &cby) < 0) goto fail;
     for (k = 0; k < K; k++) {
 	char nm[32];
@@ -950,6 +951,18 @@ fail:
     return NULL;
 }
 
+xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q)
+{
+    return moments_scan(g, q, NULL);
+}
+
+/* wby8: with na.pass, the parts of terms that have a missing value in some row are left out of the Gram and X'y
+   items (their columns are NA in every product). */
+xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad)
+{
+    return moments_scan(g, q, bad);
+}
+
 xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const char *w, double cap)
 {
     xtx_sqlscan *sc = NULL;
@@ -992,5 +1005,886 @@ fail:
     xtx_release(mark);
     free(by);
     xtx_sqlscan_free(sc);
+    return NULL;
+}
+
+/* ---- h7xr: predictions ---- */
+
+/* Largest table of codes or values written inline in SQL (else joined). */
+#define PRED_MAX_INLINE 65536
+
+typedef struct { int set, nlev, is_enum, ndict; const char *const *lev, *const *dict; } predvar;
+typedef struct { int set, Lt; const int *L; const double *C; const int *cols; } predpart;
+
+struct xtx_sqlpred {
+    const xtx_sql *g;
+    int select;
+    predvar *v;
+    predpart *pt;
+    int K;
+    char **expr;
+    char *joins;
+};
+
+xtx_sqlpred *xtx_sqlpred_new(const xtx_sql *g, int select)
+{
+    xtx_sqlpred *q = (xtx_sqlpred *) calloc(1, sizeof *q);
+    if (!q) return NULL;
+    q->g = g;
+    q->select = select != 0;
+    q->v = (predvar *) calloc((size_t) (g->nvar > 0 ? g->nvar : 1), sizeof(predvar));
+    q->pt = (predpart *) calloc((size_t) (g->npart > 0 ? g->npart : 1), sizeof(predpart));
+    if (!q->v || !q->pt) { xtx_sqlpred_free(q); return NULL; }
+    return q;
+}
+
+static void pred_clear(xtx_sqlpred *q)
+{
+    int k;
+    if (q->expr) for (k = 0; k < q->K; k++) free(q->expr[k]);
+    free(q->expr);
+    free(q->joins);
+    q->expr = NULL; q->joins = NULL; q->K = 0;
+}
+
+void xtx_sqlpred_free(xtx_sqlpred *q)
+{
+    if (!q) return;
+    pred_clear(q);
+    free(q->v); free(q->pt);
+    free(q);
+}
+
+int xtx_sqlpred_levels(xtx_sqlpred *q, int j, int nlev, const char *const *levels,
+		       int is_enum, int ndict, const char *const *dict)
+{
+    predvar *v;
+    if (j < 1 || j > q->g->nvar) return 0;
+    v = &q->v[j - 1];
+    v->set = 1; v->nlev = nlev; v->lev = levels; v->is_enum = is_enum != 0; v->ndict = ndict; v->dict = dict;
+    return 1;
+}
+
+int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *C, const int *cols)
+{
+    predpart *p;
+    if (t < 1 || t > q->g->npart) return 0;
+    p = &q->pt[t - 1];
+    p->set = 1; p->Lt = Lt; p->L = L; p->C = C; p->cols = cols;
+    return 1;
+}
+
+/* What the build reads and caches: the key and code of each variable, as SQL. */
+typedef struct {
+    const xtx_sqlpred *q;
+    const xtx_sql *g;
+    char **key, **code;
+    char *cstate;             /* 0: code not made, 1: made, 2: none */
+    sbuf *pred;
+    int *cnt;
+    int bad, invalid;
+} predctx;
+
+/* The key of variable j in parentheses (as the base statement computes it). */
+static const char *pred_key(predctx *c, int j)
+{
+    sbuf b;
+    if (c->key[j - 1]) return c->key[j - 1];
+    sb_init(&b);
+    sb_puts(&b, "(");
+    key_into(&b, c->g, &c->g->var[j - 1]);
+    sb_puts(&b, ")");
+    c->key[j - 1] = sb_keep(&b);
+    if (!c->key[j - 1]) c->bad = 1;
+    return c->key[j - 1];
+}
+
+typedef struct { const char *s; int i; } strpos;
+static int cmp_strpos(const void *a, const void *b)
+{
+    const strpos *x = (const strpos *) a, *y = (const strpos *) b;
+    int c = strcmp(x->s, y->s);
+    return c ? c : (x->i > y->i) - (x->i < y->i);
+}
+
+/* Do the dictionary of the ENUM column and the levels of the variable agree, value for value? */
+static int pred_same_levels(const predvar *pv)
+{
+    int i;
+    if (!pv->is_enum || !pv->dict || pv->ndict != pv->nlev) return 0;
+    for (i = 0; i < pv->nlev; i++)
+	if (strcmp(pv->dict[i], pv->lev[i]) != 0) return 0;
+    return 1;
+}
+
+/* The code of factor or logical variable j (1, 2, ... in the order of its levels) as SQL over its key, in
+   constant time: the logical as 1 or 2, an ENUM by its position in the type.  NULL where no such expression
+   exists (text): a join on the text then gives the values (a CASE over the levels, or a search of a list, costs
+   more per row than the join beyond a few levels). */
+static const char *pred_code(predctx *c, int j)
+{
+    const sqlvar *v = &c->g->var[j - 1];
+    const predvar *pv = &c->q->v[j - 1];
+    const char *ref;
+    sbuf b;
+    if (c->cstate[j - 1]) return c->cstate[j - 1] == 1 ? c->code[j - 1] : NULL;
+    c->cstate[j - 1] = 2;
+    ref = pred_key(c, j);
+    if (!ref) return NULL;
+    sb_init(&b);
+    if (v->kind == XTX_SQL_LOGICAL) {
+	if (v->coltype == XTX_SQL_COL_LOGICAL) sb_printf(&b, "(CAST(%s AS INTEGER) + 1)", ref);
+	else sb_puts(&b, ref);
+    } else if (pv->is_enum && pv->dict && pv->ndict <= PRED_MAX_INLINE) {
+	if (pred_same_levels(pv)) {
+	    sb_printf(&b, "(enum_code(%s) + 1)", ref);
+	} else {
+	    /* the position of each value of the type among the levels (NULL: none; the first, if repeated) */
+	    strpos *sorted = (strpos *) malloc((size_t) (pv->nlev > 0 ? pv->nlev : 1) * sizeof *sorted);
+	    int i;
+	    if (!sorted) { c->bad = 1; sb_free(&b); return NULL; }
+	    for (i = 0; i < pv->nlev; i++) { sorted[i].s = pv->lev[i]; sorted[i].i = i + 1; }
+	    qsort(sorted, (size_t) pv->nlev, sizeof *sorted, cmp_strpos);
+	    sb_puts(&b, "list_extract([");
+	    for (i = 0; i < pv->ndict; i++) {
+		int lo = 0, hi = pv->nlev, pos = 0;
+		while (lo < hi) {
+		    int mid = lo + (hi - lo) / 2;
+		    if (strcmp(sorted[mid].s, pv->dict[i]) < 0) lo = mid + 1; else hi = mid;
+		}
+		if (lo < pv->nlev && strcmp(sorted[lo].s, pv->dict[i]) == 0) pos = sorted[lo].i;
+		if (i) sb_puts(&b, ", ");
+		if (pos) sb_printf(&b, "%d", pos); else sb_puts(&b, "NULL");
+	    }
+	    sb_printf(&b, "], enum_code(%s) + 1)", ref);
+	    free(sorted);
+	}
+    } else {
+	return NULL;
+    }
+    c->code[j - 1] = sb_keep(&b);
+    if (!c->code[j - 1]) { c->bad = 1; return NULL; }
+    c->cstate[j - 1] = 1;
+    return c->code[j - 1];
+}
+
+/* A numeric constant, exactly (the string is parsed with correct rounding). */
+static void pred_double(sbuf *b, double x)
+{
+    if (isnan(x)) sb_puts(b, "CAST('NaN' AS DOUBLE)");
+    else if (x == INFINITY) sb_puts(b, "CAST('Infinity' AS DOUBLE)");
+    else if (x == -INFINITY) sb_puts(b, "CAST('-Infinity' AS DOUBLE)");
+    else sb_printf(b, "CAST('%.17g' AS DOUBLE)", x);
+}
+
+/* A text constant: single quotes, doubled inside. */
+static void pred_string(sbuf *b, const char *s)
+{
+    sb_add(b, "'", 1);
+    for (; *s; s++) {
+	if (*s == '\'') sb_add(b, "''", 2);
+	else sb_add(b, s, 1);
+    }
+    sb_add(b, "'", 1);
+}
+
+/* Is the row at level l (1-based) of factor (or logical) j?  NULL where j is missing; every other key is a level.
+   The code where it costs a constant, else the text against the level's, as the joins match it. */
+static int pred_level_test(predctx *c, sbuf *b, int j, int l)
+{
+    const sqlvar *v = &c->g->var[j - 1];
+    const predvar *pv = &c->q->v[j - 1];
+    if (v->kind == XTX_SQL_LOGICAL || pred_same_levels(pv)) {
+	const char *code = pred_code(c, j);
+	if (code) { sb_printf(b, "%s = %d", code, l); return 1; }
+    }
+    if (!pv->set || l < 1 || l > pv->nlev) return 0;
+    sb_printf(b, "CAST(%s AS VARCHAR) = ", pred_key(c, j));
+    pred_string(b, pv->lev[l - 1]);
+    return 1;
+}
+
+/* The numeric column of the base statement named `name`, in parentheses, as written in place. */
+static int pred_numeric(const xtx_sql *g, const char *name, sbuf *b)
+{
+    int j, u = 1, n, n2;
+    const sqlvar *v;
+    if (sscanf(name, "__xtx_v%d%n", &j, &n) != 1 || j < 1 || j > g->nvar) return 0;
+    v = &g->var[j - 1];
+    if (v->kind != XTX_SQL_NUMERIC) return 0;
+    if (name[n] == '\0') {
+	if (v->nsql != 1) return 0;
+    } else {
+	if (sscanf(name + n, "_%d%n", &u, &n2) != 1 || name[n + n2] != '\0' || v->nsql < 2 || u < 1 || u > v->nsql) return 0;
+    }
+    sb_printf(b, "(%s)", v->sql[u - 1]);
+    return 1;
+}
+
+/* The stride of factor s of a part (given, else the product of the levels before it: the first varies fastest). */
+static size_t pred_stride(const sqlpart *P, const predpart *T, int s)
+{
+    size_t r = 1;
+    int i;
+    if (P->strides) return (size_t) P->strides[s];
+    for (i = 0; i < s; i++) r *= (size_t) T->L[i];
+    return r;
+}
+
+static void pred_piece(predctx *c, int j)
+{
+    if (c->cnt[j]++) sb_puts(&c->pred[j], " + ");
+}
+
+/* The joined tables: per set of factors, its key columns and values. */
+typedef struct { int nS, Lt; const int *S, *L; int nvals, cap; double **vals; } predtab;
+
+int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
+{
+    const xtx_sql *g = q->g;
+    predctx c;
+    predtab *tabs = NULL;
+    int ntabs = 0, t, j, i, rc = 0, nv = g->nvar;
+    sbuf joins;
+    pred_clear(q);
+    memset(&c, 0, sizeof c);
+    c.q = q; c.g = g;
+    c.key = (char **) calloc((size_t) (nv + 1), sizeof(char *));
+    c.code = (char **) calloc((size_t) (nv + 1), sizeof(char *));
+    c.cstate = (char *) calloc((size_t) (nv + 1), 1);
+    c.pred = (sbuf *) calloc((size_t) (K > 0 ? K : 1), sizeof(sbuf));
+    c.cnt = (int *) calloc((size_t) (K > 0 ? K : 1), sizeof(int));
+    tabs = (predtab *) calloc((size_t) (g->npart + 1), sizeof *tabs);
+    sb_init(&joins);
+    if (!c.key || !c.code || !c.cstate || !c.pred || !c.cnt || !tabs) { rc = -1; goto done; }
+    for (j = 0; j < K; j++) sb_init(&c.pred[j]);
+
+    for (t = 0; t < g->npart && !rc; t++) {
+	const sqlpart *P = &g->part[t];
+	const predpart *T = &q->pt[t];
+	double *V = NULL;
+	int *used = NULL, *nz = NULL, *rest = NULL, nused = 0, nrest = 0;
+	size_t *nzrow = NULL;
+	size_t Lt;
+	sbuf N;
+	const char **ms = NULL;
+	sb_init(&N);
+	if (P->ncols <= 0) continue;
+	if (!T->set || T->Lt < 1) { rc = -2; break; }
+	Lt = (size_t) T->Lt;
+	/* V = C_t B_t: the values of the term at each combined level, per column of B (as the product C %*% B[cols, ]) */
+	V = (double *) calloc(Lt * (size_t) (K > 0 ? K : 1), sizeof(double));
+	used = (int *) malloc(sizeof(int) * (size_t) (K > 0 ? K : 1));
+	nz = (int *) calloc((size_t) (K > 0 ? K : 1), sizeof(int));
+	rest = (int *) malloc(sizeof(int) * (size_t) (K > 0 ? K : 1));
+	ms = (const char **) malloc(sizeof(char *) * (size_t) (P->nM + 1));
+	nzrow = (size_t *) malloc(sizeof(size_t) * Lt);
+	if (!V || !used || !nz || !rest || !ms || !nzrow) { rc = -1; goto term_done; }
+	for (i = 0; i < P->ncols; i++) {
+	    int row = T->cols[i] - 1;
+	    const double *Ci = T->C + (size_t) i * Lt;
+	    size_t a, m = 0;
+	    if (row < 0 || row >= p) { rc = -2; goto term_done; }
+	    /* (a zero of C or B adds nothing: the contrasts are mostly zeros, the selections of columns too) */
+	    for (a = 0; a < Lt; a++) if (Ci[a] != 0) nzrow[m++] = a;
+	    if (!m) continue;
+	    for (j = 0; j < K; j++) {
+		double bc = B[(size_t) row + (size_t) p * (size_t) j];
+		double *Vj = V + (size_t) j * Lt;
+		size_t k;
+		if (bc == 0) continue;
+		for (k = 0; k < m; k++) Vj[nzrow[k]] += bc * Ci[nzrow[k]];
+	    }
+	}
+	/* N_t: the product of the numeric columns, sorted by bytes, each followed by " * " */
+	for (i = 0; i < P->nM; i++) ms[i] = P->M[i];
+	qsort(ms, (size_t) P->nM, sizeof(char *), cmp_bytes);
+	for (i = 0; i < P->nM; i++) {
+	    if (!pred_numeric(g, ms[i], &N)) { rc = -2; goto term_done; }
+	    sb_puts(&N, " * ");
+	}
+	if (N.bad) { rc = -1; goto term_done; }
+	/* the columns of B this term enters: all of them for a product */
+	for (j = 0; j < K; j++) {
+	    size_t a;
+	    for (a = 0; a < Lt; a++) if (V[(size_t) j * Lt + a] != 0) nz[j]++;
+	    if (!q->select || nz[j] > 0) used[nused++] = j;
+	}
+	if (!nused) goto term_done;
+	if (T->Lt == 1) {
+	    for (i = 0; i < nused; i++) {
+		sbuf *o;
+		j = used[i];
+		o = &c.pred[j];
+		pred_piece(&c, j);
+		if (q->select && N.n > 0 && V[j] == 1) sb_add(o, N.p, N.n - 3);
+		else { if (N.n) sb_add(o, N.p, N.n); pred_double(o, V[j]); }
+	    }
+	    goto term_done;
+	}
+	/* Sparse columns (few levels have a value, the others zero: the dummies of selected columns, sum-to-zero
+	   contrasts): a test of each such level, instead of a list or a joined table of all of them per column (20 MB
+	   of SQL and 50x the time for the dummies of 1,000 levels).  Per row and column, a list or a join costs about
+	   0.03 ns per level, a test about 0.06-0.08 ns per factor tested (DuckDB 1.x, 1e6 rows): tests while they are
+	   at most half the levels. */
+	for (i = 0; i < nused; i++) {
+	    int hot;
+	    j = used[i];
+	    hot = nz[j] > 0 && (nz[j] == 1 || 2.0 * nz[j] * P->nS <= (double) T->Lt);
+	    if (hot) {
+		const double *Vj = V + (size_t) j * Lt;
+		size_t a;
+		int first = 1;
+		pred_piece(&c, j);
+		if (N.n) sb_add(&c.pred[j], N.p, N.n);
+		if (nz[j] > 1) sb_puts(&c.pred[j], "(");
+		for (a = 0; a < Lt; a++) {
+		    int s;
+		    if (Vj[a] == 0) continue;
+		    if (!first) sb_puts(&c.pred[j], " + ");
+		    first = 0;
+		    if (Vj[a] != 1) { pred_double(&c.pred[j], Vj[a]); sb_puts(&c.pred[j], " * "); }
+		    for (s = 0; s < P->nS; s++) {
+			int level = (int) ((a / pred_stride(P, T, s)) % (size_t) T->L[s]) + 1;
+			if (s) sb_puts(&c.pred[j], " * ");
+			sb_puts(&c.pred[j], "CAST(");
+			if (!pred_level_test(&c, &c.pred[j], P->S[s], level)) { rc = -2; goto term_done; }
+			sb_puts(&c.pred[j], " AS DOUBLE)");
+		    }
+		}
+		if (nz[j] > 1) sb_puts(&c.pred[j], ")");
+	    } else {
+		rest[nrest++] = j;
+	    }
+	}
+	if (!nrest) goto term_done;
+	{
+	    int all = 1;
+	    for (i = 0; i < P->nS; i++) if (!pred_code(&c, P->S[i])) all = 0;
+	    if (c.bad) { rc = -1; goto term_done; }
+	    if (all && T->Lt <= PRED_MAX_INLINE) {
+		/* (0-based combined level, as the assembly's) */
+		sbuf lev;
+		sb_init(&lev);
+		for (i = 0; i < P->nS; i++) {
+		    if (i) sb_puts(&lev, " + ");
+		    sb_printf(&lev, "(%s - 1) * %.0f", pred_code(&c, P->S[i]), (double) pred_stride(P, T, i));
+		}
+		for (i = 0; i < nrest; i++) {
+		    const double *Vj = V + (size_t) rest[i] * Lt;
+		    size_t a;
+		    sbuf *o = &c.pred[rest[i]];
+		    pred_piece(&c, rest[i]);
+		    if (N.n) sb_add(o, N.p, N.n);
+		    sb_puts(o, "list_extract([");
+		    for (a = 0; a < Lt; a++) { if (a) sb_puts(o, ", "); pred_double(o, Vj[a]); }
+		    sb_printf(o, "], %s + 1)", lev.p ? lev.p : "");
+		}
+		if (lev.bad) rc = -1;
+		sb_free(&lev);
+	    } else {
+		/* a joined table per set of the factors (the same one for the terms that share them) */
+		int ti, same = 0;
+		predtab *tb = NULL;
+		for (ti = 0; ti < ntabs && !same; ti++) {
+		    if (tabs[ti].nS != P->nS) continue;
+		    same = 1;
+		    for (i = 0; i < P->nS; i++) if (tabs[ti].S[i] != P->S[i]) same = 0;
+		    if (same) tb = &tabs[ti];
+		}
+		if (!tb) {
+		    tb = &tabs[ntabs++];
+		    tb->nS = P->nS; tb->S = P->S; tb->L = T->L; tb->Lt = T->Lt;
+		}
+		for (i = 0; i < nrest; i++) {
+		    double *col;
+		    sbuf *o = &c.pred[rest[i]];
+		    if (tb->nvals == tb->cap) {
+			int cap = tb->cap ? 2 * tb->cap : 8;
+			double **nv2 = (double **) realloc(tb->vals, (size_t) cap * sizeof(double *));
+			if (!nv2) { rc = -1; break; }
+			tb->vals = nv2; tb->cap = cap;
+		    }
+		    col = (double *) malloc(Lt * sizeof(double));
+		    if (!col) { rc = -1; break; }
+		    memcpy(col, V + (size_t) rest[i] * Lt, Lt * sizeof(double));
+		    tb->vals[tb->nvals++] = col;
+		    pred_piece(&c, rest[i]);
+		    if (N.n) sb_add(o, N.p, N.n);
+		    sb_printf(o, "xtx_p%d.v%d", (int) (tb - tabs) + 1, tb->nvals);
+		}
+	    }
+	}
+    term_done:
+	free(V); free(used); free(nz); free(rest); free((void *) ms); free(nzrow);
+	if (N.bad && !rc) rc = -1;
+	sb_free(&N);
+    }
+    if (c.bad && !rc) rc = -1;
+
+    /* the joined tables: the key of each factor is its code where SQL computes it, else its text against the level
+       (first factor varying fastest) */
+    for (t = 0; t < ntabs && !rc; t++) {
+	predtab *tb = &tabs[t];
+	size_t r, Lt = (size_t) tb->Lt;
+	sb_printf(&joins, "%sLEFT JOIN (VALUES ", t ? " " : "");
+	for (r = 0; r < Lt; r++) {
+	    size_t stride = 1;
+	    if (r) sb_puts(&joins, ", ");
+	    sb_puts(&joins, "(");
+	    for (i = 0; i < tb->nS; i++) {
+		int lv = (int) ((r / stride) % (size_t) tb->L[i]);
+		const char *cj = pred_code(&c, tb->S[i]);
+		if (i) sb_puts(&joins, ", ");
+		if (cj) sb_printf(&joins, "%d", lv + 1);
+		else if (q->v[tb->S[i] - 1].set && lv < q->v[tb->S[i] - 1].nlev) pred_string(&joins, q->v[tb->S[i] - 1].lev[lv]);
+		else { rc = -2; break; }
+		stride *= (size_t) tb->L[i];
+	    }
+	    if (rc) break;
+	    for (j = 0; j < tb->nvals; j++) { sb_puts(&joins, ", "); pred_double(&joins, tb->vals[j][r]); }
+	    sb_puts(&joins, ")");
+	}
+	if (rc) break;
+	sb_printf(&joins, ") AS xtx_p%d(", t + 1);
+	for (i = 0; i < tb->nS; i++) sb_printf(&joins, "%sk%d", i ? ", " : "", i + 1);
+	for (j = 0; j < tb->nvals; j++) sb_printf(&joins, ", v%d", j + 1);
+	sb_puts(&joins, ") ON ");
+	for (i = 0; i < tb->nS; i++) {
+	    const char *cj = pred_code(&c, tb->S[i]);
+	    if (i) sb_puts(&joins, " AND ");
+	    if (cj) sb_printf(&joins, "%s = xtx_p%d.k%d", cj, t + 1, i + 1);
+	    else sb_printf(&joins, "CAST(%s AS VARCHAR) = xtx_p%d.k%d", pred_key(&c, tb->S[i]), t + 1, i + 1);
+	}
+    }
+    if ((c.bad || joins.bad) && !rc) rc = -1;
+
+    if (!rc) {
+	q->expr = (char **) calloc((size_t) (K > 0 ? K : 1), sizeof(char *));
+	if (!q->expr) { rc = -1; goto done; }
+	q->K = K;
+	for (j = 0; j < K; j++) {
+	    if (c.cnt[j]) { q->expr[j] = sb_keep(&c.pred[j]); }
+	    else q->expr[j] = dupstr("CAST(0 AS DOUBLE)");
+	    if (!q->expr[j]) { rc = -1; break; }
+	}
+	if (!rc) {
+	    sbuf all;
+	    sb_init(&all);
+	    if (joins.n) { sb_puts(&all, " "); sb_add(&all, joins.p, joins.n); }
+	    q->joins = sb_keep(&all);
+	    if (!q->joins) rc = -1;
+	}
+	if (rc) pred_clear(q);
+    }
+done:
+    if (c.pred) for (j = 0; j < K; j++) sb_free(&c.pred[j]);
+    for (t = 0; t < ntabs; t++) {
+	for (i = 0; i < tabs[t].nvals; i++) free(tabs[t].vals[i]);
+	free(tabs[t].vals);
+    }
+    free(tabs);
+    if (c.key) for (j = 0; j < nv; j++) free(c.key[j]);
+    if (c.code) for (j = 0; j < nv; j++) free(c.code[j]);
+    free(c.key); free(c.code); free(c.cstate); free(c.pred); free(c.cnt);
+    sb_free(&joins);
+    return rc;
+}
+
+const char *xtx_sqlpred_expr(const xtx_sqlpred *q, int k) { return k >= 0 && k < q->K ? q->expr[k] : NULL; }
+const char *xtx_sqlpred_joins(const xtx_sqlpred *q) { return q->joins ? q->joins : ""; }
+
+/* ---- wby8: na.pass, DISTINCT/count queries, the compression estimate ---- */
+
+/* The text of a vector of strings joined by `sep`, each wrapped in parentheses if `paren`. */
+static void join_into(sbuf *b, int n, const char *const *x, const char *sep, int paren)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+	if (i) sb_puts(b, sep);
+	if (paren) sb_printf(b, "(%s)", x[i]); else sb_puts(b, x[i]);
+    }
+}
+
+/* "s.<quoted col>" for each of the columns, joined by ", ". */
+static void scols_into(sbuf *b, const xtx_sql_kw *kw, int n, const char *const *cols)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+	if (i) sb_puts(b, ", ");
+	sb_puts(b, "s.");
+	quote_into(b, kw, cols[i]);
+    }
+}
+
+char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, const char *const *sql,
+		     int nin, const char *const *inputs, const int *isdbl)
+{
+    sbuf b;
+    char **cond = NULL;
+    int n = 0, m, i, k, ok = 1;
+    sb_init(&b);
+    /* the conditions of the variable, each once, in order: its column, each of its numeric expressions, or each
+       input column of a variable the host evaluates */
+    m = kind == XTX_SQL_FACTOR || kind == XTX_SQL_LOGICAL ? 1 : kind == XTX_SQL_NUMERIC ? nsql : nin;
+    cond = (char **) calloc((size_t) (m > 0 ? m : 1), sizeof(char *));
+    if (!cond) return NULL;
+    for (i = 0; i < m && ok; i++) {
+	sbuf c;
+	char *s;
+	sb_init(&c);
+	if (kind == XTX_SQL_NUMERIC) {
+	    sb_printf(&c, "(%s) IS NOT NULL AND NOT isnan(%s)", sql[i], sql[i]);
+	} else {
+	    const char *name = kind == XTX_SQL_FACTOR || kind == XTX_SQL_LOGICAL ? col : inputs[i];
+	    int dbl = kind != XTX_SQL_FACTOR && kind != XTX_SQL_LOGICAL && isdbl && isdbl[i];
+	    sb_puts(&c, "s.");
+	    quote_into(&c, kw, name);
+	    sb_puts(&c, " IS NOT NULL");
+	    if (dbl) {
+		sb_puts(&c, " AND NOT isnan(s.");
+		quote_into(&c, kw, name);
+		sb_puts(&c, ")");
+	    }
+	}
+	if (c.bad) { sb_free(&c); ok = 0; break; }
+	s = sb_keep(&c);
+	if (!s) { ok = 0; break; }
+	for (k = 0; k < n && strcmp(cond[k], s) != 0; k++) ;
+	if (k < n) free(s); else cond[n++] = s;
+    }
+    if (!ok) b.bad = 1;
+    else if (!n) sb_puts(&b, "TRUE");
+    else join_into(&b, n, (const char *const *) cond, " AND ", 1);
+    for (i = 0; i < n; i++) free(cond[i]);
+    free(cond);
+    return sb_take(&b);
+}
+
+char *xtx_sql_all_ok(int n, const char *const *conds)
+{
+    sbuf b;
+    sb_init(&b);
+    if (n <= 0) sb_puts(&b, "TRUE"); else join_into(&b, n, conds, " AND ", 1);
+    return sb_take(&b);
+}
+
+char *xtx_sql_filter_ok(int n, const char *const *conds)
+{
+    sbuf b;
+    int i, k, m = 0;
+    const char **u = (const char **) malloc((size_t) (n > 0 ? n : 1) * sizeof(char *));
+    sb_init(&b);
+    if (!u) return NULL;
+    /* each condition once, in order, those that are TRUE dropped */
+    for (i = 0; i < n; i++) {
+	if (strcmp(conds[i], "TRUE") == 0) continue;
+	for (k = 0; k < m && strcmp(u[k], conds[i]) != 0; k++) ;
+	if (k == m) u[m++] = conds[i];
+    }
+    if (!m) sb_puts(&b, "TRUE"); else join_into(&b, m, u, " AND ", 1);
+    free(u);
+    return sb_take(&b);
+}
+
+char *xtx_sql_na_flag(const char *cond)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "CASE WHEN COALESCE(%s, FALSE) THEN 0 ELSE 1 END", cond);
+    return sb_take(&b);
+}
+
+char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds)
+{
+    sbuf b;
+    int k;
+    sb_init(&b);
+    sb_puts(&b, "SELECT ");
+    for (k = 0; k < nt; k++) {
+	char *f = xtx_sql_na_flag(conds[k]);
+	if (!f) { sb_free(&b); return NULL; }
+	if (k) sb_puts(&b, ", ");
+	sb_printf(&b, "SUM(%s) AS __xtx_bad%d", f, k + 1);
+    }
+    sb_printf(&b, " FROM (%s) AS s", select);
+    return sb_take(&b);
+}
+
+char *xtx_sql_count(const char *select, const char *filter)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "SELECT COUNT(*) AS n FROM (%s) AS s", select);
+    if (filter) sb_printf(&b, " WHERE %s", filter);
+    return sb_take(&b);
+}
+
+char *xtx_sql_count_missing(const char *select, const char *expr)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "SELECT COUNT(*) AS n FROM (%s) AS s WHERE (%s) IS NULL OR isnan(%s)", select, expr, expr);
+    return sb_take(&b);
+}
+
+char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
+		       int ncols, const char *const *cols, const char *alias)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT DISTINCT ");
+    scols_into(&b, kw, ncols, cols);
+    if (alias) sb_printf(&b, " AS %s", alias);
+    sb_printf(&b, " FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
+}
+
+static void tuple_into(sbuf *b, int nf, const char *const *fields)
+{
+    int j;
+    sb_puts(b, "hex(create_sort_key(");
+    for (j = 0; j < nf; j++) { if (j) sb_puts(b, ", "); sb_printf(b, "%s, 'ASC NULLS LAST'", fields[j]); }
+    sb_puts(b, "))");
+}
+
+char *xtx_sql_tuple(int nf, const char *const *fields)
+{
+    sbuf b;
+    sb_init(&b);
+    tuple_into(&b, nf, fields);
+    return sb_take(&b);
+}
+
+char *xtx_sql_levels(const char *select, const char *filter, int nf, const char *const *fields, int raw)
+{
+    sbuf b;
+    int j, composite = raw && nf > 1;
+    sb_init(&b);
+    sb_puts(&b, raw ? "SELECT " : "SELECT DISTINCT ");
+    for (j = 0; j < nf; j++) { if (j) sb_puts(&b, ", "); sb_printf(&b, "%s AS k%d", fields[j], j + 1); }
+    if (composite) {
+	/* a lossless scalar key for GROUPING SETS and joins on a tuple */
+	sb_puts(&b, ", ");
+	tuple_into(&b, nf, fields);
+	sb_puts(&b, " AS tuple");
+    }
+    if (raw) sb_puts(&b, ", COUNT(*) AS n");
+    /* (a trailing space without GROUP BY, as the statement was always written) */
+    sb_printf(&b, " FROM ( %s ) AS s WHERE %s %s", select, filter, raw ? "GROUP BY ALL" : "");
+    return sb_take(&b);
+}
+
+char *xtx_sql_est_sample(const xtx_sql_kw *kw, const char *select, const char *base_table, double n,
+			 int ndbl, const char *const *dbl, const char *filter)
+{
+    sbuf b;
+    int j;
+    sb_init(&b);
+    sb_puts(&b, "SELECT COUNT(*) AS n, ");
+    for (j = 0; j < ndbl; j++) {
+	if (j) sb_puts(&b, ", ");
+	sb_puts(&b, "approx_count_distinct(s.");
+	quote_into(&b, kw, dbl[j]);
+	sb_printf(&b, ") AS d%d", j + 1);
+    }
+    if (base_table) sb_printf(&b, " FROM %s AS s ", base_table);
+    else sb_printf(&b, " FROM (%s) AS s ", select);
+    sb_puts(&b, n > 1e6 ? "TABLESAMPLE 0.1% (system)" : "TABLESAMPLE 10000 ROWS");
+    sb_printf(&b, " WHERE %s", filter);
+    return sb_take(&b);
+}
+
+char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char *filter,
+			   int nkeys, const char *const *keys, int ngroup, const char *const *group)
+{
+    sbuf b;
+    int j;
+    sb_init(&b);
+    sb_puts(&b, "SELECT COUNT(*) AS n, approx_count_distinct(hash(");
+    scols_into(&b, kw, nkeys, keys);
+    for (j = 0; j < ngroup; j++) { if (nkeys + j) sb_puts(&b, ", "); sb_printf(&b, "(%s)", group[j]); }
+    sb_printf(&b, ")) AS est FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
+}
+
+/* ---- y0cf: column sums with group totals and missing-value terms; compressed patterns ---- */
+
+/* The same add, for an aggregate expression (no SUM around it). */
+#define ADDAGG(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, 0, role, a, b)) goto fail; } while (0)
+
+xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q)
+{
+    xtx_sqlscan *sc = NULL;
+    const char **names = NULL, **exprs = NULL, **by = NULL;
+    const char *const *cby = NULL;
+    char **tn = NULL, **bn = NULL, **be = NULL;
+    int *asis = NULL;
+    int hasw = q->w != NULL, grouped = q->group != NULL, compressed = q->cap >= 0;
+    int nS0 = 0, nc = 0, nby, nx = 0, nb = grouped ? q->nbad : 0, i, k;
+    const int *S0 = NULL;
+    void *mark = xtx_mark();
+    int ncap = 2 + q->ntotals + nb;
+    names = (const char **) calloc((size_t) ncap, sizeof(char *));
+    exprs = (const char **) calloc((size_t) ncap, sizeof(char *));
+    asis = (int *) calloc((size_t) ncap, sizeof(int));
+    tn = (char **) calloc((size_t) (q->ntotals > 0 ? q->ntotals : 1), sizeof(char *));
+    bn = (char **) calloc((size_t) (nb > 0 ? nb : 1), sizeof(char *));
+    be = (char **) calloc((size_t) (nb > 0 ? nb : 1), sizeof(char *));
+    if (!names || !exprs || !asis || !tn || !bn || !be) goto fail;
+    if (compressed && xtx_sql_cells(g, &nS0, &S0, &nc, &cby) < 0) goto fail;
+    if (grouped) { names[nx] = "__xtx_g"; exprs[nx] = q->group; asis[nx++] = 1; }
+    if (hasw) { names[nx] = "__xtx_w"; exprs[nx] = q->w; asis[nx++] = 0; }
+    for (i = 0; i < q->ntotals; i++) {
+	char nm[48];
+	snprintf(nm, sizeof nm, "__xtx_total%d", i + 1);
+	if (!(tn[i] = dupstr(nm))) goto fail;
+	names[nx] = tn[i]; exprs[nx++] = q->totals[i];
+    }
+    for (i = 0; i < nb; i++) {
+	char nm[48];
+	sbuf b;
+	snprintf(nm, sizeof nm, "__xtx_bad%d", q->bad[i]);
+	if (!(bn[i] = dupstr(nm))) goto fail;
+	sb_init(&b);
+	sb_printf(&b, "CASE WHEN COALESCE(%s, FALSE) THEN 0 ELSE 1 END", q->bad_ok[i]);
+	if (!(be[i] = sb_keep(&b))) goto fail;
+	names[nx] = bn[i]; exprs[nx++] = be[i];
+    }
+    nby = nc + (grouped ? 1 : 0);
+    by = (const char **) malloc((size_t) (nby > 0 ? nby : 1) * sizeof(char *));
+    if (!by) goto fail;
+    if (grouped) by[0] = "__xtx_g";
+    for (k = 0; k < nc; k++) by[(grouped ? 1 : 0) + k] = cby[k];
+    {
+	char *base = xtx_sql_base(g, nx, names, exprs, asis);
+	if (!base) goto fail;
+	sc = scan_for(g, base, nby, (const char *const *) by, compressed ? q->cap : -1.0);
+	if (!sc) goto fail;
+    }
+    for (i = 0; i < q->ntotals; i++) ADD(nS0, S0, tn[i], XTX_SQL_ROLE_TOTAL, i + 1, 0);
+    for (i = 0; i < q->ntotals; i++) {
+	char buf[96];
+	snprintf(buf, sizeof buf, "CASE WHEN %s IS NULL THEN 1 ELSE 0 END", tn[i]);
+	ADD(nS0, S0, buf, XTX_SQL_ROLE_TOTALNULL, i + 1, 0);
+    }
+    ADD(nS0, S0, "1", XTX_SQL_ROLE_N, 0, 0);
+    if (hasw) ADD(nS0, S0, xtx_sql_missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
+    for (i = 0; i < nb; i++) ADD(nS0, S0, bn[i], XTX_SQL_ROLE_BAD, q->bad[i], 0);
+    if (!compressed) {
+	int t;
+	for (t = 0; t < g->npart; t++) {
+	    const sqlpart *p = &g->part[t];
+	    if (p->ncols > 0 && (!q->use || q->use[t]))
+		ADD(p->nS, p->S, xtx_sql_prod(p->nM, (const char *const *) p->M, 0, NULL, hasw), XTX_SQL_ROLE_TERM, t + 1, 0);
+	}
+    } else {
+	/* (compressed: the cells' sums of the weights) */
+	ADD(nS0, S0, xtx_sql_prod(0, NULL, 0, NULL, hasw), XTX_SQL_ROLE_TERM, 0, 0);
+    }
+    xtx_release(mark);
+    free(names); free(exprs); free(asis); free(by);
+    free_strs(tn, q->ntotals); free_strs(bn, nb); free_strs(be, nb);
+    return sc;
+fail:
+    xtx_release(mark);
+    free(names); free(exprs); free(asis); free(by);
+    free_strs(tn, q->ntotals); free_strs(bn, nb); free_strs(be, nb);
+    xtx_sqlscan_free(sc);
+    return NULL;
+}
+
+xtx_sqlscan *xtx_sql_patterns_scan(const xtx_sql *g, const char *z, const char *w, int nkeys,
+				   const char *const *keys, double cap)
+{
+    xtx_sqlscan *sc = NULL;
+    const char **names = NULL, **exprs = NULL, **by = NULL;
+    const char *const *cby = NULL;
+    char **gn = NULL;
+    int *asis = NULL;
+    int hasw = w != NULL, compressed = cap >= 0, nS0 = 0, nc = 0, nx = 0, i, k;
+    const int *S0 = NULL;
+    void *mark = xtx_mark();
+    int ncap = 2 + nkeys;
+    names = (const char **) calloc((size_t) ncap, sizeof(char *));
+    exprs = (const char **) calloc((size_t) ncap, sizeof(char *));
+    asis = (int *) calloc((size_t) ncap, sizeof(int));
+    gn = (char **) calloc((size_t) (nkeys > 0 ? nkeys : 1), sizeof(char *));
+    if (!names || !exprs || !asis || !gn) goto fail;
+    if (compressed && xtx_sql_cells(g, &nS0, &S0, &nc, &cby) < 0) goto fail;
+    names[nx] = "__xtx_y1"; exprs[nx++] = z;
+    if (hasw) { names[nx] = "__xtx_w"; exprs[nx++] = w; }
+    for (i = 0; i < nkeys; i++) {
+	char nm[48];
+	snprintf(nm, sizeof nm, "__xtx_g%d", i + 1);
+	if (!(gn[i] = dupstr(nm))) goto fail;
+	names[nx] = gn[i]; exprs[nx] = keys[i]; asis[nx++] = 1;
+    }
+    by = (const char **) malloc((size_t) (nc + nkeys > 0 ? nc + nkeys : 1) * sizeof(char *));
+    if (!by) goto fail;
+    for (k = 0; k < nc; k++) by[k] = cby[k];
+    for (i = 0; i < nkeys; i++) by[nc + i] = gn[i];
+    {
+	char *base = xtx_sql_base(g, nx, names, exprs, asis);
+	if (!base) goto fail;
+	sc = scan_for(g, base, nc + nkeys, (const char *const *) by, compressed ? cap : -1.0);
+	if (!sc) goto fail;
+    }
+    ADD(nS0, S0, "1", XTX_SQL_ROLE_PAT_N, 0, 0);
+    ADD(nS0, S0, hasw ? "CAST(1 AS DOUBLE) * __xtx_w" : "CAST(1 AS DOUBLE)", XTX_SQL_ROLE_PAT_SW, 0, 0);
+    ADD(nS0, S0, hasw ? "__xtx_y1 * __xtx_w" : "__xtx_y1", XTX_SQL_ROLE_PAT_SY, 0, 0);
+    if (!hasw) ADDAGG(nS0, S0, "var_pop(__xtx_y1) * COUNT(*)", XTX_SQL_ROLE_PAT_WITHIN, 0, 0);
+    xtx_release(mark);
+    free(names); free(exprs); free(asis); free(by); free_strs(gn, nkeys);
+    return sc;
+fail:
+    xtx_release(mark);
+    free(names); free(exprs); free(asis); free(by); free_strs(gn, nkeys);
+    xtx_sqlscan_free(sc);
+    return NULL;
+}
+
+char *xtx_sql_patterns_pass(const xtx_sql *g, const char *base, int nkeys)
+{
+    sbuf b;
+    int nS = 0, nc = 0, i, n = 0;
+    const int *S = NULL;
+    const char *const *cby = NULL;
+    char **kc = NULL;
+    sb_init(&b);
+    if (xtx_sql_cells(g, &nS, &S, &nc, &cby) < 0) return NULL;
+    kc = (char **) calloc((size_t) (nS + nc + nkeys + 1), sizeof(char *));
+    if (!kc) return NULL;
+    for (i = 0; i < nS; i++) {
+	char nm[48];
+	snprintf(nm, sizeof nm, "__xtx_c%d", S[i]);
+	if (!(kc[n++] = dupstr(nm))) goto fail;
+    }
+    for (i = 0; i < nc; i++) if (!(kc[n++] = dupstr(cby[i]))) goto fail;
+    for (i = 0; i < nkeys; i++) {
+	char nm[48];
+	snprintf(nm, sizeof nm, "__xtx_g%d", i + 1);
+	if (!(kc[n++] = dupstr(nm))) goto fail;
+    }
+    sb_printf(&b, "WITH b AS (%s), p AS (SELECT ", base);
+    for (i = 0; i < n; i++) { quote_into(&b, g->kw, kc[i]); sb_puts(&b, ", "); }
+    sb_puts(&b, "SUM(__xtx_w * __xtx_y1) / SUM(__xtx_w) AS __xtx_m FROM b");
+    if (n) sb_puts(&b, " GROUP BY ALL");
+    sb_puts(&b, ") SELECT ");
+    for (i = 0; i < n; i++) { sb_puts(&b, "b."); quote_into(&b, g->kw, kc[i]); sb_puts(&b, ", "); }
+    sb_puts(&b, "SUM(b.__xtx_w * pow(b.__xtx_y1 - p.__xtx_m, 2)) AS __xtx_within FROM b JOIN p ON ");
+    if (!n) sb_puts(&b, "TRUE");
+    for (i = 0; i < n; i++) {
+	if (i) sb_puts(&b, " AND ");
+	sb_puts(&b, "b."); quote_into(&b, g->kw, kc[i]);
+	sb_puts(&b, " IS NOT DISTINCT FROM p."); quote_into(&b, g->kw, kc[i]);
+    }
+    sb_puts(&b, " WHERE b.__xtx_w <> 0");
+    if (n) sb_puts(&b, " GROUP BY ALL");
+    free_strs(kc, n);
+    return sb_take(&b);
+fail:
+    free_strs(kc, n);
+    sb_free(&b);
     return NULL;
 }

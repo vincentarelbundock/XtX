@@ -656,6 +656,31 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
+/* ---- y0cf: the design of compressed cells and their column sums ---- */
+/* A part of a term for the cells of a compressed scan: the design columns it
+   fills (col, 0-based, ncol of them), its factors' codes (code[i], per cell,
+   1-based, with `strides`) and numeric columns (M[i], per cell, multiplied
+   in the order given), and its contrast matrix C (L x ncol, column-major).
+   The row of a cell is C[level] times the numeric columns, level =
+   sum (code - 1) * stride; a level outside 0 .. L - 1 makes the row `na`. */
+typedef struct {
+    int ncol;
+    const int *col;
+    int nS;
+    const int *const *code;
+    const double *strides;
+    int nM;
+    const double *const *M;
+    int L;
+    const double *C;
+} xtx_cellpart;
+/* X (G x p, column-major) = the design of G cells: the parts add into their columns. */
+void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double na, double *X);
+/* The column sums of w X, X (G x p) with the weights w of the cells (NULL: 1): with
+   ng == 0, the sums over all cells in long double, as colSums(); else the
+   sums within the ng groups (grp[i], 0-based, of cell i), in double in the
+   order of the cells, as rowsum(); out is p, or ng x p. */
+void xtx_core_cell_colsums(int G, int p, const double *X, const double *w, int ng, const int *grp, double *out);
 /* end 3x7y */
 
 /* begin m6nd */
@@ -790,6 +815,111 @@ void xtx_sqlscan_role(const xtx_sqlscan *sc, int id, int *role, int *a, int *b);
 /* For a compressed request: the factors S and numeric columns `by` that
    make the cells (those of the parts that have columns). */
 int xtx_sql_cells(const xtx_sql *g, int *nS, const int **S, int *nby, const char *const **by);
+/* h7xr: predictions of a remote design (X B as SQL) */
+/* The expression of each column of X B over the base statement, and the joins
+   they read: each term adds N_t times the row of C_t B_t of the row's
+   combined level, read off a list of values, tested level by level for
+   sparse columns, or joined from a VALUES table on the keys (text factors).
+   With `select` (B selects columns of the design) its zeros are not
+   coefficients, so a column is the expression of its own term alone.  The
+   description `g` (variables, parts) is borrowed and must outlive the
+   object; the arrays given to the setters and to build() are borrowed until
+   build() returns. */
+typedef struct xtx_sqlpred xtx_sqlpred;
+xtx_sqlpred *xtx_sqlpred_new(const xtx_sql *g, int select);
+void xtx_sqlpred_free(xtx_sqlpred *q);
+/* Factor or logical variable j: its levels (text, in the order of the codes),
+   and for a column of ENUM type (`is_enum`) the type's values `dict` (NULL:
+   not known), whose position gives the code in constant time.  Returns 0 on
+   failure. */
+int xtx_sqlpred_levels(xtx_sqlpred *q, int j, int nlev, const char *const *levels,
+		       int is_enum, int ndict, const char *const *dict);
+/* Part t (as added to the description) of Lt combined levels, L the number of
+   levels of each of its factors (first varying fastest), C its contrasts
+   (Lt x ncols, column-major) and cols the rows of B (1-based) of its ncols
+   design columns.  A part without columns needs no call.  Returns 0 on
+   failure. */
+int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *C, const int *cols);
+/* Build for B (p x K, column-major).  Returns 0, -1 when memory runs out, or
+   -2 when the description is incomplete (levels or a part's contrasts
+   missing, a numeric column the variables do not have). */
+int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B);
+/* Expression k (0-based) and the joins (" LEFT JOIN ... ", or "") of the last build. */
+const char *xtx_sqlpred_expr(const xtx_sqlpred *q, int k);
+const char *xtx_sqlpred_joins(const xtx_sqlpred *q);
+
+
+/* wby8: na.pass, DISTINCT/count queries and the compression estimate.  Every statement is the text the R engine
+   sent before; `select` is the source SELECT and `filter` the row filter (SQL strings of the host).  Column names
+   are raw (quoted here by `kw`, NULL: the compiled-in list). */
+/* Condition "variable present (not NULL, not NaN) in a row" as SQL over the source `s`: for a factor or logical
+   variable its column `col`; for a numeric one its `nsql` expressions `sql`; for one the host evaluates (any other kind),
+   each of its `nin` input columns once (isdbl[i] != 0: a DOUBLE column, also tested for NaN), "TRUE" if none. */
+char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, const char *const *sql,
+		     int nin, const char *const *inputs, const int *isdbl);
+/* The conditions joined, each in parentheses, by AND ("TRUE" when none): all of a term's variables present. */
+char *xtx_sql_all_ok(int n, const char *const *conds);
+/* The filter of na.omit: the conditions that are not "TRUE", each once, joined as above ("TRUE" when none). */
+char *xtx_sql_filter_ok(int n, const char *const *conds);
+/* 0 where `cond` is true (a variable's condition), 1 where it is false or NULL. */
+char *xtx_sql_na_flag(const char *cond);
+/* Which terms have a missing value in a row used: SUM(flag) AS __xtx_bad<k> for each term's condition (k from 1). */
+char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
+/* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
+char *xtx_sql_count(const char *select, const char *filter);
+char *xtx_sql_count_missing(const char *select, const char *expr);
+/* The distinct values of columns of the rows used (`alias`, for one column: AS alias; NULL: none). */
+char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
+		       int ncols, const char *const *cols, const char *alias);
+/* The scalar key of several key expressions (the `tuple` column of xtx_sql_levels() with raw), as SQL. */
+char *xtx_sql_tuple(int nf, const char *const *fields);
+/* The levels of a grouping key given as SQL expressions `fields` (columns k1, k2, ...): their distinct values, or
+   with `raw` their combinations with the row counts (n) and, for several, a scalar key `tuple`. */
+char *xtx_sql_levels(const char *select, const char *filter, int nf, const char *const *fields, int raw);
+/* The estimate of compressed products: the trial on a sample (n: rows, to choose the sample; `base_table`: the
+   table to sample, NULL: select) of the DOUBLE key columns `dbl`, and the number of patterns over the rows used of
+   the key columns `keys` and the SQL expressions `group`. */
+char *xtx_sql_est_sample(const xtx_sql_kw *kw, const char *select, const char *base_table, double n,
+			 int ndbl, const char *const *dbl, const char *filter);
+char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char *filter,
+			   int nkeys, const char *const *keys, int ngroup, const char *const *group);
+/* The scan of a moments request with na.pass: bad[t] != 0 leaves part t (0-based) out of the Gram and X'y items. */
+xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad);
+/* ---- y0cf: column sums with group totals and missing-value terms; compressed
+   patterns ---- */
+enum { XTX_SQL_ROLE_TOTAL = 20,   /* group total j (a = j, from 1): its sum */
+       XTX_SQL_ROLE_TOTALNULL,    /* a = j: rows where total j is NULL (sum) */
+       XTX_SQL_ROLE_BAD,          /* a = term k (from 1): rows where its factors are all present (sum) */
+       XTX_SQL_ROLE_PAT_N,        /* patterns: rows per cell */
+       XTX_SQL_ROLE_PAT_SW,       /* sum of the weights per cell */
+       XTX_SQL_ROLE_PAT_SY,       /* sum of the weighted response z per cell */
+       XTX_SQL_ROLE_PAT_WITHIN }; /* unweighted: sum of squares of z around the cell's mean */
+typedef struct {
+    const char *group, *w;    /* SQL over the source; NULL: none */
+    int ntotals;              /* SQL expressions summed within the groups (named __xtx_total<j>) */
+    const char *const *totals;
+    int nbad;                 /* terms with missing values (with a group): `bad_ok[i]` is the SQL that
+                                 is true where all of term bad[i] (from 1) is present */
+    const int *bad;
+    const char *const *bad_ok;
+    const int *use;           /* per part (parts 1, 2, ...): nonzero to sum it, 0 to leave it out of a
+                                 scan with no group; NULL: all (a part with no columns never is) */
+    double cap;               /* compressed: cap on the cells (< 0: not) */
+} xtx_sql_colsums_req;
+/* The scan of xtx_sql_colsums_scan(), in the order of the client of R: the
+   totals (role TOTAL, then TOTALNULL, for each), the rows, missing weights,
+   the term indicators (BAD), then the sums of the parts (TERM). */
+xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q);
+/* Compressed least squares of the cells (z: the response, w: weights, both
+   SQL over the source; nkeys expressions `keys` that add to the cells as
+   columns __xtx_g<i>): items PAT_N, PAT_SW, PAT_SY and, with no weights,
+   PAT_WITHIN.  cap < 0: not compressed. */
+xtx_sqlscan *xtx_sql_patterns_scan(const xtx_sql *g, const char *z, const char *w, int nkeys,
+				   const char *const *keys, double cap);
+/* With weights, the second pass around the weighted means of the cells of
+   that scan (`base`: its base statement): per cell the sum of w (z - mean)^2
+   as __xtx_within, after the cell's key columns. */
+char *xtx_sql_patterns_pass(const xtx_sql *g, const char *base, int nkeys);
 /* end m6nd */
 
 /* begin c190 */

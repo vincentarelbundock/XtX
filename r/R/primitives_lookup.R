@@ -204,20 +204,12 @@ xtx_c_dense_codes <- function(key, raw = FALSE) {
     ## (the levels are read now)
     sql <- unclass(key)$sql
     frame <- xtx_frame_ready(unclass(key)$frame, sql)
-    fields <- sprintf("%s AS k%d", sql, seq_along(sql))
     composite <- raw && length(sql) > 1L
-    if (composite) {
-        ## A lossless scalar key for GROUPING SETS and joins on a tuple.
-        ## Keep the original columns for R's level order and fixef labels.
-        parts <- paste(sprintf("%s, 'ASC NULLS LAST'", sql), collapse = ", ")
-        tuple <- sprintf("hex(create_sort_key(%s))", parts)
-        fields <- c(fields, sprintf("%s AS tuple", tuple))
-    }
-    select <- if (raw) "SELECT" else "SELECT DISTINCT"
-    if (raw) fields <- c(fields, "COUNT(*) AS n")
-    lv <- xtx_query(frame, paste(select, paste(fields, collapse = ", "), "FROM (",
-                                frame$src$select, ") AS s WHERE", frame$filter,
-                                if (raw) "GROUP BY ALL" else ""))
+    if (composite) tuple <- xtx_sql_text(frame, "tuple", as.character(sql))
+    ## (a composite key also gets a lossless scalar key for GROUPING SETS
+    ## and joins on a tuple; the original columns stay for R's level order
+    ## and fixef labels)
+    lv <- xtx_query(frame, xtx_sql_levels_query(frame, frame$src$select, frame$filter, sql, raw))
     counts <- lv$n
     tuple_values <- lv$tuple
     lv$n <- lv$tuple <- NULL

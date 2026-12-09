@@ -80,6 +80,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_remote_gsum", (DL_FUNC) &xtx_remote_gsum, 6},
     {"xtx_remote_na", (DL_FUNC) &xtx_remote_na, 8},
     {"xtx_remote_na_gsum", (DL_FUNC) &xtx_remote_na_gsum, 4},
+    {"xtx_remote_cell_design", (DL_FUNC) &xtx_remote_cell_design, 3},
+    {"xtx_remote_cell_colsums", (DL_FUNC) &xtx_remote_cell_colsums, 4},
     /* m6nd */
     {"xtx_c_sql_kw", (DL_FUNC) &xtx_c_sql_kw, 1},
     {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 2},
@@ -90,6 +92,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 5},
     {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 8},
     {"xtx_c_sql_request", (DL_FUNC) &xtx_c_sql_request, 4},
+    {"xtx_c_sql_predict", (DL_FUNC) &xtx_c_sql_predict, 10},
+
+
+    {"xtx_c_sql_text", (DL_FUNC) &xtx_c_sql_text, 3},
+    {"xtx_c_sql_colsums_ex", (DL_FUNC) &xtx_c_sql_colsums_ex, 3},
+    {"xtx_c_sql_patterns", (DL_FUNC) &xtx_c_sql_patterns, 6},
+    {"xtx_c_sql_patterns_pass", (DL_FUNC) &xtx_c_sql_patterns_pass, 4},
     {NULL, NULL, 0}
 };
 

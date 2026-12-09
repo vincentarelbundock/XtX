@@ -543,3 +543,44 @@ void xtx_core_remote_na_gsum(int G, int p, const int *nacol, int nna, const int 
 	    if (!gna || gna[g]) out[g + (xtx_len) G * j] = na;
     }
 }
+
+/* ---- y0cf: the design of compressed cells and their column sums ---- */
+
+void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double na, double *X)
+{
+    for (xtx_len e = 0; e < (xtx_len) G * p; e++) X[e] = 0.0;
+    for (int t = 0; t < np; t++) {
+	const xtx_cellpart *q = &part[t];
+	for (int i = 0; i < G; i++) {
+	    /* the level as a double, as the host computes it, then its row of C */
+	    double lev = 0.0;
+	    for (int s = 0; s < q->nS; s++) lev = lev + ((double) q->code[s][i] - 1) * q->strides[s];
+	    int ok = lev >= 0 && lev < q->L;
+	    for (int s = 0; s < q->nS && ok; s++) ok = q->code[s][i] != INT_MIN;
+	    for (int j = 0; j < q->ncol; j++) {
+		double v = ok ? q->C[(xtx_len) (long) lev + (xtx_len) q->L * j] : na;
+		for (int m = 0; m < q->nM; m++) v = q->M[m][i] * v;
+		xtx_len at = i + (xtx_len) G * q->col[j];
+		X[at] = X[at] + v;
+	    }
+	}
+    }
+}
+
+void xtx_core_cell_colsums(int G, int p, const double *X, const double *w, int ng, const int *grp, double *out)
+{
+    if (ng <= 0) {
+	for (int j = 0; j < p; j++) {
+	    long double s = 0.0;
+	    for (int i = 0; i < G; i++) s += w ? w[i] * X[i + (xtx_len) G * j] : X[i + (xtx_len) G * j];
+	    out[j] = (double) s;
+	}
+	return;
+    }
+    for (xtx_len e = 0; e < (xtx_len) ng * p; e++) out[e] = 0.0;
+    for (int j = 0; j < p; j++)
+	for (int i = 0; i < G; i++) {
+	    double v = w ? w[i] * X[i + (xtx_len) G * j] : X[i + (xtx_len) G * j];
+	    out[grp[i] + (xtx_len) ng * j] += v;
+	}
+}

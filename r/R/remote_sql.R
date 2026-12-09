@@ -285,29 +285,6 @@ xtx_sql_decode <- function(D, res) {
     res
 }
 
-## Largest table of codes or values written inline in SQL (else joined).
-xtx_sql_max_inline <- 65536
-
-## The code of factor or logical variable j as SQL over its key `ref`
-## (xtx_sql_key()) in constant time: the logical as 1 or 2, an ENUM by its
-## position in the type. NULL where no such expression exists (text): a
-## join on the text then gives the values (a CASE over the levels, or a
-## search of a list, costs more per row than the join beyond a few levels).
-xtx_sql_code <- function(D, j, ref) {
-    v <- D$vars[[j]]
-    ty <- D$src$types[[v$col]]
-    lv <- v$levels
-    list_of <- function(pos) sprintf("[%s]", paste(ifelse(is.na(pos), "NULL", pos), collapse = ", "))
-    if (v$kind == "logical") return(if (identical(ty, "logical")) sprintf("(CAST(%s AS INTEGER) + 1)", ref) else ref)
-    if (identical(ty, "factor")) {
-        dict <- levels(D$src$proto[[v$col]])
-        if (is.null(dict) || length(dict) > xtx_sql_max_inline) return(NULL)
-        if (identical(dict, lv)) return(sprintf("(enum_code(%s) + 1)", ref))
-        return(sprintf("list_extract(%s, enum_code(%s) + 1)", list_of(match(dict, lv)), ref))
-    }
-    NULL
-}
-
 ## Combined level (0-based) of the factors S from their code columns.
 xtx_sql_level <- function(res, S, strides) {
     out <- numeric(nrow(res))
@@ -339,7 +316,7 @@ xtx_sql_fold <- function(a, x, L) {
 xtx_sql_term_ok <- function(D, k) {
     vars <- D$terms[[k]]$vars
     if (!length(vars)) return("TRUE")
-    paste(sprintf("(%s)", vapply(D$vars[vars], function(v) xtx_remote_var_ok(D, v), "")), collapse = " AND ")
+    xtx_sql_text(D, "all_ok", vapply(D$vars[vars], function(v) xtx_remote_var_ok(D, v), "", USE.NAMES = FALSE))
 }
 
 ## Which terms have a missing value in a row used? (Cached.)
@@ -347,9 +324,7 @@ xtx_sql_na_terms <- function(D) {
     nt <- length(D$terms)
     if (!identical(D$na, "pass") || !nt) return(rep(FALSE, nt))
     if (!is.null(D$cache$na_terms)) return(D$cache$na_terms)
-    items <- sprintf("SUM(CASE WHEN COALESCE(%s, FALSE) THEN 0 ELSE 1 END) AS __xtx_bad%d",
-                     vapply(seq_len(nt), function(k) xtx_sql_term_ok(D, k), ""), seq_len(nt))
-    res <- xtx_query(D, sprintf("SELECT %s FROM (%s) AS s", paste(items, collapse = ", "), D$src$select))
+    res <- xtx_query(D, xtx_sql_text(D, "na_terms", D$src$select, vapply(seq_len(nt), function(k) xtx_sql_term_ok(D, k), "")))
     out <- vapply(seq_len(nt), function(k) isTRUE(as.numeric(res[[k]]) > 0), NA)
     D$cache$na_terms <- out
     out
@@ -456,46 +431,36 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
     grouped <- !is.null(group)
     bad <- xtx_sql_na_terms(D)
     pbad <- xtx_sql_na_parts(D)
-    tn <- if (length(group_totals)) paste0("__xtx_total", seq_along(group_totals))
-    extra <- c(`__xtx_g` = group, `__xtx_w` = w, stats::setNames(group_totals, tn),
-               if (grouped && any(bad)) stats::setNames(
-                   sprintf("CASE WHEN COALESCE(%s, FALSE) THEN 0 ELSE 1 END",
-                           vapply(which(bad), function(k) xtx_sql_term_ok(D, k), "")), paste0("__xtx_bad", which(bad))))
-    ck <- xtx_sql_cells(D, cap)
-    sc <- xtx_sql_scan(D, xtx_sql_base(D, extra, asis = "__xtx_g"),
-                      vapply(D$vars, function(v) max(1L, length(v$levels)), 1L),
-                      by = c(if (grouped) "__xtx_g", ck$by), limit = cap)
-    u0 <- ck$S
-    total_ids <- vapply(tn, function(nm) sc$add(u0, nm), 1L)
-    null_ids <- vapply(tn, function(nm) sc$add(u0, sprintf("CASE WHEN %s IS NULL THEN 1 ELSE 0 END", nm)), 1L)
-    idn <- sc$add(u0, "1")
-    idw <- if (hasw) sc$add(u0, xtx_sql_missing("__xtx_w"))
-    idb <- if (grouped) vapply(which(bad), function(k) sc$add(u0, sprintf("__xtx_bad%d", k)), 1L)
+    ntot <- length(group_totals)
     ## (within groups, a term with missing values is summed where it has none)
+    p <- xtx_sql_colsums_plan(D, group, w, group_totals, if (grouped) which(bad) else integer(), grouped | !pbad, cap)
+    r <- xtx_sql_run(D, p)
+    item <- function(role, a = 0L) xtx_sql_item_of(p, role, a)
+    total_ids <- vapply(seq_len(ntot), function(j) item("TOTAL", j), 1L)
+    null_ids <- vapply(seq_len(ntot), function(j) item("TOTALNULL", j), 1L)
+    idn <- item("N")
+    idw <- if (hasw) item("NAW")
+    idb <- if (grouped) vapply(which(bad), function(k) item("BAD", k), 1L)
     use <- which(vapply(st, function(t) length(t$cols) > 0L, NA) & (grouped | !pbad))
     idt <- integer(length(st))
     if (is.null(cap)) {
-        for (t in use) idt[t] <- sc$add(st[[t]]$S, xtx_sql_prod(st[[t]]$M, hasw))
+        for (t in use) idt[t] <- item("TERM", t)
     } else {
         ## (compressed: the cells' sums of the weights)
-        ids <- sc$add(u0, xtx_sql_prod(character(), hasw))
-    }
-    sc$run()
-    if (!is.null(cap)) {
-        res <- sc$get(idn)$res
+        ids <- item("TERM")
+        res <- r$get(idn)$res
         X <- xtx_sql_cell_design(D, res, cap)
         if (is.null(X)) return(NULL)
-        X <- sc$get(ids)$m * X
     }
-    naw <- hasw && sc$total(idw) > 0
+    naw <- hasw && r$total(idw) > 0
     U <- xtx_sql_units(D)
     if (!grouped) {
         out <- stats::setNames(numeric(D$p), D$colnames)
         if (!is.null(cap)) {
-            out[] <- colSums(X)
+            out[] <- .Call(C_xtx_remote_cell_colsums, X, r$get(ids)$m, 0L, NULL)
         } else if (length(use)) {
             items <- lapply(use, function(t) {
-                g <- sc$get(idt[t])
+                g <- r$get(idt[t])
                 xtx_sql_item(U, t, NA, g, grp = integer(length(g$m)))
             })
             out[] <- xtx_assemble_gsum(D, items, 1L)
@@ -504,29 +469,29 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         names(out) <- D$colnames
         return(if (mean) out / D$n else out)
     }
-    ug <- unique(sc$get(idn)$res$`__xtx_g`)
+    ug <- unique(r$get(idn)$res$`__xtx_g`)
     if (anyNA(ug)) warning("missing values for 'group'", call. = FALSE)
     ug <- sort(ug, na.last = TRUE, method = "quick")
     G <- length(ug)
     ## sums of an item within the groups
     by_group <- function(id) {
-        g <- sc$get(id)
+        g <- r$get(id)
         xtx_sql_fold(match(g$res$`__xtx_g`, ug) - 1, g$m, G)
     }
     out <- matrix(0, G, D$p, dimnames = list(as.character(ug), D$colnames))
-    if (!is.null(cap)) out[] <- rowsum(X, match(res$`__xtx_g`, ug), reorder = TRUE)
+    if (!is.null(cap)) out[] <- .Call(C_xtx_remote_cell_colsums, X, r$get(ids)$m, G, as.integer(match(res$`__xtx_g`, ug) - 1L))
     terms <- use[idt[use] > 0L]
     ## With only scalar numeric terms, the scan groups solely by __xtx_g.
     ## Every sum comes from the same result rows, one per output group.
     direct <- length(terms) && all(vapply(st[terms], function(t)
         !length(t$S) && length(t$cols) == 1L && identical(as.vector(t$C), 1), NA))
     if (direct) {
-        rows <- match(ug, sc$get(idn)$res$`__xtx_g`)
-        for (t in terms) out[, st[[t]]$cols] <- sc$get(idt[t])$m[rows]
+        rows <- match(ug, r$get(idn)$res$`__xtx_g`)
+        for (t in terms) out[, st[[t]]$cols] <- r$get(idt[t])$m[rows]
     } else if (length(terms)) {
         ## (rows with a missing factor are left out; their groups are set to NA below)
         items <- lapply(terms, function(t) {
-            g <- sc$get(idt[t])
+            g <- r$get(idt[t])
             xtx_sql_item(U, t, NA, g, grp = match(g$res$`__xtx_g`, ug) - 1L)
         })
         out[] <- xtx_assemble_gsum(D, items, G)
@@ -537,12 +502,12 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
     out <- xtx_assemble_na_gsum(out, integer(), NULL, naw)
     dimnames(out) <- nadim
     if (mean) out <- out / by_group(idn)
-    if (!length(tn)) return(out)
-    totals <- matrix(0, G, length(tn))
-    for (j in seq_along(tn)) {
+    if (!ntot) return(out)
+    totals <- matrix(0, G, ntot)
+    for (j in seq_len(ntot)) {
         if (direct) {
-            values <- sc$get(total_ids[j])$m[rows]
-            missing <- sc$get(null_ids[j])$m[rows] > 0
+            values <- r$get(total_ids[j])$m[rows]
+            missing <- r$get(null_ids[j])$m[rows] > 0
         } else {
             values <- by_group(total_ids[j])
             missing <- by_group(null_ids[j]) > 0
@@ -551,137 +516,6 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         totals[, j] <- values
     }
     list(keys = ug, sums = out, totals = totals)
-}
-
-## X B for the rows of the source `s` of the design, as SQL: list(preds, one
-## expression per column of B; joins, the joins they read, or ""). Each term
-## adds N_t times the row of C_t B_t of the row's combined level: read off
-## a list of values by its index (codes by xtx_sql_code()), or, when a
-## factor of the term has no such code (text), from a table joined on the
-## keys, one join per set of factors shared by the terms that have them.
-## The keys and numeric variables are those of the base query
-## (xtx_sql_base()), written in place. The caller selects the expressions
-## from `(source) AS s` followed by the joins (xtx_p_mult(): the node of a
-## product).
-## `select`: B selects columns of the design (xtx_p_columns()): its zeros
-## are not coefficients, so a column is the expression of its own term
-## alone, with no term added for the others (and no product by one).
-xtx_sql_predict <- function(D, B, select = FALSE) {
-    con <- xtx_con(D)
-    st <- D$sql_terms
-    K <- ncol(B)
-    joins <- character()
-    pieces <- rep(list(character()), K)
-    ## the numeric columns of the base query, by name, and the factor keys
-    num <- unlist(lapply(seq_along(D$vars), function(j) {
-        v <- D$vars[[j]]
-        if (v$kind != "numeric") return(NULL)
-        stats::setNames(sprintf("(%s)", v$sql), xtx_sql_vnames(j, length(v$sql), seq_along(v$sql)))
-    }))
-    keys <- list()
-    key <- function(j) {
-        if (is.null(keys[[as.character(j)]])) keys[[as.character(j)]] <<- sprintf("(%s)", xtx_sql_key(D, D$vars[[j]]))
-        keys[[as.character(j)]]
-    }
-    codes <- list()
-    code <- function(j) {
-        if (is.null(codes[[as.character(j)]]))
-            codes[[as.character(j)]] <<- xtx_sql_code(D, j, key(j)) %||% NA_character_
-        codes[[as.character(j)]]
-    }
-    ## Is the row at level l of factor (or logical) j? NULL where j is
-    ## missing; every other key is a level (xtx_remote_finish() refuses new
-    ## ones). The code where it costs a constant (a logical, an ENUM of the
-    ## levels themselves), else the text against the level's, as the joins
-    ## below match it.
-    level_test <- function(j, l) {
-        v <- D$vars[[j]]
-        if (v$kind == "logical" ||
-            (identical(D$src$types[[v$col]], "factor") && identical(levels(D$src$proto[[v$col]]), v$levels)))
-            return(sprintf("%s = %d", code(j), l))
-        sprintf("CAST(%s AS VARCHAR) = %s", key(j), DBI::dbQuoteString(con, v$levels[l]))
-    }
-    ## the joined tables: per set of factors, its key columns and values
-    tabs <- list()
-    for (k in seq_along(st)) {
-        Tt <- st[[k]]
-        if (!length(Tt$cols)) next
-        V <- Tt$C %*% B[Tt$cols, , drop = FALSE]
-        N <- if (length(Tt$M)) paste0(paste0(num[sort(Tt$M)], collapse = " * "), " * ") else ""
-        ## (the columns of B this term enters: all of them for a product)
-        used <- if (select) which(colSums(V != 0) > 0) else seq_len(K)
-        if (!length(used)) next
-        if (Tt$Lt == 1L) {
-            for (j in used) {
-                one <- select && nzchar(N) && V[1L, j] == 1
-                pieces[[j]] <- c(pieces[[j]], if (one) substr(N, 1L, nchar(N) - 3L) else paste0(N, xtx_sql_double(V[1L, j])))
-            }
-            next
-        }
-        ## sparse columns (few levels have a value, the others zero: the
-        ## dummies of selected columns, sum-to-zero contrasts): a test of
-        ## each such level, instead of a list or a joined table of all of
-        ## them per column (20 MB of SQL and 50x the time for the dummies of
-        ## 1,000 levels). Per row and column, a list or a join costs about
-        ## 0.03 ns per level, a test about 0.06-0.08 ns per factor tested
-        ## (DuckDB 1.x, 1e6 rows): tests while they are at most half the
-        ## levels.
-        nz <- colSums(V[, used, drop = FALSE] != 0)
-        hot <- used[nz > 0L & (nz == 1L | 2 * nz * length(Tt$S) <= Tt$Lt)]
-        for (j in hot) {
-            terms <- vapply(which(V[, j] != 0) - 1, function(a) {
-                f <- paste(vapply(seq_along(Tt$S), function(i) {
-                    sprintf("CAST(%s AS DOUBLE)", level_test(Tt$S[i], (a %/% Tt$strides[i]) %% Tt$L[i] + 1))
-                }, ""), collapse = " * ")
-                if (V[a + 1, j] == 1) f else sprintf("%s * %s", xtx_sql_double(V[a + 1, j]), f)
-            }, "")
-            pieces[[j]] <- c(pieces[[j]], if (length(terms) == 1L) paste0(N, terms)
-                                          else sprintf("%s(%s)", N, paste(terms, collapse = " + ")))
-        }
-        used <- setdiff(used, hot)
-        if (!length(used)) next
-        cs <- vapply(Tt$S, code, "")
-        if (!anyNA(cs) && Tt$Lt <= xtx_sql_max_inline) {
-            ## (0-based combined level, as in xtx_sql_level())
-            lev <- paste(sprintf("(%s - 1) * %.0f", cs, Tt$strides), collapse = " + ")
-            for (j in used)
-                pieces[[j]] <- c(pieces[[j]], sprintf("%slist_extract([%s], %s + 1)", N,
-                                                      paste(xtx_sql_double(V[, j]), collapse = ", "), lev))
-            next
-        }
-        id <- paste(Tt$S, collapse = ",")
-        if (is.null(tabs[[id]])) tabs[[id]] <- list(S = Tt$S, L = Tt$L, alias = sprintf("xtx_p%d", length(tabs) + 1L),
-                                                    vals = list())
-        tb <- tabs[[id]]
-        m <- length(tb$vals)
-        tabs[[id]]$vals <- c(tb$vals, lapply(used, function(j) V[, j]))
-        for (i in seq_along(used)) pieces[[used[i]]] <- c(pieces[[used[i]]], sprintf("%s%s.v%d", N, tb$alias, m + i))
-    }
-    for (tb in tabs) {
-        ## the key of each factor: its code where SQL computes it, else its
-        ## text against the level (first factor varying fastest)
-        grid <- expand.grid(lapply(tb$L, seq_len), KEEP.OUT.ATTRS = FALSE)
-        kcols <- paste0("k", seq_along(tb$S))
-        kv <- on <- character()
-        cols <- lapply(seq_along(tb$S), function(i) {
-            j <- tb$S[i]
-            cj <- code(j)
-            if (!is.na(cj)) {
-                on <<- c(on, sprintf("%s = %s.%s", cj, tb$alias, kcols[i]))
-                as.character(grid[[i]])
-            } else {
-                on <<- c(on, sprintf("CAST(%s AS VARCHAR) = %s.%s", key(j), tb$alias, kcols[i]))
-                as.character(DBI::dbQuoteString(con, D$vars[[j]]$levels[grid[[i]]]))
-            }
-        })
-        vals <- do.call(paste, c(cols, lapply(tb$vals, xtx_sql_double), sep = ", "))
-        joins <- c(joins, sprintf("LEFT JOIN (VALUES %s) AS %s(%s) ON %s",
-                                  paste0("(", vals, ")", collapse = ", "), tb$alias,
-                                  paste(c(kcols, paste0("v", seq_along(tb$vals))), collapse = ", "),
-                                  paste(on, collapse = " AND ")))
-    }
-    preds <- vapply(pieces, function(x) if (length(x)) paste(x, collapse = " + ") else "CAST(0 AS DOUBLE)", "")
-    list(preds = preds, joins = if (length(joins)) paste0(" ", paste(joins, collapse = " ")) else "")
 }
 
 ## Translate a logical R expression (for `subset`) into SQL over `s`:

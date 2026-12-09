@@ -276,7 +276,16 @@ SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
 	q.gram = asLogical(VECTOR_ELT(req, 3)) == TRUE;
 	q.sum_y = asLogical(VECTOR_ELT(req, 4)) == TRUE;
 	q.cap = ISNAN(asReal(VECTOR_ELT(req, 5))) ? -1.0 : asReal(VECTOR_ELT(req, 5));
-	sc = xtx_sql_moments_scan(g, &q);
+	if (LENGTH(req) > 6 && VECTOR_ELT(req, 6) != R_NilValue) {
+	    /* na.pass: the parts with a missing value (logical, one per part) */
+	    SEXP bad = VECTOR_ELT(req, 6);
+	    int np = LENGTH(bad), t;
+	    int *b = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
+	    for (t = 0; t < np; t++) b[t] = LOGICAL(bad)[t] == TRUE;
+	    sc = xtx_sql_moments_scan_na(g, &q, b);
+	} else {
+	    sc = xtx_sql_moments_scan(g, &q);
+	}
     } else {
 	SEXP gr = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1);
 	double cap = ISNAN(asReal(VECTOR_ELT(req, 2))) ? -1.0 : asReal(VECTOR_ELT(req, 2));
@@ -285,4 +294,200 @@ SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
     xtx_sql_free(g);
     if (!sc) Rf_error("out of memory");
     return scan_result(sc, NULL);
+}
+
+/* ---- h7xr: predictions ---- */
+
+static const char *ustr(SEXP x, int i) { return translateCharUTF8(STRING_ELT(x, i)); }
+
+/* The strings of a character vector (or NULL) as UTF-8 scratch. */
+static const char **ustrs(SEXP x, int *n)
+{
+    const char **out;
+    int i;
+    *n = x == R_NilValue ? 0 : LENGTH(x);
+    out = (const char **) R_alloc((size_t) (*n > 0 ? *n : 1), sizeof(char *));
+    for (i = 0; i < *n; i++) out[i] = ustr(x, i);
+    return out;
+}
+
+/* X B as SQL: list(preds, joins).  a: the description (xtx_sql_args()); levels (list of character or NULL per
+   variable), is_enum, dict (list), then per part (NULL where it has no columns) L, C (matrix) and cols; B a numeric
+   matrix; select a flag. */
+SEXP xtx_c_sql_predict(SEXP a, SEXP kwp, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SEXP Cs, SEXP cols, SEXP B,
+		       SEXP select)
+{
+    xtx_sql *g = gen_from(a, kwp);
+    xtx_sqlpred *q = NULL;
+    int nv = LENGTH(levels), np = LENGTH(Ls), K = ncols(B), p = nrows(B), j, rc = -1, ok = 1;
+    const char **ex = NULL;
+    const char *jn = NULL;
+    SEXP out, preds;
+    if (g) q = xtx_sqlpred_new(g, asLogical(select) == TRUE);
+    if (q) {
+	for (j = 0; j < nv && ok; j++) {
+	    int nl, nd;
+	    const char **l = ustrs(VECTOR_ELT(levels, j), &nl);
+	    const char **d = ustrs(VECTOR_ELT(dict, j), &nd);
+	    if (!xtx_sqlpred_levels(q, j + 1, nl, l, LOGICAL(is_enum)[j] == TRUE,
+				    VECTOR_ELT(dict, j) == R_NilValue ? 0 : nd,
+				    VECTOR_ELT(dict, j) == R_NilValue ? NULL : d)) ok = 0;
+	}
+	for (j = 0; j < np && ok; j++) {
+	    SEXP L = VECTOR_ELT(Ls, j);
+	    if (L == R_NilValue) continue;
+	    if (!xtx_sqlpred_part(q, j + 1, nrows(VECTOR_ELT(Cs, j)), INTEGER(L), REAL(VECTOR_ELT(Cs, j)),
+				  INTEGER(VECTOR_ELT(cols, j)))) ok = 0;
+	}
+	if (ok) rc = xtx_sqlpred_build(q, K, p, REAL(B));
+    }
+    if (rc == 0) {
+	size_t len;
+	char *c;
+	ex = (const char **) R_alloc((size_t) (K > 0 ? K : 1), sizeof(char *));
+	for (j = 0; j < K; j++) {
+	    len = strlen(xtx_sqlpred_expr(q, j)) + 1;
+	    c = (char *) R_alloc(len, 1);
+	    memcpy(c, xtx_sqlpred_expr(q, j), len);
+	    ex[j] = c;
+	}
+	len = strlen(xtx_sqlpred_joins(q)) + 1;
+	c = (char *) R_alloc(len, 1);
+	memcpy(c, xtx_sqlpred_joins(q), len);
+	jn = c;
+    }
+    xtx_sqlpred_free(q);
+    xtx_sql_free(g);
+    if (rc == -2) Rf_error("incomplete description of the design for the predictions");
+    if (rc != 0) Rf_error("out of memory");
+    out = PROTECT(allocVector(VECSXP, 2));
+    preds = allocVector(STRSXP, K);
+    SET_VECTOR_ELT(out, 0, preds);
+    for (j = 0; j < K; j++) SET_STRING_ELT(preds, j, mkCharCE(ex[j], CE_UTF8));
+    SET_VECTOR_ELT(out, 1, ScalarString(mkCharCE(jn, CE_UTF8)));
+    {
+	SEXP nm = PROTECT(allocVector(STRSXP, 2));
+	SET_STRING_ELT(nm, 0, mkChar("preds"));
+	SET_STRING_ELT(nm, 1, mkChar("joins"));
+	setAttrib(out, R_NamesSymbol, nm);
+	UNPROTECT(1);
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+/* wby8: the statements about missing values, DISTINCT/count queries and the compression estimate (one entry
+   point: `op` names the builder, `a` is the list of its arguments; see xtx_sql_text() in R/remote_generate.R).
+   Strings are character vectors, or NULL where the builder allows none. */
+static const char **cstrs(SEXP x, int *n)
+{
+    int i, m = x == R_NilValue ? 0 : LENGTH(x);
+    const char **out = (const char **) R_alloc((size_t) (m > 0 ? m : 1), sizeof(char *));
+    for (i = 0; i < m; i++) out[i] = cstr(x, i);
+    *n = m;
+    return out;
+}
+
+static const char *cstr0(SEXP x) { return x == R_NilValue ? NULL : cstr(x, 0); }
+
+SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
+{
+    const char *o = cstr(op, 0);
+    const xtx_sql_kw *kw = get_kw(kwp);
+    int n1, n2;
+    char *s = NULL;
+    if (strcmp(o, "var_ok") == 0) {
+	const char **sq = cstrs(VECTOR_ELT(a, 2), &n2);
+	const char **in = cstrs(VECTOR_ELT(a, 3), &n1);
+	s = xtx_sql_var_ok(kw, asInteger(VECTOR_ELT(a, 0)), cstr0(VECTOR_ELT(a, 1)), n2, sq,
+			   n1, in, n1 ? LOGICAL(VECTOR_ELT(a, 4)) : NULL);
+    } else if (strcmp(o, "all_ok") == 0 || strcmp(o, "filter_ok") == 0) {
+	const char **c = cstrs(VECTOR_ELT(a, 0), &n1);
+	s = o[0] == 'a' ? xtx_sql_all_ok(n1, c) : xtx_sql_filter_ok(n1, c);
+    } else if (strcmp(o, "na_terms") == 0) {
+	const char **c = cstrs(VECTOR_ELT(a, 1), &n1);
+	s = xtx_sql_na_terms(cstr(VECTOR_ELT(a, 0), 0), n1, c);
+    } else if (strcmp(o, "count") == 0) {
+	s = xtx_sql_count(cstr(VECTOR_ELT(a, 0), 0), cstr0(VECTOR_ELT(a, 1)));
+    } else if (strcmp(o, "count_missing") == 0) {
+	s = xtx_sql_count_missing(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
+    } else if (strcmp(o, "distinct") == 0) {
+	const char **c = cstrs(VECTOR_ELT(a, 2), &n1);
+	s = xtx_sql_distinct(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, c, cstr0(VECTOR_ELT(a, 3)));
+    } else if (strcmp(o, "tuple") == 0) {
+	const char **f = cstrs(VECTOR_ELT(a, 0), &n1);
+	s = xtx_sql_tuple(n1, f);
+    } else if (strcmp(o, "levels") == 0) {
+	const char **f = cstrs(VECTOR_ELT(a, 2), &n1);
+	s = xtx_sql_levels(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, f, asLogical(VECTOR_ELT(a, 3)) == TRUE);
+    } else if (strcmp(o, "est_sample") == 0) {
+	const char **d = cstrs(VECTOR_ELT(a, 3), &n1);
+	s = xtx_sql_est_sample(kw, cstr(VECTOR_ELT(a, 0), 0), cstr0(VECTOR_ELT(a, 1)), asReal(VECTOR_ELT(a, 2)), n1, d,
+			       cstr(VECTOR_ELT(a, 4), 0));
+    } else if (strcmp(o, "est_patterns") == 0) {
+	const char **k = cstrs(VECTOR_ELT(a, 2), &n1);
+	const char **g = cstrs(VECTOR_ELT(a, 3), &n2);
+	s = xtx_sql_est_patterns(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, k, n2, g);
+    } else {
+	Rf_error("unknown statement");
+    }
+    if (!s) Rf_error("out of memory");
+    return ScalarString(mkChar(s));
+}
+
+/* ---- y0cf ---- */
+
+/* Column sums with totals and missing-value terms: req = list(group, w, totals, bad (term numbers),
+   bad_ok (SQL), use (per part: logical, or NULL), cap). */
+SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP kwp, SEXP req)
+{
+    xtx_sql *g = gen_from(a, kwp);
+    xtx_sqlscan *sc;
+    xtx_sql_colsums_req q;
+    SEXP gr = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1), tot = VECTOR_ELT(req, 2), bad = VECTOR_ELT(req, 3),
+	 ok = VECTOR_ELT(req, 4), use = VECTOR_ELT(req, 5), cap = VECTOR_ELT(req, 6);
+    int nt = LENGTH(tot), nb = LENGTH(bad), np = use == R_NilValue ? 0 : LENGTH(use), i;
+    const char **t = (const char **) R_alloc((size_t) (nt > 0 ? nt : 1), sizeof(char *));
+    const char **o = (const char **) R_alloc((size_t) (nb > 0 ? nb : 1), sizeof(char *));
+    int *u = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
+    if (!g) Rf_error("out of memory");
+    for (i = 0; i < nt; i++) t[i] = cstr(tot, i);
+    for (i = 0; i < nb; i++) o[i] = cstr(ok, i);
+    for (i = 0; i < np; i++) u[i] = LOGICAL(use)[i] == TRUE;
+    q.group = gr == R_NilValue ? NULL : cstr(gr, 0);
+    q.w = w == R_NilValue ? NULL : cstr(w, 0);
+    q.ntotals = nt; q.totals = t; q.nbad = nb; q.bad = INTEGER(bad); q.bad_ok = o;
+    q.use = np ? u : NULL;
+    q.cap = ISNAN(asReal(cap)) ? -1.0 : asReal(cap);
+    sc = xtx_sql_colsums_scan_ex(g, &q);
+    xtx_sql_free(g);
+    if (!sc) Rf_error("out of memory");
+    return scan_result(sc, NULL);
+}
+
+/* Compressed patterns: z, w (NULL: none), keys (SQL), cap. */
+SEXP xtx_c_sql_patterns(SEXP a, SEXP kwp, SEXP z, SEXP w, SEXP keys, SEXP cap)
+{
+    xtx_sql *g = gen_from(a, kwp);
+    xtx_sqlscan *sc;
+    int nk = LENGTH(keys), i;
+    const char **k = (const char **) R_alloc((size_t) (nk > 0 ? nk : 1), sizeof(char *));
+    if (!g) Rf_error("out of memory");
+    for (i = 0; i < nk; i++) k[i] = cstr(keys, i);
+    sc = xtx_sql_patterns_scan(g, cstr(z, 0), w == R_NilValue ? NULL : cstr(w, 0), nk, k,
+			       ISNAN(asReal(cap)) ? -1.0 : asReal(cap));
+    xtx_sql_free(g);
+    if (!sc) Rf_error("out of memory");
+    return scan_result(sc, NULL);
+}
+
+SEXP xtx_c_sql_patterns_pass(SEXP a, SEXP kwp, SEXP base, SEXP nkeys)
+{
+    xtx_sql *g = gen_from(a, kwp);
+    char *s;
+    if (!g) Rf_error("out of memory");
+    s = xtx_sql_patterns_pass(g, cstr(base, 0), asInteger(nkeys));
+    xtx_sql_free(g);
+    if (!s) Rf_error("out of memory");
+    return ScalarString(mkChar(s));
 }
