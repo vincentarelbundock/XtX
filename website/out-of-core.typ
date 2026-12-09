@@ -15,7 +15,7 @@ options(width = 200)
 #title()
 
 #calepin.elements.callout(kind: "note", title: "Python")[
-Out-of-core designs are mostly R. The Python package has the core of it: `design_matrix(formula, con, table = "d")` with a DuckDB connection gives a design whose `crossprod()`, `D.T @ y`, column sums and `design_statistic()` (also by group and with weights) are computed in the database, with the same SQL generator and assembly as R. Python does not have the rest of this page: Parquet paths, row selection, columns, compression and `with_data()`. Everything below is R.
+Out-of-core designs are mostly R. The Python package has the core of it: `design_matrix(formula, con, table = "d")` with a DuckDB connection gives a design whose `crossprod()`, `D.T @ y`, column sums and `design_statistic()` (also by group and with weights) are computed in the database, with the same SQL generator and assembly as R. `design_matrix(formula, "path/*.parquet")` also takes Parquet paths (a string with globs, or a list), as in R, and `design_moments()` works on a remote design. Python does not have the rest of this page: row selection, columns, compression and `with_data()`. Everything below is R.
 ]
 
 When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here `d` is a data frame and `"d.parquet"` a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and only small results come back. This needs the DBI and duckdb packages, and only DuckDB connections are supported.
