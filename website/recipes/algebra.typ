@@ -16,8 +16,10 @@ options(width = 200)
 
 #title()
 
-These examples go with the #link("../operations.html")[Operations] page. The benchmarks run on the #link("../performance.html#code")[benchmark setup], in a fresh R process each. The examples are in R.
+These examples go with the #link("../operations.html")[Operations] page. The benchmarks run on the #link("../performance.html#code")[benchmark setup], in a fresh R process each. Sparse matrices and repeated rows are R only.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
 library(Matrix)
@@ -29,10 +31,31 @@ d <- data.frame(
 M <- model.matrix(y ~ x * f, d)
 D <- design_matrix(y ~ x * f, d)
 ```
+  ]
 
-= Base R equivalents
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import pandas as pd
+import xtx
+d = pd.DataFrame({
+    "y": [0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2],
+    "x": [-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4],
+    "f": ["a", "b", "c", "a", "b", "c", "a", "b"],
+    "cl": [1, 1, 2, 2, 3, 3, 4, 4]})
+D = xtx.design_matrix("y ~ x * f", d)
+X = np.asarray(D)
+```
+  ]
+]
 
-Each operation on a design `D` gives the result of the base R code on the dense matrix `X <- model.matrix(y ~ x * f, d)`: bit for bit for the matrices, columns and selections, up to floating point rounding for products, sums and decompositions.
+= Equivalents
+
+Each operation on a design `D` gives the result of the code on the dense matrix: bit for bit for the matrices, columns and selections, up to floating point rounding for products, sums and decompositions.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+The dense matrix is `X <- model.matrix(y ~ x * f, d)`.
 
 #table(
   columns: (auto, auto),
@@ -61,6 +84,30 @@ Each operation on a design `D` gives the result of the base R code on the dense 
   [`g %*% v`], [`v[g$codes]`],
   [`crossprod(g1, g2)`], [`table(g1$codes, g2$codes)`, sparse],
 )
+  ]
+
+  #calepin.elements.tab("Python")[
+The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix("y ~ x * f", d)`. `g` is one group label per row and `w` one weight per row.
+
+#table(
+  columns: (auto, auto),
+  align: (left, left),
+  [*xtx*], [*NumPy and pandas*],
+  [`np.asarray(D)`; `D.to_numpy()`], [`X`],
+  [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x * f", d)`],
+  [`D.with_data(new)`], [`X` for `new`, coded as for `d`],
+  [`D @ B`], [`X @ B`],
+  [`D.T @ y`], [`X.T @ y`],
+  [`D.crossprod()`], [`X.T @ X`],
+  [`D.crossprod(w)`], [`X.T @ (w[:, None] * X)`],
+  [`D.sum(); D.mean(axis=1)`], [`X.sum(0); X.mean(1)`],
+  [`xtx.design_statistic(D, "sum", by=g)`], [`pd.DataFrame(X).groupby(g).sum()`],
+  [`xtx.design_statistic(D, "sum", by=g, w=w)`], [`pd.DataFrame(w[:, None] * X).groupby(g).sum()`],
+  [`xtx.quadratic_diagonal(D, V)`], [`((X @ V) * X).sum(1)`],
+  [`xtx.design_finite(D)`], [`np.isfinite(X).all()`],
+)
+  ]
+]
 
 `qr(D)` never forms `X` or `Q`, so `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows, and the signs of the rows of `R` (and of the columns of `Q`) can differ from `qr(X)`; see #link("../reference/design_qr.html")[`design_qr`]. To run any of these on a DuckDB table or on Parquet files, see #link("../out-of-core.html")[Out-of-core data].
 

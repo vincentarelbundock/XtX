@@ -16,8 +16,10 @@ options(width = 200)
 
 #title()
 
-The examples are in R.
+Each example checks `xtx` against base R (in Python, against NumPy on the dense matrix).
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
 d <- data.frame(
@@ -26,9 +28,26 @@ d <- data.frame(
     f = factor(c("a", "b", "c", "a", "b", "c", "a", "b")),
     cl = c(1, 1, 2, 2, 3, 3, 4, 4))
 ```
+  ]
 
-The hat values of a linear model are the diagonal of `X (X'X)^-1 X'`, and `(X'X)^-1` is `vcov(fit) / sigma(fit)^2`.
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import pandas as pd
+import xtx
+d = pd.DataFrame({
+    "y": [0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2],
+    "x": [-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4],
+    "f": ["a", "b", "c", "a", "b", "c", "a", "b"],
+    "cl": [1, 1, 2, 2, 3, 3, 4, 4]})
+```
+  ]
+]
 
+The hat values of a linear model are the diagonal of `X (X'X)^-1 X'`. In R, `(X'X)^-1` is `vcov(fit) / sigma(fit)^2`.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 fit <- lm(y ~ x + f, d)
 D <- design_matrix(fit, newdata = d)
@@ -36,6 +55,18 @@ a <- hatvalues(fit)
 b <- quadratic_diagonal(D, vcov(fit) / sigma(fit)^2)
 all.equal(a, b, check.attributes = FALSE)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+D = xtx.design_matrix("y ~ x + f", d)
+X = np.asarray(D)
+a = np.diag(X @ np.linalg.inv(X.T @ X) @ X.T)
+b = xtx.quadratic_diagonal(D, np.linalg.inv(D.crossprod()))
+np.allclose(a, b)
+```
+  ]
+]
 
 `hatvalues()` works from the QR decomposition stored in the fit. Both manual calculations start with a prebuilt design and the same precomputed inverse crossproduct.
 

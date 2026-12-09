@@ -16,8 +16,10 @@ options(width = 200)
 
 #title()
 
-The examples are in R.
+Each example checks `xtx` against base R (in Python, against NumPy and pandas on the dense matrix). The database section is R only.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
 d <- data.frame(
@@ -26,6 +28,21 @@ d <- data.frame(
     f = factor(c("a", "b", "c", "a", "b", "c", "a", "b")),
     cl = c(1, 1, 2, 2, 3, 3, 4, 4))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import pandas as pd
+import xtx
+d = pd.DataFrame({
+    "y": [0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2],
+    "x": [-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4],
+    "f": ["a", "b", "c", "a", "b", "c", "a", "b"],
+    "cl": [1, 1, 2, 2, 3, 3, 4, 4]})
+```
+  ]
+]
 
 Robust covariance matrices are products and grouped sums of the design, scaled by the residuals. The first section computes a clustered covariance matrix in memory; the last computes heteroskedasticity-consistent and clustered covariance matrices for data that stay in a database.
 
@@ -33,6 +50,8 @@ Robust covariance matrices are products and grouped sums of the design, scaled b
 
 The cluster-robust covariance matrix is the sandwich `B M B`, with bread `B = (X'X)^-1` and meat `M = S'S`, where row `c` of `S` sums `e_i x_i` over the observations in cluster `c` (without a small-sample correction). The same function works on the dense model matrix and on the design matrix.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 base_cluster_vcov <- function(X, e, cluster, bread) {
     S <- rowsum(e * X, cluster)
@@ -49,6 +68,26 @@ a <- base_cluster_vcov(model.matrix(fit), residuals(fit), d$cl, bread)
 b <- fast_cluster_vcov(D, residuals(fit), d$cl, bread)
 all.equal(a, b, check.attributes = FALSE)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+def numpy_cluster_vcov(X, e, cluster, bread):
+    S = pd.DataFrame(e[:, None] * X).groupby(cluster).sum().to_numpy()
+    return bread @ S.T @ S @ bread
+def fast_cluster_vcov(D, e, cluster, bread):
+    S = xtx.design_statistic(D, "sum", by=cluster, w=e).to_numpy()
+    return bread @ S.T @ S @ bread
+D = xtx.design_matrix("y ~ x + f", d)
+y = d["y"].to_numpy()
+bread = np.linalg.inv(D.crossprod())
+e = y - D @ (bread @ (D.T @ y))
+a = numpy_cluster_vcov(np.asarray(D), e, d["cl"], bread)
+b = fast_cluster_vcov(D, e, d["cl"], bread)
+np.allclose(a, b)
+```
+  ]
+]
 
 The benchmark runs on top of the #link("../performance.html#code")[benchmark setup], in a fresh R process, on 200,000 rows and 119 columns, on one thread. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
 
