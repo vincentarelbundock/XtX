@@ -6,7 +6,7 @@
 
 - [Architecture](https://vincentarelbundock.github.io/XtX/architecture.html): This page describes how XtX is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the repository: the R package is in r/, the Python package in python/, and the C kernels they share in c/.
 - [Introduction](https://vincentarelbundock.github.io/XtX/): Many statistical and machine learning tasks require users to build a "model matrix" $X$, with one column per term of a formula. For example, least squares coefficients need $X^top X$ and $X^top y$, predictions need $X beta$, their standard errors need the diagonal of $X V X^top$…
-- [Operations](https://vincentarelbundock.github.io/XtX/operations.html): This page lists what works on a design matrix D. The sections with R and Python code in tabs cover what both packages do: building a design, multiplying it, summarizing it, choosing the number of threads, selecting and scaling rows, the QR decomposition and groupings. The…
+- [Operations](https://vincentarelbundock.github.io/XtX/operations.html): This page lists what works on a design matrix D, in R and in Python code in tabs. The last section compares the two packages in one table: what each has, and what only one of them has.
 - [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here d is a data frame and "d.parquet" a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and…
 - [Performance](https://vincentarelbundock.github.io/XtX/performance.html): XtX is fastest where a model matrix wastes the most: on factors, whose dummy columns are mostly zeros. It is also often faster on numeric data, but by less, and NumPy wins some simple products there. This page explains why, then times each operation and a few complete tasks…
 - [Algebra](https://vincentarelbundock.github.io/XtX/recipes/algebra.html): A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how XtX handles repeated rows. It goes with…
@@ -18,6 +18,7 @@
 - [Design](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Design.html): def column(self, expr: str)
 - [DesignQR](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignQR.html): def coef(self, y: Any)
 - [Groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Groups.html): def matmul(self, values: Any)
+- [RemoteColumn](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteColumn.html): def compute(self)
 - [RemoteDesign](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html): def column(self, column: str)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html): def designfinite(x: Design)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html): def designgroups(D: Any, key: Any, levels: pd.DataFrame | None = None)
