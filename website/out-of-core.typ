@@ -320,7 +320,7 @@ When the data fit comfortably in memory, a data frame is faster: an in-memory co
 - Compression decides with rules of its own on a database (R: `options(xtx.remote_compress = )`, Python: the `compress` argument of `design_matrix()`; see #link("architecture.html#compression")[Compression]); the results are the same either way.
 - `within()` and `with_data()`, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
 - In R, variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.
-- Missing values follow R: SQL `NULL` is `NA`, and a sum returns `NA` where `sum()` does.
-- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See `?design_remote` for the details.
+- Missing values: rows with a missing value in a variable of the formula are dropped, as in memory. In R, SQL `NULL` in a column is `NA`, and a sum returns `NA` where `sum()` does; in Python it is `nan`.
+- Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See the remote-data sections of `?design_matrix`.
 
 How the SQL is built, and when the rows are compressed, is in #link("architecture.html#out-of-core-data")[Architecture].
