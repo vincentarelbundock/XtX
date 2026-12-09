@@ -43,10 +43,11 @@ def test_memory_lines_up_with_matrix_rows():
 def test_rows_selection_scale_and_with_data():
     d = _na_frame()
     D = XtX.design_matrix("y ~ x + f", d)
-    full = D.column("y - x.mean()")  # (an aggregate sees every kept row)
+    y, x = D.column("y"), D.column("x")
     i = np.array([5, 0, 5, 7])
-    assert np.array_equal(D[i].column("y - x.mean()"), full[i])
-    assert np.array_equal(D[2:9][np.array([True] + [False] * 6)].column("y - x.mean()"), full[2:9][[0]])
+    # (an aggregate is over the selected rows, as R's with(D[i, ], expr))
+    assert np.allclose(D[i].column("y - x.mean()"), y[i] - x[i].mean(), rtol=1e-15)
+    assert np.array_equal(D[2:9][np.array([True] + [False] * 6)].column("y - x.mean()"), [0.0 + y[2] - x[2]])
     assert np.array_equal(D[::-1][3:].column("y"), D.column("y")[::-1][3:])
     S = 3.0 * D[i]  # a scale is ignored
     assert np.array_equal(S.column("y"), D.column("y")[i])

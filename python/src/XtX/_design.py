@@ -380,8 +380,8 @@ class Design:
         arrays of the rows the design kept, after ``na_action`` dropped rows), ``np``, the names of the
         design's ``context``, and ``log`` (natural), ``exp``, ``sqrt`` and ``I`` as in a formula, so that an
         expression means the same on a remote design.  The result is a float64 vector that lines up with the rows of ``np.asarray(D)``
-        (and of ``D[i]``: the expression is evaluated over every kept row, then the rows ``i`` are taken), as
-        in ``y - D @ b``.  A bare column name gives that column.  A row scale (``s * D``) is ignored, as R's
+        (and of ``D[i]``: the expression is evaluated over the rows ``i``, as R's ``with(D[i, ], expr)``, so an
+        aggregate such as ``x.mean()`` is over those rows), as in ``y - D @ b``.  A bare column name gives that column.  A row scale (``s * D``) is ignored, as R's
         ``with()`` reads the variables, not the matrix.
 
         The design keeps a reference to its data (no copy), so the data is not freed while the design lives.
@@ -404,10 +404,7 @@ class Design:
             raise ValueError("This design has no data to evaluate `expr` on: the rows it kept in the data could "
                              "not be found (a design with a term that formulaic builds densely).")
         data, kept, sel, context = self._src
-        out = _evaluate_column(expr, data, kept, context)
-        if sel is not None:
-            out = out[sel]
-        return out
+        return _evaluate_column(expr, data, kept if sel is None else kept[sel], context)
 
     # ------------------------------------------------------------------
     # Rows: selection and scaling (R: `D[i, ]` and `s * D`)
