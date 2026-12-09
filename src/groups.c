@@ -81,6 +81,31 @@ static R_INLINE uint64_t dbl_bits(double x)
     return u;
 }
 
+/* Count occupied hash buckets as a lower bound on distinct values. A
+   collision can only lower the count. The bitset is small enough to avoid
+   the random reads of representative rows in the exact hash table.
+   Give up early on columns with many repeats and use the exact search. */
+static int distinct_buckets_exceed(const double *x, R_xlen_t n, double limit)
+{
+    if (n < 4096 || n > (1L << 26) || limit > 0.75 * n) return 0;
+    uint64_t size = 64;
+    while (size < 2 * (uint64_t) n) size *= 2;
+    uint64_t *seen = (uint64_t *) R_alloc((size_t) (size / 64), sizeof(uint64_t));
+    memset(seen, 0, (size_t) (size / 8));
+    R_xlen_t occupied = 0;
+    for (R_xlen_t i = 0; i < n; i++) {
+        uint64_t bucket = mix(0x1234567ULL, dbl_bits(x[i])) & (size - 1);
+        uint64_t bit = UINT64_C(1) << (bucket & 63);
+        uint64_t *word = &seen[bucket >> 6];
+        occupied += (*word & bit) == 0;
+        *word |= bit;
+        if (occupied > limit) return 1;
+        if ((i == 1023 && occupied < 768) || occupied + (n - i - 1) <= limit)
+            break;
+    }
+    return 0;
+}
+
 static R_INLINE uint64_t row_hash(const keycols *K, R_xlen_t i)
 {
     uint64_t h = 0x1234567ULL;
@@ -197,9 +222,13 @@ SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     if (!isNull(s2) && XLENGTH(s2) > 1) add_dbl(&K, REAL_RO(s2));
     if (!isNull(group)) add_int(&K, INTEGER(group));
 
+    double limit = max_ratio * (double) n;
+    if (limit < (double) n && K.ndbl > 0 && distinct_buckets_exceed(K.dc[0], n, limit)) {
+	UNPROTECT(2);
+	return R_NilValue;
+    }
     SEXP map = PROTECT(allocVector(INTSXP, n));
     int *mp = INTEGER(map);
-    double limit = max_ratio * (double) n;
 
     if (limit < (double) n && K.ndbl > 0) {
 	keycols K1;
