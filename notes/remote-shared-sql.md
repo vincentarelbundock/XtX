@@ -222,10 +222,9 @@ semantics (contrasts, levels, stateful transforms) stay where they belong,
 and the description is the contract between them. A hand port (a) is the
 one to avoid: it doubles the maintenance of tuned SQL.
 
-Not decided here, for Vincent: whether the client assembly step (sums to
-X'X) also moves to the core (I say yes; it removes the Matrix dependency),
-and whether DuckDB-only is acceptable for the generator (I assume yes,
-since remote is DuckDB-only today).
+Decided by Vincent, 2026-12-09: the client assembly step (sums to X'X)
+moves to the core too, which removes the Matrix dependency from this path;
+the generator is DuckDB-only at first, as remote designs are today.
 
 First small, verifiable step (no behavior change, R only):
 
