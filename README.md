@@ -1,64 +1,31 @@
-
-
 # xtx
 
-The `xtx` package builds model matrices that are identical, bit for bit, to those returned by `stats::model.matrix()`. Its main benefit comes when the dense model matrix is only an intermediate input to something else: least squares coefficients need `X'X` and `X'y`, predictions multiply it by a vector of coefficients, their standard errors need a quadratic form, and cluster-robust variances need weighted sums of its rows by group. `xtx` computes these results directly from the factor codes and numeric variables, without materializing the dense matrix, which often saves an order of magnitude or more in both time and memory.
+`xtx` builds model matrices from a formula and data, and computes with them without forming the dense matrix. A design keeps the factor codes, the numeric variables and the contrasts; products, sums and quadratic forms are computed from them directly, skipping the zeros of the dummy columns. The dense matrix, when you ask for it, is identical bit for bit to `model.matrix()` in R and to formulaic's `model_matrix()` in Python. Products and sums agree with the dense computation up to floating point rounding.
 
+The R and Python packages share the same C kernels (`c/`). Documentation, benchmarks and recipes: <https://vincentarelbundock.github.io/xtx>
 
-`xtx` is also a Python package, for formulas of [formulaic](https://matthewwardrop.github.io/formulaic/): see [Python](#python) below. The two packages share the same C kernels (`c/`); the R package is in `r/`, the Python package in `python/`.
+## R
 
-**Documentation, benchmarks and recipes: <https://vincentarelbundock.github.io/xtx>**
-
-## Installation
-
-``` r
+```r
 # install.packages("remotes")
 remotes::install_github("vincentarelbundock/xtx/r")
 ```
 
-## Example
-
-Build a design with an intercept, a numeric predictor, and a two-level factor. Multiplying it by a coefficient vector gives one linear prediction per row, and the same design applies to new data.
-
-``` r
-library(xtx)
-
-d <- data.frame(x = c(1, 2, 3), group = factor(c("a", "b", "a")))
-D <- design_matrix(~ x + group, d)
-beta <- c("(Intercept)" = 10, x = 2, groupb = -1)
-drop(D %*% beta)
-#> [1] 12 13 16
-
-newdata <- data.frame(x = c(4, 5), group = "a")
-D_new <- design_matrix(D, newdata)
-drop(D_new %*% beta)
-#> [1] 18 20
-
-identical(as.matrix(D), model.matrix(~ x + group, d))
-#> [1] TRUE
-```
-
-## Promises
-
-1.  **Exact.** Model matrices and those from `model.matrix()` pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)`, the strictest comparison R offers, for any number of threads.
-2.  **New data.** A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction.
-3.  **Algebra.** Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with `NA` and `NaN` in the same places.
-4.  **Sparse.** Sparse model matrices hold the same non-zero values as the dense ones, bit for bit.
+- `design_matrix()` builds a design from a formula and a data frame, from a fitted model (with the model's own coding, for new data), from a prepared plan, or from a DuckDB table or Parquet files.
+- Base R methods work on a design without forming the dense matrix: `%*%`, `crossprod()`, `colSums()` and the other column and row summaries, `qr()`, subsetting with `[`, arithmetic, `with()` and `within()`.
+- `quadratic_diagonal()`, `design_statistic()` (sums and means, by group), `design_moments()`, `design_groups()` and `design_finite()` cover the rest.
+- `as.matrix()` returns the dense matrix and `as(D, "CsparseMatrix")` a sparse one, built column by column.
+- `options(xtx.threads = )` sets the number of threads.
 
 ## Python
-
-The Python package builds design matrices identical, bit for bit, to those of formulaic's `model_matrix()`, and computes the same products without them. See [`python/README.md`](python/README.md) and the [documentation](https://vincentarelbundock.github.io/xtx), whose pages have R and Python tabs.
 
 ```bash
 pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
 ```
 
-```python
-import numpy as np
-import pandas as pd
-import xtx
+- `xtx.design_matrix()` builds a design from a formulaic formula and a pandas or polars data frame; `D.with_data()` applies it to new data.
+- `D @ B`, `D.T @ Y`, `D.crossprod()`, `D.sum()` and `D.mean()` work without forming the dense matrix, as do `xtx.quadratic_diagonal()`, `xtx.design_statistic()`, `xtx.design_moments()` and `xtx.design_finite()`.
+- `np.asarray(D)` returns the dense matrix, and `D.to_formulaic()` formulaic's `ModelMatrix` (pandas, polars, NumPy or SciPy sparse).
+- `xtx.threads()` sets the number of threads.
 
-d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
-D = xtx.design_matrix("~ x + group", d)
-D @ np.array([10.0, 2.0, -1.0])
-```
+Subsets, arithmetic on designs, `qr()`, fitted models, columns, groupings and out-of-core data are R only. See [`python/README.md`](python/README.md).
