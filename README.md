@@ -5,13 +5,15 @@
 The `xtx` package builds model matrices that are identical, bit for bit, to those returned by `stats::model.matrix()`. Its main benefit comes when the dense model matrix is only an intermediate input to something else: least squares coefficients need `X'X` and `X'y`, predictions multiply it by a vector of coefficients, their standard errors need a quadratic form, and cluster-robust variances need weighted sums of its rows by group. `xtx` computes these results directly from the factor codes and numeric variables, without materializing the dense matrix, which often saves an order of magnitude or more in both time and memory.
 
 
+`xtx` is also a Python package, for formulas of [formulaic](https://matthewwardrop.github.io/formulaic/): see [Python](#python) below. The two packages share the same C kernels (`c/`); the R package is in `r/`, the Python package in `python/`.
+
 **Documentation, benchmarks and recipes: <https://vincentarelbundock.github.io/xtx>**
 
 ## Installation
 
 ``` r
 # install.packages("remotes")
-remotes::install_github("vincentarelbundock/xtx")
+remotes::install_github("vincentarelbundock/xtx/r")
 ```
 
 ## Example
@@ -42,3 +44,21 @@ identical(as.matrix(D), model.matrix(~ x + group, d))
 2.  **New data.** A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction.
 3.  **Algebra.** Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with `NA` and `NaN` in the same places.
 4.  **Sparse.** Sparse model matrices hold the same non-zero values as the dense ones, bit for bit.
+
+## Python
+
+The Python package builds design matrices identical, bit for bit, to those of formulaic's `model_matrix()`, and computes the same products without them. See [`python/README.md`](python/README.md) and the [Python page](https://vincentarelbundock.github.io/xtx/python.html) of the documentation.
+
+```bash
+pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
+```
+
+```python
+import numpy as np
+import pandas as pd
+import xtx
+
+d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
+D = xtx.design_matrix("~ x + group", d)
+D @ np.array([10.0, 2.0, -1.0])
+```

@@ -15,12 +15,14 @@ options(width = 200)
 
 #title()
 
-This page lists what works on a design matrix `D` (from `design_matrix()`), on columns and on groupings. The package exports six functions; everything else is a method of a base R function. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("benchmarks.html")[Benchmarks] times them. None of these forms the dense matrix, except `as.matrix()`.
+This page lists what works on a design matrix `D` (from `design_matrix()`), on columns and on groupings. The R package exports six functions; everything else is a method of a base R function. The tabs give the #link("python.html")[Python package]'s equivalents, where it has them: columns and groupings are R only. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("benchmarks.html")[Benchmarks] times them. None of these forms the dense matrix, except `as.matrix()`.
 
 = Designs
 
 These give the result of base R on the dense matrix: bit for bit for the dense and sparse matrices and for selected columns, up to rounding for products and decompositions.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 #calepin.chunk(eval: false)[
 ```r
 as.matrix(D)                       # the dense matrix, identical to model.matrix()
@@ -39,6 +41,25 @@ qr(D)                              # QR decomposition, without forming X or Q
 qr.coef(qr(D), y)                  # also qr.fitted(), qr.resid(), qr.qty(),
                                    #   qr.qy(), qr.Q(), qr.R(), solve()
 ```
+]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+np.asarray(D)                      # the dense matrix, identical to formulaic's
+D.to_pandas()                      #   as a data frame, with its column names
+D @ B                              # X B
+A @ D                              # A X
+D.T @ Y                            # X'Y
+D.crossprod()                      # X'X
+D.crossprod(w)                     # the weighted X'WX
+D.sum(); D.mean()                  # column sums and means
+D.sum(weights=w)                   # weighted column sums
+D.sum(axis=1); D.mean(axis=1)      # row sums and means
+```
+]
+  ]
 ]
 
 Signs of `R` and `Q` can differ from `qr(as.matrix(D))`, and `qr.Q()` and `qr.qty()` return only the first `rank` columns or rows. `within()` works in memory: an assignment to an input of a transformation, such as `x` in `ns(x, 3)`, computes the transformation again with the parameters of the training data, so `within(D, x <- 0) %*% beta` gives the predictions at `x = 0`.
@@ -88,6 +109,8 @@ Reference: #link("reference/design_groups.html")[design_groups], #link("referenc
 
 = Functions
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 #calepin.chunk(eval: false)[
 ```r
 design_matrix(y ~ x * f, d)                  # from a formula and data
@@ -102,6 +125,23 @@ quadratic_diagonal(D, V)                     # diag(X V X'), e.g. leverages
 design_finite(D)                             # are all entries finite?
 ```
 ]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+xtx.design_matrix("y ~ x * f", d)            # from a formula and data (pandas, polars)
+xtx.design_matrix(D, nd)                     # new rows, coded as for training
+D.with_data(nd)                              #   the same
+xtx.design_matrix(X)                         # a dense numeric matrix, as a design
+xtx.design_statistic(D, "sum", by=g, w=w)    # sums or means, by group, weighted
+xtx.design_moments(D, y, w)                  # X'WX, X'Wy, y'Wy in one pass
+xtx.quadratic_diagonal(D, V)                 # diag(X V X'), e.g. leverages
+xtx.design_finite(D)                         # are all entries finite?
+```
+]
+  ]
+]
 
 `design_statistic()` takes the groups as a grouping, as a vector with one value per row (in memory) or as a column name (remotely), and gives one row per group, as `rowsum()`. To weight the sums, scale the design first: `design_statistic(w * D, "sum", by = g)`; for weighted means, pass the weights: `design_statistic(D, "mean", by = g, w = w)`.
 
@@ -109,6 +149,8 @@ Reference: #link("reference/design_matrix.html")[design_matrix], #link("referenc
 
 = Options
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 #calepin.chunk(eval: false)[
 ```r
 options(xtx.threads = 4)     # threads for the dense matrix, products
@@ -118,6 +160,19 @@ options(xtx.threads = 4)     # threads for the dense matrix, products
 options(xtx.dedup = "auto")  # once per distinct row: "auto", TRUE,
                              #   FALSE; results identical bit for bit
 ```
+]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+xtx.threads(4)               # threads for the dense matrix, products
+                             #   and grouped sums:
+                             #   an integer, 0 for all, or a fraction
+                             #   of them; the default is half
+```
+]
+  ]
 ]
 
 See #link("benchmarks.html#threads")[Threads] and #link("recipes/algebra.html#repeated-rows")[Repeated rows].

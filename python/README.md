@@ -55,6 +55,6 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 The C core lives in `c/` at the root of the repository; `python/src/xtx/core` is a copy made by `make sync` there.
 
 ```bash
-pip install --no-build-isolation -e python   # needs meson-python, numpy
-pytest python/tests
+make py-install   # an editable install in python/.venv (with uv)
+make py-test
 ```

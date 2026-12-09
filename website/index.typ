@@ -19,10 +19,10 @@ Many statistical and machine learning tasks require users to build a "model matr
 
 Building $X$ with `model.matrix()` can be very expensive in terms of CPU and memory because every factor becomes one dummy column per level, and every interaction a product of columns. The result is mostly zeros and repeated values, often many times larger than the data it came from.
 
-The `xtx` package creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$.
+`xtx` creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a #link("python.html")[Python package], which share the same C kernels.
 
 - *Fast.* On models with factors, common tasks run about 8 to 100 times faster than in base R, and the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster.
-- *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()`.
+- *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python.
 - *In or out of core.* Design matrices can be built lazily from in-memory data frames or from out-of-core data stored in DuckDB or Parquet.
 
 The next figure shows timings for some common tasks. Note that the x-axis is on a log scale, so small visual differences can be very meaningful in practice.
@@ -88,6 +88,20 @@ newdata <- d[1:5, ]
 ```
 ]
 
+#calepin.chunk(echo: false, results: "hide")[
+```python
+import numpy as np
+import pandas as pd
+rng = np.random.default_rng(1)
+n = 1000
+d = pd.DataFrame({"x": rng.normal(size=n), "f1": rng.choice(list("abcde"), n), "f2": rng.choice(list("ABC"), n)})
+d["y"] = d.x + rng.normal(size=n)
+cl = rng.integers(1, 51, n)
+```
+]
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
 D <- design_matrix(y ~ x * f1 + f2, d)        # or "d.parquet", or a DuckDB table
@@ -103,27 +117,61 @@ D_new <- design_matrix(fit, newdata)          # a fitted model's columns on new 
 identical(as.matrix(D), X)                    # bit for bit
 all.equal(crossprod(D), crossprod(X))         # up to rounding
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import xtx
+from formulaic import model_matrix
+
+D = xtx.design_matrix("y ~ x * f1 + f2", d)   # pandas or polars data
+X = model_matrix("y ~ x * f1 + f2", d).rhs    # the dense matrix, for comparison
+
+XtX = D.crossprod()                           # X'X
+beta = np.linalg.solve(XtX, D.T @ d.y)        # least squares
+yhat = D @ beta                               # predictions
+V = np.linalg.inv(XtX)
+se = np.sqrt(xtx.quadratic_diagonal(D, V))    # diag(X V X'): standard errors
+e = d.y.to_numpy() - yhat
+S = xtx.design_statistic(D, "sum", by=cl, w=e)  # cluster sums for robust variances
+D_new = D.with_data(d.iloc[:5])               # the same columns on new data
+
+np.array_equal(np.asarray(D), X.to_numpy())   # bit for bit
+np.allclose(D.crossprod(), X.T @ X)           # up to rounding
+```
+  ]
+]
 
 = Installation
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 #| eval: false
 # install.packages("remotes")
-remotes::install_github("vincentarelbundock/xtx")
+remotes::install_github("vincentarelbundock/xtx/r")
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```bash
+pip install "git+https://github.com/vincentarelbundock/xtx#subdirectory=python"
+```
+  ]
+]
 
 = Guarantees
 
 #table(
   columns: (auto, 1fr),
   align: (left, left),
-  [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads.],
+  [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads. In Python, the matrix has the same bits and column names as formulaic's `model_matrix()`.],
   [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction.],
   [*Algebra*], [Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with `NA` and `NaN` in the same places.],
   [*Sparse*], [Sparse model matrices hold the same non-zero values as the dense ones, bit for bit.],
 )
 
-The test suite checks these on hundreds of random formulas and data sets.
+The test suites check these on hundreds of random formulas and data sets, in both languages.
 
 = Setup
 

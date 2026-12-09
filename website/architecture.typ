@@ -9,7 +9,7 @@
 
 #title()
 
-This page describes how `xtx` is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the #link("https://github.com/vincentarelbundock/xtx")[repository].
+This page describes how `xtx` is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the #link("https://github.com/vincentarelbundock/xtx")[repository]: the R package is in `r/`, the Python package in `python/`, and the C kernels they share in `c/`.
 
 = Overview
 
@@ -26,24 +26,24 @@ Three choices follow:
 #table(
   columns: (auto, 1fr, auto),
   [*Layer*], [*Role*], [*Source*],
-  [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`R/frame.R`, `R/prep.R`, `R/plan.R`, `R/parts.R`],
-  [Design], [Checks, contrasts and column names as in R. The dense fill.], [`R/design_matrix.R`, `src/modelmatrix.c`],
-  [Kernels], [Products with a design in memory, from codes and numbers], [`R/algebra.R`, `R/structured.R`, `src/structured.c`, `src/kernels.c`, `src/groups.c`],
-  [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`R/primitives.R`, `R/primitives_lookup.R`, `R/primitives_fused.R`],
-  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`R/with.R`, `R/column.R`, `R/columns_public.R`, `R/replace.R`, `R/groups_public.R`, `R/group_codes.R`, `src/fe.c`],
-  [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`R/remote.R`, `R/remote_sql.R`, `R/remote_compress.R`, `R/remote_resolve.R`],
-  [Least squares], [`qr()` of a design, and exact centering], [`R/qr.R`, `R/center.R`],
+  [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`r/R/frame.R`, `r/R/prep.R`, `r/R/plan.R`, `r/R/parts.R`],
+  [Design], [Checks, contrasts and column names as in R. The dense fill.], [`r/R/design_matrix.R`, `r/src/modelmatrix.c`],
+  [Kernels], [Products with a design in memory, from codes and numbers], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `r/src/kernels.c`, `r/src/groups.c`],
+  [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
+  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `r/src/fe.c`],
+  [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`],
+  [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`],
 )
 
 = Designs
 
-*Preparation.* `model.matrix()` and `model.frame()` do a good deal of work in R before they reach C: non-standard evaluation, character columns turned into factors, contrasts, `xlev`, `na.action`. The package does not copy this code. At load time it takes the installed `stats:::model.matrix.default()` and makes it return what its call to C would have received (`R/prep.R`). `model.frame.default()` is patched in the same way (`R/frame.R`). If the installed code is not the code a patch was written for, the function of stats is used instead.
+*Preparation.* `model.matrix()` and `model.frame()` do a good deal of work in R before they reach C: non-standard evaluation, character columns turned into factors, contrasts, `xlev`, `na.action`. The package does not copy this code. At load time it takes the installed `stats:::model.matrix.default()` and makes it return what its call to C would have received (`r/R/prep.R`). `model.frame.default()` is patched in the same way (`r/R/frame.R`). If the installed code is not the code a patch was written for, the function of stats is used instead.
 
-*Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix and fills it. A design is the result of the setup plus the variables.
+*Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`r/src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix and fills it. A design is the result of the setup plus the variables.
 
 The fill performs the same floating point operations as R, cell by cell. Only the order in which rows are visited changes. This is why `as.matrix(D)` is identical to `model.matrix()`, including `NA`, `NaN`, `Inf` and the sign of zero.
 
-*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`R/plan.R`). `design_matrix(plan, newdata)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`R/parts.R`).
+*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, newdata)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`r/R/parts.R`).
 
 = Products
 
@@ -62,19 +62,34 @@ In memory there are two sets of kernels:
 #table(
   columns: (auto, 1fr, auto),
   [*Kernels*], [*Used when*], [*Source*],
-  [Structured], [Every input is finite and no product can overflow. They use the factorization above, and agree with the dense computation up to rounding.], [`src/structured.c`],
-  [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill, so that `0 * Inf` is `NaN` where the dense matrix has it.], [`src/kernels.c`],
+  [Structured], [Every input is finite and no product can overflow. They use the factorization above, and agree with the dense computation up to rounding.], [`c/src/structured.c`, `c/src/gsum.c`],
+  [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill, so that `0 * Inf` is `NaN` where the dense matrix has it.], [`r/src/kernels.c`],
 )
 
-*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`src/groups.c`, `R/algebra.R`, option `xtx.dedup`). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`R/exports.R`).
+*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`r/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
 
 *Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )`). The default is half of the available threads.
 
-The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`R/algebra.R`; `R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
+The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`r/R/algebra.R`; `r/R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
 
 #site-diagram("crossprod")
 
 The functions are listed in #link("operations.html#designs")[Operations], and timed in #link("benchmarks.html")[Benchmarks].
+
+= Shared C core
+
+The structured kernels are plain C, shared by the R and Python packages: `c/include/xtx_core.h` and `c/src/`. They include no R or Python header. A host describes a design to them as a list of terms, each with the integer codes and contrast matrix of its factors and the columns of its numeric variables, and provides the few services they need, the "host hooks": scratch memory freed when the call returns, errors, and four BLAS routines.
+
+#table(
+  columns: (auto, 1fr, auto),
+  [*Host*], [*Hooks*], [*Source*],
+  [R], [`R_alloc()`, `Rf_error()`, R's BLAS. The terms come from R's set-up list.], [`r/src/host.c`, `r/src/structured.c`],
+  [Python], [A per-thread arena, `longjmp()` to the wrapper (which raises), SciPy's BLAS. The terms come from formulaic's scoped terms.], [`python/src/xtx/_core.c`, `python/src/xtx/_formulaic.py`],
+)
+
+The work-splitting rules (`xtx_reduce_threads()`, `xtx_chunk_start()`) are in the core header, so both packages split a product the same way and give the same results for a given number of threads. The products with the contrasts that follow the moments are small dense operations, written in each language (`r/R/structured.R`, `python/src/xtx/_ops.py`).
+
+Each package must build from its own directory, so `r/src/core/` and `python/src/xtx/core/` are copies of `c/`, made by `make sync` at the root of the repository and committed. `make sync-check` fails when a copy differs from `c/`. Edit the files in `c/` only.
 
 = Out-of-core data
 
@@ -82,7 +97,7 @@ A remote design is made from a DuckDB table, a SQL query or Parquet files. The r
 
 == Primitives
 
-`R/primitives.R` defines a small set of operations on a *design* and on *columns*. A column holds one value per row of a design.
+`r/R/primitives.R` defines a small set of operations on a *design* and on *columns*. A column holds one value per row of a design.
 
 #table(
   columns: (auto, 1fr, 1fr),
@@ -98,11 +113,11 @@ The operations themselves are listed in #link("operations.html")[Operations].
 
 The remote column is lazy. Arithmetic on it builds SQL, and nothing runs until values or a sum are asked for. `D %*% b` returns a column on a remote design and a vector in memory, so the same expression works on both.
 
-An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design. The functions on columns are in #link("operations.html#columns")[Columns] (`R/with.R`, `R/column.R`, `R/columns_public.R`). `with(D, expr)` evaluates the expression with the columns of the data bound to remote columns and `ifelse()`, `pmin()`, `pmax()` and the distribution functions bound to their SQL versions; an expression without a translation is evaluated in R into a temporary table.
+An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design. The functions on columns are in #link("operations.html#columns")[Columns] (`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`). `with(D, expr)` evaluates the expression with the columns of the data bound to remote columns and `ifelse()`, `pmin()`, `pmax()` and the distribution functions bound to their SQL versions; an expression without a translation is evaluated in R into a temporary table.
 
 == Groupings
 
-A grouping assigns an integer code to each row (`R/groups_public.R`). In memory the codes come from one pass in C. Remotely the distinct values of the key are read, sorted in R and written to a temporary table, and a join turns them into codes.
+A grouping assigns an integer code to each row (`r/R/groups_public.R`). In memory the codes come from one pass in C. Remotely the distinct values of the key are read, sorted in R and written to a temporary table, and a join turns them into codes.
 
 #table(
   columns: (auto, 1fr),
@@ -118,7 +133,7 @@ See #link("operations.html#groupings")[Groupings].
 
 == SQL engine
 
-For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns as stored (`R/remote_sql.R`). All of them come from one statement (`GROUP BY GROUPING SETS`). R then turns levels into codes and applies the contrasts $C_t$ to the sums that come back.
+For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns as stored (`r/R/remote_sql.R`). All of them come from one statement (`GROUP BY GROUPING SETS`). R then turns levels into codes and applies the contrasts $C_t$ to the sums that come back.
 
 What comes back is bounded by the cells of the terms involved. It does not grow with the number of rows.
 
@@ -126,7 +141,7 @@ A variable that SQL cannot compute, such as a call to an R function with no tran
 
 == Compression
 
-When the data have few patterns, the scan also groups by the numeric variables of the design. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells (`R/remote_compress.R`).
+When the data have few patterns, the scan also groups by the numeric variables of the design. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells (`r/R/remote_compress.R`).
 
 With `options(xtx.remote_compress = "auto")`, the default, each operation has its own rule, because compression does not pay equally: column sums have no products to save, while `crossprod()` saves one product per pair of columns. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
 
@@ -136,12 +151,12 @@ A numeric column is a distinct product of numeric variables in a term. The share
 
 = Least squares
 
-`qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`R/qr.R`).
+`qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`).
 
 - $R$ is the Cholesky factor of $X'X$, from `crossprod()`.
 - Columns are pivoted with the rule of `lm()`. Columns close to the tolerance are checked against the data, because $X'X$ alone is not accurate enough to judge them.
 - Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$.
-- Numeric variables far from zero are centered when that is an exact linear transform of the design (`R/center.R`). This keeps $X'X$ accurate. Remote designs are centered whenever possible. Designs in memory are centered only when $X'X$ is badly conditioned.
+- Numeric variables far from zero are centered when that is an exact linear transform of the design (`r/R/center.R`). This keeps $X'X$ accurate. Remote designs are centered whenever possible. Designs in memory are centered only when $X'X$ is badly conditioned.
 
 The cost is a few passes over the rows, and memory of order $p^2$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
 

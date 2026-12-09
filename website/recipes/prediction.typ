@@ -18,6 +18,8 @@ options(width = 200)
 
 These recipes build the design of new data from a fitted model's own encoding, then compute predictions, their standard errors and counterfactual predictions. Each one checks a small example against base R, then times both on 200,000 rows and 119 columns, on one thread.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(xtx)
 d <- data.frame(
@@ -26,6 +28,21 @@ d <- data.frame(
     f = factor(c("a", "b", "c", "a", "b", "c", "a", "b")),
     cl = c(1, 1, 2, 2, 3, 3, 4, 4))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import numpy as np
+import pandas as pd
+import xtx
+d = pd.DataFrame({
+    "y": [0.3, -1.2, 0.8, 1.5, -0.4, 0.9, -2.1, 0.2],
+    "x": [-1.5, 0.2, 1.1, -0.3, 2.0, 0.7, -0.9, 1.4],
+    "f": ["a", "b", "c", "a", "b", "c", "a", "b"],
+    "cl": [1, 1, 2, 2, 3, 3, 4, 4]})
+```
+  ]
+]
 
 The benchmarks run on top of the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process each.
 
@@ -33,11 +50,23 @@ The benchmarks run on top of the #link("../benchmarks.html#code")[benchmark setu
 
 To make predictions, new rows must be turned into columns exactly as the training rows were. Here, `poly(x, 2)` must use the training polynomial, and `f` must keep one column per training level even though the new data only contain `"b"`. Pass the training design and the new data to `design_matrix()`, then use `as.matrix()` to display the columns.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 Dp <- design_matrix(y ~ poly(x, 2) + f, d)
 nd <- data.frame(x = c(0, 1), f = "b")
 as.matrix(design_matrix(Dp, nd))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+Dp = xtx.design_matrix("y ~ poly(x, 2) + f", d)
+nd = pd.DataFrame({"x": [0.0, 1.0], "f": "b"})
+Dp.with_data(nd).to_pandas()
+```
+  ]
+]
 
 A fitted model works too, and gives the same result:
 
@@ -54,6 +83,8 @@ When you have many batches, prepare once with `spec <- design_matrix(fit, output
 
 The predictions of a linear model are `X b`, the design matrix times the coefficients.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 fast_predict <- function(fit, newdata) {
     D <- design_matrix(fit, newdata = newdata)
@@ -65,6 +96,19 @@ a <- predict(fit, d)
 b <- fast_predict(fit, d)
 all.equal(a, b, check.attributes = FALSE)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+D = xtx.design_matrix("y ~ x + f", d)
+beta = np.linalg.solve(D.crossprod(), D.T @ d.y)   # least squares
+def fast_predict(D, beta, newdata):
+    return D.with_data(newdata) @ beta
+
+np.allclose(fast_predict(D, beta, d), np.asarray(D) @ beta)
+```
+  ]
+]
 
 For repeated batches, prepare the specification once and reuse it:
 
@@ -74,6 +118,8 @@ For repeated batches, prepare the specification once and reuse it:
 
 The standard errors of the predictions are the square roots of the diagonal of `X V X'`, where `V` is the variance-covariance matrix of the coefficients.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 base_predict_se <- function(fit, newdata) {
     predict(fit, newdata, se.fit = TRUE)$se.fit
@@ -88,6 +134,21 @@ a <- base_predict_se(fit, d)
 b <- fast_predict_se(fit, d)
 all.equal(a, b, check.attributes = FALSE)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+e = d.y.to_numpy() - D @ beta
+sigma2 = e @ e / (D.n - D.p)
+V = sigma2 * np.linalg.inv(D.crossprod())         # vcov of the coefficients
+def fast_predict_se(D, V, newdata):
+    return np.sqrt(xtx.quadratic_diagonal(D.with_data(newdata), V))
+
+X = np.asarray(D)
+np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
+```
+  ]
+]
 
 For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictions and standard errors. The helper computes only the standard errors and reuses a prepared design specification.
 
@@ -95,8 +156,10 @@ For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictio
 
 = Counterfactual predictions
 
-`within()` gives a design new values of some of its variables, with the same rows, columns and set-up. An input of a transformation, such as `x` in `splines::ns(x, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x` set to one value in every row are one product:
+`within()` gives a design new values of some of its variables, with the same rows, columns and set-up (in Python, `D.with_data()` on the modified data). An input of a transformation, such as `x` in `splines::ns(x, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x` set to one value in every row are one product:
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 fit <- lm(y ~ splines::ns(x, 3) + f, d)
 D <- design_matrix(fit)
@@ -105,5 +168,16 @@ a <- predict(fit, transform(d, x = 0))
 b <- drop(D0 %*% coef(fit))
 all.equal(a, b, check.attributes = FALSE)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+D = xtx.design_matrix("y ~ cr(x, df=3) + f", d)
+beta = np.linalg.lstsq(np.asarray(D), d.y, rcond=None)[0]
+D0 = D.with_data(d.assign(x=0.0))                 # the knots of the training data
+D0 @ beta
+```
+  ]
+]
 
 The other variables are shared with `D`, not copied, so designs at many values of `x` cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: `quadratic_diagonal(within(D, x <- 1) - D0, vcov(fit))`.

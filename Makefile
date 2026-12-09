@@ -1,4 +1,4 @@
-.PHONY: sync sync-check install install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check install test py-install py-test install-fit reference website serve bench bench-ols bench-quick
 
 # The C core is edited in c/ only: r/src/core and python/src/xtx/core are
 # copies (committed, so that each package builds from its own directory).
@@ -15,6 +15,22 @@ sync-check: ## Fail if a copy of the C core differs from c/
 
 install: sync ## Install the R package
 	R CMD INSTALL r
+
+test: install ## Run the R tests (tinytest)
+	cd r && Rscript -e 'tinytest::test_package("xtx")'
+
+# The Python package, in a virtual environment of its own (python/.venv,
+# made with uv): editable, so that python/src is what runs. The site's
+# Python chunks run with this interpreter too (CALEPIN_PYTHON).
+PYTHON ?= python/.venv/bin/python
+
+py-install: sync ## Install the Python package (editable) into python/.venv
+	test -x $(PYTHON) || uv venv python/.venv
+	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest polars pyarrow
+	uv pip install --python $(PYTHON) --no-build-isolation -e python
+
+py-test: ## Run the Python tests
+	$(PYTHON) -m pytest python/tests
 
 # The website covers xtx only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources
@@ -50,8 +66,8 @@ bench-quick: install ## Quick check of every published benchmark; results outsid
 # does not print a notice about it (with its path) in the output of the pages.
 # GitHub Pages serves docs/ on main: the built site is committed there
 # (.nojekyll: files and folders that start with an underscore are served).
-website: install reference ## Build the site into docs/ (GitHub Pages)
-	DUCKDB_R_HOME=$$HOME/.duckdb calepin compile website docs
+website: install py-install reference ## Build the site into docs/ (GitHub Pages)
+	CALEPIN_PYTHON=$(abspath $(PYTHON)) DUCKDB_R_HOME=$$HOME/.duckdb calepin compile website docs
 	touch docs/.nojekyll
 
 serve: ## Serve the built site

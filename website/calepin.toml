@@ -1,5 +1,5 @@
 title = "xtx"
-description = "Exact and fast model matrices for R."
+description = "Exact and fast model matrices for R and Python."
 base-url = "https://vincentarelbundock.github.io/xtx"
 search = "pagefind"
 # Do not publish the Typst sources (and so no HTML/Source picker).
@@ -35,6 +35,9 @@ fold = true
 
   [[sidebar.section.item]]
   target = "operations.typ"
+
+  [[sidebar.section.item]]
+  target = "python.typ"
 
   [[sidebar.section.item]]
   target = "benchmarks.typ"
