@@ -572,8 +572,8 @@ xtx_center_memory <- function(mt, mf, contrasts, sums = NULL, cache = NULL) {
     tv <- xtx_terms_vars(mt)$names
     nr <- nrow(mf)
     attr(mf, "terms") <- mt
-    idx <- if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5)
-    means <- xtx_center_means(mf, idx, intersect(tv, names(mf)), sums)
+    means <- xtx_center_means(mf, if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5),
+                              intersect(tv, names(mf)), sums)
     if (is.null(means)) return(NULL)
     ## (a later fit of the set-up: T from the cache, without prototypes)
     hit <- xtx_center_cached(cache, means$shift)
