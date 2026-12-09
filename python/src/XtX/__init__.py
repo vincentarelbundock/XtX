@@ -20,10 +20,12 @@ from ._design import (
 )
 from ._groups import Groups, design_groups
 from ._qr import DesignQR, qr
+from ._remote import RemoteDesign
 
 __all__ = [
     "Design",
     "DesignQR",
+    "RemoteDesign",
     "Groups",
     "design_finite",
     "design_groups",

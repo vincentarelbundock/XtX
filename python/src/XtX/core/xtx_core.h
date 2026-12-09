@@ -656,6 +656,31 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
+/* ---- y0cf: the design of compressed cells and their column sums ---- */
+/* A part of a term for the cells of a compressed scan: the design columns it
+   fills (col, 0-based, ncol of them), its factors' codes (code[i], per cell,
+   1-based, with `strides`) and numeric columns (M[i], per cell, multiplied
+   in the order given), and its contrast matrix C (L x ncol, column-major).
+   The row of a cell is C[level] times the numeric columns, level =
+   sum (code - 1) * stride; a level outside 0 .. L - 1 makes the row `na`. */
+typedef struct {
+    int ncol;
+    const int *col;
+    int nS;
+    const int *const *code;
+    const double *strides;
+    int nM;
+    const double *const *M;
+    int L;
+    const double *C;
+} xtx_cellpart;
+/* X (G x p, column-major) = the design of G cells: the parts add into their columns. */
+void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double na, double *X);
+/* The column sums of w X, X (G x p) with the weights w of the cells (NULL: 1): with
+   ng == 0, the sums over all cells in long double, as colSums(); else the
+   sums within the ng groups (grp[i], 0-based, of cell i), in double in the
+   order of the cells, as rowsum(); out is p, or ng x p. */
+void xtx_core_cell_colsums(int G, int p, const double *X, const double *w, int ng, const int *grp, double *out);
 /* end 3x7y */
 
 /* begin m6nd */
@@ -828,6 +853,41 @@ char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char 
 char *xtx_sql_within(const xtx_sql_kw *kw, const char *base, int nkc, const char *const *kc);
 /* The scan of a moments request with na.pass: bad[t] != 0 leaves part t (0-based) out of the Gram and X'y items. */
 xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad);
+/* ---- y0cf: column sums with group totals and missing-value terms; compressed
+   patterns ---- */
+enum { XTX_SQL_ROLE_TOTAL = 20,   /* group total j (a = j, from 1): its sum */
+       XTX_SQL_ROLE_TOTALNULL,    /* a = j: rows where total j is NULL (sum) */
+       XTX_SQL_ROLE_BAD,          /* a = term k (from 1): rows where its factors are all present (sum) */
+       XTX_SQL_ROLE_PAT_N,        /* patterns: rows per cell */
+       XTX_SQL_ROLE_PAT_SW,       /* sum of the weights per cell */
+       XTX_SQL_ROLE_PAT_SY,       /* sum of the weighted response z per cell */
+       XTX_SQL_ROLE_PAT_WITHIN }; /* unweighted: sum of squares of z around the cell's mean */
+typedef struct {
+    const char *group, *w;    /* SQL over the source; NULL: none */
+    int ntotals;              /* SQL expressions summed within the groups (named __xtx_total<j>) */
+    const char *const *totals;
+    int nbad;                 /* terms with missing values (with a group): `bad_ok[i]` is the SQL that
+                                 is true where all of term bad[i] (from 1) is present */
+    const int *bad;
+    const char *const *bad_ok;
+    const int *use;           /* per part (parts 1, 2, ...): nonzero to sum it, 0 to leave it out of a
+                                 scan with no group; NULL: all (a part with no columns never is) */
+    double cap;               /* compressed: cap on the cells (< 0: not) */
+} xtx_sql_colsums_req;
+/* The scan of xtx_sql_colsums_scan(), in the order of the client of R: the
+   totals (role TOTAL, then TOTALNULL, for each), the rows, missing weights,
+   the term indicators (BAD), then the sums of the parts (TERM). */
+xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q);
+/* Compressed least squares of the cells (z: the response, w: weights, both
+   SQL over the source; nkeys expressions `keys` that add to the cells as
+   columns __xtx_g<i>): items PAT_N, PAT_SW, PAT_SY and, with no weights,
+   PAT_WITHIN.  cap < 0: not compressed. */
+xtx_sqlscan *xtx_sql_patterns_scan(const xtx_sql *g, const char *z, const char *w, int nkeys,
+				   const char *const *keys, double cap);
+/* With weights, the second pass around the weighted means of the cells of
+   that scan (`base`: its base statement): per cell the sum of w (z - mean)^2
+   as __xtx_within, after the cell's key columns. */
+char *xtx_sql_patterns_pass(const xtx_sql *g, const char *base, int nkeys);
 /* end m6nd */
 
 /* begin c190 */

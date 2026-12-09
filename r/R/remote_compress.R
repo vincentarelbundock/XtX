@@ -182,13 +182,12 @@ xtx_sql_cells <- function(D, cap) {
 xtx_sql_cell_design <- function(D, res, cap) {
     G <- nrow(res)
     if (G == 0L || G > xtx_sql_limit(D, cap)) return(NULL)
-    X <- matrix(0, G, D$p, dimnames = list(NULL, D$colnames))
-    for (Tt in D$sql_terms) {
-        if (!length(Tt$cols)) next
-        Ct <- Tt$C[xtx_sql_level(res, Tt$S, Tt$strides) + 1, , drop = FALSE]
-        for (m in sort(Tt$M)) Ct <- as.double(res[[m]]) * Ct
-        X[, Tt$cols] <- X[, Tt$cols] + Ct
-    }
+    ## (each part's contrasts; the numeric columns multiplied in the locale's order, as ever)
+    parts <- lapply(Filter(function(t) length(t$cols) > 0L, D$sql_terms), function(Tt)
+        list(as.integer(Tt$cols), as.integer(Tt$S), as.numeric(Tt$strides), sort(Tt$M),
+             if (is.double(Tt$C)) Tt$C else matrix(as.double(Tt$C), nrow(Tt$C))))
+    X <- .Call(C_xtx_remote_cell_design, res, parts, D$p)
+    dimnames(X) <- list(NULL, D$colnames)
     attr(X, "assign") <- D$assign
     X
 }
@@ -206,14 +205,10 @@ xtx_sql_patterns <- function(D, z, w = NULL, keys = NULL, mode = xtx_compress_mo
     if (is.null(cap)) return(NULL)
     ck <- xtx_sql_cells(D, cap)
     gn <- if (length(keys)) paste0("__xtx_g", seq_along(keys)) else character()
-    base <- xtx_sql_base(D, c(`__xtx_y1` = z, `__xtx_w` = w, if (length(gn)) stats::setNames(keys, gn)), asis = gn)
-    sc <- xtx_sql_scan(D, base, vapply(D$vars, function(v) max(1L, length(v$levels)), 1L),
-                      by = c(ck$by, gn), limit = cap)
-    wf <- if (is.null(w)) "" else " * __xtx_w"
-    id <- list(n = sc$add(ck$S, "1"), sw = sc$add(ck$S, paste0("CAST(1 AS DOUBLE)", wf)),
-               sy = sc$add(ck$S, paste0("__xtx_y1", wf)),
-               within = if (is.null(w)) sc$add(ck$S, "var_pop(__xtx_y1) * COUNT(*)", agg = FALSE))
-    sc$run()
+    p <- xtx_sql_patterns_plan(D, z, w, keys, cap)
+    sc <- xtx_sql_run(D, p)
+    id <- list(n = xtx_sql_item_of(p, "PAT_N"), sw = xtx_sql_item_of(p, "PAT_SW"), sy = xtx_sql_item_of(p, "PAT_SY"),
+               within = if (is.null(w)) xtx_sql_item_of(p, "PAT_WITHIN"))
     res <- sc$get(id$n)$res
     X <- xtx_sql_cell_design(D, res, cap)
     if (is.null(X)) return(NULL)
@@ -222,7 +217,7 @@ xtx_sql_patterns <- function(D, z, w = NULL, keys = NULL, mode = xtx_compress_mo
         sc$get(id$within)$m
     } else {
         ## weighted: a second pass, around the means of the cells
-        wr <- xtx_sql_decode(D, xtx_query(D, xtx_sql_text(D, "within", base, as.character(kc))))
+        wr <- xtx_sql_decode(D, xtx_query(D, xtx_sql_patterns_pass(D, p, length(keys))))
         ## in the order of the cells
         v <- as.double(wr$`__xtx_within`)[if (length(kc)) xtx_match_rows(res[kc], wr[kc]) else 1L]
         v[is.na(v)] <- 0

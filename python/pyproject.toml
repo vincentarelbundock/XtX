@@ -17,12 +17,15 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
 
+[project.optional-dependencies]
+remote = ["duckdb>=1.1"]
+
 [project.urls]
 Homepage = "https://vincentarelbundock.github.io/XtX"
 Source = "https://github.com/vincentarelbundock/XtX"
 
 [dependency-groups]
-test = ["pytest>=8", "polars>=1.0"]
+test = ["pytest>=8", "polars>=1.0", "duckdb>=1.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
