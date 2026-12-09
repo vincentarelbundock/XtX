@@ -20,18 +20,15 @@
 #' nesting tests then work from the codes, in memory and on a remote design
 #' (see [design_remote]) with the same code and the same results. These are
 #' the operations fixed-effect estimators are built from: for instance, the
-#' within transformation of a column is `y - group_lookup(group_sums(y, g) /
-#' n_g, g)`.
+#' within transformation of a column is `y - group_lookup(design_statistic(y,
+#' "mean", by = g)[, 1], g)`.
 #'
 #' * `design_groups(x, key)` makes the grouping of the rows of design `x` by
 #'   `key`.
-#' * `group_sums(x, g)`: the sums within each group of a design (all its
-#'   columns, without forming them: a scaled design `w * D` gives weighted
-#'   sums, a difference `D1 - D0` the sums of a contrast) or of columns, a
-#'   `G x k` matrix (one query remotely). `g` can also be a plain vector of
-#'   groups, in memory, as for [rowsum()].
-#' * `group_means(x, g)`: the same sums divided by the number of rows in
-#'   each group.
+#' * Sums and means within each group, of a design (all its columns, without
+#'   forming them) or of columns, are [design_statistic()] with `by = g`:
+#'   `design_statistic(x, "sum", by = g)` is a `G x k` matrix (one query
+#'   remotely).
 #' * `group_crosstab(g1, g2, w)`: the (weighted) number of rows in each pair
 #'   of groups, a sparse `G1 x G2` [Matrix::dgCMatrix-class].
 #' * `group_lookup(values, g)`: the column whose value in a row is the value
@@ -76,11 +73,11 @@
 #' design is an error, on both backends. Fits with fixed effects drop such
 #' rows; a grouping has no rows of its own, so select the rows first: for a
 #' remote design, `D[DBI::SQL("k IS NOT NULL"), ]`; in memory, make the
-#' design from the rows with a key. A plain vector `g` with a missing value
-#' is an error too. Missing values in the *columns* are
-#' kept: as [rowsum()] does, `group_sums()` gives `NA` for a group with a
-#' missing value, and `group_crosstab()` an `NA` count for a pair with a
-#' missing weight.
+#' design from the rows with a key. A plain vector of groups (`by` of
+#' [design_statistic()]) with a missing value is an error too. Missing values
+#' in the *columns* are kept: as [rowsum()] does, `design_statistic(x, "sum",
+#' by = g)` gives `NA` for a group with a missing value, and
+#' `group_crosstab()` an `NA` count for a pair with a missing weight.
 #'
 #' @section Rows, designs and backends:
 #' In memory, columns are plain vectors (or matrices) with one value per row
@@ -93,13 +90,14 @@
 #' made from (a row selection `D[i, ]` is another design; in memory, where
 #' columns are plain vectors, only their length is checked); an in-memory
 #' grouping does not combine with remote columns, nor the converse. Results
-#' with one row per group (`group_sums()`, `group_crosstab()`) are in code
-#' order, in R: row `l` is `g$levels[l, ]`, every group (with no row in it,
-#' a group of a grouping made with `levels` sums to zero). The rows of
-#' `group_sums()` are named by the levels for a key of one variable
-#' (unnamed for several), and its columns by the columns of the design (or
-#' of a matrix). With a plain vector `g`, the groups are those that occur,
-#' sorted, and the rows are named by them, as [rowsum()] does. Both
+#' with one row per group ([design_statistic()] with `by = g`,
+#' `group_crosstab()`) are in code order, in R: row `l` is `g$levels[l, ]`,
+#' every group (with no row in it, a group of a grouping made with `levels`
+#' sums to zero). The rows of `design_statistic(x, "sum", by = g)` are named
+#' by the levels for a key of one variable (unnamed for several), and its
+#' columns by the columns of the design (or of a matrix, or the names of a
+#' list of columns). With a plain vector `by`, the groups are those that
+#' occur, sorted, and the rows are named by them, as [rowsum()] does. Both
 #' backends give the same values, up to rounding of the sums.
 #'
 #' A remote grouping is valid while its connection is open (see
@@ -108,17 +106,8 @@
 #' joins that table to the rows, in the query that reads them.
 #'
 #' @param x For `design_groups()`, a design: a `design_matrix` or a remote
-#'   design (a row scale, `s * D`, is ignored). For `group_sums()` and
-#'   `group_means()`, a design (all its columns, possibly scaled or a
-#'   difference of two designs), or a column: in memory a numeric (or
-#'   logical) vector with one value per row, or a matrix or data frame of
-#'   such columns; for a remote design a [design_column()] (with one or more
-#'   columns). A character vector of names, or a `DBI::SQL()` expression, is
-#'   taken as `design_column(g$design, .)` (in memory, variables of the
-#'   model frame). A list of columns is bound into one with several
-#'   columns. A single number is a constant column: `group_sums(1, g)`
-#'   counts the rows of each group. For `format()` and `print()`, a
-#'   grouping.
+#'   design (a row scale, `s * D`, is ignored). For `format()` and
+#'   `print()`, a grouping.
 #' @param key The key: one or more variables whose combinations of values
 #'   are the groups. A character vector is a vector of variable *names*: of
 #'   the remote data for a remote design (columns of any type); in memory,
@@ -133,13 +122,12 @@
 #'   key variable). A list combines several of these.
 #' @param g,g1,g2 Groupings made by `design_groups()`, of the same design,
 #'   or bare codes (see [key_codes()]), which are used as given, without
-#'   the checks. For `group_sums()` and `group_means()`, `g` can also be a
-#'   list of groupings (the sums within each of them, from one pass over the
-#'   rows), or, in memory, a vector of groups with one value per row (any
-#'   atomic type; for a remote design, a column name or a `DBI::SQL()`
-#'   expression).
-#' @param w Optional weights, a column in the same form as `x` (one
-#'   column). Without `w`, the counts of rows.
+#'   the checks. The same forms, and lists of groupings, are the `by` of
+#'   [design_statistic()].
+#' @param w Optional weights for `group_crosstab()`, one column: in memory a
+#'   numeric vector with one value per row; for a remote grouping a
+#'   [design_column()], a column name or a `DBI::SQL()` expression. Without
+#'   `w`, the counts of rows.
 #' @param values The value of each group: a numeric vector of length `G`, or
 #'   a matrix (or data frame) with `G` rows for several columns, in code
 #'   order. Missing values give missing values.
@@ -150,13 +138,10 @@
 #'   missing or not among `levels` get the code `NA` (no error): such a
 #'   grouping works with `group_lookup()` (`NA` for those rows) and
 #'   the predictions of `xtx.fit::lm_xtx()` with fixed effects, not with
-#'   `group_sums()`, `group_crosstab()` or `group_nested()`. Names may change before the first release.
+#'   [design_statistic()], `group_crosstab()` or `group_nested()`. Names may change before the first release.
 #' @param ... Not used.
 #' @return `design_groups()`: a grouping (see *The grouping object*).
-#'   `group_sums()` and `group_means()`: a `G x k` numeric matrix, `k` the
-#'   number of columns of `x` (see *Rows, designs and backends* for its
-#'   rows and names); with a list of groupings, a list of such matrices.
-#'   Means of a group without rows are `NaN`. `group_crosstab()`: a `G1 x G2` [Matrix::dgCMatrix-class] of the
+#'   `group_crosstab()`: a `G1 x G2` [Matrix::dgCMatrix-class] of the
 #'   sums of `w` (counts without `w`) in each pair of groups; pairs with no
 #'   row are not stored. `group_lookup()`: a column (in memory a double
 #'   vector, or a matrix for a matrix of `values`; remotely a
@@ -171,8 +156,7 @@
 #' # the same code for both backends: the within (one-way fixed effect)
 #' # slope of y on x
 #' within_slope <- function(D, g) {
-#'     n_g <- group_sums(1, g)[, 1]      # rows per group
-#'     demean <- function(v) v - group_lookup(group_sums(v, g)[, 1] / n_g, g)
+#'     demean <- function(v) v - group_lookup(design_statistic(v, "mean", by = g)[, 1], g)
 #'     yt <- demean(design_column(D, "y"))
 #'     xt <- demean(design_column(D, "x"))
 #'     sum(xt * yt) / sum(xt * xt)
@@ -180,14 +164,14 @@
 #'
 #' g <- design_groups(D, d["firm"])
 #' g
-#' group_sums(design_column(D, "y"), g)
+#' design_statistic(design_column(D, "y"), "sum", by = g)
 #' within_slope(D, g)
 #' coef(lm(y ~ x + firm, d))[["x"]]
 #'
 #' # all the columns of a design, by firm; weighted; or by a plain vector
-#' group_sums(D, g)
-#' group_means(runif(200) * D, g)
-#' group_sums(D, d$firm)
+#' design_statistic(D, "sum", by = g)
+#' design_statistic(D, "mean", by = g, w = runif(200))
+#' design_statistic(D, "sum", by = d$firm)
 #' group_nested(g, design_groups(D, d["region"]))
 #'
 #' if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -196,7 +180,7 @@
 #'     R <- design_matrix(y ~ x, con, table = "d")
 #'     gr <- design_groups(R, "firm")
 #'     gr$levels
-#'     group_sums("y", gr)
+#'     design_statistic("y", "sum", by = gr)
 #'     within_slope(R, gr)
 #'     group_nested(gr, design_groups(R, "region"))
 #'     group_crosstab(gr, design_groups(R, c("region", "firm")))
@@ -236,21 +220,21 @@ design_groups <- function(x, key, levels = NULL) {
               class = "xtx_groups")
 }
 
-#' @rdname design_groups
-#' @export
-group_sums <- function(x, g) {
+## The sums within the groups of g (see design_statistic()): a G x k matrix,
+## or a list of them for a list of groupings.
+xtx_group_sums <- function(x, g) {
     ## bare codes (key_codes()): unchecked
     if (xtx_is_codes(g)) return(xtx_p_groupsum(x, g))
     ## a list of groupings: the sums within each, from one pass over the rows
     if (is.list(g) && is.null(oldClass(g))) {
-        if (!length(g)) stop("`g` is an empty list of groupings.", call. = FALSE)
+        if (!length(g)) stop("`by` is an empty list of groupings.", call. = FALSE)
         if (any(vapply(g, function(gi) !inherits(gi, "xtx_groups") && !xtx_is_codes(gi), NA)))
-            stop("A list `g` must hold groupings made by design_groups().", call. = FALSE)
+            stop("A list `by` must hold groupings made by design_groups().", call. = FALSE)
         ## (remotely, each distinct grouping once: a grouping set twice in
         ## one query would leave no row to either)
         if (length(g) > 1L && all(vapply(g, function(gi) xtx_is_column(gi$codes), NA))) {
             u <- !duplicated(g)
-            if (!all(u)) return(group_sums(x, g[u])[match(g, g[u])])
+            if (!all(u)) return(xtx_group_sums(x, g[u])[match(g, g[u])])
         }
         if (xtx_is_design(x)) {
             for (gi in g) if (inherits(gi, "xtx_groups")) xtx_groups_design(x, gi)
@@ -264,7 +248,7 @@ group_sums <- function(x, g) {
         return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, cn), S, g))
     }
     if (inherits(g, "xtx_groups")) {
-        xtx_groups_check(g, "g")
+        xtx_groups_check(g, "by")
         if (xtx_is_design(x)) {
             xtx_groups_design(x, g)
             S <- if (inherits(x, "xtx_remote")) xtx_p_colsums_groups(x, list(xtx_groups_codes(g)))[[1L]]$S
@@ -278,14 +262,14 @@ group_sums <- function(x, g) {
     ## the groups of a vector, as rowsum(): the sorted values that occur
     if (inherits(x, "xtx_remote")) {
         if (!(is.character(g) && length(g) == 1L) && !inherits(g, "SQL"))
-            stop("For a remote design, `g` must be a grouping, a column name or a DBI::SQL() expression.",
+            stop("For a remote design, `by` must be a grouping, a column name or a DBI::SQL() expression.",
                  call. = FALSE)
         return(xtx_remote_colsums(x, g, TRUE, mean = FALSE))
     }
     if (!is.atomic(g) || !is.null(dim(g)))
-        stop("`g` must be a grouping made by design_groups(), a list of them, or a vector of groups.", call. = FALSE)
+        stop("`by` must be a grouping made by design_groups(), a list of them, or a vector of groups.", call. = FALSE)
     if (is.character(x) || inherits(x, "SQL"))
-        stop("Columns given by name need a grouping made by design_groups(), not a vector `g`.", call. = FALSE)
+        stop("Columns given by name need a grouping made by design_groups(), not a vector `by`.", call. = FALSE)
     if (is.data.frame(x)) x <- as.matrix(x)
     if (!xtx_is_design(x)) {
         if (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L))
@@ -293,30 +277,18 @@ group_sums <- function(x, g) {
         x <- as_design(if (is.matrix(x)) x else matrix(as.double(x), ncol = 1L))
     }
     if (length(g) != nrow(x))
-        stop(sprintf("`g` must have one value per row of `x`: %d, not %d.", nrow(x), length(g)), call. = FALSE)
+        stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", nrow(x), length(g)), call. = FALSE)
     if (anyNA(g))
-        stop("`g` has missing values: select the rows with a group, or recode the missing values.", call. = FALSE)
+        stop("`by` has missing values: select the rows with a group, or recode the missing values.", call. = FALSE)
     gc <- xtx_vector_codes(g)
     S <- xtx_group_sums_codes(x, gc$codes, length(gc$levels))
     dimnames(S) <- list(as.character(gc$levels), colnames(x))
     S
 }
 
-#' @rdname design_groups
-#' @export
-group_means <- function(x, g) {
-    ## (remotely, by a column: one query for the sums and the counts)
-    if (inherits(x, "xtx_remote") && ((is.character(g) && length(g) == 1L) || inherits(g, "SQL")))
-        return(xtx_remote_colsums(x, g, TRUE, mean = TRUE))
-    S <- group_sums(x, g)
-    n <- if (is.list(g) && is.null(oldClass(g))) lapply(g, xtx_groups_counts, x = x)
-         else xtx_groups_counts(x, g)
-    if (is.list(S) && !is.matrix(S)) Map(`/`, S, n) else S / n
-}
-
-## the number of rows in each group of g (as the rows of group_sums(x, g))
+## the number of rows in each group of g (as the rows of xtx_group_sums(x, g))
 xtx_groups_counts <- function(x, g) {
-    if (inherits(g, "xtx_groups") || xtx_is_codes(g)) return(group_sums(1, g)[, 1L])
+    if (inherits(g, "xtx_groups") || xtx_is_codes(g)) return(xtx_group_sums(1, g)[, 1L])
     gc <- xtx_vector_codes(g)
     tabulate(gc$codes, nbins = length(gc$levels))
 }
@@ -327,20 +299,22 @@ xtx_is_design <- function(x) inherits(x, "xtx_matrix") || inherits(x, "xtx_remot
 ## number; remotely, the same remote design (scales aside).
 xtx_groups_design <- function(x, g) {
     if (inherits(x, "xtx_remote") != xtx_is_column(g$codes))
-        stop("`x` and `g` must be on the same backend (both in memory, or both remote).", call. = FALSE)
+        stop("`x` and `by` must be on the same backend (both in memory, or both remote).", call. = FALSE)
     if (inherits(x, "xtx_remote")) {
         if (!identical(xtx_remote_unscaled(x)$id, g$design$id))
-            stop("`g` is a grouping of another remote design than `x`.", call. = FALSE)
+            stop("`by` is a grouping of another remote design than `x`.", call. = FALSE)
     } else if (nrow(x) != g$n) {
-        stop(sprintf("`g` groups %d rows, and `x` has %d.", g$n, nrow(x)), call. = FALSE)
+        stop(sprintf("`by` groups %d rows, and `x` has %d.", g$n, nrow(x)), call. = FALSE)
     }
     invisible(TRUE)
 }
 
-## the column names of `x` given as a column (NULL when it has none)
+## the column names of `x` given as a column (NULL when it has none): the
+## names, the columns of a matrix or data frame, the names of a list
 xtx_groups_colnames <- function(x) {
     if (is.character(x)) return(x)
     if (is.matrix(x) || is.data.frame(x)) return(colnames(x))
+    if (is.list(x) && is.null(oldClass(x))) return(names(x))
     NULL
 }
 

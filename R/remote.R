@@ -97,13 +97,14 @@
 #' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
 #'   expression over the columns), `2 * D`, `D / "w"` and `-D` scale each
 #'   row, as `w * D` with a numeric vector in memory. So `crossprod(D, "w" *
-#'   D)` is `X'WX`, `crossprod("w" * D, "y")` is `X'Wy` and `group_sums("w" *
-#'   D, "g")` the weighted sums within groups. Only one design is
-#'   involved: `crossprod(x, y)` needs `y` to be `x` with other scales.
-#' * `colSums(D)` and `colMeans(D)`; within groups, [group_sums()] and
-#'   [group_means()] with a grouping or with `"g"` (a column, or a
+#'   D)` is `X'WX`, `crossprod("w" * D, "y")` is `X'Wy` and
+#'   `design_statistic("w" * D, "sum", by = "g")` the weighted sums within
+#'   groups. Only one design is involved: `crossprod(x, y)` needs `y` to be
+#'   `x` with other scales.
+#' * `colSums(D)` and `colMeans(D)`; within groups, or weighted,
+#'   [design_statistic()] with `by` a grouping or `"g"` (a column, or a
 #'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
-#'   them). `colSums(D, group = "g")` is deprecated.
+#'   them).
 #' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and
 #'   `quadratic_diagonal(D, V)`: a remote column ([design_column]), a
 #'   lazy SQL expression over the rows of the design, where a design in
@@ -993,29 +994,27 @@ setOldClass("xtx_remote")
 #' @rdname design_remote
 #' @param x,object A remote design.
 #' @param na.rm,dims Only the defaults are supported.
-#' @param ... Not used.
-#' @param group Deprecated (use [group_sums()]): for `colSums()` and `colMeans()`, the name of a column of the
-#'   remote data whose values define the groups, or a SQL expression over
-#'   its columns (`DBI::SQL()`).
-#' @param reorder Only `TRUE` (groups sorted) is supported.
+#' @param ... Not used. For `colSums()`, `colMeans()`, `rowSums()` and `rowMeans()`, an extra argument is
+#'   an error.
 #' @export
-setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
+setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("colSums", ...)
     xtx_defaults_only(na.rm, dims)
-    if (!is.null(group)) xtx_deprecated_group("colSums")
-    xtx_remote_colsums(x, group, reorder, mean = FALSE)
+    xtx_remote_colsums(x, NULL, TRUE, mean = FALSE)
 })
 
 #' @rdname design_remote
 #' @export
-setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ..., group = NULL, reorder = TRUE) {
+setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("colMeans", ...)
     xtx_defaults_only(na.rm, dims)
-    if (!is.null(group)) xtx_deprecated_group("colMeans")
-    xtx_remote_colsums(x, group, reorder, mean = TRUE)
+    xtx_remote_colsums(x, NULL, TRUE, mean = TRUE)
 })
 
 #' @rdname design_remote
 #' @export
 setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("rowSums", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_column_label(xtx_p_mult(x, rep(1, ncol(x))), ".rowsum")
 })
@@ -1023,6 +1022,7 @@ setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
 #' @rdname design_remote
 #' @export
 setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("rowMeans", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_column_label(xtx_p_mult(x, rep(1 / ncol(x), ncol(x))), ".rowmean")
 })

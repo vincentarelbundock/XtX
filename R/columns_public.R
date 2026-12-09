@@ -1,9 +1,10 @@
 ## Column arithmetic for package developers (Kata design.matrix#tapx, tier
 ## T1 of the pg3k decision): base generics on the public column type
 ## (Summary group, mean, the Math cases round/signif/trunc/gamma/lgamma
-## that primitives.R does not cover) and four exported helpers,
-## col_ifelse(), col_pmin(), col_pmax() and col_sums(), thin wrappers of
-## xtx_c_ifelse(), xtx_c_pmin(), xtx_c_pmax() and the sums of xtx_colsum().
+## that primitives.R does not cover) and the exported helpers col_ifelse(),
+## col_pmin() and col_pmax(), thin wrappers of xtx_c_ifelse(), xtx_c_pmin()
+## and xtx_c_pmax(). The sums of several columns in one query
+## (xtx_column_sums()) serve design_statistic() (statistic.R).
 ##
 ## In memory a column is a plain numeric vector, so base R applies and the
 ## helpers call base R (or the xtx_c_ function, which in memory computes as
@@ -101,9 +102,10 @@ xtx_summary_aggregates <- function(args, what) {
 #' in memory a column is a numeric vector, and remotely a `design_column`
 #' has methods for the same functions, which compute in the database and
 #' return the same values as base R on the vector. Together with
-#' `col_ifelse()`, `col_pmin()`, `col_pmax()` and `col_sums()`, which
-#' cover what base R cannot dispatch on, the same code runs on a data frame
-#' and on a database table.
+#' `col_ifelse()`, `col_pmin()` and `col_pmax()`, which cover what base R
+#' cannot dispatch on, and [design_statistic()] for the sums or means of
+#' several columns in one query, the same code runs on a data frame and on
+#' a database table.
 #'
 #' @section Base generics on remote columns:
 #' * Arithmetic and comparisons (`+`, `-`, `*`, `/`, `^`, `==`, `<`, ...,
@@ -150,13 +152,10 @@ xtx_summary_aggregates <- function(args, what) {
 #'   the attributes of `test`.
 #' * `col_pmin(a, b)`, `col_pmax(a, b)`: the parallel minimum and maximum of
 #'   two columns, or of a column and a number, as [pmin()] and [pmax()].
-#' * `col_sums(...)`: the sums of several columns (each over all its
-#'   values, as `sum()`), in one query remotely: a named double vector, one
-#'   value per argument, named after the argument (`col_sums(n = 1 + 0 *
-#'   r, rss = r^2)`), or after the variable for a bare name. `na.rm` can
-#'   differ by argument: `col_sums(dev, col_ifelse(cond, 1, 0), na.rm =
-#'   c(FALSE, TRUE))` counts the rows where `cond` is `TRUE` (`NA` counting as
-#'   `FALSE`) in the query that sums `dev`.
+#' * The sums of several columns in one query are
+#'   `design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0,
+#'   z)), "sum")` (see [design_statistic()]): one value per column, named
+#'   after the list. Missing values are replaced first with `col_ifelse()`.
 #' * `col_const(like, value)`: a constant column with the rows of `like` (a
 #'   column or a design): `rep(value, n)` in memory (names may change before
 #'   the first release).
@@ -181,8 +180,8 @@ xtx_summary_aggregates <- function(args, what) {
 #'   missing.
 #' @param yes,no,a,b Columns (vectors in memory, `design_column`s remotely)
 #'   or numbers.
-#' @param ... For `col_sums()`, columns or numbers, optionally named. For
-#'   `cbind()`, columns or numbers. For the methods, as in base R.
+#' @param ... For `cbind()`, columns or numbers. For the methods, as in base
+#'   R.
 #' @param checked For `col_pmin()` and `col_pmax()`: `TRUE` (default)
 #'   follows [pmin()] and [pmax()] on missing values (`NA` or `NaN` if either
 #'   operand is). `FALSE` is for operands known to have no missing values:
@@ -191,15 +190,13 @@ xtx_summary_aggregates <- function(args, what) {
 #' @param like A column, or a design: the rows of the constant column.
 #' @param value One number.
 #' @param deparse.level Not used.
-#' @param na.rm For `col_sums()`, drop `NA` and `NaN` values (as `sum()`):
-#'   `TRUE` or `FALSE`, or one value per argument (names may change before
-#'   the first release). For `rowSums()`, only the default.
+#' @param na.rm For the `Summary` methods and `mean()`, drop `NA` and `NaN`
+#'   values (as base R). For `rowSums()`, only the default.
 #' @param dims For `rowSums()`, only the default.
 #' @param x A remote column.
 #' @param trim Only `0` is supported for a remote column.
 #' @return `col_ifelse()`, `col_pmin()`, `col_pmax()`: a column (a double
-#'   vector in memory, a `design_column` remotely). `col_sums()`: a double
-#'   vector. The `Summary` methods and `mean()`: a number, two for
+#'   vector in memory, a `design_column` remotely). The `Summary` methods and `mean()`: a number, two for
 #'   `range()`, a logical value for `any()` and `all()`.
 #' @examples
 #' d <- data.frame(y = c(1, 4, 6, 2, 8, 3), x = c(0, 1, 1, 2, 3, 3))
@@ -210,7 +207,7 @@ xtx_summary_aggregates <- function(args, what) {
 #' sum(z, na.rm = TRUE)
 #' range(z, na.rm = TRUE)
 #' mean(round(y / 4, 1))
-#' col_sums(n = !is.na(z), total = col_ifelse(is.na(z), 0, z))
+#' design_statistic(list(n = !is.na(z), total = col_ifelse(is.na(z), 0, z)), "sum")
 #' col_pmax(y, 3)
 #'
 #' if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -223,7 +220,7 @@ xtx_summary_aggregates <- function(args, what) {
 #'     sum(zr, na.rm = TRUE)
 #'     range(zr, na.rm = TRUE)
 #'     mean(round(yr / 4, 1))
-#'     col_sums(n = !is.na(zr), total = col_ifelse(is.na(zr), 0, zr))
+#'     design_statistic(list(n = !is.na(zr), total = col_ifelse(is.na(zr), 0, zr)), "sum")
 #'     sort(as.vector(col_pmax(yr, 3)))
 #'     DBI::dbDisconnect(con)
 #' }
@@ -523,38 +520,6 @@ xtx_ifelse_missing <- function(test, yes, no, missing) {
                         if (br$lgl) xtx_column_operand(missing) else xtx_column_arith(missing))
     xtx_column(f, sql, notnull = all(xtx_operand_notnull(yes)) && all(xtx_operand_notnull(no)) && !is.na(missing),
                lgl = br$lgl)
-}
-
-#' @rdname column_arithmetic
-#' @export
-col_sums <- function(..., na.rm = FALSE) {
-    args <- list(...)
-    if (!length(args)) return(numeric())
-    if (!is.logical(na.rm) || anyNA(na.rm) || !length(na.rm) %in% c(1L, length(args)))
-        stop("`na.rm` must be TRUE or FALSE, or one value per argument.", call. = FALSE)
-    na.rm <- rep_len(na.rm, length(args))
-    ex <- as.list(substitute(list(...)))[-1L]
-    nm <- names(args) %||% rep("", length(args))
-    bare <- nm == "" & vapply(ex, is.symbol, NA)
-    nm[bare] <- vapply(ex[bare], as.character, "")
-    for (i in seq_along(args)) xtx_col_check(args[[i]], if (nm[i] != "") nm[i] else sprintf("..%d", i))
-    remote <- vapply(args, xtx_is_column, NA)
-    out <- numeric(length(args))
-    if (any(remote)) {
-        ## (one query: the sums of every SQL expression of every remote
-        ## argument; a column with k columns gives k sums)
-        k <- vapply(args[remote], xtx_ncols, 1L)
-        s <- xtx_column_sums(args[remote], rep(na.rm[remote], k))
-        idx <- rep(which(remote), k)
-        out[remote] <- vapply(which(remote), function(i) {
-            v <- s[idx == i]
-            if (anyNA(v) && !all(is.nan(v[is.na(v)]))) return(NA_real_)
-            sum(v)
-        }, 0)
-    }
-    out[!remote] <- vapply(which(!remote), function(i) as.double(sum(args[[i]], na.rm = na.rm[i])), 0)
-    if (any(nm != "")) names(out) <- nm
-    out
 }
 
 ## The sums of every SQL expression of the remote columns in `cols` (a list;
