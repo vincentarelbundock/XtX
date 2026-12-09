@@ -50,7 +50,7 @@ b <- fast_cluster_vcov(D, residuals(fit), d$cl, bread)
 all.equal(a, b, check.attributes = FALSE)
 ```
 
-The benchmark runs on top of the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process, on 200,000 rows and 119 columns, on one thread. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
+The benchmark runs on top of the #link("../performance.html#code")[benchmark setup], in a fresh R process, on 200,000 rows and 119 columns, on one thread. The `xtx` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
 
 #bench("cluster")
 

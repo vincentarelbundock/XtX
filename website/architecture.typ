@@ -78,7 +78,7 @@ The diagram follows $X' W X$ through these choices, in the order in which `cross
 
 #site-diagram("crossprod")
 
-The functions are listed in #link("operations.html#products-and-sums")[Operations], and timed in #link("benchmarks.html")[Performance].
+The functions are listed in #link("operations.html#products-and-sums")[Operations], and timed in #link("performance.html")[Performance].
 
 = Shared C core
 

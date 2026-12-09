@@ -54,7 +54,7 @@ gfit <- glm_xtx(k ~ x + f, poisson, d)
 apply(replicate(200, boot_once(gfit)), 1, sd)
 ```
 
-The benchmark times one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../benchmarks.html#code")[benchmark setup], for a linear model and a Poisson model, each fitted once before timing: the model refitted to the resampled rows, `update()` of the base R fit with the counts as weights, the base R fitter (`lm.wfit()`, `glm.fit()`) on the prebuilt dense matrix with the counts, and `update()` of the `xtx.fit` fit with the counts (in green).
+The benchmark times one replicate on 200,000 rows and 119 columns, on one thread, on top of the #link("../performance.html#code")[benchmark setup], for a linear model and a Poisson model, each fitted once before timing: the model refitted to the resampled rows, `update()` of the base R fit with the counts as weights, the base R fitter (`lm.wfit()`, `glm.fit()`) on the prebuilt dense matrix with the counts, and `update()` of the `xtx.fit` fit with the counts (in green).
 
 #bench-code("bootstrap")
 

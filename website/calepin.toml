@@ -37,7 +37,7 @@ fold = true
   target = "operations.typ"
 
   [[sidebar.section.item]]
-  target = "benchmarks.typ"
+  target = "performance.typ"
 
   [[sidebar.section.item]]
   target = "out-of-core.typ"

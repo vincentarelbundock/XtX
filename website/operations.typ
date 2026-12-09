@@ -17,7 +17,7 @@ options(width = 200)
 
 This page lists what works on a design matrix `D`. The first sections cover what both packages do, with the R and Python code in tabs: building a design, multiplying it, summarizing it, and choosing the number of threads. The R package does more, and the later sections cover what is R only: subsets, arithmetic and sparse matrices, the QR decomposition, fitted models, columns, groupings, repeated rows and out-of-core data. The last section explains how the two packages differ.
 
-None of these operations forms the dense matrix, except `as.matrix()` in R and `np.asarray()` in Python. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("benchmarks.html")[Performance] times them.
+None of these operations forms the dense matrix, except `as.matrix()` in R and `np.asarray()` in Python. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("performance.html")[Performance] times them.
 
 = Building a design
 
@@ -170,7 +170,7 @@ xtx.threads()                # the number in use
   ]
 ]
 
-See #link("benchmarks.html#threads")[Threads].
+See #link("performance.html#threads")[Threads].
 
 = R only
 

@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-These recipes build the design of new data from a fitted model's own encoding, then compute predictions, their standard errors and counterfactual predictions. Each one checks a small example against base R (in Python, against NumPy on the dense matrix). The benchmarks time R on 200,000 rows and 119 columns, on one thread; the Python timings are on the #link("../benchmarks.html")[Performance] page.
+These recipes build the design of new data from a fitted model's own encoding, then compute predictions, their standard errors and counterfactual predictions. Each one checks a small example against base R (in Python, against NumPy on the dense matrix). The benchmarks time R on 200,000 rows and 119 columns, on one thread; the Python timings are on the #link("../performance.html")[Performance] page.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -44,7 +44,7 @@ d = pd.DataFrame({
   ]
 ]
 
-The benchmarks run on top of the #link("../benchmarks.html#code")[benchmark setup], in a fresh R process each.
+The benchmarks run on top of the #link("../performance.html#code")[benchmark setup], in a fresh R process each.
 
 = New data
 

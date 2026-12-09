@@ -89,7 +89,7 @@ py_task_chart(log = TRUE)
   ]
 ]
 
-The tasks run on one thread with 200,000 rows and 119 columns; the #link("benchmarks.html")[Performance] page times each step, in R and in Python.
+The tasks run on one thread with 200,000 rows and 119 columns; the #link("performance.html")[Performance] page times each step, in R and in Python.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
