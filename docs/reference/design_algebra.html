@@ -3091,39 +3091,39 @@ x <span class="calepin-syntax-scope-24">%*%</span> y
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">model.matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-21">ncol</span>(D))
-<span class="calepin-syntax-scope-21">all.equal</span>(D <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> X <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                   [,1]
-(Intercept) 100.0000000
-x            -5.4372882
-f2           25.0000000
-f3           25.0000000
-f4           25.0000000
-x:f2          2.8707772
-x:f3         -0.5312891
-x:f4         -5.0965134</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code> (Intercept)            x           f2           f3           f4         x:f2 
- 1.000000000 -0.054372882  0.250000000  0.250000000  0.250000000  0.028707772 
-        x:f3         x:f4 
--0.005312891 -0.050965134</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)           x   f2   f3   f4       x:f2        x:f3        x:f4
-1           1  0.07241286 0.24 0.26 0.24 0.04161256  0.04878861 -0.08289879
-2           1 -0.18115862 0.26 0.24 0.26 0.01580298 -0.05941439 -0.01903148</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(<span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">100</span>) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)           x       f2       f3       f4       x:f2       x:f3
-1    26.70604  0.06428198 7.293019 7.535145 5.365339  0.4179474  0.6457877
-2    25.28080 -3.74981846 8.312361 4.562645 7.136459 -0.4438083 -2.6306254
+<span class="calepin-syntax-scope-21">all.equal</span>(D <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> X <span class="calepin-syntax-scope-24">%*%</span> b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">100</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                    [,1]
+(Intercept) 100.00000000
+x             8.92120846
+f2           25.00000000
+f3           25.00000000
+f4           25.00000000
+x:f2         -0.13804071
+x:f3         -0.05869669
+x:f4          0.67334012</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">colMeans</span>(D)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)             x            f2            f3            f4 
+ 1.0000000000  0.0892120846  0.2500000000  0.2500000000  0.2500000000 
+         x:f2          x:f3          x:f4 
+-0.0013804071 -0.0005869669  0.0067334012</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x   f2   f3   f4        x:f2        x:f3        x:f4
+1           1 0.10856413 0.24 0.26 0.24  0.05296002  0.02519977 -0.02976062
+2           1 0.06986004 0.26 0.24 0.26 -0.05572084 -0.02637370  0.04322743</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_statistic</span>(<span class="calepin-syntax-scope-21">runif</span>(<span class="calepin-syntax-scope-23">100</span>) <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> d<span class="calepin-syntax-scope-6">$</span>g)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x       f2       f3       f4       x:f2       x:f3
+1    23.37511 -0.1133383 5.232335 5.862704 6.925098 -0.3349906  0.1905592
+2    26.79914  1.7996885 6.078369 8.104828 6.880090 -0.7482027 -1.8293583
        x:f4
-1 -1.498550
-2  1.334455</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">diag</span>(<span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  [1]  1.535853  1.679852  4.006242  3.444977  1.258314  1.064179  1.933188
-  [8]  1.879330  1.051103  1.071557  4.078926  4.418078  1.064826  1.085819
- [15]  2.295860  1.749220  2.465382  1.511561  1.354714  1.016670  1.489648
- [22]  1.291569  1.272854  4.907788  1.357929  6.161666  2.117298  2.503727
- [29]  8.382304  2.088868  5.439973  8.104084  3.609473  4.166413  7.545176
- [36]  2.133321  4.354809  9.455433  2.350965  2.000334  2.905497  2.551877
- [43]  2.011395  2.772671  3.080535  2.196019  3.317546  4.584691  2.122619
- [50]  6.330702  2.884510  9.054432  2.349431  2.601479  4.130920  2.249454
- [57]  8.811049  5.414130  2.381080  8.129314 11.632948  2.397752  4.857561
- [64]  2.942192  2.698879  2.080956  4.400741  4.314447  4.880297  2.501202
- [71]  8.258703  2.067049  2.444564  2.000014  4.820556  7.323455  2.224071
- [78]  2.010594  2.875234  8.098171  2.711497  2.806257  2.426211  3.564529
- [85]  2.028627  2.352990  2.867099  3.359153  4.274028  2.878949  4.786838
- [92]  2.109443  2.625582  3.715585  3.221582  2.528715  5.625701  6.270537
- [99]  3.255410  2.288656</code></pre></div>
+1 -1.824832
+2  2.086476</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">diag</span>(<span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  [1]  2.676100  1.074189  1.329384  1.021878  1.863266  1.608504  1.076424
+  [8]  1.620096  6.135477  1.002226  1.000025  2.953982  2.576802  1.129386
+ [15]  1.376185  1.101619  4.424880  3.468394  1.905695  1.089289  1.000328
+ [22]  1.025662  1.851991  1.326708  1.135737 10.276534  2.601666  2.798478
+ [29]  4.949839  4.703239  2.160316  2.124407  2.060949  2.791171  2.234314
+ [36]  2.064985  2.980997  8.715973  4.793646  2.073662  2.251052  3.539492
+ [43]  6.367213  4.300308  3.408265  2.399418  4.934083  5.012398  4.347737
+ [50]  2.493223  3.340466  8.010587  2.103799  2.009774  2.000077 12.096508
+ [57]  2.000002  4.010400  2.011197 10.663504  4.714470  2.021054  2.003778
+ [64]  3.026654  2.042194  2.782972  2.002055  3.779655  3.795558  4.448995
+ [71]  7.374676  3.145875  2.041504  2.002113  2.711790  5.574354  2.247922
+ [78]  2.604616  3.631847  3.067945  4.336720  4.679885  2.000450  3.157826
+ [85]  9.239207  4.612708  2.398377  2.565233  2.689340  3.442933  2.351826
+ [92]  2.433411 12.341614  2.214143  4.257512  2.260451  7.120600  4.611695
+ [99]  3.470345  2.589586</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
