@@ -1,0 +1,25 @@
+"dataset","p","n","package","ms","MB"
+"Many factors",92,10000,"Base R",10.7,27.6
+"Many factors",92,10000,"XtX",2.48,6.18
+"Many factors",92,1e+05,"Base R",142,261
+"Many factors",92,1e+05,"XtX",12.9,20
+"Many factors",92,1e+06,"Base R",1460,2600
+"Many factors",92,1e+06,"XtX",121,168
+"Mixed",28,10000,"Base R",6.23,12.6
+"Mixed",28,10000,"XtX",1.9,2.46
+"Mixed",28,1e+05,"Base R",45.1,122
+"Mixed",28,1e+05,"XtX",9.8,11
+"Mixed",28,1e+06,"Base R",533,1210
+"Mixed",28,1e+06,"XtX",92.3,96.9
+"Few factors",15,10000,"Base R",3.55,12
+"Few factors",15,10000,"XtX",1.9,1.94
+"Few factors",15,1e+05,"Base R",39.3,118
+"Few factors",15,1e+05,"XtX",7.54,8.47
+"Few factors",15,1e+06,"Base R",420,1170
+"Few factors",15,1e+06,"XtX",80.8,73.7
+"Numeric only",28,10000,"Base R",5.72,25
+"Numeric only",28,10000,"XtX",2.81,3.12
+"Numeric only",28,1e+05,"Base R",59.5,246
+"Numeric only",28,1e+05,"XtX",14.3,7.58
+"Numeric only",28,1e+06,"Base R",755,2450
+"Numeric only",28,1e+06,"XtX",147,52.2

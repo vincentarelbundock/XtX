@@ -1,3 +1,0 @@
-"expression","min","median","repeated","mem_alloc"
-"rowsum(w * X, g)","17.31ms","17.43ms","","45MB"
-"design_statistic(w * DX, ""sum"", by = g)"," 4.42ms","6.26ms","4.83ms"," 6.8MB"

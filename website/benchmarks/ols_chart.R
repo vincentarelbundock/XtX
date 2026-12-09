@@ -8,10 +8,10 @@
 library(ggplot2)
 ols_chart <- function(res, mode) {
     r <- res[res$mode == mode, ]
-    fam <- c(factor = "Factors", interaction = "Interactions", mixed = "Numeric and a factor",
-             numeric = "Numeric", aliased = "Aliased columns")
+    fam <- c(many_factors = "Many factors", mixed = "Mixed", few_factors = "Few factors",
+             numeric = "Numeric only", aliased = "Aliased columns")
     r <- r[order(match(r$family, names(fam)), r$p), ]
-    r$design <- paste0(fam[r$family], ", ", r$p, " columns")
+    r$design <- paste0(fam[r$family], " (", r$p, " columns)")
     r$design <- factor(r$design, unique(r$design))
     r$who <- ifelse(r$method %in% c("lmXtX()", "XtX qr()"), "XtX",
                     ifelse(r$method == "lm()", "Base R", "Other packages"))

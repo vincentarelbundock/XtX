@@ -21,75 +21,9 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 
 `XtX` creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a Python package, which share the same C kernels (see #link("operations.html#r-and-python")[R and Python]).
 
-- *Fast.* On a typical model with factors, common tasks run about 1.7 to 22 times faster than in base R, and 3 to 5 times faster in Python than with formulaic's dense matrix; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is faster on simple products, up to twice as fast.
+- *Fast.* On a typical task (least squares, cluster-robust standard errors and predictions, from the formula and the data frame, with the same algebra on both sides), `XtX` is about 2 to 4 times faster than base R at 10,000 rows and 5 to 12 times faster at 1,000,000 rows, where it allocates 12 to 47 times less memory; in Python, it is 1.5 to 8 times faster than formulaic and NumPy at 1,000,000 rows. The gain is largest on models with many factors and smallest on purely numeric ones. See #link("performance.html")[Performance].
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python.
 - *In or out of core.* Design matrices can be built lazily from in-memory data frames or from out-of-core data stored in DuckDB or Parquet. The #link("operations.html#r-and-python")[comparison table] lists what each language does remotely.
-
-The next figure shows timings for some common tasks, with the package defaults. Part of the gain on least squares comes from building the model frame without the copy of the data that `model.frame()` makes when no row is dropped; with missing values, the rows must be subset, and that part of the gain disappears (last task).
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-#calepin.chunk(
-  echo: false,
-  results: "render",
-  fig-width: "100%",
-  fig-device-width: 10,
-  fig-device-height: 5.2,
-  fig-alt-text: "Time and memory for five tasks, base R against XtX.",
-)[
-```r
-source(file.path("benchmarks", "chart.R"))
-s <- read.csv("benchmarks/results/summary.csv", check.names = FALSE)
-long <- do.call(rbind, lapply(c("Base R", "XtX"), function(p) {
-    parts <- do.call(rbind, strsplit(s[[p]], ",\\s*"))
-    rbind(
-        data.frame(task = s$Task, package = p, metric = "Time (ms)",
-                   value = bench_ms(parts[, 1]), label = trimws(parts[, 1])),
-        data.frame(task = s$Task, package = p, metric = "Memory (MB)",
-                   value = bench_mb(parts[, 2]), label = trimws(parts[, 2])))
-}))
-# (memory is NA when the R build that ran the benchmarks does not record
-# it: the panel is then left out)
-long <- long[!is.na(long$value), ]
-long$task <- sub(" \\(vs\\..*\\)$", "", long$task)
-long$task <- factor(long$task, rev(unique(long$task)))
-long$metric <- factor(long$metric, c("Time (ms)", "Memory (MB)"))
-long$package <- factor(long$package, c("XtX", "Base R"))
-
-ggplot(long, aes(value, task, fill = package)) +
-    geom_col(position = position_dodge(width = 0.8), width = 0.75) +
-    geom_text(aes(label = label), position = position_dodge(width = 0.8),
-              hjust = -0.1, size = 3.5) +
-    facet_wrap(~ metric, scales = "free_x") +
-    scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
-    scale_fill_manual(values = bench_colours) +
-    guides(fill = guide_legend(reverse = TRUE)) +
-    labs(x = NULL, y = NULL, fill = NULL) +
-    bench_theme() +
-    theme(legend.position = "bottom", axis.text.y = element_text(colour = "grey20"))
-```
-]
-  ]
-
-  #calepin.elements.tab("Python")[
-#calepin.chunk(
-  echo: false,
-  results: "render",
-  fig-width: "100%",
-  fig-device-width: 10,
-  fig-device-height: 4,
-  fig-alt-text: "Time for three tasks in Python: formulaic's dense matrix with NumPy, and XtX.",
-)[
-```r
-source(file.path("benchmarks", "chart.R"))
-source(file.path("benchmarks", "python_chart.R"))
-py_task_chart(commands = FALSE)
-```
-]
-  ]
-]
-
-The tasks run on one thread with 200,000 rows and 28 columns; the #link("performance.html")[Performance] page times each step, in R and in Python.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -195,9 +129,3 @@ The package needs NumPy, SciPy (whose BLAS the kernels call), pandas and formula
 )
 
 The test suites check these on hundreds of random formulas and data sets, in both languages.
-
-= Setup
-
-The benchmarks on this page ran on:
-
-#raw(read("/benchmarks/results/page_machine.txt"), block: true)

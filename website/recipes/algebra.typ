@@ -153,7 +153,7 @@ b = D.to_formulaic("sparse")
   ]
 ]
 
-`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the model with factors of the #link("../performance.html#models")[Performance] page (28 columns) and checks that all four methods produce the same dimensions and entries. `XtX` fills the matrix one column at a time and keeps the non-zero entries, so it never holds the dense matrix.
+`Matrix::sparse.model.matrix()` and `MatrixModels::model.Matrix()` are shown for reference: they have their own rules for contrasts and column names. This benchmark uses the mixed model of the #link("../performance.html#data")[Performance] page (28 columns, 200,000 rows) and checks that all four methods produce the same dimensions and entries. `XtX` fills the matrix one column at a time and keeps the non-zero entries, so it never holds the dense matrix.
 
 #bench("sparse")
 

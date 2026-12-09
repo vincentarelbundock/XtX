@@ -1,3 +1,0 @@
-"expression","min","median","repeated","mem_alloc"
-"crossprod(X, w)","  3.38ms","3.43ms","","272B"
-"crossprod(DX, w)","961.03µs","2.22ms","1.49ms","  1.92MB"

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# OLS benchmark: xtx's qr() against eight other least squares
-# implementations, on four families of designs (numeric only, numeric with
-# a factor, one numeric and a factor, numeric x factor interaction) at
-# several widths, plus one rank-deficient design. See cell.R for what is
-# measured.
+# OLS benchmark: lmXtX() against seven other least squares
+# implementations, on the four kinds of data of the performance page (many
+# factors, mixed, few factors, numeric only: website/benchmarks/datasets.R),
+# plus one rank-deficient design. See cell.R for what is measured.
 #
 # Fair: one thread everywhere;
 # one fresh R process per method and design; every result checked against
@@ -30,30 +29,24 @@ out=$(mktemp -d)
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 # Modes: OLS_MODES="formula prebuilt" by default; the site shows formula.
 modes=${OLS_MODES:-"formula prebuilt"}
-# Rows: 50,000 by default (OLS_BENCH_N): the slowest implementations take
-# seconds per fit at the widest designs, and each fit is timed several times
-# in a fresh process, so larger data mostly add waiting.
-n=${OLS_BENCH_N:-50000}
+# Rows: 100,000 by default (OLS_BENCH_N), the middle size of the
+# performance page.
+n=${OLS_BENCH_N:-100000}
 case "$size" in
   full)
     dest=$here
-    iters=11
-    w_numeric="5 20 50 100"; w_mixed="25 50 100"; w_factor="5 20 50 100"; w_interaction="6 20 50 100" ;;
+    iters=11 ;;
   quick)
     dest=${BENCH_OUT:-${TMPDIR:-/tmp}/xtx-bench-quick}/ols
     mkdir -p "$dest" || exit 1
     iters=3
-    w_numeric="5 50"; w_mixed="25 100"; w_factor="5 50"; w_interaction="6 50" ;;
+    n=${OLS_BENCH_N:-10000} ;;
   *)
     echo "BENCH_SIZE must be full or quick, not $size" >&2
     exit 1 ;;
 esac
-designs=()
-for w in $w_numeric; do designs+=("numeric $w"); done
-for w in $w_mixed; do designs+=("mixed $w"); done
-for w in $w_factor; do designs+=("factor $w"); done
-for w in $w_interaction; do designs+=("interaction $w"); done
-designs+=("aliased 49")
+# "family columns"
+designs=("many_factors 92" "mixed 28" "few_factors 15" "numeric 28" "aliased 49")
 
 jobs_file="$out/jobs"
 : > "$jobs_file"
@@ -112,7 +105,7 @@ Rscript -e 'si <- sessionInfo(); writeLines(c(R.version.string,
   paste("BLAS:", basename(si$BLAS), "(limited to 1 thread)"),
   paste("CPU:", system("lscpu | grep \"Model name\" | sed \"s/.*: *//\"", intern = TRUE)),
   paste("Cores used:", commandArgs(TRUE)[2]),
-  if (commandArgs(TRUE)[3] == "quick") "Quick run (BENCH_SIZE=quick): fewer widths, 3 timed calls"),
+  if (commandArgs(TRUE)[3] == "quick") "Quick run (BENCH_SIZE=quick): 10,000 rows, 3 timed calls"),
   commandArgs(TRUE)[1])' "$dest/machine.txt" "$cores" "$size"
 rm -rf "$out"
 echo "done: $got measurements in $dest/results.csv"

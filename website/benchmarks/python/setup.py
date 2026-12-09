@@ -67,6 +67,29 @@ def first_call(op, make=lambda: XtX.design_matrix(fo, big), iterations=10):
     return statistics.median(first), statistics.median(repeated)
 
 
+# The algebra of XtX on a dense matrix, with the same BLAS kernels, so that
+# the only difference is the matrix: X'X by dsyrk (one triangle, as
+# D.crossprod()) and grouped sums by adding the rows into their groups
+# (np.bincount, column by column, as design_statistic()). Both memory orders are handled
+# without a copy: formulaic's NumPy output is C-ordered, pandas' F-ordered.
+from scipy.linalg import blas
+
+
+def crossprod_dense(X):
+    if X.flags.f_contiguous:
+        G = blas.dsyrk(1.0, X, trans=1)
+    else:
+        G = blas.dsyrk(1.0, X.T, trans=0)
+    return np.triu(G) + np.triu(G, 1).T
+
+
+def gsum_dense(X, g, w=None):
+    keys, codes = np.unique(g, return_inverse=True)
+    E = X if w is None else w[:, None] * X
+    return np.column_stack([np.bincount(codes, weights=E[:, j], minlength=len(keys))
+                            for j in range(E.shape[1])])
+
+
 def close(a, b, tol=1e-8):
     a = np.asarray(a.toarray() if hasattr(a, "toarray") else a, dtype=np.float64).ravel()
     b = np.asarray(b.toarray() if hasattr(b, "toarray") else b, dtype=np.float64).ravel()

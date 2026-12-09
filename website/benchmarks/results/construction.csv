@@ -1,3 +1,0 @@
-"expression","min","median","mem_alloc"
-"model.matrix(fo, big)","25.5ms","32.78ms","96.61MB"
-"design_matrix(fo, big)"," 2ms"," 3.11ms"," 5.35MB"

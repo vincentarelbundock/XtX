@@ -1,70 +1,7 @@
 # Charts of the Python benchmarks (python/run.py), drawn in R like the others:
-# results/python_operations.csv (one step at a time) and
-# results/python_summary.csv (whole tasks). Sourced after chart.R.
-py_packages <- c("NumPy, dense matrix", "XtX, design matrix")
-py_colours <- setNames(c("#a9a9a9", bench_colours[["XtX"]]), py_packages)
-py_models <- c("Numeric and factors", "Numeric only")
-
-# The commands of each operation: NumPy on formulaic's dense matrix X, XtX on
-# the design D
-py_cmd <- c(
-    "build" = 'model_matrix(f, d)\nXtX.design_matrix(f, d)',
-    "X @ b" = "X @ b\nD @ b",
-    "X.T @ w" = "X.T @ w\nD.T @ w",
-    "mean" = "X.mean(axis=0)\nD.mean()",
-    "X.T @ X" = "X.T @ X\nD.crossprod()",
-    "grouped sum" = 'pd.DataFrame(w[:, None] * X).groupby(g).sum()\nXtX.design_statistic(D, "sum", by=g, w=w)',
-    "quadratic" = "((X @ V) * X).sum(axis=1)\nXtX.quadratic_diagonal(D, V)")
-
-py_operations_chart <- function() {
-    res <- read.csv(file.path(bench_dir, "results", "python_operations.csv"))
-    stopifnot(res$operation %in% names(py_cmd))
-    res$label <- bench_time_label(res$ms, res$repeated_ms)
-    res$operation <- factor(res$operation, rev(names(py_cmd)))
-    res$model <- factor(res$model, py_models)
-    res$package <- factor(res$package, rev(py_packages))
-    ggplot(res, aes(ms, operation, fill = package)) +
-        geom_col(position = position_dodge(width = 0.85, preserve = "single"), width = 0.8) +
-        geom_text(aes(label = label), position = position_dodge(width = 0.85, preserve = "single"),
-                  hjust = -0.12, size = 3.2, colour = "grey30") +
-        facet_wrap(~ model, scales = "free_x") +
-        scale_x_continuous(expand = expansion(mult = c(0, 0.85)), labels = scales::label_comma()) +
-        scale_y_discrete(labels = py_cmd) +
-        scale_fill_manual(values = py_colours, breaks = py_packages,
-                          labels = c("NumPy on X, dense", "XtX on D, design matrix")) +
-        labs(x = "Median time, ms", y = NULL, fill = NULL) +
-        bench_theme() +
-        theme(legend.position = "bottom", axis.text.y = element_text(size = 9.5))
-}
-
-py_task_cmd <- c(
-    "Predictions on new data" = 'spec.get_model_matrix(d, output="numpy") @ beta\nXtX.design_matrix(D, d) @ beta',
-    "Standard errors of predictions" = "X = spec.get_model_matrix(d, ...); sqrt(((X @ V) * X).sum(axis=1))\nsqrt(XtX.quadratic_diagonal(XtX.design_matrix(D, d), V))",
-    "Least squares coefficients" = "X = model_matrix(f, d, ...); solve(X.T @ X, X.T @ y)\nD = XtX.design_matrix(f, d); solve(D.crossprod(), D.T @ y)")
-
-# `log`: a log scale; `commands`: the code of each task as the axis labels
-# (the performance page) rather than the task names (the introduction)
-py_task_chart <- function(log = FALSE, commands = !log) {
-    s <- read.csv(file.path(bench_dir, "results", "python_summary.csv"), check.names = FALSE)
-    stopifnot(identical(s$Task, names(py_task_cmd)))
-    cols <- c("formulaic + NumPy" = py_packages[1], "XtX" = py_packages[2])
-    long <- do.call(rbind, lapply(names(cols), function(k)
-        data.frame(task = s$Task, package = cols[[k]], ms = bench_ms(s[[k]]), label = trimws(s[[k]]))))
-    long$task <- factor(long$task, rev(s$Task))
-    long$package <- factor(long$package, rev(py_packages))
-    p <- ggplot(long, aes(ms, task, fill = package)) +
-        geom_col(position = position_dodge(width = 0.85), width = 0.8) +
-        geom_text(aes(label = label), position = position_dodge(width = 0.85), hjust = -0.12, size = 3.4, colour = "grey30") +
-        scale_y_discrete(labels = if (commands) py_task_cmd else waiver()) +
-        scale_fill_manual(values = py_colours, breaks = py_packages,
-                          labels = c("formulaic's dense matrix + NumPy", "XtX")) +
-        labs(x = if (log) "Median time, ms (log scale)" else "Median time, ms", y = NULL, fill = NULL) +
-        bench_theme() +
-        theme(legend.position = "bottom")
-    if (log) {
-        p + scale_x_log10(expand = expansion(mult = c(0, 0.25))) + theme(axis.text.y = element_text(family = "sans"))
-    } else {
-        p <- p + scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma())
-        if (commands) p + theme(axis.text.y = element_text(size = 9.5)) else p + theme(axis.text.y = element_text(family = "sans"))
-    }
+# results/python_workflow.csv (one task on several data sets). Sourced after chart.R.
+# The task of python/workflow.py, formulaic + NumPy against XtX
+py_workflow_chart <- function() {
+    bench_workflow_chart(bench_workflow(python = TRUE), c("formulaic + NumPy", "XtX"),
+                         c("formulaic's dense matrix + NumPy", "XtX"))
 }

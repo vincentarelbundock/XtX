@@ -1,6 +1,6 @@
 lmXtX <- function(formula, data) {
     D <- design_matrix(formula, data)
-    y <- with(D, y)
+    y <- with(D, eval(formula[[2]]))             # the response, rows as in D
     Q <- qr(D)                                   # Cholesky factor of X'X, pivoted as lm()
     b <- qr.coef(Q, y)                           # NA for aliased columns
     fitted <- qr.fitted(Q, y)

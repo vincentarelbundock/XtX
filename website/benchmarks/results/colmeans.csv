@@ -1,5 +1,0 @@
-"model","operation","package","ms","repeated_ms","MB"
-"Numeric and factors","colMeans(D)","Base R, dense matrix",3.45,NA,0.000259
-"Numeric and factors","colMeans(D)","XtX, design matrix",1.9,1.19,0.372
-"Numeric only","colMeans(D)","Base R, dense matrix",3.45,NA,0.000259
-"Numeric only","colMeans(D)","XtX, design matrix",5.43,2.34,0.22

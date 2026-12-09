@@ -1,3 +1,0 @@
-"expression","min","median","repeated","mem_alloc"
-"rowSums((X %*% V) * X)","44.64ms","45.59ms","","86.97MB"
-"quadratic_diagonal(DX, V)"," 4.26ms","5.6ms","4.78ms"," 2.51MB"

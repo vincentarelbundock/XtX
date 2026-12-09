@@ -83,3 +83,53 @@ bench_chart <- function(name, xtx = "fast_|xtx|grouped|every row", labels = NULL
     if (!is.null(r$repeated)) res$repeated <- bench_ms(r$repeated)
     bench_bars(res)
 }
+
+# The chart of the task of workflow.R (and python/workflow.py): one row of
+# panels per data set, one column per measure (the median time, and the
+# memory allocated when the results have an MB column), one line per number
+# of rows, the other package and XtX as two points on a log scale, and the
+# ratio on the right ("5.2x faster", "13x less" for XtX). `packages` gives
+# the other package, then XtX, and `labels` their legend.
+bench_workflow_chart <- function(res, packages, labels = packages, colour = "#a9a9a9") {
+    measures <- c(ms = "Median time, ms", MB = "Memory allocated, MB")
+    cols <- intersect(names(measures), names(res))
+    cols <- cols[vapply(cols, function(k) any(!is.na(res[[k]])), TRUE)]
+    lev <- format(sort(unique(res$n)), big.mark = ",", scientific = FALSE, trim = TRUE)
+    ds <- unique(res$dataset)
+    strip <- setNames(paste0(ds, " (", res$p[match(ds, res$dataset)], " columns)"), ds)
+    long <- do.call(rbind, lapply(cols, function(k) data.frame(
+        panel = factor(strip[res$dataset], strip),
+        rows = factor(format(res$n, big.mark = ",", scientific = FALSE, trim = TRUE), rev(lev)),
+        package = factor(res$package, packages),
+        measure = factor(measures[[k]], measures[cols]),
+        unit = k, v = res[[k]])))
+    other <- long[long$package == packages[1], ]
+    xtx <- long[long$package == packages[2], ]
+    key <- function(d) paste(d$panel, d$rows, d$measure)
+    xtx <- xtx[match(key(other), key(xtx)), ]
+    ratio <- other$v / xtx$v
+    num <- function(r) ifelse(r < 9.95, sprintf("%.1f", r), sprintf("%.0f", r))
+    more <- ifelse(other$unit == "MB", "x less", "x faster")
+    less <- ifelse(other$unit == "MB", "x more", "x slower")
+    lab <- ifelse(ratio >= 1, paste0(num(ratio), more), paste0(num(1 / ratio), less))
+    xmax <- tapply(long$v, long$measure, max, na.rm = TRUE) * 40
+    seg <- data.frame(other[c("panel", "rows", "measure")], lo = pmin(other$v, xtx$v),
+                      hi = pmax(other$v, xtx$v), label = lab, xlab = xmax[as.character(other$measure)])
+    ggplot(long, aes(v, rows)) +
+        geom_segment(data = seg, aes(x = lo, xend = hi, y = rows, yend = rows), colour = "grey80", linewidth = 1.2) +
+        geom_point(aes(colour = package), size = 3) +
+        geom_text(data = seg, aes(x = xlab, y = rows, label = label), hjust = 1, size = 3.2, colour = "grey30") +
+        facet_grid(panel ~ measure, scales = "free_x") +
+        scale_x_log10(labels = scales::label_comma(drop0trailing = TRUE), expand = expansion(mult = c(0.05, 0.02))) +
+        scale_colour_manual(values = setNames(c(colour, bench_colours[["XtX"]]), packages),
+                            breaks = rev(packages), labels = rev(labels)) +
+        labs(x = "Log scale", y = "Rows", colour = NULL) +
+        bench_theme() +
+        theme(legend.position = "bottom", strip.text.y = element_text(angle = 0, hjust = 0),
+              panel.grid.major.y = element_line(colour = "grey94"))
+}
+
+# The results of workflow.R (R) or python/workflow.py (`python = TRUE`)
+bench_workflow <- function(python = FALSE) {
+    read.csv(file.path(bench_dir, "results", if (python) "python_workflow.csv" else "workflow.csv"))
+}

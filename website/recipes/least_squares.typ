@@ -16,9 +16,87 @@ options(width = 200)
 
 #title()
 
-Least squares coefficients need only $X^top X$ and $X^top y$, and `XtX` computes both from the factor codes and the numeric variables, without forming the dense matrix. These recipes fit a linear model by QR and by the normal equations, with missing values, with weights and on a database, then compare a complete least squares fit, `lmXtX()`, with other fast implementations.
+Least squares coefficients need only $X^top X$ and $X^top y$, and `XtX` computes both from the factor codes and the numeric variables, without forming the dense matrix. This page starts with a complete least squares fit, `lmXtX()`, checks it against `lm()`, and compares it with other fast implementations. The recipes that follow fit a linear model by QR and by the normal equations, with missing values, with weights and on a database.
 
-The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against `lm()`, or against NumPy on the dense matrix in Python.
+= A complete least squares fit
+
+Fast least squares functions return more than the coefficients: `RcppEigen::fastLmPure()`, for example, also returns their standard errors, the residuals, the fitted values, the residual standard error, the rank and the residual degrees of freedom. `lmXtX()` returns all of them, from one design, in R:
+
+#bench-code("lmXtX")
+
+#calepin.chunk(echo: false, results: "hide")[
+```r
+library(XtX)
+source(file.path("..", "benchmarks", "lmXtX.R"))
+```
+]
+
+On `mtcars`, it gives the same numbers as `lm()` and `summary.lm()`:
+
+```r
+f <- mpg ~ wt + hp + factor(cyl)
+a <- lmXtX(f, mtcars)
+fit <- lm(f, mtcars)
+cbind(lmXtX = a$coefficients, lm = coef(fit))
+c(coefficients = all.equal(a$coefficients, coef(fit)),
+  se = all.equal(a$se, coef(summary(fit))[, "Std. Error"]),
+  residuals = all.equal(a$residuals, residuals(fit), check.attributes = FALSE),
+  sigma = all.equal(a$s, sigma(fit)))
+```
+
+= Against other implementations
+
+#calepin.chunk(echo: false, results: "hide")[
+```r
+bench_dir <- normalizePath(file.path(Sys.getenv("XTX_ROOT", "../.."), "bench", "ols"))
+res <- read.csv(file.path(bench_dir, "results.csv"))
+res$p <- as.integer(res$p)
+res <- res[res$mode == "formula", ]
+ols_n <- unique(res$n)[1]
+source(file.path("..", "benchmarks", "ols_chart.R"))
+```
+]
+
+#calepin.chunk(echo: false, results: "typst")[
+```r
+cat("The benchmark below compares `lmXtX()` with seven other implementations of least squares: `lm()`, `speedglm::speedlm()`, `RcppEigen::fastLmPure()` with a QR and with a Cholesky decomposition, `RcppArmadillo::fastLmPure()`, `MatrixModels::glm4()` on a sparse matrix, and `fixest::feols()`. It uses ",
+    format(ols_n, big.mark = ",", scientific = FALSE),
+    " rows of the four kinds of data of the #link(\"../performance.html#data\")[Performance] page (many factors, mixed, few factors and numeric only), and a design with aliased columns. It runs outside this page, because a fair comparison needs a fresh R process for each method and design: `make bench-ols` runs it and writes `bench/ols/results.csv`, which the chart below reads. The protocol:\n", sep = "")
+```
+]
+
+- Every method starts from the formula and the data, as a user would, so the time includes building its matrix.
+- Every method computes all its results, as `lmXtX()` does: `lm()` its fit, and the others whatever they return (standard errors, residuals and so on, depending on the method). Only the coefficients are taken out, to be checked.
+- One thread everywhere, including the BLAS.
+- Memory is the peak resident memory of the first call in a fresh process, so it counts every allocation, including those made in C++.
+- Every result is compared with the coefficients of `lm()`, including which columns are aliased (`NA`). A method that gives a different answer is marked "differs".
+
+`lmXtX()` is in green, the other methods in grey.
+
+#calepin.chunk(
+  echo: false,
+  results: "render",
+  fig-width: "100%",
+  fig-device-width: 10,
+  fig-device-height: 17,
+  fig-alt-text: "Bar charts of the median time and peak memory of lmXtX() and seven other least squares methods, each starting from the formula and the data, one row per design (many factors, mixed, few factors, numeric only, and a design with aliased columns), time and memory in columns.",
+)[
+```r
+ols_chart(res, "formula")
+```
+]
+
+`lmXtX()` is the fastest method on every design, and it has the lowest peak memory: 2 to 12 MB, against 12 to 250 MB for the others. Against RcppEigen's Cholesky, which solves the same normal equations on the dense matrix, it is about 2 times faster on few factors, 3 times on the mixed and numeric data, and 8 times on many factors, whose dummy columns it never forms. Against `lm()`, it is 3 to 8 times faster, and 34 times on many factors. The QR methods (`lm()`, RcppEigen's QR, RcppArmadillo) are slower than the normal equations by construction: a QR decomposition of the $n times p$ matrix does more work than a Cholesky decomposition of $X^top X$, in exchange for better accuracy when the columns are nearly collinear. On the design with aliased columns, only `lmXtX()`, `speedlm()` and `lm()` return `lm()`'s answer, with `NA` for the aliased coefficients; `MatrixModels::glm4()` stops with an error.
+
+#calepin.chunk(echo: false, results: "verbatim")[
+```r
+cat(readLines(file.path(bench_dir, "machine.txt")), sep = "\n")
+```
+]
+
+= Data for the recipes
+
+The recipes below use simulated data: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against `lm()`, or against NumPy on the dense matrix in Python.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -190,73 +268,3 @@ con.close()
 ]
 
 The #link("standard_errors.html#on-a-database")[Standard errors] recipes continue from these coefficients to robust and clustered standard errors on the same kind of table.
-
-= Against other implementations
-
-Fast least squares functions return more than the coefficients: `RcppEigen::fastLmPure()`, for example, also returns their standard errors, the residuals, the fitted values, the residual standard error, the rank and the residual degrees of freedom. For a fair comparison, `lmXtX()` returns all of them too, from one design:
-
-#bench-code("lmXtX")
-
-#calepin.chunk(echo: false, results: "hide")[
-```r
-source(file.path("..", "benchmarks", "lmXtX.R"))
-```
-]
-
-It gives the same numbers as `lm()` and `summary.lm()`:
-
-```r
-a <- lmXtX(fo, d)
-fit <- lm(fo, d)
-c(coefficients = all.equal(a$coefficients, coef(fit)),
-  se = all.equal(a$se, coef(summary(fit))[, "Std. Error"]),
-  residuals = all.equal(a$residuals, residuals(fit), check.attributes = FALSE),
-  sigma = all.equal(a$s, sigma(fit)))
-```
-
-#calepin.chunk(echo: false, results: "hide")[
-```r
-bench_dir <- normalizePath(file.path(Sys.getenv("XTX_ROOT", "../.."), "bench", "ols"))
-res <- read.csv(file.path(bench_dir, "results.csv"))
-res$p <- as.integer(res$p)
-res <- res[res$mode == "formula", ]
-ols_n <- unique(res$n)[1]
-source(file.path("..", "benchmarks", "ols_chart.R"))
-```
-]
-
-#calepin.chunk(echo: false, results: "typst")[
-```r
-cat("The benchmark below compares `lmXtX()` with eight other implementations of least squares: `lm()`, `speedglm::speedlm()`, `RcppEigen::fastLmPure()` with a QR and with a Cholesky decomposition, `RcppArmadillo::fastLmPure()`, `MatrixModels::glm4()` on a sparse matrix, and `fixest::feols()`. It uses ",
-    format(ols_n, big.mark = ",", scientific = FALSE),
-    " rows and ", length(unique(paste(res$family, res$p))), " designs, from ", min(res$p), " to ", max(res$p), " columns. It runs outside this page, because a fair comparison needs a fresh R process for each method and design: `make bench-ols` runs it and writes `bench/ols/results.csv`, which the chart below reads. The protocol:\n", sep = "")
-```
-]
-
-- Every method starts from the formula and the data, as a user would, so the time includes building its matrix.
-- One thread everywhere, including the BLAS.
-- Memory is the peak resident memory of the first call in a fresh process, so it counts every allocation, including those made in C++.
-- Every result is compared with the coefficients of `lm()`, including which columns are aliased (`NA`). A method that gives a different answer is marked "differs".
-
-`lmXtX()` is in green, the other methods in grey.
-
-#calepin.chunk(
-  echo: false,
-  results: "render",
-  fig-width: "100%",
-  fig-device-width: 10,
-  fig-device-height: 36,
-  fig-alt-text: "Bar charts of the median time and peak memory of lmXtX() and eight other least squares methods, each starting from the formula and the data, one row per design (factors, interactions, numeric variables with a factor and numeric variables, from 5 to 100 columns, and a design with aliased columns), time and memory in columns.",
-)[
-```r
-ols_chart(res, "formula")
-```
-]
-
-Starting from the formula, `lmXtX()` is the fastest method on every design but the smallest one with factors (5 columns), where RcppEigen's Cholesky takes 2.9 ms and `lmXtX()` 3.2 ms. Against RcppEigen's Cholesky, which solves the same normal equations on the dense matrix, it is about 1.3 to 2.1 times faster on purely numeric designs, where it saves building the dense matrix and little else, and up to 10 times faster on wide designs with factors and interactions, whose dummy columns it never forms. It also has the lowest peak memory on every design. The QR methods (`lm()`, RcppEigen's QR, RcppArmadillo) are slower than the normal equations by construction: a QR decomposition of the $n times p$ matrix does more work than a Cholesky decomposition of $X^top X$, in exchange for better accuracy when the columns are nearly collinear. On the design with aliased columns, only `lmXtX()`, `speedlm()` and `lm()` return `lm()`'s answer, with `NA` for the aliased coefficients.
-
-#calepin.chunk(echo: false, results: "verbatim")[
-```r
-cat(readLines(file.path(bench_dir, "machine.txt")), sep = "\n")
-```
-]

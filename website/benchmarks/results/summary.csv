@@ -1,6 +1,0 @@
-"Task","Base R","XtX"
-"Predictions on new data","44.2ms, 110MB","2.17ms, 3.23MB"
-"Standard errors of predictions","99.6ms, 244MB","10.7ms, 11.2MB"
-"Sparse model matrix (vs. Matrix::sparse.model.matrix())","44.4ms, 228MB","16ms, 26.6MB"
-"Least squares coefficients","35.5ms, 96.6MB","10.1ms, 9.08MB"
-"Least squares coefficients, with missing values","33.6ms, 96.1MB","21.4ms, 59.8MB"
