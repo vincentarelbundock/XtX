@@ -1415,6 +1415,41 @@ SEXP xtx_struct_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
    row i, column k is sum over t, u of N_t(i)[u] P_t[F_t(i), u, k].  Rows
    are computed in blocks of BLOCK rows, each the same on any number of
    threads. */
+/* Rows i0 .. i1 - 1 of the in-place terms of X B, one column of B: o[r] +=
+   sum over a of c[a] x_a[r] (x_a NULL: the intercept, c[a]).  Four columns
+   at a time over a chunk of MULT_CHUNK rows, so that each column is read
+   as one stream and the chunk of o stays in cache; every row is summed in
+   the same order, whatever the chunks and the threads. */
+#define MULT_CHUNK 32768
+static void mult_inplace(const double *const *x, const double *c, int m, double *o,
+			 R_xlen_t i0, R_xlen_t i1)
+{
+    int a = 0;
+    /* the intercept first (at most one) */
+    for (int b = 0; b < m; b++)
+	if (!x[b]) { double cb = c[b]; for (R_xlen_t r = i0; r < i1; r++) o[r] += cb; }
+    const double *g[4];
+    double k[4];
+    int ng = 0;
+    for (a = 0; a < m; a++) {
+	if (!x[a]) continue;
+	g[ng] = x[a];
+	k[ng++] = c[a];
+	if (ng == 4) {
+	    const double *x0 = g[0], *x1 = g[1], *x2 = g[2], *x3 = g[3];
+	    double c0 = k[0], c1 = k[1], c2 = k[2], c3 = k[3];
+	    for (R_xlen_t r = i0; r < i1; r++)
+		o[r] += ((c0 * x0[r] + c1 * x1[r]) + c2 * x2[r]) + c3 * x3[r];
+	    ng = 0;
+	}
+    }
+    for (int b = 0; b < ng; b++) {
+	const double *xb = g[b];
+	double cb = k[b];
+	for (R_xlen_t r = i0; r < i1; r++) o[r] += cb * xb[r];
+    }
+}
+
 SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
 {
     sctx S;
@@ -1426,10 +1461,15 @@ SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
     memset(o, 0, sizeof(double) * (size_t) S.n * K);
     R_xlen_t nblocks = xtx_block_count(S.n, BLOCK);
     int nthreads = xtx_worker_count(asInteger(nthreads_), nblocks);
+    /* the intercept and single numeric variables are added in place (see
+       mult_inplace()), the other terms through their blocks */
+    int nta = S.nt > 0 ? S.nt : 1;
+    int *inplace = (int *) R_alloc(nta, sizeof(int)), *ip = (int *) R_alloc(nta, sizeof(int)), nip = 0;
+    for (int t = 0; t < S.nt; t++) if ((inplace[t] = xty_inplace(&S.t[t]))) ip[nip++] = t;
     dpart *DP = (dpart *) R_alloc(nthreads, sizeof(dpart));
     tblock **Bk = (tblock **) R_alloc(nthreads, sizeof(tblock *));
     for (int t = 0; t < nthreads; t++) {
-	DP[t] = dense_part(&S, NULL);
+	DP[t] = dense_part(&S, inplace);
 	Bk[t] = alloc_blocks(&S, &DP[t]);
     }
     int qd = DP[0].q;
@@ -1448,6 +1488,25 @@ SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
     }
     const double **ptab = (const double **) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(double *));
     for (int t = 0; t < S.nt; t++) ptab[t] = REAL(VECTOR_ELT(P, t));
+    if (nip > 0) {
+	/* the in-place terms: columns (NULL: the intercept) and coefficients */
+	const double **xs = (const double **) R_alloc(nip, sizeof(double *));
+	double *cs = (double *) R_alloc((size_t) nip * K, sizeof(double));
+	for (int a = 0; a < nip; a++) {
+	    const sterm *T = &S.t[ip[a]];
+	    xs[a] = T->nn ? T->num[0] : NULL;
+	    for (int k = 0; k < K; k++) cs[a + (size_t) nip * k] = ptab[ip[a]][k];
+	}
+	R_xlen_t nchunks = (S.n + MULT_CHUNK - 1) / MULT_CHUNK;
+#ifdef _OPENMP
+#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
+#endif
+	for (R_xlen_t c = 0; c < nchunks; c++) {
+	    R_xlen_t i0 = c * MULT_CHUNK, i1 = i0 + MULT_CHUNK < S.n ? i0 + MULT_CHUNK : S.n;
+	    for (int k = 0; k < K; k++)
+		mult_inplace(xs, cs + (size_t) nip * k, nip, o + (R_xlen_t) k * S.n, i0, i1);
+	}
+    }
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
@@ -1460,7 +1519,8 @@ SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
 	const dpart *Dt = &DP[th];
 	R_xlen_t i0 = b * BLOCK;
 	int nb = (int) (S.n - i0 < BLOCK ? S.n - i0 : BLOCK);
-	for (int t = 0; t < S.nt; t++) term_block(&S.t[t], S.n, i0, nb, Bt[t].F, Bt[t].N);
+	for (int t = 0; t < S.nt; t++)
+	    if (Dt->off[t] != -2) term_block(&S.t[t], S.n, i0, nb, Bt[t].F, Bt[t].N);
 	if (qd > 0) {
 	    double one = 1.0;
 	    int ldo = (int) S.n, ld = BLOCK;
@@ -1468,7 +1528,7 @@ SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
 			    &one, o + i0, &ldo FCONE FCONE);
 	}
 	for (int t = 0; t < S.nt; t++) {
-	    if (Dt->off[t] >= 0) continue; /* dense part: BLAS */
+	    if (Dt->off[t] != -1) continue; /* dense part: BLAS; in place: above */
 	    const sterm *T = &S.t[t];
 	    const int *F = Bt[t].F;
 	    const double *N = Bt[t].N;
