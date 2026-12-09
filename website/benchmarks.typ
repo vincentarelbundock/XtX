@@ -60,13 +60,18 @@ fac <- do.call(rbind, lapply(names(ops), function(f) {
 }))
 num <- read.csv(file.path("benchmarks", "results", "numeric.csv"))
 num$model <- models[2]
-base_res <- rbind(fac, num[names(fac)])
+# column means, both models (colmeans.R), placed after crossprod(D, w)
+cm <- read.csv(file.path("benchmarks", "results", "colmeans.csv"))
+base_res <- rbind(fac, num[names(fac)], cm[names(fac)])
+base_ops <- c(ops[1:3], "colMeans(D)", ops[4:6])
+base_res <- base_res[order(match(base_res$operation, base_ops)), ]
 col_res <- read.csv(file.path("benchmarks", "results", "collapse.csv"))
 # y-axis labels: the two commands of each row, the other package's, then xtx's
 base_cmd <- c(
     "model.matrix()" = "model.matrix(f, d)\ndesign_matrix(f, d)",
     "%*%" = "X %*% b\nD %*% b",
     "crossprod(D, w)" = "crossprod(X, w)\ncrossprod(D, w)",
+    "colMeans(D)" = "colMeans(X)\ncolMeans(D)",
     "crossprod(D)" = "crossprod(X)\ncrossprod(D)",
     'design_statistic(w * D, "sum", by = g)' = 'rowsum(w * X, g)\ndesign_statistic(w * D, "sum", by = g)',
     "quadratic_diagonal()" = "rowSums((X %*% V) * X)\nquadratic_diagonal(D, V)")
@@ -119,8 +124,8 @@ The first row times building the matrix; the other rows time each operation on t
   results: "render",
   fig-width: "100%",
   fig-device-width: 11,
-  fig-device-height: 5.5,
-  fig-alt-text: "Bar charts of the median time of building the matrix, with model.matrix() and design_matrix(), and of five operations on the prebuilt matrices, base R on the dense model matrix against xtx on the design matrix, for the model with factors and the numeric model.",
+  fig-device-height: 6.2,
+  fig-alt-text: "Bar charts of the median time of building the matrix, with model.matrix() and design_matrix(), and of six operations on the prebuilt matrices, base R on the dense model matrix against xtx on the design matrix, for the model with factors and the numeric model.",
 )[
 ```r
 time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
@@ -128,7 +133,7 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 ```
 ]
 
-On the model with factors, `xtx` is faster at every step, by a factor of about 4 to build the matrix and of 10 to 40 on the operations, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: `xtx` builds its matrix faster, since it does not form the dense matrix, is faster on grouped sums, somewhat faster on `quadratic_diagonal()`, and about as fast on `crossprod()`. On `%*%` and `crossprod(D, w)`, most of the difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once. The products themselves run at about the speed of the BLAS used here, R's reference BLAS on one thread; an optimized BLAS would be faster.
+On the model with factors, `xtx` is faster at every step, by a factor of about 4 to build the matrix and of 10 to 40 on the operations, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: `xtx` builds its matrix faster, since it does not form the dense matrix, is faster on column means and grouped sums, somewhat faster on `quadratic_diagonal()`, and about as fast on `crossprod()`. On `%*%` and `crossprod(D, w)`, most of the difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once. The products themselves run at about the speed of the BLAS used here, R's reference BLAS on one thread; an optimized BLAS would be faster. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
 
 = collapse
 
@@ -247,6 +252,10 @@ Each benchmark runs in a fresh R process on top of `setup.R`, shown first: 200,0
 `crossprod_w.R`:
 
 #bench-code("crossprod_w")
+
+`colmeans.R`:
+
+#bench-code("colmeans")
 
 `crossprod.R`:
 
