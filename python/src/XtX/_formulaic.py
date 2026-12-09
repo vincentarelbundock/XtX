@@ -249,6 +249,16 @@ def _evaluate(formula: Any, data: Any, context: dict | None, **spec_overrides: A
     return mat, spec, fe_spec, sorted(drop_set)
 
 
+def _kept_positions(nrows: int, drop_rows: Any) -> np.ndarray:
+    """The positions of the rows not in `drop_rows` (a mask: np.setdiff1d sorts, and cost ~24 ms per design at 2e5
+    rows)."""
+    if not len(drop_rows):
+        return np.arange(nrows, dtype=np.intp)
+    keep = np.ones(nrows, dtype=bool)
+    keep[np.asarray(list(drop_rows), dtype=np.intp)] = False
+    return np.flatnonzero(keep).astype(np.intp, copy=False)
+
+
 def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> np.ndarray | None:
     """The positions in `data` of the rows a model matrix keeps (for a design that is not described by a
     structure: it keeps formulaic's dense matrix); None when they cannot be found."""
@@ -259,7 +269,7 @@ def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overr
     if ev is None:
         return None
     mat, _, _, drop_rows = ev
-    return np.setdiff1d(np.arange(mat.nrows), np.asarray(drop_rows, dtype=np.intp)).astype(np.intp)
+    return _kept_positions(mat.nrows, drop_rows)
 
 
 def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Structure | None:
@@ -350,7 +360,7 @@ def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides
     if isinstance(data, pd.DataFrame):
         index = data.index.delete(drop_rows) if drop_rows else data.index
     names = [nm for t in terms for nm in t.names]
-    kept = np.setdiff1d(np.arange(mat.nrows), np.asarray(drop_rows, dtype=np.intp)).astype(np.intp)
+    kept = _kept_positions(mat.nrows, drop_rows)
     return Structure(terms=terms, names=names, n=n, nvar=len(variables), spec=spec, index=index,
                      backend=narwhals_backend(data), data=data, kept=kept, context=context)
 
