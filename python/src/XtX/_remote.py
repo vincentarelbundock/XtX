@@ -202,13 +202,15 @@ class RemoteDesign:
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., w=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
+    * ``XtX.design_moments(D, z, w)``: X'WX, X'Wz, z'Wz and the total sum
+      of squares of ``z`` (two scans).
 
     ``w`` and ``weights`` are, like ``y``, a column or SQL expression of the
     table.  Every product is one scan of the table.  Rows with a missing
     value in a variable of the formula are left out (``na = "omit"``); a
     missing ``y`` or weight gives NaN, as in R.  Not supported, unlike the
     in-memory :class:`Design`: row selection, scaling, ``D @ B``, QR,
-    groups, ``design_moments``, ``quadratic_diagonal`` and anything that
+    groups, ``quadratic_diagonal`` and anything that
     needs the rows themselves (R's remote designs have most of these).
 
     Attributes
@@ -314,19 +316,20 @@ class RemoteDesign:
         return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, np.ascontiguousarray(m))
 
     # -- products ---------------------------------------------------------------
-    def _moments(self, ys: list[str], w: str | None, gram: bool):
+    def _moments(self, ys: list[str], w: str | None, gram: bool, sum_y: bool = False):
         ys = [self._expr(y, "y") for y in ys]
         w = None if w is None else self._expr(w, "w")
         K = len(ys)
-        out = _remote_compress.moments(self, ys, w, gram)  # compressed products, when R would
+        out = _remote_compress.moments(self, ys, w, gram, sum_y)  # compressed products, when R would
         if out is not None:
             return out
-        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, None))
+        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, sum_y, None))
         gitems, xitems, total = [], [], {}
         n = sw = 0.0
         yty = np.zeros((K, K))
         ymiss = [False] * K
         naw = False
+        sumy = 0.0
         for i, (role, a, b) in enumerate(roles):
             df, m = get(i)
             if role == 1:
@@ -337,6 +340,8 @@ class RemoteDesign:
                 naw = m.sum() > 0
             elif role == 4:
                 ymiss[a - 1] = m.sum() > 0
+            elif role == 5:  # e711: sum of the weighted first response (design_moments)
+                sumy = m.sum()
             elif role == 7:
                 gitems.append(self._item(df, sets[i], m, a - 1, b - 1))
             elif role == 8:
@@ -352,7 +357,10 @@ class RemoteDesign:
             xty, nd, ni = _core.remote_xty(self._terms, xitems, self.p, len(self._vars), K, _CELL_CAP)
             self._paths = (self._paths[0] + nd, self._paths[1] + ni)
         xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), self.p, K)
-        return {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+        out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+        if sum_y:
+            out["sumy"] = sumy
+        return out
 
     def crossprod(self, w: Any = None) -> np.ndarray:
         """X' diag(w) X (p x p); `w` optional weights: a column or SQL expression of the table."""

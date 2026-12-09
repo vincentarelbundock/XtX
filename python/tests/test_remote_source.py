@@ -1,0 +1,191 @@
+"""Remote designs on Parquet files, and design_moments() of a remote design (XtX._remote_source)."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import XtX
+
+duckdb = pytest.importorskip("duckdb")
+
+RTOL = 1e-12
+
+
+def _frame(n=300, seed=3, na=False):
+    rng = np.random.default_rng(seed)
+    d = pd.DataFrame({
+        "y": rng.normal(size=n),
+        "x": rng.normal(size=n),
+        "z": rng.uniform(0.5, 2.0, size=n),
+        "f": rng.choice(["a", "b", "c"], size=n),
+        "w": rng.uniform(0.5, 2.0, size=n),
+    })
+    if na:
+        d.loc[rng.choice(n, 15, replace=False), "x"] = np.nan
+        d.loc[rng.choice(n, 10, replace=False), "f"] = None
+    return d
+
+
+def _write(d, path):
+    c = duckdb.connect()
+    c.register("d", d)
+    c.execute(f"COPY d TO '{path}' (FORMAT PARQUET)")
+    c.close()
+    # what the in-memory design sees: the file as DuckDB reads it
+    c = duckdb.connect()
+    out = c.execute(f"SELECT * FROM read_parquet('{path}')").df()
+    c.close()
+    return out
+
+
+def _close(a, b, rtol=RTOL):
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    assert a.shape == b.shape
+    assert np.array_equal(np.isnan(a), np.isnan(b))
+    assert np.nanmax(np.abs(a - b)) <= rtol * max(np.nanmax(np.abs(b)), 1e-300)
+
+
+@pytest.fixture
+def files(tmp_path):
+    d = _frame()
+    a, b = d.iloc[:120], d.iloc[120:]
+    ma = _write(a, tmp_path / "part1.parquet")
+    mb = _write(b, tmp_path / "part2.parquet")
+    return tmp_path, pd.concat([ma, mb], ignore_index=True)
+
+
+@pytest.mark.parametrize("formula", ["y ~ x + z", "y ~ f * x", "y ~ 0 + f + np.log(z)"])
+def test_parquet_forms_equal_memory(files, formula):
+    path, mem = files
+    M = XtX.design_matrix(formula, mem)
+    for src in (str(path / "*.parquet"), [str(path / "part1.parquet"), str(path / "part2.parquet")],
+                path / "part1.parquet" if False else str(path / "part*.parquet")):
+        R = XtX.design_matrix(formula, src)
+        assert isinstance(R, XtX._remote.RemoteDesign)
+        assert R.columns == M.columns and R.n == M.n
+        _close(R.crossprod(), M.crossprod())
+        _close(R.T @ "y", M.T @ mem["y"].to_numpy())
+        _close(R.crossprod("w"), M.crossprod(mem["w"].to_numpy()))
+
+
+def test_single_path_and_pathlike(files):
+    path, _ = files
+    one = XtX.design_matrix("y ~ x", str(path / "part1.parquet"))
+    assert one.n == 120
+    assert XtX.design_matrix("y ~ x", path / "part1.parquet").n == 120
+
+
+def test_missing_values_in_files(tmp_path):
+    mem = _write(_frame(na=True), tmp_path / "a.parquet")
+    R = XtX.design_matrix("y ~ f + x", str(tmp_path / "a.parquet"))
+    M = XtX.design_matrix("y ~ f + x", mem)
+    assert R.n == M.n
+    _close(R.crossprod(), M.crossprod())
+
+
+def test_statement_is_rs(files):
+    path, _ = files
+    p = str(path / "part1.parquet")
+    R = XtX.design_matrix("y ~ x", p)
+    assert R._source == "SELECT * FROM read_parquet(['%s'])" % p
+    R = XtX.design_matrix("y ~ x", ["it's.parquet", "b.parquet"][:0] or [p, p])
+    assert R._source == "SELECT * FROM read_parquet(['%s', '%s'])" % (p, p)
+
+
+def test_parquet_errors(files, tmp_path):
+    path, _ = files
+    with pytest.raises(ValueError, match="only with a connection"):
+        XtX.design_matrix("y ~ x", str(path / "*.parquet"), table="d")
+    with pytest.raises(ValueError, match="only with a connection"):
+        XtX.design_matrix("y ~ x", str(path / "*.parquet"), sql="SELECT 1")
+    with pytest.raises(Exception):  # no such file
+        XtX.design_matrix("y ~ x", str(tmp_path / "nothing*.parquet"))
+
+
+def test_private_connection_belongs_to_the_design(files):
+    import gc
+    import weakref
+
+    path, _ = files
+    R = XtX.design_matrix("y ~ x", str(path / "*.parquet"))
+    ref = weakref.ref(R._con)
+    R.crossprod()
+    del R
+    gc.collect()
+    assert ref() is None
+
+
+# -- design_moments ------------------------------------------------------------
+
+
+@pytest.fixture
+def table():
+    c = duckdb.connect()
+    d = _frame(na=True)
+    c.register("df", d)
+    c.execute("CREATE TABLE d AS SELECT * FROM df")
+    yield c, c.execute("SELECT * FROM d").df()
+    c.close()
+
+
+@pytest.mark.parametrize("formula", ["y ~ x + z", "y ~ f * x", "y ~ 0 + f + x"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_design_moments_equal_memory(table, formula, weighted):
+    con, mem = table
+    R = XtX.design_matrix(formula, con, table="d")
+    # the rows the design uses
+    keep = mem[["x", "f"]].notna().all(axis=1) if "f" in formula else mem["x"].notna()
+    if "x" not in formula:
+        keep = mem["f"].notna()
+    use = mem[keep].reset_index(drop=True)
+    M = XtX.design_matrix(formula, use)
+    z, w = use["y"].to_numpy(), (use["w"].to_numpy() if weighted else None)
+    want = XtX.design_moments(M, z, w)
+    got = XtX.design_moments(R, "y", "w" if weighted else None)
+    for k in ("xtx", "xty", "yty", "tss"):
+        _close(got[k], want[k])
+    assert got["n"] == len(use)
+    _close(got["sumw"], w.sum() if weighted else len(use))
+    _close(got["sumy"], (z * (1 if w is None else w)).sum())
+    assert got["xty"].shape == want["xty"].shape
+
+
+def test_design_moments_sql_expression_and_uncentered(table):
+    con, mem = table
+    R = XtX.design_matrix("y ~ f + z", con, table="d")
+    use = mem[mem["f"].notna()].reset_index(drop=True)
+    M = XtX.design_matrix("y ~ f + z", use)
+    z = (np.exp(use["y"]) + use["z"]).to_numpy()
+    want = XtX.design_moments(M, z, use["w"].to_numpy())
+    got = XtX.design_moments(R, "exp(s.y) + s.z", "w * 1")
+    for k in ("xtx", "xty", "yty", "tss"):
+        _close(got[k], want[k])
+    nc = XtX.design_moments(R, "y", centered=False)
+    assert "tss" not in nc and "sumy" not in nc
+    _close(nc["xtx"], XtX.design_moments(M, use["y"].to_numpy(), centered=False)["xtx"])
+
+
+def test_design_moments_missing_response(table):
+    con, _ = table
+    con.execute("UPDATE d SET y = NULL WHERE f IS NOT NULL AND rowid = (SELECT MIN(rowid) FROM d WHERE f IS NOT NULL)")
+    R = XtX.design_matrix("y ~ f + z", con, table="d")
+    got = XtX.design_moments(R, "y")
+    assert np.isnan(got["yty"]) and np.isnan(got["tss"]) and np.isnan(got["xty"]).all()
+    assert not np.isnan(got["xtx"]).any()
+
+
+def test_design_moments_on_parquet(files):
+    path, mem = files
+    R = XtX.design_matrix("y ~ f + x", str(path / "*.parquet"))
+    M = XtX.design_matrix("y ~ f + x", mem)
+    want = XtX.design_moments(M, mem["y"].to_numpy(), mem["w"].to_numpy())
+    got = XtX.design_moments(R, "y", "w")
+    for k in ("xtx", "xty", "yty", "tss"):
+        _close(got[k], want[k])
+
+
+def test_design_moments_errors(table):
+    con, mem = table
+    R = XtX.design_matrix("y ~ x", con, table="d")
+    with pytest.raises(TypeError):
+        XtX.design_moments(R, mem["y"].to_numpy())

@@ -229,13 +229,13 @@ def _scan(D: Any, op: str, req: tuple, cp: float):
     return base, roles, get, X, res
 
 
-def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
+def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = False) -> dict | None:
     """X'WX, X'WY, Y'WY, the rows and the sum of the weights from the cells, or None when compression does not
     apply (or the scan gave up): the caller then does the ordinary scan (R: xtx_sql_moments(), `cap`)."""
     cp = cap(D, "products")
     if cp is None:
         return None
-    r = _scan(D, "moments", (ys, w, None, gram, False, cp), cp)
+    r = _scan(D, "moments", (ys, w, None, gram, sum_y, cp), cp)
     if r is None:
         return None
     _, roles, get, X, res = r
@@ -246,6 +246,7 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
     yty = np.zeros((K, K))
     ymiss = [False] * K
     naw = False
+    sumy = 0.0
     for i, (role, a, b) in enumerate(roles):
         _, m = get(i)
         if role == 1:
@@ -256,6 +257,8 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
             naw = m.sum() > 0
         elif role == 4:
             ymiss[a - 1] = m.sum() > 0
+        elif role == 5:
+            sumy = m.sum()
         elif role == 6:
             cy[a - 1] = m
         elif role == 9:
@@ -268,7 +271,10 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
         xty = X.T @ np.column_stack(cy)
     D._paths = (0, 0)
     xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), D.p, K)
-    return {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+    out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+    if sum_y:
+        out["sumy"] = sumy
+    return out
 
 
 def colsums(D: Any, g: str | None, w: str | None, mean: bool):
