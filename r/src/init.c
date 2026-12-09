@@ -92,6 +92,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 5},
     {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 8},
     {"xtx_c_sql_request", (DL_FUNC) &xtx_c_sql_request, 4},
+    {"xtx_c_sql_text", (DL_FUNC) &xtx_c_sql_text, 3},
     {"xtx_c_sql_colsums_ex", (DL_FUNC) &xtx_c_sql_colsums_ex, 3},
     {"xtx_c_sql_patterns", (DL_FUNC) &xtx_c_sql_patterns, 6},
     {"xtx_c_sql_patterns_pass", (DL_FUNC) &xtx_c_sql_patterns_pass, 4},

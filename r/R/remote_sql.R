@@ -339,7 +339,7 @@ xtx_sql_fold <- function(a, x, L) {
 xtx_sql_term_ok <- function(D, k) {
     vars <- D$terms[[k]]$vars
     if (!length(vars)) return("TRUE")
-    paste(sprintf("(%s)", vapply(D$vars[vars], function(v) xtx_remote_var_ok(D, v), "")), collapse = " AND ")
+    xtx_sql_text(D, "all_ok", vapply(D$vars[vars], function(v) xtx_remote_var_ok(D, v), "", USE.NAMES = FALSE))
 }
 
 ## Which terms have a missing value in a row used? (Cached.)
@@ -347,9 +347,7 @@ xtx_sql_na_terms <- function(D) {
     nt <- length(D$terms)
     if (!identical(D$na, "pass") || !nt) return(rep(FALSE, nt))
     if (!is.null(D$cache$na_terms)) return(D$cache$na_terms)
-    items <- sprintf("SUM(CASE WHEN COALESCE(%s, FALSE) THEN 0 ELSE 1 END) AS __xtx_bad%d",
-                     vapply(seq_len(nt), function(k) xtx_sql_term_ok(D, k), ""), seq_len(nt))
-    res <- xtx_query(D, sprintf("SELECT %s FROM (%s) AS s", paste(items, collapse = ", "), D$src$select))
+    res <- xtx_query(D, xtx_sql_text(D, "na_terms", D$src$select, vapply(seq_len(nt), function(k) xtx_sql_term_ok(D, k), "")))
     out <- vapply(seq_len(nt), function(k) isTRUE(as.numeric(res[[k]]) > 0), NA)
     D$cache$na_terms <- out
     out

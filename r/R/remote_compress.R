@@ -60,22 +60,14 @@ xtx_compress_ok <- function(e, ratio) {
 ## c(est, rows): the estimated number of patterns (Inf for continuous keys,
 ## step 1) and the number of rows.
 xtx_compress_estimate <- function(D, keys, n, group = character()) {
-    qk <- c(if (length(keys)) paste0("s.", xtx_qi(D, keys)), sprintf("(%s)", group))
     dbl <- keys[D$src$types[keys] == "double"]
     if (length(dbl)) {
-        from <- if (!is.null(D$src$base_table)) sprintf("%s AS s", D$src$base_table)
-                else sprintf("(%s) AS s", D$src$select)
-        smp <- if (n > 1e6) "TABLESAMPLE 0.1% (system)" else "TABLESAMPLE 10000 ROWS"
-        qd <- paste0("s.", xtx_qi(D, dbl))
-        res <- xtx_query(D, sprintf("SELECT COUNT(*) AS n, %s FROM %s %s WHERE %s",
-                                   paste(sprintf("approx_count_distinct(%s) AS d%d", qd, seq_along(qd)), collapse = ", "),
-                                   from, smp, D$filter))
+        res <- xtx_query(D, xtx_sql_text(D, "est_sample", D$src$select, D$src$base_table, as.numeric(n), dbl, D$filter))
         m <- as.numeric(res$n)
         dd <- vapply(seq_along(dbl), function(j) as.numeric(res[[paste0("d", j)]]), 0)
         if (m > 0 && any(dd > 0.5 * m)) return(c(est = Inf, rows = n))
     }
-    res <- xtx_query(D, sprintf("SELECT COUNT(*) AS n, approx_count_distinct(hash(%s)) AS est FROM (%s) AS s WHERE %s",
-                               paste(qk, collapse = ", "), D$src$select, D$filter))
+    res <- xtx_query(D, xtx_sql_text(D, "est_patterns", D$src$select, D$filter, as.character(keys), as.character(group)))
     c(est = as.numeric(res$est), rows = as.numeric(res$n))
 }
 

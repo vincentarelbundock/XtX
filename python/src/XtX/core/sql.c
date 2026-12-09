@@ -861,7 +861,7 @@ static char *yprod(int nM, const char *const *M, const char *y, int hasw, int ha
     return haswy ? xtx_sql_prod(nM, M, 2, ys, 0) : xtx_sql_prod(nM, M, 1, ys, hasw);
 }
 
-xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q)
+static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad)
 {
     xtx_sqlscan *sc = NULL;
     const char **names = NULL, **exprs = NULL, *by = NULL;
@@ -878,7 +878,7 @@ xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q
     exprs = (const char **) malloc((size_t) (K + 2) * sizeof(char *));
     ye = (char **) calloc((size_t) (K > 0 ? K : 1), sizeof(char *));
     if (!live || !names || !exprs || !ye) goto fail;
-    for (t = 0; t < g->npart; t++) if (g->part[t].ncols > 0) live[nlive++] = t;
+    for (t = 0; t < g->npart; t++) if (g->part[t].ncols > 0 && !(bad && bad[t])) live[nlive++] = t;
     if (compressed && xtx_sql_cells(g, &nS0, &S0, &nby, &cby) < 0) goto fail;
     for (k = 0; k < K; k++) {
 	char nm[32];
@@ -950,6 +950,18 @@ fail:
     return NULL;
 }
 
+xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q)
+{
+    return moments_scan(g, q, NULL);
+}
+
+/* wby8: with na.pass, the parts of terms that have a missing value in some row are left out of the Gram and X'y
+   items (their columns are NA in every product). */
+xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad)
+{
+    return moments_scan(g, q, bad);
+}
+
 xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const char *w, double cap)
 {
     xtx_sqlscan *sc = NULL;
@@ -993,6 +1005,220 @@ fail:
     free(by);
     xtx_sqlscan_free(sc);
     return NULL;
+}
+
+/* ---- wby8: na.pass, DISTINCT/count queries, the compression estimate ---- */
+
+/* The text of a vector of strings joined by `sep`, each wrapped in parentheses if `paren`. */
+static void join_into(sbuf *b, int n, const char *const *x, const char *sep, int paren)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+	if (i) sb_puts(b, sep);
+	if (paren) sb_printf(b, "(%s)", x[i]); else sb_puts(b, x[i]);
+    }
+}
+
+/* "s.<quoted col>" for each of the columns, joined by ", ". */
+static void scols_into(sbuf *b, const xtx_sql_kw *kw, int n, const char *const *cols)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+	if (i) sb_puts(b, ", ");
+	sb_puts(b, "s.");
+	quote_into(b, kw, cols[i]);
+    }
+}
+
+char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, const char *const *sql,
+		     int nin, const char *const *inputs, const int *isdbl)
+{
+    sbuf b;
+    char **cond = NULL;
+    int n = 0, m, i, k, ok = 1;
+    sb_init(&b);
+    /* the conditions of the variable, each once, in order: its column, each of its numeric expressions, or each
+       input column of a variable the host evaluates */
+    m = kind == XTX_SQL_FACTOR || kind == XTX_SQL_LOGICAL ? 1 : kind == XTX_SQL_NUMERIC ? nsql : nin;
+    cond = (char **) calloc((size_t) (m > 0 ? m : 1), sizeof(char *));
+    if (!cond) return NULL;
+    for (i = 0; i < m && ok; i++) {
+	sbuf c;
+	char *s;
+	sb_init(&c);
+	if (kind == XTX_SQL_NUMERIC) {
+	    sb_printf(&c, "(%s) IS NOT NULL AND NOT isnan(%s)", sql[i], sql[i]);
+	} else {
+	    const char *name = kind == XTX_SQL_FACTOR || kind == XTX_SQL_LOGICAL ? col : inputs[i];
+	    int dbl = kind != XTX_SQL_FACTOR && kind != XTX_SQL_LOGICAL && isdbl && isdbl[i];
+	    sb_puts(&c, "s.");
+	    quote_into(&c, kw, name);
+	    sb_puts(&c, " IS NOT NULL");
+	    if (dbl) {
+		sb_puts(&c, " AND NOT isnan(s.");
+		quote_into(&c, kw, name);
+		sb_puts(&c, ")");
+	    }
+	}
+	if (c.bad) { sb_free(&c); ok = 0; break; }
+	s = sb_keep(&c);
+	if (!s) { ok = 0; break; }
+	for (k = 0; k < n && strcmp(cond[k], s) != 0; k++) ;
+	if (k < n) free(s); else cond[n++] = s;
+    }
+    if (!ok) b.bad = 1;
+    else if (!n) sb_puts(&b, "TRUE");
+    else join_into(&b, n, (const char *const *) cond, " AND ", 1);
+    for (i = 0; i < n; i++) free(cond[i]);
+    free(cond);
+    return sb_take(&b);
+}
+
+char *xtx_sql_all_ok(int n, const char *const *conds)
+{
+    sbuf b;
+    sb_init(&b);
+    if (n <= 0) sb_puts(&b, "TRUE"); else join_into(&b, n, conds, " AND ", 1);
+    return sb_take(&b);
+}
+
+char *xtx_sql_filter_ok(int n, const char *const *conds)
+{
+    sbuf b;
+    int i, k, m = 0;
+    const char **u = (const char **) malloc((size_t) (n > 0 ? n : 1) * sizeof(char *));
+    sb_init(&b);
+    if (!u) return NULL;
+    /* each condition once, in order, those that are TRUE dropped */
+    for (i = 0; i < n; i++) {
+	if (strcmp(conds[i], "TRUE") == 0) continue;
+	for (k = 0; k < m && strcmp(u[k], conds[i]) != 0; k++) ;
+	if (k == m) u[m++] = conds[i];
+    }
+    if (!m) sb_puts(&b, "TRUE"); else join_into(&b, m, u, " AND ", 1);
+    free(u);
+    return sb_take(&b);
+}
+
+char *xtx_sql_na_flag(const char *cond)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "CASE WHEN COALESCE(%s, FALSE) THEN 0 ELSE 1 END", cond);
+    return sb_take(&b);
+}
+
+char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds)
+{
+    sbuf b;
+    int k;
+    sb_init(&b);
+    sb_puts(&b, "SELECT ");
+    for (k = 0; k < nt; k++) {
+	char *f = xtx_sql_na_flag(conds[k]);
+	if (!f) { sb_free(&b); return NULL; }
+	if (k) sb_puts(&b, ", ");
+	sb_printf(&b, "SUM(%s) AS __xtx_bad%d", f, k + 1);
+    }
+    sb_printf(&b, " FROM (%s) AS s", select);
+    return sb_take(&b);
+}
+
+char *xtx_sql_count(const char *select, const char *filter)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "SELECT COUNT(*) AS n FROM (%s) AS s", select);
+    if (filter) sb_printf(&b, " WHERE %s", filter);
+    return sb_take(&b);
+}
+
+char *xtx_sql_count_missing(const char *select, const char *expr)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "SELECT COUNT(*) AS n FROM (%s) AS s WHERE (%s) IS NULL OR isnan(%s)", select, expr, expr);
+    return sb_take(&b);
+}
+
+char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
+		       int ncols, const char *const *cols, const char *alias)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT DISTINCT ");
+    scols_into(&b, kw, ncols, cols);
+    if (alias) sb_printf(&b, " AS %s", alias);
+    sb_printf(&b, " FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
+}
+
+static void tuple_into(sbuf *b, int nf, const char *const *fields)
+{
+    int j;
+    sb_puts(b, "hex(create_sort_key(");
+    for (j = 0; j < nf; j++) { if (j) sb_puts(b, ", "); sb_printf(b, "%s, 'ASC NULLS LAST'", fields[j]); }
+    sb_puts(b, "))");
+}
+
+char *xtx_sql_tuple(int nf, const char *const *fields)
+{
+    sbuf b;
+    sb_init(&b);
+    tuple_into(&b, nf, fields);
+    return sb_take(&b);
+}
+
+char *xtx_sql_levels(const char *select, const char *filter, int nf, const char *const *fields, int raw)
+{
+    sbuf b;
+    int j, composite = raw && nf > 1;
+    sb_init(&b);
+    sb_puts(&b, raw ? "SELECT " : "SELECT DISTINCT ");
+    for (j = 0; j < nf; j++) { if (j) sb_puts(&b, ", "); sb_printf(&b, "%s AS k%d", fields[j], j + 1); }
+    if (composite) {
+	/* a lossless scalar key for GROUPING SETS and joins on a tuple */
+	sb_puts(&b, ", ");
+	tuple_into(&b, nf, fields);
+	sb_puts(&b, " AS tuple");
+    }
+    if (raw) sb_puts(&b, ", COUNT(*) AS n");
+    /* (a trailing space without GROUP BY, as the statement was always written) */
+    sb_printf(&b, " FROM ( %s ) AS s WHERE %s %s", select, filter, raw ? "GROUP BY ALL" : "");
+    return sb_take(&b);
+}
+
+char *xtx_sql_est_sample(const xtx_sql_kw *kw, const char *select, const char *base_table, double n,
+			 int ndbl, const char *const *dbl, const char *filter)
+{
+    sbuf b;
+    int j;
+    sb_init(&b);
+    sb_puts(&b, "SELECT COUNT(*) AS n, ");
+    for (j = 0; j < ndbl; j++) {
+	if (j) sb_puts(&b, ", ");
+	sb_puts(&b, "approx_count_distinct(s.");
+	quote_into(&b, kw, dbl[j]);
+	sb_printf(&b, ") AS d%d", j + 1);
+    }
+    if (base_table) sb_printf(&b, " FROM %s AS s ", base_table);
+    else sb_printf(&b, " FROM (%s) AS s ", select);
+    sb_puts(&b, n > 1e6 ? "TABLESAMPLE 0.1% (system)" : "TABLESAMPLE 10000 ROWS");
+    sb_printf(&b, " WHERE %s", filter);
+    return sb_take(&b);
+}
+
+char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char *filter,
+			   int nkeys, const char *const *keys, int ngroup, const char *const *group)
+{
+    sbuf b;
+    int j;
+    sb_init(&b);
+    sb_puts(&b, "SELECT COUNT(*) AS n, approx_count_distinct(hash(");
+    scols_into(&b, kw, nkeys, keys);
+    for (j = 0; j < ngroup; j++) { if (nkeys + j) sb_puts(&b, ", "); sb_printf(&b, "(%s)", group[j]); }
+    sb_printf(&b, ")) AS est FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
 }
 
 /* ---- y0cf: column sums with group totals and missing-value terms; compressed patterns ---- */
