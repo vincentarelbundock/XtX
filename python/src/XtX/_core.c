@@ -2616,6 +2616,192 @@ done:
     return out;
 }
 
+/* ---- 0hc1: compressed queries (cells, estimate) ---- */
+
+typedef struct { kwset *K; const char *select, *base_table, *filter; double n; int ndbl, nkeys, ngroup;
+		 const char *const *dbl, *const *keys, *const *group; char *sample, *patterns; int ok; } est_job;
+static void do_est(void *v)
+{
+    est_job *a = v;
+    char *s;
+    if (!kwset_make(a->K)) return;
+    if (a->ndbl) {
+	s = xtx_sql_est_sample(a->K->kw, a->select, a->base_table, a->n, a->ndbl, a->dbl, a->filter);
+	if (!s || !(a->sample = strdup(s))) return;
+    }
+    s = xtx_sql_est_patterns(a->K->kw, a->select, a->filter, a->nkeys, a->keys, a->ngroup, a->group);
+    if (!s || !(a->patterns = strdup(s))) return;
+    a->ok = 1;
+}
+
+/* sql_estimate(keywords, select, base_table, n, dbl, filter, keys, group) -> (sample or None, patterns): the
+   statements of the estimate of compressed products (the sample of the DOUBLE key columns `dbl`, if any, and
+   the number of patterns).  base_table may be None. */
+static PyObject *py_sql_estimate(PyObject *self, PyObject *args)
+{
+    PyObject *kw_o, *dbl_o, *keys_o, *group_o, *bt_o, *keepl = PyList_New(0), *out = NULL;
+    const char *select, *filter;
+    pool P = {0};
+    kwset K = {0};
+    est_job job = {0};
+    Py_ssize_t nd, nk, ng;
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OsOdOsOO", &kw_o, &select, &bt_o, &job.n, &dbl_o, &filter, &keys_o, &group_o)) goto done;
+    if (kwset_parse(&K, &P, keepl, kw_o) < 0) goto done;
+    job.select = select;
+    job.filter = filter;
+    job.base_table = bt_o == Py_None ? NULL : str_of(bt_o);
+    if (bt_o != Py_None && !job.base_table) goto done;
+    job.dbl = strings_of(&P, keepl, dbl_o, &nd);
+    job.keys = job.dbl ? strings_of(&P, keepl, keys_o, &nk) : NULL;
+    job.group = job.keys ? strings_of(&P, keepl, group_o, &ng) : NULL;
+    if (!job.group) goto done;
+    job.ndbl = (int) nd;
+    job.nkeys = (int) nk;
+    job.ngroup = (int) ng;
+    job.K = &K;
+    {
+	int rc = run_core(do_est, &job);
+	if (rc < 0) goto done;
+	if (!job.ok) { PyErr_NoMemory(); goto done; }
+	out = Py_BuildValue("(zs)", job.sample, job.patterns);
+    }
+done:
+    free(job.sample);
+    free(job.patterns);
+    if (K.kw) xtx_sql_kw_free(K.kw);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
+typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
+static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
+
+/* cell_design(G, p, parts) -> X (G x p, Fortran order): the design of G cells.  A part is
+   (cols (0-based design columns), codes (int32 arrays, 1-based levels, 0: missing), strides, ms (float64 arrays,
+   the numeric columns multiplied in), C (levels x len(cols), float64)). */
+static PyObject *py_cell_design(PyObject *self, PyObject *args)
+{
+    PyObject *parts_o, *keepl = PyList_New(0), *out = NULL;
+    int G, p;
+    pool P = {0};
+    xtx_cellpart *q = NULL;
+    Py_ssize_t np;
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "iiO", &G, &p, &parts_o)) goto done;
+    {
+	PyObject *pl = seq_of(parts_o, keepl, "invalid parts");
+	if (!pl) goto done;
+	np = PySequence_Fast_GET_SIZE(pl);
+	q = (xtx_cellpart *) pool_alloc(&P, (size_t) np * sizeof(xtx_cellpart));
+	if (!q) goto done;
+	for (Py_ssize_t t = 0; t < np; t++) {
+	    PyObject *el = seq_of(PySequence_Fast_GET_ITEM(pl, t), keepl, "invalid part");
+	    if (!el) goto done;
+	    if (PySequence_Fast_GET_SIZE(el) != 5) { PyErr_SetString(PyExc_ValueError, "invalid part"); goto done; }
+	    Py_ssize_t nc, ns, nst, nm;
+	    int *cols = ints_of(&P, keepl, PySequence_Fast_GET_ITEM(el, 0), &nc);
+	    PyObject *codes = cols ? seq_of(PySequence_Fast_GET_ITEM(el, 1), keepl, "invalid codes") : NULL;
+	    if (!codes) goto done;
+	    double *strides = doubles_of(&P, keepl, PySequence_Fast_GET_ITEM(el, 2), &nst);
+	    PyObject *ms = strides ? seq_of(PySequence_Fast_GET_ITEM(el, 3), keepl, "invalid columns") : NULL;
+	    if (!ms) goto done;
+	    ns = PySequence_Fast_GET_SIZE(codes);
+	    nm = PySequence_Fast_GET_SIZE(ms);
+	    if (nst != ns) { PyErr_SetString(PyExc_ValueError, "one stride per factor"); goto done; }
+	    for (Py_ssize_t j = 0; j < nc; j++)
+		if (cols[j] < 0 || cols[j] >= p) { PyErr_SetString(PyExc_ValueError, "column out of range"); goto done; }
+	    const int **code = (const int **) pool_alloc(&P, (size_t) (ns > 0 ? ns : 1) * sizeof(int *));
+	    const double **mv = (const double **) pool_alloc(&P, (size_t) (nm > 0 ? nm : 1) * sizeof(double *));
+	    if (!code || !mv) goto done;
+	    for (Py_ssize_t s = 0; s < ns; s++) {
+		PyArrayObject *a = as_array(PySequence_Fast_GET_ITEM(codes, s), NPY_INT32, 0, 1);
+		if (!a) goto done;
+		int bad = PyArray_SIZE(a) != G;
+		code[s] = (const int *) PyArray_DATA(a);
+		if (PyList_Append(keepl, (PyObject *) a) < 0) { Py_DECREF(a); goto done; }
+		Py_DECREF(a);
+		if (bad) { PyErr_SetString(PyExc_ValueError, "the codes must have one value per cell"); goto done; }
+	    }
+	    for (Py_ssize_t m = 0; m < nm; m++) {
+		PyArrayObject *a = as_array(PySequence_Fast_GET_ITEM(ms, m), NPY_FLOAT64, 0, 1);
+		if (!a) goto done;
+		int bad = PyArray_SIZE(a) != G;
+		mv[m] = (const double *) PyArray_DATA(a);
+		if (PyList_Append(keepl, (PyObject *) a) < 0) { Py_DECREF(a); goto done; }
+		Py_DECREF(a);
+		if (bad) { PyErr_SetString(PyExc_ValueError, "the numeric columns must have one value per cell"); goto done; }
+	    }
+	    PyArrayObject *C = as_array(PySequence_Fast_GET_ITEM(el, 4), NPY_FLOAT64, 1, 2);
+	    if (!C) goto done;
+	    q[t].C = (const double *) PyArray_DATA(C);
+	    q[t].L = PyArray_NDIM(C) == 2 ? (int) PyArray_DIM(C, 0) : (int) PyArray_SIZE(C);
+	    int badc = (PyArray_NDIM(C) == 2 ? PyArray_DIM(C, 1) : 1) != nc;
+	    if (PyList_Append(keepl, (PyObject *) C) < 0) { Py_DECREF(C); goto done; }
+	    Py_DECREF(C);
+	    if (badc) { PyErr_SetString(PyExc_ValueError, "C must have one column per design column of the part"); goto done; }
+	    q[t].ncol = (int) nc; q[t].col = cols; q[t].nS = (int) ns; q[t].code = code; q[t].strides = strides;
+	    q[t].nM = (int) nm; q[t].M = mv;
+	}
+    }
+    {
+	npy_intp dims[2] = {G, p};
+	out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+	if (!out) goto done;
+	cdjob job = {G, p, (int) np, q, (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_cell_design, &job) < 0) { Py_CLEAR(out); goto done; }
+    }
+done:
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
+typedef struct { int G, p, ng; const double *X, *w; const int *grp; double *out; } ccjob;
+static void do_cell_colsums(void *v) { ccjob *a = v; xtx_core_cell_colsums(a->G, a->p, a->X, a->w, a->ng, a->grp, a->out); }
+
+/* cell_colsums(X, w, ng, grp) -> the column sums of w X (X: G x p; w: the weights of the cells or None): a vector
+   of p for ng = 0, else ng x p sums within the groups grp (0-based, per cell). */
+static PyObject *py_cell_colsums(PyObject *self, PyObject *args)
+{
+    PyObject *X_o, *w_o, *grp_o, *out = NULL;
+    PyArrayObject *X = NULL, *w = NULL, *g = NULL;
+    int ng;
+    if (!PyArg_ParseTuple(args, "OOiO", &X_o, &w_o, &ng, &grp_o)) return NULL;
+    X = as_array(X_o, NPY_FLOAT64, 1, 2);
+    if (!X) return NULL;
+    if (PyArray_NDIM(X) != 2) { PyErr_SetString(PyExc_ValueError, "X must be a matrix"); goto done; }
+    int G = (int) PyArray_DIM(X, 0), p = (int) PyArray_DIM(X, 1);
+    if (w_o != Py_None) {
+	w = as_array(w_o, NPY_FLOAT64, 0, 1);
+	if (!w) goto done;
+	if (PyArray_SIZE(w) != G) { PyErr_SetString(PyExc_ValueError, "one weight per cell"); goto done; }
+    }
+    if (ng > 0) {
+	if (grp_o == Py_None) { PyErr_SetString(PyExc_ValueError, "the groups are missing"); goto done; }
+	g = as_array(grp_o, NPY_INT32, 0, 1);
+	if (!g) goto done;
+	if (PyArray_SIZE(g) != G) { PyErr_SetString(PyExc_ValueError, "one group per cell"); goto done; }
+	const int *gp = (const int *) PyArray_DATA(g);
+	for (int i = 0; i < G; i++)
+	    if (gp[i] < 0 || gp[i] >= ng) { PyErr_SetString(PyExc_ValueError, "group out of range"); goto done; }
+    }
+    {
+	npy_intp dims[2] = {ng > 0 ? ng : p, p};
+	out = ng > 0 ? PyArray_EMPTY(2, dims, NPY_FLOAT64, 1) : PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
+	if (!out) goto done;
+	ccjob job = {G, p, ng, (const double *) PyArray_DATA(X), w ? (const double *) PyArray_DATA(w) : NULL,
+		     g ? (const int *) PyArray_DATA(g) : NULL, (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_cell_colsums, &job) < 0) Py_CLEAR(out);
+    }
+done:
+    Py_XDECREF(X);
+    Py_XDECREF(w);
+    Py_XDECREF(g);
+    return out;
+}
+
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
@@ -2660,6 +2846,9 @@ static PyMethodDef methods[] = {
     /* c190 */
     /* 6099 */
     /* 0hc1 */
+    {"sql_estimate", py_sql_estimate, METH_VARARGS, "The statements of the estimate of compressed products."},
+    {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a compressed scan."},
+    {"cell_colsums", py_cell_colsums, METH_VARARGS, "Column sums of the design of cells, by weight and group."},
     /* e711 */
     {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},
     {"sql_vnames", py_sql_vnames, METH_VARARGS, "Names of numeric columns in the base statement."},
