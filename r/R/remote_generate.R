@@ -2,9 +2,9 @@
 ## core (core/sql.c, Kata m6nd), which Python calls too: this file turns a
 ## design D into the description it takes (plain vectors) and runs what comes
 ## back. The generator knows the text of the base statement, the scan, the
-## cell cap and GROUPING SETS; the translation of expressions, the filter,
-## the queries about missing values, DISTINCT/count, predictions and the
-## compression estimate stay in R.
+## cell cap and GROUPING SETS, and (Kata wby8) the na.pass conditions,
+## DISTINCT/count queries and the compression estimate; the translation of
+## expressions and the filter's variables, and predictions, stay in R.
 
 ## The set of keywords that DuckDB's R driver quotes (conn@reserved_words,
 ## what DBI::dbQuoteIdentifier() uses), as the generator's own table,
@@ -162,16 +162,36 @@ xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
 
 ## The scan statements of a request from the generator itself (op "moments":
 ## xtx_sql_moments()'s ys, w, wy, gram, sum_y, cap; op "colsums": group, w,
-## cap), with the item of each sum (statement, column, owner set: `items`)
+## cap, bad: the parts left out with na.pass), with the item of each sum (statement, column, owner set: `items`)
 ## and what it is (`roles`: XTX_SQL_ROLE_* of core/xtx_core.h, with two
 ## indices). The client of Python reads results this way; here it is checked
 ## against the statements the closures above send.
 xtx_sql_request <- function(D, op, req) {
     cap <- if (is.null(req$cap)) NA_real_ else as.numeric(req$cap)
     r <- if (op == "moments") {
-        list(as.character(req$ys %||% character()), req$w, req$wy, isTRUE(req$gram %||% TRUE), isTRUE(req$sum_y), cap)
+        list(as.character(req$ys %||% character()), req$w, req$wy, isTRUE(req$gram %||% TRUE), isTRUE(req$sum_y), cap,
+             if (!is.null(req$bad)) as.logical(req$bad))
     } else {
         list(req$group, req$w, cap)
     }
     .Call(C_xtx_c_sql_request, xtx_sql_args(D), xtx_sql_kw(D), op, r)
 }
+
+## The statements about missing values, DISTINCT/count queries and the
+## compression estimate, written by the core (Kata wby8): `op` names the
+## builder of c/src/sql.c, `...` its arguments (see xtx_core.h).
+xtx_sql_text <- function(D, op, ...) .Call(C_xtx_c_sql_text, op, xtx_sql_kw(D), list(...))
+
+## SELECT COUNT(*) of the source, of the rows with `filter` (NULL: all).
+xtx_sql_count <- function(D, select, filter = NULL) xtx_sql_text(D, "count", select, filter)
+
+## The number of rows of the source where SQL expression `e` is missing.
+xtx_sql_count_missing <- function(D, select, e) xtx_sql_text(D, "count_missing", select, e)
+
+## SELECT DISTINCT of columns (raw names) in the rows used; `alias` for one.
+xtx_sql_distinct <- function(D, select, filter, cols, alias = NULL)
+    xtx_sql_text(D, "distinct", select, filter, as.character(cols), alias)
+
+## The query of the levels of a key (SQL expressions `fields`).
+xtx_sql_levels_query <- function(D, select, filter, fields, raw = FALSE)
+    xtx_sql_text(D, "levels", select, filter, as.character(fields), isTRUE(raw))

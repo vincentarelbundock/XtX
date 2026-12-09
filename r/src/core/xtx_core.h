@@ -790,6 +790,44 @@ void xtx_sqlscan_role(const xtx_sqlscan *sc, int id, int *role, int *a, int *b);
 /* For a compressed request: the factors S and numeric columns `by` that
    make the cells (those of the parts that have columns). */
 int xtx_sql_cells(const xtx_sql *g, int *nS, const int **S, int *nby, const char *const **by);
+/* wby8: na.pass, DISTINCT/count queries and the compression estimate.  Every statement is the text the R engine
+   sent before; `select` is the source SELECT and `filter` the row filter (SQL strings of the host).  Column names
+   are raw (quoted here by `kw`, NULL: the compiled-in list). */
+/* Condition "variable present (not NULL, not NaN) in a row" as SQL over the source `s`: for a factor or logical
+   variable its column `col`; for a numeric one its `nsql` expressions `sql`; for one the host evaluates (any other kind),
+   each of its `nin` input columns once (isdbl[i] != 0: a DOUBLE column, also tested for NaN), "TRUE" if none. */
+char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, const char *const *sql,
+		     int nin, const char *const *inputs, const int *isdbl);
+/* The conditions joined, each in parentheses, by AND ("TRUE" when none): all of a term's variables present. */
+char *xtx_sql_all_ok(int n, const char *const *conds);
+/* The filter of na.omit: the conditions that are not "TRUE", each once, joined as above ("TRUE" when none). */
+char *xtx_sql_filter_ok(int n, const char *const *conds);
+/* 0 where `cond` is true (a variable's condition), 1 where it is false or NULL. */
+char *xtx_sql_na_flag(const char *cond);
+/* Which terms have a missing value in a row used: SUM(flag) AS __xtx_bad<k> for each term's condition (k from 1). */
+char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
+/* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
+char *xtx_sql_count(const char *select, const char *filter);
+char *xtx_sql_count_missing(const char *select, const char *expr);
+/* The distinct values of columns of the rows used (`alias`, for one column: AS alias; NULL: none). */
+char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
+		       int ncols, const char *const *cols, const char *alias);
+/* The scalar key of several key expressions (the `tuple` column of xtx_sql_levels() with raw), as SQL. */
+char *xtx_sql_tuple(int nf, const char *const *fields);
+/* The levels of a grouping key given as SQL expressions `fields` (columns k1, k2, ...): their distinct values, or
+   with `raw` their combinations with the row counts (n) and, for several, a scalar key `tuple`. */
+char *xtx_sql_levels(const char *select, const char *filter, int nf, const char *const *fields, int raw);
+/* The estimate of compressed products: the trial on a sample (n: rows, to choose the sample; `base_table`: the
+   table to sample, NULL: select) of the DOUBLE key columns `dbl`, and the number of patterns over the rows used of
+   the key columns `keys` and the SQL expressions `group`. */
+char *xtx_sql_est_sample(const xtx_sql_kw *kw, const char *select, const char *base_table, double n,
+			 int ndbl, const char *const *dbl, const char *filter);
+char *xtx_sql_est_patterns(const xtx_sql_kw *kw, const char *select, const char *filter,
+			   int nkeys, const char *const *keys, int ngroup, const char *const *group);
+/* Weighted sum of squares of the response around the means of the cells (the columns `kc` of base statement `base`). */
+char *xtx_sql_within(const xtx_sql_kw *kw, const char *base, int nkc, const char *const *kc);
+/* The scan of a moments request with na.pass: bad[t] != 0 leaves part t (0-based) out of the Gram and X'y items. */
+xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad);
 /* end m6nd */
 
 /* begin c190 */

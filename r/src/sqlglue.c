@@ -276,7 +276,16 @@ SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
 	q.gram = asLogical(VECTOR_ELT(req, 3)) == TRUE;
 	q.sum_y = asLogical(VECTOR_ELT(req, 4)) == TRUE;
 	q.cap = ISNAN(asReal(VECTOR_ELT(req, 5))) ? -1.0 : asReal(VECTOR_ELT(req, 5));
-	sc = xtx_sql_moments_scan(g, &q);
+	if (LENGTH(req) > 6 && VECTOR_ELT(req, 6) != R_NilValue) {
+	    /* na.pass: the parts with a missing value (logical, one per part) */
+	    SEXP bad = VECTOR_ELT(req, 6);
+	    int np = LENGTH(bad), t;
+	    int *b = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
+	    for (t = 0; t < np; t++) b[t] = LOGICAL(bad)[t] == TRUE;
+	    sc = xtx_sql_moments_scan_na(g, &q, b);
+	} else {
+	    sc = xtx_sql_moments_scan(g, &q);
+	}
     } else {
 	SEXP gr = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1);
 	double cap = ISNAN(asReal(VECTOR_ELT(req, 2))) ? -1.0 : asReal(VECTOR_ELT(req, 2));
@@ -285,4 +294,68 @@ SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
     xtx_sql_free(g);
     if (!sc) Rf_error("out of memory");
     return scan_result(sc, NULL);
+}
+
+/* wby8: the statements about missing values, DISTINCT/count queries and the compression estimate (one entry
+   point: `op` names the builder, `a` is the list of its arguments; see xtx_sql_text() in R/remote_generate.R).
+   Strings are character vectors, or NULL where the builder allows none. */
+static const char **cstrs(SEXP x, int *n)
+{
+    int i, m = x == R_NilValue ? 0 : LENGTH(x);
+    const char **out = (const char **) R_alloc((size_t) (m > 0 ? m : 1), sizeof(char *));
+    for (i = 0; i < m; i++) out[i] = cstr(x, i);
+    *n = m;
+    return out;
+}
+
+static const char *cstr0(SEXP x) { return x == R_NilValue ? NULL : cstr(x, 0); }
+
+SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
+{
+    const char *o = cstr(op, 0);
+    const xtx_sql_kw *kw = get_kw(kwp);
+    int n1, n2;
+    char *s = NULL;
+    if (strcmp(o, "var_ok") == 0) {
+	const char **sq = cstrs(VECTOR_ELT(a, 2), &n2);
+	const char **in = cstrs(VECTOR_ELT(a, 3), &n1);
+	s = xtx_sql_var_ok(kw, asInteger(VECTOR_ELT(a, 0)), cstr0(VECTOR_ELT(a, 1)), n2, sq,
+			   n1, in, n1 ? LOGICAL(VECTOR_ELT(a, 4)) : NULL);
+    } else if (strcmp(o, "all_ok") == 0 || strcmp(o, "filter_ok") == 0) {
+	const char **c = cstrs(VECTOR_ELT(a, 0), &n1);
+	s = o[0] == 'a' ? xtx_sql_all_ok(n1, c) : xtx_sql_filter_ok(n1, c);
+    } else if (strcmp(o, "na_flag") == 0) {
+	s = xtx_sql_na_flag(cstr(VECTOR_ELT(a, 0), 0));
+    } else if (strcmp(o, "na_terms") == 0) {
+	const char **c = cstrs(VECTOR_ELT(a, 1), &n1);
+	s = xtx_sql_na_terms(cstr(VECTOR_ELT(a, 0), 0), n1, c);
+    } else if (strcmp(o, "count") == 0) {
+	s = xtx_sql_count(cstr(VECTOR_ELT(a, 0), 0), cstr0(VECTOR_ELT(a, 1)));
+    } else if (strcmp(o, "count_missing") == 0) {
+	s = xtx_sql_count_missing(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
+    } else if (strcmp(o, "distinct") == 0) {
+	const char **c = cstrs(VECTOR_ELT(a, 2), &n1);
+	s = xtx_sql_distinct(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, c, cstr0(VECTOR_ELT(a, 3)));
+    } else if (strcmp(o, "tuple") == 0) {
+	const char **f = cstrs(VECTOR_ELT(a, 0), &n1);
+	s = xtx_sql_tuple(n1, f);
+    } else if (strcmp(o, "levels") == 0) {
+	const char **f = cstrs(VECTOR_ELT(a, 2), &n1);
+	s = xtx_sql_levels(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, f, asLogical(VECTOR_ELT(a, 3)) == TRUE);
+    } else if (strcmp(o, "est_sample") == 0) {
+	const char **d = cstrs(VECTOR_ELT(a, 3), &n1);
+	s = xtx_sql_est_sample(kw, cstr(VECTOR_ELT(a, 0), 0), cstr0(VECTOR_ELT(a, 1)), asReal(VECTOR_ELT(a, 2)), n1, d,
+			       cstr(VECTOR_ELT(a, 4), 0));
+    } else if (strcmp(o, "est_patterns") == 0) {
+	const char **k = cstrs(VECTOR_ELT(a, 2), &n1);
+	const char **g = cstrs(VECTOR_ELT(a, 3), &n2);
+	s = xtx_sql_est_patterns(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, k, n2, g);
+    } else if (strcmp(o, "within") == 0) {
+	const char **k = cstrs(VECTOR_ELT(a, 1), &n1);
+	s = xtx_sql_within(kw, cstr(VECTOR_ELT(a, 0), 0), n1, k);
+    } else {
+	Rf_error("unknown statement");
+    }
+    if (!s) Rf_error("out of memory");
+    return ScalarString(mkChar(s));
 }
