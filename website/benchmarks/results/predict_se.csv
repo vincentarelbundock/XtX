@@ -1,3 +1,3 @@
 "expression","min","median","mem_alloc"
-"base_predict_se(fit_big, big)","88.2ms","148.7ms","245MB"
-"fast_predict_se(fit_big, big, spec_big)","10.4ms"," 11.9ms"," 16MB"
+"base_predict_se(fit_big, big)","91.8ms","158ms","244.6MB"
+"fast_predict_se(fit_big, big, spec_big)","10.4ms"," 12ms"," 16.1MB"

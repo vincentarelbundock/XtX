@@ -291,7 +291,6 @@ design_matrix <- function(object, data = environment(object),
         }
         design <- xtx_apply_plan(object, data, na.action)
         design$plan <- object
-        if (inherits(design, "xtx_matrix")) xtx_kernel_prepare_built(design)
         return(design)
     }
 
@@ -317,20 +316,7 @@ design_matrix <- function(object, data = environment(object),
     ## Subsetting a supplied model frame can discard its trained predvars.
     if (is.null(attr(prep$data, "terms")) && !missing(data))
         design$frame_terms <- attr(data, "terms")
-    xtx_kernel_prepare_built(design)
     design
-}
-
-## The one-time work of the structured kernels (xtx_kernel_prepare()), at
-## build time only for designs of at least `xtx_prepare_rows` rows. On a
-## smaller design the scan takes microseconds but allocates a fixed few tens
-## of KB, which dominate when a design of a few rows is built repeatedly
-## (predictions on batches, often converted at once with as.matrix()); its
-## first structured operation runs the scan instead.
-xtx_prepare_rows <- 10000L
-xtx_kernel_prepare_built <- function(d) {
-    if (nrow(d) >= xtx_prepare_rows) xtx_kernel_prepare(d)
-    invisible(d)
 }
 
 ## The dense model matrix stats builds for the same request, or NULL: for
