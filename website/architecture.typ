@@ -31,7 +31,7 @@ Three choices follow:
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
-  [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`],
+  [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`],
   [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`],
 )
 
@@ -93,6 +93,8 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky factor with the limited pivoting of `lm()`, the core of `qr()`],
+  [`sql.c`], [The SQL generator of remote designs (DuckDB): from a description of the terms, the base and scan statements, `GROUPING SETS` merged under a cap on the cells, identifier quoting and the keys of the results],
+  [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values],
 )
 
 #table(
@@ -148,7 +150,7 @@ See #link("operations.html#groupings")[Groupings].
 
 == SQL engine
 
-For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns as stored (`r/R/remote_sql.R`). All of them come from one statement (`GROUP BY GROUPING SETS`). R then turns levels into codes and applies the contrasts $C_t$ to the sums that come back.
+For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns as stored, with the levels as integer codes. All of them come from one statement (`GROUP BY GROUPING SETS`), or a few under a cap on the cells. The statements are written by the core (`c/src/sql.c`) from a description of the terms that each package builds from its own formula machinery, so R and Python send the same SQL for the same description. The core also applies the contrasts $C_t$ to the sums that come back (`c/src/assemble.c`): per pair of terms, through the same contraction as the kernels in memory when the table of the pair's cells is small, otherwise cell by cell, so that client memory follows the cells returned and not the product of the levels. Everything that touches rows (reading, expressions, the filter of missing values, the products and the sums) stays in the database.
 
 What comes back is bounded by the cells of the terms involved. It does not grow with the number of rows.
 
