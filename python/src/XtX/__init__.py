@@ -20,15 +20,18 @@ from ._design import (
 )
 from ._groups import Groups, design_groups
 from ._qr import DesignQR, qr
+from ._rowgroups import RowGroups, design_row_groups
 
 __all__ = [
     "Design",
     "DesignQR",
     "Groups",
+    "RowGroups",
     "design_finite",
     "design_groups",
     "design_matrix",
     "design_moments",
+    "design_row_groups",
     "design_statistic",
     "qr",
     "quadratic_diagonal",

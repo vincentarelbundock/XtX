@@ -4,16 +4,16 @@
  *  Two rows of a design (or Jacobian) give the same row-wise results when
  *  every input the row's entries depend on has the same bits: the codes of
  *  the factors and the values of the numeric variables used by the terms,
- *  the per-row scales, and an optional group code.  xtx_row_groups() hashes
- *  those bits, confirms every match by comparing the bits exactly, and
- *  returns, for each row, the 1-based id of its pattern (in order of first
+ *  the per-row scales, and an optional group code.  xtx_row_groups() gathers
+ *  those key columns and calls the core (xtx_group_rows(), core/groups.c),
+ *  which hashes the bits, confirms every match by comparing them exactly,
+ *  and gives, for each row, the 1-based id of its pattern (in order of first
  *  appearance) and the 1-based index of each pattern's first row.
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 
 #include <string.h>
-#include <stdint.h>
 #include <limits.h>
 #include <R.h>
 #include <Rinternals.h>
@@ -64,143 +64,9 @@ static int design_nkeys(SEXP setup, SEXP variable)
     return total;
 }
 
-static R_INLINE uint64_t mix(uint64_t h, uint64_t x)
-{
-    /* splitmix64 finaliser on the combination */
-    h ^= x + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-    h ^= h >> 30; h *= 0xbf58476d1ce4e5b9ULL;
-    h ^= h >> 27; h *= 0x94d049bb133111ebULL;
-    h ^= h >> 31;
-    return h;
-}
-
-static R_INLINE uint64_t dbl_bits(double x)
-{
-    uint64_t u;
-    memcpy(&u, &x, sizeof(u));
-    return u;
-}
-
-/* Count occupied hash buckets as a lower bound on distinct values. A
-   collision can only lower the count. The bitset is small enough to avoid
-   the random reads of representative rows in the exact hash table.
-   Give up early on columns with many repeats and use the exact search. */
-static int distinct_buckets_exceed(const double *x, R_xlen_t n, double limit)
-{
-    if (n < 4096 || n > (1L << 26) || limit > 0.75 * n) return 0;
-    uint64_t size = 64;
-    while (size < 2 * (uint64_t) n) size *= 2;
-    uint64_t *seen = (uint64_t *) R_alloc((size_t) (size / 64), sizeof(uint64_t));
-    memset(seen, 0, (size_t) (size / 8));
-    R_xlen_t occupied = 0;
-    for (R_xlen_t i = 0; i < n; i++) {
-        uint64_t bucket = mix(0x1234567ULL, dbl_bits(x[i])) & (size - 1);
-        uint64_t bit = UINT64_C(1) << (bucket & 63);
-        uint64_t *word = &seen[bucket >> 6];
-        occupied += (*word & bit) == 0;
-        *word |= bit;
-        if (occupied > limit) return 1;
-        if ((i == 1023 && occupied < 768) || occupied + (n - i - 1) <= limit)
-            break;
-    }
-    return 0;
-}
-
-static R_INLINE uint64_t row_hash(const keycols *K, R_xlen_t i)
-{
-    uint64_t h = 0x1234567ULL;
-    for (int j = 0; j < K->nint; j++) h = mix(h, (uint64_t)(uint32_t) K->ic[j][i]);
-    for (int j = 0; j < K->ndbl; j++) h = mix(h, dbl_bits(K->dc[j][i]));
-    return h;
-}
-
-static R_INLINE int same_row(const keycols *K, R_xlen_t a, R_xlen_t b)
-{
-    for (int j = 0; j < K->nint; j++)
-	if (K->ic[j][a] != K->ic[j][b]) return 0;
-    for (int j = 0; j < K->ndbl; j++)
-	if (dbl_bits(K->dc[j][a]) != dbl_bits(K->dc[j][b])) return 0;
-    return 1;
-}
-
-/* The patterns of the rows of K: each row's 1-based id in mp (in order of
-   first appearance), and their number U; or -1 as soon as more than
-   `limit` distinct rows are seen (then mp is partly written). With
-   `bound`, only whether the limit is exceeded: 0 as soon as it cannot be
-   (U and the rows left, each a new pattern at most, within the limit),
-   with mp partly written. */
-static R_xlen_t hash_rows(const keycols *K, R_xlen_t n, double limit, int bound, int *mp)
-{
-    /* Each slot holds a representative row + 1. Its group id is already
-       stored in map. Grow only when a new group would exceed half load. */
-    R_xlen_t size = 128, mask = size - 1;
-    PROTECT_INDEX table_index;
-    SEXP table;
-    PROTECT_WITH_INDEX(table = allocVector(INTSXP, size), &table_index);
-    int *slot = INTEGER(table);
-    memset(slot, 0, sizeof(int) * size);
-    int U = 0;
-
-    for (R_xlen_t i = 0; i < n; i++) {
-	if (bound && (double) U + (double) (n - i) <= limit) break;
-	uint64_t h = row_hash(K, i);
-	R_xlen_t s = (R_xlen_t)(h & mask);
-	while (slot[s] && !same_row(K, slot[s] - 1, i))
-	    s = (s + 1) & mask;
-	if (slot[s]) {
-	    mp[i] = mp[slot[s] - 1];
-	    continue;
-	}
-	if (++U > limit) {
-	    UNPROTECT(1);
-	    return -1;
-	}
-	if (U > size / 2) {
-	    R_xlen_t old_size = size;
-	    size *= 2;
-	    for (int step = 1; step < 3 && size < 2 * n; step++) size *= 2;
-	    mask = size - 1;
-	    SEXP larger = PROTECT(allocVector(INTSXP, size));
-	    int *next = INTEGER(larger);
-	    memset(next, 0, sizeof(int) * size);
-	    for (R_xlen_t j = 0; j < old_size; j++) {
-		int row = slot[j];
-		if (!row) continue;
-		R_xlen_t k = (R_xlen_t)(row_hash(K, row - 1) & mask);
-		while (next[k]) k = (k + 1) & mask;
-		next[k] = row;
-	    }
-	    REPROTECT(table = larger, table_index);
-	    UNPROTECT(1);
-	    slot = next;
-	    s = (R_xlen_t)(h & mask);
-	    while (slot[s]) s = (s + 1) & mask;
-	}
-	slot[s] = (int) i + 1;
-	mp[i] = U;
-    }
-    UNPROTECT(1);
-    return bound ? 0 : U;
-}
-
 /* .Call(C_xtx_row_groups, setup1, vars1, s1, setup2, vars2, s2, group, max_ratio)
    Returns NULL as soon as more than max_ratio * n distinct rows are seen.
-   Two rows that differ in one key column differ, so the rows have at least
-   as many patterns as any key column has distinct values: when the limit
-   is below n (otherwise it cannot be exceeded), the distinct values of
-   one key column are counted first, by the same search on that column
-   alone, which stops as soon as they exceed the limit, or as soon as they
-   no longer can (the rows left, all new values at most, would not take
-   them beyond it). When they exceed it, the rows exceed it too, and the
-   answer (NULL) is the same as that of the search on every column, at
-   the cost of one column instead of all of them. The
-   column is the first numeric one (doubles), or none: a factor's codes
-   take at most as many values as it has levels, and a numeric variable
-   is the column whose values can be distinct in every row. When the
-   limit is not exceeded, the search on every column follows, as without
-   this bound (the pass over part of one column is then the cost of the
-   bound: with the limit at half the rows n / 2, at most n / 2 + d rows,
-   d the column's distinct values). */
+   The search and its bounds are in the core (xtx_group_rows()). */
 SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
 		   SEXP s2, SEXP group, SEXP max_ratio_)
 {
@@ -222,37 +88,15 @@ SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     if (!isNull(s2) && XLENGTH(s2) > 1) add_dbl(&K, REAL_RO(s2));
     if (!isNull(group)) add_int(&K, INTEGER(group));
 
-    double limit = max_ratio * (double) n;
-    if (limit < (double) n && K.ndbl > 0 && distinct_buckets_exceed(K.dc[0], n, limit)) {
-	UNPROTECT(2);
-	return R_NilValue;
-    }
     SEXP map = PROTECT(allocVector(INTSXP, n));
-    int *mp = INTEGER(map);
-
-    if (limit < (double) n && K.ndbl > 0) {
-	keycols K1;
-	K1.nint = 0; K1.ndbl = 1;
-	K1.ic = NULL;
-	K1.dc = K.dc;
-	if (hash_rows(&K1, n, limit, 1, mp) < 0) {
-	    UNPROTECT(3);
-	    return R_NilValue;
-	}
-    }
-    R_xlen_t U = hash_rows(&K, n, limit, 0, mp);
+    int *first;
+    R_xlen_t U = xtx_group_rows(K.nint, K.ic, K.ndbl, K.dc, n, max_ratio, INTEGER(map), &first);
     if (U < 0) {
 	UNPROTECT(3);
 	return R_NilValue;
     }
-
     SEXP fst = PROTECT(allocVector(INTSXP, U));
-    int *first = INTEGER(fst);
-    /* New ids occur in increasing order. Stop once the last one is found. */
-    R_xlen_t seen = 0;
-    for (R_xlen_t i = 0; seen < U; i++) {
-	if (mp[i] > seen) first[seen++] = (int) i + 1;
-    }
+    if (U > 0) memcpy(INTEGER(fst), first, sizeof(int) * (size_t) U);
     SEXP out = PROTECT(allocVector(VECSXP, 2));
     SET_VECTOR_ELT(out, 0, map);
     SET_VECTOR_ELT(out, 1, fst);
@@ -276,14 +120,10 @@ SEXP xtx_distinct_rows(SEXP x, SEXP limit_)
 	UNPROTECT(1);
 	return ScalarReal(n > 0 ? 1 : 0);
     }
-    keycols K;
-    K.nint = 0; K.ndbl = 0;
-    K.ic = NULL;
-    K.dc = (const double **) R_alloc(nc, sizeof(double *));
+    const double **dc = (const double **) R_alloc(nc, sizeof(double *));
     const double *p = REAL_RO(v);
-    for (int j = 0; j < nc; j++) add_dbl(&K, p + (R_xlen_t) j * n);
-    int *mp = (int *) R_alloc(n, sizeof(int));
-    R_xlen_t U = hash_rows(&K, n, limit, 0, mp);
+    for (int j = 0; j < nc; j++) dc[j] = p + (R_xlen_t) j * n;
+    R_xlen_t U = xtx_group_distinct(nc, dc, n, limit);
     UNPROTECT(1);
     return ScalarReal((double) U);
 }
