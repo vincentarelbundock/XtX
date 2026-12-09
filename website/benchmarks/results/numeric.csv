@@ -1,23 +1,13 @@
-"operation","start","package","ms","MB"
-"Build the matrix","From a data frame","Base R, dense matrix",243,NA
-"Build the matrix","From a data frame","xtx, design matrix",99.7,NA
-"%*%","From a data frame","Base R, dense matrix",198,NA
-"%*%","From a data frame","xtx, design matrix",132,NA
-"%*%","From a prebuilt design matrix","Base R, dense matrix",10.1,NA
-"%*%","From a prebuilt design matrix","xtx, design matrix",16.8,NA
-"crossprod(D, w)","From a data frame","Base R, dense matrix",145,NA
-"crossprod(D, w)","From a data frame","xtx, design matrix",118,NA
-"crossprod(D, w)","From a prebuilt design matrix","Base R, dense matrix",8.57,NA
-"crossprod(D, w)","From a prebuilt design matrix","xtx, design matrix",5.31,NA
-"crossprod(D)","From a data frame","Base R, dense matrix",199,NA
-"crossprod(D)","From a data frame","xtx, design matrix",177,NA
-"crossprod(D)","From a prebuilt design matrix","Base R, dense matrix",83.6,NA
-"crossprod(D)","From a prebuilt design matrix","xtx, design matrix",82.1,NA
-"colSums(w * D, group = )","From a data frame","Base R, dense matrix",154,NA
-"colSums(w * D, group = )","From a data frame","xtx, design matrix",129,NA
-"colSums(w * D, group = )","From a prebuilt design matrix","Base R, dense matrix",67.8,NA
-"colSums(w * D, group = )","From a prebuilt design matrix","xtx, design matrix",14.4,NA
-"quadratic_diagonal()","From a data frame","Base R, dense matrix",425,NA
-"quadratic_diagonal()","From a data frame","xtx, design matrix",314,NA
-"quadratic_diagonal()","From a prebuilt design matrix","Base R, dense matrix",209,NA
-"quadratic_diagonal()","From a prebuilt design matrix","xtx, design matrix",214,NA
+"operation","package","ms","MB"
+"model.matrix()","Base R, dense matrix",250,NA
+"model.matrix()","xtx, design matrix",104,NA
+"%*%","Base R, dense matrix",10.4,NA
+"%*%","xtx, design matrix",18,NA
+"crossprod(D, w)","Base R, dense matrix",9.47,NA
+"crossprod(D, w)","xtx, design matrix",6.13,NA
+"crossprod(D)","Base R, dense matrix",86.8,NA
+"crossprod(D)","xtx, design matrix",81,NA
+"group_sums(w * D, g)","Base R, dense matrix",67.1,NA
+"group_sums(w * D, g)","xtx, design matrix",14.7,NA
+"quadratic_diagonal()","Base R, dense matrix",272,NA
+"quadratic_diagonal()","xtx, design matrix",226,NA

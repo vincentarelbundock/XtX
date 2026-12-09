@@ -1,5 +1,3 @@
 "expression","min","median","mem_alloc"
-"model.matrix, then %*%","70.59ms","79.14ms","212.67MB"
-"design_matrix, then %*%","14.64ms","17.8ms"," 33.03MB"
-"prebuilt X","16.93ms","17.01ms","  1.53MB"
-"prebuilt design matrix"," 1.04ms"," 1.05ms","  1.72MB"
+"X %*% beta","  9.65ms","  9.87ms","NA"
+"DX %*% beta","877.76µs","946.64µs","NA"

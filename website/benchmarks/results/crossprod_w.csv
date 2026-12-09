@@ -1,5 +1,3 @@
 "expression","min","median","mem_alloc"
-"model.matrix, then crossprod","69.5ms","76.06ms"," 211.14MB"
-"design_matrix, then crossprod","17.83ms","18.07ms","  32.98MB"
-"prebuilt X","16.16ms","16.27ms","1000B"
-"prebuilt design matrix"," 1.26ms"," 1.29ms","   1.68MB"
+"crossprod(X, w)","  8.72ms","  9.1ms","NA"
+"crossprod(DX, w)","900.59µs","919µs","NA"
