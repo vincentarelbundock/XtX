@@ -21,11 +21,11 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 
 The `xtx` package creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$.
 
-- *Fast.* Many common operations are 10 to 100 times faster and use 10 to 100 times less memory.
+- *Fast.* On models with factors, common tasks run about 8 to 100 times faster than in base R, and the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster.
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()`.
 - *In or out of core.* Design matrices can be built lazily from in-memory data frames or from out-of-core data stored in DuckDB or Parquet.
 
-The next figure shows timings and memory use for some common tasks. Note that the x-axis is on a log scale, so small visual differences can be very meaningful in practice.
+The next figure shows timings for some common tasks. Note that the x-axis is on a log scale, so small visual differences can be very meaningful in practice.
 
 #calepin.chunk(
   echo: false,
@@ -33,7 +33,7 @@ The next figure shows timings and memory use for some common tasks. Note that th
   fig-width: "100%",
   fig-device-width: 10,
   fig-device-height: 4.5,
-  fig-alt-text: "Time and memory for four tasks, base R against xtx, on a log scale.",
+  fig-alt-text: "Time for four tasks, base R against xtx, on a log scale.",
 )[
 ```r
 source(file.path("benchmarks", "chart.R"))
@@ -46,6 +46,9 @@ long <- do.call(rbind, lapply(c("Base R", "xtx"), function(p) {
         data.frame(task = s$Task, package = p, metric = "Memory (MB)",
                    value = bench_mb(parts[, 2]), label = trimws(parts[, 2])))
 }))
+# (memory is NA when the R build that ran the benchmarks does not record
+# it: the panel is then left out)
+long <- long[!is.na(long$value), ]
 long$task <- sub(" \\(vs\\..*\\)$", "", long$task)
 long$task <- factor(long$task, rev(unique(long$task)))
 long$metric <- factor(long$metric, c("Time (ms)", "Memory (MB)"))
@@ -126,4 +129,4 @@ The test suite checks these on hundreds of random formulas and data sets.
 
 The benchmarks on this page ran on:
 
-#raw(read("/benchmarks/results/machine.txt"), block: true)
+#raw(read("/benchmarks/results/page_machine.txt"), block: true)

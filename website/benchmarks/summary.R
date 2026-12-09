@@ -16,8 +16,12 @@ marks <- list(
     "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = warm_mark(
         Matrix::sparse.model.matrix(sfo, big),
         as(design_matrix(sfo, big), "CsparseMatrix")),
-    "Least squares coefficients (vs. lm())" = warm_mark(
-        coef(lm(fo, big)),
+    # Both solve the normal equations: xtx's qr() is the Cholesky factor of
+    # X'X (with lm()'s pivoting and a refinement step), so base R does the
+    # same on the dense matrix, rather than lm(), which runs a Householder QR
+    # and computes residuals, effects and the model frame as well.
+    "Least squares coefficients" = warm_mark(
+        { X <- model.matrix(fo, big); drop(solve(crossprod(X), crossprod(X, big$y))) },
         qr.coef(qr(design_matrix(fo, big)), big$y)))
 cell <- function(m, i) paste0(format(m$median[i]), ", ", format(m$mem_alloc[i]))
 data.frame(

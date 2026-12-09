@@ -30,7 +30,7 @@ Most of them time one step on its own:
 - *Building the matrix*: `model.matrix()` against `design_matrix()`, from the formula and the data frame.
 - *Operations on prebuilt matrices*: the dense model matrix `X` and the design matrix `D` are built before timing, and each bar times the operation alone. The cost of an operation from the data frame is the building time plus the operation time.
 
-The first operation on a new design scans its variables, once, and keeps what it learns in the design; later operations on the same design skip the scan. Base R and `collapse` keep nothing between calls. So each `xtx` bar times the first call on a freshly built design, which is what one operation from the data costs, and its label gives the time of a repeated call on the same design in parentheses, which is what each further operation costs, as in iterative algorithms.
+`design_matrix()` scans the variables of a design when it builds it (to choose the kernels the operations use), so that scan is part of the building time. An operation can still keep some work in the design for the next call (grouped statistics keep a small map of the design's columns), and base R and `collapse` keep nothing between calls. So each `xtx` bar times the first call on a freshly built design, which is what one operation from the data costs, and its label gives the time of a repeated call on the same design in parentheses.
 
 #calepin.setup(fenced-chunks: false)
 ```r
@@ -132,9 +132,9 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 ```
 ]
 
-On the model with factors, `xtx` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 6 to 40 on the first call of an operation, more on repeated calls. Creating the design takes about a quarter of the time of `model.matrix()`, but the design does not hold the dense matrix: building that matrix, with `as.matrix()`, takes about as long as `model.matrix()` (see #link("#threads")[Threads]).
+On the model with factors, `xtx` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 8 to 35 on the operations. Creating the design takes about a quarter of the time of `model.matrix()`, but the design does not hold the dense matrix: building that matrix, with `as.matrix()`, takes about as long as `model.matrix()` (see #link("#threads")[Threads]).
 
-On the numeric model there are no zeros to skip, and the first call pays for the scan of 118 numeric variables. `xtx` is then about 3 times slower than base R on `%*%` and `crossprod(D, w)`, somewhat slower on `crossprod()`, about as fast on column means, somewhat faster on `quadratic_diagonal()` and faster on grouped sums. On repeated calls it is faster than base R on every operation, only slightly on `crossprod()`. Part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once, on its first use. Products of dense blocks, in base R and in `xtx`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
+On the numeric model there are no zeros to skip. Creating the design, scan included, takes less than half the time of `model.matrix()`. `xtx` is about as fast as base R on `crossprod()`, somewhat faster on `quadratic_diagonal()`, and faster on the other operations. On `%*%` and `crossprod(D, w)`, part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once, when it builds it. Products of dense blocks, in base R and in `xtx`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
 
 = collapse
 
@@ -158,7 +158,7 @@ time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
 ```
 ]
 
-`xtx` is about 2 to 3.5 times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip: on the first call, which scans the variables, `collapse` is about 4 to 6.5 times faster; on repeated calls the two are about as fast, within about 10 percent either way.
+`xtx` is about 2 to 4.5 times faster on the model with factors, because it skips the zeros of the dummy columns. On the numeric model there are no zeros to skip and both read every value: `collapse` is faster on all four statistics, by about 5 to 25 percent.
 
 = Whole tasks
 
@@ -185,7 +185,7 @@ task_cmd <- c(
     "Predictions on new data" = "predict(fit, d)\ndesign_matrix(plan, d) %*% coef(fit)",
     "Standard errors of predictions" = "predict(fit, d, se.fit = TRUE)$se.fit\nsqrt(quadratic_diagonal(design_matrix(plan, d), vcov(fit)))",
     "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(fs, d)\nas(design_matrix(fs, d), "CsparseMatrix")',
-    "Least squares coefficients (vs. lm())" = "coef(lm(f, d))\nqr.coef(qr(design_matrix(f, d)), d$y)")
+    "Least squares coefficients" = "X <- model.matrix(f, d); solve(crossprod(X), crossprod(X, d$y))\nqr.coef(qr(design_matrix(f, d)), d$y)")
 stopifnot(identical(s$Task, names(task_cmd)))
 # "135ms, 388MB": the median time and the memory
 parts <- function(col) do.call(rbind, strsplit(s[[col]], ", "))
@@ -194,6 +194,9 @@ long <- do.call(rbind, lapply(c("Base R", "xtx"), function(pkg) {
     rbind(data.frame(task = s$Task, package = pkg, measure = "Median time, ms", value = bench_ms(p[, 1]), label = p[, 1]),
           data.frame(task = s$Task, package = pkg, measure = "Memory, MB", value = bench_mb(p[, 2]), label = p[, 2]))
 }))
+# (memory is NA when the R build that ran the benchmarks does not record
+# it: the panel is then left out)
+long <- long[!is.na(long$value), ]
 long$task <- factor(long$task, rev(s$Task))
 long$measure <- factor(long$measure, c("Median time, ms", "Memory, MB"))
 long$package <- factor(long$package, c("xtx", "Base R"))
@@ -210,7 +213,7 @@ ggplot(long, aes(value, task, fill = package)) +
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 15 to 100 times faster, and allocates about 10 to 100 times less memory.
+From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 8 to 100 times faster. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
 
 = Threads
 
@@ -224,11 +227,11 @@ This benchmark builds the dense matrix with one and with several threads (set wi
 - The same code runs on a DuckDB table or on Parquet files: see #link("out-of-core.html")[Out-of-core data].
 - Everything here runs on one thread. `xtx` can use several, with `options(xtx.threads = )`, for further speedups: see #link("#threads")[Threads].
 
-The single steps ran on this machine, whose R build does not record the memory allocated:
+The benchmarks ran on this machine, whose R build does not record the memory allocated:
 
 #raw(read("/benchmarks/results/page_machine.txt"), block: true)
 
-The whole tasks ran on this one:
+The threads benchmark ran on this one:
 
 #raw(read("/benchmarks/results/machine.txt"), block: true)
 

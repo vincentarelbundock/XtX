@@ -2,4 +2,4 @@ R version 4.5.3 (2026-03-11)
 cores: 16
 BLAS: libblas.so.3 (one thread)
 collapse: 2.1.7
-run: 2026-12-08 (building the matrix), 2026-12-09 (operations)
+run: 2026-12-09
