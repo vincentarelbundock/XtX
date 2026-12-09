@@ -374,7 +374,26 @@ typedef struct {
     const double *w, *Y;
     const int *pa, *pb;  /* the pairs: codes indices */
     const int *G;
+    const double *const *columns;
 } gsum_ctx;
+
+/* On a narrow additive numeric design, read each column in place and
+   compute a row's weighted values once for all groupings. */
+enum { GSUM_DIRECT_MAX = 8 };
+
+static void gsum_direct_rows(const gsum_ctx *C, R_xlen_t start, int nb, double **acc, const double *wb)
+{
+    int Q = C->Q;
+    for (int r = 0; r < nb; r++) {
+        double values[GSUM_DIRECT_MAX];
+        values[0] = wb[r];
+        for (int j = 1; j < Q; j++) values[j] = wb[r] * C->columns[j][start + r];
+        for (int k = 0; k < C->nk; k++) {
+            double *group = acc[k] + (size_t) Q * (C->codes[k][start + r] - 1);
+            for (int j = 0; j < Q; j++) group[j] += values[j];
+        }
+    }
+}
 
 /* dacc: per effect k, nbc accumulators of G[k] doubles (zeroed here) */
 static void struct_gsum_rows(const gsum_ctx *C, R_xlen_t i0_, R_xlen_t i1, double **acc, double **pacc,
@@ -398,10 +417,11 @@ static void struct_gsum_rows(const gsum_ctx *C, R_xlen_t i0_, R_xlen_t i1, doubl
     }
     for (R_xlen_t i0 = i0_; i0 < i1; i0 += BLOCK) {
 	int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
-	for (int t = 0; t < S->nt; t++)
+	for (int t = 0; !C->columns && t < S->nt; t++)
 	    if (C->toff[t] >= 0 && !C->bycol[t]) term_block(&S->t[t], n, i0, nb, F[t], N[t]);
 	for (int r = 0; r < nb; r++) wb[r] = C->w ? C->w[i0 + r] : 1.0;
-	for (int k = 0; k < C->nk; k++) {
+	if (C->columns) gsum_direct_rows(C, i0, nb, acc, wb);
+	for (int k = 0; !C->columns && k < C->nk; k++) {
 	    const int *ck = C->codes[k] + i0;
 	    double *a = acc[k];
 	    for (int r = 0; r < nb; r++) {
@@ -478,9 +498,20 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     }
     int offY = Q;
     Q += K;
+    const double *columns[GSUM_DIRECT_MAX];
+    int direct_cols = nk > 1 && Q >= 3 && Q <= GSUM_DIRECT_MAX;
+    for (int t = 0; direct_cols && t < S.nt; t++) {
+        if (toff[t] < 0) continue;
+        const sterm *term = &S.t[t];
+        direct_cols = term->nf == 0 && term->nn == 1 && term->nnc[0] == term->ns;
+        if (direct_cols)
+            for (int j = 0; j < term->ns; j++) columns[toff[t] + j] = term->num[0] + (R_xlen_t) j * n;
+    }
+    if (direct_cols)
+        for (int j = 0; j < K; j++) columns[offY + j] = Y + (R_xlen_t) j * n;
     int *bycol = (int *) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nbc = 0;
     int *rterm = (int *) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(int)), nrt = 0;
-    for (int t = 0; t < S.nt; t++) {
+    for (int t = 0; !direct_cols && t < S.nt; t++) {
 	nbc += bycol[t] = toff[t] >= 0 && gsum_bycol(&S.t[t]);
 	if (toff[t] >= 0 && !bycol[t]) rterm[nrt++] = t;
     }
@@ -542,7 +573,7 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	}
 	F[t] = (int **) R_alloc(nta, sizeof(int *));
 	N[t] = (double **) R_alloc(nta, sizeof(double *));
-	for (int u = 0; u < S.nt; u++) {
+	for (int u = 0; !direct_cols && u < S.nt; u++) {
 	    F[t][u] = (int *) R_alloc(BLOCK, sizeof(int));
 	    N[t][u] = (double *) R_alloc((size_t) BLOCK * (S.t[u].ns > 0 ? S.t[u].ns : 1), sizeof(double));
 	}
@@ -551,7 +582,8 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 	for (int k = 0; k < nk; k++)
 	    dacc[t][k] = nbc > 0 ? (double *) R_alloc((size_t) nbc * G[k], sizeof(double)) : NULL;
     }
-    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nk, Q, K, offY, np, (const int *const *) codes, w, Y, pa, pb, G };
+    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nk, Q, K, offY, np, (const int *const *) codes, w, Y,
+                   pa, pb, G, direct_cols ? columns : NULL };
     if (T == 1) {
 	struct_gsum_rows(&C, 0, n, acc[0], pacc[0], F[0], N[0], wb[0], dacc[0]);
     } else {
@@ -777,16 +809,14 @@ SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
     int R = (int) range;
     int *map = (int *) R_alloc((size_t) R, sizeof(int));
     memset(map, 0, sizeof(int) * (size_t) R);
-    SEXP codes = PROTECT(allocVector(INTSXP, n));
-    int *cd = INTEGER(codes);
     /* map[r]: the rows with value lo + r */
     if (isint) {
 	const int *x = INTEGER_RO(v);
 	int a = (int) lo;
-	for (R_xlen_t i = 0; i < n; i++) { cd[i] = x[i] - a; map[cd[i]]++; }
+	for (R_xlen_t i = 0; i < n; i++) map[x[i] - a]++;
     } else {
 	const double *x = REAL_RO(v);
-	for (R_xlen_t i = 0; i < n; i++) { cd[i] = (int) (x[i] - lo); map[cd[i]]++; }
+	for (R_xlen_t i = 0; i < n; i++) map[(int) (x[i] - lo)]++;
     }
     int G = 0;
     for (int r = 0; r < R; r++) if (map[r]) G++;
@@ -800,7 +830,24 @@ SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
 	else INTEGER(vals)[g] = (int) lo + r;
 	map[r] = ++g;
     }
-    for (R_xlen_t i = 0; i < n; i++) cd[i] = map[cd[i]];
+    /* The input already is the code vector for a dense range from 1: it is
+       returned as the codes, shared with the caller's data, so the codes
+       must never be modified in place (xtx_fe_recode() copies). */
+    int reuse = G == R && lo == 1 && TYPEOF(v) == INTSXP && ATTRIB(v) == R_NilValue;
+    SEXP codes = PROTECT(reuse ? v : allocVector(INTSXP, n));
+    if (!reuse) {
+	int *cd = INTEGER(codes);
+	if (isint) {
+	    const int *x = INTEGER_RO(v);
+	    int a = (int) lo;
+	    if (G == R) for (R_xlen_t i = 0; i < n; i++) cd[i] = x[i] - a + 1;
+	    else for (R_xlen_t i = 0; i < n; i++) cd[i] = map[x[i] - a];
+	} else {
+	    const double *x = REAL_RO(v);
+	    if (G == R) for (R_xlen_t i = 0; i < n; i++) cd[i] = (int) (x[i] - lo) + 1;
+	    else for (R_xlen_t i = 0; i < n; i++) cd[i] = map[(int) (x[i] - lo)];
+	}
+    }
     SEXP out = PROTECT(allocVector(VECSXP, 4));
     SET_VECTOR_ELT(out, 0, codes);
     SET_VECTOR_ELT(out, 1, ScalarInteger(G));
