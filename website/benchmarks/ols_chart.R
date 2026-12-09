@@ -13,7 +13,7 @@ ols_chart <- function(res, mode) {
     r <- r[order(match(r$family, names(fam)), r$p), ]
     r$design <- paste0(fam[r$family], ", ", r$p, " columns")
     r$design <- factor(r$design, unique(r$design))
-    r$who <- ifelse(r$method == "XtX qr()", "XtX",
+    r$who <- ifelse(r$method %in% c("lmXtX()", "XtX qr()"), "XtX",
                     ifelse(r$method == "lm()", "Base R", "Other packages"))
     num <- function(v) format(signif(v, 3), big.mark = ",", drop0trailing = TRUE, trim = TRUE)
     ## fastest first within each design (an error last), the same order in

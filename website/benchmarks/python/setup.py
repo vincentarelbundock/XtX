@@ -10,7 +10,6 @@ import time
 
 import numpy as np
 import pandas as pd
-import scipy.sparse
 from formulaic import model_matrix
 
 import XtX
@@ -37,10 +36,9 @@ big = pd.DataFrame({
 })
 fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 
-# Prebuilt matrices: formulaic's dense matrix (as a NumPy array) and sparse
-# matrix (SciPy CSC), and the design matrix
+# Prebuilt matrices: formulaic's dense matrix (as a NumPy array) and the
+# design matrix
 X = model_matrix(fo, big).rhs.to_numpy(dtype=np.float64)
-Xs = model_matrix(fo, big, output="sparse").rhs.__wrapped__
 DX = XtX.design_matrix(fo, big)
 
 
@@ -75,9 +73,3 @@ def close(a, b, tol=1e-8):
     scale = max(1.0, float(np.max(np.abs(b), initial=0)))
     assert a.shape == b.shape and float(np.max(np.abs(a - b), initial=0)) <= tol * scale
 
-
-def indicator(g):
-    """The n x G sparse indicator matrix of the groups g."""
-    codes, uniq = pd.factorize(g, sort=True)
-    return scipy.sparse.csr_matrix((np.ones(len(codes)), (np.arange(len(codes)), codes)),
-                                   shape=(len(codes), len(uniq)))
