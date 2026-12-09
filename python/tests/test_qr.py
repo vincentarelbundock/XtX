@@ -1,0 +1,293 @@
+"""XtX.qr(): the QR factorization of a design, against numpy and scipy."""
+
+import numpy as np
+import pandas as pd
+import pytest
+import scipy.linalg
+
+import XtX
+from XtX import _core
+
+
+def _data(n=400, seed=1):
+    rng = np.random.default_rng(seed)
+    d = pd.DataFrame(dict(
+        y=rng.normal(size=n),
+        x1=rng.normal(size=n),
+        x2=rng.normal(size=n),
+        w=rng.uniform(0.5, 2.0, size=n),
+        f=pd.Categorical(rng.choice(list("abcd"), n)),
+        g=rng.choice(["u", "v", "w"], n),
+    ))
+    d["x3"] = d.x1 + d.x2
+    d["x4"] = 2 * d.x1
+    d["xb"] = 1e7 + 10 * rng.normal(size=n)
+    return d
+
+
+@pytest.fixture(scope="module")
+def d():
+    return _data()
+
+
+def _independent(X, tol=1e-7):
+    """The columns lm() keeps: each column whose residual after the columns kept
+    before it has a norm of at least tol times its own."""
+    keep = []
+    for j in range(X.shape[1]):
+        x = X[:, j]
+        if keep:
+            Q = np.linalg.qr(X[:, keep])[0]
+            x = x - Q @ (Q.T @ x)
+        if np.linalg.norm(x) >= tol * np.linalg.norm(X[:, j]) and np.linalg.norm(X[:, j]) > 0:
+            keep.append(j)
+    return keep
+
+
+FULL = ["y ~ x1 + x2", "y ~ f * g + x1", "y ~ x1 * f + x2", "y ~ 0 + f + g:x1", "y ~ poly(x1, 3) + g"]
+
+
+@pytest.mark.parametrize("formula", FULL)
+def test_full_rank_against_lstsq(d, formula):
+    D = XtX.design_matrix(formula, d)
+    X = np.asarray(D)
+    q = XtX.qr(D)
+    assert q.rank == X.shape[1]
+    assert list(q.pivot) == list(range(X.shape[1]))
+    y = d.y.to_numpy()
+    b = np.linalg.lstsq(X, y, rcond=None)[0]
+    np.testing.assert_allclose(q.coef(y), b, rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(q.fitted(y), X @ b, rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(q.resid(y), y - X @ b, rtol=1e-8, atol=1e-10)
+    np.testing.assert_allclose(q.fitted(y) + q.resid(y), y, atol=1e-12)
+    # the factor and Q: those of scipy, up to the sign of each column
+    Qs, Rs = scipy.linalg.qr(X, mode="economic")
+    sgn = np.sign(np.diag(Rs)) * np.sign(np.diag(q.R()))
+    np.testing.assert_allclose(q.R(), Rs * sgn[:, None], rtol=1e-8, atol=1e-9)
+    np.testing.assert_allclose(q.Q(), Qs * sgn, rtol=1e-7, atol=1e-8)
+    np.testing.assert_allclose(q.qty(y), sgn * (Qs.T @ y), rtol=1e-8, atol=1e-9)
+    np.testing.assert_allclose(q.qy(q.qty(y)), q.fitted(y), rtol=1e-8, atol=1e-9)
+
+
+def test_matrix_response(d):
+    D = XtX.design_matrix("y ~ x1 + f", d)
+    X = np.asarray(D)
+    Y = np.column_stack([d.y, d.x2, d.x1**2])
+    q = XtX.qr(D)
+    b = np.linalg.lstsq(X, Y, rcond=None)[0]
+    assert q.coef(Y).shape == b.shape
+    np.testing.assert_allclose(q.coef(Y), b, rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(q.fitted(Y), X @ b, rtol=1e-9, atol=1e-10)
+    assert q.coef(d.y).ndim == 1
+
+
+RANK_DEFICIENT = ["y ~ x1 + x2 + x3", "y ~ x1 + x3 + x2 + x4", "y ~ f + x1 + x1:f + x3 + x4", "y ~ 0 + f + g + x1 + x4"]
+
+
+@pytest.mark.parametrize("formula", RANK_DEFICIENT)
+@pytest.mark.parametrize("tol", [1e-7, 1e-3])
+def test_rank_deficient(d, formula, tol):
+    D = XtX.design_matrix(formula, d, ensure_full_rank=False)
+    X = np.asarray(D)
+    keep = _independent(X, tol)
+    q = XtX.qr(D, tol=tol)
+    assert q.rank == len(keep) < X.shape[1]
+    assert list(q.pivot[: q.rank]) == keep
+    assert sorted(q.pivot) == list(range(X.shape[1]))
+    y = d.y.to_numpy()
+    b = q.coef(y)
+    assert np.all(np.isnan(np.delete(b, keep)))
+    ref = np.linalg.lstsq(X[:, keep], y, rcond=None)[0]
+    np.testing.assert_allclose(b[keep], ref, rtol=1e-8, atol=1e-10)
+    np.testing.assert_allclose(q.fitted(y), X[:, keep] @ ref, rtol=1e-8, atol=1e-10)
+    # R: kept block triangular with the factor of the kept columns
+    R = q.R()
+    assert R.shape == (X.shape[1], X.shape[1])
+    np.testing.assert_allclose(np.abs(np.diag(R)[: q.rank]), np.abs(np.diag(scipy.linalg.qr(X[:, keep], mode="r")[0])),
+                               rtol=1e-8)
+    np.testing.assert_allclose(R[: q.rank, : q.rank].T @ R[: q.rank, : q.rank], X[:, keep].T @ X[:, keep], rtol=1e-9, atol=1e-11)
+    # the rank is that of scipy's pivoted QR
+    Rs, P = scipy.linalg.qr(X, mode="r", pivoting=True)
+    r = np.abs(np.diag(Rs[0] if isinstance(Rs, tuple) else Rs))
+    assert q.rank == int(np.sum(r > 1e-7 * r[0])) or tol != 1e-7
+
+
+def test_dense_matrix_and_ties():
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(50, 6))
+    X[:, 4] = X[:, 0] - X[:, 2]
+    X[:, 5] = 0.0
+    q = XtX.qr(X)
+    assert q.rank == 4
+    assert list(q.pivot) == [0, 1, 2, 3, 4, 5][:4] + [4, 5]
+    y = rng.normal(size=50)
+    np.testing.assert_allclose(q.coef(y)[:4], np.linalg.lstsq(X[:, :4], y, rcond=None)[0], rtol=1e-10)
+    assert np.all(np.isnan(q.coef(y)[4:]))
+    # a column at exactly tol times its norm is kept (dqrdc2's tie)
+    Z = np.eye(3)
+    Z[:, 2] = [1, 0, 1e-3]
+    assert XtX.qr(Z, tol=1e-3 / np.sqrt(1 + 1e-6)).rank == 3
+
+
+def test_weights(d):
+    D = XtX.design_matrix("y ~ x1 + f", d)
+    X = np.asarray(D)
+    y = d.y.to_numpy()
+    w = d.w.to_numpy()
+    q = XtX.qr(D * np.sqrt(w))
+    sw = np.sqrt(w)
+    b = np.linalg.lstsq(X * sw[:, None], y * sw, rcond=None)[0]
+    np.testing.assert_allclose(q.coef(y * sw), b, rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(q.fitted(y * sw), (X * sw[:, None]) @ b, rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(q.R().T @ q.R(), (X * w[:, None]).T @ X, rtol=1e-9, atol=1e-11)
+
+
+def _shifted_reference(formula, d):
+    """The design of d, its design with xb - 1e7 (an exact shift of integers), and the
+    integer matrix T with X(shifted) = X T, as it must be (entries 0, 1, -1e7)."""
+    D = XtX.design_matrix(formula, d)
+    d2 = d.copy()
+    d2["xb"] = d.xb - 1e7
+    X = np.asarray(D)
+    Xt = np.asarray(XtX.design_matrix(formula, d2))
+    Tinv = np.round(np.linalg.lstsq(Xt, X, rcond=None)[0])
+    return D, X, Xt, np.round(np.linalg.inv(Tinv))
+
+
+@pytest.mark.parametrize("formula", ["y ~ xb + x1", "y ~ xb * x1 + f", "y ~ xb + x1 + x3", "y ~ xb:x1 + x1 + f + xb"])
+def test_ill_conditioned_centered(d, formula):
+    D, X, Xt, T = _shifted_reference(formula, d)
+    y = d.y.to_numpy()
+    q = XtX.qr(D)
+    assert q._centered is not None
+    assert q.rank == X.shape[1]
+    # the coefficients, and the covariance matrix from R, against the shifted design
+    bt = np.linalg.lstsq(Xt, y, rcond=None)[0]
+    np.testing.assert_allclose(q.coef(y), T @ bt, rtol=1e-8, atol=1e-8)
+    Vt = np.linalg.inv(Xt.T @ Xt)
+    V0 = T @ Vt @ T.T
+    Ri = scipy.linalg.solve_triangular(q.R(), np.eye(q.rank))
+    V = Ri @ Ri.T
+    sd = np.sqrt(np.outer(np.diag(V0), np.diag(V0)))
+    assert np.max(np.abs(V - V0) / sd) < 1e-7
+    # the fitted values and residuals
+    np.testing.assert_allclose(q.fitted(y), Xt @ bt, rtol=1e-9, atol=1e-9)
+
+
+def test_ill_conditioned_weighted(d):
+    D, X, Xt, T = _shifted_reference("y ~ xb * x1 + f", d)
+    y = d.y.to_numpy()
+    sw = np.sqrt(d.w.to_numpy())
+    q = XtX.qr(D * sw)
+    assert q._centered is not None
+    bt = np.linalg.lstsq(Xt * sw[:, None], y * sw, rcond=None)[0]
+    np.testing.assert_allclose(q.coef(y * sw), T @ bt, rtol=1e-8, atol=1e-8)
+    Vt = np.linalg.inv((Xt * sw[:, None]).T @ (Xt * sw[:, None]))
+    V0 = T @ Vt @ T.T
+    Ri = scipy.linalg.solve_triangular(q.R(), np.eye(q.rank))
+    sd = np.sqrt(np.outer(np.diag(V0), np.diag(V0)))
+    assert np.max(np.abs(Ri @ Ri.T - V0) / sd) < 1e-7
+
+
+def test_ill_conditioned_dense_matrix(d):
+    # a matrix has no variables: its columns are shifted by their means
+    X = np.asarray(XtX.design_matrix("y ~ xb + x1 + x2", d))
+    y = d.y.to_numpy()
+    q = XtX.qr(X)
+    assert q._centered is not None
+    Xt = X - np.r_[0, X[:, 1:].mean(axis=0)]
+    T = np.eye(4)
+    T[0, 1:] = -X[:, 1:].mean(axis=0)
+    bt = np.linalg.lstsq(Xt, y, rcond=None)[0]
+    np.testing.assert_allclose(q.coef(y), T @ bt, rtol=1e-8, atol=1e-8)
+    Ri = scipy.linalg.solve_triangular(q.R(), np.eye(4))
+    V0 = T @ np.linalg.inv(Xt.T @ Xt) @ T.T
+    sd = np.sqrt(np.outer(np.diag(V0), np.diag(V0)))
+    assert np.max(np.abs(Ri @ Ri.T - V0) / sd) < 1e-7
+
+
+def test_well_conditioned_not_centered(d):
+    assert XtX.qr(XtX.design_matrix("y ~ x1 + f", d))._centered is None
+
+
+def test_centering_does_not_change_pivot(d):
+    D = XtX.design_matrix("y ~ xb + x1 + x3 + x4", d, ensure_full_rank=False)
+    q = XtX.qr(D)
+    X = np.asarray(D)
+    assert q.rank == len(_independent(X)) == 4
+    assert list(q.pivot[: q.rank]) == _independent(X)
+    assert q.pivot[-1] == 4
+
+
+def test_overflow_and_underflow_columns():
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(60, 4))
+    X[:, 1] *= 1e200
+    X[:, 2] *= 1e-200
+    X[:, 3] = X[:, 0] * 3
+    q = XtX.qr(X)
+    assert q.rank == 3
+    assert list(q.pivot) == [0, 1, 2, 3]
+    y = rng.normal(size=60)
+    Xs = X[:, :3] / np.array([1, 1e200, 1e-200])
+    b = np.linalg.lstsq(Xs, y, rcond=None)[0] / np.array([1, 1e200, 1e-200])
+    got = q.coef(y)
+    np.testing.assert_allclose(got[:3], b, rtol=1e-9)
+    assert np.isnan(got[3])
+    np.testing.assert_allclose(q.fitted(y), Xs @ (b * np.array([1, 1e200, 1e-200])), rtol=1e-9, atol=1e-12)
+
+
+def test_solve():
+    rng = np.random.default_rng(7)
+    A = rng.normal(size=(5, 5))
+    q = XtX.qr(A)
+    np.testing.assert_allclose(q.solve(), np.linalg.inv(A), rtol=1e-8, atol=1e-10)
+    b = rng.normal(size=5)
+    np.testing.assert_allclose(q.solve(b), np.linalg.solve(A, b), rtol=1e-9)
+    # a tall full-rank design: the least squares solution
+    X = rng.normal(size=(20, 3))
+    np.testing.assert_allclose(XtX.qr(X).solve(X[:, 0]), [1, 0, 0], atol=1e-12)
+    with pytest.raises(ValueError, match="singular"):
+        XtX.qr(np.column_stack([A[:, :2], A[:, 0]])).solve(b)
+    with pytest.raises(ValueError, match="square"):
+        XtX.qr(X).solve()
+
+
+def test_errors_and_repr(d):
+    X = np.random.default_rng(0).normal(size=(10, 3))
+    X[2, 1] = np.nan
+    with pytest.raises(ValueError, match="NA/NaN/Inf"):
+        XtX.qr(X)
+    q = XtX.qr(np.random.default_rng(0).normal(size=(10, 3)))
+    with pytest.raises(ValueError, match="finite"):
+        q.coef(np.r_[np.nan, np.ones(9)])
+    with pytest.raises(ValueError, match="one row per row"):
+        q.coef(np.ones(9))
+    with pytest.raises(ValueError, match="tol"):
+        XtX.qr(np.eye(2), tol=-1)
+    assert "rank 3" in repr(q)
+
+
+def test_zero_rank():
+    q = XtX.qr(np.zeros((5, 2)))
+    assert q.rank == 0
+    np.testing.assert_array_equal(q.fitted(np.ones(5)), np.zeros(5))
+    assert np.all(np.isnan(q.coef(np.ones(5))))
+
+
+def test_core_chol_pivot_matches_rule():
+    rng = np.random.default_rng(11)
+    X = rng.normal(size=(30, 5))
+    X[:, 3] = X[:, 1] + X[:, 0]
+    G = X.T @ X
+    dg = np.diag(G).copy()
+    nan = np.full(5, np.nan)
+    R, rank, pv, sus = _core.chol_pivot(G, dg, 1e-14, True, None, None, 5, nan)
+    assert rank == 4 and list(pv) == [1, 2, 3, 5, 4] and len(sus) == 0
+    np.testing.assert_allclose(R[:3, :3].T @ R[:3, :3], G[:3, :3])
+    # lup: columns after the first `lup` taken are not tested
+    R, rank, pv, sus = _core.chol_pivot(G, dg, 1e-14, True, None, None, 2, nan)
+    assert rank == 2 and list(pv) == [1, 2, 3, 4, 5]
+    # a suspect band: the dependent column is listed, not judged
+    R, rank, pv, sus = _core.chol_pivot(G, dg, 1e-14, True, np.full(5, -np.inf), 1e-8 * dg, 5, nan)
+    assert list(sus) == [4] and rank == 4

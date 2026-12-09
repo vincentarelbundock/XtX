@@ -41,6 +41,7 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 | `XtX.design_moments(D, z, w)` | `X'WX`, `X'Wz`, `z'Wz` and the total sum of squares, in one pass |
 | `XtX.design_statistic(D, "sum", by=g)` | sums or means of the columns within groups |
 | `XtX.design_finite(D)` | are all entries finite? |
+| `q = XtX.qr(D, tol=1e-7)` | the QR factorization, as R's `qr(D)`, from `X'X`: `q.rank`, `q.pivot` (0-based, `lm()`'s rule), `q.coef(y)`, `q.fitted(y)`, `q.resid(y)`, `q.qty(y)`, `q.qy(z)`, `q.Q()`, `q.R()`, `q.solve(b)`; weights are a row scale, `XtX.qr(D * np.sqrt(w))` |
 | `D[i]` | the design of rows `i` (slice, integers, booleans; 0-based, repeats allowed), subsetting the variables and never the dense matrix |
 | `s * D`, `D * s`, `D / s`, `-D` | row scaling by a number or one value per row; every product above is that of the scaled matrix, and `D[i]` keeps the scales of the selected rows |
 

@@ -1515,6 +1515,68 @@ done:
     return res;
 }
 
+/* chol_pivot(G, scale, tol, ties, lo, hi, lup, dres): the pivoted Cholesky
+   factor of G with limited pivoting (core/chol.c).  lo and hi are p values or
+   None (no suspect band); dres has p values (NaN: unknown).  Returns
+   (R, rank, pivot, suspects), the last two 1-based. */
+typedef struct {
+    int p, ties, lup, rank, nsus;
+    double tol;
+    const double *G, *scale, *lo, *hi, *dres;
+    double *R;
+    int *pivot, *sus;
+} chol_job;
+
+static void do_chol(void *v)
+{
+    chol_job *a = v;
+    a->rank = xtx_core_chol_pivot(a->p, a->G, a->scale, a->tol, a->ties, a->lo, a->hi, a->lup, a->dres,
+				  a->R, a->pivot, a->sus, &a->nsus);
+}
+
+static PyObject *py_chol_pivot(PyObject *self, PyObject *args)
+{
+    PyObject *G_o, *sc_o, *lo_o, *hi_o, *dr_o, *res = NULL;
+    double tol;
+    int ties, lup;
+    if (!PyArg_ParseTuple(args, "OOdiOOiO", &G_o, &sc_o, &tol, &ties, &lo_o, &hi_o, &lup, &dr_o)) return NULL;
+    PyArrayObject *G = as_array(G_o, NPY_FLOAT64, 1, 2), *sc = as_array(sc_o, NPY_FLOAT64, 0, 1);
+    PyArrayObject *dr = as_array(dr_o, NPY_FLOAT64, 0, 1), *lo = NULL, *hi = NULL;
+    PyObject *Ro = NULL, *pv = NULL, *sv = NULL;
+    if (!G || !sc || !dr) goto done;
+    if (lo_o != Py_None && hi_o != Py_None) {
+	lo = as_array(lo_o, NPY_FLOAT64, 0, 1);
+	hi = as_array(hi_o, NPY_FLOAT64, 0, 1);
+	if (!lo || !hi) goto done;
+    }
+    npy_intp p = PyArray_NDIM(G) == 2 ? PyArray_DIM(G, 0) : -1;
+    if (p < 0 || PyArray_DIM(G, 1) != p || PyArray_SIZE(sc) != p || PyArray_SIZE(dr) != p ||
+	(lo && (PyArray_SIZE(lo) != p || PyArray_SIZE(hi) != p))) {
+	PyErr_SetString(PyExc_ValueError, "G must be p x p, with p values for scale, lo, hi and dres");
+	goto done;
+    }
+    npy_intp d2[2] = {p, p};
+    Ro = grp_new_array(2, d2, NPY_FLOAT64, 1);
+    pv = grp_new_array(1, &p, NPY_INT32, 0);
+    sv = grp_new_array(1, &p, NPY_INT32, 0);
+    if (!Ro || !pv || !sv) goto done;
+    chol_job job = {(int) p, ties, lup, 0, 0, tol, (const double *) PyArray_DATA(G),
+		    (const double *) PyArray_DATA(sc), lo ? (const double *) PyArray_DATA(lo) : NULL,
+		    hi ? (const double *) PyArray_DATA(hi) : NULL, (const double *) PyArray_DATA(dr),
+		    (double *) grp_ARR_DATA(Ro), (int *) grp_ARR_DATA(pv), (int *) grp_ARR_DATA(sv)};
+    if (run_core(do_chol, &job) < 0) goto done;
+    npy_intp ns = job.nsus;
+    PyObject *sus = grp_new_array(1, &ns, NPY_INT32, 0);
+    if (!sus) goto done;
+    memcpy(grp_ARR_DATA(sus), job.sus, sizeof(int) * (size_t) ns);
+    res = Py_BuildValue("(OiOO)", Ro, job.rank, pv, sus);
+    Py_DECREF(sus);
+done:
+    Py_XDECREF(G); Py_XDECREF(sc); Py_XDECREF(dr); Py_XDECREF(lo); Py_XDECREF(hi);
+    Py_XDECREF(Ro); Py_XDECREF(pv); Py_XDECREF(sv);
+    return res;
+}
+
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
@@ -1546,6 +1608,7 @@ static PyMethodDef methods[] = {
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},
     /* w0a0 */
+    {"chol_pivot", py_chol_pivot, METH_VARARGS, "Pivoted Cholesky factor with limited pivoting."},
     /* (keep this line between the w0a0 and jbye entries) */
     /* jbye */
     {NULL, NULL, 0, NULL}
