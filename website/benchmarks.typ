@@ -68,7 +68,7 @@ base_res <- base_res[order(match(base_res$operation, base_ops)), ]
 col_res <- read.csv(file.path("benchmarks", "results", "collapse.csv"))
 # y-axis labels: the two commands of each row, the other package's, then xtx's
 base_cmd <- c(
-    "model.matrix()" = "model.matrix(f, d)\ndesign_matrix(f, d)",
+    "model.matrix()" = "X <- model.matrix(f, d)\nD <- design_matrix(f, d)",
     "%*%" = "X %*% b\nD %*% b",
     "crossprod(D, w)" = "crossprod(X, w)\ncrossprod(D, w)",
     "colMeans(D)" = "colMeans(X)\ncolMeans(D)",
