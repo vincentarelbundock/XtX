@@ -76,7 +76,7 @@ The coefficients come from `X'X` and `X'y`, computed in the database. The residu
 D <- design_matrix(y ~ x + f, con, table = "d")
 bread <- solve(crossprod(D))
 b <- drop(bread %*% crossprod(D, "y"))
-e <- design_column(D, "y") - D %*% b
+e <- with(D, y - D %*% b)
 n <- nrow(D)
 k <- ncol(D)
 

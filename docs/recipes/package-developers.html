@@ -3056,19 +3056,7 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/as_design.html" aria-label="as_design">as_design</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/column_arithmetic.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/design_algebra.html" aria-label="%*%.xtx_matrix">%*%.xtx_matrix</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/design_all_finite.html" aria-label="design_all_finite">design_all_finite</a></li>
 
     
     
@@ -3076,11 +3064,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/design_column.html" aria-label="[.xtx_column">[.xtx_column</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/design_frame.html" aria-label="design_frame">design_frame</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
     
@@ -3092,11 +3076,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/design_parts.html" aria-label="design_parts">design_parts</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/design_patterns.html" aria-label="design_patterns">design_patterns</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/design_moments.html" aria-label="design_moments">design_moments</a></li>
 
     
     
@@ -3104,19 +3084,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/design_relation.html" aria-label="design_relation">design_relation</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/design_remote.html" aria-label="coerce,xtx_remote,CsparseMatrix-method">coerce,xtx_remote,CsparseMatrix-method</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/design_replace.html" aria-label="design_replace">design_replace</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/group_algebra.html" aria-label="%*%.xtx_groups">%*%.xtx_groups</a></li>
 
     
     
@@ -3125,6 +3101,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/sub-.xtx_matrix.html" aria-label="[.xtx_matrix">[.xtx_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/with.xtx_matrix.html" aria-label="Summary.xtx_column">Summary.xtx_column</a></li>
 
     
 </ul>
@@ -3155,7 +3135,7 @@ DBI::<span class="calepin-syntax-scope-22">dbWriteTable</span>(con<span class="c
 
 D_mem <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d)
 D_db  <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><h2 id="clustered-standard-errors">Clustered standard errors</h2><p>The coefficients come from <math><msup><mi>𝑋</mi><mo>′</mo></msup><mi>𝑋</mi></math> and <math><msup><mi>𝑋</mi><mo>′</mo></msup><mi>𝑦</mi></math>; the residuals are a column; the scores of each cluster are the column sums of the design scaled by the residuals, <math><msub><mo lspace="0em">∑</mo><mrow><mi>𝑖</mi><mo lspace="0em" rspace="0em">∈</mo><mi>𝑔</mi></mrow></msub><msub><mi>𝑒</mi><mi>𝑖</mi></msub><msub><mi>𝑥</mi><mi>𝑖</mi></msub></math>, one row per cluster. The sandwich <math><mi>𝑉</mi><mo>=</mo><mfrac><mi>𝐺</mi><mrow><mi>𝐺</mi><mo lspace="0em" rspace="0em">−</mo><mn>1</mn></mrow></mfrac><msup><mrow><mo>(</mo><mrow><msup><mi>𝑋</mi><mo>′</mo></msup><mi>𝑋</mi></mrow><mo>)</mo></mrow><mrow><mo>−</mo><mn>1</mn></mrow></msup><msup><mi>𝑆</mi><mo>′</mo></msup><mi>𝑆</mi><msup><mrow><mo>(</mo><mrow><msup><mi>𝑋</mi><mo>′</mo></msup><mi>𝑋</mi></mrow><mo>)</mo></mrow><mrow><mo>−</mo><mn>1</mn></mrow></msup></math> is then a small computation in R.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">ols_cluster</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">cl</span>) {
-    y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
+    y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y)
     XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)
     b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(XtX<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> y)))
     e <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">drop</span>(D <span class="calepin-syntax-scope-24">%*%</span> b)                       <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a column</span>
@@ -3182,18 +3162,18 @@ S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 bread <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">solve</span>(<span class="calepin-syntax-scope-21">crossprod</span>(X))
 V <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-23">40</span> <span class="calepin-syntax-scope-24">/</span> <span class="calepin-syntax-scope-23">39</span> <span class="calepin-syntax-scope-24">*</span> bread <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">crossprod</span>(S) <span class="calepin-syntax-scope-24">%*%</span> bread
 <span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-21">unname</span>(fit_db[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">std.error</span><span class="calepin-syntax-scope-4">"</span>])<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">unname</span>(<span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">diag</span>(V))))
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><h2 id="one-step-estimator">One-step estimator</h2><p>One step of iteratively reweighted least squares for Huber’s M-estimator, from the least squares fit: the residuals are scaled, the rows with large residuals are downweighted with <code>col_pmin()</code>, and a weighted least squares step gives the new coefficients. <code>col_compute()</code> stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). <code>design_statistic(list(...), "sum")</code> reads several sums in one query.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">huber_step</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">k</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">345</span>) {
-    y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
-    e <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">col_compute</span>(y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">drop</span>(D <span class="calepin-syntax-scope-24">%*%</span> b))
+</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><h2 id="one-step-estimator">One-step estimator</h2><p>One step of iteratively reweighted least squares for Huber’s M-estimator, from the least squares fit: the residuals are scaled, the rows with large residuals are downweighted with <code>pmin()</code>, and a weighted least squares step gives the new coefficients. <code>with(D, ..., compute = TRUE)</code> stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). <code>design_statistic(list(...), "sum")</code> reads several sums in one query.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">huber_step</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">k</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">345</span>) {
+    y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y)
+    e <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">drop</span>(D <span class="calepin-syntax-scope-24">%*%</span> b)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">compute</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)
     s <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-21">sum</span>(e<span class="calepin-syntax-scope-24">^</span><span class="calepin-syntax-scope-23">2</span>) <span class="calepin-syntax-scope-24">/</span> (<span class="calepin-syntax-scope-21">nrow</span>(D) <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">ncol</span>(D)))
     u <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">abs</span>(e) <span class="calepin-syntax-scope-24">/</span> s
-    w <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">col_pmin</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> k <span class="calepin-syntax-scope-24">/</span> u) <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> Huber weights</span>
+    w <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">pmin</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> k <span class="calepin-syntax-scope-24">/</span> u)) <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> Huber weights</span>
     b1 <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(<span class="calepin-syntax-scope-21">solve</span>(<span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">crossprod</span>(D<span class="calepin-syntax-scope-26">,</span> w <span class="calepin-syntax-scope-24">*</span> y)))
     <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">coef</span> <span class="calepin-syntax-scope-27">=</span> b1<span class="calepin-syntax-scope-26">,</span>
          <span class="calepin-syntax-scope-28">scale</span> <span class="calepin-syntax-scope-27">=</span> s<span class="calepin-syntax-scope-26">,</span>
          <span class="calepin-syntax-scope-28">range</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">range</span>(e)<span class="calepin-syntax-scope-26">,</span>
          <span class="calepin-syntax-scope-28">sums</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">design_statistic</span>(<span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">downweighted</span> <span class="calepin-syntax-scope-27">=</span> u <span class="calepin-syntax-scope-24">></span> k<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weight</span> <span class="calepin-syntax-scope-27">=</span> w<span class="calepin-syntax-scope-26">,</span>
-                                      <span class="calepin-syntax-scope-28">big</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">col_ifelse</span>(<span class="calepin-syntax-scope-21">abs</span>(e) <span class="calepin-syntax-scope-24">></span> <span class="calepin-syntax-scope-23">10</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span>))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span>))
+                                      <span class="calepin-syntax-scope-28">big</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ifelse</span>(<span class="calepin-syntax-scope-21">abs</span>(e) <span class="calepin-syntax-scope-24">></span> <span class="calepin-syntax-scope-23">10</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span>)))<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span>))
 }
 
 b0 <span class="calepin-syntax-scope-27">&lt;-</span> fit_mem[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">estimate</span><span class="calepin-syntax-scope-4">"</span>]
@@ -3216,11 +3196,11 @@ downweighted       weight          big
 </code></pre></div><div class="cell-output cell-output-stdout"><pre><code>      (Intercept)         x       fb           fc
 ols      1.401233 1.0116288 1.079653  0.001431777
 huber    1.257843 1.0019561 1.022663 -0.003676581
-clean    1.223130 0.9990637 1.013065 -0.003431734</code></pre></div><h2 id="the-within-transformation">The within transformation</h2><p>Fixed-effect estimators work from groupings, described in <a href="../operations.html#groupings">Operations</a>.</p><p>The within (one-way fixed effect) slope of <code>y</code> on <code>x</code> demeans both columns by cluster, <math><mover accent="true"><mi>𝑦</mi><mo>̃</mo></mover><mo>=</mo><mi>𝑦</mi><mo>−</mo><mtext>group_lookup</mtext><mrow><mo>(</mo><mrow><mtext>design_statistic</mtext><mrow><mo>(</mo><mrow><mi>𝑦</mi><mo>,</mo><mtext>sum</mtext><mo>,</mo><mtext>by</mtext><mo>=</mo><mi>𝑔</mi></mrow><mo>)</mo></mrow><mi>/</mi><msub><mi>𝑛</mi><mi>𝑔</mi></msub><mo>,</mo><mi>𝑔</mi></mrow><mo>)</mo></mrow></math>, and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. <code>g$G</code> is the number of groups and <code>g$levels</code> the key values of each group, in code order.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">within_slope</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span>) {
+clean    1.223130 0.9990637 1.013065 -0.003431734</code></pre></div><h2 id="the-within-transformation">The within transformation</h2><p>Fixed-effect estimators work from groupings, described in <a href="../operations.html#groupings">Operations</a>.</p><p>The within (one-way fixed effect) slope of <code>y</code> on <code>x</code> demeans both columns by cluster, <math><mover accent="true"><mi>𝑦</mi><mo>̃</mo></mover><mo>=</mo><mi>𝑦</mi><mo>−</mo><mi>𝑔</mi><mi>%</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">∗</mo><mi>%</mi><mrow><mo>(</mo><mrow><mtext>design_statistic</mtext><mrow><mo>(</mo><mrow><mi>𝑦</mi><mo>,</mo><mtext>sum</mtext><mo>,</mo><mtext>by</mtext><mo>=</mo><mi>𝑔</mi></mrow><mo>)</mo></mrow><mi>/</mi><msub><mi>𝑛</mi><mi>𝑔</mi></msub></mrow><mo>)</mo></mrow></math> (a grouping is the indicator matrix of its groups), and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. <code>g$G</code> is the number of groups and <code>g$levels</code> the key values of each group, in code order.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">within_slope</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span>) {
     n_g <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_statistic</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> g)[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>]                <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> rows per cluster</span>
-    <span class="calepin-syntax-scope-20">demean</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">v</span>) v <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-22">group_lookup</span>(<span class="calepin-syntax-scope-22">design_statistic</span>(v<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> g)[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>] <span class="calepin-syntax-scope-24">/</span> n_g<span class="calepin-syntax-scope-26">,</span> g)
-    yt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>))
-    xt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-22">design_column</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>))
+    <span class="calepin-syntax-scope-20">demean</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">v</span>) v <span class="calepin-syntax-scope-24">-</span> g <span class="calepin-syntax-scope-24">%*%</span> (<span class="calepin-syntax-scope-22">design_statistic</span>(v<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> g)[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>] <span class="calepin-syntax-scope-24">/</span> n_g)
+    yt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y))
+    xt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> x))
     col <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_statistic</span>(<span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">xy</span> <span class="calepin-syntax-scope-27">=</span> xt <span class="calepin-syntax-scope-24">*</span> yt<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xx</span> <span class="calepin-syntax-scope-27">=</span> xt<span class="calepin-syntax-scope-24">^</span><span class="calepin-syntax-scope-23">2</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> one query remotely</span>
     col[[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xy</span><span class="calepin-syntax-scope-4">"</span>]] <span class="calepin-syntax-scope-24">/</span> col[[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xx</span><span class="calepin-syntax-scope-4">"</span>]]
 }
@@ -3235,19 +3215,7 @@ g_db<span class="calepin-syntax-scope-6">$</span>G</code></pre></div><div class=
 5  5
 6  6</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-28">memory</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">within_slope</span>(D_mem<span class="calepin-syntax-scope-26">,</span> g_mem)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">duckdb</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">within_slope</span>(D_db<span class="calepin-syntax-scope-26">,</span> g_db)<span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">lm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">factor</span>(cl)<span class="calepin-syntax-scope-26">,</span> d))[[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  memory   duckdb       lm 
-1.030505 1.030505 1.030505</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-22">within_slope</span>(D_mem<span class="calepin-syntax-scope-26">,</span> g_mem)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">within_slope</span>(D_db<span class="calepin-syntax-scope-26">,</span> g_db))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><h2 id="lazy-columns">Lazy columns</h2><p>Printing a remote column shows its dimensions and its SQL, without reading a row. Arithmetic builds a new expression, and the values are computed only when a summary, a product or <code>as.vector()</code> needs them.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_column</span>(D_db<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
-r <span class="calepin-syntax-scope-27">&lt;-</span> y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">drop</span>(D_db <span class="calepin-syntax-scope-24">%*%</span> b0)
-r</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;design_column: 5,000 x 1, on &lt;duckdb_connection>>
-  (((CAST(s.y AS DOUBLE)) - (s.__xtx_p00000010_1)))</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">col_ifelse</span>(<span class="calepin-syntax-scope-21">abs</span>(r) <span class="calepin-syntax-scope-24">></span> <span class="calepin-syntax-scope-23">10</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-11">NA</span><span class="calepin-syntax-scope-26">,</span> r)
-<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-28">sum</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">sum</span>(z)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">sum_na_rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">sum</span>(z<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">na.rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">mean</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">mean</span>(z<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">na.rm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>         sum    sum_na_rm         mean 
-          NA -998.9667099   -0.2018115</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">head</span>(<span class="calepin-syntax-scope-21">as.data.frame</span>(<span class="calepin-syntax-scope-21">round</span>(r<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">keep</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">id</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">nm</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">resid</span><span class="calepin-syntax-scope-4">"</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  id resid
-1  1  0.82
-2  2  0.50
-3  3 -3.22
-4  4 -0.72
-5  5 -1.00
-6  6  0.97</code></pre></div><p>The connection stays open while columns are in use. Close it at the end.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">DBI::<span class="calepin-syntax-scope-22">dbDisconnect</span>(con)
-</code></pre></div>
+1.030505 1.030505 1.030505</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">all.equal</span>(<span class="calepin-syntax-scope-22">within_slope</span>(D_mem<span class="calepin-syntax-scope-26">,</span> g_mem)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-22">within_slope</span>(D_db<span class="calepin-syntax-scope-26">,</span> g_db))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3262,8 +3230,6 @@ r</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
                     <li class="level-2"><a href="#one-step-estimator">One-step estimator</a></li>
                     
                     <li class="level-2"><a href="#the-within-transformation">The within transformation</a></li>
-                    
-                    <li class="level-2"><a href="#lazy-columns">Lazy columns</a></li>
                     
                 </ul>
             </nav>
@@ -3334,41 +3300,6 @@ r</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;d
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             

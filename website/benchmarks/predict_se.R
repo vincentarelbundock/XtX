@@ -1,3 +1,7 @@
+# fit the model and prepare its plan before timing: bench measures memory on
+# one run, which would otherwise include them
+invisible(list(fit_big, spec_big))
+
 base_predict_se <- function(fit, newdata) {
     predict(fit, newdata, se.fit = TRUE)$se.fit
 }

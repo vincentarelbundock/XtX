@@ -46,7 +46,7 @@ The coefficients come from $X'X$ and $X'y$; the residuals are a column; the scor
 
 ```r
 ols_cluster <- function(D, cl) {
-    y <- design_column(D, "y")
+    y <- with(D, y)
     XtX <- crossprod(D)
     b <- drop(solve(XtX, crossprod(D, y)))
     e <- y - drop(D %*% b)                       # a column
@@ -83,21 +83,21 @@ all.equal(unname(fit_db[, "std.error"]), unname(sqrt(diag(V))))
 
 = One-step estimator
 
-One step of iteratively reweighted least squares for Huber's M-estimator, from the least squares fit: the residuals are scaled, the rows with large residuals are downweighted with `col_pmin()`, and a weighted least squares step gives the new coefficients. `col_compute()` stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). `design_statistic(list(...), "sum")` reads several sums in one query.
+One step of iteratively reweighted least squares for Huber's M-estimator, from the least squares fit: the residuals are scaled, the rows with large residuals are downweighted with `pmin()`, and a weighted least squares step gives the new coefficients. `with(D, ..., compute = TRUE)` stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). `design_statistic(list(...), "sum")` reads several sums in one query.
 
 ```r
 huber_step <- function(D, b, k = 1.345) {
-    y <- design_column(D, "y")
-    e <- col_compute(y - drop(D %*% b))
+    y <- with(D, y)
+    e <- with(D, y - drop(D %*% b), compute = TRUE)
     s <- sqrt(sum(e^2) / (nrow(D) - ncol(D)))
     u <- abs(e) / s
-    w <- col_pmin(1, k / u) # Huber weights
+    w <- with(D, pmin(1, k / u)) # Huber weights
     b1 <- drop(solve(crossprod(D, w * D), crossprod(D, w * y)))
     list(coef = b1,
          scale = s,
          range = range(e),
          sums = design_statistic(list(downweighted = u > k, weight = w,
-                                      big = col_ifelse(abs(e) > 10, 1, 0)), "sum"))
+                                      big = with(D, ifelse(abs(e) > 10, 1, 0))), "sum"))
 }
 
 b0 <- fit_mem[, "estimate"]
@@ -118,14 +118,14 @@ rbind(ols = b0, huber = step_db$coef,
 
 Fixed-effect estimators work from groupings, described in #link("../operations.html#groupings")[Operations].
 
-The within (one-way fixed effect) slope of `y` on `x` demeans both columns by cluster, $tilde(y) = y - "group_lookup"("design_statistic"(y, "sum", "by" = g) \/ n_g, g)$, and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. `g$G` is the number of groups and `g$levels` the key values of each group, in code order.
+The within (one-way fixed effect) slope of `y` on `x` demeans both columns by cluster, $tilde(y) = y - g %*% ("design_statistic"(y, "sum", "by" = g) \/ n_g)$ (a grouping is the indicator matrix of its groups), and regresses one on the other. The key is given as in the clustered example: in memory by its values, remotely by the name of a column. `g$G` is the number of groups and `g$levels` the key values of each group, in code order.
 
 ```r
 within_slope <- function(D, g) {
     n_g <- design_statistic(1, "sum", by = g)[, 1]                # rows per cluster
-    demean <- function(v) v - group_lookup(design_statistic(v, "sum", by = g)[, 1] / n_g, g)
-    yt <- demean(design_column(D, "y"))
-    xt <- demean(design_column(D, "x"))
+    demean <- function(v) v - g %*% (design_statistic(v, "sum", by = g)[, 1] / n_g)
+    yt <- demean(with(D, y))
+    xt <- demean(with(D, x))
     col <- design_statistic(list(xy = xt * yt, xx = xt^2), "sum") # one query remotely
     col[["xy"]] / col[["xx"]]
 }
@@ -139,21 +139,8 @@ c(memory = within_slope(D_mem, g_mem), duckdb = within_slope(D_db, g_db),
 all.equal(within_slope(D_mem, g_mem), within_slope(D_db, g_db))
 ```
 
-= Lazy columns
-
-Printing a remote column shows its dimensions and its SQL, without reading a row. Arithmetic builds a new expression, and the values are computed only when a summary, a product or `as.vector()` needs them.
-
-```r
-y <- design_column(D_db, "y")
-r <- y - drop(D_db %*% b0)
-r
-z <- col_ifelse(abs(r) > 10, NA, r)
-c(sum = sum(z), sum_na_rm = sum(z, na.rm = TRUE), mean = mean(z, na.rm = TRUE))
-head(as.data.frame(round(r, 2), keep = "id", nm = "resid"))
-```
-
-The connection stays open while columns are in use. Close it at the end.
-
+#calepin.chunk(echo: false, results: "hide")[
 ```r
 DBI::dbDisconnect(con)
 ```
+]

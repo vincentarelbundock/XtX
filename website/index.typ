@@ -36,21 +36,15 @@ The next figure shows timings and memory use for some common tasks. Note that th
   fig-alt-text: "Time and memory for four tasks, base R against xtx, on a log scale.",
 )[
 ```r
-library(ggplot2)
+source(file.path("benchmarks", "chart.R"))
 s <- read.csv("benchmarks/results/summary.csv", check.names = FALSE)
-unit <- c(ns = 1e-6, "µs" = 1e-3, us = 1e-3, ms = 1, s = 1e3,
-          KB = 1e-3, MB = 1, GB = 1e3)
-num <- function(x) {
-    x <- trimws(x)
-    as.numeric(sub("[^0-9.]+$", "", x)) * unit[sub("^[0-9.]+", "", x)]
-}
 long <- do.call(rbind, lapply(c("Base R", "xtx"), function(p) {
     parts <- do.call(rbind, strsplit(s[[p]], ",\\s*"))
     rbind(
         data.frame(task = s$Task, package = p, metric = "Time (ms)",
-                   value = num(parts[, 1]), label = trimws(parts[, 1])),
+                   value = bench_ms(parts[, 1]), label = trimws(parts[, 1])),
         data.frame(task = s$Task, package = p, metric = "Memory (MB)",
-                   value = num(parts[, 2]), label = trimws(parts[, 2])))
+                   value = bench_mb(parts[, 2]), label = trimws(parts[, 2])))
 }))
 long$task <- sub(" \\(vs\\..*\\)$", "", long$task)
 long$task <- factor(long$task, rev(unique(long$task)))
@@ -63,11 +57,11 @@ ggplot(long, aes(value, task, fill = package)) +
               hjust = -0.1, size = 3.5) +
     facet_wrap(~ metric, scales = "free_x") +
     scale_x_log10(expand = expansion(mult = c(0, 0.25))) +
-    scale_fill_manual(values = c("Base R" = "#a9a9a9", "xtx" = "#18756d")) +
+    scale_fill_manual(values = bench_colours) +
     guides(fill = guide_legend(reverse = TRUE)) +
     labs(x = "Log scale", y = NULL, fill = NULL) +
-    theme_minimal(base_size = 14) +
-    theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+    bench_theme() +
+    theme(legend.position = "bottom", axis.text.y = element_text(colour = "grey20"))
 ```
 ]
 
@@ -93,16 +87,18 @@ newdata <- d[1:5, ]
 
 ```r
 library(xtx)
-D <- design_matrix(y ~ x * f1 + f2, d)    # or "d.parquet", or a DuckDB table
+D <- design_matrix(y ~ x * f1 + f2, d)        # or "d.parquet", or a DuckDB table
+X <- model.matrix(y ~ x * f1 + f2, d)         # the dense matrix, for comparison
 
-XtX <- crossprod(D)                        # X'X
-QR <- qr(D)                                # least squares QR
-yhat <- D %*% beta                         # predictions
-se <- sqrt(quadratic_diagonal(D, V))       # diag(X V X'): standard errors
+XtX <- crossprod(D)                           # X'X
+QR <- qr(D)                                   # least squares QR
+yhat <- D %*% beta                            # predictions
+se <- sqrt(quadratic_diagonal(D, V))          # diag(X V X'): standard errors
 S <- design_statistic(e * D, "sum", by = cl)  # cluster sums for robust variances
-D_new <- design_matrix(fit, newdata)       # a fitted model's columns on new data
+D_new <- design_matrix(fit, newdata)          # a fitted model's columns on new data
 
-identical(as.matrix(D), model.matrix(y ~ x * f1 + f2, d))
+identical(as.matrix(D), X)                    # bit for bit
+all.equal(crossprod(D), crossprod(X))         # up to rounding
 ```
 
 = Installation

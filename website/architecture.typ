@@ -30,7 +30,7 @@ Three choices follow:
   [Design], [Checks, contrasts and column names as in R. The dense fill.], [`R/design_matrix.R`, `src/modelmatrix.c`],
   [Kernels], [Products with a design in memory, from codes and numbers], [`R/algebra.R`, `R/structured.R`, `src/structured.c`, `src/kernels.c`, `src/groups.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`R/primitives.R`, `R/primitives_lookup.R`, `R/primitives_fused.R`],
-  [Columns and groupings], [The public column type and the grouping functions], [`R/column.R`, `R/columns_public.R`, `R/groups_public.R`, `R/group_codes.R`, `src/fe.c`],
+  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`R/with.R`, `R/column.R`, `R/columns_public.R`, `R/replace.R`, `R/groups_public.R`, `R/group_codes.R`, `src/fe.c`],
   [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`R/remote.R`, `R/remote_sql.R`, `R/remote_compress.R`, `R/remote_resolve.R`],
   [Least squares], [`qr()` of a design, and exact centering], [`R/qr.R`, `R/center.R`],
 )
@@ -43,7 +43,7 @@ Three choices follow:
 
 The fill performs the same floating point operations as R, cell by cell. Only the order in which rows are visited changes. This is why `as.matrix(D)` is identical to `model.matrix()`, including `NA`, `NaN`, `Inf` and the sign of zero.
 
-*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`R/plan.R`). `design_matrix(plan, newdata)` applies it to new rows. Remote designs carry a plan too. `design_parts()` is a generic that extracts these parts from a fitted model (`R/parts.R`); see the #link("recipes/package-developers.html")[recipes for package developers].
+*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`R/plan.R`). `design_matrix(plan, newdata)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`R/parts.R`).
 
 = Products
 
@@ -66,7 +66,7 @@ In memory there are two sets of kernels:
   [Row], [Every other case, and Jacobians that combine the rows of two designs. They list the columns of each row that can be non-zero, with values computed in the order of the dense fill, so that `0 * Inf` is `NaN` where the dense matrix has it.], [`src/kernels.c`],
 )
 
-*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`src/groups.c`, `R/algebra.R`, option `xtx.dedup`). `design_patterns()` returns the patterns with the sufficient statistics of a response (`R/exports.R`).
+*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`src/groups.c`, `R/algebra.R`, option `xtx.dedup`). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`R/exports.R`).
 
 *Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )`). The default is half of the available threads.
 
@@ -74,7 +74,7 @@ The diagram follows $X' W X$ through these choices, in the order in which `cross
 
 #site-diagram("crossprod")
 
-The functions are listed in #link("operations.html#base-r-functions")[Operations], and timed in #link("benchmarks.html")[Benchmarks].
+The functions are listed in #link("operations.html#designs")[Operations], and timed in #link("benchmarks.html")[Benchmarks].
 
 = Out-of-core data
 
@@ -88,7 +88,7 @@ A remote design is made from a DuckDB table, a SQL query or Parquet files. The r
   columns: (auto, 1fr, 1fr),
   [], [*In memory*], [*Remote*],
   [Design], [Class `xtx_matrix`], [Class `xtx_remote`: a source, a plan, and how to compute each variable in SQL],
-  [Column], [Numeric vector or matrix], [Class `xtx_column`, made by `design_column()`: SQL expressions over the rows of the design],
+  [Column], [Numeric vector or matrix], [Class `xtx_column`, made by `with()` and products: SQL expressions over the rows of the design],
   [Method], [C kernels], [SQL sent to DuckDB],
 )
 
@@ -98,7 +98,7 @@ The operations themselves are listed in #link("operations.html")[Operations].
 
 The remote column is lazy. Arithmetic on it builds SQL, and nothing runs until values or a sum are asked for. `D %*% b` returns a column on a remote design and a vector in memory, so the same expression works on both.
 
-An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design. The functions on columns are in #link("operations.html#columns")[Columns] (`R/column.R`, `R/columns_public.R`).
+An operation that reads rows takes all its columns at once and sends one statement. For example, `sum()` of several columns is one query. Columns combine when they come from the same design. The functions on columns are in #link("operations.html#columns")[Columns] (`R/with.R`, `R/column.R`, `R/columns_public.R`). `with(D, expr)` evaluates the expression with the columns of the data bound to remote columns and `ifelse()`, `pmin()`, `pmax()` and the distribution functions bound to their SQL versions; an expression without a translation is evaluated in R into a temporary table.
 
 == Groupings
 
@@ -109,9 +109,9 @@ A grouping assigns an integer code to each row (`R/groups_public.R`). In memory 
   [*Function*], [*Result*],
   [`design_groups(D, key)`], [The codes, the number of groups and the levels],
   [`design_statistic(x, "sum", by = g)`], [Sums of a design or of columns within groups: one `GROUP BY` remotely, one pass in C in memory],
-  [`group_crosstab(g1, g2, w)`], [A sparse matrix of weighted counts for each pair of groups],
-  [`group_lookup(values, g)`], [The column `values[codes]`],
-  [`group_nested(g1, g2)`], [Whether each group of `g1` lies within one group of `g2`],
+  [`crossprod(g, x)`], [The same sums: a grouping is the indicator matrix of its groups],
+  [`crossprod(g1, w * g2)`], [A sparse matrix of weighted counts for each pair of groups],
+  [`g %*% values`], [The column `values[codes]`],
 )
 
 See #link("operations.html#groupings")[Groupings].

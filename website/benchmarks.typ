@@ -44,11 +44,8 @@ crossprod(D)                     # timed: xtx on the design matrix
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
-library(ggplot2)
-ms <- function(x) {
-    x <- trimws(x)
-    as.numeric(sub("[^0-9.]+$", "", x)) * c(ns = 1e-6, "µs" = 1e-3, us = 1e-3, ms = 1, s = 1e3, m = 6e4)[sub("^[0-9.]+", "", x)]
-}
+source(file.path("benchmarks", "chart.R"))
+ms <- bench_ms
 models <- c("Numeric and factors", "Numeric only")
 # The model with factors: each results file has base R, then xtx
 ops <- c(construction = "model.matrix()", matmul = "%*%", crossprod_w = "crossprod(D, w)",
@@ -80,9 +77,7 @@ collapse_cmd <- c(
     "colSums(w * D)" = "fsum(X, w = w, na.rm = FALSE)\ncolSums(w * D)",
     'design_statistic(D, "mean", by = g)' = 'fmean(X, g, na.rm = FALSE)\ndesign_statistic(D, "mean", by = g)',
     'design_statistic(w * D, "sum", by = g)' = 'fsum(X, g, w, na.rm = FALSE)\ndesign_statistic(w * D, "sum", by = g)')
-fmt <- function(x) vapply(x, function(v)
-    if (v < 0.01) "<0.01"
-    else format(signif(v, 3), big.mark = ",", scientific = FALSE, drop0trailing = TRUE, trim = TRUE), "")
+fmt <- bench_fmt
 # One chart per comparison: one panel per model, median time; `commands` gives
 # the label of each operation
 time_chart <- function(res, other, colour, labels, commands) {
@@ -97,15 +92,11 @@ time_chart <- function(res, other, colour, labels, commands) {
         facet_wrap(~ model, scales = "free_x") +
         scale_x_continuous(expand = expansion(mult = c(0, 0.3)), labels = scales::label_comma()) +
         scale_y_discrete(labels = commands) +
-        scale_fill_manual(values = setNames(c("#18756d", colour), c("xtx, design matrix", other)),
+        scale_fill_manual(values = setNames(c(bench_colours[["xtx"]], colour), c("xtx, design matrix", other)),
                           breaks = c(other, "xtx, design matrix"), labels = labels) +
         labs(x = "Median time, ms", y = NULL, fill = NULL) +
-        theme_minimal(base_size = 14) +
-        theme(legend.position = "bottom",
-              panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
-              panel.spacing = unit(1.5, "lines"),
-              strip.text = element_text(face = "bold", hjust = 0),
-              axis.text.y = element_text(family = "mono", colour = "grey20", lineheight = 1.2))
+        bench_theme() +
+        theme(legend.position = "bottom")
 }
 ```
 ]
@@ -186,16 +177,12 @@ task_cmd <- c(
     "Sparse model matrix (vs. Matrix::sparse.model.matrix())" = 'Matrix::sparse.model.matrix(fs, d)\nas(design_matrix(fs, d), "CsparseMatrix")',
     "Least squares coefficients (vs. lm())" = "coef(lm(f, d))\nqr.coef(qr(design_matrix(f, d)), d$y)")
 stopifnot(identical(s$Task, names(task_cmd)))
-# "135ms, 388MB": the median time in ms and the memory in MB
-amount <- function(x) {
-    v <- as.numeric(sub("[^0-9.]+$", "", x)); u <- sub("^[0-9.]+", "", x)
-    v * c(ms = 1, s = 1e3, MB = 1, GB = 1024, KB = 1 / 1024)[u]
-}
+# "135ms, 388MB": the median time and the memory
 parts <- function(col) do.call(rbind, strsplit(s[[col]], ", "))
 long <- do.call(rbind, lapply(c("Base R", "xtx"), function(pkg) {
     p <- parts(pkg)
-    rbind(data.frame(task = s$Task, package = pkg, measure = "Median time, ms", value = amount(p[, 1]), label = p[, 1]),
-          data.frame(task = s$Task, package = pkg, measure = "Memory, MB", value = amount(p[, 2]), label = p[, 2]))
+    rbind(data.frame(task = s$Task, package = pkg, measure = "Median time, ms", value = bench_ms(p[, 1]), label = p[, 1]),
+          data.frame(task = s$Task, package = pkg, measure = "Memory, MB", value = bench_mb(p[, 2]), label = p[, 2]))
 }))
 long$task <- factor(long$task, rev(s$Task))
 long$measure <- factor(long$measure, c("Median time, ms", "Memory, MB"))
@@ -206,24 +193,26 @@ ggplot(long, aes(value, task, fill = package)) +
     facet_wrap(~ measure, scales = "free_x") +
     scale_x_continuous(expand = expansion(mult = c(0, 0.45)), labels = scales::label_comma()) +
     scale_y_discrete(labels = task_cmd) +
-    scale_fill_manual(values = c("xtx" = "#18756d", "Base R" = "#a9a9a9"), breaks = c("Base R", "xtx")) +
+    scale_fill_manual(values = bench_colours, breaks = c("Base R", "xtx")) +
     labs(x = NULL, y = NULL, fill = NULL) +
-    theme_minimal(base_size = 14) +
-    theme(legend.position = "bottom",
-          panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
-          panel.spacing = unit(1.5, "lines"),
-          strip.text = element_text(face = "bold", hjust = 0),
-          axis.text.y = element_text(family = "mono", colour = "grey20", lineheight = 1.2))
+    bench_theme() +
+    theme(legend.position = "bottom")
 ```
 ]
 
 From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 15 to 100 times faster, and allocates about 10 to 100 times less memory.
 
+= Threads
+
+This benchmark builds the dense matrix with one and with several threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). The memory column includes both the dense output and temporary allocations made while building it.
+
+#bench("threads")
+
 = Notes
 
 - `as.matrix(design_matrix())` returns the same matrix as `model.matrix()`, bit for bit.
 - The same code runs on a DuckDB table or on Parquet files: see #link("out-of-core.html")[Out-of-core data].
-- Everything here runs on one thread. `xtx` can use several, with `options(xtx.threads = )`, for further speedups: see #link("recipes/algebra.html#threads")[Threads].
+- Everything here runs on one thread. `xtx` can use several, with `options(xtx.threads = )`, for further speedups: see #link("#threads")[Threads].
 
 The single steps ran on this machine, whose R build does not record the memory allocated:
 

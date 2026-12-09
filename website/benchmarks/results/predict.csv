@@ -1,3 +1,3 @@
 "expression","min","median","mem_alloc"
-"predict(fit, newdata)","121.29ms","121.29ms","799.2MB"
-"fast_predict","  1.99ms","  2.03ms"," 23.7MB"
+"predict(fit, newdata)","146.16ms","166.59ms","387.9MB"
+"fast_predict","  1.47ms","  1.56ms"," 23.5MB"

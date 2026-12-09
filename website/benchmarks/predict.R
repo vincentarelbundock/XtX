@@ -1,3 +1,7 @@
+# fit the model and prepare its plan before timing: bench measures memory on
+# one run, which would otherwise include them
+invisible(list(fit_big, spec_big))
+
 fast_predict <- function(fit, newdata, spec) {
     D <- design_matrix(spec, newdata)
     drop(D %*% coef(fit))

@@ -8,6 +8,10 @@ fast_model_matrix <- function(batch) {
     as.matrix(design_matrix(spec_big, batch))
 }
 
+# one call of each before timing, as in repeated use: bench measures memory on
+# one run, which would otherwise include the fit, the plan and first-call setup
+invisible(list(base_model_matrix(batch), fast_model_matrix(batch)))
+
 bench::mark(
     base_model_matrix(batch),
     fast_model_matrix(batch),
