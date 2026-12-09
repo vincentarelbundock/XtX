@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [Benchmarks])
-#metadata((title: "Benchmarks")) <website-metadata>
+#set document(title: [Performance])
+#metadata((title: "Performance")) <website-metadata>
 
 #import "/benchmarks/bench.typ": bench, bench-table, bench-code, bench-code-py
 
@@ -11,6 +11,19 @@
 #title()
 
 The benchmarks run on one thread, on data with 200,000 rows, a numeric variable and two factors, in R and in Python. The tabs switch every section of the page between the two languages.
+
+Where the speed comes from:
+
+- *Factor dummies.* A design with factors is mostly zeros and repeated dummy values. `xtx` keeps each factor as integer codes and works from small tables with one entry per level, so it never touches the zeros. NumPy and base R run dense matrix products over every zero.
+- *Against sparse matrices.* Sparse storage skips the zeros but still visits every nonzero dummy entry. `xtx`'s per-level tables do less work for cross-products, grouped sums, column means and quadratic forms. SciPy keeps up on simple products like `X b`, where there is nothing to share across levels.
+- *A cheaper method for the quadratic form.* The usual code, `((X @ V) * X).sum(1)` in NumPy or `rowSums((X %*% V) * X)` in R, does a full matrix product. `xtx` does half the work by using only one triangle of `V`, which is symmetric. That isn't quite a fair comparison, because users could do the same through a triangular product (SciPy's in Python), and then NumPy would be a bit faster on purely numeric data.
+- *Grouped sums.* `xtx` adds rows straight into their groups, instead of building the dense matrix and grouping it afterwards.
+- *Building the design.* `xtx` stores factor codes and the numeric columns, not the full matrix, so it has much less to write.
+- *Memory.* `xtx` never holds the full matrix. It rebuilds small blocks of rows when it needs them, which keeps memory low and, in R, allows data that doesn't fit in memory.
+- *Repeated rows (R only).* When a combination of designs such as `D1 - D0` has few distinct rows, `xtx` computes each distinct row once and reuses the result.
+- *No repeated missing-value checks (R only).* Base R scans the whole matrix for missing values before every product. `xtx` checks once, when it builds the design.
+
+Where NumPy wins: simple products on purely numeric designs. NumPy multiplies a matrix it has already built, while `xtx` rebuilds blocks of it every time.
 
 #calepin.setup(fenced-chunks: false)
 #calepin.elements.tabs(group: "lang")[
