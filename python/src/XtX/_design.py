@@ -146,9 +146,11 @@ class Design:
     def structured(self) -> bool:
         """Do the products use the structured kernels? False for a dense
         design, or when a variable is not finite or so large that
-        regrouping the products could overflow (the products then go
-        through blocks of the dense matrix, with the same results as numpy
-        on the dense matrix)."""
+        regrouping the products could overflow. The products then go
+        row by row through the entries of each row that can be non-zero
+        (the row-entry kernels of the C core, shared with R), with the
+        missing values and infinities of the dense matrix, and its products
+        up to rounding."""
         if self._scale is not None:
             return self._unscaled().structured
         if self._structure is None:
