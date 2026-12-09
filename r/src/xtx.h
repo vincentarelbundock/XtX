@@ -97,5 +97,14 @@ SEXP xtx_remote_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
 /* m6nd */
+SEXP xtx_c_sql_kw(SEXP);
+SEXP xtx_c_sql_quote(SEXP, SEXP);
+SEXP xtx_c_sql_key1(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_missing(SEXP);
+SEXP xtx_c_sql_prod(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_request(SEXP, SEXP, SEXP, SEXP);
 
 #endif

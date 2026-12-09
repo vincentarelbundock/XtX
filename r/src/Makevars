@@ -3,6 +3,7 @@
 # package's own.
 CORE_OBJECTS = core/structured.o core/gsum.o core/contract.o core/rows.o core/groups.o core/chol.o core/assemble.o core/sql.o
 OBJECTS = fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o structured.o $(CORE_OBJECTS)
+OBJECTS += sqlglue.o
 
 PKG_CPPFLAGS = -Icore
 PKG_CFLAGS = $(SHLIB_OPENMP_CFLAGS)

@@ -81,6 +81,15 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_remote_na", (DL_FUNC) &xtx_remote_na, 8},
     {"xtx_remote_na_gsum", (DL_FUNC) &xtx_remote_na_gsum, 4},
     /* m6nd */
+    {"xtx_c_sql_kw", (DL_FUNC) &xtx_c_sql_kw, 1},
+    {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 2},
+    {"xtx_c_sql_key1", (DL_FUNC) &xtx_c_sql_key1, 4},
+    {"xtx_c_sql_vnames", (DL_FUNC) &xtx_c_sql_vnames, 3},
+    {"xtx_c_sql_missing", (DL_FUNC) &xtx_c_sql_missing, 1},
+    {"xtx_c_sql_prod", (DL_FUNC) &xtx_c_sql_prod, 3},
+    {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 5},
+    {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 8},
+    {"xtx_c_sql_request", (DL_FUNC) &xtx_c_sql_request, 4},
     {NULL, NULL, 0}
 };
 
