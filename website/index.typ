@@ -23,7 +23,7 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 
 - *Fast.* On a typical model with factors, common tasks run about 1.7 to 22 times faster than in base R, and 3 to 5 times faster in Python than with formulaic's dense matrix; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is faster on simple products, up to twice as fast.
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python.
-- *In or out of core.* Design matrices can be built lazily from in-memory data frames or, in R, from out-of-core data stored in DuckDB or Parquet.
+- *In or out of core.* Design matrices can be built lazily from in-memory data frames or from out-of-core data stored in DuckDB or Parquet. The #link("operations.html#r-and-python")[comparison table] lists what each language does remotely.
 
 The next figure shows timings for some common tasks, with the package defaults. Part of the gain on least squares comes from building the model frame without the copy of the data that `model.frame()` makes when no row is dropped; with missing values, the rows must be subset, and that part of the gain disappears (last task).
 
@@ -145,7 +145,7 @@ c(matrix = identical(as.matrix(D), X),          # bit for bit
 import XtX
 from formulaic import model_matrix
 
-D = XtX.design_matrix("y ~ x * f1 + f2", d)   # pandas or polars data
+D = XtX.design_matrix("y ~ x * f1 + f2", d)   # pandas or polars data, or "d.parquet"
 X = model_matrix("y ~ x * f1 + f2", d).rhs    # the dense matrix, for comparison
 
 XX = D.crossprod()                            # X'X

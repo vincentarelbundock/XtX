@@ -15,7 +15,7 @@ options(width = 200)
 
 #title()
 
-This page lists what works on a design matrix `D`. The sections with R and Python code in tabs cover what both packages do: building a design, multiplying it, summarizing it, choosing the number of threads, selecting and scaling rows, the QR decomposition and groupings. The sections after "R only" cover what Python lacks: column selection and arithmetic between designs, fitted models, columns, repeated-row compression and most out-of-core features (Python has `crossprod()`, `D.T @ y`, column sums and `design_statistic()` of DuckDB tables). The last section explains how the two packages differ.
+This page lists what works on a design matrix `D`, in R and in Python code in tabs. The last section compares the two packages in one table: what each has, and what only one of them has.
 
 None of these operations forms the dense matrix, except `as.matrix()` in R and `np.asarray()` in Python. The #link("recipes/algebra.html")[Algebra recipes] check each result against base R, and #link("performance.html")[Performance] times them.
 
@@ -49,13 +49,14 @@ XtX.design_matrix(X)                         # a dense numeric matrix, as a desi
   ]
 ]
 
-The dense matrix is identical, bit for bit, to the one of `model.matrix()` in R and of formulaic's `model_matrix()` in Python:
+The dense matrix, and the sparse one, are identical, bit for bit, to those of `model.matrix()` in R and of formulaic's `model_matrix()` in Python:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 #calepin.chunk(eval: false)[
 ```r
 as.matrix(D)                       # the dense matrix, identical to model.matrix()
+as(D, "CsparseMatrix")             # the sparse matrix, from the same non-zero values
 ```
 ]
   ]
@@ -265,44 +266,16 @@ A grouping has `codes`, `G`, `levels` (the key values of each group), `n` and `d
 
 Reference: #link("reference/r/design_groups.html")[design_groups].
 
-= R only
+= Columns
 
-The rest of the page is R only.
+A column holds one value per row: a numeric vector in memory, and remotely a lazy SQL expression that nothing evaluates until a summary, a product or the values are asked for. A product with coefficients or a row sum returns one, and `with()` in R and `D.column()` in Python make others from expressions of the variables. An estimator written with columns and products runs unchanged on a data frame and on a database table: see #link("recipes/m_estimation.html")[M-estimation] and #link("recipes/demeaning.html")[Demeaning].
 
-== Arithmetic and columns of the matrix
-
-A design can be selected by columns, combined with other designs, and given new values of its variables. The dense and sparse matrices and the selected columns are identical, bit for bit, to those of base R on the dense matrix.
-
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 #calepin.chunk(eval: false)[
 ```r
-D[, j]                             # columns of the matrix, by number or name
-D1 + D2; D1 - D2                   # arithmetic between designs: a design
-within(D, x <- 0)                  # new values of variables, same set-up
-as(D, "CsparseMatrix")             # the sparse matrix, identical to converting it
-```
-]
-
-`within()` works in memory. An assignment to an input of a transformation, such as `x` in `ns(x, 3)`, computes the transformation again with the parameters of the training data, so `within(D, x <- 0) %*% beta` gives the predictions at `x = 0`. The difference of two such designs is the Jacobian of a comparison (see #link("recipes/prediction.html#counterfactual-predictions")[Counterfactual predictions]). In Python, `D.to_formulaic("sparse")` gives a SciPy sparse matrix.
-
-Reference: #link("reference/r/design_methods.html")[Base R methods].
-
-== Fitted models
-
-A fitted model gives the design of new data with its own coding: the columns, factor levels and transformations that it uses for prediction.
-
-#calepin.chunk(eval: false)[
-```r
-design_matrix(fit, newdata = nd)             # the columns of a fitted model
-spec <- design_matrix(fit, output = "plan")  # prepare once, reuse per batch
-```
-]
-
-== Columns
-
-A column holds one value per row: a numeric vector in memory, and remotely a lazy SQL expression that nothing evaluates until a summary, a product or `as.vector()` asks for its values. `D %*% beta`, `rowSums(D)` and `quadratic_diagonal(D, V)` return one, and `with()` makes others from R expressions. An estimator written with columns and products runs unchanged on a data frame and on a database table: see #link("recipes/m_estimation.html")[M-estimation] and #link("recipes/demeaning.html")[Demeaning].
-
-#calepin.chunk(eval: false)[
-```r
+D %*% beta; rowSums(D)              # columns of predictions and row sums
+quadratic_diagonal(D, V)            # diag(X V X'), a column
 with(D, y)                          # a variable of the data, as a column
 with(D, ifelse(y > 0, log(y), NA))  # any R expression, SQL remotely,
 with(D, pmin(r, 0) + pnorm(eta))    #   ifelse(), pmin(), pnorm() included
@@ -315,27 +288,130 @@ with(D, x, compute = TRUE)          # store a remote column in a temp table
 with(D, x, compute = "t")           #   or in a permanent one
 ```
 ]
+  ]
 
-Missing values follow R, also in a database: SQL `NULL` is `NA`, `NaN` stays `NaN`, and the summaries give `NA` where base R does. Remotely, an expression without a SQL translation (a function of yours) is evaluated in R, batch by batch, with a message. Columns of one design combine into one statement, also when they come from separate products; columns of two designs, or stored separately with `compute`, do not. A column is valid while its connection is open, and printing it shows its dimensions and SQL without reading a row (see #link("out-of-core.html#columns")[Columns]).
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+D @ b; D.sum(axis=1)                # columns of predictions and row sums
+XtX.quadratic_diagonal(D, V)        # diag(X V X'), a column
+D.column("y")                       # a variable of the data, as a column
+D.column("y - 2 * x")               # an expression of the variables (numpy
+                                    #   functions, I(), the design's context)
+x + y; x * 2                        # arithmetic of columns of one design
+np.exp(x); np.log(x); np.sqrt(x)    # also abs(); log(0) is -Inf, as in R
+np.asarray(x); x.to_numpy()         # read the values (remotely, one query)
+x.to_frame(keep="id")               #   with columns of the data, to match them
+```
+]
+  ]
+]
+
+In memory a Python column is a numpy vector, in the order of `np.asarray(D)`. Remotely it is a `RemoteColumn`, and `D.column(expr)` translates the expression to SQL; a string that is not a formula term is used as SQL text, where `log()` is DuckDB's base-10 logarithm. A numpy array does not combine with a remote column, which has no order.
+
+In R, missing values follow R, also in a database: SQL `NULL` is `NA`, `NaN` stays `NaN`, and the summaries give `NA` where base R does. Remotely, an R expression without a SQL translation (a function of yours) is evaluated in R, batch by batch, with a message. Columns of one design combine into one statement, also when they come from separate products; columns of two designs, or stored separately with `compute`, do not. A column is valid while its connection is open, and printing it shows its dimensions and SQL without reading a row (see #link("out-of-core.html#columns")[Columns]).
 
 Reference: #link("reference/r/design_methods.html")[Base R methods].
 
-== Repeated rows
+= New values of variables
 
-When a design has far fewer distinct rows than rows, the kernels can compute once per distinct row, with results identical bit for bit. This pays on combinations of designs, such as `D1 - D0`; designs built from a formula cost so little per row that they rarely need it:
+A design can be given new values of its variables, with the coding of the training data. An assignment to an input of a transformation, such as `x` in `ns(x, 3)`, computes the transformation again with the parameters of the training data, so the product of the new design with the coefficients gives the predictions at `x = 0`. The difference of two such designs is the Jacobian of a comparison (see #link("recipes/prediction.html#counterfactual-predictions")[Counterfactual predictions]).
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+#calepin.chunk(eval: false)[
+```r
+D0 <- within(D, x <- 0)            # new values of variables, same set-up
+D0 %*% beta                        # the predictions at x = 0
+```
+]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+D0 = D.with_data(d.assign(x=0))    # new values of variables, same set-up
+D0 @ beta                          # the predictions at x = 0
+```
+]
+  ]
+]
+
+Both work in memory only.
+
+= Out of core
+
+Designs can also be built from DuckDB tables or Parquet files. The rows stay in the database, where products and sums run, and only small tables come back.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+#calepin.chunk(eval: false)[
+```r
+D <- design_matrix(y ~ x + g, con, table = "d")   # a DuckDB connection
+D <- design_matrix(y ~ x + g, "path/*.parquet")   # or Parquet files
+crossprod(D); colSums(D)                          # computed in the database
+```
+]
+  ]
+
+  #calepin.elements.tab("Python")[
+#calepin.chunk(eval: false)[
+```python
+D = XtX.design_matrix("y ~ x + g", con, table="d")   # a DuckDB connection
+D = XtX.design_matrix("y ~ x + g", "path/*.parquet") # or Parquet files
+D.crossprod(); D.sum()                               # computed in the database
+```
+]
+  ]
+]
+
+See #link("out-of-core.html")[Out-of-core data], and the table below for what works remotely in each language.
+
+= R only
+
+These have no Python equivalent (see the table below).
 
 #calepin.chunk(eval: false)[
 ```r
-options(xtx.dedup = "auto")  # "auto", TRUE or FALSE
+D[, j]                                       # columns of the matrix, by number or name
+D1 + D2; D1 - D2                             # arithmetic between designs: a design
+design_matrix(fit, newdata = nd)             # the design of a fitted model
+spec <- design_matrix(fit, output = "plan")  # prepare once, reuse per batch
+options(xtx.dedup = "auto")                  # repeated rows: "auto", TRUE or FALSE
 ```
 ]
 
-See #link("recipes/algebra.html#repeated-rows")[Repeated rows]. Python has no such option.
+A fitted model gives the design of new data with its own coding: the columns, factor levels and transformations that it uses for prediction. When a design has far fewer distinct rows than rows, as combinations of designs such as `D1 - D0` often do, `xtx.dedup` lets the kernels compute once per distinct row, with results identical bit for bit (see #link("recipes/algebra.html#repeated-rows")[Repeated rows]); designs built from a formula rarely need it.
 
-== Out of core
-
-Designs can also be built from DuckDB tables or Parquet files, whose rows stay in the database, where products and sums run (in Python, DuckDB tables only, for `crossprod()`, `D.T @ y` and sums): see #link("out-of-core.html")[Out-of-core data].
+Reference: #link("reference/r/design_methods.html")[Base R methods].
 
 = R and Python
 
-The two packages compute products with the same C kernels, and split the work the same way for a given number of threads (see #link("architecture.html#shared-c-core")[Shared C core]). Their formulas differ, though. The R package's reference is `stats::model.matrix()`, and the Python package's is formulaic's `model_matrix()`. The two formula languages differ in their column names, in the default treatment of a numeric factor, in `C()`, and in the transformations available: formulaic has `bs()` and `cr()` where R has `splines::ns()`. The same formula need not give the same matrix in both languages.
+The two packages compute products with the same C kernels, and split the work the same way for a given number of threads (see #link("architecture.html#shared-c-core")[Shared C core]). A dash means that the package has no equivalent.
+
+#table(
+  columns: (auto, 1fr, 1fr),
+  align: (left, left, left),
+  [], [*R*], [*Python*],
+  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`], [`XtX.design_matrix(formula, data)` (pandas, polars), `D.with_data(nd)`, `design_matrix(X)`],
+  [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
+  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`],
+  [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
+  [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
+  [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is always values],
+  [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic and `exp`, `log`, `sqrt`, `abs`; no comparisons, `ifelse()`, `pmin()` or summaries of columns],
+  [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.with_data(d.assign(x=0))`, `D.with_data(nd)`],
+  [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_formulaic("sparse")`],
+  [Fitted models], [`design_matrix(fit, newdata)`], [--],
+  [Design arithmetic], [`D[, j]`, `D1 - D0`], [--],
+  [Repeated rows], [`options(xtx.dedup)`], [--],
+  [Out of core: tables, Parquet], [DuckDB tables (`table =`, `sql =`) and Parquet paths], [DuckDB tables (`table=`, `sql=`) and Parquet paths],
+  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_moments()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_moments()`],
+  [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, `exp`, `log`, `sqrt`, `abs`],
+  [Out of core: compression], [`compress = "auto"`, `TRUE`, `FALSE`], [`compress="auto"`, `True`, `False`],
+  [Out of core: row selection], [`D[i, ]`, scaling], [--],
+  [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],
+  [Out of core: transformations], [`poly()`, splines evaluated by R], [--],
+)
+
+The formula languages differ. The R package's reference is `stats::model.matrix()`, and the Python package's is formulaic's `model_matrix()`. They differ in their column names, in the default treatment of a numeric factor, in `C()`, and in the transformations available: formulaic has `bs()` and `cr()` where R has `splines::ns()`. The same formula need not give the same matrix in both languages.
