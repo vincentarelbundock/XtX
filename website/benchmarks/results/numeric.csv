@@ -1,13 +1,13 @@
 "operation","package","ms","repeated_ms","MB"
-"model.matrix()","Base R, dense matrix",58.6,NA,NA
-"model.matrix()","xtx, design matrix",44.5,NA,NA
-"%*%","Base R, dense matrix",2.11,NA,NA
-"%*%","xtx, design matrix",1.65,1.5,NA
-"crossprod(D, w)","Base R, dense matrix",2.11,NA,NA
-"crossprod(D, w)","xtx, design matrix",1.49,1.43,NA
-"crossprod(D)","Base R, dense matrix",10.5,NA,NA
-"crossprod(D)","xtx, design matrix",6.76,6.75,NA
-"design_statistic(w * D, ""sum"", by = g)","Base R, dense matrix",18.4,NA,NA
-"design_statistic(w * D, ""sum"", by = g)","xtx, design matrix",3.9,3.08,NA
-"quadratic_diagonal()","Base R, dense matrix",42.7,NA,NA
-"quadratic_diagonal()","xtx, design matrix",10.9,10.7,NA
+"model.matrix()","Base R, dense matrix",55.9,NA,NA
+"model.matrix()","xtx, design matrix",44.3,NA,NA
+"%*%","Base R, dense matrix",2.55,NA,NA
+"%*%","xtx, design matrix",1.71,1.54,NA
+"crossprod(D, w)","Base R, dense matrix",2.06,NA,NA
+"crossprod(D, w)","xtx, design matrix",1.54,1.48,NA
+"crossprod(D)","Base R, dense matrix",9.47,NA,NA
+"crossprod(D)","xtx, design matrix",7.07,7.15,NA
+"design_statistic(w * D, ""sum"", by = g)","Base R, dense matrix",18.9,NA,NA
+"design_statistic(w * D, ""sum"", by = g)","xtx, design matrix",3.88,3.06,NA
+"quadratic_diagonal()","Base R, dense matrix",34.6,NA,NA
+"quadratic_diagonal()","xtx, design matrix",11.5,10.7,NA

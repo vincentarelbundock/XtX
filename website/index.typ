@@ -21,7 +21,7 @@ Building $X$ with `model.matrix()` can be very expensive in terms of CPU and mem
 
 `xtx` creates a design matrix as a "plan": a compact record of the factor codes, the numeric variables and the contrasts, with instructions for combining them into each column of $X$. Then, it uses that plan to compute the quantities of interest, such as cross-products, predictions, quadratic forms and sums by group, without ever forming $X$. It is an R package and a Python package, which share the same C kernels (see #link("operations.html#r-and-python")[R and Python]).
 
-- *Fast.* On a typical model with factors, common tasks run about 1.5 to 15 times faster than in base R, and 2 to 10 times faster in Python than with formulaic's dense or sparse matrices; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is up to 30 percent faster on some of them.
+- *Fast.* On a typical model with factors, common tasks run about 1.3 to 17 times faster than in base R, and 2 to 10 times faster in Python than with formulaic's dense or sparse matrices; the dense matrix is never allocated. On purely numeric models, operations are about as fast as in base R or faster; in Python, NumPy is up to 30 percent faster on some of them.
 - *Exact.* `as.matrix()` produces a bit-for-bit copy of the matrix returned by `model.matrix()` in R, and `np.asarray()` of the one returned by formulaic's `model_matrix()` in Python.
 - *In or out of core.* Design matrices can be built lazily from in-memory data frames or, in R, from out-of-core data stored in DuckDB or Parquet.
 

@@ -57,9 +57,9 @@ if (!capabilities("profmem")) {
     warning("this R build lacks profmem support: the mem_alloc column will be NA", call. = FALSE)
 }
 
-# (the chart helpers, *_chart.R, are sourced by the pages, not benchmarks)
+# (the chart helpers, chart.R and *_chart.R, are sourced by the pages, not benchmarks)
 scripts <- setdiff(sub("\\.R$", "", list.files(".", "\\.R$")), c("setup", "run"))
-scripts <- scripts[!grepl("_chart$", scripts)]
+scripts <- scripts[!grepl("(^|_)chart$", scripts)]
 # The model-fitting benchmarks are not on the site: they run only when
 # named (Rscript run.R lm)
 fit_only <- c("lm", "glm", "fixed_effects", "bootstrap")

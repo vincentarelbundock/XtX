@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://vincentarelbundock.github.io/xtx/architecture.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/xtx/benchmarks.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/operations.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/out-of-core.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/xtx/performance.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/recipes/algebra.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/recipes/leverage.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/xtx/recipes/package-developers.html</loc></url>

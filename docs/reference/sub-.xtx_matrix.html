@@ -10,15 +10,15 @@
     
     
     
-    <meta property="og:site_name" content="xtx">
+    <meta property="og:site_name" content="xtx: fast operations on design matrices in R and Python">
     
     
     
     
     
     
-    <meta property="og:title" content="Select rows and columns of a design matrix | xtx">
-    <meta name="twitter:title" content="Select rows and columns of a design matrix | xtx">
+    <meta property="og:title" content="Select rows and columns of a design matrix | xtx: fast operations on design matrices in R and Python">
+    <meta name="twitter:title" content="Select rows and columns of a design matrix | xtx: fast operations on design matrices in R and Python">
     
     
     <meta property="og:type" content="article">
@@ -2848,9 +2848,9 @@ html:not([data-theme]) {
                 </li>
                 
                 <li>
-                                <a class="calepin-site-brand contrast" href="../index.html" aria-label="xtx home">
+                                <a class="calepin-site-brand contrast" href="../index.html" aria-label="xtx: fast operations on design matrices in R and Python home">
                 
-                <span class="calepin-site-brand-text">xtx</span>
+                <span class="calepin-site-brand-text">xtx: fast operations on design matrices in R and Python</span>
                 
             </a>
                 </li>
@@ -2918,7 +2918,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../benchmarks.html" aria-label="Benchmarks">Benchmarks</a></li>
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
 
     
     
@@ -3052,22 +3052,22 @@ x[i<span class="calepin-syntax-scope-26">,</span> j<span class="calepin-syntax-s
 x[i<span class="calepin-syntax-scope-26">,</span> j<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">...</span><span class="calepin-syntax-scope-26">,</span> drop <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>]
 </code></pre></div><h3 id="arguments">Arguments</h3><table><thead><tr><th>Argument</th><th>Description</th></tr></thead><tbody><tr><td><code>x</code></td><td>A design: a <code>design_matrix</code> or a remote design.</td></tr><tr><td><code>i</code></td><td>Rows to keep.</td></tr><tr><td><code>j</code></td><td>Columns to extract.</td></tr><tr><td><code>...</code></td><td>Not used.</td></tr><tr><td><code>drop</code></td><td>Ignored: <code>x[i, ]</code> is always a design, <code>x[, j]</code> always a matrix (in memory) or a column (remotely), even for one column.</td></tr></tbody></table><h3 id="value">Value</h3><p><code>x[i, ]</code>: a design with the selected rows (a remote design for a remote design). <code>x[, j]</code> and <code>x[i, j]</code>: a numeric matrix in memory, a column remotely.</p><h3 id="details">Details</h3><p><code>x[, j]</code> gives the columns <code>j</code> of the model matrix, as <code>as.matrix(x)[, j]</code> would, without forming the other columns: in memory a numeric matrix (the selected columns are filled directly), for a remote design (see <a href="design_remote.typ"><code>design_remote</code></a>) a column with one SQL expression per selected column, the expression of that column’s own term (see <a href="with.xtx_matrix.typ"><code>with.xtx_matrix()</code></a> for columns). <code>x[i, j]</code> selects the rows, then the columns.</p><p><code>i</code> can be positive integers (repeats allowed), negative integers or a logical vector, as for a matrix; missing values are not allowed. Rows of a remote design have no order: they are selected by a logical remote column or a <code>DBI::SQL()</code> predicate. <code>j</code> can be positive or negative integers, a logical vector or column names.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(<span class="calepin-syntax-scope-28">x</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">rnorm</span>(<span class="calepin-syntax-scope-23">6</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">f</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">gl</span>(<span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>))
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
-<span class="calepin-syntax-scope-21">as.matrix</span>(D[<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)<span class="calepin-syntax-scope-26">,</span> ])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)           x f2 f3 x:f2        x:f3
-2           1  0.97146572  0  0    0  0.00000000
-5           1 -0.01956123  0  1    0 -0.01956123
+<span class="calepin-syntax-scope-21">as.matrix</span>(D[<span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>)<span class="calepin-syntax-scope-26">,</span> ])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)         x f2 f3 x:f2      x:f3
+2           1 1.1818596  0  0    0 0.0000000
+5           1 0.1700888  0  1    0 0.1700888
 attr(,"assign")
 [1] 0 1 2 2 3 3
 attr(,"contrasts")
 attr(,"contrasts")$f
 [1] "contr.treatment"</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f2</span><span class="calepin-syntax-scope-4">"</span>)]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            x f2
-1  0.04240869  0
-2  0.97146572  0
-3 -0.57949366  1
-4 -0.52168995  1
-5 -0.01956123  0
-6 -0.64400164  0</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>           x
-1 0.04240869
-2 0.97146572</code></pre></div>
+1 -0.06800402  0
+2  1.18185956  0
+3  0.81937103  1
+4 -0.17317706  1
+5  0.17008877  0
+6 -0.53125515  0</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            x
+1 -0.06800402
+2  1.18185956</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">

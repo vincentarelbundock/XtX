@@ -166,9 +166,9 @@ time_chart(base_res, "Base R, dense matrix", "#a9a9a9",
 ```
 ]
 
-On the model with factors, `xtx` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 1.5 to 2 on the simple products, 4 to 6 on the column means and grouped sums, and 13 on `quadratic_diagonal()`. Creating the design takes about half the time of `model.matrix()`. The design does not hold the dense matrix, but building it with `as.matrix()` is also faster than `model.matrix()` (see #link("#threads")[Threads]).
+On the model with factors, `xtx` is faster at every step, because it skips the zeros of the dummy columns: by a factor of about 1.5 to 2 on the simple products, 4 to 6 on the column means and grouped sums, and 11 on `quadratic_diagonal()`. Creating the design takes about half the time of `model.matrix()`. The design does not hold the dense matrix, but building it with `as.matrix()` is also faster than `model.matrix()` (see #link("#threads")[Threads]).
 
-On the numeric model there are no zeros to skip. Creating the design, scan included, takes about three quarters of the time of `model.matrix()`. `xtx` is about 1.3 to 1.5 times faster than base R on the products, about four times faster on `quadratic_diagonal()`, which takes a triangular matrix product (half the work of `X %*% V`), and faster on the other operations. On `%*%` and `crossprod(D, w)`, part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once, when it builds it. Products of dense blocks, in base R and in `xtx`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
+On the numeric model there are no zeros to skip. Creating the design, scan included, takes about three quarters of the time of `model.matrix()`. `xtx` is about 1.3 to 1.5 times faster than base R on the products, about three times faster on `quadratic_diagonal()`, which takes a triangular matrix product (half the work of `X %*% V`), and faster on the other operations. On `%*%` and `crossprod(D, w)`, part of that difference is a check: by default, base R scans the whole matrix for missing values before every product (`options(matprod = "blas")` skips it), while `xtx` checks a design once, when it builds it. Products of dense blocks, in base R and in `xtx`, run on the BLAS of this machine, OpenBLAS on one thread. Base R's `colMeans()` adds in extended precision (`long double`), which is slow; `xtx` adds in double precision.
   ]
 
   #calepin.elements.tab("Python")[
@@ -187,9 +187,9 @@ py_operations_chart()
 ```
 ]
 
-On the model with factors, `xtx` builds the design about 1.7 times faster than formulaic builds its dense matrix, and 4 times faster than its sparse matrix. Against NumPy on the dense matrix, it is about even on `X b` and `X' w`, somewhat faster on the column means and `X'X`, and 5 to 7 times faster on the grouped sums and the quadratic form. The sparse matrix skips the zeros too: `xtx` is about 3 to 14 times faster than SciPy on the column means, `X'X`, the grouped sums and the quadratic form, which it computes from tables of the factor levels, about even on `X' w`, and slower on `X b`, where SciPy's product over the non-zero entries has nothing to factorize.
+On the model with factors, `xtx` builds the design about 2.3 times faster than formulaic builds its dense matrix, and 5 times faster than its sparse matrix. Against NumPy on the dense matrix, it is about even on `X b` and `X' w`, somewhat faster on the column means and `X'X`, and 4 to 8 times faster on the grouped sums and the quadratic form. The sparse matrix skips the zeros too: `xtx` is about 3 to 16 times faster than SciPy on the column means, `X'X`, the grouped sums and the quadratic form, which it computes from tables of the factor levels, about even on `X' w`, and slower on `X b`, where SciPy's product over the non-zero entries has nothing to factorize.
 
-On the numeric model there are no zeros to skip. `xtx` evaluates the variables with formulaic's own code, so building the design takes as long as building the dense matrix. NumPy runs each product as one call to OpenBLAS on the whole matrix; `xtx` goes through blocks of rows, and is about 25 to 30 percent slower on `X b`, `X' w` and `X'X`, and about as fast on the column means. It is faster on the quadratic form, by a factor of about 2.4, because a triangular matrix product does half the work of `X @ V`, and about 4 times faster on grouped sums than pandas.
+On the numeric model there are no zeros to skip. `xtx` evaluates the variables with formulaic's own code, so building the design takes as long as building the dense matrix. NumPy runs each product as one call to OpenBLAS on the whole matrix; `xtx` goes through blocks of rows, and is about 20 to 30 percent slower on `X b`, `X' w` and `X'X`, and about as fast on the column means. It is faster on the quadratic form, by a factor of about 2.8, because a triangular matrix product does half the work of `X @ V`, and about 4 times faster on grouped sums than pandas.
   ]
 ]
 
@@ -248,7 +248,7 @@ ggplot(long, aes(value, task, fill = package)) +
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 15 times faster on predictions, 8 times on their standard errors and 1.7 times on least squares. It builds the sparse matrix about 1.5 times faster than `Matrix::sparse.model.matrix()`. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
+From top to bottom: predictions on new data, their standard errors, a sparse model matrix, and least squares coefficients. `xtx` is about 17 times faster on predictions, 8 times on their standard errors and 1.3 times on least squares. It builds the sparse matrix about 1.5 times faster than `Matrix::sparse.model.matrix()`. Both least squares computations solve the normal equations, as `qr()` of a design does (it also pivots and refines the solution); `lm()` would be slower, but it runs a Householder QR and computes much more.
   ]
 
   #calepin.elements.tab("Python")[
@@ -274,7 +274,7 @@ py_task_chart()
 ```
 ]
 
-From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `xtx` is about 2 to 5 times faster than the dense matrix with NumPy, and about 5 to 10 times faster than the sparse matrix with SciPy. Python has no sparse model matrix task: the Python package does not build sparse matrices without the dense one (`D.to_formulaic("sparse")` forms it first). The memory allocated is not measured.
+From top to bottom: predictions on new data, their standard errors, and least squares coefficients. `xtx` is about 2 to 5 times faster than the dense matrix with NumPy, and about 6 to 10 times faster than the sparse matrix with SciPy. Python has no sparse model matrix task: the Python package does not build sparse matrices without the dense one (`D.to_formulaic("sparse")` forms it first). The memory allocated is not measured.
   ]
 ]
 
@@ -302,7 +302,7 @@ time_chart(col_res, "collapse, dense matrix", "#a9a9a9",
 ```
 ]
 
-`collapse` is faster on all four statistics, on both models: by about 10 to 40 percent on the column sums and means, and up to 70 percent on the first grouped call of `xtx`, which then reuses what it learned about the groups. With 28 columns, the dummy columns of the model with factors leave few zeros for `xtx` to skip, while `collapse` reads the prebuilt matrix in one pass.
+`collapse` is faster on all four statistics, on both models: by about 10 to 50 percent on the column sums and means, and up to 70 percent on the first grouped call of `xtx`, which then reuses what it learned about the groups. With 28 columns, the dummy columns of the model with factors leave few zeros for `xtx` to skip, while `collapse` reads the prebuilt matrix in one pass.
 
 = Threads
 

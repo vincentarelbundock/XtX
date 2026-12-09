@@ -78,21 +78,21 @@ mover[accent="true" i] > :not(:first-child) {
     
     
     
-    <meta name="description" content="These recipes build estimators from the columns and groupings. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages.">
-    <meta property="og:description" content="These recipes build estimators from the columns and groupings. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages.">
-    <meta name="twitter:description" content="These recipes build estimators from the columns and groupings. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages.">
+    <meta name="description" content="These recipes build estimators from the columns and groupings. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages. The examples are in R: the Python package has no columns or groupings.">
+    <meta property="og:description" content="These recipes build estimators from the columns and groupings. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages. The examples are in R: the Python package has no columns or groupings.">
+    <meta name="twitter:description" content="These recipes build estimators from the columns and groupings. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages. The examples are in R: the Python package has no columns or groupings.">
     
     
     
-    <meta property="og:site_name" content="xtx">
+    <meta property="og:site_name" content="xtx: fast operations on design matrices in R and Python">
     
     
     
     
     
     
-    <meta property="og:title" content="Estimators | xtx">
-    <meta name="twitter:title" content="Estimators | xtx">
+    <meta property="og:title" content="Estimators | xtx: fast operations on design matrices in R and Python">
+    <meta name="twitter:title" content="Estimators | xtx: fast operations on design matrices in R and Python">
     
     
     <meta property="og:type" content="article">
@@ -2922,9 +2922,9 @@ html:not([data-theme]) {
                 </li>
                 
                 <li>
-                                <a class="calepin-site-brand contrast" href="../index.html" aria-label="xtx home">
+                                <a class="calepin-site-brand contrast" href="../index.html" aria-label="xtx: fast operations on design matrices in R and Python home">
                 
-                <span class="calepin-site-brand-text">xtx</span>
+                <span class="calepin-site-brand-text">xtx: fast operations on design matrices in R and Python</span>
                 
             </a>
                 </li>
@@ -2992,7 +2992,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../benchmarks.html" aria-label="Benchmarks">Benchmarks</a></li>
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
 
     
     
@@ -3119,7 +3119,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h1 id="estimators">Estimators</h1><p>These recipes build estimators from the <a href="../operations.html#columns">columns and groupings</a>. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages.</p><h2 id="data">Data</h2><p>The same data, as a data frame and as a DuckDB table: an outcome <code>y</code> with a few gross outliers, a numeric and a categorical regressor, and 40 clusters.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">48</span>)
+            <h1 id="estimators">Estimators</h1><p>These recipes build estimators from the <a href="../operations.html#columns">columns and groupings</a>. Each one is written once and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages. The examples are in R: the Python package has no columns or groupings.</p><h2 id="data">Data</h2><p>The same data, as a data frame and as a DuckDB table: an outcome <code>y</code> with a few gross outliers, a numeric and a categorical regressor, and 40 clusters.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">library</span>(xtx)</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">set.seed</span>(<span class="calepin-syntax-scope-23">48</span>)
 n <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-23">5000</span>
 d <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">data.frame</span>(
     <span class="calepin-syntax-scope-28">id</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">seq_len</span>(n)<span class="calepin-syntax-scope-26">,</span>

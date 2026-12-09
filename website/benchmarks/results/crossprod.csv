@@ -1,3 +1,3 @@
 "expression","min","median","repeated","mem_alloc"
-"crossprod(X)","9.39ms","10.16ms","","NA"
-"crossprod(DX)","4.82ms","4.86ms","4.86ms","NA"
+"crossprod(X)","10.05ms","10.36ms","","NA"
+"crossprod(DX)"," 4.78ms","4.91ms","4.96ms","NA"

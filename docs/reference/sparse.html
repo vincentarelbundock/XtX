@@ -10,15 +10,15 @@
     
     
     
-    <meta property="og:site_name" content="xtx">
+    <meta property="og:site_name" content="xtx: fast operations on design matrices in R and Python">
     
     
     
     
     
     
-    <meta property="og:title" content="Sparse model matrices | xtx">
-    <meta name="twitter:title" content="Sparse model matrices | xtx">
+    <meta property="og:title" content="Sparse model matrices | xtx: fast operations on design matrices in R and Python">
+    <meta name="twitter:title" content="Sparse model matrices | xtx: fast operations on design matrices in R and Python">
     
     
     <meta property="og:type" content="article">
@@ -2848,9 +2848,9 @@ html:not([data-theme]) {
                 </li>
                 
                 <li>
-                                <a class="calepin-site-brand contrast" href="../index.html" aria-label="xtx home">
+                                <a class="calepin-site-brand contrast" href="../index.html" aria-label="xtx: fast operations on design matrices in R and Python home">
                 
-                <span class="calepin-site-brand-text">xtx</span>
+                <span class="calepin-site-brand-text">xtx: fast operations on design matrices in R and Python</span>
                 
             </a>
                 </li>
@@ -2918,7 +2918,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../benchmarks.html" aria-label="Benchmarks">Benchmarks</a></li>
+<li class="calepin-website-sidebar-link"><a href="../performance.html" aria-label="Performance">Performance</a></li>
 
     
     
@@ -3049,27 +3049,27 @@ html:not([data-theme]) {
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f <span class="calepin-syntax-scope-24">*</span> g<span class="calepin-syntax-scope-26">,</span> d)
 <span class="calepin-syntax-scope-21">as</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">CsparseMatrix</span><span class="calepin-syntax-scope-4">"</span>)
 </code></pre></div><div class="cell-output cell-output-stdout"><pre><code>20 x 9 sparse Matrix of class "dgCMatrix"
-   (Intercept)          x f2 f3 f4 g2 f2:g2 f3:g2 f4:g2
-1            1  0.1355232  .  .  .  .     .     .     .
-2            1 -0.9702291  .  .  .  .     .     .     .
-3            1  0.3458448  .  .  .  .     .     .     .
-4            1  1.0721756  .  .  .  .     .     .     .
-5            1  1.1596078  .  .  .  .     .     .     .
-6            1 -1.4961748  1  .  .  .     .     .     .
-7            1 -0.8116864  1  .  .  .     .     .     .
-8            1  0.4674627  1  .  .  .     .     .     .
-9            1 -0.1877368  1  .  .  .     .     .     .
-10           1  0.7758353  1  .  .  .     .     .     .
-11           1  0.6750929  .  1  .  1     .     1     .
-12           1  1.2945733  .  1  .  1     .     1     .
-13           1  1.8633799  .  1  .  1     .     1     .
-14           1 -0.8627565  .  1  .  1     .     1     .
-15           1  0.4642230  .  1  .  1     .     1     .
-16           1 -0.1462229  .  .  1  1     .     .     1
-17           1  0.5412517  .  .  1  1     .     .     1
-18           1  0.4429159  .  .  1  1     .     .     1
-19           1  0.7175011  .  .  1  1     .     .     1
-20           1  0.6226681  .  .  1  1     .     .     1</code></pre></div>
+   (Intercept)           x f2 f3 f4 g2 f2:g2 f3:g2 f4:g2
+1            1  0.16845519  .  .  .  .     .     .     .
+2            1  2.54138115  .  .  .  .     .     .     .
+3            1  1.11674014  .  .  .  .     .     .     .
+4            1 -0.59445213  .  .  .  .     .     .     .
+5            1 -0.22855754  .  .  .  .     .     .     .
+6            1 -0.60684612  1  .  .  .     .     .     .
+7            1 -0.31752708  1  .  .  .     .     .     .
+8            1 -0.56144865  1  .  .  .     .     .     .
+9            1  0.32275486  1  .  .  .     .     .     .
+10           1 -1.47104114  1  .  .  .     .     .     .
+11           1 -0.40059289  .  1  .  1     .     1     .
+12           1  0.48371467  .  1  .  1     .     1     .
+13           1 -1.75969985  .  1  .  1     .     1     .
+14           1  0.38863984  .  1  .  1     .     1     .
+15           1 -0.59783936  .  1  .  1     .     1     .
+16           1  1.59338827  .  .  1  1     .     .     1
+17           1  0.05441020  .  .  1  1     .     .     1
+18           1 -0.78334969  .  .  1  1     .     .     1
+19           1  1.35273429  .  .  1  1     .     .     1
+20           1 -0.07024142  .  .  1  1     .     .     1</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">

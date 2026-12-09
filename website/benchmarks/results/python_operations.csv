@@ -1,36 +1,36 @@
 model,operation,package,ms,repeated_ms
-Numeric and factors,build,"NumPy, dense matrix",17.77,
-Numeric and factors,build,"SciPy, sparse matrix",40.49,
-Numeric and factors,build,"xtx, design matrix",10.38,
-Numeric and factors,X @ b,"NumPy, dense matrix",1.17,
-Numeric and factors,X @ b,"SciPy, sparse matrix",0.8566,
-Numeric and factors,X @ b,"xtx, design matrix",1.259,1.188
-Numeric and factors,X.T @ w,"NumPy, dense matrix",1.146,
-Numeric and factors,X.T @ w,"SciPy, sparse matrix",1.21,
-Numeric and factors,X.T @ w,"xtx, design matrix",1.132,1.017
-Numeric and factors,mean,"NumPy, dense matrix",1.323,
-Numeric and factors,mean,"SciPy, sparse matrix",2.824,
-Numeric and factors,mean,"xtx, design matrix",1.02,0.9345
-Numeric and factors,X.T @ X,"NumPy, dense matrix",6.896,
-Numeric and factors,X.T @ X,"SciPy, sparse matrix",58.15,
-Numeric and factors,X.T @ X,"xtx, design matrix",4.373,4.349
-Numeric and factors,grouped sum,"NumPy, dense matrix",16.12,
-Numeric and factors,grouped sum,"SciPy, sparse matrix",18.55,
-Numeric and factors,grouped sum,"xtx, design matrix",3.35,3.289
-Numeric and factors,quadratic,"NumPy, dense matrix",26.63,
-Numeric and factors,quadratic,"SciPy, sparse matrix",52.5,
-Numeric and factors,quadratic,"xtx, design matrix",3.707,3.611
-Numeric only,build,"NumPy, dense matrix",13.58,
-Numeric only,build,"xtx, design matrix",13.92,
-Numeric only,X @ b,"NumPy, dense matrix",1.147,
-Numeric only,X @ b,"xtx, design matrix",1.477,1.391
-Numeric only,X.T @ w,"NumPy, dense matrix",1.05,
-Numeric only,X.T @ w,"xtx, design matrix",1.509,1.335
-Numeric only,mean,"NumPy, dense matrix",1.473,
-Numeric only,mean,"xtx, design matrix",1.202,1.101
-Numeric only,X.T @ X,"NumPy, dense matrix",6.961,
-Numeric only,X.T @ X,"xtx, design matrix",9.434,9.275
-Numeric only,grouped sum,"NumPy, dense matrix",15.98,
-Numeric only,grouped sum,"xtx, design matrix",3.886,3.705
-Numeric only,quadratic,"NumPy, dense matrix",27.72,
-Numeric only,quadratic,"xtx, design matrix",11.67,11.6
+Numeric and factors,build,"NumPy, dense matrix",18.68,
+Numeric and factors,build,"SciPy, sparse matrix",39.14,
+Numeric and factors,build,"xtx, design matrix",8.063,
+Numeric and factors,X @ b,"NumPy, dense matrix",1.111,
+Numeric and factors,X @ b,"SciPy, sparse matrix",0.8212,
+Numeric and factors,X @ b,"xtx, design matrix",1.069,0.9817
+Numeric and factors,X.T @ w,"NumPy, dense matrix",1.045,
+Numeric and factors,X.T @ w,"SciPy, sparse matrix",1.144,
+Numeric and factors,X.T @ w,"xtx, design matrix",1.1,1.016
+Numeric and factors,mean,"NumPy, dense matrix",1.291,
+Numeric and factors,mean,"SciPy, sparse matrix",2.75,
+Numeric and factors,mean,"xtx, design matrix",0.9752,0.8674
+Numeric and factors,X.T @ X,"NumPy, dense matrix",7.141,
+Numeric and factors,X.T @ X,"SciPy, sparse matrix",54.08,
+Numeric and factors,X.T @ X,"xtx, design matrix",4.319,4.309
+Numeric and factors,grouped sum,"NumPy, dense matrix",14.69,
+Numeric and factors,grouped sum,"SciPy, sparse matrix",19.16,
+Numeric and factors,grouped sum,"xtx, design matrix",3.392,3.202
+Numeric and factors,quadratic,"NumPy, dense matrix",29.71,
+Numeric and factors,quadratic,"SciPy, sparse matrix",57.22,
+Numeric and factors,quadratic,"xtx, design matrix",3.667,3.584
+Numeric only,build,"NumPy, dense matrix",13.2,
+Numeric only,build,"xtx, design matrix",13.47,
+Numeric only,X @ b,"NumPy, dense matrix",1.104,
+Numeric only,X @ b,"xtx, design matrix",1.409,1.321
+Numeric only,X.T @ w,"NumPy, dense matrix",1.024,
+Numeric only,X.T @ w,"xtx, design matrix",1.411,1.329
+Numeric only,mean,"NumPy, dense matrix",1.3,
+Numeric only,mean,"xtx, design matrix",1.16,1.066
+Numeric only,X.T @ X,"NumPy, dense matrix",7.073,
+Numeric only,X.T @ X,"xtx, design matrix",9.124,9.206
+Numeric only,grouped sum,"NumPy, dense matrix",14.8,
+Numeric only,grouped sum,"xtx, design matrix",3.812,3.67
+Numeric only,quadratic,"NumPy, dense matrix",32.6,
+Numeric only,quadratic,"xtx, design matrix",11.72,11.45
