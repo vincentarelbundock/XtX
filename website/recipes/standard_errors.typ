@@ -208,7 +208,7 @@ _ = con.execute("CREATE TABLE d AS SELECT * FROM db")
   ]
 ]
 
-The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database. In R, `e * D` scales the rows of the design by that column. A Python design has no row scaling, and a weight must be a column of the table or a SQL expression of its columns, so the residual is written as SQL text, from the coefficients. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
+The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database. In R, `e * D` scales the rows of the design by that column. A Python design has no row scaling, so the residual, a lazy column of the design, weights the products instead. The heteroskedasticity-consistent (HC1) and clustered (CR1, as in `sandwich::vcovCL()`) covariance matrices follow:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -236,10 +236,9 @@ Dr = XtX.design_matrix("y ~ x + f", con, table="d")
 bread_r = np.linalg.inv(Dr.crossprod())
 b_r = bread_r @ (Dr.T @ "y")
 n_r, k_r = Dr.n, Dr.p
-cols = ["1", "x", "(f = 'b')::INT", "(f = 'c')::INT"]      # the columns of the design, in SQL
-e_r = "y - (" + " + ".join(f"({float(b)!r}) * {c}" for b, c in zip(b_r, cols)) + ")"
+e_r = Dr.column("y") - Dr @ b_r                        # a lazy column: nothing is read
 
-meat = Dr.crossprod(f"({e_r}) * ({e_r})")
+meat = Dr.crossprod(e_r ** 2)
 V_hc1 = n_r / (n_r - k_r) * bread_r @ meat @ bread_r
 
 scores = XtX.design_statistic(Dr, "sum", by="cl", w=e_r).to_numpy()

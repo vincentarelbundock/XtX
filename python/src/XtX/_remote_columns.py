@@ -173,12 +173,34 @@ class RemoteColumn:
     Numpy arrays do not combine with a remote column (a value per row, and the rows have no order): use a
     column of the design (``D.column("w")``).  ``repr(col)`` shows the SQL, without reading anything.
 
+    A one-column ``RemoteColumn`` of a design is also accepted where that design takes weights or a response:
+    ``D.crossprod(w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
+    ``design_statistic(D, stat, by=, w=)`` and ``design_moments(D, z, w)``.  A column of another design raises an
+    error.  The database evaluates the column inside the scan, so the residuals of a fit, and weights computed from
+    them, are never read.
+
     Attributes
     ----------
     shape : tuple
         ``(n, k)`` (``(n,)`` for one column made from a vector).
     sql : str
         The statement that reads the values.
+
+    Examples
+    --------
+    >>> import duckdb, numpy as np, pandas as pd
+    >>> import XtX
+    >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0, 6.0], "x": [1.0, 2.0, 3.0, 5.0, 4.0]})
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> D = XtX.design_matrix("y ~ x", con, table="d")
+    >>> r = D.column("y") - D @ np.array([0.5, 1.0])
+    >>> isinstance(r, XtX.RemoteColumn)
+    True
+    >>> w = 1 / (1 + abs(r))
+    >>> A = D.crossprod(w)
+    >>> bool(np.allclose(A, XtX.design_matrix("y ~ x", d).crossprod(1 / (1 + np.abs(d.y - 0.5 - d.x)))))
+    True
     """
 
     __array_priority__ = 1000
