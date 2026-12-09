@@ -1,0 +1,505 @@
+"""Lazy columns of remote designs: D @ b, row sums and means, quadratic_diagonal(D, V), and their arithmetic, as SQL expressions over the rows (a port of R's column.R).
+
+Kata 6099.
+
+A :class:`RemoteColumn` holds one value per row of a remote design, as a SQL
+expression over the rows (the table of the design and the nodes below).
+Nothing is read until its values are asked for: ``np.asarray(col)``,
+``col.to_numpy()`` and ``col.to_frame()`` run one query over the rows of the
+design.  The statements are those of the R package (``D %*% b`` is the core's
+``xtx_sqlpred_*()``, as in R's ``xtx_p_mult()``; ``quadratic_diagonal()`` is
+R's ``xtx_p_quad()``).
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from . import _core
+from ._remote import _quote, _sql_double, _sql_rlog
+
+_counter = itertools.count(1)
+
+
+def _stem(prefix: str) -> str:
+    """The stem of the column names of a new node: unique in the session."""
+    return "__xtx_%s%08x" % (prefix, next(_counter))
+
+
+@dataclass(frozen=True)
+class _Node:
+    """Columns computed over the rows of the design: a product X B (its SQL is that of the core's predictor), or
+    values computed once (``compute()``).  An immutable value: its id is the stem of the names of its columns."""
+
+    id: str
+    items: str  # "expr AS name, ..."
+    join: str  # " LEFT JOIN ..." or ""
+    deps: tuple = ()
+
+
+def _nodes_used(nodes: tuple, sql: str) -> tuple:
+    """The nodes that the SQL names (by the stems of their columns), with the nodes those read."""
+    if not nodes:
+        return nodes
+    keep = [nd.id in sql for nd in nodes]
+    if all(keep):
+        return nodes
+    for i in range(len(nodes) - 1, -1, -1):  # (dependencies come first: one pass from the end)
+        if keep[i]:
+            for j, nd in enumerate(nodes):
+                if nd.id in nodes[i].deps:
+                    keep[j] = True
+    return tuple(nd for nd, k in zip(nodes, keep) if k)
+
+
+def _merge_nodes(a: tuple, b: tuple) -> tuple:
+    """The nodes of `a`, then those of `b` it does not have."""
+    have = {nd.id for nd in a}
+    return a + tuple(nd for nd in b if nd.id not in have)
+
+
+# ----------------------------------------------------------------------------
+# X B as SQL (the core's predictor, as R's xtx_sql_predict())
+# ----------------------------------------------------------------------------
+
+
+def _enum_dict(D: Any, col: str) -> list | None:
+    """The values of the ENUM type of column `col` (whose position is the code of a level), read once."""
+    cache = D.__dict__.setdefault("_enum_dicts", {})
+    if col not in cache:
+        q = _quote(D._kw, [col])[0]
+        rows = D._con.execute(f"SELECT enum_range(s.{q}) FROM ({D._source}) AS s LIMIT 1").fetchall()
+        cache[col] = [str(x) for x in rows[0][0]] if rows else None
+    return cache[col]
+
+
+def _parts(D: Any):
+    """The levels, contrasts and rows of B of each term of the design, as the core's predictor reads them
+    (R's D$sql_terms): L the levels of each factor, C the Kronecker product of the factors' contrasts (the first
+    factor varying fastest), cols the 1-based design columns of the term."""
+    Ls, Cs, cols = [], [], []
+    for t in D._structure.terms:
+        if t.count <= 0:
+            Ls.append(None)
+            Cs.append(None)
+            cols.append(None)
+            continue
+        fac = [c for c in t.components if c.kind == "f"]
+        C = np.ones((1, 1))
+        for c in fac:  # (kron(C2, C1): the first factor varies fastest)
+            C = np.kron(np.asarray(c.contrast, dtype=np.float64), C)
+        if C.shape[1] != t.count:
+            raise NotImplementedError("a term of this design has columns that remote predictions do not describe.")
+        Ls.append([int(c.contrast.shape[0]) for c in fac])
+        Cs.append(np.asfortranarray(C))
+        cols.append(list(range(t.off + 1, t.off + t.count + 1)))
+    return Ls, Cs, cols
+
+
+def predict_sql(D: Any, B: np.ndarray) -> tuple:
+    """X B for the rows of the source `s` of the design as SQL: one expression per column of B, and the joins
+    they read ("" when none)."""
+    levels, is_enum, dicts = [], [], []
+    for v in D._vars:
+        if v.kind == "factor":
+            levels.append([str(x) for x in v.texts])
+            enum = D._types[v.col].startswith("ENUM")
+            is_enum.append(enum)
+            dicts.append(_enum_dict(D, v.col) if enum else None)
+        else:
+            levels.append(None)
+            is_enum.append(False)
+            dicts.append(None)
+    Ls, Cs, cols = _parts(D)
+    return _core.sql_predict(D._kw, D._desc, levels, is_enum, dicts, Ls, Cs, cols,
+                             np.asfortranarray(B, dtype=np.float64), False)
+
+
+def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn":
+    """``D @ B``: a column (K columns for a p x K matrix B), over the rows of the design."""
+    b = np.asarray(B)
+    if not (np.issubdtype(b.dtype, np.number) or b.dtype == bool):
+        raise TypeError("`B` must be a numeric vector or matrix: a remote design multiplies by coefficients, not by "
+                        "per-row values (remote rows have no order).")
+    if b.ndim not in (1, 2):
+        raise ValueError("`B` must be a vector of p coefficients or a p x K matrix.")
+    b = b.astype(np.float64)
+    vec = b.ndim == 1
+    M = b.reshape(-1, 1) if vec else b
+    if M.shape[0] != D.p:
+        raise ValueError(f"matmul: the design has {D.p} columns, the operand {M.shape[0]} rows.")
+    if not np.all(np.isfinite(M)):
+        raise ValueError("`B` must be finite.")
+    exprs, joins = predict_sql(D, M)
+    stem = _stem("p")
+    names = [f"{stem}_{j + 1}" for j in range(M.shape[1])]
+    node = _Node(stem, ", ".join(f"{e} AS {n}" for e, n in zip(exprs, names)), joins)
+    return RemoteColumn(D, ["s.%s" % n for n in names], (node,), vec=vec,
+                        label=None if label is None else [label] * M.shape[1])
+
+
+# ----------------------------------------------------------------------------
+# The column
+# ----------------------------------------------------------------------------
+
+
+def _is_number(x: Any) -> bool:
+    return (isinstance(x, (int, float, bool, np.integer, np.floating, np.bool_))
+            or (isinstance(x, np.ndarray) and x.ndim == 0 and x.dtype != object and x.dtype.kind in "biuf"))
+
+
+class RemoteColumn:
+    """A lazy SQL expression over the rows of a remote design: one value per row (or ``k`` values, a matrix
+    column).
+
+    Made by ``D @ b`` (and ``D @ B`` for a p x K matrix: K columns), ``D.sum(axis=1)``, ``D.mean(axis=1)``,
+    :func:`quadratic_diagonal` and ``D.column("y")``.  Arithmetic builds new columns
+    (``+ - * / **`` with numbers and with columns of the same design, unary ``-``), and so do numpy's ``exp``,
+    ``log`` (R's at zero and below), ``sqrt`` and ``abs``; nothing is read until the values are asked for:
+
+    * ``np.asarray(col)`` or ``col.to_numpy()``: the values, one query over the rows of the design (a vector
+      for a column, an n x k matrix for k columns);
+    * ``col.to_frame(keep=["id"])``: a data frame, with columns of the data read in the same query.  Remote
+      rows have no order: to match the values with other data, keep a key column;
+    * ``col[:, j]``: columns of a matrix column;
+    * ``col.compute()``: the column computed once, in a projection that later expressions refer to by name.
+
+    Numpy arrays do not combine with a remote column (a value per row, and the rows have no order): use a
+    column of the design (``D.column("w")``).  ``repr(col)`` shows the SQL, without reading anything.
+
+    Attributes
+    ----------
+    shape : tuple
+        ``(n, k)`` (``(n,)`` for one column made from a vector).
+    sql : str
+        The statement that reads the values.
+    """
+
+    __array_priority__ = 1000
+    __iter__ = None  # (a column is not iterable: its rows are read as a whole)
+    __hash__ = object.__hash__
+
+    def __init__(self, design: Any, sql: list, nodes: tuple = (), vec: bool = True, label: list | None = None):
+        # (parenthesized, so that expressions compose with any operator)
+        self._design = design
+        self._sql = ["(%s)" % s for s in sql]
+        self._nodes = nodes
+        self._vec = bool(vec) and len(sql) == 1
+        self._label = label
+
+    @classmethod
+    def _raw(cls, design: Any, sql: list, nodes: tuple, vec: bool, label: list | None = None) -> "RemoteColumn":
+        """A column whose expressions are already parenthesized."""
+        out = object.__new__(cls)
+        out._design, out._sql, out._nodes, out._vec, out._label = design, list(sql), nodes, bool(vec) and len(sql) == 1, label
+        return out
+
+    # -- shape --------------------------------------------------------------
+    @property
+    def k(self) -> int:
+        return len(self._sql)
+
+    @property
+    def shape(self) -> tuple:
+        return (self._design.n,) if self._vec else (self._design.n, self.k)
+
+    @property
+    def ndim(self) -> int:
+        return 1 if self._vec else 2
+
+    def __len__(self) -> int:
+        return self._design.n
+
+    # -- SQL ----------------------------------------------------------------
+    def _relation(self, sql: str) -> str:
+        """The source of the design with the nodes that `sql` (and the filter) name on top, one projection or join
+        each, in order."""
+        D = self._design
+        sel = D._source
+        for nd in _nodes_used(self._nodes, sql + " " + D._filter):
+            sel = "SELECT s.*, %s FROM (%s) AS s%s" % (nd.items, sel, nd.join)
+        return sel
+
+    def _names(self, nm: Any) -> list:
+        k = self.k
+        if nm is None:
+            nm = self._label or ([".value"] if k == 1 else [".value%d" % (j + 1) for j in range(k)])
+        nm = [nm] if isinstance(nm, str) else list(nm)
+        if len(nm) != k or len(set(nm)) != k:
+            raise ValueError(f"`nm` must be {k} distinct names, one per column.")
+        return nm
+
+    @property
+    def sql(self) -> str:
+        """The statement that reads the values (what ``to_numpy()`` runs)."""
+        items = ", ".join("CAST(%s AS DOUBLE) AS c%d" % (e, j + 1) for j, e in enumerate(self._sql))
+        return "SELECT %s FROM (%s) AS s WHERE %s" % (items, self._relation(" ".join(self._sql)), self._design._filter)
+
+    # -- values -------------------------------------------------------------
+    def to_numpy(self) -> np.ndarray:
+        """The values, read in one query over every row of the design (a missing value is NaN): for results that
+        fit in memory.  A vector (n) for a column made from a vector, an n x k matrix otherwise.  The rows come in
+        no particular order (see :meth:`to_frame`)."""
+        out = self._design._query(self.sql).to_numpy(dtype=np.float64)
+        return out[:, 0] if self._vec else out
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        out = self.to_numpy()
+        return out if dtype is None else out.astype(dtype, copy=False)
+
+    def to_frame(self, keep: Any = None, nm: Any = None) -> pd.DataFrame:
+        """A data frame: the columns `keep` of the remote data (a key, to match the rows with other data), then
+        the values, named `nm` (by default ``.fitted`` for ``D @ b``, ``.rowsum``, ``.rowmean``, ``.quad``, the
+        column name for ``D.column("y")``, else ``.value``)."""
+        D = self._design
+        nm = self._names(nm)
+        keep = [] if keep is None else ([keep] if isinstance(keep, str) else list(keep))
+        for c in keep:
+            if c not in D._types:
+                raise ValueError(f"`keep`: `{c}` is not a column of the remote data.")
+            if c.startswith("__xtx_"):
+                raise ValueError("`keep`: only columns of the remote data can be kept.")
+            if c in nm:
+                raise ValueError(f"`keep`: column `{c}` has the name of the values; rename them with `nm`.")
+        q = _quote(D._kw, keep + nm)
+        items = ["s.%s" % x for x in q[:len(keep)]]
+        items += ["CAST(%s AS DOUBLE) AS %s" % (e, x) for e, x in zip(self._sql, q[len(keep):])]
+        sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)), D._filter)
+        return D._query(sql)
+
+    # -- columns ------------------------------------------------------------
+    def __getitem__(self, key: Any) -> "RemoteColumn":
+        if not (isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], slice) and key[0] == slice(None)):
+            raise IndexError("Remote rows have no order: a remote column selects only columns, with `col[:, j]`; "
+                             "select rows of the design instead.")
+        j = key[1]
+        k = self.k
+        if isinstance(j, (int, np.integer)):
+            if not -k <= j < k:
+                raise IndexError("Column index out of range.")
+            sel, vec = [int(j) % k], True
+        else:
+            arr = np.arange(k)[j] if isinstance(j, slice) else np.asarray(j)
+            if arr.dtype == bool:
+                if arr.shape != (k,):
+                    raise IndexError("A logical index needs one value per column.")
+                arr = np.arange(k)[arr]
+            if arr.size and (arr.min() < -k or arr.max() >= k):
+                raise IndexError("Column index out of range.")
+            sel, vec = [int(x) % k for x in arr], False
+        if not sel:
+            raise IndexError("A remote column keeps at least one column.")
+        lab = None if self._label is None else [self._label[i] for i in sel]
+        return RemoteColumn._raw(self._design, [self._sql[i] for i in sel], self._nodes, vec, lab)
+
+    def compute(self) -> "RemoteColumn":
+        """The column computed once, in a projection: later expressions refer to its values by name instead of
+        repeating its SQL (an iterative computation keeps its SQL small this way), and each query that reads them
+        computes them once per row.  Nothing is created in the database and no statement is run.  Columns computed
+        separately combine with each other and with the other columns of their design."""
+        used = _nodes_used(self._nodes, " ".join(self._sql))
+        stem = _stem("f")
+        names = [f"{stem}_{j + 1}" for j in range(self.k)]
+        node = _Node(stem, ", ".join("%s AS %s" % (e, n) for e, n in zip(self._sql, names)), "",
+                     tuple(nd.id for nd in used))
+        return RemoteColumn(self._design, ["s.%s" % n for n in names], used + (node,), self._vec, self._label)
+
+    # -- arithmetic ---------------------------------------------------------
+    def _operand(self, x: Any) -> tuple:
+        """The SQL of an operand (one entry per column), its nodes and whether it is a vector (or a number)."""
+        if isinstance(x, RemoteColumn):
+            if x._design is not self._design:
+                raise ValueError("Columns of different remote designs cannot be combined (a subset or a design "
+                                 "made again from the same data is another design: make the columns again on it).")
+            return x._sql, x._nodes, x._vec
+        if _is_number(x):
+            return [_sql_double(float(x))], (), True
+        raise TypeError("Remote columns combine only with numbers and other columns of the same design (an array "
+                        "has a value per row, and remote rows have no order: use a column, `D.column(...)`).")
+
+    def _binary(self, op: str, a: Any, b: Any) -> "RemoteColumn":
+        """`a op b`, either a number: R's Ops.design_column."""
+        sa, na, va = self._operand(a)
+        sb, nb, vb = self._operand(b)
+        nodes = _merge_nodes(_merge_nodes(self._nodes, na), nb)
+        k = max(len(sa), len(sb))
+        if len(sa) not in (1, k) or len(sb) not in (1, k):
+            raise ValueError("Remote columns with different numbers of columns.")
+        sa = sa * k if len(sa) == 1 else sa
+        sb = sb * k if len(sb) == 1 else sb
+        if op == "**":
+            sql = [_sql_pow(x, y, None if isinstance(b, RemoteColumn) else b) for x, y in zip(sa, sb)]
+        else:
+            sql = ["(%s %s %s)" % (x, op, y) for x, y in zip(sa, sb)]
+        return RemoteColumn(self._design, sql, nodes, vec=va and vb)
+
+    def _unary(self, f: Any) -> "RemoteColumn":
+        return RemoteColumn(self._design, [f(s) for s in self._sql], self._nodes, vec=self._vec)
+
+    def __add__(self, o: Any) -> "RemoteColumn":
+        return self._binary("+", self, o)
+
+    def __radd__(self, o: Any) -> "RemoteColumn":
+        return self._binary("+", o, self)
+
+    def __sub__(self, o: Any) -> "RemoteColumn":
+        return self._binary("-", self, o)
+
+    def __rsub__(self, o: Any) -> "RemoteColumn":
+        return self._binary("-", o, self)
+
+    def __mul__(self, o: Any) -> "RemoteColumn":
+        return self._binary("*", self, o)
+
+    def __rmul__(self, o: Any) -> "RemoteColumn":
+        return self._binary("*", o, self)
+
+    def __truediv__(self, o: Any) -> "RemoteColumn":
+        return self._binary("/", self, o)
+
+    def __rtruediv__(self, o: Any) -> "RemoteColumn":
+        return self._binary("/", o, self)
+
+    def __pow__(self, o: Any) -> "RemoteColumn":
+        return self._binary("**", self, o)
+
+    def __rpow__(self, o: Any) -> "RemoteColumn":
+        return self._binary("**", o, self)
+
+    def __neg__(self) -> "RemoteColumn":
+        return self._unary(lambda s: "(-%s)" % s)
+
+    def __pos__(self) -> "RemoteColumn":
+        return self._unary(lambda s: s)
+
+    def __abs__(self) -> "RemoteColumn":
+        return self._unary(lambda s: "abs(%s)" % s)
+
+    def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
+        if method != "__call__" or kwargs:
+            return NotImplemented
+        if ufunc in _BINARY and len(inputs) == 2:
+            return self._binary(_BINARY[ufunc], *inputs)
+        if len(inputs) == 1 and inputs[0] is self:
+            if ufunc is np.exp:
+                return self._unary(lambda s: "exp(%s)" % s)
+            if ufunc is np.sqrt:
+                return self._unary(lambda s: "sqrt(%s)" % s)
+            if ufunc is np.absolute:
+                return abs(self)
+            if ufunc is np.negative:
+                return -self
+            if ufunc is np.positive:
+                return +self
+            if ufunc is np.log:  # (R's log: -Inf at 0, NaN below, where DuckDB's ln() raises)
+                return self._unary(lambda s: _sql_rlog("CAST(%s AS DOUBLE)" % s))
+        return NotImplemented
+
+    def _no_compare(self, other: Any = None) -> Any:
+        raise TypeError("comparisons of remote columns are not supported.")
+
+    __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = _no_compare
+
+    def __bool__(self) -> bool:
+        raise TypeError("the truth value of a remote column is undefined (its values are read with to_numpy()).")
+
+    def __repr__(self) -> str:
+        D = self._design
+        shown = self._sql[:3]
+        pre = [("%s: " % lab) for lab in self._label[:3]] if self._label else [""] * len(shown)
+        body = ["  %s%s" % (p, s if len(s) <= 70 else s[:67] + "...") for p, s in zip(pre, shown)]
+        if self.k > 3:
+            body.append("  ... (%d more)" % (self.k - 3))
+        return "\n".join(["<RemoteColumn: %d x %d, on <%s>>" % (D.n, self.k, type(D._con).__name__)] + body)
+
+
+_BINARY = {np.add: "+", np.subtract: "-", np.multiply: "*", np.true_divide: "/", np.power: "**"}
+
+
+def _sql_pow(a: str, b: str, e2: Any) -> str:
+    """x ** y with R's R_pow() where DuckDB's pow() differs (xtx_sql_pow()): x ** 0 and 1 ** y are 1 for any x and
+    y (NA and NaN included), and a negative base with an infinite power, or -Inf with a power that is not an
+    integer, gives NaN.  A power that is a nonzero integer needs none of this."""
+    if (e2 is not None and _is_number(e2) and math.isfinite(float(e2)) and float(e2) != 0
+            and float(e2) == round(float(e2))):
+        return "pow(%s, %s)" % (a, b)
+    return ("(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) "
+            "WHEN {a} < 0 AND (isinf(CAST({b} AS DOUBLE)) OR (isinf(CAST({a} AS DOUBLE)) AND {b} <> floor({b}))) "
+            "THEN CAST('NaN' AS DOUBLE) ELSE pow({a}, {b}) END)").format(a=a, b=b)
+
+
+# ----------------------------------------------------------------------------
+# The columns a design makes
+# ----------------------------------------------------------------------------
+
+_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT",
+            "UHUGEINT", "FLOAT", "DOUBLE", "DECIMAL", "REAL", "BOOLEAN")
+
+
+def design_column(D: Any, column: str) -> RemoteColumn:
+    """A column of the remote data of the design, as a double (numeric and boolean columns), or a SQL expression
+    over its columns (a string that is not a column name), as SQL computes it.  Over the rows of the design (its
+    filter)."""
+    if not isinstance(column, str):
+        raise TypeError("`column` must be a column of the table, or a SQL expression of its columns (a string).")
+    if column in D._types:
+        if D._types[column].split("(")[0] not in _NUMERIC:
+            raise ValueError(f"column `{column}` is not numeric ({D._types[column]}).")
+        return RemoteColumn(D, ["CAST(s.%s AS DOUBLE)" % _quote(D._kw, [column])[0]], (), vec=True, label=[column])
+    return RemoteColumn(D, [column], (), vec=True)
+
+
+def row_sums(D: Any, mean: bool = False) -> RemoteColumn:
+    """The sums (or means) of the columns of the design, per row: ``D @ 1`` (``D @ (1 / p)``)."""
+    b = np.full(D.p, 1.0 / D.p if mean else 1.0)
+    return design_mult(D, b, ".rowmean" if mean else ".rowsum")
+
+
+def _rowsums(x: RemoteColumn) -> RemoteColumn:
+    """The sum of the columns of a column (R's xtx_c_rowsums())."""
+    return RemoteColumn(x._design, ["(%s)" % " + ".join(x._sql)], x._nodes, vec=True)
+
+
+def quadratic_column(D: Any, V: Any) -> RemoteColumn:
+    """diag(X V X') of a remote design as a column (R's xtx_p_quad()).
+
+    With S = (V + V') / 2 the symmetric part of V and S = sum_j l_j u_j u_j' its eigendecomposition, x'Vx is
+    sum_j l_j (x'u_j)^2: the squares of one product X L, added for the positive eigenvalues and subtracted for the
+    negative ones (V need not be positive semi-definite).
+    """
+    V = np.asarray(V, dtype=np.float64)
+    if V.shape != (D.p, D.p):
+        raise ValueError(f"`V` must be {D.p} x {D.p}.")
+    if not np.all(np.isfinite(V)):
+        raise ValueError("`V` must be finite.")
+    out = _quad(D, V)
+    out._label = [".quad"]
+    return out
+
+
+def _quad(D: Any, V: np.ndarray) -> RemoteColumn:
+    zero = RemoteColumn(D, ["CAST(0 AS DOUBLE)"], (), vec=True)
+    if V.shape[1] == 0:
+        return zero
+    w, U = np.linalg.eigh((V + V.T) / 2)
+    w, U = w[::-1], U[:, ::-1]  # (decreasing, as R's eigen())
+    pos = np.flatnonzero(w > 0)
+    neg = np.flatnonzero(w < 0)
+    keep = np.concatenate([pos, neg])
+    if not keep.size:
+        return zero
+    L = U[:, keep] * np.sqrt(np.abs(w[keep]))
+    P = design_mult(D, L, None)
+    P2 = P * P
+    if not neg.size:
+        return _rowsums(P2)
+    qn = _rowsums(P2[:, len(pos) + np.arange(len(neg))])
+    if not pos.size:
+        return -qn
+    return _rowsums(P2[:, np.arange(len(pos))]) - qn

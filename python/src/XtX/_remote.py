@@ -42,6 +42,7 @@ import pandas as pd
 
 from . import _core
 from . import _formulaic as F
+from . import _remote_compress
 
 _INT_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
                 "UBIGINT", "UHUGEINT")
@@ -201,13 +202,15 @@ class RemoteDesign:
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., w=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
+    * ``XtX.design_moments(D, z, w)``: X'WX, X'Wz, z'Wz and the total sum
+      of squares of ``z`` (two scans).
 
     ``w`` and ``weights`` are, like ``y``, a column or SQL expression of the
     table.  Every product is one scan of the table.  Rows with a missing
     value in a variable of the formula are left out (``na = "omit"``); a
     missing ``y`` or weight gives NaN, as in R.  Not supported, unlike the
-    in-memory :class:`Design`: row selection, scaling, ``D @ B``, QR,
-    groups, ``design_moments``, ``quadratic_diagonal`` and anything that
+    in-memory :class:`Design`: row selection, scaling, QR,
+    groups and anything that
     needs the rows themselves (R's remote designs have most of these).
 
     Attributes
@@ -313,16 +316,20 @@ class RemoteDesign:
         return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, np.ascontiguousarray(m))
 
     # -- products ---------------------------------------------------------------
-    def _moments(self, ys: list[str], w: str | None, gram: bool):
+    def _moments(self, ys: list[str], w: str | None, gram: bool, sum_y: bool = False):
         ys = [self._expr(y, "y") for y in ys]
         w = None if w is None else self._expr(w, "w")
         K = len(ys)
-        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, None))
+        out = _remote_compress.moments(self, ys, w, gram, sum_y)  # compressed products, when R would
+        if out is not None:
+            return out
+        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, sum_y, None))
         gitems, xitems, total = [], [], {}
         n = sw = 0.0
         yty = np.zeros((K, K))
         ymiss = [False] * K
         naw = False
+        sumy = 0.0
         for i, (role, a, b) in enumerate(roles):
             df, m = get(i)
             if role == 1:
@@ -333,6 +340,8 @@ class RemoteDesign:
                 naw = m.sum() > 0
             elif role == 4:
                 ymiss[a - 1] = m.sum() > 0
+            elif role == 5:  # e711: sum of the weighted first response (design_moments)
+                sumy = m.sum()
             elif role == 7:
                 gitems.append(self._item(df, sets[i], m, a - 1, b - 1))
             elif role == 8:
@@ -348,7 +357,10 @@ class RemoteDesign:
             xty, nd, ni = _core.remote_xty(self._terms, xitems, self.p, len(self._vars), K, _CELL_CAP)
             self._paths = (self._paths[0] + nd, self._paths[1] + ni)
         xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), self.p, K)
-        return {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+        out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+        if sum_y:
+            out["sumy"] = sumy
+        return out
 
     def crossprod(self, w: Any = None) -> np.ndarray:
         """X' diag(w) X (p x p); `w` optional weights: a column or SQL expression of the table."""
@@ -363,6 +375,9 @@ class RemoteDesign:
         grouped = group is not None
         g = self._expr(group, "by") if grouped else None
         w = None if w is None else self._expr(w, "w")
+        out = _remote_compress.colsums(self, g, w, mean)  # compressed column sums, when R would
+        if out is not None:
+            return out
         base, roles, sets, get = self._scan("colsums", (g, w, None))
         titems, naw, nrows, ntot = [], False, None, None
         for i, (role, a, b) in enumerate(roles):
@@ -419,15 +434,42 @@ class RemoteDesign:
 
     def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
         """Column sums, weighted by `weights` (a column or SQL expression of the table)."""
+        if axis == 1:  # (6099: a column)
+            from ._remote_columns import row_sums
+
+            return row_sums(self)
         if axis != 0:
-            raise NotImplementedError("row sums of a remote design are not supported.")
+            raise ValueError("`axis` must be 0 or 1.")
         return self._colsums(None, weights, False)
 
     def mean(self, axis: int = 0, weights: Any = None) -> np.ndarray:
         """Column means, weighted by `weights` (sum(w x) / sum(w))."""
+        if axis == 1:  # (6099: a column)
+            from ._remote_columns import row_sums
+
+            return row_sums(self, mean=True)
         if axis != 0:
-            raise NotImplementedError("row means of a remote design are not supported.")
+            raise ValueError("`axis` must be 0 or 1.")
         return self._colsums(None, weights, True)
+
+    def __matmul__(self, B: Any):
+        """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K
+        matrix for K columns)."""
+        from ._remote_columns import design_mult
+
+        return design_mult(self, B)
+
+    def _remote_quad(self, V: Any):
+        from ._remote_columns import quadratic_column
+
+        return quadratic_column(self, V)
+
+    def column(self, column: str):
+        """A column of the remote data (numeric or boolean, as a double), or a SQL expression of its columns, as a
+        lazy column over the rows of the design (for ``y - D @ b``)."""
+        from ._remote_columns import design_column
+
+        return design_column(self, column)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -539,7 +581,8 @@ def _filter(vars_: list[_Var], kw: list | None) -> str:
 
 
 def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | None = None, *,
-                  na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False) -> RemoteDesign:
+                  na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False,
+                  compress: Any = "auto") -> RemoteDesign:
     """See :func:`XtX.design_matrix`."""
     if (table is None) == (sql is None):
         raise ValueError("Give the remote rows as exactly one of `table` (a table or view name) or `sql` (a SELECT query).")
@@ -633,4 +676,6 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
     n = int(run(f"SELECT COUNT(*) FROM ({select}) AS s WHERE {filt}").fetchall()[0][0])
     if n == 0:
         raise ValueError("The remote data has no rows with every variable of the formula present.")
-    return RemoteDesign(con, select, types, S, order, filt, n, kw, log, ids)
+    D = RemoteDesign(con, select, types, S, order, filt, n, kw, log, ids)
+    _remote_compress.attach(D, table, compress)
+    return D

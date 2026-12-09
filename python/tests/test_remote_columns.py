@@ -1,0 +1,161 @@
+"""Lazy columns of remote designs: D @ b, row sums, quadratic_diagonal, arithmetic (XtX._remote_columns)."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import XtX
+from test_remote import FORMULAS, _frame, _load, _same
+
+duckdb = pytest.importorskip("duckdb")
+from XtX._remote_columns import RemoteColumn  # noqa: E402
+
+
+@pytest.fixture
+def con():
+    c = duckdb.connect()
+    yield c
+    c.close()
+
+
+def _setup(con, formula, na=False):
+    d = _frame(na=na)
+    d["id"] = np.arange(len(d))
+    df = _load(con, d)
+    D = XtX.design_matrix(formula, con, table="d")
+    E = XtX.design_matrix(formula, df)
+    return df, D, E
+
+
+def _by_id(col, df, E, **kw):
+    """The values of a column in the order of the in-memory design's rows."""
+    out = col.to_frame(keep="id")
+    idx = df.loc[E.index, "id"].to_numpy()
+    return out.set_index("id").loc[idx].iloc[:, 0].to_numpy()
+
+
+@pytest.mark.parametrize("formula", FORMULAS)
+def test_mult_matches_memory(con, formula):
+    df, D, E = _setup(con, formula)
+    rng = np.random.default_rng(3)
+    b = rng.normal(size=D.p)
+    c = D @ b
+    assert isinstance(c, RemoteColumn) and c.shape == (D.n,)
+    _same(_by_id(c, df, E), E @ b)
+    B = rng.normal(size=(D.p, 3))
+    C = D @ B
+    assert C.shape == (D.n, 3)
+    out = C.to_frame(keep="id", nm=["a", "b", "c"]).set_index("id").loc[df.loc[E.index, "id"]]
+    _same(out.to_numpy(), E @ B)
+    _same(np.sort(np.asarray(C[:, 1])), np.sort((E @ B)[:, 1]))
+
+
+@pytest.mark.parametrize("formula", ["y ~ f * x", "y ~ f + h + x", "y ~ x + z", "y ~ C(k) + lg"])
+def test_rows_and_quad(con, formula):
+    df, D, E = _setup(con, formula)
+    _same(_by_id(D.sum(axis=1), df, E), E.sum(axis=1))
+    _same(_by_id(D.mean(axis=1), df, E), E.mean(axis=1))
+    rng = np.random.default_rng(5)
+    A = rng.normal(size=(D.p, D.p))
+    for V in (A @ A.T, A, A @ A.T - 3 * np.eye(D.p), np.zeros((D.p, D.p))):
+        q = XtX.quadratic_diagonal(D, V)
+        assert isinstance(q, RemoteColumn)
+        _same(_by_id(q, df, E), XtX.quadratic_diagonal(E, V), rtol=1e-10)
+
+
+def test_arithmetic_and_ufuncs(con):
+    df, D, E = _setup(con, "y ~ f * x + h")
+    b = np.linspace(-0.5, 0.5, D.p)
+    eta, eta_m = D @ b, E @ b
+    y = D.column("y")
+    got = (y - np.exp(eta) * 2 + eta ** 2 / 3 - abs(eta) + np.sqrt(abs(eta)) + 1 / (1 + eta ** 2)
+           + np.log(np.exp(eta)) - (-eta) + 2 ** eta)
+    want = (df.loc[E.index, "y"].to_numpy() - np.exp(eta_m) * 2 + eta_m ** 2 / 3 - np.abs(eta_m)
+            + np.sqrt(np.abs(eta_m)) + 1 / (1 + eta_m ** 2) + np.log(np.exp(eta_m)) + eta_m + 2 ** eta_m)
+    _same(_by_id(got, df, E), want)
+    # two products of the same design, a numpy scalar, a matrix column against a vector column
+    z = (D @ b[::-1]) * np.float64(0.5) + (D @ np.ones(D.p))
+    _same(_by_id(z, df, E), (E @ b[::-1]) * 0.5 + E @ np.ones(D.p))
+    M = (D @ np.column_stack([b, b[::-1]])) - eta
+    assert M.shape == (D.n, 2)
+    # log at zero and below, as R
+    z0 = D.column("x") * 0
+    assert np.all(np.isneginf(np.log(z0).to_numpy()))
+    assert np.all(np.isnan(np.log(z0 - 1).to_numpy()))
+
+
+def test_lazy_and_errors(con):
+    df, D, E = _setup(con, "y ~ f + x")
+    n = len(D._log)
+    c = (D @ np.ones(D.p)) * 2 + 1
+    s = repr(c)
+    assert "RemoteColumn" in s and c.sql.startswith("SELECT")
+    assert len(D._log) == n  # nothing was read
+    np.asarray(c)
+    assert len(D._log) == n + 1  # one query
+    with pytest.raises(TypeError):
+        c + np.ones(D.n)
+    with pytest.raises(TypeError):
+        c < 1
+    with pytest.raises(IndexError):
+        c[0]
+    with pytest.raises(ValueError):
+        D @ np.ones(D.p + 1)
+    with pytest.raises(ValueError):
+        D @ np.array([np.nan] * D.p)
+    with pytest.raises(ValueError):
+        XtX.quadratic_diagonal(D, np.eye(D.p + 1))
+    D2 = XtX.design_matrix("y ~ f + x", con, table="d")
+    with pytest.raises(ValueError):
+        c + D2 @ np.ones(D2.p)
+
+
+def test_compute_projection(con):
+    df, D, E = _setup(con, "y ~ f * x")
+    b = np.linspace(0, 1, D.p)
+    eta = (D @ b).compute()
+    both = eta * eta + (D @ np.ones(D.p))
+    assert "__xtx_f" in both.sql
+    _same(_by_id(both, df, E), (E @ b) ** 2 + E.sum(axis=1))
+
+
+def test_missing_values_and_filter(con):
+    df, D, E = _setup(con, "y ~ f * x", na=True)
+    assert D.n < len(df)
+    b = np.arange(D.p) / 7
+    c = D @ b
+    assert len(c.to_numpy()) == D.n
+    _same(_by_id(c, df, E), E @ b)
+    # a missing value of the data in a column read by the expression is NaN
+    d = D.column("x") / D.column("x")
+    assert np.all(d.to_numpy() == 1)
+
+
+def test_enum_and_text_levels(con):
+    d = _frame()
+    d["id"] = np.arange(len(d))
+    con.register("__t", d)
+    con.execute("CREATE TYPE lv AS ENUM ('a','b','c','d')")
+    con.execute("CREATE TABLE e AS SELECT * REPLACE (CAST(f AS lv) AS f) FROM __t")
+    D = XtX.design_matrix("y ~ f * x", con, table="e")
+    E = XtX.design_matrix("y ~ f * x", con.execute("SELECT * FROM e").df())
+    b = np.arange(D.p) / 5
+    _same(np.sort(np.asarray(D @ b)), np.sort(E @ b))
+
+
+# the statement R sends for D %*% b on `~ x + z` of a table `d` (the same description)
+R_MULT = ("SELECT CAST((s.__xtx_pNODE_1) AS DOUBLE) AS c1 FROM (SELECT s.*, CAST('0.10000000000000001' AS DOUBLE) + "
+          "(CAST(s.x AS DOUBLE)) * CAST('0.20000000000000001' AS DOUBLE) + (CAST(s.z AS DOUBLE)) * "
+          "CAST('0.29999999999999999' AS DOUBLE) AS __xtx_pNODE_1 FROM (SELECT * FROM d) AS s) AS s WHERE "
+          "(((CAST(s.x AS DOUBLE)) IS NOT NULL AND NOT isnan(CAST(s.x AS DOUBLE)))) AND "
+          "(((CAST(s.z AS DOUBLE)) IS NOT NULL AND NOT isnan(CAST(s.z AS DOUBLE))))")
+
+
+def test_statement_is_rs(con):
+    _load(con, _frame())
+    D = XtX.design_matrix("~ x + z", con, table="d")
+    sql = (D @ np.array([0.1, 0.2, 0.3])).sql
+    import re
+
+    node = re.search(r"__xtx_p([0-9a-f]{8})_1", sql).group(1)
+    assert sql == R_MULT.replace("NODE", node)
