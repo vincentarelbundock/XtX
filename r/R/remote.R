@@ -155,15 +155,30 @@ xtx_col_type <- function(x) {
 
 xtx_qi <- function(D, x) as.character(DBI::dbQuoteIdentifier(xtx_con(D), x))
 
-## Run a query (with the option xtx.remote_debug, print it).
+## Run a query (with the option xtx.remote_debug, print it; with the option
+## xtx.sql_log, record it).
 xtx_query <- function(D, sql) {
     if (isTRUE(getOption("xtx.remote_debug"))) message(sql)
+    xtx_log_sql(sql)
     DBI::dbGetQuery(xtx_con(D), sql)
 }
 
 xtx_execute <- function(D, sql) {
     if (isTRUE(getOption("xtx.remote_debug"))) message(sql)
+    xtx_log_sql(sql)
     DBI::dbExecute(xtx_con(D), sql)
+}
+
+## Internal option xtx.sql_log, for the golden corpus of the SQL the engine
+## sends (inst/remote-golden) and for tests: an environment (each statement is
+## appended to its character vector `sql`) or a file name (one statement per
+## line, appended). Unset by default, then this costs one getOption().
+xtx_log_sql <- function(sql) {
+    log <- getOption("xtx.sql_log")
+    if (is.null(log)) return(invisible())
+    if (is.environment(log)) log$sql <- c(log$sql, sql)
+    else cat(sql, "\n", file = log, sep = "", append = TRUE)
+    invisible()
 }
 
 ## Names of temporary tables, views and columns: a counter (8 hex digits,
