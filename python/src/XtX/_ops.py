@@ -62,6 +62,16 @@ def quad(D, V):
     return _core.contract_quad(D.n, D.p, D._core_terms(), V, float(QUAD_CAP), D._threads())
 
 
+def quad_sparse_rows(D):
+    """Is the row kernel better than the tables for diag(X V X')? (R's
+    xtx_quad_sparse_rows(): a wide design with few non-zeros per row.)"""
+    ok = D._cache.get("quad_sparse")
+    if ok is None:
+        ok = _core.contract_quad_sparse(D.n, D.p, D._core_terms())
+        D._cache["quad_sparse"] = ok
+    return ok
+
+
 def gsum(D, codes, G, w=None):
     """Sums of the columns of X by group (G x p), weighted by w."""
     mats = _core.gsum(D.n, D.p, D._core_terms(), [codes], [G], w, None, D._threads())

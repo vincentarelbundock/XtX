@@ -1169,6 +1169,24 @@ fail:
     return NULL;
 }
 
+/* contract_quad_sparse(n, p, terms): is the row kernel better than the
+   tables for diag(X V X')? The same predicate as R's xtx_quad_sparse_rows(). */
+static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p;
+    PyObject *terms;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) {
+	design_free(&D);
+	return NULL;
+    }
+    int r = xtx_core_quad_sparse_rows(&D.S);
+    design_free(&D);
+    return PyBool_FromLong(r);
+}
+
 /* contract_gsum(n, p, terms, M): the G x p sums of the design's columns
    within groups from the Q x G matrix M of gsum(). */
 static PyObject *py_contract_gsum(PyObject *self, PyObject *args)
@@ -1635,6 +1653,7 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
+    {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"dense_columns", py_dense_columns, METH_VARARGS, "Columns of the dense part."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group."},
     {"kron_mode", py_kron_mode, METH_VARARGS, "One mode of a Kronecker product."},

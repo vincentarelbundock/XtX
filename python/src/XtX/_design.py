@@ -562,6 +562,10 @@ def _frame_dtypes(m: Any) -> list[np.dtype] | None:
     return None
 
 
+def _is_symmetric(V: np.ndarray) -> bool:
+    return bool(np.array_equal(V, V.T))
+
+
 def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     """diag(X V X'), the quadratic form of each row: ``((X @ V) * X).sum(1)``.
 
@@ -579,7 +583,10 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
         raise ValueError("`V` must be finite.")
     if x._scale is not None:
         return x._scale**2 * quadratic_diagonal(x._unscaled(), V)
-    if x.structured:
+    # R's rule (xtx_quad in primitives.R): the tables, unless the design is
+    # wide and sparse and V symmetric (the row kernel is then faster, and
+    # keeps the cancellation of a non-symmetric V in the tables).
+    if x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V)):
         out = _ops.quad(x, V)
         if out is not None:
             return out
