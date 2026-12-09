@@ -3082,20 +3082,20 @@ X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-21">identical</span>(X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">model.matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
 D <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>            [,1]
- [1,]  1.4356981
- [2,] -0.5514380
- [3,]  0.2362816
- [4,]  0.2306341
- [5,]  1.3670344
- [6,]  0.3267933
- [7,]  1.2080347
- [8,]  0.1602879
- [9,]  1.7873232
-[10,] -4.8750594</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> ])
-<span class="calepin-syntax-scope-21">as.matrix</span>(D_new)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x f2 x:f2
-1           1  0.2178491  0    0
-2           1 -0.7757190  0    0
-3           1 -0.3818592  0    0
+ [1,] -1.6342308
+ [2,] -1.2279812
+ [3,]  3.5121075
+ [4,]  2.3967236
+ [5,] -1.2599954
+ [6,] -0.8301607
+ [7,] -4.0718639
+ [8,] -0.4830754
+ [9,]  0.2048056
+[10,]  2.2087274</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> ])
+<span class="calepin-syntax-scope-21">as.matrix</span>(D_new)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)         x f2 x:f2
+1           1 -1.317115  0    0
+2           1 -1.113991  0    0
+3           1  1.256054  0    0
 attr(,"assign")
 [1] 0 1 2 3
 attr(,"contrasts")
