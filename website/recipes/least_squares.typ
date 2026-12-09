@@ -18,7 +18,7 @@ options(width = 200)
 
 Least squares coefficients need only $X^top X$ and $X^top y$, and `XtX` computes both from the factor codes and the numeric variables, without forming the dense matrix. These recipes fit a linear model by QR and by the normal equations, with missing values, with weights and on a database, then compare a complete least squares fit, `lmXtX()`, with other fast implementations.
 
-The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against `lm()`, or against NumPy on the dense matrix in Python. The database section is R only.
+The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). Each recipe checks its result against `lm()`, or against NumPy on the dense matrix in Python.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -140,8 +140,10 @@ np.allclose(b, np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=No
 
 = On a database
 
-In R, a design on a DuckDB table computes $X^top X$ and $X^top y$ in the database: the data stay there, and only the two small products come back. The remote examples need the DBI and duckdb packages.
+A design on a DuckDB table computes $X^top X$ and $X^top y$ in the database: the data stay there, and only the two small products come back. The remote examples need the DBI and duckdb packages in R, and duckdb in Python. In Python, `D.T @ "y"` takes the name of a column of the table, as `crossprod(D, "y")` does in R.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
 set.seed(1)
@@ -154,10 +156,36 @@ D <- design_matrix(y ~ x + f, con, table = "d")
 b <- drop(solve(crossprod(D), crossprod(D, "y")))
 all.equal(b, coef(lm(y ~ x + f, db)), check.attributes = FALSE)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import duckdb
+con = duckdb.connect()
+rng = np.random.default_rng(1)
+m = 10000
+db = pd.DataFrame({"x": rng.normal(size=m), "f": rng.choice(["a", "b", "c"], m)})
+db["y"] = db["x"] + (db["f"] == "b") + rng.normal(size=m)
+_ = con.register("db", db)
+_ = con.execute("CREATE TABLE d AS SELECT * FROM db")
+
+D = XtX.design_matrix("y ~ x + f", con, table="d")
+b = np.linalg.solve(D.crossprod(), D.T @ "y")
+X = np.asarray(XtX.design_matrix("y ~ x + f", db))
+np.allclose(b, np.linalg.lstsq(X, db["y"].to_numpy(), rcond=None)[0])
+```
+  ]
+]
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
 DBI::dbDisconnect(con)
+```
+]
+
+#calepin.chunk(echo: false, results: "hide")[
+```python
+con.close()
 ```
 ]
 
