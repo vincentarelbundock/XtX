@@ -1,10 +1,7 @@
 library(xtx.fit)
-# Every fitter at its package defaults: the options that setup.R sets for
-# XtX (its na.omit-copy shortcut off, deduplication off) back to theirs
-# (setup.R sets them for the matrix operations, to build the model frame
-# exactly as model.matrix() does; here that copy would be a cost that
-# lm_xtx() and glm_xtx() do not pay in use, as fixest does not).
-options(xtx.skip_na_copy = NULL, xtx.dedup = NULL)
+# Every fitter at its package defaults: deduplication, which setup.R turns
+# off for the matrix operations, back to XtX's default.
+options(xtx.dedup = NULL)
 # glm_xtx() against glm() and other GLM fitters, a logistic regression from
 # the formula and the data (building the matrix inside the timed call when
 # the fitter takes one), for three models: the model with factors of the

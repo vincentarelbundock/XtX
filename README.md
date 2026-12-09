@@ -11,11 +11,32 @@ The R and Python packages share the same C kernels (`c/`). Documentation, benchm
 remotes::install_github("vincentarelbundock/XtX/r")
 ```
 
-- `design_matrix()` builds a design from a formula and a data frame, from a fitted model (with the model's own coding, for new data), from a prepared plan, or from a DuckDB table or Parquet files.
-- Base R methods work on a design without forming the dense matrix: `%*%`, `crossprod()`, `colSums()` and the other column and row summaries, `qr()`, subsetting with `[`, arithmetic, `with()` and `within()`.
-- `quadratic_diagonal()`, `design_statistic()` (sums and means, by group), `design_moments()`, `design_groups()` and `design_finite()` cover the rest.
-- `as.matrix()` returns the dense matrix and `as(D, "CsparseMatrix")` a sparse one, built column by column.
-- `options(xtx.threads = )` sets the number of threads.
+```r
+library(XtX)
+
+dat <- transform(mtcars, cyl = factor(cyl), gear = factor(gear))
+D <- design_matrix(~ cyl * hp + gear, dat)
+
+# Base R methods work without forming the dense matrix
+crossprod(D)                     # X'X
+colSums(D)
+D[dat$am == 1, ]                 # a subset is still a design
+
+# The dense matrix is identical to model.matrix()
+identical(as.matrix(D), model.matrix(~ cyl * hp + gear, dat))
+
+# Predictions on new data, with the model's own coding, and their standard errors
+mod <- lm(mpg ~ cyl * hp + gear, dat)
+X <- design_matrix(mod, newdata = head(dat))
+X %*% coef(mod)
+sqrt(quadratic_diagonal(X, vcov(mod)))
+
+# Column means by group
+design_statistic(D, "mean", by = dat$am)
+
+# Number of threads
+options(xtx.threads = 4)
+```
 
 ## Python
 
@@ -23,9 +44,40 @@ remotes::install_github("vincentarelbundock/XtX/r")
 pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 ```
 
-- `XtX.design_matrix()` builds a design from a formulaic formula and a pandas or polars data frame; `D.with_data()` applies it to new data.
-- `D @ B`, `D.T @ Y`, `D.crossprod()`, `D.sum()` and `D.mean()` work without forming the dense matrix, as do `XtX.quadratic_diagonal()`, `XtX.design_statistic()`, `XtX.design_moments()` and `XtX.design_finite()`.
-- `np.asarray(D)` returns the dense matrix, and `D.to_formulaic()` formulaic's `ModelMatrix` (pandas, polars, NumPy or SciPy sparse).
-- `XtX.threads()` sets the number of threads.
+```python
+import numpy as np
+import pandas as pd
+import XtX
+
+df = pd.DataFrame({
+    "y": np.random.normal(size=1000),
+    "x": np.random.normal(size=1000),
+    "f": np.random.choice(["a", "b", "c"], size=1000),
+    "g": np.random.choice(["u", "v"], size=1000),
+})
+D = XtX.design_matrix("x * f + g", df)
+
+# Products and sums without forming the dense matrix
+y = df["y"].to_numpy()
+XtX_ = D.crossprod()             # X'X
+beta = np.linalg.solve(XtX_, D.T @ y)
+D.mean()
+
+# The dense matrix, identical to formulaic's model_matrix()
+X = np.asarray(D)
+
+# Predictions on new data, with the same coding, and their standard errors
+sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)
+V = sigma2 * np.linalg.inv(XtX_)
+D_new = D.with_data(df.head())
+D_new @ beta
+np.sqrt(XtX.quadratic_diagonal(D_new, V))
+
+# Column sums by group
+XtX.design_statistic(D, "sum", by=df["g"])
+
+# Number of threads
+XtX.threads(4)
+```
 
 Subsets, arithmetic on designs, `qr()`, fitted models, columns, groupings and out-of-core data are R only. See [`python/README.md`](python/README.md).

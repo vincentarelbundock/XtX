@@ -49,19 +49,22 @@ fold = true
 title = "Recipes"
 
   [[sidebar.section.item]]
-  target = "recipes/algebra.typ"
+  target = "recipes/least_squares.typ"
 
   [[sidebar.section.item]]
   target = "recipes/prediction.typ"
 
   [[sidebar.section.item]]
-  target = "recipes/package-developers.typ"
-
-  [[sidebar.section.item]]
-  target = "recipes/leverage.typ"
-
-  [[sidebar.section.item]]
   target = "recipes/standard_errors.typ"
+
+  [[sidebar.section.item]]
+  target = "recipes/m_estimation.typ"
+
+  [[sidebar.section.item]]
+  target = "recipes/demeaning.typ"
+
+  [[sidebar.section.item]]
+  target = "recipes/algebra.typ"
 
 [[sidebar.section]]
 title = "Reference: R"

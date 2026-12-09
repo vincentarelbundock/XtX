@@ -1,5 +1,5 @@
 Python 3.14.6
-cores: 16
+cores: 32
 BLAS: scipy-openblas 0.3.34.237.2 (one thread)
-numpy 2.5.5, scipy 1.18.1, pandas 3.1.2, formulaic 1.2.2, XtX 0.0.1
+numpy 2.5.5, pandas 3.1.2, formulaic 1.2.2, XtX 0.0.1
 run: 2026-12-09

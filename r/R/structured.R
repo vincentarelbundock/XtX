@@ -30,12 +30,13 @@ xtx_struct_ok <- function(d) {
 
 ## The one-time work of the structured kernels on a new design: the scan of
 ## its variables (xtx_struct_ok()) and the term layout (xtx_struct_info()),
-## both cached. design_matrix() runs it when it builds a design, so that the
-## design's first operation costs what later ones do, and the cost of the
-## scan is part of building the design rather than of whatever operation
-## happens to come first. (Designs derived from another, by design_replace()
-## or row subsetting, still scan lazily: they reuse the scans of the
-## variables they share.)
+## both cached. design_matrix() runs it when it builds a design of at least
+## xtx_prepare_rows rows (xtx_kernel_prepare_built()), so that the design's
+## first operation costs what later ones do, and the cost of the scan is
+## part of building the design rather than of whatever operation happens to
+## come first; a smaller design scans at its first structured operation.
+## (Designs derived from another, by design_replace() or row subsetting,
+## still scan lazily: they reuse the scans of the variables they share.)
 xtx_kernel_prepare <- function(d) {
     if (xtx_struct_ok(d)) xtx_struct_info(d)
     invisible(d)

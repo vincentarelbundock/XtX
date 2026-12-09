@@ -1,8 +1,7 @@
 # One step at a time, as the base R chart: building the matrix from the
 # formula and the data frame, then each operation on the prebuilt matrices
-# (formulaic's dense matrix X, with NumPy; its sparse matrix Xs, with SciPy;
-# the design D), for the model with factors and a numeric model with 118
-# variables (no sparse matrix: it has no zeros). Returns one row per
+# (formulaic's dense matrix X, with NumPy, and the design D), for the model
+# with factors and a numeric model with 27 variables. Returns one row per
 # operation and package: the median time in milliseconds (for XtX, the first
 # call on a fresh design, except for building the matrix) and the repeated
 # time of xtx.
@@ -16,16 +15,12 @@ Dn = XtX.design_matrix(fn, num)
 rows = []
 
 
-def bench(model, operation, dense, sparse, design, first=None, make=None, check=True):
-    """dense, sparse (None for the numeric model) and design: functions of
-    no argument; first: the XtX operation as a function of a design."""
+def bench(model, operation, dense, design, first=None, make=None, check=True):
+    """dense and design: functions of no argument; first: the XtX operation
+    as a function of a design."""
     if check:
         close(design(), dense())
-        if sparse is not None:
-            close(sparse(), dense())
     out = [("NumPy, dense matrix", median_time(dense), None)]
-    if sparse is not None:
-        out.append(("SciPy, sparse matrix", median_time(sparse), None))
     if first is None:
         out.append(("XtX, design matrix", median_time(design), None))
     else:
@@ -36,9 +31,9 @@ def bench(model, operation, dense, sparse, design, first=None, make=None, check=
                      "repeated_ms": None if rep is None else round(rep * 1000, 3 - int(np.floor(np.log10(rep * 1000))))})
 
 
-for model, f, data, Xd, Xsp, D in [
-    ("Numeric and factors", fo, big, X, Xs, DX),
-    ("Numeric only", fn, num, Xn, None, Dn),
+for model, f, data, Xd, D in [
+    ("Numeric and factors", fo, big, X, DX),
+    ("Numeric only", fn, num, Xn, Dn),
 ]:
     make = lambda f=f, data=data: XtX.design_matrix(f, data)
     k = Xd.shape[1]
@@ -47,27 +42,23 @@ for model, f, data, Xd, Xsp, D in [
     g = big.cl.to_numpy()
     V = rng.normal(size=(k, k))
     V = V.T @ V / k
-    sp = Xsp is not None
     bench(model, "build",
          lambda: model_matrix(f, data),
-         (lambda: model_matrix(f, data, output="sparse")) if sp else None,
          lambda: XtX.design_matrix(f, data), check=False)
-    bench(model, "X @ b", lambda: Xd @ b, (lambda: Xsp @ b) if sp else None, lambda: D @ b,
+    bench(model, "X @ b", lambda: Xd @ b, lambda: D @ b,
          first=lambda D: D @ b, make=make)
-    bench(model, "X.T @ w", lambda: Xd.T @ w, (lambda: Xsp.T @ w) if sp else None, lambda: D.T @ w,
+    bench(model, "X.T @ w", lambda: Xd.T @ w, lambda: D.T @ w,
          first=lambda D: D.T @ w, make=make)
-    bench(model, "mean", lambda: Xd.mean(axis=0), (lambda: Xsp.mean(axis=0)) if sp else None, lambda: D.mean(),
+    bench(model, "mean", lambda: Xd.mean(axis=0), lambda: D.mean(),
          first=lambda D: D.mean(), make=make)
-    bench(model, "X.T @ X", lambda: Xd.T @ Xd, (lambda: (Xsp.T @ Xsp).toarray()) if sp else None,
+    bench(model, "X.T @ X", lambda: Xd.T @ Xd,
          lambda: D.crossprod(), first=lambda D: D.crossprod(), make=make)
     bench(model, "grouped sum",
          lambda: pd.DataFrame(w[:, None] * Xd).groupby(g).sum(),
-         (lambda: indicator(g).T @ Xsp.multiply(w[:, None])) if sp else None,
          lambda: XtX.design_statistic(D, "sum", by=g, w=w),
          first=lambda D: XtX.design_statistic(D, "sum", by=g, w=w), make=make)
     bench(model, "quadratic",
          lambda: ((Xd @ V) * Xd).sum(axis=1),
-         (lambda: np.asarray(Xsp.multiply(Xsp @ V).sum(axis=1)).ravel()) if sp else None,
          lambda: XtX.quadratic_diagonal(D, V),
          first=lambda D: XtX.quadratic_diagonal(D, V), make=make)
 

@@ -178,7 +178,9 @@ def test_non_finite_values_take_the_dense_path(data):
         G = X.T @ X
         assert np.array_equal(D.crossprod(), G, equal_nan=True)
         b = np.ones(D.p)
-        assert np.array_equal(D @ b, X @ b, equal_nan=True)
+        # the row kernel sums in column order, BLAS in blocks: same
+        # non-finite pattern, values equal up to rounding
+        assert np.allclose(D @ b, X @ b, equal_nan=True, rtol=1e-12)
 
 
 def test_design_finite(data):

@@ -53,7 +53,6 @@ import platform
 import formulaic
 import numpy as np
 import pandas as pd
-import scipy
 
 import XtX
 
@@ -62,7 +61,7 @@ blas = np.show_config(mode="dicts")["Build Dependencies"]["blas"]
     f"Python {platform.python_version()}",
     f"cores: {os.cpu_count()}",
     f"BLAS: {blas.get('name')} {blas.get('version', '')} (one thread)",
-    f"numpy {np.__version__}, scipy {scipy.__version__}, pandas {pd.__version__}, "
+    f"numpy {np.__version__}, pandas {pd.__version__}, "
     f"formulaic {formulaic.__version__}, XtX {XtX.__version__}",
     f"run: {datetime.date.today()}" + (" (quick: BENCH_SIZE=quick)" if size == "quick" else ""),
 ]) + "\n")
