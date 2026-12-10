@@ -255,3 +255,22 @@ xtx_remote_wmeans <- function(x, by, w) {
     cs <- xtx_sql_colsums(xtx_remote_unscaled(x), gc$sql, x$scale, FALSE, group_totals = xtx_column_arith(w))
     cs$sums / cs$totals[, 1L]
 }
+
+## rowsum(): base R's grouped column sums, for a design. A thin wrapper of
+## design_statistic(x, "sum", by = group), whose groups come sorted, as
+## rowsum()'s default `reorder = TRUE` has them.
+xtx_rowsum <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
+    xtx_no_extra_args("rowsum", ...)
+    if (!isTRUE(reorder))
+        stop("Only `reorder = TRUE` is supported for design matrices (groups are sorted).", call. = FALSE)
+    if (!isFALSE(na.rm)) stop("`na.rm = TRUE` is not supported for design matrices.", call. = FALSE)
+    design_statistic(x, "sum", by = group)
+}
+
+#' @rdname design_methods
+#' @export
+rowsum.xtx_matrix <- xtx_rowsum
+
+#' @rdname design_methods
+#' @export
+rowsum.xtx_remote <- xtx_rowsum

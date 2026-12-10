@@ -519,3 +519,10 @@ xtx_print_columns <- function(cn) {
     more <- if (length(cn) > 8L) sprintf(" ... (%d more)", length(cn) - 8L) else ""
     cat("columns:", paste(shown, collapse = ", "), more, "\n")
 }
+
+## as.ts(): a dense time series, so that ar() (prewhitened HAC estimators:
+## sandwich::NeweyWest(), kernHAC()) works on a design; ts() would treat the
+## design, a list, as its columns.
+#' @rdname design_methods
+#' @export
+as.ts.xtx_matrix <- function(x, ...) stats::as.ts(as.matrix(x), ...)

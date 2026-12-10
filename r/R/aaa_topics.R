@@ -25,6 +25,13 @@
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
 #'   groups of rows, or weighted, are [design_statistic()]; the diagonal of
 #'   `X V X'` is [quadratic_diagonal()].
+#' * `rowsum(x, group)`: the column sums within groups, as [base::rowsum()]
+#'   on the dense matrix: `design_statistic(x, "sum", by = group)`, so
+#'   `group` can also be a grouping made by [design_groups()] or, remotely,
+#'   a column name. Groups are sorted (`reorder = TRUE` only) and may not be
+#'   missing; no `na.rm`.
+#' * `as.ts(x)`: the dense matrix as a time series (in memory), for
+#'   functions that call [ar()], such as prewhitened HAC estimators.
 #'
 #' The results agree with the same computation on the dense matrix up to
 #' floating point rounding (the order of the sums differs), with `NA` and
@@ -345,6 +352,8 @@
 #' @param na.rm Only the default, except for the `Summary` methods and
 #'   `mean()` of a column: drop `NA` and `NaN` values, as base R.
 #' @param dims Only the default.
+#' @param group For `rowsum()`, the groups, as `by` in [design_statistic()].
+#' @param reorder For `rowsum()`, only `TRUE` is supported.
 #' @param i Rows to keep. Not supported for a remote column (remote rows
 #'   have no order).
 #' @param j Columns to extract; for a column with several, indices of its

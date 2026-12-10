@@ -70,8 +70,8 @@ for (J in list(D, w * D1 - D, dense)) {
 }
 expect_identical(dim(design_statistic(D0, "mean", by = integer())), c(0L, ncol(D0)))
 
-## rowsum() on a design is no longer supported (design_statistic())
-expect_error(rowsum(D, d$g))
+## rowsum() on a design: design_statistic(D, "sum", by = group)
+expect_equal(rowsum(D, d$g), design_statistic(D, "sum", by = d$g))
 
 # ---- the bound of the structured grouped sums (xtx_colsums_struct_ok()):
 # relative to the G x p output, so that a grouping with millions of levels

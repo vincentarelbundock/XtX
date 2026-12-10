@@ -152,3 +152,25 @@ tt_t <- terms(design_matrix(fit_t, newdata = d_t[1:3, ]))
 expect_inherits(tt_t, "terms")
 expect_equal(attr(tt_t, "predvars"), attr(delete.response(terms(fit_t)), "predvars"))
 expect_equal(attr(terms(design_matrix(y ~ x, d_t)), "term.labels"), "x")
+
+## rowsum(): design_statistic(x, "sum", by = group), as base R's rowsum() on
+## the dense matrix; as.ts(): the dense matrix as a time series (ar())
+D <- design_matrix(fo, d)
+X <- as.matrix(D)
+expect_equal(rowsum(D, d$firm), rowsum(X, d$firm))
+expect_equal(rowsum(d$w * D, d$f), rowsum(d$w * X, d$f))
+expect_equal(rowsum(D, design_groups(D, d["firm"])), design_statistic(D, "sum", by = design_groups(D, d["firm"])))
+expect_error(rowsum(D, d$firm, reorder = FALSE), "reorder")
+expect_error(rowsum(D, d$firm, na.rm = TRUE), "na.rm")
+expect_error(rowsum(D, d$firm, foo = 1), "foo")
+expect_equal(as.ts(D), as.ts(X))
+expect_equal(ar(as.ts(D[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar,
+             ar(as.ts(X[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar)
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    DBI::dbWriteTable(con, "d", d)
+    R <- design_matrix(fo, con, table = "d")
+    expect_equal(rowsum(R, "firm"), rowsum(X, d$firm), check.attributes = FALSE)
+    expect_equal(dimnames(rowsum(R, "firm")), dimnames(rowsum(X, d$firm)))
+    DBI::dbDisconnect(con)
+}
