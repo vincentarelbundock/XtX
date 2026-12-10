@@ -19,6 +19,7 @@
 \alias{crossprod.xtx_matrix}
 \alias{t.xtx_matrix}
 \alias{t.xtx_remote}
+\alias{tcrossprod.xtx_matrix}
 \alias{crossprod,sparseMatrix,xtx_matrix-method}
 \alias{as.vector.xtx_column}
 \alias{as.matrix.xtx_column}
@@ -68,6 +69,8 @@
 \method{t}{xtx_matrix}(x)
 
 \method{t}{xtx_remote}(x)
+
+\method{tcrossprod}{xtx_matrix}(x, y = NULL, ...)
 
 \S4method{crossprod}{sparseMatrix,xtx_matrix}(x, y = NULL, ...)
 
@@ -262,6 +265,8 @@ forming the dense matrix \code{X}.
 \itemize{
 \item \code{x \%*\% beta}: \code{X \%*\% beta}, an \code{nrow(x)} by \code{ncol(beta)} matrix.
 \item \code{crossprod(x, w)}: \code{t(X) \%*\% w}, an \code{ncol(x)} by \code{ncol(w)} matrix.
+\item \code{M \%*\% x}: \code{M \%*\% X}, a \code{nrow(M)} by \code{ncol(x)} matrix, computed as
+\code{crossprod(t(M), x)} (in memory only; a vector \code{M} is one row).
 \item \code{crossprod(w, x)}: \code{t(w) \%*\% X}, as for a Jacobian pulled back through
 a contrast matrix. \code{w} can be a sparse matrix of the Matrix package
 (rows of the design that feed several results, with weights): the
@@ -289,12 +294,20 @@ vector, matrix or design; remotely, column names), and \code{M \%*\% t(x)}
 is \code{t(x \%*\% t(M))} (in memory only). \code{t(t(x))} is \code{x};
 \code{as.matrix(t(x))} forms the dense transpose. \code{x \%*\% t(x)}, an \code{n} by
 \code{n} matrix, is an error.
+\item \code{tcrossprod(x, y)} is \code{x \%*\% t(y)}, so the products above:
+\code{tcrossprod(x, M)} is \code{x \%*\% t(M)} (remotely, a column),
+\code{tcrossprod(M, x)} is \code{M \%*\% t(x)} (in memory only),
+\code{tcrossprod(t(x), M)} is \code{crossprod(x, t(M))} and \code{tcrossprod(t(x))}
+is \code{crossprod(x)}. A vector first is a row, a vector second a column,
+as in base R. \code{tcrossprod(x)} and \code{tcrossprod(x, x)}, \code{n} by \code{n}
+matrices, are errors.
 }
 
 The results agree with the same computation on the dense matrix up to
 floating point rounding (the order of the sums differs), with \code{NA} and
-\code{NaN} in the same places. Only \code{design \%*\% beta}, \code{crossprod(design, w)}
-and \code{crossprod(design, design)} are supported, with a design first.
+\code{NaN} in the same places. Only \code{design \%*\% beta}, \code{M \%*\% design},
+\code{crossprod(design, w)}, \code{crossprod(w, design)} and
+\code{crossprod(design, design)} are supported.
 \code{beta} must be finite: the kernels skip structural zeros, so \code{0 * Inf}
 terms that the dense product would turn into \code{NaN} are not computed.
 Designs that the kernels cannot handle (non-formula objects, terms with

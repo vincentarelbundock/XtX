@@ -672,8 +672,7 @@ as.data.frame.xtx_remote_table <- function(x, ...) {
 
 #' @export
 `%*%.xtx_remote` <- function(x, y) {
-    if (!inherits(x, "xtx_remote"))
-        stop("Only `design %*% beta` is supported, with the design first.", call. = FALSE)
+    if (!inherits(x, "xtx_remote")) return(xtx_left_mult(x, y))
     ## a remote column (design_column), as a vector in memory
     k <- if (is.matrix(y)) ncol(y) else 1L
     lab <- if (k == 1L) ".fitted" else colnames(y)

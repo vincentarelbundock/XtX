@@ -206,3 +206,43 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_error(M %*% t(R), "remote")
     DBI::dbDisconnect(con)
 }
+
+## ---- M %*% design: crossprod(t(M), design) ----
+set.seed(11)
+d_m <- data.frame(y = rnorm(40), x = rnorm(40), f = gl(4, 10))
+D_m <- design_matrix(y ~ x * f, d_m)
+X_m <- model.matrix(y ~ x * f, d_m)
+M_m <- matrix(rnorm(3 * 40), 3)
+expect_equal(M_m %*% D_m, M_m %*% X_m, check.attributes = FALSE)
+expect_equal(d_m$x %*% D_m, d_m$x %*% X_m, check.attributes = FALSE)
+expect_equal(M_m %*% (d_m$x * D_m), M_m %*% (d_m$x * X_m), check.attributes = FALSE)
+expect_equal(M_m %*% D_m[, c(1, 3)], M_m %*% X_m[, c(1, 3)], check.attributes = FALSE)
+expect_equal(t(D_m) %*% diag(40) %*% D_m, crossprod(X_m), check.attributes = FALSE)
+expect_error(matrix(1, 2, 39) %*% D_m, "non-conformable")
+expect_error("a" %*% D_m, "numeric")
+
+## ---- tcrossprod(x, y) = x %*% t(y) ----
+B_m <- matrix(rnorm(2 * ncol(X_m)), 2)
+expect_equal(tcrossprod(D_m, B_m), tcrossprod(X_m, B_m), check.attributes = FALSE)
+expect_equal(tcrossprod(B_m, D_m), tcrossprod(B_m, X_m), check.attributes = FALSE)
+expect_equal(tcrossprod(seq_len(ncol(X_m)), D_m), tcrossprod(seq_len(ncol(X_m)), X_m), check.attributes = FALSE)
+expect_equal(tcrossprod(t(D_m), M_m), tcrossprod(t(X_m), M_m), check.attributes = FALSE)
+expect_equal(tcrossprod(M_m, t(D_m)), tcrossprod(M_m, t(X_m)), check.attributes = FALSE)
+expect_equal(tcrossprod(t(D_m)), crossprod(X_m), check.attributes = FALSE)
+expect_equal(tcrossprod(d_m$x * D_m, B_m), tcrossprod(d_m$x * X_m, B_m), check.attributes = FALSE)
+expect_equal(tcrossprod(B_m[, c(1, 3)], D_m[, c(1, 3)]), tcrossprod(B_m[, c(1, 3)], X_m[, c(1, 3)]), check.attributes = FALSE)
+expect_error(tcrossprod(D_m), "n x n")
+expect_error(tcrossprod(D_m, D_m), "n x n")
+expect_error(tcrossprod(D_m, seq_len(ncol(X_m))), "rows")
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con_m <- test_con()
+    DBI::dbWriteTable(con_m, "d_m", d_m)
+    R_m <- design_matrix(y ~ x * f, con_m, table = "d_m")
+    expect_error(M_m %*% R_m, "no order")
+    expect_error(M_m %*% R_m[, 1:2], "no order")
+    expect_equal(sort(as.vector(tcrossprod(R_m, B_m[1, , drop = FALSE]))),
+                 sort(drop(tcrossprod(X_m, B_m[1, , drop = FALSE]))), check.attributes = FALSE)
+    expect_equal(tcrossprod(t(R_m), "x"), crossprod(X_m, d_m$x), check.attributes = FALSE)
+    expect_error(tcrossprod(B_m, R_m), "remote")
+    test_con_done(con_m)
+}

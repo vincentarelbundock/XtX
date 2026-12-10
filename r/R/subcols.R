@@ -164,8 +164,7 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 
 #' @export
 `%*%.xtx_sub` <- function(x, y) {
-    if (!xtx_is_sub(x))
-        stop("Only `design %*% beta` is supported, with the design first.", call. = FALSE)
+    if (!xtx_is_sub(x)) return(xtx_left_mult(x, y))
     if (inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column")))
         stop("Only `design %*% beta` is supported, with `beta` numeric.", call. = FALSE)
     out <- xtx_sub_mult(x, y)

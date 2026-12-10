@@ -11,6 +11,8 @@
 #' @section Products and sums:
 #' * `x %*% beta`: `X %*% beta`, an `nrow(x)` by `ncol(beta)` matrix.
 #' * `crossprod(x, w)`: `t(X) %*% w`, an `ncol(x)` by `ncol(w)` matrix.
+#' * `M %*% x`: `M %*% X`, a `nrow(M)` by `ncol(x)` matrix, computed as
+#'   `crossprod(t(M), x)` (in memory only; a vector `M` is one row).
 #' * `crossprod(w, x)`: `t(w) %*% X`, as for a Jacobian pulled back through
 #'   a contrast matrix. `w` can be a sparse matrix of the Matrix package
 #'   (rows of the design that feed several results, with weights): the
@@ -38,11 +40,19 @@
 #'   is `t(x %*% t(M))` (in memory only). `t(t(x))` is `x`;
 #'   `as.matrix(t(x))` forms the dense transpose. `x %*% t(x)`, an `n` by
 #'   `n` matrix, is an error.
+#' * `tcrossprod(x, y)` is `x %*% t(y)`, so the products above:
+#'   `tcrossprod(x, M)` is `x %*% t(M)` (remotely, a column),
+#'   `tcrossprod(M, x)` is `M %*% t(x)` (in memory only),
+#'   `tcrossprod(t(x), M)` is `crossprod(x, t(M))` and `tcrossprod(t(x))`
+#'   is `crossprod(x)`. A vector first is a row, a vector second a column,
+#'   as in base R. `tcrossprod(x)` and `tcrossprod(x, x)`, `n` by `n`
+#'   matrices, are errors.
 #'
 #' The results agree with the same computation on the dense matrix up to
 #' floating point rounding (the order of the sums differs), with `NA` and
-#' `NaN` in the same places. Only `design %*% beta`, `crossprod(design, w)`
-#' and `crossprod(design, design)` are supported, with a design first.
+#' `NaN` in the same places. Only `design %*% beta`, `M %*% design`,
+#' `crossprod(design, w)`, `crossprod(w, design)` and
+#' `crossprod(design, design)` are supported.
 #' `beta` must be finite: the kernels skip structural zeros, so `0 * Inf`
 #' terms that the dense product would turn into `NaN` are not computed.
 #' Designs that the kernels cannot handle (non-formula objects, terms with

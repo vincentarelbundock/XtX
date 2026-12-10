@@ -744,9 +744,23 @@ xtx_row_cost <- function(J) {
 #' @rdname design_methods
 #' @export
 `%*%.xtx_matrix` <- function(x, y) {
-    if (!inherits(x, "xtx_matrix"))
-        stop("Only `design %*% beta` is supported, with the design first.", call. = FALSE)
+    if (!inherits(x, "xtx_matrix")) return(xtx_left_mult(x, y))
     xtx_mult(x, y)
+}
+
+## M %*% x for a design x (in memory) and a numeric matrix M with one column
+## per row of x (a vector is a row): a K x p matrix, t(crossprod(x, t(M))),
+## computed as crossprod(t(M), x).
+xtx_left_mult <- function(M, x) {
+    if (xtx_is_remote(x))
+        stop("`M %*% design` is not supported for a remote design: its rows have no order to match the columns of `M`.",
+             call. = FALSE)
+    if (!is.numeric(M) || inherits(M, c("xtx_matrix", "xtx_sub", "xtx_column")))
+        stop("Only `design %*% beta` and `M %*% design` are supported, with `beta` and `M` numeric.",
+             call. = FALSE)
+    W <- if (is.matrix(M)) t(M) else matrix(M, ncol = 1L)
+    if (nrow(W) != nrow(x)) stop("non-conformable arguments", call. = FALSE)
+    crossprod(W, x)
 }
 
 #' @rdname design_methods
@@ -822,6 +836,42 @@ print.xtx_t <- function(x, ...) {
 ## error)
 #' @export
 chooseOpsMethod.xtx_t <- function(x, y, mx, my, cl, reverse) TRUE
+
+## tcrossprod(x, y) is x %*% t(y), each case one of the products above:
+## tcrossprod(design, M) is design %*% t(M) (remotely, a column),
+## tcrossprod(M, design) is M %*% t(design), tcrossprod(t(design), M) is
+## crossprod(design, t(M)), tcrossprod(M, t(design)) is M %*% design and
+## tcrossprod(t(design)) is crossprod(design). A vector x is one row and a
+## vector y one column, as in base R. tcrossprod(design) and a product of two
+## designs would be n x n.
+#' @rdname design_methods
+#' @method tcrossprod xtx_matrix
+#' @export
+tcrossprod.xtx_matrix <- function(x, y = NULL, ...) {
+    is_design <- function(e) inherits(e, c("xtx_matrix", "xtx_remote", "xtx_sub"))
+    if (is.null(y)) {
+        if (inherits(x, "xtx_t")) return(crossprod(x$design))
+        stop("`tcrossprod(design)` would be an n x n matrix: `crossprod(design)` is t(X) %*% X.",
+             call. = FALSE)
+    }
+    if (is_design(x) && is_design(y))
+        stop("`tcrossprod(design, design)` would be an n x n matrix.", call. = FALSE)
+    if (is.numeric(x) && !is.matrix(x)) x <- matrix(x, nrow = 1L)
+    if (is.numeric(y) && !is.matrix(y)) y <- matrix(y, ncol = 1L)
+    x %*% t(y)
+}
+
+#' @method tcrossprod xtx_remote
+#' @export
+tcrossprod.xtx_remote <- tcrossprod.xtx_matrix
+
+#' @method tcrossprod xtx_sub
+#' @export
+tcrossprod.xtx_sub <- tcrossprod.xtx_matrix
+
+#' @method tcrossprod xtx_t
+#' @export
+tcrossprod.xtx_t <- tcrossprod.xtx_matrix
 
 #' @rdname design_methods
 #' @importClassesFrom Matrix sparseMatrix
