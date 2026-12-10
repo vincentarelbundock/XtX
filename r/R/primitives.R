@@ -947,6 +947,7 @@ xtx_c_sums <- function(...) {
 xtx_engine <- function(x) if (inherits(x, "xtx_remote")) "sql" else ""
 
 xtx_nrows <- function(x) {
+    x <- xtx_unsub(x)
     if (inherits(x, "xtx_remote")) return(x$cache$n %||% x$n)
     if (xtx_is_column(x)) return(xtx_nrows(unclass(x)$frame))
     NROW(x)
@@ -960,6 +961,7 @@ xtx_p_colnorms <- function(x) {
 ## ---- designs ----
 
 xtx_p_column <- function(x, sql) {
+    x <- xtx_unsub(x)
     if (is.null(sql)) return(NULL)
     if (inherits(x, "xtx_remote")) return(xtx_column(x, sql))
     sql
@@ -981,6 +983,7 @@ xtx_design_with <- function(x, cols, short = TRUE) {
 }
 
 xtx_p_scale <- function(x, s) {
+    if (xtx_is_sub(x)) return(xtx_sub(xtx_p_scale(xtx_sub_of(x), s), xtx_sub_cols(x)))
     if (is.null(s)) return(x)
     if (!xtx_is_column(s)) return(s * x)
     x <- xtx_design_with(x, s)
@@ -1000,12 +1003,13 @@ xtx_with_columns <- function(x, col, nm) {
 
 xtx_p_crossprod <- function(x, y = NULL) {
     if (is.null(y)) return(crossprod(x))
-    if (inherits(x, "xtx_remote") && !inherits(y, "xtx_remote") && !xtx_is_column(y))
+    if (xtx_is_remote(x) && !xtx_is_remote(y) && !xtx_is_column(y))
         stop("`y` must be a design or a column.", call. = FALSE)
     crossprod(x, y)
 }
 
 xtx_p_colsums <- function(x, group = NULL) {
+    if (xtx_is_sub(x)) return(xtx_sub_select(xtx_p_colsums(xtx_sub_of(x), group), xtx_sub_cols(x)))
     if (is.null(group)) return(colSums(x))
     ## (the groups of a vector as rowsum(): NA a group of its own, with its
     ## warning)
@@ -1070,6 +1074,7 @@ xtx_p_crosstab <- function(a, b, w = NULL) {
 ## scale included, is written now and rendered by each read that names the
 ## column; nothing is created in the database)
 xtx_p_mult <- function(x, B, select = FALSE) {
+    if (xtx_is_sub(x)) return(if (is.matrix(B) || xtx_is_remote(x)) xtx_sub_mult(x, B) else drop(xtx_sub_mult(x, B)))
     if (!inherits(x, "xtx_remote")) return(if (is.matrix(B)) x %*% B else drop(x %*% B))
     B <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
     checkmate::assert_matrix(B, mode = "numeric", nrows = x$p, any.missing = FALSE, .var.name = "beta")
@@ -1093,6 +1098,7 @@ xtx_p_mult <- function(x, B, select = FALSE) {
 ## the time of the grouped sums of ten numeric columns over 1e6 rows in
 ## DuckDB), and NaN at the rows where another variable is infinite.
 xtx_p_columns <- function(x, cols) {
+    if (xtx_is_sub(x)) return(xtx_p_columns(xtx_sub_of(x), xtx_sub_cols(x)[cols]))
     if (inherits(x, "xtx_remote")) {
         ## Build the selector directly, keeping order and repeated columns.
         B <- matrix(0, nrow = ncol(x), ncol = length(cols))
@@ -1132,6 +1138,7 @@ xtx_p_columns <- function(x, cols) {
 }
 
 xtx_p_quad <- function(x, V) {
+    if (xtx_is_sub(x)) return(quadratic_diagonal(x, V))
     if (!inherits(x, "xtx_remote")) {
         J <- as_jac(x)
         storage.mode(V) <- "double"
@@ -1234,6 +1241,7 @@ xtx_p_patterns <- function(x, z, w = NULL, compress = "auto", keys = NULL, fit =
 ## design with the columns added to its data (so that they can scale its
 ## rows).
 xtx_p_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, attrs = list()) {
+    x <- xtx_unsub(x)
     if (!inherits(x, "xtx_remote")) return(memory(as.data.frame(lapply(cols, function(v) as.vector(v)))))
     taken <- intersect(names(cols), names(x$src$types))
     if (length(taken)) stop(sprintf("The remote data already has a column `%s`.", taken[1L]), call. = FALSE)
@@ -1829,6 +1837,7 @@ xtx_p_materialize <- function(x, cols = NULL) {
 ## including entries that overflow, such as the product of two large numeric
 ## variables, and, for a combination of designs, scaled sums that overflow).
 finite_rows <- function(x) {
+    if (xtx_is_sub(x)) return(xtx_sub_finite_rows(x))
     ## a remote design: a logical column (every entry of the row finite)
     if (inherits(x, "xtx_remote")) {
         P <- xtx_p_columns(x, seq_len(ncol(x)))
@@ -1846,6 +1855,8 @@ finite_rows <- function(x) {
 ## A lower bound on the absolute value of the non-zero entries of x (0 when
 ## no bound is available: always for a remote design).
 xtx_p_min_nonzero <- function(x) {
+    ## (of the parent: a lower bound for its columns)
+    x <- xtx_unsub(x)
     if (inherits(x, "xtx_remote")) return(0)
     terms <- xtx_terms(x)
     out <- Inf
@@ -1872,6 +1883,7 @@ xtx_p_min_nonzero <- function(x) {
 ## remote column from column names, a DBI::SQL() expression or a remote
 ## column. Returns list(Y, vec (was y one column?), rows, cols (names)).
 xtx_p_y <- function(x, y) {
+    x <- xtx_unsub(x)
     if (!inherits(x, "xtx_remote")) return(xtx_qr_y(y, nrow(x)))
     D <- xtx_remote_unscaled(x)
     if (xtx_is_column(y)) return(list(Y = y, vec = xtx_ncols(y) == 1L, cols = NULL))
@@ -1891,6 +1903,7 @@ xtx_p_y <- function(x, y) {
 ## filter restricted: a new design, another row domain even when every row
 ## is kept (columns of x are carried over to it explicitly, xtx_c_on()).
 xtx_p_subset <- function(x, keep) {
+    if (xtx_is_sub(x)) return(xtx_sub(xtx_p_subset(xtx_sub_of(x), keep), xtx_sub_cols(x)))
     if (!inherits(x, "xtx_remote")) {
         if (xtx_is_column(keep)) stop("A remote column cannot select rows of a design in memory.", call. = FALSE)
         return(x[if (is.logical(keep) && !anyNA(keep)) keep else !is.na(keep) & keep, ])

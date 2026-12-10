@@ -74,11 +74,24 @@
 #' order: they are selected by a logical remote column or a `DBI::SQL()`
 #' predicate.
 #'
-#' `x[, j]` gives the columns `j` of the model matrix, as `as.matrix(x)[, j]`
-#' would, without forming the other columns: in memory a numeric matrix,
-#' for a remote design a column (see *Columns*). `j` can be positive or negative integers, a
-#' logical vector or column names. `x[i, j]` selects the rows, then the
-#' columns.
+#' `x[, j]` is a design: the columns `j` of `x`, in memory or remote, which
+#' every method above accepts. `as.matrix(x[, j])` is `as.matrix(x)[, j]`,
+#' formed without the other columns, and `as.vector(x[, "v"])` the values of
+#' one column. The other operations compute with `x`: results column by
+#' column (`crossprod()`, `colSums()`, [design_statistic()],
+#' [design_moments()]) are those of `x` at the columns `j`, and cost what
+#' they cost on `x`; products that mix columns (`%*%`, `rowSums()`,
+#' [quadratic_diagonal()]) take zeros for the other columns, and in memory a
+#' row where another column is not finite comes from its dense row, so
+#' that `NA`, `NaN` and `Inf` are where `as.matrix(x)[, j]` puts them. So
+#' the columns of a fit that are not aliased, `D[, !is.na(coef(fit))]`, stay
+#' a design. A subset is scaled (`w * x[, j]`) and combined with another
+#' subset of the same columns of a design with the same columns (`D1[, j] -
+#' D0[, j]`); `x[, j][i, ]`, `with()`, `within()`, `terms()`,
+#' [design_groups()] and `design_matrix(x[, j], newdata)` work with `x`.
+#' All the columns in order give `x` itself. `j` can be positive or
+#' negative integers (repeats allowed), a logical vector or column names.
+#' `x[i, j]` selects the rows, then the columns.
 #'
 #' @section Dense and sparse matrices:
 #' `as.matrix(x)` returns the dense matrix, identical bit for bit to
@@ -226,8 +239,8 @@
 #'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`
 #'   reads them with columns of the remote data (to join them back), and
 #'   `with(D, p, compute = "preds")` stores it in a table. `with(D, y)`
-#'   makes a column from a column of the remote data, and `D[, j]` from
-#'   columns of the design. Columns of one design
+#'   makes a column from a column of the remote data, and `D[, "v"] %*% 1`
+#'   from a column of the design. Columns of one design
 #'   combine, separate products included (`D %*% b1 + D %*% b2`): a
 #'   product is SQL that each query reading it computes over the rows of
 #'   the design, with the other columns of that query; reading a column
@@ -382,8 +395,8 @@
 #'   have no order).
 #' @param j Columns to extract; for a column with several, indices of its
 #'   columns.
-#' @param drop Ignored: `x[i, ]` is always a design, `x[, j]` always a
-#'   matrix (in memory) or a column (remotely), even for one column.
+#' @param drop Ignored: `x[i, ]` and `x[, j]` are always designs, even for
+#'   one row or column.
 #' @param tol For `qr()`, the tolerance for detecting aliased columns, as in
 #'   [qr()].
 #' @param qr A `"xtx_qr"` object, from `qr()` on a design.
@@ -420,8 +433,7 @@
 #' @return `%*%` and `crossprod()`: base R matrices. `colSums()` and
 #'   `colMeans()`: a vector with one value per column; `rowSums()` and
 #'   `rowMeans()`: one value per row (for a remote design, a column).
-#'   Arithmetic and `x[i, ]`: a design. `x[, j]`: a numeric matrix in memory,
-#'   a column remotely. `as(x, "CsparseMatrix")`: a `dgCMatrix` with the
+#'   Arithmetic, `x[i, ]` and `x[, j]`: a design. `as(x, "CsparseMatrix")`: a `dgCMatrix` with the
 #'   row and column names of `as.matrix(x)`.
 #'   `qr()`: An object of class `c("xtx_qr", "qr")`: a list with `design`
 #'   (`x`), `R` (the `p` by `p` upper triangular factor, columns in pivoted

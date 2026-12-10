@@ -1,0 +1,150 @@
+source("helpers.R")
+library(XtX)
+
+# Column subsets: D[, j] is a design, the columns j of D. Every operation
+# agrees with the same on the dense X[, j]: column by column results are
+# those of D at the columns j; products that mix columns take zeros for the
+# other columns, and rows where another column is not finite come from
+# their dense rows.
+same <- function(a, b) isTRUE(all.equal(a, b, check.attributes = FALSE))
+
+set.seed(5)
+n <- 80
+d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n) + 0.5, f = gl(4, 20),
+                g = factor(sample(letters[1:3], n, TRUE)), w = runif(n))
+D <- design_matrix(y ~ x * f + log(z) + g, d)
+X <- as.matrix(D)
+j <- c(1, 3, 5, 6, 9)
+Ds <- D[, j]
+Xs <- X[, j, drop = FALSE]
+b <- seq_len(5) / 7
+B <- matrix(seq_len(10) / 9, 5)
+V <- crossprod(matrix(seq_len(25) / 13 - 1, 5))
+
+expect_inherits(Ds, "xtx_sub")
+expect_equal(dim(Ds), dim(Xs))
+expect_equal(colnames(Ds), colnames(Xs))
+expect_true(same(as.matrix(Ds), Xs))
+expect_true(same(as.vector(D[, "x"]), d$x))
+expect_identical(D[, seq_len(ncol(D))], D)                 # all columns: the design
+expect_true(same(as.matrix(Ds[, c(2, 4)]), Xs[, c(2, 4)])) # a subset of a subset
+expect_identical(class(Ds[, c(2, 4)]), "xtx_sub")
+expect_true(same(as.matrix(Ds[1:5, ]), Xs[1:5, ]))
+expect_true(same(as.matrix(D[1:5, j]), Xs[1:5, ]))
+
+# products, sums, statistics
+expect_true(same(Ds %*% b, Xs %*% b))
+expect_true(same(Ds %*% B, Xs %*% B))
+expect_true(same(crossprod(Ds), crossprod(Xs)))
+expect_true(same(crossprod(Ds, d$w), crossprod(Xs, d$w)))
+expect_true(same(crossprod(cbind(d$w, 1), Ds), crossprod(cbind(d$w, 1), Xs)))
+expect_true(same(crossprod(Ds, d$w * Ds), crossprod(Xs, d$w * Xs)))
+expect_true(same(crossprod(D, Ds), crossprod(X, Xs)))
+expect_true(same(crossprod(Ds, D), crossprod(Xs, X)))
+expect_true(same(t(Ds) %*% d$y, t(Xs) %*% d$y))
+expect_true(same(colSums(Ds), colSums(Xs)))
+expect_true(same(colMeans(Ds), colMeans(Xs)))
+expect_equal(rowSums(Ds), rowSums(Xs))
+expect_equal(rowMeans(Ds), rowMeans(Xs))
+expect_true(same(quadratic_diagonal(Ds, V), rowSums((Xs %*% V) * Xs)))
+expect_true(same(design_statistic(Ds, "mean", by = d$g, w = d$w), design_statistic(Xs, "mean", by = d$g, w = d$w)))
+expect_true(same(rowsum(Ds, d$g), rowsum(Xs, d$g)))
+gg <- design_groups(Ds, d["g"])
+expect_true(same(design_statistic(Ds, "sum", by = gg), rowsum(Xs, d$g)))
+mo <- design_moments(Ds, d$y, d$w)
+expect_true(same(mo$xtx, crossprod(Xs, d$w * Xs)))
+expect_true(same(drop(mo$xty), drop(crossprod(Xs, d$w * d$y))))
+expect_true(same(as.matrix(methods::as(Ds, "CsparseMatrix")), Xs))
+W <- Matrix::sparseMatrix(seq_len(n), rep(1:2, n / 2), x = d$w)
+expect_true(same(crossprod(W, Ds), crossprod(as.matrix(W), Xs)))
+expect_true(design_finite(Ds))
+
+# repeated columns, and the other kinds of index
+expect_true(same(crossprod(D[, c(2, 2, 3)]), crossprod(X[, c(2, 2, 3)])))
+expect_true(same(D[, c(2, 2, 3)] %*% 1:3, X[, c(2, 2, 3)] %*% 1:3))
+expect_true(same(as.matrix(D[, -1]), X[, -1]))
+expect_true(same(as.matrix(D[, colnames(X) == "x"]), X[, "x", drop = FALSE]))
+expect_true(same(as.matrix(D[, "log(z)"]), X[, "log(z)", drop = FALSE]))
+
+# arithmetic: scales and combinations of the parents, the same columns
+expect_true(same(as.matrix(d$w * Ds), d$w * Xs))
+expect_true(same(as.matrix(Ds / 2), Xs / 2))
+expect_true(same(as.matrix(-Ds), -Xs))
+D1 <- within(D, x <- x + 1)
+expect_true(same(as.matrix(D1[, j] - Ds), as.matrix(D1)[, j] - Xs))
+expect_inherits(within(Ds, x <- x + 1), "xtx_sub")
+expect_true(same(as.matrix(within(Ds, x <- x + 1)), as.matrix(D1)[, j]))
+expect_error(Ds + D, "subset alike")
+expect_error(D[, 1:2] - D[, 2:3], "subset alike")
+expect_error(Ds %*% Ds, "numeric")
+expect_error(Ds * D, "between two design")
+
+# the design of the model: variables, terms, new data
+expect_true(same(with(Ds, x + 1), d$x + 1))
+expect_equal(attr(terms(Ds), "term.labels"), attr(terms(D), "term.labels"))
+expect_inherits(design_matrix(Ds, newdata = d[1:7, ]), "xtx_sub")
+expect_true(same(as.matrix(design_matrix(Ds, newdata = d[1:7, ])), Xs[1:7, ]))
+expect_true(same(design_matrix(Ds, newdata = d[1:7, ], output = "matrix"), Xs[1:7, ]))
+expect_error(design_matrix(Ds, output = "plan"), "no plan")
+
+# least squares; the columns of the coefficients that are not aliased
+q <- qr(Ds)
+q0 <- qr(Xs)
+expect_equal(q$rank, q0$rank)
+expect_equal(qr.coef(q, d$y), qr.coef(q0, d$y))
+expect_equal(base::qr.coef(q, d$y), qr.coef(q0, d$y))
+expect_true(same(qr.fitted(q, d$y), qr.fitted(q0, d$y)))
+da <- transform(d, x2 = 2 * x)
+fa <- lm(y ~ x + x2 + f, da)
+keep <- !is.na(coef(fa))
+Dk <- design_matrix(fa)[, keep]
+expect_equal(drop(solve(crossprod(Dk), crossprod(Dk, da$y))), coef(fa)[keep])
+expect_equal(solve(crossprod(Dk)) * sigma(fa)^2, vcov(fa)[keep, keep], check.attributes = FALSE)
+
+# a value that is not finite in a column that is not selected (a matrix
+# variable with NaN and Inf in one of its columns): the dense X[, j] has
+# none, nor do the products
+m <- cbind(a = rnorm(n), b = rnorm(n))
+m[3, "b"] <- NaN
+m[7, "b"] <- Inf
+dn <- data.frame(x = rnorm(n))
+dn$m <- m
+Dn <- design_matrix(~ x + m, dn, na.action = stats::na.pass)
+Xn <- as.matrix(Dn)
+jn <- c("(Intercept)", "x", "ma")
+expect_true(same(Dn[, jn] %*% c(1, 2, 3), Xn[, jn] %*% c(1, 2, 3)))
+expect_true(all(is.finite(Dn[, jn] %*% c(1, 2, 3))))
+expect_equal(rowSums(Dn[, jn]), rowSums(Xn[, jn]))
+expect_true(same(quadratic_diagonal(Dn[, jn], diag(3)), rowSums(Xn[, jn]^2)))
+expect_true(same(crossprod(Dn[, jn]), crossprod(Xn[, jn])))
+expect_true(design_finite(Dn[, jn]))
+expect_false(design_finite(Dn))
+yn <- Xn[, "x"]^2
+expect_equal(qr.coef(qr(Dn[, jn]), yn), qr.coef(qr(Xn[, jn]), yn))
+# and where a selected column is not finite, as the dense product
+expect_true(same(Dn[, c("x", "mb")] %*% c(1, 1), Xn[, c("x", "mb")] %*% c(1, 1)))
+
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- test_con()
+    DBI::dbWriteTable(con, "d", d)
+    R <- design_matrix(y ~ x * f + log(z) + g, con, table = "d")
+    Rs <- R[, j]
+    srt <- function(v) sort(as.vector(v))
+    expect_inherits(Rs, "xtx_sub")
+    expect_true(same(crossprod(Rs), crossprod(Xs)))
+    expect_true(same(crossprod(Rs, "w"), crossprod(Xs, d$w)))
+    expect_true(same(crossprod(Rs, "w" * Rs), crossprod(Xs, d$w * Xs)))
+    expect_true(same(colSums(Rs), colSums(Xs)))
+    expect_true(same(srt(Rs %*% b), sort(drop(Xs %*% b))))
+    expect_true(same(srt(rowSums(Rs)), sort(rowSums(Xs))))
+    expect_true(same(srt(quadratic_diagonal(Rs, V)), sort(rowSums((Xs %*% V) * Xs))))
+    expect_true(same(design_statistic(Rs, "sum", by = "g"), rowsum(Xs, d$g)))
+    expect_true(same(crossprod(Rs[DBI::SQL("x > 0"), ]), crossprod(Xs[d$x > 0, ])))
+    expect_true(same(srt(R[, "x"] %*% 1), sort(d$x)))
+    qr_ <- qr(Rs)
+    expect_equal(XtX::qr.coef(qr_, "y"), qr.coef(q0, d$y))
+    expect_true(same(chol2inv(base::qr.R(qr_)), solve(crossprod(Xs))))
+    Ms <- as.matrix(Rs)
+    expect_true(same(Ms[order(Ms[, "log(z)"]), ], Xs[order(Xs[, "log(z)"]), ]))
+    test_con_done(con)
+}

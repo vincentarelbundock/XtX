@@ -94,6 +94,8 @@
 #' @export
 design_statistic <- function(x, stat = "sum", by = NULL, w = NULL) {
     checkmate::assert_choice(stat, c("sum", "mean"))
+    if (xtx_is_sub(x))
+        return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, w), xtx_sub_cols(x)))
     if (!is.null(w)) return(xtx_stat_weighted(x, stat, by, w))
     if (is.null(by)) return(xtx_stat_columns(x, stat))
     ## (bare codes go straight to their kernel, unchecked, from here)

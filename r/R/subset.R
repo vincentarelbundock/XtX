@@ -12,7 +12,7 @@
         x <- out
     }
     if (missing(j)) return(x)
-    design_columns(x, xtx_col_index(j, colnames(x)))
+    xtx_sub(x, xtx_col_index(j, colnames(x)))
 }
 
 ## Positive column indices from a matrix-style column subscript (numbers,

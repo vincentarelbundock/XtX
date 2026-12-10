@@ -38,6 +38,13 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
 #' @export
 design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
+    if (xtx_is_sub(x)) {
+        cols <- xtx_sub_cols(x)
+        mo <- design_moments(xtx_sub_of(x), z, w, n, centered)
+        mo$xtx <- mo$xtx[cols, cols, drop = FALSE]
+        mo$xty <- if (is.matrix(mo$xty)) mo$xty[cols, , drop = FALSE] else mo$xty[cols]
+        return(mo)
+    }
     if (is.null(n)) n <- xtx_nrows(x)
     if (inherits(x, "xtx_remote") && is.null(x$scale) && xtx_is_column(z) &&
         (is.null(w) || xtx_is_column(w))) {

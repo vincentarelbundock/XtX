@@ -221,6 +221,17 @@ design_matrix <- function(object, data = environment(object),
             stop("A numeric matrix is wrapped as a design as it is: no `data`, `newdata` or `output`.", call. = FALSE)
         return(as_design(object))
     }
+    ## a column subset: its design applied, then the same columns
+    if (xtx_is_sub(object)) {
+        if (identical(output, "plan"))
+            stop("A column subset has no plan of its own: make the plan of its design, then select the columns of the designs it makes.",
+                 call. = FALSE)
+        call <- match.call()
+        call$object <- xtx_sub_of(object)
+        call$output <- "design"
+        out <- xtx_sub(eval(call, parent.frame()), xtx_sub_cols(object))
+        return(if (identical(output, "matrix")) as.matrix(out) else out)
+    }
     if (fallback && identical(output, "design")) {
         call <- match.call()
         call$fallback <- FALSE

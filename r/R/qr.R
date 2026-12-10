@@ -563,7 +563,7 @@ xtx_qr_householder <- function(src) {
     if (!is.null(src$compact)) return(src$compact)
     q <- src$q
     D <- q$design
-    if (inherits(D, "xtx_remote"))
+    if (xtx_is_remote(D))
         stop("Base R's QR functions (qr.coef(), qr.qy(), ...) need the rows of the design in order, ",
              "which a remote design does not have; call XtX::qr.coef(), XtX::qr.fitted(), ... ",
              "(they dispatch when XtX is attached).", call. = FALSE)

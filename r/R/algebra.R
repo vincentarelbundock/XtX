@@ -456,6 +456,14 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #'           check.attributes = FALSE)
 #' @export
 quadratic_diagonal <- function(x, V) {
+    if (xtx_is_sub(x)) {
+        checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)
+        q <- quadratic_diagonal(xtx_sub_of(x), xtx_sub_pad2(x, V))
+        if (xtx_is_remote(x)) return(q)
+        bad <- xtx_sub_bad(x)
+        if (length(bad$rows)) q[bad$rows] <- rowSums((bad$X %*% V) * bad$X)
+        return(q)
+    }
     if (!inherits(x, c("xtx_matrix", "xtx_remote")))
         checkmate::assert_matrix(x, mode = "numeric")
     p <- ncol(x)
@@ -794,16 +802,16 @@ print.xtx_t <- function(x, ...) {
 `%*%.xtx_t` <- function(x, y) {
     tx <- inherits(x, "xtx_t")
     ty <- inherits(y, "xtx_t")
-    if (tx && !ty && !inherits(y, c("xtx_matrix", "xtx_remote", "xtx_column")))
+    if (tx && !ty && !inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column")))
         return(crossprod(x$design, y))
     if (ty && !tx && is.numeric(x) && !is.object(x)) {
-        if (inherits(y$design, "xtx_remote"))
+        if (xtx_is_remote(y$design))
             stop("`M %*% t(design)` is not supported for a remote design (its rows have no order); use `t(design %*% t(M))` in memory.",
                  call. = FALSE)
         if (is.null(dim(x))) x <- matrix(x, nrow = 1L)
         return(t(y$design %*% t(x)))
     }
-    if (tx && inherits(y, c("xtx_matrix", "xtx_remote")))
+    if (tx && inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub")))
         return(crossprod(x$design, y))
     stop("Only `t(design) %*% y`, `t(design) %*% design` and `M %*% t(design)` are supported (`design %*% t(design)` would be n x n).",
          call. = FALSE)
@@ -1058,6 +1066,10 @@ xtx_same_design <- function(a, b) {
 #' design_finite(2 * X - X)
 #' @export
 design_finite <- function(x) {
+    if (xtx_is_sub(x)) {
+        if (xtx_is_remote(x)) return(design_finite(xtx_sub_of(x)))
+        return(all(xtx_sub_finite_rows(x)))
+    }
     if (!inherits(x, "xtx_matrix")) {
         checkmate::assert_matrix(x, mode = "numeric")
         return(xtx_all_finite(x))

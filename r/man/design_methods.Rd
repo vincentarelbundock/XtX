@@ -186,8 +186,8 @@ have no order).}
 \item{j}{Columns to extract; for a column with several, indices of its
 columns.}
 
-\item{drop}{Ignored: \code{x[i, ]} is always a design, \code{x[, j]} always a
-matrix (in memory) or a column (remotely), even for one column.}
+\item{drop}{Ignored: \code{x[i, ]} and \code{x[, j]} are always designs, even for
+one row or column.}
 
 \item{trim}{Only \code{0} is supported for a remote column.}
 
@@ -231,8 +231,7 @@ name if it exists.}
 \code{\%*\%} and \code{crossprod()}: base R matrices. \code{colSums()} and
 \code{colMeans()}: a vector with one value per column; \code{rowSums()} and
 \code{rowMeans()}: one value per row (for a remote design, a column).
-Arithmetic and \code{x[i, ]}: a design. \code{x[, j]}: a numeric matrix in memory,
-a column remotely. \code{as(x, "CsparseMatrix")}: a \code{dgCMatrix} with the
+Arithmetic, \code{x[i, ]} and \code{x[, j]}: a design. \code{as(x, "CsparseMatrix")}: a \code{dgCMatrix} with the
 row and column names of \code{as.matrix(x)}.
 \code{qr()}: An object of class \code{c("xtx_qr", "qr")}: a list with \code{design}
 (\code{x}), \code{R} (the \code{p} by \code{p} upper triangular factor, columns in pivoted
@@ -333,11 +332,23 @@ logical vector, without missing values. Rows of a remote design have no
 order: they are selected by a logical remote column or a \code{DBI::SQL()}
 predicate.
 
-\code{x[, j]} gives the columns \code{j} of the model matrix, as \code{as.matrix(x)[, j]}
-would, without forming the other columns: in memory a numeric matrix,
-for a remote design a column (see \emph{Columns}). \code{j} can be positive or negative integers, a
-logical vector or column names. \code{x[i, j]} selects the rows, then the
-columns.
+\code{x[, j]} is a design: the columns \code{j} of \code{x}, in memory or remote, which
+every method above accepts. \code{as.matrix(x[, j])} is \code{as.matrix(x)[, j]},
+formed without the other columns, and \code{as.vector(x[, "v"])} the values of
+one column. The other operations compute with \code{x}: results column by
+column (\code{crossprod()}, \code{colSums()}, \code{\link[=design_statistic]{design_statistic()}},
+\code{\link[=design_moments]{design_moments()}}) are those of \code{x} at the columns \code{j}, and cost what
+they cost on \code{x}; products that mix columns (\code{\%*\%}, \code{rowSums()},
+\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) take zeros for the other columns, and in memory a
+row where another column is not finite comes from its dense row, so
+that \code{NA}, \code{NaN} and \code{Inf} are where \code{as.matrix(x)[, j]} puts them. So
+the columns of a fit that are not aliased, \code{D[, !is.na(coef(fit))]}, stay
+a design. A subset is scaled (\code{w * x[, j]}) and combined with another
+subset of the same columns of a design with the same columns (\code{D1[, j] - D0[, j]}); \code{x[, j][i, ]}, \code{with()}, \code{within()}, \code{terms()},
+\code{\link[=design_groups]{design_groups()}} and \code{design_matrix(x[, j], newdata)} work with \code{x}.
+All the columns in order give \code{x} itself. \code{j} can be positive or
+negative integers (repeats allowed), a logical vector or column names.
+\code{x[i, j]} selects the rows, then the columns.
 }
 
 \section{Dense and sparse matrices}{
@@ -496,8 +507,8 @@ memory returns a vector. Arithmetic on it builds another column;
 \code{as.vector(p)} reads its values into R, \code{as.data.frame(p, keep = "id")}
 reads them with columns of the remote data (to join them back), and
 \code{with(D, p, compute = "preds")} stores it in a table. \code{with(D, y)}
-makes a column from a column of the remote data, and \code{D[, j]} from
-columns of the design. Columns of one design
+makes a column from a column of the remote data, and \code{D[, "v"] \%*\% 1}
+from a column of the design. Columns of one design
 combine, separate products included (\code{D \%*\% b1 + D \%*\% b2}): a
 product is SQL that each query reading it computes over the rows of
 the design, with the other columns of that query; reading a column

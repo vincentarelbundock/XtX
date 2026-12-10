@@ -155,6 +155,7 @@
 #' @name design_groups
 #' @export
 design_groups <- function(x, key, levels = NULL) {
+    x <- xtx_unsub(x)
     remote <- inherits(x, "xtx_remote")
     if (!remote && !inherits(x, "xtx_matrix"))
         stop("`x` must be a design: a `design_matrix` or a remote design.", call. = FALSE)
