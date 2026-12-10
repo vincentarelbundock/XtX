@@ -1,0 +1,108 @@
+#!/bin/sh
+# configure: find the compiler and linker flags for OpenMP and write
+# src/Makevars from src/Makevars.in.
+#
+# Adapted from RcppEigen's configure.ac (Copyright (C) 2025-2026 Dirk
+# Eddelbuettel, GPL-2 or later), itself borrowed from RcppArmadillo and
+# inspired by data.table. Changes for XtX: plain POSIX sh instead of
+# autoconf, a C test program (the kernels are C), and each candidate is
+# loaded and run, not only compiled: with flags that compile but do not
+# enable OpenMP, the test returns the wrong answer.
+#
+# Without these steps, R's own $(SHLIB_OPENMP_CFLAGS) is empty on macOS
+# (Apple's clang has no -fopenmp and macOS ships no OpenMP runtime) and the
+# kernels compile single-threaded. The candidates, first that works wins:
+#   1. R's $(SHLIB_OPENMP_CFLAGS)
+#   2. -fopenmp
+#   3. macOS: -Xclang -fopenmp with -lomp (https://mac.r-project.org/openmp)
+#   4. macOS: Homebrew's libomp
+# If none works, XtX builds without OpenMP (one thread) and says so.
+#
+# Set XTX_OPENMP=no to build without OpenMP.
+
+: "${R_HOME:=$(R RHOME)}"
+if [ -z "${R_HOME}" ]; then
+  echo "configure: could not determine R_HOME" >&2
+  exit 1
+fi
+
+openmp_cflags=""
+openmp_libs=""
+
+owd=$(pwd)
+: > config.log
+tmp=$("${R_HOME}/bin/Rscript" --vanilla -e 'cat(tempfile("xtx-omp-"))')
+mkdir -p "${tmp}" || exit 1
+cd "${tmp}" || exit 1
+
+# schedule(dynamic) catches a mismatched OpenMP runtime on macOS
+# (data.table #7318): it compiles and links but fails when run.
+cat > test-omp.c <<'EOF'
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+void xtx_test_openmp(int *result) {
+  int sum = 0;
+#ifdef _OPENMP
+#pragma omp parallel for reduction(+:sum) num_threads(2) schedule(dynamic)
+  for (int i = 1; i <= 2; ++i) sum += i;
+#endif
+  *result = sum;
+}
+EOF
+
+try_openmp() {  # cflags, libs
+  printf "checking whether OpenMP works with CFLAGS='%s' LIBS='%s'... " "$1" "$2"
+  rm -f test-omp.o test-omp.so test-omp.dylib test-omp.dll
+  if ! PKG_CFLAGS="$1" PKG_LIBS="$2" "${R_HOME}/bin/R" CMD SHLIB test-omp.c >> "${owd}/config.log" 2>&1; then
+    echo "no"
+    return 1
+  fi
+  if ! "${R_HOME}/bin/Rscript" --vanilla -e '
+    dyn.load(paste0("test-omp", .Platform$dynlib.ext))
+    stopifnot(identical(.C("xtx_test_openmp", r = integer(1))$r, 3L))' >> "${owd}/config.log" 2>&1; then
+    echo "no"
+    return 1
+  fi
+  echo "yes"
+  openmp_cflags=$1
+  openmp_libs=$2
+  return 0
+}
+
+found=no
+if [ "${XTX_OPENMP}" = "no" ]; then
+  echo "XTX_OPENMP=no: building without OpenMP"
+else
+  if try_openmp '$(SHLIB_OPENMP_CFLAGS)' '$(SHLIB_OPENMP_CFLAGS)' ||
+     try_openmp "-fopenmp" "-fopenmp"; then
+    found=yes
+  elif [ "$(uname)" = "Darwin" ]; then
+    if try_openmp "-Xclang -fopenmp" "-lomp"; then
+      found=yes
+    else
+      if [ "$(uname -m)" = "arm64" ]; then brew=/opt/homebrew; else brew=/usr/local; fi
+      if [ -d "${brew}/opt/libomp" ] &&
+         try_openmp "-I${brew}/opt/libomp/include -Xclang -fopenmp" "-L${brew}/opt/libomp/lib -lomp"; then
+        found=yes
+      fi
+    fi
+  fi
+fi
+
+cd "${owd}" || exit 1
+rm -rf "${tmp}"
+
+if [ "${found}" = "yes" ]; then
+  echo "OpenMP: found, XtX will use several threads (option xtx.threads)"
+else
+  echo "OpenMP: not found, XtX will use one thread"
+  if [ "$(uname)" = "Darwin" ]; then
+    echo "  On macOS, an OpenMP runtime is available from https://mac.r-project.org/openmp/"
+    echo "  or with 'brew install libomp'; then reinstall XtX from source."
+  fi
+fi
+
+sed -e "s|@OPENMP_CFLAGS@|${openmp_cflags}|" \
+    -e "s|@OPENMP_LIBS@|${openmp_libs}|" \
+    src/Makevars.in > src/Makevars || exit 1

@@ -5,8 +5,9 @@ CORE_OBJECTS = core/structured.o core/gsum.o core/contract.o core/rows.o core/gr
 OBJECTS = fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o sqlglue.o structured.o $(CORE_OBJECTS)
 
 PKG_CPPFLAGS = -Icore
-PKG_CFLAGS = $(SHLIB_OPENMP_CFLAGS)
-PKG_LIBS = $(SHLIB_OPENMP_CFLAGS) $(BLAS_LIBS) $(FLIBS)
+# The OpenMP flags below are filled in by ../configure
+PKG_CFLAGS = @OPENMP_CFLAGS@
+PKG_LIBS = @OPENMP_LIBS@ $(BLAS_LIBS) $(FLIBS)
 
 # Every object depends on the headers (the core's term structure is shared):
 # an in-place build after a change to a header rebuilds them all.  (With a

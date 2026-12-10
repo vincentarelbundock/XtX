@@ -90,3 +90,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .venv/
+
+# R: written by r/configure
+/r/src/Makevars
+/r/config.log
