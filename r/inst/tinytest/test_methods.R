@@ -162,7 +162,19 @@ X <- as.matrix(D)
 expect_equal(rowsum(D, d$firm), rowsum(X, d$firm))
 expect_equal(rowsum(d$w * D, d$f), rowsum(d$w * X, d$f))
 expect_equal(rowsum(D, design_groups(D, d["firm"])), design_statistic(D, "sum", by = design_groups(D, d["firm"])))
-expect_error(rowsum(D, d$firm, reorder = FALSE), "reorder")
+## reorder = FALSE: the groups in the order of their first row, as base R
+expect_identical(rowsum(D, d$firm, reorder = FALSE), rowsum(X, d$firm, reorder = FALSE))
+expect_identical(rownames(rowsum(D, d$firm, reorder = FALSE)), unique(d$firm))
+expect_equal(rowsum(d$w * D, d$f, reorder = FALSE), rowsum(d$w * X, d$f, reorder = FALSE))
+ff <- factor(d$firm, levels = c("d", "c", "b", "a", "zz"))            # factor, unused level
+expect_equal(rowsum(D, ff, reorder = FALSE), rowsum(X, ff, reorder = FALSE))
+gnum <- rep(c(3.5, -1, 2), length.out = nrow(d))                       # numeric groups
+expect_equal(rowsum(D, gnum, reorder = FALSE), rowsum(X, gnum, reorder = FALSE))
+expect_equal(rowsum(D[, c(1, 3)], d$firm, reorder = FALSE), rowsum(X[, c(1, 3)], d$firm, reorder = FALSE))
+expect_equal(crossprod(rowsum(d$w * D, d$firm, reorder = FALSE)), crossprod(rowsum(d$w * X, d$firm)))
+expect_error(rowsum(D, replace(d$firm, 2, NA), reorder = FALSE), "missing")
+expect_error(rowsum(D, design_groups(D, d["firm"]), reorder = FALSE), "vector")
+expect_error(rowsum(D, d$firm, reorder = NA), "reorder")
 expect_error(rowsum(D, d$firm, na.rm = TRUE), "na.rm")
 expect_error(rowsum(D, d$firm, foo = 1), "foo")
 expect_equal(as.ts(D), as.ts(X))
@@ -174,6 +186,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     R <- design_matrix(fo, con, table = "d")
     expect_equal(rowsum(R, "firm"), rowsum(X, d$firm), check.attributes = FALSE)
     expect_equal(dimnames(rowsum(R, "firm")), dimnames(rowsum(X, d$firm)))
+    expect_error(rowsum(R, "firm", reorder = FALSE), "no order")
     DBI::dbDisconnect(con)
 }
 

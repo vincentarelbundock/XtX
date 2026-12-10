@@ -260,13 +260,26 @@ xtx_remote_wmeans <- function(x, by, w) {
 
 ## rowsum(): base R's grouped column sums, for a design. A thin wrapper of
 ## design_statistic(x, "sum", by = group), whose groups come sorted, as
-## rowsum()'s default `reorder = TRUE` has them.
+## rowsum()'s default `reorder = TRUE` has them. With `reorder = FALSE`, the
+## groups are in the order in which they first occur, as in
+## rowsum.default(): their codes 1..G in that order, then the values as row
+## names. (Sorting many distinct keys, such as pasted strings, can cost far
+## more than the sums.) Rows of a remote design have no order, nor does a
+## grouping made by design_groups() keep one of first occurrence.
 xtx_rowsum <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
     xtx_no_extra_args("rowsum", ...)
-    if (!isTRUE(reorder))
-        stop("Only `reorder = TRUE` is supported for design matrices (groups are sorted).", call. = FALSE)
+    checkmate::assert_flag(reorder)
     if (!isFALSE(na.rm)) stop("`na.rm = TRUE` is not supported for design matrices.", call. = FALSE)
-    design_statistic(x, "sum", by = group)
+    if (reorder) return(design_statistic(x, "sum", by = group))
+    if (xtx_is_remote(x))
+        stop("`reorder = FALSE` orders the groups by their first row, and the rows of a remote design have no order: use `reorder = TRUE`.",
+             call. = FALSE)
+    if (!is.atomic(group) || !is.null(dim(group)))
+        stop("`reorder = FALSE` needs `group` as a vector with one value per row.", call. = FALSE)
+    ugroup <- unique(group[!is.na(group)])
+    out <- design_statistic(x, "sum", by = match(group, ugroup))   # NA stays NA: an error there
+    rownames(out) <- as.character(ugroup)
+    out
 }
 
 #' @rdname design_methods

@@ -215,7 +215,9 @@ computes the model variables, and the aggregates of \code{crossprod()}).}
 
 \item{group}{For \code{rowsum()}, the groups, as \code{by} in \code{\link[=design_statistic]{design_statistic()}}.}
 
-\item{reorder}{For \code{rowsum()}, only \code{TRUE} is supported.}
+\item{reorder}{For \code{rowsum()}, \code{TRUE} (the default) sorts the groups;
+\code{FALSE} keeps them in the order in which they first occur (in memory
+only).}
 
 \item{data}{A design: a \code{design_matrix} or a remote design (\code{with()}); a
 \code{design_matrix} in memory (\code{within()}).}
@@ -284,8 +286,10 @@ groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic
 \item \code{rowsum(x, group)}: the column sums within groups, as \code{\link[base:rowsum]{base::rowsum()}}
 on the dense matrix: \code{design_statistic(x, "sum", by = group)}, so
 \code{group} can also be a grouping made by \code{\link[=design_groups]{design_groups()}} or, remotely,
-a column name. Groups are sorted (\code{reorder = TRUE} only) and may not be
-missing; no \code{na.rm}.
+a column name. Groups are sorted, or with \code{reorder = FALSE} in the order
+in which they first occur (in memory, \code{group} a vector; sorting many
+distinct keys can cost more than the sums), and may not be missing; no
+\code{na.rm}.
 \item \code{as.ts(x)}: the dense matrix as a time series (in memory), for
 functions that call \code{\link[=ar]{ar()}}, such as prewhitened HAC estimators.
 \item \code{t(x)}: the transpose, without forming it, so that code written for

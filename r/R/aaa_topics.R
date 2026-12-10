@@ -30,8 +30,10 @@
 #' * `rowsum(x, group)`: the column sums within groups, as [base::rowsum()]
 #'   on the dense matrix: `design_statistic(x, "sum", by = group)`, so
 #'   `group` can also be a grouping made by [design_groups()] or, remotely,
-#'   a column name. Groups are sorted (`reorder = TRUE` only) and may not be
-#'   missing; no `na.rm`.
+#'   a column name. Groups are sorted, or with `reorder = FALSE` in the order
+#'   in which they first occur (in memory, `group` a vector; sorting many
+#'   distinct keys can cost more than the sums), and may not be missing; no
+#'   `na.rm`.
 #' * `as.ts(x)`: the dense matrix as a time series (in memory), for
 #'   functions that call [ar()], such as prewhitened HAC estimators.
 #' * `t(x)`: the transpose, without forming it, so that code written for
@@ -400,7 +402,9 @@
 #'   `mean()` of a column: drop `NA` and `NaN` values, as base R.
 #' @param dims Only the default.
 #' @param group For `rowsum()`, the groups, as `by` in [design_statistic()].
-#' @param reorder For `rowsum()`, only `TRUE` is supported.
+#' @param reorder For `rowsum()`, `TRUE` (the default) sorts the groups;
+#'   `FALSE` keeps them in the order in which they first occur (in memory
+#'   only).
 #' @param i Rows to keep. Not supported for a remote column (remote rows
 #'   have no order).
 #' @param j Columns to extract; for a column with several, indices of its
