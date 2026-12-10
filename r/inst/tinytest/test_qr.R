@@ -171,3 +171,78 @@ expect_equal(abs(qr.Q(q4)), abs(base::qr.Q(qr(as.matrix(D4)))))
 D5 <- design_matrix(~ 0 + x, data.frame(x = c(1, 0, 0)))
 expect_equal(qr(D5, tol = 1)$rank, qr(as.matrix(D5), tol = 1)$rank)
 expect_equal(qr(D5, tol = 1)$rank, 1L)
+
+# Base R's QR functions (which do not dispatch: code in other packages calls
+# them) on the factorization of a design: qr.R() reads R, the others the
+# compact Householder form, formed when first needed, with the pivot and
+# rank of the object and a positive diagonal
+set.seed(11)
+db <- data.frame(y = rnorm(60), x = rnorm(60), z = runif(60), f = gl(3, 20), w = runif(60))
+Db <- design_matrix(y ~ x * f + z, db)
+Xb <- as.matrix(Db)
+qb <- qr(Db)
+fb <- lm(y ~ x * f + z, db)
+expect_true(is.qr(qb))
+expect_inherits(qb, "xtx_qr")
+expect_identical(base::qr.R(qb), qb$R)
+expect_true(is.null(qb$qr$src$compact))                         # qr.R() formed nothing
+expect_equal(chol2inv(base::qr.R(qb)), solve(crossprod(Xb)), check.attributes = FALSE)
+expect_equal(base::qr.coef(qb, db$y), coef(fb))
+expect_false(is.null(qb$qr$src$compact))                        # formed, and kept
+expect_equal(base::qr.fitted(qb, db$y), fitted(fb), check.attributes = FALSE)
+expect_equal(base::qr.resid(qb, db$y), residuals(fb), check.attributes = FALSE)
+expect_equal(qr.solve(qb, db$y), coef(fb))
+k <- qb$rank
+expect_equal(base::qr.qty(qb, db$y)[seq_len(k)], drop(XtX::qr.qty(qb, db$y)))
+expect_equal(base::qr.Q(qb), XtX::qr.Q(qb), check.attributes = FALSE)
+expect_equal(base::qr.Q(qb) %*% base::qr.R(qb), Xb[, qb$pivot], check.attributes = FALSE)
+expect_equal(base::qr.X(qb), Xb, check.attributes = FALSE)
+expect_equal(base::qr.qy(qb, base::qr.qty(qb, db$y)), db$y)
+expect_equal(dim(base::qr.Q(qb, complete = TRUE)), c(60L, 60L))
+expect_equal(dim(base::qr.R(qb, complete = TRUE)), dim(Xb))
+expect_equal(base::qr.R(qb, complete = TRUE)[seq_len(ncol(Xb)), ], qb$R, check.attributes = FALSE)
+# weighted, as a fit scales the rows
+qw <- qr(sqrt(db$w) * Db)
+expect_equal(base::qr.coef(qw, sqrt(db$w) * db$y), coef(lm(y ~ x * f + z, db, weights = w)))
+# aliased columns: NA coefficients, as base R; R's block for them is zero
+da <- transform(db, x2 = 2 * x)
+Da <- design_matrix(y ~ x + x2 + f, da)
+qa <- qr(Da)
+qa0 <- qr(as.matrix(Da))
+expect_equal(qa$rank, qa0$rank)
+expect_equal(base::qr.coef(qa, da$y), qr.coef(qa0, da$y))
+expect_equal(base::qr.fitted(qa, da$y), qr.fitted(qa0, da$y), check.attributes = FALSE)
+expect_equal(base::qr.R(qa, complete = TRUE)[(qa$rank + 1):ncol(Da), qa$rank + 1, drop = FALSE] * 0,
+             base::qr.R(qa, complete = TRUE)[(qa$rank + 1):ncol(Da), qa$rank + 1, drop = FALSE])
+# a saturated design (n == p), which LINPACK would read past a p x p matrix
+Ds <- design_matrix(~ f, data.frame(f = gl(4, 1)))
+ys <- c(1, 4, 2, 8)
+expect_equal(base::qr.coef(qr(Ds), ys), solve(as.matrix(Ds), ys))
+qs <- qr(Ds)
+expect_equal(base::qr.Q(qs) %*% base::qr.R(qs), as.matrix(Ds)[, qs$pivot], check.attributes = FALSE)
+# badly conditioned (a variable far from zero): Householder accuracy
+dc <- transform(db, x = x + 1e7)
+expect_equal(base::qr.coef(qr(design_matrix(y ~ x + f, dc)), dc$y), coef(lm(y ~ x + f, dc)), tolerance = 1e-9)
+# the dense fallback hands base R its own QR
+expect_identical(q4$qr, q4$dense$qr)
+expect_equal(base::qr.coef(q4, 3), qr.coef(qr(as.matrix(D4)), 3))
+# the stand-ins: R within the first p rows, the rest formed; a copy on assignment
+P <- qr(Db)$qr
+expect_equal(dim(P), dim(Xb))
+expect_equal(P[1:3, 2:4], qb$R[1:3, 2:4])
+expect_true(is.matrix(within(list(P = P), P[1, 1] <- 0)$P))
+expect_true(is.matrix(as.matrix(P)))
+expect_equal(length(as.double(qr(Db)$qraux)), ncol(Db))
+# serialisation keeps them working
+f_rds <- tempfile()
+saveRDS(qr(Db), f_rds)
+expect_equal(base::qr.coef(readRDS(f_rds), db$y), coef(fb))
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    DBI::dbWriteTable(con, "db", db)
+    Rb <- design_matrix(y ~ x * f + z, con, table = "db")
+    qrb <- qr(Rb)
+    expect_equal(chol2inv(base::qr.R(qrb)), solve(crossprod(Xb)), check.attributes = FALSE)
+    expect_error(base::qr.coef(qrb, db$y), "remote")
+    DBI::dbDisconnect(con)
+}

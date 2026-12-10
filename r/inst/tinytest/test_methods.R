@@ -10,7 +10,7 @@ expect_equal(sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
              sort(c("design_finite", "design_groups", "design_matrix", "design_moments",
                     "design_statistic", "quadratic_diagonal", "colSums", "colMeans", "rowSums",
                     "rowMeans", "coerce", "qr.coef", "qr.fitted", "qr.resid", "qr.qty", "qr.qy",
-                    "qr.Q", "qr.R")))
+                    "qr.Q")))
 
 set.seed(3)
 n <- 60

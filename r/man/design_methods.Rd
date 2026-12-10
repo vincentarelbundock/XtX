@@ -38,7 +38,6 @@
 \alias{qr.qty,xtx_qr,ANY-method}
 \alias{qr.qy,xtx_qr,ANY-method}
 \alias{qr.Q,xtx_qr-method}
-\alias{qr.R,xtx_qr-method}
 \alias{solve.xtx_qr}
 \alias{colSums,xtx_remote-method}
 \alias{colMeans,xtx_remote-method}
@@ -114,8 +113,6 @@
 \S4method{qr.qy}{xtx_qr,ANY}(qr, y)
 
 \S4method{qr.Q}{xtx_qr}(qr, complete = FALSE, Dvec)
-
-\S4method{qr.R}{xtx_qr}(qr, complete = FALSE)
 
 \method{solve}{xtx_qr}(a, b, ...)
 
@@ -237,9 +234,10 @@ name if it exists.}
 Arithmetic and \code{x[i, ]}: a design. \code{x[, j]}: a numeric matrix in memory,
 a column remotely. \code{as(x, "CsparseMatrix")}: a \code{dgCMatrix} with the
 row and column names of \code{as.matrix(x)}.
-\code{qr()}: An object of class \code{"xtx_qr"}: a list with \code{design} (\code{x}),
-\code{R} (the \code{p} by \code{p} upper triangular factor, columns in pivoted
-order), \code{rank}, \code{pivot} and \code{tol}. For a remote design, also the sums
+\code{qr()}: An object of class \code{c("xtx_qr", "qr")}: a list with \code{design}
+(\code{x}), \code{R} (the \code{p} by \code{p} upper triangular factor, columns in pivoted
+order), \code{rank}, \code{pivot}, \code{tol}, and \code{qr} and \code{qraux} for base R's
+functions (see \emph{Calling the methods}). For a remote design, also the sums
 that its scan computed: \code{weight_sum} (the sum of the weights of the
 rows: their number for an unscaled design) and, with \code{y},
 \code{response_ss} (the sum of squares of \code{y}). \code{qr.coef()} on a remote design returns the
@@ -372,9 +370,9 @@ pays for hashing every row, \code{TRUE} always groups and \code{FALSE} never doe
 
 \code{qr(x)} decomposes a \code{design_matrix} as \verb{X P = Q R} without forming the
 dense matrix \code{X} or the \code{n} by \code{p} matrix \code{Q}. It returns an object of
-class \code{"xtx_qr"}, which the usual base R functions accept: \code{qr.coef()},
-\code{qr.fitted()}, \code{qr.resid()}, \code{qr.qty()}, \code{qr.qy()}, \code{qr.Q()}, \code{qr.R()} and
-\code{solve()}. This gives least squares coefficients, fitted values and
+class \code{c("xtx_qr", "qr")}, which the usual base R functions accept:
+\code{qr.coef()}, \code{qr.fitted()}, \code{qr.resid()}, \code{qr.qty()}, \code{qr.qy()}, \code{qr.Q()},
+\code{qr.R()} and \code{solve()}. This gives least squares coefficients, fitted values and
 residuals at the cost of a few passes over the rows.
 
 \strong{Method.} \code{R} is the Cholesky factor of \verb{X'X}, computed by
@@ -410,7 +408,7 @@ so:
 \itemize{
 \item \code{qr.Q(q)} returns the \code{n} by \code{rank} matrix of the first \code{rank} columns
 of \code{Q}, which spans the columns of \code{X}; \code{complete = TRUE} is not
-supported.
+supported (base R's \code{qr.Q()} supports it: see \emph{Calling the methods}).
 \item \code{qr.qty(q, y)} returns the first \code{rank} rows of \code{t(Q) \%*\% y}.
 \item \code{qr.qy(q, y)} takes \code{y} with \code{rank} rows and returns \code{Q[, 1:rank] \%*\% y}.
 \item \code{qr.fitted()} only supports \code{k = q$rank}.
@@ -422,14 +420,32 @@ overflow or underflow, around \code{1e154} and \code{1e-154}), \code{qr()} falls
 to the dense QR of \code{qr(as.matrix(x))}, kept in the object, and the
 methods give its results.
 
-\strong{Calling the methods.} \code{qr.coef()}, \code{qr.fitted()}, \code{qr.resid()},
-\code{qr.qty()}, \code{qr.qy()}, \code{qr.Q()} and \code{qr.R()} are S4 generics created by
-this package (as the Matrix package does for its decompositions): they
-dispatch when XtX is attached, or when called as
-\code{XtX::qr.coef()}. Calls to \code{base::qr.coef()} (for example from
-code in another package that imports base's function) do not dispatch,
-and stop because the object is not a base QR decomposition. \code{qr()} and
-\code{solve()} are S3 generics and always dispatch.
+\strong{Calling the methods.} \code{qr.R()} is base R's function: it reads \code{R}
+from the object, from any package, without forming anything, so that
+\code{chol2inv(qr.R(qr(x)))} is \code{solve(crossprod(x))}. \code{qr.coef()},
+\code{qr.fitted()}, \code{qr.resid()}, \code{qr.qty()}, \code{qr.qy()} and \code{qr.Q()} are S4
+generics created by this package (as the Matrix package does for its
+decompositions): they dispatch when XtX is attached, or when called as
+\code{XtX::qr.coef()}, and compute as above. \code{qr()} and \code{solve()} are S3
+generics and always dispatch.
+
+Base R's functions also work on the object, for code (in another package,
+say) that calls \code{base::qr.coef()} and the others, \code{qr.solve()} and
+\code{qr.X()}: the object is a base QR decomposition (\code{is.qr()}). Its \code{qr} and
+\code{qraux} stand for the compact Householder form of \code{X[, pivot]} that base
+R's functions read, with the pivot and rank of the object. The rows of
+\code{qr} within the first \code{p} are \code{R}; the rest is the dense \code{n} by \code{p}
+Householder form, computed the first time a base function needs it and
+kept in the object. The results are then base R's, for that
+decomposition: \code{base::qr.Q(q)} has \code{min(n, p)} columns, \code{base::qr.qty()}
+returns \code{n} rows, coefficients of aliased columns are \code{NA}. Its
+reflectors give \code{R} a positive diagonal, as here, so that \code{base::qr.Q(q)}
+goes with \code{qr.R(q)} (their product is \code{X[, pivot]} up to rounding) and
+agrees with \code{XtX::qr.Q(q)}. (With \code{n <= p}, LINPACK has no reflector for
+the last row: \code{qr.R(q)} then comes from the compact form, whose last
+diagonal entry keeps the sign of the data.) The coefficients have the accuracy of a
+Householder QR. For a remote design, whose rows have no order, base
+functions other than \code{qr.R()} are an error.
 }
 
 \section{Columns}{

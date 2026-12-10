@@ -105,9 +105,9 @@
 #' @section QR decomposition:
 #' `qr(x)` decomposes a `design_matrix` as `X P = Q R` without forming the
 #' dense matrix `X` or the `n` by `p` matrix `Q`. It returns an object of
-#' class `"xtx_qr"`, which the usual base R functions accept: `qr.coef()`,
-#' `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()`, `qr.Q()`, `qr.R()` and
-#' `solve()`. This gives least squares coefficients, fitted values and
+#' class `c("xtx_qr", "qr")`, which the usual base R functions accept:
+#' `qr.coef()`, `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()`, `qr.Q()`,
+#' `qr.R()` and `solve()`. This gives least squares coefficients, fitted values and
 #' residuals at the cost of a few passes over the rows.
 #'
 #' **Method.** `R` is the Cholesky factor of `X'X`, computed by
@@ -142,7 +142,7 @@
 #' so:
 #' * `qr.Q(q)` returns the `n` by `rank` matrix of the first `rank` columns
 #'   of `Q`, which spans the columns of `X`; `complete = TRUE` is not
-#'   supported.
+#'   supported (base R's `qr.Q()` supports it: see *Calling the methods*).
 #' * `qr.qty(q, y)` returns the first `rank` rows of `t(Q) %*% y`.
 #' * `qr.qy(q, y)` takes `y` with `rank` rows and returns `Q[, 1:rank] %*% y`.
 #' * `qr.fitted()` only supports `k = q$rank`.
@@ -153,14 +153,32 @@
 #' to the dense QR of `qr(as.matrix(x))`, kept in the object, and the
 #' methods give its results.
 #'
-#' **Calling the methods.** `qr.coef()`, `qr.fitted()`, `qr.resid()`,
-#' `qr.qty()`, `qr.qy()`, `qr.Q()` and `qr.R()` are S4 generics created by
-#' this package (as the Matrix package does for its decompositions): they
-#' dispatch when XtX is attached, or when called as
-#' `XtX::qr.coef()`. Calls to `base::qr.coef()` (for example from
-#' code in another package that imports base's function) do not dispatch,
-#' and stop because the object is not a base QR decomposition. `qr()` and
-#' `solve()` are S3 generics and always dispatch.
+#' **Calling the methods.** `qr.R()` is base R's function: it reads `R`
+#' from the object, from any package, without forming anything, so that
+#' `chol2inv(qr.R(qr(x)))` is `solve(crossprod(x))`. `qr.coef()`,
+#' `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()` and `qr.Q()` are S4
+#' generics created by this package (as the Matrix package does for its
+#' decompositions): they dispatch when XtX is attached, or when called as
+#' `XtX::qr.coef()`, and compute as above. `qr()` and `solve()` are S3
+#' generics and always dispatch.
+#'
+#' Base R's functions also work on the object, for code (in another package,
+#' say) that calls `base::qr.coef()` and the others, `qr.solve()` and
+#' `qr.X()`: the object is a base QR decomposition (`is.qr()`). Its `qr` and
+#' `qraux` stand for the compact Householder form of `X[, pivot]` that base
+#' R's functions read, with the pivot and rank of the object. The rows of
+#' `qr` within the first `p` are `R`; the rest is the dense `n` by `p`
+#' Householder form, computed the first time a base function needs it and
+#' kept in the object. The results are then base R's, for that
+#' decomposition: `base::qr.Q(q)` has `min(n, p)` columns, `base::qr.qty()`
+#' returns `n` rows, coefficients of aliased columns are `NA`. Its
+#' reflectors give `R` a positive diagonal, as here, so that `base::qr.Q(q)`
+#' goes with `qr.R(q)` (their product is `X[, pivot]` up to rounding) and
+#' agrees with `XtX::qr.Q(q)`. (With `n <= p`, LINPACK has no reflector for
+#' the last row: `qr.R(q)` then comes from the compact form, whose last
+#' diagonal entry keeps the sign of the data.) The coefficients have the accuracy of a
+#' Householder QR. For a remote design, whose rows have no order, base
+#' functions other than `qr.R()` are an error.
 #'
 #' @section Columns:
 #' `with(D, expr)` evaluates an R expression over the variables of a design
@@ -405,9 +423,10 @@
 #'   Arithmetic and `x[i, ]`: a design. `x[, j]`: a numeric matrix in memory,
 #'   a column remotely. `as(x, "CsparseMatrix")`: a `dgCMatrix` with the
 #'   row and column names of `as.matrix(x)`.
-#'   `qr()`: An object of class `"xtx_qr"`: a list with `design` (`x`),
-#'   `R` (the `p` by `p` upper triangular factor, columns in pivoted
-#'   order), `rank`, `pivot` and `tol`. For a remote design, also the sums
+#'   `qr()`: An object of class `c("xtx_qr", "qr")`: a list with `design`
+#'   (`x`), `R` (the `p` by `p` upper triangular factor, columns in pivoted
+#'   order), `rank`, `pivot`, `tol`, and `qr` and `qraux` for base R's
+#'   functions (see *Calling the methods*). For a remote design, also the sums
 #'   that its scan computed: `weight_sum` (the sum of the weights of the
 #'   rows: their number for an unscaled design) and, with `y`,
 #'   `response_ss` (the sum of squares of `y`). `qr.coef()` on a remote design returns the

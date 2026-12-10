@@ -25,7 +25,7 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
     out <- structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol),
                      class = "xtx_qr")
     out$centered <- ch$centered
-    out
+    xtx_qr_base(out)
 }
 
 ## In memory, the factor of a badly conditioned X'X takes the values of the
@@ -149,11 +149,12 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
     R <- ch$R
     cn <- colnames(x)
     if (!is.null(cn)) colnames(R) <- cn[ch$pivot]
-    structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol, G = unname(G),
-                   response_ss = if (is.null(mc)) mo$yty else mc$yty,
-                   weight_sum = if (is.null(mc)) mo$sumw else mc$sumw,
-                   centered = ch$centered, xty = mo$xty, xty_of = if (!is.null(mo$xty)) xtx_column_key(Y)),
-              class = "xtx_qr")
+    out <- structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol, G = unname(G),
+                          response_ss = if (is.null(mc)) mo$yty else mc$yty,
+                          weight_sum = if (is.null(mc)) mo$sumw else mc$sumw,
+                          centered = ch$centered, xty = mo$xty, xty_of = if (!is.null(mo$xty)) xtx_column_key(Y)),
+                     class = "xtx_qr")
+    xtx_qr_base(out)
 }
 
 ## The factorization of a design for a least squares fit of the columns Y:
@@ -518,8 +519,161 @@ xtx_qr_dense <- function(x, tol) {
     R[seq_len(nrow(Rd)), ] <- Rd
     cn <- colnames(x)
     if (!is.null(cn)) colnames(R) <- cn[q$pivot]
-    structure(list(design = x, R = R, rank = q$rank, pivot = q$pivot, tol = tol, dense = q),
-              class = "xtx_qr")
+    xtx_qr_base(structure(list(design = x, R = R, rank = q$rank, pivot = q$pivot, tol = tol, dense = q),
+                          class = "xtx_qr"))
+}
+
+## The factorization as a base R QR decomposition (class "qr"), so that base
+## R's functions, which do not dispatch (code in other packages calls them),
+## work on it. They read `qr$qr` through nrow(), dim(), `[` and as.double(),
+## and `qr$qraux` through as.double(): both are stand-ins. qr.R() takes the
+## first ncol rows of qr$qr, which are the factor R of the object: nothing
+## is formed. The others hand qr$qr and qr$qraux to LINPACK, which needs the
+## compact Householder form of the n x p matrix: it is formed, densely, the
+## first time one of them asks (xtx_qr_householder()), and kept. The dense
+## fallback has the real ones.
+xtx_qr_base <- function(q) {
+    if (!is.null(q$dense)) {
+        q$qr <- q$dense$qr
+        q$qraux <- q$dense$qraux
+    } else {
+        src <- new.env(parent = emptyenv())
+        src$q <- q
+        q$qr <- structure(list(src = src), class = "xtx_qr_compact")
+        q$qraux <- structure(list(src = src), class = "xtx_qr_aux")
+    }
+    class(q) <- c("xtx_qr", "qr")
+    q
+}
+
+## The compact Householder form of X[, pivot] in LINPACK's layout (as
+## qr.default() returns it: R on and above the diagonal, the reflectors
+## below it, their first entries in qraux), with the pivot and rank of the
+## factorization. Only the first `rank` columns get a reflector, as base R's
+## functions use only those; the aliased columns keep their products with
+## the kept ones above row `rank` and zeros below, as R does here. The
+## reflectors map each column to a positive multiple of e_l (LAPACK's
+## dlarfgp, where LINPACK's dqrdc2 picks the sign that avoids cancellation),
+## so that the diagonal of R is positive, as that of the object: the Q of
+## base::qr.Q() then goes with the R of base::qr.R(), and agrees with
+## XtX's qr.Q() and qr.qty(), up to rounding. (With v1 = 1 - alpha / nrm,
+## computed without cancellation, and v_rest = -x_rest / nrm, ||v||^2 = 2 v1,
+## which is all that LINPACK's H = I - v v' / v1 needs.)
+xtx_qr_householder <- function(src) {
+    if (!is.null(src$compact)) return(src$compact)
+    q <- src$q
+    D <- q$design
+    if (inherits(D, "xtx_remote"))
+        stop("Base R's QR functions (qr.coef(), qr.qy(), ...) need the rows of the design in order, ",
+             "which a remote design does not have; call XtX::qr.coef(), XtX::qr.fitted(), ... ",
+             "(they dispatch when XtX is attached).", call. = FALSE)
+    A <- as.matrix(D)[, q$pivot, drop = FALSE]
+    A <- matrix(as.double(A), nrow(A), ncol(A), dimnames = list(NULL, colnames(q$R)))
+    n <- nrow(A)
+    p <- ncol(A)
+    k <- min(q$rank, n)
+    qraux <- double(p)
+    ## (LINPACK applies no reflector at row n, min(k, n - 1) in dqrsl: there
+    ## the diagonal keeps the sign it has, when n <= p)
+    for (l in seq_len(min(k, n - 1L))) {
+        rows <- l:n
+        x <- A[rows, l]
+        alpha <- x[1L]
+        rest <- x[-1L]
+        s2 <- sum(rest^2)
+        if (s2 == 0 && alpha >= 0) next
+        nrm <- sqrt(alpha^2 + s2)
+        v1 <- if (alpha > 0) s2 / (nrm + alpha) / nrm else (nrm - alpha) / nrm
+        v <- c(v1, -rest / nrm)
+        if (l < p) {
+            cols <- (l + 1L):p
+            B <- A[rows, cols, drop = FALSE]
+            A[rows, cols] <- B - tcrossprod(v, drop(crossprod(v, B)) / v1)
+        }
+        A[l, l] <- nrm
+        A[rows[-1L], l] <- v[-1L]
+        qraux[l] <- v1
+    }
+    if (k < p && k < n) A[(k + 1L):n, (k + 1L):p] <- 0
+    src$compact <- list(qr = A, qraux = qraux)
+}
+
+xtx_qr_src_dim <- function(src) c(nrow(src$q$design), ncol(src$q$design))
+
+#' @export
+dim.xtx_qr_compact <- function(x) xtx_qr_src_dim(x$src)
+
+#' @export
+dimnames.xtx_qr_compact <- function(x) list(NULL, colnames(x$src$q$R))
+
+## Rows within the first ncol are the factor R of the object (what qr.R()
+## reads); any other row needs the compact form. With n <= p, whose last
+## diagonal entry has the sign of the data (see xtx_qr_householder()), every
+## row comes from the compact form, which is then no larger than R.
+#' @export
+`[.xtx_qr_compact` <- function(x, i, j, ..., drop = TRUE) {
+    src <- x$src
+    narg <- nargs() - !missing(drop)
+    if (narg == 2L) return(if (missing(i)) xtx_qr_householder(src)$qr else xtx_qr_householder(src)$qr[i])
+    d <- xtx_qr_src_dim(src)
+    rows <- if (missing(i)) seq_len(d[1L]) else if (is.character(i)) NULL else seq_len(d[1L])[i]
+    m <- if (d[1L] > d[2L] && !is.null(rows) && !anyNA(rows) && all(rows <= d[2L])) {
+        R <- src$q$R
+        R[rows, , drop = FALSE]
+    } else {
+        xtx_qr_householder(src)$qr[if (missing(i)) TRUE else i, , drop = FALSE]
+    }
+    if (missing(j)) m[, , drop = drop] else m[, j, drop = drop]
+}
+
+## (an assignment makes a copy: the compact form, as a matrix)
+#' @export
+`[<-.xtx_qr_compact` <- function(x, i, j, value) {
+    m <- xtx_qr_householder(x$src)$qr
+    if (nargs() == 3L) {
+        if (missing(i)) m[] <- value else m[i] <- value
+    } else if (missing(i) && missing(j)) {
+        m[, ] <- value
+    } else if (missing(i)) {
+        m[, j] <- value
+    } else if (missing(j)) {
+        m[i, ] <- value
+    } else {
+        m[i, j] <- value
+    }
+    m
+}
+
+#' @export
+as.matrix.xtx_qr_compact <- function(x, ...) xtx_qr_householder(x$src)$qr
+
+#' @export
+as.double.xtx_qr_compact <- function(x, ...) as.double(xtx_qr_householder(x$src)$qr)
+
+#' @export
+as.vector.xtx_qr_compact <- function(x, mode = "any") as.vector(xtx_qr_householder(x$src)$qr, mode)
+
+#' @export
+print.xtx_qr_compact <- function(x, ...) {
+    d <- xtx_qr_src_dim(x$src)
+    cat(sprintf("<compact QR of a %s x %d design: R from the object; the rest formed when first needed>\n",
+                format(d[1L]), d[2L]))
+    invisible(x)
+}
+
+#' @export
+as.double.xtx_qr_aux <- function(x, ...) xtx_qr_householder(x$src)$qraux
+
+#' @export
+as.vector.xtx_qr_aux <- function(x, mode = "any") as.vector(xtx_qr_householder(x$src)$qraux, mode)
+
+#' @export
+`[.xtx_qr_aux` <- function(x, i) xtx_qr_householder(x$src)$qraux[i]
+
+#' @export
+print.xtx_qr_aux <- function(x, ...) {
+    cat("<qraux of a design: formed when first needed>\n")
+    invisible(x)
 }
 
 #' Pivoted Cholesky factor with limited pivoting
@@ -896,14 +1050,6 @@ setMethod("qr.Q", "xtx_qr", function(qr, complete = FALSE, Dvec) {
     if (!is.null(qr$dense)) return(unname(base::qr.Q(qr$dense)[, seq_len(k), drop = FALSE]))
     xtx_qr_result(qr, xtx_p_mult(qr$design, xtx_qr_full(qr, xtx_qr_bs(xtx_qr_R11(qr), diag(1, k)))), ".Q",
                 list(vec = FALSE, cols = NULL), NULL)
-})
-
-#' @rdname design_methods
-#' @exportMethod qr.R
-setMethod("qr.R", "xtx_qr", function(qr, complete = FALSE) {
-    if (!isFALSE(complete))
-        stop("`complete = TRUE` is not supported for design matrices.", call. = FALSE)
-    qr$R
 })
 
 #' @rdname design_methods
