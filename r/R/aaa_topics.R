@@ -32,6 +32,12 @@
 #'   missing; no `na.rm`.
 #' * `as.ts(x)`: the dense matrix as a time series (in memory), for
 #'   functions that call [ar()], such as prewhitened HAC estimators.
+#' * `t(x)`: the transpose, without forming it, so that code written for
+#'   matrices runs on a design: `t(x) %*% y` is `crossprod(x, y)` (`y` a
+#'   vector, matrix or design; remotely, column names), and `M %*% t(x)`
+#'   is `t(x %*% t(M))` (in memory only). `t(t(x))` is `x`;
+#'   `as.matrix(t(x))` forms the dense transpose. `x %*% t(x)`, an `n` by
+#'   `n` matrix, is an error.
 #'
 #' The results agree with the same computation on the dense matrix up to
 #' floating point rounding (the order of the sums differs), with `NA` and

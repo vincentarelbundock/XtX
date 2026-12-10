@@ -174,3 +174,33 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(dimnames(rowsum(R, "firm")), dimnames(rowsum(X, d$firm)))
     DBI::dbDisconnect(con)
 }
+
+## t(): a lazy transpose; t(D) %*% y is crossprod(D, y), M %*% t(D) is
+## t(D %*% t(M))
+D <- design_matrix(fo, d)
+X <- as.matrix(D)
+M <- matrix(seq_len(3 * ncol(D)) / 10, 3)
+expect_equal(dim(t(D)), rev(dim(D)))
+expect_equal(dimnames(t(D)), rev(dimnames(X)))
+expect_identical(t(t(D)), D)
+expect_equal(as.matrix(t(D)), t(X))
+expect_equal(t(D) %*% d$w, t(X) %*% d$w)
+expect_equal(t(D) %*% cbind(d$w, 1), t(X) %*% cbind(d$w, 1))
+expect_equal(t(D) %*% (d$w * D), t(X) %*% (d$w * X))
+expect_equal(M %*% t(D), M %*% t(X), check.attributes = FALSE)
+expect_equal(M[1, ] %*% t(D), M[1, , drop = FALSE] %*% t(X), check.attributes = FALSE)
+expect_equal(t(d$w * D) %*% d$w, t(d$w * X) %*% d$w)
+## the idiom of clustered HC2/HC3: a block X_g V X_g' of a few rows
+V <- solve(crossprod(X))
+expect_equal(D[1:4, ] %*% V %*% t(D[1:4, ]), X[1:4, ] %*% V %*% t(X[1:4, ]), check.attributes = FALSE)
+expect_error(D %*% t(D), "n x n")
+expect_error(t(D) %*% t(D), "supported")
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    DBI::dbWriteTable(con, "d", d)
+    R <- design_matrix(fo, con, table = "d")
+    expect_equal(t(R) %*% "w", crossprod(R, "w"))
+    expect_identical(t(t(R)), R)
+    expect_error(M %*% t(R), "remote")
+    DBI::dbDisconnect(con)
+}

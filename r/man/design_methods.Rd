@@ -17,6 +17,8 @@
 \alias{rowMeans,xtx_matrix-method}
 \alias{\%*\%.xtx_matrix}
 \alias{crossprod.xtx_matrix}
+\alias{t.xtx_matrix}
+\alias{t.xtx_remote}
 \alias{crossprod,sparseMatrix,xtx_matrix-method}
 \alias{as.vector.xtx_column}
 \alias{as.matrix.xtx_column}
@@ -63,6 +65,10 @@
 \method{\%*\%}{xtx_matrix}(x, y)
 
 \method{crossprod}{xtx_matrix}(x, y = NULL, ...)
+
+\method{t}{xtx_matrix}(x)
+
+\method{t}{xtx_remote}(x)
 
 \S4method{crossprod}{sparseMatrix,xtx_matrix}(x, y = NULL, ...)
 
@@ -280,6 +286,12 @@ a column name. Groups are sorted (\code{reorder = TRUE} only) and may not be
 missing; no \code{na.rm}.
 \item \code{as.ts(x)}: the dense matrix as a time series (in memory), for
 functions that call \code{\link[=ar]{ar()}}, such as prewhitened HAC estimators.
+\item \code{t(x)}: the transpose, without forming it, so that code written for
+matrices runs on a design: \code{t(x) \%*\% y} is \code{crossprod(x, y)} (\code{y} a
+vector, matrix or design; remotely, column names), and \code{M \%*\% t(x)}
+is \code{t(x \%*\% t(M))} (in memory only). \code{t(t(x))} is \code{x};
+\code{as.matrix(t(x))} forms the dense transpose. \code{x \%*\% t(x)}, an \code{n} by
+\code{n} matrix, is an error.
 }
 
 The results agree with the same computation on the dense matrix up to

@@ -757,6 +757,64 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
     xtx_crossprod(x, y)
 }
 
+## t(): the transpose of a design, kept lazy (class "xtx_t"), so that code
+## written for matrices, t(X) %*% y or M %*% t(X), runs through crossprod()
+## and %*% without forming X: t(D) %*% y is crossprod(D, y), and
+## M %*% t(D) is t(D %*% t(M)). In memory and remotely for t(D) %*% y; a
+## remote column has no row order to transpose, so M %*% t(R) is in memory
+## only.
+#' @rdname design_methods
+#' @export
+t.xtx_matrix <- function(x) structure(list(design = x), class = "xtx_t")
+
+#' @rdname design_methods
+#' @export
+t.xtx_remote <- t.xtx_matrix
+
+#' @export
+t.xtx_t <- function(x) x$design
+
+#' @export
+dim.xtx_t <- function(x) rev(dim(x$design))
+
+#' @export
+dimnames.xtx_t <- function(x) rev(dimnames(x$design))
+
+#' @export
+as.matrix.xtx_t <- function(x, ...) t(as.matrix(x$design, ...))
+
+#' @export
+print.xtx_t <- function(x, ...) {
+    cat("Transpose of a design:\n")
+    print(x$design, ...)
+    invisible(x)
+}
+
+#' @export
+`%*%.xtx_t` <- function(x, y) {
+    tx <- inherits(x, "xtx_t")
+    ty <- inherits(y, "xtx_t")
+    if (tx && !ty && !inherits(y, c("xtx_matrix", "xtx_remote", "xtx_column")))
+        return(crossprod(x$design, y))
+    if (ty && !tx && is.numeric(x) && !is.object(x)) {
+        if (inherits(y$design, "xtx_remote"))
+            stop("`M %*% t(design)` is not supported for a remote design (its rows have no order); use `t(design %*% t(M))` in memory.",
+                 call. = FALSE)
+        if (is.null(dim(x))) x <- matrix(x, nrow = 1L)
+        return(t(y$design %*% t(x)))
+    }
+    if (tx && inherits(y, c("xtx_matrix", "xtx_remote")))
+        return(crossprod(x$design, y))
+    stop("Only `t(design) %*% y`, `t(design) %*% design` and `M %*% t(design)` are supported (`design %*% t(design)` would be n x n).",
+         call. = FALSE)
+}
+
+## %*% with a transpose on one side and a design on the other: the method
+## of the transpose decides (t(D) %*% D2 is crossprod(D, D2), D %*% t(D) an
+## error)
+#' @export
+chooseOpsMethod.xtx_t <- function(x, y, mx, my, cl, reverse) TRUE
+
 #' @rdname design_methods
 #' @importClassesFrom Matrix sparseMatrix
 #' @exportMethod crossprod
