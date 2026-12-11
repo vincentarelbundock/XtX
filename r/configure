@@ -2,9 +2,9 @@
 # configure: find the compiler and linker flags for OpenMP and write
 # src/Makevars from src/Makevars.in.
 #
-# Adapted from RcppEigen's configure.ac (Copyright (C) 2025-2026 Dirk
-# Eddelbuettel, GPL-2 or later), itself borrowed from RcppArmadillo and
-# inspired by data.table. Changes for XtX: plain POSIX sh instead of
+# Adapted from the OpenMP detection in RcppArmadillo's configure.ac (Dirk
+# Eddelbuettel, GPL-2 or later), which originally comes from data.table's
+# configure script. Changes for XtX: plain POSIX sh instead of
 # autoconf, a C test program (the kernels are C), and each candidate is
 # loaded and run, not only compiled: with flags that compile but do not
 # enable OpenMP, the test returns the wrong answer.
