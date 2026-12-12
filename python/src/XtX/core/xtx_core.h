@@ -813,7 +813,9 @@ enum { XTX_SQL_ROLE_N = 1,    /* rows */
        XTX_SQL_ROLE_GRAM,     /* a = s, b = t, s <= t */
        XTX_SQL_ROLE_XTY,      /* a = t, b = k */
        XTX_SQL_ROLE_YTY,      /* a = k, b = l */
-       XTX_SQL_ROLE_TERM };   /* column sums of part a (a = 0: compressed, sum of the weights) */
+       XTX_SQL_ROLE_TERM,     /* column sums of part a (a = 0: compressed, sum of the weights) */
+       XTX_SQL_ROLE_MAXW,     /* compressed: the largest |w| of the cell (MAX, not a sum) */
+       XTX_SQL_ROLE_MAXCY };  /* compressed: the largest |weighted response| of the cell, a = k (MAX) */
 typedef struct {
     int nys;                  /* responses: SQL over the source, columns __xtx_y<k> */
     const char *const *ys;

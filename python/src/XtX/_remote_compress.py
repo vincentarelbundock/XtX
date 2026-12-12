@@ -230,6 +230,20 @@ def _scan(D: Any, op: str, req: tuple, cp: float):
     return base, roles, get, X, res
 
 
+def _row_overflow(X: np.ndarray, mw: np.ndarray | None, mcy: list, gram: bool = True) -> bool:
+    """Can a row's product overflow where its cell's sum does not (opposite infinities cancel in no sum, a cell's
+    sum of weights can be finite where w x is not)?  A bound per cell from its largest |w| (mw) and largest
+    |weighted response| (mcy), with the largest entry of the cell's row of X: w x x (gram) or w x (column sums),
+    and w y x.  A NaN bound (a NaN in the data) leaves the result to the cells, which carry it."""
+    if X.shape[0] == 0 or (mw is None and all(m is None for m in mcy)):
+        return False
+    with np.errstate(over="ignore", invalid="ignore"):
+        mx = np.abs(X).max(axis=1) if X.shape[1] else np.zeros(X.shape[0])
+        if mw is not None and np.isinf((mw * mx) * mx if gram else mw * mx).any():
+            return True
+        return any(m is not None and np.isinf(m * mx).any() for m in mcy)
+
+
 def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = False) -> dict | None:
     """X'WX, X'WY, Y'WY, the rows and the sum of the weights from the cells, or None when compression does not
     apply (or the scan gave up): the caller then does the ordinary scan (R: xtx_sql_moments(), `cap`)."""
@@ -248,6 +262,7 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
     ymiss = [False] * K
     naw = False
     sumy = 0.0
+    mw, mcy = None, [None] * K
     for i, (role, a, b) in enumerate(roles):
         _, m = get(i)
         if role == 1:
@@ -264,9 +279,16 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
             cy[a - 1] = m
         elif role == 9:
             yty[a - 1, b - 1] = yty[b - 1, a - 1] = m.sum()
-    # (a cell's sum of weights, or of weighted responses, that overflows where the rows' products need not: the
-    # ordinary scan, which multiplies each row's columns before summing)
+        elif role == 11:
+            mw = m
+        elif role == 12:
+            mcy[a - 1] = m
+    # (a cell's sum of weights, or of weighted responses, that overflows where the rows' products need not, or a
+    # row's product that overflows where the cell's sum does not: the ordinary scan, which multiplies each row's
+    # columns before summing)
     if (gram and np.isinf(sw_cells).any()) or any(np.isinf(m).any() for m in cy if m is not None):
+        return None
+    if _row_overflow(X, mw if gram else None, mcy):
         return None
     xtx = xty = None
     if gram:
@@ -301,7 +323,7 @@ def colsums(D: Any, g: str | None, w: str | None, mean: bool):
         return None
     base, roles, get, X, res = r
     grouped = g is not None
-    wna, wc, nm = None, None, None
+    wna, wc, nm, mw = None, None, None, None
     for i, (role, a, b) in enumerate(roles):
         if role == 1:
             nm = get(i)[1]
@@ -309,7 +331,11 @@ def colsums(D: Any, g: str | None, w: str | None, mean: bool):
             wna = get(i)
         elif role == 10:
             wc = get(i)[1]
+        elif role == 11:
+            mw = get(i)[1]
     if wc is not None and np.isinf(wc).any():  # (as in moments: the ordinary scan)
+        return None
+    if mw is not None and _row_overflow(X, mw, [], gram=False):
         return None
     if not grouped:
         out = _core.cell_colsums(X, wc, 0, None)

@@ -855,6 +855,13 @@ static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
     return id;
 }
 #define ADD(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, 1, role, a, b)) goto fail; } while (0)
+/* (the largest absolute value of expr in the cell: the host checks that no row's product overflows, which the
+   cell's sum can hide, e.g. opposite infinities that the rows give and the cell's sum does not) */
+#define ADDMAX(nU, U, expr, role, a, b) do {						\
+	sbuf mb_; char *me_;								\
+	sb_init(&mb_); sb_printf(&mb_, "MAX(abs(%s))", expr);				\
+	if (!(me_ = sb_take(&mb_)) || !add_role(sc, nU, U, me_, 0, role, a, b)) goto fail;	\
+    } while (0)
 
 /* As the core's moments (xtx_core_moments()), over the operands: the columns of the design, the first nM1 columns M
    the numeric factors of one and the others those of another (a column of two factors or more is their product, as
@@ -983,6 +990,8 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 	if (compressed) {
 	    /* the cells' sums of the weighted responses */
 	    for (k = 0; k < K; k++) ADD(nS0, S0, yprod(0, NULL, ye[k], hasw, hasy), XTX_SQL_ROLE_CY, k + 1, 0);
+	    if (hasw) ADDMAX(nS0, S0, "__xtx_w", XTX_SQL_ROLE_MAXW, 0, 0);
+	    for (k = 0; k < K; k++) ADDMAX(nS0, S0, yprod(0, NULL, ye[k], hasw, hasy), XTX_SQL_ROLE_MAXCY, k + 1, 0);
 	} else {
 	    if (q->gram)
 		for (i = 0; i < nlive; i++)
@@ -1074,6 +1083,7 @@ xtx_sqlscan *xtx_sql_colsums_scan(const xtx_sql *g, const char *group, const cha
     } else {
 	/* (compressed: the cells' sums of the weights) */
 	ADD(nS0, S0, xtx_sql_prod(0, NULL, 0, NULL, hasw), XTX_SQL_ROLE_TERM, 0, 0);
+	if (hasw) ADDMAX(nS0, S0, "__xtx_w", XTX_SQL_ROLE_MAXW, 0, 0);
     }
     xtx_release(mark);
     free(by);
@@ -1858,6 +1868,7 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
     } else {
 	/* (compressed: the cells' sums of the weights) */
 	ADD(nS0, S0, xtx_sql_prod(0, NULL, 0, NULL, hasw), XTX_SQL_ROLE_TERM, 0, 0);
+	if (hasw) ADDMAX(nS0, S0, "__xtx_w", XTX_SQL_ROLE_MAXW, 0, 0);
     }
     xtx_release(mark);
     free(names); free(exprs); free(asis); free(by);

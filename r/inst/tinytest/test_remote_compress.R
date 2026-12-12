@@ -263,4 +263,26 @@ for (mode in list(FALSE, TRUE)) {
     expect_true(same(s, colSums(dv$w * Mv), 1e-14) && all(is.finite(s)), info = paste(mode))
 }
 
+## (Roborev 1320) a row's product that overflows where the cell's sum does
+## not: x = 4 with w = 1e308 and -8e307 (one cell) gives opposite infinities
+## by rows (NaN) and 8e307 by the cell; x = 1e-100, w = 1e220 and
+## y = +-1e100 give w y = +-Inf by the cell (NaN) and X'Wy = 0 by rows.
+## Compressed column sums, means and products take the ordinary scan.
+d5 <- data.frame(x = c(4, 4), w = c(1e308, -8e307), g = c("a", "a"), y = c(1, 2))
+d6 <- data.frame(x = c(1e-100, 1e-100), w = c(1e220, 1e220), y = c(1e100, -1e100))
+DBI::dbWriteTable(con, "d5", d5, overwrite = TRUE)
+DBI::dbWriteTable(con, "d6", d6, overwrite = TRUE)
+for (mode in list(FALSE, TRUE)) {
+    D5 <- design_matrix(y ~ 0 + x, con, table = "d5")
+    w5 <- design_column(D5, "w")
+    r <- with_opts(c(colSums(w5 * D5), design_statistic(D5, "sum", by = "g", w = w5),
+                     design_statistic(D5, "mean", by = "g", w = w5)), xtx.remote_compress = mode)
+    expect_true(all(is.nan(r)), info = paste(mode))
+    D6 <- design_matrix(y ~ 0 + x, con, table = "d6")
+    w6 <- design_column(D6, "w")
+    xy <- with_opts(crossprod(w6 * D6, design_column(D6, "y")), xtx.remote_compress = mode)
+    expect_identical(as.vector(xy), 0, info = paste(mode))
+}
+expect_true(all(is.nan(colSums(d5$w * design_matrix(y ~ 0 + x, d5)))))
+
 test_con_done(con)
