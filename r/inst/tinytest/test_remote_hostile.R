@@ -97,5 +97,13 @@ expect_true(same(sum(col_compute(fit) * 2), 2 * sum(ref)))
 G <- design_groups(D, "g")
 expect_true(same(sort(as.vector(G %*% c(10, 20, 30))), sort(c(10, 20, 30)[d3$g])))
 
-for (tb in c(tabs, "xtx_hostile_e", "xtx_hostile_n")) DBI::dbRemoveTable(con, tb)
+## as.matrix() of scaled rows reads the scale as an added column, which a
+## data column named __xtx_scale shadowed
+d4 <- data.frame(y = rnorm(10), x = rnorm(10), w = runif(10), `__xtx_scale` = 100, check.names = FALSE)
+DBI::dbWriteTable(con, "xtx_hostile_s", d4, overwrite = TRUE)
+A <- as.matrix("w" * design_matrix(y ~ x, con, table = "xtx_hostile_s"))
+B <- d4$w * as.matrix(design_matrix(y ~ x, d4))
+expect_true(same(A[order(A[, 1L]), ], B[order(B[, 1L]), ]))
+
+for (tb in c(tabs, "xtx_hostile_e", "xtx_hostile_n", "xtx_hostile_s")) DBI::dbRemoveTable(con, tb)
 test_con_done(con)

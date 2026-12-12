@@ -871,12 +871,13 @@ xtx_remote_collect <- function(x, force = FALSE) {
     x <- xtx_remote_unscaled(x)
     cols <- xtx_remote_inputs(x)
     if (!is.null(sc)) {
-        x <- xtx_remote_extend(x, c(`__xtx_scale` = sc), "scale")
-        cols <- c(cols, "__xtx_scale")
+        sn <- xtx_free_prefix(x$src, "__xtx_scale")
+        x <- xtx_remote_extend(x, stats::setNames(sc, sn), "scale")
+        cols <- c(cols, sn)
     }
     chunk <- xtx_query(x, xtx_chunk_sql(x, cols))
     cd <- xtx_chunk_design(x, chunk)
-    if (is.null(sc)) cd$design else chunk$`__xtx_scale`[cd$keep] * cd$design
+    if (is.null(sc)) cd$design else chunk[[sn]][cd$keep] * cd$design
 }
 
 #' @rdname design_methods
