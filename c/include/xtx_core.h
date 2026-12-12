@@ -753,14 +753,13 @@ char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
    responses y and the weights __xtx_w; CAST(1 AS DOUBLE) when empty. */
 char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, int w);
 /* The same with the weights in column w (NULL: none), as the sums of the
-   moments: with two factors or more, where their product overflows or
-   underflows and they are finite and nonzero, a zero weight adds nothing
-   a weight that is not finite (w f1) f2 ..., and another
-   weight their product in range (exponents scaled); f1 f2 ... w
-   otherwise (see xtx_core_moments()).  The first nM1 columns M are the
-   factors of one column of the design, the others those of another: where
-   such a column (of two factors or more) is not finite, the product of the
-   columns and w, as in memory. */
+   moments, over the columns of the design (the first nM1 columns M are the
+   factors of one, the others those of another; a column of two factors or
+   more is their product, as in memory) and the responses: with two of
+   these or more, where their product overflows or underflows and they are
+   finite and nonzero, a zero weight adds nothing, a weight that is not
+   finite (w o1) o2 ..., and another weight their product in range
+   (exponents scaled); o1 o2 ... w otherwise (see xtx_core_moments()). */
 char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *const *y, const char *w);
 /* 1 where expression e is NULL or NaN, else 0, as SQL. */
 char *xtx_sql_missing(const char *e);

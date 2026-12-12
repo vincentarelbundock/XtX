@@ -35,12 +35,16 @@ expect_identical(XtX:::xtx_sql_prod("b", "__xtx_w", "a"), paste(
     "WHEN NOT (isfinite(b) AND isfinite(a)) THEN b * a * __xtx_w",
     "WHEN b = 0 OR a = 0 THEN b * a * __xtx_w WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
     "WHEN NOT isfinite(__xtx_w) THEN (__xtx_w * b) * a ELSE", sc("__xtx_w"), "*", sc("b"), "*", sc("a"), sprintf("* pow(2, %s) * pow(2, %s) END", H, H)))
-## a column of the design that is a product (the first n1 columns, then the others): where it is not finite,
-## the product of the columns and the weight, as in memory (0 * Inf is NaN for a zero weight)
-expect_true(startsWith(XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L),
-                       "CASE WHEN NOT (isfinite(u * x)) THEN (u * x) * (u * x) * __xtx_w WHEN isfinite(u * u * x * x)"))
+## the operands are the columns of the design (the first n1 columns, then the others): a column of two factors
+## or more is their product, as in memory, so that a column that is not finite, or rounded to 0, stays so
+expect_true(startsWith(XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L), paste(
+    "CASE WHEN isfinite((u * x) * (u * x)) AND abs((u * x) * (u * x)) >= CAST('2.2250738585072014e-308' AS DOUBLE)",
+    "THEN (u * x) * (u * x) * __xtx_w WHEN NOT (isfinite((u * x))) THEN (u * x) * (u * x) * __xtx_w",
+    "WHEN (u * x) = 0 THEN")))
 expect_true(startsWith(XtX:::xtx_sql_prod(c("v", "u", "x"), "__xtx_w", "y", n1 = 1L),
-                       "CASE WHEN NOT (isfinite(u * x)) THEN v * (u * x) * y * __xtx_w WHEN isfinite(u * v * x * y)"))
+                       "CASE WHEN isfinite((u * x) * v * y) AND"))
+## one operand: the plain product
+expect_identical(XtX:::xtx_sql_prod(c("x", "u"), "__xtx_w", n1 = 2L), "u * x * __xtx_w")
 expect_identical(XtX:::xtx_sql_vnames(c(2L, 3L, 3L), c(1L, 2L, 2L), c(1L, 1L, 2L)), c("__xtx_v2", "__xtx_v3_1", "__xtx_v3_2"))
 
 ## the plan of a scan (a core of its own, without a design): a set within another is summed within

@@ -316,3 +316,14 @@ def test_design_moments_infinite_weight_on_underflowing_product():
         assert np.array_equal(np.asarray(got[k]), np.asarray(want[k])), k
     assert got["xtx"][0, 0] == np.inf
     c.close()
+
+
+def test_design_moments_design_column_rounded_to_zero():
+    # a = b = 2^-600: a:b is 0 in memory, so X'Wy is 0 with y = 2^800, w = 2^-100 (not a b y w = 2^-500)
+    c = duckdb.connect()
+    d = pd.DataFrame({"a": [2.0**-600], "b": [2.0**-600], "y": [2.0**800], "w": [2.0**-100]})
+    c.register("df", d)
+    got = XtX.design_moments(XtX.design_matrix("y ~ 0 + a:b", c, table="df"), "y", weights="w")
+    want = XtX.design_moments(XtX.design_matrix("y ~ 0 + a:b", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
+    assert got["xty"][0] == 0.0 and want["xty"][0] == 0.0 and got["xtx"][0, 0] == 0.0
+    c.close()

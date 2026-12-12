@@ -271,6 +271,15 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     mm <- design_moments(design_matrix(y ~ 0 + x, dn), dn$y, dn$w)
     for (k in c("xtx", "xty", "yty")) expect_identical(as.vector(mn[[k]]), as.vector(mm[[k]]), info = k)
     expect_identical(as.vector(mn$xtx), Inf)
+    ## a design column that rounded to 0 stays 0: a = b = 2^-600, a:b = 0 in
+    ## memory, so X'Wy is 0 with y = 2^800, w = 2^-100 (not a b y w = 2^-500)
+    dz0 <- data.frame(a = 2^-600, b = 2^-600, y = 2^800, w = 2^-100)
+    DBI::dbWriteTable(con, "dz0", dz0)
+    Rz0 <- design_matrix(y ~ 0 + a:b, con, table = "dz0")
+    mz0 <- design_moments(Rz0, design_column(Rz0, "y"), design_column(Rz0, "w"))
+    mm <- design_moments(design_matrix(y ~ 0 + a:b, dz0), dz0$y, dz0$w)
+    expect_identical(c(as.vector(mz0$xtx), as.vector(mz0$xty)), c(0, 0))
+    expect_identical(c(as.vector(mm$xtx), as.vector(mm$xty)), c(0, 0))
     ## a zero weight on an interaction column that overflows (x u = Inf): NaN,
     ## as in memory, not 0 (the factors are finite)
     di <- data.frame(x = 1e200, u = 1e200, w = 0, y = 1)
