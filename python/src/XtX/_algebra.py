@@ -59,6 +59,26 @@ def _shared_storage(x: Any) -> bool:
     return x._dense is not None and x._shared
 
 
+def _bounded(x: Any) -> bool:
+    """Are the entries of a design or a combination, and their row scales, within the range where products
+    can be regrouped (scales applied after a product, coefficients of repeated columns summed) without
+    overflow, underflow or a change of NaN? A structured design (its variables within the structured
+    kernels' bounds) or a dense one with non-zero magnitudes in [1e-100, 1e100], with safe scales."""
+    if isinstance(x, DesignCombination):
+        return (all(_bounded(d) and (sc is None or _core.safe_scale(sc)) for d, sc in x._parts)
+                and (x._outer is None or _core.safe_scale(x._outer)))
+    if x._scale is not None and not _core.safe_scale(x._scale):
+        return False
+    if x._structure is not None:
+        return x.structured
+    ok = x._cache.get("bounded")
+    if ok is None:
+        ok = _core.in_range(np.ascontiguousarray(x._dense, dtype=np.float64), 1e-100, 1e100)
+        if not x._shared:
+            x._cache["bounded"] = ok
+    return ok
+
+
 def _parts(x: Any) -> list:
     """A design or a combination as a list of (unscaled design, row scale or None)."""
     if isinstance(x, DesignCombination):
@@ -123,7 +143,6 @@ def _combine(parts: list) -> Any:
         return d if s is None else d._scaled(s)
     if len(parts) > 2:
         raise ValueError("A combination has at most two designs (as in R): `D1 - D0`, `s1 * D1 - s0 * D0`.")
-    _check_pair(parts[0][0], parts[1][0])
     return DesignCombination(parts)
 
 
@@ -396,9 +415,11 @@ class DesignCombination(_Algebra):
 
     A scale of a whole combination, ``s * (D1 - D0)`` (or ``-J``, ``J / k``),
     multiplies its rows after they are formed, so that the difference stays
-    that of the operands; scales outside about ``1e-100`` to ``1e100``, or not
-    finite, are moved into the operands (``s * D1 - s * D0``), as for the row
-    scale of a :class:`Design`. Operands scaled separately,
+    that of the operands. When a scale, or an entry of the designs, is
+    outside about ``1e-100`` to ``1e100`` (or not finite), applying the
+    scale afterwards could overflow where the scaled entries do not: the
+    scale then goes into the operands (``s * D1 - s * D0``), for the matrix,
+    its products and :func:`design_finite` alike. Operands scaled separately,
     ``s1 * D1 - s0 * D0``, are scaled before their rows are added.
 
     Supported: ``J @ B``, ``A @ J``, ``J.T @ Y``, ``J.crossprod(weights=)``,
@@ -435,10 +456,32 @@ class DesignCombination(_Algebra):
     array([1., 2., 1., 2.])
     """
 
-    def __init__(self, parts: list, outer: np.ndarray | None = None):
-        (d1, s1), (d2, s2) = parts
-        self._parts = ((d1, None if s1 is None else np.ascontiguousarray(s1, dtype=np.float64)),
-                       (d2, None if s2 is None else np.ascontiguousarray(s2, dtype=np.float64)))
+    def __init__(self, parts: list, outer: np.ndarray | None = None, *, _checked: bool = False):
+        out = []
+        for d, sc in parts:
+            if not isinstance(d, Design):
+                raise TypeError("A combination is made of two designs: `D1 - D0`, `s1 * D1 - s0 * D0`.")
+            from ._remote import RemoteDesign
+
+            if isinstance(d, RemoteDesign):
+                raise TypeError("Arithmetic between designs needs designs in memory, not remote ones.")
+            if d._scale is not None:  # (a scaled design: its scale joins the operand's)
+                sc = d._scale if sc is None else d._scale * np.asarray(sc, dtype=np.float64)
+                d = d._unscaled()
+            if sc is not None:
+                sc = np.ascontiguousarray(np.broadcast_to(np.asarray(sc, dtype=np.float64), (d.n,)))
+            out.append((d, sc))
+        if len(out) != 2:
+            raise ValueError("A combination has two designs.")
+        (d1, s1), (d2, s2) = out
+        if not _checked:
+            _check_pair(d1, d2)
+        # (the kernels give both designs the first one's dimensions: always checked)
+        if d1.n != d2.n or d1.p != d2.p:
+            raise ValueError("The designs must have the same rows and columns.")
+        if outer is not None:
+            outer = np.broadcast_to(np.asarray(outer, dtype=np.float64), (d1.n,))
+        self._parts = ((d1, s1), (d2, s2))
         # a scale of the whole combination (s * (D1 - D0)), applied to the joint row after it is formed, so
         # that the difference is that of the operands; None for 1
         self._outer = None if outer is None else np.ascontiguousarray(outer, dtype=np.float64)
@@ -472,11 +515,11 @@ class DesignCombination(_Algebra):
         o = self._outer
         if o is None:
             return self
-        return DesignCombination([(d, o if sc is None else sc * o) for d, sc in self._parts])
+        return DesignCombination([(d, o if sc is None else sc * o) for d, sc in self._parts], _checked=True)
 
     def _fold(self, operand: Any = None, weights: Any = None) -> bool:
         """Can the outer scale be applied to a product of the joint rows? (The rule of a scaled Design.)"""
-        return (_core.safe_scale(self._outer) and (weights is None or _core.safe_scale(weights))
+        return (_bounded(self) and (weights is None or _core.safe_scale(weights))
                 and (operand is None or _core.in_range(operand, 1e-100, 1e100)))
 
     def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
@@ -523,9 +566,12 @@ class DesignCombination(_Algebra):
         (times ``s[:, None]`` for ``s * (D1 - D0)``)."""
         if self.p == 0 or self.n == 0:
             return np.zeros((self.n, self.p))
+        if self._outer is None:
+            return self._call(_DENSE)
+        if not _bounded(self):
+            return self._distributed()._call(_DENSE)
         out = self._call(_DENSE)
-        if self._outer is not None:
-            out *= self._outer[:, None]
+        out *= self._outer[:, None]
         return out
 
     def _quad(self, V: np.ndarray) -> np.ndarray:
@@ -539,6 +585,11 @@ class DesignCombination(_Algebra):
         return self._distributed()._call(_QUAD, V)
 
     def _finite(self) -> np.ndarray:
+        """For each row of ``np.asarray(J)``, are all its entries finite?"""
+        if self._outer is None:
+            return self._call(_FINITE).astype(bool)
+        if _bounded(self):  # (finite entries and scales whose products cannot overflow)
+            return self._call(_FINITE).astype(bool) & np.isfinite(self._outer)
         return self._distributed()._call(_FINITE).astype(bool)
 
     def _group_sums(self, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
@@ -553,11 +604,11 @@ class DesignCombination(_Algebra):
 
     def _rows(self, rows: np.ndarray) -> "DesignCombination":
         return DesignCombination([(d._rows(rows), None if s is None else s[rows]) for d, s in self._parts],
-                                 None if self._outer is None else self._outer[rows])
+                                 None if self._outer is None else self._outer[rows], _checked=True)
 
     def _scaled(self, s: Any) -> "DesignCombination":
         a = _scale_vector(s, self.n)
-        return DesignCombination(list(self._parts), a if self._outer is None else self._outer * a)
+        return DesignCombination(list(self._parts), a if self._outer is None else self._outer * a, _checked=True)
 
 
 # ----------------------------------------------------------------------
@@ -589,7 +640,10 @@ class DesignColumns(_Algebra):
     a row (``x @ B``, :func:`quadratic_diagonal`, row sums) are the parent's
     with coefficients that are zero for the other columns (and summed over
     a repeated column), the rows where a column left out is not finite
-    (where 0 * Inf would give NaN) computed from their dense rows. Rows
+    (where 0 * Inf would give NaN) computed from their dense rows, a block
+    at a time. With a repeated column and coefficients or entries that are
+    not finite or beyond about ``1e100``, where summing coefficients could
+    overflow or lose a NaN, every row is computed from its dense row. Rows
     (``x[i]``), columns of columns (``x[:, k]``), scales (``s * x``) and
     ``x1 - x0`` of two subsets with the same columns
     (``(D1 - D0)[:, j]``) are subsets again. A selection of all the columns
@@ -617,7 +671,7 @@ class DesignColumns(_Algebra):
         self.columns = [parent.columns[c] for c in self._cols]
         self.index = parent.index
         self.model_spec = parent.model_spec
-        self._bad_rows: tuple | None = None
+        self._bad_rows: np.ndarray | None = None
 
     def __repr__(self) -> str:
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
@@ -631,24 +685,27 @@ class DesignColumns(_Algebra):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
 
-    def _bad(self) -> tuple:
-        """The rows where a column of the parent that is not selected is not finite, and their dense selected
-        columns: found once, unless the parent reads storage the caller can change."""
+    def _bad(self) -> np.ndarray:
+        """The rows where a column of the parent that is not selected is not finite (their products are
+        computed from their dense rows): found once, unless the parent reads storage the caller can change."""
         if self._bad_rows is not None:
             return self._bad_rows
         P = self._parent
         other = np.setdiff1d(np.arange(P.p), self._cols)
-        rows, X = [np.zeros(0, dtype=np.intp)], [np.zeros((0, self.p))]
+        rows = [np.zeros(0, dtype=np.intp)]
         if other.size and self.n:
-            cand = np.flatnonzero(~_rows_finite(P))
-            for r, Xc in self._blocks(cand):
-                hit = ~np.isfinite(Xc)[:, other].all(axis=1)
-                rows.append(r[hit])
-                X.append(Xc[hit][:, self._cols])
-        out = (np.concatenate(rows), np.concatenate(X))
+            for r, Xc in self._blocks(np.flatnonzero(~_rows_finite(P))):
+                rows.append(r[~np.isfinite(Xc)[:, other].all(axis=1)])
+        out = np.concatenate(rows)
         if not _shared_storage(P):
             self._bad_rows = out
         return out
+
+    def _dense_only(self, operand: np.ndarray) -> bool:
+        """Must every row be computed from its dense row? With a repeated column, the parent's product sums
+        its coefficients first: only when that cannot overflow or change a NaN."""
+        return len(np.unique(self._cols)) < self.p and not (
+            _core.in_range(operand, 1e-100, 1e100) and _bounded(self._parent))
 
     def _pad(self, b: np.ndarray) -> np.ndarray:
         out = np.zeros((self._parent.p, b.shape[1]))
@@ -658,10 +715,12 @@ class DesignColumns(_Algebra):
     def __matmul__(self, B: Any) -> np.ndarray:
         """X[:, j] B: B a vector of p coefficients (one per selected column) or a p x K matrix."""
         b, vec = self._coef(B)
-        out = np.asarray(self._parent @ self._pad(b), dtype=np.float64)
-        rows, X = self._bad()
-        if rows.size:
-            out[rows] = X @ b
+        if self._dense_only(b):
+            out, rows = np.empty((self.n, b.shape[1])), np.arange(self.n)
+        else:
+            out, rows = np.array(self._parent @ self._pad(b), dtype=np.float64), self._bad()
+        for r, Xc in self._blocks(rows):
+            out[r] = Xc[:, self._cols] @ b
         return out[:, 0] if vec else out
 
     def _tmatmul(self, Y: Any) -> np.ndarray:
@@ -692,12 +751,15 @@ class DesignColumns(_Algebra):
         from ._design import quadratic_diagonal
 
         cols, P = self._cols, self._parent.p
-        Vp = np.zeros((P, P))
-        np.add.at(Vp, (cols[:, None], cols[None, :]), V)
-        out = np.array(quadratic_diagonal(self._parent, Vp), dtype=np.float64)
-        rows, X = self._bad()
-        if rows.size:
-            out[rows] = np.sum((X @ V) * X, axis=1)
+        if self._dense_only(V):
+            out, rows = np.empty(self.n), np.arange(self.n)
+        else:
+            Vp = np.zeros((P, P))
+            np.add.at(Vp, (cols[:, None], cols[None, :]), V)
+            out, rows = np.array(quadratic_diagonal(self._parent, Vp), dtype=np.float64), self._bad()
+        for r, Xc in self._blocks(rows):
+            X = Xc[:, cols]
+            out[r] = np.sum((X @ V) * X, axis=1)
         return out
 
     def _finite(self) -> np.ndarray:
