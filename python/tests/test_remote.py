@@ -255,6 +255,80 @@ def test_python_exception_frees(con):
     _same(X.crossprod(), X.crossprod())
 
 
+def _domain_frame(n=300, seed=7):
+    # v - 2 is positive except on rows where v is missing or below 2, whose only level of f is "e"; numeric
+    # transforms of v are undefined at 1
+    d = _frame(n, seed)
+    rng = np.random.default_rng(seed)
+    d["v"] = rng.uniform(2.5, 5.0, size=n)
+    d.loc[:9, "v"] = 1.0
+    d.loc[:9, "f"] = "e"
+    d.loc[10:19, "v"] = np.nan
+    d.loc[20:29, "h"] = None
+    return d
+
+
+DOMAIN_FORMULAS = [
+    "y ~ np.log(v - 2) + f",
+    "y ~ np.sqrt(v - 2) * f + h",
+    "y ~ 0 + f:h + np.log(v - 2)",
+    "y ~ f:np.sqrt(v - 2) + C(k) + lg",
+    "y ~ np.log(v - 2):f:h + x",
+]
+
+
+@pytest.mark.parametrize("source", ["table", "sql", "parquet"])
+@pytest.mark.parametrize("formula", DOMAIN_FORMULAS)
+def test_transforms_undefined_at_one_keep_levels(con, tmp_path, formula, source):
+    # the structure of a remote design does not evaluate numeric expressions (at a stand-in value where
+    # they may be undefined, losing the levels of the factors): its columns, rows and products are those
+    # of the design of the table in memory
+    df = _load(con, _domain_frame())
+    if source == "table":
+        D = XtX.design_matrix(formula, con, table="d")
+    elif source == "sql":
+        D = XtX.design_matrix(formula, con, sql="SELECT * FROM d WHERE TRUE")
+    else:
+        path = tmp_path / "d.parquet"
+        con.execute(f"COPY d TO '{path}' (FORMAT PARQUET)")
+        D = XtX.design_matrix(formula, str(path))
+    with np.errstate(invalid="ignore"):
+        E = XtX.design_matrix(formula, df)
+    assert D.columns == E.columns
+    assert D.shape == E.shape and D.n == E.n <= len(df) - 20
+    keep = E.index
+    w = df.loc[keep, "w"].to_numpy()
+    _same(D.crossprod(), E.crossprod())
+    _same(D.crossprod("w"), E.crossprod(w))
+    _same(D.T @ "y", E.T @ df.loc[keep, "y"].to_numpy())
+    _same(D.sum(weights="w"), E.sum(weights=w))
+
+
+def test_bare_function_spellings(con):
+    # sqrt(), abs(), log(), exp() as the translator reads them, without numpy's prefix: the SQL computes
+    # them, the prototype never evaluates them (formulaic in memory knows no sqrt)
+    df = _load(con, _domain_frame())
+    D = XtX.design_matrix("y ~ sqrt(v - 2) + abs(x) + log(z) + exp(x) + f", con, table="d")
+    with np.errstate(invalid="ignore"):
+        E = XtX.design_matrix("y ~ np.sqrt(v - 2) + np.abs(x) + np.log(z) + np.exp(x) + f", df)
+    assert D.columns == ["Intercept", "sqrt(v - 2)", "abs(x)", "log(z)", "exp(x)"] + E.columns[5:]
+    _same(D.crossprod(), E.crossprod())
+
+
+def test_prototype_reads_only_the_formula_columns(con, monkeypatch):
+    # the structure is built from the levels of the categorical variables alone, not from a column of
+    # every variable of a (wide) table
+    d = _frame(50)
+    d = pd.concat([d, pd.DataFrame(1.0, index=d.index, columns=[f"extra{j}" for j in range(200)])], axis=1)
+    _load(con, d)
+    seen = []
+    build = XtX._formulaic.build
+    monkeypatch.setattr(XtX._formulaic, "build", lambda f, data, *a, **k: seen.append(list(data.columns))
+                        or build(f, data, *a, **k))
+    D = XtX.design_matrix("y ~ f * x + np.log(z)", con, table="d")
+    assert seen == [["f"]] and D.p == 9
+
+
 # ---- the golden corpus of the R package ------------------------------------
 
 def _statements():
