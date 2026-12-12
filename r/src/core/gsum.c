@@ -140,6 +140,7 @@ static void struct_gsum_rows(const gsum_ctx *C, xtx_len i0_, xtx_len i1, double 
     /* the terms summed by column, each over all the rows of the chunk, so
        that its accumulator stays in cache (codes are 1..G[k]) */
     for (int k = 0; k < C->nk && nd > 0; k++) {
+	if (C->G[k] == 0) continue; /* (no group: no accumulator, and memset of a NULL pointer is undefined) */
 	memset(dacc[k], 0, sizeof(double) * (size_t) nd * C->G[k]);
 	if (C->ncount) {
 	    const int *ck = C->codes[k];
