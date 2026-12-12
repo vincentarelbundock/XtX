@@ -261,3 +261,45 @@ def test_design_moments_nonfinite_sums():
     Rx = XtX.design_matrix("z ~ x", c, table="d")
     np.testing.assert_array_equal(XtX.design_moments(Rx, "z", weights="wz")["xty"], [1., 1.])
     c.close()
+
+
+def test_design_moments_extreme_product_in_range():
+    # x z = 2^-1040 (subnormal, exact) times w = 2^1020 is 2^-20, as in memory (not w x first: Inf)
+    c = duckdb.connect()
+    d = pd.DataFrame({"z": [2.0**-1060], "x": [2.0**20], "w": [2.0**1020]})
+    c.register("df", d)
+    R = XtX.design_matrix("z ~ 0 + x", c, table="df")
+    got = XtX.design_moments(R, "z", weights="w")["xty"]
+    want = XtX.design_moments(XtX.design_matrix("z ~ 0 + x", d), d["z"].to_numpy(), weights=d["w"].to_numpy())["xty"]
+    assert got[0] == 2.0**-20 and got[0] == want[0]
+    c.close()
+
+
+def test_design_moments_zero_weight_on_overflowing_interaction():
+    # x u = Inf on finite factors: a zero weight gives NaN, as in memory (0 * Inf), not 0
+    c = duckdb.connect()
+    d = pd.DataFrame({"x": [1e200], "u": [1e200], "w": [0.0], "y": [1.0]})
+    c.register("df", d)
+    got = XtX.design_moments(XtX.design_matrix("y ~ 0 + x:u", c, table="df"), "y", weights="w")
+    want = XtX.design_moments(XtX.design_matrix("y ~ 0 + x:u", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
+    for k in ("xtx", "xty"):
+        assert np.isnan(np.asarray(got[k])).all() and np.isnan(np.asarray(want[k])).all()
+    c.close()
+
+
+def test_design_moments_empty_table_sums_are_zero():
+    # a table emptied after the design: the sums of no rows are 0 (SQL NULL read as 0), not NaN; a NaN in the data
+    # still makes its sums NaN
+    c = duckdb.connect()
+    c.execute("CREATE TABLE d (y DOUBLE, x DOUBLE, w DOUBLE, f VARCHAR)")
+    c.execute("INSERT INTO d VALUES (1, 2, 1, 'a'), (2, 3, 2, 'b')")
+    Rs = [XtX.design_matrix(f, c, table="d") for f in ("y ~ 1", "y ~ x", "y ~ x + f")]
+    c.execute("DELETE FROM d")
+    for R in Rs:
+        m = XtX.design_moments(R, "y", weights="w")
+        for k in ("xtx", "xty", "yty", "n", "sumw", "sumy"):
+            assert np.all(np.asarray(m[k]) == 0.0), k
+    c.execute("INSERT INTO d VALUES (CAST('NaN' AS DOUBLE), 2.0, 1.0, 'a')")
+    m = XtX.design_moments(Rs[0], "y", weights="w")
+    assert m["n"] == 1.0 and np.isnan(m["xty"][0]) and np.isnan(m["yty"])
+    c.close()

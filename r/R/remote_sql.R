@@ -371,7 +371,7 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
         cy <- vapply(yc$exprs, function(e) sc$add(u0, yprod(character(), e)), 1L)
     } else {
         if (gram) for (t in live) for (s in live[live <= t])
-            gid[[length(gid) + 1L]] <- c(s, t, sc$add(c(st[[s]]$S, st[[t]]$S), xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), wn)))
+            gid[[length(gid) + 1L]] <- c(s, t, sc$add(c(st[[s]]$S, st[[t]]$S), xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), wn, n1 = length(st[[s]]$M))))
         for (t in live) for (k in seq_len(K))
             hid[t, k] <- sc$add(st[[t]]$S, yprod(st[[t]]$M, yc$exprs[k]))
     }
@@ -385,8 +385,13 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
     if (!is.null(cap)) {
         X <- xtx_sql_cell_design(D, sc$get(id$n)$res, cap)
         if (is.null(X)) return(NULL)
-        if (gram) xtx <- crossprod(X, sc$get(id$sw)$m * X)
-        if (K) xty <- crossprod(X, matrix(vapply(cy, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K))
+        swc <- sc$get(id$sw)$m
+        cym <- if (K) matrix(vapply(cy, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K)
+        ## (a cell's sum of weights, or of weighted responses, that overflows
+        ## where the rows' products need not: the ordinary scan)
+        if ((gram && any(is.infinite(swc))) || any(is.infinite(cym))) return(NULL)
+        if (gram) xtx <- crossprod(X, swc * X)
+        if (K) xty <- crossprod(X, cym)
         D$cache$n <- sc$total(id$n)
     }
     ## (not compressed: the sums by cell of the factors, assembled in the core)
@@ -452,6 +457,7 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         res <- r$get(idn)$res
         X <- xtx_sql_cell_design(D, res, cap)
         if (is.null(X)) return(NULL)
+        if (any(is.infinite(r$get(ids)$m))) return(NULL)  # (as in xtx_sql_moments())
     }
     U <- xtx_sql_units(D)
     if (!grouped) {

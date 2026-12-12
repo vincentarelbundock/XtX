@@ -206,3 +206,38 @@ def test_grouped_missing_weight_masks_its_group(compress, formula):
                     assert np.isnan(r.to_numpy()).any(axis=1).tolist() == [k in bad for k in r.index]
             assert np.isnan(XtX.design_statistic(D, "sum", weights=wsql).to_numpy()).all() == bool(miss)
     c.close()
+
+
+def test_cell_weight_sums_that_overflow_fall_back_to_the_rows():
+    # (xtx#sdv5) two equal rows, x = 1e-200, w = 1e308: a cell's weight sum is Inf, the rows' products are not;
+    # compressed products and column sums take the ordinary scan
+    d = pd.DataFrame({"x": [1e-200, 1e-200], "w": [1e308, 1e308], "y": [1.0, 1.0]})
+    c = duckdb.connect()
+    c.register("d", d)
+    M = XtX.design_matrix("y ~ 0 + x", d)
+    want = XtX.design_moments(M, d["y"].to_numpy(), weights=d["w"].to_numpy())
+    wsum = XtX.design_statistic(M, "sum", weights=d["w"].to_numpy())
+    for compress in (False, True):
+        D = XtX.design_matrix("y ~ 0 + x", c, table="d", compress=compress)
+        got = XtX.design_moments(D, "y", weights="w")
+        np.testing.assert_allclose(got["xtx"], want["xtx"], rtol=1e-14)
+        np.testing.assert_allclose(got["xty"], want["xty"], rtol=1e-14)
+        np.testing.assert_allclose(XtX.design_statistic(D, "sum", weights="w"), wsum, rtol=1e-14)
+    assert np.isclose(want["xtx"][0, 0], 2e-92, rtol=1e-14) and np.isfinite(wsum).all()
+    c.close()
+
+
+def test_parts_use_the_contrast_of_a_single_factor_without_a_copy(con):
+    # (xtx#1qr7) a term with one factor uses its contrast table as is (no Kronecker copy); products unchanged
+    A = XtX.design_matrix("y ~ f + k + f:h", con, table="d", compress=False)
+    B = XtX.design_matrix("y ~ f + k + f:h", con, table="d", compress=True)
+    terms = [t for t in B._structure.terms if t.count]
+    for t, part in zip(terms, RC._parts(B)):
+        fs = [c for c in t.components if c.kind == "f"]
+        if len(fs) == 1:
+            assert np.shares_memory(part[4], fs[0].contrast)
+    B._log.clear()
+    np.testing.assert_allclose(B.crossprod(), A.crossprod(), rtol=RTOL)
+    assert _compressed(B._log)
+    np.testing.assert_allclose(XtX.design_moments(B, "y", weights="w")["xtx"],
+                               XtX.design_moments(A, "y", weights="w")["xtx"], rtol=RTOL)

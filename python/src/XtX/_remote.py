@@ -370,8 +370,7 @@ class RemoteDesign:
         for df in results:
             for nm in df.columns:
                 if nm.startswith("__xtx_m"):
-                    # (not filled with 0: a NaN sum stays NaN; the frame does not tell a NULL sum from NaN, and a
-                    # NULL one, of values all missing, is counted by the missing-value items, which make it NaN)
+                    # (not filled with 0: a NaN sum stays NaN; a sum of no rows is already 0 in SQL, COALESCE)
                     df[nm] = pd.to_numeric(df[nm]).astype(float)
         cache: dict[tuple[int, int], pd.DataFrame] = {}
 
@@ -663,6 +662,8 @@ class RemoteDesign:
         translated as a formula term is (numeric columns, ``+ - * / **``, ``log``, ``exp``, ``sqrt``, ``abs``,
         ``np.<fn>``, ``I()`` and numbers); ``log`` is the natural log, as in Python and R.  A string that has no
         such translation is used as SQL text, where ``log()`` is DuckDB's base-10 logarithm: write ``ln()`` there.
+        SQL text is cast to DOUBLE: a SQL comparison (``"x > 0"``) is 0 or 1 in arithmetic, NULL where an operand
+        is NULL.
 
         Examples
         --------

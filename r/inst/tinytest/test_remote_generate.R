@@ -24,13 +24,23 @@ expect_identical(XtX:::xtx_sql_prod(c("__xtx_v3_1", "__xtx_v21", "__xtx_v2_1", "
 expect_identical(XtX:::xtx_sql_prod(character()), "CAST(1 AS DOUBLE)")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_w"), "__xtx_w")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_wy", "y"), "y * __xtx_wy")
-## weighted, two factors or more: a b w, unless a b overflows or underflows on finite nonzero factors: then 0
-## for a zero weight, (w a) b otherwise (as in memory)
+## weighted, two factors or more: a b w, unless a b overflows or underflows on finite nonzero factors (and a
+## finite weight): then 0 for a zero weight, otherwise w a b in range, each scaled by a power of 2 near 1
+## (as in memory)
+h <- function(v) sprintf("round(log2(abs(%s)) / 2)", v)
+sc <- function(v) sprintf("(%s * pow(2, -%s) * pow(2, -%s))", v, h(v), h(v))
+H <- paste(h("__xtx_w"), "+", h("b"), "+", h("a"))
 expect_identical(XtX:::xtx_sql_prod("b", "__xtx_w", "a"), paste(
     "CASE WHEN isfinite(b * a) AND abs(b * a) >= CAST('2.2250738585072014e-308' AS DOUBLE) THEN b * a * __xtx_w",
-    "WHEN NOT (isfinite(b) AND isfinite(a)) THEN b * a * __xtx_w WHEN b = 0 OR a = 0 THEN b * a * __xtx_w",
-    "WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
-    "ELSE (__xtx_w * b) * a END"))
+    "WHEN NOT (isfinite(b) AND isfinite(a) AND isfinite(__xtx_w)) THEN b * a * __xtx_w",
+    "WHEN b = 0 OR a = 0 THEN b * a * __xtx_w WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
+    "ELSE", sc("__xtx_w"), "*", sc("b"), "*", sc("a"), sprintf("* pow(2, %s) * pow(2, %s) END", H, H)))
+## a column of the design that is a product (the first n1 columns, then the others): where it is not finite,
+## the product of the columns and the weight, as in memory (0 * Inf is NaN for a zero weight)
+expect_true(startsWith(XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L),
+                       "CASE WHEN NOT (isfinite(u * x)) THEN (u * x) * (u * x) * __xtx_w WHEN isfinite(u * u * x * x)"))
+expect_true(startsWith(XtX:::xtx_sql_prod(c("v", "u", "x"), "__xtx_w", "y", n1 = 1L),
+                       "CASE WHEN NOT (isfinite(u * x)) THEN v * (u * x) * y * __xtx_w WHEN isfinite(u * v * x * y)"))
 expect_identical(XtX:::xtx_sql_vnames(c(2L, 3L, 3L), c(1L, 2L, 2L), c(1L, 1L, 2L)), c("__xtx_v2", "__xtx_v3_1", "__xtx_v3_2"))
 
 ## the plan of a scan (a core of its own, without a design): a set within another is summed within
@@ -44,13 +54,13 @@ p <- scan(list(list(c(1, 2), "x"), list(1, "x"), list(3, "y")))
 expect_equal(length(p$sql), 1L)
 expect_identical(p$sql, paste0("WITH b AS (SELECT 1) SELECT __xtx_c1, __xtx_c2, __xtx_c3, ",
                                "CAST(GROUPING(__xtx_c1, __xtx_c2, __xtx_c3) AS INTEGER) AS __xtx_gs, ",
-                               "SUM(x) AS __xtx_m1, SUM(y) AS __xtx_m2 FROM b GROUP BY GROUPING SETS ((__xtx_c1, __xtx_c2), (__xtx_c3))"))
+                               "COALESCE(SUM(x), 0) AS __xtx_m1, COALESCE(SUM(y), 0) AS __xtx_m2 FROM b GROUP BY GROUPING SETS ((__xtx_c1, __xtx_c2), (__xtx_c3))"))
 expect_identical(p$masks[[1L]], c(1L, 6L))
 expect_identical(unname(p$items[, 2L]), c(1L, 1L, 2L))      # columns
 expect_identical(unname(p$items[, 3L]), c(1L, 1L, 2L))      # owners: item 2 (factor 1) sits in the set (1, 2)
-## no items, and sums over the whole table (no key: no GROUP BY)
+## no items, and sums over the whole table (no key: no GROUP BY; 0 over no rows)
 expect_identical(scan(list())$sql, character())
-expect_identical(scan(list(list(integer(), "1")))$sql, "WITH b AS (SELECT 1) SELECT SUM(1) AS __xtx_m1 FROM b")
+expect_identical(scan(list(list(integer(), "1")))$sql, "WITH b AS (SELECT 1) SELECT COALESCE(SUM(1), 0) AS __xtx_m1 FROM b")
 ## too many cells for one statement: one per set
 big <- scan(list(list(1, "x"), list(2, "x"), list(1, "z")), cells = c(3000L, 3000L, 2L))
 expect_equal(length(big$sql), 1L)
@@ -59,7 +69,7 @@ expect_equal(length(big$sql), 2L)
 expect_identical(unname(big$items[, 1L]), c(0L, 1L))
 ## the trial of compressed products: LIMIT, and only the one set
 tr <- scan(list(list(1, "x")), by = "__xtx_v2", limit = 1e6, n = 50)
-expect_true(grepl("MATERIALIZED (SELECT __xtx_v2, __xtx_c1, SUM(x) AS __xtx_m1 FROM b GROUP BY ALL LIMIT 50)", tr$sql, fixed = TRUE))
+expect_true(grepl("MATERIALIZED (SELECT __xtx_v2, __xtx_c1, COALESCE(SUM(x), 0) AS __xtx_m1 FROM b GROUP BY ALL LIMIT 50)", tr$sql, fixed = TRUE))
 expect_true(grepl("<= 49$", tr$sql))
 
 ## the generator's own requests give the statements the golden corpus recorded

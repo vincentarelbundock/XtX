@@ -96,8 +96,9 @@ SEXP xtx_c_sql_missing(SEXP e)
     return out;
 }
 
-/* y, if any, are the responses; w: the column of the weights, or NULL. */
-SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w)
+/* y, if any, are the responses; w: the column of the weights, or NULL; the first n1 columns M are one column of
+   the design (xtx_sql_wprod()). */
+SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w, SEXP n1)
 {
     int nM = LENGTH(M), nY = LENGTH(y), i;
     const char **m = (const char **) R_alloc((size_t) (nM > 0 ? nM : 1), sizeof(char *));
@@ -105,7 +106,7 @@ SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w)
     char *s;
     for (i = 0; i < nM; i++) m[i] = cstr(M, i);
     for (i = 0; i < nY; i++) yy[i] = cstr(y, i);
-    s = xtx_sql_wprod(nM, m, nY, yy, isNull(w) ? NULL : cstr(w, 0));
+    s = xtx_sql_wprod(nM, m, asInteger(n1), nY, yy, isNull(w) ? NULL : cstr(w, 0));
     if (!s) Rf_error("out of memory");
     return ScalarString(mkChar(s));
 }
