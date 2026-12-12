@@ -458,11 +458,9 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 quadratic_diagonal <- function(x, V) {
     if (xtx_is_sub(x)) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)
-        q <- quadratic_diagonal(xtx_sub_of(x), xtx_sub_pad2(x, V))
-        if (xtx_is_remote(x)) return(q)
-        bad <- xtx_sub_bad(x)
-        if (length(bad$rows)) q[bad$rows] <- rowSums((bad$X %*% V) * bad$X)
-        return(q)
+        checkmate::assert_true(all(is.finite(V)))
+        if (xtx_is_remote(x)) return(quadratic_diagonal(xtx_sub_of(x), xtx_sub_pad2(x, V)))
+        return(xtx_sub_quad(x, V))
     }
     if (!inherits(x, c("xtx_matrix", "xtx_remote")))
         checkmate::assert_matrix(x, mode = "numeric")

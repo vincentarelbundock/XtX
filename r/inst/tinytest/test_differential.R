@@ -298,7 +298,7 @@ operations <- function(case, obj, X, A) {
 
 ## cells known to fail (each has a minimal test, "known bug", below)
 known <- function(rep, op, X) {
-    rep == "cols" && !all(is.finite(X)) && (op == "quad" || (op == "matmul" && anyDuplicated(colnames(X)) > 0))
+    FALSE
 }
 
 run_one <- function(case, data, rep, op) {
@@ -359,22 +359,24 @@ for (seed in seeds) {
     expect_true(!length(fails), info = paste(c(describe(case, case$data[0, ]), head(fails, 4)), collapse = "\n"))
 }
 
-## Known bugs, found by the loop above. Each expectation states the bug: it
-## fails once the bug is fixed; then turn it into the commented check and drop
-## the cell from known().
+## Bugs found by the loop above, fixed (a new one: pin it here with an
+## expectation that states the bug, and skip its cell in known()).
 local({
     op <- options(na.action = "na.pass")
     on.exit(options(op))
     D <- design_matrix(~ x, data.frame(x = c(Inf, 1)))
-    X <- unname(as.matrix(D))[, 2, drop = FALSE]
-    ## known bug: quadratic_diagonal() of a column subset pads V with zeros,
-    ## and 0 * Inf gives NaN where the dense matrix has Inf (seed 61)
-    ## expect_identical(quadratic_diagonal(D[, 2], diag(1)), c(Inf, 1))
-    expect_identical(quadratic_diagonal(D[, 2], diag(1)), c(NaN, 1), info = "known bug: quad of a column subset")
-    ## known bug: a repeated column is summed before the product: Inf * (1 - 0.5)
-    ## is Inf where the dense matrix has Inf - Inf = NaN (seeds 33, 61, 78)
-    ## expect_identical(drop(D[, c(2, 2)] %*% c(1, -0.5)), c(NaN, 0.5))
-    expect_identical(drop(D[, c(2, 2)] %*% c(1, -0.5)), c(Inf, 0.5), info = "known bug: repeated column %*%")
+    ## (fixed, 0ehq) quadratic_diagonal() of a column subset padded V with
+    ## zeros, and 0 * Inf gave NaN where the dense matrix has Inf (seed 61)
+    expect_identical(quadratic_diagonal(D[, 2], diag(1)), c(Inf, 1))
+    ## (fixed, w5pj) a repeated column was summed before the product: Inf *
+    ## (1 - 0.5) was Inf where the dense matrix has Inf - Inf = NaN (seeds 33,
+    ## 61, 78)
+    expect_identical(drop(D[, c(2, 2)] %*% c(1, -0.5)), c(NaN, 0.5))
+    ## entries beyond 1e100: summing the coefficients (or the entries of V)
+    ## would hide an overflow
+    D <- design_matrix(~ x, data.frame(x = c(1e300, 1)))
+    expect_identical(drop(D[, c(2, 2)] %*% c(1e10, -1e10)), c(NaN, 0))
+    expect_identical(quadratic_diagonal(D[, c(2, 2)], matrix(c(1, 0, 0, -1), 2)), c(NaN, 0))
 })
 
 ## a factor with a single level: model.matrix() and design_matrix() both refuse it

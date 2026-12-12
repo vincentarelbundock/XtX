@@ -13,7 +13,12 @@
 ##   columns. In memory, a row where another column is not finite would get
 ##   0 * Inf = NaN where the dense X[, j] has none: those rows (rows that are
 ##   not finite in the parent, then checked on its dense rows) are computed
-##   from their dense rows, found once and kept. Remotely, the product skips
+##   from their dense rows, found once and kept (for quadratic_diagonal(),
+##   every row that is not finite: V padded with zeros meets an Inf of a
+##   selected column too), a block at a time. With a repeated column, the
+##   coefficients summed over it could overflow or lose a NaN unless they
+##   and the parent are within range: otherwise every row is computed from
+##   its dense row (xtx_sub_dense_only()). Remotely, the product skips
 ##   the terms whose coefficients are all zero (xtx_sql_predict() with
 ##   `select`, as xtx_p_columns() does); remote designs keep only the
 ##   promise of the algebra for non-finite values.
@@ -70,39 +75,103 @@ xtx_sub_pad2 <- function(x, V) {
 }
 
 ## In memory: the rows where a column of the parent that is not selected is
-## not finite, and the dense selected columns of those rows (see the top of
-## the file). Found once, kept with the subset.
-xtx_sub_bad <- function(x) {
+## not finite (see the top of the file); for the quadratic diagonal
+## (`quad`), every row of the parent that is not finite, as the zeros
+## padding V meet its non-finite entries in either kind of column. Found
+## once, kept with the subset.
+xtx_sub_bad <- function(x, quad = FALSE) {
     env <- .subset2(x, "sub_env")
-    if (!is.null(env$bad)) return(env$bad)
+    key <- if (quad) "bad_quad" else "bad"
+    if (!is.null(env[[key]])) return(env[[key]])
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     other <- setdiff(seq_len(ncol(P)), cols)
-    bad <- list(rows = integer(), X = NULL)
     cand <- if (length(other)) which(!finite_rows(P)) else integer()
-    if (length(cand)) {
-        Xc <- as.matrix(P[cand, ])
-        hit <- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
-        if (any(hit)) bad <- list(rows = cand[hit], X = unname(Xc[hit, cols, drop = FALSE]))
+    rows <- if (quad) cand else {
+        hit <- logical(length(cand))
+        xtx_sub_blocks(x, cand, function(r, Xc) {
+            hit[match(r, cand)] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
+        })
+        cand[hit]
     }
-    env$bad <- bad
-    bad
+    env[[key]] <- rows
+    rows
+}
+
+## f(r, Xc) for the rows `rows` of the parent of x, Xc their dense rows (all
+## the parent's columns), about 2 MiB at a time.
+xtx_sub_blocks <- function(x, rows, f) {
+    P <- xtx_sub_of(x)
+    step <- max(1L, 262144L %/% max(1L, ncol(P)))
+    for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
+        r <- rows[k:min(length(rows), k + step - 1L)]
+        f(r, unname(as.matrix(P[r, ])))
+    }
+}
+
+## Must every row be computed from its dense row? With a repeated column, the
+## product of the parent sums its coefficients first: only when that cannot
+## overflow or change a NaN (coefficients within [1e-100, 1e100], the
+## parent's entries within the bounds of the structured kernels or, dense,
+## within [1e-100, 1e100], with safe scales).
+xtx_sub_dense_only <- function(x, operand) {
+    if (!anyDuplicated(xtx_sub_cols(x))) return(FALSE)
+    !(xtx_in_range(operand, 1e-100, 1e100) && xtx_sub_bounded(x))
+}
+
+xtx_sub_bounded <- function(x) {
+    env <- .subset2(x, "sub_env")
+    if (!is.null(env$bounded)) return(env$bounded)
+    ok <- all(vapply(xtx_terms(xtx_sub_of(x)), function(t) {
+        d <- t$design
+        xtx_safe_scale(t$scale) &&
+            (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_in_range(d$dense, 1e-100, 1e100)))
+    }, logical(1)))
+    env$bounded <- ok
+    ok
 }
 
 ## x %*% B for a subset x: the product of the parent with the coefficients
 ## padded with zeros (remotely, without the terms of zero coefficients),
-## with the rows of xtx_sub_bad() from their dense rows.
+## with the rows of xtx_sub_bad() from their dense rows (all the rows, when
+## xtx_sub_dense_only()).
 xtx_sub_mult <- function(x, B) {
     P <- xtx_sub_of(x)
-    Bp <- xtx_sub_pad(x, B)
-    if (xtx_is_remote(P)) {
-        Bm <- if (is.matrix(Bp)) Bp else matrix(Bp, ncol = 1L)
-        return(xtx_p_mult(P, Bm, select = TRUE))
+    Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
+    if (xtx_is_remote(P)) return(xtx_p_mult(P, xtx_sub_pad(x, Bm), select = TRUE))
+    cols <- xtx_sub_cols(x)
+    if (xtx_sub_dense_only(x, Bm)) {
+        if (nrow(Bm) != length(cols)) stop("non-conformable arguments", call. = FALSE)
+        ## (the checks of xtx_mult())
+        beta <- Bm
+        checkmate::assert_matrix(beta, mode = "numeric", any.missing = FALSE)
+        checkmate::assert_true(all(is.finite(beta)))
+        out <- matrix(0, nrow(P), ncol(Bm), dimnames = list(NULL, colnames(Bm)))
+        rows <- seq_len(nrow(P))
+    } else {
+        out <- P %*% xtx_sub_pad(x, Bm)
+        rows <- xtx_sub_bad(x)
     }
-    out <- P %*% Bp
-    bad <- xtx_sub_bad(x)
-    if (length(bad$rows)) out[bad$rows, ] <- bad$X %*% (if (is.matrix(B)) B else matrix(B, ncol = 1L))
+    xtx_sub_blocks(x, rows, function(r, Xc) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm)
     out
+}
+
+## quadratic_diagonal() of a subset in memory (as xtx_sub_mult()).
+xtx_sub_quad <- function(x, V) {
+    P <- xtx_sub_of(x)
+    cols <- xtx_sub_cols(x)
+    if (xtx_sub_dense_only(x, V)) {
+        q <- numeric(nrow(P))
+        rows <- seq_len(nrow(P))
+    } else {
+        q <- quadratic_diagonal(P, xtx_sub_pad2(x, V))
+        rows <- xtx_sub_bad(x, quad = TRUE)
+    }
+    xtx_sub_blocks(x, rows, function(r, Xc) {
+        X <- Xc[, cols, drop = FALSE]
+        q[r] <<- rowSums((X %*% V) * X)
+    })
+    q
 }
 
 ## A statistic of the parent (a vector, a G x p matrix or a list of them) at
