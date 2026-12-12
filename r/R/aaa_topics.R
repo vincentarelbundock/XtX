@@ -456,7 +456,8 @@
 #' @param row.names,optional Not used.
 #' @param keep For `as.data.frame()`: names of columns of the remote data to
 #'   read with the values (for instance a key, to match the rows with other
-#'   data).
+#'   data). Names starting with `__xtx_` are refused: the data of a design
+#'   can hold columns that XtX stored under such names.
 #' @param nm Names of the value columns, one per column (default: `.fitted`
 #'   for `D %*% b`, `.rowsum`, `.rowmean`, `.quad`, the column name for a
 #'   column of the data, else `.value`): of the data frame for

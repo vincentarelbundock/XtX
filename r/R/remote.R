@@ -185,10 +185,18 @@ xtx_log_sql <- function(sql) {
 xtx_tmp <- new.env(parent = emptyenv())
 ## The prefix of columns added to source `src`, made longer until no column
 ## of the source starts with it: a column of the data named like an added
-## one (`__xtx_var2`) would otherwise be overwritten.
+## one (`__xtx_var2`) would otherwise be overwritten. (DuckDB matches
+## names regardless of ASCII case, quoted or not: so does the test.)
 xtx_free_prefix <- function(src, prefix) {
-    while (any(startsWith(names(src$types), prefix))) prefix <- paste0(prefix, "_")
+    while (xtx_starts_ci(names(src$types), prefix)) prefix <- paste0(prefix, "_")
     prefix
+}
+
+## Does any of `x` start with `prefix`, ignoring ASCII case (as DuckDB
+## matches identifiers)?
+xtx_starts_ci <- function(x, prefix) {
+    low <- function(s) chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", s)
+    any(startsWith(low(x), low(prefix)))
 }
 
 xtx_tmp_name <- function(prefix) {

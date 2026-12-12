@@ -30,11 +30,19 @@ _counter = itertools.count(1)
 def _stem(prefix: str, types: Any = ()) -> str:
     """The stem of the column names of a new node: unique in the session, and no column of the data (`types`)
     starts with it (of two columns of one name, DuckDB reads the first: a data column named like the node would be
-    read in its place)."""
+    read in its place). DuckDB matches names regardless of ASCII case, quoted or not: so does the test."""
     while True:
         s = "__xtx_%s%08x" % (prefix, next(_counter))
-        if not any(c.startswith(s) for c in types):
+        if not any(_ascii_lower(c).startswith(s) for c in types):
             return s
+
+
+def _ascii_lower(s: str) -> str:
+    """`s` with ASCII letters in lower case (DuckDB's folding of identifiers)."""
+    return s.translate(_LOWER)
+
+
+_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 @dataclass(frozen=True)
@@ -319,8 +327,6 @@ class RemoteColumn:
         for c in keep:
             if c not in D._types:
                 raise ValueError(f"`keep`: `{c}` is not a column of the remote data.")
-            if c.startswith("__xtx_"):
-                raise ValueError("`keep`: only columns of the remote data can be kept.")
             if c in nm:
                 raise ValueError(f"`keep`: column `{c}` has the name of the values; rename them with `nm`.")
         q = _quote(D._kw, keep + nm)
@@ -757,10 +763,11 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     text, as SQL computes it (there ``log()`` is DuckDB's, base 10), cast to DOUBLE: a SQL comparison such as
     ``"x > 0"`` is 0 or 1 (NULL where an operand is), a numeric column like any other, not a Boolean one.  As a
     grouping key (``by``) the text keeps its own type (strings, exact integers)."""
-    from ._remote import _Translator
+    from ._remote import _no_nul, _Translator
 
     if not isinstance(column, str):
         raise TypeError("`column` must be a column of the table, or an expression of its columns (a string).")
+    _no_nul(column, "column")
     if column in D._types:
         if D._types[column].split("(")[0] not in _NUMERIC:
             raise ValueError(f"column `{column}` is not numeric ({D._types[column]}).")

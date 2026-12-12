@@ -185,7 +185,7 @@ Names are always quoted as SQL identifiers (`c/src/sql.c`, `quote_into()`; `DBI:
 
 In Python a string is a column if a column has exactly that name, and SQL otherwise. A misspelt column name is therefore run as SQL, and usually fails. In R a string is always a name, and SQL must be marked with `DBI::SQL()`.
 
-XtX adds columns of its own to the queries it writes, with names that start with `__xtx_` or `xtx_` (products `D %*% b`, computed columns, lookups, values evaluated in R, the scale of `as.matrix(w * D)`). These names are chosen so that no column of the data starts with them. Of two columns with the same name, DuckDB reads the first, so a clash would go unnoticed. Data columns with names such as `__xtx_g` or `__xtx_w` work like any other column. The tests `r/inst/tinytest/test_remote_hostile.R` and `python/tests/test_remote_hostile.py` check this.
+XtX adds columns of its own to the queries it writes, with names that start with `__xtx_` or `xtx_` (products `D %*% b`, computed columns, lookups, values evaluated in R, the scale of `as.matrix(w * D)`). These names are chosen so that no column of the data starts with them. Of two columns with the same name, DuckDB reads the first, so a clash would go unnoticed. Data columns with names such as `__xtx_g` or `__xtx_w` work like any other column, with one exception: in R, `keep =` refuses columns whose names start with `__xtx_`, because a design's data can hold columns XtX stored there under such names. The tests `r/inst/tinytest/test_remote_hostile.R` and `python/tests/test_remote_hostile.py` check this.
 
 = Least squares
 

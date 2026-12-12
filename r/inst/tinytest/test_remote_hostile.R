@@ -68,6 +68,16 @@ for (fo in list(y ~ myf(x) + `__xtx_var2` + `__xtx_var1`, y ~ `__xtx_eval1` + `_
     D <- suppressMessages(design_matrix(fo, con, table = "xtx_hostile_e"))
     expect_true(same(crossprod(D), crossprod(design_matrix(fo, d2))), info = deparse(fo))
 }
+## (in any ASCII case: DuckDB matches names regardless of it)
+d5 <- data.frame(y = rnorm(20), x = runif(20) + 1, `__XTX_VAR2` = rnorm(20), `__Xtx_Eval1` = rnorm(20),
+                 check.names = FALSE)
+DBI::dbWriteTable(con, "xtx_hostile_e5", d5, overwrite = TRUE)
+fo <- y ~ myf(x) + `__XTX_VAR2` + `__Xtx_Eval1`
+D <- suppressMessages(design_matrix(fo, con, table = "xtx_hostile_e5"))
+expect_true(same(crossprod(D), crossprod(design_matrix(fo, d5))))
+f <- suppressMessages(design_frame(y ~ `__Xtx_Eval1`, con, table = "xtx_hostile_e5", weights = myf(x)))
+expect_true(same(crossprod(f$x), crossprod(design_matrix(y ~ `__Xtx_Eval1`, d5))))
+DBI::dbRemoveTable(con, "xtx_hostile_e5")
 ## (weights evaluated in R: __xtx_eval1)
 f <- suppressMessages(design_frame(y ~ `__xtx_eval1` + `__xtx_eval_value`, con, table = "xtx_hostile_e",
                                    weights = myf(x)))
@@ -88,6 +98,9 @@ k <- (XtX:::xtx_tmp$i %||% 0) + seq_len(60)
 d3 <- data.frame(y = rnorm(30), x = rnorm(30), g = sample(1:3, 30, TRUE))
 for (p in c("p", "f")) for (j in k) d3[[sprintf("__xtx_%s%08x_1", p, j)]] <- 1e6
 for (j in k) d3[[sprintf("__xtx_lk%08x", j)]] <- 1e6
+## (DuckDB matches names regardless of ASCII case)
+for (j in k + 60L) d3[[sprintf("__XTX_P%08X_1", j)]] <- 1e6
+for (j in k + 60L) d3[[sprintf("__Xtx_f%08x_1", j)]] <- 1e6
 DBI::dbWriteTable(con, "xtx_hostile_n", d3, overwrite = TRUE)
 D <- design_matrix(y ~ x, con, table = "xtx_hostile_n")
 fit <- D %*% c(0.5, 2)
@@ -99,7 +112,7 @@ expect_true(same(sort(as.vector(G %*% c(10, 20, 30))), sort(c(10, 20, 30)[d3$g])
 
 ## as.matrix() of scaled rows reads the scale as an added column, which a
 ## data column named __xtx_scale shadowed
-d4 <- data.frame(y = rnorm(10), x = rnorm(10), w = runif(10), `__xtx_scale` = 100, check.names = FALSE)
+d4 <- data.frame(y = rnorm(10), x = rnorm(10), w = runif(10), `__XTX_SCALE` = 100, check.names = FALSE)
 DBI::dbWriteTable(con, "xtx_hostile_s", d4, overwrite = TRUE)
 A <- as.matrix("w" * design_matrix(y ~ x, con, table = "xtx_hostile_s"))
 B <- d4$w * as.matrix(design_matrix(y ~ x, d4))

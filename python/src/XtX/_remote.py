@@ -69,6 +69,14 @@ def _quote(kw: list | None, names: list[str]) -> list[str]:
     return _core.sql_quote(kw, names)
 
 
+def _no_nul(s: Any, what: str) -> Any:
+    """`s`, refused if a string with an embedded NUL: DuckDB's parser and the C core would end the name or the SQL
+    there, on another column or statement."""
+    if isinstance(s, str) and "\0" in s:
+        raise ValueError(f"`{what}` has an embedded null character.")
+    return s
+
+
 # ----------------------------------------------------------------------------
 # SQL of numeric expressions (the rules of xtx_sql_num() in r/R/remote_sql.R)
 # ----------------------------------------------------------------------------
@@ -141,7 +149,8 @@ def _unquote(expr: str, types: dict[str, str]) -> tuple[str, dict[str, str]]:
         aliases[nm] = m.group(1)
         return f" {nm} "
 
-    return (re.sub(r"`([^`]*)`", sub, expr) if "`" in expr else expr), aliases
+    # (stripped: a leading space is an indentation to the parser)
+    return (re.sub(r"`([^`]*)`", sub, expr).strip() if "`" in expr else expr), aliases
 
 
 class _Translator:
@@ -225,6 +234,7 @@ class _Var:
     sql: str | None = None  # a numeric variable
     levels: list = field(default_factory=list)
     texts: list = field(default_factory=list)  # the key of each level, as the database prints it
+    inputs: list = field(default_factory=list)  # the columns a numeric variable reads (as translated)
 
 
 def _exact_key(ty: str):
@@ -397,6 +407,7 @@ class RemoteDesign(_RemoteRows):
         if not isinstance(x, str):
             raise TypeError(f"`{what}` must be a column of the table, a SQL expression of its columns (a string) or a "
                             "column of the design.")
+        _no_nul(x, what)
         if x in self._types:
             return "s." + _quote(self._kw, [x])[0]
         return x
@@ -783,8 +794,8 @@ class RemoteTransposed:
 
 
 def _factors(formula: Any):
-    """The factors (expr, eval method) of a formula's right-hand side, in the
-    order formulaic parses them, and the left-hand side's, if any."""
+    """The factors of a formula's left-hand side, if any, and of its right-hand side, in the order formulaic
+    parses them: (expr, looked up by name) pairs."""
     from formulaic import Formula
 
     f = Formula(formula)
@@ -796,9 +807,9 @@ def _factors(formula: Any):
             if fa.eval_method.value == "literal":
                 continue
             out.setdefault(fa.expr, fa)
-    # (the factors that formulaic looks up by name: a column, whatever its name)
-    lookup = {fa.expr for fa in lhsf + list(out.values()) if fa.eval_method.value == "lookup"}
-    return [fa.expr for fa in lhsf], list(out), lookup
+    # (each with whether formulaic looks it up by name: a column, whatever its name)
+    return ([(fa.expr, fa.eval_method.value == "lookup") for fa in lhsf],
+            [(fa.expr, fa.eval_method.value == "lookup") for fa in out.values()])
 
 
 def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = False) -> _Var:
@@ -813,7 +824,7 @@ def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = 
         if k == "text":
             return _Var("factor", expr, col=e, coltype=2)
         if k in ("int", "float", "bool"):  # (formulaic reads a boolean column as 0/1)
-            return _Var("numeric", expr, sql=_Translator(types, kw).numeric_column(e))
+            return _Var("numeric", expr, sql=_Translator(types, kw).numeric_column(e), inputs=[e])
         raise NotImplementedError(f"column `{e}` has type {types[e]}, which remote designs do not support.")
     ue, aliases = _unquote(e, types)
     try:
@@ -830,7 +841,9 @@ def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = 
             raise NotImplementedError(f"C({col}): column `{col}` has type {types[col]}; remote designs make "
                                       "factors of text, boolean and integer columns.")
         return _Var("factor", expr, col=col, coltype=2 if k == "text" else 0)
-    return _Var("numeric", expr, sql=_Translator(types, kw)(e))
+    tr = _Translator(types, kw)
+    sql = tr(e)
+    return _Var("numeric", expr, sql=sql, inputs=tr.columns)
 
 
 def _var_ok(v: _Var, kw: list | None) -> str:
@@ -857,6 +870,8 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
     """See :func:`XtX.design_matrix`."""
     if (table is None) == (sql is None):
         raise ValueError("Give the remote rows as exactly one of `table` (a table or view name) or `sql` (a SELECT query).")
+    _no_nul(table, "table")
+    _no_nul(sql, "sql")
     if na_action != "drop":
         raise NotImplementedError('remote designs drop the rows with a missing value (na_action = "drop").')
     if isinstance(formula, RemoteDesign):
@@ -873,10 +888,10 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
     select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else str(sql).strip().rstrip(";")
     types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
-    lhs, exprs, lookup = _factors(formula)
-    variables = [_classify(e, types, kw, e in lookup) for e in exprs]
+    lhs, rhs = _factors(formula)
+    variables = [_classify(e, types, kw, lk) for e, lk in rhs]
     if _lhs and len(lhs) == 1:
-        variables.insert(0, _classify(lhs[0], types, kw, lhs[0] in lookup))
+        variables.insert(0, _classify(lhs[0][0], types, kw, lhs[0][1]))
     filt = _filter(variables, kw)
 
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);

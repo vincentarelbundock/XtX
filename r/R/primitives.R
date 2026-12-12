@@ -351,12 +351,13 @@ xtx_frame_nodes <- function(fr) fr$nodes %||% list()
 
 ## The stem of the column names of a new node on frame `fr`, which no column
 ## of its data starts with: of two columns of one name, DuckDB reads the
-## first, so a data column named like the node would be read in its place.
+## first, so a data column named like the node, in any ASCII case, would be
+## read in its place.
 xtx_node_stem <- function(prefix, fr) {
     taken <- names(xtx_frame_root(fr)$types)
     repeat {
         s <- paste0("__xtx_", prefix, substr(xtx_tmp_name("n"), 3L, 10L))
-        if (!any(startsWith(taken, s))) return(s)
+        if (!xtx_starts_ci(taken, s)) return(s)
     }
 }
 

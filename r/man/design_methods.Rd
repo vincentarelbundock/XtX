@@ -175,7 +175,8 @@ rows), or the values to multiply by \code{Q} for \code{qr.qy()} (\code{rank} row
 
 \item{keep}{For \code{as.data.frame()}: names of columns of the remote data to
 read with the values (for instance a key, to match the rows with other
-data).}
+data). Names starting with \verb{__xtx_} are refused: the data of a design
+can hold columns that XtX stored under such names.}
 
 \item{nm}{Names of the value columns, one per column (default: \code{.fitted}
 for \code{D \%*\% b}, \code{.rowsum}, \code{.rowmean}, \code{.quad}, the column name for a
