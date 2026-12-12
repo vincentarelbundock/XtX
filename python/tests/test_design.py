@@ -324,6 +324,30 @@ def test_to_sparse_nonfinite_and_dense(data):
         D.to_sparse("coo")
 
 
+def test_to_sparse_int64_indices(data, monkeypatch):
+    # beyond int32 the core gives int64 indices (forced here), never a dense matrix
+    from XtX import _core
+
+    D = XtX.design_matrix("y ~ g * h * x", data)
+    expected = {(fmt, k): E.to_sparse(fmt) for k, E in enumerate((D, 3 * D, D[::7])) for fmt in ("csc", "csr")}
+    assert expected["csc", 0].indices.dtype == np.int32
+    parts = _core.sparse(D.n, D.p, D._core_terms(), True)
+    assert all(a.dtype == np.int64 for a in parts[:2])
+    sparse = _core.sparse
+    monkeypatch.setattr(_core, "sparse", lambda n, p, terms: sparse(n, p, terms, True))
+
+    def no_dense(*a, **k):
+        raise AssertionError("to_sparse() formed the dense matrix")
+
+    monkeypatch.setattr(XtX.Design, "to_numpy", no_dense)
+    monkeypatch.setattr(XtX.Design, "_fill_rows", no_dense)
+    for k, E in enumerate((D, 3 * D, D[::7])):
+        for fmt in ("csc", "csr"):
+            S, R = E.to_sparse(fmt), expected[fmt, k]  # scipy narrows the indices when they fit
+            assert S.format == fmt and np.array_equal(S.indptr, R.indptr) and np.array_equal(S.indices, R.indices)
+            assert same_bits(S.data, R.data)
+
+
 def test_to_sparse_no_dense_intermediate():
     import tracemalloc
 
