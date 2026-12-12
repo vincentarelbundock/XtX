@@ -1804,7 +1804,7 @@ void xtx_core_column_index(const sctx *S, int p, int *idx)
     for (int t = 0; t < S->nt; t++)
 	if (S->t[t].ns * S->t[t].kc > wmax) wmax = S->t[t].ns * S->t[t].kc;
     int *m = (int *) xtx_alloc((size_t) wmax, sizeof(int));
-    for (int j = 0; j < 3 * p; j++) idx[j] = -1;
+    for (size_t q = 0; q < 3 * (size_t) p; q++) idx[q] = -1;
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
 	xtx_core_colmap(T, m);
@@ -1813,21 +1813,22 @@ void xtx_core_column_index(const sctx *S, int p, int *idx)
 		int j = T->off + m[u + k * T->ns];
 		if (j < 0 || j >= p)
 		    xtx_error("internal error: column %d of term %d is outside the design", j, t);
-		idx[3 * j] = t;
-		idx[3 * j + 1] = u;
-		idx[3 * j + 2] = k;
+		idx[3 * (size_t) j] = t;
+		idx[3 * (size_t) j + 1] = u;
+		idx[3 * (size_t) j + 2] = k;
 	    }
     }
     for (int j = 0; j < p; j++)
-	if (idx[3 * j] < 0) xtx_error("internal error: column %d of the design is in no term", j);
+	if (idx[3 * (size_t) j] < 0) xtx_error("internal error: column %d of the design is in no term", j);
 }
 
 /* Column j of the dense model matrix, all n rows, into dst: the values of
    xtx_core_fill(), bit for bit. */
 void xtx_core_fill_column(const sctx *S, const int *idx, int j, double *dst)
 {
-    const sterm *T = &S->t[idx[3 * j]];
-    int u = idx[3 * j + 1], k = idx[3 * j + 2];
+    size_t q = 3 * (size_t) j;
+    const sterm *T = &S->t[idx[q]];
+    int u = idx[q + 1], k = idx[q + 2];
     for (xtx_len i0 = 0; i0 < S->n; i0 += BLOCK) {
 	int nb = (int) (S->n - i0 < BLOCK ? S->n - i0 : BLOCK);
 	fill_term_column(T, S->n, k, u, i0, nb, dst + i0);
