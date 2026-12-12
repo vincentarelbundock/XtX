@@ -662,6 +662,8 @@ class RemoteDesign:
         translated as a formula term is (numeric columns, ``+ - * / **``, ``log``, ``exp``, ``sqrt``, ``abs``,
         ``np.<fn>``, ``I()`` and numbers); ``log`` is the natural log, as in Python and R.  A string that has no
         such translation is used as SQL text, where ``log()`` is DuckDB's base-10 logarithm: write ``ln()`` there.
+        SQL text is cast to DOUBLE: a SQL comparison (``"x > 0"``) is 0 or 1 in arithmetic, NULL where an operand
+        is NULL.
 
         Examples
         --------

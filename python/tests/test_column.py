@@ -160,3 +160,16 @@ def test_dense_fallback_polars():
     assert np.array_equal(np.asarray(D), np.asarray(ref))
     assert D.columns == ref.columns
     assert np.array_equal(D.column("y - x"), ref.column("y - x"))
+
+
+def test_remote_sql_text_column_is_double():
+    # (xtx#yfee) SQL text that is BOOLEAN (a comparison) is cast to DOUBLE: 0 or 1 in arithmetic
+    c = duckdb.connect()
+    d = pd.DataFrame({"x": [-1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]})
+    c.register("d", d)
+    D = XtX.design_matrix("y ~ x", c, table="d")
+    p = D.column("x > 0 AND y < 3")
+    assert np.array_equal(np.sort(np.asarray(p * 2 + 1)), [1.0, 1.0, 3.0])
+    assert np.allclose(np.sort(np.asarray(D.column("x") * D.column("x > 0"))), [0.0, 2.0, 3.0])
+    assert float(p.sum()) == 1.0
+    c.close()

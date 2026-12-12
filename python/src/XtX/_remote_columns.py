@@ -747,7 +747,8 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     A string that is not a column name goes first through the translator that formula terms use (numeric columns,
     ``+ - * / **``, ``log`` (the natural log, R's at zero and below), ``exp``, ``sqrt``, ``abs``, ``np.<fn>``,
     ``I()`` and numbers: R's ``with(D, expr)``).  Only a string the translator cannot translate is used as SQL
-    text, as SQL computes it (there ``log()`` is DuckDB's, base 10)."""
+    text, as SQL computes it (there ``log()`` is DuckDB's, base 10), cast to DOUBLE: a SQL comparison such as
+    ``"x > 0"`` is 0 or 1 (NULL where an operand is), a numeric column like any other, not a Boolean one."""
     from ._remote import _Translator
 
     if not isinstance(column, str):
@@ -759,7 +760,7 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     try:
         sql = _Translator(D._types, D._kw)(column)
     except NotImplementedError:  # (includes _Untranslatable: no translation, so SQL text)
-        return RemoteColumn(D, [column], (), vec=True)
+        return RemoteColumn(D, ["CAST((%s) AS DOUBLE)" % column], (), vec=True)
     return RemoteColumn(D, [sql], (), vec=True)
 
 
