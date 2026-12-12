@@ -80,7 +80,11 @@ def test_random_formula_identical_to_formulaic(seed):
         assert D.columns == list(mm.columns), f
         assert np.array_equal(bits(np.asarray(D)), bits(mm.to_numpy(dtype=np.float64))), f
         F = D.to_formulaic()
-        assert list(F.dtypes) == list(mm.dtypes) and F.index.equals(mm.index), f
+        # products involving a numeric factor are float64 (XtX computes them so)
+        prods = {nm for t in (D._structure.terms if D._structure is not None else ())
+                 if len(t.components) > 1 and any(c.kind == "n" for c in t.components) for nm in t.names}
+        assert list(F.dtypes) == [np.dtype(np.float64) if nm in prods else dt for nm, dt in mm.dtypes.items()], f
+        assert F.index.equals(mm.index), f
         before = XtX.threads()
         try:
             XtX.threads(4)

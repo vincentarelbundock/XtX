@@ -2,6 +2,8 @@
 
 `XtX` builds model matrices from formulas that are identical, bit for bit, to those returned by [formulaic](https://matthewwardrop.github.io/formulaic/)'s `model_matrix()`. Its main benefit comes when the dense model matrix is only an intermediate input to something else: least squares needs `X'X` and `X'y`, predictions multiply it by coefficients, their standard errors need a quadratic form, and robust variances need sums of its rows by group. `XtX` computes these results directly from the factor codes and numeric columns, without forming the dense matrix, often an order of magnitude faster.
 
+One difference is deliberate: `XtX` computes in float64, and converts numeric variables to float64 before it multiplies them in an interaction. formulaic multiplies in the variables' own dtypes, so `a:b` can differ for narrow integer (`int8`, `uint8`, `int16`) or `float32` columns: `int8` 100 times 100 is 10000 in `XtX` and 16 (wrapped around) in formulaic. Every conversion (`D.to_formulaic()`, `D.to_sparse()`), product, subset and design of new data uses the float64 values.
+
 The kernels are the C core of the [R package of the same name](https://vincentarelbundock.github.io/XtX), shared by both: the same work splitting, so the same results for a given number of threads.
 
 ## Installation

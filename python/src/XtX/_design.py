@@ -256,6 +256,17 @@ class Design:
         ``model_matrix(formula, data, output=output).rhs`` returns, with the
         same values, column names, dtypes, index and ``model_spec``.
 
+        The values are always those of the design's float64 matrix,
+        ``np.asarray(D)`` (see :func:`design_matrix`: interactions of narrow
+        integer or ``float32`` variables are computed in float64, where
+        formulaic computes them in the narrow dtype). So a column that is a
+        product involving a numeric variable (``a:b``, ``f:a``) is always
+        float64, whatever the data; a column that is one factor's own values
+        (a numeric variable alone, a categorical's dummies or their products)
+        keeps formulaic's dtype, as its values are the same. The
+        ``"numpy"`` and ``"sparse"`` outputs have one dtype, the common type
+        of the columns'.
+
         ``output`` is ``"pandas"`` (a data frame), ``"numpy"``, ``"sparse"``
         (a SciPy CSC matrix) or ``"narwhals"`` (a data frame of the type of
         the data, such as polars); by default, the output of the design's
@@ -775,7 +786,19 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     Design
         Its matrix, ``np.asarray(D)``, is identical bit for bit to
         ``formulaic.model_matrix(formula, data).rhs``, with the same column
-        names (``D.columns``).  With a DuckDB connection, a
+        names (``D.columns``), except in one deliberate way: XtX computes in
+        float64, and converts numeric variables to float64 before it
+        multiplies them in an interaction (``a:b``).  formulaic multiplies in
+        the variables' own dtypes, so interactions of narrow integer
+        (``int8``, ``uint8``, ``int16``, ...) or ``float32`` columns can
+        differ: ``int8`` 100 times 100 is 10000 here (formulaic wraps around
+        to 16), and ``float32`` 100 times 1.23 is 123.00000190734863 here
+        (123.0 in formulaic).  Products, conversions (:meth:`Design.to_formulaic`,
+        :meth:`Design.to_sparse`), subsets and designs of new data all use
+        this float64 matrix.  Expressions in the formula (``I(a * b)``,
+        transforms) are evaluated by formulaic, in the data's dtypes, as are
+        terms scaled by a constant (``a:2``), whose design is formulaic's own
+        matrix.  With a DuckDB connection, a
         :class:`~XtX._remote.RemoteDesign`: ``crossprod()``, ``D.T @ y`` and
         column sums, computed by the database (see its documentation for
         what is supported).

@@ -74,6 +74,8 @@ D.to_formulaic("sparse")           #   model spec (pandas, polars, numpy or spar
   ]
 ]
 
+One difference from formulaic is deliberate. The Python package computes in float64, and converts numeric variables to float64 before it multiplies them in an interaction, where formulaic multiplies in the variables' own dtypes. Interactions of narrow integer (`int8`, `uint8`, `int16`) or `float32` columns can therefore differ: `int8` 100 times 100 is 10000 in `XtX`, and 16 (wrapped around) in formulaic; `float32` 100 times 1.23 is 123.00000190734863, not 123.0. `D.to_formulaic()`, `D.to_sparse()`, the products, subsets and designs of new data all use these float64 values; in `D.to_formulaic()`, a column that is a product involving a numeric variable is always float64, and a column that is one factor's own values keeps formulaic's dtype. Expressions such as `I(a * b)`, and terms scaled by a constant (`a:2`), are evaluated by formulaic in the data's dtypes.
+
 Reference: #link("reference/r/design_matrix.html")[design_matrix].
 
 = Products and sums
