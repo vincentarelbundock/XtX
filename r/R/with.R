@@ -221,10 +221,13 @@ within.xtx_matrix <- function(data, expr, ...) {
     ## design_matrix()) keeps its columns: a single value, or one row as a
     ## vector, is one for every row.
     data <- now[union(changed, intersect(names(now), names(vars)))]
-    ncols <- vapply(changed, function(nm) {
-        if (is.matrix(vars[[nm]])) ncol(vars[[nm]]) else if (nm %in% names(x$data_inputs)) x$data_inputs[[nm]] else NA_integer_
-    }, NA_integer_)
-    for (nm in changed) data[[nm]] <- xtx_within_rows(data[[nm]], x$n, ncols[[nm]], colnames(vars[[nm]]))
+    for (nm in changed) {
+        rec <- x$data_inputs[[nm]]
+        shape <- if (is.matrix(vars[[nm]])) list(ncol = ncol(vars[[nm]]), colnames = colnames(vars[[nm]]))
+                 else if (is.list(rec)) rec
+        if (!is.null(shape)) data[[nm]] <- xtx_within_rows(data[[nm]], x$n, shape$ncol, shape$colnames)
+        else data[[nm]] <- xtx_within_rows(data[[nm]], x$n)
+    }
     again <- function(nm, msg) {
         stop(sprintf("`%s` cannot be computed again from the new values (%s): assign it, or all of its inputs.",
                      nm, msg), call. = FALSE)
