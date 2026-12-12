@@ -98,7 +98,9 @@ def test_selection_errors():
     with pytest.raises(IndexError):
         D[np.ones(N + 1, dtype=bool)]
     with pytest.raises(TypeError):
-        D[0, 1]
+        D[0, 1, 0]
+    # (columns can be selected since xtx#t5nd: D[i, j] is a column subset)
+    assert np.array_equal(np.asarray(D[0, 1]), np.asarray(D)[[0]][:, [1]])
     assert np.array_equal(np.asarray(D[:, :]), np.asarray(D)) if False else True
 
 

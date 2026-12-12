@@ -97,6 +97,30 @@ def _dense_gram(X, w):
 
 
 
+def _row_positions(i: Any, n: int) -> np.ndarray:
+    """The positions (intp, valid) of the rows selected by `i`, as ``D[i]`` reads it."""
+    if isinstance(i, list) or hasattr(i, "to_numpy"):
+        i = np.asarray(i.to_numpy() if hasattr(i, "to_numpy") else i)
+        if i.size == 0:
+            i = i.astype(np.intp)
+    if isinstance(i, slice):
+        rows = np.arange(*i.indices(n), dtype=np.intp)
+    else:
+        i = np.asarray(i)
+        if i.dtype.kind == "b":
+            if i.shape != (n,):
+                raise IndexError("A boolean index must have one value per row.")
+            rows = np.flatnonzero(i)
+        elif i.dtype.kind in "iu" and i.ndim <= 1:
+            if np.any(i >= n) or (i.dtype.kind == "i" and np.any(i < -n)):
+                raise IndexError("Row index out of bounds.")
+            rows = i.astype(np.intp)
+            rows[rows < 0] += n
+        else:
+            raise IndexError("Select rows with a slice, integers or a boolean mask.")
+    return np.ascontiguousarray(np.atleast_1d(rows), dtype=np.intp)
+
+
 class Design:
     """A model matrix, described by its terms instead of stored.
 
@@ -108,7 +132,9 @@ class Design:
     with the products of the dense matrix up to rounding.
 
     Rows can be selected, ``D[i]``, and scaled, ``s * D``, without forming
-    the matrix (see :meth:`__getitem__` and :meth:`__mul__`). :func:`qr`
+    the matrix (see :meth:`__getitem__` and :meth:`__mul__`); so can
+    columns, ``D[:, j]`` (a :class:`DesignColumns`), and two designs can be
+    combined, ``D1 - D0`` (a :class:`DesignCombination`). :func:`qr`
     gives its QR factorization and :func:`design_groups` groups its rows.
 
     Attributes
@@ -527,7 +553,7 @@ class Design:
         out._scale = None
         return out
 
-    def __getitem__(self, i: Any) -> "Design":
+    def __getitem__(self, i: Any) -> Any:
         """Select rows, as numpy does: ``D[i]`` is the design of the rows
         ``i`` of the matrix, and ``np.asarray(D[i])`` equals ``np.asarray(D)[i]``
         exactly. ``i`` is a slice, an integer, or an array or list of integers
@@ -537,34 +563,41 @@ class Design:
         of ``D``; the variables are subset, never the dense matrix. A row scale
         is kept for the selected rows. R's ``D[i, ]`` is the same with 1-based
         positions, where negative ones drop rows.
+
+        ``D[:, j]`` and ``D[i, j]`` select columns, without forming the
+        matrix: a :class:`DesignColumns` (``D[:, :]`` is ``D[:]``, rows). ``j``
+        is an integer, a column name, a slice, a list or array of integers
+        or names, or a boolean mask (one per column); the columns keep the
+        requested order and a repeated column is repeated. A single ``j``
+        keeps two dimensions (one column), as a single row does. Rows and
+        columns are selected one after the other (``D[i, j]`` is
+        ``D[i][:, j]``); two arrays (lists or masks) at once raise an
+        ``IndexError``, being neither numpy's paired selection nor a
+        Cartesian one by convention: write ``D[i][:, j]`` for the rows ``i``
+        of the columns ``j``.
+
+        Examples
+        --------
+        >>> import pandas as pd, numpy as np, XtX
+        >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "f": ["a", "b", "c"]})
+        >>> D = XtX.design_matrix("~ x + f", d)
+        >>> D[:, ["x", "Intercept"]].columns
+        ['x', 'Intercept']
+        >>> np.asarray(D[1:, 1])
+        array([[2.],
+               [3.]])
         """
         if isinstance(i, tuple):
-            if len(i) == 2 and isinstance(i[1], slice) and i[1] == slice(None):
-                i = i[0]
-            else:
-                raise TypeError("Select rows with `D[i]`; columns cannot be selected.")
+            if len(i) != 2:
+                raise TypeError("A design has two dimensions: select with `D[i]`, `D[:, j]` or `D[i, j]`.")
+            i, j = i
+            if not (isinstance(j, slice) and j == slice(None)):
+                from ._algebra import _select
+
+                return _select(self, i, j)
         if i is Ellipsis:
             i = slice(None)
-        if isinstance(i, list) or hasattr(i, "to_numpy"):
-            i = np.asarray(i.to_numpy() if hasattr(i, "to_numpy") else i)
-            if i.size == 0:
-                i = i.astype(np.intp)
-        if isinstance(i, slice):
-            rows = np.arange(*i.indices(self.n), dtype=np.intp)
-        else:
-            i = np.asarray(i)
-            if i.dtype.kind == "b":
-                if i.shape != (self.n,):
-                    raise IndexError("A boolean index must have one value per row.")
-                rows = np.flatnonzero(i)
-            elif i.dtype.kind in "iu" and i.ndim <= 1:
-                if np.any(i >= self.n) or (i.dtype.kind == "i" and np.any(i < -self.n)):
-                    raise IndexError("Row index out of bounds.")
-                rows = i.astype(np.intp)
-                rows[rows < 0] += self.n
-            else:
-                raise IndexError("Select rows with a slice, integers or a boolean mask.")
-        rows = np.ascontiguousarray(np.atleast_1d(rows), dtype=np.intp)
+        rows = _row_positions(i, self.n)
         out = self._rows(rows)
         if self._scale is not None:
             out._scale = np.ascontiguousarray(self._scale[rows])
@@ -609,6 +642,8 @@ class Design:
         return out
 
     def _scaled(self, s: Any) -> "Design":
+        if isinstance(s, Design) or hasattr(s, "_quad"):
+            raise ValueError("`*` and `/` between two designs are not supported.")
         a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s)
         if a.dtype.kind not in "biuf" or a.ndim > 1 or a.size not in (1, self.n):
             raise ValueError(f"A design can only be scaled by a number or a numeric vector of length {self.n} "
@@ -631,6 +666,8 @@ class Design:
 
     def __truediv__(self, s: Any) -> "Design":
         """``D / s``: scale row i by ``1 / s[i]``."""
+        if isinstance(s, Design) or hasattr(s, "_quad"):
+            raise ValueError("`*` and `/` between two designs are not supported.")
         a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s, dtype=np.float64)
         return self._scaled(1.0 / a)
 
@@ -639,6 +676,39 @@ class Design:
 
     def __pos__(self) -> "Design":
         return self
+
+    # ------------------------------------------------------------------
+    # Combinations and columns (R: `D1 - D0`, `D[, j]`)
+    # ------------------------------------------------------------------
+
+    def __add__(self, other: Any) -> Any:
+        """``D1 + D0`` and ``D1 - D0``: a :class:`DesignCombination` of two
+        designs (scaled or not) with the same columns, model spec and rows,
+        whose products are computed without forming either matrix. Adding a
+        number or an array is not supported."""
+        from ._algebra import add
+
+        return add(self, other, 1)
+
+    def __radd__(self, other: Any) -> Any:
+        from ._algebra import add
+
+        return add(other, self, 1)
+
+    def __sub__(self, other: Any) -> Any:
+        from ._algebra import add
+
+        return add(self, other, -1)
+
+    def __rsub__(self, other: Any) -> Any:
+        from ._algebra import add
+
+        return add(other, self, -1)
+
+    def _columns(self, cols: np.ndarray) -> Any:
+        from ._algebra import _subset
+
+        return _subset(self, cols)
 
 
 class Transposed:
@@ -901,6 +971,12 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
         return x._remote_quad(V)
     V = np.asarray(V, dtype=np.float64)
+    if hasattr(x, "_quad"):  # (a combination of designs or a column subset)
+        if V.shape != (x.p, x.p):
+            raise ValueError(f"`V` must be {x.p} x {x.p}.")
+        if not np.all(np.isfinite(V)):
+            raise ValueError("`V` must be finite.")
+        return x._quad(V)
     if not isinstance(x, Design):
         X = np.asarray(x, dtype=np.float64)
         return np.sum((X @ V) * X, axis=1)
@@ -1037,7 +1113,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
             raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
                             "column of the design.")
         return x._statistic(stat, by, weights)
-    if not isinstance(x, Design):
+    if not isinstance(x, Design) and not hasattr(x, "_group_sums"):
         x = design_matrix(x)
     wv = _as_weights(weights, x.n)
     if by is None:
@@ -1077,6 +1153,8 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
 def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
     """Sums of the rows of a design within groups (G x p): `codes` 1..G, one
     per row; `wv` optional weights, which multiply the row scale of `x`."""
+    if not isinstance(x, Design):  # (a combination of designs or a column subset)
+        return x._group_sums(codes, G, wv)
     if x._scale is not None and x._can_fold_scale(wv):
         wv = x._scale * (1.0 if wv is None else wv)
         x = x._unscaled()
@@ -1096,6 +1174,8 @@ def design_finite(x: Design) -> bool:
     """Are all entries of the design finite? Checked from the variables
     (without forming the matrix) when they are finite and far from
     overflow; exactly otherwise."""
+    if hasattr(x, "_finite"):  # (a combination of designs or a column subset)
+        return bool(np.all(x._finite()))
     if not isinstance(x, Design):
         return bool(np.all(np.isfinite(np.asarray(x, dtype=np.float64))))
     if x.n == 0 or x.p == 0:

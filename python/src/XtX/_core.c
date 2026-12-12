@@ -962,11 +962,13 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
    decline: the entries of each row in formulaic's order of products, a
    missing code as NaN.  One entry point, rows(op, ...): op 0 X B, 1 X' W
    (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
-   each row's entries are finite. */
+   each row's entries are finite, 5 X' diag(w) z, 6 the dense matrix.  With
+   a second design (terms2, scale2), X is the joint design of rows
+   scale[i] x1_i + scale2[i] x2_i. */
 typedef struct {
-    const sctx *S;
+    const sctx *S, *S2;
     int op, K, G, T;
-    const double *A, *scale;
+    const double *A, *scale, *scale2;
     const int *grp;
     void *out;
 } rows_op_job;
@@ -975,14 +977,16 @@ static void do_rows_op(void *v)
 {
     rows_op_job *a = v;
     xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+    xtx_rows *R2 = a->S2 ? xtx_rows_new(a->S2, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
     xtx_jrows J;
-    xtx_jrows_init(&J, R, a->scale, a->S->n, NULL, NULL, 0);
+    xtx_jrows_init(&J, R, a->scale, a->S->n, R2, a->scale2, a->S->n);
     switch (a->op) {
     case 0: xtx_rows_mult(&J, NULL, a->S->n, a->A, a->K, a->T, (double *) a->out); break;
     case 1: xtx_rows_crossprod(&J, NULL, a->S->n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
     case 2: xtx_rows_gram(&J, NULL, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_response(&J, a->A, a->A + a->S->n, (double *) a->out); break;
+    case 6: xtx_rows_dense(&J, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -991,16 +995,27 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
     int op, p, nthreads, G;
-    PyObject *terms, *A_o, *grp_o, *scale_o = Py_None, *out = NULL;
-    PyArrayObject *A = NULL, *grp = NULL, *scale = NULL;
-    design D = {0};
-    if (!PyArg_ParseTuple(args, "iniOOOii|O", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads, &scale_o)) return NULL;
-    if (op < 0 || op > 5) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    PyObject *terms, *A_o, *grp_o, *scale_o = Py_None, *terms2 = Py_None, *scale2_o = Py_None, *out = NULL;
+    PyArrayObject *A = NULL, *grp = NULL, *scale = NULL, *scale2 = NULL;
+    design D = {0}, D2 = {0};
+    int two = 0;
+    if (!PyArg_ParseTuple(args, "iniOOOii|OOO", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads, &scale_o,
+			  &terms2, &scale2_o)) return NULL;
+    if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (design_build(&D, n, p, terms) < 0) goto fail;
+    if (terms2 != Py_None) {
+	two = 1;
+	if (design_build(&D2, n, p, terms2) < 0) goto fail;
+    }
     if (scale_o != Py_None) {
 	scale = as_array(scale_o, NPY_FLOAT64, 0, 1);
 	if (!scale) goto fail;
 	if (PyArray_SIZE(scale) != n) { PyErr_SetString(PyExc_ValueError, "one scale per row"); goto fail; }
+    }
+    if (scale2_o != Py_None) {
+	scale2 = as_array(scale2_o, NPY_FLOAT64, 0, 1);
+	if (!scale2) goto fail;
+	if (!two || PyArray_SIZE(scale2) != n) { PyErr_SetString(PyExc_ValueError, "one scale2 per row, with terms2"); goto fail; }
     }
     int K = 1;
     npy_intp dims[2] = {0, 0};
@@ -1043,15 +1058,18 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	    goto fail;
 	}
 	nd = 1; dims[0] = p;
+    } else if (op == 6) {
+	dims[0] = n; dims[1] = p;
     } else {
 	nd = 1; dims[0] = n; type = NPY_INT32;
     }
     out = PyArray_EMPTY(nd, dims, type, 1);
     if (!out) goto fail;
     {
-	rows_op_job job = {&D.S, op, K, G, threads_of(nthreads),
+	rows_op_job job = {&D.S, two ? &D2.S : NULL, op, K, G, threads_of(nthreads),
 			   A ? (const double *) PyArray_DATA(A) : NULL,
 			   scale ? (const double *) PyArray_DATA(scale) : NULL,
+			   scale2 ? (const double *) PyArray_DATA(scale2) : NULL,
 			   grp ? (const int *) PyArray_DATA(grp) : NULL,
 			   PyArray_DATA((PyArrayObject *) out)};
 	if (run_core(do_rows_op, &job) < 0) goto fail;
@@ -1059,14 +1077,18 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     Py_XDECREF(A);
     Py_XDECREF(grp);
     Py_XDECREF(scale);
+    Py_XDECREF(scale2);
     design_free(&D);
+    if (two) design_free(&D2);
     return out;
 fail:
     Py_XDECREF(A);
     Py_XDECREF(grp);
     Py_XDECREF(scale);
+    Py_XDECREF(scale2);
     Py_XDECREF(out);
     design_free(&D);
+    if (two) design_free(&D2);
     return NULL;
 }
 

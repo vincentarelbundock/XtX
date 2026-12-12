@@ -9,6 +9,7 @@ are computed from the factor codes and numeric columns, without forming
 the dense matrix, by the same C kernels as the R package XtX.
 """
 
+from ._algebra import DesignColumns, DesignCombination
 from ._design import (
     Design,
     design_finite,
@@ -26,6 +27,8 @@ from ._remote_groups import RemoteGroups
 
 __all__ = [
     "Design",
+    "DesignColumns",
+    "DesignCombination",
     "DesignQR",
     "RemoteColumn",
     "RemoteDesign",
