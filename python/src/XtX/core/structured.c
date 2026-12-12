@@ -1841,11 +1841,16 @@ void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out)
 	double d2 = d * d;
 	double t = d2;
 	if (w) {
-	    /* a finite deviation of zero weight adds nothing (d^2 may
-	       overflow, and 0 * Inf is NaN); where d^2 overflows or
-	       underflows, (w d) d */
-	    if (w[i] == 0 && isfinite(d)) continue;
-	    if (isfinite(d) && d != 0 && (isinf(d2) || d2 < DBL_MIN)) t = (w[i] * d) * d;
+	    /* a finite response of zero weight adds nothing (d or d^2 may
+	       overflow, and 0 * Inf is NaN); where d overflows, with h =
+	       z/2 - ybar/2, 4 (w h) h; where d^2 overflows or underflows,
+	       (w d) d */
+	    int fin = isfinite(z[i]) && isfinite(ybar);
+	    if (w[i] == 0 && fin) continue;
+	    if (fin && isinf(d)) {
+		double h = z[i] * 0.5 - ybar * 0.5;
+		t = ((w[i] * h) * h) * 4.0;
+	    } else if (isfinite(d) && d != 0 && (isinf(d2) || d2 < DBL_MIN)) t = (w[i] * d) * d;
 	    else t = w[i] * d2;
 	}
 	s4 += t;

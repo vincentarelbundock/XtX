@@ -200,6 +200,13 @@ def test_design_moments_zero_and_tiny_weights():
     c.execute("CREATE TABLE d AS SELECT * FROM df")
     R = XtX.design_matrix("y ~ 1", c, table="d")
     assert XtX.design_moments(R, "y", "w")["tss"] == 2.0
-    assert np.isclose(XtX.design_moments(R, "y", "t")["tss"], 1e100, rtol=1e-14)
+    assert np.isclose(XtX.design_moments(R, "y", "t")["tss"], 1e100, rtol=1e-14, atol=0)
     assert np.isnan(XtX.design_moments(R, "y", "0 * w")["tss"])
+    # a deviation z - zbar that overflows
+    t = 2.0**-1070
+    c.register("df2", pd.DataFrame({"y": [1e308, -1e308], "w": [1., 0.], "t": [1., t]}))
+    c.execute("CREATE TABLE d2 AS SELECT * FROM df2")
+    R2 = XtX.design_matrix("y ~ 1", c, table="d2")
+    assert XtX.design_moments(R2, "y", "w")["tss"] == 0.0
+    assert np.isclose(XtX.design_moments(R2, "y", "t")["tss"], 4 * ((t * 1e308) * 1e308), rtol=1e-14, atol=0)
     c.close()

@@ -578,8 +578,9 @@ static inline double xtx_core_ld_value(long double s)
    out[0..3]: sum(w z z), sum(w), sum(w z), and sum(w (z - zbar)^2) with
    zbar = sum(w z) / sum(w) (n for no weights).  Sums in long double, in
    row order; the last one is a second pass around zbar, in which rows of
-   zero weight and finite deviation add nothing, and w (z - zbar)^2 is
-   computed as (w d) d where d^2 would overflow or underflow. */
+   zero weight and finite z (and zbar) add nothing, and w (z - zbar)^2 is
+   computed as 4 (w h) h, h = z/2 - zbar/2, where z - zbar overflows, and
+   as (w d) d where d^2 would overflow or underflow. */
 void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out);
 /* end jbye */
 

@@ -324,9 +324,14 @@ def test_design_moments_zero_and_tiny_weights():
     m2 = XtX.design_moments(XtX.design_matrix(np.ones((2, 1))), [1., 3.], [1., 1.])
     for k in m:
         assert np.array_equal(m[k], m2[k])
-    assert np.isclose(XtX.design_moments(D, [1., 3., 1e200], [1., 1., 1e-300])["tss"], 1e100, rtol=1e-14)
+    assert np.isclose(XtX.design_moments(D, [1., 3., 1e200], [1., 1., 1e-300])["tss"], 1e100, rtol=1e-14, atol=0)
     D2 = XtX.design_matrix(np.ones((2, 1)))
-    assert np.isclose(XtX.design_moments(D2, [-1e-200, 1e-200], [1e300, 1e300])["tss"], 2e-100, rtol=1e-14)
+    assert np.isclose(XtX.design_moments(D2, [-1e-200, 1e-200], [1e300, 1e300])["tss"], 2e-100, rtol=1e-14, atol=0)
+    # a deviation z - zbar that overflows: 0 at zero weight, and with a tiny weight 4 (w h) h, h = z/2 - zbar/2
+    assert XtX.design_moments(D2, [1e308, -1e308], [1., 0.])["tss"] == 0.0
+    t = 2.0**-1070
+    assert np.isclose(XtX.design_moments(D2, [1e308, -1e308], [1., t])["tss"], 4 * ((t * 1e308) * 1e308),
+                      rtol=1e-14, atol=0)
     # non-finite or missing responses, and a zero total weight, stay NaN
     assert np.isnan(XtX.design_moments(D, [1., 3., np.inf], [1., 1., 0.])["tss"])
     assert np.isnan(XtX.design_moments(D, [1., 3., np.nan], [1., 1., 0.])["tss"])

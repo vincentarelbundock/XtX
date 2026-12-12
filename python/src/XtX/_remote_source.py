@@ -92,15 +92,20 @@ def _remote_moments(D: Any, z: Any, w: Any, centered: bool) -> dict[str, Any]:
     wsql = None if w is None else D._expr(w, "w")
     # (the rows and the missing values are those of the moments: the same base statement)
     dev = "((%s) - %s)" % (ze, _sql_double(zbar))
-    desc = D._desc_for(dev + " " + str(wsql))
-    base = _core.sql_request(D._kw, desc, "moments", ([dev], wsql, None, False, False, None))[0]
+    # (weighted, z itself too, as __xtx_y2)
+    ys = [dev] if w is None else [dev, "CAST((%s) AS DOUBLE)" % ze]
+    desc = D._desc_for(" ".join(ys) + " " + str(wsql))
+    base = _core.sql_request(D._kw, desc, "moments", (ys, wsql, None, False, False, None))[0]
     if w is None:
         term = "__xtx_y1 * __xtx_y1"
     else:
-        # as the core's second pass: a finite deviation of zero weight adds nothing (d^2 may overflow, and
-        # 0 * Inf is NaN); (w d) d where d^2 overflows or underflows
-        d, wd = "__xtx_y1", "CAST(__xtx_w AS DOUBLE)"
-        term = (f"CASE WHEN {wd} = 0 AND isfinite({d}) THEN CAST(0 AS DOUBLE) "
+        # as the core's second pass (zbar is finite here): a finite z of zero weight adds nothing (d or d^2 may
+        # overflow, and 0 * Inf is NaN); 4 (w h) h, h = z/2 - zbar/2, where d overflows; (w d) d where d^2
+        # overflows or underflows
+        d, zz, wd, m = "__xtx_y1", "__xtx_y2", "CAST(__xtx_w AS DOUBLE)", _sql_double(zbar)
+        h = f"({zz} * 0.5e0 - {m} * 0.5e0)"
+        term = (f"CASE WHEN {wd} = 0 AND isfinite({zz}) THEN CAST(0 AS DOUBLE) "
+                f"WHEN isfinite({zz}) AND isinf({d}) THEN (({wd} * {h}) * {h}) * 4e0 "
                 f"WHEN isfinite({d}) AND {d} <> 0 AND (isinf({d} * {d}) OR {d} * {d} < {_sql_double(np.finfo(float).tiny)}) "
                 f"THEN ({wd} * {d}) * {d} ELSE ({d} * {d}) * {wd} END")
     df = D._query(f"WITH b AS ({base}) SELECT SUM({term}) AS t FROM b")

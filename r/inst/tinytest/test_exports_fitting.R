@@ -81,13 +81,18 @@ expect_identical(design_moments(D3, d3$y)$yty, sum(as.double(d3$y)^2))
 ## its (representable) weighted square, also where the square underflows;
 ## the same in the C kernel and in the R code of other vectors (named)
 D1 <- design_matrix(~ 1, data.frame(a = 1:3))
+rel <- function(a, e) isTRUE(abs(a / e - 1) < 1e-14)
 for (nm in c(FALSE, TRUE)) {
     v <- function(x) if (nm) setNames(x, letters[seq_along(x)]) else x
     m1 <- design_moments(D1, v(c(1, 3, 1e200)), c(1, 1, 0))
     expect_identical(c(m1$yty, m1$tss), c(10, 2))
     expect_identical(m1, design_moments(D1[1:2, ], v(c(1, 3)), c(1, 1)))
-    expect_true(same(design_moments(D1, v(c(1, 3, 1e200)), c(1, 1, 1e-300))$tss, 1e100))
-    expect_true(same(design_moments(D1[1:2, ], v(c(-1e-200, 1e-200)), c(1e300, 1e300))$tss, 2e-100))
+    expect_true(rel(design_moments(D1, v(c(1, 3, 1e200)), c(1, 1, 1e-300))$tss, 1e100))
+    expect_true(rel(design_moments(D1[1:2, ], v(c(-1e-200, 1e-200)), c(1e300, 1e300))$tss, 2e-100))
+    ## a deviation z - zbar that overflows: 0 at zero weight, and with a
+    ## tiny weight 4 (w h) h, h = z/2 - zbar/2
+    expect_identical(design_moments(D1[1:2, ], v(c(1e308, -1e308)), c(1, 0))$tss, 0)
+    expect_true(rel(design_moments(D1[1:2, ], v(c(1e308, -1e308)), c(1, 2^-1070))$tss, 4 * ((2^-1070 * 1e308) * 1e308)))
     ## missing or non-finite responses, and a zero total weight, stay NaN or NA
     expect_true(is.na(design_moments(D1, v(c(1, 3, Inf)), c(1, 1, 0))$tss))
     expect_true(is.na(design_moments(D1, v(c(1, 3, NA)), c(1, 1, 0))$tss))
@@ -211,9 +216,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "dz", data.frame(y = c(1, 3, 1e200, 5), w = c(1, 1, 0, 0), t = c(1, 1, 1e-300, 0),
                                             z = 1, s = 1))
     Rz <- design_matrix(y ~ 1, con, table = "dz")
+    DBI::dbWriteTable(con, "dz2", data.frame(y = c(1e308, -1e308), w = c(1, 0), t = c(1, 2^-1070), s = 1))
+    Rz2 <- design_matrix(y ~ 1, con, table = "dz2")
+    for (Ri in list(Rz2, Rz2 * design_column(Rz2, "s"))) {
+        expect_identical(design_moments(Ri, design_column(Rz2, "y"), design_column(Rz2, "w"))$tss, 0)
+        expect_true(rel(design_moments(Ri, design_column(Rz2, "y"), design_column(Rz2, "t"))$tss,
+                        4 * ((2^-1070 * 1e308) * 1e308)))
+    }
     for (Ri in list(Rz, Rz * design_column(Rz, "s"))) {
         expect_identical(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "w"))$tss, 2)
-        expect_true(same(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "t"))$tss, 1e100))
+        expect_true(rel(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "t"))$tss, 1e100))
         expect_true(is.na(design_moments(Ri, design_column(Rz, "y"), 0 * design_column(Rz, "z"))$tss))
     }
     ## qr(D, y =): X'y from the same scan, the same coefficients

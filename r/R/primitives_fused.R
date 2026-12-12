@@ -57,7 +57,7 @@ design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
         ## (a missing mean, as a zero total weight makes it, is the sum of
         ## squares: xtx_colsum() would read a NaN sum as 0)
         if (is.na(zbar)) mo$tss <- zbar
-        else mo$tss <- xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z - zbar))
+        else mo$tss <- xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z, zbar))
         return(mo)
     }
     ## integer (logical) z and w as doubles: their products could overflow,
@@ -69,26 +69,36 @@ design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
     list(xtx = g$xtx, xty = g$xty, yty = sm[1L], tss = sm[4L])
 }
 
-## w d^2 per row, as the second pass of the core's moments computes it
-## (xtx_core_moments()): 0 for a finite deviation of zero weight (d^2 may
-## overflow, and 0 * Inf is NaN), (w d) d where d^2 overflows or
+## w (z - zbar)^2 per row, as the second pass of the core's moments
+## computes it (xtx_core_moments()): 0 for a finite z (and zbar) of zero
+## weight (d = z - zbar or d^2 may overflow, and 0 * Inf is NaN), 4 (w h) h
+## with h = z/2 - zbar/2 where d overflows, (w d) d where d^2 overflows or
 ## underflows, w d^2 otherwise; remotely, the same in SQL.
-xtx_weighted_sq <- function(w, d) {
-    if (xtx_is_column(w) || xtx_is_column(d)) {
-        a <- sprintf("CAST(%s AS DOUBLE)", xtx_column_operand(d))
+xtx_weighted_sq <- function(w, z, zbar) {
+    if (xtx_is_column(w) || xtx_is_column(z)) {
+        a <- sprintf("CAST(%s AS DOUBLE)", xtx_column_operand(z))
         b <- sprintf("CAST(%s AS DOUBLE)", xtx_column_operand(w))
-        return(xtx_column(xtx_column_frame(w, d), sprintf(paste(
-            "CASE WHEN %2$s = 0 AND isfinite(%1$s) THEN CAST(0 AS DOUBLE)",
-            "WHEN isfinite(%1$s) AND %1$s <> 0 AND (isinf(%1$s * %1$s) OR %1$s * %1$s < %3$s)",
-            "THEN (%2$s * %1$s) * %1$s ELSE %2$s * (%1$s * %1$s) END"), a, b, xtx_sql_double(.Machine$double.xmin))))
+        m <- xtx_sql_double(zbar)
+        d <- sprintf("(%s - %s)", a, m)
+        return(xtx_column(xtx_column_frame(w, z), sprintf(paste(
+            "CASE WHEN %2$s = 0 AND isfinite(%1$s) AND isfinite(%3$s) THEN CAST(0 AS DOUBLE)",
+            "WHEN isfinite(%1$s) AND isfinite(%3$s) AND isinf(%4$s)",
+            "THEN ((%2$s * (%1$s * 0.5e0 - %3$s * 0.5e0)) * (%1$s * 0.5e0 - %3$s * 0.5e0)) * 4e0",
+            "WHEN isfinite(%4$s) AND %4$s <> 0 AND (isinf(%4$s * %4$s) OR %4$s * %4$s < %5$s)",
+            "THEN (%2$s * %4$s) * %4$s ELSE %2$s * (%4$s * %4$s) END"),
+            a, b, m, d, xtx_sql_double(.Machine$double.xmin))))
     }
-    w <- rep_len(w, length(d))
+    w <- rep_len(w, length(z))
+    d <- z - zbar
     d2 <- d * d
     out <- w * d2
-    fin <- is.finite(d) & d != 0
-    redo <- which(fin & (is.infinite(d2) | d2 < .Machine$double.xmin))
+    fin <- is.finite(z) & is.finite(zbar)
+    over <- which(fin & is.infinite(d))
+    h <- z[over] * 0.5 - zbar * 0.5
+    out[over] <- ((w[over] * h) * h) * 4
+    redo <- which(is.finite(d) & d != 0 & (is.infinite(d2) | d2 < .Machine$double.xmin))
     out[redo] <- (w[redo] * d[redo]) * d[redo]
-    out[which(w == 0 & is.finite(d))] <- 0
+    out[which(w == 0 & fin)] <- 0
     out
 }
 
@@ -106,5 +116,5 @@ xtx_c_moments <- function(z, w, n) {
     zbar <- sm[3L] / (if (is.null(w)) n else sm[2L])
     ## (remotely, as in design_moments())
     if (is.na(zbar) && xtx_is_column(z)) return(unname(c(sm, zbar)))
-    unname(c(sm, xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z - zbar))))
+    unname(c(sm, xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z, zbar))))
 }
