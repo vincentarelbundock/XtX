@@ -91,13 +91,15 @@ class RemoteGroups:
             raise ValueError("The grouping was made on another remote design (a design made again from the same "
                              "data is another design: make the grouping again on this one).")
 
-    def _sql_key(self) -> str:
-        from ._remote import _quote
+    def _sql_key(self) -> tuple[str, Any]:
+        """The SQL of the key and the conversion of its values (exact keys, see RemoteDesign._group_key)."""
+        return self.design._group_key(self.key)
 
-        return "s." + _quote(self.design._kw, [self.key])[0]
-
-    def _positions(self, values: Any) -> np.ndarray:
-        """The level of each key value returned by the database (0-based)."""
+    def _positions(self, values: Any, conv: Any = None) -> np.ndarray:
+        """The level of each key value returned by the database (0-based); `conv` converts the text of an exact
+        key."""
+        if conv is not None:
+            values = np.array([conv(v) for v in values], dtype=object)
         if pd.isna(values).any():
             raise ValueError(f"`{self.key}` has missing values among the rows of the design: the table has "
                              "changed since the grouping was made.")
@@ -161,8 +163,9 @@ class RemoteGroupsT:
             src = D._desc_for(" ".join(exprs))[0]
         items = ", ".join(f"SUM(CAST(({e}) AS DOUBLE)) AS __xtx_s{j}, COUNT(*) - COUNT(({e})) AS __xtx_n{j}"
                           for j, e in enumerate(exprs))
-        df = D._query(f"SELECT {g._sql_key()} AS __xtx_g, {items} FROM ({src}) AS s WHERE {D._filter} GROUP BY 1")
-        pos = g._positions(df["__xtx_g"].to_numpy())
+        k, conv = g._sql_key()
+        df = D._query(f"SELECT {k} AS __xtx_g, {items} FROM ({src}) AS s WHERE {D._filter} GROUP BY 1")
+        pos = g._positions(df["__xtx_g"].to_numpy(), conv)
         out = np.zeros((g.G, len(exprs)))
         for j in range(len(exprs)):
             s = pd.to_numeric(df[f"__xtx_s{j}"]).to_numpy(dtype=np.float64, copy=True)
@@ -177,10 +180,11 @@ def _crosstab(g1: RemoteGroups, g2: RemoteGroups):
     D = g1.design
     if g2.design is not D:
         raise ValueError("The groupings were made on different remote designs.")
-    df = D._query(f"SELECT {g1._sql_key()} AS __xtx_a, {g2._sql_key()} AS __xtx_b, COUNT(*) AS __xtx_n "
+    (k1, c1), (k2, c2) = g1._sql_key(), g2._sql_key()
+    df = D._query(f"SELECT {k1} AS __xtx_a, {k2} AS __xtx_b, COUNT(*) AS __xtx_n "
                   f"FROM ({D._source}) AS s WHERE {D._filter} GROUP BY 1, 2")
-    i = g1._positions(df["__xtx_a"].to_numpy())
-    j = g2._positions(df["__xtx_b"].to_numpy())
+    i = g1._positions(df["__xtx_a"].to_numpy(), c1)
+    j = g2._positions(df["__xtx_b"].to_numpy(), c2)
     x = df["__xtx_n"].to_numpy(dtype=np.float64)
     return scipy.sparse.csr_matrix((x, (i, j)), shape=(g1.G, g2.G))
 
@@ -198,11 +202,11 @@ def remote_groups(D: Any, key: Any, levels: Any = None) -> RemoteGroups:
     if key not in D._types:
         raise ValueError(f"`key`: `{key}` is not a column of the table of the design (a remote grouping takes a "
                          "column name, not a SQL expression).")
-    from ._remote import _quote
-
-    k = "s." + _quote(D._kw, [key])[0]
+    k, conv = D._group_key(key)  # (an exact key, such as a HUGEINT, is grouped by its text)
     df = D._query(f"SELECT {k} AS __xtx_g, COUNT(*) AS __xtx_n FROM ({D._source}) AS s WHERE {D._filter} "
                   "GROUP BY 1")
+    if conv is not None:
+        df["__xtx_g"] = pd.Series([conv(v) for v in df["__xtx_g"]], index=df.index, dtype=object)
     if df["__xtx_g"].isna().any():
         raise ValueError(f"`key` has missing values (column `{key}`): every row of the design needs a group. Select "
                          f"the rows with a key first (for instance `sql=` with `WHERE {key} IS NOT NULL`).")

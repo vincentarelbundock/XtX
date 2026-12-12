@@ -181,6 +181,25 @@ class _Var:
     texts: list = field(default_factory=list)  # the key of each level, as the database prints it
 
 
+def _exact_key(ty: str):
+    """For a group key of type `ty` whose values a pandas frame from DuckDB cannot hold exactly (HUGEINT,
+    UHUGEINT, DECIMAL of more than 15 digits: float64, or no conversion), the conversion of its text back to
+    exact values (int, or Decimal for a scale); None for the other types."""
+    import re
+    from decimal import Decimal
+
+    base = ty.strip().upper()
+    if base in ("HUGEINT", "UHUGEINT"):
+        scale = 0
+    else:
+        m = re.fullmatch(r"DECIMAL\((\d+),\s*(\d+)\)", base)
+        if m is None or int(m.group(1)) <= 15:
+            return None
+        scale = int(m.group(2))
+    num = int if scale == 0 else Decimal
+    return lambda v: None if v is None or (isinstance(v, float) and v != v) else num(v)
+
+
 def _colkind(ty: str) -> str:
     base = ty.split("(")[0]
     if base == "VARCHAR" or base == "ENUM":
@@ -330,10 +349,24 @@ class RemoteDesign:
             return "s." + _quote(self._kw, [x])[0]
         return x
 
+    def _group_key(self, x: Any) -> tuple[str, Any]:
+        """The SQL of a group key and the conversion of its values (see _exact_key): a column whose type a frame
+        cannot hold exactly is grouped by its text, converted back to exact values in Python."""
+        sql = self._expr(x, "by")
+        conv = _exact_key(self._types[x]) if isinstance(x, str) and x in self._types else None
+        return (sql, None) if conv is None else (f"CAST({sql} AS VARCHAR)", conv)
+
+    def _keys_exact(self, df: pd.DataFrame, col: str = "__xtx_g") -> pd.DataFrame:
+        """The group keys of a result as exact values, when the key is grouped by its text."""
+        conv = getattr(self, "_gconv", None)
+        if conv is not None and col in df.columns:
+            df[col] = pd.Series([conv(v) for v in df[col]], index=df.index, dtype=object)
+        return df
+
     def _scan(self, op: str, req: tuple):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         base, sqls, masks, items, roles, sets = _core.sql_request(self._kw, self._desc_for(repr(req)), op, req)
-        results = [self._query(q) for q in sqls]
+        results = [self._keys_exact(self._query(q)) for q in sqls]
         for df in results:
             for nm in df.columns:
                 if nm.startswith("__xtx_m"):
@@ -441,7 +474,15 @@ class RemoteDesign:
 
     def _colsums_in(self, group: Any, w: Any, mean: bool):
         grouped = group is not None
-        g = self._expr(group, "by") if grouped else None
+        g, conv = self._group_key(group) if grouped else (None, None)
+        old, self._gconv = getattr(self, "_gconv", None), conv
+        try:
+            return self._colsums_by(g, w, mean)
+        finally:
+            self._gconv = old
+
+    def _colsums_by(self, g: str | None, w: Any, mean: bool):
+        grouped = g is not None
         w = None if w is None else self._expr(w, "w")
         out = _remote_compress.colsums(self, g, w, mean)  # compressed column sums, when R would
         if out is not None:
@@ -496,7 +537,7 @@ class RemoteDesign:
         if ug is None:
             df = self._query(f"WITH b AS ({base}) SELECT SUM(__xtx_w) AS t FROM b")
             return float(df["t"].iloc[0])
-        df = self._query(f"WITH b AS ({base}) SELECT __xtx_g, SUM(__xtx_w) AS t FROM b GROUP BY __xtx_g")
+        df = self._keys_exact(self._query(f"WITH b AS ({base}) SELECT __xtx_g, SUM(__xtx_w) AS t FROM b GROUP BY __xtx_g"))
         out = np.zeros(len(ug))
         out[ug.get_indexer(df["__xtx_g"])] = df["t"].to_numpy(dtype=float)
         return out
