@@ -504,6 +504,11 @@ class RemoteDesign:
             return row_sums(self, mean=True)
         return self._colsums(None, weights, True)
 
+    def to_sparse(self, format: str = "csc"):
+        """Not available on a remote design, whose rows stay in the database (see :meth:`XtX.Design.to_sparse`)."""
+        raise NotImplementedError("to_sparse() needs the rows in memory, and a remote design keeps them in the "
+                                  "database; build the design from a data frame instead.")
+
     def __matmul__(self, B: Any):
         """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K
         matrix for K columns)."""

@@ -85,6 +85,8 @@ def test_reduction_axes_match_memory(con):
             for bad in (2, -3):
                 with pytest.raises(ValueError, match="out of bounds"):
                     f(axis=bad)
+    with pytest.raises(NotImplementedError, match="in memory"):
+        D.to_sparse()
 
 
 def test_arithmetic_and_ufuncs(con):

@@ -65,6 +65,8 @@ as(D, "CsparseMatrix")             # the sparse matrix, from the same non-zero v
 #calepin.chunk(eval: false)[
 ```python
 np.asarray(D); D.to_numpy()        # the dense matrix, identical to formulaic's
+D.to_sparse(); D.to_sparse("csr")  # the sparse matrix (SciPy, float64), from the same
+                                   #   non-zero values, without the dense one
 D.to_formulaic()                   # formulaic's ModelMatrix, with its dtypes and
 D.to_formulaic("sparse")           #   model spec (pandas, polars, numpy or sparse)
 ```
@@ -401,7 +403,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is always values],
   [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic and `exp`, `log`, `sqrt`, `abs`; no comparisons, `ifelse()`, `pmin()` or summaries of columns],
   [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.with_data(d.assign(x=0))`, `D.with_data(nd)`],
-  [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_formulaic("sparse")`],
+  [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],
   [Fitted models], [`design_matrix(fit, newdata)`], [--],
   [Design arithmetic], [`D[, j]`, `D1 - D0`], [--],
   [Repeated rows], [`options(xtx.dedup)`], [--],

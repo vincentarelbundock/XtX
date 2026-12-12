@@ -63,8 +63,10 @@ XtX_ = D.crossprod()             # X'X
 beta = np.linalg.solve(XtX_, D.T @ y)
 D.mean()
 
-# The dense matrix, identical to formulaic's model_matrix()
+# The dense matrix, identical to formulaic's model_matrix(), or a SciPy sparse
+# matrix of the same values, built without the dense one
 X = np.asarray(D)
+S = D.to_sparse()
 
 # Predictions on new data, with the same coding, and their standard errors
 sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)

@@ -275,6 +275,71 @@ def test_to_formulaic_polars(data, formula, output):
     assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, ps, output=output).rhs)
 
 
+def same_sparse(S, X, fmt="csc"):
+    """S is scipy.sparse's matrix of X, bit for bit (+0 and -0 left out, nan and inf kept)."""
+    import scipy.sparse
+
+    R = (scipy.sparse.csc_matrix if fmt == "csc" else scipy.sparse.csr_matrix)(np.asarray(X, dtype=np.float64))
+    return (scipy.sparse.issparse(S) and S.format == fmt and S.dtype == np.float64 and S.shape == R.shape
+            and np.array_equal(S.indptr, R.indptr) and np.array_equal(S.indices, R.indices)
+            and same_bits(S.data, R.data))
+
+
+@pytest.mark.parametrize("formula", FORMULAS[::2] + ["y ~ g * h * x", "y ~ g:x:z"])
+def test_to_sparse(data, formula):
+    D = XtX.design_matrix(formula, data)
+    for fmt in ("csc", "csr"):
+        assert same_sparse(D.to_sparse(fmt), np.asarray(D), fmt)
+    assert same_sparse(D.to_sparse(), D.to_formulaic("sparse").toarray())
+    rng = np.random.default_rng(7)
+    s = rng.normal(size=D.n)
+    s[::5] = 0.0
+    s[1::7] = -1.0
+    s[2::9] = 1e-320  # underflows to zero in some entries
+    for E in (s * D, -D, (s * D)[rng.integers(0, D.n, 50)], 0 * D):
+        assert same_sparse(E.to_sparse(), np.asarray(E))
+        assert same_sparse(E.to_sparse("csr"), np.asarray(E), "csr")
+    for E in (D[[]], D[np.zeros(D.n, dtype=bool)], (s * D)[:0]):
+        S = E.to_sparse()
+        assert S.shape == (0, D.p) and S.nnz == 0 and same_sparse(S, np.asarray(E))
+
+
+def test_to_sparse_nonfinite_and_dense(data):
+    d = data.head(40).copy()
+    d.loc[[1, 5], "x"] = np.inf
+    d.loc[[2], "z"] = -np.inf
+    D = XtX.design_matrix("y ~ g * x + z", d)
+    S = D.to_sparse()
+    assert np.isinf(S.data).sum() == np.isinf(np.asarray(D)).sum() > 0
+    assert same_sparse(S, np.asarray(D))
+    s = np.ones(D.n)
+    s[[0, 3]] = [np.inf, np.nan]  # non-finite scales turn exact zeros into nan
+    with np.errstate(invalid="ignore"):
+        assert same_sparse((s * D).to_sparse(), np.asarray(s * D))
+        assert same_sparse((0 * D).to_sparse(), np.asarray(0 * D))  # 0 * inf is nan
+    X = np.array([[1.0, 0.0], [np.nan, -0.0], [0.0, 2.0]])
+    M = XtX.design_matrix(X)
+    assert same_sparse(M.to_sparse(), X) and same_sparse((2 * M).to_sparse("csr"), 2 * X, "csr")
+    with pytest.raises(ValueError, match="csc"):
+        D.to_sparse("coo")
+
+
+def test_to_sparse_no_dense_intermediate():
+    import tracemalloc
+
+    rng = np.random.default_rng(2)
+    n, L = 20000, 500
+    d = pd.DataFrame({"x": rng.normal(size=n), "f": pd.Categorical(rng.integers(0, L, n))})
+    D = XtX.design_matrix("~ f:x", d)
+    assert D.p == L + 1
+    tracemalloc.start()
+    S = (2 * D).to_sparse()
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert S.nnz == 2 * n
+    assert peak < n * D.p * 8 / 20  # the dense matrix would be 80 MB
+
+
 def test_to_formulaic_default_and_repr(data):
     sub = data.iloc[50:150]
     D = XtX.design_matrix("y ~ g * k + x", sub)
