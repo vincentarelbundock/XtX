@@ -27,9 +27,14 @@ from ._remote import _quote, _sql_double, _sql_rlog
 _counter = itertools.count(1)
 
 
-def _stem(prefix: str) -> str:
-    """The stem of the column names of a new node: unique in the session."""
-    return "__xtx_%s%08x" % (prefix, next(_counter))
+def _stem(prefix: str, types: Any = ()) -> str:
+    """The stem of the column names of a new node: unique in the session, and no column of the data (`types`)
+    starts with it (of two columns of one name, DuckDB reads the first: a data column named like the node would be
+    read in its place)."""
+    while True:
+        s = "__xtx_%s%08x" % (prefix, next(_counter))
+        if not any(c.startswith(s) for c in types):
+            return s
 
 
 @dataclass(frozen=True)
@@ -137,7 +142,7 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn"
     if not np.all(np.isfinite(M)):
         raise ValueError("`B` must be finite.")
     exprs, joins = predict_sql(D, M)
-    stem = _stem("p")
+    stem = _stem("p", D._types)
     names = [f"{stem}_{j + 1}" for j in range(M.shape[1])]
     node = _Node(stem, ", ".join(f"{e} AS {n}" for e, n in zip(exprs, names)), joins)
     return RemoteColumn(D, ["s.%s" % n for n in names], (node,), vec=vec,
@@ -462,7 +467,7 @@ class RemoteColumn:
         computes them once per row.  Nothing is created in the database and no statement is run.  Columns computed
         separately combine with each other and with the other columns of their design."""
         used = _nodes_used(self._nodes, " ".join(self._sql))
-        stem = _stem("f")
+        stem = _stem("f", self._design._types)
         names = [f"{stem}_{j + 1}" for j in range(self.k)]
         node = _Node(stem, ", ".join("%s AS %s" % (e, n) for e, n in zip(self._sql, names)), "",
                      tuple(nd.id for nd in used))

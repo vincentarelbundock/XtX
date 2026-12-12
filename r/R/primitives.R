@@ -349,8 +349,16 @@ length.xtx_column <- function(x) prod(dim.xtx_column(x))
 xtx_frame_root <- function(fr) fr$base %||% fr$src
 xtx_frame_nodes <- function(fr) fr$nodes %||% list()
 
-## The stem of the column names of a new node.
-xtx_node_stem <- function(prefix) paste0("__xtx_", prefix, substr(xtx_tmp_name("n"), 3L, 10L))
+## The stem of the column names of a new node on frame `fr`, which no column
+## of its data starts with: of two columns of one name, DuckDB reads the
+## first, so a data column named like the node would be read in its place.
+xtx_node_stem <- function(prefix, fr) {
+    taken <- names(xtx_frame_root(fr)$types)
+    repeat {
+        s <- paste0("__xtx_", prefix, substr(xtx_tmp_name("n"), 3L, 10L))
+        if (!any(startsWith(taken, s))) return(s)
+    }
+}
 
 ## A node; `on`: the nodes of the frame it is made on (those its SQL names
 ## become its dependencies).
@@ -1081,7 +1089,7 @@ xtx_p_mult <- function(x, B, select = FALSE) {
     checkmate::assert_matrix(B, mode = "numeric", nrows = x$p, any.missing = FALSE, .var.name = "beta")
     checkmate::assert_true(all(is.finite(B)), .var.name = "all(is.finite(beta))")
     storage.mode(B) <- "double"
-    stem <- xtx_node_stem("p")
+    stem <- xtx_node_stem("p", x)
     nm <- paste0(stem, "_", seq_len(ncol(B)))
     pr <- xtx_sql_predict(x, B, select)
     preds <- if (is.null(x$scale)) pr$preds else sprintf("(%s) * (%s)", pr$preds, x$scale)
@@ -1732,7 +1740,7 @@ xtx_c_freeze <- function(col, table = FALSE) {
     if (!xtx_is_column(col)) return(col)
     u <- unclass(col)
     sql <- u$sql
-    stem <- xtx_node_stem("f")
+    stem <- xtx_node_stem("f", u$frame)
     nm <- paste0(stem, "_", seq_along(sql))
     if (table) {
         fr <- xtx_store(u$frame, stats::setNames(sql, nm))

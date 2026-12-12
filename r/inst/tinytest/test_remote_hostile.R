@@ -80,5 +80,22 @@ r <- suppressMessages(with(D, myf(x)))
 expect_true(same(crossprod(D, r * D), crossprod(design_matrix(y ~ `__xtx_eval_value`, d2), myf(d2$x) *
                                                  as.matrix(design_matrix(y ~ `__xtx_eval_value`, d2)))))
 
-for (tb in c(tabs, "xtx_hostile_e")) DBI::dbRemoveTable(con, tb)
+## D %*% b, col_compute() and lookups add columns named after a counter
+## (__xtx_p<hex>_1, __xtx_f<hex>_1, __xtx_lk<hex>): a data column of that
+## name was read in their place (DuckDB reads the first of two columns of
+## one name)
+k <- (XtX:::xtx_tmp$i %||% 0) + seq_len(60)
+d3 <- data.frame(y = rnorm(30), x = rnorm(30), g = sample(1:3, 30, TRUE))
+for (p in c("p", "f")) for (j in k) d3[[sprintf("__xtx_%s%08x_1", p, j)]] <- 1e6
+for (j in k) d3[[sprintf("__xtx_lk%08x", j)]] <- 1e6
+DBI::dbWriteTable(con, "xtx_hostile_n", d3, overwrite = TRUE)
+D <- design_matrix(y ~ x, con, table = "xtx_hostile_n")
+fit <- D %*% c(0.5, 2)
+ref <- 0.5 + 2 * d3$x
+expect_true(same(sort(as.vector(fit)), sort(ref)))
+expect_true(same(sum(col_compute(fit) * 2), 2 * sum(ref)))
+G <- design_groups(D, "g")
+expect_true(same(sort(as.vector(G %*% c(10, 20, 30))), sort(c(10, 20, 30)[d3$g])))
+
+for (tb in c(tabs, "xtx_hostile_e", "xtx_hostile_n")) DBI::dbRemoveTable(con, tb)
 test_con_done(con)

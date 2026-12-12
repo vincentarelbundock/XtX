@@ -86,3 +86,24 @@ def test_hostile_names_compute(con, compress, table):
                                rtol=1e-12)
     # every table is still there: no name was run as SQL
     assert sorted(r[0] for r in con.execute("SHOW TABLES").fetchall()) == ["d", "t", 'we"ird;tab']
+
+
+def test_node_names_never_shadow_data_columns(con):
+    # D @ b and compute() add columns named __xtx_p<counter>_1, __xtx_f<counter>_1: a data column of that name was
+    # read in their place (DuckDB reads the first of two columns of one name)
+    from XtX import _remote_columns
+
+    k = int(_remote_columns._stem("p")[7:], 16)
+    rng = np.random.default_rng(5)
+    d = pd.DataFrame({"y": rng.normal(size=30), "x": rng.normal(size=30)})
+    for j in range(k + 1, k + 40):
+        d["__xtx_p%08x_1" % j] = 1e6
+        d["__xtx_f%08x_1" % j] = 1e6
+    con.register("d", d)
+    con.execute("CREATE TABLE t AS SELECT * FROM d")
+    D = XtX.design_matrix("y ~ x", con, table="t")
+    b = np.array([0.5, 2.0])
+    fit = D @ b
+    ref = 0.5 + 2.0 * d["x"].to_numpy()
+    np.testing.assert_allclose(np.sort(np.asarray(fit)), np.sort(ref), rtol=1e-12)
+    np.testing.assert_allclose(float((fit.compute() * 2).sum()), 2 * ref.sum(), rtol=1e-12)
