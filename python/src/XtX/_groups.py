@@ -262,7 +262,7 @@ class GroupsT:
                                          [other.G], None, threads())
             return scipy.sparse.csr_matrix((x, j, p), shape=(g.G, other.G))
         codes = g._sum_codes()
-        if isinstance(other, Design):
+        if isinstance(other, Design) or hasattr(other, "_group_sums"):
             g._check_design(other)
             return _group_sums(other, codes, g.G, None)
         if isinstance(other, GroupsT):
