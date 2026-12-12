@@ -186,3 +186,18 @@ def test_changed_table(con):
     m = XtX.design_statistic(D, "mean", by=g)
     assert (s.loc[0] == 0).all() and m.loc[0].isna().all()
     assert (g.T @ "y")[0] == 0
+
+
+def test_grouping_with_scaled_or_filtered_design():
+    # a scaled design has no grouped statistics (its own error); a filtered design is another design
+    import duckdb
+    con = duckdb.connect()
+    d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "g": ["a", "b", "a", "b"]})
+    con.execute("CREATE TABLE d AS SELECT * FROM d")
+    D = XtX.design_matrix("~x", con, table="d")
+    g = XtX.design_groups(D, "g")
+    with pytest.raises(NotImplementedError, match="scaled remote design"):
+        XtX.design_statistic(2 * D, "sum", by=g)
+    with pytest.raises(ValueError, match="another remote design"):
+        XtX.design_statistic(D.filter(D.column("x") > 1), "sum", by=g)
+    con.close()

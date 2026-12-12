@@ -1112,8 +1112,10 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         from ._remote_columns import RemoteColumn
         from ._remote_groups import RemoteGroups
 
-        if isinstance(by, RemoteGroups):
+        if isinstance(by, RemoteGroups) and isinstance(x, RemoteDesign):
             return pd.DataFrame(by._statistic(x, stat, weights), columns=x.columns, index=by._index)
+        if isinstance(by, RemoteGroups):  # (a scaled design: its own error, groups of it are not supported)
+            return x._statistic(stat, by, weights)
         if by is not None and not isinstance(by, (str, RemoteColumn)):
             raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
                             "column of the design.")
