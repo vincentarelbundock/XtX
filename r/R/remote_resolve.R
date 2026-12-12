@@ -232,6 +232,7 @@ xtx_remote_frame <- function(formula, src, args, env, dots = list(), contrasts =
     label <- function(nm) if (nm %in% names(offt)) "offset term" else if (nm %in% c("y", "a", "b")) "response" else nm
     con <- src$holder$con
     q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+    pre <- xtx_free_prefix(src, "__xtx_eval")
     res <- list()
     items <- list()
     exprs <- list()
@@ -242,7 +243,7 @@ xtx_remote_frame <- function(formula, src, args, env, dots = list(), contrasts =
             res[[nm]] <- a
             next
         }
-        col <- paste0("__xtx_eval", length(exprs) + 1L)
+        col <- paste0(pre, length(exprs) + 1L)
         items[[label(nm)]] <- a
         exprs[[col]] <- a$expr
         ## (`a` alone: cbind() of one factor column, a one-column matrix)

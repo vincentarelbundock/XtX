@@ -126,12 +126,20 @@ def _keys(D: Any) -> list[str]:
         if v.kind == "factor":
             cols = [v.col]
         else:
+            from ._remote import _unquote
+
             cols = []
-            tree = ast.parse(v.expr.strip(), mode="eval")
+            e, aliases = _unquote(v.expr.strip(), D._types)
+            try:
+                tree = ast.parse(e, mode="eval")
+            except SyntaxError:  # (a column looked up by a name that is no Python expression: `my col`)
+                tree = ast.parse("0", mode="eval")
+                cols = [v.expr]
             funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
             for n in ast.walk(tree):
-                if isinstance(n, ast.Name) and id(n) not in funcs and n.id in D._types and n.id not in cols:
-                    cols.append(n.id)
+                nm = aliases.get(n.id, n.id) if isinstance(n, ast.Name) else None
+                if nm is not None and id(n) not in funcs and nm in D._types and nm not in cols:
+                    cols.append(nm)
         for c in cols:
             if c not in out:
                 out.append(c)

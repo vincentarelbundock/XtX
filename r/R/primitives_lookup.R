@@ -104,7 +104,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     ## any temporary table: it lives until the connection is closed)
     tn <- xtx_tmp_name("xtx_lookup")
     xtx_write_temp(con, tn, tab)
-    stem <- xtx_node_stem("lk")
+    stem <- xtx_node_stem("lk", frame)
     col <- paste0(stem, if (mat) paste0("_", seq_along(vcols)))
     ## (a node: each read that names the column joins the table to its
     ## source, once)
