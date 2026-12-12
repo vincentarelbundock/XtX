@@ -38,6 +38,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import itertools
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -100,16 +101,33 @@ class _Untranslatable(NotImplementedError):
     pass
 
 
+def _unquote(expr: str, types: dict[str, str]) -> tuple[str, dict[str, str]]:
+    """The backticked names of an expression (formulaic's `my col`) as Python identifiers, none a column or a
+    word of the expression: the expression, and the name each identifier stands for."""
+    aliases: dict[str, str] = {}
+
+    def sub(m: Any) -> str:
+        i = 0
+        while (nm := f"_xtx_bq{i}") in types or nm in expr or nm in aliases:
+            i += 1
+        aliases[nm] = m.group(1)
+        return f" {nm} "
+
+    return (re.sub(r"`([^`]*)`", sub, expr) if "`" in expr else expr), aliases
+
+
 class _Translator:
     """A numeric expression of the formula as SQL over the columns of `s`."""
 
     def __init__(self, types: dict[str, str], kw: list | None):
         self.types, self.kw = types, kw
         self.columns: list[str] = []  # the columns the expression reads
+        self.aliases: dict[str, str] = {}  # backticked names (_unquote())
 
     def __call__(self, expr: str) -> str:
         try:
-            tree = ast.parse(expr.strip(), mode="eval")
+            e, self.aliases = _unquote(expr.strip(), self.types)
+            tree = ast.parse(e, mode="eval")
         except SyntaxError as e:
             raise _Untranslatable(f"`{expr}` is not a Python expression: {e}") from None
         try:
@@ -132,7 +150,7 @@ class _Translator:
 
     def tr(self, e: ast.AST) -> str:
         if isinstance(e, ast.Name):
-            return self.numeric_column(e.id)
+            return self.numeric_column(self.aliases.get(e.id, e.id))
         if isinstance(e, ast.Constant):
             if isinstance(e.value, bool) or not isinstance(e.value, (int, float)):
                 raise _Untranslatable("a constant that is not a number")
@@ -740,7 +758,7 @@ def _factors(formula: Any):
     from formulaic import Formula
 
     f = Formula(formula)
-    lhs = [fa.expr for t in getattr(f, "lhs", []) for fa in t.factors] if hasattr(f, "lhs") and f.lhs is not None else []
+    lhsf = [fa for t in getattr(f, "lhs", []) for fa in t.factors] if hasattr(f, "lhs") and f.lhs is not None else []
     rhs = f.rhs if hasattr(f, "rhs") else f
     out: dict[str, Any] = {}
     for t in rhs:
@@ -748,28 +766,33 @@ def _factors(formula: Any):
             if fa.eval_method.value == "literal":
                 continue
             out.setdefault(fa.expr, fa)
-    return lhs, list(out)
+    # (the factors that formulaic looks up by name: a column, whatever its name)
+    lookup = {fa.expr for fa in lhsf + list(out.values()) if fa.eval_method.value == "lookup"}
+    return [fa.expr for fa in lhsf], list(out), lookup
 
 
-def _classify(expr: str, types: dict[str, str], kw: list | None) -> _Var:
+def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = False) -> _Var:
     """What a factor of the formula is: a categorical variable (a bare column that is text or an ENUM,
-    or C(column)), or a numeric expression."""
-    e = expr.strip()
-    if e.isidentifier() and e in types:
+    or C(column)), or a numeric expression. `lookup`: formulaic looks the factor up by name (a bare name, or
+    a backticked one such as `my col`)."""
+    e = expr if lookup else expr.strip()
+    if lookup and not e.isidentifier() and e not in types:
+        raise NotImplementedError(f"`{e}` is not a column of the remote data")
+    if (lookup or e.isidentifier()) and e in types:
         k = _colkind(types[e])
         if k == "text":
             return _Var("factor", expr, col=e, coltype=2)
         if k in ("int", "float", "bool"):  # (formulaic reads a boolean column as 0/1)
-            tr = _Translator(types, kw)
-            return _Var("numeric", expr, sql=tr(e))
+            return _Var("numeric", expr, sql=_Translator(types, kw).numeric_column(e))
         raise NotImplementedError(f"column `{e}` has type {types[e]}, which remote designs do not support.")
+    ue, aliases = _unquote(e, types)
     try:
-        tree = ast.parse(e, mode="eval").body
+        tree = ast.parse(ue, mode="eval").body
     except SyntaxError:
         tree = None
     if (isinstance(tree, ast.Call) and isinstance(tree.func, ast.Name) and tree.func.id == "C" and len(tree.args) == 1
             and not tree.keywords and isinstance(tree.args[0], ast.Name)):
-        col = tree.args[0].id
+        col = aliases.get(tree.args[0].id, tree.args[0].id)
         if col not in types:
             raise NotImplementedError(f"`{col}` is not a column of the remote data")
         k = _colkind(types[col])
@@ -820,10 +843,10 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
     select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else str(sql).strip().rstrip(";")
     types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
-    lhs, exprs = _factors(formula)
-    variables = [_classify(e, types, kw) for e in exprs]
+    lhs, exprs, lookup = _factors(formula)
+    variables = [_classify(e, types, kw, e in lookup) for e in exprs]
     if _lhs and len(lhs) == 1:
-        variables.insert(0, _classify(lhs[0], types, kw))
+        variables.insert(0, _classify(lhs[0], types, kw, lhs[0] in lookup))
     filt = _filter(variables, kw)
 
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);

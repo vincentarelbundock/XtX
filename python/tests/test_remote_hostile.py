@@ -27,3 +27,62 @@ def test_embedded_nul_is_refused(con):
     D = XtX.design_matrix("y ~ x", con, table="t")
     with pytest.raises(ValueError, match="null character"):
         D.crossprod(weights="a\0b")
+
+
+# names that are SQL, quotes, keywords, spaces, unicode, or the aliases of internal columns
+HOSTILE = {"a": 'a"b', "s": "x;DROP TABLE t;--", "sp": "my col", "k": "select", "u": "é", "c0": "__xtx_c0",
+           "y1": "__xtx_y1", "m0": "__xtx_m0", "gs": "__xtx_gs", "n": "__xtx_n"}
+
+
+def _hostile(n=60, seed=3):
+    rng = np.random.default_rng(seed)
+    d = pd.DataFrame({"y": rng.normal(size=n)})
+    for v in HOSTILE.values():
+        d[v] = rng.normal(size=n)
+    d["__xtx_g"] = rng.integers(1, 4, size=n)
+    d["__xtx_w"] = rng.uniform(0.5, 2.0, size=n)
+    d['f"ac'] = rng.choice(["p", "q'", 'r"'], size=n)
+    d["a`b"] = rng.normal(size=n)  # (in the table only: formulaic has no escape for a backtick)
+    return d
+
+
+def _bq(x):
+    return "`" + x + "`"
+
+
+FORMULA = ("y ~ " + " + ".join(_bq(v) for v in HOSTILE.values()) + ' + C(`f"ac`) + np.log(`__xtx_w`) + '
+           "I(`my col` * 2) : `__xtx_n`")
+
+
+@pytest.mark.parametrize("compress", ["auto", "always", "never"])
+@pytest.mark.parametrize("table", ["t", 'we"ird;tab'])
+def test_hostile_names_compute(con, compress, table):
+    d = _hostile()
+    con.register("d", d)
+    con.execute('CREATE TABLE t AS SELECT * FROM d')
+    con.execute('CREATE TABLE "we""ird;tab" AS SELECT * FROM d')
+    M = XtX.design_matrix(FORMULA, d)
+    D = XtX.design_matrix(FORMULA, con, table=table, compress=compress)
+    assert D.columns == M.columns
+    w, g, f = d["__xtx_w"].to_numpy(), d["__xtx_g"].to_numpy(), d['f"ac'].to_numpy()
+    np.testing.assert_allclose(D.crossprod(), M.crossprod(), rtol=1e-10)
+    np.testing.assert_allclose(D.crossprod(weights="__xtx_w"), M.crossprod(weights=w), rtol=1e-10)
+    np.testing.assert_allclose(D.mean(weights="__xtx_w"), M.mean(weights=w), rtol=1e-10)
+    for by, key in (("__xtx_g", g), ('f"ac', f)):
+        np.testing.assert_allclose(np.asarray(XtX.design_statistic(D, "mean", by=by, weights="__xtx_w")),
+                                   np.asarray(XtX.design_statistic(M, "mean", by=key, weights=w)), rtol=1e-10)
+    for z in ("__xtx_y1", 'a"b', "x;DROP TABLE t;--"):
+        a = XtX.design_moments(D, z, weights="__xtx_w")
+        b = XtX.design_moments(M, d[z].to_numpy(), weights=w)
+        np.testing.assert_allclose([a["tss"], *a["xty"]], [b["tss"], *b["xty"]], rtol=1e-10)
+    np.testing.assert_allclose(np.sort(np.asarray(D.column("log(`my col` ** 2) + `a\"b`"))),
+                               np.sort(np.log(d["my col"] ** 2) + d['a"b']), rtol=1e-12)
+    b = np.linspace(-1, 1, D.shape[1])
+    fr = (D @ b).to_frame(keep=["x;DROP TABLE t;--", "a`b"])
+    ref = pd.DataFrame({"k": d["x;DROP TABLE t;--"], "v": np.asarray(M @ b)}).sort_values("k")
+    np.testing.assert_allclose(fr.sort_values("x;DROP TABLE t;--").iloc[:, 2], ref["v"], rtol=1e-10)
+    G = XtX.design_groups(D, "__xtx_g")
+    np.testing.assert_allclose(np.asarray(G.T @ D.column("my col")), np.asarray(pd.Series(d["my col"]).groupby(g).sum()),
+                               rtol=1e-12)
+    # every table is still there: no name was run as SQL
+    assert sorted(r[0] for r in con.execute("SHOW TABLES").fetchall()) == ["d", "t", 'we"ird;tab']
