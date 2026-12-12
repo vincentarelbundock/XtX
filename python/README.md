@@ -34,6 +34,23 @@ np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 D.to_sparse()   # a SciPy CSC matrix, without forming the dense one
 ```
 
+A comparison and its standard error, without forming either design:
+`D1 - D0` is a combination whose rows are differences, so that the
+quadratic form has its cross terms, and `J[:, keep]` selects columns.
+
+```python
+D1 = D.with_data(d.assign(x=d.x + 1))
+D0 = D.with_data(d)
+J = D1 - D0                      # rows of D1 minus rows of D0
+V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
+estimate = J @ beta
+se = np.sqrt(XtX.quadratic_diagonal(J, V))
+J.mean() @ beta                  # the average comparison
+
+keep = ["x", "group[T.b]"]
+J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
+```
+
 ## Documentation
 
 - [Operations](https://vincentarelbundock.github.io/XtX/operations.html): products, sums, rows, QR, groupings, columns and out-of-core designs, in R and Python.
