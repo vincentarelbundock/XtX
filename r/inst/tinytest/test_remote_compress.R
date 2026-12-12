@@ -247,4 +247,20 @@ for (fz in list(~ x, ~ x + f)) for (cs in cases) {
     }
 }
 
+## (xtx#sdv5) two equal rows, x = 1e-200, w = 1e308: a cell's weight sum is
+## Inf, the rows' products are not; compressed products and column sums
+## take the ordinary scan
+dv <- data.frame(x = c(1e-200, 1e-200), w = c(1e308, 1e308), y = c(1, 1))
+DBI::dbWriteTable(con, "dv", dv, overwrite = TRUE)
+Mv <- design_matrix(y ~ 0 + x, dv)
+for (mode in list(FALSE, TRUE)) {
+    Dv <- design_matrix(y ~ 0 + x, con, table = "dv")
+    wv <- design_column(Dv, "w")
+    g <- with_opts(crossprod(Dv, wv * Dv), xtx.remote_compress = mode)
+    expect_true(same(g, crossprod(Mv, dv$w * Mv), 1e-14), info = paste(mode))
+    expect_true(same(as.vector(g), 2e-92, 1e-14), info = paste(mode))
+    s <- with_opts(colSums(wv * Dv), xtx.remote_compress = mode)
+    expect_true(same(s, colSums(dv$w * Mv), 1e-14) && all(is.finite(s)), info = paste(mode))
+}
+
 test_con_done(con)

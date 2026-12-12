@@ -263,6 +263,10 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
             cy[a - 1] = m
         elif role == 9:
             yty[a - 1, b - 1] = yty[b - 1, a - 1] = m.sum()
+    # (a cell's sum of weights, or of weighted responses, that overflows where the rows' products need not: the
+    # ordinary scan, which multiplies each row's columns before summing)
+    if (gram and np.isinf(sw_cells).any()) or any(np.isinf(m).any() for m in cy if m is not None):
+        return None
     xtx = xty = None
     if gram:
         A = X.T @ (sw_cells[:, None] * X)
@@ -304,6 +308,8 @@ def colsums(D: Any, g: str | None, w: str | None, mean: bool):
             wna = get(i)
         elif role == 10:
             wc = get(i)[1]
+    if wc is not None and np.isinf(wc).any():  # (as in moments: the ordinary scan)
+        return None
     if not grouped:
         out = _core.cell_colsums(X, wc, 0, None)
         out = _core.remote_na_gsum(out.reshape(1, -1), [], None, wna is not None and wna[1].sum() > 0)[0]
