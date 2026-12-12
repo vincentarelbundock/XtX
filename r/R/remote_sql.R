@@ -452,7 +452,6 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         X <- xtx_sql_cell_design(D, res, cap)
         if (is.null(X)) return(NULL)
     }
-    naw <- hasw && r$total(idw) > 0
     U <- xtx_sql_units(D)
     if (!grouped) {
         out <- stats::setNames(numeric(D$p), D$colnames)
@@ -465,6 +464,7 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
             })
             out[] <- xtx_assemble_gsum(D, items, 1L)
         }
+        naw <- hasw && r$total(idw) > 0
         out <- xtx_assemble_na_gsum(matrix(out, 1L), xtx_sql_na_cols(D), NULL, naw)[1L, ]
         names(out) <- D$colnames
         return(if (mean) out / D$n else out)
@@ -499,7 +499,8 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
     nadim <- dimnames(out)
     for (j in seq_along(idb))
         out <- xtx_assemble_na_gsum(out, which(D$assign == D$terms[[which(bad)[j]]]$index), by_group(idb[j]) > 0, FALSE)
-    out <- xtx_assemble_na_gsum(out, integer(), NULL, naw)
+    ## (a missing weight makes the sums of its group missing)
+    if (hasw) out[by_group(idw) > 0, ] <- NA_real_
     dimnames(out) <- nadim
     if (mean) out <- out / by_group(idn)
     if (!ntot) return(out)

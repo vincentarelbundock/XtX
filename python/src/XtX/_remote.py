@@ -432,12 +432,12 @@ class RemoteDesign:
         if out is not None:
             return out
         base, roles, sets, get = self._scan("colsums", (g, w, None))
-        titems, naw, nrows, ntot = [], False, None, None
+        titems, wna, nrows, ntot = [], None, None, None
         for i, (role, a, b) in enumerate(roles):
             if role == 1:
                 nrows = get(i)
             elif role == 3:
-                naw = get(i)[1].sum() > 0
+                wna = get(i)
             elif role == 10:
                 titems.append((a - 1, i))
         p = self.p
@@ -448,7 +448,7 @@ class RemoteDesign:
                 items.append(self._item(df, sets[i], m, t, grp=np.zeros(len(m), dtype=np.int32)))
             out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), 1, _CELL_CAP)
             self._paths = (nd, ni)
-            out = _core.remote_na_gsum(out, [], None, bool(naw))[0]
+            out = _core.remote_na_gsum(out, [], None, wna is not None and wna[1].sum() > 0)[0]
             if mean:
                 den = (self._weight_total(base, w) if w is not None else float(self.n))
                 out = out / den
@@ -465,7 +465,8 @@ class RemoteDesign:
             items.append(self._item(df, sets[i], m, t, grp=grp))
         out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), G, _CELL_CAP)
         self._paths = (nd, ni)
-        out = _core.remote_na_gsum(out, [], None, bool(naw))
+        if wna is not None:  # (a missing weight makes the sums of its group missing)
+            out[_remote_compress.group_sums(ug, *wna) > 0] = np.nan
         if mean:
             if w is None:
                 den = np.zeros(G)

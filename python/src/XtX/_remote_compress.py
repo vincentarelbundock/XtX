@@ -277,6 +277,13 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
     return out
 
 
+def group_sums(ug: Any, df: Any, m: np.ndarray) -> np.ndarray:
+    """The sums of `m` within the groups `ug`, by the __xtx_g column of `df`."""
+    out = np.zeros(len(ug))
+    np.add.at(out, ug.get_indexer(df["__xtx_g"]), m)
+    return out
+
+
 def colsums(D: Any, g: str | None, w: str | None, mean: bool):
     """Column sums (or means) from the cells, or None when compression does not apply: the same result as
     RemoteDesign._colsums (R: xtx_sql_colsums(), `cap`)."""
@@ -288,17 +295,17 @@ def colsums(D: Any, g: str | None, w: str | None, mean: bool):
         return None
     base, roles, get, X, res = r
     grouped = g is not None
-    naw, wc, nm = False, None, None
+    wna, wc, nm = None, None, None
     for i, (role, a, b) in enumerate(roles):
         if role == 1:
             nm = get(i)[1]
         elif role == 3:
-            naw = get(i)[1].sum() > 0
+            wna = get(i)
         elif role == 10:
             wc = get(i)[1]
     if not grouped:
         out = _core.cell_colsums(X, wc, 0, None)
-        out = _core.remote_na_gsum(out.reshape(1, -1), [], None, bool(naw))[0]
+        out = _core.remote_na_gsum(out.reshape(1, -1), [], None, wna is not None and wna[1].sum() > 0)[0]
         if mean:
             out = out / (D._weight_total(base, w) if w is not None else float(D.n))
         D._paths = (0, 0)
@@ -311,7 +318,8 @@ def colsums(D: Any, g: str | None, w: str | None, mean: bool):
     G = len(ug)
     idx = np.ascontiguousarray(ug.get_indexer(res["__xtx_g"]).astype(np.int32))
     out = _core.cell_colsums(X, wc, G, idx)
-    out = _core.remote_na_gsum(out, [], None, bool(naw))
+    if wna is not None:  # (a missing weight makes the sums of its group missing)
+        out[group_sums(ug, *wna) > 0] = np.nan
     if mean:
         if w is None:
             den = np.zeros(G)
