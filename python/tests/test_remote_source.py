@@ -226,14 +226,14 @@ def test_design_moments_weighted_products_extremes():
         R = XtX.design_matrix(f, c, table="d")
         M = XtX.design_matrix(f, d)
         for w in ("w", "t"):
-            got = XtX.design_moments(R, "y", w)
-            want = XtX.design_moments(M, d["y"].to_numpy(), d[w].to_numpy())
+            got = XtX.design_moments(R, "y", weights=w)
+            want = XtX.design_moments(M, d["y"].to_numpy(), weights=d[w].to_numpy())
             for k in ("xtx", "xty", "yty", "tss"):
                 np.testing.assert_allclose(got[k], want[k], rtol=1e-14, err_msg=f"{f} {w} {k}")
         for w in ("n", "nan"):
-            got = XtX.design_moments(R, "y", w)
+            got = XtX.design_moments(R, "y", weights=w)
             assert np.isnan(got["yty"]) and np.isnan(got["xty"]).all() and np.isnan(got["tss"])
-    assert XtX.design_moments(XtX.design_matrix("y ~ 1", c, table="d"), "y", "w")["yty"] == 10.0
+    assert XtX.design_moments(XtX.design_matrix("y ~ 1", c, table="d"), "y", weights="w")["yty"] == 10.0
     mu = XtX.design_moments(XtX.design_matrix("y ~ 1", c, table="d"), "u")
     assert np.isnan(mu["xty"][0]) and mu["yty"] == np.inf
     c.close()

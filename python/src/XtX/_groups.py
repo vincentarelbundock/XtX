@@ -98,8 +98,8 @@ def _na_msg(name: str) -> str:
 
 def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
     """The names and values of the key variables."""
-    if isinstance(key, pd.DataFrame):
-        names, cols = [str(c) for c in key.columns], [_values(key[c]) for c in key.columns]
+    if isinstance(key, pd.DataFrame):  # (by position: labels may repeat)
+        names, cols = [str(c) for c in key.columns], [_values(key.iloc[:, j]) for j in range(key.shape[1])]
     elif hasattr(key, "columns") and hasattr(key, "get_column"):  # polars DataFrame
         names, cols = [str(c) for c in key.columns], [_values(key[c]) for c in key.columns]
     elif isinstance(key, dict):

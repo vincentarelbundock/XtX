@@ -460,3 +460,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(sum(col_math(design_column(Rl, "u"), "lgamma_positive")), sum(lgamma(c(1, 2.5, 10, 100))))
     test_con_done(con)
 }
+
+## the centered sum of squares of a remote response whose mean is not
+## finite (an infinite response) is NaN, as in memory, not 0 (Roborev 1315)
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- test_con()
+    DBI::dbWriteTable(con, "dinf", data.frame(y = c(1, Inf, 2), w = c(1, 1, 1)))
+    Ri <- design_matrix(~ 1, con, table = "dinf")
+    Mi <- design_matrix(~ 1, data.frame(y = c(1, Inf, 2)))
+    expect_true(is.nan(design_moments(Ri, design_column(Ri, "y"))$tss))
+    expect_true(is.nan(design_moments(Ri, design_column(Ri, "y"), w = design_column(Ri, "w"))$tss))
+    expect_true(is.nan(design_moments(Mi, c(1, Inf, 2))$tss))
+    test_con_done(con)
+}

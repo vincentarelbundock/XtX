@@ -54,9 +54,10 @@ design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
         mo <- xtx_sql_moments(y$D, y$sql, weight, sum_y = centered)
         if (!centered) return(mo)
         zbar <- mo$sumy / mo$sumw
-        ## (a missing mean, as a zero total weight makes it, is the sum of
-        ## squares: xtx_colsum() would read a NaN sum as 0)
-        if (is.na(zbar)) mo$tss <- zbar
+        ## (a mean that is not finite, as a zero total weight or an infinite
+        ## response makes it, gives the sum of squares, NA or NaN as in
+        ## memory: xtx_colsum() would read a NaN sum as 0)
+        if (!is.finite(zbar)) mo$tss <- zbar - zbar
         else mo$tss <- xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z, zbar))
         return(mo)
     }
@@ -115,6 +116,6 @@ xtx_c_moments <- function(z, w, n) {
     sm <- xtx_c_sums(wz * z, if (is.null(w)) 0 else w, wz)
     zbar <- sm[3L] / (if (is.null(w)) n else sm[2L])
     ## (remotely, as in design_moments())
-    if (is.na(zbar) && xtx_is_column(z)) return(unname(c(sm, zbar)))
+    if (!is.finite(zbar) && xtx_is_column(z)) return(unname(c(sm, zbar - zbar)))
     unname(c(sm, xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z, zbar))))
 }

@@ -297,3 +297,14 @@ def test_composite_key_names_do_not_collide():
     assert len(g.levels.drop_duplicates()) == g.G
     m = XtX.design_groups(D, keys, levels=g.levels)
     np.testing.assert_array_equal(m.codes, g.codes)
+
+
+def test_dataframe_key_with_repeated_labels():
+    # columns read by position: a repeated label is one variable each (Roborev 1315)
+    D = XtX.design_matrix(np.ones((4, 1)))
+    k = pd.DataFrame([[1, 2], [1, 3], [2, 2], [1, 2]], columns=["a", "a"])
+    g = XtX.design_groups(D, k)
+    ref = XtX.design_groups(D, pd.DataFrame({"a": k.iloc[:, 0], "b": k.iloc[:, 1]}))
+    assert np.array_equal(g.codes, ref.codes)
+    assert list(g.levels.columns) == ["a", "a1"]
+    assert np.array_equal(g.levels.to_numpy(), ref.levels.to_numpy())
