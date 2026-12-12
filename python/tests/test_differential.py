@@ -395,18 +395,16 @@ def check_case(case):
 
 def known(rep, op, X):
     """Cells known to fail (each has a minimal test marked xfail below)."""
-    return rep == "cols" and op == "quad" and not np.all(np.isfinite(X))
+    return False
 
 
-@pytest.mark.xfail(strict=True, reason="quadratic_diagonal of a column subset pads V with zeros: 0 * Inf gives NaN "
-                                       "where the dense matrix has Inf (found by test_differential, seed 4)")
 def test_quad_column_subset_infinite_entry():
     d = pd.DataFrame({"x": [np.inf, 1.0]})
     D = XtX.design_matrix("~ x", d, na_action="ignore")
     X = np.asarray(D)[:, [1]]
     with np.errstate(all="ignore"):
         ref = np.sum((X @ np.eye(1)) * X, axis=1)  # [inf, 1]
-        got = XtX.quadratic_diagonal(D[:, [1]], np.eye(1))  # [nan, 1]
+        got = XtX.quadratic_diagonal(D[:, [1]], np.eye(1))  # (was [nan, 1]: V padded with zeros)
     np.testing.assert_array_equal(got, ref)
 
 

@@ -460,7 +460,7 @@ quadratic_diagonal <- function(x, V) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)
         q <- quadratic_diagonal(xtx_sub_of(x), xtx_sub_pad2(x, V))
         if (xtx_is_remote(x)) return(q)
-        bad <- xtx_sub_bad(x)
+        bad <- xtx_sub_bad(x, quad = TRUE)
         if (length(bad$rows)) q[bad$rows] <- rowSums((bad$X %*% V) * bad$X)
         return(q)
     }

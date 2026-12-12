@@ -641,7 +641,8 @@ class DesignColumns(_Algebra):
     with coefficients that are zero for the other columns (and summed over
     a repeated column), the rows where a column left out is not finite
     (where 0 * Inf would give NaN) computed from their dense rows, a block
-    at a time. With a repeated column and coefficients or entries that are
+    at a time; for :func:`quadratic_diagonal`, every row that is not finite
+    in the parent (V padded with zeros meets an Inf of a selected column too). With a repeated column and coefficients or entries that are
     not finite or beyond about ``1e100``, where summing coefficients could
     overflow or lose a NaN, every row is computed from its dense row. Rows
     (``x[i]``), columns of columns (``x[:, k]``), scales (``s * x``) and
@@ -671,7 +672,7 @@ class DesignColumns(_Algebra):
         self.columns = [parent.columns[c] for c in self._cols]
         self.index = parent.index
         self.model_spec = parent.model_spec
-        self._bad_rows: np.ndarray | None = None
+        self._bad_rows: list = [None, None]  # (products, quadratic diagonal)
 
     def __repr__(self) -> str:
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
@@ -685,20 +686,26 @@ class DesignColumns(_Algebra):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
 
-    def _bad(self) -> np.ndarray:
+    def _bad(self, quad: bool = False) -> np.ndarray:
         """The rows where a column of the parent that is not selected is not finite (their products are
-        computed from their dense rows): found once, unless the parent reads storage the caller can change."""
-        if self._bad_rows is not None:
-            return self._bad_rows
+        computed from their dense rows); for the quadratic diagonal (``quad``), every row of the parent that
+        is not finite, as the zeros padding V meet its non-finite entries in either kind of column. Found
+        once, unless the parent reads storage the caller can change."""
+        if self._bad_rows[quad] is not None:
+            return self._bad_rows[quad]
         P = self._parent
         other = np.setdiff1d(np.arange(P.p), self._cols)
         rows = [np.zeros(0, dtype=np.intp)]
         if other.size and self.n:
-            for r, Xc in self._blocks(np.flatnonzero(~_rows_finite(P))):
-                rows.append(r[~np.isfinite(Xc)[:, other].all(axis=1)])
+            cand = np.flatnonzero(~_rows_finite(P))
+            if quad:
+                rows.append(cand)
+            else:
+                for r, Xc in self._blocks(cand):
+                    rows.append(r[~np.isfinite(Xc)[:, other].all(axis=1)])
         out = np.concatenate(rows)
         if not _shared_storage(P):
-            self._bad_rows = out
+            self._bad_rows[quad] = out
         return out
 
     def _dense_only(self, operand: np.ndarray) -> bool:
@@ -756,7 +763,7 @@ class DesignColumns(_Algebra):
         else:
             Vp = np.zeros((P, P))
             np.add.at(Vp, (cols[:, None], cols[None, :]), V)
-            out, rows = np.array(quadratic_diagonal(self._parent, Vp), dtype=np.float64), self._bad()
+            out, rows = np.array(quadratic_diagonal(self._parent, Vp), dtype=np.float64), self._bad(True)
         for r, Xc in self._blocks(rows):
             X = Xc[:, cols]
             out[r] = np.sum((X @ V) * X, axis=1)

@@ -298,7 +298,7 @@ operations <- function(case, obj, X, A) {
 
 ## cells known to fail (each has a minimal test, "known bug", below)
 known <- function(rep, op, X) {
-    rep == "cols" && !all(is.finite(X)) && (op == "quad" || (op == "matmul" && anyDuplicated(colnames(X)) > 0))
+    rep == "cols" && !all(is.finite(X)) && op == "matmul" && anyDuplicated(colnames(X)) > 0
 }
 
 run_one <- function(case, data, rep, op) {
@@ -367,10 +367,9 @@ local({
     on.exit(options(op))
     D <- design_matrix(~ x, data.frame(x = c(Inf, 1)))
     X <- unname(as.matrix(D))[, 2, drop = FALSE]
-    ## known bug: quadratic_diagonal() of a column subset pads V with zeros,
-    ## and 0 * Inf gives NaN where the dense matrix has Inf (seed 61)
-    ## expect_identical(quadratic_diagonal(D[, 2], diag(1)), c(Inf, 1))
-    expect_identical(quadratic_diagonal(D[, 2], diag(1)), c(NaN, 1), info = "known bug: quad of a column subset")
+    ## (fixed, 0ehq) quadratic_diagonal() of a column subset padded V with
+    ## zeros, and 0 * Inf gave NaN where the dense matrix has Inf (seed 61)
+    expect_identical(quadratic_diagonal(D[, 2], diag(1)), c(Inf, 1))
     ## known bug: a repeated column is summed before the product: Inf * (1 - 0.5)
     ## is Inf where the dense matrix has Inf - Inf = NaN (seeds 33, 61, 78)
     ## expect_identical(drop(D[, c(2, 2)] %*% c(1, -0.5)), c(NaN, 0.5))

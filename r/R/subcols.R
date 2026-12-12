@@ -13,7 +13,9 @@
 ##   columns. In memory, a row where another column is not finite would get
 ##   0 * Inf = NaN where the dense X[, j] has none: those rows (rows that are
 ##   not finite in the parent, then checked on its dense rows) are computed
-##   from their dense rows, found once and kept. Remotely, the product skips
+##   from their dense rows, found once and kept (for quadratic_diagonal(),
+##   every row that is not finite: V padded with zeros meets an Inf of a
+##   selected column too). Remotely, the product skips
 ##   the terms whose coefficients are all zero (xtx_sql_predict() with
 ##   `select`, as xtx_p_columns() does); remote designs keep only the
 ##   promise of the algebra for non-finite values.
@@ -71,10 +73,13 @@ xtx_sub_pad2 <- function(x, V) {
 
 ## In memory: the rows where a column of the parent that is not selected is
 ## not finite, and the dense selected columns of those rows (see the top of
-## the file). Found once, kept with the subset.
-xtx_sub_bad <- function(x) {
+## the file); for the quadratic diagonal (`quad`), every row of the parent
+## that is not finite, as the zeros padding V meet its non-finite entries in
+## either kind of column. Found once, kept with the subset.
+xtx_sub_bad <- function(x, quad = FALSE) {
     env <- .subset2(x, "sub_env")
-    if (!is.null(env$bad)) return(env$bad)
+    key <- if (quad) "bad_quad" else "bad"
+    if (!is.null(env[[key]])) return(env[[key]])
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     other <- setdiff(seq_len(ncol(P)), cols)
@@ -82,10 +87,10 @@ xtx_sub_bad <- function(x) {
     cand <- if (length(other)) which(!finite_rows(P)) else integer()
     if (length(cand)) {
         Xc <- as.matrix(P[cand, ])
-        hit <- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
+        hit <- quad | rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
         if (any(hit)) bad <- list(rows = cand[hit], X = unname(Xc[hit, cols, drop = FALSE]))
     }
-    env$bad <- bad
+    env[[key]] <- bad
     bad
 }
 
