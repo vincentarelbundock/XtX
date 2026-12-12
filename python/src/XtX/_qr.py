@@ -688,6 +688,11 @@ def qr(D: Any, tol: float = 1e-7) -> DesignQR:
     >>> q.coef(d["y"].to_numpy())
     array([-0.1,  1.1,  nan])
     """
+    from ._remote import _RemoteRows
+
+    if isinstance(D, _RemoteRows):
+        raise NotImplementedError("qr() is not available on a remote design: solve the normal equations from "
+                                  "crossprod() and `D.T @ y`, or build the design from a data frame.")
     if not isinstance(D, Design):
         D = design_matrix(D)
     if not (isinstance(tol, (int, float)) and np.isfinite(tol) and tol >= 0):

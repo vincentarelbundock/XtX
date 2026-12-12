@@ -14,7 +14,7 @@ import pandas as pd
 
 from ._design import _reduction_axis
 from ._remote_columns import RemoteColumn, _is_number
-from ._remote import _sql_double
+from ._remote import _in_memory, _RemoteRows, _sql_double
 
 
 def _double(col: RemoteColumn) -> RemoteColumn:
@@ -48,7 +48,7 @@ def scaled(D: Any, s: Any, op: str) -> "RemoteScaled":
     return RemoteScaled(D, _scale_column(D, s, op))
 
 
-class RemoteScaled:
+class RemoteScaled(_RemoteRows):
     """A remote design with scaled rows: ``s * D``, ``D * s``, ``D / s`` or ``-D`` for a :class:`RemoteDesign`
     ``D``, with ``s`` a number or a one-column :class:`RemoteColumn` of ``D`` (one factor per row: ``1 / sd``,
     ``(D.column("y") > 0)``, a function of ``D @ b``).
@@ -89,7 +89,6 @@ class RemoteScaled:
     """
 
     __array_ufunc__ = None  # (`arr * S` raises: an array has no row alignment with the remote rows)
-    __iter__ = None
 
     def __init__(self, base: Any, s: RemoteColumn):
         self._base, self._s = base, s
@@ -197,6 +196,9 @@ class RemoteScaled:
 
 class RemoteScaledTransposed:
     """X'S of a scaled remote design: ``S.T @ y``."""
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        raise _in_memory("np.asarray()")
 
     def __init__(self, design: RemoteScaled):
         self.design = design
