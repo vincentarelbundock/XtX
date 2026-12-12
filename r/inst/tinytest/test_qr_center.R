@@ -249,3 +249,77 @@ c3 <- design_center(D2, moments = function() Gc)
 expect_identical(c3$shift, c1$shift)
 expect_true(max(abs(as.matrix(D2) %*% c3$T - as.matrix(c3$x))) < 1e-9 * max(abs(as.matrix(D2))))
 expect_false(isTRUE(all.equal(as.matrix(c3$x), as.matrix(c1$x))))
+
+# A dense design (as_design(), or design_matrix()'s dense fallback) is
+# centered too, when its first column is all ones: every other column is
+# shifted by its mean, weighted by the squared row scales (xtx_qr_center_dense()).
+# The factor and its chol2inv() then keep the accuracy of a Householder QR
+# where the factor of X'X loses up to kappa^2 * eps; the rank and pivot
+# still come from X'X. Errors: of (R'R)^-1 relative to its diagonal, of R by
+# column.
+verr <- function(V, V0) max(abs(V - V0) / tcrossprod(sqrt(diag(V0))))
+rerr <- function(R, R0) max(sqrt(colSums((R - R0)^2) / colSums(R0^2)))
+dense_check <- function(X, Y, s = NULL, info, worse = TRUE) {
+    D <- as_design(X)
+    Xs <- X
+    if (!is.null(s)) {
+        D <- s * D
+        Xs <- s * X
+        Y <- s * Y
+    }
+    q <- qr(D)
+    q0 <- qr(Xs)
+    expect_false(is.null(q$centered), info = paste(info, "centered"))
+    expect_identical(q$rank, q0$rank, info = paste(info, "rank"))
+    expect_identical(q$pivot, q0$pivot, info = paste(info, "pivot"))
+    i <- seq_len(q$rank)
+    R0 <- qr.R(q0)[i, i, drop = FALSE]
+    R0 <- R0 * sign(diag(R0))
+    expect_true(rerr(qr.R(q)[i, i, drop = FALSE], R0) < 1e-12, info = paste(info, "R"))
+    expect_true(verr(chol2inv(qr.R(q)[i, i, drop = FALSE]), chol2inv(R0)) < 1e-9, info = paste(info, "(R'R)^-1"))
+    b <- as.matrix(qr.coef(q, Y))[q$pivot[i], , drop = FALSE]
+    b0 <- as.matrix(qr.coef(q0, Y))[q0$pivot[i], , drop = FALSE]
+    expect_true(max(abs(b - b0) / abs(b0)) < 1e-7, info = paste(info, "coef"))
+    ## without centering (the option), the same rank and pivot, a worse
+    ## factor (`worse`: by more than the tolerance above)
+    op <- options(xtx.qr_center = FALSE)
+    on.exit(options(op))
+    qn <- qr(D)
+    expect_null(qn$centered, info = paste(info, "option"))
+    expect_identical(qn$pivot, q$pivot, info = paste(info, "option pivot"))
+    if (worse) expect_true(verr(chol2inv(qr.R(qn)[i, i, drop = FALSE]), chol2inv(R0)) > 1e-8, info = paste(info, "option (R'R)^-1"))
+}
+set.seed(11)
+n <- 300
+x1 <- 1e5 + rnorm(n)
+x2 <- 1e4 + rnorm(n)
+x3 <- -1e6 + rnorm(n) / 10
+y <- 1 + x1 - x2 + 2 * x3 + rnorm(n)
+Xd <- cbind(a = 1, x1 = x1, x2 = x2, x3 = x3)
+dense_check(Xd, y, info = "offsets")
+w <- runif(n, 0.1, 5)
+w[sample(n, 100)] <- 0  # zero scales
+dense_check(Xd, y, sqrt(w), info = "weighted")
+dense_check(Xd, cbind(y, x1 + rnorm(n), rnorm(n)), info = "responses")
+x1r <- 1e5 + round(rnorm(n) * 1024) / 1024
+Xa <- cbind(a = 1, x1 = x1r, x1b = 2 * x1r, x2 = x2)
+dense_check(Xa, 1 + x1r + x2 + rnorm(n), info = "aliased")
+g <- gl(3, 1, n)
+dense_check(cbind(a = 1, g2 = g == "2", g3 = g == "3", x1 = x1), y, info = "dummies", worse = FALSE)
+
+# the weighted means: X T with T[1, -1] minus the means, weights s^2
+ctr <- ns$xtx_qr_center_dense(Xd, sqrt(w))
+expect_equal(-ctr$T[1L, -1L], unname(colSums(w * Xd[, -1L]) / sum(w)), tolerance = 1e-14)
+expect_equal(as.matrix(ctr$x), sqrt(w) * (Xd %*% ctr$T), tolerance = 1e-14, check.attributes = FALSE)
+
+# not centered: no intercept first (no exact shift), well conditioned (the
+# factor is unchanged, bit for bit), all scales zero
+for (X in list(Xd[, -1L], Xd[, c(2, 1, 3)], cbind(1, rnorm(n), rnorm(n)))) {
+    q <- qr(as_design(X))
+    expect_null(q$centered)
+    op <- options(xtx.qr_center = FALSE)
+    expect_identical(qr.R(q), qr.R(qr(as_design(X))))
+    options(op)
+}
+expect_null(ns$xtx_qr_center_dense(Xd, rep(0, n)))
+expect_null(ns$xtx_qr_center_dense(Xd[, -1L]))

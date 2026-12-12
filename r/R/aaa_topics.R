@@ -152,7 +152,9 @@
 #' from zero (`x + 1e7`), the values of `R` come from the `X'X` of the
 #' design with those variables centered, when that is an exact linear
 #' transform `X T` of the design (`R` is then `R~ T^-1`); the columns kept
-#' and their order still come from `X'X`.
+#' and their order still come from `X'X`. A dense design whose first column
+#' is all ones has its other columns centered on their means (weighted by
+#' the squared row scales).
 #'
 #' **Agreement with `qr()`.** Results agree with those of
 #' `qr(as.matrix(x))` up to floating point rounding, not bit for bit. On
