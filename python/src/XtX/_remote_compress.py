@@ -89,12 +89,13 @@ def _parts(D: Any) -> list[tuple]:
     for k, t in enumerate(D._structure.terms):
         if t.count == 0:
             continue
-        C = np.ones((1, 1))
+        C = None  # (one factor: its contrast itself, not a copy)
         for c in t.components:
             if c.kind == "f":
-                C = np.kron(np.asarray(c.contrast, dtype=np.float64), C)
+                a = np.asarray(c.contrast, dtype=np.float64)
+                C = a if C is None else np.kron(a, C)
         out.append((list(range(t.off, t.off + t.count)), list(Sv_[k]), [float(s) for s in st_[k]],
-                    sorted(Mv_[k]), np.asfortranarray(C)))
+                    sorted(Mv_[k]), np.ones((1, 1)) if C is None else np.asfortranarray(C)))
     D._cparts = out
     return out
 

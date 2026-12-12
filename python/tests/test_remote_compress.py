@@ -225,3 +225,19 @@ def test_cell_weight_sums_that_overflow_fall_back_to_the_rows():
         np.testing.assert_allclose(XtX.design_statistic(D, "sum", weights="w"), wsum, rtol=1e-14)
     assert np.isclose(want["xtx"][0, 0], 2e-92, rtol=1e-14) and np.isfinite(wsum).all()
     c.close()
+
+
+def test_parts_use_the_contrast_of_a_single_factor_without_a_copy(con):
+    # (xtx#1qr7) a term with one factor uses its contrast table as is (no Kronecker copy); products unchanged
+    A = XtX.design_matrix("y ~ f + k + f:h", con, table="d", compress=False)
+    B = XtX.design_matrix("y ~ f + k + f:h", con, table="d", compress=True)
+    terms = [t for t in B._structure.terms if t.count]
+    for t, part in zip(terms, RC._parts(B)):
+        fs = [c for c in t.components if c.kind == "f"]
+        if len(fs) == 1:
+            assert np.shares_memory(part[4], fs[0].contrast)
+    B._log.clear()
+    np.testing.assert_allclose(B.crossprod(), A.crossprod(), rtol=RTOL)
+    assert _compressed(B._log)
+    np.testing.assert_allclose(XtX.design_moments(B, "y", weights="w")["xtx"],
+                               XtX.design_moments(A, "y", weights="w")["xtx"], rtol=RTOL)
