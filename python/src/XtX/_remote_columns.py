@@ -174,10 +174,10 @@ class RemoteColumn:
     column of the design (``D.column("w")``).  ``repr(col)`` shows the SQL, without reading anything.
 
     A one-column ``RemoteColumn`` of a design is also accepted where that design takes weights or a response:
-    ``D.crossprod(w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
-    ``design_statistic(D, stat, by=, w=)`` and ``design_moments(D, z, w)``.  A column of another design raises an
-    error.  The database evaluates the column inside the scan, so the residuals of a fit, and weights computed from
-    them, are never read.
+    ``D.crossprod(weights=w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
+    ``design_statistic(D, stat, by=, weights=)`` and ``design_moments(D, z, weights=)``.  A column of another
+    design raises an error.  The database evaluates the column inside the scan, so the residuals of a fit, and
+    weights computed from them, are never read.
 
     Attributes
     ----------
@@ -198,8 +198,8 @@ class RemoteColumn:
     >>> isinstance(r, XtX.RemoteColumn)
     True
     >>> w = 1 / (1 + abs(r))
-    >>> A = D.crossprod(w)
-    >>> bool(np.allclose(A, XtX.design_matrix("y ~ x", d).crossprod(1 / (1 + np.abs(d.y - 0.5 - d.x)))))
+    >>> A = D.crossprod(weights=w)
+    >>> bool(np.allclose(A, XtX.design_matrix("y ~ x", d).crossprod(weights=1 / (1 + np.abs(d.y - 0.5 - d.x)))))
     True
     """
 

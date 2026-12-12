@@ -88,7 +88,7 @@ yhat = D @ beta                               # predictions
 V = np.linalg.inv(XX)
 se = np.sqrt(XtX.quadratic_diagonal(D, V))    # diag(X V X'): standard errors
 e = d.y.to_numpy() - yhat
-S = XtX.design_statistic(D, "sum", by=cl, w=e)  # cluster sums for robust variances
+S = XtX.design_statistic(D, "sum", by=cl, weights=e)  # cluster sums for robust variances
 D_new = D.with_data(d.iloc[:5])               # the same columns on new data
 
 np.array_equal(np.asarray(D), X.to_numpy())   # bit for bit

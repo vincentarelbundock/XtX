@@ -70,7 +70,7 @@ def _as_weights(w: Any, n: int) -> np.ndarray | None:
         w = w.to_numpy()
     a = np.ascontiguousarray(np.asarray(w, dtype=np.float64).reshape(-1))
     if a.shape[0] != n:
-        raise ValueError(f"`w` must have one value per row of the design ({n}).")
+        raise ValueError(f"`weights` must have one value per row of the design ({n}).")
     return a
 
 
@@ -420,11 +420,15 @@ class Design:
         """The transposed design: ``D.T @ Y`` is X'Y without forming X."""
         return Transposed(self)
 
-    def crossprod(self, w: Any = None) -> np.ndarray:
-        """X' diag(w) X (p x p); w optional weights, one per row."""
-        w = _as_weights(w, self.n)
+    def crossprod(self, *, weights: Any = None) -> np.ndarray:
+        """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
+
+        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's
+        ``crossprod(D, w * D)`` is ``D.crossprod(weights=w)``.
+        """
+        w = _as_weights(weights, self.n)
         if self._scale is not None and self._can_fold_scale(weights=w):
-            return self._unscaled().crossprod(self._scale**2 * (1.0 if w is None else w))
+            return self._unscaled().crossprod(weights=self._scale**2 * (1.0 if w is None else w))
         if self._scale is None and self.structured and (w is None or _core.all_finite(w)):
             return _ops.gram(self, w)
         if self._structure is not None:
@@ -434,7 +438,7 @@ class Design:
             G += _dense_gram(X, None if w is None else w[i0:i1])
         return G
 
-    def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
+    def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0, weighted by `weights`) or row sums (axis=1)."""
         if _reduction_axis(axis, weights) == 1:
             return self @ np.ones(self.p)
@@ -452,7 +456,7 @@ class Design:
             return out
         return self.T @ w
 
-    def mean(self, axis: int = 0, weights: Any = None) -> np.ndarray:
+    def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0, weighted by `weights`) or row means (axis=1)."""
         if _reduction_axis(axis, weights) == 1:
             return self.sum(axis=1) / self.p
@@ -902,7 +906,7 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     return out
 
 
-def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> dict[str, Any]:
+def design_moments(x: Design, z: Any, *, weights: Any = None, centered: bool = True) -> dict[str, Any]:
     """The moments of a least squares problem in one pass over the rows.
 
     Returns a dict with ``xtx`` (X'WX), ``xty`` (X'Wz), ``yty`` (z'Wz) and,
@@ -910,7 +914,7 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     weighted mean, computed in a second pass around that mean).
 
     On a remote design (see :func:`design_matrix`) the database computes them:
-    ``z`` and ``w`` are a column or a SQL expression of the table (a string),
+    ``z`` and ``weights`` are a column or a SQL expression of the table (a string),
     one scan gives the moments and a second the total sum of squares.  The
     dict also has ``n`` (the rows used), ``sumw`` and, with ``centered``,
     ``sumy``, as in R.
@@ -922,8 +926,8 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
     >>> R = XtX.design_matrix("y ~ x", con, table="d")
-    >>> m = XtX.design_moments(R, "y", "w")
-    >>> m2 = XtX.design_moments(XtX.design_matrix("y ~ x", d), d["y"].to_numpy(), d["w"].to_numpy())
+    >>> m = XtX.design_moments(R, "y", weights="w")
+    >>> m2 = XtX.design_moments(XtX.design_matrix("y ~ x", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
     >>> bool(np.allclose(m["tss"], m2["tss"]) and np.allclose(m["xtx"], m2["xtx"]))
     True
     """
@@ -932,20 +936,20 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     if isinstance(x, RemoteDesign):
         from ._remote_source import remote_moments
 
-        return remote_moments(x, z, w, centered)
+        return remote_moments(x, z, weights, centered)
     if not isinstance(x, Design):
         x = design_matrix(x)
     zc, _ = _as_float_matrix(z, x.n, "z")
     if zc.shape[1] != 1:
         raise ValueError("`z` must be one column.")
-    w = _as_weights(w, x.n)
+    w = _as_weights(weights, x.n)
     # yty and tss come from the core's loop, which R runs too (bitwise equal)
     mom = _core.moments(zc[:, 0], w)
     if x._scale is not None and x._can_fold_scale(zc, weights=w):
         # X'WX and X'Wz of the scaled matrix: weights s^2 w, and z scaled by 1/s
         # is avoided (s may be 0) by using X'(s w z) directly
         sw = x._scale**2 * (1.0 if w is None else w)
-        out = {"xtx": x._unscaled().crossprod(sw),
+        out = {"xtx": x._unscaled().crossprod(weights=sw),
                "xty": x._unscaled().T @ (x._scale * (1.0 if w is None else w) * zc[:, 0]),
                "yty": mom[0]}
         if centered:
@@ -972,7 +976,7 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     return out
 
 
-def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None) -> Any:
+def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: Any = None) -> Any:
     """The sum or mean of each column, over all rows or within groups.
 
     Parameters
@@ -984,8 +988,8 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
         polars Series): then one row of results per group, the groups in
         sorted order. Or a :class:`Groups` made by :func:`design_groups`
         on this design (rows in the order of its levels).
-    w
-        Optional weights: ``"sum"`` is sum(w x) and ``"mean"`` is
+    weights
+        Optional row weights w: ``"sum"`` is sum(w x) and ``"mean"`` is
         sum(w x) / sum(w).
 
     Returns
@@ -1003,10 +1007,10 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
         if by is not None and not isinstance(by, (str, RemoteColumn)):
             raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
                             "column of the design.")
-        return x._statistic(stat, by, w)
+        return x._statistic(stat, by, weights)
     if not isinstance(x, Design):
         x = design_matrix(x)
-    wv = _as_weights(w, x.n)
+    wv = _as_weights(weights, x.n)
     if by is None:
         s = x.sum(weights=wv)
         if stat == "mean":

@@ -101,7 +101,7 @@ def huber(D, k=1.345, tol=1e-8, maxit=50):
         e = D.column("y") - D @ b
         c = k * np.median(np.abs(np.asarray(e))) / 0.6745  # k times the MAD scale
         w = 2 * c / (c + abs(e) + abs(c - abs(e)))         # Huber weights min(1, c / |e|)
-        b1 = np.linalg.solve(D.crossprod(w), D.T @ (w * y))
+        b1 = np.linalg.solve(D.crossprod(weights=w), D.T @ (w * y))
         if np.max(np.abs(b1 - b)) < tol:
             break
         b = b1

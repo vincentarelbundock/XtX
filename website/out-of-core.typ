@@ -158,9 +158,9 @@ D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
   #calepin.elements.tab("Python")[
 ```python
 D = XtX.design_matrix("y ~ x + g", con, table = "d")
-D.crossprod("w")                        # X'WX, weighted by the column w
+D.crossprod(weights="w")                # X'WX, weighted by the column w
 XtX.design_statistic(D, "sum", by = "g")  # sums by the values of g
-D.sum(weights = "w")                    # weighted column sums
+D.sum(weights="w")                      # weighted column sums
 XtX.design_moments(D, "y")["tss"]       # X'X, X'y, y'y and the total sum of squares, in two scans
 ```
   ]

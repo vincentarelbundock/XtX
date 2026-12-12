@@ -100,8 +100,8 @@ rowSums(D); rowMeans(D)            # row sums and means
 D @ B                              # X B
 A @ D                              # A X
 D.crossprod()                      # X'X
-D.T @ Y                            # X'Y
-D.crossprod(w)                     # the weighted X'WX
+D.T @ Y                            # X'Y (R's crossprod(D, w) is D.T @ w)
+D.crossprod(weights=w)             # the weighted X'WX (R's crossprod(D, w * D))
 D.sum(); D.mean()                  # column sums and means
 D.sum(weights=w)                   # weighted column sums
 D.sum(axis=1); D.mean(axis=1)      # row sums and means
@@ -133,12 +133,12 @@ design_finite(D)                             # are all entries finite?
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-XtX.design_statistic(D, "sum", by=g)         # sums or means, by group
-XtX.design_statistic(D, "sum", by=g, w=w)    #   weighted sums
-XtX.design_statistic(D, "mean", by=g, w=w)   #   weighted means
-XtX.design_moments(D, y, w)                  # X'WX, X'Wy, y'Wy and tss in one pass
-XtX.quadratic_diagonal(D, V)                 # diag(X V X'), e.g. leverages
-XtX.design_finite(D)                         # are all entries finite?
+XtX.design_statistic(D, "sum", by=g)               # sums or means, by group
+XtX.design_statistic(D, "sum", by=g, weights=w)    #   weighted sums
+XtX.design_statistic(D, "mean", by=g, weights=w)   #   weighted means
+XtX.design_moments(D, y, weights=w)                # X'WX, X'Wy, y'Wy and tss in one pass
+XtX.quadratic_diagonal(D, V)                       # diag(X V X'), e.g. leverages
+XtX.design_finite(D)                               # are all entries finite?
 ```
 ]
   ]
@@ -200,7 +200,7 @@ c * D; D / k; -D                   # row scaling by a number or one value per ro
   ]
 ]
 
-Weights are a row scale: `crossprod(D, w * D)` and `D.crossprod(w)` are the same product. A selection keeps the scales of its rows. In Python, `D[i]` always has two dimensions, and columns cannot be selected.
+Weights are a row scale: `crossprod(D, w * D)` and `D.crossprod(weights=w)` are the same product. A selection keeps the scales of its rows. In Python, `D[i]` always has two dimensions, and columns cannot be selected.
 
 Reference: #link("reference/r/design_methods.html")[Base R methods].
 
@@ -256,7 +256,7 @@ g %*% values                # each row gets the value of its group
 ```python
 g = XtX.design_groups(D, key)   # key: an array, a Series, a DataFrame or a list of them
 g.T @ D; g.T @ Y                # G x k sums of a design or an array, by group
-XtX.design_statistic(D, "sum", by=g)   # the same, as a data frame (also "mean", w=)
+XtX.design_statistic(D, "sum", by=g)   # the same, as a data frame (also "mean", weights=)
 g1.T @ g2                       # sparse G1 x G2 row counts
 g @ values                      # each row gets the value of its group
 ```

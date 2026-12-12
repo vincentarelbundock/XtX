@@ -54,10 +54,10 @@ def test_compressed_products_equal_uncompressed(con, formula):
     A = XtX.design_matrix(formula, con, table="d", compress=False)
     B = XtX.design_matrix(formula, con, table="d", compress=True)
     for w in (None, "w"):
-        a = A.crossprod(w)
+        a = A.crossprod(weights=w)
         assert not _compressed(A._log[-1:])
         B._log.clear()
-        b = B.crossprod(w)
+        b = B.crossprod(weights=w)
         assert _compressed(B._log)
         _close(b, a)
         assert np.array_equal(b, b.T)
@@ -65,7 +65,7 @@ def test_compressed_products_equal_uncompressed(con, formula):
     _close(B.T @ "y", A.T @ "y")
     _close(B.sum(weights="w"), A.sum(weights="w"))
     _close(B.mean(), A.mean())
-    _close(XtX.design_statistic(B, "mean", by="g", w="w").to_numpy(), XtX.design_statistic(A, "mean", by="g", w="w").to_numpy())
+    _close(XtX.design_statistic(B, "mean", by="g", weights="w").to_numpy(), XtX.design_statistic(A, "mean", by="g", weights="w").to_numpy())
     _close(XtX.design_statistic(B, "sum", by="g").to_numpy(), XtX.design_statistic(A, "sum", by="g").to_numpy())
     mb, ma = B._moments(["y"], "w", True, True), A._moments(["y"], "w", True, True)
     for key in ("xtx", "xty", "yty", "n", "sumw", "sumy"):
@@ -196,13 +196,13 @@ def test_grouped_missing_weight_masks_its_group(compress, formula):
         for wsql in (expr, "w2"):  # an expression, a column
             for stat in ("sum", "mean"):
                 D._log.clear()
-                r = XtX.design_statistic(D, stat, by="g", w=wsql)
+                r = XtX.design_statistic(D, stat, by="g", weights=wsql)
                 if compress is True:
                     assert _compressed(D._log)
-                e = XtX.design_statistic(L, stat, by=d["g"], w=wv)
+                e = XtX.design_statistic(L, stat, by=d["g"], weights=wv)
                 assert list(r.index) == list(e.index)
                 np.testing.assert_allclose(r.to_numpy(), e.to_numpy(), rtol=1e-12, equal_nan=True)
                 if stat == "sum":
                     assert np.isnan(r.to_numpy()).any(axis=1).tolist() == [k in bad for k in r.index]
-            assert np.isnan(XtX.design_statistic(D, "sum", w=wsql).to_numpy()).all() == bool(miss)
+            assert np.isnan(XtX.design_statistic(D, "sum", weights=wsql).to_numpy()).all() == bool(miss)
     c.close()

@@ -201,17 +201,17 @@ class RemoteDesign:
     never formed: the database sums, by cell of the factors' levels, the
     products that are needed, and the C core assembles them into
 
-    * ``D.crossprod(w=None)``: X'WX (p x p);
+    * ``D.crossprod(weights=None)``: X'WX (p x p);
     * ``D.T @ y``: X'y, with ``y`` a column or a SQL expression of the table
       (a string), a column of the design (``D @ b``, ``D.column("y") - D @ b``: a :class:`RemoteColumn`), or a
       list of them (p x K);
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
-      ``design_statistic(D, "sum" | "mean", by=..., w=...)``: column sums,
+      ``design_statistic(D, "sum" | "mean", by=..., weights=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
-    * ``XtX.design_moments(D, z, w)``: X'WX, X'Wz, z'Wz and the total sum
+    * ``XtX.design_moments(D, z, weights=w)``: X'WX, X'Wz, z'Wz and the total sum
       of squares of ``z`` (two scans).
 
-    ``w`` and ``weights`` are, like ``y``, a column or SQL expression of the
+    ``weights`` is, like ``y``, a column or SQL expression of the
     table, or a column of the design (one value per row, for instance
     weights computed from residuals: ``w = 1 / (1 + abs(D.column("y") - D @ b))``).  A
     column of another design raises an error.  Every product is one scan of the table.  Rows with a missing
@@ -415,9 +415,14 @@ class RemoteDesign:
             out["sumy"] = sumy
         return out
 
-    def crossprod(self, w: Any = None) -> np.ndarray:
-        """X' diag(w) X (p x p); `w` optional weights: a column or SQL expression of the table."""
-        return self._moments([], w, True)["xtx"]
+    def crossprod(self, *, weights: Any = None) -> np.ndarray:
+        """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
+        design): p x p.
+
+        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, w * D)`` is
+        ``D.crossprod(weights=w)``.
+        """
+        return self._moments([], weights, True)["xtx"]
 
     @property
     def T(self) -> "RemoteTransposed":
@@ -490,7 +495,7 @@ class RemoteDesign:
         out[ug.get_indexer(df["__xtx_g"])] = df["t"].to_numpy(dtype=float)
         return out
 
-    def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
+    def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0), weighted by `weights` (a column or SQL expression of the table), or row sums
         (axis=1, unweighted): a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
         if _reduction_axis(axis, weights) == 1:  # (6099: a column)
@@ -499,7 +504,7 @@ class RemoteDesign:
             return row_sums(self)
         return self._colsums(None, weights, False)
 
-    def mean(self, axis: int = 0, weights: Any = None) -> np.ndarray:
+    def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0), weighted by `weights` (sum(w x) / sum(w)), or row means (axis=1, unweighted):
         a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
         if _reduction_axis(axis, weights) == 1:  # (6099: a column)

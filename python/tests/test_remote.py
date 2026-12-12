@@ -97,10 +97,10 @@ def test_weights(con, formula):
     D = XtX.design_matrix(formula, con, table="d")
     E = XtX.design_matrix(formula, df)
     w = df["w"].to_numpy()
-    _same(D.crossprod("w"), E.crossprod(w))
+    _same(D.crossprod(weights="w"), E.crossprod(weights=w))
     _same(D.sum(weights="w"), E.sum(weights=w))
     _same(D.mean(weights="w"), E.mean(weights=w))
-    _same(D.crossprod("w * 2"), E.crossprod(w * 2))
+    _same(D.crossprod(weights="w * 2"), E.crossprod(weights=w * 2))
 
 
 @pytest.mark.parametrize("by", ["g", "f", "k"])
@@ -115,11 +115,11 @@ def test_grouped_sums(con, formula, by):
         assert list(a.columns) == list(b.columns)
         assert list(a.index) == list(b.index)
         _same(a.to_numpy(), b.to_numpy())
-        a = XtX.design_statistic(D, stat, by=by, w="w")
-        b = XtX.design_statistic(E, stat, by=df[by], w=df["w"].to_numpy())
+        a = XtX.design_statistic(D, stat, by=by, weights="w")
+        b = XtX.design_statistic(E, stat, by=df[by], weights=df["w"].to_numpy())
         _same(a.to_numpy(), b.to_numpy())
     _same(XtX.design_statistic(D, "mean").to_numpy(), XtX.design_statistic(E, "mean").to_numpy())
-    _same(XtX.design_statistic(D, "sum", w="w").to_numpy(), XtX.design_statistic(E, "sum", w=df["w"].to_numpy()).to_numpy())
+    _same(XtX.design_statistic(D, "sum", weights="w").to_numpy(), XtX.design_statistic(E, "sum", weights=df["w"].to_numpy()).to_numpy())
 
 
 def test_missing_values(con):
@@ -134,7 +134,7 @@ def test_missing_values(con):
     _same(D.crossprod(), E.crossprod())
     # the rows of the design are those with every variable present
     _same(D.T @ "y", E.T @ df.loc[keep, "y"].to_numpy())
-    _same(D.crossprod("w"), E.crossprod(df.loc[keep, "w"].to_numpy()))
+    _same(D.crossprod(weights="w"), E.crossprod(weights=df.loc[keep, "w"].to_numpy()))
     _same(XtX.design_statistic(D, "sum", by="g").to_numpy(),
           XtX.design_statistic(E, "sum", by=df.loc[keep, "g"]).to_numpy())
 
@@ -148,7 +148,7 @@ def test_missing_response_and_weight(con):
     # a missing response: its column of X'y is missing, as in R; a missing weight: everything is
     out = D.T @ ["y", "y2"]
     assert np.isnan(out[:, 0]).all() and np.isfinite(out[:, 1]).all()
-    assert np.isnan(D.crossprod("w")).all()
+    assert np.isnan(D.crossprod(weights="w")).all()
     assert np.isnan(D.sum(weights="w")).all()
     assert np.isfinite(D.crossprod()).all()
 
@@ -299,7 +299,7 @@ def test_transforms_undefined_at_one_keep_levels(con, tmp_path, formula, source)
     keep = E.index
     w = df.loc[keep, "w"].to_numpy()
     _same(D.crossprod(), E.crossprod())
-    _same(D.crossprod("w"), E.crossprod(w))
+    _same(D.crossprod(weights="w"), E.crossprod(weights=w))
     _same(D.T @ "y", E.T @ df.loc[keep, "y"].to_numpy())
     _same(D.sum(weights="w"), E.sum(weights=w))
 

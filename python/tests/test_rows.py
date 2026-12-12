@@ -38,7 +38,7 @@ def check_products(D, X, rng):
     np.testing.assert_allclose(D @ B[:, 0], X @ B[:, 0], atol=1e-10)
     np.testing.assert_allclose(D.T @ y, X.T @ y, atol=1e-10)
     np.testing.assert_allclose(D.crossprod(), X.T @ X, atol=1e-10)
-    np.testing.assert_allclose(D.crossprod(w), X.T @ (X * w[:, None]), atol=1e-10)
+    np.testing.assert_allclose(D.crossprod(weights=w), X.T @ (X * w[:, None]), atol=1e-10)
     np.testing.assert_allclose(D.sum(), X.sum(0), atol=1e-10)
     np.testing.assert_allclose(D.sum(axis=1), X.sum(1), atol=1e-10)
     np.testing.assert_allclose(D.sum(weights=w), w @ X, atol=1e-10)
@@ -47,7 +47,7 @@ def check_products(D, X, rng):
         np.testing.assert_allclose(D.mean(weights=w), (w @ X) / w.sum(), atol=1e-10)
     np.testing.assert_allclose(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1), atol=1e-9)
     z = rng.normal(size=n)
-    m = XtX.design_moments(D, z, w)
+    m = XtX.design_moments(D, z, weights=w)
     np.testing.assert_allclose(m["xtx"], X.T @ (X * w[:, None]), atol=1e-10)
     np.testing.assert_allclose(m["xty"], X.T @ (w * z), atol=1e-10)
     np.testing.assert_allclose(m["yty"], np.sum(w * z * z), atol=1e-10)
@@ -56,7 +56,7 @@ def check_products(D, X, rng):
         by = rng.choice(list("pqr"), n)
         for stat in ("sum", "mean"):
             for ww in (None, w):
-                got = XtX.design_statistic(D, stat, by=by, w=ww)
+                got = XtX.design_statistic(D, stat, by=by, weights=ww)
                 ref = pd.DataFrame(X * (1 if ww is None else ww[:, None])).groupby(by).sum()
                 if stat == "mean":
                     ref = ref.div(pd.Series(1.0 if ww is None else ww).groupby(by).sum()

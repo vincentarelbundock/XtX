@@ -159,7 +159,7 @@ def test_design_statistic_by_groups(d, D):
         g = XtX.design_groups(D, d[cols])
         for stat in ("sum", "mean"):
             for ww in (None, w):
-                got = XtX.design_statistic(D, stat, by=g, w=ww)
+                got = XtX.design_statistic(D, stat, by=g, weights=ww)
                 ww_ = np.ones(len(d)) if ww is None else ww
                 num = pd.DataFrame(X * ww_[:, None]).groupby(g.codes).sum()
                 if stat == "mean":
@@ -177,7 +177,7 @@ def test_design_statistic_by_groups(d, D):
     # a scaled design and weights
     s = np.random.default_rng(9).uniform(1, 2, len(d))
     g = XtX.design_groups(s * D, d["f"])
-    got = XtX.design_statistic(s * D, "mean", by=g, w=w)
+    got = XtX.design_statistic(s * D, "mean", by=g, weights=w)
     ref = pd.DataFrame(X * (s * w)[:, None]).groupby(g.codes).sum().div(pd.Series(w).groupby(g.codes).sum(), axis=0)
     assert np.allclose(got.to_numpy(), ref.to_numpy())
 
