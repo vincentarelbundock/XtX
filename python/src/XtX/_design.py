@@ -150,8 +150,9 @@ class Design:
             self.index = index
         self._cache: dict[str, Any] = {}
         self._scale: np.ndarray | None = None  # one factor per row, or None for 1
-        # dense storage that may alias the caller's array (qr() then factors a copy)
-        self._shared = False
+        # dense storage that may alias the caller's array (qr() then factors a copy): storage passed to the
+        # constructor is, unless XtX allocated it (then marked owned)
+        self._shared = dense is not None
         # what column() reads: (data, positions in it of the rows the design kept, positions among those of the
         # rows selected by D[i] or None, context); the data by reference, not copied
         self._src: tuple | None = None
@@ -568,6 +569,7 @@ class Design:
         if base._structure is None:
             out = Design(dense=np.asfortranarray(base._dense[rows]), names=base.columns, spec=base.model_spec,
                          index=index, dtypes=base._dtypes, backend=base._backend)
+            out._shared = False  # (a copy)
             out._src = src
             return out
         S = base._structure
@@ -835,6 +837,7 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),
                spec=mm.model_spec, index=getattr(mm, "index", None),
                dtypes=_frame_dtypes(mm.__wrapped__), backend=F.narwhals_backend(data))
+    D._shared = False  # (formulaic's matrix, built from the data)
     # the rows formulaic kept, for D.column()
     kept = F.kept_rows(formula, data, context, **spec_overrides)
     if kept is not None and len(kept) == D.n:
