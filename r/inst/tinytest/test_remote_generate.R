@@ -54,13 +54,13 @@ p <- scan(list(list(c(1, 2), "x"), list(1, "x"), list(3, "y")))
 expect_equal(length(p$sql), 1L)
 expect_identical(p$sql, paste0("WITH b AS (SELECT 1) SELECT __xtx_c1, __xtx_c2, __xtx_c3, ",
                                "CAST(GROUPING(__xtx_c1, __xtx_c2, __xtx_c3) AS INTEGER) AS __xtx_gs, ",
-                               "SUM(x) AS __xtx_m1, SUM(y) AS __xtx_m2 FROM b GROUP BY GROUPING SETS ((__xtx_c1, __xtx_c2), (__xtx_c3))"))
+                               "COALESCE(SUM(x), 0) AS __xtx_m1, COALESCE(SUM(y), 0) AS __xtx_m2 FROM b GROUP BY GROUPING SETS ((__xtx_c1, __xtx_c2), (__xtx_c3))"))
 expect_identical(p$masks[[1L]], c(1L, 6L))
 expect_identical(unname(p$items[, 2L]), c(1L, 1L, 2L))      # columns
 expect_identical(unname(p$items[, 3L]), c(1L, 1L, 2L))      # owners: item 2 (factor 1) sits in the set (1, 2)
-## no items, and sums over the whole table (no key: no GROUP BY)
+## no items, and sums over the whole table (no key: no GROUP BY; 0 over no rows)
 expect_identical(scan(list())$sql, character())
-expect_identical(scan(list(list(integer(), "1")))$sql, "WITH b AS (SELECT 1) SELECT SUM(1) AS __xtx_m1 FROM b")
+expect_identical(scan(list(list(integer(), "1")))$sql, "WITH b AS (SELECT 1) SELECT COALESCE(SUM(1), 0) AS __xtx_m1 FROM b")
 ## too many cells for one statement: one per set
 big <- scan(list(list(1, "x"), list(2, "x"), list(1, "z")), cells = c(3000L, 3000L, 2L))
 expect_equal(length(big$sql), 1L)
@@ -69,7 +69,7 @@ expect_equal(length(big$sql), 2L)
 expect_identical(unname(big$items[, 1L]), c(0L, 1L))
 ## the trial of compressed products: LIMIT, and only the one set
 tr <- scan(list(list(1, "x")), by = "__xtx_v2", limit = 1e6, n = 50)
-expect_true(grepl("MATERIALIZED (SELECT __xtx_v2, __xtx_c1, SUM(x) AS __xtx_m1 FROM b GROUP BY ALL LIMIT 50)", tr$sql, fixed = TRUE))
+expect_true(grepl("MATERIALIZED (SELECT __xtx_v2, __xtx_c1, COALESCE(SUM(x), 0) AS __xtx_m1 FROM b GROUP BY ALL LIMIT 50)", tr$sql, fixed = TRUE))
 expect_true(grepl("<= 49$", tr$sql))
 
 ## the generator's own requests give the statements the golden corpus recorded

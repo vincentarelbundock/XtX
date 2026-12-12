@@ -780,8 +780,8 @@ typedef struct xtx_sqlscan xtx_sqlscan;
 xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int nby,
 			     const char *const *by, double limit, double n);
 void xtx_sqlscan_free(xtx_sqlscan *sc);
-/* Add an item: the sum of `expr` (agg != 0) or the aggregate `expr`, within
-   the cells of the variables U.  Returns its id, 0 on failure. */
+/* Add an item: the sum of `expr` (agg != 0; 0 over no rows) or the aggregate
+   `expr`, within the cells of the variables U.  Returns its id, 0 on failure. */
 int xtx_sqlscan_add(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int agg);
 /* Plan the statements (once; adding an item replans).  Returns their
    number, -1 on failure. */

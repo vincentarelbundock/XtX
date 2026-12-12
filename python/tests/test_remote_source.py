@@ -285,3 +285,21 @@ def test_design_moments_zero_weight_on_overflowing_interaction():
     for k in ("xtx", "xty"):
         assert np.isnan(np.asarray(got[k])).all() and np.isnan(np.asarray(want[k])).all()
     c.close()
+
+
+def test_design_moments_empty_table_sums_are_zero():
+    # a table emptied after the design: the sums of no rows are 0 (SQL NULL read as 0), not NaN; a NaN in the data
+    # still makes its sums NaN
+    c = duckdb.connect()
+    c.execute("CREATE TABLE d (y DOUBLE, x DOUBLE, w DOUBLE, f VARCHAR)")
+    c.execute("INSERT INTO d VALUES (1, 2, 1, 'a'), (2, 3, 2, 'b')")
+    Rs = [XtX.design_matrix(f, c, table="d") for f in ("y ~ 1", "y ~ x", "y ~ x + f")]
+    c.execute("DELETE FROM d")
+    for R in Rs:
+        m = XtX.design_moments(R, "y", weights="w")
+        for k in ("xtx", "xty", "yty", "n", "sumw", "sumy"):
+            assert np.all(np.asarray(m[k]) == 0.0), k
+    c.execute("INSERT INTO d VALUES (CAST('NaN' AS DOUBLE), 2.0, 1.0, 'a')")
+    m = XtX.design_moments(Rs[0], "y", weights="w")
+    assert m["n"] == 1.0 and np.isnan(m["xty"][0]) and np.isnan(m["yty"])
+    c.close()

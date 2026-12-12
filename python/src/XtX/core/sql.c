@@ -555,7 +555,8 @@ int xtx_sqlscan_add(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
 	    if (i == 0 || sc->U[sc->ni][i] != sc->U[sc->ni][m - 1]) sc->U[sc->ni][m++] = sc->U[sc->ni][i];
     }
     sb_init(&b);
-    if (agg) sb_printf(&b, "SUM(%s)", expr); else sb_puts(&b, expr);
+    /* (a sum of no rows is 0, not NULL: an empty table, or the total of GROUPING SETS over one; a NaN stays NaN) */
+    if (agg) sb_printf(&b, "COALESCE(SUM(%s), 0)", expr); else sb_puts(&b, expr);
     sc->e[sc->ni] = sb_keep(&b);
     if (!sc->e[sc->ni]) { free(sc->U[sc->ni]); return 0; }
     sc->nU[sc->ni] = m;

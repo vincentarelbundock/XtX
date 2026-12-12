@@ -272,6 +272,12 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(is.nan(mi$xtx[1L]) && is.nan(mi$xty[1L]) && is.nan(mm$xtx[1L]) && is.nan(mm$xty[1L]))
     mi <- design_moments(Ri, design_column(Ri, "y"), design_column(Ri, "w") + 1)
     expect_identical(c(mi$xtx[1L], mi$xty[1L]), c(Inf, Inf))
+    ## a table emptied after the design: the sums of no rows are 0
+    DBI::dbWriteTable(con, "d0", data.frame(y = c(1, 2), x = c(2, 3), w = c(1, 2)))
+    R0 <- design_matrix(y ~ x, con, table = "d0")
+    DBI::dbExecute(con, "DELETE FROM d0")
+    m0 <- design_moments(R0, design_column(R0, "y"), design_column(R0, "w"))
+    expect_true(all(c(m0$xtx, m0$xty, m0$yty, m0$n, m0$sumw) == 0))
     ## qr(D, y =): X'y from the same scan, the same coefficients
     q <- qr(R, y = yr)
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))
