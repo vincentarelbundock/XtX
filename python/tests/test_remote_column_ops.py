@@ -267,3 +267,41 @@ def test_summary_reads_no_rows(con):
     sql = D._log[-1]
     assert sql.startswith("SELECT COUNT(*) AS n") and "SUM(" in sql
     assert len(con.execute(sql).fetchall()) == 1
+
+
+def test_rowwise_min_max_sql_is_linear(con):
+    """Roborev 1318: the row-wise min and max of a matrix column name each column a fixed number of times."""
+    d = _frame()
+    _load(con, d)
+    D = XtX.design_matrix("y ~ x", con, table="d")
+    lens = {}
+    for k in (10, 40):
+        B = np.vstack([np.linspace(-1, 1, k), np.linspace(1, 2, k)])
+        M = D @ B
+        for f in ("min", "max"):
+            row = getattr(M, f)(axis=1)
+            lens[(k, f)] = len(row.sql)
+            np.testing.assert_allclose(np.sort(row.to_numpy()), np.sort(getattr(np.asarray(M), f)(axis=1)))
+    for f in ("min", "max"):
+        assert lens[(40, f)] < 5 * lens[(10, f)]
+    # a missing value in a row gives NaN there
+    A, Bc = D.column("CASE WHEN x > 0 THEN NULL ELSE x END"), D.column("x")
+    from XtX._remote_columns import RemoteColumn as RC
+    two = RC._raw(D, A._sql + Bc._sql, (), False)
+    x = np.asarray(Bc)
+    got = np.sort(two.max(axis=1).to_numpy())
+    want = np.sort(np.where(x > 0, np.nan, x))
+    np.testing.assert_array_equal(np.isnan(got), np.isnan(want))
+
+
+def test_maximum_of_booleans_is_boolean(odd):
+    D, a, b = odd
+    A, B = D.column("a"), D.column("b")
+    with np.errstate(invalid="ignore"):
+        for got, want in ((np.maximum(A > 0, B > 0), np.maximum(a > 0, b > 0)),
+                          (np.minimum(A > 0, True), np.minimum(a > 0, True)),
+                          (np.maximum(False, B > 0), np.maximum(False, b > 0))):
+            assert got._lgl and np.array_equal(_vals(got), want)
+        assert not np.maximum(A > 0, B)._lgl
+    M = RemoteColumn._raw(D, (A > 0)._sql + (B > 0)._sql, (), False, lgl=True)
+    assert M.max(axis=1)._lgl

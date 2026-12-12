@@ -53,14 +53,17 @@ class RemoteScaled:
     * ``T @ y``: X' diag(s) y (the transposed product uses the scale once);
     * ``sum(weights=w)``: X' (s w); ``mean(weights=w)``: that over n (or the sum of ``w``); ``sum(axis=1)``,
       ``mean(axis=1)``: lazy columns, ``s`` times those of ``D``;
-    * ``@ b``: the column ``s * (D @ b)``; ``quadratic_diagonal()``: ``s**2 * quadratic_diagonal(D, V)``;
+    * ``@ b``: the column ``s * (D @ b)``; ``quadratic_diagonal()``: diag(S X V X' S), from the products
+      ``s * (X u)``, scaled before they are squared;
     * ``design_statistic(stat)`` without ``by``.
 
     ``weights`` are independent of the scale (a column or SQL expression of the table, or a column of ``D``);
     ``y``, ``weights`` and the scale are columns of ``D``, and ``column()`` makes columns of ``D``.  A missing
     scale (NULL or NaN) makes the products missing, as a missing weight does.  Arrays and lists are refused: an
     array has no row alignment with the remote rows.  ``design_statistic(by=...)``, ``design_moments()`` and
-    ``filter()`` are not available on a scaled design (filter ``D`` first, then scale).
+    ``filter()`` are not available on a scaled design (filter ``D`` first, then scale).  The Gram matrix forms
+    ``s**2`` in the database: a scale beyond about 1e154 in magnitude overflows there, where the in-memory scaled
+    design scales the rows first.
 
     Examples
     --------
@@ -118,7 +121,8 @@ class RemoteScaled:
             if w is not None:
                 self._base._expr(w, "weights")  # (checks: a column of this design, one column)
             return w
-        return RemoteColumn(self._base, [self._base._expr(w, "weights")], (), vec=True)
+        # (as DOUBLE: a SQL condition or a BOOLEAN column is 0 or 1, and multiplies the scale)
+        return RemoteColumn(self._base, ["CAST((%s) AS DOUBLE)" % self._base._expr(w, "weights")], (), vec=True)
 
     def _times(self, w: Any, power: int) -> RemoteColumn:
         """s^power w as a column of the design."""
@@ -162,7 +166,9 @@ class RemoteScaled:
         return self._label(self._s * (self._base @ B), ".fitted")
 
     def _remote_quad(self, V: Any) -> RemoteColumn:
-        return self._label((self._s * self._s) * self._base._remote_quad(V), ".quad")
+        from ._remote_columns import quadratic_column
+
+        return quadratic_column(self._base, V, self._s)
 
     def column(self, column: str) -> RemoteColumn:
         """A column of the remote data, or an expression of its columns (see :meth:`RemoteDesign.column`): a column
