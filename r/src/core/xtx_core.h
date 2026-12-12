@@ -755,8 +755,8 @@ char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, i
 /* The same with the weights in column w (NULL: none), as the sums of the
    moments: with two factors or more, where their product overflows or
    underflows and they are finite and nonzero, a zero weight adds nothing
-   and another weight (w f1) f2 ...; f1 f2 ... w otherwise (see
-   xtx_core_moments()). */
+   and another weight their product in range (exponents scaled); f1 f2 ... w
+   otherwise (see xtx_core_moments()). */
 char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, const char *w);
 /* 1 where expression e is NULL or NaN, else 0, as SQL. */
 char *xtx_sql_missing(const char *e);

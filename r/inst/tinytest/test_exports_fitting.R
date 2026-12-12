@@ -254,6 +254,14 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Ru <- design_matrix(y ~ 1, con, table = "dh")
     mu <- design_moments(Ru, design_column(Ru, "u"))
     expect_true(is.nan(mu$xty[1L]) && mu$yty == Inf)
+    ## an extreme product in range with its weight: x z = 2^-1040 (subnormal,
+    ## exact) times w = 2^1020 is 2^-20, as in memory (not w x first: Inf)
+    de <- data.frame(z = 2^-1060, x = 2^20, w = 2^1020)
+    DBI::dbWriteTable(con, "de", de)
+    Re <- design_matrix(z ~ 0 + x, con, table = "de")
+    me <- design_moments(Re, design_column(Re, "z"), design_column(Re, "w"))
+    expect_identical(as.vector(me$xty), 2^-20)
+    expect_identical(as.vector(me$xty), as.vector(design_moments(design_matrix(z ~ 0 + x, de), de$z, de$w)$xty))
     ## qr(D, y =): X'y from the same scan, the same coefficients
     q <- qr(R, y = yr)
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))

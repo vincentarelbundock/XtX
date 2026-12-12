@@ -261,3 +261,15 @@ def test_design_moments_nonfinite_sums():
     Rx = XtX.design_matrix("z ~ x", c, table="d")
     np.testing.assert_array_equal(XtX.design_moments(Rx, "z", weights="wz")["xty"], [1., 1.])
     c.close()
+
+
+def test_design_moments_extreme_product_in_range():
+    # x z = 2^-1040 (subnormal, exact) times w = 2^1020 is 2^-20, as in memory (not w x first: Inf)
+    c = duckdb.connect()
+    d = pd.DataFrame({"z": [2.0**-1060], "x": [2.0**20], "w": [2.0**1020]})
+    c.register("df", d)
+    R = XtX.design_matrix("z ~ 0 + x", c, table="df")
+    got = XtX.design_moments(R, "z", weights="w")["xty"]
+    want = XtX.design_moments(XtX.design_matrix("z ~ 0 + x", d), d["z"].to_numpy(), weights=d["w"].to_numpy())["xty"]
+    assert got[0] == 2.0**-20 and got[0] == want[0]
+    c.close()

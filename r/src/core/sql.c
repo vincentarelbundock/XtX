@@ -855,9 +855,11 @@ static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
 }
 #define ADD(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, 1, role, a, b)) goto fail; } while (0)
 
-/* As the core's moments (xtx_core_moments()): f1 f2 ... w where the factors' product is normal, a factor is not
-   finite or is 0 (as before); otherwise (the product overflows or underflows) 0 for a zero weight (0 * Inf is NaN),
-   else (w f1) f2 .... */
+/* As the core's moments (xtx_core_moments()): f1 f2 ... w where the factors' product is normal, a factor or w is not
+   finite, or a factor is 0; else (the product overflows or underflows) 0 for a zero weight (0 * Inf is NaN), and for
+   another the product in range: each of w, f1, f2, ... is v = m 4^h with h = round(log2|v| / 2) and m = v 2^-h 2^-h
+   (exact, near 1); the m are multiplied in that order, then scaled by 2^H 2^H, H the sum of the h (one rounding:
+   the result of (w f1) f2 ... where that stays in range). */
 char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, const char *w)
 {
     sbuf b;
@@ -887,16 +889,25 @@ char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, 
 	if (j == i) sb_printf(&b, "%sisfinite(%s)", i ? " AND " : "", f[i]);
     }
     /* (an exact zero factor: the product is 0, not an underflow) */
-    sb_printf(&b, ") THEN %s * %s WHEN ", p, w);
+    sb_printf(&b, " AND isfinite(%s)) THEN %s * %s WHEN ", w, p, w);
     for (i = 0; i < nf; i++) {
 	int j;
 	for (j = 0; j < i && strcmp(f[j], f[i]); j++) ;
 	if (j == i) sb_printf(&b, "%s%s = 0", i ? " OR " : "", f[i]);
     }
     sb_printf(&b, " THEN %s * %s WHEN %s = 0 THEN CAST(0 AS DOUBLE) ELSE ", p, w, w);
-    for (i = 1; i < nf; i++) sb_puts(&b, "(");
-    sb_printf(&b, "%s * %s", w, f[0]);
-    for (i = 1; i < nf; i++) sb_printf(&b, ") * %s", f[i]);
+#define HALF(v) "round(log2(abs(" v ")) / 2)"
+#define SCALED(v) sb_printf(&b, "(%s * pow(2, -" HALF("%s") ") * pow(2, -" HALF("%s") "))", v, v, v)
+    SCALED(w);
+    for (i = 0; i < nf; i++) { sb_puts(&b, " * "); SCALED(f[i]); }
+    for (i = 0; i < 2; i++) {
+	int k;
+	sb_printf(&b, " * pow(2, " HALF("%s"), w);
+	for (k = 0; k < nf; k++) sb_printf(&b, " + " HALF("%s"), f[k]);
+	sb_puts(&b, ")");
+    }
+#undef SCALED
+#undef HALF
     sb_puts(&b, " END");
     return sb_take(&b);
 }

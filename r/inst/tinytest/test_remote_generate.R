@@ -24,13 +24,17 @@ expect_identical(XtX:::xtx_sql_prod(c("__xtx_v3_1", "__xtx_v21", "__xtx_v2_1", "
 expect_identical(XtX:::xtx_sql_prod(character()), "CAST(1 AS DOUBLE)")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_w"), "__xtx_w")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_wy", "y"), "y * __xtx_wy")
-## weighted, two factors or more: a b w, unless a b overflows or underflows on finite nonzero factors: then 0
-## for a zero weight, (w a) b otherwise (as in memory)
+## weighted, two factors or more: a b w, unless a b overflows or underflows on finite nonzero factors (and a
+## finite weight): then 0 for a zero weight, otherwise w a b in range, each scaled by a power of 2 near 1
+## (as in memory)
+h <- function(v) sprintf("round(log2(abs(%s)) / 2)", v)
+sc <- function(v) sprintf("(%s * pow(2, -%s) * pow(2, -%s))", v, h(v), h(v))
+H <- paste(h("__xtx_w"), "+", h("b"), "+", h("a"))
 expect_identical(XtX:::xtx_sql_prod("b", "__xtx_w", "a"), paste(
     "CASE WHEN isfinite(b * a) AND abs(b * a) >= CAST('2.2250738585072014e-308' AS DOUBLE) THEN b * a * __xtx_w",
-    "WHEN NOT (isfinite(b) AND isfinite(a)) THEN b * a * __xtx_w WHEN b = 0 OR a = 0 THEN b * a * __xtx_w",
-    "WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
-    "ELSE (__xtx_w * b) * a END"))
+    "WHEN NOT (isfinite(b) AND isfinite(a) AND isfinite(__xtx_w)) THEN b * a * __xtx_w",
+    "WHEN b = 0 OR a = 0 THEN b * a * __xtx_w WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
+    "ELSE", sc("__xtx_w"), "*", sc("b"), "*", sc("a"), sprintf("* pow(2, %s) * pow(2, %s) END", H, H)))
 expect_identical(XtX:::xtx_sql_vnames(c(2L, 3L, 3L), c(1L, 2L, 2L), c(1L, 1L, 2L)), c("__xtx_v2", "__xtx_v3_1", "__xtx_v3_2"))
 
 ## the plan of a scan (a core of its own, without a design): a set within another is summed within
