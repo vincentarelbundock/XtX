@@ -383,3 +383,36 @@ def test_core_chol_pivot_matches_rule():
     # a suspect band: the dependent column is listed, not judged
     R, rank, pv, sus = _core.chol_pivot(G, dg, 1e-14, True, np.full(5, -np.inf), 1e-8 * dg, 5, nan)
     assert list(sus) == [4] and rank == 4
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_centered_coef_refined_far_response(dense):
+    # (qbtn) the coefficients of a centered design are refined even when the
+    # centered factor is well conditioned: a response far from zero (y ~ 1e9)
+    # loses accuracy in X~'Y. Integer data, so that the exact least squares
+    # solution comes from exact integer sums; nine responses, and the median
+    # error in standard errors (about 3e-8 unrefined, 3e-9 refined).
+    from XtX import _qr
+    rng = np.random.default_rng(11)
+    n = 1000
+    xc = rng.integers(-100, 101, n)
+    E = rng.integers(-20, 21, (n, 9))
+    d = pd.DataFrame(dict(x=1e5 + xc, y=1e9 + 3 * xc + E[:, 0]))
+    Y = 1e9 + 3 * xc[:, None] + E
+    D = XtX.design_matrix("y ~ x", d)
+    if dense:
+        D = XtX.design_matrix(np.asfortranarray(np.asarray(D, dtype=float)))
+    q = XtX.qr(D)
+    assert q._centered is not None
+    assert _qr._kappa2(q._centered["Rt"]) <= 64
+    B = q.coef(Y)
+    err = []
+    for j in range(9):
+        yc = E[:, j] + 3 * xc  # y - 1e9, exact integers
+        den = n * int(np.sum(xc * xc)) - int(np.sum(xc)) ** 2
+        b = (n * int(np.sum(xc * yc)) - int(np.sum(xc)) * int(np.sum(yc))) / den
+        a = 1e9 + (np.sum(yc) - b * (n * 1e5 + np.sum(xc))) / n
+        s = np.sqrt(np.sum((Y[:, j] - a - b * d.x) ** 2) / (n - 2))
+        se = s * np.array([np.sqrt(1 / n + d.x.mean() ** 2 / (den / n)), 1 / np.sqrt(den / n)])
+        err.append(np.max(np.abs(B[:, j] - [a, b]) / se))
+    assert np.median(err) < 7e-9, np.median(err)

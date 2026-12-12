@@ -502,11 +502,14 @@ class DesignQR:
         cc = self._centered
         if cc is not None:
             # X~'Y on the shifted design, solved with its well-conditioned
-            # factor, and mapped back (beta = T beta~)
+            # factor, refined and mapped back (beta = T beta~). Refined
+            # always: the factor does not tell that Y, far from zero as the
+            # columns of X were, loses accuracy in X~'Y (coefficients
+            # measured 3 to 20 times less accurate without it, against exact
+            # sums; one more pass, ~1% of qr() + coef), as in R.
             ht = cc["xty"](Y)[keep]
             bt = _solve_normal(cc["Rt"], ht)
-            if _kappa2(cc["Rt"]) > 64:
-                bt = _refine(cc["mult"], cc["xty"], cc["Rt"], keep, bt, Y, x.p, steps)
+            bt = _refine(cc["mult"], cc["xty"], cc["Rt"], keep, bt, Y, x.p, steps)
             return cc["T"] @ bt
         h = x.T @ Y
         R11 = self._R11()
@@ -652,7 +655,7 @@ def qr(D: Any, tol: float = 1e-7) -> DesignQR:
     * A design made from a plain numeric matrix whose first column is all
       ones is centered: every other column is shifted by its (weighted)
       mean, an exact transform that keeps ``X'X`` accurate when the columns
-      are far from zero (R does not center such designs). A design made from a
+      are far from zero (as R does for dense designs). A design made from a
       formula is centered as in R, by shifting the numeric variables whose
       mean is large against their spread, when that is an exact transform.
     * When the squares of the entries overflow or underflow, the columns

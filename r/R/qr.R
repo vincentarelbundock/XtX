@@ -47,9 +47,7 @@ xtx_qr_center_memory <- function(x, G, ch) {
     Gs <- crossprod(ctr$x)
     storage.mode(Gs) <- "double"
     if (!all(is.finite(Gs))) return(ch)
-    ch <- xtx_qr_centered(ch, G, ctr$T, ctr$x, list(xtx = Gs))
-    if (isTRUE(ctr$dense) && !is.null(ch$centered)) ch$centered$refine <- TRUE
-    ch
+    xtx_qr_centered(ch, G, ctr$T, ctr$x, list(xtx = Gs))
 }
 
 ## kappa^2 of the columns of a triangular factor scaled to unit norm (an
@@ -93,7 +91,7 @@ xtx_qr_center_design <- function(x) {
 ## A dense design X (rows scaled by `sc`, or NULL) whose first column is all
 ## ones (an intercept: otherwise no shift is an exact transform), with every
 ## other column shifted by its mean, weighted by the squared scales (the
-## weights of the fit): list(x, T, dense = TRUE) with x = X T (scaled as X),
+## weights of the fit): list(x, T) with x = X T (scaled as X),
 ## T unit upper triangular, T[1, -1] = -mean; or NULL. The shift is exact
 ## whatever its value, as in Python (_centering()). (Measured against exact
 ## rational sums, on near-constant columns far from zero: the factor and
@@ -114,7 +112,7 @@ xtx_qr_center_dense <- function(X, sc = NULL) {
     if (!is.null(sc)) xs <- xtx_scale(xs, sc)
     Tm <- diag(p)
     Tm[1L, -1L] <- -mu[-1L]
-    list(x = xs, T = Tm, dense = TRUE)
+    list(x = xs, T = Tm)
 }
 
 ## The value of expr, leaving .Random.seed as it was.
@@ -932,12 +930,11 @@ xtx_qr_coef <- function(qr, Y, steps = 3L) {
         bt <- backsolve(cc$Rt, backsolve(cc$Rt, ht, transpose = TRUE))
         if (is.null(qr$G)) {
             ## in memory: refined from the residuals of the shifted design,
-            ## as below; a dense one always (cc$refine): its well-conditioned
-            ## factor does not tell that Y, far from zero as the columns of
-            ## X were, loses accuracy in X~'Y (coefficients measured 10
-            ## times less accurate than uncentered without it)
-            if (isTRUE(cc$refine) || xtx_qr_kappa2(cc$Rt) > 64)
-                bt <- xtx_qr_refine(cc$design, cc$Rt, keep, bt, Y, steps = steps)
+            ## always: its well-conditioned factor does not tell that Y, far
+            ## from zero as the columns of X were, loses accuracy in X~'Y
+            ## (coefficients measured 5 to 20 times less accurate without
+            ## it, against exact sums; one more pass, ~1% of qr() + coef)
+            bt <- xtx_qr_refine(cc$design, cc$Rt, keep, bt, Y, steps = steps)
             return(cc$T %*% bt)
         }
         b <- cc$T %*% bt
