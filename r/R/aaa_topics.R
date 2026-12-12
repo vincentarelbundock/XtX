@@ -318,14 +318,25 @@
 #' and products equal to those of the design of the data with these values.
 #' A value is one per row, or a single value for every row; a factor takes
 #' a factor with the same levels, or the labels of levels. A variable of the
-#' model frame can be assigned under its own name (`` `log(z)` <- ... ``). A
-#' name that is not one, such as `a` in `y ~ splines::ns(a, 3) * f`, is an
-#' input of the variables computed from it, which are computed again from
-#' the new values with the parameters of the model frame (its `predvars`:
-#' the knots of the spline fitted to the training data). The other variables
-#' are shared, not copied, so designs of the same model at many values of a
-#' few variables (counterfactual predictions over a grid, say) cost little
-#' more than the products with them.
+#' model frame can be assigned under its own name (`` `log(z)` <- ... ``).
+#' Every name assigned is an input of the variables computed from it, a
+#' variable of the model frame or not: in
+#' `y ~ x + I(x^2) + splines::ns(a, 3) * f`, `x <- 0` sets both `x` and
+#' `I(x^2)`, and `a <- 0.5` the spline basis. These are computed again from
+#' the new values with the parameters of the training data (the `predvars`
+#' of `terms(D)`: the knots of the spline, the coefficients of
+#' [stats::poly()]; and the levels of a factor such as `factor(k)`), so the
+#' design is that of `design_matrix(D, newdata)` on the modified data. A
+#' variable assigned in the same call keeps its assigned value, even if one
+#' of its inputs changes too. The other inputs of a variable computed again
+#' are the variables of the model frame; an input that is not one must be
+#' assigned as well (`w` in `I(x * w)`). Interactions follow their
+#' variables. This is a change: earlier versions did not compute again the
+#' variables computed from a variable of the model frame, so that
+#' `within(D, x <- 0)` kept `I(x^2)` at its old values. The other
+#' variables are shared, not copied, so designs of the same model at many
+#' values of a few variables (counterfactual predictions over a grid, say)
+#' cost little more than the products with them.
 #'
 #' @section Storing a column:
 #' `with(D, expr, compute = TRUE)` computes a remote column once into a
@@ -501,6 +512,10 @@
 #' D <- design_matrix(fit)
 #' D0 <- within(D, x <- 0)
 #' all.equal(drop(D0 %*% coef(fit)), unname(predict(fit, transform(d, x = 0))))
+#' ## x is an input of I(x^2) and of poly(x, 2), computed again
+#' D <- design_matrix(y ~ x + I(x^2) + poly(x, 2), d)
+#' D1 <- within(D, x <- 1)
+#' all.equal(as.matrix(D1), as.matrix(design_matrix(D, transform(d, x = 1))))
 #'
 #' if (requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())

@@ -188,26 +188,35 @@ within.xtx_matrix <- function(data, expr, ...) {
     now <- as.list(ev, all.names = TRUE)
     changed <- names(now)[vapply(names(now), function(nm) !identical(now[[nm]], vars[[nm]]), NA)]
     if (!length(changed)) return(x)
-    tt <- xtx_design_terms(x)
+    ## (the terms of the plan have the predvars that fix the parameters of
+    ## the transformations to the training data, as design_matrix(x, newdata))
+    tt <- tryCatch(xtx_plan_for_design(x)$terms, error = function(err) xtx_design_terms(x))
     vlist <- as.list(attr(tt, "variables"))[-1L]
     pv <- attr(tt, "predvars")
     pv <- if (is.null(pv)) vlist else as.list(pv)[-1L]
     vnames <- vapply(vlist, function(v) paste(deparse(v, width.cutoff = 500L), collapse = " "), "")
     values <- list()
-    inputs <- setdiff(changed, names(vars))
+    ## (every name assigned is an input of the variables computed from it,
+    ## a variable of the model frame too: `x` in ~ x + I(x^2))
+    data <- now[union(changed, intersect(names(now), names(vars)))]
     for (nm in names(vars)) {
+        ## (a variable assigned keeps its value, even if one of its inputs
+        ## changed too)
         if (nm %in% changed) {
             values[[nm]] <- xtx_within_value(vars[[nm]], now[[nm]], nm)
             next
         }
         k <- match(nm, vnames)
-        if (is.na(k) || !length(intersect(all.vars(pv[[k]]), inputs))) next
+        if (is.na(k) || !length(intersect(all.vars(pv[[k]]), changed))) next
         ## (computed again from the new inputs, with the parameters of the
         ## model frame; the other inputs are variables of the model frame)
-        values[[nm]] <- xtx_within_value(vars[[nm]], eval(pv[[k]], now[union(inputs, intersect(names(now), names(vars)))],
-                                                         environment(tt) %||% env), nm)
+        v <- tryCatch(eval(pv[[k]], data, environment(tt) %||% env), error = function(err) {
+            stop(sprintf("`%s` cannot be computed again from the new values (%s): assign it, or all of its inputs.",
+                         nm, conditionMessage(err)), call. = FALSE)
+        })
+        values[[nm]] <- xtx_within_value(vars[[nm]], v, nm)
     }
-    unused <- setdiff(inputs, unlist(lapply(pv, all.vars)))
+    unused <- setdiff(changed, c(names(vars), unlist(lapply(pv, all.vars))))
     if (length(unused))
         stop(sprintf("Not a variable of the design, nor an input of one: %s (its variables: %s).",
                      paste0("`", unused, "`", collapse = ", "), paste0("`", names(vars), "`", collapse = ", ")),
@@ -218,7 +227,10 @@ within.xtx_matrix <- function(data, expr, ...) {
 ## A new value of a variable as design_replace() takes it: a factor gets
 ## the labels of its levels as a factor with the same levels and class.
 xtx_within_value <- function(old, new, nm) {
-    if (is.factor(old) && !is.factor(new) && (is.character(new) || is.logical(new) || is.numeric(new))) {
+    ## (a factor computed again, factor(x) say, has the levels of the new
+    ## values: those of the model frame are kept)
+    relabel <- !is.factor(new) || !identical(levels(new), levels(old)) || !identical(class(new), class(old))
+    if (is.factor(old) && relabel && (is.factor(new) || is.character(new) || is.logical(new) || is.numeric(new))) {
         f <- factor(as.character(new), levels = levels(old))
         if (anyNA(f) && !anyNA(new))
             stop(sprintf("`%s`: not a level of the factor.", nm), call. = FALSE)
