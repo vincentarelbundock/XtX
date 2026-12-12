@@ -59,8 +59,11 @@ def _code_variable(v: Any, name: str) -> tuple[np.ndarray, int, Any]:
         raise ValueError(f"`key`: variable `{name}` must be a vector.")
     kind = a.dtype.kind
     # the core's coding: floats, booleans and integers of up to 32 bits
-    # (wider integers are factorized exactly below)
-    if kind == "f" or kind == "b" or (kind == "i" and a.dtype.itemsize <= 4) or (kind == "u" and a.dtype.itemsize < 4):
+    # (wider integers are factorized exactly below, as are int32 keys holding
+    # INT_MIN, a valid value here but the core's missing integer)
+    small_int = (kind == "i" and a.dtype.itemsize < 4) or (kind == "u" and a.dtype.itemsize < 4)
+    int32 = kind == "i" and a.dtype.itemsize == 4 and not (a.size and a.min() == np.iinfo(np.int32).min)
+    if kind == "f" or kind == "b" or small_int or int32:
         src = a.astype(np.int32) if kind == "b" else a  # logical keys give integer levels 0 and 1
         res = _core.group_code(src, _MAXRANGE)
         if res is None:
@@ -119,12 +122,16 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
     if not cols:
         raise ValueError("`key` must hold at least one variable.")
     if len(set(names)) < len(names):  # unique names for the levels' columns
-        seen: dict[str, int] = {}
-        out = []
+        taken, seen, out = set(names), set(), []
         for nm in names:
-            k = seen.get(nm, 0)
-            seen[nm] = k + 1
-            out.append(nm if k == 0 else f"{nm}{k}")
+            if nm in seen:  # a repeat: the first suffix free among all names
+                k = 1
+                while f"{nm}{k}" in taken:
+                    k += 1
+                nm = f"{nm}{k}"
+                taken.add(nm)
+            seen.add(nm)
+            out.append(nm)
         names = out
     for nm, c in zip(names, cols):
         if np.ndim(c) != 1 or len(c) != n:
