@@ -65,7 +65,7 @@ def test_parquet_forms_equal_memory(files, formula):
         assert R.columns == M.columns and R.n == M.n
         _close(R.crossprod(), M.crossprod())
         _close(R.T @ "y", M.T @ mem["y"].to_numpy())
-        _close(R.crossprod("w"), M.crossprod(mem["w"].to_numpy()))
+        _close(R.crossprod(weights="w"), M.crossprod(weights=mem["w"].to_numpy()))
 
 
 def test_single_path_and_pathlike(files):
@@ -140,8 +140,8 @@ def test_design_moments_equal_memory(table, formula, weighted):
     use = mem[keep].reset_index(drop=True)
     M = XtX.design_matrix(formula, use)
     z, w = use["y"].to_numpy(), (use["w"].to_numpy() if weighted else None)
-    want = XtX.design_moments(M, z, w)
-    got = XtX.design_moments(R, "y", "w" if weighted else None)
+    want = XtX.design_moments(M, z, weights=w)
+    got = XtX.design_moments(R, "y", weights="w" if weighted else None)
     for k in ("xtx", "xty", "yty", "tss"):
         _close(got[k], want[k])
     assert got["n"] == len(use)
@@ -156,8 +156,8 @@ def test_design_moments_sql_expression_and_uncentered(table):
     use = mem[mem["f"].notna()].reset_index(drop=True)
     M = XtX.design_matrix("y ~ f + z", use)
     z = (np.exp(use["y"]) + use["z"]).to_numpy()
-    want = XtX.design_moments(M, z, use["w"].to_numpy())
-    got = XtX.design_moments(R, "exp(s.y) + s.z", "w * 1")
+    want = XtX.design_moments(M, z, weights=use["w"].to_numpy())
+    got = XtX.design_moments(R, "exp(s.y) + s.z", weights="w * 1")
     for k in ("xtx", "xty", "yty", "tss"):
         _close(got[k], want[k])
     nc = XtX.design_moments(R, "y", centered=False)
@@ -178,8 +178,8 @@ def test_design_moments_on_parquet(files):
     path, mem = files
     R = XtX.design_matrix("y ~ f + x", str(path / "*.parquet"))
     M = XtX.design_matrix("y ~ f + x", mem)
-    want = XtX.design_moments(M, mem["y"].to_numpy(), mem["w"].to_numpy())
-    got = XtX.design_moments(R, "y", "w")
+    want = XtX.design_moments(M, mem["y"].to_numpy(), weights=mem["w"].to_numpy())
+    got = XtX.design_moments(R, "y", weights="w")
     for k in ("xtx", "xty", "yty", "tss"):
         _close(got[k], want[k])
 
@@ -199,7 +199,7 @@ def test_design_moments_zero_and_tiny_weights():
     c.register("df", d)
     c.execute("CREATE TABLE d AS SELECT * FROM df")
     R = XtX.design_matrix("y ~ 1", c, table="d")
-    assert XtX.design_moments(R, "y", "w")["tss"] == 2.0
-    assert np.isclose(XtX.design_moments(R, "y", "t")["tss"], 1e100, rtol=1e-14)
-    assert np.isnan(XtX.design_moments(R, "y", "0 * w")["tss"])
+    assert XtX.design_moments(R, "y", weights="w")["tss"] == 2.0
+    assert np.isclose(XtX.design_moments(R, "y", weights="t")["tss"], 1e100, rtol=1e-14)
+    assert np.isnan(XtX.design_moments(R, "y", weights="0 * w")["tss"])
     c.close()

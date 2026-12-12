@@ -88,7 +88,7 @@ def test_products_match_dense(data, formula):
     y = data.y.to_numpy()
     assert D.structured
     assert close(D.crossprod(), X.T @ X)
-    assert close(D.crossprod(w), X.T @ (X * w[:, None]))
+    assert close(D.crossprod(weights=w), X.T @ (X * w[:, None]))
     assert close(D.T @ y, X.T @ y)
     assert close(D.T @ np.c_[y, w], X.T @ np.c_[y, w])
     assert close(D @ B, X @ B)
@@ -101,7 +101,7 @@ def test_products_match_dense(data, formula):
     assert close(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
     groups = pd.DataFrame(X).groupby(data.h.to_numpy()).sum()
     assert close(XtX.design_statistic(D, by=data.h).to_numpy(), groups.to_numpy())
-    m = XtX.design_moments(D, y, w)
+    m = XtX.design_moments(D, y, weights=w)
     assert close(m["xtx"], X.T @ (X * w[:, None]))
     assert close(m["xty"], X.T @ (w * y))
     assert close(m["yty"], np.sum(w * y * y))
@@ -198,9 +198,9 @@ def test_statistics(data):
     s = XtX.design_statistic(D)
     assert list(s.index) == D.columns
     assert close(s.to_numpy(), X.sum(axis=0))
-    m = XtX.design_statistic(D, "mean", w=w)
+    m = XtX.design_statistic(D, "mean", weights=w)
     assert close(m.to_numpy(), (w @ X) / w.sum())
-    by = XtX.design_statistic(D, "mean", by=data.g, w=w)
+    by = XtX.design_statistic(D, "mean", by=data.g, weights=w)
     sw = pd.Series(w).groupby(data.g.to_numpy(), observed=True).sum().to_numpy()
     exp = pd.DataFrame(X * w[:, None]).groupby(data.g.to_numpy(), observed=True).sum().to_numpy() / sw[:, None]
     assert close(by.to_numpy(), exp)
@@ -384,15 +384,15 @@ def test_design_moments_zero_and_tiny_weights():
     # the centered sum of squares: a finite response of zero weight adds nothing (its squared deviation may
     # overflow), a tiny weight its representable weighted square, also where the square underflows
     D = XtX.design_matrix(np.ones((3, 1)))
-    m = XtX.design_moments(D, [1., 3., 1e200], [1., 1., 0.])
+    m = XtX.design_moments(D, [1., 3., 1e200], weights=[1., 1., 0.])
     assert (m["yty"], m["tss"]) == (10.0, 2.0)
-    m2 = XtX.design_moments(XtX.design_matrix(np.ones((2, 1))), [1., 3.], [1., 1.])
+    m2 = XtX.design_moments(XtX.design_matrix(np.ones((2, 1))), [1., 3.], weights=[1., 1.])
     for k in m:
         assert np.array_equal(m[k], m2[k])
-    assert np.isclose(XtX.design_moments(D, [1., 3., 1e200], [1., 1., 1e-300])["tss"], 1e100, rtol=1e-14)
+    assert np.isclose(XtX.design_moments(D, [1., 3., 1e200], weights=[1., 1., 1e-300])["tss"], 1e100, rtol=1e-14)
     D2 = XtX.design_matrix(np.ones((2, 1)))
-    assert np.isclose(XtX.design_moments(D2, [-1e-200, 1e-200], [1e300, 1e300])["tss"], 2e-100, rtol=1e-14)
+    assert np.isclose(XtX.design_moments(D2, [-1e-200, 1e-200], weights=[1e300, 1e300])["tss"], 2e-100, rtol=1e-14)
     # non-finite or missing responses, and a zero total weight, stay NaN
-    assert np.isnan(XtX.design_moments(D, [1., 3., np.inf], [1., 1., 0.])["tss"])
-    assert np.isnan(XtX.design_moments(D, [1., 3., np.nan], [1., 1., 0.])["tss"])
-    assert np.isnan(XtX.design_moments(D, [1., 3., 5.], [0., 0., 0.])["tss"])
+    assert np.isnan(XtX.design_moments(D, [1., 3., np.inf], weights=[1., 1., 0.])["tss"])
+    assert np.isnan(XtX.design_moments(D, [1., 3., np.nan], weights=[1., 1., 0.])["tss"])
+    assert np.isnan(XtX.design_moments(D, [1., 3., 5.], weights=[0., 0., 0.])["tss"])

@@ -39,7 +39,7 @@ def crossprod_XtX(D):
 
 
 def rowsum_XtX(D, cl, w):                       # weighted sums of the rows by cluster
-    return XtX.design_statistic(D, "sum", by=cl, w=w)
+    return XtX.design_statistic(D, "sum", by=cl, weights=w)
 
 
 def ols_XtX(f, d, d_new):

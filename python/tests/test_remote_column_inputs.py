@@ -39,7 +39,7 @@ def _weights(D, E, b):
 def test_weights_and_responses(con, formula, compress):
     D, E, b = _pair(con, formula, compress)
     w, we, r, re = _weights(D, E, b)
-    _same(D.crossprod(w), E.crossprod(we))
+    _same(D.crossprod(weights=w), E.crossprod(weights=we))
     if compress and formula == "y ~ f + k + h":
         assert D._paths == (0, 0)  # (the compressed scan ran, with the column as the weights)
     _same(D.T @ (w * D.column("y")), E.T @ (we * E.column("y")))
@@ -48,8 +48,8 @@ def test_weights_and_responses(con, formula, compress):
     _same(D.T @ (D @ np.column_stack([b, 2 * b])), E.T @ (E @ np.column_stack([b, 2 * b])))
     _same(D.sum(weights=w), E.sum(weights=we))
     _same(D.mean(weights=w), E.sum(weights=we) / we.sum())
-    s = XtX.design_statistic(D, "mean", w=w)
-    _same(s.to_numpy(), XtX.design_statistic(E, "mean", w=we).to_numpy())
+    s = XtX.design_statistic(D, "mean", weights=w)
+    _same(s.to_numpy(), XtX.design_statistic(E, "mean", weights=we).to_numpy())
 
 
 @pytest.mark.parametrize("compress", [False, True])
@@ -57,23 +57,23 @@ def test_by_and_moments(con, compress):
     D, E, b = _pair(con, "y ~ f + x", compress)
     w, we, r, re = _weights(D, E, b)
     g = D.column("g") + 1
-    got = XtX.design_statistic(D, "sum", by=g, w=w)
-    ref = XtX.design_statistic(E, "sum", by=E.column("g") + 1, w=we)
+    got = XtX.design_statistic(D, "sum", by=g, weights=w)
+    ref = XtX.design_statistic(E, "sum", by=E.column("g") + 1, weights=we)
     _same(got.sort_index().to_numpy(), ref.sort_index().to_numpy())
-    m = XtX.design_moments(D, r, w)
-    me = XtX.design_moments(E, re, we)
+    m = XtX.design_moments(D, r, weights=w)
+    me = XtX.design_moments(E, re, weights=we)
     for k in ("xtx", "xty", "yty", "tss", "sumy", "n", "sumw"):
         if k in me:
             _same(m[k], me[k])
-    m = XtX.design_moments(D, "y", w, centered=False)
-    _same(m["xty"], XtX.design_moments(E, E.column("y"), we, centered=False)["xty"])
+    m = XtX.design_moments(D, "y", weights=w, centered=False)
+    _same(m["xty"], XtX.design_moments(E, E.column("y"), weights=we, centered=False)["xty"])
 
 
 @pytest.mark.parametrize("compress", [False, True])
 def test_missing_values(con, compress):
     D, E, b = _pair(con, "y ~ f + x", compress, na=True)
     w, we, r, re = _weights(D, E, b)
-    _same(D.crossprod(w), E.crossprod(we))
+    _same(D.crossprod(weights=w), E.crossprod(weights=we))
     _same(D.T @ (w * D.column("y")), E.T @ (we * E.column("y")))
 
 
@@ -87,10 +87,10 @@ def test_huber_irls(con, compress):
     for _ in range(3):
         r = D.column("y") - D @ b
         w = 1.0 / (1.0 + abs(r) / k)  # smooth Huber-like weights, expressed in arithmetic
-        b = np.linalg.solve(D.crossprod(w), D.T @ (w * D.column("y")))
+        b = np.linalg.solve(D.crossprod(weights=w), D.T @ (w * D.column("y")))
         re = E.column("y") - E @ be
         we = 1.0 / (1.0 + np.abs(re) / k)
-        be = np.linalg.solve(E.crossprod(we), E.T @ (we * E.column("y")))
+        be = np.linalg.solve(E.crossprod(weights=we), E.T @ (we * E.column("y")))
     _same(b, be)
 
 
@@ -100,18 +100,18 @@ def test_computed_columns_and_levels(con):
     r = (D.column("y") - D @ b).compute()
     re = E.column("y") - E @ b
     w = 1.0 / (1.0 + r * r)
-    _same(D.crossprod(w), E.crossprod(1.0 / (1.0 + re * re)))
+    _same(D.crossprod(weights=w), E.crossprod(weights=1.0 / (1.0 + re * re)))
 
 
 def test_other_design_and_shapes(con):
     D, E, b = _pair(con, "y ~ x", False)
     D2 = XtX.design_matrix("y ~ x", con, table="d")
     other = D2.column("w")
-    for call in (lambda: D.crossprod(other), lambda: D.T @ other, lambda: D.sum(weights=other),
-                 lambda: XtX.design_moments(D, "y", other), lambda: XtX.design_statistic(D, "sum", by=other)):
+    for call in (lambda: D.crossprod(weights=other), lambda: D.T @ other, lambda: D.sum(weights=other),
+                 lambda: XtX.design_moments(D, "y", weights=other), lambda: XtX.design_statistic(D, "sum", by=other)):
         with pytest.raises(ValueError, match="another remote design"):
             call()
     with pytest.raises(ValueError, match="one column"):
-        D.crossprod(D @ np.ones((D.p, 2)))
+        D.crossprod(weights=D @ np.ones((D.p, 2)))
     with pytest.raises(TypeError):
-        D.crossprod(np.ones(D.n))
+        D.crossprod(weights=np.ones(D.n))
