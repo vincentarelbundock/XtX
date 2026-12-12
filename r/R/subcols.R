@@ -89,8 +89,8 @@ xtx_sub_bad <- function(x, quad = FALSE) {
     cand <- if (length(other)) which(!finite_rows(P)) else integer()
     rows <- if (quad) cand else {
         hit <- logical(length(cand))
-        xtx_sub_blocks(x, cand, function(r, Xc) {
-            hit[match(r, cand)] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
+        xtx_sub_blocks(x, cand, function(r, Xc, pos) {
+            hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
         })
         cand[hit]
     }
@@ -98,14 +98,15 @@ xtx_sub_bad <- function(x, quad = FALSE) {
     rows
 }
 
-## f(r, Xc) for the rows `rows` of the parent of x, Xc their dense rows (all
-## the parent's columns), about 2 MiB at a time.
+## f(r, Xc, pos) for the rows `rows` of the parent of x, about 2 MiB at a
+## time: r = rows[pos], Xc their dense rows (all the parent's columns).
 xtx_sub_blocks <- function(x, rows, f) {
     P <- xtx_sub_of(x)
     step <- max(1L, 262144L %/% max(1L, ncol(P)))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
-        r <- rows[k:min(length(rows), k + step - 1L)]
-        f(r, unname(as.matrix(P[r, ])))
+        pos <- k:min(length(rows), k + step - 1L)
+        r <- rows[pos]
+        f(r, unname(as.matrix(P[r, ])), pos)
     }
 }
 
@@ -113,22 +114,36 @@ xtx_sub_blocks <- function(x, rows, f) {
 ## product of the parent sums its coefficients first: only when that cannot
 ## overflow or change a NaN (coefficients within [1e-100, 1e100], the
 ## parent's entries within the bounds of the structured kernels or, dense,
-## within [1e-100, 1e100], with safe scales).
-xtx_sub_dense_only <- function(x, operand) {
+## within [1e-100, 1e100], with safe scales). The scaled entries are then
+## within 1e+-150 and x b within 1e+-250; the quadratic diagonal (`quad`)
+## squares them, so it also needs s^2 |V| within [1e-100, 1e100], for x s V
+## s x within 1e+-300.
+xtx_sub_dense_only <- function(x, operand, quad = FALSE) {
     if (!anyDuplicated(xtx_sub_cols(x))) return(FALSE)
-    !(xtx_in_range(operand, 1e-100, 1e100) && xtx_sub_bounded(x))
+    if (!(xtx_in_range(operand, 1e-100, 1e100) && xtx_sub_bounded(x))) return(TRUE)
+    if (!quad) return(FALSE)
+    a <- abs(operand[operand != 0])
+    if (!length(a)) return(FALSE)
+    s <- xtx_sub_bounded(x, scales = TRUE)
+    !(s[2L]^2 * max(a) <= 1e100 && s[1L]^2 * min(a) >= 1e-100)
 }
 
-xtx_sub_bounded <- function(x) {
+## Are the parent's entries and scales within range (above)? With `scales`,
+## the range of the non-zero magnitudes of its row scales (1 for none).
+xtx_sub_bounded <- function(x, scales = FALSE) {
     env <- .subset2(x, "sub_env")
-    if (!is.null(env$bounded)) return(env$bounded)
-    ok <- all(vapply(xtx_terms(xtx_sub_of(x)), function(t) {
-        d <- t$design
-        xtx_safe_scale(t$scale) &&
-            (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_in_range(d$dense, 1e-100, 1e100)))
-    }, logical(1)))
-    env$bounded <- ok
-    ok
+    if (is.null(env$bounded)) {
+        terms <- xtx_terms(xtx_sub_of(x))
+        env$bounded <- all(vapply(terms, function(t) {
+            d <- t$design
+            xtx_safe_scale(t$scale) &&
+                (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_in_range(d$dense, 1e-100, 1e100)))
+        }, logical(1)))
+        a <- unlist(lapply(terms, function(t) if (is.null(t$scale)) 1 else abs(t$scale)))
+        a <- a[a != 0]
+        env$scales <- if (length(a)) range(a) else c(1, 1)
+    }
+    if (scales) env$scales else env$bounded
 }
 
 ## x %*% B for a subset x: the product of the parent with the coefficients
@@ -146,13 +161,13 @@ xtx_sub_mult <- function(x, B) {
         beta <- Bm
         checkmate::assert_matrix(beta, mode = "numeric", any.missing = FALSE)
         checkmate::assert_true(all(is.finite(beta)))
-        out <- matrix(0, nrow(P), ncol(Bm), dimnames = list(NULL, colnames(Bm)))
+        out <- matrix(0, nrow(P), ncol(Bm))  # (unnamed, as the product of the parent)
         rows <- seq_len(nrow(P))
     } else {
         out <- P %*% xtx_sub_pad(x, Bm)
         rows <- xtx_sub_bad(x)
     }
-    xtx_sub_blocks(x, rows, function(r, Xc) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm)
+    xtx_sub_blocks(x, rows, function(r, Xc, pos) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm)
     out
 }
 
@@ -160,14 +175,14 @@ xtx_sub_mult <- function(x, B) {
 xtx_sub_quad <- function(x, V) {
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
-    if (xtx_sub_dense_only(x, V)) {
+    if (xtx_sub_dense_only(x, V, quad = TRUE)) {
         q <- numeric(nrow(P))
         rows <- seq_len(nrow(P))
     } else {
         q <- quadratic_diagonal(P, xtx_sub_pad2(x, V))
         rows <- xtx_sub_bad(x, quad = TRUE)
     }
-    xtx_sub_blocks(x, rows, function(r, Xc) {
+    xtx_sub_blocks(x, rows, function(r, Xc, pos) {
         X <- Xc[, cols, drop = FALSE]
         q[r] <<- rowSums((X %*% V) * X)
     })

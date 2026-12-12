@@ -606,6 +606,18 @@ def test_repeated_columns_nonfinite_and_large():
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_repeated_columns_scaled_quadratic_overflow():
+    # entries and scales each within range, their product squared beyond it: x s V s x overflows in the
+    # dense matrix (Inf - Inf) where summing V first would give 0
+    D = XtX.design_matrix(np.array([[1e90], [1.0]]))
+    s = np.array([1e40, 1.0])
+    V = np.diag([1e80, -1e80])
+    for E in (s * D, s * D - D, s * (D - 0.5 * D)):
+        X = np.asarray(E)[:, [0, 0]]
+        same(XtX.quadratic_diagonal(E[:, [0, 0]], V), np.sum((X @ V) * X, axis=1))
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_columns_nonfinite_rows_no_copy_of_selection():
     # every row corrected, a wide selection: products per block, nothing of the subset's size kept
     n, P = 50_000, 100

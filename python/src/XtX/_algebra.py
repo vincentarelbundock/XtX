@@ -79,6 +79,23 @@ def _bounded(x: Any) -> bool:
     return ok
 
 
+def _scale_range(x: Any) -> tuple:
+    """The smallest and largest non-zero magnitudes of the row scales of a design or a combination (the
+    outer scale times each operand's), 1 for none."""
+    def rng(s):
+        a = np.abs(np.asarray(s, dtype=np.float64))
+        a = a[a != 0]
+        return (a.min(), a.max()) if a.size else (1.0, 1.0)
+    if isinstance(x, DesignCombination):
+        lo, hi = np.inf, 0.0
+        o = (1.0, 1.0) if x._outer is None else rng(x._outer)
+        for _, sc in x._parts:
+            r = (1.0, 1.0) if sc is None else rng(sc)
+            lo, hi = min(lo, r[0] * o[0]), max(hi, r[1] * o[1])
+        return lo, hi
+    return (1.0, 1.0) if x._scale is None else rng(x._scale)
+
+
 def _parts(x: Any) -> list:
     """A design or a combination as a list of (unscaled design, row scale or None)."""
     if isinstance(x, DesignCombination):
@@ -708,11 +725,21 @@ class DesignColumns(_Algebra):
             self._bad_rows[quad] = out
         return out
 
-    def _dense_only(self, operand: np.ndarray) -> bool:
+    def _dense_only(self, operand: np.ndarray, quad: bool = False) -> bool:
         """Must every row be computed from its dense row? With a repeated column, the parent's product sums
-        its coefficients first: only when that cannot overflow or change a NaN."""
-        return len(np.unique(self._cols)) < self.p and not (
-            _core.in_range(operand, 1e-100, 1e100) and _bounded(self._parent))
+        its coefficients first: only when that cannot overflow or change a NaN. Within :func:`_bounded`, the
+        scaled entries are within 1e+-150 (1e+-200 with the outer scale of a combination) and x b within
+        1e+-300; the quadratic diagonal (``quad``) squares them, so it also needs s^2 |V| within
+        [1e-100, 1e100], for x s V s x within 1e+-300."""
+        if len(np.unique(self._cols)) == self.p:
+            return False
+        if not (_core.in_range(operand, 1e-100, 1e100) and _bounded(self._parent)):
+            return True
+        a = np.abs(operand[operand != 0])
+        if not quad or a.size == 0:
+            return False
+        lo, hi = _scale_range(self._parent)
+        return not (hi * hi * a.max() <= 1e100 and lo * lo * a.min() >= 1e-100)
 
     def _pad(self, b: np.ndarray) -> np.ndarray:
         out = np.zeros((self._parent.p, b.shape[1]))
@@ -758,7 +785,7 @@ class DesignColumns(_Algebra):
         from ._design import quadratic_diagonal
 
         cols, P = self._cols, self._parent.p
-        if self._dense_only(V):
+        if self._dense_only(V, quad=True):
             out, rows = np.empty(self.n), np.arange(self.n)
         else:
             Vp = np.zeros((P, P))
