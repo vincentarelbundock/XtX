@@ -5,8 +5,7 @@
 #
 # test: Linux, macOS and Windows x the supported Pythons, with the optional
 #   backends (polars, pyarrow, duckdb) and the latest formulaic.
-# deps: on Linux, the oldest supported formulaic (pinned exactly, without
-#   narwhals), the latest formulaic without the optional backends (their
+# deps: on Linux, pyproject's dependency floors (pinned exactly), the latest formulaic without the optional backends (their
 #   tests skip), and a build without OpenMP (-Dopenmp=disabled).
 name: Python
 
@@ -72,16 +71,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # pyproject's floor, formulaic>=1.1. formulaic 1.1.0 to 1.2.0 fail
-          # on pandas 3 (string columns) and XtX calls lapack.dtrcon, which
-          # scipy has from 1.15 only: pinned until pyproject's floors move.
-          - name: formulaic floor
+          # pyproject's floors, exactly (formulaic 1.1.0-1.2.0 fail on pandas 3;
+          # lapack.dtrcon needs scipy 1.15; numpy 1.x was not supported)
+          - name: dependency floors
             python: "3.10"
-            install: '"formulaic==1.1.0" "pandas<3" "scipy>=1.15"'
+            install: '"numpy==2.0.*" "scipy==1.15.*" "pandas==2.2.2" "formulaic==1.2.1"'
             build: ""
           - name: no optional backends
             python: "3.14"
-            install: '"formulaic>=1.1,<2"'
+            install: '"formulaic>=1.2.1,<2"'
             build: ""
           - name: no OpenMP
             python: "3.13"
@@ -110,8 +108,11 @@ jobs:
           have = {m: importlib.util.find_spec(m) is not None for m in ("narwhals", "polars", "pyarrow", "duckdb")}
           print("formulaic", formulaic.__version__, have)
           name = "${{ matrix.name }}"
-          if name == "formulaic floor":
-              assert formulaic.__version__ == "1.1.0" and not have["narwhals"], "not formulaic 1.1.0 alone"
+          if name == "dependency floors":
+              import numpy, scipy, pandas
+              assert formulaic.__version__ == "1.2.1", formulaic.__version__
+              assert numpy.__version__.startswith("2.0.") and scipy.__version__.startswith("1.15."), (numpy.__version__, scipy.__version__)
+              assert pandas.__version__ == "2.2.2", pandas.__version__
           if name != "no OpenMP":
               assert not (have["polars"] or have["pyarrow"] or have["duckdb"]), "an optional backend is installed"
           EOF

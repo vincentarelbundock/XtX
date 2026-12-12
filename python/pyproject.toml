@@ -10,7 +10,7 @@ readme = "README.md"
 license = "GPL-2.0-or-later"
 authors = [{ name = "Vincent Arel-Bundock" }]
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.25", "scipy>=1.11", "pandas>=2.0", "formulaic>=1.1,<2"]
+dependencies = ["numpy>=2.0", "scipy>=1.15", "pandas>=2.2.2", "formulaic>=1.2.1,<2"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: C",
