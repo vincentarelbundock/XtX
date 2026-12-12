@@ -45,14 +45,24 @@ def _terms(D: Design) -> list:
     if t is None:
         X = np.asfortranarray(D._dense, dtype=np.float64)
         t = [(0, D.p, [("n", 0, X)])] if D.p else []
-        D._cache["dense_terms"] = t
+        if not D._shared:  # (storage the caller can change is read again)
+            D._cache["dense_terms"] = t
     return t
+
+
+def _shared_storage(x: Any) -> bool:
+    """Does a design, a combination or a subset read dense storage that the caller can change?"""
+    if isinstance(x, DesignColumns):
+        return _shared_storage(x._parent)
+    if isinstance(x, DesignCombination):
+        return any(_shared_storage(d) for d, _ in x._parts)
+    return x._dense is not None and x._shared
 
 
 def _parts(x: Any) -> list:
     """A design or a combination as a list of (unscaled design, row scale or None)."""
     if isinstance(x, DesignCombination):
-        return list(x._parts)
+        return list(x._distributed()._parts)
     from ._remote import RemoteDesign
 
     if isinstance(x, RemoteDesign):
@@ -384,6 +394,13 @@ class DesignCombination(_Algebra):
     ``n`` and their column names only. A combination has at most two
     designs, as in R.
 
+    A scale of a whole combination, ``s * (D1 - D0)`` (or ``-J``, ``J / k``),
+    multiplies its rows after they are formed, so that the difference stays
+    that of the operands; scales outside about ``1e-100`` to ``1e100``, or not
+    finite, are moved into the operands (``s * D1 - s * D0``), as for the row
+    scale of a :class:`Design`. Operands scaled separately,
+    ``s1 * D1 - s0 * D0``, are scaled before their rows are added.
+
     Supported: ``J @ B``, ``A @ J``, ``J.T @ Y``, ``J.crossprod(weights=)``,
     ``J.sum()``, ``J.mean()``, ``np.asarray(J)``, rows ``J[i]``, columns
     ``J[:, j]`` (a :class:`DesignColumns`), ``s * J``, ``-J``,
@@ -418,10 +435,13 @@ class DesignCombination(_Algebra):
     array([1., 2., 1., 2.])
     """
 
-    def __init__(self, parts: list):
+    def __init__(self, parts: list, outer: np.ndarray | None = None):
         (d1, s1), (d2, s2) = parts
         self._parts = ((d1, None if s1 is None else np.ascontiguousarray(s1, dtype=np.float64)),
                        (d2, None if s2 is None else np.ascontiguousarray(s2, dtype=np.float64)))
+        # a scale of the whole combination (s * (D1 - D0)), applied to the joint row after it is formed, so
+        # that the difference is that of the operands; None for 1
+        self._outer = None if outer is None else np.ascontiguousarray(outer, dtype=np.float64)
         self.n, self.p = d1.n, d1.p
         self.columns = list(d1.columns)
         self.index = d1.index
@@ -439,8 +459,25 @@ class DesignCombination(_Algebra):
             expr = "D1 + D2"
         else:
             expr = "s1 * D1 + s2 * D2"
+        if self._outer is not None:
+            expr = f"s * ({expr})"
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
         return f"<XtX.DesignCombination: {self.n} x {self.p} ({expr}): {cols}>"
+
+    def _distributed(self) -> "DesignCombination":
+        """The same rows with the outer scale moved into the operands' scales (s s1 x1 + s s2 x2): for scales
+        outside the range where applying them after the joint row is safe (the dense semantics of their
+        non-finite values and no overflow of the unscaled products), at the cost of the exactness of the
+        difference."""
+        o = self._outer
+        if o is None:
+            return self
+        return DesignCombination([(d, o if sc is None else sc * o) for d, sc in self._parts])
+
+    def _fold(self, operand: Any = None, weights: Any = None) -> bool:
+        """Can the outer scale be applied to a product of the joint rows? (The rule of a scaled Design.)"""
+        return (_core.safe_scale(self._outer) and (weights is None or _core.safe_scale(weights))
+                and (operand is None or _core.in_range(operand, 1e-100, 1e100)))
 
     def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
         (d1, s1), (d2, s2) = self._parts
@@ -449,46 +486,78 @@ class DesignCombination(_Algebra):
     def __matmul__(self, B: Any) -> np.ndarray:
         """J B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = self._coef(B)
-        out = np.zeros((self.n, b.shape[1])) if self.p == 0 else self._call(_MULT, b)
+        if self.p == 0:
+            out = np.zeros((self.n, b.shape[1]))
+        elif self._outer is None:
+            out = self._call(_MULT, b)
+        elif self._fold(b):
+            out = self._outer[:, None] * self._call(_MULT, b)
+        else:
+            out = self._distributed()._call(_MULT, b)
         return out[:, 0] if vec else out
 
     def _tmatmul(self, Y: Any) -> np.ndarray:
         if isinstance(Y, (Design, _Algebra)):
             Y = np.asarray(Y)
         y, vec = _as_float_matrix(Y, self.n, "Y")
-        out = self._call(_CROSSPROD, y)
+        if self._outer is None:
+            out = self._call(_CROSSPROD, y)
+        elif self._fold(y):
+            out = self._call(_CROSSPROD, np.asfortranarray(self._outer[:, None] * y))
+        else:
+            out = self._distributed()._call(_CROSSPROD, y)
         return out[:, 0] if vec else out
 
     def crossprod(self, *, weights: Any = None) -> np.ndarray:
         """J'J, or J' diag(weights) J with ``weights`` (one per row): p x p,
         the cross products of the two designs included."""
         w = _as_weights(weights, self.n)
-        return self._call(_GRAM, w)
+        if self._outer is None:
+            return self._call(_GRAM, w)
+        if self._fold(weights=w):
+            return self._call(_GRAM, self._outer**2 * (1.0 if w is None else w))
+        return self._distributed()._call(_GRAM, w)
 
     def to_numpy(self) -> np.ndarray:
-        """The dense matrix (n x p, float64): ``s1[:, None] * X1 + s2[:, None] * X2``."""
+        """The dense matrix (n x p, float64): ``s1[:, None] * X1 + s2[:, None] * X2``
+        (times ``s[:, None]`` for ``s * (D1 - D0)``)."""
         if self.p == 0 or self.n == 0:
             return np.zeros((self.n, self.p))
-        return self._call(_DENSE)
+        out = self._call(_DENSE)
+        if self._outer is not None:
+            out *= self._outer[:, None]
+        return out
 
     def _quad(self, V: np.ndarray) -> np.ndarray:
         if self.p == 0:
             return np.zeros(self.n)
-        return self._call(_QUAD, np.asfortranarray(V))
+        V = np.asfortranarray(V)
+        if self._outer is None:
+            return self._call(_QUAD, V)
+        if self._fold(V):
+            return self._outer**2 * self._call(_QUAD, V)
+        return self._distributed()._call(_QUAD, V)
 
     def _finite(self) -> np.ndarray:
-        return self._call(_FINITE).astype(bool)
+        return self._distributed()._call(_FINITE).astype(bool)
 
     def _group_sums(self, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
+        x = self
+        if self._outer is not None:
+            if self._fold(weights=wv):
+                wv = self._outer * (1.0 if wv is None else wv)
+            else:
+                x = self._distributed()
         W = np.ones((self.n, 1)) if wv is None else wv.reshape(-1, 1)
-        return self._call(_CROSSPROD, np.asfortranarray(W), np.ascontiguousarray(codes, dtype=np.int32), G).T
+        return x._call(_CROSSPROD, np.asfortranarray(W), np.ascontiguousarray(codes, dtype=np.int32), G).T
 
     def _rows(self, rows: np.ndarray) -> "DesignCombination":
-        return DesignCombination([(d._rows(rows), None if s is None else s[rows]) for d, s in self._parts])
+        return DesignCombination([(d._rows(rows), None if s is None else s[rows]) for d, s in self._parts],
+                                 None if self._outer is None else self._outer[rows])
 
     def _scaled(self, s: Any) -> "DesignCombination":
         a = _scale_vector(s, self.n)
-        return DesignCombination([(d, a if sc is None else sc * a) for d, sc in self._parts])
+        return DesignCombination(list(self._parts), a if self._outer is None else self._outer * a)
 
 
 # ----------------------------------------------------------------------
@@ -555,21 +624,31 @@ class DesignColumns(_Algebra):
         kind = type(self._parent).__name__
         return f"<XtX.DesignColumns: {self.n} x {self.p} (of the {self._parent.p} columns of a {kind}): {cols}>"
 
+    def _blocks(self, rows: np.ndarray):
+        """The dense rows `rows` of the parent, a block of about 2 MiB at a time: (positions, matrix)."""
+        step = max(1, (_BLOCK // 4) // max(1, self._parent.p))
+        for k in range(0, len(rows), step):
+            r = rows[k:k + step]
+            yield r, np.asarray(self._parent[r])
+
     def _bad(self) -> tuple:
         """The rows where a column of the parent that is not selected is not finite, and their dense selected
-        columns (found once)."""
-        if self._bad_rows is None:
-            P = self._parent
-            other = np.setdiff1d(np.arange(P.p), self._cols)
-            rows, X = np.zeros(0, dtype=np.intp), np.zeros((0, self.p))
-            if other.size and self.n:
-                cand = np.flatnonzero(~_rows_finite(P))
-                if cand.size:
-                    Xc = np.asarray(P[cand])
-                    hit = ~np.isfinite(Xc[:, other]).all(axis=1)
-                    rows, X = cand[hit], Xc[hit][:, self._cols]
-            self._bad_rows = (rows, X)
-        return self._bad_rows
+        columns: found once, unless the parent reads storage the caller can change."""
+        if self._bad_rows is not None:
+            return self._bad_rows
+        P = self._parent
+        other = np.setdiff1d(np.arange(P.p), self._cols)
+        rows, X = [np.zeros(0, dtype=np.intp)], [np.zeros((0, self.p))]
+        if other.size and self.n:
+            cand = np.flatnonzero(~_rows_finite(P))
+            for r, Xc in self._blocks(cand):
+                hit = ~np.isfinite(Xc)[:, other].all(axis=1)
+                rows.append(r[hit])
+                X.append(Xc[hit][:, self._cols])
+        out = (np.concatenate(rows), np.concatenate(X))
+        if not _shared_storage(P):
+            self._bad_rows = out
+        return out
 
     def _pad(self, b: np.ndarray) -> np.ndarray:
         out = np.zeros((self._parent.p, b.shape[1]))
@@ -623,9 +702,8 @@ class DesignColumns(_Algebra):
 
     def _finite(self) -> np.ndarray:
         fin = _rows_finite(self._parent)
-        cand = np.flatnonzero(~fin)
-        if cand.size:
-            fin[cand] = np.isfinite(np.asarray(self._parent[cand])[:, self._cols]).all(axis=1)
+        for r, Xc in self._blocks(np.flatnonzero(~fin)):
+            fin[r] = np.isfinite(Xc[:, self._cols]).all(axis=1)
         return fin
 
     def _group_sums(self, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:

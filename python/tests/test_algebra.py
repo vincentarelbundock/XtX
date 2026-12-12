@@ -455,3 +455,81 @@ def test_memory_no_dense_matrix():
         assert tracemalloc.get_traced_memory()[1] - base >= dense
     finally:
         tracemalloc.stop()
+
+
+# ----------------------------------------------------------------------
+# Review 1318
+# ----------------------------------------------------------------------
+
+
+def test_outer_scale_after_the_difference():
+    # 3 * (D1 - D0) scales the joint row: 3 * ((2^52 + 1) - 2^52) = 3, where
+    # 3 * (2^52 + 1) - 3 * 2^52 rounds to 4
+    big = 2.0**52
+    A = np.array([[big + 1, 1.0], [big, 2.0], [1.0, 3.0]])
+    B = np.array([[big, 1.0], [big, 1.0], [0.5, 1.0]])
+    J0 = XtX.design_matrix(A.copy()) - XtX.design_matrix(B.copy())
+    s = np.array([3.0, -3.0, 0.5])
+    X = s[:, None] * (A - B)
+    assert X[0, 0] == 3.0
+    for J in (3 * J0 * np.array([1.0, -1.0, 1 / 6]), J0 * s, s * J0, J0 / (1 / s)):
+        same(np.asarray(J), X)
+        same(J @ np.array([1.0, 0.0]), X[:, 0])
+        same(J.T @ np.array([1.0, 0.0, 0.0]), X[0])
+        same(J.sum(), X.sum(0))
+        same(J.crossprod(), X.T @ X)
+        same(J.crossprod(weights=np.array([2.0, 1.0, 1.0])), X.T @ (np.array([2.0, 1.0, 1.0])[:, None] * X))
+        same(XtX.quadratic_diagonal(J, np.eye(2)), np.sum(X * X, axis=1))
+        same(XtX.design_statistic(J, by=[0, 0, 1]).to_numpy(), np.vstack([X[:2].sum(0), X[2:]]))
+        same(np.asarray(J[[0, 0]]), X[[0, 0]])
+        same(J[:, [0]] @ np.array([1.0]), X[:, 0])
+    # scales out of the safe range go into the operands, as before
+    t = np.array([1e200, 1.0, np.inf])
+    with np.errstate(all="ignore"):
+        Jt = t * J0
+        ref = t[:, None] * A - t[:, None] * B
+    same(Jt @ np.array([0.0, 1.0]), ref[:, 1])
+    # separately scaled operands are scaled before the difference
+    K = 3 * XtX.design_matrix(A.copy()) - 3 * XtX.design_matrix(B.copy())
+    assert np.asarray(K)[0, 0] == 4.0
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_columns_follow_shared_storage():
+    # a design made from the caller's array reads it: the rows corrected for a
+    # non-finite column left out are found again after the array changes
+    X = np.asfortranarray(np.array([[1.0, np.inf], [2.0, 3.0], [4.0, 5.0]]))
+    D = XtX.design_matrix(X)
+    assert D._shared
+    S = D[:, [0]]
+    same(S @ np.array([1.0]), [1.0, 2.0, 4.0])
+    X[0, 0] = 7.0
+    X[1, 1] = np.inf
+    same(S @ np.array([1.0]), [7.0, 2.0, 4.0])
+    same(XtX.quadratic_diagonal(S, np.eye(1)), [49.0, 4.0, 16.0])
+    J = XtX.design_matrix(X) - XtX.design_matrix(np.zeros((3, 2)))
+    SJ = J[:, [0]]
+    same(SJ @ np.array([1.0]), [7.0, 2.0, 4.0])
+    X[2, 0] = -1.0
+    same(SJ @ np.array([1.0]), [7.0, 2.0, -1.0])
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_columns_nonfinite_rows_in_blocks():
+    # every row has a non-finite column left out: the dense rows are read a
+    # block at a time, not all at once
+    n, P = 100_000, 100
+    X = np.full((n, P), np.inf, order="F")
+    X[:, 0] = np.arange(n, dtype=float)
+    D = XtX.design_matrix(X)
+    S = D[:, [0]]
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        out = S @ np.array([2.0])
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    same(out, 2.0 * np.arange(n))
+    assert peak < n * P * 8 / 8
+    assert XtX.design_finite(S)
