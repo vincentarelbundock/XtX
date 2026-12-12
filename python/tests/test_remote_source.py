@@ -303,3 +303,16 @@ def test_design_moments_empty_table_sums_are_zero():
     m = XtX.design_moments(Rs[0], "y", weights="w")
     assert m["n"] == 1.0 and np.isnan(m["xty"][0]) and np.isnan(m["yty"])
     c.close()
+
+
+def test_design_moments_infinite_weight_on_underflowing_product():
+    # x x = 0 (underflow) with w = Inf: weight first, (w x) x = Inf, as in memory (not 0 * Inf = NaN)
+    c = duckdb.connect()
+    d = pd.DataFrame({"x": [1e-200], "w": [np.inf], "y": [1e-200]})
+    c.register("df", d)
+    got = XtX.design_moments(XtX.design_matrix("y ~ 0 + x", c, table="df"), "y", weights="w")
+    want = XtX.design_moments(XtX.design_matrix("y ~ 0 + x", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
+    for k in ("xtx", "xty", "yty"):
+        assert np.array_equal(np.asarray(got[k]), np.asarray(want[k])), k
+    assert got["xtx"][0, 0] == np.inf
+    c.close()

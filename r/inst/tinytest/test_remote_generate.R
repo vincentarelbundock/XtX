@@ -24,17 +24,17 @@ expect_identical(XtX:::xtx_sql_prod(c("__xtx_v3_1", "__xtx_v21", "__xtx_v2_1", "
 expect_identical(XtX:::xtx_sql_prod(character()), "CAST(1 AS DOUBLE)")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_w"), "__xtx_w")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_wy", "y"), "y * __xtx_wy")
-## weighted, two factors or more: a b w, unless a b overflows or underflows on finite nonzero factors (and a
-## finite weight): then 0 for a zero weight, otherwise w a b in range, each scaled by a power of 2 near 1
-## (as in memory)
+## weighted, two factors or more: a b w, unless a b overflows or underflows on finite nonzero factors: then 0
+## for a zero weight, (w a) b for one that is not finite, otherwise w a b in range, each scaled by a power of 2
+## near 1 (as in memory)
 h <- function(v) sprintf("round(log2(abs(%s)) / 2)", v)
 sc <- function(v) sprintf("(%s * pow(2, -%s) * pow(2, -%s))", v, h(v), h(v))
 H <- paste(h("__xtx_w"), "+", h("b"), "+", h("a"))
 expect_identical(XtX:::xtx_sql_prod("b", "__xtx_w", "a"), paste(
     "CASE WHEN isfinite(b * a) AND abs(b * a) >= CAST('2.2250738585072014e-308' AS DOUBLE) THEN b * a * __xtx_w",
-    "WHEN NOT (isfinite(b) AND isfinite(a) AND isfinite(__xtx_w)) THEN b * a * __xtx_w",
+    "WHEN NOT (isfinite(b) AND isfinite(a)) THEN b * a * __xtx_w",
     "WHEN b = 0 OR a = 0 THEN b * a * __xtx_w WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
-    "ELSE", sc("__xtx_w"), "*", sc("b"), "*", sc("a"), sprintf("* pow(2, %s) * pow(2, %s) END", H, H)))
+    "WHEN NOT isfinite(__xtx_w) THEN (__xtx_w * b) * a ELSE", sc("__xtx_w"), "*", sc("b"), "*", sc("a"), sprintf("* pow(2, %s) * pow(2, %s) END", H, H)))
 ## a column of the design that is a product (the first n1 columns, then the others): where it is not finite,
 ## the product of the columns and the weight, as in memory (0 * Inf is NaN for a zero weight)
 expect_true(startsWith(XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L),

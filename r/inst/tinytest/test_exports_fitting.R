@@ -262,6 +262,15 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     me <- design_moments(Re, design_column(Re, "z"), design_column(Re, "w"))
     expect_identical(as.vector(me$xty), 2^-20)
     expect_identical(as.vector(me$xty), as.vector(design_moments(design_matrix(z ~ 0 + x, de), de$z, de$w)$xty))
+    ## an infinite weight on a product that underflows (x x = 0): weight
+    ## first, (w x) x = Inf, as in memory (not 0 * Inf)
+    dn <- data.frame(x = 1e-200, w = Inf, y = 1e-200)
+    DBI::dbWriteTable(con, "dn", dn)
+    Rn <- design_matrix(y ~ 0 + x, con, table = "dn")
+    mn <- design_moments(Rn, design_column(Rn, "y"), design_column(Rn, "w"))
+    mm <- design_moments(design_matrix(y ~ 0 + x, dn), dn$y, dn$w)
+    for (k in c("xtx", "xty", "yty")) expect_identical(as.vector(mn[[k]]), as.vector(mm[[k]]), info = k)
+    expect_identical(as.vector(mn$xtx), Inf)
     ## a zero weight on an interaction column that overflows (x u = Inf): NaN,
     ## as in memory, not 0 (the factors are finite)
     di <- data.frame(x = 1e200, u = 1e200, w = 0, y = 1)

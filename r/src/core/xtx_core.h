@@ -755,7 +755,8 @@ char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, i
 /* The same with the weights in column w (NULL: none), as the sums of the
    moments: with two factors or more, where their product overflows or
    underflows and they are finite and nonzero, a zero weight adds nothing
-   and another weight their product in range (exponents scaled); f1 f2 ... w
+   a weight that is not finite (w f1) f2 ..., and another
+   weight their product in range (exponents scaled); f1 f2 ... w
    otherwise (see xtx_core_moments()).  The first nM1 columns M are the
    factors of one column of the design, the others those of another: where
    such a column (of two factors or more) is not finite, the product of the

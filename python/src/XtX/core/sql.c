@@ -859,8 +859,8 @@ static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
 /* As the core's moments (xtx_core_moments()), over columns of the design: the first nM1 columns M are the numeric
    factors of one, the others those of another, each y one.  Where a column that is a product of two factors or more
    is not finite, its value as in memory: c1 c2 ... w (0 * Inf is NaN).  Otherwise f1 f2 ... w where the factors'
-   product is normal, a factor or w is not finite, or a factor is 0; else (the product overflows or underflows) 0 for
-   a zero weight, and for another the product in range: each of w, f1, f2, ... is v = m 4^h with h = round(log2|v| /
+   product is normal, a factor is not finite, or a factor is 0; else (the product overflows or underflows) 0 for
+   a zero weight, (w f1) f2 ... for one that is not finite, and for another the product in range: each of w, f1, f2, ... is v = m 4^h with h = round(log2|v| /
    2) and m = v 2^-h 2^-h (exact, near 1); the m are multiplied in that order, then scaled by 2^H 2^H, H the sum of
    the h (one rounding: the result of (w f1) f2 ... where that stays in range). */
 char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *const *y, const char *w)
@@ -913,13 +913,18 @@ char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *c
 	if (j == i) sb_printf(&b, "%sisfinite(%s)", i ? " AND " : "", f[i]);
     }
     /* (an exact zero factor: the product is 0, not an underflow) */
-    sb_printf(&b, " AND isfinite(%s)) THEN %s * %s WHEN ", w, p, w);
+    sb_printf(&b, ") THEN %s * %s WHEN ", p, w);
     for (i = 0; i < nf; i++) {
 	int j;
 	for (j = 0; j < i && strcmp(f[j], f[i]); j++) ;
 	if (j == i) sb_printf(&b, "%s%s = 0", i ? " OR " : "", f[i]);
     }
-    sb_printf(&b, " THEN %s * %s WHEN %s = 0 THEN CAST(0 AS DOUBLE) ELSE ", p, w, w);
+    sb_printf(&b, " THEN %s * %s WHEN %s = 0 THEN CAST(0 AS DOUBLE) WHEN NOT isfinite(%s) THEN ", p, w, w, w);
+    /* (a weight that is not finite first, as in memory: (w f1) f2 ...) */
+    for (i = 1; i < nf; i++) sb_puts(&b, "(");
+    sb_printf(&b, "%s * %s", w, f[0]);
+    for (i = 1; i < nf; i++) sb_printf(&b, ") * %s", f[i]);
+    sb_puts(&b, " ELSE ");
 #define HALF(v) "round(log2(abs(" v ")) / 2)"
 #define SCALED(v) sb_printf(&b, "(%s * pow(2, -" HALF("%s") ") * pow(2, -" HALF("%s") "))", v, v, v)
     SCALED(w);
