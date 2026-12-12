@@ -604,12 +604,17 @@ variable of the model frame or not: in
 the new values with the parameters of the training data (the \code{predvars}
 of \code{terms(D)}: the knots of the spline, the coefficients of
 \code{\link[stats:poly]{stats::poly()}}; and the levels of a factor such as \code{factor(k)}), so the
-design is that of \code{design_matrix(D, newdata)} on the modified data. A
+design is that of \code{design_matrix(D, newdata)} on the modified data (a
+single value stands for one in every row, so \code{I(cumsum(x))} sums them). A
 variable assigned in the same call keeps its assigned value, even if one
-of its inputs changes too. The other inputs of a variable computed again
-are the variables of the model frame; an input that is not one must be
-assigned as well (\code{w} in \code{I(x * w)}). Interactions follow their
-variables. This is a change: earlier versions did not compute again the
+of its inputs changes too, and even if that value is its old one
+(\code{{ x <- 0; `I(x^2)` <- `I(x^2)` }} keeps \code{I(x^2)}). The other inputs
+of a variable computed again are the variables of the model frame and
+the values in the environment of the formula (a constant such as \code{c0} in
+\code{I(x - c0)}); an input that was a column of the data but is not a
+variable of the model frame must be assigned as well (\code{w} in
+\code{I(x * w)}): a variable whose values in the design those inputs do not
+give is an error. Interactions follow their variables. This is a change: earlier versions did not compute again the
 variables computed from a variable of the model frame, so that
 \code{within(D, x <- 0)} kept \code{I(x^2)} at its old values. The other
 variables are shared, not copied, so designs of the same model at many

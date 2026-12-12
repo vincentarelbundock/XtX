@@ -100,6 +100,27 @@ expect_true(same_new(within(DP[5:10, ], x <- 2), transform(dp, x = 2)[5:10, ]))
 D3 <- design_matrix(~ x + I(x * w), data.frame(x = 1:3, w = 4:6))
 expect_error(within(D3, x <- 0), "cannot be computed again")
 expect_equal(unname(as.matrix(within(D3, { x <- 0; w <- 1 }))[, 3]), c(0, 0, 0))
+## ... even when a variable of that name is in the environment of the formula
+w <- 100
+D3 <- design_matrix(~ x + I(x * w), data.frame(x = 1:3, w = 4:6))
+expect_error(within(D3, x <- 0), "cannot be computed again")
+rm(w)
+## a constant of that environment is an input
+c0 <- 1.5
+D4 <- design_matrix(~ x + I(x - c0), data.frame(x = 1:3))
+expect_equal(unname(as.matrix(within(D4, x <- 0))[, 3]), rep(-1.5, 3))
+rm(c0)
+## a single value stands for one in every row, of a subset too
+D5 <- design_matrix(~ x + I(cumsum(x)), data.frame(x = c(1, 5, 7, 2)))
+expect_equal(unname(as.matrix(within(D5, x <- 2))[, 3]), c(2, 4, 6, 8))
+expect_equal(unname(as.matrix(within(D5[2:3, ], x <- 2))[, 3]), c(2, 4))
+## a variable assigned its own value keeps it
+expect_equal(unname(as.matrix(within(D2, { x <- 2; `I(x^2)` <- `I(x^2)` }))[, 3]), c(1, 4, 9))
+expect_equal(XtX:::xtx_assigned_names(quote({ x[, 1] <- 0; assign("w", 3); "q" = 1 })), c("x", "w", "q"))
+expect_null(XtX:::xtx_assigned_names(quote(x <- sapply(1:3, function(i) i))))
+## an unseen level is an error, beside a missing value
+D6 <- design_matrix(~ factor(k), data.frame(k = c(1, 2, 3, 1)))
+expect_error(within(D6, k <- c(1, 9, NA, 2)), "not a level")
 
 ## ---- groupings as indicator matrices ----
 g <- design_groups(D, d["firm"])

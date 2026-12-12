@@ -131,11 +131,17 @@ within.xtx_matrix <- function(data, expr, ...) {
              call. = FALSE)
     env <- parent.frame()
     vars <- x$vars
+    e <- substitute(expr)
     ev <- list2env(as.list(vars), parent = env)
-    eval(substitute(expr), ev)
+    eval(e, ev)
     now <- as.list(ev, all.names = TRUE)
     changed <- names(now)[vapply(names(now), function(nm) !identical(now[[nm]], vars[[nm]]), NA)]
     if (!length(changed)) return(x)
+    ## (the variables assigned keep their values, even if one of their
+    ## inputs changed too: those the expression assigns by name, or, when
+    ## that cannot be told, those whose values changed)
+    assigned <- xtx_assigned_names(e)
+    kept <- intersect(union(changed, assigned), names(vars))
     ## (the terms of the plan have the predvars that fix the parameters of
     ## the transformations to the training data, as design_matrix(x, newdata))
     tt <- tryCatch(xtx_plan_for_design(x)$terms, error = function(err) xtx_design_terms(x))
@@ -143,25 +149,43 @@ within.xtx_matrix <- function(data, expr, ...) {
     pv <- attr(tt, "predvars")
     pv <- if (is.null(pv)) vlist else as.list(pv)[-1L]
     vnames <- vapply(vlist, function(v) paste(deparse(v, width.cutoff = 500L), collapse = " "), "")
+    tenv <- environment(tt) %||% env
     values <- list()
     ## (every name assigned is an input of the variables computed from it,
-    ## a variable of the model frame too: `x` in ~ x + I(x^2))
+    ## a variable of the model frame too: `x` in ~ x + I(x^2); a single
+    ## value (row) is one for every row, as in the data it stands for)
     data <- now[union(changed, intersect(names(now), names(vars)))]
+    for (nm in changed) data[[nm]] <- xtx_within_rows(data[[nm]], x$n)
+    again <- function(nm, msg) {
+        stop(sprintf("`%s` cannot be computed again from the new values (%s): assign it, or all of its inputs.",
+                     nm, msg), call. = FALSE)
+    }
     for (nm in names(vars)) {
-        ## (a variable assigned keeps its value, even if one of its inputs
-        ## changed too)
-        if (nm %in% changed) {
+        if (nm %in% kept) {
             values[[nm]] <- xtx_within_value(vars[[nm]], now[[nm]], nm)
             next
         }
         k <- match(nm, vnames)
-        if (is.na(k) || !length(intersect(all.vars(pv[[k]]), changed))) next
+        if (is.na(k)) next
+        inp <- all.vars(pv[[k]])
+        if (!length(intersect(inp, changed))) next
+        ## (an input that is not a variable of the model frame nor assigned
+        ## is read from the environment of the formula: a constant, such as
+        ## c0 in I(x - c0), or a column of the training data, w in I(x * w),
+        ## that a variable of the same name there would silently replace.
+        ## When the other inputs are variables of the model frame, the term
+        ## must give its stored values from them: the same evaluation of the
+        ## same values, so equal up to rounding, while a stand-in for a column
+        ## differs by far more than the tolerance)
+        free <- setdiff(inp, names(data))
+        if (length(free) && all(intersect(inp, changed) %in% names(vars))) {
+            v0 <- tryCatch(eval(pv[[k]], as.list(vars), tenv), error = function(err) again(nm, conditionMessage(err)))
+            if (!xtx_within_same(vars[[nm]], v0))
+                again(nm, sprintf("%s did not give its values in the design", paste0("`", free, "`", collapse = ", ")))
+        }
         ## (computed again from the new inputs, with the parameters of the
         ## model frame; the other inputs are variables of the model frame)
-        v <- tryCatch(eval(pv[[k]], data, environment(tt) %||% env), error = function(err) {
-            stop(sprintf("`%s` cannot be computed again from the new values (%s): assign it, or all of its inputs.",
-                         nm, conditionMessage(err)), call. = FALSE)
-        })
+        v <- tryCatch(eval(pv[[k]], data, tenv), error = function(err) again(nm, conditionMessage(err)))
         values[[nm]] <- xtx_within_value(vars[[nm]], v, nm)
     }
     unused <- setdiff(changed, c(names(vars), unlist(lapply(pv, all.vars))))
@@ -172,6 +196,74 @@ within.xtx_matrix <- function(data, expr, ...) {
     design_replace(x, values)
 }
 
+## The names an expression of within() assigns in its own environment
+## (`<-`, `=`, `<<-`, assign() of a literal name), or NULL when that cannot
+## be told (a function, eval(), assign() of a computed name, ...).
+xtx_assigned_names <- function(e) {
+    unknown <- c("function", "assign", "delayedAssign", "makeActiveBinding", "eval", "evalq", "local",
+                 "list2env", "sys.function", "do.call", "with", "within", "environment", "parent.frame",
+                 "sys.frame", "rm", "remove", "attach", "source", "Recall", "match.fun", "get", "mget")
+    out <- character()
+    ok <- TRUE
+    target <- function(lhs) {
+        while (is.call(lhs)) lhs <- lhs[[2L]]
+        if (is.symbol(lhs)) as.character(lhs) else if (is.character(lhs) && length(lhs) == 1L) lhs
+    }
+    walk <- function(x) {
+        if (!ok || !is.call(x)) return()
+        f <- x[[1L]]
+        fn <- if (is.symbol(f)) as.character(f) else ""
+        if (!is.symbol(f)) walk(f)
+        if (fn %in% c("<-", "=", "<<-") && length(x) == 3L) {
+            nm <- target(x[[2L]])
+            if (is.null(nm)) {
+                ok <<- FALSE
+                return()
+            }
+            out <<- c(out, nm)
+            lhs <- x[[2L]]
+            while (is.call(lhs)) {
+                for (i in seq_along(lhs)[-c(1L, 2L)]) if (is.call(lhs[[i]])) walk(lhs[[i]])
+                lhs <- lhs[[2L]]
+            }
+            walk(x[[3L]])
+            return()
+        }
+        if (fn == "assign" && length(x) == 3L && is.character(x[[2L]]) && length(x[[2L]]) == 1L &&
+            is.null(names(x))) {
+            out <<- c(out, x[[2L]])
+            walk(x[[3L]])
+            return()
+        }
+        if (fn %in% unknown) {
+            ok <<- FALSE
+            return()
+        }
+        ## (an empty argument, as in x[, 1], is not a call)
+        for (i in seq_along(x)[-1L]) if (is.call(x[[i]])) walk(x[[i]])
+    }
+    walk(e)
+    if (ok) unique(out)
+}
+
+## A value assigned in within(), with one value (row) for each of the n rows
+## of the design when it is a single value (row) for all of them.
+xtx_within_rows <- function(v, n) {
+    if (n <= 1L) return(v)
+    if (is.matrix(v) && nrow(v) == 1L) return(v[rep.int(1L, n), , drop = FALSE])
+    if (is.null(dim(v)) && length(v) == 1L && (is.atomic(v) || is.factor(v))) return(v[rep.int(1L, n)])
+    v
+}
+
+## Does a variable computed again from the values of the model frame give
+## the values it has in the design?
+xtx_within_same <- function(old, new) {
+    if (is.factor(old)) return(identical(as.character(old), as.character(new)))
+    if (!is.numeric(new) && !is.logical(new)) return(FALSE)
+    if (length(new) != length(old)) return(FALSE)
+    isTRUE(all.equal(as.double(old), as.double(new), tolerance = 1e-10))
+}
+
 ## A new value of a variable as design_replace() takes it: a factor gets
 ## the labels of its levels as a factor with the same levels and class.
 xtx_within_value <- function(old, new, nm) {
@@ -180,7 +272,7 @@ xtx_within_value <- function(old, new, nm) {
     relabel <- !is.factor(new) || !identical(levels(new), levels(old)) || !identical(class(new), class(old))
     if (is.factor(old) && relabel && (is.factor(new) || is.character(new) || is.logical(new) || is.numeric(new))) {
         f <- factor(as.character(new), levels = levels(old))
-        if (anyNA(f) && !anyNA(new))
+        if (any(is.na(f) & !is.na(new)))
             stop(sprintf("`%s`: not a level of the factor.", nm), call. = FALSE)
         attributes(f) <- c(attributes(f)[c("levels")], list(class = class(old)))
         if (!is.null(attr(old, "contrasts"))) attr(f, "contrasts") <- attr(old, "contrasts")
