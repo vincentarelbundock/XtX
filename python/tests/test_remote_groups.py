@@ -186,3 +186,40 @@ def test_changed_table(con):
     m = XtX.design_statistic(D, "mean", by=g)
     assert (s.loc[0] == 0).all() and m.loc[0].isna().all()
     assert (g.T @ "y")[0] == 0
+
+
+@pytest.mark.parametrize("compress", [False, True])
+@pytest.mark.parametrize("ty", ["DECIMAL(20,0)", "HUGEINT", "UHUGEINT", "DECIMAL(38,3)", "BIGINT", "UBIGINT"])
+def test_wide_integer_keys_stay_distinct(con, ty, compress):
+    # 2^53 and 2^53 + 1 are one float64: keys of types a frame holds as floats (or not at all) must not merge
+    con.execute(f"""CREATE TABLE d AS SELECT y, w, f, CAST(k AS {ty}) AS k FROM (VALUES
+        (1.0, 1.0, 'a', 9007199254740992), (2.0, 2.0, 'b', 9007199254740993), (4.0, 1.0, 'a', 9007199254740993),
+        (8.0, 3.0, 'b', 3)) t(y, w, f, k)""")
+    D = XtX.design_matrix("y ~ f", con, table="d", compress=compress)
+    g = XtX.design_groups(D, "k")
+    assert g.G == 3 and g.counts.tolist() == [1, 1, 2]
+    assert [int(v) for v in g.levels["k"]] == [3, 2**53, 2**53 + 1]
+    for w in (None, "w"):
+        a = XtX.design_statistic(D, "mean", by=g, weights=w)
+        b = XtX.design_statistic(D, "mean", by="k", weights=w)
+        np.testing.assert_array_equal(a.to_numpy(), b.to_numpy())
+        assert list(a.index) == list(b.index) == list(g.levels["k"])
+    _same(XtX.design_statistic(D, "sum", by="k", weights="w").to_numpy(), [[3.0, 3.0], [1.0, 0.0], [3.0, 2.0]])
+    _same(g.T @ "y", [8.0, 1.0, 6.0])
+    np.testing.assert_array_equal((g.T @ g).toarray(), np.diag([1.0, 1.0, 2.0]))
+
+
+def test_narrow_decimal_keys_unchanged(con):
+    con.execute("CREATE TABLE d AS SELECT y, CAST(k AS DECIMAL(10,2)) AS k FROM (VALUES (1.0, 1.5), (2.0, 2.25)) t(y, k)")
+    D = XtX.design_matrix("y ~ 1", con, table="d")
+    assert XtX.design_statistic(D, "sum", by="k").index.tolist() == [1.5, 2.25]
+    assert XtX.design_groups(D, "k").levels["k"].tolist() == [1.5, 2.25]
+
+
+def test_wide_integer_key_missing(con):
+    con.execute("CREATE TABLE d AS SELECT y, CAST(k AS HUGEINT) AS k FROM (VALUES (1.0, 1), (2.0, NULL)) t(y, k)")
+    D = XtX.design_matrix("y ~ 1", con, table="d")
+    with pytest.raises(ValueError, match="missing values"):
+        XtX.design_groups(D, "k")
+    with pytest.raises(ValueError, match="missing values"):
+        XtX.design_statistic(D, "sum", by="k")
