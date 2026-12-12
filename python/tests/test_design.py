@@ -573,6 +573,20 @@ print(status("VmHWM") - base)
     assert float(out.stdout) < 20, out.stdout
 
 
+def test_many_level_factor_builds_one_contrast_table():
+    # the contrast table of a factor (levels x columns, dense) is built in place: no second copy (xtx#ngmt)
+    import tracemalloc
+
+    L = 2000
+    d = pd.DataFrame({"x": np.arange(2.0 * L), "g": (np.arange(2 * L) % L).astype(str)})
+    tracemalloc.start()
+    D = XtX.design_matrix("x + g", d)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    table = L * (L - 1) * 8
+    assert D.p == L + 1 and peak < 1.5 * table  # was 2.2 tables
+
+
 def test_to_formulaic_default_and_repr(data):
     sub = data.iloc[50:150]
     D = XtX.design_matrix("y ~ g * k + x", sub)

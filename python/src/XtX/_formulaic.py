@@ -213,10 +213,6 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     encoded = _encode_levels(spec, ev, pd.Series(pd.Categorical(levels, categories=levels)), reduced)
     names = list(encoded)
     dtypes = [_dtype(v) for v in encoded.values()]
-    if names:
-        table = np.column_stack([_columns(v) for v in encoded.values()])
-    else:
-        table = np.zeros((len(levels), 0))
     codes = pd.Categorical(np.asarray(data, dtype=object) if not isinstance(data, pd.Series) else data,
                            categories=levels).codes.astype(np.int32) + 1
     unseen = codes == 0
@@ -229,9 +225,13 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
             DataMismatchWarning,
             stacklevel=4,
         )
-        table = np.vstack([table, np.zeros((1, table.shape[1]))])
         codes[unseen] = len(levels) + 1
-    return codes, levels, np.asfortranarray(table, dtype=np.float64), names, dtypes
+    # filled column by column: the table (levels x columns, dense) is the
+    # largest object of a many-level factor; no second copy of it
+    table = np.zeros((len(levels) + bool(unseen.any()), len(names)), dtype=np.float64, order="F")
+    for j, v in enumerate(encoded.values()):
+        table[:len(levels), j] = _columns(v)
+    return codes, levels, table, names, dtypes
 
 
 def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), **spec_overrides: Any):
