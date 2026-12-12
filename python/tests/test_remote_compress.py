@@ -169,3 +169,38 @@ def test_estimate_statements_equal_r(con):
     sample, patterns = _core.sql_estimate(None, "SELECT * FROM d", '"d"', 3000.0, ["cont"], "TRUE", ["cont", "f"], [])
     assert sample == 'SELECT COUNT(*) AS n, approx_count_distinct(s.cont) AS d1 FROM "d" AS s TABLESAMPLE 10000 ROWS WHERE TRUE'
     assert patterns.startswith("SELECT COUNT(*) AS n, approx_count_distinct(hash(")
+
+
+
+@pytest.mark.parametrize("compress", [False, True, "auto"])
+@pytest.mark.parametrize("formula", ["~ x", "~ x + f"])
+def test_grouped_missing_weight_masks_its_group(compress, formula):
+    # (xtx#zjkm: a missing weight, NULL or NaN, makes only the sums and means of its own group missing; the
+    # weights of group b sum to zero, which is not missing)
+    d = pd.DataFrame({"id": np.arange(9), "g": list("cbacbacba"), "x": np.arange(1.0, 10.0), "f": list("uvwuvwuvw"),
+                      "w": [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, -3.0, -2.0]})
+    c = duckdb.connect()
+    c.register("__t", d)
+    L = XtX.design_matrix(formula, d)
+    cases = [("CASE WHEN id = 4 THEN NULL ELSE w END", 1, [4]),                 # group b, a SQL NULL
+             ("CASE WHEN id IN (0, 6) THEN 'NaN'::DOUBLE ELSE w END", 1, [0, 6]),  # group c, two NaN
+             ("CASE WHEN id IN (2, 4) THEN NULL ELSE w END", 1, [2, 4]),         # groups a and b
+             ("w * 2", 2, [])]                                                    # none missing
+    for expr, scale, miss in cases:
+        c.execute(f"CREATE OR REPLACE TABLE d AS SELECT id, g, x, f, {expr} AS w2, w FROM __t ORDER BY x DESC")
+        D = XtX.design_matrix(formula, c, table="d", compress=compress)
+        wv = d["w"].to_numpy() * scale
+        wv[miss] = np.nan
+        bad = set(d["g"][miss])
+        for wsql in (expr, "w2"):  # an expression, a column
+            for stat in ("sum", "mean"):
+                r = XtX.design_statistic(D, stat, by="g", w=wsql)
+                e = XtX.design_statistic(L, stat, by=d["g"], w=wv)
+                assert list(r.index) == list(e.index)
+                np.testing.assert_allclose(r.to_numpy(), e.to_numpy(), rtol=1e-12, equal_nan=True)
+                if stat == "sum":
+                    assert np.isnan(r.to_numpy()).any(axis=1).tolist() == [k in bad for k in r.index]
+            assert np.isnan(XtX.design_statistic(D, "sum", w=wsql).to_numpy()).all() == bool(miss)
+        if compress is True:
+            assert _compressed(D._log)
+    c.close()
