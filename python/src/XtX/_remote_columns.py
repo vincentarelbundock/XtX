@@ -327,8 +327,6 @@ class RemoteColumn:
         for c in keep:
             if c not in D._types:
                 raise ValueError(f"`keep`: `{c}` is not a column of the remote data.")
-            if c.startswith("__xtx_"):
-                raise ValueError("`keep`: only columns of the remote data can be kept.")
             if c in nm:
                 raise ValueError(f"`keep`: column `{c}` has the name of the values; rename them with `nm`.")
         q = _quote(D._kw, keep + nm)

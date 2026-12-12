@@ -88,9 +88,10 @@ def test_hostile_names_compute(con, compress, table):
     np.testing.assert_allclose(np.sort(np.asarray(D.column("log(`my col` ** 2) + `a\"b`"))),
                                np.sort(np.log(d["my col"] ** 2) + d['a"b']), rtol=1e-12)
     b = np.linspace(-1, 1, D.shape[1])
-    fr = (D @ b).to_frame(keep=["x;DROP TABLE t;--", "a`b"])
+    fr = (D @ b).to_frame(keep=["x;DROP TABLE t;--", "a`b", "__xtx_g"])
+    assert list(fr.columns) == ["x;DROP TABLE t;--", "a`b", "__xtx_g", ".fitted"]
     ref = pd.DataFrame({"k": d["x;DROP TABLE t;--"], "v": np.asarray(M @ b)}).sort_values("k")
-    np.testing.assert_allclose(fr.sort_values("x;DROP TABLE t;--").iloc[:, 2], ref["v"], rtol=1e-10)
+    np.testing.assert_allclose(fr.sort_values("x;DROP TABLE t;--")[".fitted"], ref["v"], rtol=1e-10)
     G = XtX.design_groups(D, "__xtx_g")
     np.testing.assert_allclose(np.asarray(G.T @ D.column("my col")), np.asarray(pd.Series(d["my col"]).groupby(g).sum()),
                                rtol=1e-12)
