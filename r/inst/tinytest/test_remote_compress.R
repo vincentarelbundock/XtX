@@ -235,8 +235,8 @@ for (fz in list(~ x, ~ x + f)) for (cs in cases) {
         for (stat in c("sum", "mean")) {
             q <- queries(design_statistic(Dz, stat, by = "g", w = wz), xtx.remote_compress = mode)
             r <- q$value
-            ## (weighted means by group, xtx_remote_wmeans(), are never compressed)
-            if (isTRUE(mode) && stat == "sum") expect_true(any(vapply(q$sql, grouped_scan, NA)), info = info)
+            ## (weighted means by group, xtx_remote_wmeans(), compress too: xtx#h82p)
+            if (isTRUE(mode)) expect_true(any(vapply(q$sql, grouped_scan, NA)), info = info)
             e <- design_statistic(Lz, stat, by = dz$g, w = wv)
             expect_equal(rownames(r), rownames(e), info = info)
             expect_true(same(r, e), info = info)
