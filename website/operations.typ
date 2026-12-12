@@ -416,7 +416,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_moments()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_moments()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`compress = "auto"`, `TRUE`, `FALSE`], [`compress="auto"`, `True`, `False`],
-  [Out of core: row selection], [`D[i, ]`, scaling], [--],
+  [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],
   [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],
   [Out of core: transformations], [`poly()`, splines evaluated by R], [--],
 )

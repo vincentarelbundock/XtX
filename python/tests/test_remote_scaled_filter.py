@@ -1,0 +1,197 @@
+"""Remote designs with scaled rows (s * D) and predicate filters (D.filter(...)) (xtx#8hpj), against the in-memory
+design of the same rows."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import XtX
+from test_remote import _frame, _load, _same
+
+duckdb = pytest.importorskip("duckdb")
+from XtX._remote_columns import RemoteColumn  # noqa: E402
+from XtX._remote_scaled import RemoteScaled  # noqa: E402
+
+
+@pytest.fixture
+def con():
+    c = duckdb.connect()
+    yield c
+    c.close()
+
+
+def _setup(con, formula="y ~ f * x + h", na=False, **kw):
+    d = _frame(na=na)
+    d["id"] = np.arange(len(d))
+    df = _load(con, d)
+    D = XtX.design_matrix(formula, con, table="d", **kw)
+    E = XtX.design_matrix(formula, df)
+    return df.loc[E.index], D, E
+
+
+def _close(a, b):
+    np.testing.assert_allclose(np.asarray(a, dtype=float), np.asarray(b, dtype=float), rtol=1e-9, atol=1e-11)
+
+
+def _by_id(col, r):
+    return col.to_frame(keep="id").set_index("id").loc[r["id"]].iloc[:, 0].to_numpy()
+
+
+@pytest.mark.parametrize("which", ["number", "negative", "zero", "column", "product", "boolean", "divide"])
+def test_scaled_products(con, which):
+    r, D, E = _setup(con)
+    b = np.linspace(-1, 1, D.p)
+    s, sv = {
+        "number": (2.5, np.full(D.n, 2.5)),
+        "negative": (-0.5, np.full(D.n, -0.5)),
+        "zero": (0.0, np.zeros(D.n)),
+        "column": (D.column("z") - 1.0, r.z.to_numpy() - 1.0),  # negative, zero-crossing scales
+        "product": (np.exp(D @ b / 4), np.exp(E @ b / 4)),
+        "boolean": (D.column("x") > 0, (r.x.to_numpy() > 0).astype(float)),
+        "divide": (None, 1.0 / r.w.to_numpy()),
+    }[which]
+    n = len(D._log)
+    S = D / D.column("w") if which == "divide" else s * D
+    assert isinstance(S, RemoteScaled) and S.shape == D.shape and len(D._log) == n  # nothing read
+    if which != "divide":
+        assert isinstance(D * s, RemoteScaled)
+    Es = sv * E
+    w = r.w.to_numpy()
+    y = r.y.to_numpy()
+    # Gram: squared scales; transposed product: the scale once; independent weights on top
+    _close(S.crossprod(), Es.crossprod())
+    _close(S.crossprod(weights="w"), Es.crossprod(weights=w))
+    _close(S.crossprod(weights=D.column("w") ** 2), Es.crossprod(weights=w**2))
+    _close(S.T @ "y", Es.T @ y)
+    _close(S.T @ ["y", "x"], Es.T @ r[["y", "x"]].to_numpy())
+    _close(S.T @ (D.column("y") - D @ b), Es.T @ (y - E @ b))
+    _close(S.sum(), Es.sum())
+    _close(S.sum(weights="w"), Es.sum(weights=w))
+    _close(S.mean(), Es.mean())
+    _close(S.mean(weights=D.column("w")), Es.mean(weights=w))
+    _close(XtX.design_statistic(S, "mean", weights="w"), XtX.design_statistic(Es, "mean", weights=w))
+    # row-wise: predictions, row sums, quadratic forms are lazy columns
+    n = len(D._log)
+    cols = [S @ b, S.sum(axis=1), S.mean(axis=1), XtX.quadratic_diagonal(S, np.eye(D.p) + 0.1)]
+    assert all(isinstance(c, RemoteColumn) for c in cols) and len(D._log) == n
+    _close(_by_id(cols[0], r), Es @ b)
+    _close(_by_id(cols[1], r), Es.sum(axis=1))
+    _close(_by_id(cols[2], r), Es.mean(axis=1))
+    _close(_by_id(cols[3], r), XtX.quadratic_diagonal(Es, np.eye(D.p) + 0.1))
+    assert cols[0].to_frame().columns[0] == ".fitted"
+    # scales multiply
+    S2 = -(2 * S / D.column("w"))
+    Es2 = -(2 * Es / w)
+    _close(S2.crossprod(), Es2.crossprod())
+    _close(S2.T @ "y", Es2.T @ y)
+
+
+def test_missing_scales(con):
+    r, D, E = _setup(con, na=True, formula="y ~ f + x")
+    x = r.x.to_numpy()
+    sv = np.where(x > 1, np.nan, r.z.to_numpy())
+    Es = sv * E
+    b = np.ones(D.p)
+    # a NULL scale (SQL text) and a NaN one
+    for s in (D.column("CASE WHEN x > 1 THEN NULL ELSE z END"), XtX.where(D.column("x") > 1, float("nan"), D.column("z"))):
+        S = s * D
+        with np.errstate(invalid="ignore"):
+            for got, want in ((S.crossprod(), Es.crossprod()), (S.T @ "y", Es.T @ r.y.to_numpy()), (S.sum(), Es.sum())):
+                assert np.all(np.isnan(got)) and np.all(np.isnan(want))
+            _close(_by_id(S @ b, r), Es @ b)
+    assert np.all(np.isnan((float("nan") * D).crossprod()))
+
+
+def test_scale_errors(con):
+    r, D, E = _setup(con, formula="y ~ f + x")
+    D2 = XtX.design_matrix("y ~ f + x", con, table="d")
+    for bad in (lambda: np.ones(D.n) * D, lambda: D * np.ones(D.n), lambda: D * [1.0] * D.n,
+                lambda: D / pd.Series(np.ones(D.n)), lambda: D * "w", lambda: D.column("x") / D, lambda: D * D):
+        with pytest.raises(TypeError):
+            bad()
+    with pytest.raises(ValueError, match="same design"):
+        D2.column("w") * D
+    with pytest.raises(ValueError, match="one column"):
+        (D @ np.ones((D.p, 2))) * D
+    S = D.column("w") * D
+    with pytest.raises(ValueError, match="another remote design"):
+        S.crossprod(weights=D2.column("w"))
+    with pytest.raises(ValueError, match="another remote design"):
+        S.T @ D2.column("y")
+    with pytest.raises(NotImplementedError):
+        XtX.design_statistic(S, "sum", by="g")
+    with pytest.raises(NotImplementedError):
+        XtX.design_moments(S, "y")
+    with pytest.raises(NotImplementedError):
+        S.filter(D.column("x") > 0)
+    assert isinstance(S.column("y"), RemoteColumn) and S.column("y")._design is D
+
+
+def test_filter_matches_memory(con):
+    r, D, E = _setup(con, na=True)
+    b = np.linspace(-1, 1, D.p)
+    pred = (D.column("z") > 1) & (D @ b < 0.5)
+    n = len(D._log)
+    F = D.filter(pred)
+    assert len(D._log) == n + 1  # the row count, one query
+    keep = (r.z.to_numpy() > 1) & (E @ b < 0.5)
+    G = E[np.flatnonzero(keep)]
+    rk = r[keep]
+    assert F.n == keep.sum() and F.columns == D.columns and F.p == D.p
+    _close(F.crossprod(weights="w"), G.crossprod(weights=rk.w.to_numpy()))
+    _close(F.T @ "y", G.T @ rk.y.to_numpy())
+    _close(F.sum(), G.sum())
+    _close(F.mean(weights="w"), G.mean(weights=rk.w.to_numpy()))
+    _close(_by_id(F @ b, rk), G @ b)
+    _close(F.column("y").sum(), rk.y.sum())
+    _close(XtX.design_moments(F, "y")["tss"], XtX.design_moments(G, rk.y.to_numpy())["tss"])
+    # filtered again, scaled
+    F2 = F.filter(F.column("x") > 0)
+    k2 = rk.x.to_numpy() > 0
+    assert F2.n == k2.sum()
+    _close(F2.crossprod(), G[np.flatnonzero(k2)].crossprod())
+    S = F.column("w") * F
+    _close(S.crossprod(), (rk.w.to_numpy() * G).crossprod())
+    # another design: columns of D do not carry over
+    with pytest.raises(ValueError, match="another remote design"):
+        F.crossprod(weights=D.column("w"))
+    with pytest.raises(ValueError, match="different remote designs"):
+        F.column("y") - D @ b
+    with pytest.raises(TypeError, match="Boolean"):
+        D.filter(D.column("x"))
+    with pytest.raises(TypeError, match="Boolean"):
+        D.filter(np.ones(D.n, dtype=bool))
+    with pytest.raises(ValueError, match="another remote design"):
+        D.filter(F.column("x") > 0)
+
+
+def test_filter_keeps_levels_and_compression(con):
+    """A filter that leaves a level without rows keeps its columns (zeros); compressed products agree."""
+    for compress in ("auto", True, False):
+        r, D, E = _setup(con, formula="y ~ C(k) * x + f", compress=compress)
+        F = D.filter(D.column("k") < 4)
+        keep = r.k.to_numpy() < 4
+        G = E[np.flatnonzero(keep)]
+        assert F.columns == D.columns
+        j = D.columns.index("C(k)[T.4]")
+        A = F.crossprod()
+        assert A[j, j] == 0
+        _close(A, G.crossprod())
+        _close(F.T @ "y", G.T @ r.y.to_numpy()[keep])
+        assert F.compress == D.compress
+
+
+def test_filter_to_no_rows(con):
+    r, D, E = _setup(con, formula="y ~ f + x")
+    Z = D.filter(D.column("x") > 1e9)
+    assert Z.n == 0
+    assert np.all(Z.crossprod() == 0) and np.all(Z.T @ "y" == 0) and np.all(Z.sum() == 0)
+    y = Z.column("y")
+    assert y.sum() == 0 and (y > 0).sum() == 0
+    with pytest.warns(RuntimeWarning, match="empty"):
+        assert np.isnan(y.mean())
+    with pytest.raises(ValueError, match="zero-size"):
+        y.min()
+    with pytest.raises(ValueError, match="zero-size"):
+        np.max(y)
+    assert y.to_numpy().shape == (0,)

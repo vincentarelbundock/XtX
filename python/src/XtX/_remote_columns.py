@@ -149,6 +149,14 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn"
 # ----------------------------------------------------------------------------
 
 
+def _is_design(x: Any) -> bool:
+    """A remote design, scaled or not (`col * D` scales its rows)."""
+    from ._remote import RemoteDesign
+    from ._remote_scaled import RemoteScaled
+
+    return isinstance(x, (RemoteDesign, RemoteScaled))
+
+
 def _is_number(x: Any) -> bool:
     return (isinstance(x, (int, float, bool, np.integer, np.floating, np.bool_))
             or (isinstance(x, np.ndarray) and x.ndim == 0 and x.dtype != object and x.dtype.kind in "biuf"))
@@ -513,12 +521,16 @@ class RemoteColumn:
         return self._binary("-", o, self)
 
     def __mul__(self, o: Any) -> "RemoteColumn":
+        if _is_design(o):  # (`col * D`: the design scales its rows)
+            return NotImplemented
         return self._binary("*", self, o)
 
     def __rmul__(self, o: Any) -> "RemoteColumn":
         return self._binary("*", o, self)
 
     def __truediv__(self, o: Any) -> "RemoteColumn":
+        if _is_design(o):
+            return NotImplemented
         return self._binary("/", self, o)
 
     def __rtruediv__(self, o: Any) -> "RemoteColumn":
