@@ -27,6 +27,16 @@ def test_embedded_nul_is_refused(con):
     D = XtX.design_matrix("y ~ x", con, table="t")
     with pytest.raises(ValueError, match="null character"):
         D.crossprod(weights="a\0b")
+    # (refused before DuckDB sees them: its parser would end the SQL at the NUL)
+    for kw in ({"sql": "SELECT * FROM t\0 WHERE x > 2"}, {"table": "t\0x"}):
+        with pytest.raises(ValueError, match="null character"):
+            XtX.design_matrix("y ~ x", con, **kw)
+    for f in (lambda: D.column("x\0 + 1"), lambda: XtX.design_statistic(D, "sum", by="x\0"),
+              lambda: D.T @ "y\0", lambda: XtX.design_moments(D, "y\0")):
+        with pytest.raises(ValueError, match="null character"):
+            f()
+    with pytest.raises(ValueError, match="null character"):
+        XtX.design_matrix("y ~ x", "a\0.parquet")
 
 
 # names that are SQL, quotes, keywords, spaces, unicode, or the aliases of internal columns

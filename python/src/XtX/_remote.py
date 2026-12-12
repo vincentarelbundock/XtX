@@ -69,6 +69,14 @@ def _quote(kw: list | None, names: list[str]) -> list[str]:
     return _core.sql_quote(kw, names)
 
 
+def _no_nul(s: Any, what: str) -> Any:
+    """`s`, refused if a string with an embedded NUL: DuckDB's parser and the C core would end the name or the SQL
+    there, on another column or statement."""
+    if isinstance(s, str) and "\0" in s:
+        raise ValueError(f"`{what}` has an embedded null character.")
+    return s
+
+
 # ----------------------------------------------------------------------------
 # SQL of numeric expressions (the rules of xtx_sql_num() in r/R/remote_sql.R)
 # ----------------------------------------------------------------------------
@@ -371,6 +379,7 @@ class RemoteDesign:
         if not isinstance(x, str):
             raise TypeError(f"`{what}` must be a column of the table, a SQL expression of its columns (a string) or a "
                             "column of the design.")
+        _no_nul(x, what)
         if x in self._types:
             return "s." + _quote(self._kw, [x])[0]
         return x
@@ -835,6 +844,8 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
     """See :func:`XtX.design_matrix`."""
     if (table is None) == (sql is None):
         raise ValueError("Give the remote rows as exactly one of `table` (a table or view name) or `sql` (a SELECT query).")
+    _no_nul(table, "table")
+    _no_nul(sql, "sql")
     if na_action != "drop":
         raise NotImplementedError('remote designs drop the rows with a missing value (na_action = "drop").')
     if isinstance(formula, RemoteDesign):

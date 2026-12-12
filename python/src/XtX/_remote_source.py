@@ -43,6 +43,9 @@ def parquet_design(formula: Any, paths: Any, *, table: str | None = None, sql: s
         raise ImportError("remote designs need duckdb: pip install XtX[remote]") from e
     ps = list(paths) if isinstance(paths, (list, tuple)) else [paths]
     ps = [os.fspath(p) for p in ps]
+    for p in ps:
+        if "\0" in p:
+            raise ValueError("A Parquet path has an embedded null character.")
     con = duckdb.connect()
     try:
         select = "SELECT * FROM read_parquet([%s])" % ", ".join(_quote_string(p) for p in ps)
