@@ -362,3 +362,19 @@ err <- sapply(seq_len(9), function(j) {
     max(abs(bq[, j] - c(a, b)) / se)
 })
 expect_true(median(err) < 7e-9, info = paste("median coef error (SE):", signif(median(err), 2)))
+
+## (qbtn, Roborev 1320) a refinement step whose residual overflows keeps the
+## last finite coefficients, for that response only: the centered solve is
+## finite (mean(y), 0) where y - X b overflows in the middle row
+do <- data.frame(x = 1e5 + c(-1, 0, 1), y = c(1.4e308, -1.4e308, 1.4e308))
+Xo <- unname(as.matrix(design_matrix(y ~ x, do)))
+Yo <- cbind(do$y, c(1, 2, 4))
+for (Do in list(design_matrix(y ~ x, do), as_design(Xo))) {
+    qo <- qr(Do)
+    expect_false(is.null(qo$centered))
+    bo <- unname(qr.coef(qo, Yo))
+    expect_true(all(is.finite(bo)))
+    expect_equal(bo[, 1L], c(1.4e308 / 3, 0), tolerance = 1e-12)
+    expect_equal(bo[, 2L], unname(coef(lm(Yo[, 2L] ~ do$x))), tolerance = 1e-8)
+    expect_equal(unname(qr.coef(qo, do$y)), c(1.4e308 / 3, 0), tolerance = 1e-12)
+}

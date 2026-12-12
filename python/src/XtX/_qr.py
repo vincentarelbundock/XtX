@@ -423,15 +423,23 @@ def _refine(mult, xty, R11, keep, b, Y, p, steps=3):
     """Iterative refinement of b, the solution of R11'R11 b = X'Y for the
     columns `keep` of a design (R11 their factor; mult and xty the design's
     products). Stops once the correction is at the level of rounding, or
-    stops shrinking."""
+    stops shrinking. A response whose residual or correction is not finite
+    (entries near the largest double) keeps its last finite coefficients."""
     last = np.inf
     eps = np.finfo(float).eps
     for _ in range(steps):
         full = np.zeros((p, b.shape[1]))
         full[keep] = b
-        r = xty(Y - mult(full))
-        db = _solve_normal(R11, r[keep])
-        b = b + db
+        with np.errstate(over="ignore", invalid="ignore"):
+            r = xty(Y - mult(full))
+            db = _solve_normal(R11, r[keep])
+            nb = b + db
+        bad = ~np.all(np.isfinite(nb), axis=0)
+        if np.all(bad):
+            break
+        db[:, bad] = 0.0
+        nb[:, bad] = b[:, bad]
+        b = nb
         size = np.max(np.abs(db)) / max(np.max(np.abs(b)), np.finfo(float).tiny)
         if not (size > 64 * eps) or size > 0.25 * last:
             break

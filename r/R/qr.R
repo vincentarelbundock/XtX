@@ -958,7 +958,9 @@ xtx_qr_coef <- function(qr, Y, steps = 3L) {
 
 ## Iterative refinement of b, the solution of R11'R11 b = X'Y for the
 ## columns `keep` of the design D (R11 their factor). Stops once the
-## correction is at the level of rounding, or stops shrinking.
+## correction is at the level of rounding, or stops shrinking. A response
+## whose residual or correction is not finite (entries near the largest
+## double) keeps its last finite coefficients.
 xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = 3L) {
     p <- ncol(D)
     full <- function(b) {
@@ -975,7 +977,12 @@ xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = 3L) {
     last <- Inf
     for (it in seq_len(steps)) {
         db <- xtx_qr_bs(R11, xtx_qr_bs(R11, residual(b)[keep, , drop = FALSE], transpose = TRUE))
-        b <- b + db
+        nb <- b + db
+        bad <- colSums(!is.finite(nb)) > 0
+        if (all(bad)) break
+        db[, bad] <- 0
+        nb[, bad] <- b[, bad]
+        b <- nb
         size <- max(abs(db)) / max(abs(b), .Machine$double.xmin)
         if (!(size > 64 * .Machine$double.eps) || size > 0.25 * last) break
         last <- size
