@@ -1305,7 +1305,9 @@ design_output <- function(x, cols, memory = identity, na = NULL, design = FALSE,
 ## DuckDB macros for the distribution functions of remote columns, as R
 ## computes them (from the GLM work, kata/402b-glm): xtx_pnorm, xtx_qnorm
 ## (one ulp), xtx_dnorm, xtx_pcauchy and xtx_mexpm1m(u) = -expm1(-u). Created
-## once per connection.
+## once per connection. The four distributions give NULL for NULL and NaN
+## for NaN, as R gives NA and NaN (DuckDB orders NaN above every number:
+## x > 0 holds for it).
 ## The macro of expm1() of a remote column, created at its first use on a
 ## connection (apart from the macros of the GLM links, so that fits that
 ## never call expm1() send no statement for it): Kahan's trick for either
@@ -1354,7 +1356,7 @@ xtx_sql_macros <- function(D) {
     pn <- sprintf(paste("CASE WHEN abs(x) <= 0.67448975 THEN 0.5 + %s / %s",
                         "WHEN abs(x) <= 5.656854249492380195206754896838 THEN (CASE WHEN x > 0 THEN 1 - %s ELSE %s END)",
                         "WHEN abs(x) < 50 THEN (CASE WHEN x > 0 THEN 1 - %s ELSE %s END)",
-                        "ELSE (CASE WHEN x > 0 THEN 1.0 ELSE 0.0 END) END"), num1, den1, t2, t2, t3, t3)
+                        "ELSE (CASE WHEN x < 0 THEN 0.0 WHEN NOT isnan(x) THEN 1.0 ELSE x END) END"), num1, den1, t2, t2, t3, t3)
     qa <- c(2509.0809287301226727, 33430.575583588128105, 67265.770927008700853, 45921.953931549871457,
             13731.693765509461125, 1971.5909503065514427, 133.14166789178437745, 3.387132872796366608)
     qb <- c(5226.495278852545925, 28729.085735721942674, 39307.89580009271061, 21213.794301586595867,
@@ -1371,14 +1373,20 @@ xtx_sql_macros <- function(D) {
     rr <- "sqrt(-ln(least(p, 1 - p)))"
     r2 <- sprintf("(%s - 1.6)", rr)
     r3 <- sprintf("(%s - 5)", rr)
-    qn <- sprintf(paste("CASE WHEN abs(p - 0.5) <= 0.425 THEN (p - 0.5) * %s / %s",
-                        "ELSE (CASE WHEN p < 0.5 THEN -1 ELSE 1 END) * (CASE WHEN %s <= 5 THEN %s / %s ELSE %s / %s END) END"),
+    ## (-Inf at 0, Inf at 1, NaN outside [0, 1] and for NaN, NULL for NULL)
+    qn <- sprintf(paste("CASE WHEN p > 0 AND p < 1 THEN (CASE WHEN abs(p - 0.5) <= 0.425 THEN (p - 0.5) * %s / %s",
+                        "ELSE (CASE WHEN p < 0.5 THEN -1 ELSE 1 END) * (CASE WHEN %s <= 5 THEN %s / %s ELSE %s / %s END) END)",
+                        "WHEN p = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN p = 1 THEN CAST('Infinity' AS DOUBLE)",
+                        "ELSE p * CAST('NaN' AS DOUBLE) END"),
                   horner(r1, qa), horner(r1, qb), rr, horner(r2, qc), horner(r2, qd), horner(r3, qe), horner(r3, qf))
-    ## dnorm as dnorm.c: for |x| >= 5, exp() of a split square
+    ## dnorm as dnorm.c: for |x| >= 5, exp() of a split square; 0 where it
+    ## underflows (sqrt(-2 ln 2 (DBL_MIN_EXP + 1 - DBL_MANT_DIG))) and at
+    ## +-Inf
     x1 <- "(round(abs(x) * 65536) / 65536)"
     dn <- sprintf(paste("CASE WHEN abs(x) < 5 THEN 0.398942280401432677939946059934 * exp(-0.5 * x * x)",
-                        "ELSE 0.398942280401432677939946059934 * exp(-0.5 * %s * %s) * exp((-0.5 * (abs(x) - %s) - %s) * (abs(x) - %s)) END"),
-                  x1, x1, x1, x1, x1)
+                        "WHEN abs(x) <= %.17g THEN 0.398942280401432677939946059934 * exp(-0.5 * %s * %s) * exp((-0.5 * (abs(x) - %s) - %s) * (abs(x) - %s))",
+                        "WHEN NOT isnan(x) THEN 0.0 ELSE x END"),
+                  sqrt(-2 * log(2) * (-1021 + 1 - 53)), x1, x1, x1, x1, x1)
     pc <- "CASE WHEN abs(x) > 1 THEN (CASE WHEN x > 0 THEN 1 - atan(1 / x) / pi() ELSE -atan(1 / x) / pi() END) ELSE 0.5 + atan(x) / pi() END"
     ## -expm1(-u) for u >= 0, Kahan's trick: (1 - w) u / -ln(w), w = exp(-u)
     em <- "CASE WHEN u > 40 THEN 1.0 WHEN exp(-u) = 1 THEN u ELSE (1 - exp(-u)) * u / (-ln(exp(-u))) END"
