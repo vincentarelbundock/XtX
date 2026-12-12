@@ -957,7 +957,7 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
 typedef struct {
     const sctx *S;
     int op, K, G, T;
-    const double *A;
+    const double *A, *scale;
     const int *grp;
     void *out;
 } rows_op_job;
@@ -967,7 +967,7 @@ static void do_rows_op(void *v)
     rows_op_job *a = v;
     xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
     xtx_jrows J;
-    xtx_jrows_init(&J, R, NULL, 0, NULL, NULL, 0);
+    xtx_jrows_init(&J, R, a->scale, a->S->n, NULL, NULL, 0);
     switch (a->op) {
     case 0: xtx_rows_mult(&J, NULL, a->S->n, a->A, a->K, a->T, (double *) a->out); break;
     case 1: xtx_rows_crossprod(&J, NULL, a->S->n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
@@ -981,12 +981,17 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
     int op, p, nthreads, G;
-    PyObject *terms, *A_o, *grp_o, *out = NULL;
-    PyArrayObject *A = NULL, *grp = NULL;
+    PyObject *terms, *A_o, *grp_o, *scale_o = Py_None, *out = NULL;
+    PyArrayObject *A = NULL, *grp = NULL, *scale = NULL;
     design D = {0};
-    if (!PyArg_ParseTuple(args, "iniOOOii", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads)) return NULL;
+    if (!PyArg_ParseTuple(args, "iniOOOii|O", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads, &scale_o)) return NULL;
     if (op < 0 || op > 4) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (design_build(&D, n, p, terms) < 0) goto fail;
+    if (scale_o != Py_None) {
+	scale = as_array(scale_o, NPY_FLOAT64, 0, 1);
+	if (!scale) goto fail;
+	if (PyArray_SIZE(scale) != n) { PyErr_SetString(PyExc_ValueError, "one scale per row"); goto fail; }
+    }
     int K = 1;
     npy_intp dims[2] = {0, 0};
     int nd = 2, type = NPY_FLOAT64;
@@ -1028,17 +1033,20 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     {
 	rows_op_job job = {&D.S, op, K, G, threads_of(nthreads),
 			   A ? (const double *) PyArray_DATA(A) : NULL,
+			   scale ? (const double *) PyArray_DATA(scale) : NULL,
 			   grp ? (const int *) PyArray_DATA(grp) : NULL,
 			   PyArray_DATA((PyArrayObject *) out)};
 	if (run_core(do_rows_op, &job) < 0) goto fail;
     }
     Py_XDECREF(A);
     Py_XDECREF(grp);
+    Py_XDECREF(scale);
     design_free(&D);
     return out;
 fail:
     Py_XDECREF(A);
     Py_XDECREF(grp);
+    Py_XDECREF(scale);
     Py_XDECREF(out);
     design_free(&D);
     return NULL;

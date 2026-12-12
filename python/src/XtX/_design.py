@@ -87,6 +87,16 @@ def _reduction_axis(axis, weights):
     return int(axis) % 2
 
 
+def _dense_gram(X, w):
+    """Split extreme finite weights so one side cannot underflow prematurely."""
+    if w is None:
+        return X.T @ X
+    if _core.safe_scale(w) or not _core.all_finite(w):
+        return X.T @ (X * w[:, None])
+    scaled = X * np.sqrt(np.abs(w))[:, None]
+    return scaled.T @ (scaled * np.sign(w)[:, None])
+
+
 class Design:
     """A model matrix, described by its terms instead of stored.
 
@@ -327,7 +337,7 @@ class Design:
             out = self._scale[:, None] * (self._unscaled() @ b)
         elif self._scale is None and self.structured and np.all(np.isfinite(b)):
             out = _ops.mult(self, np.asfortranarray(b))
-        elif self._scale is None and self._structure is not None:
+        elif self._structure is not None:
             out = _rows.mult(self, b)
         else:
             out = np.empty((self.n, b.shape[1]))
@@ -354,11 +364,11 @@ class Design:
             return self._unscaled().crossprod(self._scale**2 * (1.0 if w is None else w))
         if self._scale is None and self.structured and (w is None or _core.all_finite(w)):
             return _ops.gram(self, w)
-        if self._scale is None and self._structure is not None:
+        if self._structure is not None:
             return _rows.gram(self, w)
         G = np.zeros((self.p, self.p))
         for i0, i1, X in _ops.dense_chunks(self):
-            G += X.T @ (X if w is None else X * w[i0:i1, None])
+            G += _dense_gram(X, None if w is None else w[i0:i1])
         return G
 
     def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
@@ -578,7 +588,7 @@ class Transposed:
             return out[:, 0] if vec else out
         if D._scale is None and D.structured and _core.all_finite(y):
             out = _ops.xty(D, y)
-        elif D._scale is None and D._structure is not None:
+        elif D._structure is not None:
             out = _rows.crossprod(D, y)
         else:
             out = np.zeros((D.p, y.shape[1]))
@@ -813,7 +823,7 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
         out = _ops.quad(x, V)
         if out is not None and _core.all_finite(out):
             return out
-    if x._scale is None and x._structure is not None:
+    if x._structure is not None:
         return _rows.quad(x, V)
     out = np.empty(x.n)
     for i0, i1, X in _ops.dense_chunks(x):
@@ -872,7 +882,7 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
         return out
     if x._scale is None and x.structured and _core.all_finite(zc) and (w is None or _core.all_finite(w)):
         G = _ops.gram(x, w, zc)
-    elif x._scale is None and x._structure is not None:
+    elif x._structure is not None:
         z = zc[:, 0]
         wz = z if w is None else w * z
         G = np.empty((x.p + 1, x.p + 1))
@@ -883,7 +893,7 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
         G = np.zeros((x.p + 1, x.p + 1))
         for i0, i1, X in _ops.dense_chunks(x):
             A = np.column_stack([X, zc[i0:i1]])
-            G += A.T @ (A if w is None else A * w[i0:i1, None])
+            G += _dense_gram(A, None if w is None else w[i0:i1])
     p = x.p
     out = {"xtx": G[:p, :p], "xty": G[:p, p], "yty": mom[0]}
     if centered:
@@ -964,7 +974,7 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
         x = x._unscaled()
     if x._scale is None and x.structured and (wv is None or _core.all_finite(wv)):
         return _ops.gsum(x, codes, G, wv)
-    if x._scale is None and x._structure is not None:
+    if x._structure is not None:
         W = np.ones((x.n, 1)) if wv is None else wv.reshape(-1, 1)
         return _rows.crossprod(x, W, codes, G).T
     S = np.zeros((G, x.p))

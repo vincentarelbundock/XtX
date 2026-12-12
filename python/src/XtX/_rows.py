@@ -19,7 +19,7 @@ _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE = range(5)
 
 
 def _call(D, op, a=None, grp=None, G=1):
-    return _core.rows(op, D.n, D.p, D._core_terms(), a, grp, G, D._threads())
+    return _core.rows(op, D.n, D.p, D._core_terms(), a, grp, G, D._threads(), D._scale)
 
 
 def mult(D, B):

@@ -651,6 +651,13 @@ static void jac_gram_rows(const xtx_jrows *A, const xtx_jrows *B, int sym, const
 	    if (!badw && any_nonfinite(SA->vals, ma))
 		ma = jac_entries(A, i, 1, SA);
 	    const int *c = SA->cols;
+	    /* Split extreme weights before multiplying either side of the
+	       symmetric product. SA is scratch for this row only. */
+	    if (w && !badw && !xtx_core_safe_scale(&wi, 1)) {
+		double root = sqrt(fabs(wi));
+		for (int u = 0; u < ma; u++) SA->vals[u] *= root;
+		wi = copysign(1.0, wi);
+	    }
 	    const double *v = SA->vals;
 	    for (int u = 0; u < ma; u++) {
 		double wu = w ? wi * v[u] : v[u];

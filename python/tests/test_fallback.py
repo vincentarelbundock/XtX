@@ -158,3 +158,25 @@ def test_entries_are_the_dense_values_bit_for_bit(design):
     D, X = design
     with np.errstate(all="ignore"):
         assert np.array_equal(D @ np.eye(D.p), X @ np.eye(D.p), equal_nan=True)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+@pytest.mark.parametrize("weight", [1e-300, -1e-300])
+def test_extreme_weight_symmetry(dense, weight):
+    data = pd.DataFrame({"x": [1e-200], "y": [1.]})
+    base = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0 + x + y", data)
+    D = base * 1e150
+    expected = np.sign(weight) * np.array([[0., 1e-200], [1e-200, 1.]])
+    for gram in (D.crossprod([weight]), XtX.design_moments(D, [1.], [weight])["xtx"]):
+        np.testing.assert_allclose(gram, expected, atol=0)
+        np.testing.assert_array_equal(gram, gram.T)
+
+
+def test_extreme_scale_structured_base():
+    base = XtX.design_matrix("0 + x", pd.DataFrame({"x": [1e-40]}))
+    assert base.structured
+    D = base * 1e155
+    X = D.to_numpy()
+    with np.errstate(over="raise"):
+        np.testing.assert_allclose(D.crossprod(), X.T @ X)
+        np.testing.assert_allclose(XtX.quadratic_diagonal(D, [[1.]]), X[:, 0] ** 2)
