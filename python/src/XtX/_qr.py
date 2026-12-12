@@ -655,7 +655,7 @@ def qr(D: Any, tol: float = 1e-7) -> DesignQR:
     * A design made from a plain numeric matrix whose first column is all
       ones is centered: every other column is shifted by its (weighted)
       mean, an exact transform that keeps ``X'X`` accurate when the columns
-      are far from zero (R does not center such designs). A design made from a
+      are far from zero (as R does for dense designs). A design made from a
       formula is centered as in R, by shifting the numeric variables whose
       mean is large against their spread, when that is an exact transform.
     * When the squares of the entries overflow or underflow, the columns
