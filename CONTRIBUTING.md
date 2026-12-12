@@ -34,6 +34,15 @@ The R and Python suites share golden fixtures, `r/inst/golden`: data and expecte
 
 Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact SQL statements and products of 15 designs on a small DuckDB table, checked by `r/inst/tinytest/test_remote_golden.R`. A change to the SQL the engine sends shows up there; regenerate with `Rscript inst/remote-golden/make.R` from `r/` when the change is intended, and review the diff of `statements.txt`.
 
+## Continuous integration
+
+GitHub Actions (`.github/workflows`) runs on every push and pull request:
+
+- `sync.yml`: `make sync-check`.
+- `R.yml`: `R CMD check` of the built tarball (default tier) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`).
+- `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb; on Linux, the oldest supported formulaic (pinned exactly), the latest without the optional backends (their tests skip), and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`).
+- `sanitizers.yml`: both packages built with ASan and UBSan, default tier (allowed to fail for now).
+
 ## Documentation
 
 - R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.
