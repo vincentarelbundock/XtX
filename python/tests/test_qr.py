@@ -416,3 +416,23 @@ def test_centered_coef_refined_far_response(dense):
         se = s * np.array([np.sqrt(1 / n + d.x.mean() ** 2 / (den / n)), 1 / np.sqrt(den / n)])
         err.append(np.max(np.abs(B[:, j] - [a, b]) / se))
     assert np.median(err) < 7e-9, np.median(err)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_refine_overflow_keeps_finite(dense):
+    # (qbtn, Roborev 1320) a refinement step whose residual overflows keeps
+    # the last finite coefficients, for that response only: the centered
+    # solve is finite (mean(y), 0) where y - X b overflows in the middle row
+    d = pd.DataFrame(dict(x=1e5 + np.array([-1.0, 0.0, 1.0]), y=[1.4e308, -1.4e308, 1.4e308]))
+    D = XtX.design_matrix("y ~ x", d)
+    if dense:
+        D = XtX.design_matrix(np.asfortranarray(np.asarray(D, dtype=float)))
+    q = XtX.qr(D)
+    assert q._centered is not None
+    Y = np.c_[d.y, [1.0, 2.0, 4.0]]
+    B = q.coef(Y)
+    assert np.all(np.isfinite(B))
+    np.testing.assert_allclose(B[:, 0], [1.4e308 / 3, 0.0], rtol=1e-12, atol=0)
+    X = np.c_[np.ones(3), d.x]
+    np.testing.assert_allclose(B[:, 1], np.linalg.lstsq(X, Y[:, 1], rcond=None)[0], rtol=1e-8)
+    np.testing.assert_allclose(q.coef(d.y.to_numpy()), [1.4e308 / 3, 0.0], rtol=1e-12, atol=0)
