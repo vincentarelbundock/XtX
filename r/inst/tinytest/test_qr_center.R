@@ -334,3 +334,31 @@ Dd <- XtX:::xtx_dense_design(Xd)
 fd <- qr(Dd)
 expect_true(!is.null(fd$centered))
 expect_equal(unname(drop(qr.coef(fd, yd))), unname(drop(qr.coef(qr(Xd), yd))), tolerance = 1e-6)
+
+## (qbtn) the coefficients of a centered model-frame design are refined
+## even when the centered factor is well conditioned: a response far from
+## zero (y ~ 1e9) loses accuracy in X~'Y. Integer data, so that the exact
+## least squares solution comes from exact integer sums; nine responses,
+## and the median error in standard errors (about 3e-8 unrefined, 3e-9
+## refined).
+set.seed(11)
+n <- 1000
+xc <- sample(-100:100, n, TRUE)
+E <- matrix(sample(-20:20, 9 * n, TRUE), n)
+dq <- data.frame(x = 1e5 + xc)
+Yq <- 1e9 + 3 * xc + E
+dq$y <- Yq[, 1L]
+qq <- qr(design_matrix(y ~ x, dq))
+expect_false(is.null(qq$centered))
+expect_true(ns$xtx_qr_kappa2(qq$centered$Rt) <= 64)
+bq <- qr.coef(qq, Yq)
+err <- sapply(seq_len(9), function(j) {
+    yc <- Yq[, j] - 1e9
+    den <- n * sum(xc^2) - sum(xc)^2
+    b <- (n * sum(xc * yc) - sum(xc) * sum(yc)) / den
+    a <- 1e9 + (sum(yc) - b * (n * 1e5 + sum(xc))) / n
+    s <- sqrt(sum((Yq[, j] - a - b * dq$x)^2) / (n - 2))
+    se <- s * c(sqrt(1 / n + mean(dq$x)^2 / (den / n)), 1 / sqrt(den / n))
+    max(abs(bq[, j] - c(a, b)) / se)
+})
+expect_true(median(err) < 7e-9, info = paste("median coef error (SE):", signif(median(err), 2)))
