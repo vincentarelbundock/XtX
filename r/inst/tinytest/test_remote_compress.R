@@ -211,3 +211,34 @@ expect_identical(pt$count, 1L)
 expect_identical(pt$log$rows, 0L)
 
 test_con_done(con)
+
+## a missing weight (NULL or NaN) makes only the sums and means of its own
+## group missing, in every mode (xtx#zjkm); the weights of group b sum to
+## zero, which is not missing
+dz <- data.frame(id = 0:8, g = strsplit("cbacbacba", "")[[1]], x = 1:9, f = rep(c("u", "v", "w"), 3),
+                 w = c(1, 2, 3, 4, 1, 2, 3, -3, -2))
+DBI::dbWriteTable(con, "dz0", dz)
+cases <- list(list("CASE WHEN id = 4 THEN NULL ELSE w END", 1, 5L),
+              list("CASE WHEN id IN (0, 6) THEN 'NaN'::DOUBLE ELSE w END", 1, c(1L, 7L)),
+              list("CASE WHEN id IN (2, 4) THEN NULL ELSE w END", 1, c(3L, 5L)),
+              list("w * 2", 2, integer()))
+for (fz in list(~ x, ~ x + f)) for (cs in cases) {
+    DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE dz AS SELECT id, g, x, f, %s AS w2, w FROM dz0 ORDER BY x DESC", cs[[1]]))
+    Dz <- suppressMessages(design_matrix(fz, con, table = "dz"))
+    Lz <- design_matrix(fz, dz)
+    wv <- dz$w * cs[[2]]
+    wv[cs[[3]]] <- NA
+    bad <- unique(dz$g[cs[[3]]])
+    for (mode in list(TRUE, FALSE, "auto")) for (wz in list(DBI::SQL(cs[[1]]), "w2")) {
+        info <- paste(deparse(fz), cs[[1]], mode, wz)
+        for (stat in c("sum", "mean")) {
+            r <- with_opts(design_statistic(Dz, stat, by = "g", w = wz), xtx.remote_compress = mode)
+            e <- design_statistic(Lz, stat, by = dz$g, w = wv)
+            expect_equal(rownames(r), rownames(e), info = info)
+            expect_true(same(r, e), info = info)
+            if (stat == "sum") expect_equal(unname(apply(is.na(r), 1L, any)), rownames(r) %in% bad, info = info)
+        }
+        u <- with_opts(design_statistic(Dz, "sum", w = wz), xtx.remote_compress = mode)
+        expect_equal(all(is.na(u)), length(cs[[3]]) > 0, info = info)
+    }
+}
