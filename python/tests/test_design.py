@@ -313,3 +313,21 @@ def test_core_errors_raise():
 
     with pytest.raises(RuntimeError, match="invalid selected coefficient"):
         _core.selection_mode(np.ones(4), 2, np.array([5, 0], dtype=np.int32), np.ones(2))
+
+
+def test_design_moments_zero_and_tiny_weights():
+    # the centered sum of squares: a finite response of zero weight adds nothing (its squared deviation may
+    # overflow), a tiny weight its representable weighted square, also where the square underflows
+    D = XtX.design_matrix(np.ones((3, 1)))
+    m = XtX.design_moments(D, [1., 3., 1e200], [1., 1., 0.])
+    assert (m["yty"], m["tss"]) == (10.0, 2.0)
+    m2 = XtX.design_moments(XtX.design_matrix(np.ones((2, 1))), [1., 3.], [1., 1.])
+    for k in m:
+        assert np.array_equal(m[k], m2[k])
+    assert np.isclose(XtX.design_moments(D, [1., 3., 1e200], [1., 1., 1e-300])["tss"], 1e100, rtol=1e-14)
+    D2 = XtX.design_matrix(np.ones((2, 1)))
+    assert np.isclose(XtX.design_moments(D2, [-1e-200, 1e-200], [1e300, 1e300])["tss"], 2e-100, rtol=1e-14)
+    # non-finite or missing responses, and a zero total weight, stay NaN
+    assert np.isnan(XtX.design_moments(D, [1., 3., np.inf], [1., 1., 0.])["tss"])
+    assert np.isnan(XtX.design_moments(D, [1., 3., np.nan], [1., 1., 0.])["tss"])
+    assert np.isnan(XtX.design_moments(D, [1., 3., 5.], [0., 0., 0.])["tss"])

@@ -94,7 +94,15 @@ def _remote_moments(D: Any, z: Any, w: Any, centered: bool) -> dict[str, Any]:
     dev = "((%s) - %s)" % (ze, _sql_double(zbar))
     desc = D._desc_for(dev + " " + str(wsql))
     base = _core.sql_request(D._kw, desc, "moments", ([dev], wsql, None, False, False, None))[0]
-    scale = "" if w is None else " * __xtx_w"
-    df = D._query(f"WITH b AS ({base}) SELECT SUM(__xtx_y1 * __xtx_y1{scale}) AS t FROM b")
+    if w is None:
+        term = "__xtx_y1 * __xtx_y1"
+    else:
+        # as the core's second pass: a finite deviation of zero weight adds nothing (d^2 may overflow, and
+        # 0 * Inf is NaN); (w d) d where d^2 overflows or underflows
+        d, wd = "__xtx_y1", "CAST(__xtx_w AS DOUBLE)"
+        term = (f"CASE WHEN {wd} = 0 AND isfinite({d}) THEN CAST(0 AS DOUBLE) "
+                f"WHEN isfinite({d}) AND {d} <> 0 AND (isinf({d} * {d}) OR {d} * {d} < {_sql_double(np.finfo(float).tiny)}) "
+                f"THEN ({wd} * {d}) * {d} ELSE ({d} * {d}) * {wd} END")
+    df = D._query(f"WITH b AS ({base}) SELECT SUM({term}) AS t FROM b")
     out["tss"] = float(df["t"].iloc[0])
     return out

@@ -1839,7 +1839,15 @@ void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out)
     for (xtx_len i = 0; i < n; i++) {
 	double d = z[i] - ybar;
 	double d2 = d * d;
-	double t = w ? w[i] * d2 : d2;
+	double t = d2;
+	if (w) {
+	    /* a finite deviation of zero weight adds nothing (d^2 may
+	       overflow, and 0 * Inf is NaN); where d^2 overflows or
+	       underflows, (w d) d */
+	    if (w[i] == 0 && isfinite(d)) continue;
+	    if (isfinite(d) && d != 0 && (isinf(d2) || d2 < DBL_MIN)) t = (w[i] * d) * d;
+	    else t = w[i] * d2;
+	}
 	s4 += t;
     }
     out[0] = xtx_core_ld_value(s1);
