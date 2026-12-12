@@ -54,6 +54,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 2},
     {"xtx_all_finite", (DL_FUNC) &xtx_all_finite, 1},
     {"xtx_col_norms", (DL_FUNC) &xtx_col_norms, 1},
+    {"xtx_safe_scale", (DL_FUNC) &xtx_safe_scale, 1},
     {"xtx_in_range", (DL_FUNC) &xtx_in_range, 3},
     {"xtx_codes_ok", (DL_FUNC) &xtx_codes_ok, 2},
     {"xtx_int_unique", (DL_FUNC) &xtx_int_unique, 1},

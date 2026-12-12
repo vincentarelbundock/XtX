@@ -1778,6 +1778,18 @@ done:
     return res;
 }
 
+static PyObject *py_safe_scale(PyObject *self, PyObject *arg)
+{
+    PyArrayObject *x = (PyArrayObject *) PyArray_FROM_OTF(arg, NPY_FLOAT64, NPY_ARRAY_IN_ARRAY);
+    if (!x) return NULL;
+    int ok;
+    Py_BEGIN_ALLOW_THREADS
+    ok = xtx_core_safe_scale((const double *) PyArray_DATA(x), PyArray_SIZE(x));
+    Py_END_ALLOW_THREADS
+    Py_DECREF(x);
+    return PyBool_FromLong(ok);
+}
+
 /* Are all values finite, with non-zero absolute values within [lo, hi]?  The
    same scan as R's xtx_in_range, so both languages take the same path in
    the dispatch of diag(X V X'). */
@@ -2968,6 +2980,7 @@ static PyMethodDef methods[] = {
     {"mult", py_mult, METH_VARARGS, "X B from per-term tables."},
     {"quad", py_quad, METH_VARARGS, "diag(X S X') from tables."},
     /* 3fya */
+    {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
     {"in_range", py_in_range, METH_VARARGS, "Are all values finite, with non-zero absolute values within [lo, hi]?"},
     {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},

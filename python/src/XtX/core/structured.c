@@ -400,6 +400,13 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
     return range_scan(v, len, mn, mx);
 }
 
+/* Scales can be folded into products with the same bounds as a numeric factor. */
+int xtx_core_safe_scale(const double *v, xtx_len len)
+{
+    double mn, mx;
+    return range_scan(v, len, &mn, &mx) && mn >= MAG_LO && mx <= MAG_HI;
+}
+
 /* The scan of one variable (see xtx_scan), which depends on its values
    only.  Each term's check is a function of these and of the set-up, so a
    host can keep them (with the variables they were read from) and a design

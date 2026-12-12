@@ -84,6 +84,8 @@ def gsum(D, codes, G, w=None):
 
 def dense_chunks(D, chunk=CHUNK):
     """The dense matrix, chunk by chunk of rows: (start, stop, X)."""
+    # Bound each materialized block to about 8 MiB (or one wide row).
+    chunk = min(chunk, max(1, 2**20 // max(1, D.p)))
     for i0 in range(0, D.n, chunk):
         i1 = min(D.n, i0 + chunk)
         yield i0, i1, D._fill_rows(i0, i1)

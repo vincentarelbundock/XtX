@@ -1069,7 +1069,7 @@ xtx_struct_single <- function(J) {
 ## that the product in its original order would not have? NULL is 1.
 xtx_safe_scale <- function(s) {
     if (is.null(s)) return(TRUE)
-    xtx_in_range(s, 1e-50, 1e50)
+    .Call(C_xtx_safe_scale, as.double(s))
 }
 
 ## Are all values finite, with non-zero absolute values within [lo, hi]?

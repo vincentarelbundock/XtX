@@ -411,6 +411,11 @@ SEXP xtx_col_norms(SEXP x)
     return out;
 }
 
+SEXP xtx_safe_scale(SEXP x)
+{
+    return ScalarLogical(xtx_core_safe_scale(REAL_RO(x), XLENGTH(x)));
+}
+
 /* Are all values finite, with non-zero absolute values within [lo, hi]?
    (No allocation.) */
 SEXP xtx_in_range(SEXP x, SEXP lo_, SEXP hi_)

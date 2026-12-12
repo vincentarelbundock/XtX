@@ -70,6 +70,9 @@ xtx_row_index <- function(i, n) {
         stop("Rows must be selected with integer or logical indices.", call. = FALSE)
     }
     if (anyNA(i)) stop("Row indices cannot be missing.", call. = FALSE)
+    if (is.double(i) && (min(i, 0) <= -2^31 || max(i, 0) >= 2^31)) {
+        stop("Row indices must be finite and within the integer range.", call. = FALSE)
+    }
     i <- as.integer(i)
     if (!length(i)) return(list(rows = i, dup = FALSE))
     lo <- min(i)

@@ -77,6 +77,16 @@ def _as_weights(w: Any, n: int) -> np.ndarray | None:
 _OUTPUTS = ("pandas", "numpy", "sparse", "narwhals")
 
 
+def _reduction_axis(axis, weights):
+    if not isinstance(axis, (int, np.integer)) or isinstance(axis, bool):
+        raise TypeError("axis must be an integer")
+    if axis not in (-2, -1, 0, 1):
+        raise ValueError("axis out of bounds for a two-dimensional design")
+    if axis in (-1, 1) and weights is not None:
+        raise ValueError("weights are only supported for column reductions (axis=0)")
+    return int(axis) % 2
+
+
 class Design:
     """A model matrix, described by its terms instead of stored.
 
@@ -216,6 +226,12 @@ class Design:
         return self._fill_rows(0, self.n)
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        if copy is False:
+            if self._dense is None or self._scale is not None or (
+                dtype is not None and np.dtype(dtype) != self._dense.dtype
+            ):
+                raise ValueError("Cannot convert this design without a copy")
+            return self._dense.view()
         X = self.to_numpy()
         return X if dtype is None else X.astype(dtype, copy=False)
 
@@ -293,20 +309,25 @@ class Design:
     # Products
     # ------------------------------------------------------------------
 
+    def _can_fold_scale(self, operand=None, *, weights=None):
+        """Only regroup products when all factors are in the core's safe range."""
+        return (self.structured and _core.safe_scale(self._scale)
+                and (weights is None or _core.safe_scale(weights))
+                and (operand is None or _core.in_range(operand, 1e-100, 1e100)))
+
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
-        if self._scale is not None:
-            out = self._unscaled() @ B
-            return self._scale * out if out.ndim == 1 else self._scale[:, None] * out
         b = np.asarray(B, dtype=np.float64)
         vec = b.ndim == 1
         if vec:
             b = b.reshape(-1, 1)
         if b.ndim != 2 or b.shape[0] != self.p:
             raise ValueError(f"matmul: the design has {self.p} columns, the operand {b.shape[0]} rows.")
-        if self.structured and np.all(np.isfinite(b)):
+        if self._scale is not None and self._can_fold_scale(b):
+            out = self._scale[:, None] * (self._unscaled() @ b)
+        elif self._scale is None and self.structured and np.all(np.isfinite(b)):
             out = _ops.mult(self, np.asfortranarray(b))
-        elif self._structure is not None:
+        elif self._scale is None and self._structure is not None:
             out = _rows.mult(self, b)
         else:
             out = np.empty((self.n, b.shape[1]))
@@ -329,11 +350,11 @@ class Design:
     def crossprod(self, w: Any = None) -> np.ndarray:
         """X' diag(w) X (p x p); w optional weights, one per row."""
         w = _as_weights(w, self.n)
-        if self._scale is not None:
+        if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(self._scale**2 * (1.0 if w is None else w))
-        if self.structured and (w is None or _core.all_finite(w)):
+        if self._scale is None and self.structured and (w is None or _core.all_finite(w)):
             return _ops.gram(self, w)
-        if self._structure is not None:
+        if self._scale is None and self._structure is not None:
             return _rows.gram(self, w)
         G = np.zeros((self.p, self.p))
         for i0, i1, X in _ops.dense_chunks(self):
@@ -342,11 +363,11 @@ class Design:
 
     def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0, weighted by `weights`) or row sums (axis=1)."""
-        if axis == 1:
+        if _reduction_axis(axis, weights) == 1:
             return self @ np.ones(self.p)
         w = _as_weights(weights, self.n)
         if self._scale is not None:
-            return self._unscaled().sum(weights=self._scale * (1.0 if w is None else w))
+            return self.T @ (np.ones(self.n) if w is None else w)
         if w is None:
             if self.structured:
                 return _ops.xty(self, None)[:, 0]
@@ -360,7 +381,7 @@ class Design:
 
     def mean(self, axis: int = 0, weights: Any = None) -> np.ndarray:
         """Column means (axis=0, weighted by `weights`) or row means (axis=1)."""
-        if axis == 1:
+        if _reduction_axis(axis, weights) == 1:
             return self.sum(axis=1) / self.p
         if weights is None:
             return self.sum() / self.n
@@ -438,7 +459,21 @@ class Design:
             i = np.asarray(i.to_numpy() if hasattr(i, "to_numpy") else i)
             if i.size == 0:
                 i = i.astype(np.intp)
-        rows = np.arange(self.n)[i]
+        if isinstance(i, slice):
+            rows = np.arange(*i.indices(self.n), dtype=np.intp)
+        else:
+            i = np.asarray(i)
+            if i.dtype.kind == "b":
+                if i.shape != (self.n,):
+                    raise IndexError("A boolean index must have one value per row.")
+                rows = np.flatnonzero(i)
+            elif i.dtype.kind in "iu" and i.ndim <= 1:
+                if np.any(i >= self.n) or (i.dtype.kind == "i" and np.any(i < -self.n)):
+                    raise IndexError("Row index out of bounds.")
+                rows = i.astype(np.intp)
+                rows[rows < 0] += self.n
+            else:
+                raise IndexError("Select rows with a slice, integers or a boolean mask.")
         rows = np.ascontiguousarray(np.atleast_1d(rows), dtype=np.intp)
         out = self._rows(rows)
         if self._scale is not None:
@@ -463,13 +498,20 @@ class Design:
             return out
         S = base._structure
         terms = []
+        # Formulaic can encode the same variable separately in several terms.
+        codes, values = {}, {}
         for t in S.terms:
             comps = []
             for c in t.components:
                 if c.kind == "f":
-                    comps.append(replace(c, codes=np.ascontiguousarray(c.codes[rows])))
+                    if c.var not in codes:
+                        codes[c.var] = np.ascontiguousarray(c.codes[rows])
+                    comps.append(replace(c, codes=codes[c.var]))
                 else:
-                    comps.append(replace(c, values=np.asfortranarray(c.values[rows])))
+                    key = (c.var, tuple(c.names))
+                    if key not in values:
+                        values[key] = np.asfortranarray(c.values[rows])
+                    comps.append(replace(c, values=values[key]))
             terms.append(replace(t, components=comps))
         out = Design(structure=replace(S, terms=terms, n=len(rows), index=index))
         out._src = src
@@ -531,12 +573,12 @@ class Transposed:
         if isinstance(Y, Design):
             Y = Y.to_numpy()
         y, vec = _as_float_matrix(Y, D.n, "Y")
-        if D._scale is not None:
+        if D._scale is not None and D._can_fold_scale(y):
             out = D._unscaled().T @ np.asfortranarray(D._scale[:, None] * y)
             return out[:, 0] if vec else out
-        if D.structured and _core.all_finite(y):
+        if D._scale is None and D.structured and _core.all_finite(y):
             out = _ops.xty(D, y)
-        elif D._structure is not None:
+        elif D._scale is None and D._structure is not None:
             out = _rows.crossprod(D, y)
         else:
             out = np.zeros((D.p, y.shape[1]))
@@ -545,7 +587,7 @@ class Transposed:
         return out[:, 0] if vec else out
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
-        return np.asarray(self.design, dtype=dtype).T
+        return self.design.__array__(dtype=dtype, copy=copy).T
 
 
 # ----------------------------------------------------------------------
@@ -758,7 +800,7 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
         raise ValueError(f"`V` must be {x.p} x {x.p}.")
     if not np.all(np.isfinite(V)):
         raise ValueError("`V` must be finite.")
-    if x._scale is not None:
+    if x._scale is not None and x._can_fold_scale(V):
         return x._scale**2 * quadratic_diagonal(x._unscaled(), V)
     # R's rule (xtx_quad in primitives.R): the tables, unless the design is
     # wide and sparse and V symmetric (the row kernel is then faster, and
@@ -766,12 +808,12 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     # The tables also need V within the range where their sums cannot
     # overflow, and give way to the row kernel when they return non-finite
     # values.
-    if (x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))
+    if (x._scale is None and x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))
             and _core.in_range(V, 1e-100, 1e100)):
         out = _ops.quad(x, V)
         if out is not None and _core.all_finite(out):
             return out
-    if x._structure is not None:
+    if x._scale is None and x._structure is not None:
         return _rows.quad(x, V)
     out = np.empty(x.n)
     for i0, i1, X in _ops.dense_chunks(x):
@@ -818,7 +860,7 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
     w = _as_weights(w, x.n)
     # yty and tss come from the core's loop, which R runs too (bitwise equal)
     mom = _core.moments(zc[:, 0], w)
-    if x._scale is not None:
+    if x._scale is not None and x._can_fold_scale(zc, weights=w):
         # X'WX and X'Wz of the scaled matrix: weights s^2 w, and z scaled by 1/s
         # is avoided (s may be 0) by using X'(s w z) directly
         sw = x._scale**2 * (1.0 if w is None else w)
@@ -828,9 +870,9 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
         if centered:
             out["tss"] = mom[3]
         return out
-    if x.structured and _core.all_finite(zc) and (w is None or _core.all_finite(w)):
+    if x._scale is None and x.structured and _core.all_finite(zc) and (w is None or _core.all_finite(w)):
         G = _ops.gram(x, w, zc)
-    elif x._structure is not None:
+    elif x._scale is None and x._structure is not None:
         z = zc[:, 0]
         wz = z if w is None else w * z
         G = np.empty((x.p + 1, x.p + 1))
@@ -917,12 +959,12 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, w: Any = None
 def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:
     """Sums of the rows of a design within groups (G x p): `codes` 1..G, one
     per row; `wv` optional weights, which multiply the row scale of `x`."""
-    if x._scale is not None:
+    if x._scale is not None and x._can_fold_scale(wv):
         wv = x._scale * (1.0 if wv is None else wv)
         x = x._unscaled()
-    if x.structured and (wv is None or _core.all_finite(wv)):
+    if x._scale is None and x.structured and (wv is None or _core.all_finite(wv)):
         return _ops.gsum(x, codes, G, wv)
-    if x._structure is not None:
+    if x._scale is None and x._structure is not None:
         W = np.ones((x.n, 1)) if wv is None else wv.reshape(-1, 1)
         return _rows.crossprod(x, W, codes, G).T
     S = np.zeros((G, x.p))

@@ -25,3 +25,4 @@ Regenerate, from `r/`, with XtX installed (it asserts R's own matrix equals
 Then run both test suites. Regenerate only when the cases change, or
 deliberately when the R results change; the diff of `results.txt` is the
 review.
+- `scales.csv` holds reciprocal extreme inputs and their expected scaled values for both bindings.

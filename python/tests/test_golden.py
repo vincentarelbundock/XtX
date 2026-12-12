@@ -98,3 +98,21 @@ def test_golden(case):
         mo = XtX.design_moments(D, y, wt)
         for k in ("xtx", "xty", "yty", "tss"):
             check(case, f"{pre}mo_{k}", mo[k], r[f"{pre}mo_{k}"])
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_extreme_scales(dense):
+    data = pd.read_csv(GOLDEN / "scales.csv")
+    base = XtX.design_matrix(data[["x"]].to_numpy()) if dense else XtX.design_matrix("0 + x", data)
+    design = base * data.scale.to_numpy()
+    X = data[["expected"]].to_numpy()
+    w = np.arange(1., len(data) + 1)
+    with np.errstate(over="raise", invalid="raise"):
+        np.testing.assert_allclose(design.crossprod(), X.T @ X)
+        np.testing.assert_allclose(design.crossprod(w), X.T @ (X * w[:, None]))
+        np.testing.assert_allclose(XtX.quadratic_diagonal(design, [[1.]]), X[:, 0] ** 2)
+        mom = XtX.design_moments(design, w)
+        np.testing.assert_allclose(mom["xtx"], X.T @ X)
+        np.testing.assert_allclose(mom["xty"], X.T @ w)
+        np.testing.assert_allclose(design @ [1e150], X @ [1e150])
+        np.testing.assert_allclose(design.T @ (w * 1e150), X.T @ (w * 1e150))

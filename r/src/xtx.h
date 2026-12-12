@@ -67,6 +67,7 @@ SEXP xtx_kron_mode(SEXP, SEXP, SEXP);
 SEXP xtx_min_nonzero(SEXP, SEXP);
 SEXP xtx_all_finite(SEXP);
 SEXP xtx_col_norms(SEXP);
+SEXP xtx_safe_scale(SEXP);
 SEXP xtx_in_range(SEXP, SEXP, SEXP);
 SEXP xtx_codes_ok(SEXP, SEXP);
 SEXP xtx_int_unique(SEXP);
