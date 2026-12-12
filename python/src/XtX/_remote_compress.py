@@ -271,7 +271,8 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
         xty = X.T @ np.column_stack(cy)
     D._paths = (0, 0)
     xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), D.p, K)
-    out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+    out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw,
+               "ymiss": ymiss}
     if sum_y:
         out["sumy"] = sumy
     return out

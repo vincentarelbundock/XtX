@@ -471,5 +471,25 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(is.nan(design_moments(Ri, design_column(Ri, "y"))$tss))
     expect_true(is.nan(design_moments(Ri, design_column(Ri, "y"), w = design_column(Ri, "w"))$tss))
     expect_true(is.nan(design_moments(Mi, c(1, Inf, 2))$tss))
+    ## finite responses whose sum overflows: an infinite mean, tss Inf as in
+    ## memory (the deviations are infinite), weighted or not
+    DBI::dbWriteTable(con, "dbig", data.frame(y = c(1e308, 1e308), w = c(1, 1)))
+    Rb <- design_matrix(~ 1, con, table = "dbig")
+    Mb <- design_matrix(~ 1, data.frame(y = c(1e308, 1e308)))
+    expect_identical(design_moments(Mb, c(1e308, 1e308))$tss, Inf)
+    expect_identical(design_moments(Rb, design_column(Rb, "y"))$tss, Inf)
+    expect_identical(design_moments(Rb, design_column(Rb, "y"), w = design_column(Rb, "w"))$tss,
+                     design_moments(Mb, c(1e308, 1e308), w = c(1, 1))$tss)
+    ## yty NaN by arithmetic (Inf - Inf), the mean and tss finite
+    DBI::dbWriteTable(con, "dnan", data.frame(y = c(1e200, 1e200), v = c(2, -1)))
+    Rn <- design_matrix(~ 1, con, table = "dnan")
+    mn <- design_moments(Rn, design_column(Rn, "y"), w = design_column(Rn, "v"))
+    expect_true(is.nan(mn$yty))
+    expect_identical(mn$tss, design_moments(design_matrix(~ 1, data.frame(y = 1:2)), c(1e200, 1e200), w = c(2, -1))$tss)
+    ## an exact zero factor: a zero term, not (w x) y = Inf * 0
+    DBI::dbWriteTable(con, "dzero", data.frame(y = c(0, 1), x = c(1e200, 1), w = c(1e200, 1)))
+    Rz0 <- design_matrix(y ~ x, con, table = "dzero")
+    mz <- design_moments(Rz0, design_column(Rz0, "y"), w = design_column(Rz0, "w"))
+    expect_identical(as.vector(mz$xty), c(1, 1))
     test_con_done(con)
 }

@@ -931,7 +931,8 @@ xtx_colsum <- function(x) {
     vapply(seq_len(k), function(j) {
         v <- as.double(res[[paste0("s", j)]])
         if (!nn[j] && as.numeric(res[[paste0("n", j)]]) > 0) return(NA_real_)
-        if (is.na(v)) 0 else v
+        ## (NULL, the sum of no value, is 0; a NaN sum stays, as sum() in memory)
+        if (is.na(v) && !is.nan(v)) 0 else v
     }, 0)
 }
 

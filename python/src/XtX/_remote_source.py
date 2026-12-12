@@ -83,9 +83,11 @@ def _remote_moments(D: Any, z: Any, w: Any, centered: bool) -> dict[str, Any]:
     if not centered:
         return out
     out["sumy"] = mo["sumy"]
-    zbar = mo["sumy"] / mo["sumw"]
-    if not np.isfinite(zbar) or out["yty"] != out["yty"]:
-        # (a missing response or weight: every sum of z is missing, as in R; the database skips NULLs)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        zbar = mo["sumy"] / mo["sumw"]
+    if mo["ymiss"][0] or zbar != zbar:
+        # (a missing response or weight, from the scan's missing-value counts, or a zero total weight: as in R; the
+        # database skips NULLs. An arithmetic NaN in yty is no reason: the deviations may still be finite)
         out["tss"] = float("nan")
         return out
     ze = D._expr(z, "z")
@@ -98,6 +100,9 @@ def _remote_moments(D: Any, z: Any, w: Any, centered: bool) -> dict[str, Any]:
     base = _core.sql_request(D._kw, desc, "moments", (ys, wsql, None, False, False, None))[0]
     if w is None:
         term = "__xtx_y1 * __xtx_y1"
+    elif not np.isfinite(zbar):
+        # (an overflowed mean: w d^2, as in memory, Inf or NaN)
+        term = "(__xtx_y1 * __xtx_y1) * CAST(__xtx_w AS DOUBLE)"
     else:
         # as the core's second pass (zbar is finite here): a finite z of zero weight adds nothing (d or d^2 may
         # overflow, and 0 * Inf is NaN); 4 (w h) h, h = z/2 - zbar/2, where d overflows; (w d) d where d^2

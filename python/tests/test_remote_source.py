@@ -237,3 +237,27 @@ def test_design_moments_weighted_products_extremes():
     mu = XtX.design_moments(XtX.design_matrix("y ~ 1", c, table="d"), "u")
     assert np.isnan(mu["xty"][0]) and mu["yty"] == np.inf
     c.close()
+
+
+def test_design_moments_nonfinite_sums():
+    # an arithmetic NaN in yty (Inf - Inf) is not a missing response: the mean and tss are finite; an overflowed
+    # mean of finite responses gives tss Inf, an infinite response NaN, as in memory; an exact zero factor gives a
+    # zero term (not (w x) y = Inf * 0)
+    c = duckdb.connect()
+    d = pd.DataFrame({"y": [1e200, 1e200], "v": [2., -1.], "b": [1e308, 1e308], "u": [1., np.inf],
+                      "w": [1., 1.], "z": [0., 1.], "x": [1e200, 1.], "wz": [1e200, 1.]})
+    c.register("df", d)
+    c.execute("CREATE TABLE d AS SELECT * FROM df")
+    R = XtX.design_matrix("~ 1", c, table="d")
+    M = XtX.design_matrix("~ 1", d)
+    m = XtX.design_moments(R, "y", weights="v")
+    assert np.isnan(m["yty"])
+    assert m["tss"] == XtX.design_moments(M, d["y"].to_numpy(), weights=d["v"].to_numpy())["tss"]
+    for w in (None, "w"):
+        ww = None if w is None else d[w].to_numpy()
+        assert XtX.design_moments(R, "b", weights=w)["tss"] == np.inf
+        assert XtX.design_moments(M, d["b"].to_numpy(), weights=ww)["tss"] == np.inf
+        assert np.isnan(XtX.design_moments(R, "u", weights=w)["tss"])
+    Rx = XtX.design_matrix("z ~ x", c, table="d")
+    np.testing.assert_array_equal(XtX.design_moments(Rx, "z", weights="wz")["xty"], [1., 1.])
+    c.close()

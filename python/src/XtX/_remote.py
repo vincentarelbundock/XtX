@@ -412,7 +412,8 @@ class RemoteDesign:
             xty, nd, ni = _core.remote_xty(self._terms, xitems, self.p, len(self._vars), K, _CELL_CAP)
             self._paths = (self._paths[0] + nd, self._paths[1] + ni)
         xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), self.p, K)
-        out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw}
+        out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw,
+               "ymiss": ymiss}
         if sum_y:
             out["sumy"] = sumy
         return out
