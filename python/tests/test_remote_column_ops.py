@@ -149,3 +149,32 @@ def test_maximum_minimum(odd):
             _close(_vals(f(-1.0, B)), f(-1.0, b))
             _close(_vals(f(A, NAN)), f(a, NAN))
             _close(_vals(f(A > 0, B)), f(a > 0, b))
+
+
+def test_where(odd):
+    D, a, b = odd
+    A, B = D.column("a"), D.column("b")
+    n = len(D._log)
+    with np.errstate(invalid="ignore"):
+        cases = [
+            (XtX.where(A > B, A, B), np.where(a > b, a, b)),
+            (XtX.where(A > 0, A, 0.0), np.where(a > 0, a, 0.0)),
+            (XtX.where(np.isnan(A), -1.0, A), np.where(np.isnan(a), -1.0, a)),
+            (XtX.where((A > 0) & (B > 0), 1.0, B), np.where((a > 0) & (b > 0), 1.0, b)),
+            (XtX.where(A != A, 1.0, 2.0), np.where(a != a, 1.0, 2.0)),
+        ]
+        assert len(D._log) == n  # lazy
+        for got, want in cases:
+            _close(_vals(got), want)
+        w = XtX.where(A > 0, B > 0, False)
+        assert w._lgl and np.array_equal(_vals(w), np.where(a > 0, b > 0, False))
+    with pytest.raises(TypeError, match="Boolean"):
+        XtX.where(A, 1.0, 0.0)
+    with pytest.raises(TypeError, match="Boolean"):
+        XtX.where(np.ones(D.n, dtype=bool), A, 0.0)
+    with pytest.raises(TypeError):
+        XtX.where(A > 0, np.zeros(D.n), A)
+    D2 = XtX.design_matrix("y ~ 1", D._con, table="t")
+    with pytest.raises(ValueError, match="different remote designs"):
+        XtX.where(A > 0, D2.column("a"), 0.0)
+    assert XtX.where([True, False], [1, 2], [3, 4]).tolist() == [1, 4]

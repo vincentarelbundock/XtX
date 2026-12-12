@@ -21,7 +21,7 @@ from ._design import (
 from ._groups import Groups, design_groups
 from ._qr import DesignQR, qr
 from ._remote import RemoteDesign
-from ._remote_columns import RemoteColumn
+from ._remote_columns import RemoteColumn, where
 
 __all__ = [
     "Design",
@@ -37,6 +37,7 @@ __all__ = [
     "qr",
     "quadratic_diagonal",
     "threads",
+    "where",
 ]
 
 __version__ = "0.0.1"

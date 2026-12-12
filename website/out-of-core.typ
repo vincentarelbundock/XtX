@@ -220,7 +220,7 @@ np.mean(np.asarray(r) ** 2)
   ]
 ]
 
-The Python columns have arithmetic, comparisons and `exp`, `log`, `sqrt` and `abs`; the rest of the R column functions are listed in #link("operations.html#r-and-python")[R and Python].
+The Python columns have arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()` and `exp`, `log`, `sqrt` and `abs`; the rest of the R column functions are listed in #link("operations.html#r-and-python")[R and Python].
 
 A column is valid while its connection is open: the views and temporary tables it reads belong to the session of the connection. To keep values, store them in a permanent table with `compute = "name"` (R), or read them into memory.
 

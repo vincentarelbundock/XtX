@@ -304,6 +304,7 @@ D.column("y - 2 * x")               # an expression of the variables (numpy
                                     #   functions, I(), the design's context)
 x + y; x * 2                        # arithmetic of columns of one design
 (x > 0) & ~np.isnan(y)              # comparisons: Boolean columns
+np.maximum(x, 0); XtX.where(x > 0, x, y)  # selection (np.minimum too)
 np.exp(x); np.log(x); np.sqrt(x)    # also abs(); log(0) is -Inf, as in R
 np.asarray(x); x.to_numpy()         # read the values (remotely, one query)
 x.to_frame(keep="id")               #   with columns of the data, to match them
@@ -404,7 +405,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
   [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is always values],
-  [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic, comparisons and `exp`, `log`, `sqrt`, `abs`; no `ifelse()`, `pmin()` or summaries of columns],
+  [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()` and `exp`, `log`, `sqrt`, `abs`; no summaries of columns],
   [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.with_data(d.assign(x=0))`, `D.with_data(nd)`],
   [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],
   [Fitted models], [`design_matrix(fit, newdata)`], [--],
@@ -412,7 +413,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Out of core: tables, Parquet], [DuckDB tables (`table =`, `sql =`) and Parquet paths], [DuckDB tables (`table=`, `sql=`) and Parquet paths],
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_moments()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_moments()`; weights and responses may be columns],
-  [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `exp`, `log`, `sqrt`, `abs`],
+  [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`compress = "auto"`, `TRUE`, `FALSE`], [`compress="auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [--],
   [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],

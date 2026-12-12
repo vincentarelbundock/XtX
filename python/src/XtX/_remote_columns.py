@@ -557,6 +557,61 @@ def _sql_pow(a: str, b: str, e2: Any) -> str:
             "THEN CAST('NaN' AS DOUBLE) ELSE pow({a}, {b}) END)").format(a=a, b=b)
 
 
+def where(condition: Any, x: Any, y: Any) -> Any:
+    """``x`` where ``condition`` holds, ``y`` elsewhere: :func:`numpy.where` for remote columns.
+
+    With a :class:`RemoteColumn` among the arguments, ``condition`` must be a Boolean column (a comparison, or
+    comparisons combined with ``&``, ``|`` and ``~``), and ``x`` and ``y`` columns of the same design or numbers.
+    The result is a lazy column (a SQL ``CASE``): nothing is read.  A Boolean column is never missing, so each
+    row takes ``x`` or ``y``; a missing value of the branch it takes is missing (NaN once read), as with numpy.
+    A numeric column is not a condition: compare it first (``col != 0``).  Without a remote column, this is
+    ``np.where(condition, x, y)``.  (A function rather than ``np.where`` itself, so that numpy functions that do
+    not know remote columns still read their values.)
+
+    Parameters
+    ----------
+    condition : RemoteColumn or array_like
+        A Boolean column.
+    x, y : RemoteColumn, float or array_like
+        The values where ``condition`` is True and where it is False.
+
+    Returns
+    -------
+    RemoteColumn or numpy.ndarray
+
+    Examples
+    --------
+    >>> import duckdb, numpy as np, pandas as pd
+    >>> import XtX
+    >>> d = pd.DataFrame({"y": [1.0, -2.0, 4.0, -3.0], "x": [1.0, 2.0, 3.0, 5.0]})
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> D = XtX.design_matrix("y ~ x", con, table="d")
+    >>> y = D.column("y")
+    >>> pos = XtX.where(y > 0, y, 0.0)
+    >>> np.sort(pos.to_numpy()).tolist()
+    [0.0, 0.0, 1.0, 4.0]
+    >>> XtX.where(np.array([True, False]), 1.0, 2.0).tolist()
+    [1.0, 2.0]
+    """
+    if not any(isinstance(a, RemoteColumn) for a in (condition, x, y)):
+        return np.where(condition, x, y)
+    if not (isinstance(condition, RemoteColumn) and condition._lgl):
+        raise TypeError("`condition` must be a Boolean remote column (a comparison such as `col > 0`); for a numeric "
+                        "column, compare it first (`col != 0`).")
+    c = condition
+    sx, nx, vx = c._operand(x)
+    sy, ny, vy = c._operand(y)
+    k = max(c.k, len(sx), len(sy))
+    if any(len(v) not in (1, k) for v in (c._sql, sx, sy)):
+        raise ValueError("Remote columns with different numbers of columns.")
+    sc, sx, sy = (v * k if len(v) == 1 else v for v in (c._sql, sx, sy))
+    lgl = all((isinstance(v, RemoteColumn) and v._lgl) or isinstance(v, (bool, np.bool_)) for v in (x, y))
+    sql = ["(CASE WHEN %s <> 0 THEN CAST(%s AS DOUBLE) ELSE CAST(%s AS DOUBLE) END)" % t for t in zip(sc, sx, sy)]
+    return RemoteColumn(c._design, sql, _merge_nodes(_merge_nodes(c._nodes, nx), ny), vec=c._vec and vx and vy,
+                        lgl=lgl)
+
+
 # ----------------------------------------------------------------------------
 # The columns a design makes
 # ----------------------------------------------------------------------------
