@@ -449,14 +449,16 @@ class DesignQR:
     """
 
     def __init__(self, design: Design, x: Design, R: np.ndarray, rank: int, pivot: np.ndarray,
-                 tol: float, colscale: np.ndarray | None = None, centered: dict | None = None):
+                 tol: float, colexp: np.ndarray | None = None, centered: dict | None = None):
         self.design = design
-        self._x = x  # the design the products use (column scaled in the rare dense fallback)
+        # the design the products use: a copy of dense storage the caller can change, with its
+        # columns scaled by 2^-colexp in the rare dense fallback
+        self._x = x
         self._R = R
         self.rank = int(rank)
         self.pivot = pivot
         self.tol = tol
-        self._f = colscale
+        self._e = colexp
         self._centered = centered
 
     def __repr__(self) -> str:
@@ -525,8 +527,8 @@ class DesignQR:
     def R(self) -> np.ndarray:
         """The p x p upper triangular factor, columns in pivoted order
         (R's ``qr.R()``)."""
-        if self._f is not None:
-            return self._R / self._f[self.pivot]
+        if self._e is not None:
+            return np.ldexp(self._R, self._e[self.pivot])
         return self._R.copy()
 
     def coef(self, y: Any) -> np.ndarray:
@@ -534,8 +536,8 @@ class DesignQR:
         (R: ``qr.coef()``, NA)."""
         Y, vec = self._y(y)
         b = self._full(self._coef(Y), np.nan)
-        if self._f is not None:
-            b = b * self._f[:, None]
+        if self._e is not None:
+            b = np.ldexp(b, -self._e[:, None])
         return self._out(b, vec)
 
     def fitted(self, y: Any) -> np.ndarray:
@@ -581,7 +583,20 @@ class DesignQR:
         return np.where(np.isnan(res), 0.0, res)
 
 
-def _factor(D: Design, tol: float, colscale: np.ndarray | None = None) -> DesignQR | None:
+def _snapshot(D: Design) -> Design:
+    """D, with a copy of dense storage that may alias the caller's array:
+    the factor and the later products then read the same values."""
+    if D._dense is None or not D._shared:
+        return D
+    out = object.__new__(Design)
+    out.__dict__.update(D.__dict__)
+    out._dense = np.array(D._dense, order="F")
+    out._shared = False
+    out._cache = {}
+    return out
+
+
+def _factor(D: Design, tol: float, colexp: np.ndarray | None = None) -> DesignQR | None:
     """The factorization of D (None: its squares underflow)."""
     with np.errstate(all="ignore"):
         G = np.asarray(D.crossprod(), dtype=np.float64)
@@ -599,7 +614,7 @@ def _factor(D: Design, tol: float, colscale: np.ndarray | None = None) -> Design
     centered = None
     if ctr is not None:
         R, centered = ctr
-    return DesignQR(D, D, R, rank, pivot, tol, colscale, centered)
+    return DesignQR(D, D, R, rank, pivot, tol, colexp, centered)
 
 
 def qr(D: Any, tol: float = 1e-7) -> DesignQR:
@@ -643,6 +658,9 @@ def qr(D: Any, tol: float = 1e-7) -> DesignQR:
     * When the squares of the entries overflow or underflow, the columns
       are rescaled by powers of two, an exact scaling undone in the
       results. R falls back to the dense ``qr()`` of the matrix.
+    * A design made from a float64 Fortran-ordered array (or a view of a
+      data frame's values) shares it, without a copy; ``qr()`` then copies
+      it, so that later changes to the array do not reach the results.
     * Non-finite entries are an error, as in R. There is no complete ``Q``:
       ``Q()`` is ``n x rank``, ``qty()`` returns the first ``rank`` entries
       and ``qy()`` takes ``rank`` values. Signs of ``R``, ``Q`` and ``qty()``
@@ -664,22 +682,25 @@ def qr(D: Any, tol: float = 1e-7) -> DesignQR:
     if not (isinstance(tol, (int, float)) and np.isfinite(tol) and tol >= 0):
         raise ValueError("`tol` must be a non-negative number.")
     tol = float(tol)
-    out = _factor(D, tol)
+    x = _snapshot(D)
+    out = _factor(x, tol)
     if out is not None:
+        out.design = D
         return out
-    if not design_finite(D):
+    if not design_finite(x):
         raise ValueError("NA/NaN/Inf in 'x'")
     # finite entries whose squares overflow or underflow: factor the design
     # with its columns scaled by powers of two (the rule of the pivoting is
     # relative to each column's norm, so the pivots are those of X), and
-    # undo the scaling in the results
-    X = D.to_numpy()
-    mx = np.max(np.abs(X), axis=0) if D.n else np.zeros(D.p)
-    f = np.ones(D.p)
+    # undo the scaling in the results. The exponents are kept, not 2^-e,
+    # which can overflow (entries near 1e-310).
+    X = x._fill_rows(0, x.n)  # (read only)
+    mx = np.max(np.abs(X), axis=0) if x.n else np.zeros(x.p)
+    e = np.zeros(x.p, dtype=np.int64)
     nz = mx > 0
-    f[nz] = np.ldexp(1.0, -(np.frexp(mx[nz])[1]))
-    Ds = design_matrix(np.asfortranarray(X * f))
-    out = _factor(Ds, tol, f)
+    e[nz] = np.frexp(mx[nz])[1]
+    Ds = design_matrix(np.asfortranarray(np.ldexp(X, -e)))
+    out = _factor(Ds, tol, e)
     if out is None:
         raise ValueError("The squares of some entries of the design overflow or underflow.")
     out.design = D

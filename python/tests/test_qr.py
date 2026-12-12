@@ -237,6 +237,81 @@ def test_overflow_and_underflow_columns():
     np.testing.assert_allclose(q.fitted(y), Xs @ (b * np.array([1, 1e200, 1e-200])), rtol=1e-9, atol=1e-12)
 
 
+
+@pytest.mark.parametrize("a", [1e-200, 1e-310, 1e200])
+def test_extreme_scalar(a):
+    q = XtX.qr(np.array([[a]]))
+    assert q.rank == 1
+    np.testing.assert_allclose(q.coef(np.array([a])), [1.0], rtol=1e-12)
+    np.testing.assert_allclose(q.solve(np.array([a])), [1.0], rtol=1e-12)
+    np.testing.assert_allclose(q.R(), [[a]], rtol=1e-12)
+    np.testing.assert_allclose(q.fitted(np.array([a])), [a], rtol=1e-12)
+
+
+def test_extreme_mixed_columns():
+    # exact data: integers times powers of two, one column subnormal
+    # (2^1040 overflows), a zero column in the middle
+    rng = np.random.default_rng(11)
+    K = rng.integers(-1000, 1000, size=(30, 3)).astype(float)
+    sc = np.array([0.0, -1040.0, 600.0])
+    X = np.ldexp(K, sc.astype(int))
+    X = np.column_stack([X[:, 0], np.zeros(30), X[:, 1], X[:, 2]])
+    q = XtX.qr(X)
+    assert q.rank == 3
+    assert list(q.pivot) == [0, 2, 3, 1]
+    y = 3 * X[:, 2]
+    b = q.coef(y)
+    assert np.isnan(b[1])
+    np.testing.assert_allclose(b[[0, 2, 3]] * np.ldexp(1.0, [0, 0, 600]), [0, 3, 0], atol=1e-9)
+    np.testing.assert_allclose(q.fitted(y), y, rtol=1e-9)
+    # R: that of the integer columns, scaled back by the powers of two
+    Rk = np.abs(scipy.linalg.qr(K, mode="r")[0][:3])
+    Rq = np.abs(q.R())[:3, :3]
+    np.testing.assert_allclose(np.ldexp(Rq, -sc.astype(int)[None, :]), Rk, rtol=1e-9, atol=1e-9 * Rk.max())
+
+
+def _sources():
+    rng = np.random.default_rng(3)
+    big = np.asfortranarray(rng.normal(size=(8, 5)))
+    yield "fortran", np.asfortranarray(rng.normal(size=(6, 3))), lambda A: XtX.design_matrix(A)
+    yield "c", rng.normal(size=(6, 3)), lambda A: XtX.design_matrix(A)
+    yield "view", big[:, 1:4], lambda A: XtX.design_matrix(A)
+    yield "scaled", np.asfortranarray(rng.normal(size=(6, 3))), \
+        lambda A: np.arange(1.0, 7.0) * XtX.design_matrix(A)
+    yield "extreme", np.asfortranarray(rng.normal(size=(6, 3)) * [1, 1e-310, 1e200]), \
+        lambda A: XtX.design_matrix(A)
+    yield "centered", np.asfortranarray(np.column_stack([np.ones(6), 1e6 + rng.normal(size=(6, 2))])), \
+        lambda A: XtX.design_matrix(A)
+
+
+@pytest.mark.parametrize("name,A,make", list(_sources()), ids=[s[0] for s in _sources()])
+def test_factor_reads_a_snapshot(name, A, make):
+    # changing the caller's array after qr() does not change the results
+    D = make(A)
+    q = XtX.qr(D)
+    y = np.linspace(-1, 2, D.n)
+    Y = np.column_stack([y, y**2])
+    def res():
+        # (coefficients of the 1e-310 column overflow)
+        with np.errstate(over="ignore"):
+            return [q.coef(y), q.fitted(Y), q.resid(y), q.qty(y), q.Q(), q.R(), q.solve(y)]
+    before = res()
+    A[:] = 7.0
+    for u, v in zip(before, res()):
+        np.testing.assert_array_equal(u, v)
+
+
+def test_snapshot_only_when_shared():
+    A = np.asfortranarray(np.arange(1.0, 7.0).reshape(3, 2))
+    D = XtX.design_matrix(A)
+    assert XtX.qr(D)._x._dense is not D._dense
+    assert np.asarray(D, copy=False).flags.writeable
+    # a C-contiguous array is copied when the design is made: no other copy
+    D = XtX.design_matrix(np.ascontiguousarray(A))
+    assert XtX.qr(D)._x._dense is D._dense
+    assert not np.asarray(D, copy=False).flags.writeable
+    assert XtX.qr(D[[0, 1, 2]])._x._dense is not D._dense
+
 def test_solve():
     rng = np.random.default_rng(7)
     A = rng.normal(size=(5, 5))

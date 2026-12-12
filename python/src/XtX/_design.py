@@ -150,6 +150,8 @@ class Design:
             self.index = index
         self._cache: dict[str, Any] = {}
         self._scale: np.ndarray | None = None  # one factor per row, or None for 1
+        # dense storage that may alias the caller's array (qr() then factors a copy)
+        self._shared = False
         # what column() reads: (data, positions in it of the rows the design kept, positions among those of the
         # rows selected by D[i] or None, context); the data by reference, not copied
         self._src: tuple | None = None
@@ -241,7 +243,10 @@ class Design:
                 dtype is not None and np.dtype(dtype) != self._dense.dtype
             ):
                 raise ValueError("Cannot convert this design without a copy")
-            return self._dense.view()
+            v = self._dense.view()
+            # storage the design owns is changed only through it
+            v.flags.writeable = self._shared and self._dense.flags.writeable
+            return v
         X = self.to_numpy()
         return X if dtype is None else X.astype(dtype, copy=False)
 
@@ -745,7 +750,11 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         if X.ndim != 2:
             raise ValueError("`formula` must be a formula, a design, or a numeric matrix.")
         names = list(formula.columns) if hasattr(formula, "columns") else None
-        return Design(dense=np.asfortranarray(X), names=names)
+        D = Design(dense=np.asfortranarray(X), names=names)
+        # no copy was made: the caller's array, or a view of its data
+        D._shared = D._dense is X and not isinstance(formula, (list, tuple)) and (
+            not isinstance(formula, np.ndarray) or np.may_share_memory(X, formula))
+        return D
     spec_overrides: dict[str, Any] = {}
     if isinstance(formula, Design):
         if formula.model_spec is None:
