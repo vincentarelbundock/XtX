@@ -596,14 +596,25 @@ the variables they change: the same rows, columns, contrasts and set-up,
 and products equal to those of the design of the data with these values.
 A value is one per row, or a single value for every row; a factor takes
 a factor with the same levels, or the labels of levels. A variable of the
-model frame can be assigned under its own name (\code{`log(z)` <- ...}). A
-name that is not one, such as \code{a} in \code{y ~ splines::ns(a, 3) * f}, is an
-input of the variables computed from it, which are computed again from
-the new values with the parameters of the model frame (its \code{predvars}:
-the knots of the spline fitted to the training data). The other variables
-are shared, not copied, so designs of the same model at many values of a
-few variables (counterfactual predictions over a grid, say) cost little
-more than the products with them.
+model frame can be assigned under its own name (\code{`log(z)` <- ...}).
+Every name assigned is an input of the variables computed from it, a
+variable of the model frame or not: in
+\code{y ~ x + I(x^2) + splines::ns(a, 3) * f}, \code{x <- 0} sets both \code{x} and
+\code{I(x^2)}, and \code{a <- 0.5} the spline basis. These are computed again from
+the new values with the parameters of the training data (the \code{predvars}
+of \code{terms(D)}: the knots of the spline, the coefficients of
+\code{\link[stats:poly]{stats::poly()}}; and the levels of a factor such as \code{factor(k)}), so the
+design is that of \code{design_matrix(D, newdata)} on the modified data. A
+variable assigned in the same call keeps its assigned value, even if one
+of its inputs changes too. The other inputs of a variable computed again
+are the variables of the model frame; an input that is not one must be
+assigned as well (\code{w} in \code{I(x * w)}). Interactions follow their
+variables. This is a change: earlier versions did not compute again the
+variables computed from a variable of the model frame, so that
+\code{within(D, x <- 0)} kept \code{I(x^2)} at its old values. The other
+variables are shared, not copied, so designs of the same model at many
+values of a few variables (counterfactual predictions over a grid, say)
+cost little more than the products with them.
 }
 
 \section{Storing a column}{
@@ -707,6 +718,10 @@ fit <- lm(y ~ splines::ns(x, 3) * f, data = d)
 D <- design_matrix(fit)
 D0 <- within(D, x <- 0)
 all.equal(drop(D0 \%*\% coef(fit)), unname(predict(fit, transform(d, x = 0))))
+## x is an input of I(x^2) and of poly(x, 2), computed again
+D <- design_matrix(y ~ x + I(x^2) + poly(x, 2), d)
+D1 <- within(D, x <- 1)
+all.equal(as.matrix(D1), as.matrix(design_matrix(D, transform(d, x = 1))))
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb())

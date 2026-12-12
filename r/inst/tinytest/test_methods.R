@@ -71,6 +71,36 @@ expect_error(within(DF, nope <- 1), "Not a variable")
 expect_error(within(DF, f <- "9"), "not a level")
 expect_error(within(M, x <- 1), "within")
 
+## a variable of the model frame is also an input: the variables computed
+## from it are computed again, with the parameters of the training data,
+## as the design of the trained design on the new data
+D2 <- design_matrix(~ x + I(x^2), data.frame(x = 1:3))
+expect_equal(unname(as.matrix(within(D2, x <- 0))[, 3]), c(0, 0, 0))
+set.seed(7)
+dp <- data.frame(y = rnorm(30), x = runif(30, 1, 3), z = rnorm(30),
+                 g = sample(c("a", "b", "c"), 30, TRUE), k = sample(1:3, 30, TRUE))
+DP <- design_matrix(y ~ x + I(x^2) + log(x) + x:z + poly(x, 2) + splines::ns(x, 3) + factor(k) + g + z, dp)
+same_new <- function(Dn, nd, X = as.matrix(design_matrix(DP, nd)))
+    isTRUE(all.equal(as.matrix(Dn), X, check.attributes = FALSE))
+expect_true(same_new(within(DP, x <- 2), transform(dp, x = 2)))
+expect_true(same_new(within(DP, x <- x + 0.5), transform(dp, x = x + 0.5)))
+expect_true(same_new(within(DP, { x <- 2; z <- 0 }), transform(dp, x = 2, z = 0)))
+## an input outside the model frame, and the levels of factor(k) kept
+expect_true(same_new(within(DP, k <- 1L), transform(dp, k = 1L)))
+expect_true(same_new(within(DP, k <- rev(dp$k)), transform(dp, k = rev(k))))
+expect_error(within(DP, k <- 9L), "not a level")
+expect_true(same_new(within(DP, g <- "b"), transform(dp, g = "b")))
+## a variable assigned keeps its value, even when its input changes too
+X2 <- as.matrix(design_matrix(DP, transform(dp, x = 2)))
+X2[, "I(x^2)"] <- 7
+expect_true(same_new(within(DP, { x <- 2; `I(x^2)` <- 7 }), X = X2))
+## a subset of rows
+expect_true(same_new(within(DP[5:10, ], x <- 2), transform(dp, x = 2)[5:10, ]))
+## an input outside the model frame that is not assigned
+D3 <- design_matrix(~ x + I(x * w), data.frame(x = 1:3, w = 4:6))
+expect_error(within(D3, x <- 0), "cannot be computed again")
+expect_equal(unname(as.matrix(within(D3, { x <- 0; w <- 1 }))[, 3]), c(0, 0, 0))
+
 ## ---- groupings as indicator matrices ----
 g <- design_groups(D, d["firm"])
 g2 <- design_groups(D, d["f"])
