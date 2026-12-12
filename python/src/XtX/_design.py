@@ -299,20 +299,77 @@ class Design:
             spec = spec.update(output=output)
         return ModelMatrix(m, spec=spec)
 
+    def to_sparse(self, format: str = "csc") -> Any:
+        """The matrix as a SciPy sparse matrix, without forming the dense one.
+
+        Parameters
+        ----------
+        format : {"csc", "csr"}
+            Compressed sparse columns (built directly, one column at a time)
+            or rows (converted from it).
+
+        Returns
+        -------
+        scipy.sparse.csc_matrix or scipy.sparse.csr_matrix
+            The ``n x p`` float64 matrix ``scipy.sparse.csc_matrix(np.asarray(D))``
+            (or ``csr_matrix``): the same values, bit for bit, with the exact
+            zeros (``+0`` and ``-0``) left out and the non-finite values
+            (``nan``, ``inf``) kept as stored entries. A row scale (``s * D``)
+            is applied. A structured design is never formed densely (one
+            dense column at a time); a design made from a numeric matrix, or
+            scaled by non-finite values, goes through its dense matrix.
+
+        See Also
+        --------
+        to_formulaic : ``D.to_formulaic("sparse")``, the same CSC matrix as
+            formulaic's ``ModelMatrix``, with the column dtypes and model spec.
+
+        Notes
+        -----
+        A remote design (DuckDB tables, Parquet) raises ``NotImplementedError``:
+        its rows stay in the database.
+
+        Examples
+        --------
+        >>> import pandas as pd, numpy as np
+        >>> import XtX
+        >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "f": ["a", "b", "c"]})
+        >>> D = XtX.design_matrix("~ x + f", d)
+        >>> S = D.to_sparse()
+        >>> S.format, S.shape, S.nnz
+        ('csc', (3, 4), 8)
+        >>> np.array_equal(S.toarray(), np.asarray(D))
+        True
+        >>> (2 * D).to_sparse("csr").toarray()[1]
+        array([2., 4., 2., 0.])
+        """
+        if format not in ("csc", "csr"):
+            raise ValueError('`format` must be "csc" or "csr".')
+        m = self._to_csc(np.dtype(np.float64))
+        return m if format == "csc" else m.tocsr()
+
     def _to_csc(self, dtype: Any) -> Any:
         """The matrix as a SciPy CSC matrix, as ``scipy.sparse.csc_matrix()``
-        gives it from the dense matrix, built one column at a time."""
+        gives it from the dense matrix, built one column at a time (the row
+        scale applied to the non-zero entries)."""
         import scipy.sparse
 
         parts = None
-        if self._dense is None:
+        s = self._scale
+        # a non-finite scale turns exact zeros into nan (inf * 0)
+        if self._dense is None and (s is None or _core.all_finite(s)):
             parts = _core.sparse(self.n, self.p, self._core_terms())
         if parts is None:
             return scipy.sparse.csc_matrix(self.to_numpy(), dtype=dtype)
         indptr, indices, data = parts
+        if s is not None:
+            data = s[indices] * data
         if data.dtype != dtype:
             data = data.astype(dtype)
-        return scipy.sparse.csc_matrix((data, indices, indptr), shape=(self.n, self.p))
+        m = scipy.sparse.csc_matrix((data, indices, indptr), shape=(self.n, self.p))
+        if s is not None:
+            m.eliminate_zeros()  # zero scales, underflow
+        return m
 
     def __repr__(self) -> str:
         kind = "structured" if self._structure is not None else "dense"

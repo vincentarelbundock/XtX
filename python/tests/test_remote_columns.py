@@ -63,6 +63,32 @@ def test_rows_and_quad(con, formula):
         _same(_by_id(q, df, E), XtX.quadratic_diagonal(E, V), rtol=1e-10)
 
 
+def test_reduction_axes_match_memory(con):
+    # remote and local designs share the axis and weights validation (TODO A2)
+    df, D, E = _setup(con, "y ~ f * x")
+    w = df.loc[E.index, "w"].to_numpy()
+    for axis in (1, -1, np.int64(1)):
+        _same(_by_id(D.sum(axis=axis), df, E), E.sum(axis=axis))
+        _same(_by_id(D.mean(axis=axis), df, E), E.mean(axis=axis))
+    for axis in (0, -2, np.int32(0)):
+        _same(D.sum(axis=axis), E.sum(axis=axis))
+        _same(D.mean(axis=axis, weights="w"), E.mean(axis=axis, weights=w))
+    for M, wt in ((D, "w"), (E, w)):
+        for f in (M.sum, M.mean):
+            with pytest.raises(ValueError, match="column reductions"):
+                f(axis=1, weights=wt)
+            with pytest.raises(ValueError, match="column reductions"):
+                f(axis=-1, weights=wt)
+            for bad in (True, False, 1.0, "1", None):
+                with pytest.raises(TypeError, match="integer"):
+                    f(axis=bad)
+            for bad in (2, -3):
+                with pytest.raises(ValueError, match="out of bounds"):
+                    f(axis=bad)
+    with pytest.raises(NotImplementedError, match="in memory"):
+        D.to_sparse()
+
+
 def test_arithmetic_and_ufuncs(con):
     df, D, E = _setup(con, "y ~ f * x + h")
     b = np.linspace(-0.5, 0.5, D.p)

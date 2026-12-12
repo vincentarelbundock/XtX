@@ -47,6 +47,7 @@ import pandas as pd
 from . import _core
 from . import _formulaic as F
 from . import _remote_compress
+from ._design import _reduction_axis
 
 _INT_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
                 "UBIGINT", "UHUGEINT")
@@ -490,24 +491,27 @@ class RemoteDesign:
         return out
 
     def sum(self, axis: int = 0, weights: Any = None) -> np.ndarray:
-        """Column sums, weighted by `weights` (a column or SQL expression of the table)."""
-        if axis == 1:  # (6099: a column)
+        """Column sums (axis=0), weighted by `weights` (a column or SQL expression of the table), or row sums
+        (axis=1, unweighted): a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
+        if _reduction_axis(axis, weights) == 1:  # (6099: a column)
             from ._remote_columns import row_sums
 
             return row_sums(self)
-        if axis != 0:
-            raise ValueError("`axis` must be 0 or 1.")
         return self._colsums(None, weights, False)
 
     def mean(self, axis: int = 0, weights: Any = None) -> np.ndarray:
-        """Column means, weighted by `weights` (sum(w x) / sum(w))."""
-        if axis == 1:  # (6099: a column)
+        """Column means (axis=0), weighted by `weights` (sum(w x) / sum(w)), or row means (axis=1, unweighted):
+        a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
+        if _reduction_axis(axis, weights) == 1:  # (6099: a column)
             from ._remote_columns import row_sums
 
             return row_sums(self, mean=True)
-        if axis != 0:
-            raise ValueError("`axis` must be 0 or 1.")
         return self._colsums(None, weights, True)
+
+    def to_sparse(self, format: str = "csc"):
+        """Not available on a remote design, whose rows stay in the database (see :meth:`XtX.Design.to_sparse`)."""
+        raise NotImplementedError("to_sparse() needs the rows in memory, and a remote design keeps them in the "
+                                  "database; build the design from a data frame instead.")
 
     def __matmul__(self, B: Any):
         """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K

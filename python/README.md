@@ -28,6 +28,8 @@ new = pd.DataFrame({"x": [4.0, 5.0], "group": "a"})
 D.with_data(new) @ beta
 
 np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
+
+D.to_sparse()   # a SciPy CSC matrix, without forming the dense one
 ```
 
 ## Documentation
