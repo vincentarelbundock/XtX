@@ -176,9 +176,10 @@ def test_estimate_statements_equal_r(con):
 @pytest.mark.parametrize("formula", ["~ x", "~ x + f"])
 def test_grouped_missing_weight_masks_its_group(compress, formula):
     # (xtx#zjkm: a missing weight, NULL or NaN, makes only the sums and means of its own group missing; the
-    # weights of group b sum to zero, which is not missing)
-    d = pd.DataFrame({"id": np.arange(9), "g": list("cbacbacba"), "x": np.arange(1.0, 10.0), "f": list("uvwuvwuvw"),
-                      "w": [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, -3.0, -2.0]})
+    # weights of group b sum to zero, which is not missing. Few cells, 12 for 18 rows, so that True compresses.)
+    d = pd.DataFrame({"id": np.arange(18), "g": list("cba") * 6, "x": [1.0, 1, 1, 2, 2, 2] * 3, "f": ["u"] * 9 + ["v"] * 9})
+    d["w"] = (d["id"] % 4 + 1).astype(float)
+    d.loc[17, "w"] = -12.0
     c = duckdb.connect()
     c.register("__t", d)
     L = XtX.design_matrix(formula, d)
@@ -194,13 +195,14 @@ def test_grouped_missing_weight_masks_its_group(compress, formula):
         bad = set(d["g"][miss])
         for wsql in (expr, "w2"):  # an expression, a column
             for stat in ("sum", "mean"):
+                D._log.clear()
                 r = XtX.design_statistic(D, stat, by="g", w=wsql)
+                if compress is True:
+                    assert _compressed(D._log)
                 e = XtX.design_statistic(L, stat, by=d["g"], w=wv)
                 assert list(r.index) == list(e.index)
                 np.testing.assert_allclose(r.to_numpy(), e.to_numpy(), rtol=1e-12, equal_nan=True)
                 if stat == "sum":
                     assert np.isnan(r.to_numpy()).any(axis=1).tolist() == [k in bad for k in r.index]
             assert np.isnan(XtX.design_statistic(D, "sum", w=wsql).to_numpy()).all() == bool(miss)
-        if compress is True:
-            assert _compressed(D._log)
     c.close()

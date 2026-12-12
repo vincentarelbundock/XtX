@@ -210,13 +210,14 @@ expect_null(pt$value)
 expect_identical(pt$count, 1L)
 expect_identical(pt$log$rows, 0L)
 
-test_con_done(con)
-
 ## a missing weight (NULL or NaN) makes only the sums and means of its own
 ## group missing, in every mode (xtx#zjkm); the weights of group b sum to
-## zero, which is not missing
-dz <- data.frame(id = 0:8, g = strsplit("cbacbacba", "")[[1]], x = 1:9, f = rep(c("u", "v", "w"), 3),
-                 w = c(1, 2, 3, 4, 1, 2, 3, -3, -2))
+## zero, which is not missing. (Few cells, 12 for 18 rows, so that TRUE
+## compresses.)
+dz <- data.frame(id = 0:17, g = rep(c("c", "b", "a"), 6), x = rep(c(1, 1, 1, 2, 2, 2), 3),
+                 f = rep(c("u", "v"), each = 9))
+dz$w <- dz$id %% 4 + 1
+dz$w[17L] <- -12
 DBI::dbWriteTable(con, "dz0", dz)
 cases <- list(list("CASE WHEN id = 4 THEN NULL ELSE w END", 1, 5L),
               list("CASE WHEN id IN (0, 6) THEN 'NaN'::DOUBLE ELSE w END", 1, c(1L, 7L)),
@@ -232,7 +233,10 @@ for (fz in list(~ x, ~ x + f)) for (cs in cases) {
     for (mode in list(TRUE, FALSE, "auto")) for (wz in list(DBI::SQL(cs[[1]]), "w2")) {
         info <- paste(deparse(fz), cs[[1]], mode, wz)
         for (stat in c("sum", "mean")) {
-            r <- with_opts(design_statistic(Dz, stat, by = "g", w = wz), xtx.remote_compress = mode)
+            q <- queries(design_statistic(Dz, stat, by = "g", w = wz), xtx.remote_compress = mode)
+            r <- q$value
+            ## (weighted means by group, xtx_remote_wmeans(), are never compressed)
+            if (isTRUE(mode) && stat == "sum") expect_true(any(vapply(q$sql, grouped_scan, NA)), info = info)
             e <- design_statistic(Lz, stat, by = dz$g, w = wv)
             expect_equal(rownames(r), rownames(e), info = info)
             expect_true(same(r, e), info = info)
@@ -242,3 +246,5 @@ for (fz in list(~ x, ~ x + f)) for (cs in cases) {
         expect_equal(all(is.na(u)), length(cs[[3]]) > 0, info = info)
     }
 }
+
+test_con_done(con)
