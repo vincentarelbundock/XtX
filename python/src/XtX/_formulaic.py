@@ -284,23 +284,27 @@ def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overr
     return _kept_positions(mat.nrows, drop_rows)
 
 
-def _float64(values: FactorValues) -> FactorValues:
-    """A numeric factor's values as float64 (unchanged if already float64, or not a single column)."""
-    v = values.__wrapped__
-    dt = _dtype(values)
-    if dt == np.float64 or dt.kind not in "biuf":
-        return values
+def _widen(v: Any) -> Any:
+    """Numeric values as float64: a column, a matrix, a data frame or a dict of columns (several columns of one
+    factor); anything else unchanged."""
+    if isinstance(v, FactorValues):
+        return FactorValues(_widen(v.__wrapped__), metadata=v.__formulaic_metadata__)
+    if isinstance(v, dict):
+        return type(v)((k, _widen(x)) for k, x in v.items())
+    if isinstance(v, pd.DataFrame):
+        return v.astype({c: np.float64 for c in v.columns if _widens(_dtype(v[c]))})
     if isinstance(v, (pd.Series, np.ndarray)):
-        if getattr(v, "ndim", 1) != 1:
-            return values
-        v = v.astype(np.float64)
-    elif hasattr(v, "cast"):  # a narwhals series
-        import narwhals.stable.v1 as nw
+        return v.astype(np.float64) if _widens(_dtype(v)) else v
+    if hasattr(v, "cast") and hasattr(v, "dtype"):  # a narwhals series
+        if _widens(_dtype(v)):
+            import narwhals.stable.v1 as nw
 
-        v = v.cast(nw.Float64)
-    else:
-        return values
-    return FactorValues(v, metadata=values.__formulaic_metadata__)
+            return v.cast(nw.Float64)
+    return v
+
+
+def _widens(dt: np.dtype) -> bool:
+    return dt != np.float64 and dt.kind in "biuf"
 
 
 def dense(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Any:
@@ -316,7 +320,7 @@ def dense(formula: Any, data: Any, context: dict | None = None, **spec_overrides
     spec.transform_state.update(fe_spec.transform_state)
     for expr, e in list(mat.factor_cache.items()):
         if e.metadata.kind is Factor.Kind.NUMERICAL:
-            mat.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_float64(e.values),
+            mat.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),
                                                      variables=e.variables)
     return mat.get_model_matrix(spec, drop_rows=set(drop_rows))
 
