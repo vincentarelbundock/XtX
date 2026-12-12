@@ -110,7 +110,7 @@ xtx_qr_center_dense <- function(X, sc = NULL) {
     }
     if (!all(is.finite(mu))) return(NULL)
     mu[1L] <- 0
-    xs <- as_design(X - rep(mu, each = n))
+    xs <- xtx_dense_design(X - rep(mu, each = n)) # (not as_design(): it would reject duplicate names that the dense fallback accepts)
     if (!is.null(sc)) xs <- xtx_scale(xs, sc)
     Tm <- diag(p)
     Tm[1L, -1L] <- -mu[-1L]

@@ -323,3 +323,14 @@ for (X in list(Xd[, -1L], Xd[, c(2, 1, 3)], cbind(1, rnorm(n), rnorm(n)))) {
 }
 expect_null(ns$xtx_qr_center_dense(Xd, rep(0, n)))
 expect_null(ns$xtx_qr_center_dense(Xd[, -1L]))
+
+## a dense design with duplicate column names (accepted by the dense
+## fallback) is still centered (Roborev 1319)
+set.seed(7)
+Xd <- cbind(1, 1e6 + rnorm(50), 1e6 + rnorm(50))
+colnames(Xd) <- c("(Intercept)", "x", "x")
+yd <- drop(Xd %*% c(1, 2, 3)) + rnorm(50)
+Dd <- XtX:::xtx_dense_design(Xd)
+fd <- qr(Dd)
+expect_true(!is.null(fd$centered))
+expect_equal(unname(drop(qr.coef(fd, yd))), unname(drop(qr.coef(qr(Xd), yd))), tolerance = 1e-6)
