@@ -370,6 +370,11 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	if (!PyArg_ParseTuple(term, "iiO!", &off, &count, &PyList_Type, &comps)) return -1;
 	sterm *T = &D->S.t[D->S.nt++];
 	Py_ssize_t nc = PyList_GET_SIZE(comps);
+	/* the kernels write a term's columns off .. off + count - 1 of buffers of p columns */
+	if (off < 0 || count < 0 || (nc == 0 && count != 1) || (long long) off + count > p) {
+	    PyErr_SetString(PyExc_ValueError, "a term's columns are outside the design");
+	    return -1;
+	}
 	if (nc == 0) { xtx_core_term_intercept(T, off); continue; }
 	if (nc >= SMAXC) {
 	    PyErr_SetString(PyExc_ValueError, "a term has too many variables");
@@ -428,6 +433,10 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	    }
 	}
 	xtx_core_term_end(T);
+	if (T->kc < 0 || T->ns < 0 || (long long) T->kc * T->ns != count) {
+	    PyErr_SetString(PyExc_ValueError, "a term's components do not make its count of columns");
+	    return -1;
+	}
     }
     return 0;
 }
