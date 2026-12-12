@@ -146,6 +146,22 @@ expect_equal(unname(as.matrix(within(Dm[2:3, ], m <- c(10, 20)))[, -1]), matrix(
 ## (an input of the data only: its columns recorded by design_matrix())
 Dm1 <- design_matrix(~ rowSums(m), dm)
 expect_equal(unname(as.matrix(within(Dm1, m <- c(10, 20)))[, 2]), c(30, 30, 30))
+## (and its column names: m[, "left"] still selects its column)
+dmn <- data.frame(y = 1:3)
+dmn$m <- matrix(1:6, 3, dimnames = list(NULL, c("left", "right")))
+Dmn <- design_matrix(~ m[, "left"], dmn)
+expect_equal(unname(as.matrix(within(Dmn, m <- c(10, 20)))[, 2]), c(10, 10, 10))
+## the record of the data from a tibble and a data.table, whose `[` selects
+## rows (each column read by `[[`)
+dl <- list(x = c(0, 0, 0, 0), w = c(2, 5, 3, 1))
+for (pkg in c("tibble", "data.table")) {
+    if (!requireNamespace(pkg, quietly = TRUE)) next
+    dd <- if (pkg == "tibble") tibble::as_tibble(dl) else data.table::as.data.table(dl)
+    if (pkg == "data.table") data.table::setkeyv(dd, "w")
+    Dd <- design_matrix(~ x + I(x * w), dd)
+    expect_equal(sort(names(Dd$data_inputs)), c("w", "x"), info = pkg)
+    expect_error(within(Dd, x <- 1), "column of the data", info = pkg)
+}
 ## an unseen level is an error, beside a missing value
 D6 <- design_matrix(~ factor(k), data.frame(k = c(1, 2, 3, 1)))
 expect_error(within(D6, k <- c(1, 9, NA, 2)), "not a level")

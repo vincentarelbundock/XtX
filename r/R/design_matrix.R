@@ -333,13 +333,19 @@ design_matrix <- function(object, data = environment(object),
 }
 
 ## The columns of a data frame (or list) `data` that are inputs of the
-## variables of the terms `tt`, with their number of columns (NA: not a
-## matrix): within() reads them from no other place. NULL for other data.
+## variables of the terms `tt`: NA, or for a matrix list(ncol, colnames).
+## within() reads them from no other place. NULL for other data. (Each
+## column by `[[`: `[` of a data.table selects rows.)
 xtx_data_inputs <- function(tt, data) {
     if (!is.list(data) || is.null(names(data)) || !is.null(attr(data, "terms"))) return(NULL)
     pv <- attr(tt, "predvars")
     inp <- intersect(unique(c(all.vars(attr(tt, "variables")), all.vars(pv))), names(data))
-    vapply(data[inp], function(v) if (is.matrix(v)) ncol(v) else NA_integer_, NA_integer_)
+    out <- lapply(inp, function(nm) {
+        v <- data[[nm]]
+        if (is.matrix(v)) list(ncol = ncol(v), colnames = colnames(v)) else NA
+    })
+    names(out) <- inp
+    out
 }
 
 ## The dense model matrix stats builds for the same request, or NULL: for
