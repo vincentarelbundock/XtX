@@ -2,8 +2,50 @@
 
 Data and expected results shared by the R and Python test suites
 (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Both
-recompute the results with XtX at one thread and compare bit for bit (the
-Python test has a set of operations that are only close, `NOT_YET_BITWISE`, which is empty).
+recompute the results with XtX at one thread and compare them under the
+contract below, and report every mismatching quantity of a case.
+
+## Contract
+
+The shared C core calls BLAS (`dsyrk`, `dgemm`, `dgemv`, `dtrmm`, through
+`r/src/host.c` in R and SciPy's `cython_blas` in `python/src/XtX/_core.c`)
+for the dense part of some products. R and Python may load different BLAS
+libraries, and one OpenBLAS picks its kernel, hence its summation order, by
+CPU (`OPENBLAS_CORETYPE`), so those quantities can differ in the last bits.
+
+- Bit for bit: `X`, `gsum`, `mo_yty`, `mo_tss`, `w_mo_yty`, `w_mo_tss`: the
+  core's own arithmetic, the same in both bindings on every platform.
+- Within an error bound: `xtx`, the weighted crossprod (`w_mo_xtx`), `xty`,
+  `xb`, `quad`, `colsums`, `mo_xtx`, `mo_xty`, `w_mo_xtx`, `w_mo_xty`. The
+  Gram matrices and `quad` (`dtrmm` and small `dgemm`/`dgemv` on the tables)
+  go through BLAS in every case; `xty`, `xb` and `colsums` only in some
+  (`num_x_num` at present), but the whole key is held to the bound, since
+  which cases take the BLAS path is the kernels' choice.
+
+The bound is that of a sum in any order (Higham, *Accuracy and Stability of
+Numerical Algorithms*, 2nd ed., section 3.1): each entry must be within
+`2 * gamma(m + 4) * M` of the fixture, `gamma(k) = k u / (1 - k u)`,
+`u = 2^-53`, with `M` the same product on the absolute values of the exact
+inputs (`|X|'|W||X|`, `|X|'|y|`, `rowSums((|X| |V|) * |X|)`, ...) and `m`
+the number of summands of the entry (`n` for products over the rows, `p` for
+`xb`, `p^2` for `quad`); the `+ 4` covers products of up to five factors
+(weights, interactions, `V`). Each implementation is within
+`gamma(m + 4) * M` of the exact value, so two of them within twice that. Being relative to `M`, not to the entry, the bound is
+meaningful under cancellation, and a structural zero (`M = 0`) must be
+exactly zero. NaN and infinite entries must match exactly, and an entry
+larger than its bound must keep its sign. On this data the differences seen
+across OpenBLAS kernels are below a fifth of the bound (`quad`) and below 1%
+of it for the other keys; a real error (a dropped or doubled row) is many
+orders of magnitude larger.
+
+`XTX_GOLDEN_BITWISE=1` holds every quantity to bit-for-bit equality, for an
+environment whose BLAS is the one that wrote the fixtures.
+
+Without the fixtures, as in a standalone checkout of the Python package,
+`python/tests/test_golden.py` skips itself; in the repository layout
+`python/tests/test_golden_presence.py` then fails.
+
+## Files
 
 Numbers are stored as hex floats (R `sprintf("%a", x)`, read back with
 `as.numeric("0x...")`; Python `float.fromhex`), so they are exact and need no

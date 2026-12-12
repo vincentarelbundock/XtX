@@ -1,11 +1,19 @@
 """Golden fixtures shared with the R package (r/inst/tinytest/test_golden.R).
 
 The data and the expected results are written by r/inst/golden/make.R as hex
-floats, computed in R at threads = 1. Here XtX for Python recomputes them and
-the results are compared bit for bit, except the operations listed in
-NOT_YET_BITWISE (empty now): operations that agree to rounding only, if any.
+floats, computed in R at threads = 1. Here XtX for Python recomputes them.
+The contract (r/inst/golden/README.md): the matrix and the quantities whose
+arithmetic the shared C core controls are compared bit for bit; the
+quantities that go through BLAS (blas_bounds()) are compared within an error
+bound of the BLAS's summation order, since R and Python may load different
+BLAS libraries or kernels. XTX_GOLDEN_BITWISE=1 compares everything bit for
+bit (for an environment whose BLAS is known to be R's).
+
+Without the fixtures (a standalone checkout of the Python package) the module
+is skipped; in the repository, test_golden_presence.py fails instead.
 """
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -16,17 +24,21 @@ from formulaic import model_matrix
 import XtX
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden"
+FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv")
 
-pytestmark = pytest.mark.skipif(
-    not (GOLDEN / "results.txt").exists(),
-    reason=f"golden fixtures not found in {GOLDEN} (run from the repository, not a standalone checkout)",
-)
+if not all((GOLDEN / f).is_file() for f in FILES):
+    pytest.skip(f"golden fixtures not found in {GOLDEN} (standalone checkout)", allow_module_level=True)
 
-# Operations that agree with R to rounding only (rtol 1e-13), not bitwise.
-# Entries are a key (all cases) or a (case, key) pair. Empty: the response
-# moments (yty, tss) come from the same C loop in R and Python
-# (xtx_core_moments, c/src/structured.c), so they agree bit for bit.
-NOT_YET_BITWISE = set()
+STRICT = os.environ.get("XTX_GOLDEN_BITWISE") == "1"
+
+# Unit roundoff and gamma_k = k u / (1 - k u), the bound on the relative
+# error of a sum of k terms in any order (Higham, Accuracy and Stability of
+# Numerical Algorithms, 2nd ed., section 3.1).
+U = np.finfo(np.float64).eps / 2
+
+
+def gamma(k):
+    return k * U / (1 - k * U)
 
 
 def _hex(tokens):
@@ -54,16 +66,55 @@ def _load():
 DATA, CASES, RES = _load()
 
 
+def blas_bounds(r, y, w):
+    """For each quantity that goes through BLAS (dsyrk, dgemm, dgemv, dtrmm
+    in c/src/structured.c and c/src/contract.c), (M, m): M the same product
+    with the absolute values of the exact inputs, m the number of summands of
+    an entry. Two implementations that sum in different orders each have an
+    error of at most gamma_K * M, K = m + 4 (the products of up to 5 factors:
+    weights, interactions, V), so they differ by at most 2 gamma_K M."""
+    X = np.abs(r["X"])
+    n, p = X.shape
+    ay, aw, b, V = np.abs(y)[:, None], np.abs(w)[:, None], np.abs(r["b"]), np.abs(r["V"])
+    G, Gw = X.T @ X, X.T @ (aw * X)
+    return {
+        "xtx": (G, n), "mo_xtx": (G, n),
+        "wxtx": (Gw, n), "w_mo_xtx": (Gw, n),
+        "xty": (X.T @ ay, n), "mo_xty": (X.T @ ay, n), "w_mo_xty": (X.T @ (aw * ay), n),
+        "colsums": (X.sum(axis=0), n),
+        "xb": (X @ b, p),
+        "quad": (np.sum((X @ V) * X, axis=1), p * p),
+    }
+
+
 def bits(a):
     return np.ascontiguousarray(a, dtype=np.float64).view(np.int64)
 
 
-def check(case, key, got, expected):
+def compare(key, got, expected, bound=None):
+    """The problems with `got` (a list of strings, empty if none)."""
     got = np.asarray(got, dtype=np.float64).reshape(expected.shape)
-    if (case, key) in NOT_YET_BITWISE or key in NOT_YET_BITWISE:
-        assert np.allclose(got, expected, rtol=1e-13, atol=0), f"{case}/{key}"
-    else:
-        assert np.array_equal(bits(got), bits(expected)), f"{case}/{key}"
+    if bound is None or STRICT:
+        bad = bits(got) != bits(expected)
+        return [f"{key}: {bad.sum()} of {bad.size} entries differ in their bits"] if bad.any() else []
+    M, m = bound
+    tol = 2 * gamma(m + 4) * np.asarray(M, dtype=np.float64).reshape(expected.shape)
+    out = []
+    if np.any(np.isnan(got) != np.isnan(expected)):
+        out.append(f"{key}: NaN entries differ")
+    if np.any((np.isinf(got) | np.isinf(expected)) & (got != expected)):
+        out.append(f"{key}: infinite entries differ")
+    fin = np.isfinite(got) & np.isfinite(expected)
+    d = np.where(fin, np.abs(got - expected), 0.0)
+    over = d > tol  # (a structural zero, M = 0, must be exactly zero)
+    if over.any():
+        ratio = np.max(d[over] / np.maximum(tol[over], np.finfo(float).tiny))
+        out.append(f"{key}: {over.sum()} of {over.size} entries beyond the bound "
+                   f"(max abs diff {d.max():.3g}, up to {ratio:.3g} times the bound)")
+    sign = fin & (np.abs(expected) > tol) & (np.sign(got) != np.sign(expected))
+    if sign.any():
+        out.append(f"{key}: {sign.sum()} entries change sign")
+    return out
 
 
 @pytest.fixture(autouse=True)
@@ -83,21 +134,29 @@ def test_formulaic_matrix_is_R_matrix(case):
 
 @pytest.mark.parametrize("case", list(CASES))
 def test_golden(case):
+    """Every quantity of the case; all the problems are reported."""
     r = RES[case]
     D = XtX.design_matrix(CASES[case], DATA)
     y, w, by = DATA["y"].to_numpy(), DATA["w"].to_numpy(), DATA["by"].to_numpy()
-    check(case, "X", np.asarray(D), r["X"])
-    check(case, "xtx", D.crossprod(), r["xtx"])
-    check(case, "wxtx", D.crossprod(w), r["w_mo_xtx"])
-    check(case, "xty", D.T @ y, r["xty"])
-    check(case, "xb", D @ r["b"][:, 0], r["xb"])
-    check(case, "quad", XtX.quadratic_diagonal(D, r["V"]), r["quad"])
-    check(case, "colsums", D.sum(), r["colsums"])
-    check(case, "gsum", XtX.design_statistic(D, "sum", by=by).to_numpy(), r["gsum"])
+    got = {
+        "X": np.asarray(D),
+        "xtx": D.crossprod(),
+        "wxtx": D.crossprod(w),
+        "xty": D.T @ y,
+        "xb": D @ r["b"][:, 0],
+        "quad": XtX.quadratic_diagonal(D, r["V"]),
+        "colsums": D.sum(),
+        "gsum": XtX.design_statistic(D, "sum", by=by).to_numpy(),
+    }
     for pre, wt in (("", None), ("w_", w)):
         mo = XtX.design_moments(D, y, wt)
         for k in ("xtx", "xty", "yty", "tss"):
-            check(case, f"{pre}mo_{k}", mo[k], r[f"{pre}mo_{k}"])
+            got[f"{pre}mo_{k}"] = mo[k]
+    bounds = blas_bounds(r, y, w)
+    problems = []
+    for key, g in got.items():
+        problems += compare(key, g, r["w_mo_xtx" if key == "wxtx" else key], bounds.get(key))
+    assert not problems, f"{case}:\n" + "\n".join(problems)
 
 
 @pytest.mark.parametrize("dense", [False, True])
