@@ -113,7 +113,8 @@ def _unquote(expr: str, types: dict[str, str]) -> tuple[str, dict[str, str]]:
         aliases[nm] = m.group(1)
         return f" {nm} "
 
-    return (re.sub(r"`([^`]*)`", sub, expr) if "`" in expr else expr), aliases
+    # (stripped: a leading space is an indentation to the parser)
+    return (re.sub(r"`([^`]*)`", sub, expr).strip() if "`" in expr else expr), aliases
 
 
 class _Translator:

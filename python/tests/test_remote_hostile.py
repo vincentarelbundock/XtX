@@ -109,3 +109,18 @@ def test_node_names_never_shadow_data_columns(con):
     ref = 0.5 + 2.0 * d["x"].to_numpy()
     np.testing.assert_allclose(np.sort(np.asarray(fit)), np.sort(ref), rtol=1e-12)
     np.testing.assert_allclose(float((fit.compute() * 2).sum()), 2 * ref.sum(), rtol=1e-12)
+
+
+def test_column_expression_starting_with_backticks(con):
+    # "`my col` + 1" became " _xtx_bq0  + 1", which the parser rejects (indentation): it then ran as SQL and failed
+    d = pd.DataFrame({"y": [1.0, 2.0, 3.0, 4.0], "my col": [1.0, 3.0, 2.0, 5.0]})
+    con.register("d", d)
+    con.execute("CREATE TABLE t AS SELECT * FROM d")
+    D = XtX.design_matrix("y ~ `my col`", con, table="t")
+    # (translated, log is the natural log; as SQL text it would be DuckDB's base-10 log)
+    np.testing.assert_allclose(np.sort(np.asarray(D.column("`my col` + log(`my col`)"))),
+                               np.sort(d["my col"] + np.log(d["my col"])))
+    np.testing.assert_allclose(np.sort(np.asarray(D.column("`my col`"))), np.sort(d["my col"]))
+    M = XtX.design_matrix("y ~ `my col` + I(`my col` * 2)", d)
+    np.testing.assert_allclose(XtX.design_matrix("y ~ `my col` + I(`my col` * 2)", con, table="t").crossprod(),
+                               M.crossprod())
