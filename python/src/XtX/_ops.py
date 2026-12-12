@@ -32,11 +32,11 @@ class TermInfo:
 
     def __init__(self, term, colmap):
         self.cols = term.off + np.asarray(colmap, dtype=np.int64)  # ns x kc
-        self.fcm = [c.contrast for c in term.components if c.kind == "f"]
-        self.L = int(np.prod([m.shape[0] for m in self.fcm])) if self.fcm else 1
+        self.fcm = [c for c in term.components if c.kind == "f"]
+        self.L = int(np.prod([c.nrc for c in self.fcm])) if self.fcm else 1
         self.ns, self.kc = self.cols.shape
         self.nf = len(self.fcm)
-        self.kf = [m.shape[1] for m in self.fcm]
+        self.kf = [len(c.names) for c in self.fcm]
 
     def flat_cols(self):
         return self.cols.ravel(order="F")

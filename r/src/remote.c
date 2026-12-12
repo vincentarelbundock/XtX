@@ -259,7 +259,7 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
 	    if (!mv[m]) error("internal error: the cells have no column %s", CHAR(STRING_ELT(M, m)));
 	}
 	q[t].ncol = LENGTH(col); q[t].col = cc; q[t].nS = nS; q[t].code = code; q[t].strides = REAL(st);
-	q[t].nM = nM; q[t].M = mv; q[t].L = nrows(C); q[t].C = REAL(C);
+	q[t].nM = nM; q[t].M = mv; q[t].L = nrows(C); q[t].C = REAL(C); q[t].map = NULL;
     }
     SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
     xtx_core_cell_design(G, p, np, q, NA_REAL, REAL(out));

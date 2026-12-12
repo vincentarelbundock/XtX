@@ -45,6 +45,7 @@ typedef struct {
     int isfac, adj, nrc, nc, stride;
     const int *code;
     const double *cm;
+    const int *cmap;     /* index map (cm NULL) */
     const double *num;
     const xtx_crows *cr;
 } rcomp;
@@ -94,6 +95,30 @@ static const xtx_crows *build_crows(const double *cm, int nrc, int nc)
     return cr;
 }
 
+/* The sparse rows of an index map: one entry 1 per mapped level. */
+static const xtx_crows *build_crows_map(const int *map, int nrc)
+{
+    xtx_crows *cr = (xtx_crows *) xtx_alloc(1, sizeof(xtx_crows));
+    double *start = (double *) xtx_alloc((size_t) nrc + 1, sizeof(double));
+    int *col = (int *) xtx_alloc(nrc > 0 ? nrc : 1, sizeof(int));
+    double *val = (double *) xtx_alloc(nrc > 0 ? nrc : 1, sizeof(double));
+    double *rowmax = (double *) xtx_alloc(nrc > 0 ? nrc : 1, sizeof(double));
+    int *rowbad = (int *) xtx_alloc(nrc > 0 ? nrc : 1, sizeof(int));
+    int nnz = 0;
+    for (int r = 0; r < nrc; r++) {
+	start[r] = (double) nnz;
+	rowbad[r] = 0;
+	rowmax[r] = map[r] >= 0 ? 1.0 : 0.0;
+	if (map[r] >= 0) {
+	    col[nnz] = map[r];
+	    val[nnz++] = 1.0;
+	}
+    }
+    start[nrc] = (double) nnz;
+    cr->start = start; cr->col = col; cr->val = val; cr->rowmax = rowmax; cr->rowbad = rowbad;
+    return cr;
+}
+
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg)
 {
     xtx_rows *K = (xtx_rows *) xtx_alloc(1, sizeof(xtx_rows));
@@ -119,10 +144,11 @@ xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup loo
 		C->code = T->code[j];
 		C->adj = T->adj[j];
 		C->cm = T->cm[j];
+		C->cmap = T->cmap[j];
 		C->nrc = T->nrc[j];
 		C->nc = T->fnc[j];
 		C->cr = lookup ? lookup(arg, T->fvar[j], T->fsel[j]) : NULL;
-		if (!C->cr) C->cr = build_crows(C->cm, C->nrc, C->nc);
+		if (!C->cr) C->cr = C->cm ? build_crows(C->cm, C->nrc, C->nc) : build_crows_map(C->cmap, C->nrc);
 	    } else {
 		C->num = T->num[j];
 		C->nc = T->nnc[j];
@@ -220,7 +246,8 @@ int xtx_rows_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double 
 		if (C->isfac) {
 		    if (dense) {
 			col = pos[c];
-			v = C->cm[lev[c] + (xtx_len) col * C->nrc];
+			v = C->cm ? C->cm[lev[c] + (xtx_len) col * C->nrc]
+			    : C->cmap[lev[c]] == col ? 1.0 : 0.0;
 		    } else {
 			xtx_len e = (xtx_len) C->cr->start[lev[c]] + pos[c];
 			col = C->cr->col[e];
