@@ -349,13 +349,13 @@ class RemoteColumn:
             if what in ("sum", "mean"):
                 r = _rowsums(self)
                 return r if what == "sum" else r / self.k
-            f = np.maximum if what == "max" else np.minimum
-            r = self[:, 0]
-            for j in range(1, self.k):
-                r = f(r, self[:, j])
-            if self._lgl:
-                r._lgl = True
-            return r
+            # (one CASE that names each column twice, in the missing-value test and in greatest()/least(): the SQL
+            # grows linearly with k, where nesting np.maximum would repeat it)
+            d = ["CAST(%s AS DOUBLE)" % e for e in self._sql]
+            miss = " OR ".join("NULLIF(%s, %s) IS NULL" % (x, _NAN) for x in d)
+            sql = "(CASE WHEN %s THEN %s ELSE %s(%s) END)" % (miss, _NAN, "greatest" if what == "max" else "least",
+                                                               ", ".join(d))
+            return RemoteColumn(self._design, [sql], self._nodes, vec=True, lgl=self._lgl)
         res = self._aggregates().iloc[0]
         n = int(res["n"])
         m = np.array([float(res["m%d" % j]) for j in range(self.k)])
@@ -501,6 +501,8 @@ class RemoteColumn:
             sql, lgl = ["(%s * %s)" % (x, y) if op == "&" else "greatest(%s, %s)" % (x, y) for x, y in zip(sa, sb)], True
         elif op in ("greatest", "least"):
             sql = [_sql_ext(op, x, y) for x, y in zip(sa, sb)]
+            # (of two Boolean operands, never missing: Boolean, as numpy's maximum of booleans)
+            lgl = all((isinstance(v, RemoteColumn) and v._lgl) or isinstance(v, (bool, np.bool_)) for v in (a, b))
         else:
             sql = ["(%s %s %s)" % (x, op, y) for x, y in zip(sa, sb)]
         return RemoteColumn(self._design, sql, nodes, vec=va and vb, lgl=lgl)
@@ -772,7 +774,7 @@ def _rowsums(x: RemoteColumn) -> RemoteColumn:
     return RemoteColumn(x._design, ["(%s)" % " + ".join(x._sql)], x._nodes, vec=True)
 
 
-def quadratic_column(D: Any, V: Any) -> RemoteColumn:
+def quadratic_column(D: Any, V: Any, scale: RemoteColumn | None = None) -> RemoteColumn:
     """diag(X V X') of a remote design as a column (R's xtx_p_quad()).
 
     With S = (V + V') / 2 the symmetric part of V and S = sum_j l_j u_j u_j' its eigendecomposition, x'Vx is
@@ -784,13 +786,17 @@ def quadratic_column(D: Any, V: Any) -> RemoteColumn:
         raise ValueError(f"`V` must be {D.p} x {D.p}.")
     if not np.all(np.isfinite(V)):
         raise ValueError("`V` must be finite.")
-    out = _quad(D, V)
+    out = _quad(D, V, scale)
     out._label = [".quad"]
     return out
 
 
-def _quad(D: Any, V: np.ndarray) -> RemoteColumn:
+def _quad(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteColumn:
+    """diag(X V X'), or with a row scale s diag(S X V X' S): the products X L are scaled before they are squared
+    (s^2 could overflow where (s x'u)^2 does not)."""
     zero = RemoteColumn(D, ["CAST(0 AS DOUBLE)"], (), vec=True)
+    if scale is not None:  # (a missing scale stays missing)
+        zero = zero * scale
     if V.shape[1] == 0:
         return zero
     w, U = np.linalg.eigh((V + V.T) / 2)
@@ -802,6 +808,8 @@ def _quad(D: Any, V: np.ndarray) -> RemoteColumn:
         return zero
     L = U[:, keep] * np.sqrt(np.abs(w[keep]))
     P = design_mult(D, L, None)
+    if scale is not None:
+        P = scale * P
     P2 = P * P
     if not neg.size:
         return _rowsums(P2)

@@ -195,3 +195,25 @@ def test_filter_to_no_rows(con):
     with pytest.raises(ValueError, match="zero-size"):
         np.max(y)
     assert y.to_numpy().shape == (0,)
+
+
+def test_scaled_weights_conditions_and_extreme_scales(con):
+    """Roborev 1318: a SQL condition or a BOOLEAN column as weights of a scaled design (cast to DOUBLE); the quadratic
+    diagonal scales the products before squaring them."""
+    r, D, E = _setup(con, formula="y ~ f + x")
+    S = D.column("w") * D
+    Es = r.w.to_numpy() * E
+    _close(S.crossprod(weights="x > 0"), Es.crossprod(weights=(r.x.to_numpy() > 0).astype(float)))
+    _close(S.crossprod(weights="lg"), Es.crossprod(weights=r.lg.to_numpy().astype(float)))
+    _close(S.sum(weights="x > 0"), Es.sum(weights=(r.x.to_numpy() > 0).astype(float)))
+    _close(S.mean(weights="lg"), Es.mean(weights=r.lg.to_numpy().astype(float)))
+    d = pd.DataFrame({"id": [0, 1, 2], "y": [1.0, 2.0, 3.0], "x": [1e-160, 2e-160, 1e-160]})
+    _load(con, d, name="tiny")
+    T = XtX.design_matrix("y ~ 0 + x", con, table="tiny")
+    Et = 1e160 * XtX.design_matrix("y ~ 0 + x", d)
+    q = XtX.quadratic_diagonal(1e160 * T, np.eye(1))
+    _close(_by_id(q, d), XtX.quadratic_diagonal(Et, np.eye(1)))
+    _close((1e160 * T).T @ "y", Et.T @ d.y.to_numpy())
+    # a missing scale stays missing with V = 0
+    Z = XtX.quadratic_diagonal(float("nan") * T, np.zeros((1, 1)))
+    assert np.all(np.isnan(Z.to_numpy()))
