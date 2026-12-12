@@ -318,7 +318,9 @@
 #' the variables of the model frame in scope and returns the design with
 #' the variables they change: the same rows, columns, contrasts and set-up,
 #' and products equal to those of the design of the data with these values.
-#' A value is one per row, or a single value for every row; a factor takes
+#' A value is one per row, or a single value for every row; a matrix takes
+#' a matrix with one row per row, or a single value or one row (a vector
+#' with one value per column) for every row; a factor takes
 #' a factor with the same levels, or the labels of levels. A variable of the
 #' model frame can be assigned under its own name (`` `log(z)` <- ... ``).
 #' Every name assigned is an input of the variables computed from it, a
@@ -332,13 +334,18 @@
 #' single value stands for one in every row, so `I(cumsum(x))` sums them). A
 #' variable assigned in the same call keeps its assigned value, even if one
 #' of its inputs changes too, and even if that value is its old one
-#' (`` { x <- 0; `I(x^2)` <- `I(x^2)` } `` keeps `I(x^2)`). The other inputs
+#' (`` { x <- 0; `I(x^2)` <- `I(x^2)` } `` keeps `I(x^2)`); an assignment
+#' counts when it is evaluated (not in a branch not taken). The other inputs
 #' of a variable computed again are the variables of the model frame and
 #' the values in the environment of the formula (a constant such as `c0` in
 #' `I(x - c0)`); an input that was a column of the data but is not a
 #' variable of the model frame must be assigned as well (`w` in
-#' `I(x * w)`): a variable whose values in the design those inputs do not
-#' give is an error. Interactions follow their variables. This is a change: earlier versions did not compute again the
+#' `I(x * w)`). `design_matrix()` records the columns of a data frame that
+#' are inputs, so these are an error when not assigned. A design without
+#' that record (that of a fitted model, or of a model frame) is checked
+#' instead: a variable whose values in the design the inputs do not give is
+#' an error, but a value in the environment that gives them by coincidence
+#' (`w` with `x` all 0) is taken for the column. Interactions follow their variables. This is a change: earlier versions did not compute again the
 #' variables computed from a variable of the model frame, so that
 #' `within(D, x <- 0)` kept `I(x^2)` at its old values. The other
 #' variables are shared, not copied, so designs of the same model at many

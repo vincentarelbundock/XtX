@@ -302,6 +302,7 @@ design_matrix <- function(object, data = environment(object),
         }
         design <- xtx_apply_plan(object, data, na.action)
         design$plan <- object
+        design$data_inputs <- xtx_data_inputs(object$terms, data)
         return(design)
     }
 
@@ -324,10 +325,21 @@ design_matrix <- function(object, data = environment(object),
     }
     design <- xtx_new_design(prep$t, prep$data, prep$contrasts, rho = prep$rho)
     design$training_terms <- prep$t
+    if (!missing(data)) design$data_inputs <- xtx_data_inputs(prep$t, data)
     ## Subsetting a supplied model frame can discard its trained predvars.
     if (is.null(attr(prep$data, "terms")) && !missing(data))
         design$frame_terms <- attr(data, "terms")
     design
+}
+
+## The columns of a data frame (or list) `data` that are inputs of the
+## variables of the terms `tt`, with their number of columns (NA: not a
+## matrix): within() reads them from no other place. NULL for other data.
+xtx_data_inputs <- function(tt, data) {
+    if (!is.list(data) || is.null(names(data)) || !is.null(attr(data, "terms"))) return(NULL)
+    pv <- attr(tt, "predvars")
+    inp <- intersect(unique(c(all.vars(attr(tt, "variables")), all.vars(pv))), names(data))
+    vapply(data[inp], function(v) if (is.matrix(v)) ncol(v) else NA_integer_, NA_integer_)
 }
 
 ## The dense model matrix stats builds for the same request, or NULL: for

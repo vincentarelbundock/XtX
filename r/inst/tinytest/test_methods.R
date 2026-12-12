@@ -116,8 +116,36 @@ expect_equal(unname(as.matrix(within(D5, x <- 2))[, 3]), c(2, 4, 6, 8))
 expect_equal(unname(as.matrix(within(D5[2:3, ], x <- 2))[, 3]), c(2, 4))
 ## a variable assigned its own value keeps it
 expect_equal(unname(as.matrix(within(D2, { x <- 2; `I(x^2)` <- `I(x^2)` }))[, 3]), c(1, 4, 9))
-expect_equal(XtX:::xtx_assigned_names(quote({ x[, 1] <- 0; assign("w", 3); "q" = 1 })), c("x", "w", "q"))
-expect_null(XtX:::xtx_assigned_names(quote(x <- sapply(1:3, function(i) i))))
+## assignments count as they are evaluated (xtx#2wv3): not one in a branch
+## not taken; one by assign(), or in a function, even of the old value
+expect_equal(unname(as.matrix(within(D2, { x <- 0; if (FALSE) `I(x^2)` <- 7 }))[, 3]), c(0, 0, 0))
+expect_equal(unname(as.matrix(within(D2, { x <- 0; if (TRUE) `I(x^2)` <- 7 }))[, 3]), c(7, 7, 7))
+expect_equal(unname(as.matrix(within(D2, { x <- 2; assign("I(x^2)", `I(x^2)`) }))[, 3]), c(1, 4, 9))
+expect_equal(unname(as.matrix(within(D2, { x <- 2; invisible(lapply(1, function(i) `I(x^2)` <<- `I(x^2)`)) }))[, 3]),
+             c(1, 4, 9))
+expect_equal(unname(as.matrix(within(D2, x[2] <- 5))[, 2:3]), cbind(c(1, 5, 3), c(1, 25, 9)))
+## a column of the data that is not a variable of the model frame is never
+## read from the environment, even where its stored values match (x all 0)
+w <- 100
+D7 <- design_matrix(~ x + I(x * w), data.frame(x = c(0, 0, 0), w = 4:6))
+expect_error(within(D7, x <- 1), "column of the data")
+expect_equal(unname(as.matrix(within(D7, { x <- 1; w <- 2 }))[, 3]), c(2, 2, 2))
+expect_error(within(design_matrix(~ I(x * w), data.frame(x = c(0, 0, 0), w = 4:6)), x <- 1), "column of the data")
+rm(w)
+## (a design of a fitted model has no record: its stored values are checked)
+d8 <- data.frame(y = 1:4, x = c(1, 2, 4, 3), w = c(2, 5, 3, 1))
+D8 <- design_matrix(lm(y ~ x + I(x * w), d8))
+expect_error(within(D8, x <- 1), "cannot be computed again")
+## a matrix keeps its columns: a single value, or one row as a vector
+dm <- data.frame(y = 1:3)
+dm$m <- matrix(1:6, 3)
+Dm <- design_matrix(~ m + rowSums(m), dm)
+expect_equal(unname(as.matrix(within(Dm, m <- c(10, 20)))[, -1]), matrix(c(10, 20, 30), 3, 3, byrow = TRUE))
+expect_equal(unname(as.matrix(within(Dm, m <- 1))[, -1]), matrix(c(1, 1, 2), 3, 3, byrow = TRUE))
+expect_equal(unname(as.matrix(within(Dm[2:3, ], m <- c(10, 20)))[, -1]), matrix(c(10, 20, 30), 2, 3, byrow = TRUE))
+## (an input of the data only: its columns recorded by design_matrix())
+Dm1 <- design_matrix(~ rowSums(m), dm)
+expect_equal(unname(as.matrix(within(Dm1, m <- c(10, 20)))[, 2]), c(30, 30, 30))
 ## an unseen level is an error, beside a missing value
 D6 <- design_matrix(~ factor(k), data.frame(k = c(1, 2, 3, 1)))
 expect_error(within(D6, k <- c(1, 9, NA, 2)), "not a level")

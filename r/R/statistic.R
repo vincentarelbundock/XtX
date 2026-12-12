@@ -254,7 +254,12 @@ xtx_remote_wmeans <- function(x, by, w) {
     x <- xtx_p_scale(x, w)
     gc <- xtx_remote_cols(x, by, "group", numeric = FALSE)
     x <- gc$D
-    cs <- xtx_sql_colsums(xtx_remote_unscaled(x), gc$sql, x$scale, FALSE, group_totals = xtx_column_arith(w))
+    U <- xtx_remote_unscaled(x)
+    tot <- xtx_column_arith(w)
+    ## (compressed as xtx_remote_colsums(), when the cells are few enough)
+    cap <- xtx_compress_cap(U, group = gc$sql, op = "colsums")
+    cs <- if (!is.null(cap)) xtx_sql_colsums(U, gc$sql, x$scale, FALSE, cap = cap, group_totals = tot)
+    if (is.null(cs)) cs <- xtx_sql_colsums(U, gc$sql, x$scale, FALSE, group_totals = tot)
     cs$sums / cs$totals[, 1L]
 }
 
