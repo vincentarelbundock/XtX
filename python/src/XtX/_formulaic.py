@@ -229,9 +229,10 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     return codes, levels, np.asfortranarray(table, dtype=np.float64), names, dtypes
 
 
-def _evaluate(formula: Any, data: Any, context: dict | None, **spec_overrides: Any):
+def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), **spec_overrides: Any):
     """formulaic's materializer for `data`, the model spec and the positions of the rows that `na_action` drops
-    (None when the formula is not a single spec)."""
+    (None when the formula is not a single spec). The factors whose expressions are in `numeric` are not
+    evaluated: they are numeric columns of ones (a remote design, whose SQL computes them)."""
     mat_cls = FormulaMaterializer.for_data(data)
     mat = mat_cls(data, context=context or {})
     spec = ModelSpec.from_spec(rhs_formula(formula), context=mat.layered_context, **spec_overrides)
@@ -245,6 +246,12 @@ def _evaluate(formula: Any, data: Any, context: dict | None, **spec_overrides: A
     factors, fe_spec = mat._prepare_factor_evaluation_model_spec(ModelSpecs(spec))
     drop_set: set[int] = set()
     for factor in factors:
+        if factor.expr in numeric:
+            mat.factor_cache[factor.expr] = EvaluatedFactor(
+                factor=factor,
+                values=FactorValues(np.ones(mat.nrows), kind=Factor.Kind.NUMERICAL, spans_intercept=False),
+                variables=set(),
+            )
         mat._evaluate_factor(factor, fe_spec, drop_set)
     return mat, spec, fe_spec, sorted(drop_set)
 
@@ -272,11 +279,12 @@ def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overr
     return _kept_positions(mat.nrows, drop_rows)
 
 
-def build(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Structure | None:
+def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (),
+          **spec_overrides: Any) -> Structure | None:
     """The structure of formulaic's model matrix of `formula` on `data`
     (`formula` may also be the ModelSpec of an earlier design), or None
-    when it has a term this module does not describe."""
-    ev = _evaluate(formula, data, context, **spec_overrides)
+    when it has a term this module does not describe. `numeric`: see _evaluate()."""
+    ev = _evaluate(formula, data, context, numeric, **spec_overrides)
     if ev is None:
         return None
     mat, spec, fe_spec, drop_rows = ev

@@ -22,10 +22,13 @@ with the rules of the R package: ``+ - * / **`` (and unary ``+ -``),
 ``log``, ``exp``, ``sqrt``, ``abs`` (also as ``np.log`` ...), ``I()``,
 parentheses and numeric constants.  ``log`` is R's at zero and below
 (``-Inf`` at 0, ``NaN`` under 0).  Anything else raises
-``NotImplementedError``.  Rows with a missing value (NULL or NaN) in any
-variable of the formula are dropped (``na = "omit"``), as the in-memory
-design does.  The response of the formula is ignored; the ``y`` of
-``D.T @ y`` is a column of the table or a SQL expression over its columns.
+``NotImplementedError``.  Only the database evaluates them (the structure
+of the design is found without their values), so the bare names work as
+well, ``sqrt(x)`` included, which formulaic does not know in memory.
+Rows with a missing value (NULL or NaN) in any variable of the formula
+are dropped (``na = "omit"``), as the in-memory design does.  The response
+of the formula is ignored; the ``y`` of ``D.T @ y`` is a column of the
+table or a SQL expression over its columns.
 
 duckdb is an optional dependency (``pip install XtX[remote]``).
 """
@@ -685,8 +688,8 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
         variables.insert(0, _classify(lhs[0], types, kw))
     filt = _filter(variables, kw)
 
-    # the prototype: every level of every categorical variable (formulaic orders them), numeric columns
-    # are ones
+    # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);
+    # the numeric variables are not evaluated (their SQL is): F.build() gives them columns of ones
     proto: dict[str, Any] = {}
     texts: dict[str, tuple[list, list]] = {}
     for v in variables:
@@ -705,9 +708,6 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
         proto[v.col] = pd.Series([r[0] for r in rows])
         texts[v.col] = ([r[0] for r in rows], [r[1] for r in rows])
     n_rows = max([len(x) for x in proto.values()] + [1])
-    for c in types:
-        if c not in proto:
-            proto[c] = pd.Series(np.ones(n_rows))
     frame = {}
     for c, x in proto.items():
         if isinstance(x, pd.Series) and len(x) < n_rows:
@@ -715,10 +715,13 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
         elif isinstance(x, pd.Categorical) and len(x) < n_rows:
             x = pd.Categorical(list(itertools.islice(itertools.cycle(list(x)), n_rows)), categories=x.categories)
         frame[c] = x
-    data = pd.DataFrame(frame)
-    S = F.build(F.rhs_formula(formula), data, na_action="drop", ensure_full_rank=ensure_full_rank)
+    data = pd.DataFrame(frame, index=range(n_rows))
+    numeric = {v.expr for v in variables if v.kind == "numeric"}
+    S = F.build(F.rhs_formula(formula), data, numeric=numeric, na_action="drop", ensure_full_rank=ensure_full_rank)
     if S is None:
         raise NotImplementedError("this formula has a term that remote designs do not support.")
+    if S.n != n_rows:  # a dropped prototype row could take a level with it
+        raise RuntimeError("the prototype of the remote design lost rows; please report this formula.")
 
     # variables in the order of the structure (the order of the statements), with their levels
     by_expr = {v.expr: v for v in variables}
