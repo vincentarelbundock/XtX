@@ -866,9 +866,10 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         (123.0 in formulaic).  Products, conversions (:meth:`Design.to_formulaic`,
         :meth:`Design.to_sparse`), subsets and designs of new data all use
         this float64 matrix.  Expressions in the formula (``I(a * b)``,
-        transforms) are evaluated by formulaic, in the data's dtypes, as are
-        terms scaled by a constant (``a:2``), whose design is formulaic's own
-        matrix.  With a DuckDB connection, a
+        transforms) are evaluated by formulaic, in the data's dtypes.  A
+        design with a term scaled by a constant (``a:2``) is formulaic's own
+        matrix, built from the numeric variables converted to float64 (so its
+        columns are float64).  With a DuckDB connection, a
         :class:`~XtX._remote.RemoteDesign`: ``crossprod()``, ``D.T @ y`` and
         column sums, computed by the database (see its documentation for
         what is supported).
@@ -926,9 +927,7 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         D.structured
         return D
     # a term the structure does not describe: formulaic's dense matrix
-    from formulaic import model_matrix
-
-    mm = model_matrix(F.rhs_formula(formula), data, context=context, **spec_overrides)
+    mm = F.dense(formula, data, context=context, **spec_overrides)
     if hasattr(mm, "rhs"):
         mm = mm.rhs
     D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),

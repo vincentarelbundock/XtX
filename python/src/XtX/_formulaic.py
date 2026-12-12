@@ -19,7 +19,8 @@ The dense matrix that the core fills from this description multiplies a
 term's factors in the same order as formulaic, so it is identical to
 formulaic's, bit for bit. Anything this module does not describe (a scaled
 term, a factor of an unknown kind) makes it return None, and the caller
-uses formulaic's dense matrix instead.
+uses formulaic's dense matrix instead (dense(): its numeric factors are
+converted to float64 first).
 
 This relies on private methods of formulaic's materializers, which is why
 the dependency is pinned to formulaic 1.x; the tests compare every design
@@ -212,10 +213,6 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     encoded = _encode_levels(spec, ev, pd.Series(pd.Categorical(levels, categories=levels)), reduced)
     names = list(encoded)
     dtypes = [_dtype(v) for v in encoded.values()]
-    if names:
-        table = np.column_stack([_columns(v) for v in encoded.values()])
-    else:
-        table = np.zeros((len(levels), 0))
     codes = pd.Categorical(np.asarray(data, dtype=object) if not isinstance(data, pd.Series) else data,
                            categories=levels).codes.astype(np.int32) + 1
     unseen = codes == 0
@@ -228,9 +225,13 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
             DataMismatchWarning,
             stacklevel=4,
         )
-        table = np.vstack([table, np.zeros((1, table.shape[1]))])
         codes[unseen] = len(levels) + 1
-    return codes, levels, np.asfortranarray(table, dtype=np.float64), names, dtypes
+    # filled column by column: the table (levels x columns, dense) is the
+    # largest object of a many-level factor; no second copy of it
+    table = np.zeros((len(levels) + bool(unseen.any()), len(names)), dtype=np.float64, order="F")
+    for j, v in enumerate(encoded.values()):
+        table[:len(levels), j] = _columns(v)
+    return codes, levels, table, names, dtypes
 
 
 def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), **spec_overrides: Any):
@@ -281,6 +282,43 @@ def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overr
         return None
     mat, _, _, drop_rows = ev
     return _kept_positions(mat.nrows, drop_rows)
+
+
+def _float64(values: FactorValues) -> FactorValues:
+    """A numeric factor's values as float64 (unchanged if already float64, or not a single column)."""
+    v = values.__wrapped__
+    dt = _dtype(values)
+    if dt == np.float64 or dt.kind not in "biuf":
+        return values
+    if isinstance(v, (pd.Series, np.ndarray)):
+        if getattr(v, "ndim", 1) != 1:
+            return values
+        v = v.astype(np.float64)
+    elif hasattr(v, "cast"):  # a narwhals series
+        import narwhals.stable.v1 as nw
+
+        v = v.cast(nw.Float64)
+    else:
+        return values
+    return FactorValues(v, metadata=values.__formulaic_metadata__)
+
+
+def dense(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Any:
+    """formulaic's model matrix of `formula` on `data` (for a design that is not described by a structure), with
+    its numeric factors converted to float64 before formulaic multiplies them: XtX's products are in float64
+    (int8 a:2 is 200, not -56). Categorical factors (C(a) of an integer a) keep their values and level names."""
+    ev = _evaluate(formula, data, context, **spec_overrides)
+    if ev is None:
+        from formulaic import model_matrix
+
+        return model_matrix(rhs_formula(formula), data, context=context, **spec_overrides)
+    mat, spec, fe_spec, drop_rows = ev
+    spec.transform_state.update(fe_spec.transform_state)
+    for expr, e in list(mat.factor_cache.items()):
+        if e.metadata.kind is Factor.Kind.NUMERICAL:
+            mat.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_float64(e.values),
+                                                     variables=e.variables)
+    return mat.get_model_matrix(spec, drop_rows=set(drop_rows))
 
 
 def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (),

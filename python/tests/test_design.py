@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -411,6 +414,54 @@ def test_narrow_numeric_products_polars():
     assert np.array_equal(M.to_numpy().astype(np.float64), X)
 
 
+SCALED = {  # formula: the products of the float64 variables (formulaic squares the scale of a term with a
+    # categorical factor that spans the intercept, C(...):2; XtX keeps formulaic's matrix)
+    "0 + a:2": lambda d, c: [2 * c("a")],
+    "0 + u:3": lambda d, c: [3 * c("u")],
+    "0 + t:2": lambda d, c: [2 * c("t")],
+    "a:b:2": lambda d, c: [np.ones(len(d)), 2 * (c("a") * c("b"))],
+    "0 + s:a:2 + x": lambda d, c: [c("x"), 2 * (c("s") * c("a"))],
+    "0 + C(a, levels=[-120, 100]):u:2": lambda d, c: [4 * ((c("a") == lv) * c("u")) for lv in (-120, 100)],
+}
+
+
+@pytest.mark.parametrize("formula", list(SCALED))
+def test_scaled_terms_are_float64(formula):
+    # a term scaled by a constant is formulaic's matrix, built from float64 numeric variables (xtx#cjg1)
+    d = narrow_data(40, 6)
+    d["a"] = np.where(np.arange(40) % 2, -120, 100).astype(np.int8)
+    d["t"] = np.arange(40) % 3 == 0
+    d.loc[0, ["b", "u", "s"]] = [100, 200, 300]
+    D = XtX.design_matrix(formula, d)
+    X = np.asarray(D)
+    ref = np.column_stack(SCALED[formula](d, lambda nm: d[nm].to_numpy(dtype=np.float64)))
+    assert same_bits(X, ref)
+    mm = model_matrix(formula, d)
+    assert list(mm.columns) == D.columns
+    # formulaic's narrow arithmetic overflows (not with booleans)
+    assert np.array_equal(mm.to_numpy(dtype=np.float64), X) == (formula == "0 + t:2")
+    assert all(dt == np.float64 for dt in D.to_formulaic("pandas").dtypes)
+    new = narrow_data(10, 7)
+    new["a"] = np.full(10, 100, dtype=np.int8)
+    new["t"] = np.ones(10, dtype=bool)
+    new.loc[1, ["b", "u", "s"]] = [-128, 255, -30000]
+    assert same_bits(np.asarray(XtX.design_matrix(D, new)),
+                     np.column_stack(SCALED[formula](new, lambda nm: new[nm].to_numpy(dtype=np.float64))))
+
+
+def test_scaled_terms_keep_categoricals_and_transforms():
+    d = pd.DataFrame({"a": np.array([100, 2, 3, 2], dtype=np.int8), "x": [1.0, 2.0, 3.0, 4.0]})
+    # an integer variable as a categorical keeps its level names
+    D = XtX.design_matrix("C(a) + x:2", d)
+    assert D.columns == list(model_matrix("C(a) + x:2", d).columns) == ["Intercept", "C(a)[T.3]", "C(a)[T.100]", "x"]
+    # a stateful transform keeps its state for new data
+    D = XtX.design_matrix("center(a):2", d)
+    assert np.asarray(XtX.design_matrix(D, d.iloc[:1]))[:, 1].tolist() == [2 * (100 - 26.75)]
+    pl = pytest.importorskip("polars")
+    D = XtX.design_matrix("0 + a:2", pl.from_pandas(d))
+    assert np.asarray(D)[:, 0].tolist() == [200.0, 4.0, 6.0, 4.0]
+
+
 def same_sparse(S, X, fmt="csc"):
     """S is scipy.sparse's matrix of X, bit for bit (+0 and -0 left out, nan and inf kept)."""
     import scipy.sparse
@@ -498,6 +549,42 @@ def test_to_sparse_no_dense_intermediate():
     tracemalloc.stop()
     assert S.nnz == 2 * n
     assert peak < n * D.p * 8 / 20  # the dense matrix would be 80 MB
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/clear_refs"), reason="needs Linux's peak RSS reset")
+def test_to_sparse_scratch_is_linear_in_columns():
+    # the C core's scratch (malloc, unseen by tracemalloc) for a 5000-column term was a column map per column,
+    # 5000^2 ints (95 MB); now one map (xtx#c8r0). The peak RSS of the call, in a fresh process.
+    code = """
+import gc, numpy as np, pandas as pd, XtX
+def status(key):
+    return next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith(key)) / 1024
+L = 5000
+D = XtX.design_matrix("0 + f", pd.DataFrame({"f": pd.Categorical(np.arange(2 * L) % L)}))
+gc.collect()
+with open("/proc/self/clear_refs", "w") as f:
+    f.write("5")
+base = status("VmRSS")
+S = D.to_sparse()
+assert S.shape == (2 * L, L) and S.nnz == 2 * L
+print(status("VmHWM") - base)
+"""
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert float(out.stdout) < 20, out.stdout
+
+
+def test_many_level_factor_builds_one_contrast_table():
+    # the contrast table of a factor (levels x columns, dense) is built in place: no second copy (xtx#ngmt)
+    import tracemalloc
+
+    L = 2000
+    d = pd.DataFrame({"x": np.arange(2.0 * L), "g": (np.arange(2 * L) % L).astype(str)})
+    tracemalloc.start()
+    D = XtX.design_matrix("x + g", d)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    table = L * (L - 1) * 8
+    assert D.p == L + 1 and peak < 1.5 * table  # was 2.2 tables
 
 
 def test_to_formulaic_default_and_repr(data):
