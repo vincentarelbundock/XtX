@@ -1796,27 +1796,42 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
     }
 }
 
-/* Column j of the dense model matrix, all n rows, into dst: the values of
-   xtx_core_fill(), bit for bit. */
-void xtx_core_fill_column(const sctx *S, int j, double *dst)
+/* Where each column of the dense model matrix comes from (see xtx_core.h):
+   one column map at a time, so the scratch is that of the widest term. */
+void xtx_core_column_index(const sctx *S, int p, int *idx)
 {
+    int wmax = 1;
+    for (int t = 0; t < S->nt; t++)
+	if (S->t[t].ns * S->t[t].kc > wmax) wmax = S->t[t].ns * S->t[t].kc;
+    int *m = (int *) xtx_alloc((size_t) wmax, sizeof(int));
+    for (int j = 0; j < 3 * p; j++) idx[j] = -1;
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
-	int w = T->ns * T->kc;
-	if (j < T->off || j >= T->off + w) continue;
-	int *m = (int *) xtx_alloc((size_t) (w > 0 ? w : 1), sizeof(int));
 	xtx_core_colmap(T, m);
 	for (int k = 0; k < T->kc; k++)
-	    for (int u = 0; u < T->ns; u++)
-		if (T->off + m[u + k * T->ns] == j) {
-		    for (xtx_len i0 = 0; i0 < S->n; i0 += BLOCK) {
-			int nb = (int) (S->n - i0 < BLOCK ? S->n - i0 : BLOCK);
-			fill_term_column(T, S->n, k, u, i0, nb, dst + i0);
-		    }
-		    return;
-		}
+	    for (int u = 0; u < T->ns; u++) {
+		int j = T->off + m[u + k * T->ns];
+		if (j < 0 || j >= p)
+		    xtx_error("internal error: column %d of term %d is outside the design", j, t);
+		idx[3 * j] = t;
+		idx[3 * j + 1] = u;
+		idx[3 * j + 2] = k;
+	    }
     }
-    xtx_error("internal error: column %d of the design is in no term", j);
+    for (int j = 0; j < p; j++)
+	if (idx[3 * j] < 0) xtx_error("internal error: column %d of the design is in no term", j);
+}
+
+/* Column j of the dense model matrix, all n rows, into dst: the values of
+   xtx_core_fill(), bit for bit. */
+void xtx_core_fill_column(const sctx *S, const int *idx, int j, double *dst)
+{
+    const sterm *T = &S->t[idx[3 * j]];
+    int u = idx[3 * j + 1], k = idx[3 * j + 2];
+    for (xtx_len i0 = 0; i0 < S->n; i0 += BLOCK) {
+	int nb = (int) (S->n - i0 < BLOCK ? S->n - i0 : BLOCK);
+	fill_term_column(T, S->n, k, u, i0, nb, dst + i0);
+    }
 }
 
 /* The response moments of a response in one or two passes over the rows

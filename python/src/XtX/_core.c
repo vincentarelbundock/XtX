@@ -210,8 +210,11 @@ static void do_sparse(void *v)
     sparse_job *a = v;
     xtx_len n = a->S->n;
     a->indptr[0] = 0;
+    /* (the columns' terms once: O(p) scratch, not a column map per column) */
+    int *idx = (int *) xtx_alloc(3 * (size_t) (a->p > 0 ? a->p : 1), sizeof(int));
+    xtx_core_column_index(a->S, a->p, idx);
     for (int j = 0; j < a->p; j++) {
-	xtx_core_fill_column(a->S, j, a->col);
+	xtx_core_fill_column(a->S, idx, j, a->col);
 	if (a->nnz + (size_t) n > a->cap) {
 	    size_t cap = a->cap;
 	    while (a->nnz + (size_t) n > cap) cap *= 2;

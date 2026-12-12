@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -546,6 +549,28 @@ def test_to_sparse_no_dense_intermediate():
     tracemalloc.stop()
     assert S.nnz == 2 * n
     assert peak < n * D.p * 8 / 20  # the dense matrix would be 80 MB
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/clear_refs"), reason="needs Linux's peak RSS reset")
+def test_to_sparse_scratch_is_linear_in_columns():
+    # the C core's scratch (malloc, unseen by tracemalloc) for a 5000-column term was a column map per column,
+    # 5000^2 ints (95 MB); now one map (xtx#c8r0). The peak RSS of the call, in a fresh process.
+    code = """
+import gc, numpy as np, pandas as pd, XtX
+def status(key):
+    return next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith(key)) / 1024
+L = 5000
+D = XtX.design_matrix("0 + f", pd.DataFrame({"f": pd.Categorical(np.arange(2 * L) % L)}))
+gc.collect()
+with open("/proc/self/clear_refs", "w") as f:
+    f.write("5")
+base = status("VmRSS")
+S = D.to_sparse()
+assert S.shape == (2 * L, L) and S.nnz == 2 * L
+print(status("VmHWM") - base)
+"""
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert float(out.stdout) < 20, out.stdout
 
 
 def test_to_formulaic_default_and_repr(data):
