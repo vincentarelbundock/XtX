@@ -1,5 +1,5 @@
-## pnorm(), qnorm(), dnorm() and pcauchy() of remote columns in with() (Kata
-## hy54): each row as stats:: computes it, NA and NaN apart, for the upper
+## pnorm(), qnorm(), dnorm() and pcauchy() of remote columns in with()
+## (Kata hy54): each row as stats:: computes it, NA and NaN apart, for the upper
 ## tail of tiny probabilities (qnorm by symmetry, not 1 - p), p at 0 and 1
 ## and outside [0, 1], infinite and missing values, and locations and scales
 ## that are zero, negative, infinite, missing or columns.
