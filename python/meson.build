@@ -5,7 +5,7 @@ project('XtX', 'c',
 
 py = import('python').find_installation(pure: false)
 numpy = dependency('numpy')
-openmp = dependency('openmp', required: false)
+openmp = dependency('openmp', required: get_option('openmp'))
 
 # The shared C core: src/XtX/core is a copy of c/ at the root of the
 # repository (`make sync` there), so that the sdist builds on its own.
