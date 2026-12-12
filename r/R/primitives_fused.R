@@ -57,6 +57,10 @@ design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
         mo$tss <- xtx_colsum(if (is.null(w)) deviation2 else w * deviation2)
         return(mo)
     }
+    ## integer (logical) z and w as doubles: their products could overflow,
+    ## and plain doubles take the fused kernel (classed vectors dispatch)
+    if ((is.integer(z) || is.logical(z)) && !is.object(z)) storage.mode(z) <- "double"
+    if ((is.integer(w) || is.logical(w)) && !is.object(w)) storage.mode(w) <- "double"
     sm <- xtx_c_moments(z, w, n)
     g <- xtx_gram_xty(x, z, w)
     list(xtx = g$xtx, xty = g$xty, yty = sm[1L], tss = sm[4L])

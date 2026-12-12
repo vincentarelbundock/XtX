@@ -63,6 +63,19 @@ for (f in list(y ~ z1 + z2, y ~ z1 * f1 + f2, y ~ (z1 + z2) * f2 + f1, y ~ 0 + f
         }
     }
 }
+## integer responses and weights are those as doubles (their products
+## would overflow as integers): unweighted, weighted, mixed, missing, and
+## a first product w z that overflows
+d3 <- data.frame(x = 1:3, y = 100000L + 1:3)
+D3 <- design_matrix(y ~ x, d3)
+dbl <- function(v) if (is.null(v)) NULL else as.double(v)
+for (a in list(list(d3$y, NULL), list(d3$y, c(2L, 50000L, 1L)), list(dbl(d3$y), c(2L, 50000L, 1L)),
+               list(d3$y, c(2, 5e4, 1)), list(c(NA, 2L, 3L), 1:3), list(d3$y, c(1L, NA, 2L)),
+               list(c(50000L, 2L, 1L), c(50000L, 1L, 1L)), list(c(TRUE, FALSE, TRUE), 1:3))) {
+    expect_silent(design_moments(D3, a[[1]], a[[2]]))
+    expect_identical(suppressWarnings(design_moments(D3, a[[1]], a[[2]])), design_moments(D3, dbl(a[[1]]), dbl(a[[2]])))
+}
+expect_identical(design_moments(D3, d3$y)$yty, sum(as.double(d3$y)^2))
 yb <- dz$y
 yb[1] <- 1e-60
 mb <- design_moments(Dz, yb, dz$w)
