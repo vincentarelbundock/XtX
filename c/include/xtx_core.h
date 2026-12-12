@@ -756,8 +756,11 @@ char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, i
    moments: with two factors or more, where their product overflows or
    underflows and they are finite and nonzero, a zero weight adds nothing
    and another weight their product in range (exponents scaled); f1 f2 ... w
-   otherwise (see xtx_core_moments()). */
-char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, const char *w);
+   otherwise (see xtx_core_moments()).  The first nM1 columns M are the
+   factors of one column of the design, the others those of another: where
+   such a column (of two factors or more) is not finite, the product of the
+   columns and w, as in memory. */
+char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *const *y, const char *w);
 /* 1 where expression e is NULL or NaN, else 0, as SQL. */
 char *xtx_sql_missing(const char *e);
 

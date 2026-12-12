@@ -89,7 +89,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_c_sql_key1", (DL_FUNC) &xtx_c_sql_key1, 4},
     {"xtx_c_sql_vnames", (DL_FUNC) &xtx_c_sql_vnames, 3},
     {"xtx_c_sql_missing", (DL_FUNC) &xtx_c_sql_missing, 1},
-    {"xtx_c_sql_prod", (DL_FUNC) &xtx_c_sql_prod, 3},
+    {"xtx_c_sql_prod", (DL_FUNC) &xtx_c_sql_prod, 4},
     {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 5},
     {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 8},
     {"xtx_c_sql_request", (DL_FUNC) &xtx_c_sql_request, 4},

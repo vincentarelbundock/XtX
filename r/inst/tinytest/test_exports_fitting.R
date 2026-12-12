@@ -262,6 +262,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     me <- design_moments(Re, design_column(Re, "z"), design_column(Re, "w"))
     expect_identical(as.vector(me$xty), 2^-20)
     expect_identical(as.vector(me$xty), as.vector(design_moments(design_matrix(z ~ 0 + x, de), de$z, de$w)$xty))
+    ## a zero weight on an interaction column that overflows (x u = Inf): NaN,
+    ## as in memory, not 0 (the factors are finite)
+    di <- data.frame(x = 1e200, u = 1e200, w = 0, y = 1)
+    DBI::dbWriteTable(con, "di", di)
+    Ri <- design_matrix(y ~ 0 + x:u, con, table = "di")
+    mi <- design_moments(Ri, design_column(Ri, "y"), design_column(Ri, "w"))
+    mm <- design_moments(design_matrix(y ~ 0 + x:u, di), di$y, di$w)
+    expect_true(is.nan(mi$xtx[1L]) && is.nan(mi$xty[1L]) && is.nan(mm$xtx[1L]) && is.nan(mm$xty[1L]))
+    mi <- design_moments(Ri, design_column(Ri, "y"), design_column(Ri, "w") + 1)
+    expect_identical(c(mi$xtx[1L], mi$xty[1L]), c(Inf, Inf))
     ## qr(D, y =): X'y from the same scan, the same coefficients
     q <- qr(R, y = yr)
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))

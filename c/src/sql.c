@@ -855,16 +855,18 @@ static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
 }
 #define ADD(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, 1, role, a, b)) goto fail; } while (0)
 
-/* As the core's moments (xtx_core_moments()): f1 f2 ... w where the factors' product is normal, a factor or w is not
-   finite, or a factor is 0; else (the product overflows or underflows) 0 for a zero weight (0 * Inf is NaN), and for
-   another the product in range: each of w, f1, f2, ... is v = m 4^h with h = round(log2|v| / 2) and m = v 2^-h 2^-h
-   (exact, near 1); the m are multiplied in that order, then scaled by 2^H 2^H, H the sum of the h (one rounding:
-   the result of (w f1) f2 ... where that stays in range). */
-char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, const char *w)
+/* As the core's moments (xtx_core_moments()), over columns of the design: the first nM1 columns M are the numeric
+   factors of one, the others those of another, each y one.  Where a column that is a product of two factors or more
+   is not finite, its value as in memory: c1 c2 ... w (0 * Inf is NaN).  Otherwise f1 f2 ... w where the factors'
+   product is normal, a factor or w is not finite, or a factor is 0; else (the product overflows or underflows) 0 for
+   a zero weight, and for another the product in range: each of w, f1, f2, ... is v = m 4^h with h = round(log2|v| /
+   2) and m = v 2^-h 2^-h (exact, near 1); the m are multiplied in that order, then scaled by 2^H 2^H, H the sum of
+   the h (one rounding: the result of (w f1) f2 ... where that stays in range). */
+char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *const *y, const char *w)
 {
     sbuf b;
     const char **f;
-    char *p;
+    char *p, *o;
     int i, nf = nM + nY;
     if (!w || nf < 2) {
 	if (!w || !strcmp(w, "__xtx_w")) return xtx_sql_prod(nM, M, nY, y, w != NULL);
@@ -873,16 +875,37 @@ char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, 
 	f[nY] = w;
 	return xtx_sql_prod(nM, M, nY + 1, f, 0);
     }
+    if (nM1 < 0 || nM1 > nM) nM1 = nM;
+    sb_init(&b);
+    sb_puts(&b, "CASE WHEN ");
+    /* (a column that is a product, not finite: the product of the columns) */
+    if (nM1 > 1 || nM - nM1 > 1) {
+	sbuf c;
+	int g, any = 0;
+	char *q, *q0 = NULL;
+	sb_init(&c);
+	for (g = 0; g < 2; g++) {
+	    int a = g ? nM1 : 0, n = g ? nM - nM1 : nM1;
+	    if (n <= 0) continue;
+	    if (!(q = xtx_sql_prod(n, M + a, 0, NULL, 0))) { sb_free(&c); sb_free(&b); return NULL; }
+	    sb_printf(&c, "%s%s%s%s", any++ ? " * " : "", n > 1 ? "(" : "", q, n > 1 ? ")" : "");
+	    if (n > 1 && !(q0 && !strcmp(q0, q))) sb_printf(&b, "%sisfinite(%s)", q0 ? " AND " : "NOT (", q);
+	    if (n > 1 && !q0) q0 = q;
+	}
+	for (i = 0; i < nY; i++) sb_printf(&c, " * %s", y[i]);
+	if (!(o = sb_take(&c))) { sb_free(&b); return NULL; }
+	sb_printf(&b, ") THEN %s * %s WHEN ", o, w);
+    }
+    if (!(o = sb_take(&b))) return NULL;
     f = (const char **) xtx_alloc((size_t) nf, sizeof(char *));
     for (i = 0; i < nM; i++) f[i] = M[i];
     qsort(f, (size_t) nM, sizeof(char *), cmp_bytes);
     for (i = 0; i < nY; i++) f[nM + i] = y[i];
-    sb_init(&b);
     for (i = 0; i < nf; i++) sb_printf(&b, "%s%s", i ? " * " : "", f[i]);
     if (!(p = sb_take(&b))) return NULL;
     /* (the usual case first: a normal product, times w) */
-    sb_printf(&b, "CASE WHEN isfinite(%s) AND abs(%s) >= CAST('%.17g' AS DOUBLE) THEN %s * %s WHEN NOT (",
-	      p, p, DBL_MIN, p, w);
+    sb_printf(&b, "%sisfinite(%s) AND abs(%s) >= CAST('%.17g' AS DOUBLE) THEN %s * %s WHEN NOT (",
+	      o, p, p, DBL_MIN, p, w);
     for (i = 0; i < nf; i++) {
 	int j;
 	for (j = 0; j < i && strcmp(f[j], f[i]); j++) ;
@@ -915,7 +938,7 @@ char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, 
 /* The sum of a product with response y: the weights, or with response weights `wy` those only. */
 static char *yprod(int nM, const char *const *M, const char *y, int hasw, int haswy)
 {
-    return xtx_sql_wprod(nM, M, 1, &y, haswy ? "__xtx_wy" : hasw ? "__xtx_w" : NULL);
+    return xtx_sql_wprod(nM, M, nM, 1, &y, haswy ? "__xtx_wy" : hasw ? "__xtx_w" : NULL);
 }
 
 static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad)
@@ -977,7 +1000,7 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 			    for (s = 0; s < pt->nS; s++) U[ps->nS + s] = pt->S[s];
 			    for (s = 0; s < ps->nM; s++) M[s] = ps->M[s];
 			    for (s = 0; s < pt->nM; s++) M[ps->nM + s] = pt->M[s];
-			    ok = add_role(sc, nU, U, xtx_sql_wprod(nM, M, 0, NULL, hasw ? "__xtx_w" : NULL), 1, XTX_SQL_ROLE_GRAM,
+			    ok = add_role(sc, nU, U, xtx_sql_wprod(nM, M, ps->nM, 0, NULL, hasw ? "__xtx_w" : NULL), 1, XTX_SQL_ROLE_GRAM,
 					  live[j] + 1, live[i] + 1);
 			}
 			free(U); free(M);
@@ -994,7 +1017,7 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 		for (l = 0; l <= k; l++) {
 		    const char *yy[2];
 		    yy[0] = ye[l]; yy[1] = ye[k];
-		    ADD(nS0, S0, xtx_sql_wprod(0, NULL, 2, yy, hasw ? "__xtx_w" : NULL), XTX_SQL_ROLE_YTY, k + 1, l + 1);
+		    ADD(nS0, S0, xtx_sql_wprod(0, NULL, 0, 2, yy, hasw ? "__xtx_w" : NULL), XTX_SQL_ROLE_YTY, k + 1, l + 1);
 		}
 	}
     }

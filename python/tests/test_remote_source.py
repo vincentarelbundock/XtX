@@ -273,3 +273,15 @@ def test_design_moments_extreme_product_in_range():
     want = XtX.design_moments(XtX.design_matrix("z ~ 0 + x", d), d["z"].to_numpy(), weights=d["w"].to_numpy())["xty"]
     assert got[0] == 2.0**-20 and got[0] == want[0]
     c.close()
+
+
+def test_design_moments_zero_weight_on_overflowing_interaction():
+    # x u = Inf on finite factors: a zero weight gives NaN, as in memory (0 * Inf), not 0
+    c = duckdb.connect()
+    d = pd.DataFrame({"x": [1e200], "u": [1e200], "w": [0.0], "y": [1.0]})
+    c.register("df", d)
+    got = XtX.design_moments(XtX.design_matrix("y ~ 0 + x:u", c, table="df"), "y", weights="w")
+    want = XtX.design_moments(XtX.design_matrix("y ~ 0 + x:u", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
+    for k in ("xtx", "xty"):
+        assert np.isnan(np.asarray(got[k])).all() and np.isnan(np.asarray(want[k])).all()
+    c.close()

@@ -85,8 +85,9 @@ xtx_sql_key <- function(D, v) {
 ## none), as SQL over the base query (xtx_sql_wprod() of the core: zero
 ## weights and extreme products as the moments in memory); the columns in
 ## byte order (not the locale's), so that every host writes the same
-## statement.
-xtx_sql_prod <- function(M, w = NULL, y = NULL) .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), w)
+## statement. The first n1 columns M are the factors of one column of the
+## design, the others those of another.
+xtx_sql_prod <- function(M, w = NULL, y = NULL, n1 = length(M)) .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), w, as.integer(n1))
 
 ## 1 where a (double) expression of the base query is missing, to sum.
 xtx_sql_missing <- function(e) .Call(C_xtx_c_sql_missing, as.character(e))

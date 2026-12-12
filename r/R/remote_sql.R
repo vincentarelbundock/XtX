@@ -371,7 +371,7 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
         cy <- vapply(yc$exprs, function(e) sc$add(u0, yprod(character(), e)), 1L)
     } else {
         if (gram) for (t in live) for (s in live[live <= t])
-            gid[[length(gid) + 1L]] <- c(s, t, sc$add(c(st[[s]]$S, st[[t]]$S), xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), wn)))
+            gid[[length(gid) + 1L]] <- c(s, t, sc$add(c(st[[s]]$S, st[[t]]$S), xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), wn, n1 = length(st[[s]]$M))))
         for (t in live) for (k in seq_len(K))
             hid[t, k] <- sc$add(st[[t]]$S, yprod(st[[t]]$M, yc$exprs[k]))
     }
