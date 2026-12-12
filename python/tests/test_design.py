@@ -232,23 +232,37 @@ def test_polars(data):
     assert D.structured
 
 
-def same_model_matrix(a, b):
+def numeric_products(D):
+    """The columns of a design that are products involving a numeric factor:
+    XtX computes them in float64, and to_formulaic() gives them as float64."""
+    if D._structure is None:
+        return set()
+    return {nm for t in D._structure.terms
+            if len(t.components) > 1 and any(c.kind == "n" for c in t.components) for nm in t.names}
+
+
+def same_model_matrix(a, b, float64=()):
     """Two formulaic ModelMatrix objects: same type, dtypes, names, index,
-    values (bit for bit) and model spec output."""
+    values (bit for bit) and model spec output; the columns in `float64`
+    (numeric_products()) are float64 in `a` whatever their dtype in `b`."""
     wa, wb = a.__wrapped__, b.__wrapped__
     assert type(wa) is type(wb)
     assert a.model_spec.output == b.model_spec.output
     assert list(a.model_spec.column_names) == list(b.model_spec.column_names)
+    float64 = set(float64)
     if hasattr(wa, "schema"):  # polars
-        assert wa.columns == wb.columns and wa.schema == wb.schema
+        import polars as pl
+
+        assert wa.columns == wb.columns
+        assert dict(wa.schema) == {nm: pl.Float64 if nm in float64 else dt for nm, dt in wb.schema.items()}
         assert same_bits(wa.to_numpy().astype(np.float64), wb.to_numpy().astype(np.float64))
     elif isinstance(wa, pd.DataFrame):
         assert list(wa.columns) == list(wb.columns)
-        assert list(wa.dtypes) == list(wb.dtypes)
+        assert list(wa.dtypes) == [np.dtype(np.float64) if nm in float64 else dt for nm, dt in wb.dtypes.items()]
         assert wa.index.equals(wb.index)
         assert same_bits(wa.to_numpy(dtype=np.float64), wb.to_numpy(dtype=np.float64))
     else:
-        assert wa.dtype == wb.dtype
+        assert wa.dtype == (np.result_type(wb.dtype, np.float64) if float64 else wb.dtype)
         if hasattr(wa, "toarray"):
             wa, wb = wa.toarray(), wb.toarray()
         assert same_bits(wa, wb)
@@ -263,7 +277,8 @@ INT_FORMULAS = ["y ~ k", "y ~ 0 + k", "y ~ 0 + k:b", "y ~ k * g", "y ~ 0 + k:g",
 @pytest.mark.parametrize("formula", FORMULAS + INT_FORMULAS)
 def test_to_formulaic(data, formula, output):
     D = XtX.design_matrix(formula, data)
-    assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, data, output=output).rhs)
+    assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, data, output=output).rhs,
+                             numeric_products(D))
 
 
 @pytest.mark.parametrize("output", ["narwhals", "pandas", "numpy", "sparse"])
@@ -272,7 +287,8 @@ def test_to_formulaic_polars(data, formula, output):
     pl = pytest.importorskip("polars")
     ps = pl.from_pandas(data.assign(g=data.g.astype(str)))
     D = XtX.design_matrix(formula, ps)
-    assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, ps, output=output).rhs)
+    assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, ps, output=output).rhs,
+                             numeric_products(D))
 
 
 # narrow numeric variables: XtX evaluates them as float64 before products
@@ -334,14 +350,10 @@ def test_narrow_numeric_products_are_float64(formula):
             vals = M.toarray() if output == "sparse" else M
             dts = [M.dtype] * D.p
             vals = np.asarray(vals, dtype=np.float64)
-        assert np.array_equal(vals, X), output
-        for j, dt in enumerate(dts):
-            # a narrow dtype is kept only if it holds the column exactly
-            assert dt == np.float64 or np.array_equal(X[:, j].astype(dt), X[:, j]), (output, j)
-        if output == "pandas":
-            for j in narrow:
-                if not np.array_equal(mm.to_numpy(dtype=np.float64)[:, j], X[:, j]):
-                    assert dts[j] == np.float64
+        # the sparse matrix leaves out the zeros (-0 included)
+        assert (np.array_equal if output == "sparse" else same_bits)(vals, X), output
+        # every column is a product involving a numeric variable: float64
+        assert all(dt == np.float64 for dt in dts), output
 
     rng = np.random.default_rng(1)
     b = rng.normal(size=D.p)
@@ -351,30 +363,38 @@ def test_narrow_numeric_products_are_float64(formula):
     np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
     i = np.array([0, 5, 0, 17, 3])
     assert same_bits(np.asarray(D[i]), X[i])
-    assert np.array_equal(D[i].to_formulaic("pandas").to_numpy(dtype=np.float64), X[i])
+    Fi = D[i].to_formulaic("pandas")
+    assert same_bits(Fi.to_numpy(dtype=np.float64), X[i])
+    assert list(Fi.dtypes) == list(D.to_formulaic("pandas").dtypes)
     new = narrow_data(25, 4)
     new.loc[1, ["a", "b", "u", "v", "s"]] = [-128, -128, 255, 255, -30000]
     for E in (D.with_data(new), XtX.design_matrix(D, new)):
         assert same_bits(np.asarray(E), narrow_reference(formula, new))
-        assert np.array_equal(E.to_formulaic("numpy").__wrapped__.astype(np.float64), np.asarray(E))
+        M = E.to_formulaic("numpy").__wrapped__
+        assert M.dtype == np.float64 and same_bits(M, np.asarray(E))
 
 
-def test_narrow_numeric_dtypes_kept_when_exact():
+def test_narrow_numeric_dtypes():
     d = pd.DataFrame({"a": np.array([100, 3], dtype=np.int8), "b": np.array([100, 4], dtype=np.int8),
-                      "z": np.array([100.0, 1.23], dtype=np.float32)})
+                      "z": np.array([100.0, 1.23], dtype=np.float32), "w": np.array([1.23, 2.0], dtype=np.float32),
+                      "f": pd.Categorical(["p", "q"])})
     D = XtX.design_matrix("0 + a:b", d)
     assert np.asarray(D)[:, 0].tolist() == [10000.0, 12.0]
     F = D.to_formulaic()
     assert F.dtypes.tolist() == [np.float64] and F["a:b"].tolist() == [10000.0, 12.0]
-    # small products are the same in int8: formulaic's dtype is kept
+    # the dtypes do not depend on the data: float64 also where int8 is exact
     E = D[[1]]
-    assert E.to_formulaic().dtypes.tolist() == [np.int8] and E.to_formulaic()["a:b"].tolist() == [12]
-    d["w"] = np.array([1.23, 2.0], dtype=np.float32)
-    D = XtX.design_matrix("0 + a + z + z:w", d)
+    assert E.to_formulaic().dtypes.tolist() == [np.float64] and E.to_formulaic()["a:b"].tolist() == [12.0]
+    f = "0 + a + z + f + z:w + f:a"
+    D = XtX.design_matrix(f, d)
     F = D.to_formulaic()
-    assert F.dtypes.tolist() == [np.int8, np.float32, np.float64]
+    mm = model_matrix(f, d)
+    # a variable's own column, and dummies, keep formulaic's dtype
+    assert F.dtypes.tolist() == mm.dtypes.tolist()[:4] + [np.float64] * 2
     assert F["z:w"].iloc[0] == 100.0 * float(np.float32(1.23)) != 123.0
     assert same_bits(F.to_numpy(dtype=np.float64), np.asarray(D))
+    for E in (D[[1]], D[[0, 0]], D.with_data(d.iloc[::-1])):
+        assert E.to_formulaic().dtypes.tolist() == F.dtypes.tolist()
 
 
 def test_narrow_numeric_products_polars():
@@ -459,14 +479,16 @@ def test_to_sparse_no_dense_intermediate():
 def test_to_formulaic_default_and_repr(data):
     sub = data.iloc[50:150]
     D = XtX.design_matrix("y ~ g * k + x", sub)
-    assert same_model_matrix(D.to_formulaic(), model_matrix("y ~ g * k + x", sub).rhs)
+    prods = numeric_products(D)  # g:k
+    assert prods
+    assert same_model_matrix(D.to_formulaic(), model_matrix("y ~ g * k + x", sub).rhs, prods)
     nd = data.iloc[:10]
     mm = model_matrix("y ~ g * k + x", sub).rhs
-    assert same_model_matrix(D.with_data(nd).to_formulaic(), mm.model_spec.get_model_matrix(nd))
+    assert same_model_matrix(D.with_data(nd).to_formulaic(), mm.model_spec.get_model_matrix(nd), prods)
     pl = pytest.importorskip("polars")
     ps = pl.from_pandas(sub.assign(g=sub.g.astype(str)))
     assert same_model_matrix(XtX.design_matrix("y ~ g * k + x", ps).to_formulaic(),
-                             model_matrix("y ~ g * k + x", ps).rhs)
+                             model_matrix("y ~ g * k + x", ps).rhs, prods)
     X = XtX.design_matrix(np.ones((3, 2)))
     assert X.to_formulaic("numpy").shape == (3, 2)
     with pytest.raises(ValueError):

@@ -258,10 +258,11 @@ class Design:
         The values are always those of the design's float64 matrix,
         ``np.asarray(D)`` (see :func:`design_matrix`: interactions of narrow
         integer or ``float32`` variables are computed in float64, where
-        formulaic computes them in the narrow dtype). A column keeps
-        formulaic's dtype when that dtype holds its values exactly, and is
-        float64 otherwise: an ``int8`` interaction that formulaic would wrap
-        around, or a ``float32`` one it would round, is float64. The
+        formulaic computes them in the narrow dtype). So a column that is a
+        product involving a numeric variable (``a:b``, ``f:a``) is always
+        float64, whatever the data; a column that is one factor's own values
+        (a numeric variable alone, a categorical's dummies or their products)
+        keeps formulaic's dtype, as its values are the same. The
         ``"numpy"`` and ``"sparse"`` outputs have one dtype, the common type
         of the columns'.
 
@@ -282,17 +283,13 @@ class Design:
         if output == "narwhals" and self._backend is None:
             raise ValueError('`output="narwhals"` needs a design built from a data frame narwhals supports, '
                              'such as polars; for pandas data, use "pandas".')
-        X = self._to_csc(np.float64) if output == "sparse" else self.to_numpy()
+        X = None if output == "sparse" else self.to_numpy()
         if self._structure is not None:
             dtypes = self._structure.column_dtypes(output)
         elif self._dtypes is not None and output in ("pandas", "narwhals"):
             dtypes = self._dtypes
         else:
             dtypes = [np.dtype(np.float64)] * self.p
-        # the values are the design's float64 ones (products included): a
-        # column keeps formulaic's narrower dtype only if it holds them exactly
-        col = (lambda j: X.data[X.indptr[j]:X.indptr[j + 1]]) if output == "sparse" else (lambda j: X[:, j])
-        dtypes = [dt if _holds(col(j), dt) else np.dtype(np.float64) for j, dt in enumerate(dtypes)]
         if output == "pandas":
             m = pd.DataFrame(X, columns=self.columns, index=self.index)
             cast = {nm: dt for nm, dt in zip(self.columns, dtypes) if dt != np.float64}
@@ -308,7 +305,7 @@ class Design:
             if output == "numpy":
                 m = np.ascontiguousarray(X, dtype=dt)
             else:
-                m = X if dt == np.float64 else X.astype(dt)
+                m = self._to_csc(dt)
         if spec is not None and spec.output != output:
             spec = spec.update(output=output)
         return ModelMatrix(m, spec=spec)
@@ -866,14 +863,6 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     if kept is not None and len(kept) == D.n:
         D._src = (data, kept, None, context)
     return D
-
-
-def _holds(v: np.ndarray, dt: np.dtype) -> bool:
-    """Whether dtype `dt` holds the float64 values `v` exactly (nan included)."""
-    if dt == np.float64:
-        return True
-    with np.errstate(invalid="ignore", over="ignore"):
-        return bool(np.array_equal(v.astype(dt).astype(np.float64), v, equal_nan=True))
 
 
 def _frame_dtypes(m: Any) -> list[np.dtype] | None:

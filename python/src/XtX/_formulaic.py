@@ -89,6 +89,10 @@ class Term:
         if not self.components:
             # the intercept: ones, integer in a sparse matrix
             return [np.dtype(np.int64 if output == "sparse" else np.float64)]
+        if len(self.components) > 1 and any(c.kind == "n" for c in self.components):
+            # XtX multiplies numeric variables in float64 (no wraparound or
+            # float32 rounding of narrow dtypes, unlike formulaic)
+            return [np.dtype(np.float64)] * self.count
         # formulaic multiplies the product by the scale (1): booleans become
         # integers
         return [
