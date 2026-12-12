@@ -217,15 +217,21 @@ within.xtx_matrix <- function(data, expr, ...) {
     ## (every name assigned is an input of the variables computed from it,
     ## a variable of the model frame too: `x` in ~ x + I(x^2); a single
     ## value (row) is one for every row, as in the data it stands for)
+    ## A matrix (a variable, or a column of the data recorded by
+    ## design_matrix()) keeps its columns: a single value, or one row as a
+    ## vector, is one for every row.
     data <- now[union(changed, intersect(names(now), names(vars)))]
-    for (nm in changed) data[[nm]] <- xtx_within_rows(data[[nm]], x$n)
+    ncols <- vapply(changed, function(nm) {
+        if (is.matrix(vars[[nm]])) ncol(vars[[nm]]) else if (nm %in% names(x$data_inputs)) x$data_inputs[[nm]] else NA_integer_
+    }, NA_integer_)
+    for (nm in changed) data[[nm]] <- xtx_within_rows(data[[nm]], x$n, ncols[[nm]], colnames(vars[[nm]]))
     again <- function(nm, msg) {
         stop(sprintf("`%s` cannot be computed again from the new values (%s): assign it, or all of its inputs.",
                      nm, msg), call. = FALSE)
     }
     for (nm in names(vars)) {
         if (nm %in% kept) {
-            values[[nm]] <- xtx_within_value(vars[[nm]], now[[nm]], nm)
+            values[[nm]] <- xtx_within_value(vars[[nm]], if (is.matrix(vars[[nm]])) data[[nm]] else now[[nm]], nm)
             next
         }
         k <- match(nm, vnames)
@@ -267,8 +273,15 @@ within.xtx_matrix <- function(data, expr, ...) {
 }
 
 ## A value assigned in within(), with one value (row) for each of the n rows
-## of the design when it is a single value (row) for all of them.
-xtx_within_rows <- function(v, n) {
+## of the design when it is a single value (row) for all of them; for a
+## matrix of k columns (k not NA), a single value or a vector of k values
+## is that row in every row.
+xtx_within_rows <- function(v, n, k = NA_integer_, cn = NULL) {
+    if (!is.na(k) && is.null(dim(v)) && is.atomic(v) && length(v) %in% c(1L, k)) {
+        v <- matrix(v, n, k, byrow = TRUE)
+        if (length(cn) == k) colnames(v) <- cn
+        return(v)
+    }
     if (n <= 1L) return(v)
     if (is.matrix(v) && nrow(v) == 1L) return(v[rep.int(1L, n), , drop = FALSE])
     if (is.null(dim(v)) && length(v) == 1L && (is.atomic(v) || is.factor(v))) return(v[rep.int(1L, n)])

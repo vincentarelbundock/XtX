@@ -318,7 +318,9 @@
 #' the variables of the model frame in scope and returns the design with
 #' the variables they change: the same rows, columns, contrasts and set-up,
 #' and products equal to those of the design of the data with these values.
-#' A value is one per row, or a single value for every row; a factor takes
+#' A value is one per row, or a single value for every row; a matrix takes
+#' a matrix with one row per row, or a single value or one row (a vector
+#' with one value per column) for every row; a factor takes
 #' a factor with the same levels, or the labels of levels. A variable of the
 #' model frame can be assigned under its own name (`` `log(z)` <- ... ``).
 #' Every name assigned is an input of the variables computed from it, a
