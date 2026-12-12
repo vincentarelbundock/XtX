@@ -22,12 +22,14 @@ from ._groups import Groups, design_groups
 from ._qr import DesignQR, qr
 from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn
+from ._remote_groups import RemoteGroups
 
 __all__ = [
     "Design",
     "DesignQR",
     "RemoteColumn",
     "RemoteDesign",
+    "RemoteGroups",
     "Groups",
     "design_finite",
     "design_groups",
