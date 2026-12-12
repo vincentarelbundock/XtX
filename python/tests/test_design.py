@@ -462,6 +462,19 @@ def test_scaled_terms_keep_categoricals_and_transforms():
     assert np.asarray(D)[:, 0].tolist() == [200.0, 4.0, 6.0, 4.0]
 
 
+def test_scaled_terms_widen_multi_column_factors():
+    # a numeric factor with several narrow columns (a matrix or a dict of columns) is also float64
+    d = pd.DataFrame({"a": np.array([100, -100, 3], dtype=np.int8), "u": np.array([200, 1, 2], dtype=np.uint8)})
+    ctx = {"two": lambda x: np.column_stack([x, x // 2]), "cols": lambda x, y: {"p": x, "q": y}}
+    a, u = d.a.to_numpy(np.float64), d.u.to_numpy(np.float64)
+    for f, ref in [("0 + two(a):2", [2 * a, 2 * (d.a.to_numpy() // 2).astype(np.float64)]),
+                   ("0 + cols(a, u):2", [2 * a, 2 * u]), ("0 + cols(a, u):u:3", [3 * (a * u), 3 * (u * u)])]:
+        D = XtX.design_matrix(f, d, context=ctx)
+        assert D.columns == list(model_matrix(f, d, context=ctx).columns)
+        assert same_bits(np.asarray(D), np.column_stack(ref)), f
+        assert all(dt == np.float64 for dt in D.to_formulaic("pandas").dtypes)
+
+
 def same_sparse(S, X, fmt="csc"):
     """S is scipy.sparse's matrix of X, bit for bit (+0 and -0 left out, nan and inf kept)."""
     import scipy.sparse
