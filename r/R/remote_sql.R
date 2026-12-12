@@ -337,6 +337,19 @@ xtx_sql_na_cols <- function(D) {
     unique(unlist(lapply(D$sql_terms[xtx_sql_na_parts(D)], function(t) t$cols)))
 }
 
+## Can a row's product overflow where its cell's sum does not (opposite
+## infinities cancel in no sum; a cell's sum of weights can be finite where
+## w x is not)? A bound per cell from its largest |w| (`mw`) and largest
+## |weighted response| (columns of `mcy`), with the largest entry of the
+## cell's row of X: w x x (gram) or w x (column sums), and w y x. A NaN
+## bound (a NaN in the data) leaves the result to the cells, which carry it.
+xtx_sql_row_overflow <- function(X, mw, mcy, gram = TRUE) {
+    if (!nrow(X) || (is.null(mw) && is.null(mcy))) return(FALSE)
+    mx <- if (ncol(X)) apply(abs(X), 1L, max) else numeric(nrow(X))
+    if (!is.null(mw) && any(is.infinite(if (gram) (mw * mx) * mx else mw * mx))) return(TRUE)
+    !is.null(mcy) && any(is.infinite(mcy * mx))
+}
+
 ## X'WX, X'WY, Y'WY, the number of rows and the sum of the weights, in one
 ## scan (xtx_sql_scan()). Columns are SQL expressions over the source `s`
 ## (see xtx_remote_cols()): `ys` the columns Y (a sum with a missing value is
@@ -369,6 +382,9 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
     if (!is.null(cap)) {
         ## the cells' sums of the weighted responses
         cy <- vapply(yc$exprs, function(e) sc$add(u0, yprod(character(), e)), 1L)
+        ## (the largest |w| and |weighted response| of each cell: xtx_sql_row_overflow())
+        mwid <- if (hasw) sc$add(u0, "MAX(abs(__xtx_w))", agg = FALSE)
+        mcy <- vapply(yc$exprs, function(e) sc$add(u0, sprintf("MAX(abs(%s))", yprod(character(), e)), agg = FALSE), 1L)
     } else {
         if (gram) for (t in live) for (s in live[live <= t])
             gid[[length(gid) + 1L]] <- c(s, t, sc$add(c(st[[s]]$S, st[[t]]$S), xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), wn, n1 = length(st[[s]]$M))))
@@ -390,6 +406,8 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
         ## (a cell's sum of weights, or of weighted responses, that overflows
         ## where the rows' products need not: the ordinary scan)
         if ((gram && any(is.infinite(swc))) || any(is.infinite(cym))) return(NULL)
+        mcym <- if (K) matrix(vapply(mcy, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K)
+        if (xtx_sql_row_overflow(X, if (gram && hasw) sc$get(mwid)$m, mcym)) return(NULL)
         if (gram) xtx <- crossprod(X, swc * X)
         if (K) xty <- crossprod(X, cym)
         D$cache$n <- sc$total(id$n)
@@ -458,6 +476,7 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         X <- xtx_sql_cell_design(D, res, cap)
         if (is.null(X)) return(NULL)
         if (any(is.infinite(r$get(ids)$m))) return(NULL)  # (as in xtx_sql_moments())
+        if (hasw && xtx_sql_row_overflow(X, r$get(item("MAXW"))$m, NULL, gram = FALSE)) return(NULL)
     }
     U <- xtx_sql_units(D)
     if (!grouped) {

@@ -237,6 +237,7 @@ class RemoteColumn:
         self._vec = bool(vec) and len(sql) == 1
         self._label = label
         self._lgl = lgl  # (Boolean: values 0 and 1 as DOUBLE, never NULL; a comparison, &, |, ~, np.isnan, ...)
+        self._key = None  # (SQL text as is, of its own type, for grouping: `by` and group keys)
 
     @classmethod
     def _raw(cls, design: Any, sql: list, nodes: tuple, vec: bool, label: list | None = None,
@@ -245,6 +246,7 @@ class RemoteColumn:
         out = object.__new__(cls)
         out._design, out._sql, out._nodes, out._vec, out._label = design, list(sql), nodes, bool(vec) and len(sql) == 1, label
         out._lgl = lgl
+        out._key = None
         return out
 
     # -- shape --------------------------------------------------------------
@@ -748,7 +750,8 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     ``+ - * / **``, ``log`` (the natural log, R's at zero and below), ``exp``, ``sqrt``, ``abs``, ``np.<fn>``,
     ``I()`` and numbers: R's ``with(D, expr)``).  Only a string the translator cannot translate is used as SQL
     text, as SQL computes it (there ``log()`` is DuckDB's, base 10), cast to DOUBLE: a SQL comparison such as
-    ``"x > 0"`` is 0 or 1 (NULL where an operand is), a numeric column like any other, not a Boolean one."""
+    ``"x > 0"`` is 0 or 1 (NULL where an operand is), a numeric column like any other, not a Boolean one.  As a
+    grouping key (``by``) the text keeps its own type (strings, exact integers)."""
     from ._remote import _Translator
 
     if not isinstance(column, str):
@@ -760,7 +763,9 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     try:
         sql = _Translator(D._types, D._kw)(column)
     except NotImplementedError:  # (includes _Untranslatable: no translation, so SQL text)
-        return RemoteColumn(D, ["CAST((%s) AS DOUBLE)" % column], (), vec=True)
+        out = RemoteColumn(D, ["CAST((%s) AS DOUBLE)" % column], (), vec=True)
+        out._key = "(%s)" % column
+        return out
     return RemoteColumn(D, [sql], (), vec=True)
 
 

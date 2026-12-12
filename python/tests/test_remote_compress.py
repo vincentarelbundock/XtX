@@ -241,3 +241,21 @@ def test_parts_use_the_contrast_of_a_single_factor_without_a_copy(con):
     assert _compressed(B._log)
     np.testing.assert_allclose(XtX.design_moments(B, "y", weights="w")["xtx"],
                                XtX.design_moments(A, "y", weights="w")["xtx"], rtol=RTOL)
+
+
+def test_row_products_that_overflow_take_the_rows():
+    # (Roborev 1320) x = 4, w = 1e308 and -8e307 in one cell: opposite infinities by rows (NaN), 8e307 by the
+    # cell; x = 1e-100, w = 1e220, y = +-1e100: w y = +-Inf by the cell (NaN), X'Wy = 0 by rows
+    d5 = pd.DataFrame({"x": [4.0, 4.0], "w": [1e308, -8e307], "g": ["a", "a"], "y": [1.0, 2.0]})
+    d6 = pd.DataFrame({"x": [1e-100, 1e-100], "w": [1e220, 1e220], "y": [1e100, -1e100]})
+    c = duckdb.connect()
+    c.register("d5", d5)
+    c.register("d6", d6)
+    for compress in (False, True):
+        D = XtX.design_matrix("y ~ 0 + x", c, table="d5", compress=compress)
+        for r in (XtX.design_statistic(D, "sum", weights="w"), XtX.design_statistic(D, "sum", by="g", weights="w"),
+                  XtX.design_statistic(D, "mean", by="g", weights="w")):
+            assert np.isnan(np.asarray(r, dtype=float)).all(), compress
+        D = XtX.design_matrix("y ~ 0 + x", c, table="d6", compress=compress)
+        assert XtX.design_moments(D, "y", weights="w")["xty"][0] == 0.0, compress
+    c.close()

@@ -341,6 +341,8 @@ class RemoteDesign:
                 raise ValueError(f"`{what}` is a column of another remote design.")
             if x.k != 1:
                 raise ValueError(f"`{what}` must be one column, not {x.k}.")
+            if what == "by" and x._key is not None:  # (SQL text, of its own type, as a key)
+                return x._key
             return x._sql[0]
         if not isinstance(x, str):
             raise TypeError(f"`{what}` must be a column of the table, a SQL expression of its columns (a string) or a "

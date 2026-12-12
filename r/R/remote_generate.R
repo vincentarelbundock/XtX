@@ -245,7 +245,7 @@ xtx_sql_levels_query <- function(D, select, filter, fields, raw = FALSE)
 ## ---- y0cf: column sums with totals and missing-value terms; compressed patterns ----
 
 ## The XTX_SQL_ROLE_* of the generator (core/xtx_core.h) that the plans below are read by.
-xtx_sql_roles <- c(N = 1L, SW = 2L, NAW = 3L, TERM = 10L, TOTAL = 20L, TOTALNULL = 21L, BAD = 22L,
+xtx_sql_roles <- c(N = 1L, SW = 2L, NAW = 3L, TERM = 10L, MAXW = 11L, TOTAL = 20L, TOTALNULL = 21L, BAD = 22L,
                    PAT_N = 23L, PAT_SW = 24L, PAT_SY = 25L, PAT_WITHIN = 26L)
 
 ## The item (row of the plan) with role `role` and first index `a`, or integer(0).
