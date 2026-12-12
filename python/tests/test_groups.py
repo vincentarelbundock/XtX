@@ -255,3 +255,45 @@ def test_repr_and_shape(d, D):
     g = XtX.design_groups(D, d["firm"])
     assert g.shape == (len(d), g.G) and g.T.shape == (g.G, len(d)) and g.T.T is g
     assert "5 groups" in repr(g) and "firm" in repr(g)
+
+
+def test_int32_min_is_a_value_not_missing():
+    # INT_MIN is the core's missing integer, but a valid int32 key (xtx#e2yy)
+    lo = np.iinfo(np.int32).min
+    k32 = np.array([1, lo, 7, lo, 1, 2**31 - 1], dtype=np.int32)
+    D = XtX.design_matrix(np.ones((6, 1)))
+    g32, g64 = XtX.design_groups(D, k32), XtX.design_groups(D, k32.astype(np.int64))
+    np.testing.assert_array_equal(g32.codes, g64.codes)
+    np.testing.assert_array_equal(g32.codes, [2, 1, 3, 1, 2, 4])
+    np.testing.assert_array_equal(g32.levels["key"].to_numpy(), g64.levels["key"].to_numpy())
+    y = np.arange(6.0)
+    np.testing.assert_array_equal(g32.T @ y, g64.T @ y)
+    m32 = XtX.design_groups(D, k32[::-1].copy(), levels=g32.levels)
+    m64 = XtX.design_groups(D, k32[::-1].astype(np.int64), levels=g64.levels)
+    np.testing.assert_array_equal(m32.codes, m64.codes)
+    np.testing.assert_array_equal(m32.codes, g32.codes[::-1])
+    # composite keys too
+    gc = XtX.design_groups(D, [k32, np.array([0, 0, 0, 1, 0, 0])])
+    np.testing.assert_array_equal(gc.codes, [3, 1, 4, 2, 3, 5])
+    # nullable missing values are still missing
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_groups(D, pd.Series([1, None, 3, 4, 5, 6], dtype="Int32"))
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_groups(D, pd.Series([lo, None, 3, 4, 5, 6], dtype="Int64"))
+
+
+def test_composite_key_names_do_not_collide():
+    # generated names avoid every given name; one levels column per input (xtx#e2yy)
+    D = XtX.design_matrix(np.ones((3, 1)))
+    keys = [pd.Series([1, 1, 1], name="a"), pd.Series([2, 3, 2], name="a"),
+            pd.Series([4, 4, 5], name="a1"), pd.Series([6, 6, 6], name="a"),
+            pd.Series([7, 7, 7], name="a2"), pd.Series([8, 9, 9], name="a1"),
+            np.array([0, 1, 1]), pd.Series([1, 1, 1], name="key7")]
+    g = XtX.design_groups(D, keys)
+    assert list(g.levels.columns) == ["a", "a3", "a1", "a4", "a2", "a11", "key7", "key71"]
+    np.testing.assert_array_equal(g.codes, [1, 3, 2])
+    for j, k in enumerate(keys):  # each level row holds the values of its group
+        np.testing.assert_array_equal(g.levels.iloc[g.codes - 1, j].to_numpy(), np.asarray(k))
+    assert len(g.levels.drop_duplicates()) == g.G
+    m = XtX.design_groups(D, keys, levels=g.levels)
+    np.testing.assert_array_equal(m.codes, g.codes)
