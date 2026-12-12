@@ -122,7 +122,7 @@ def test_lazy_and_errors(con):
     with pytest.raises(TypeError):
         c + np.ones(D.n)
     with pytest.raises(TypeError):
-        c < 1
+        bool(c < 1)  # (a comparison is a column: no truth value)
     with pytest.raises(IndexError):
         c[0]
     with pytest.raises(ValueError):

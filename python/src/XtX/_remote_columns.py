@@ -149,6 +149,14 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn"
 # ----------------------------------------------------------------------------
 
 
+def _is_design(x: Any) -> bool:
+    """A remote design, scaled or not (`col * D` scales its rows)."""
+    from ._remote import RemoteDesign
+    from ._remote_scaled import RemoteScaled
+
+    return isinstance(x, (RemoteDesign, RemoteScaled))
+
+
 def _is_number(x: Any) -> bool:
     return (isinstance(x, (int, float, bool, np.integer, np.floating, np.bool_))
             or (isinstance(x, np.ndarray) and x.ndim == 0 and x.dtype != object and x.dtype.kind in "biuf"))
@@ -172,6 +180,16 @@ class RemoteColumn:
 
     Numpy arrays do not combine with a remote column (a value per row, and the rows have no order): use a
     column of the design (``D.column("w")``).  ``repr(col)`` shows the SQL, without reading anything.
+
+    Comparisons (``< <= > >= == !=``, and numpy's ``less``, ``equal``, ...) build *Boolean* columns, combined
+    with ``&``, ``|`` and ``~`` (not ``and``, ``or``, ``not``: ``bool(col)`` raises), and so do ``np.isnan``,
+    ``np.isinf`` and ``np.isfinite``.  ``np.maximum``, ``np.minimum`` and :func:`XtX.where` select values.  The
+    rule for missing values is NumPy's on the values ``to_numpy()`` reads, where SQL NULL is read as NaN: a
+    comparison with NaN or NULL is False (``!=``: True), so that a Boolean column is never missing;
+    ``np.isnan`` is True for NULL and NaN; ``np.maximum`` and ``np.minimum`` give NaN where either value is
+    missing.  (R's remote columns follow R instead: a comparison with ``NA`` is ``NA``.)  A Boolean column reads
+    as booleans and enters arithmetic as 0 and 1 (``1 + (x > 0)``; ``(x > 0) + (y > 0)`` is 2 where both hold,
+    where numpy adds booleans as a logical or), and it can be used as weights.
 
     A one-column ``RemoteColumn`` of a design is also accepted where that design takes weights or a response:
     ``D.crossprod(weights=w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
@@ -201,25 +219,32 @@ class RemoteColumn:
     >>> A = D.crossprod(weights=w)
     >>> bool(np.allclose(A, XtX.design_matrix("y ~ x", d).crossprod(weights=1 / (1 + np.abs(d.y - 0.5 - d.x)))))
     True
+    >>> big = (D.column("x") > 2) & (r < 1)
+    >>> int(np.sum(np.asarray(big)))
+    2
     """
 
     __array_priority__ = 1000
     __iter__ = None  # (a column is not iterable: its rows are read as a whole)
     __hash__ = object.__hash__
 
-    def __init__(self, design: Any, sql: list, nodes: tuple = (), vec: bool = True, label: list | None = None):
+    def __init__(self, design: Any, sql: list, nodes: tuple = (), vec: bool = True, label: list | None = None,
+                 lgl: bool = False):
         # (parenthesized, so that expressions compose with any operator)
         self._design = design
         self._sql = ["(%s)" % s for s in sql]
         self._nodes = nodes
         self._vec = bool(vec) and len(sql) == 1
         self._label = label
+        self._lgl = lgl  # (Boolean: values 0 and 1 as DOUBLE, never NULL; a comparison, &, |, ~, np.isnan, ...)
 
     @classmethod
-    def _raw(cls, design: Any, sql: list, nodes: tuple, vec: bool, label: list | None = None) -> "RemoteColumn":
+    def _raw(cls, design: Any, sql: list, nodes: tuple, vec: bool, label: list | None = None,
+             lgl: bool = False) -> "RemoteColumn":
         """A column whose expressions are already parenthesized."""
         out = object.__new__(cls)
         out._design, out._sql, out._nodes, out._vec, out._label = design, list(sql), nodes, bool(vec) and len(sql) == 1, label
+        out._lgl = lgl
         return out
 
     # -- shape --------------------------------------------------------------
@@ -266,9 +291,11 @@ class RemoteColumn:
     # -- values -------------------------------------------------------------
     def to_numpy(self) -> np.ndarray:
         """The values, read in one query over every row of the design (a missing value is NaN): for results that
-        fit in memory.  A vector (n) for a column made from a vector, an n x k matrix otherwise.  The rows come in
-        no particular order (see :meth:`to_frame`)."""
+        fit in memory.  A vector (n) for a column made from a vector, an n x k matrix otherwise; of booleans for a
+        Boolean column (a comparison).  The rows come in no particular order (see :meth:`to_frame`)."""
         out = self._design._query(self.sql).to_numpy(dtype=np.float64)
+        if self._lgl:
+            out = out != 0
         return out[:, 0] if self._vec else out
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
@@ -291,9 +318,116 @@ class RemoteColumn:
                 raise ValueError(f"`keep`: column `{c}` has the name of the values; rename them with `nm`.")
         q = _quote(D._kw, keep + nm)
         items = ["s.%s" % x for x in q[:len(keep)]]
-        items += ["CAST(%s AS DOUBLE) AS %s" % (e, x) for e, x in zip(self._sql, q[len(keep):])]
+        val = "(%s <> 0)" if self._lgl else "CAST(%s AS DOUBLE)"
+        items += [(val + " AS %s") % (e, x) for e, x in zip(self._sql, q[len(keep):])]
         sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)), D._filter)
         return D._query(sql)
+
+    # -- summaries ----------------------------------------------------------
+    def _aggregates(self) -> pd.DataFrame:
+        """One query: per column j, its values missing (NULL or NaN) m_j, and over the others the sum s_j, min a_j
+        and max b_j (NULL over none); n, the rows."""
+        nan = _NAN
+        items = ["COUNT(*) AS n"]
+        for j, e in enumerate(self._sql):
+            v = "NULLIF(CAST(%s AS DOUBLE), %s)" % (e, nan)
+            items += ["COUNT(*) - COUNT(%s) AS m%d" % (v, j), "SUM(%s) AS s%d" % (v, j), "MIN(%s) AS a%d" % (v, j),
+                      "MAX(%s) AS b%d" % (v, j)]
+        sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)),
+                                                     self._design._filter)
+        return self._design._query(sql)
+
+    def _summary(self, what: str, axis: Any, dtype: Any, out: Any) -> Any:
+        if dtype is not None or out is not None:
+            raise TypeError(f"{what}() of a remote column takes only `axis`.")
+        if axis is not None:
+            if isinstance(axis, bool) or not isinstance(axis, (int, np.integer)) or not -self.ndim <= axis < self.ndim:
+                raise ValueError(f"`axis` must be None or an axis of the column ({self.ndim} dimension"
+                                 f"{'s' if self.ndim > 1 else ''}).")
+            axis = int(axis) % self.ndim
+        if axis == 1:  # (across the columns of a matrix column, per row: a column, no query)
+            if what in ("sum", "mean"):
+                r = _rowsums(self)
+                return r if what == "sum" else r / self.k
+            f = np.maximum if what == "max" else np.minimum
+            r = self[:, 0]
+            for j in range(1, self.k):
+                r = f(r, self[:, j])
+            if self._lgl:
+                r._lgl = True
+            return r
+        res = self._aggregates().iloc[0]
+        n = int(res["n"])
+        m = np.array([float(res["m%d" % j]) for j in range(self.k)])
+        col = {"sum": "s", "mean": "s", "min": "a", "max": "b"}[what]
+        v = np.array([np.nan if pd.isna(res["%s%d" % (col, j)]) else float(res["%s%d" % (col, j)])
+                      for j in range(self.k)])
+        per = axis == 0 and not self._vec
+        cnt = n if per else n * self.k  # (the values each result is over)
+        if what in ("min", "max") and cnt == 0:
+            raise ValueError("zero-size array to reduction operation %s which has no identity"
+                             % ("minimum" if what == "min" else "maximum"))
+        if what in ("sum", "mean"):
+            v = np.where(n == 0, 0.0, v)
+        v = np.where(m > 0, np.nan, v)  # (a missing value makes the result missing, as numpy's sum and min)
+        if not per:
+            with np.errstate(invalid="ignore"):
+                v = np.array([np.nan if np.isnan(v).any() else (v.sum() if what in ("sum", "mean")
+                                                               else v.min() if what == "min" else v.max())])
+        if what == "mean":
+            if cnt == 0:
+                import warnings
+
+                warnings.warn("Mean of empty slice", RuntimeWarning, stacklevel=3)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                v = v / cnt
+        if self._lgl and what == "sum":
+            v = v.astype(np.int64)
+        elif self._lgl and what in ("min", "max"):
+            v = v != 0
+        return v if per else v[0]
+
+    def sum(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The sum of the values (``np.sum(col)`` calls it): ``axis=None``, of all of them (a number); ``axis=0``,
+        of each column (a number for a column made from a vector, k numbers for a matrix column); ``axis=1``, of
+        each row of a matrix column: a lazy column.
+
+        ``axis`` None or 0 runs one query over the rows of the design, at each call (nothing is cached).  The
+        rules are numpy's on the values that :meth:`to_numpy` reads (SQL NULL read as NaN): a NULL or NaN makes
+        the sum NaN (``np.sum``, not ``np.nansum``), as do ``inf`` and ``-inf`` together; no row gives 0.  A
+        Boolean column sums to the number of rows where it holds (an integer).  The database adds in its own
+        order: the last bits can differ from numpy's.
+
+        Examples
+        --------
+        >>> import duckdb, numpy as np, pandas as pd
+        >>> import XtX
+        >>> con = duckdb.connect()
+        >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1.0, 1.0), (2.0, 4.0), (3.0, NULL)) t(y, x)")
+        >>> D = XtX.design_matrix("~ y", con, table="d")
+        >>> y, x = D.column("y"), D.column("x")
+        >>> float(y.sum()), float(np.mean(y)), float(y.min()), float(np.max(2 * y))
+        (6.0, 2.0, 1.0, 6.0)
+        >>> float(x.sum())  # (x is NULL in a row: NaN, as np.sum)
+        nan
+        >>> int((y > 1).sum()), float(XtX.where(np.isnan(x), 0.0, x).sum())
+        (2, 5.0)
+        """
+        return self._summary("sum", axis, dtype, out)
+
+    def mean(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The mean of the values (``np.mean(col)`` calls it): the sum (see :meth:`sum`, the same rules and one
+        query) over the number of values.  No row gives NaN, with numpy's ``RuntimeWarning``."""
+        return self._summary("mean", axis, dtype, out)
+
+    def min(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The smallest value (``np.min(col)`` calls it), with the axes and the single query of :meth:`sum`: NaN if
+        a value is NULL or NaN (as ``np.min``); no row raises ``ValueError``, as numpy does."""
+        return self._summary("min", axis, dtype, out)
+
+    def max(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The largest value (``np.max(col)`` calls it), with the rules of :meth:`min`."""
+        return self._summary("max", axis, dtype, out)
 
     # -- columns ------------------------------------------------------------
     def __getitem__(self, key: Any) -> "RemoteColumn":
@@ -318,7 +452,7 @@ class RemoteColumn:
         if not sel:
             raise IndexError("A remote column keeps at least one column.")
         lab = None if self._label is None else [self._label[i] for i in sel]
-        return RemoteColumn._raw(self._design, [self._sql[i] for i in sel], self._nodes, vec, lab)
+        return RemoteColumn._raw(self._design, [self._sql[i] for i in sel], self._nodes, vec, lab, self._lgl)
 
     def compute(self) -> "RemoteColumn":
         """The column computed once, in a projection: later expressions refer to its values by name instead of
@@ -330,7 +464,8 @@ class RemoteColumn:
         names = [f"{stem}_{j + 1}" for j in range(self.k)]
         node = _Node(stem, ", ".join("%s AS %s" % (e, n) for e, n in zip(self._sql, names)), "",
                      tuple(nd.id for nd in used))
-        return RemoteColumn(self._design, ["s.%s" % n for n in names], used + (node,), self._vec, self._label)
+        return RemoteColumn(self._design, ["s.%s" % n for n in names], used + (node,), self._vec, self._label,
+                            self._lgl)
 
     # -- arithmetic ---------------------------------------------------------
     def _operand(self, x: Any) -> tuple:
@@ -346,7 +481,8 @@ class RemoteColumn:
                         "has a value per row, and remote rows have no order: use a column, `D.column(...)`).")
 
     def _binary(self, op: str, a: Any, b: Any) -> "RemoteColumn":
-        """`a op b`, either a number: R's Ops.design_column."""
+        """`a op b`, either a number: R's Ops.design_column, with NumPy's rules for comparisons, np.minimum and
+        np.maximum (see _sql_cmp() and _sql_ext())."""
         sa, na, va = self._operand(a)
         sb, nb, vb = self._operand(b)
         nodes = _merge_nodes(_merge_nodes(self._nodes, na), nb)
@@ -355,11 +491,19 @@ class RemoteColumn:
             raise ValueError("Remote columns with different numbers of columns.")
         sa = sa * k if len(sa) == 1 else sa
         sb = sb * k if len(sb) == 1 else sb
+        lgl = False
         if op == "**":
             sql = [_sql_pow(x, y, None if isinstance(b, RemoteColumn) else b) for x, y in zip(sa, sb)]
+        elif op in _CMP:
+            sql, lgl = [_sql_cmp(op, x, y) for x, y in zip(sa, sb)], True
+        elif op in ("&", "|"):
+            _logical(a, b)
+            sql, lgl = ["(%s * %s)" % (x, y) if op == "&" else "greatest(%s, %s)" % (x, y) for x, y in zip(sa, sb)], True
+        elif op in ("greatest", "least"):
+            sql = [_sql_ext(op, x, y) for x, y in zip(sa, sb)]
         else:
             sql = ["(%s %s %s)" % (x, op, y) for x, y in zip(sa, sb)]
-        return RemoteColumn(self._design, sql, nodes, vec=va and vb)
+        return RemoteColumn(self._design, sql, nodes, vec=va and vb, lgl=lgl)
 
     def _unary(self, f: Any) -> "RemoteColumn":
         return RemoteColumn(self._design, [f(s) for s in self._sql], self._nodes, vec=self._vec)
@@ -377,12 +521,16 @@ class RemoteColumn:
         return self._binary("-", o, self)
 
     def __mul__(self, o: Any) -> "RemoteColumn":
+        if _is_design(o):  # (`col * D`: the design scales its rows)
+            return NotImplemented
         return self._binary("*", self, o)
 
     def __rmul__(self, o: Any) -> "RemoteColumn":
         return self._binary("*", o, self)
 
     def __truediv__(self, o: Any) -> "RemoteColumn":
+        if _is_design(o):
+            return NotImplemented
         return self._binary("/", self, o)
 
     def __rtruediv__(self, o: Any) -> "RemoteColumn":
@@ -403,12 +551,59 @@ class RemoteColumn:
     def __abs__(self) -> "RemoteColumn":
         return self._unary(lambda s: "abs(%s)" % s)
 
+    # -- comparisons and Boolean columns -------------------------------------
+    # NumPy's rules on the values to_numpy() reads (NULL read as NaN): a comparison with NaN or NULL is False
+    # (True for !=); the result is a Boolean column, never NULL, 0 or 1 in arithmetic.
+    def __lt__(self, o: Any) -> "RemoteColumn":
+        return self._binary("<", self, o)
+
+    def __le__(self, o: Any) -> "RemoteColumn":
+        return self._binary("<=", self, o)
+
+    def __gt__(self, o: Any) -> "RemoteColumn":
+        return self._binary(">", self, o)
+
+    def __ge__(self, o: Any) -> "RemoteColumn":
+        return self._binary(">=", self, o)
+
+    def __eq__(self, o: Any) -> "RemoteColumn":  # type: ignore[override]
+        return self._binary("==", self, o)
+
+    def __ne__(self, o: Any) -> "RemoteColumn":  # type: ignore[override]
+        return self._binary("!=", self, o)
+
+    def __and__(self, o: Any) -> "RemoteColumn":
+        return self._binary("&", self, o)
+
+    def __rand__(self, o: Any) -> "RemoteColumn":
+        return self._binary("&", o, self)
+
+    def __or__(self, o: Any) -> "RemoteColumn":
+        return self._binary("|", self, o)
+
+    def __ror__(self, o: Any) -> "RemoteColumn":
+        return self._binary("|", o, self)
+
+    def __invert__(self) -> "RemoteColumn":
+        _logical(self)
+        return RemoteColumn(self._design, ["(1 - %s)" % s for s in self._sql], self._nodes, vec=self._vec, lgl=True)
+
+    def _test(self, f: str) -> "RemoteColumn":
+        """np.isnan (f "isnan": NULL too, as NULL reads as NaN), np.isinf, np.isfinite: a Boolean column."""
+        miss = "TRUE" if f == "isnan" else "FALSE"
+        return RemoteColumn(self._design, ["CAST(COALESCE(%s(CAST(%s AS DOUBLE)), %s) AS DOUBLE)" % (f, s, miss)
+                                           for s in self._sql], self._nodes, vec=self._vec, lgl=True)
+
     def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
         if method != "__call__" or kwargs:
             return NotImplemented
         if ufunc in _BINARY and len(inputs) == 2:
             return self._binary(_BINARY[ufunc], *inputs)
         if len(inputs) == 1 and inputs[0] is self:
+            if ufunc in (np.isnan, np.isinf, np.isfinite):
+                return self._test(ufunc.__name__)
+            if ufunc in (np.logical_not, np.invert):
+                return ~self
             if ufunc is np.exp:
                 return self._unary(lambda s: "exp(%s)" % s)
             if ufunc is np.sqrt:
@@ -423,13 +618,9 @@ class RemoteColumn:
                 return self._unary(lambda s: _sql_rlog("CAST(%s AS DOUBLE)" % s))
         return NotImplemented
 
-    def _no_compare(self, other: Any = None) -> Any:
-        raise TypeError("comparisons of remote columns are not supported.")
-
-    __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = _no_compare
-
     def __bool__(self) -> bool:
-        raise TypeError("the truth value of a remote column is undefined (its values are read with to_numpy()).")
+        raise TypeError("the truth value of a remote column is undefined (its values are read with to_numpy(); "
+                        "combine comparisons with & and |, not `and` and `or`).")
 
     def __repr__(self) -> str:
         D = self._design
@@ -438,10 +629,38 @@ class RemoteColumn:
         body = ["  %s%s" % (p, s if len(s) <= 70 else s[:67] + "...") for p, s in zip(pre, shown)]
         if self.k > 3:
             body.append("  ... (%d more)" % (self.k - 3))
-        return "\n".join(["<RemoteColumn: %d x %d, on <%s>>" % (D.n, self.k, type(D._con).__name__)] + body)
+        kind = ", Boolean" if self._lgl else ""
+        return "\n".join(["<RemoteColumn: %d x %d%s, on <%s>>" % (D.n, self.k, kind, type(D._con).__name__)] + body)
 
 
-_BINARY = {np.add: "+", np.subtract: "-", np.multiply: "*", np.true_divide: "/", np.power: "**"}
+_BINARY = {np.add: "+", np.subtract: "-", np.multiply: "*", np.true_divide: "/", np.power: "**",
+           np.less: "<", np.less_equal: "<=", np.greater: ">", np.greater_equal: ">=", np.equal: "==",
+           np.not_equal: "!=", np.logical_and: "&", np.logical_or: "|", np.bitwise_and: "&", np.bitwise_or: "|",
+           np.maximum: "greatest", np.minimum: "least"}
+_CMP = {"<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "=", "!=": "="}
+_NAN = "CAST('NaN' AS DOUBLE)"
+
+
+def _sql_cmp(op: str, a: str, b: str) -> str:
+    """A comparison with NumPy's rules, 0 or 1 as DOUBLE: False where either side is NaN or NULL (DuckDB orders NaN
+    above every number, with NaN = NaN, and a comparison with NULL is NULL), True there for !=."""
+    t = "COALESCE(NULLIF(CAST(%s AS DOUBLE), %s) %s NULLIF(CAST(%s AS DOUBLE), %s), FALSE)" % (a, _NAN, _CMP[op], b, _NAN)
+    return "CAST(%s%s AS DOUBLE)" % ("NOT " if op == "!=" else "", t)
+
+
+def _sql_ext(fun: str, a: str, b: str) -> str:
+    """np.maximum / np.minimum (DuckDB's greatest / least): NaN where either side is NaN or NULL, as NumPy (greatest()
+    and least() skip NULL, and least() skips NaN)."""
+    return ("(CASE WHEN NULLIF(CAST({a} AS DOUBLE), {n}) IS NULL OR NULLIF(CAST({b} AS DOUBLE), {n}) IS NULL "
+            "THEN {n} ELSE {f}(CAST({a} AS DOUBLE), CAST({b} AS DOUBLE)) END)").format(a=a, b=b, n=_NAN, f=fun)
+
+
+def _logical(*xs: Any) -> None:
+    """&, | and ~ combine Boolean columns (comparisons, np.isnan, ...) and True or False."""
+    for x in xs:
+        if not ((isinstance(x, RemoteColumn) and x._lgl) or isinstance(x, (bool, np.bool_))):
+            raise TypeError("&, | and ~ combine Boolean remote columns (comparisons such as `col > 0`) and True or "
+                            "False; for a numeric column, compare it first (`col != 0`).")
 
 
 def _sql_pow(a: str, b: str, e2: Any) -> str:
@@ -454,6 +673,61 @@ def _sql_pow(a: str, b: str, e2: Any) -> str:
     return ("(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) "
             "WHEN {a} < 0 AND (isinf(CAST({b} AS DOUBLE)) OR (isinf(CAST({a} AS DOUBLE)) AND {b} <> floor({b}))) "
             "THEN CAST('NaN' AS DOUBLE) ELSE pow({a}, {b}) END)").format(a=a, b=b)
+
+
+def where(condition: Any, x: Any, y: Any) -> Any:
+    """``x`` where ``condition`` holds, ``y`` elsewhere: :func:`numpy.where` for remote columns.
+
+    With a :class:`RemoteColumn` among the arguments, ``condition`` must be a Boolean column (a comparison, or
+    comparisons combined with ``&``, ``|`` and ``~``), and ``x`` and ``y`` columns of the same design or numbers.
+    The result is a lazy column (a SQL ``CASE``): nothing is read.  A Boolean column is never missing, so each
+    row takes ``x`` or ``y``; a missing value of the branch it takes is missing (NaN once read), as with numpy.
+    A numeric column is not a condition: compare it first (``col != 0``).  Without a remote column, this is
+    ``np.where(condition, x, y)``.  (A function rather than ``np.where`` itself, so that numpy functions that do
+    not know remote columns still read their values.)
+
+    Parameters
+    ----------
+    condition : RemoteColumn or array_like
+        A Boolean column.
+    x, y : RemoteColumn, float or array_like
+        The values where ``condition`` is True and where it is False.
+
+    Returns
+    -------
+    RemoteColumn or numpy.ndarray
+
+    Examples
+    --------
+    >>> import duckdb, numpy as np, pandas as pd
+    >>> import XtX
+    >>> d = pd.DataFrame({"y": [1.0, -2.0, 4.0, -3.0], "x": [1.0, 2.0, 3.0, 5.0]})
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> D = XtX.design_matrix("y ~ x", con, table="d")
+    >>> y = D.column("y")
+    >>> pos = XtX.where(y > 0, y, 0.0)
+    >>> np.sort(pos.to_numpy()).tolist()
+    [0.0, 0.0, 1.0, 4.0]
+    >>> XtX.where(np.array([True, False]), 1.0, 2.0).tolist()
+    [1.0, 2.0]
+    """
+    if not any(isinstance(a, RemoteColumn) for a in (condition, x, y)):
+        return np.where(condition, x, y)
+    if not (isinstance(condition, RemoteColumn) and condition._lgl):
+        raise TypeError("`condition` must be a Boolean remote column (a comparison such as `col > 0`); for a numeric "
+                        "column, compare it first (`col != 0`).")
+    c = condition
+    sx, nx, vx = c._operand(x)
+    sy, ny, vy = c._operand(y)
+    k = max(c.k, len(sx), len(sy))
+    if any(len(v) not in (1, k) for v in (c._sql, sx, sy)):
+        raise ValueError("Remote columns with different numbers of columns.")
+    sc, sx, sy = (v * k if len(v) == 1 else v for v in (c._sql, sx, sy))
+    lgl = all((isinstance(v, RemoteColumn) and v._lgl) or isinstance(v, (bool, np.bool_)) for v in (x, y))
+    sql = ["(CASE WHEN %s <> 0 THEN CAST(%s AS DOUBLE) ELSE CAST(%s AS DOUBLE) END)" % t for t in zip(sc, sx, sy)]
+    return RemoteColumn(c._design, sql, _merge_nodes(_merge_nodes(c._nodes, nx), ny), vec=c._vec and vx and vy,
+                        lgl=lgl)
 
 
 # ----------------------------------------------------------------------------

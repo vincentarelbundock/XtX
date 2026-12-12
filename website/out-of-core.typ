@@ -164,11 +164,13 @@ g = XtX.design_groups(D, "g")           # a grouping by g, its levels read once
 XtX.design_statistic(D, "mean", by=g, weights="w")  # reused: weighted means by g
 D.sum(weights="w")                      # weighted column sums
 XtX.design_moments(D, "y")["tss"]       # X'X, X'y, y'y and the total sum of squares, in two scans
+D.filter(D.column("x") > 0)             # a remote design of the selected rows
+(D.column("w") * D).crossprod()         # scaled rows: X'S^2 X, with S.T @ y = X'S y
 ```
   ]
 ]
 
-Row selection with a SQL condition (the last R line) is R only; see #link("operations.html#r-and-python")[R and Python].
+In Python, rows are selected by a comparison of columns of the design (`D.filter()`): the filtered design keeps the columns, levels and contrasts of `D`, and only its row count is read. A design is scaled by a number or a column of the same design, never by an array, which has no row order to match. See #link("operations.html#r-and-python")[R and Python].
 
 SQL computes factors, character and logical columns, numeric columns, interactions, and `log()`, `exp()`, `sqrt()` and `abs()`. In R, any other term, such as `poly()` or `splines::ns()`, is evaluated in R once, batch by batch, into a temporary table, which the design then reads like the others, and `summary()` shows which terms SQL computes. Python raises an error on such a term.
 
@@ -222,7 +224,7 @@ np.mean(np.asarray(r) ** 2)
   ]
 ]
 
-The Python columns have arithmetic and `exp`, `log`, `sqrt` and `abs`; the rest of the R column functions are listed in #link("operations.html#r-and-python")[R and Python].
+The Python columns have arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `sum()`, `mean()`, `min()`, `max()` and `exp`, `log`, `sqrt` and `abs`; the rest of the R column functions are listed in #link("operations.html#r-and-python")[R and Python].
 
 A column is valid while its connection is open: the views and temporary tables it reads belong to the session of the connection. To keep values, store them in a permanent table with `compute = "name"` (R), or read them into memory.
 

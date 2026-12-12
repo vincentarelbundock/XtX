@@ -1031,7 +1031,11 @@ def design_moments(x: Design, z: Any, *, weights: Any = None, centered: bool = T
     True
     """
     from ._remote import RemoteDesign
+    from ._remote_scaled import RemoteScaled
 
+    if isinstance(x, RemoteScaled):
+        raise NotImplementedError("design_moments() is not available on a scaled remote design; use crossprod(), "
+                                  "`.T @` and weights= of the unscaled design.")
     if isinstance(x, RemoteDesign):
         from ._remote_source import remote_moments
 
@@ -1102,8 +1106,9 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
     if stat not in ("sum", "mean"):
         raise ValueError('`stat` must be "sum" or "mean".')
     from ._remote import RemoteDesign
+    from ._remote_scaled import RemoteScaled
 
-    if isinstance(x, RemoteDesign):
+    if isinstance(x, (RemoteDesign, RemoteScaled)):
         from ._remote_columns import RemoteColumn
         from ._remote_groups import RemoteGroups
 

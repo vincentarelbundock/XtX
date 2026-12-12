@@ -218,8 +218,9 @@ class RemoteDesign:
     weights computed from residuals: ``w = 1 / (1 + abs(D.column("y") - D @ b))``).  A
     column of another design raises an error.  Every product is one scan of the table.  Rows with a missing
     value in a variable of the formula are left out (``na = "omit"``); a
-    missing ``y`` or weight gives NaN, as in R.  Not supported, unlike the
-    in-memory :class:`Design`: row selection, scaling, QR,
+    missing ``y`` or weight gives NaN, as in R.  Rows are selected by a condition, ``D.filter(D.column("x") > 0)``,
+    and scaled by a number or a column of the design, ``s * D`` (see :class:`~XtX._remote_scaled.RemoteScaled`).
+    Not supported, unlike the in-memory :class:`Design`: row selection by position, QR,
     ``g @ values`` and anything that
     needs the rows themselves (R's remote designs have most of these).
 
@@ -522,6 +523,84 @@ class RemoteDesign:
         """Not available on a remote design, whose rows stay in the database (see :meth:`XtX.Design.to_sparse`)."""
         raise NotImplementedError("to_sparse() needs the rows in memory, and a remote design keeps them in the "
                                   "database; build the design from a data frame instead.")
+
+    # -- scaled rows (xtx#8hpj) ---------------------------------------------------
+    __array_ufunc__ = None  # (`arr * D` raises: an array has no row alignment with the remote rows)
+
+    def __mul__(self, s: Any):
+        """``D * s`` (and ``s * D``): the design with row i scaled by ``s[i]``, ``s`` a number or a one-column
+        :class:`~XtX._remote_columns.RemoteColumn` of this design: a :class:`~XtX._remote_scaled.RemoteScaled`,
+        whose products are those of the scaled matrix (nothing is read here)."""
+        from ._remote_scaled import scaled
+
+        return scaled(self, s, "*")
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, s: Any):
+        """``D / s``: rows scaled by ``1 / s``."""
+        from ._remote_scaled import scaled
+
+        return scaled(self, s, "/")
+
+    def __neg__(self):
+        from ._remote_scaled import scaled
+
+        return scaled(self, -1.0, "*")
+
+    def __pos__(self) -> "RemoteDesign":
+        return self
+
+    def filter(self, predicate: Any) -> "RemoteDesign":
+        """The rows where ``predicate`` holds: a new remote design, with the same columns.
+
+        ``predicate`` is a Boolean :class:`~XtX._remote_columns.RemoteColumn` of this design: a comparison, or
+        comparisons combined with ``&``, ``|`` and ``~`` (``D.filter((D.column("age") > 18) & (D @ b < 0))``).  A
+        comparison with a missing value is False, so those rows are left out.  Rows are selected by a condition
+        only: remote rows have no order, so there is no selection by position.
+
+        The filtered design keeps the columns, levels and contrasts of this one (a level with no row left gives a
+        column of zeros: the columns of a design do not depend on its rows) and its ``compress`` mode.  Its row
+        count ``n`` is counted once, with one query, here; nothing else is read.  It is another design: columns of
+        this one do not combine with it (make them again on the filtered design), and it can be filtered or scaled
+        again.  A predicate that no row satisfies gives a design of 0 rows, whose products are zeros.
+
+        Examples
+        --------
+        >>> import duckdb, numpy as np, pandas as pd
+        >>> import XtX
+        >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "g": ["a", "b", "a", "b"]})
+        >>> con = duckdb.connect()
+        >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+        >>> D = XtX.design_matrix("y ~ g + x", con, table="d")
+        >>> F = D.filter(D.column("x") > 1.5)
+        >>> F.n, F.columns == D.columns
+        (3, True)
+        >>> bool(np.allclose(F.crossprod(), XtX.design_matrix("y ~ g + x", d)[1:].crossprod()))
+        True
+        """
+        from ._remote_columns import RemoteColumn, _nodes_used
+
+        if not (isinstance(predicate, RemoteColumn) and predicate._lgl):
+            raise TypeError("`predicate` must be a Boolean remote column of the design (a comparison such as "
+                            "`D.column(\"age\") > 18`); rows of a remote design are not selected by position.")
+        if predicate._design is not self:
+            raise ValueError("`predicate` is a column of another remote design.")
+        if predicate.k != 1:
+            raise ValueError(f"`predicate` must be one column, not {predicate.k}.")
+        cond = predicate._sql[0]
+        # (the nodes the predicate reads, products and computed columns, are part of the rows of the new design)
+        nodes = _nodes_used(predicate._nodes, cond)
+        src = self._source
+        for nd in nodes:
+            src = "SELECT s.*, %s FROM (%s) AS s%s" % (nd.items, src, nd.join)
+        filt = "(%s) AND (%s <> 0)" % (self._filter, cond)
+        n = int(self._query(f"SELECT COUNT(*) AS n FROM ({src}) AS s WHERE {filt}")["n"].iloc[0])
+        out = RemoteDesign(self._con, src, self._types, self._structure, self._vars, filt, n, self._kw, self._log,
+                           self._ids)
+        # (the rowid sample of the estimate reads the table itself, without the nodes)
+        _remote_compress.attach(out, None if nodes else getattr(self, "_table", None), getattr(self, "compress", "auto"))
+        return out
 
     def __matmul__(self, B: Any):
         """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K
