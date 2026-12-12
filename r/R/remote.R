@@ -183,6 +183,14 @@ xtx_log_sql <- function(sql) {
 ## right after the prefix) and a token of the process, without using (or
 ## being reset by) R's random numbers.
 xtx_tmp <- new.env(parent = emptyenv())
+## The prefix of columns added to source `src`, made longer until no column
+## of the source starts with it: a column of the data named like an added
+## one (`__xtx_var2`) would otherwise be overwritten.
+xtx_free_prefix <- function(src, prefix) {
+    while (any(startsWith(names(src$types), prefix))) prefix <- paste0(prefix, "_")
+    prefix
+}
+
 xtx_tmp_name <- function(prefix) {
     if (is.null(xtx_tmp$token))
         xtx_tmp$token <- sprintf("%x%x", Sys.getpid(), as.integer((as.numeric(Sys.time()) * 1000) %% 1e9))
@@ -435,7 +443,7 @@ xtx_remote_evaluate <- function(D, engine) {
     if (engine == "sql") stop("The SQL engine cannot compute this design: ", why, ".", call. = FALSE)
     message("Evaluated in R: ", why, ".")
     idx <- match(todo, names(D$vars))
-    cols <- paste0("__xtx_var", idx)
+    cols <- paste0(xtx_free_prefix(D$src, "__xtx_var"), idx)
     xl <- names(D$plan$xlevels)
     src <- xtx_materialize(D$src, stats::setNames(lapply(D$vars[idx], function(v) v$expr), cols),
                           environment(D$terms_full) %||% globalenv(), chunk_size = D$chunk_size,

@@ -1,0 +1,84 @@
+## Remote designs on columns with hostile names: a column name is always a
+## quoted identifier, never SQL, and never confused with the columns that
+## XtX adds itself (kata hpmx).
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+    exit_file("duckdb is not installed")
+source("helpers.R")
+library(XtX)
+
+con <- test_con()
+same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
+bq <- function(x) paste0("`", gsub("`", "\\\\`", x), "`")
+
+## names that are SQL, quotes, keywords, spaces, unicode, or the aliases of
+## internal columns
+set.seed(11)
+n <- 60
+nm <- c('a"b', "x;DROP TABLE t;--", "my col", "select", "é", "a`b", "__xtx_c0", "__xtx_y1", "__xtx_n")
+d <- data.frame(y = rnorm(n))
+for (v in nm) d[[v]] <- rnorm(n)
+d[["__xtx_g"]] <- sample(1:3, n, TRUE)
+d[["__xtx_w"]] <- runif(n, 0.5, 2)
+d[['f"ac']] <- sample(c("p", "q'", 'r"'), n, TRUE)
+tabs <- c("xtx_hostile_t", 'we"ird;tab')
+for (tb in tabs) DBI::dbWriteTable(con, tb, d, overwrite = TRUE)
+fo <- stats::as.formula(paste("y ~", paste(bq(c(nm, 'f"ac')), collapse = " + "),
+                              "+ log(`__xtx_w`) + I(`my col` * 2):`__xtx_n`"))
+M <- design_matrix(fo, d)
+X <- as.matrix(M)
+w <- d[["__xtx_w"]]
+g <- d[["__xtx_g"]]
+
+for (tb in tabs) for (mode in c(FALSE, TRUE)) {
+    info <- paste(tb, mode)
+    op <- options(xtx.remote_compress = mode)
+    D <- design_matrix(fo, con, table = tb)
+    expect_identical(colnames(D), colnames(M), info = info)
+    expect_true(same(crossprod(D), crossprod(M)), info = paste(info, "X'X"))
+    expect_true(same(crossprod(D, "__xtx_w" * D), crossprod(M, w * X)), info = paste(info, "X'WX"))
+    expect_true(same(crossprod(D, '__xtx_y1'), crossprod(M, d[["__xtx_y1"]])), info = paste(info, "X'y"))
+    expect_true(same(colSums("__xtx_w" * D), colSums(w * X)), info = paste(info, "colSums"))
+    expect_true(same(design_statistic(D, "mean", by = "__xtx_g", w = "__xtx_w"),
+                     rowsum(w * X, g) / as.vector(rowsum(w, g))), info = paste(info, "by"))
+    expect_true(same(design_statistic(D, "sum", by = 'f"ac'), rowsum(X, d[['f"ac']])), info = paste(info, "by text"))
+    for (z in c("x;DROP TABLE t;--", 'a"b')) {
+        a <- design_moments(D, design_column(D, z), w = design_column(D, "__xtx_w"))
+        b <- design_moments(M, d[[z]], w = w)
+        expect_true(same(c(a$tss, a$xty), c(b$tss, b$xty)), info = paste(info, "moments", z))
+    }
+    r <- with(D, `my col` - `a"b`)
+    expect_true(same(sort(as.vector(r)), sort(d[["my col"]] - d[['a"b']])), info = paste(info, "with"))
+    b <- seq(-1, 1, length.out = ncol(D))
+    fr <- as.data.frame(D %*% b, keep = c("x;DROP TABLE t;--", "a`b"), nm = "fit")
+    o <- order(d[["x;DROP TABLE t;--"]])
+    expect_true(same(fr$fit[order(fr[["x;DROP TABLE t;--"]])], (X %*% b)[o]), info = paste(info, "keep"))
+    options(op)
+}
+## no name was run as SQL
+expect_true(all(tabs %in% DBI::dbListTables(con)))
+
+## A term that SQL cannot compute is evaluated in R into a column added to
+## the data: a column of the data with the name of that column was
+## overwritten (__xtx_var2 here: y is variable 1, myf(x) variable 2).
+myf <- function(x) x^2 + 1
+d2 <- data.frame(y = rnorm(20), x = runif(20) + 1)
+for (v in c("__xtx_var1", "__xtx_var2", "__xtx_eval1", "__xtx_eval_value")) d2[[v]] <- rnorm(20)
+DBI::dbWriteTable(con, "xtx_hostile_e", d2, overwrite = TRUE)
+for (fo in list(y ~ myf(x) + `__xtx_var2` + `__xtx_var1`, y ~ `__xtx_eval1` + `__xtx_eval_value`)) {
+    D <- suppressMessages(design_matrix(fo, con, table = "xtx_hostile_e"))
+    expect_true(same(crossprod(D), crossprod(design_matrix(fo, d2))), info = deparse(fo))
+}
+## (weights evaluated in R: __xtx_eval1)
+f <- suppressMessages(design_frame(y ~ `__xtx_eval1` + `__xtx_eval_value`, con, table = "xtx_hostile_e",
+                                   weights = myf(x)))
+expect_true(same(crossprod(f$x), crossprod(design_matrix(y ~ `__xtx_eval1` + `__xtx_eval_value`, d2))))
+expect_true(same(as.vector(f$weights)[order(as.vector(f$x %*% c(0, 1, 0)))],
+                 myf(d2$x)[order(d2[["__xtx_eval1"]])]))
+## (with(): __xtx_eval_value)
+D <- design_matrix(y ~ `__xtx_eval_value`, con, table = "xtx_hostile_e")
+r <- suppressMessages(with(D, myf(x)))
+expect_true(same(crossprod(D, r * D), crossprod(design_matrix(y ~ `__xtx_eval_value`, d2), myf(d2$x) *
+                                                 as.matrix(design_matrix(y ~ `__xtx_eval_value`, d2)))))
+
+for (tb in c(tabs, "xtx_hostile_e")) DBI::dbRemoveTable(con, tb)
+test_con_done(con)

@@ -1985,6 +1985,7 @@ xtx_p_resolve <- function(x, exprs, env, logical = character(), data = NULL) {
         return(list(x = x, cols = cols, evaluated = list()))
     }
     con <- xtx_con(x)
+    pre <- xtx_free_prefix(x$src, "__xtx_eval_")
     items <- list()
     later <- list()
     sqls <- list()
@@ -1994,7 +1995,7 @@ xtx_p_resolve <- function(x, exprs, env, logical = character(), data = NULL) {
         a <- xtx_resolve_or_eval(e, env, x$src$types, con, nm, bool = nm %in% logical)
         if (!is.null(a$expr)) {
             items[[nm]] <- a
-            later[[paste0("__xtx_eval_", nm)]] <- a$expr
+            later[[paste0(pre, nm)]] <- a$expr
         } else {
             sqls[[nm]] <- a$sql
         }
@@ -2002,10 +2003,10 @@ xtx_p_resolve <- function(x, exprs, env, logical = character(), data = NULL) {
     if (length(later)) {
         ## (a table of the data with the values: a relation stored from the
         ## source, which holds every column of it)
-        x$src <- xtx_root_child(xtx_materialize(x$src, later, env, logical = paste0("__xtx_eval_", logical),
+        x$src <- xtx_root_child(xtx_materialize(x$src, later, env, logical = paste0(pre, logical),
                                                 chunk_size = x$chunk_size), x$src)
         for (nm in names(items)) {
-            col <- DBI::dbQuoteIdentifier(con, paste0("__xtx_eval_", nm))
+            col <- DBI::dbQuoteIdentifier(con, paste0(pre, nm))
             sqls[[nm]] <- if (nm %in% logical) sprintf("s.%s", col) else sprintf("CAST(s.%s AS DOUBLE)", col)
         }
     }
