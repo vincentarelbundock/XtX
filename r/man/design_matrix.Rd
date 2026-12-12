@@ -154,6 +154,15 @@ character string or a \code{\link[DBI:Id]{DBI::Id()}}), or \code{sql}, a \code{S
 character vector of Parquet paths (globs allowed) opens a private
 in-memory DuckDB connection that reads them with \code{read_parquet()}; it is
 closed when the design is garbage collected.
+
+\strong{Trusted input.} A character string given where a column or table is
+expected (\code{table}, \code{"w" * D}, \code{by = "g"}, \code{keep}) is a name: it is quoted
+as an SQL identifier, whatever characters it holds, and is never read as
+SQL (in a formula, write such a name in backticks). SQL comes only from
+\code{sql} and from \code{DBI::SQL()} expressions, and runs as given. Formulas and
+\code{with()} expressions are R code, translated to SQL or evaluated in R, as
+\code{\link[stats:model.frame]{stats::model.frame()}} evaluates a formula. Pass these only from sources
+you trust.
 }
 
 \section{Levels, rows and new data of remote data}{

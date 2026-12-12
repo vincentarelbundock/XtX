@@ -842,6 +842,13 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     table, sql
         With a DuckDB connection as `data`: the name of a table or view, or
         a ``SELECT`` query, holding the rows (exactly one of the two).
+        `table` is quoted as one identifier; `sql` is run as given.  Trusted
+        input: formulas are Python code (formulaic evaluates them in memory;
+        remotely they are translated to SQL, never evaluated), and `sql` and
+        the SQL expressions that remote designs take are run with the rights
+        of the connection; pass them only from sources you trust.  Column
+        names are always quoted, whatever characters they hold (backticks in
+        a formula: ``"y ~ `my col`"``).
     compress
         For a remote design: whether its products are computed from the distinct rows of the design (cells of
         the factors' levels and the values of the numeric variables) instead of the rows.  ``"auto"`` (the

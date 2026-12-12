@@ -166,6 +166,27 @@ With `options(xtx.remote_compress = "auto")`, the default, each operation has it
 
 A numeric column is a distinct product of numeric variables in a term. The shares of the rows are provisional: `xtx.remote_compress_ratio` caps them, and `xtx.remote_compress_max` sets the limit of one million patterns. In memory the rule is that of repeated rows above (option `xtx.dedup`).
 
+== Trusted input
+
+Some inputs are code, run with the rights of the R or Python session and of the database connection. Others are names or data, which are never run. Only code you trust may be passed where code is expected.
+
+#table(
+  columns: (auto, 1fr, 1fr),
+  [*Input*], [*R*], [*Python*],
+  [Formulas], [R code. In memory it is evaluated as `model.frame()` does. Remotely it is translated to SQL from a fixed list of functions, or else evaluated in R, batch by batch.], [Python code. In memory formulaic evaluates it with `eval()`. Remotely it is translated to SQL from a fixed list (`+ - * / **`, `log`, `exp`, `sqrt`, `abs`, `I()`, `C()`) and is never evaluated in Python.],
+  [`with(D, expr)`, `within()`], [R code, translated or evaluated in R like a formula], [`D.column(expr)`: translated like a formula, or else used as SQL text],
+  [`sql =`], [A query, run as given], [A query, run as given],
+  [SQL expressions], [`DBI::SQL()` objects only: `DBI::SQL("x > 0")`], [A string that is not the name of a column (weights, `by`, `z`, `y` of `D.T @ y`, and `D.column()` when it has no translation)],
+  [Names], [Strings: columns (`"w" * D`, `by = "g"`, `keep =`), `table =` (or a `DBI::Id()`)], [A string that is the exact name of a column, `table =`, `keep =`],
+  [Data], [Values and levels], [Values and levels],
+)
+
+Names are always quoted as SQL identifiers (`c/src/sql.c`, `quote_into()`; `DBI::dbQuoteIdentifier()` in R): a name with double quotes, semicolons, spaces, keywords, backticks or non-ASCII characters refers to that column and is never read as SQL. In a formula such a name is written in backticks, in R and in Python. Python refuses a name or SQL text with an embedded NUL character, which the C core cannot pass on. Levels become SQL string constants, with single quotes doubled. Parquet paths become string constants in the same way.
+
+In Python a string is a column if a column has exactly that name, and SQL otherwise. A misspelt column name is therefore run as SQL, and usually fails. In R a string is always a name, and SQL must be marked with `DBI::SQL()`.
+
+XtX adds columns of its own to the queries it writes, with names that start with `__xtx_` or `xtx_` (products `D %*% b`, computed columns, lookups, values evaluated in R, the scale of `as.matrix(w * D)`). These names are chosen so that no column of the data starts with them. Of two columns with the same name, DuckDB reads the first, so a clash would go unnoticed. Data columns with names such as `__xtx_g` or `__xtx_w` work like any other column. The tests `r/inst/tinytest/test_remote_hostile.R` and `python/tests/test_remote_hostile.py` check this.
+
 = Least squares
 
 `qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`; in Python `XtX.qr()`, `python/src/XtX/_qr.py`). Both packages use the same pivoted Cholesky routine of the core (`c/src/chol.c`).

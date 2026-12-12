@@ -261,6 +261,10 @@ class RemoteDesign:
     ``g @ values`` and anything that
     needs the rows themselves (R's remote designs have most of these).
 
+    Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever
+    characters it holds; any other string (``y``, ``weights``, ``by``, ``z``, and ``D.column()`` when it has no
+    translation) is SQL, run as given with the rights of the connection.  Pass SQL only from sources you trust.
+
     Attributes
     ----------
     n, p : int

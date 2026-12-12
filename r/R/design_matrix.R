@@ -124,6 +124,15 @@
 #' in-memory DuckDB connection that reads them with `read_parquet()`; it is
 #' closed when the design is garbage collected.
 #'
+#' **Trusted input.** A character string given where a column or table is
+#' expected (`table`, `"w" * D`, `by = "g"`, `keep`) is a name: it is quoted
+#' as an SQL identifier, whatever characters it holds, and is never read as
+#' SQL (in a formula, write such a name in backticks). SQL comes only from
+#' `sql` and from `DBI::SQL()` expressions, and runs as given. Formulas and
+#' `with()` expressions are R code, translated to SQL or evaluated in R, as
+#' [stats::model.frame()] evaluates a formula. Pass these only from sources
+#' you trust.
+#'
 #' @section Levels, rows and new data of remote data:
 #' With a formula, the design is learned from the remote data, as
 #' `design_matrix(formula, data)` learns it from a data frame:
