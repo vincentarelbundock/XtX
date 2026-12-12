@@ -1917,8 +1917,16 @@ static PyObject *seq_of(PyObject *o, PyObject *keepl, const char *what)
 
 static const char *str_of(PyObject *o)
 {
+    Py_ssize_t n;
+    const char *s;
     if (!PyUnicode_Check(o)) { PyErr_SetString(PyExc_TypeError, "expected a string"); return NULL; }
-    return PyUnicode_AsUTF8(o);
+    if (!(s = PyUnicode_AsUTF8AndSize(o, &n))) return NULL;
+    /* (C strings end at a NUL: a name "a\0b" would be quoted as a, another column) */
+    if ((Py_ssize_t) strlen(s) != n) {
+	PyErr_SetString(PyExc_ValueError, "a column name or SQL text has an embedded null character");
+	return NULL;
+    }
+    return s;
 }
 
 /* A sequence of strings as an array of C strings (borrowed). */
