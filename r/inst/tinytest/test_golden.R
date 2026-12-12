@@ -1,6 +1,11 @@
 ## Golden fixtures shared with the Python package (python/tests/test_golden.py):
-## data and results written by inst/golden/make.R as hex floats. At threads =
-## 1 this package must reproduce them bit for bit.
+## data and results written by inst/golden/make.R as hex floats, recomputed
+## here at threads = 1. The contract (inst/golden/README.md): the matrix and
+## the quantities whose arithmetic the shared C core controls are reproduced
+## bit for bit; those that go through BLAS (golden_bounds()) within the error
+## bound of a different summation order, since the BLAS R loads may not be the
+## one that wrote the fixtures. XTX_GOLDEN_BITWISE=1 compares everything bit
+## for bit.
 
 dir <- system.file("golden", package = "XtX")
 if (!nzchar(dir)) dir <- file.path("..", "golden")
@@ -28,25 +33,72 @@ for (i in heads) {
 old <- options(xtx.threads = 1L)
 expect_equal(XtX:::design_threads(), 1L)
 
+strict <- Sys.getenv("XTX_GOLDEN_BITWISE") == "1"
+
+## For each quantity that goes through BLAS (dsyrk, dgemm, dgemv, dtrmm in
+## src/core/structured.c and contract.c): M, the same product with the
+## absolute values of the exact inputs, and m, the number of summands of an
+## entry. Two summation orders each have an error of at most gamma_K M,
+## K = m + 4 (products of up to 5 factors), gamma_k = k u / (1 - k u)
+## (Higham, Accuracy and Stability of Numerical Algorithms, section 3.1),
+## so they differ by at most 2 gamma_K M.
+golden_bounds <- function(r, y, w) {
+    X <- abs(r$X); n <- nrow(X); p <- ncol(X)
+    G <- crossprod(X); Gw <- crossprod(X, abs(w) * X)
+    list(xtx = list(G, n), mo_xtx = list(G, n), w_mo_xtx = list(Gw, n),
+         xty = list(crossprod(X, abs(y)), n), mo_xty = list(crossprod(X, abs(y)), n),
+         w_mo_xty = list(crossprod(X, abs(w) * abs(y)), n),
+         colsums = list(colSums(X), n), xb = list(X %*% abs(r$b), p),
+         quad = list(rowSums((X %*% abs(r$V)) * X), p * p))
+}
+golden_gamma <- function(k) { u <- .Machine$double.eps / 2; k * u / (1 - k * u) }
+
+## The problems with `got` against `expected` within `bound` (character(0)
+## if none).
+golden_problems <- function(key, got, expected, bound) {
+    tol <- 2 * golden_gamma(bound[[2L]] + 4) * matrix(bound[[1L]], nrow(expected))
+    out <- character()
+    if (!identical(is.nan(got), is.nan(expected)) || !identical(is.na(got), is.na(expected)))
+        out <- c(out, "NaN/NA entries differ")
+    inf <- is.infinite(got) | is.infinite(expected)
+    if (any(inf & (got != expected | is.na(got != expected))))
+        out <- c(out, "infinite entries differ")
+    fin <- is.finite(got) & is.finite(expected)
+    d <- ifelse(fin, abs(got - expected), 0)
+    over <- d > tol  # (a structural zero, M = 0, must be exactly zero)
+    if (any(over))
+        out <- c(out, sprintf("%d of %d entries beyond the bound (max abs diff %.3g, up to %.3g times the bound)",
+                              sum(over), length(over), max(d),
+                              max(d[over] / pmax(tol[over], .Machine$double.xmin))))
+    if (any(fin & abs(expected) > tol & sign(got) != sign(expected)))
+        out <- c(out, "entries change sign")
+    if (length(out)) paste(key, out, sep = ": ") else out
+}
+
 bits <- function(x) matrix(as.numeric(x), nrow = NROW(x))
+expect_golden <- function(key, got, r, bounds, info) {
+    got <- bits(got)
+    if (strict || is.null(bounds[[key]])) return(expect_identical(got, r[[key]], info = paste(info, key)))
+    p <- golden_problems(key, got, r[[key]], bounds[[key]])
+    expect_true(length(p) == 0L, info = paste(info, paste(p, collapse = "; "), sep = ": "))
+}
 for (k in seq_len(nrow(cs))) {
     nm <- cs$name[k]
     r <- res[[nm]]
     D <- design_matrix(as.formula(cs$formula[k]), dat)
     info <- paste("case", nm)
-    expect_identical(bits(as.matrix(D)), r$X, info = info)
-    expect_identical(bits(crossprod(D)), r$xtx, info = info)
-    expect_identical(bits(crossprod(D, dat$y)), r$xty, info = info)
-    expect_identical(bits(D %*% drop(r$b)), r$xb, info = info)
-    expect_identical(bits(quadratic_diagonal(D, r$V)), r$quad, info = info)
-    expect_identical(bits(colSums(D)), r$colsums, info = info)
-    expect_identical(bits(design_statistic(D, "sum", by = dat$by)), r$gsum, info = info)
+    bounds <- golden_bounds(r, dat$y, dat$w)
+    expect_golden("X", as.matrix(D), r, bounds, info)
+    expect_golden("xtx", crossprod(D), r, bounds, info)
+    expect_golden("xty", crossprod(D, dat$y), r, bounds, info)
+    expect_golden("xb", D %*% drop(r$b), r, bounds, info)
+    expect_golden("quad", quadratic_diagonal(D, r$V), r, bounds, info)
+    expect_golden("colsums", colSums(D), r, bounds, info)
+    expect_golden("gsum", design_statistic(D, "sum", by = dat$by), r, bounds, info)
     for (pre in c("", "w_")) {
         mo <- design_moments(D, dat$y, if (pre == "w_") dat$w)
-        expect_identical(bits(mo$xtx), r[[paste0(pre, "mo_xtx")]], info = info)
-        expect_identical(bits(mo$xty), r[[paste0(pre, "mo_xty")]], info = info)
-        expect_identical(bits(mo$yty), r[[paste0(pre, "mo_yty")]], info = info)
-        expect_identical(bits(mo$tss), r[[paste0(pre, "mo_tss")]], info = info)
+        for (key in c("xtx", "xty", "yty", "tss"))
+            expect_golden(paste0(pre, "mo_", key), mo[[key]], r, bounds, info)
     }
 }
 options(old)
