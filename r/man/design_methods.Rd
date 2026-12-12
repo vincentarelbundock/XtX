@@ -616,8 +616,12 @@ of a variable computed again are the variables of the model frame and
 the values in the environment of the formula (a constant such as \code{c0} in
 \code{I(x - c0)}); an input that was a column of the data but is not a
 variable of the model frame must be assigned as well (\code{w} in
-\code{I(x * w)}): a variable whose values in the design those inputs do not
-give is an error. Interactions follow their variables. This is a change: earlier versions did not compute again the
+\code{I(x * w)}). \code{design_matrix()} records the columns of a data frame that
+are inputs, so these are an error when not assigned. A design without
+that record (that of a fitted model, or of a model frame) is checked
+instead: a variable whose values in the design the inputs do not give is
+an error, but a value in the environment that gives them by coincidence
+(\code{w} with \code{x} all 0) is taken for the column. Interactions follow their variables. This is a change: earlier versions did not compute again the
 variables computed from a variable of the model frame, so that
 \code{within(D, x <- 0)} kept \code{I(x^2)} at its old values. The other
 variables are shared, not copied, so designs of the same model at many

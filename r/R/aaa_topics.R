@@ -338,8 +338,12 @@
 #' the values in the environment of the formula (a constant such as `c0` in
 #' `I(x - c0)`); an input that was a column of the data but is not a
 #' variable of the model frame must be assigned as well (`w` in
-#' `I(x * w)`): a variable whose values in the design those inputs do not
-#' give is an error. Interactions follow their variables. This is a change: earlier versions did not compute again the
+#' `I(x * w)`). `design_matrix()` records the columns of a data frame that
+#' are inputs, so these are an error when not assigned. A design without
+#' that record (that of a fitted model, or of a model frame) is checked
+#' instead: a variable whose values in the design the inputs do not give is
+#' an error, but a value in the environment that gives them by coincidence
+#' (`w` with `x` all 0) is taken for the column. Interactions follow their variables. This is a change: earlier versions did not compute again the
 #' variables computed from a variable of the model frame, so that
 #' `within(D, x <- 0)` kept `I(x^2)` at its old values. The other
 #' variables are shared, not copied, so designs of the same model at many

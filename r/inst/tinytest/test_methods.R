@@ -124,6 +124,18 @@ expect_equal(unname(as.matrix(within(D2, { x <- 2; assign("I(x^2)", `I(x^2)`) })
 expect_equal(unname(as.matrix(within(D2, { x <- 2; invisible(lapply(1, function(i) `I(x^2)` <<- `I(x^2)`)) }))[, 3]),
              c(1, 4, 9))
 expect_equal(unname(as.matrix(within(D2, x[2] <- 5))[, 2:3]), cbind(c(1, 5, 3), c(1, 25, 9)))
+## a column of the data that is not a variable of the model frame is never
+## read from the environment, even where its stored values match (x all 0)
+w <- 100
+D7 <- design_matrix(~ x + I(x * w), data.frame(x = c(0, 0, 0), w = 4:6))
+expect_error(within(D7, x <- 1), "column of the data")
+expect_equal(unname(as.matrix(within(D7, { x <- 1; w <- 2 }))[, 3]), c(2, 2, 2))
+expect_error(within(design_matrix(~ I(x * w), data.frame(x = c(0, 0, 0), w = 4:6)), x <- 1), "column of the data")
+rm(w)
+## (a design of a fitted model has no record: its stored values are checked)
+d8 <- data.frame(y = 1:4, x = c(1, 2, 4, 3), w = c(2, 5, 3, 1))
+D8 <- design_matrix(lm(y ~ x + I(x * w), d8))
+expect_error(within(D8, x <- 1), "cannot be computed again")
 ## an unseen level is an error, beside a missing value
 D6 <- design_matrix(~ factor(k), data.frame(k = c(1, 2, 3, 1)))
 expect_error(within(D6, k <- c(1, 9, NA, 2)), "not a level")

@@ -62,7 +62,7 @@ design_replace <- function(x, values) {
     ## (the scans of the variables of x, if x was checked: those of the
     ## variables not replaced are not redone, see xtx_struct_ok())
     if (is.environment(x$cache)) out$cache$struct_scan <- x$cache$struct_scan
-    for (f in c("training_terms", "frame_terms", "plan")) if (!is.null(x[[f]])) out[[f]] <- x[[f]]
+    for (f in c("training_terms", "frame_terms", "plan", "data_inputs")) if (!is.null(x[[f]])) out[[f]] <- x[[f]]
     if (any(single) && isTRUE(getOption("xtx.fold", TRUE))) {
         const <- nms[single]
         ## (a factor: the index of its level)

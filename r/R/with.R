@@ -241,6 +241,13 @@ within.xtx_matrix <- function(data, expr, ...) {
         ## same values, so equal up to rounding, while a stand-in for a column
         ## differs by far more than the tolerance)
         free <- setdiff(inp, names(data))
+        ## (a column of the training data that design_matrix() recorded is
+        ## never read from the environment: its stored values may match a
+        ## stand-in there by coincidence, as with x all 0 in I(x * w))
+        col <- intersect(free, names(x$data_inputs))
+        if (length(col))
+            again(nm, sprintf("%s: a column of the data, not a variable of the model frame",
+                              paste0("`", col, "`", collapse = ", ")))
         if (length(free) && all(intersect(inp, changed) %in% names(vars))) {
             v0 <- tryCatch(eval(pv[[k]], as.list(vars), tenv), error = function(err) again(nm, conditionMessage(err)))
             if (!xtx_within_same(vars[[nm]], v0))
