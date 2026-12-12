@@ -189,3 +189,17 @@ def test_design_moments_errors(table):
     R = XtX.design_matrix("y ~ x", con, table="d")
     with pytest.raises(TypeError):
         XtX.design_moments(R, mem["y"].to_numpy())
+
+
+def test_design_moments_zero_and_tiny_weights():
+    # the second scan, as in memory: a finite response of zero weight adds nothing, a tiny weight on a large
+    # deviation its representable weighted square, and a zero total weight stays NaN
+    c = duckdb.connect()
+    d = pd.DataFrame({"y": [1., 3., 1e200, 5.], "w": [1., 1., 0., 0.], "t": [1., 1., 1e-300, 0.]})
+    c.register("df", d)
+    c.execute("CREATE TABLE d AS SELECT * FROM df")
+    R = XtX.design_matrix("y ~ 1", c, table="d")
+    assert XtX.design_moments(R, "y", "w")["tss"] == 2.0
+    assert np.isclose(XtX.design_moments(R, "y", "t")["tss"], 1e100, rtol=1e-14)
+    assert np.isnan(XtX.design_moments(R, "y", "0 * w")["tss"])
+    c.close()

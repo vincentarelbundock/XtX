@@ -577,7 +577,9 @@ static inline double xtx_core_ld_value(long double s)
 /* The response moments of z (n rows, w one weight per row or NULL), in
    out[0..3]: sum(w z z), sum(w), sum(w z), and sum(w (z - zbar)^2) with
    zbar = sum(w z) / sum(w) (n for no weights).  Sums in long double, in
-   row order; the last one is a second pass around zbar. */
+   row order; the last one is a second pass around zbar, in which rows of
+   zero weight and finite deviation add nothing, and w (z - zbar)^2 is
+   computed as (w d) d where d^2 would overflow or underflow. */
 void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out);
 /* end jbye */
 

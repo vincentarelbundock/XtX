@@ -53,13 +53,43 @@ design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
         weight <- if (!is.null(w)) xtx_remote_cols(y$D, w, "weights")$sql
         mo <- xtx_sql_moments(y$D, y$sql, weight, sum_y = centered)
         if (!centered) return(mo)
-        deviation2 <- (z - mo$sumy / mo$sumw)^2
-        mo$tss <- xtx_colsum(if (is.null(w)) deviation2 else w * deviation2)
+        zbar <- mo$sumy / mo$sumw
+        ## (a missing mean, as a zero total weight makes it, is the sum of
+        ## squares: xtx_colsum() would read a NaN sum as 0)
+        if (is.na(zbar)) mo$tss <- zbar
+        else mo$tss <- xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z - zbar))
         return(mo)
     }
+    ## integer (logical) z and w as doubles: their products could overflow,
+    ## and plain doubles take the fused kernel (classed vectors dispatch)
+    if ((is.integer(z) || is.logical(z)) && !is.object(z)) storage.mode(z) <- "double"
+    if ((is.integer(w) || is.logical(w)) && !is.object(w)) storage.mode(w) <- "double"
     sm <- xtx_c_moments(z, w, n)
     g <- xtx_gram_xty(x, z, w)
     list(xtx = g$xtx, xty = g$xty, yty = sm[1L], tss = sm[4L])
+}
+
+## w d^2 per row, as the second pass of the core's moments computes it
+## (xtx_core_moments()): 0 for a finite deviation of zero weight (d^2 may
+## overflow, and 0 * Inf is NaN), (w d) d where d^2 overflows or
+## underflows, w d^2 otherwise; remotely, the same in SQL.
+xtx_weighted_sq <- function(w, d) {
+    if (xtx_is_column(w) || xtx_is_column(d)) {
+        a <- sprintf("CAST(%s AS DOUBLE)", xtx_column_operand(d))
+        b <- sprintf("CAST(%s AS DOUBLE)", xtx_column_operand(w))
+        return(xtx_column(xtx_column_frame(w, d), sprintf(paste(
+            "CASE WHEN %2$s = 0 AND isfinite(%1$s) THEN CAST(0 AS DOUBLE)",
+            "WHEN isfinite(%1$s) AND %1$s <> 0 AND (isinf(%1$s * %1$s) OR %1$s * %1$s < %3$s)",
+            "THEN (%2$s * %1$s) * %1$s ELSE %2$s * (%1$s * %1$s) END"), a, b, xtx_sql_double(.Machine$double.xmin))))
+    }
+    w <- rep_len(w, length(d))
+    d2 <- d * d
+    out <- w * d2
+    fin <- is.finite(d) & d != 0
+    redo <- which(fin & (is.infinite(d2) | d2 < .Machine$double.xmin))
+    out[redo] <- (w[redo] * d[redo]) * d[redo]
+    out[which(w == 0 & is.finite(d))] <- 0
+    out
 }
 
 ## The moments of the response z of a fit with fixed effects, weights w
@@ -74,5 +104,7 @@ xtx_c_moments <- function(z, w, n) {
     wz <- if (is.null(w)) z else w * z
     sm <- xtx_c_sums(wz * z, if (is.null(w)) 0 else w, wz)
     zbar <- sm[3L] / (if (is.null(w)) n else sm[2L])
-    unname(c(sm, xtx_colsum(if (is.null(w)) (z - zbar)^2 else w * (z - zbar)^2)))
+    ## (remotely, as in design_moments())
+    if (is.na(zbar) && xtx_is_column(z)) return(unname(c(sm, zbar)))
+    unname(c(sm, xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z - zbar))))
 }

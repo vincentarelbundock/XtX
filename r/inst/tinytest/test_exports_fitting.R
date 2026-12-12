@@ -63,6 +63,36 @@ for (f in list(y ~ z1 + z2, y ~ z1 * f1 + f2, y ~ (z1 + z2) * f2 + f1, y ~ 0 + f
         }
     }
 }
+## integer responses and weights are those as doubles (their products
+## would overflow as integers): unweighted, weighted, mixed, missing, and
+## a first product w z that overflows
+d3 <- data.frame(x = 1:3, y = 100000L + 1:3)
+D3 <- design_matrix(y ~ x, d3)
+dbl <- function(v) if (is.null(v)) NULL else as.double(v)
+for (a in list(list(d3$y, NULL), list(d3$y, c(2L, 50000L, 1L)), list(dbl(d3$y), c(2L, 50000L, 1L)),
+               list(d3$y, c(2, 5e4, 1)), list(c(NA, 2L, 3L), 1:3), list(d3$y, c(1L, NA, 2L)),
+               list(c(50000L, 2L, 1L), c(50000L, 1L, 1L)), list(c(TRUE, FALSE, TRUE), 1:3))) {
+    expect_silent(design_moments(D3, a[[1]], a[[2]]))
+    expect_identical(suppressWarnings(design_moments(D3, a[[1]], a[[2]])), design_moments(D3, dbl(a[[1]]), dbl(a[[2]])))
+}
+expect_identical(design_moments(D3, d3$y)$yty, sum(as.double(d3$y)^2))
+## the centered sum of squares: rows of zero weight and finite response
+## add nothing (their squared deviation may overflow), a row of tiny weight
+## its (representable) weighted square, also where the square underflows;
+## the same in the C kernel and in the R code of other vectors (named)
+D1 <- design_matrix(~ 1, data.frame(a = 1:3))
+for (nm in c(FALSE, TRUE)) {
+    v <- function(x) if (nm) setNames(x, letters[seq_along(x)]) else x
+    m1 <- design_moments(D1, v(c(1, 3, 1e200)), c(1, 1, 0))
+    expect_identical(c(m1$yty, m1$tss), c(10, 2))
+    expect_identical(m1, design_moments(D1[1:2, ], v(c(1, 3)), c(1, 1)))
+    expect_true(same(design_moments(D1, v(c(1, 3, 1e200)), c(1, 1, 1e-300))$tss, 1e100))
+    expect_true(same(design_moments(D1[1:2, ], v(c(-1e-200, 1e-200)), c(1e300, 1e300))$tss, 2e-100))
+    ## missing or non-finite responses, and a zero total weight, stay NaN or NA
+    expect_true(is.na(design_moments(D1, v(c(1, 3, Inf)), c(1, 1, 0))$tss))
+    expect_true(is.na(design_moments(D1, v(c(1, 3, NA)), c(1, 1, 0))$tss))
+    expect_true(is.na(design_moments(D1, v(c(1, 3, 5)), c(0, 0, 0))$tss))
+}
 yb <- dz$y
 yb[1] <- 1e-60
 mb <- design_moments(Dz, yb, dz$w)
@@ -175,6 +205,17 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(mr$xtx, m$xtx, 1e-8))
     expect_true(same(mr$xty, m$xty, 1e-8))
     expect_true(same(mr$tss, m$tss, 1e-8))
+    ## the centered sum of squares in SQL, as in memory: zero weights and
+    ## tiny weights on a large deviation, and a zero total weight that stays
+    ## missing; on a scaled design (the moments of remote columns)
+    DBI::dbWriteTable(con, "dz", data.frame(y = c(1, 3, 1e200, 5), w = c(1, 1, 0, 0), t = c(1, 1, 1e-300, 0),
+                                            z = 1, s = 1))
+    Rz <- design_matrix(y ~ 1, con, table = "dz")
+    for (Ri in list(Rz, Rz * design_column(Rz, "s"))) {
+        expect_identical(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "w"))$tss, 2)
+        expect_true(same(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "t"))$tss, 1e100))
+        expect_true(is.na(design_moments(Ri, design_column(Rz, "y"), 0 * design_column(Rz, "z"))$tss))
+    }
     ## qr(D, y =): X'y from the same scan, the same coefficients
     q <- qr(R, y = yr)
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))
