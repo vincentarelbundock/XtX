@@ -636,6 +636,27 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
     }
 }
 
+/* Combine exponents before rounding a triple product when the first
+   multiplication would lose range. Keep the usual order otherwise. */
+static double weighted_entry(double w, double x, double y)
+{
+    if (!isfinite(w) || !isfinite(x) || !isfinite(y)) return (w * x) * y;
+    int a, b, c;
+    double u = frexp(w, &a), v = frexp(x, &b), t = frexp(y, &c);
+    return ldexp((u * v) * t, a + b + c);
+}
+
+void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out)
+{
+    scratch *S = alloc_scratch(1, J->p, J->nd);
+    xtx_zero(out, J->p);
+    for (xtx_len i = 0; i < J->n; i++) {
+        int m = jac_entries(J, i, !isfinite(w[i]) || !isfinite(z[i]), S);
+        for (int u = 0; u < m; u++)
+            out[S->cols[u]] += weighted_entry(w[i], S->vals[u], z[i]);
+    }
+}
+
 /* Rows r0 .. r1 - 1 of t(A) %*% diag(w) %*% B, added to o (pa x pb; the
    upper triangle only when B is missing, sym). */
 static void jac_gram_rows(const xtx_jrows *A, const xtx_jrows *B, int sym, const int *rows,
@@ -651,19 +672,14 @@ static void jac_gram_rows(const xtx_jrows *A, const xtx_jrows *B, int sym, const
 	    if (!badw && any_nonfinite(SA->vals, ma))
 		ma = jac_entries(A, i, 1, SA);
 	    const int *c = SA->cols;
-	    /* Split extreme weights before multiplying either side of the
-	       symmetric product. SA is scratch for this row only. */
-	    if (w && !badw && !xtx_core_safe_scale(&wi, 1)) {
-		double root = sqrt(fabs(wi));
-		for (int u = 0; u < ma; u++) SA->vals[u] *= root;
-		wi = copysign(1.0, wi);
-	    }
 	    const double *v = SA->vals;
 	    for (int u = 0; u < ma; u++) {
-		double wu = w ? wi * v[u] : v[u];
+		int exceptional = w && (fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100)
+                    || fabs(v[u]) > 1e200 || (v[u] != 0 && fabs(v[u]) < 1e-200));
+		double wu = w && !exceptional ? wi * v[u] : v[u];
 		for (int t = 0; t < ma; t++) {
 		    if (c[t] < c[u]) continue;
-		    o[c[u] + (xtx_len) c[t] * pa] += wu * v[t];
+		    o[c[u] + (xtx_len) c[t] * pa] += exceptional ? weighted_entry(wi, v[u], v[t]) : wu * v[t];
 		}
 	    }
 	} else {

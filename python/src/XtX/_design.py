@@ -88,13 +88,13 @@ def _reduction_axis(axis, weights):
 
 
 def _dense_gram(X, w):
-    """Split extreme finite weights so one side cannot underflow prematurely."""
+    """Use range-aware row products for exceptional magnitudes."""
     if w is None:
         return X.T @ X
-    if _core.safe_scale(w) or not _core.all_finite(w):
+    if _core.in_range(w, 1e-100, 1e100) and _core.in_range(X, 1e-200, 1e200):
         return X.T @ (X * w[:, None])
-    scaled = X * np.sqrt(np.abs(w))[:, None]
-    return scaled.T @ (scaled * np.sign(w)[:, None])
+    return _rows.dense_weighted_gram(X, w, threads())
+
 
 
 class Design:
@@ -465,6 +465,8 @@ class Design:
                 i = i[0]
             else:
                 raise TypeError("Select rows with `D[i]`; columns cannot be selected.")
+        if i is Ellipsis:
+            i = slice(None)
         if isinstance(i, list) or hasattr(i, "to_numpy"):
             i = np.asarray(i.to_numpy() if hasattr(i, "to_numpy") else i)
             if i.size == 0:
@@ -884,11 +886,11 @@ def design_moments(x: Design, z: Any, w: Any = None, centered: bool = True) -> d
         G = _ops.gram(x, w, zc)
     elif x._structure is not None:
         z = zc[:, 0]
-        wz = z if w is None else w * z
+        xty = _rows.crossprod(x, zc)[:, 0] if w is None else _rows.response(x, w, z)
         G = np.empty((x.p + 1, x.p + 1))
         G[:x.p, :x.p] = _rows.gram(x, w)
-        G[:x.p, x.p] = G[x.p, :x.p] = _rows.crossprod(x, wz.reshape(-1, 1))[:, 0]
-        G[x.p, x.p] = np.dot(wz, z)
+        G[:x.p, x.p] = G[x.p, :x.p] = xty
+        G[x.p, x.p] = mom[0]
     else:
         G = np.zeros((x.p + 1, x.p + 1))
         for i0, i1, X in _ops.dense_chunks(x):

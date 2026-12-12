@@ -973,6 +973,7 @@ static void do_rows_op(void *v)
     case 1: xtx_rows_crossprod(&J, NULL, a->S->n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
     case 2: xtx_rows_gram(&J, NULL, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
+    case 5: xtx_rows_response(&J, a->A, a->A + a->S->n, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -985,7 +986,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     PyArrayObject *A = NULL, *grp = NULL, *scale = NULL;
     design D = {0};
     if (!PyArg_ParseTuple(args, "iniOOOii|O", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads, &scale_o)) return NULL;
-    if (op < 0 || op > 4) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    if (op < 0 || op > 5) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (design_build(&D, n, p, terms) < 0) goto fail;
     if (scale_o != Py_None) {
 	scale = as_array(scale_o, NPY_FLOAT64, 0, 1);
@@ -1025,6 +1026,14 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	    goto fail;
 	}
 	nd = 1; dims[0] = n;
+    } else if (op == 5) {
+	A = as_array(A_o, NPY_FLOAT64, 1, 2);
+	if (!A) goto fail;
+	if (PyArray_NDIM(A) != 2 || PyArray_DIM(A, 0) != n || PyArray_DIM(A, 1) != 2) {
+	    PyErr_SetString(PyExc_ValueError, "expected weight and response columns");
+	    goto fail;
+	}
+	nd = 1; dims[0] = p;
     } else {
 	nd = 1; dims[0] = n; type = NPY_INT32;
     }

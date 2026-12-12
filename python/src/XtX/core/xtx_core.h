@@ -438,6 +438,8 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
 /* o = diag(J V J') (n) for a finite symmetric p x p V. */
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
 		   int nthreads, double *o);
+/* out = J' diag(w) z, with one weight and response per row. */
+void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out);
 /* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n
    weights, one per computed row. */
 void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,

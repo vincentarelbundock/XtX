@@ -180,3 +180,16 @@ def test_extreme_scale_structured_base():
     with np.errstate(over="raise"):
         np.testing.assert_allclose(D.crossprod(), X.T @ X)
         np.testing.assert_allclose(XtX.quadratic_diagonal(D, [[1.]]), X[:, 0] ** 2)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_weighted_exponent_range(dense):
+    data = pd.DataFrame({"x": [1e200], "y": [1e-280]})
+    D = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0+x+y", data)
+    np.testing.assert_array_equal(D[...].to_numpy(), D.to_numpy())
+    G = D.crossprod([1e-100])
+    np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
+    data = pd.DataFrame({"x": [1e40]})
+    D = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0+x", data)
+    mo = XtX.design_moments(D * 1e100, [1e-180], [1e-180])
+    np.testing.assert_allclose(mo["xty"], [1e-220], atol=0)

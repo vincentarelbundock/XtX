@@ -15,7 +15,7 @@ import numpy as np
 
 from . import _core
 
-_MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE = range(5)
+_MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE = range(6)
 
 
 def _call(D, op, a=None, grp=None, G=1):
@@ -46,3 +46,17 @@ def quad(D, V):
 def finite(D):
     """For each row, are all its entries finite?"""
     return _call(D, _FINITE).astype(bool)
+
+
+def response(D, w, z):
+    """X' diag(w) z without rounding w*z first."""
+    return _call(D, _RESPONSE, np.array([w, z]).T)
+
+
+def dense_weighted_gram(X, w, threads):
+    """Treat a dense block as one numeric term to share the row product."""
+    n, p = X.shape
+    if not n or not p:
+        return np.zeros((p, p))
+    terms = [(0, p, [("n", 0, np.asfortranarray(X))])]
+    return _core.rows(_GRAM, n, p, terms, w, None, 1, threads)
