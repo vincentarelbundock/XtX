@@ -533,3 +533,95 @@ def test_columns_nonfinite_rows_in_blocks():
     same(out, 2.0 * np.arange(n))
     assert peak < n * P * 8 / 8
     assert XtX.design_finite(S)
+
+
+# ----------------------------------------------------------------------
+# Review 1319
+# ----------------------------------------------------------------------
+
+
+def test_direct_construction_checked():
+    from XtX import _core
+
+    rng = np.random.default_rng(5)
+    wide, narrow = XtX.design_matrix(rng.normal(size=(4, 5))), XtX.design_matrix(rng.normal(size=(4, 2)))
+    with pytest.raises(ValueError):
+        XtX.DesignCombination([(narrow, None), (wide, None)])
+    with pytest.raises(ValueError):
+        XtX.DesignCombination([(wide, None), (narrow, -1.0)])
+    d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0]})
+    with pytest.raises(ValueError, match="same columns"):
+        XtX.DesignCombination([(XtX.design_matrix("~ x", d), None), (XtX.design_matrix("~ log(x)", d), None)])
+    with pytest.raises(TypeError):
+        XtX.DesignCombination([(narrow, None), (np.ones((4, 2)), None)])
+    J = XtX.DesignCombination([(2 * narrow, None), (narrow, -1.0)])
+    close(np.asarray(J), np.asarray(narrow))
+    # the binding refuses terms whose columns fall outside p, or that make another count of columns
+    X2, X5 = np.asfortranarray(np.ones((4, 2))), np.asfortranarray(np.ones((4, 5)))
+    t2 = [(0, 2, [("n", 0, X2)])]
+    for bad in ([(0, 5, [("n", 0, X5)])], [(1, 2, [("n", 0, X2)])], [(0, 2, [("n", 0, X5)])],
+                [(-1, 2, [("n", 0, X2)])], [(2, 1, [])]):
+        with pytest.raises(ValueError):
+            _core.rows(0, 4, 2, t2, np.ones((2, 1)), None, 1, 1, None, bad, None)
+        with pytest.raises(ValueError):
+            _core.rows(0, 4, 2, bad, np.ones((2, 1)), None, 1, 1)
+    same(_core.rows(0, 4, 2, t2, np.ones((2, 1)), None, 1, 1, None, t2, -np.ones(4)), np.zeros((4, 1)))
+
+
+def test_outer_scale_overflow_and_finite():
+    # [1e308, 1e308] * 0.5 times [1, 1] is 1e308: the scale goes into the operands for such entries
+    big = np.array([[1e308, 1e308], [1.0, 2.0]])
+    D1, D0 = XtX.design_matrix(big.copy()), XtX.design_matrix(np.zeros((2, 2)))
+    J = 0.5 * (D1 - D0)
+    X = 0.5 * big
+    same(np.asarray(J), X)
+    same(J @ np.array([1.0, 1.0]), [1e308, 1.5])
+    assert XtX.design_finite(J)
+    # design_finite agrees with the matrix it describes
+    K = 0.5 * (D1 + D1)
+    with np.errstate(over="ignore"):
+        assert XtX.design_finite(K) == bool(np.isfinite(np.asarray(K)).all())
+    with np.errstate(over="ignore", invalid="ignore"):
+        L = 1e200 * (D1 - D0)
+        assert XtX.design_finite(L) == bool(np.isfinite(np.asarray(L)).all()) is False
+    Z = np.array([np.inf, 1.0]) * (D0 - D0)
+    with np.errstate(invalid="ignore"):
+        assert XtX.design_finite(Z) == bool(np.isfinite(np.asarray(Z)).all())
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_repeated_columns_nonfinite_and_large():
+    # a repeated column does not sum its coefficients when that changes a NaN or overflows
+    X = np.array([[np.inf, 1.0], [2.0, 3.0], [1e300, 1.0]])
+    D = XtX.design_matrix(X.copy())
+    S = D[:, [0, 0, 1]]
+    Xs = X[:, [0, 0, 1]]
+    for b in (np.array([1.0, 0.0, 1.0]), np.array([1e10, -1e10, 1.0])):
+        same(S @ b, Xs @ b)
+    V = np.array([[1.0, -1.0, 0.0], [-1.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    same(XtX.quadratic_diagonal(S, V), np.sum((Xs @ V) * Xs, axis=1))
+    # within range, the sums of coefficients are kept (up to rounding)
+    E = XtX.design_matrix(np.array([[1.0, 2.0], [3.0, 4.0]]))[:, [1, 1]]
+    close(E @ np.array([1.0, 2.0]), [6.0, 12.0])
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_columns_nonfinite_rows_no_copy_of_selection():
+    # every row corrected, a wide selection: products per block, nothing of the subset's size kept
+    n, P = 50_000, 100
+    X = np.ones((n, P), order="F")
+    X[:, 0] = np.inf
+    D = XtX.design_matrix(X)
+    S = D[:, list(range(1, P))]
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        out = S @ np.ones(P - 1)
+        q = XtX.quadratic_diagonal(S, np.eye(P - 1))
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    same(out, np.full(n, P - 1.0))
+    same(q, np.full(n, P - 1.0))
+    # (the parent's own products use blocks of 8 MiB, and a few at once)
+    assert peak < n * P * 8 / 2
