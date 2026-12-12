@@ -334,7 +334,9 @@ class RemoteDesign:
         for df in results:
             for nm in df.columns:
                 if nm.startswith("__xtx_m"):
-                    df[nm] = pd.to_numeric(df[nm]).astype(float).fillna(0.0)
+                    # (not filled with 0: a NaN sum stays NaN; the frame does not tell a NULL sum from NaN, and a
+                    # NULL one, of values all missing, is counted by the missing-value items, which make it NaN)
+                    df[nm] = pd.to_numeric(df[nm]).astype(float)
         cache: dict[tuple[int, int], pd.DataFrame] = {}
 
         def get(i: int):

@@ -96,7 +96,7 @@ SEXP xtx_c_sql_missing(SEXP e)
     return out;
 }
 
-/* y, if any, are the responses; w: with weights. */
+/* y, if any, are the responses; w: the column of the weights, or NULL. */
 SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w)
 {
     int nM = LENGTH(M), nY = LENGTH(y), i;
@@ -105,7 +105,7 @@ SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w)
     char *s;
     for (i = 0; i < nM; i++) m[i] = cstr(M, i);
     for (i = 0; i < nY; i++) yy[i] = cstr(y, i);
-    s = xtx_sql_prod(nM, m, nY, yy, asLogical(w) == TRUE);
+    s = xtx_sql_wprod(nM, m, nY, yy, isNull(w) ? NULL : cstr(w, 0));
     if (!s) Rf_error("out of memory");
     return ScalarString(mkChar(s));
 }

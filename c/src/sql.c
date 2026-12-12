@@ -8,6 +8,7 @@
  */
 
 #include <ctype.h>
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -854,12 +855,49 @@ static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
 }
 #define ADD(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, 1, role, a, b)) goto fail; } while (0)
 
+/* As the core's moments (xtx_core_moments()): f1 f2 ... w where the factors' product is normal or a factor is not
+   finite (as before); otherwise (the product overflows or underflows) 0 for a zero weight (0 * Inf is NaN), else
+   (w f1) f2 .... */
+char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, const char *w)
+{
+    sbuf b;
+    const char **f;
+    char *p;
+    int i, nf = nM + nY;
+    if (!w || nf < 2) {
+	if (!w || !strcmp(w, "__xtx_w")) return xtx_sql_prod(nM, M, nY, y, w != NULL);
+	f = (const char **) xtx_alloc((size_t) nY + 1, sizeof(char *));
+	for (i = 0; i < nY; i++) f[i] = y[i];
+	f[nY] = w;
+	return xtx_sql_prod(nM, M, nY + 1, f, 0);
+    }
+    f = (const char **) xtx_alloc((size_t) nf, sizeof(char *));
+    for (i = 0; i < nM; i++) f[i] = M[i];
+    qsort(f, (size_t) nM, sizeof(char *), cmp_bytes);
+    for (i = 0; i < nY; i++) f[nM + i] = y[i];
+    sb_init(&b);
+    for (i = 0; i < nf; i++) sb_printf(&b, "%s%s", i ? " * " : "", f[i]);
+    if (!(p = sb_take(&b))) return NULL;
+    /* (the usual case first: a normal product, times w) */
+    sb_printf(&b, "CASE WHEN isfinite(%s) AND abs(%s) >= CAST('%.17g' AS DOUBLE) THEN %s * %s WHEN NOT (",
+	      p, p, DBL_MIN, p, w);
+    for (i = 0; i < nf; i++) {
+	int j;
+	for (j = 0; j < i && strcmp(f[j], f[i]); j++) ;
+	if (j == i) sb_printf(&b, "%sisfinite(%s)", i ? " AND " : "", f[i]);
+    }
+    sb_printf(&b, ") THEN %s * %s WHEN %s = 0 THEN CAST(0 AS DOUBLE) ELSE ", p, w, w);
+    for (i = 1; i < nf; i++) sb_puts(&b, "(");
+    sb_printf(&b, "%s * %s", w, f[0]);
+    for (i = 1; i < nf; i++) sb_printf(&b, ") * %s", f[i]);
+    sb_puts(&b, " END");
+    return sb_take(&b);
+}
+
 /* The sum of a product with response y: the weights, or with response weights `wy` those only. */
 static char *yprod(int nM, const char *const *M, const char *y, int hasw, int haswy)
 {
-    const char *ys[2];
-    ys[0] = y; ys[1] = "__xtx_wy";
-    return haswy ? xtx_sql_prod(nM, M, 2, ys, 0) : xtx_sql_prod(nM, M, 1, ys, hasw);
+    return xtx_sql_wprod(nM, M, 1, &y, haswy ? "__xtx_wy" : hasw ? "__xtx_w" : NULL);
 }
 
 static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad)
@@ -921,7 +959,8 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 			    for (s = 0; s < pt->nS; s++) U[ps->nS + s] = pt->S[s];
 			    for (s = 0; s < ps->nM; s++) M[s] = ps->M[s];
 			    for (s = 0; s < pt->nM; s++) M[ps->nM + s] = pt->M[s];
-			    ok = add_role(sc, nU, U, xtx_sql_prod(nM, M, 0, NULL, hasw), 1, XTX_SQL_ROLE_GRAM, live[j] + 1, live[i] + 1);
+			    ok = add_role(sc, nU, U, xtx_sql_wprod(nM, M, 0, NULL, hasw ? "__xtx_w" : NULL), 1, XTX_SQL_ROLE_GRAM,
+					  live[j] + 1, live[i] + 1);
 			}
 			free(U); free(M);
 			if (!ok) goto fail;
@@ -935,9 +974,9 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 	if (!hasy) {
 	    for (k = 0; k < K; k++)
 		for (l = 0; l <= k; l++) {
-		    char buf2[160];
-		    snprintf(buf2, sizeof buf2, "%s * %s%s", ye[l], ye[k], wf);
-		    ADD(nS0, S0, buf2, XTX_SQL_ROLE_YTY, k + 1, l + 1);
+		    const char *yy[2];
+		    yy[0] = ye[l]; yy[1] = ye[k];
+		    ADD(nS0, S0, xtx_sql_wprod(0, NULL, 2, yy, hasw ? "__xtx_w" : NULL), XTX_SQL_ROLE_YTY, k + 1, l + 1);
 		}
 	}
     }

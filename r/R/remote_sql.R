@@ -356,7 +356,8 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
     ck <- xtx_sql_cells(D, cap)
     sc <- xtx_sql_scan(D, xtx_sql_base(D, c(stats::setNames(ys, yc$exprs), `__xtx_w` = w, `__xtx_wy` = wy)),
                       vapply(D$vars, function(v) max(1L, length(v$levels)), 1L), by = ck$by, limit = cap)
-    yprod <- function(M, y) if (is.null(wy)) xtx_sql_prod(M, hasw, y) else xtx_sql_prod(M, FALSE, c(y, "__xtx_wy"))
+    wn <- if (hasw) "__xtx_w"
+    yprod <- function(M, y) xtx_sql_prod(M, if (is.null(wy)) wn else "__xtx_wy", y)
     ## (compressed, every sum is within the cells)
     u0 <- ck$S
     id <- list(n = sc$add(u0, "1"), sw = sc$add(u0, paste0("CAST(1 AS DOUBLE)", wf)),
@@ -370,13 +371,13 @@ xtx_sql_moments <- function(D, ys = character(), w = NULL, gram = TRUE, sql_only
         cy <- vapply(yc$exprs, function(e) sc$add(u0, yprod(character(), e)), 1L)
     } else {
         if (gram) for (t in live) for (s in live[live <= t])
-            gid[[length(gid) + 1L]] <- c(s, t, sc$add(c(st[[s]]$S, st[[t]]$S), xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), hasw)))
+            gid[[length(gid) + 1L]] <- c(s, t, sc$add(c(st[[s]]$S, st[[t]]$S), xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), wn)))
         for (t in live) for (k in seq_len(K))
             hid[t, k] <- sc$add(st[[t]]$S, yprod(st[[t]]$M, yc$exprs[k]))
     }
     yid <- matrix(0L, K, K)
     if (is.null(wy)) for (k in seq_len(K)) for (l in seq_len(k))
-        yid[k, l] <- yid[l, k] <- sc$add(u0, sprintf("%s * %s%s", yc$exprs[l], yc$exprs[k], wf))
+        yid[k, l] <- yid[l, k] <- sc$add(u0, xtx_sql_prod(character(), wn, yc$exprs[c(l, k)]))
     if (sql_only) return(sc$sql())
     sc$run()
 

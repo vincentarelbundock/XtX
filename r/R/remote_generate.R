@@ -81,10 +81,12 @@ xtx_sql_key <- function(D, v) {
     .Call(C_xtx_c_sql_key1, xtx_sql_kw(D), xtx_sql_kind(v$kind), v$col, xtx_sql_coltype(D$src$types[[v$col]]))
 }
 
-## Product of numeric columns (and weights), as SQL over the base query; the
-## columns in byte order (not the locale's), so that every host writes the
-## same statement.
-xtx_sql_prod <- function(M, w = FALSE, y = NULL) .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), isTRUE(w))
+## Product of numeric columns, responses y and the weights in column w (NULL:
+## none), as SQL over the base query (xtx_sql_wprod() of the core: zero
+## weights and extreme products as the moments in memory); the columns in
+## byte order (not the locale's), so that every host writes the same
+## statement.
+xtx_sql_prod <- function(M, w = NULL, y = NULL) .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), w)
 
 ## 1 where a (double) expression of the base query is missing, to sum.
 xtx_sql_missing <- function(e) .Call(C_xtx_c_sql_missing, as.character(e))
@@ -151,7 +153,8 @@ xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
                 for (i in which(p$items[, 1L] == k - 1L)) {
                     r <- parts[[p$items[i, 3L]]]
                     m <- as.double(r[[paste0("__xtx_m", p$items[i, 2L])]])
-                    m[is.na(m)] <- 0
+                    ## (a sum of no values is NULL, 0; a NaN sum stays)
+                    m[is.na(m) & !is.nan(m)] <- 0
                     out[[i]] <<- list(res = r, m = m)
                 }
             }
@@ -260,7 +263,7 @@ xtx_sql_run <- function(D, p) {
         for (i in which(p$items[, 1L] == k - 1L)) {
             r <- parts[[p$items[i, 3L]]]
             m <- as.double(r[[paste0("__xtx_m", p$items[i, 2L])]])
-            m[is.na(m)] <- 0
+            m[is.na(m) & !is.nan(m)] <- 0
             out[[i]] <- list(res = r, m = m)
         }
     }

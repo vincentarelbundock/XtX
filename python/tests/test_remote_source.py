@@ -210,3 +210,30 @@ def test_design_moments_zero_and_tiny_weights():
     assert XtX.design_moments(R2, "y", weights="w")["tss"] == 0.0
     assert np.isclose(XtX.design_moments(R2, "y", weights="t")["tss"], 4 * ((t * 1e308) * 1e308), rtol=1e-14, atol=0)
     c.close()
+
+
+def test_design_moments_weighted_products_extremes():
+    # the products of the scan, as in memory: a zero weight on a huge response or column adds nothing (0 * Inf is
+    # NaN), a tiny weight its representable product; a missing weight (NULL or NaN) makes the sums missing, and a NaN
+    # sum is not read as 0
+    c = duckdb.connect()
+    d = pd.DataFrame({"y": [1., 3., 1e200], "x": [1., 2., 1e200], "w": [1., 1., 0.], "t": [1., 1., 1e-300],
+                      "n": [1., None, 1.], "nan": [1., np.nan, 1.], "u": [np.inf, -np.inf, 1.]})
+    c.register("df", d)
+    c.execute("CREATE TABLE d AS SELECT * FROM df")
+    c.execute("UPDATE d SET nan = CAST('NaN' AS DOUBLE) WHERE y = 3")
+    for f in ("y ~ 1", "y ~ x"):
+        R = XtX.design_matrix(f, c, table="d")
+        M = XtX.design_matrix(f, d)
+        for w in ("w", "t"):
+            got = XtX.design_moments(R, "y", w)
+            want = XtX.design_moments(M, d["y"].to_numpy(), d[w].to_numpy())
+            for k in ("xtx", "xty", "yty", "tss"):
+                np.testing.assert_allclose(got[k], want[k], rtol=1e-14, err_msg=f"{f} {w} {k}")
+        for w in ("n", "nan"):
+            got = XtX.design_moments(R, "y", w)
+            assert np.isnan(got["yty"]) and np.isnan(got["xty"]).all() and np.isnan(got["tss"])
+    assert XtX.design_moments(XtX.design_matrix("y ~ 1", c, table="d"), "y", "w")["yty"] == 10.0
+    mu = XtX.design_moments(XtX.design_matrix("y ~ 1", c, table="d"), "u")
+    assert np.isnan(mu["xty"][0]) and mu["yty"] == np.inf
+    c.close()

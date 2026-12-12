@@ -228,6 +228,32 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
         expect_true(rel(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "t"))$tss, 1e100))
         expect_true(is.na(design_moments(Ri, design_column(Rz, "y"), 0 * design_column(Rz, "z"))$tss))
     }
+    ## the weighted products of the scan, as in memory: a zero weight on a
+    ## huge response or column adds nothing (0 * Inf is NaN), a tiny weight
+    ## its representable product; missing weights (NULL or NaN) make the
+    ## sums missing, and a NaN sum is not read as 0
+    dh <- data.frame(y = c(1, 3, 1e200), x = c(1, 2, 1e200), w = c(1, 1, 0), t = c(1, 1, 1e-300),
+                     n = c(1, NA, 1), u = c(Inf, -Inf, 1))
+    DBI::dbWriteTable(con, "dh", dh)
+    DBI::dbExecute(con, "ALTER TABLE dh ADD COLUMN nan DOUBLE")
+    DBI::dbExecute(con, "UPDATE dh SET nan = CASE WHEN y = 3 THEN CAST('NaN' AS DOUBLE) ELSE 1 END")
+    for (f in list(y ~ 1, y ~ x)) {
+        Rh <- design_matrix(f, con, table = "dh")
+        Mh <- design_matrix(f, dh)
+        for (wn in c("w", "t")) {
+            mr <- design_moments(Rh, design_column(Rh, "y"), design_column(Rh, wn))
+            mm <- design_moments(Mh, dh$y, dh[[wn]])
+            for (k in c("xtx", "xty", "yty", "tss")) expect_true(same(mr[[k]], mm[[k]], 1e-14), info = paste(wn, k))
+        }
+        for (wn in c("n", "nan")) {
+            mr <- design_moments(Rh, design_column(Rh, "y"), design_column(Rh, wn))
+            expect_true(is.na(mr$yty) && all(is.na(mr$xty)) && is.na(mr$tss), info = wn)
+        }
+    }
+    expect_identical(as.vector(design_moments(Rh, design_column(Rh, "y"), design_column(Rh, "w"))$yty), 10)
+    Ru <- design_matrix(y ~ 1, con, table = "dh")
+    mu <- design_moments(Ru, design_column(Ru, "u"))
+    expect_true(is.nan(mu$xty[1L]) && mu$yty == Inf)
     ## qr(D, y =): X'y from the same scan, the same coefficients
     q <- qr(R, y = yr)
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))

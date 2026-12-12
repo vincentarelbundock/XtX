@@ -19,10 +19,17 @@ q0 <- .Call(XtX:::C_xtx_c_sql_quote, NULL, enc2utf8(x))
 expect_identical(q0, as.character(DBI::dbQuoteIdentifier(con, x)))
 
 ## products: columns in byte order, whatever the locale; responses and weights after them
-expect_identical(XtX:::xtx_sql_prod(c("__xtx_v3_1", "__xtx_v21", "__xtx_v2_1", "__xtx_v3"), TRUE, "__xtx_y1"),
-                 "__xtx_v21 * __xtx_v2_1 * __xtx_v3 * __xtx_v3_1 * __xtx_y1 * __xtx_w")
+expect_identical(XtX:::xtx_sql_prod(c("__xtx_v3_1", "__xtx_v21", "__xtx_v2_1", "__xtx_v3"), NULL, "__xtx_y1"),
+                 "__xtx_v21 * __xtx_v2_1 * __xtx_v3 * __xtx_v3_1 * __xtx_y1")
 expect_identical(XtX:::xtx_sql_prod(character()), "CAST(1 AS DOUBLE)")
-expect_identical(XtX:::xtx_sql_prod("a", FALSE, c("y", "wy")), "a * y * wy")
+expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_w"), "__xtx_w")
+expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_wy", "y"), "y * __xtx_wy")
+## weighted, two factors or more: a b w, unless a b overflows or underflows on finite factors: then 0 for a
+## zero weight, (w a) b otherwise (as in memory)
+expect_identical(XtX:::xtx_sql_prod("b", "__xtx_w", "a"), paste(
+    "CASE WHEN isfinite(b * a) AND abs(b * a) >= CAST('2.2250738585072014e-308' AS DOUBLE) THEN b * a * __xtx_w",
+    "WHEN NOT (isfinite(b) AND isfinite(a)) THEN b * a * __xtx_w WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
+    "ELSE (__xtx_w * b) * a END"))
 expect_identical(XtX:::xtx_sql_vnames(c(2L, 3L, 3L), c(1L, 2L, 2L), c(1L, 1L, 2L)), c("__xtx_v2", "__xtx_v3_1", "__xtx_v3_2"))
 
 ## the plan of a scan (a core of its own, without a design): a set within another is summed within

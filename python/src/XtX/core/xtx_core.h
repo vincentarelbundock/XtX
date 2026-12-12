@@ -752,6 +752,11 @@ char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
 /* SUM operand: the product of the columns M (sorted by bytes), the
    responses y and the weights __xtx_w; CAST(1 AS DOUBLE) when empty. */
 char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, int w);
+/* The same with the weights in column w (NULL: none), as the sums of the
+   moments: with two factors or more, where their product overflows or
+   underflows and they are finite, a zero weight adds nothing and another
+   weight (w f1) f2 ...; f1 f2 ... w otherwise (see xtx_core_moments()). */
+char *xtx_sql_wprod(int nM, const char *const *M, int nY, const char *const *y, const char *w);
 /* 1 where expression e is NULL or NaN, else 0, as SQL. */
 char *xtx_sql_missing(const char *e);
 
