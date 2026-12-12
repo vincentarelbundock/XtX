@@ -184,15 +184,26 @@ within.xtx_matrix <- function(data, expr, ...) {
     env <- parent.frame()
     vars <- x$vars
     e <- substitute(expr)
-    ev <- list2env(as.list(vars), parent = env)
+    ## (each variable an active binding that records the assignments to it
+    ## as they are evaluated: assign(), `<-` in a branch taken, in a
+    ## function called, ...)
+    ev <- new.env(parent = env)
+    assigned <- character()
+    for (nm in names(vars)) local({
+        nm <- nm
+        val <- vars[[nm]]
+        makeActiveBinding(nm, function(v) {
+            if (missing(v)) return(val)
+            assigned <<- union(assigned, nm)
+            val <<- v
+        }, ev)
+    })
     eval(e, ev)
     now <- as.list(ev, all.names = TRUE)
     changed <- names(now)[vapply(names(now), function(nm) !identical(now[[nm]], vars[[nm]]), NA)]
     if (!length(changed)) return(x)
     ## (the variables assigned keep their values, even if one of their
-    ## inputs changed too: those the expression assigns by name, or, when
-    ## that cannot be told, those whose values changed)
-    assigned <- xtx_assigned_names(e)
+    ## inputs changed too)
     kept <- intersect(union(changed, assigned), names(vars))
     ## (the terms of the plan have the predvars that fix the parameters of
     ## the transformations to the training data, as design_matrix(x, newdata))
@@ -246,56 +257,6 @@ within.xtx_matrix <- function(data, expr, ...) {
                      paste0("`", unused, "`", collapse = ", "), paste0("`", names(vars), "`", collapse = ", ")),
              call. = FALSE)
     design_replace(x, values)
-}
-
-## The names an expression of within() assigns in its own environment
-## (`<-`, `=`, `<<-`, assign() of a literal name), or NULL when that cannot
-## be told (a function, eval(), assign() of a computed name, ...).
-xtx_assigned_names <- function(e) {
-    unknown <- c("function", "assign", "delayedAssign", "makeActiveBinding", "eval", "evalq", "local",
-                 "list2env", "sys.function", "do.call", "with", "within", "environment", "parent.frame",
-                 "sys.frame", "rm", "remove", "attach", "source", "Recall", "match.fun", "get", "mget")
-    out <- character()
-    ok <- TRUE
-    target <- function(lhs) {
-        while (is.call(lhs)) lhs <- lhs[[2L]]
-        if (is.symbol(lhs)) as.character(lhs) else if (is.character(lhs) && length(lhs) == 1L) lhs
-    }
-    walk <- function(x) {
-        if (!ok || !is.call(x)) return()
-        f <- x[[1L]]
-        fn <- if (is.symbol(f)) as.character(f) else ""
-        if (!is.symbol(f)) walk(f)
-        if (fn %in% c("<-", "=", "<<-") && length(x) == 3L) {
-            nm <- target(x[[2L]])
-            if (is.null(nm)) {
-                ok <<- FALSE
-                return()
-            }
-            out <<- c(out, nm)
-            lhs <- x[[2L]]
-            while (is.call(lhs)) {
-                for (i in seq_along(lhs)[-c(1L, 2L)]) if (is.call(lhs[[i]])) walk(lhs[[i]])
-                lhs <- lhs[[2L]]
-            }
-            walk(x[[3L]])
-            return()
-        }
-        if (fn == "assign" && length(x) == 3L && is.character(x[[2L]]) && length(x[[2L]]) == 1L &&
-            is.null(names(x))) {
-            out <<- c(out, x[[2L]])
-            walk(x[[3L]])
-            return()
-        }
-        if (fn %in% unknown) {
-            ok <<- FALSE
-            return()
-        }
-        ## (an empty argument, as in x[, 1], is not a call)
-        for (i in seq_along(x)[-1L]) if (is.call(x[[i]])) walk(x[[i]])
-    }
-    walk(e)
-    if (ok) unique(out)
 }
 
 ## A value assigned in within(), with one value (row) for each of the n rows

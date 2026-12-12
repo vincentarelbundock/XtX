@@ -116,8 +116,14 @@ expect_equal(unname(as.matrix(within(D5, x <- 2))[, 3]), c(2, 4, 6, 8))
 expect_equal(unname(as.matrix(within(D5[2:3, ], x <- 2))[, 3]), c(2, 4))
 ## a variable assigned its own value keeps it
 expect_equal(unname(as.matrix(within(D2, { x <- 2; `I(x^2)` <- `I(x^2)` }))[, 3]), c(1, 4, 9))
-expect_equal(XtX:::xtx_assigned_names(quote({ x[, 1] <- 0; assign("w", 3); "q" = 1 })), c("x", "w", "q"))
-expect_null(XtX:::xtx_assigned_names(quote(x <- sapply(1:3, function(i) i))))
+## assignments count as they are evaluated (xtx#2wv3): not one in a branch
+## not taken; one by assign(), or in a function, even of the old value
+expect_equal(unname(as.matrix(within(D2, { x <- 0; if (FALSE) `I(x^2)` <- 7 }))[, 3]), c(0, 0, 0))
+expect_equal(unname(as.matrix(within(D2, { x <- 0; if (TRUE) `I(x^2)` <- 7 }))[, 3]), c(7, 7, 7))
+expect_equal(unname(as.matrix(within(D2, { x <- 2; assign("I(x^2)", `I(x^2)`) }))[, 3]), c(1, 4, 9))
+expect_equal(unname(as.matrix(within(D2, { x <- 2; invisible(lapply(1, function(i) `I(x^2)` <<- `I(x^2)`)) }))[, 3]),
+             c(1, 4, 9))
+expect_equal(unname(as.matrix(within(D2, x[2] <- 5))[, 2:3]), cbind(c(1, 5, 3), c(1, 25, 9)))
 ## an unseen level is an error, beside a missing value
 D6 <- design_matrix(~ factor(k), data.frame(k = c(1, 2, 3, 1)))
 expect_error(within(D6, k <- c(1, 9, NA, 2)), "not a level")

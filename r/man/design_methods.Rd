@@ -610,7 +610,8 @@ design is that of \code{design_matrix(D, newdata)} on the modified data (a
 single value stands for one in every row, so \code{I(cumsum(x))} sums them). A
 variable assigned in the same call keeps its assigned value, even if one
 of its inputs changes too, and even if that value is its old one
-(\code{{ x <- 0; `I(x^2)` <- `I(x^2)` }} keeps \code{I(x^2)}). The other inputs
+(\code{{ x <- 0; `I(x^2)` <- `I(x^2)` }} keeps \code{I(x^2)}); an assignment
+counts when it is evaluated (not in a branch not taken). The other inputs
 of a variable computed again are the variables of the model frame and
 the values in the environment of the formula (a constant such as \code{c0} in
 \code{I(x - c0)}); an input that was a column of the data but is not a

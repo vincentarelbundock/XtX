@@ -332,7 +332,8 @@
 #' single value stands for one in every row, so `I(cumsum(x))` sums them). A
 #' variable assigned in the same call keeps its assigned value, even if one
 #' of its inputs changes too, and even if that value is its old one
-#' (`` { x <- 0; `I(x^2)` <- `I(x^2)` } `` keeps `I(x^2)`). The other inputs
+#' (`` { x <- 0; `I(x^2)` <- `I(x^2)` } `` keeps `I(x^2)`); an assignment
+#' counts when it is evaluated (not in a branch not taken). The other inputs
 #' of a variable computed again are the variables of the model frame and
 #' the values in the environment of the formula (a constant such as `c0` in
 #' `I(x - c0)`); an input that was a column of the data but is not a
