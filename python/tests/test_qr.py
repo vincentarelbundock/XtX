@@ -305,12 +305,29 @@ def test_snapshot_only_when_shared():
     A = np.asfortranarray(np.arange(1.0, 7.0).reshape(3, 2))
     D = XtX.design_matrix(A)
     assert XtX.qr(D)._x._dense is not D._dense
-    assert np.asarray(D, copy=False).flags.writeable
+    assert D.__array__(copy=False).flags.writeable
     # a C-contiguous array is copied when the design is made: no other copy
     D = XtX.design_matrix(np.ascontiguousarray(A))
     assert XtX.qr(D)._x._dense is D._dense
-    assert not np.asarray(D, copy=False).flags.writeable
+    assert not D.__array__(copy=False).flags.writeable
     assert XtX.qr(D[[0, 1, 2]])._x._dense is not D._dense
+    # rows selected by D[i] are a copy: no other copy
+    S = D[[0, 2]]
+    assert XtX.qr(S)._x._dense is S._dense
+
+
+def test_constructor_storage_is_snapshot():
+    # the public constructor keeps the caller's array: qr() factors a copy
+    A = np.asfortranarray([[1.0, 2.0], [3.0, 4.0], [5.0, 7.0]])
+    D = XtX.Design(dense=A)
+    q = XtX.qr(D)
+    y = np.array([1.0, -1.0, 2.0])
+    before = [q.coef(y), q.fitted(y), q.R()]
+    A[:] = 0.0
+    for u, v in zip(before, [q.coef(y), q.fitted(y), q.R()]):
+        np.testing.assert_array_equal(u, v)
+    assert D.__array__(copy=False).flags.writeable
+
 
 def test_solve():
     rng = np.random.default_rng(7)
