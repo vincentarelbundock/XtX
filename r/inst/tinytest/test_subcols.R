@@ -148,3 +148,23 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(Ms[order(Ms[, "log(z)"]), ], Xs[order(Xs[, "log(z)"]), ]))
     test_con_done(con)
 }
+
+## a repeated column: entries and row scales each within range, their
+## product squared beyond it: x s V s x overflows in the dense matrix
+## (Inf - Inf) where summing V first would give 0 (roborev 1324)
+local({
+    D <- XtX:::as_design(matrix(c(1e90, 1), 2, dimnames = list(NULL, "x")))
+    s <- c(1e40, 1)
+    V <- diag(c(1e80, -1e80))
+    for (E in list(s * D, s * D - D, s * (D - 0.5 * D))) {
+        X <- unname(as.matrix(E))[, c(1, 1)]
+        expect_identical(quadratic_diagonal(E[, c(1, 1)], V), rowSums((X %*% V) * X))
+    }
+    ## the product has the same attributes on both sides of the threshold
+    D <- design_matrix(~ x, data.frame(x = c(1, 2)))
+    b <- matrix(c(1, 2), 2, dimnames = list(NULL, "b"))
+    within <- D[, c(2, 2)] %*% b
+    beyond <- D[, c(2, 2)] %*% (1e200 * b)
+    expect_identical(attributes(within), attributes(beyond))
+    expect_identical(beyond, unname(as.matrix(D))[, c(2, 2)] %*% (1e200 * unname(b)))
+})
