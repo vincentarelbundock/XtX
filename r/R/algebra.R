@@ -1118,6 +1118,9 @@ design_finite <- function(x) {
         if (xtx_is_remote(x)) return(design_finite(xtx_sub_of(x)))
         return(all(xtx_sub_finite_rows(x)))
     }
+    if (inherits(x, "xtx_remote"))
+        stop("design_finite() is not available for a remote design, whose rows stay in the database (rows with a missing variable are left out).",
+             call. = FALSE)
     if (!inherits(x, "xtx_matrix")) {
         checkmate::assert_matrix(x, mode = "numeric")
         return(xtx_all_finite(x))

@@ -89,6 +89,45 @@ def test_reduction_axes_match_memory(con):
         D.to_sparse()
 
 
+def test_unsupported_raise_not_implemented(con):
+    # xtx#jqyb: every unsupported operation has an error of its own (np.asarray() gave a 0-d object array,
+    # qr() and design_finite() a bare TypeError from float())
+    df, D, E = _setup(con, "y ~ f * x")
+    designs = (D, 2 * D, D.column("w") * D, D.filter(D.column("x") > 0), -D.filter(D.column("x") > 0))
+    for M in designs:
+        for f in (np.asarray, np.array, lambda M: np.dot(M, np.ones(M.p)), lambda M: np.asarray(M.T)):
+            with pytest.raises(NotImplementedError, match="in memory"):
+                f(M)
+        with pytest.raises(NotImplementedError, match="in memory"):
+            M.to_sparse()
+        with pytest.raises(NotImplementedError, match="qr"):
+            XtX.qr(M)
+        with pytest.raises(NotImplementedError, match="design_finite"):
+            XtX.design_finite(M)
+        for key in (slice(0, 3), [0, 1], 0, (slice(None), 0), (slice(None), [0, 1]), np.arange(3) > 0):
+            with pytest.raises(NotImplementedError, match="by a condition"):
+                M[key]
+        for other in (M, D, E, 1.0):
+            with pytest.raises(NotImplementedError, match="in memory"):
+                M - other
+            with pytest.raises(NotImplementedError, match="in memory"):
+                M + other
+        with pytest.raises(NotImplementedError, match="in memory"):
+            1.0 - M
+        with pytest.raises(TypeError):
+            iter(M)
+    g = XtX.design_groups(D, "f")
+    for G in (g, g.T):
+        with pytest.raises(NotImplementedError, match="in memory"):
+            np.asarray(G)
+    with pytest.raises(NotImplementedError, match="in memory"):
+        XtX.qr(g)
+    # a remote column converts on purpose: it reads its values
+    y = D.column("y")
+    assert np.asarray(y).shape == (D.n,) and np.asarray(y, dtype=np.float32).dtype == np.float32
+    assert XtX.design_finite(y)
+
+
 def test_arithmetic_and_ufuncs(con):
     df, D, E = _setup(con, "y ~ f * x + h")
     b = np.linspace(-0.5, 0.5, D.p)

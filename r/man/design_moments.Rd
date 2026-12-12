@@ -11,7 +11,8 @@ design_moments(x, z, w = NULL, n = NULL, centered = TRUE)
 
 \item{z}{The response: in memory a numeric vector with one value per row
 of \code{x}; for a remote design a column of \code{x}, such as \code{with(x, y)} (see
-\link{design_methods}).}
+\link{design_methods}), the name of a column of the remote data, or a
+\code{DBI::SQL()} expression over them.}
 
 \item{w}{Weights, in the same form as \code{z}, or \code{NULL}.}
 

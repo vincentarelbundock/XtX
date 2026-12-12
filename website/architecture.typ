@@ -219,13 +219,13 @@ Abbreviations:
   [sums, means], [SQL], [only with compression `TRUE`, never under `"auto"`], [the scale as a weight], [as plain],
   [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [never compressed], [the scale before squaring], [as plain],
   [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. R: a vector of values is an error], [only with compression `TRUE`], [R: yes. Py: —], [as plain],
-  [`design_moments`], [one scan, then a second for the total sum of squares. R takes columns (`with(D, y)`), not names], [R: never. Py: the first scan], [R: two products. Py: —], [as plain],
-  [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: — (a `TypeError`, no message of its own)], [R: compression is turned off], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
-  [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` gives a 0-d object array)], [], [R: scale applied after reading], [as plain],
+  [`design_moments`], [one scan, then a second for the total sum of squares. `z` and the weights: names of columns, SQL or columns of the design], [R: never. Py: the first scan], [R: two products. Py: —], [as plain],
+  [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: —], [R: compression is turned off], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
+  [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [], [R: scale applied after reading], [as plain],
   [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [the mode is kept], [R: keeps the scale. Py: —], [composes],
   [column subset], [R: `xtx_sub` (its `qr()` is not centered). Py: —], [], [], [],
   [`D1 - D0`], [—], [], [], [],
-  [`design_finite`], [— in both (R: an assertion error, also for a column subset; the internal `finite_rows()` gives a SQL column)], [], [], [],
+  [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [], [],
 )
 
 The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover only the structured column, on its plain products: $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, grouped sums, moments and (R) `qr` in four modes: plain, compression `TRUE`, scaled and filtered. Cells with no such test:

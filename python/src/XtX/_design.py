@@ -1180,6 +1180,11 @@ def design_finite(x: Design) -> bool:
     """Are all entries of the design finite? Checked from the variables
     (without forming the matrix) when they are finite and far from
     overflow; exactly otherwise."""
+    from ._remote import _RemoteRows
+
+    if isinstance(x, _RemoteRows):
+        raise NotImplementedError("design_finite() is not available on a remote design, whose rows stay in the "
+                                  "database (rows with a missing variable are left out).")
     if hasattr(x, "_finite"):  # (a combination of designs or a column subset)
         return bool(np.all(x._finite()))
     if not isinstance(x, Design):

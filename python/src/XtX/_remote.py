@@ -100,6 +100,34 @@ class _Untranslatable(NotImplementedError):
     pass
 
 
+def _in_memory(what: str) -> NotImplementedError:
+    return NotImplementedError(f"{what} needs the rows in memory, and a remote design keeps them in the database; "
+                               "build the design from a data frame instead.")
+
+
+class _RemoteRows:
+    """What a remote design (plain or scaled) does not support, with errors of its own (xtx#jqyb): the dense
+    matrix, positional subsets, sparse conversion and arithmetic between designs."""
+
+    __iter__ = None
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        raise _in_memory("np.asarray()")
+
+    def __getitem__(self, key: Any) -> Any:
+        raise NotImplementedError("A remote design selects rows by a condition, `D.filter(D.column(\"x\") > 0)`, "
+                                  "not by position, and does not select columns.")
+
+    def to_sparse(self, format: str = "csc"):
+        """Not available on a remote design, whose rows stay in the database (see :meth:`XtX.Design.to_sparse`)."""
+        raise _in_memory("to_sparse()")
+
+    def __add__(self, other: Any) -> Any:
+        raise NotImplementedError("Arithmetic between designs needs designs in memory, not remote ones.")
+
+    __radd__ = __sub__ = __rsub__ = __add__
+
+
 class _Translator:
     """A numeric expression of the formula as SQL over the columns of `s`."""
 
@@ -213,7 +241,7 @@ def _colkind(ty: str) -> str:
     return "other"
 
 
-class RemoteDesign:
+class RemoteDesign(_RemoteRows):
     """A model matrix whose rows are in a DuckDB table.
 
     Built by :func:`design_matrix` with a DuckDB connection.  The matrix is
@@ -239,9 +267,9 @@ class RemoteDesign:
     value in a variable of the formula are left out (``na = "omit"``); a
     missing ``y`` or weight gives NaN, as in R.  Rows are selected by a condition, ``D.filter(D.column("x") > 0)``,
     and scaled by a number or a column of the design, ``s * D`` (see :class:`~XtX._remote_scaled.RemoteScaled`).
-    Not supported, unlike the in-memory :class:`Design`: row selection by position, QR,
-    ``g @ values`` and anything that
-    needs the rows themselves (R's remote designs have most of these).
+    Not supported, unlike the in-memory :class:`Design` (each raises ``NotImplementedError``): row and column
+    selection by position, QR, ``design_finite()``, arithmetic between designs, ``g @ values`` and anything that
+    needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()`` (R's remote designs have most of these).
 
     Attributes
     ----------
@@ -561,11 +589,6 @@ class RemoteDesign:
             return row_sums(self, mean=True)
         return self._colsums(None, weights, True)
 
-    def to_sparse(self, format: str = "csc"):
-        """Not available on a remote design, whose rows stay in the database (see :meth:`XtX.Design.to_sparse`)."""
-        raise NotImplementedError("to_sparse() needs the rows in memory, and a remote design keeps them in the "
-                                  "database; build the design from a data frame instead.")
-
     # -- scaled rows (xtx#8hpj) ---------------------------------------------------
     __array_ufunc__ = None  # (`arr * D` raises: an array has no row alignment with the remote rows)
 
@@ -703,6 +726,9 @@ class RemoteDesign:
 
 class RemoteTransposed:
     """X' of a remote design: ``D.T @ y``."""
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        raise _in_memory("np.asarray()")
 
     def __init__(self, design: RemoteDesign):
         self.design = design

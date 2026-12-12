@@ -24,7 +24,8 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' @param x A design: a `design_matrix` or a remote design, unscaled.
 #' @param z The response: in memory a numeric vector with one value per row
 #'   of `x`; for a remote design a column of `x`, such as `with(x, y)` (see
-#'   [design_methods]).
+#'   [design_methods]), the name of a column of the remote data, or a
+#'   `DBI::SQL()` expression over them.
 #' @param w Weights, in the same form as `z`, or `NULL`.
 #' @param n The number of rows (default: those of `x`).
 #' @param centered Compute the total sum of squares around the mean
@@ -46,6 +47,15 @@ design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
         return(mo)
     }
     if (is.null(n)) n <- xtx_nrows(x)
+    if (inherits(x, "xtx_remote")) {
+        ## names of columns, or DBI::SQL() expressions, as crossprod() takes them (xtx#1ct6)
+        if (is.character(z)) checkmate::assert_string(z, .var.name = "z")
+        if (is.character(w)) checkmate::assert_string(w, .var.name = "w")
+        if (is.character(z) || inherits(z, "SQL")) z <- design_column(x, z)
+        if (is.character(w) || inherits(w, "SQL")) w <- design_column(x, w)
+    } else if (is.character(z) || is.character(w)) {
+        stop("In memory, `z` and `w` are numeric vectors (column names are for remote designs).", call. = FALSE)
+    }
     if (inherits(x, "xtx_remote") && is.null(x$scale) && xtx_is_column(z) &&
         (is.null(w) || xtx_is_column(w))) {
         x <- xtx_design_with(x, list(z, w))

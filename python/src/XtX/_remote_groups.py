@@ -53,6 +53,10 @@ class RemoteGroups:
     __array_priority__ = 100
     __array_ufunc__ = None
 
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        raise NotImplementedError("np.asarray() of a remote grouping needs the rows in memory, and a remote design "
+                                  "keeps them in the database; build the design from a data frame instead.")
+
     def __init__(self, design: Any, key: str, levels: pd.Index, counts: np.ndarray):
         self.design = design
         self.key = key
@@ -123,6 +127,10 @@ class RemoteGroupsT:
 
     __array_priority__ = 100
     __array_ufunc__ = None
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        raise NotImplementedError("np.asarray() of a remote grouping needs the rows in memory, and a remote design "
+                                  "keeps them in the database; build the design from a data frame instead.")
 
     def __init__(self, g: RemoteGroups):
         self.groups = g
