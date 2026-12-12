@@ -146,7 +146,7 @@ XtX.design_finite(D)                               # are all entries finite?
   ]
 ]
 
-`design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. The groups can also be a grouping (see #link("#groupings")[Groupings]) or, in R remotely, a column name.
+`design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. The groups can also be a grouping (see #link("#groupings")[Groupings]) or, remotely, a column name.
 
 Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_moments.html")[design_moments], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/design_finite.html")[design_finite].
 
@@ -257,6 +257,7 @@ g %*% values                # each row gets the value of its group
 #calepin.chunk(eval: false)[
 ```python
 g = XtX.design_groups(D, key)   # key: an array, a Series, a DataFrame or a list of them
+                                #   remotely, the name of a column: a RemoteGroups
 g.T @ D; g.T @ Y                # G x k sums of a design or an array, by group
 XtX.design_statistic(D, "sum", by=g)   # the same, as a data frame (also "mean", weights=)
 g1.T @ g2                       # sparse G1 x G2 row counts
@@ -266,7 +267,7 @@ g @ values                      # each row gets the value of its group
   ]
 ]
 
-A grouping has `codes`, `G`, `levels` (the key values of each group), `n` and `design` (a list in R, a `Groups` in Python; the codes are `1..G` in both). Results with one row per group are in code order: row `l` is the `l`-th row of `levels`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (in R remotely `D[DBI::SQL("cl IS NOT NULL"), ]`, in Python `D[mask]`). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` in R (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]). In Python the key is always given by its values, since a design keeps its terms and not the variables of its formula; `levels=` codes the rows against the levels of an earlier grouping.
+A grouping has `codes`, `G`, `levels` (the key values of each group), `n` and `design` (a list in R, a `Groups` in Python; the codes are `1..G` in both). Results with one row per group are in code order: row `l` is the `l`-th row of `levels`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (in R remotely `D[DBI::SQL("cl IS NOT NULL"), ]`, in Python `D[mask]`). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` in R (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]). In Python the key is always given by its values, since a design keeps its terms and not the variables of its formula; `levels=` codes the rows against the levels of an earlier grouping. On a remote design, Python's key is the name of one column of the table and the grouping a `RemoteGroups`: its levels (and `counts`) are read once, in the sorted order of `design_statistic(D, by="g")`, and the operations then group in the database, without fetching the rows' keys. It supports `g.T @ D`, `g.T @ y` (a column, a SQL expression or a column of the design), `g1.T @ g2` and `design_statistic(D, by=g)`, not `g @ values`, `levels=` or several key variables, and it works only with the design it was made on.
 
 Reference: #link("reference/r/design_groups.html")[design_groups].
 
@@ -402,7 +403,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`],
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
-  [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is always values],
+  [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is values or, remotely, one column name],
   [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic and `exp`, `log`, `sqrt`, `abs`; no comparisons, `ifelse()`, `pmin()` or summaries of columns],
   [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.with_data(d.assign(x=0))`, `D.with_data(nd)`],
   [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],

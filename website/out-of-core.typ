@@ -160,6 +160,8 @@ D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
 D = XtX.design_matrix("y ~ x + g", con, table = "d")
 D.crossprod(weights="w")                # X'WX, weighted by the column w
 XtX.design_statistic(D, "sum", by = "g")  # sums by the values of g
+g = XtX.design_groups(D, "g")           # a grouping by g, its levels read once
+XtX.design_statistic(D, "mean", by=g, weights="w")  # reused: weighted means by g
 D.sum(weights="w")                      # weighted column sums
 XtX.design_moments(D, "y")["tss"]       # X'X, X'y, y'y and the total sum of squares, in two scans
 ```

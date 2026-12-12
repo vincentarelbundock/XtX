@@ -1,0 +1,188 @@
+"""Reusable remote groupings: design_groups(RemoteDesign, "column") (kata vkse)."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import XtX
+
+duckdb = pytest.importorskip("duckdb")
+
+
+def _frame(n=300, seed=3):
+    rng = np.random.default_rng(seed)
+    d = pd.DataFrame({
+        "y": rng.normal(size=n),
+        "x": rng.normal(size=n),
+        "f": rng.choice(["a", "b", "c"], size=n),
+        "k": rng.integers(1, 4, size=n),
+        "w": rng.uniform(0.5, 2.0, size=n),
+        "g": rng.integers(0, 5, size=n),
+        "s": rng.choice(["Zed", "alpha", "beta", "Bob"], size=n),
+    })
+    d.loc[rng.choice(n, 30, replace=False), "x"] = np.nan  # rows the design leaves out
+    return d
+
+
+@pytest.fixture
+def con():
+    c = duckdb.connect()
+    c.execute("SET threads = 1")  # (sums in a fixed order: the one-shot and reusable results are compared exactly)
+    yield c
+    c.close()
+
+
+def _load(con, d, name="d"):
+    con.register("__tmp", d)
+    con.execute(f"CREATE OR REPLACE TABLE {name} AS SELECT * FROM __tmp")
+    con.unregister("__tmp")
+    return con.execute(f"SELECT * FROM {name}").df()
+
+
+def _same(a, b, rtol=1e-12):
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    assert a.shape == b.shape
+    assert np.array_equal(np.isnan(a), np.isnan(b))
+    scale = max(np.nanmax(np.abs(b)) if np.isfinite(b).any() else 0.0, 1e-300)
+    assert np.nanmax(np.abs(a - b), initial=0.0) <= rtol * scale
+
+
+def test_levels_counts_and_one_query(con):
+    df = _load(con, _frame())
+    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    n0 = len(D._log)
+    g = XtX.design_groups(D, "s")
+    assert len(D._log) == n0 + 1  # one GROUP BY, at construction
+    assert isinstance(g, XtX.RemoteGroups) and g.design is D and g.key == "s"
+    keep = df["x"].notna()
+    L = XtX.design_matrix("y ~ f + x", df)
+    lg = XtX.design_groups(L, df.loc[keep, "s"])
+    # sorted by code point, as the local grouping (upper case first)
+    assert g.levels["s"].tolist() == lg.levels["s"].tolist() == ["Bob", "Zed", "alpha", "beta"]
+    assert g.G == 4 and g.n == D.n and g.shape == (D.n, 4) and len(g) == D.n
+    assert g.counts.tolist() == np.bincount(lg.codes - 1).tolist()
+    assert "RemoteGroups" in repr(g)
+    # operations do not read the levels again: the same statements as the one-shot by=
+    for _ in range(2):
+        before = len(D._log)
+        XtX.design_statistic(D, "sum", by="s", weights="w")
+        one = D._log[before:]
+        before = len(D._log)
+        XtX.design_statistic(D, "sum", by=g, weights="w")
+        assert D._log[before:] == one
+
+
+@pytest.mark.parametrize("compress", [False, True, "auto"])
+@pytest.mark.parametrize("formula", ["y ~ f + x", "y ~ f * C(k)", "y ~ C(k) + f"])
+def test_one_shot_and_local_agree(con, formula, compress):
+    d = _frame()
+    d.loc[[3, 40, 41], "w"] = np.nan  # (C2: a missing weight makes its group missing)
+    df = _load(con, d)
+    D = XtX.design_matrix(formula, con, table="d", compress=compress)
+    L = XtX.design_matrix(formula, df)
+    keep = np.ones(len(df), dtype=bool) if "x" not in formula else df["x"].notna().to_numpy()
+    for key in ("g", "s", "k"):
+        g = XtX.design_groups(D, key)
+        lg = XtX.design_groups(L, df.loc[keep, key])
+        for stat in ("sum", "mean"):
+            for w, wv in ((None, None), ("w", df.loc[keep, "w"].to_numpy())):
+                for _ in range(2):  # repeated use
+                    a = XtX.design_statistic(D, stat, by=g, weights=w)
+                    b = XtX.design_statistic(D, stat, by=key, weights=w)
+                    np.testing.assert_array_equal(a.to_numpy(), b.to_numpy())
+                    assert list(a.index) == list(b.index) and a.index.name == key
+                    assert list(a.columns) == D.columns
+                    e = XtX.design_statistic(L, stat, by=lg, weights=wv)
+                    _same(a.to_numpy(), e.to_numpy())
+                    assert list(a.index) == list(e.index)
+        _same(g.T @ D, lg.T @ L)
+    if compress != "auto":  # (the compressed scan, or its trial for a continuous x)
+        assert any("AS MATERIALIZED" in q for q in D._log) == compress
+
+
+def test_sums_of_columns_and_crosstab(con):
+    d = _frame()
+    d.loc[[5, 9], "y"] = np.nan
+    df = _load(con, d)
+    D = XtX.design_matrix("w ~ f + x", con, table="d")
+    keep = df["x"].notna().to_numpy()
+    L = XtX.design_matrix("w ~ f + x", df)
+    g, h = XtX.design_groups(D, "g"), XtX.design_groups(D, "s")
+    lg, lh = XtX.design_groups(L, df.loc[keep, "g"]), XtX.design_groups(L, df.loc[keep, "s"])
+    sub = df.loc[keep]
+    _same(g.T @ "w", lg.T @ sub["w"].to_numpy())
+    _same(g.T @ "y", lg.T @ sub["y"].to_numpy())  # NaN in the groups of a missing y
+    assert np.isnan(g.T @ "y").any()
+    _same(g.T @ ["w", "2 * w"], lg.T @ np.column_stack([sub["w"], 2 * sub["w"]]))
+    # a column of the design
+    b = np.linspace(-1, 1, D.p)
+    r = D.column("w") - D @ b
+    _same(g.T @ r, lg.T @ (sub["w"].to_numpy() - L @ b), rtol=1e-10)
+    np.testing.assert_array_equal((g.T @ h).toarray(), (lg.T @ lh).toarray())
+    assert (g.T @ g).toarray().diagonal().tolist() == g.counts.tolist()
+
+
+def test_errors(con):
+    d = _frame()
+    df = _load(con, d)
+    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    E = XtX.design_matrix("y ~ f + x", con, table="d")  # the same data, another design
+    g = XtX.design_groups(D, "g")
+    with pytest.raises(ValueError, match="another remote design"):
+        XtX.design_statistic(E, "sum", by=g)
+    with pytest.raises(ValueError, match="different remote designs"):
+        g.T @ XtX.design_groups(E, "s")
+    with pytest.raises(ValueError, match="another remote design"):
+        g.T @ E
+    with pytest.raises(NotImplementedError, match="one key"):
+        XtX.design_groups(D, ["g", "s"])
+    with pytest.raises(ValueError, match="not a column"):
+        XtX.design_groups(D, "g + 1")
+    with pytest.raises(TypeError, match="name of a column"):
+        XtX.design_groups(D, df["g"])
+    with pytest.raises(NotImplementedError, match="levels="):
+        XtX.design_groups(D, "g", levels=g.levels)
+    with pytest.raises(NotImplementedError, match="per row"):
+        g @ np.ones(g.G)
+    # local and remote groupings do not mix
+    L = XtX.design_matrix("y ~ f + x", df)
+    lg = XtX.design_groups(L, df.loc[df["x"].notna(), "g"])
+    with pytest.raises(TypeError):
+        XtX.design_statistic(L, "sum", by=g)
+    with pytest.raises(TypeError):
+        XtX.design_statistic(D, "sum", by=lg)
+    with pytest.raises(TypeError):
+        lg.T @ D
+    with pytest.raises(TypeError):
+        g.T @ lg
+
+
+def test_missing_keys(con):
+    d = _frame()
+    d["gf"] = d["g"].astype(float)
+    d.loc[7, ["gf", "x"]] = [np.nan, 0.5]
+    d["gs"] = d["s"].astype(object)
+    d.loc[8, "gs"] = None
+    d.loc[8, "x"] = np.nan  # a missing key on a row the design leaves out is not missing
+    _load(con, d)
+    con.execute("UPDATE d SET gf = 'NaN'::DOUBLE WHERE gf IS NULL")  # a NaN, not a NULL
+    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    with pytest.raises(ValueError, match="missing values"):
+        XtX.design_groups(D, "gf")
+    g = XtX.design_groups(D, "gs")
+    assert g.G == 4
+
+
+def test_changed_table(con):
+    d = _frame()
+    _load(con, d)
+    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    g = XtX.design_groups(D, "g")
+    con.execute("UPDATE d SET g = 9 WHERE g = 0")  # a level disappears, an unseen one appears
+    with pytest.raises(ValueError, match="not levels of the grouping"):
+        XtX.design_statistic(D, "sum", by=g)
+    con.execute("UPDATE d SET g = 1 WHERE g = 9")  # a level with no rows: sum 0, mean NaN
+    s = XtX.design_statistic(D, "sum", by=g)
+    m = XtX.design_statistic(D, "mean", by=g)
+    assert (s.loc[0] == 0).all() and m.loc[0].isna().all()
+    assert (g.T @ "y")[0] == 0

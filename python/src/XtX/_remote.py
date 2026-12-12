@@ -210,6 +210,8 @@ class RemoteDesign:
       also within the values of a column (or SQL expression) ``by``.
     * ``XtX.design_moments(D, z, weights=w)``: X'WX, X'Wz, z'Wz and the total sum
       of squares of ``z`` (two scans).
+    * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
+      ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y`` and ``g1.T @ g2``.
 
     ``weights`` is, like ``y``, a column or SQL expression of the
     table, or a column of the design (one value per row, for instance
@@ -218,7 +220,7 @@ class RemoteDesign:
     value in a variable of the formula are left out (``na = "omit"``); a
     missing ``y`` or weight gives NaN, as in R.  Not supported, unlike the
     in-memory :class:`Design`: row selection, scaling, QR,
-    groups and anything that
+    ``g @ values`` and anything that
     needs the rows themselves (R's remote designs have most of these).
 
     Attributes

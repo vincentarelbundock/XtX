@@ -267,6 +267,12 @@ class GroupsT:
             return _group_sums(other, codes, g.G, None)
         if isinstance(other, GroupsT):
             raise TypeError("Use `g1.T @ g2`: the product of two transposed groupings is not defined.")
+        from ._remote import RemoteDesign
+        from ._remote_groups import RemoteGroups
+
+        if isinstance(other, (RemoteDesign, RemoteGroups)):
+            raise TypeError("The grouping was made on an in-memory design: make it with design_groups() on the "
+                            "remote design.")
         y = np.asarray(other.to_numpy() if hasattr(other, "to_numpy") else other, dtype=np.float64)
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise ValueError(f"`g.T @ Y`: Y must have one row per row of the design ({g.n}).")
@@ -279,7 +285,10 @@ def design_groups(D: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
     Parameters
     ----------
     D
-        A :class:`Design` (a row scale, ``s * D``, is ignored).
+        A :class:`Design` (a row scale, ``s * D``, is ignored), or a
+        :class:`RemoteDesign`: then ``key`` is the name of one column of its
+        table and the result a :class:`RemoteGroups`, whose levels are read
+        once from the database (see :class:`RemoteGroups`).
     key
         One or more variables whose combinations of values are the groups,
         given by their values, one per row of ``D``: an array or a pandas
@@ -320,9 +329,32 @@ def design_groups(D: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
     array([2, 1, 2, 1], dtype=int32)
     >>> g.T @ np.array([1.0, 2, 3, 4])
     array([6., 4.])
+
+    On a remote design, the key is a column of the table; the grouping is
+    reused by later operations without reading the levels again:
+
+    >>> import duckdb
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> R = XtX.design_matrix("y ~ 1", con, table="d")
+    >>> gr = XtX.design_groups(R, "firm")
+    >>> gr.levels["firm"].tolist()
+    ['a', 'b']
+    >>> gr.T @ "y"
+    array([6., 4.])
+    >>> XtX.design_statistic(R, "mean", by=gr)
+          Intercept
+    firm           
+    a           1.0
+    b           1.0
     """
     from ._design import Design
+    from ._remote import RemoteDesign
 
+    if isinstance(D, RemoteDesign):
+        from ._remote_groups import remote_groups
+
+        return remote_groups(D, key, levels)
     if not isinstance(D, Design):
         raise TypeError("`D` must be a design made by design_matrix().")
     n = D.n

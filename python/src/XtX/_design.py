@@ -1010,7 +1010,10 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         None, or one group label per row (an array, a pandas Series, a
         polars Series): then one row of results per group, the groups in
         sorted order. Or a :class:`Groups` made by :func:`design_groups`
-        on this design (rows in the order of its levels).
+        on this design (rows in the order of its levels). For a remote
+        design: a column of the table, a SQL expression (a string), a
+        column of the design, or a :class:`RemoteGroups` made by
+        :func:`design_groups` on this design.
     weights
         Optional row weights w: ``"sum"`` is sum(w x) and ``"mean"`` is
         sum(w x) / sum(w).
@@ -1026,7 +1029,10 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
 
     if isinstance(x, RemoteDesign):
         from ._remote_columns import RemoteColumn
+        from ._remote_groups import RemoteGroups
 
+        if isinstance(by, RemoteGroups):
+            return pd.DataFrame(by._statistic(x, stat, weights), columns=x.columns, index=by._index)
         if by is not None and not isinstance(by, (str, RemoteColumn)):
             raise TypeError("For a remote design `by` is a column of the table, a SQL expression (a string) or a "
                             "column of the design.")
@@ -1041,6 +1047,10 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         return pd.Series(s, index=x.columns)
     from ._groups import Groups
 
+    from ._remote_groups import RemoteGroups
+
+    if isinstance(by, RemoteGroups):
+        raise TypeError("`by` is a grouping of a remote design, and `x` is an in-memory design.")
     if isinstance(by, Groups):
         by._check_design(x)
         codes, G, index = by._sum_codes(), by.G, by._index()
