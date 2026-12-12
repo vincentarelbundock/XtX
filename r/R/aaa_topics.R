@@ -326,12 +326,17 @@
 #' the new values with the parameters of the training data (the `predvars`
 #' of `terms(D)`: the knots of the spline, the coefficients of
 #' [stats::poly()]; and the levels of a factor such as `factor(k)`), so the
-#' design is that of `design_matrix(D, newdata)` on the modified data. A
+#' design is that of `design_matrix(D, newdata)` on the modified data (a
+#' single value stands for one in every row, so `I(cumsum(x))` sums them). A
 #' variable assigned in the same call keeps its assigned value, even if one
-#' of its inputs changes too. The other inputs of a variable computed again
-#' are the variables of the model frame; an input that is not one must be
-#' assigned as well (`w` in `I(x * w)`). Interactions follow their
-#' variables. This is a change: earlier versions did not compute again the
+#' of its inputs changes too, and even if that value is its old one
+#' (`` { x <- 0; `I(x^2)` <- `I(x^2)` } `` keeps `I(x^2)`). The other inputs
+#' of a variable computed again are the variables of the model frame and
+#' the values in the environment of the formula (a constant such as `c0` in
+#' `I(x - c0)`); an input that was a column of the data but is not a
+#' variable of the model frame must be assigned as well (`w` in
+#' `I(x * w)`): a variable whose values in the design those inputs do not
+#' give is an error. Interactions follow their variables. This is a change: earlier versions did not compute again the
 #' variables computed from a variable of the model frame, so that
 #' `within(D, x <- 0)` kept `I(x^2)` at its old values. The other
 #' variables are shared, not copied, so designs of the same model at many
