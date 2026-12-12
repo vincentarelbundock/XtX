@@ -310,9 +310,11 @@ class Design:
             (or ``csr_matrix``): the same values, bit for bit, with the exact
             zeros (``+0`` and ``-0``) left out and the non-finite values
             (``nan``, ``inf``) kept as stored entries. A row scale (``s * D``)
-            is applied. A structured design is never formed densely (one
-            dense column at a time); a design made from a numeric matrix, or
-            scaled by non-finite values, goes through its dense matrix.
+            is applied. The indices are int32, or int64 when the rows or the
+            stored entries exceed the int32 range. A structured design is
+            never formed densely (one dense column at a time); a design made
+            from a numeric matrix, or scaled by non-finite values, goes
+            through its dense matrix.
 
         See Also
         --------
@@ -349,14 +351,12 @@ class Design:
         scale applied to the non-zero entries)."""
         import scipy.sparse
 
-        parts = None
         s = self._scale
         # a non-finite scale turns exact zeros into nan (inf * 0)
-        if self._dense is None and (s is None or _core.all_finite(s)):
-            parts = _core.sparse(self.n, self.p, self._core_terms())
-        if parts is None:
+        if self._dense is not None or not (s is None or _core.all_finite(s)):
             return scipy.sparse.csc_matrix(self.to_numpy(), dtype=dtype)
-        indptr, indices, data = parts
+        # int64 indices beyond int32
+        indptr, indices, data = _core.sparse(self.n, self.p, self._core_terms())
         if s is not None:
             data = s[indices] * data
         if data.dtype != dtype:
