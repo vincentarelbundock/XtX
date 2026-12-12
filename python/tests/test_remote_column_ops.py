@@ -178,3 +178,92 @@ def test_where(odd):
     with pytest.raises(ValueError, match="different remote designs"):
         XtX.where(A > 0, D2.column("a"), 0.0)
     assert XtX.where([True, False], [1, 2], [3, 4]).tolist() == [1, 4]
+
+
+def _np_summary(f, v, axis=None):
+    with np.errstate(invalid="ignore", over="ignore"):
+        return getattr(np, f)(v, axis=axis)
+
+
+@pytest.mark.parametrize("f", ["sum", "mean", "min", "max"])
+def test_summaries_follow_numpy(odd, f):
+    D, a, b = odd
+    A, B = D.column("a"), D.column("b")
+    fin = XtX.where(np.isfinite(A), A, 0.0)  # (finite, never missing)
+    finv = np.where(np.isfinite(a), a, 0.0)
+    with np.errstate(invalid="ignore"):
+        cases = [
+            (A, a),  # NULL and NaN: NaN
+            (fin, finv),
+            (fin * 3 - 1, finv * 3 - 1),
+            (XtX.where(np.isnan(B), 1.0, B), np.where(np.isnan(b), 1.0, b)),  # inf and -inf: NaN for sum, mean
+            (XtX.where(np.isnan(A), 1.0, A), np.where(np.isnan(a), 1.0, a)),  # +inf and -inf
+            (XtX.where(np.isnan(A) | np.isinf(A), 1.0, A) + np.float64(1e308), np.where(np.isfinite(a), a, 1.0) + 1e308),
+        ]
+    for col, v in cases:
+        n = len(D._log)
+        got = getattr(col, f)()
+        assert len(D._log) == n + 1  # one query
+        want = _np_summary(f, v)
+        np.testing.assert_allclose(float(got), want, rtol=1e-12)
+        np.testing.assert_allclose(float(getattr(np, f)(col)), want, rtol=1e-12)  # numpy calls the method
+        np.testing.assert_allclose(float(getattr(col, f)(axis=0)), want, rtol=1e-12)
+
+
+def test_summaries_of_booleans_and_matrix_columns(con):
+    d = _frame()
+    d["id"] = np.arange(len(d))
+    df = _load(con, d)
+    D = XtX.design_matrix("y ~ f * x", con, table="d")
+    E = XtX.design_matrix("y ~ f * x", df)
+    rng = np.random.default_rng(9)
+    b1, b2 = rng.normal(size=D.p), rng.normal(size=D.p)
+    # same-design expressions assembled from separate products
+    r = D.column("y") - (D @ b1 + D @ b2) / 2
+    rv = df.loc[E.index, "y"].to_numpy() - (E @ b1 + E @ b2) / 2
+    for f in ("sum", "mean", "min", "max"):
+        np.testing.assert_allclose(getattr(r, f)(), getattr(rv, f)(), rtol=1e-10)
+    pos = r > 0
+    s = pos.sum()
+    assert isinstance(s, (int, np.integer)) and s == (rv > 0).sum()
+    np.testing.assert_allclose(pos.mean(), (rv > 0).mean())
+    assert pos.min() == (rv > 0).min() and pos.max() == (rv > 0).max() and isinstance(pos.max(), np.bool_)
+    # a matrix column: all values, per column (one query each), per row (a lazy column)
+    B = np.column_stack([b1, b2, b1 - b2])
+    M, Mv = D @ B, E @ B
+    for f in ("sum", "mean", "min", "max"):
+        np.testing.assert_allclose(getattr(M, f)(), getattr(Mv, f)(), rtol=1e-10)
+        n = len(D._log)
+        got = getattr(M, f)(axis=0)
+        assert len(D._log) == n + 1
+        assert got.shape == (3,)
+        np.testing.assert_allclose(got, getattr(Mv, f)(axis=0), rtol=1e-10)
+        row = getattr(M, f)(axis=1)
+        assert isinstance(row, RemoteColumn) and len(D._log) == n + 1
+        got = row.to_frame(keep="id").set_index("id").loc[df.loc[E.index, "id"]].iloc[:, 0].to_numpy()
+        np.testing.assert_allclose(got, getattr(Mv, f)(axis=1), rtol=1e-10)
+        np.testing.assert_allclose(getattr(np, f)(M, axis=0), getattr(Mv, f)(axis=0), rtol=1e-10)
+    np.testing.assert_allclose(M.sum(axis=-1).to_numpy().sum(), Mv.sum())
+    with pytest.raises(ValueError, match="axis"):
+        r.sum(axis=1)
+    with pytest.raises(ValueError, match="axis"):
+        M.sum(axis=2)
+    with pytest.raises(TypeError, match="only `axis`"):
+        r.sum(dtype=np.float32)
+    with pytest.raises(TypeError):
+        np.sum(r, keepdims=True)
+    D2 = XtX.design_matrix("y ~ f * x", con, table="d")
+    with pytest.raises(ValueError, match="different remote designs"):
+        (r - D2 @ b1).sum()
+
+
+def test_summary_reads_no_rows(con):
+    """A summary sends one aggregate: the statement returns one row, not the values."""
+    d = _frame(n=2000)
+    _load(con, d)
+    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    r = (D.column("y") - D @ np.ones(D.p)) ** 2
+    r.sum()
+    sql = D._log[-1]
+    assert sql.startswith("SELECT COUNT(*) AS n") and "SUM(" in sql
+    assert len(con.execute(sql).fetchall()) == 1

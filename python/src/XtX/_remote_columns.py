@@ -315,6 +315,112 @@ class RemoteColumn:
         sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)), D._filter)
         return D._query(sql)
 
+    # -- summaries ----------------------------------------------------------
+    def _aggregates(self) -> pd.DataFrame:
+        """One query: per column j, its values missing (NULL or NaN) m_j, and over the others the sum s_j, min a_j
+        and max b_j (NULL over none); n, the rows."""
+        nan = _NAN
+        items = ["COUNT(*) AS n"]
+        for j, e in enumerate(self._sql):
+            v = "NULLIF(CAST(%s AS DOUBLE), %s)" % (e, nan)
+            items += ["COUNT(*) - COUNT(%s) AS m%d" % (v, j), "SUM(%s) AS s%d" % (v, j), "MIN(%s) AS a%d" % (v, j),
+                      "MAX(%s) AS b%d" % (v, j)]
+        sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)),
+                                                     self._design._filter)
+        return self._design._query(sql)
+
+    def _summary(self, what: str, axis: Any, dtype: Any, out: Any) -> Any:
+        if dtype is not None or out is not None:
+            raise TypeError(f"{what}() of a remote column takes only `axis`.")
+        if axis is not None:
+            if isinstance(axis, bool) or not isinstance(axis, (int, np.integer)) or not -self.ndim <= axis < self.ndim:
+                raise ValueError(f"`axis` must be None or an axis of the column ({self.ndim} dimension"
+                                 f"{'s' if self.ndim > 1 else ''}).")
+            axis = int(axis) % self.ndim
+        if axis == 1:  # (across the columns of a matrix column, per row: a column, no query)
+            if what in ("sum", "mean"):
+                r = _rowsums(self)
+                return r if what == "sum" else r / self.k
+            f = np.maximum if what == "max" else np.minimum
+            r = self[:, 0]
+            for j in range(1, self.k):
+                r = f(r, self[:, j])
+            if self._lgl:
+                r._lgl = True
+            return r
+        res = self._aggregates().iloc[0]
+        n = int(res["n"])
+        m = np.array([float(res["m%d" % j]) for j in range(self.k)])
+        col = {"sum": "s", "mean": "s", "min": "a", "max": "b"}[what]
+        v = np.array([np.nan if pd.isna(res["%s%d" % (col, j)]) else float(res["%s%d" % (col, j)])
+                      for j in range(self.k)])
+        per = axis == 0 and not self._vec
+        cnt = n if per else n * self.k  # (the values each result is over)
+        if what in ("min", "max") and cnt == 0:
+            raise ValueError("zero-size array to reduction operation %s which has no identity"
+                             % ("minimum" if what == "min" else "maximum"))
+        if what in ("sum", "mean"):
+            v = np.where(n == 0, 0.0, v)
+        v = np.where(m > 0, np.nan, v)  # (a missing value makes the result missing, as numpy's sum and min)
+        if not per:
+            with np.errstate(invalid="ignore"):
+                v = np.array([np.nan if np.isnan(v).any() else (v.sum() if what in ("sum", "mean")
+                                                               else v.min() if what == "min" else v.max())])
+        if what == "mean":
+            if cnt == 0:
+                import warnings
+
+                warnings.warn("Mean of empty slice", RuntimeWarning, stacklevel=3)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                v = v / cnt
+        if self._lgl and what == "sum":
+            v = v.astype(np.int64)
+        elif self._lgl and what in ("min", "max"):
+            v = v != 0
+        return v if per else v[0]
+
+    def sum(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The sum of the values (``np.sum(col)`` calls it): ``axis=None``, of all of them (a number); ``axis=0``,
+        of each column (a number for a column made from a vector, k numbers for a matrix column); ``axis=1``, of
+        each row of a matrix column: a lazy column.
+
+        ``axis`` None or 0 runs one query over the rows of the design, at each call (nothing is cached).  The
+        rules are numpy's on the values that :meth:`to_numpy` reads (SQL NULL read as NaN): a NULL or NaN makes
+        the sum NaN (``np.sum``, not ``np.nansum``), as do ``inf`` and ``-inf`` together; no row gives 0.  A
+        Boolean column sums to the number of rows where it holds (an integer).  The database adds in its own
+        order: the last bits can differ from numpy's.
+
+        Examples
+        --------
+        >>> import duckdb, numpy as np, pandas as pd
+        >>> import XtX
+        >>> con = duckdb.connect()
+        >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1.0, 1.0), (2.0, 4.0), (3.0, NULL)) t(y, x)")
+        >>> D = XtX.design_matrix("~ y", con, table="d")
+        >>> y, x = D.column("y"), D.column("x")
+        >>> float(y.sum()), float(np.mean(y)), float(y.min()), float(np.max(2 * y))
+        (6.0, 2.0, 1.0, 6.0)
+        >>> float(x.sum())  # (x is NULL in a row: NaN, as np.sum)
+        nan
+        >>> int((y > 1).sum()), float(XtX.where(np.isnan(x), 0.0, x).sum())
+        (2, 5.0)
+        """
+        return self._summary("sum", axis, dtype, out)
+
+    def mean(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The mean of the values (``np.mean(col)`` calls it): the sum (see :meth:`sum`, the same rules and one
+        query) over the number of values.  No row gives NaN, with numpy's ``RuntimeWarning``."""
+        return self._summary("mean", axis, dtype, out)
+
+    def min(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The smallest value (``np.min(col)`` calls it), with the axes and the single query of :meth:`sum`: NaN if
+        a value is NULL or NaN (as ``np.min``); no row raises ``ValueError``, as numpy does."""
+        return self._summary("min", axis, dtype, out)
+
+    def max(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
+        """The largest value (``np.max(col)`` calls it), with the rules of :meth:`min`."""
+        return self._summary("max", axis, dtype, out)
+
     # -- columns ------------------------------------------------------------
     def __getitem__(self, key: Any) -> "RemoteColumn":
         if not (isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], slice) and key[0] == slice(None)):
