@@ -95,10 +95,12 @@ def test_node_names_never_shadow_data_columns(con):
 
     k = int(_remote_columns._stem("p")[7:], 16)
     rng = np.random.default_rng(5)
-    d = pd.DataFrame({"y": rng.normal(size=30), "x": rng.normal(size=30)})
-    for j in range(k + 1, k + 40):
-        d["__xtx_p%08x_1" % j] = 1e6
-        d["__xtx_f%08x_1" % j] = 1e6
+    cols = {"y": rng.normal(size=30), "x": rng.normal(size=30)}
+    for j in range(k + 1, k + 41):
+        cols["__xtx_p%08x_1" % j] = cols["__xtx_f%08x_1" % j] = np.full(30, 1e6)
+        # (DuckDB matches names regardless of ASCII case)
+        cols["__XTX_P%08X_1" % (j + 40)] = cols["__Xtx_f%08x_1" % (j + 40)] = np.full(30, 1e6)
+    d = pd.DataFrame(cols)
     con.register("d", d)
     con.execute("CREATE TABLE t AS SELECT * FROM d")
     D = XtX.design_matrix("y ~ x", con, table="t")

@@ -30,11 +30,19 @@ _counter = itertools.count(1)
 def _stem(prefix: str, types: Any = ()) -> str:
     """The stem of the column names of a new node: unique in the session, and no column of the data (`types`)
     starts with it (of two columns of one name, DuckDB reads the first: a data column named like the node would be
-    read in its place)."""
+    read in its place). DuckDB matches names regardless of ASCII case, quoted or not: so does the test."""
     while True:
         s = "__xtx_%s%08x" % (prefix, next(_counter))
-        if not any(c.startswith(s) for c in types):
+        if not any(_ascii_lower(c).startswith(s) for c in types):
             return s
+
+
+def _ascii_lower(s: str) -> str:
+    """`s` with ASCII letters in lower case (DuckDB's folding of identifiers)."""
+    return s.translate(_LOWER)
+
+
+_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 @dataclass(frozen=True)
