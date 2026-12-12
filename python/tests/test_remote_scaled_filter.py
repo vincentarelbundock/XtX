@@ -217,3 +217,21 @@ def test_scaled_weights_conditions_and_extreme_scales(con):
     # a missing scale stays missing with V = 0
     Z = XtX.quadratic_diagonal(float("nan") * T, np.zeros((1, 1)))
     assert np.all(np.isnan(Z.to_numpy()))
+
+
+def test_scaled_by_and_weighted_by_sql_predicates(con):
+    """Roborev 1319: a column of SQL text that is BOOLEAN (D.column("x > 0")) as a scale and as weights."""
+    r, D, E = _setup(con, formula="y ~ f + x")
+    p = D.column("x > 0")
+    pv = (r.x.to_numpy() > 0).astype(float)
+    w = r.w.to_numpy()
+    b = np.linspace(-1, 1, D.p)
+    V = np.eye(D.p) + 0.1
+    for S, Es in ((p * D, pv * E), (D.column("w") * D, w * E), ((p * D) / D.column("w"), pv / w * E)):
+        for wt, wv in ((None, None), (p, pv), ("x > 0", pv)):
+            _close(S.crossprod(weights=wt), Es.crossprod(weights=wv))
+            _close(S.sum(weights=wt), Es.sum(weights=wv))
+            _close(S.mean(weights=wt), Es.mean(weights=wv))
+        _close(S.T @ "y", Es.T @ r.y.to_numpy())
+        _close(_by_id(XtX.quadratic_diagonal(S, V), r), XtX.quadratic_diagonal(Es, V))
+        _close(_by_id(S @ b, r), Es @ b)

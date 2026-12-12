@@ -17,6 +17,13 @@ from ._remote_columns import RemoteColumn, _is_number
 from ._remote import _sql_double
 
 
+def _double(col: RemoteColumn) -> RemoteColumn:
+    """The column as DOUBLE, with its nodes: SQL text such as ``D.column("x > 0")`` can be BOOLEAN, which does not
+    multiply."""
+    return RemoteColumn._raw(col._design, ["CAST(%s AS DOUBLE)" % e for e in col._sql], col._nodes, col._vec,
+                             col._label, col._lgl)
+
+
 def _scale_column(D: Any, s: Any, op: str) -> RemoteColumn:
     """The scale `s` (a number or a one-column RemoteColumn of D) as a column of D; `op` "/" takes 1 / s."""
     if isinstance(s, RemoteColumn):
@@ -25,7 +32,7 @@ def _scale_column(D: Any, s: Any, op: str) -> RemoteColumn:
                              "again from the same data is another design: make the column again on it).")
         if s.k != 1:
             raise ValueError(f"A remote design is scaled by a column with one column, not {s.k}.")
-        col = s
+        col = _double(s)
     elif _is_number(s):
         col = RemoteColumn(D, [_sql_double(float(s))], (), vec=True)
     else:
@@ -120,6 +127,7 @@ class RemoteScaled:
         if w is None or isinstance(w, RemoteColumn):
             if w is not None:
                 self._base._expr(w, "weights")  # (checks: a column of this design, one column)
+                w = _double(w)
             return w
         # (as DOUBLE: a SQL condition or a BOOLEAN column is 0 or 1, and multiplies the scale)
         return RemoteColumn(self._base, ["CAST((%s) AS DOUBLE)" % self._base._expr(w, "weights")], (), vec=True)
