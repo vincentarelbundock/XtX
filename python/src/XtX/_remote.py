@@ -758,8 +758,8 @@ class RemoteTransposed:
 
 
 def _factors(formula: Any):
-    """The factors (expr, eval method) of a formula's right-hand side, in the
-    order formulaic parses them, and the left-hand side's, if any."""
+    """The factors of a formula's left-hand side, if any, and of its right-hand side, in the order formulaic
+    parses them: (expr, looked up by name) pairs."""
     from formulaic import Formula
 
     f = Formula(formula)
@@ -771,9 +771,9 @@ def _factors(formula: Any):
             if fa.eval_method.value == "literal":
                 continue
             out.setdefault(fa.expr, fa)
-    # (the factors that formulaic looks up by name: a column, whatever its name)
-    lookup = {fa.expr for fa in lhsf + list(out.values()) if fa.eval_method.value == "lookup"}
-    return [fa.expr for fa in lhsf], list(out), lookup
+    # (each with whether formulaic looks it up by name: a column, whatever its name)
+    return ([(fa.expr, fa.eval_method.value == "lookup") for fa in lhsf],
+            [(fa.expr, fa.eval_method.value == "lookup") for fa in out.values()])
 
 
 def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = False) -> _Var:
@@ -848,10 +848,10 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
     select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else str(sql).strip().rstrip(";")
     types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
-    lhs, exprs, lookup = _factors(formula)
-    variables = [_classify(e, types, kw, e in lookup) for e in exprs]
+    lhs, rhs = _factors(formula)
+    variables = [_classify(e, types, kw, lk) for e, lk in rhs]
     if _lhs and len(lhs) == 1:
-        variables.insert(0, _classify(lhs[0], types, kw, lhs[0] in lookup))
+        variables.insert(0, _classify(lhs[0][0], types, kw, lhs[0][1]))
     filt = _filter(variables, kw)
 
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);

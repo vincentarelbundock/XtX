@@ -124,3 +124,18 @@ def test_column_expression_starting_with_backticks(con):
     M = XtX.design_matrix("y ~ `my col` + I(`my col` * 2)", d)
     np.testing.assert_allclose(XtX.design_matrix("y ~ `my col` + I(`my col` * 2)", con, table="t").crossprod(),
                                M.crossprod())
+
+
+def test_lookup_on_one_side_only(con):
+    # a backticked response column named log(x) made the predictor log(x) read that column
+    rng = np.random.default_rng(2)
+    d = pd.DataFrame({"x": rng.uniform(1, 3, size=20), "log(x)": rng.normal(size=20)})
+    con.register("d", d)
+    con.execute("CREATE TABLE t AS SELECT * FROM d")
+    for fo in ("`log(x)` ~ np.log(x)", "`log(x)` ~ log(x)"):
+        D = XtX.design_matrix(fo, con, table="t")
+        X = np.column_stack([np.ones(20), np.log(d["x"])])
+        np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
+    D = XtX.design_matrix("y ~ `log(x)`", con, sql='SELECT *, 1.0 AS y FROM t')
+    X = np.column_stack([np.ones(20), d["log(x)"]])
+    np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
