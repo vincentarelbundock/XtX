@@ -198,6 +198,7 @@ class _Var:
     sql: str | None = None  # a numeric variable
     levels: list = field(default_factory=list)
     texts: list = field(default_factory=list)  # the key of each level, as the database prints it
+    inputs: list = field(default_factory=list)  # the columns a numeric variable reads (as translated)
 
 
 def _exact_key(ty: str):
@@ -788,7 +789,7 @@ def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = 
         if k == "text":
             return _Var("factor", expr, col=e, coltype=2)
         if k in ("int", "float", "bool"):  # (formulaic reads a boolean column as 0/1)
-            return _Var("numeric", expr, sql=_Translator(types, kw).numeric_column(e))
+            return _Var("numeric", expr, sql=_Translator(types, kw).numeric_column(e), inputs=[e])
         raise NotImplementedError(f"column `{e}` has type {types[e]}, which remote designs do not support.")
     ue, aliases = _unquote(e, types)
     try:
@@ -805,7 +806,9 @@ def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = 
             raise NotImplementedError(f"C({col}): column `{col}` has type {types[col]}; remote designs make "
                                       "factors of text, boolean and integer columns.")
         return _Var("factor", expr, col=col, coltype=2 if k == "text" else 0)
-    return _Var("numeric", expr, sql=_Translator(types, kw)(e))
+    tr = _Translator(types, kw)
+    sql = tr(e)
+    return _Var("numeric", expr, sql=sql, inputs=tr.columns)
 
 
 def _var_ok(v: _Var, kw: list | None) -> str:
