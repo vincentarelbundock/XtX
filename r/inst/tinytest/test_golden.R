@@ -7,6 +7,8 @@
 ## one that wrote the fixtures. XTX_GOLDEN_BITWISE=1 compares everything bit
 ## for bit.
 
+source("helpers.R")
+
 dir <- system.file("golden", package = "XtX")
 if (!nzchar(dir)) dir <- file.path("..", "golden")
 if (!file.exists(file.path(dir, "results.txt"))) exit_file("golden fixtures not found")
@@ -78,7 +80,15 @@ golden_problems <- function(key, got, expected, bound) {
 bits <- function(x) matrix(as.numeric(x), nrow = NROW(x))
 expect_golden <- function(key, got, r, bounds, info) {
     got <- bits(got)
-    if (strict || is.null(bounds[[key]])) return(expect_identical(got, r[[key]], info = paste(info, key)))
+    if (strict || is.null(bounds[[key]])) {
+        ## bit for bit (strict_identical(): -0 is not 0)
+        e <- r[[key]]
+        nbad <- if (identical(dim(got), dim(e)))
+            sum(!mapply(identical, got, e, MoreArgs = list(num.eq = FALSE)))
+        else NA
+        return(expect_true(strict_identical(got, e),
+                           info = sprintf("%s: %s: %s of %d entries differ in their bits", info, key, nbad, length(e))))
+    }
     p <- golden_problems(key, got, r[[key]], bounds[[key]])
     expect_true(length(p) == 0L, info = paste(info, paste(p, collapse = "; "), sep = ": "))
 }
