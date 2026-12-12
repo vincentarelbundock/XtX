@@ -411,6 +411,54 @@ def test_narrow_numeric_products_polars():
     assert np.array_equal(M.to_numpy().astype(np.float64), X)
 
 
+SCALED = {  # formula: the products of the float64 variables (formulaic squares the scale of a term with a
+    # categorical factor that spans the intercept, C(...):2; XtX keeps formulaic's matrix)
+    "0 + a:2": lambda d, c: [2 * c("a")],
+    "0 + u:3": lambda d, c: [3 * c("u")],
+    "0 + t:2": lambda d, c: [2 * c("t")],
+    "a:b:2": lambda d, c: [np.ones(len(d)), 2 * (c("a") * c("b"))],
+    "0 + s:a:2 + x": lambda d, c: [c("x"), 2 * (c("s") * c("a"))],
+    "0 + C(a, levels=[-120, 100]):u:2": lambda d, c: [4 * ((c("a") == lv) * c("u")) for lv in (-120, 100)],
+}
+
+
+@pytest.mark.parametrize("formula", list(SCALED))
+def test_scaled_terms_are_float64(formula):
+    # a term scaled by a constant is formulaic's matrix, built from float64 numeric variables (xtx#cjg1)
+    d = narrow_data(40, 6)
+    d["a"] = np.where(np.arange(40) % 2, -120, 100).astype(np.int8)
+    d["t"] = np.arange(40) % 3 == 0
+    d.loc[0, ["b", "u", "s"]] = [100, 200, 300]
+    D = XtX.design_matrix(formula, d)
+    X = np.asarray(D)
+    ref = np.column_stack(SCALED[formula](d, lambda nm: d[nm].to_numpy(dtype=np.float64)))
+    assert same_bits(X, ref)
+    mm = model_matrix(formula, d)
+    assert list(mm.columns) == D.columns
+    # formulaic's narrow arithmetic overflows (not with booleans)
+    assert np.array_equal(mm.to_numpy(dtype=np.float64), X) == (formula == "0 + t:2")
+    assert all(dt == np.float64 for dt in D.to_formulaic("pandas").dtypes)
+    new = narrow_data(10, 7)
+    new["a"] = np.full(10, 100, dtype=np.int8)
+    new["t"] = np.ones(10, dtype=bool)
+    new.loc[1, ["b", "u", "s"]] = [-128, 255, -30000]
+    assert same_bits(np.asarray(XtX.design_matrix(D, new)),
+                     np.column_stack(SCALED[formula](new, lambda nm: new[nm].to_numpy(dtype=np.float64))))
+
+
+def test_scaled_terms_keep_categoricals_and_transforms():
+    d = pd.DataFrame({"a": np.array([100, 2, 3, 2], dtype=np.int8), "x": [1.0, 2.0, 3.0, 4.0]})
+    # an integer variable as a categorical keeps its level names
+    D = XtX.design_matrix("C(a) + x:2", d)
+    assert D.columns == list(model_matrix("C(a) + x:2", d).columns) == ["Intercept", "C(a)[T.3]", "C(a)[T.100]", "x"]
+    # a stateful transform keeps its state for new data
+    D = XtX.design_matrix("center(a):2", d)
+    assert np.asarray(XtX.design_matrix(D, d.iloc[:1]))[:, 1].tolist() == [2 * (100 - 26.75)]
+    pl = pytest.importorskip("polars")
+    D = XtX.design_matrix("0 + a:2", pl.from_pandas(d))
+    assert np.asarray(D)[:, 0].tolist() == [200.0, 4.0, 6.0, 4.0]
+
+
 def same_sparse(S, X, fmt="csc"):
     """S is scipy.sparse's matrix of X, bit for bit (+0 and -0 left out, nan and inf kept)."""
     import scipy.sparse
