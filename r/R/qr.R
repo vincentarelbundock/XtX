@@ -47,7 +47,9 @@ xtx_qr_center_memory <- function(x, G, ch) {
     Gs <- crossprod(ctr$x)
     storage.mode(Gs) <- "double"
     if (!all(is.finite(Gs))) return(ch)
-    xtx_qr_centered(ch, G, ctr$T, ctr$x, list(xtx = Gs))
+    ch <- xtx_qr_centered(ch, G, ctr$T, ctr$x, list(xtx = Gs))
+    if (isTRUE(ctr$dense) && !is.null(ch$centered)) ch$centered$refine <- TRUE
+    ch
 }
 
 ## kappa^2 of the columns of a triangular factor scaled to unit norm (an
@@ -63,7 +65,8 @@ xtx_qr_kappa2 <- function(R11) {
 ## xtx_p_center()), or NULL. The centering of a plain design is cached in it,
 ## so that refits on reweighted copies (the steps of a GLM) center once;
 ## the cache holds the shifted numeric variables only. The sample that
-## decides the shift does not change the session's random numbers.
+## decides the shift does not change the session's random numbers. A dense
+## design, see xtx_qr_center_dense().
 xtx_qr_center_design <- function(x) {
     if (inherits(x, "xtx_remote")) return(NULL)
     sc <- NULL
@@ -72,6 +75,7 @@ xtx_qr_center_design <- function(x) {
         sc <- x$scale
         x <- x$design
     }
+    if (identical(x$path, "dense")) return(xtx_qr_center_dense(x$dense, sc))
     if (is.null(x$vars) || !is.environment(x$cache)) return(NULL)
     key <- list(x$vars, x$setup, x$contrasts, colnames(x))
     hit <- x$cache$qr_center
@@ -84,6 +88,33 @@ xtx_qr_center_design <- function(x) {
     if (is.null(ctr)) return(NULL)
     if (!is.null(sc)) ctr$x <- xtx_scale(ctr$x, sc)
     ctr
+}
+
+## A dense design X (rows scaled by `sc`, or NULL) whose first column is all
+## ones (an intercept: otherwise no shift is an exact transform), with every
+## other column shifted by its mean, weighted by the squared scales (the
+## weights of the fit): list(x, T, dense = TRUE) with x = X T (scaled as X),
+## T unit upper triangular, T[1, -1] = -mean; or NULL. The shift is exact
+## whatever its value, as in Python (_centering()). (Measured against exact
+## rational sums, on near-constant columns far from zero: the factor and
+## chol2inv() of it become accurate to rounding, from errors up to 1e-2.)
+xtx_qr_center_dense <- function(X, sc = NULL) {
+    n <- nrow(X)
+    p <- ncol(X)
+    if (p < 2L || !all(X[, 1L] == 1)) return(NULL)
+    if (is.null(sc)) {
+        mu <- colMeans(X)
+    } else {
+        w <- rep_len(sc, n)^2
+        mu <- colSums(w * X) / sum(w)
+    }
+    if (!all(is.finite(mu))) return(NULL)
+    mu[1L] <- 0
+    xs <- as_design(X - rep(mu, each = n))
+    if (!is.null(sc)) xs <- xtx_scale(xs, sc)
+    Tm <- diag(p)
+    Tm[1L, -1L] <- -mu[-1L]
+    list(x = xs, T = Tm, dense = TRUE)
 }
 
 ## The value of expr, leaving .Random.seed as it was.
@@ -901,8 +932,12 @@ xtx_qr_coef <- function(qr, Y, steps = 3L) {
         bt <- backsolve(cc$Rt, backsolve(cc$Rt, ht, transpose = TRUE))
         if (is.null(qr$G)) {
             ## in memory: refined from the residuals of the shifted design,
-            ## as below
-            if (xtx_qr_kappa2(cc$Rt) > 64) bt <- xtx_qr_refine(cc$design, cc$Rt, keep, bt, Y, steps = steps)
+            ## as below; a dense one always (cc$refine): its well-conditioned
+            ## factor does not tell that Y, far from zero as the columns of
+            ## X were, loses accuracy in X~'Y (coefficients measured 10
+            ## times less accurate than uncentered without it)
+            if (isTRUE(cc$refine) || xtx_qr_kappa2(cc$Rt) > 64)
+                bt <- xtx_qr_refine(cc$design, cc$Rt, keep, bt, Y, steps = steps)
             return(cc$T %*% bt)
         }
         b <- cc$T %*% bt

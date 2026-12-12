@@ -420,7 +420,9 @@ designs. When \verb{X'X} is badly conditioned and numeric variables are far
 from zero (\code{x + 1e7}), the values of \code{R} come from the \verb{X'X} of the
 design with those variables centered, when that is an exact linear
 transform \verb{X T} of the design (\code{R} is then \code{R~ T^-1}); the columns kept
-and their order still come from \verb{X'X}.
+and their order still come from \verb{X'X}. A dense design whose first column
+is all ones has its other columns centered on their means (weighted by
+the squared row scales).
 
 \strong{Agreement with \code{qr()}.} Results agree with those of
 \code{qr(as.matrix(x))} up to floating point rounding, not bit for bit. On
