@@ -1257,14 +1257,39 @@ static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
                 if (K->term[t].comp[h].isfac) return 0;
     }
     if (!xtx_core_safe_product(V, (xtx_len) k * k)) return 0;
-    scratch *s = alloc_scratch(1, J->p, J->nd);
+    /* Plain numeric terms already store contiguous columns. Gather those
+       directly, avoiding a scan of every parent term for each row. */
+    const xtx_rows *K = J->d[0];
+    int direct = J->nd == 1 && !J->s[0] && !outer;
+    for (int t = 0; direct && t < K->nterm; t++)
+        direct = K->term[t].ncomp == 1 &&
+                 K->term[t].count == K->term[t].comp[0].nc;
+    const double **src = NULL;
+    if (direct) {
+        src = (const double **) xtx_alloc(k, sizeof(*src));
+        for (int t = 0; t < K->nterm; t++) {
+            const rterm *term = K->term + t;
+            for (int h = 0; h < term->count; h++) {
+                int col = term->off + h;
+                for (int j = C->start[col]; j < C->start[col + 1]; j++)
+                    src[C->pos[j]] = term->comp[0].num + (xtx_len) h * K->n;
+            }
+        }
+    }
+    scratch *s = direct ? NULL : alloc_scratch(1, J->p, J->nd);
     int block = J->n < DENSE_BLOCK ? (int) J->n : DENSE_BLOCK;
     double *X = (double *) xtx_alloc((size_t) k * block, sizeof(double));
     double *Y = (double *) xtx_alloc((size_t) k * block, sizeof(double));
     for (xtx_len i = 0; i < J->n; i += block) {
         int nb = J->n - i < block ? (int) (J->n - i) : block;
-        for (int r = 0; r < nb; r++)
-            selected_row(J, C, i + r, outer, s, X + (xtx_len) r * k);
+        if (direct) {
+            for (int j = 0; j < k; j++)
+                for (int r = 0; r < nb; r++)
+                    X[(xtx_len) r * k + j] = src[j][i + r];
+        } else {
+            for (int r = 0; r < nb; r++)
+                selected_row(J, C, i + r, outer, s, X + (xtx_len) r * k);
+        }
         if (!xtx_core_safe_product(X, (xtx_len) k * nb)) return 0;
         xtx_dgemm("T", "N", k, nb, k, 1., V, k, X, k, 0., Y, k);
         for (int r = 0; r < nb; r++) {

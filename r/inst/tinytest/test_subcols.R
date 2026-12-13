@@ -175,3 +175,14 @@ local({
     V[, 1] <- c(1e308, -1e308, 1e308)
     expect_identical(quadratic_diagonal(D[, c(1, 2, 1)], V), c(1e308, 1e308))
 })
+
+## Gather separate numeric terms in selection order across a panel boundary.
+local({
+    set.seed(97)
+    X <- matrix(rnorm(139 * 41), 139)
+    cols <- sample.int(41, 35)
+    V <- matrix(rnorm(35 * 35), 35)
+    D <- design_matrix(~ 0 + ., as.data.frame(X))
+    A <- X[, cols]
+    expect_equal(quadratic_diagonal(D[, cols], V), rowSums((A %*% V) * A))
+})
