@@ -311,7 +311,7 @@ design_matrix <- function(object, data = environment(object),
         }
         design <- xtx_apply_plan(object, data, na.action)
         design$plan <- object
-        design$data_inputs <- xtx_data_inputs(object$terms, data)
+        design$data_inputs <- xtx_data_inputs(object$terms, data, object$inputs)
         return(design)
     }
 
@@ -343,18 +343,23 @@ design_matrix <- function(object, data = environment(object),
 
 ## The columns of a data frame (or list) `data` that are inputs of the
 ## variables of the terms `tt`: NA, or for a matrix list(ncol, colnames).
-## within() reads them from no other place. NULL for other data. (Each
-## column by `[[`: `[` of a data.table selects rows.)
-xtx_data_inputs <- function(tt, data) {
+## within() reads them from no other place. NULL for other data. `inputs`:
+## xtx_term_inputs(tt) when the caller holds it (a plan does: this runs on
+## each application of a plan, where finding the names again would cost
+## more than applying the plan to a small batch). The columns are read as
+## stored, by .subset(): no method of `[` or `[[` (`[` of a data.table
+## selects rows; `[[` of a data frame costs several times the reading).
+xtx_data_inputs <- function(tt, data, inputs = NULL) {
     if (!is.list(data) || is.null(names(data)) || !is.null(attr(data, "terms"))) return(NULL)
-    pv <- attr(tt, "predvars")
-    inp <- intersect(unique(c(all.vars(attr(tt, "variables")), all.vars(pv))), names(data))
-    out <- lapply(inp, function(nm) {
-        v <- data[[nm]]
+    if (is.null(inputs)) inputs <- xtx_term_inputs(tt)
+    lapply(.subset(data, inputs[inputs %in% names(data)]), function(v) {
         if (is.matrix(v)) list(ncol = ncol(v), colnames = colnames(v)) else NA
     })
-    names(out) <- inp
-    out
+}
+
+## The names that the variables of the terms `tt` are computed from.
+xtx_term_inputs <- function(tt) {
+    unique(c(all.vars(attr(tt, "variables")), all.vars(attr(tt, "predvars"))))
 }
 
 ## The dense model matrix stats builds for the same request, or NULL: for
