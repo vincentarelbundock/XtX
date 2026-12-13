@@ -183,16 +183,20 @@ def test_levels_ordered_as_formulaic(con):
         _same(D.crossprod(), E.crossprod())
 
 
-def test_high_cardinality_pair_takes_the_direct_path(con):
+def test_high_cardinality_pair_takes_the_direct_path(con, monkeypatch):
+    # the table of cells of the pair (a, b) has about 60 x 60 entries: more than a cap of 1000 cells
+    # (the core's own, 2^23 cells, takes some 3000 levels each and 12000 rows)
+    from XtX import _remote
+
+    monkeypatch.setattr(_remote, "_CELL_CAP", 1000.0)
     rng = np.random.default_rng(3)
-    n = 12000
-    d = pd.DataFrame({"y": rng.normal(size=n), "a": rng.integers(0, 4000, n).astype(str),
-                      "b": rng.integers(0, 4000, n).astype(str)})
+    n = 400
+    d = pd.DataFrame({"y": rng.normal(size=n), "a": rng.integers(0, 60, n).astype(str),
+                      "b": rng.integers(0, 60, n).astype(str)})
     df = _load(con, d)
     D = XtX.design_matrix("y ~ a + b", con, table="d")
     E = XtX.design_matrix("y ~ a + b", df)
     _same(D.crossprod(), E.crossprod())
-    # the table of cells of the pair (a, b) has about 3500 x 3500 entries: more than the core's cap
     assert D._paths[1] > 0
 
 

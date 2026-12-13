@@ -66,9 +66,10 @@ D <- design_matrix(p, dn)
 expect_true(anyNA(as.matrix(D)))
 check_design(D, "NA rows")
 
-# multithreaded kernels give the same values
+# multithreaded kernels give the same values (the structured kernels split
+# the rows in blocks of 2048 rows: 4 blocks)
 old <- design_threads()
-big <- fuzz_data(10000)
+big <- fuzz_data(6500)
 D <- design_matrix(y ~ x1 * f1 + poly(z, 2) + ch, big)
 b <- rnorm(ncol(D)); V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
 design_threads(1); m1 <- D %*% b; q1 <- quadratic_diagonal(D, V)

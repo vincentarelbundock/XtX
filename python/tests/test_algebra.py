@@ -426,7 +426,7 @@ def test_rank_deficient_columns():
 
 def test_memory_no_dense_matrix():
     rng = np.random.default_rng(0)
-    n = 200_000
+    n = 5000  # (each product's peak is a few vectors of n: the same fraction of the dense matrix at any n)
     d = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n),
                       "f": rng.choice([f"l{k}" for k in range(20)], n)})
     D = XtX.design_matrix("~ x * f + z", d)

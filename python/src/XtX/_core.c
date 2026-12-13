@@ -1346,6 +1346,18 @@ static PyObject *py_max_threads(PyObject *self, PyObject *args)
 #endif
 }
 
+/* min_chunk_rows([rows]): the core's minimum rows of a reduction's chunk
+   (8192), for the tests: set to `rows` when given; returns the previous
+   value. */
+static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
+{
+    Py_ssize_t rows = -1;
+    if (!PyArg_ParseTuple(args, "|n", &rows)) return NULL;
+    xtx_len old = xtx_red_min_rows;
+    if (rows >= 0) xtx_set_min_chunk_rows((xtx_len) rows);
+    return PyLong_FromSsize_t((Py_ssize_t) old);
+}
+
 /* ------------------------------------------------------------------------
    Finished products (the contraction is in core/contract.c)
    ------------------------------------------------------------------------ */
@@ -3366,6 +3378,7 @@ static PyMethodDef methods[] = {
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
     {"row_groups", py_row_groups, METH_VARARGS, "Groups of identical rows by integer and double key columns."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},
+    {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "The minimum rows of a threaded reduction's chunk (tests)."},
     /* w0a0 */
     {"chol_pivot", py_chol_pivot, METH_VARARGS, "Pivoted Cholesky factor with limited pivoting."},
     /* (keep this line between the w0a0 and jbye entries) */

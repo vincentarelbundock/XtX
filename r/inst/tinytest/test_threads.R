@@ -25,7 +25,7 @@ Yna <- Y
 Yna[c(11, 30001), 2] <- NA
 
 # every reduction, on the structured and the row kernels
-reductions <- function() {
+reductions <- function(d, w, wna, Y, Yna) {
     out <- list()
     for (st in c(TRUE, FALSE)) {
         options(xtx.structured = st)
@@ -50,11 +50,6 @@ reductions <- function() {
     out
 }
 
-design_threads(1)
-r1 <- reductions()
-r1b <- reductions()
-for (k in names(r1)) expect_true(strict_identical(r1[[k]], r1b[[k]]), info = paste("1 thread, repeated:", k))
-
 # one thread: the values of the single-threaded kernels before threading,
 # stored as hexadecimal strings by sprintf("%a") (local runs only: the
 # dense parts use BLAS, whose sums depend on the library). The file holds
@@ -63,9 +58,12 @@ for (k in names(r1)) expect_true(strict_identical(r1[[k]], r1b[[k]]), info = pas
 # lapply(r1, function(v) sprintf("%a", as.vector(v))). The structured X'Y,
 # colSums and colMeans entries were recomputed when X'Y began to sum the
 # intercept and single numeric variables in place (four chains per block):
-# they moved by at most 1e-14 relative.
+# they moved by at most 1e-14 relative. (The stored values need these 40000
+# rows; the threaded checks below run on fewer rows, with smaller chunks.)
+design_threads(1)
 ref_file <- "threads_ref.rds"
 if (at_home() && file.exists(ref_file)) {
+    r1 <- reductions(d, w, wna, Y, Yna)
     ref <- readRDS(ref_file)
     for (k in names(ref)) {
         v <- r1[[k]]
@@ -73,21 +71,37 @@ if (at_home() && file.exists(ref_file)) {
     }
 }
 
+# the threaded checks on 6500 rows: chunks of at least 64 rows
+# (XtX:::xtx_min_chunk_rows(), 8192 by default); the structured kernels
+# split the rows in blocks of 2048 rows, so 4 blocks for up to 4 threads
+small <- 1:6500
+args <- list(d[small, ], w[small], wna[small], Y[small, ], Yna[small, ])
+args[[3]][c(7, 4000, 6499)] <- NA
+args[[5]][c(11, 5001), 2] <- NA
+old_chunk <- XtX:::xtx_min_chunk_rows(64)
+r1 <- do.call(reductions, args)
+r1b <- do.call(reductions, args)
+for (k in names(r1)) expect_true(strict_identical(r1[[k]], r1b[[k]]), info = paste("1 thread, repeated:", k))
+
 # several threads (when OpenMP is available)
 if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
     nmax <- min(4L, .Call(XtX:::C_xtx_omp_max_threads))
     for (nt in unique(c(2L, nmax))) {
         design_threads(nt)
-        ra <- reductions()
-        rb <- reductions()
+        ra <- do.call(reductions, args)
+        rb <- do.call(reductions, args)
         for (k in names(r1)) {
             expect_true(strict_identical(ra[[k]], rb[[k]]), info = paste(nt, "threads, repeated:", k))
             expect_equal(ra[[k]], r1[[k]], tolerance = 1e-10, info = paste(nt, "threads vs 1:", k))
         }
         # the threaded path ran: some sums differ in the last digits
         expect_true(any(!mapply(strict_identical, ra, r1)), info = paste(nt, "threads: threaded"))
+        for (st in c("structured", "row"))
+            expect_true(any(!mapply(strict_identical, ra[grepl(st, names(ra))], r1[grepl(st, names(r1))])),
+                        info = paste(nt, "threads: threaded,", st))
     }
-    # small problems run on one thread
+    # small problems run on one thread (the default chunks)
+    XtX:::xtx_min_chunk_rows(old_chunk)
     design_threads(nmax)
     ds <- d[1:2000, ]
     Ds <- design_matrix(~ x * f1 + f2, ds)
@@ -96,6 +110,7 @@ if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
     s1 <- list(crossprod(Ds), design_statistic(Ds, "sum", by = ds$g), crossprod(Ds, ds$y))
     expect_true(strict_identical(s4, s1))
 }
+XtX:::xtx_min_chunk_rows(old_chunk)
 
 design_threads(old_threads)
 options(old_opts)

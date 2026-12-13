@@ -761,7 +761,9 @@ static void fill_rows(double *rx, R_xlen_t n, int r0, int nr, int intrcept,
     }
 }
 
-#define FILL_CHUNK 4096
+/* 4096 rows: half the core's minimum chunk of a reduction (lowered by the
+   tests, xtx_set_min_chunk_rows()) */
+#define FILL_CHUNK (XTX_RED_MIN_ROWS > 1 ? (int) (XTX_RED_MIN_ROWS / 2) : 1)
 
 /* .Call(C_xtx_fill, setup, vars, nthreads)
  * `vars` is the list given to R's C routine (it carries the row names). */

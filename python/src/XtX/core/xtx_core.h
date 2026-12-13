@@ -93,9 +93,19 @@ static inline int xtx_worker_count(int requested, xtx_len units)
    small problems (fewer than XTX_RED_MIN_ROWS rows or XTX_RED_MIN_WORK
    multiply-adds per thread), and fewer threads when the extra accumulators
    would take more than XTX_RED_MAX_BYTES, or adding them up would cost more
-   than a quarter of the work. */
-#define XTX_RED_MIN_ROWS 8192
-#define XTX_RED_MIN_WORK 2.5e5
+   than a quarter of the work.
+
+   XTX_RED_MIN_ROWS is the global xtx_red_min_rows (8192), and the work
+   minimum is proportional to it (2.5e5 multiply-adds at 8192 rows), so
+   that the tests can lower both and run the threaded paths on small data
+   (xtx_set_min_chunk_rows(); R: XtX:::xtx_min_chunk_rows(), Python:
+   XtX._core.min_chunk_rows()).  The packages never change it. */
+extern xtx_len xtx_red_min_rows;
+#define XTX_RED_MIN_ROWS xtx_red_min_rows
+#define XTX_RED_MIN_WORK (2.5e5 / 8192.0 * (double) xtx_red_min_rows)
+/* Sets xtx_red_min_rows (at least 1; 8192 restores the default) and
+   returns its previous value; not while the core runs. */
+xtx_len xtx_set_min_chunk_rows(xtx_len rows);
 #define XTX_RED_MAX_BYTES 268435456.0
 
 static inline int xtx_reduce_threads(int requested, xtx_len rows, double work, double acc)

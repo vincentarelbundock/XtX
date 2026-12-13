@@ -38,7 +38,8 @@ check_remote <- function(Dr, M, dd, rows, info) {
     expect_equal(dim(Dr), dim(M), info = info)
     expect_identical(colnames(Dr), colnames(M), info = info)
     expect_true(same(crossprod(Dr), crossprod(M)), info = paste(info, "X'X"))
-    expect_true(same(crossprod(Dr, "w"), crossprod(M, dd$w[rows])), info = paste(info, "X'w"))
+    ## (two columns: one query)
+    expect_true(same(crossprod(Dr, c("w", "y")), crossprod(M, cbind(dd$w, dd$y)[rows, ])), info = paste(info, "X'[w y]"))
     w <- dd$w[rows]
     expect_true(same(crossprod(Dr, "w" * Dr), crossprod(M, w * M)), info = paste(info, "X'WX"))
     expect_true(same(crossprod(sqrt(2) * Dr), crossprod(sqrt(2) * M)), info = paste(info, "(sX)'(sX)"))
@@ -86,7 +87,7 @@ for (i in seq_len(if (full_tests) 40 else 30)) {
     for (engine in "auto") {
         info <- paste(deparse(fo), engine)
         Dr <- capture(function() suppressMessages(
-            design_matrix(fo, con, table = "d", contrasts.arg = ctr, engine = engine, chunk_size = 37)))
+            design_matrix(fo, con, table = "d", contrasts.arg = ctr, engine = engine, chunk_size = 150)))
         if (inherits(M$value, "captured_error")) {
             expect_inherits(Dr$value, "captured_error", info = info)
             next
@@ -99,8 +100,6 @@ for (i in seq_len(if (full_tests) 40 else 30)) {
         how <- if (is.null(Dr$evaluated)) "sql" else "evaluated"
         checked[how] <- checked[how] + 1
         check_remote(Dr, M$value, dd, kept_rows(fo, dd), info)
-        expect_true(same(crossprod(Dr, "y"), crossprod(M$value, dd$y[kept_rows(fo, dd)])),
-                    info = paste(info, "X'y"))
     }
 }
 expect_true(all(checked > 5))
@@ -121,7 +120,7 @@ for (i in seq_len(if (full_tests) 25 else 10)) {
         for (engine in "auto") {
             info <- paste("spec", deparse(fo), engine, na)
             Dr <- capture(function() suppressMessages(
-                design_matrix(spec, con, table = "d", engine = engine, chunk_size = 50, na.action = get(na))))
+                design_matrix(spec, con, table = "d", engine = engine, chunk_size = 150, na.action = get(na))))
             if (inherits(M$value, "captured_error")) {
                 ## new levels: the same error as in memory
                 expect_inherits(Dr$value, "captured_error", info = info)
@@ -332,7 +331,7 @@ unlink(scratch, recursive = TRUE)
 ## factor() of an integer, the order of the type for an ENUM, sorted as
 ## text for as.character()
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
+    con <- test_con()
     set.seed(31)
     n <- 400
     df <- data.frame(x = rnorm(n), xi = sample(c(2L, 9L, 10L, 11L, -3L), n, TRUE), ch = sample(c("b", "a", "c"), n, TRUE),
@@ -363,5 +362,5 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     D <- design_matrix(~ factor(xi) + x, con, table = "df")
     D2 <- design_matrix(D$plan, con, table = "df", na.action = stats::na.omit)
     expect_equal(unname(as.matrix(crossprod(D2))), unname(as.matrix(crossprod(D))), tolerance = 1e-12)
-    DBI::dbDisconnect(con)
+    test_con_done(con)
 }

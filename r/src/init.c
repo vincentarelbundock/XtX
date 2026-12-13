@@ -15,6 +15,15 @@ SEXP xtx_omp_max_threads(void)
 #endif
 }
 
+/* The core's minimum rows of a reduction's chunk (for the tests):
+   sets it to `rows` (unless NULL) and returns the previous value. */
+SEXP xtx_min_chunk_rows(SEXP rows)
+{
+    xtx_len old = xtx_red_min_rows;
+    if (rows != R_NilValue) xtx_set_min_chunk_rows((xtx_len) asReal(rows));
+    return ScalarReal((double) old);
+}
+
 static const R_CallMethodDef CallEntries[] = {
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
@@ -77,6 +86,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 1},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
     {"xtx_omp_max_threads", (DL_FUNC) &xtx_omp_max_threads, 0},
+    {"xtx_min_chunk_rows", (DL_FUNC) &xtx_min_chunk_rows, 1},
     /* 3x7y */
     {"xtx_remote_gram", (DL_FUNC) &xtx_remote_gram, 5},
     {"xtx_remote_xty", (DL_FUNC) &xtx_remote_xty, 6},

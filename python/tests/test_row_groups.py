@@ -83,8 +83,8 @@ def test_dense_and_edge_cases():
 
 
 def test_large_distinct():
-    # many distinct rows: the hash table grows
-    n = 50000
+    # many distinct rows: the hash table (128 slots at first) grows
+    n = 2000
     d = pd.DataFrame({"x": RNG.normal(size=n), "f": RNG.choice(list("abc"), n)})
     D = XtX.design_matrix("~ x + f", d)
     g = design_row_groups(D)

@@ -45,8 +45,11 @@ for (ids in list(c(1L, NA_integer_, 2L, 3L, 1L, NA_integer_), c(1, NaN, 2, 3, 1,
     expect_identical(group_lookup(10 * seq_len(4), matched), c(40, NA, 20, NA, 40, NA))
 }
 
-## Partial last block, different widths, nontrivial numeric matrix terms.
-n <- 17011L
+## Partial last block, different widths, nontrivial numeric matrix terms:
+## 2 blocks of 2048 rows and 627, on two threads (chunks of at least 64
+## rows; 8192 by default, XtX:::xtx_min_chunk_rows()).
+n <- 4723L
+old_chunk <- XtX:::xtx_min_chunk_rows(64)
 d <- data.frame(x = rnorm(n), y = rnorm(n))
 d$m <- I(matrix(rnorm(n * 8), n))
 A <- design_matrix(~ x * m, d)
@@ -57,6 +60,7 @@ expect_equal(crossprod(A, B), expected, tolerance = 1e-10)
 options(xtx.threads = 2L)
 expect_equal(crossprod(A, B), expected, tolerance = 1e-10)
 options(op)
+XtX:::xtx_min_chunk_rows(old_chunk)
 short <- seq_len(257L)
 expect_equal(crossprod(A[short, ], B[short, ]),
              crossprod(as.matrix(A)[short, ], as.matrix(B)[short, ]), tolerance = 1e-10)

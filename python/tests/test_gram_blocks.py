@@ -141,12 +141,16 @@ def test_blocks_nonfinite(case):
 
 
 def test_threads_same_values():
+    # chunks of at least 64 rows (8192 by default); the structured kernels' blocks of 2048 rows: 4 blocks
+    from XtX import _core
+
     rng = np.random.default_rng(3)
-    m = 40000
+    m = 6500
     d = pd.DataFrame({"x": rng.normal(size=m), "f": rng.integers(0, 300, m).astype(str)})
     D = XtX.design_matrix("~ x + f", d)
     K = np.array([0, 1, 50, 1])
     old = XtX.threads()
+    old_chunk = _core.min_chunk_rows(64)
     try:
         XtX.threads(1)
         a, b = _gram_sel(D, K), D.crossprod(by=d.f)
@@ -155,6 +159,7 @@ def test_threads_same_values():
         near(D.crossprod(by=d.f), b, 1e-12)
     finally:
         XtX.threads(old)
+        _core.min_chunk_rows(old_chunk)
 
 
 # ---------------------------------------------------------------------------

@@ -552,8 +552,8 @@ def test_to_sparse_no_dense_intermediate():
     import tracemalloc
 
     rng = np.random.default_rng(2)
-    n, L = 20000, 500
-    d = pd.DataFrame({"x": rng.normal(size=n), "f": pd.Categorical(rng.integers(0, L, n))})
+    n, L = 4000, 500
+    d = pd.DataFrame({"x": rng.normal(size=n), "f": pd.Categorical(rng.integers(0, L, n), categories=range(L))})
     D = XtX.design_matrix("~ f:x", d)
     assert D.p == L + 1
     tracemalloc.start()
@@ -561,7 +561,7 @@ def test_to_sparse_no_dense_intermediate():
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert S.nnz == 2 * n
-    assert peak < n * D.p * 8 / 20  # the dense matrix would be 80 MB
+    assert peak < n * D.p * 8 / 20  # the dense matrix would be 16 MB
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/clear_refs"), reason="needs Linux's peak RSS reset")
@@ -592,13 +592,17 @@ print(status("VmHWM") - base)
 def test_to_sparse_from_row_entries_any_threads():
     # built from the rows' entries in row chunks (xtx#8mj9): the dense matrix's CSC form, bit for bit,
     # for any number of threads, with nan, inf, -0, missing levels and dense contrasts
+    from XtX import _core
+
     rng = np.random.default_rng(8)
-    n = 30000  # row chunks of at least 8192 rows: up to 3
+    n = 400  # row chunks of at least 64 rows (8192 by default): up to 3
     d = pd.DataFrame({"x": rng.normal(size=n), "z": rng.uniform(size=n),
-                      "g": pd.Categorical(rng.choice(list("abcd"), n)), "f": pd.Categorical(rng.integers(0, 200, n))})
-    d.loc[[3, 100, 20000], "x"] = [np.nan, np.inf, -0.0]
-    d.loc[[5, 29999], "z"] = [0.0, -np.inf]
+                      "g": pd.Categorical(rng.choice(list("abcd"), n)),
+                      "f": pd.Categorical(rng.integers(0, 60, n), categories=range(62))})
+    d.loc[[3, 100, 350], "x"] = [np.nan, np.inf, -0.0]
+    d.loc[[5, 399], "z"] = [0.0, -np.inf]
     old = XtX.threads()
+    old_chunk = _core.min_chunk_rows(64)
     try:
         for fo in ("~ 0 + f", "~ f:x + g", "~ C(g, contr.poly) * x + f", "~ poly(z, 2):g + x:z"):
             D = XtX.design_matrix(fo, d)
@@ -613,35 +617,43 @@ def test_to_sparse_from_row_entries_any_threads():
                     assert same_sparse(D[::3].to_sparse(), X[::3]), (fo, T)
     finally:
         XtX.threads(old)
+        _core.min_chunk_rows(old_chunk)
 
 
 def test_to_sparse_is_linear_in_entries():
-    # O(n + nnz + p), not O(n p) (xtx#8mj9): 200k rows of a 20k-level factor took 9.7 s, filling every column
+    # O(n + nnz + p), not O(n p) (xtx#8mj9): 200k rows of a 20k-level factor took 9.7 s, filling every column.
+    # On 4000 rows, 5000 levels instead of 20 cost about as much; filling every column, some 100 times more.
     import time
 
     rng = np.random.default_rng(9)
-    n = 200_000
-    D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(rng.integers(0, 20_000, n))}))
-    assert D.p > 19_000
     old = XtX.threads()
+
+    def secs(L):
+        D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(rng.integers(0, L, 4000),
+                                                                            categories=range(L))}))
+        best = np.inf
+        for _ in range(5):
+            t0 = time.perf_counter()
+            for _ in range(20):
+                S = D.to_sparse()
+            best = min(best, time.perf_counter() - t0)
+        return best, S
+
     try:
         XtX.threads(1)
-        best = np.inf
-        for _ in range(3):
-            t0 = time.perf_counter()
-            S = D.to_sparse()
-            best = min(best, time.perf_counter() - t0)
+        few, _ = secs(20)
+        many, S = secs(5000)
     finally:
         XtX.threads(old)
-    assert S.shape == (n, D.p) and S.nnz == n and np.all(S.data == 1.0)
-    assert best < 1.0, best
+    assert S.shape == (4000, 5000) and S.nnz == 4000 and np.all(S.data == 1.0)
+    assert many < 10 * max(few, 0.005), (many, few)
 
 
 def test_many_level_factor_builds_one_contrast_table():
     # the contrast table of a factor (levels x columns, dense) is built in place: no second copy (xtx#ngmt)
     import tracemalloc
 
-    L = 2000
+    L = 1000
     d = pd.DataFrame({"x": np.arange(2.0 * L), "g": (np.arange(2 * L) % L).astype(str)})
     tracemalloc.start()
     D = XtX.design_matrix("x + g", d)

@@ -57,7 +57,7 @@ options(op)
 
 # Preserve first-occurrence ids as the hash table grows and rehashes.
 set.seed(537)
-keys <- sample.int(3000L, 20000L, replace = TRUE)
+keys <- sample.int(300L, 2000L, replace = TRUE)  # (the table starts with 128 slots)
 g <- design_row_groups(design_matrix(~ x, data.frame(x = as.double(keys))))
 u <- unique(keys)
 expect_identical(g$map, match(keys, u))
@@ -72,7 +72,7 @@ row_groups_ratio <- function(x, ratio) {
     do.call(.Call, c(list(XtX:::C_xtx_row_groups), XtX:::jac_args(J), list(NULL, ratio)))
 }
 set.seed(42)
-n <- 20000
+n <- 5000  # (the bucket count needs 4096 rows at least)
 expect_null(row_groups_ratio(rnorm(n), 0.5))
 expect_null(row_groups_ratio(rep(rnorm(n / 2 + 1), length.out = n), 0.5))
 for (k in c(n / 2, n / 2 - 1, 700, 3)) {

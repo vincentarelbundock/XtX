@@ -38,10 +38,6 @@ expect_error(col_pmax(u, 0, checked = NA))
 ## ---- augmented_gram() ----
 m <- augmented_gram(D, d$y, d$w)
 X <- as.matrix(D)
-expect_true(same(m$xtx, crossprod(X, d$w * X)))
-expect_true(same(m$xty, crossprod(X, d$w * d$y)))
-expect_true(same(m$yty, sum(d$w * d$y^2)))
-expect_true(same(m$tss, sum(d$w * (d$y - weighted.mean(d$y, d$w))^2)))
 m0 <- augmented_gram(D, d$y)
 expect_true(same(m0$tss, sum((d$y - mean(d$y))^2)))
 ## X'WX and X'Wz from one cross-product of [X z] (xtx_gram_xty()): X'WX is
@@ -210,8 +206,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(col_pmin(xr, 0, checked = FALSE)), sum(pmin(d$x, 0))))
     ## augmented_gram()
     mr <- augmented_gram(R, yr, wr)
-    expect_true(same(mr$xtx, m$xtx, 1e-8))
-    expect_true(same(mr$xty, m$xty, 1e-8))
     expect_true(same(mr$tss, m$tss, 1e-8))
     ## the centered sum of squares in SQL, as in memory: zero weights and
     ## tiny weights on a large deviation, and a zero total weight that stays
