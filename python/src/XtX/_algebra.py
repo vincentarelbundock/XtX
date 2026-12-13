@@ -842,7 +842,7 @@ class DesignColumns(_Algebra):
 
     def _bad(self, quad: bool = False) -> np.ndarray:
         """The rows where a column of the parent that is not selected is not finite (their products are
-        computed from their dense rows); for the quadratic diagonal (``quad``), every row of the parent that
+        computed from their dense rows); for the bilinear diagonal (``quad``), every row of the parent that
         is not finite, as the zeros padding V meet its non-finite entries in either kind of column. Found
         once, unless the parent reads storage the caller can change."""
         if self._bad_rows[quad] is not None:

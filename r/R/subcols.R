@@ -65,7 +65,7 @@ xtx_sub_pad <- function(x, B) {
 }
 
 ## In memory: the rows where a column of the parent that is not selected is
-## not finite (see the top of the file); for the quadratic diagonal
+## not finite (see the top of the file); for the bilinear diagonal
 ## (`quad`), every row of the parent that is not finite, as the zeros
 ## padding V meet its non-finite entries in either kind of column. Found
 ## once, kept with the subset.
