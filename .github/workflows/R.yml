@@ -97,7 +97,11 @@ jobs:
           if (grepl("openblas", blas, ignore.case = TRUE) != ("${{ matrix.blas }}" == "openblas"))
             stop("R does not use the ${{ matrix.blas }} BLAS")
       - name: Build the tarball
-        run: R CMD build --no-manual r
+        run: |
+          # the compiler's default target (FMA or not: the kernels are built
+          # with -ffp-contract=off where the compiler has it)
+          gcc -Q --help=target | grep -E -- '-march=|-mfma ' || true
+          R CMD build --no-manual r
       - name: Install from the tarball
         env:
           XTX_OPENMP: ${{ matrix.openmp }}
