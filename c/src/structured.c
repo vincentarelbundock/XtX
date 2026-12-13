@@ -1795,7 +1795,7 @@ void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, cons
    components with one column, also in that order. */
 #define FILL_MAPCOL 128
 static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0, int nb,
-			     double *col)
+			     double *col, const double *const *pre)
 {
     int nc = T->nf + T->nn;
     if (nc == 0) {
@@ -1817,6 +1817,7 @@ static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0
     for (int f = 0; f < T->nf; f++) {
 	fcol[f] = T->cm[f] ? T->cm[f] + (xtx_len) T->nrc[f] * fk[f] : NULL;
 	fmap[f] = T->cmap[f];
+	if (!fcol[f] && pre && pre[f]) fcol[f] = pre[f];
 	if (!fcol[f] && T->nrc[f] <= FILL_MAPCOL && T->nrc[f] <= nb) {
 	    /* few levels: the map's column k, written out */
 	    for (int a = 0; a < T->nrc[f]; a++) mcol[f][a] = zero_one[fmap[f][a] == fk[f]];
@@ -1878,7 +1879,7 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 	    const int *m = cmap[t];
 	    for (int k = 0; k < T->kc; k++)
 		for (int u = 0; u < T->ns; u++)
-		    fill_term_column(T, n, k, u, i0, nb, X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0);
+		    fill_term_column(T, n, k, u, i0, nb, X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0, NULL);
 	}
     }
 }
@@ -1916,10 +1917,26 @@ void xtx_core_fill_column(const sctx *S, const int *idx, int j, double *dst)
     size_t q = 3 * (size_t) j;
     const sterm *T = &S->t[idx[q]];
     int u = idx[q + 1], k = idx[q + 2];
+    /* the column of each index map with more levels than the fill writes
+       out itself, when it has at most as many levels as rows */
+    void *mark = xtx_mark();
+    const double *pre[SMAXC];
+    static const double zero_one[2] = {0.0, 1.0};
+    int rem = k;
+    for (int f = 0; f < T->nf; f++) {
+	int fk = rem % T->fnc[f];
+	rem /= T->fnc[f];
+	pre[f] = NULL;
+	if (T->cm[f] || T->nrc[f] > S->n) continue;
+	double *c = (double *) xtx_alloc(T->nrc[f] > 0 ? (size_t) T->nrc[f] : 1, sizeof(double));
+	for (int a = 0; a < T->nrc[f]; a++) c[a] = zero_one[T->cmap[f][a] == fk];
+	pre[f] = c;
+    }
     for (xtx_len i0 = 0; i0 < S->n; i0 += BLOCK) {
 	int nb = (int) (S->n - i0 < BLOCK ? S->n - i0 : BLOCK);
-	fill_term_column(T, S->n, k, u, i0, nb, dst + i0);
+	fill_term_column(T, S->n, k, u, i0, nb, dst + i0, pre);
     }
+    xtx_release(mark);
 }
 
 /* The response moments of a response in one or two passes over the rows

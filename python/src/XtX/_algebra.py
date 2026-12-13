@@ -161,8 +161,13 @@ def _comp_bound(c: tuple) -> float:
         lo, hi = float(x.min()), float(x.max())  # (NaN if one is)
         return max(1.0, -lo, hi) if np.isfinite(lo) and np.isfinite(hi) else np.inf
     # ("f", var, codes, logical, contrast): level = code - 1 + logical, in 0 .. rows of the contrast - 1
-    codes, cm = np.asarray(c[2]), np.asarray(c[4], dtype=np.float64)
-    lo = 0 if c[3] else 1
+    codes, lo = np.asarray(c[2]), 0 if c[3] else 1
+    if isinstance(c[4], tuple):  # (index map, columns): entries 0 and 1 (xtx#1qr7)
+        rows = len(c[4][0])
+        if codes.size and (int(codes.min()) < lo or int(codes.max()) >= lo + rows):
+            return np.inf
+        return 1.0
+    cm = np.asarray(c[4], dtype=np.float64)
     if not _core.all_finite(np.ravel(cm)) or codes.size and (int(codes.min()) < lo
                                                             or int(codes.max()) >= lo + cm.shape[0]):
         return np.inf
@@ -174,8 +179,13 @@ def _same_comp(cu: tuple, cv: tuple) -> bool:
         return False
     if cu[0] == "n":
         return _same_values(np.asarray(cu[2], dtype=np.float64), np.asarray(cv[2], dtype=np.float64))
-    return (cu[3] == cv[3] and _same_values(np.asarray(cu[2]), np.asarray(cv[2]))
-            and _same_values(np.asarray(cu[4], dtype=np.float64), np.asarray(cv[4], dtype=np.float64)))
+    if isinstance(cu[4], tuple) or isinstance(cv[4], tuple):  # index maps (xtx#1qr7)
+        if not (isinstance(cu[4], tuple) and isinstance(cv[4], tuple) and cu[4][1] == cv[4][1]
+                and _same_values(np.asarray(cu[4][0]), np.asarray(cv[4][0]))):
+            return False
+    elif not _same_values(np.asarray(cu[4], dtype=np.float64), np.asarray(cv[4], dtype=np.float64)):
+        return False
+    return cu[3] == cv[3] and _same_values(np.asarray(cu[2]), np.asarray(cv[2]))
 
 
 def _same_terms(parts) -> tuple:
