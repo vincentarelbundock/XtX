@@ -22,8 +22,8 @@ hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees 
 install: sync ## Install the R package
 	R CMD INSTALL r
 
-test: install ## Run the R tests (tinytest)
-	cd r && Rscript -e 'tinytest::test_package("XtX", at_home = TRUE)'
+test: install ## Run the R tests (tinytest), in parallel workers (XTX_TESTS=full for the full tier)
+	Rscript tools/test-r.R
 
 # The Python package, in a virtual environment of its own (python/.venv,
 # made with uv): editable, so that python/src is what runs. The site's
@@ -32,11 +32,11 @@ PYTHON ?= python/.venv/bin/python
 
 py-install: sync ## Install the Python package (editable) into python/.venv
 	test -x $(PYTHON) || uv venv python/.venv
-	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest polars pyarrow "duckdb>=2"
+	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest pytest-xdist polars pyarrow "duckdb>=2"
 	uv pip install --python $(PYTHON) --no-build-isolation -e python
 
-py-test: sync-check ## Run the Python tests (after checking the copies of the C core)
-	$(PYTHON) -m pytest python/tests
+py-test: sync-check ## Run the Python tests in parallel workers (after checking the copies of the C core)
+	$(PYTHON) -m pytest -n auto python/tests
 
 # The website covers XtX only. The xtx.fit pages (website/fit,
 # website/reference-fit, website/recipes/bootstrap.typ) stay in the sources

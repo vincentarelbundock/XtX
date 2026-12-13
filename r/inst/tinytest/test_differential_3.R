@@ -1,0 +1,3 @@
+## a quarter of the differential tests (differential.R): seeds 3, 7, ...
+shard <- 3L
+source("differential.R", local = TRUE)

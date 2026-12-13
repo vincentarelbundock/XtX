@@ -23,15 +23,15 @@ A host (R: `r/src/host.c`, `r/src/structured.c`, `r/src/kernels.c`; Python: `pyt
 
 ```bash
 make py-install   # editable install in python/.venv (needs uv)
-make py-test      # pytest python/tests
+make py-test      # pytest python/tests, in parallel workers (pytest-xdist)
 
-make test         # install the R package, run tinytest (the fast tier)
+make test         # install the R package, run tinytest in parallel workers (tools/test-r.R, the fast tier)
 XTX_TESTS=full make test   # the full tier (Parquet, parity loops, slow regressions)
 R_NOT_CRAN=true R CMD check r    # with the fast tier
 env -u R_NOT_CRAN -u NOT_CRAN -u XTX_TESTS R CMD check r   # as CRAN: only r/inst/tinytest/test_cran.R, on one thread
 ```
 
-On CRAN only `r/inst/tinytest/test_cran.R` runs: every exported function once, in memory, on one thread. Every other test file starts with `if (!at_home()) exit_file("at home only: not run on CRAN")`, and a new test file must start with it too. `r/tests/tinytest.R` runs the files at home when `R_NOT_CRAN` (or `NOT_CRAN`) is `true` or `XTX_TESTS` is set. tinytest's `run_test_dir()` and `run_test_file()` are at home by default; `test_package()` is not: call `tinytest::test_package("XtX", at_home = TRUE)`, as `make test` does.
+On CRAN only `r/inst/tinytest/test_cran.R` runs: every exported function once, in memory, on one thread. Every other test file starts with `if (!at_home()) exit_file("at home only: not run on CRAN")`, and a new test file must start with it too. `r/tests/tinytest.R` runs the files at home when `R_NOT_CRAN` (or `NOT_CRAN`) is `true` or `XTX_TESTS` is set. tinytest's `run_test_dir()` and `run_test_file()` are at home by default; `test_package()` is not: call `tinytest::test_package("XtX", at_home = TRUE)`. `make test` runs `tools/test-r.R`, which runs the files at home in load-balanced worker processes (tinytest's own `ncpu` gives each worker a fixed block of files); the differential tests are four files, `test_differential_1.R` to `_4.R`, each a quarter of the seeds of `differential.R`.
 
 The R and Python suites share golden fixtures, `r/inst/golden`: data and expected results that both packages recompute at one thread and compare bit for bit, except the quantities that go through BLAS, which are held to a documented error bound (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Regenerate them only when the cases change, or on purpose when R's results change, with `Rscript inst/golden/make.R` from `r/` (XtX installed), then run both suites. The diff of `results.txt` is the review. See `r/inst/golden/README.md`.
 

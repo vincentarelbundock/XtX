@@ -131,8 +131,4 @@ jobs:
             ldd "$so" | grep -q gomp
           fi
       - name: tinytest (${{ matrix.tests }} tier)
-        shell: Rscript {0}
-        run: |
-          r <- tinytest::test_package("XtX", at_home = TRUE, ncpu = 2L)
-          print(summary(r))
-          if (!isTRUE(all(as.data.frame(r)$result))) quit(status = 1)
+        run: Rscript tools/test-r.R 4
