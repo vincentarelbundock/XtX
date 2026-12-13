@@ -781,10 +781,11 @@ void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, 
     scratch *SA = alloc_scratch(nthreads, pa, A->nd);
     scratch *SB = alloc_scratch(nthreads, pb, B->nd);
 
+    xtx_len i;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len i = 0; i < n; i++) {
+    for (i = 0; i < n; i++) {
 	int t = thread_id();
 	scratch *Sa = &SA[t], *Sb = &SB[t];
 	xtx_len ri = row_at(rows, i);
@@ -966,10 +967,11 @@ void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const do
 	return;
     }
     double **acc = xtx_chunk_acc(o, T, p);
+    int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-    for (int t = 0; t < T; t++) {
+    for (t = 0; t < T; t++) {
 	if (t > 0) xtx_zero(acc[t], p);
 	jac_gram_diag_rows(J, rows, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
 			   &S[t], acc[t]);
@@ -1230,10 +1232,11 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 	selgram_rows(&P, 0, n, SA, SB, pos, val, pos + kk, val + kk, o);
     } else {
 	double **acc = xtx_chunk_acc(o, T, len);
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(acc[t], len);
 	    xtx_len b = 2 * kk * t;
 	    selgram_rows(&P, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
