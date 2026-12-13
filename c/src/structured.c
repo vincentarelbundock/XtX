@@ -428,6 +428,12 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
     return range_scan(v, len, mn, mx);
 }
 
+int xtx_core_safe_product(const double *v, xtx_len len)
+{
+    double mn, mx;
+    return range_scan(v, len, &mn, &mx) && mn >= 1e-100 && mx <= 1e100;
+}
+
 /* Scales can be folded into products with the same bounds as a numeric factor. */
 int xtx_core_safe_scale(const double *v, xtx_len len)
 {

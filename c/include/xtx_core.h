@@ -270,6 +270,8 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans);
    without a non-zero value; *mx: 0 for all zeros); 0 when a value is not
    finite (*mn and *mx are then undefined). */
 int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx);
+/* Products of up to three bounded operands remain within 1e+-300. */
+int xtx_core_safe_product(const double *v, xtx_len len);
 int xtx_core_safe_scale(const double *v, xtx_len len);
 /* Are all values finite? */
 int xtx_core_all_finite(const double *v, xtx_len n);
