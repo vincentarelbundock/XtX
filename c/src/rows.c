@@ -1177,6 +1177,25 @@ typedef struct {
     int *start, *pos;
 } colsel;
 
+/* Reduce rows in input order, then columns. In particular, never flatten
+   a repeated-column quadratic form into one sequence of additions. */
+void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
+                  double *tmp, double *out)
+{
+    if (tmp && k != m) xtx_error("non-square quadratic form");
+    for (int i = 0; i < k; i++)
+        if (cols[i] < 0 || cols[i] >= p) xtx_error("column index out of range");
+    xtx_zero(out, (xtx_len) p * (tmp ? p : m));
+    for (int j = 0; j < m; j++) {
+        double *dst = out + (xtx_len) p * (tmp ? cols[j] : j);
+        double *v = tmp ? tmp : dst;
+        if (tmp) xtx_zero(tmp, p);
+        for (int i = 0; i < k; i++) v[cols[i]] += b[(xtx_len) j * k + i];
+        if (tmp)
+            for (int i = 0; i < p; i++) dst[i] += tmp[i];
+    }
+}
+
 static colsel make_colsel(int p, const int *cols, int nc)
 {
     colsel S;
@@ -1209,6 +1228,46 @@ static int select_entries(const colsel *C, const int *cols, const double *vals, 
 	}
     }
     return k;
+}
+
+void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
+                       const double *V, const double *outer, int nthreads, double *out)
+{
+    if (!k) { xtx_zero(out, J->n); return; }
+    colsel C = make_colsel(J->p, cols, k);
+    double vmax = abs_max(V, (xtx_len) k * k);
+    int T = xtx_worker_count(nthreads, J->n);
+    scratch *S = alloc_scratch(T, J->p, J->nd);
+    int *pos = (int *) xtx_alloc((size_t) T * k, sizeof(int));
+    double *val = (double *) xtx_alloc((size_t) T * k, sizeof(double));
+    xtx_len i;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
+#endif
+    for (i = 0; i < J->n; i++) {
+        int t = thread_id();
+        scratch *s = S + t;
+        int *c = pos + (xtx_len) t * k;
+        double *x = val + (xtx_len) t * k;
+        int m = jac_entries(J, i, 0, s);
+        int a = select_entries(&C, s->cols, s->vals, m, c, x);
+        /* Only selected entries can induce 0 * Inf or overflow. */
+        if (outer)
+            for (int j = 0; j < a; j++) x[j] *= outer[i];
+        if (!(abs_sum(x, a) * vmax < SAFE_BOUND) || (outer && !isfinite(outer[i]))) {
+            m = jac_entries(J, i, 1, s);
+            /* Restore request order, including interleaved repeats. A
+               different order can overflow before a cancellation. */
+            for (int u = 0; u < m; u++) {
+                int h = s->cols[u];
+                double z = outer ? s->vals[u] * outer[i] : s->vals[u];
+                for (int j = C.start[h]; j < C.start[h + 1]; j++) x[C.pos[j]] = z;
+            }
+            for (int j = 0; j < k; j++) c[j] = j;
+            a = k;
+        }
+        out[i] = bilinear_row(c, x, a, c, x, a, V, k);
+    }
 }
 
 typedef struct {

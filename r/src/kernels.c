@@ -392,6 +392,42 @@ SEXP xtx_gram_partition(SEXP p, SEXP na, SEXP nb, SEXP codes, SEXP G_, SEXP W)
     return out;
 }
 
+static int *selected_cols(SEXP cols)
+{
+    int k = LENGTH(cols);
+    const int *src = INTEGER_RO(cols);
+    int *c = (int *) R_alloc(k ? k : 1, sizeof(int));
+    for (int j = 0; j < k; j++) {
+        if (src[j] <= 0) error("column index out of range");
+        c[j] = src[j] - 1;
+    }
+    return c;
+}
+
+SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
+{
+    int p = asInteger(p_), square = asLogical(square_);
+    if (p < 0 || !isMatrix(B) || nrows(B) != LENGTH(cols)) error("non-conformable arguments");
+    SEXP out = PROTECT(allocMatrix(REALSXP, p, square ? p : ncols(B)));
+    double *tmp = square ? (double *) R_alloc(p ? p : 1, sizeof(double)) : NULL;
+    xtx_collapse(p, selected_cols(cols), nrows(B), REAL_RO(B), ncols(B), tmp, REAL(out));
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP xtx_jac_quad_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
+                      SEXP cols, SEXP V, SEXP nthreads_)
+{
+    int k = LENGTH(cols);
+    if (!isMatrix(V) || nrows(V) != k || ncols(V) != k) error("non-conformable arguments");
+    rjac A;
+    build_jac(&A, a1, av1, as1, a2, av2, as2);
+    SEXP out = PROTECT(allocVector(REALSXP, A.J.n));
+    xtx_rows_quad_sel(&A.J, selected_cols(cols), k, REAL_RO(V), NULL, asInteger(nthreads_), REAL(out));
+    UNPROTECT(1 + A.nprot);
+    return out;
+}
+
 /* A[, ca]' diag(w) B[, cb], per group with grp (see xtx_rows_gram_sel()):
    ca, cb 1-based columns (NULL: all); B missing: B = A (symmetric when cb
    is NULL too).  w, grp: NULL or one value per computed row.  Returns an
@@ -418,15 +454,8 @@ SEXP xtx_jac_gram_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     int pb = same ? A.J.p : B.J.p;
     int na = isNull(ca_) ? A.J.p : LENGTH(ca_);
     int nb = isNull(cb_) ? (same ? na : pb) : LENGTH(cb_);
-    int *ca = NULL, *cb = NULL;
-    if (!isNull(ca_)) {
-	ca = (int *) R_alloc(na > 0 ? na : 1, sizeof(int));
-	for (int k = 0; k < na; k++) ca[k] = INTEGER_RO(ca_)[k] - 1;
-    }
-    if (!isNull(cb_)) {
-	cb = (int *) R_alloc(nb > 0 ? nb : 1, sizeof(int));
-	for (int k = 0; k < nb; k++) cb[k] = INTEGER_RO(cb_)[k] - 1;
-    }
+    int *ca = isNull(ca_) ? NULL : selected_cols(ca_);
+    int *cb = isNull(cb_) ? NULL : selected_cols(cb_);
     SEXP out;
     if (grp) {
 	SEXP dim = PROTECT(allocVector(INTSXP, 3));

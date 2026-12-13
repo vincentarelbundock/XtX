@@ -8,14 +8,14 @@
 ##   statistics within groups, augmented_gram()) are those of the parent at
 ##   the selected columns: each entry depends on its own columns only, so
 ##   they are exact;
-## * products that mix the columns of a row (%*%, rowSums(), rowMeans(),
-##   quadratic_diagonal()) take coefficients that are zero for the other
+## * quadratic_diagonal() lists the selected row entries only, and can
+##   aggregate repeated rows and columns of V before the product;
+## * %*%, rowSums() and rowMeans() take coefficients that are zero for the other
 ##   columns. In memory, a row where another column is not finite would get
 ##   0 * Inf = NaN where the dense X[, j] has none: those rows (rows that are
 ##   not finite in the parent, then checked on its dense rows) are computed
-##   from their dense rows, found once and kept (for quadratic_diagonal(),
-##   every row that is not finite: V padded with zeros meets an Inf of a
-##   selected column too), a block at a time. With a repeated column, the
+##   from their dense rows, found once and kept, a block at a time.
+##   With a repeated column, the
 ##   coefficients summed over it could overflow or lose a NaN unless they
 ##   and the parent are within range: otherwise every row is computed from
 ##   its dense row (xtx_sub_dense_only()). Remotely, the product skips
@@ -57,21 +57,11 @@ xtx_sub_pad <- function(x, B) {
     cols <- xtx_sub_cols(x)
     Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
     if (nrow(Bm) != length(cols)) stop("non-conformable arguments", call. = FALSE)
-    out <- matrix(0, ncol(xtx_sub_of(x)), ncol(Bm), dimnames = list(NULL, colnames(Bm)))
-    u <- sort(unique(cols))
-    out[u, ] <- rowsum(Bm, cols, reorder = TRUE)
+    if (!is.numeric(Bm)) stop("non-numeric coefficients", call. = FALSE)
+    storage.mode(Bm) <- "double"
+    out <- .Call(C_xtx_sub_collapse, ncol(xtx_sub_of(x)), cols, Bm, FALSE)
+    colnames(out) <- colnames(Bm)
     if (is.matrix(B)) out else out[, 1L]
-}
-
-## The same for a square matrix V (rows and columns of the selected columns).
-xtx_sub_pad2 <- function(x, V) {
-    cols <- xtx_sub_cols(x)
-    P <- ncol(xtx_sub_of(x))
-    u <- sort(unique(cols))
-    A <- rowsum(V, cols, reorder = TRUE)
-    out <- matrix(0, P, P)
-    out[u, u] <- t(rowsum(t(A), cols, reorder = TRUE))
-    out
 }
 
 ## In memory: the rows where a column of the parent that is not selected is
@@ -168,18 +158,27 @@ xtx_sub_mult <- function(x, B) {
     out
 }
 
-## quadratic_diagonal() of a subset in memory (as xtx_sub_mult()).
+## Use only the selected entries. Sum repeats first when safe, keeping
+## arbitrary scales and non-finite values on the unaggregated path.
 xtx_sub_quad <- function(x, V) {
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
-    if (xtx_sub_dense_only(x, V, quad = TRUE)) {
-        q <- numeric(nrow(P))
-        rows <- seq_len(nrow(P))
-    } else {
-        q <- quadratic_diagonal(P, xtx_sub_pad2(x, V))
-        rows <- xtx_sub_bad(x, quad = TRUE)
+    storage.mode(V) <- "double"
+    remote <- xtx_is_remote(P)
+    if (anyDuplicated(cols) && (remote || !xtx_sub_dense_only(x, V, quad = TRUE))) {
+        u <- sort(unique(cols))
+        V <- .Call(C_xtx_sub_collapse, length(u), match(cols, u), V, TRUE)
+        cols <- u
     }
-    xtx_sub_blocks(x, rows, function(r, Xc, pos) {
+    if (remote) return(xtx_column_label(xtx_remote_quad(xtx_sub(P, cols), V), ".quad"))
+    if (!length(cols)) return(numeric(nrow(P)))
+    J <- as_jac(P)
+    if (jac_kernel_ok(J)) {
+        return(do.call(.Call, c(list(C_xtx_jac_quad_sel), jac_args(J),
+                                list(cols, V, design_threads()))))
+    }
+    q <- numeric(nrow(P))
+    xtx_sub_blocks(x, seq_len(nrow(P)), function(r, Xc, pos) {
         X <- Xc[, cols, drop = FALSE]
         q[r] <<- rowSums((X %*% V) * X)
     })

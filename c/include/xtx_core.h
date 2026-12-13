@@ -521,6 +521,14 @@ int xtx_gram_large_groups(xtx_len n, int G);
 int xtx_gram_candidate(xtx_len n, int p, int na, int nb, int G);
 int xtx_gram_counts(int n, const int *codes, int G, const double *w, int *cuts);
 void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int base);
+/* Aggregate a k x m coefficient matrix by destination rows (cols,
+   zero-based). For square forms, collapse both dimensions to p x p,
+   using p doubles of scratch. Matrices are column-major. */
+void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
+                  double *tmp, double *out);
+/* Diagonal of J[, cols] V J[, cols]' for k selected columns only. */
+void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
+                       const double *V, const double *outer, int nthreads, double *out);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'
    diag(w) B[, cb] (na x nb), from the row entries of the selected columns
    only (the dense block's NaN and Inf semantics; a column left out never

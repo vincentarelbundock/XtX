@@ -88,14 +88,10 @@ xtx_bilinear <- function(x, V, y) {
 ## summed over a repeated column.
 xtx_sub_pad_side <- function(x, V, cols = FALSE) {
     if (cols) return(t(xtx_sub_pad_side(x, t(V))))
-    sc <- xtx_sub_cols(x)
-    out <- matrix(0, ncol(xtx_sub_of(x)), ncol(V))
-    out[sort(unique(sc)), ] <- rowsum(V, sc, reorder = TRUE)
-    out
+    unname(xtx_sub_pad(x, V))
 }
 
-## bilinear_diagonal() with a column subset on either side, in memory (as
-## xtx_sub_quad()): the parents' with V padded by zeros, the rows where a
+## bilinear_diagonal() with a column subset on either side, in memory: the parents' with V padded by zeros, the rows where a
 ## parent is not finite (its zeros would meet an Inf) from their dense
 ## rows; every row so, when summing the entries of V over a repeated
 ## column could overflow or lose a NaN.

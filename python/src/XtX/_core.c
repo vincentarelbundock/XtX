@@ -1325,21 +1325,99 @@ typedef struct {
     double *out;
 } gram_sel_job;
 
+/* Build the row representation within the current core allocation arena. */
+static void jspec_rows(jspec *A, Py_ssize_t n, xtx_jrows *J)
+{
+    xtx_rows *R = xtx_rows_new(&A->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+    xtx_rows *R2 = A->two ? xtx_rows_new(&A->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+    xtx_jrows_init(J, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, n,
+                   R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, n);
+}
+
+typedef struct {
+    jspec *design;
+    int p, k, m, square, threads;
+    Py_ssize_t n;
+    const int *cols;
+    const double *b, *outer;
+    double *out;
+} subset_job;
+
+static void do_subset(void *v)
+{
+    subset_job *a = v;
+    if (a->design) {
+        xtx_jrows J;
+        jspec_rows(a->design, a->n, &J);
+        xtx_rows_quad_sel(&J, a->cols, a->k, a->b, a->outer, a->threads, a->out);
+    } else {
+        double *tmp = a->square ? xtx_alloc(a->p ? a->p : 1, sizeof(double)) : NULL;
+        xtx_collapse(a->p, a->cols, a->k, a->b, a->m, tmp, a->out);
+    }
+}
+
+static PyObject *py_subset(PyObject *args, int quad)
+{
+    jspec J = {0};
+    subset_job job = {0};
+    PyObject *spec, *cols, *b, *out = NULL;
+    PyArrayObject *B = NULL, *c = NULL, *outer = NULL;
+    if (quad) {
+        PyObject *o;
+        if (!PyArg_ParseTuple(args, "nOOOi", &job.n, &spec, &b, &o, &job.threads)) return NULL;
+        if (o != Py_None) {
+            outer = as_array(o, NPY_FLOAT64, 0, 1);
+            if (!outer) return NULL;
+            if (PyArray_SIZE(outer) != job.n) {
+                PyErr_SetString(PyExc_ValueError, "one outer scale per row");
+                goto done;
+            }
+            job.outer = PyArray_DATA(outer);
+        }
+        if (jspec_build(&J, job.n, spec) < 0) goto done;
+        job.design = &J;
+        job.threads = threads_of(job.threads);
+        cols = J.cols ? (PyObject *) J.cols : Py_None;
+    } else {
+        if (!PyArg_ParseTuple(args, "iOOp", &job.p, &cols, &b, &job.square)) return NULL;
+    }
+    /* The two passes over the index map must see the same data. */
+    c = (PyArrayObject *) PyArray_FromAny(cols, PyArray_DescrFromType(NPY_INT32),
+                                          1, 1, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY, NULL);
+    if (!c) goto done;
+    B = as_array(b, NPY_FLOAT64, 1, 3);
+    if (!B) goto done;
+    if (job.p < 0 || PyArray_SIZE(c) > INT_MAX || PyArray_DIM(B, 1) > INT_MAX ||
+        PyArray_DIM(B, 0) != PyArray_SIZE(c) ||
+        ((quad || job.square) && PyArray_DIM(B, 1) != PyArray_SIZE(c))) {
+        PyErr_SetString(PyExc_ValueError, "inconsistent subset dimensions");
+        goto done;
+    }
+    job.k = (int) PyArray_SIZE(c);
+    job.m = (int) PyArray_DIM(B, 1);
+    job.cols = PyArray_DATA(c);
+    job.b = PyArray_DATA(B);
+    npy_intp dims[] = {quad ? job.n : job.p, job.square ? job.p : job.m};
+    out = PyArray_EMPTY(quad ? 1 : 2, dims, NPY_DOUBLE, 1);
+    if (!out) goto done;
+    job.out = PyArray_DATA((PyArrayObject *) out);
+    if (run_core(do_subset, &job) < 0) Py_CLEAR(out);
+done:
+    Py_XDECREF(c); Py_XDECREF(B); Py_XDECREF(outer);
+    jspec_free(&J);
+    return out;
+}
+
+static PyObject *py_quad_sel(PyObject *self, PyObject *args) { return py_subset(args, 1); }
+static PyObject *py_collapse(PyObject *self, PyObject *args) { return py_subset(args, 0); }
+
 static void do_gram_sel(void *v)
 {
     gram_sel_job *a = v;
     jspec *A = a->A, *B = a->B;
-    xtx_rows *R = xtx_rows_new(&A->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
-    xtx_rows *R2 = A->two ? xtx_rows_new(&A->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
     xtx_jrows JA, JB;
-    xtx_jrows_init(&JA, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, a->n,
-		   R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, a->n);
-    if (B) {
-	xtx_rows *Q = xtx_rows_new(&B->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
-	xtx_rows *Q2 = B->two ? xtx_rows_new(&B->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
-	xtx_jrows_init(&JB, Q, B->s ? (const double *) PyArray_DATA(B->s) : NULL, a->n,
-		       Q2, B->s2 ? (const double *) PyArray_DATA(B->s2) : NULL, a->n);
-    }
+    jspec_rows(A, a->n, &JA);
+    if (B) jspec_rows(B, a->n, &JB);
     const int *cb = B ? (B->cols ? (const int *) PyArray_DATA(B->cols) : NULL) : a->cb;
     xtx_rows_gram_sel(&JA, A->cols ? (const int *) PyArray_DATA(A->cols) : NULL, a->na,
 		      B ? &JB : NULL, cb, a->nb,
@@ -3794,6 +3872,8 @@ static PyMethodDef methods[] = {
     {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Select a Gram kernel, or request the row cost."},
     {"large_groups", py_large_groups, METH_VARARGS, "Can a grouped Gram benefit from structured products?"},
     {"gram_partition", py_gram_partition, METH_VARARGS, "Stable row partition for a structured grouped Gram, or None."},
+    {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
+    {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     /* a2yq */

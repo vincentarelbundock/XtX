@@ -1201,7 +1201,13 @@ xtx_p_quad <- function(x, V) {
                               list(V, if (is.null(g)) NULL else g$first, design_threads())))
         return(if (is.null(g)) q else q[g$map])
     }
-    zero <- xtx_column(x, "CAST(0 AS DOUBLE)")
+    xtx_remote_quad(x, V)
+}
+
+## A column subset needs only its small eigendecomposition. xtx_p_mult()
+## lifts the resulting coefficients to the parent design.
+xtx_remote_quad <- function(x, V) {
+    zero <- xtx_column(xtx_unsub(x), "CAST(0 AS DOUBLE)")
     if (ncol(V) == 0L) return(zero)
     ## x'Vx = x'Sx with S = (V + V') / 2 the symmetric part of V. With S =
     ## sum_j l_j u_j u_j', it is sum_j l_j (x'u_j)^2: the squares of one
