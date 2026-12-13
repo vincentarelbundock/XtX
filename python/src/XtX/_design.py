@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import math
-import os
 from dataclasses import replace
 from typing import Any
 
@@ -12,42 +10,7 @@ import pandas as pd
 
 from . import _core, _ops, _rows
 from . import _formulaic as F
-
-_THREADS: list[int | float | None] = [None]
-
-
-def _max_threads() -> int:
-    m = _core.max_threads()
-    lim = os.environ.get("OMP_THREAD_LIMIT")
-    if lim and lim.isdigit() and int(lim) > 0:
-        m = min(m, int(lim))
-    return max(1, m)
-
-
-def _resolve_threads(n: float) -> int:
-    if not (isinstance(n, (int, float)) and not isinstance(n, bool)) or n < 0 or (n >= 1 and n != round(n)):
-        raise ValueError("`n` must be a number of threads (0 for all of them) or a fraction strictly between 0 and 1.")
-    m = _max_threads()
-    if n == 0:
-        return m
-    if n < 1:
-        return max(1, math.ceil(m * n))
-    return min(int(n), m)
-
-
-def threads(n: float | None = None) -> int:
-    """Get or set the number of threads of XtX's kernels.
-
-    With no argument, return the number of threads in use (by default half
-    of those available). With `n`, set it: a count, 0 for all the threads,
-    or a fraction strictly between 0 and 1 of them. Results are the same
-    for a given number of threads, whatever the machine.
-    """
-    if n is None:
-        cur = _THREADS[0]
-        return _resolve_threads(0.5 if cur is None else cur)
-    _THREADS[0] = _resolve_threads(n)
-    return _THREADS[0]
+from ._options import n_threads
 
 
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
@@ -93,7 +56,7 @@ def _dense_gram(X, w):
         return X.T @ X
     if _core.in_range(w, 1e-100, 1e100) and _core.in_range(X, 1e-200, 1e200):
         return X.T @ (X * w[:, None])
-    return _rows.dense_weighted_gram(X, w, threads())
+    return _rows.dense_weighted_gram(X, w, n_threads())
 
 
 
@@ -197,7 +160,7 @@ class Design:
         return self.n
 
     def _threads(self) -> int:
-        return threads()
+        return n_threads()
 
     def _core_terms(self) -> list:
         terms = self._cache.get("core_terms")
@@ -868,7 +831,7 @@ def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | Non
 
 def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
                   na_action: str = "drop", ensure_full_rank: bool = True,
-                  table: str | None = None, sql: str | None = None, compress: Any = "auto") -> Design:
+                  table: str | None = None, sql: str | None = None, compress: Any = None) -> Design:
     """Build a design matrix without forming it.
 
     Parameters
@@ -905,12 +868,14 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         a formula: ``"y ~ `my col`"``).
     compress
         For a remote design: whether its products are computed from the distinct rows of the design (cells of
-        the factors' levels and the values of the numeric variables) instead of the rows.  ``"auto"`` (the
-        default, R's ``xtx.remote_compress``) compresses ``crossprod()`` and ``D.T @ y`` when the design has at
-        least 8 numeric columns and an estimate says that there are few distinct rows (at most 1% of the
-        rows, and at most ``XtX._remote_compress.OPTIONS["max"]``, 1e6); column sums are not compressed.
+        the factors' levels and the values of the numeric variables) instead of the rows.  ``None`` (the
+        default) is the option ``remote_compress`` of :func:`options`, read when a product runs; another value
+        sets the mode of this design, whatever the option.  ``"auto"`` (the default of the option) compresses
+        ``crossprod()`` and ``D.T @ y`` when the design has at least 8 numeric columns and an estimate says
+        that there are few distinct rows (at most 1% of the rows, or the option ``remote_compress_ratio`` if
+        it is smaller, and at most the option ``remote_compress_max``); column sums are not compressed.
         ``True`` (``"always"``) compresses unless every row is distinct, ``False`` (``"never"``) never.  The
-        products are the same either way, up to rounding.  The mode is also the attribute ``D.compress``.
+        products are the same either way, up to rounding.  The argument is also the attribute ``D.compress``.
 
     Returns
     -------

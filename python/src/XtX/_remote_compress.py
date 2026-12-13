@@ -9,13 +9,14 @@ responses; the design of the cells is the core's (``cell_design``), and
 
 exactly, up to rounding.  The statements (the scan with its trial, the estimate) are the core's, as in R.
 
-The mode is an argument of :func:`XtX.design_matrix` (``compress``) and the attribute ``D.compress`` of the
-remote design: ``"auto"`` (the default; R's option ``xtx.remote_compress = "auto"``) compresses by the rule of the
-operation (see :func:`cap`) and gives up when the scan has more than ``min(n / 2, OPTIONS["max"])`` cells;
+The mode is the option ``remote_compress`` of :func:`XtX.options` (R's ``xtx.remote_compress``), read when an
+operation runs, unless the design has its own: the argument ``compress`` of :func:`XtX.design_matrix`, kept as
+the attribute ``D.compress`` (None: the option).  ``"auto"`` (the default) compresses by the rule of the
+operation (see :func:`cap`) and gives up when the scan has more than ``min(n / 2, remote_compress_max)`` cells;
 ``True`` or ``"always"`` always compresses (unless every row is distinct); ``False`` or ``"never"`` never does.
 A scan that gives up returns no cell: the cells are counted in the database (the core's trial), and the
-ordinary scan follows.  ``OPTIONS`` holds R's ``xtx.remote_compress_ratio`` (``"ratio"``, None: unset) and
-``xtx.remote_compress_max`` (``"max"``, 1e6).
+ordinary scan follows.  The options ``remote_compress_ratio`` (None: unset) and ``remote_compress_max`` (1e6)
+are R's ``xtx.remote_compress_ratio`` and ``xtx.remote_compress_max``.
 
 Kata 0hc1.
 """
@@ -27,10 +28,8 @@ from typing import Any
 
 import numpy as np
 
-from . import _core
+from . import _core, _options
 from . import _formulaic as F
-
-OPTIONS: dict[str, Any] = {"ratio": None, "max": 1e6}
 
 # R's rule of "auto" for each operation (xtx_compress_rule()): None, never; else (numeric, ratio).
 _RULES = {"colsums": None, "products": (8, 1e-2)}
@@ -39,17 +38,17 @@ _DOUBLE = ("FLOAT", "DOUBLE", "DECIMAL", "REAL", "BIGINT", "HUGEINT", "UINTEGER"
 
 
 def normalise(mode: Any) -> Any:
-    """The mode as "auto", True or False."""
-    if mode is True or mode is False or mode == "auto":
-        return mode
-    if mode == "always":
-        return True
-    if mode == "never":
-        return False
-    raise ValueError('`compress` must be "auto", True ("always") or False ("never").')
+    """The mode of a design (`compress`) as "auto", True or False; None (the option `remote_compress`) as it is."""
+    return None if mode is None else _options.compress_mode(mode, "compress")
 
 
-def attach(D: Any, table: str | None, compress: Any = "auto") -> None:
+def mode_of(D: Any) -> Any:
+    """The mode of the products of D: its own, else the option `remote_compress`."""
+    mode = normalise(getattr(D, "compress", None))
+    return _options.get("remote_compress") if mode is None else mode
+
+
+def attach(D: Any, table: str | None, compress: Any = None) -> None:
     """Set the mode and the table of a new remote design (for the estimate's sample)."""
     D.compress = normalise(compress)
     D._table = table
@@ -149,7 +148,7 @@ def _estimate(D: Any, keys: list[str], group: list[str]) -> tuple[float, float]:
 
 
 def _ok(e: tuple[float, float], ratio: float) -> bool:
-    return e[0] <= ratio * e[1] and e[0] <= OPTIONS["max"]
+    return e[0] <= ratio * e[1] and e[0] <= _options.get("remote_compress_max")
 
 
 def _worth(D: Any, keys: list[str], group: list[str], ratio: float) -> bool:
@@ -178,7 +177,7 @@ def _bounded(D: Any, group: list[str], ratio: float) -> bool:
 def cap(D: Any, op: str, group: list[str] | None = None) -> float | None:
     """The cap on the number of cells of compressed products of D, or None when they are not compressed (R:
     xtx_compress_cap()).  `op`: "products" (crossprod, X'y) or "colsums", for the rule of "auto"."""
-    mode = normalise(getattr(D, "compress", "auto"))
+    mode = mode_of(D)
     group = list(group or [])
     if mode is False or D.n < 2:
         return None
@@ -188,11 +187,12 @@ def cap(D: Any, op: str, group: list[str] | None = None) -> float | None:
     rule = _RULES[op]
     if rule is None or _numeric(D) < rule[0]:
         return None
-    ratio = rule[1] if OPTIONS["ratio"] is None else min(OPTIONS["ratio"], rule[1])
+    user = _options.get("remote_compress_ratio")
+    ratio = rule[1] if user is None else min(user, rule[1])
     keys = _keys(D)
     if (keys or group) and not _bounded(D, group, ratio) and not _worth(D, keys, group, ratio):
         return None
-    return min(n / 2, OPTIONS["max"])
+    return min(n / 2, _options.get("remote_compress_max"))
 
 
 def _limit(D: Any, cp: float) -> float:

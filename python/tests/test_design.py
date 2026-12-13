@@ -115,14 +115,14 @@ def test_products_match_dense(data, formula):
 def test_threads_give_identical_results(data):
     D = XtX.design_matrix("y ~ g * h * x + poly(z, 2)", data)
     V = np.eye(D.p)
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         a = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
-        XtX.threads(4)
+        XtX.options(threads=4)
         b = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
     for u, v in zip(a, b):
         assert same_bits(u, v)
 
@@ -601,7 +601,7 @@ def test_to_sparse_from_row_entries_any_threads():
                       "f": pd.Categorical(rng.integers(0, 60, n), categories=range(62))})
     d.loc[[3, 100, 350], "x"] = [np.nan, np.inf, -0.0]
     d.loc[[5, 399], "z"] = [0.0, -np.inf]
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
     try:
         for fo in ("~ 0 + f", "~ f:x + g", "~ C(g, contr.poly) * x + f", "~ poly(z, 2):g + x:z"):
@@ -610,13 +610,13 @@ def test_to_sparse_from_row_entries_any_threads():
             s = rng.normal(size=D.n)
             s[::7] = 0.0
             for T in (1, 2, 3):
-                XtX.threads(T)
+                XtX.options(threads=T)
                 assert same_sparse(D.to_sparse(), X), (fo, T)
                 with np.errstate(invalid="ignore"):
                     assert same_sparse((s * D).to_sparse(), np.asarray(s * D)), (fo, T)
                     assert same_sparse(D[::3].to_sparse(), X[::3]), (fo, T)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
         _core.min_chunk_rows(old_chunk)
 
 
@@ -626,7 +626,7 @@ def test_to_sparse_is_linear_in_entries():
     import time
 
     rng = np.random.default_rng(9)
-    old = XtX.threads()
+    old = XtX.options()["threads"]
 
     def secs(L):
         D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(rng.integers(0, L, 4000),
@@ -640,11 +640,11 @@ def test_to_sparse_is_linear_in_entries():
         return best, S
 
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         few, _ = secs(20)
         many, S = secs(5000)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
     assert S.shape == (4000, 5000) and S.nnz == 4000 and np.all(S.data == 1.0)
     assert many < 10 * max(few, 0.005), (many, few)
 
@@ -695,7 +695,7 @@ def test_errors(data):
     with pytest.raises(ValueError):
         XtX.quadratic_diagonal(D, np.eye(D.p + 1))
     with pytest.raises(ValueError):
-        XtX.threads(-1)
+        XtX.options(threads=-1)
 
 
 def test_core_errors_raise():

@@ -700,7 +700,7 @@ class RemoteDesign(_RemoteRows):
         out = RemoteDesign(self._con, src, self._types, self._structure, self._vars, filt, n, self._kw, self._log,
                            self._ids)
         # (the rowid sample of the estimate reads the table itself, without the nodes)
-        _remote_compress.attach(out, None if nodes else getattr(self, "_table", None), getattr(self, "compress", "auto"))
+        _remote_compress.attach(out, None if nodes else getattr(self, "_table", None), getattr(self, "compress", None))
         return out
 
     def __matmul__(self, B: Any):
@@ -884,7 +884,7 @@ def _filter(vars_: list[_Var], kw: list | None) -> str:
 
 def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | None = None, *,
                   na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False,
-                  compress: Any = "auto") -> RemoteDesign:
+                  compress: Any = None) -> RemoteDesign:
     """See :func:`XtX.design_matrix`."""
     if (table is None) == (sql is None):
         raise ValueError("Give the remote rows as exactly one of `table` (a table or view name) or `sql` (a SELECT query).")

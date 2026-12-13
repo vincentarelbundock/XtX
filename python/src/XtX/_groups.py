@@ -249,7 +249,8 @@ class GroupsT:
         return (self.groups.G, self.groups.n)
 
     def __matmul__(self, other: Any) -> Any:
-        from ._design import Design, _group_sums, threads
+        from ._design import Design, _group_sums
+        from ._options import n_threads
 
         g = self.groups
         if isinstance(other, Groups):
@@ -259,7 +260,7 @@ class GroupsT:
             import scipy.sparse
 
             (p, j, x), = _core.crosstabs(np.ascontiguousarray(codes), g.G, [np.ascontiguousarray(codes2)],
-                                         [other.G], None, threads())
+                                         [other.G], None, n_threads())
             return scipy.sparse.csr_matrix((x, j, p), shape=(g.G, other.G))
         codes = g._sum_codes()
         if isinstance(other, Design) or hasattr(other, "_group_sums"):
@@ -276,7 +277,7 @@ class GroupsT:
         y = np.asarray(other.to_numpy() if hasattr(other, "to_numpy") else other, dtype=np.float64)
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise ValueError(f"`g.T @ Y`: Y must have one row per row of the design ({g.n}).")
-        return _core.group_sum(np.ascontiguousarray(codes), g.G, np.asfortranarray(y), threads())
+        return _core.group_sum(np.ascontiguousarray(codes), g.G, np.asfortranarray(y), n_threads())
 
 
 def design_groups(D: Any, key: Any, levels: pd.DataFrame | None = None) -> Groups:
