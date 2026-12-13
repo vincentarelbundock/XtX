@@ -488,11 +488,16 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const xtx_jrows *B, const int *cb, int nb,
 		       const int *rows, xtx_len n, const double *w,
 		       const int *grp, int G, int nthreads, double *o);
-/* Compressed sparse columns of J (exact zeros dropped, NaN kept): the
-   count of entries per column (p + 1 doubles), then, with the column
-   pointers cp (p + 1) built from it, the row indices and values. */
-void xtx_rows_sparse_count(const xtx_jrows *J, double *cnt);
-void xtx_rows_sparse_fill(const xtx_jrows *J, const int *cp, int *ii, double *xx);
+/* Compressed sparse columns of J (exact zeros dropped, NaN kept), in
+   O(n + nnz + p), on up to nthreads threads (the same result for any
+   number): xtx_rows_sparse_count() fills the column pointers cp (p + 1;
+   cp[p] the number of entries) and returns the counts the fill needs
+   (xtx_alloc()); xtx_rows_sparse_fill() then writes the row indices (int32,
+   or int64 when `wide`; ii and xx hold cp[p] entries), increasing within
+   each column, and the values. */
+typedef struct xtx_sparse xtx_sparse;
+xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads, int64_t *cp);
+void xtx_rows_sparse_fill(xtx_sparse *P, const int64_t *cp, int wide, void *ii, double *xx);
 /* The dense matrix of J (n x p); returns 1 when it has a NaN. */
 int xtx_rows_dense(const xtx_jrows *J, int nthreads, double *o);
 /* Mean number of entries per row over the first k rows. */

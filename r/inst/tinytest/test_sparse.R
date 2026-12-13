@@ -61,6 +61,51 @@ J <- runif(nrow(tr)) * D
 expect_true(same_sparse(methods::as(J, "dgCMatrix"), dense_ref(J)))
 expect_false("xtx_sparse" %in% getNamespaceExports("XtX"))
 
+## built from the row entries in row chunks (xtx#8mj9): the dense matrix's
+## CSC form, bit for bit, for any number of threads, on plain designs (the
+## path that filled every column), subsets, scaled designs and Jacobians,
+## with NA, NaN, Inf, -0, missing levels, dense contrasts and a matrix column
+local({
+    set.seed(23)
+    n <- 30000 # row chunks of at least 8192 rows: up to 3
+    d <- data.frame(x = rnorm(n), z = runif(n), g = factor(sample(letters[1:4], n, TRUE)),
+                    f = factor(sample.int(200, n, TRUE)))
+    d$x[c(3, 100, 20000)] <- c(NA, Inf, -0)
+    d$z[c(5, n)] <- c(0, -Inf)
+    d$f[c(7, 9)] <- NA
+    d$M <- matrix(rnorm(2 * n), n)
+    d$M[1:3, 2] <- c(NaN, 0, -Inf)
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    for (fo in list(~ 0 + f, ~ f:x + g, ~ g * f, ~ I(z^2):g + x:z + M:g + f:z)) {
+        D <- design_matrix(fo, d, contrasts.arg = if ("g" %in% all.vars(fo)) list(g = "contr.sum"))
+        m <- nrow(D)
+        s <- runif(m)
+        s[seq(1, m, 7)] <- 0
+        E <- list(D, D[seq(1, m, 3), ], D[, rev(seq_len(ncol(D)))], s * D, s * D - D)
+        R <- lapply(E, dense_ref)
+        for (T in 1:3) {
+            options(xtx.threads = T)
+            for (k in seq_along(E))
+                expect_true(same_sparse(sparse_of(E[[k]]), R[[k]]), info = paste(deparse(fo), T, k))
+        }
+    }
+})
+
+## O(n + nnz + p), not O(n p) (xtx#8mj9): 200k rows of a 20k-level factor
+## took 3.5 s, filling every column
+local({
+    set.seed(24)
+    n <- 200000
+    D <- design_matrix(~ 0 + f, data.frame(f = factor(sample.int(20000, n, TRUE))))
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    S <- NULL
+    best <- min(vapply(1:3, function(k) system.time(S <<- sparse_of(D))[["elapsed"]], 0))
+    expect_true(Matrix::nnzero(S) == n && all(S@x == 1))
+    expect_true(best < 1, info = paste(best, "seconds"))
+})
+
 ## crossprod(W, D) with a sparse W (Matrix): t(W) %*% X without the dense
 ## design, rows of D feeding several results, as the dense product
 local({

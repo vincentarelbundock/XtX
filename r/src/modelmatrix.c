@@ -694,64 +694,6 @@ SEXP xtx_fill_columns(SEXP setup, SEXP vars, SEXP cols)
     return out;
 }
 
-/* Compressed sparse column form of the matrix of a plain design:
-   list(p, i, x), 0-based. Each column is filled as by xtx_fill_columns()
-   (the values of the dense matrix, bit for bit), then its exact zeros (+0
-   and -0) are dropped, as as(<matrix>, "CsparseMatrix") does; NA and NaN
-   are kept. One pass over the columns, with one dense column at a time;
-   the entries grow in buffers, copied once into the result. */
-SEXP xtx_sparse_columns(SEXP setup, SEXP vars)
-{
-    colfill F;
-    colfill_init(&F, setup, vars);
-    int n = F.n, p = LENGTH(VECTOR_ELT(setup, XTX_SETUP_XNAMES));
-    double *col = (double *) R_alloc(n > 0 ? n : 1, sizeof(double));
-    SEXP colp = PROTECT(allocVector(INTSXP, (R_xlen_t) p + 1));
-    int *cp = INTEGER(colp);
-    size_t cap = (size_t) n > 1024 ? (size_t) n : 1024, nnz = 0;
-    int *ii = (int *) malloc(cap * sizeof(int));
-    double *xx = (double *) malloc(cap * sizeof(double));
-    if (!ii || !xx) { free(ii); free(xx); error("cannot allocate the sparse matrix"); }
-    cp[0] = 0;
-    for (int j = 0; j < p; j++) {
-        colfill_column(&F, j, col);
-        if (nnz + (size_t) n > cap) {
-            while (nnz + (size_t) n > cap) cap *= 2;
-            int *ii2 = (int *) realloc(ii, cap * sizeof(int));
-            if (ii2) ii = ii2;
-            double *xx2 = ii2 ? (double *) realloc(xx, cap * sizeof(double)) : NULL;
-            if (!ii2 || !xx2) { free(ii); free(xx); error("cannot allocate the sparse matrix"); }
-            xx = xx2;
-        }
-        for (int r = 0; r < n; r++) {
-            double v = col[r];
-            if (v == 0.0) continue;
-            ii[nnz] = r;
-            xx[nnz] = v;
-            nnz++;
-        }
-        if (nnz > INT_MAX) {
-            free(ii); free(xx);
-            error("the sparse matrix would have more than %d non-zero entries", INT_MAX);
-        }
-        cp[j + 1] = (int) nnz;
-    }
-    SEXP ri = PROTECT(allocVector(INTSXP, (R_xlen_t) nnz));
-    SEXP rx = PROTECT(allocVector(REALSXP, (R_xlen_t) nnz));
-    if (nnz) {
-        memcpy(INTEGER(ri), ii, nnz * sizeof(int));
-        memcpy(REAL(rx), xx, nnz * sizeof(double));
-    }
-    free(ii);
-    free(xx);
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    SET_VECTOR_ELT(out, 0, colp);
-    SET_VECTOR_ELT(out, 1, ri);
-    SET_VECTOR_ELT(out, 2, rx);
-    UNPROTECT(4);
-    return out;
-}
-
 /* Plain-C view of the variables, built on the main thread so the threaded
    fill never calls the R API (REAL()/INTEGER() can allocate for ALTREP). */
 typedef struct {
