@@ -1,4 +1,4 @@
-"""Sources of remote designs beyond a table or a query (Parquet paths), and augmented_gram() on remote designs.
+"""Sources of remote designs beyond a table (Parquet paths), and augmented_gram() on remote designs.
 
 Kata e711.
 """
@@ -26,7 +26,7 @@ def _quote_string(s: str) -> str:
     return "'%s'" % s.replace("'", "''")
 
 
-def parquet_design(formula: Any, paths: Any, *, table: str | None = None, sql: str | None = None, **kw: Any):
+def parquet_design(formula: Any, paths: Any, *, table: str | None = None, **kw: Any):
     """A remote design on Parquet files: see :func:`XtX.design_matrix`.
 
     Like R, a private in-memory DuckDB connection reads the files with
@@ -35,8 +35,8 @@ def parquet_design(formula: Any, paths: Any, *, table: str | None = None, sql: s
     """
     from ._remote import remote_design
 
-    if table is not None or sql is not None:
-        raise ValueError("Give `table` or `sql` only with a connection.")
+    if table is not None:
+        raise ValueError("Give `table` only with a connection.")
     try:
         import duckdb
     except ImportError as e:  # pragma: no cover
@@ -49,7 +49,7 @@ def parquet_design(formula: Any, paths: Any, *, table: str | None = None, sql: s
     con = duckdb.connect()
     try:
         select = "SELECT * FROM read_parquet([%s])" % ", ".join(_quote_string(p) for p in ps)
-        return remote_design(formula, con, sql=select, **kw)
+        return remote_design(formula, con, _select=select, **kw)
     except BaseException:
         con.close()
         raise

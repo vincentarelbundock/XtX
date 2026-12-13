@@ -27,10 +27,9 @@ def test_embedded_nul_is_refused(con):
     D = XtX.design_matrix("y ~ x", con, table="t")
     with pytest.raises(ValueError, match="null character"):
         D.crossprod(weights="a\0b")
-    # (refused before DuckDB sees them: its parser would end the SQL at the NUL)
-    for kw in ({"sql": "SELECT * FROM t\0 WHERE x > 2"}, {"table": "t\0x"}):
-        with pytest.raises(ValueError, match="null character"):
-            XtX.design_matrix("y ~ x", con, **kw)
+    # (refused before DuckDB sees it: its parser would end the SQL at the NUL)
+    with pytest.raises(ValueError, match="null character"):
+        XtX.design_matrix("y ~ x", con, table="t\0x")
     for f in (lambda: D.column("x\0 + 1"), lambda: XtX.design_statistic(D, "sum", by="x\0"),
               lambda: D.T @ "y\0", lambda: XtX.augmented_gram(D, "y\0")):
         with pytest.raises(ValueError, match="null character"):
@@ -147,7 +146,8 @@ def test_lookup_on_one_side_only(con):
         D = XtX.design_matrix(fo, con, table="t")
         X = np.column_stack([np.ones(20), np.log(d["x"])])
         np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
-    D = XtX.design_matrix("y ~ `log(x)`", con, sql='SELECT *, 1.0 AS y FROM t')
+    con.execute("CREATE TEMP VIEW ty AS SELECT *, 1.0 AS y FROM t")
+    D = XtX.design_matrix("y ~ `log(x)`", con, table="ty")
     X = np.column_stack([np.ones(20), d["log(x)"]])
     np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
 

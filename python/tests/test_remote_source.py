@@ -94,10 +94,8 @@ def test_statement_is_rs(files):
 
 def test_parquet_errors(files, tmp_path):
     path, _ = files
-    with pytest.raises(ValueError, match="only with a connection"):
+    with pytest.raises(ValueError, match="Give `table` only with a connection"):
         XtX.design_matrix("y ~ x", str(path / "*.parquet"), table="d")
-    with pytest.raises(ValueError, match="only with a connection"):
-        XtX.design_matrix("y ~ x", str(path / "*.parquet"), sql="SELECT 1")
     with pytest.raises(Exception):  # no such file
         XtX.design_matrix("y ~ x", str(tmp_path / "nothing*.parquet"))
 

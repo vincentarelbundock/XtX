@@ -868,7 +868,7 @@ def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | Non
 
 def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
                   na_action: str = "drop", ensure_full_rank: bool = True,
-                  table: str | None = None, sql: str | None = None, compress: Any = "auto") -> Design:
+                  table: str | None = None, compress: Any = "auto") -> Design:
     """Build a design matrix without forming it.
 
     Parameters
@@ -881,25 +881,28 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         A 2-d numeric array is wrapped as a dense design.
     data
         A pandas or polars data frame, or anything formulaic accepts.
-        Or a DuckDB connection (with `table` or `sql`), or the path of
+        Or a DuckDB connection (with `table`), or the path of
         Parquet files (a string, globs allowed, or a list of them, as in R):
         the rows then stay in the database and the result is a
         :class:`RemoteDesign`; see below.  Parquet paths open a private
         in-memory DuckDB connection that reads the files with
         ``read_parquet()``; it is closed when the design is garbage
-        collected (`table` and `sql` are then refused).
+        collected (`table` is then refused).
     context
         Extra names for the formula's expressions.
     na_action, ensure_full_rank
         As in ``formulaic.model_matrix()``.
 
-    table, sql
-        With a DuckDB connection as `data`: the name of a table or view, or
-        a ``SELECT`` query, holding the rows (exactly one of the two).
-        `table` is quoted as one identifier; `sql` is run as given.  Trusted
+    table
+        With a DuckDB connection as `data`: the name of the table or view
+        that holds the rows, quoted as one identifier.  For the rows of a
+        query, make a view of it, a temporary one for instance (which a
+        read-only database allows), and give its name:
+        ``con.execute("CREATE TEMP VIEW v AS SELECT ...")``, then
+        ``design_matrix(formula, con, table="v")``.  Trusted
         input: formulas are Python code (formulaic evaluates them in memory;
-        remotely they are translated to SQL, never evaluated), and `sql` and
-        the SQL expressions that remote designs take are run with the rights
+        remotely they are translated to SQL, never evaluated), and the SQL
+        expressions that remote designs take are run with the rights
         of the connection; pass them only from sources you trust.  Column
         names are always quoted, whatever characters they hold (backticks in
         a formula: ``"y ~ `my col`"``).
@@ -954,15 +957,15 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     if is_parquet_source(data):
         from ._remote_source import parquet_design
 
-        return parquet_design(formula, data, table=table, sql=sql, na_action=na_action,
+        return parquet_design(formula, data, table=table, na_action=na_action,
                               ensure_full_rank=ensure_full_rank, compress=compress)
     if is_connection(data):
         from ._remote import remote_design
 
-        return remote_design(formula, data, table=table, sql=sql, na_action=na_action,
+        return remote_design(formula, data, table=table, na_action=na_action,
                              ensure_full_rank=ensure_full_rank, compress=compress)
-    if table is not None or sql is not None:
-        raise ValueError("`table` and `sql` need a DuckDB connection as `data`.")
+    if table is not None:
+        raise ValueError("`table` needs a DuckDB connection as `data`.")
     if data is None:
         X = np.asarray(formula, dtype=np.float64)
         if X.ndim != 2:
