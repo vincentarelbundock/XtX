@@ -110,7 +110,20 @@ def test_names_and_defaults_are_those_of_r():
     listed = re.findall(r"^#' \* `xtx\.([a-z_]+)` \(", (ROOT / "r" / "R" / "xtx-package.R").read_text(), re.M)
     assert set(NAMES) <= set(listed) and len(listed) == len(set(listed))
     code = "\n".join(re.sub(r"^\s*#.*$", "", p.read_text(), flags=re.M) for p in sorted((ROOT / "r" / "R").glob("*.R")))
-    as_r = {None: None, "auto": '"auto"', 1e6: "1e6"}
+    as_r = {None: None, "auto": '"auto"', 1e6: "the$compress_max"}
     for name in NAMES:
         found = set(re.findall(r'getOption\("xtx\.%s"(?:,\s*([^()]+))?\)' % name, code))
         assert found == {as_r[_options._DEFAULTS[name]] or ""}, name
+
+
+def test_core_compression_limits():
+    from XtX import _core
+
+    assert _core.TABLE_CAP == 2**23
+    assert _core.compress_plan("colsums", 1000, math.inf, 500) is None
+    assert _core.compress_plan("products", 1000, math.inf, 600) == (8, .01, 500)
+    assert _core.compress_plan("products", 1000, .001, 20) == (8, .001, 20)
+    assert _core.compress_ok(10, 1000, .01, 10)
+    assert not _core.compress_ok(11, 1000, .01, 20)
+    assert not _core.compress_ok(10, 1000, .01, 9)
+    assert _core.scan_limit(10, 10) == 9

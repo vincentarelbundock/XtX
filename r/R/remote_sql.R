@@ -17,9 +17,6 @@
 ## (xtx_sql_layout()): the contrasts and columns that set-up chose, which
 ## are exactly those of model.matrix().
 
-## Largest C_t (levels x columns) the SQL engine builds.
-xtx_sql_max_cells <- 2^23
-
 ## A numeric constant, exactly (the string is parsed with correct rounding).
 xtx_sql_double <- function(x) {
     x <- as.double(x)
@@ -300,7 +297,7 @@ xtx_sql_level <- function(res, S, strides) {
 ## (when every row is its own cell there is nothing to compress).
 xtx_sql_limit <- function(D, cap) {
     n <- D$cache$n %||% D$n
-    if (n > 1) min(cap, n - 1) else cap
+    .Call(C_xtx_scan_limit, n, cap)
 }
 
 ## Sums of x within the 0-based levels `a` (of L levels).

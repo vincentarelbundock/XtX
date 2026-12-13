@@ -13,7 +13,7 @@ from typing import Any
 from . import _core
 
 # (None: no value set, the default applies)
-_DEFAULTS: dict[str, Any] = {"threads": None, "remote_compress": "auto", "remote_compress_max": 1e6,
+_DEFAULTS: dict[str, Any] = {"threads": None, "remote_compress": "auto", "remote_compress_max": _core.COMPRESS_MAX,
                              "remote_compress_ratio": None}
 _STATE = dict(_DEFAULTS)
 

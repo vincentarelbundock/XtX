@@ -544,7 +544,7 @@ xtx_remote_terms <- function(D) {
     for (t in seq_along(labels)) {
         vnames <- pv[fac[, t] > 0]
         L <- prod(vapply(D$vars[vnames], function(v) max(1L, length(v$levels)), 1L))
-        if (L * sum(D$assign == t) > xtx_sql_max_cells)
+        if (L * sum(D$assign == t) > the$table_cap)
             stop(sprintf("Term `%s` has %s combined levels: too many for a remote design (for a factor with many levels, use fixed effects: y ~ x | f).",
                          labels[t], format(L, big.mark = ",")), call. = FALSE)
         reason <- unlist(lapply(D$vars[vnames], function(v) v$evaluated))[1L]

@@ -40,3 +40,8 @@ options(op)
 op <- options(xtx.remote_compress = "always")
 expect_error(XtX:::xtx_compress_mode(), "xtx.remote_compress")
 options(op)
+
+## The defaults are read once when the shared library is loaded.
+expect_identical(XtX:::the$table_cap, 2^23)
+expect_identical(XtX:::the$compress_max, 1e6)
+expect_identical(XtX:::xtx_compress_rule("products", 1000), list(numeric = 8L, ratio = .01, cap = 500))

@@ -19,7 +19,7 @@ import numpy as np
 from . import _core
 
 # The tables of the quadratic kernel above this many doubles: the dense path.
-QUAD_CAP = 2**23
+QUAD_CAP = _core.TABLE_CAP
 # Rows per chunk of the dense path (products of designs that the structured
 # kernels decline: a non-finite value, a magnitude that could overflow).
 CHUNK = 65536

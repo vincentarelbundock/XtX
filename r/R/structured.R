@@ -20,7 +20,7 @@ xtx_struct_ok <- function(d) {
     if (xtx_is_comb(d) || !kernel_ok(d)) return(FALSE)
     cache <- d$cache
     if (!is.null(cache) && !is.null(cache$struct_ok)) return(cache$struct_ok)
-    r <- .Call(C_xtx_struct_ok, d$setup, d$vars, 2^23, if (!is.null(cache)) cache$struct_scan)
+    r <- .Call(C_xtx_struct_ok, d$setup, d$vars, the$table_cap, if (!is.null(cache)) cache$struct_scan)
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
         cache$struct_scan <- list(d$vars, r[[2L]])
@@ -146,7 +146,7 @@ xtx_gsum_plan <- function(d) {
 ## contrasts (see xtx_core_quad() in src/contract.c). The split follows
 ## from the terms of the formula, not from a threshold on the density of
 ## the rows.
-xtx_struct_quad <- function(d, V, cap = 2^23) {
+xtx_struct_quad <- function(d, V, cap = the$table_cap) {
     storage.mode(V) <- "double"
     .Call(C_xtx_contract_quad, d$setup, d$vars, V, cap, design_threads())
 }
