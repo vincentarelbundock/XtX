@@ -1,5 +1,6 @@
-"""bilinear_diagonal() (xtx#2yxj): dense oracles, the edge cases of TODO-improvements (scaled and combined designs,
-column subsets, duplicated rows, empty levels, overflow, non-finite values), remote designs. The random representations are in test_differential.py."""
+"""bilinear_diagonal() and gram_diagonal() (xtx#2yxj, xtx#aj6q): dense oracles, the edge cases of
+TODO-improvements (signed weights, scaled and combined designs, duplicated rows, empty levels, zero columns,
+overflow, non-finite values), remote designs. The random representations are in test_differential.py."""
 
 import numpy as np
 import pandas as pd
@@ -146,6 +147,103 @@ def test_bilinear_threads():
 
 
 # ---------------------------------------------------------------------------
+# gram_diagonal()
+# ---------------------------------------------------------------------------
+
+def test_gram_diagonal(data, designs):
+    D1, _, X1, _, _ = designs
+    w = data.w.to_numpy()  # (signed)
+    np.testing.assert_allclose(XtX.gram_diagonal(D1), (X1**2).sum(0), rtol=1e-13)
+    np.testing.assert_allclose(XtX.gram_diagonal(D1, weights=w), (w[:, None] * X1**2).sum(0), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(XtX.gram_diagonal(D1, weights=w), np.diag(D1.crossprod(weights=w)), rtol=1e-12,
+                               atol=1e-12)
+    np.testing.assert_allclose(XtX.gram_diagonal(D1, weights=-w), -XtX.gram_diagonal(D1, weights=w))
+    j = D1.columns.index
+    out = XtX.gram_diagonal(D1, weights=w)
+    assert out[j("f[T.d]")] == 0.0  # (an unused level)
+    np.testing.assert_array_equal(XtX.gram_diagonal(D1, weights=np.zeros(D1.n)), np.zeros(D1.p))
+    # weighted counts by level; a numeric variable times an indicator: weighted squares by level
+    f = data.f.to_numpy()
+    np.testing.assert_allclose(out[j("f[T.b]")], w[f == "b"].sum())
+    np.testing.assert_allclose(out[j("x:f[T.b]")], (w * data.x.to_numpy()**2)[f == "b"].sum())
+    # dense contrasts: the squares of their values
+    D3 = XtX.design_matrix("~ C(g, Helmert)", data)
+    np.testing.assert_allclose(XtX.gram_diagonal(D3, weights=w), (w[:, None] * np.asarray(D3)**2).sum(0), rtol=1e-12,
+                               atol=1e-12)
+    with pytest.raises(ValueError):
+        XtX.gram_diagonal(D1, weights=w[1:])
+
+
+def test_gram_diagonal_representations(data, designs):
+    D1, _, X1, _, _ = designs
+    w = data.w.to_numpy()
+    s = np.round(np.random.default_rng(3).uniform(-2, 2, D1.n), 2)
+    ref = lambda X, ww=w: (ww[:, None] * X**2).sum(0)  # noqa: E731
+    np.testing.assert_allclose(XtX.gram_diagonal(s * D1, weights=w), ref(s[:, None] * X1), rtol=1e-12, atol=1e-12)
+    J = D1.with_data(data.assign(x=data.x + 1)) - D1
+    XJ = np.asarray(J)
+    np.testing.assert_allclose(XtX.gram_diagonal(J, weights=w), ref(XJ), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(XtX.gram_diagonal(s * J, weights=w), ref(s[:, None] * XJ), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(XtX.gram_diagonal(D1[:, [2, 0, 2]], weights=w), ref(X1[:, [2, 0, 2]]), rtol=1e-12,
+                               atol=1e-12)
+    rows = np.array([0, 0, 4, 1, 4])
+    np.testing.assert_allclose(XtX.gram_diagonal(D1[rows], weights=w[rows]), ref(X1[rows], w[rows]), rtol=1e-12,
+                               atol=1e-12)
+    np.testing.assert_allclose(XtX.gram_diagonal(X1, weights=w), ref(X1), rtol=1e-12, atol=1e-12)
+    np.testing.assert_array_equal(XtX.gram_diagonal(D1[np.zeros(0, dtype=int)]), np.zeros(D1.p))
+
+
+def test_gram_diagonal_structured_and_row_kernel(data):
+    # the structured kernels (the squared design) against the row kernel, and the dense oracle
+    from XtX import _core
+    from XtX._diagonals import _GRAM_DIAG, _struct_gram_diag
+
+    D = XtX.design_matrix("~ C(g, Sum) * (x + I(z**2)) + x:f", data)
+    w = data.w.to_numpy()
+    s = np.round(np.random.default_rng(7).uniform(-2, 2, D.n), 2)
+    S = s * D
+    got = _struct_gram_diag(S, w)
+    assert got is not None
+    row = _core.rows(_GRAM_DIAG, D.n, D.p, D._core_terms(), w, None, 1, 1, S._scale)
+    np.testing.assert_allclose(got, row, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(XtX.gram_diagonal(S, weights=w), (w[:, None] * (s[:, None] * np.asarray(D))**2).sum(0),
+                               rtol=1e-12, atol=1e-12)
+
+
+def test_gram_diagonal_overflow_nonfinite():
+    Dv = XtX.design_matrix("0 + x", pd.DataFrame({"x": [1e200, 2.0]}))
+    np.testing.assert_allclose(XtX.gram_diagonal(Dv, weights=[1e-300, 1.0]), [1e100 + 4])
+    np.testing.assert_array_equal(XtX.gram_diagonal(Dv, weights=[0.0, 1.0]), [4.0])
+    with np.errstate(over="ignore"):
+        np.testing.assert_array_equal(XtX.gram_diagonal(Dv), [np.inf])
+    np.testing.assert_array_equal(XtX.gram_diagonal(Dv, weights=[-1.0, 1.0]), [-np.inf])
+    Dn = XtX.design_matrix("~ x + f", pd.DataFrame({"x": [np.inf, 1.0, 2.0], "f": ["a", "b", "a"]}),
+                           na_action="ignore")
+    Xn = np.asarray(Dn)
+    for wn in ([0.0, 1, 1], [1.0, np.inf, 1], [1.0, np.nan, 1]):
+        wn = np.array(wn)
+        with np.errstate(all="ignore"):
+            ref = (Xn * (wn[:, None] * Xn)).sum(0)
+        np.testing.assert_array_equal(XtX.gram_diagonal(Dn, weights=wn), ref)
+
+
+def test_gram_diagonal_threads():
+    rng = np.random.default_rng(5)
+    n = 30000
+    d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n)})
+    G = XtX.design_matrix("~ x * f", d)
+    w = rng.uniform(size=n)
+    old = XtX.threads()
+    try:
+        XtX.threads(1)
+        g1 = XtX.gram_diagonal(G, weights=w)
+        XtX.threads(4)
+        np.testing.assert_allclose(XtX.gram_diagonal(G, weights=w), g1, rtol=1e-13)
+    finally:
+        XtX.threads(old)
+
+
+# ---------------------------------------------------------------------------
 # Remote designs
 # ---------------------------------------------------------------------------
 
@@ -163,6 +261,18 @@ def test_remote(data, designs):
         M1 = XtX.design_matrix("~ x * f", d)
         Xm = np.asarray(M1)
         assert R1.columns == M1.columns
+        np.testing.assert_allclose(XtX.gram_diagonal(R1), (Xm**2).sum(0), rtol=1e-12)
+        np.testing.assert_allclose(XtX.gram_diagonal(R1, weights="w"), (w[:, None] * Xm**2).sum(0), rtol=1e-12,
+                                   atol=1e-12)
+        np.testing.assert_allclose(XtX.gram_diagonal(R1, weights="w * 2"), (2 * w[:, None] * Xm**2).sum(0),
+                                   rtol=1e-12, atol=1e-12)
+        S = R1.column("w2") * R1
+        np.testing.assert_allclose(XtX.gram_diagonal(S, weights="w"), (w[:, None] * (np.abs(w)[:, None] * Xm)**2).sum(0),
+                                   rtol=1e-12, atol=1e-12)
+        R3 = XtX.design_matrix("~ x * g + z", con, table="d")
+        X3 = np.asarray(XtX.design_matrix("~ x * g + z", d))
+        np.testing.assert_allclose(XtX.gram_diagonal(R3, weights=R3.column("w")), (w[:, None] * X3**2).sum(0),
+                                   rtol=1e-12, atol=1e-12)
         V = np.round(np.random.default_rng(6).normal(size=(R1.p, R1.p)), 3)
         b = XtX.bilinear_diagonal(R1, V, R1.column("w") * R1)
         fr = b.to_frame(keep="id").set_index("id").loc[d.id]

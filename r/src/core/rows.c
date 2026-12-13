@@ -914,6 +914,63 @@ void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, dou
     }
 }
 
+/* Rows r0 .. r1 - 1 of the weighted squares of J, added to o (p).  Only a
+   non-finite weight meets the zero entries (0 * Inf); w x x is formed
+   without intermediate overflow or underflow when its magnitudes are
+   exceptional, as in jac_gram_rows(). */
+static void jac_gram_diag_rows(const xtx_jrows *J, const int *rows, const double *w,
+			       xtx_len r0, xtx_len r1, scratch *S, double *o)
+{
+    for (xtx_len r = r0; r < r1; r++) {
+	xtx_len i = row_at(rows, r);
+	double wi = w ? w[r] : 1.0;
+	int m = jac_entries(J, i, !isfinite(wi), S);
+	const int *c = S->cols;
+	const double *v = S->vals;
+	if (!w) {
+	    for (int u = 0; u < m; u++) o[c[u]] += v[u] * v[u];
+	    continue;
+	}
+	int wexc = fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100);
+	for (int u = 0; u < m; u++) {
+	    double x = v[u];
+	    if (wexc || fabs(x) > 1e200 || (x != 0 && fabs(x) < 1e-200))
+		o[c[u]] += weighted_entry(wi, x, x);
+	    else
+		o[c[u]] += (wi * x) * x;
+	}
+    }
+}
+
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
+			int nthreads_req, double *o)
+{
+    check_rows(rows, n, J->n);
+    int p = J->p;
+    xtx_zero(o, p);
+    int T = 1;
+    if (nthreads_req > 1 && n >= 2 * XTX_RED_MIN_ROWS) {
+	scratch *S0 = alloc_scratch(1, p, J->nd);
+	double work = (double) n * (JAC_ROW_COST + 2.0 * jac_head_entries(J, rows, n, S0));
+	T = xtx_reduce_threads(nthreads_req, n, work, (double) p);
+    }
+    scratch *S = alloc_scratch(T, p, J->nd);
+    if (T == 1) {
+	jac_gram_diag_rows(J, rows, w, 0, n, S, o);
+	return;
+    }
+    double **acc = xtx_chunk_acc(o, T, p);
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(T) schedule(static)
+#endif
+    for (int t = 0; t < T; t++) {
+	if (t > 0) xtx_zero(acc[t], p);
+	jac_gram_diag_rows(J, rows, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
+			   &S[t], acc[t]);
+    }
+    xtx_combine(acc, T, p);
+}
+
 /* Rows r0 .. r1 - 1 of t(A) %*% diag(w) %*% B, added to o (pa x pb; the
    upper triangle only when B is missing, sym). */
 static void jac_gram_rows(const xtx_jrows *A, const xtx_jrows *B, int sym, const int *rows,

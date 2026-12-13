@@ -1,12 +1,12 @@
-## Diagonals of products without the products: diag(X V Y'), one value per
-## row.
+## Diagonals of products without the products: diag(X V Y') (one value per
+## row) and diag(X' W X) (one value per column).
 ##
 ## In memory both go through the row kernels of the core (core/rows.c):
 ## the entries of each row of the design, or of the joint row of a
 ## combination (the two rows added before any product), are listed and
-## multiplied, so that nothing of size n x p is formed. A plain numeric
-## matrix takes the dense computation; a column subset that of its parent
-## (padded with zeros).
+## multiplied, so that nothing of size n x p or p x p is formed. A plain
+## numeric matrix takes the dense computation; a column subset that of its
+## parent (padded with zeros, or at its columns).
 
 #' The diagonal of a bilinear form of two designs
 #'
@@ -40,7 +40,7 @@
 #' @param V A finite numeric matrix with `ncol(x)` rows and `ncol(y)`
 #'   columns.
 #' @return A vector with one value per row (for remote designs, a column).
-#' @seealso [quadratic_diagonal()]
+#' @seealso [quadratic_diagonal()], [gram_diagonal()]
 #' @examples
 #' d <- data.frame(x = rnorm(100), f = gl(4, 25))
 #' D1 <- design_matrix(~ x * f, d)
@@ -145,4 +145,151 @@ xtx_remote_bilinear <- function(x, V, y) {
     P <- xtx_p_mult(x, s$u[, keep, drop = FALSE] %*% diag(s$d[keep], length(keep)))
     Q <- xtx_p_mult(y, s$v[, keep, drop = FALSE])
     xtx_column_label(xtx_c_rowsums(P * Q), ".bilinear")
+}
+
+#' The weighted sums of squares of the columns of a design
+#'
+#' `gram_diagonal(x, w)` is `colSums(w * X^2)`, the diagonal of
+#' `crossprod(x, w * x)`, without forming `X` or the `p` by `p` Gram
+#' matrix: memory of order `p` (per thread) instead of `p^2`, and work of
+#' order the number of non-zero entries. For column norms, the scaling of
+#' columns, diagonal (Jacobi) preconditioners, ridge penalties and
+#' coordinate descent, and to find the columns with no weight.
+#'
+#' Each row's entries are listed (for an indicator, its one; for a numeric
+#' variable times an indicator, the variable at the level; for other
+#' contrasts, their values), and `w[i]` times each entry squared is added
+#' to its column. A design with scaled rows, `s * D`, gives the squares of
+#' the scaled entries (`s^2 w`); a combination, `D1 - D0`, those of its
+#' rows, added before they are squared; a column subset, its parent's
+#' values at the columns. The weights can be negative or zero, and a
+#' result is then not necessarily positive. `w * x^2` is formed without an
+#' intermediate overflow or underflow where it is representable, as in
+#' `crossprod(x, w * x)`; `NA`, `NaN` and `Inf` give those of the dense
+#' computation (a non-finite weight meets the zeros of its row).
+#'
+#' For a remote design, one scan: by cell of the factors of each term, the
+#' sum of `w` times the square of the product of its numeric variables,
+#' then the squared contrasts. `w` is then the name of a column of the
+#' remote data, a [DBI::SQL()] expression or a remote column of the design;
+#' the row scale of `s * D` multiplies it by `s^2`.
+#'
+#' @param x A `design_matrix` (or scaled rows, a combination or a column
+#'   subset of one), a remote design, or a numeric matrix.
+#' @param w `NULL` (all ones) or the weights: one value per row (for a
+#'   remote design, see Details).
+#' @return A vector with one value per column, named by the columns.
+#' @seealso [crossprod()][design_methods], [bilinear_diagonal()]
+#' @examples
+#' d <- data.frame(x = rnorm(100), f = gl(20, 5))
+#' D <- design_matrix(~ x * f, d)
+#' w <- runif(100)
+#' all.equal(gram_diagonal(D, w), diag(crossprod(D, w * D)))
+#' @export
+gram_diagonal <- function(x, w = NULL) {
+    if (xtx_is_sub(x)) {
+        out <- gram_diagonal(xtx_sub_of(x), w)[xtx_sub_cols(x)]
+        names(out) <- colnames(x)
+        return(out)
+    }
+    if (inherits(x, "xtx_remote")) return(xtx_remote_gram_diag(x, w))
+    if (!inherits(x, "xtx_matrix")) checkmate::assert_matrix(x, mode = "numeric")
+    n <- nrow(x)
+    if (!is.null(w)) {
+        checkmate::assert_numeric(w, len = n)
+        if (!is.null(dim(w)) && length(dim(w)) != 2L) stop("`w` must be a vector.", call. = FALSE)
+        w <- as.double(w)
+    }
+    out <- if (is.matrix(x)) {
+        if (!is.double(x)) storage.mode(x) <- "double"
+        if (is.null(w)) colSums(x * x) else colSums(x * (w * x))
+    } else {
+        J <- as_jac(x)
+        st <- xtx_struct_single(J)
+        g <- if (!is.null(st) && (is.null(w) || xtx_in_range(w, 1e-100, 1e100))) xtx_struct_gram_diag(st, w)
+        if (!is.null(g)) {
+            g
+        } else if (jac_kernel_ok(J)) {
+            do.call(.Call, c(list(C_xtx_jac_gram_diag), jac_args(J), list(w, NULL, design_threads())))
+        } else {
+            X <- as.matrix(J)
+            if (is.null(w)) colSums(X * X) else colSums(X * (w * X))
+        }
+    }
+    out <- as.vector(out)
+    names(out) <- colnames(x)
+    out
+}
+
+## A plain design with a safe row scale (xtx_struct_single()) and weights
+## within range: the column sums of its "squared" design, weighted by s^2 w,
+## through the structured kernels (sums by cell, then the squared
+## contrasts). Each column of a design is one product of its components'
+## values, so the column of the squared design (numeric variables and
+## contrasts squared entry by entry; an index map is its own square) is the
+## square of the column. NULL when the squared variables are out of the
+## bounds of the structured kernels, or a sum is not finite.
+xtx_struct_gram_diag <- function(st, w) {
+    d <- st$design
+    sq <- function(m) if (is.null(m) || inherits(m, "xtx_cmap")) m else m * m
+    s <- d$setup
+    s$contr1 <- lapply(s$contr1, sq)
+    s$contr2 <- lapply(s$contr2, sq)
+    if (!is.null(s$contrast_rows)) s$contrast_rows <- vector("list", length(s$contrast_rows))
+    attr(s, "xtx_shared") <- NULL
+    v <- d$vars
+    for (j in seq_along(v)) {
+        if (is.numeric(v[[j]]) && !is.factor(v[[j]])) {
+            y <- v[[j]]
+            storage.mode(y) <- "double"
+            v[[j]] <- y * y
+        }
+    }
+    d2 <- d
+    d2$setup <- s
+    d2$vars <- v
+    d2$cache <- new.env(parent = emptyenv())
+    if (!xtx_struct_ok(d2)) return(NULL)
+    ww <- if (!is.null(st$scale)) st$scale^2 * (if (is.null(w)) 1 else w) else w
+    if (!is.null(ww)) ww <- matrix(rep_len(as.double(ww), nrow(d)), ncol = 1L)
+    out <- xtx_struct_xty(d2, ww)
+    if (xtx_all_finite(out)) out else NULL
+}
+
+## Remote: the column sums (xtx_sql_colsums(), not compressed) of the
+## "squared" design, whose parts have their numeric products squared and
+## their contrasts squared entry by entry. Two parts of a term never share
+## a column (each writes the columns of its own numeric product), so the
+## square of a column is the square of its one part: no cross terms.
+xtx_remote_gram_diag <- function(x, w) {
+    wsql <- NULL
+    if (!is.null(w)) {
+        wc <- xtx_remote_cols(x, w, "w")
+        x <- wc$D
+        wsql <- wc$sql
+    }
+    wsql <- xtx_sql_times(x$scale, x$scale, wsql)
+    out <- xtx_sql_colsums(xtx_remote_squared(xtx_remote_unscaled(x)), NULL, wsql, FALSE)
+    names(out) <- x$colnames
+    out
+}
+
+xtx_remote_squared <- function(D) {
+    sq <- function(m) if (is.null(m) || inherits(m, "xtx_cmap")) m else m * m
+    D$sql_terms <- lapply(D$sql_terms, function(t) {
+        t$M <- c(t$M, t$M)
+        t$C <- t$C * t$C
+        t
+    })
+    if (!is.null(D$sql_comps))
+        D$sql_comps <- lapply(D$sql_comps, function(cm) {
+            if (!is.null(cm)) cm$cm <- lapply(cm$cm, sq)
+            cm
+        })
+    ## (a copy of the cache, without the units of the assembly, which are
+    ## those of the contrasts)
+    cache <- new.env(parent = emptyenv())
+    for (nm in setdiff(ls(D$cache, all.names = TRUE), "units")) assign(nm, get(nm, D$cache), envir = cache)
+    D$cache <- cache
+    D
 }

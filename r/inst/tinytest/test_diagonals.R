@@ -1,7 +1,7 @@
-## bilinear_diagonal() (xtx#2yxj): dense oracles, the edge cases of
-## TODO-improvements (scaled and combined designs, column subsets,
-## duplicated rows, empty levels, overflow, non-finite values), remote
-## designs. The random representations are in
+## bilinear_diagonal() and gram_diagonal() (xtx#2yxj, xtx#aj6q): dense
+## oracles, the edge cases of TODO-improvements (signed weights, scaled and
+## combined designs, duplicated rows, empty levels, zero columns, overflow,
+## non-finite values), remote designs. The random representations are in
 ## test_differential.R.
 source("helpers.R")
 library(XtX)
@@ -102,12 +102,75 @@ expect_identical(bilinear_diagonal(G1, Vg, G2), b1)
 options(op)
 
 ## ---------------------------------------------------------------------------
+## gram_diagonal()
+## ---------------------------------------------------------------------------
+
+w <- d$w  # (signed)
+expect_equal(gram_diagonal(D1), colSums(X1^2))
+expect_equal(gram_diagonal(D1, w), colSums(w * X1^2))
+expect_equal(gram_diagonal(D1, w), diag(crossprod(D1, w * D1)))
+expect_identical(names(gram_diagonal(D1)), colnames(D1))
+## a signed weighted sum can be negative
+expect_true(any(gram_diagonal(D1, w) < 0) || all(colSums(w * X1^2) >= 0))
+expect_equal(gram_diagonal(D1, -w), -gram_diagonal(D1, w))
+## the unused level: a zero column; zero weights
+expect_identical(unname(gram_diagonal(D1, w)["fd"]), 0)
+expect_identical(unname(gram_diagonal(D1, numeric(n))), numeric(ncol(D1)))
+## implicit contrasts are weighted counts; a numeric variable times an indicator, weighted squares by level
+expect_equal(unname(gram_diagonal(D1, w)[c("fb", "fc")]), as.vector(tapply(w, d$f, sum)[c("b", "c")]))
+expect_equal(unname(gram_diagonal(D1, w)["x:fb"]), sum((w * d$x^2)[d$f == "b"]))
+## dense contrasts: the squares of their values
+D3 <- design_matrix(~ g, d, contrasts.arg = list(g = "contr.helmert"))
+X3 <- mm(~ g, contrasts.arg = list(g = "contr.helmert"))
+expect_equal(gram_diagonal(D3, w), colSums(w * X3^2))
+## scaled rows (s^2 w), a combination (rows added before squaring), a column subset, a row subset with duplicates
+expect_equal(gram_diagonal(s * D1, w), colSums(w * (s * X1)^2))
+expect_equal(gram_diagonal(J, w), colSums(w * XJ^2), check.attributes = FALSE)
+expect_equal(gram_diagonal(s * J, w), colSums(w * (s * XJ)^2), check.attributes = FALSE)
+expect_equal(gram_diagonal(D1[, c(3, 1, 3)], w), colSums(w * X1[, c(3, 1, 3)]^2))
+expect_identical(names(gram_diagonal(D1[, c(3, 1, 3)])), colnames(D1)[c(3, 1, 3)])
+expect_equal(gram_diagonal(D1[rows, ], w[rows]), colSums(w[rows] * X1[rows, ]^2))
+## the structured kernels (the squared design) and the row kernel agree
+P1 <- design_matrix(~ poly(z, 2) * g + x:f, d, contrasts.arg = list(g = "contr.sum"))
+Xp <- mm(~ poly(z, 2) * g + x:f, contrasts.arg = list(g = "contr.sum"))
+gs <- gram_diagonal(s * P1, w)
+op <- options(xtx.structured = FALSE)
+expect_equal(gram_diagonal(s * P1, w), gs)
+options(op)
+expect_equal(gs, colSums(w * (s * Xp)^2))
+## plain matrices, an empty design
+expect_equal(gram_diagonal(X1, w), colSums(w * X1^2))
+expect_identical(gram_diagonal(design_matrix(~ x, d)[0, ]), c(`(Intercept)` = 0, x = 0))
+## squares that overflow: w x x without an intermediate overflow, as crossprod(x, w * x)
+dv <- data.frame(x = c(1e200, 2))
+Dv <- design_matrix(~ 0 + x, dv)
+expect_equal(unname(gram_diagonal(Dv, c(1e-300, 1))), 1e100 + 4)
+expect_identical(unname(gram_diagonal(Dv, c(0, 1))), 4)
+expect_identical(unname(gram_diagonal(Dv)), Inf)
+expect_identical(unname(gram_diagonal(Dv, c(-1, 1))), -Inf)
+## non-finite: an Inf entry with weight 0, an infinite or missing weight (it meets the zeros of its row)
+op <- options(na.action = "na.pass")
+Dn <- design_matrix(~ x + f, data.frame(x = c(Inf, 1, 2), f = factor(c("a", "b", "a"))))
+options(op)
+Xn <- unname(as.matrix(Dn))
+for (wn in list(c(0, 1, 1), c(1, Inf, 1), c(1, NA, 1), c(1, NaN, 1)))
+    expect_identical(is.na(unname(gram_diagonal(Dn, wn))), is.na(colSums(Xn * (wn * Xn))), info = deparse(wn))
+expect_identical(unname(gram_diagonal(Dn, c(1, Inf, 1))), colSums(Xn * (c(1, Inf, 1) * Xn)))
+expect_error(gram_diagonal(D1, w[-1]))
+## threads: the same values up to the order of the partial sums
+op <- options(xtx.threads = 1)
+g1 <- gram_diagonal(G1, big$z)
+options(xtx.threads = 4)
+expect_equal(gram_diagonal(G1, big$z), g1, tolerance = 1e-13)
+options(op)
+
+## ---------------------------------------------------------------------------
 ## Remote designs
 ## ---------------------------------------------------------------------------
 
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- test_con()
-    dr <- transform(d, id = seq_len(n))
+    dr <- transform(d, id = seq_len(n), w2 = abs(w))
     DBI::dbWriteTable(con, "d", dr, overwrite = TRUE)
     by_id <- function(col, name) {
         fr <- as.data.frame(col, keep = "id")
@@ -115,7 +178,19 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     }
     R1 <- design_matrix(~ x * f, con, table = "d", xlev = list(f = levels(d$f)))
     R2 <- design_matrix(~ z + g, con, table = "d")
-    w <- d$w
+    expect_equal(gram_diagonal(R1), colSums(X1^2))
+    expect_equal(gram_diagonal(R1, "w"), colSums(w * X1^2))
+    expect_equal(gram_diagonal(R1, DBI::SQL("w * 2")), colSums(2 * w * X1^2))
+    expect_equal(gram_diagonal("w2" * R1, "w"), colSums(w * (abs(w) * X1)^2))
+    expect_equal(gram_diagonal(R1[, c(3, 2, 3)], "w"), colSums(w * X1[, c(3, 2, 3)]^2))
+    ## a matrix variable: parts of a term never share a column
+    R3 <- design_matrix(~ poly(x, 2) * g, con, table = "d")
+    X3 <- unname(as.matrix(design_matrix(~ poly(x, 2) * g, d)))
+    expect_equal(unname(gram_diagonal(R3, "w")), colSums(w * X3^2))
+    ## dense contrasts: squared
+    R4 <- design_matrix(~ x * g, con, table = "d", contrasts.arg = list(g = "contr.helmert"))
+    X4 <- mm(~ x * g, contrasts.arg = list(g = "contr.helmert"))
+    expect_equal(gram_diagonal(R4, "w"), colSums(w * X4^2))
     ## bilinear: the same remote design, scaled rows, column subsets
     Vs <- matrix(round(rnorm(ncol(R1)^2), 3), ncol(R1))
     expect_equal(by_id(bilinear_diagonal(R1, Vs, "w" * R1), ".bilinear"), unname(rowSums((X1 %*% Vs) * (w * X1))))

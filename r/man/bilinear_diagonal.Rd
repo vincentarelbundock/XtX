@@ -52,5 +52,5 @@ all.equal(bilinear_diagonal(D1, V, D2),
           rowSums((as.matrix(D1) \%*\% V) * as.matrix(D2)))
 }
 \seealso{
-\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}
+\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}, \code{\link[=gram_diagonal]{gram_diagonal()}}
 }

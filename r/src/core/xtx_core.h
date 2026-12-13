@@ -464,6 +464,10 @@ void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double 
    with the same arithmetic. */
 void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
 		       const double *V, int nthreads, double *o);
+/* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
+   w NULL (all ones) or one weight per computed row, any values. */
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
+			int nthreads, double *o);
 /* out = J' diag(w) z, with one weight and response per row. */
 void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out);
 /* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n

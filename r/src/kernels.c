@@ -236,6 +236,22 @@ SEXP xtx_jac_bilinear(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     return out;
 }
 
+/* diag(t(J) %*% diag(w) %*% J): the weighted sums of squares of the
+   columns, w NULL (ones) or one weight per computed row, any values. */
+SEXP xtx_jac_gram_diag(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
+		      SEXP s2, SEXP W, SEXP rows_, SEXP nthreads_)
+{
+    rjac R;
+    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    R_xlen_t n = nrows_of(rows_, R.J.n);
+    const double *w = isNull(W) ? NULL : REAL_RO(W);
+    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
+    SEXP out = PROTECT(allocVector(REALSXP, R.J.p));
+    xtx_rows_gram_diag(&R.J, rows_ptr(rows_), n, w, asInteger(nthreads_), REAL(out));
+    UNPROTECT(1 + R.nprot);
+    return out;
+}
+
 /* Compressed sparse column form of J: list(p, i, x), 0-based.  Exact
    zeros (+0 and -0) are dropped, as as(<matrix>, "CsparseMatrix") does;
    NA and NaN are kept.  Values are those of the dense matrix, bit for bit. */

@@ -251,7 +251,8 @@ def operations(case, obj, X, A):
     V = V @ V.T / max(p, 1)
     by = rng.integers(0, 3, n)
     G = 3
-    r2 = np.random.default_rng([case.seed, 2002])  # (bilinear_diagonal())
+    r2 = np.random.default_rng([case.seed, 2002])  # (gram_diagonal(), bilinear_diagonal())
+    sw = np.round(r2.normal(size=n), 3)
     s2 = np.round(r2.normal(size=n), 2)
     s2[r2.random(n) < 0.1] = 0.0
     Vn = np.round(r2.normal(size=(p, p)) / max(p, 1), 3)  # (not symmetric)
@@ -287,6 +288,14 @@ def operations(case, obj, X, A):
             ref = (mm(X, V) * X).sum(1)
             ref_abs = (mm(A, np.abs(V)) * A).sum(1)
             close(XtX.quadratic_diagonal(obj, V), ref, ref_abs, tol * 4, "quadratic_diagonal")
+
+    def gram_diag():
+        with np.errstate(all="ignore"):
+            close(XtX.gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
+            close(XtX.gram_diagonal(obj, weights=w), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0),
+                  tol, "gram_diagonal(weights=)")
+            close(XtX.gram_diagonal(obj, weights=sw), (X * (sw[:, None] * X)).sum(0),
+                  (A * (np.abs(sw)[:, None] * A)).sum(0), tol, "gram_diagonal(signed weights)")
 
     def bilinear():
         with np.errstate(all="ignore"):
@@ -353,7 +362,7 @@ def operations(case, obj, X, A):
         assert err <= bound, f"qr fitted: error {err:.3g} > {bound:.3g} (kappa {kappa:.3g})"
 
     return [("matmul", matmul), ("tmatmul", tmatmul), ("crossprod", crossprod), ("sums", sums), ("quad", quad),
-            ("bilinear", bilinear), ("statistic", statistic), ("moments", moments), ("finite", finite), ("dense", dense), ("qr", lstsq)]
+            ("gram_diag", gram_diag), ("bilinear", bilinear), ("statistic", statistic), ("moments", moments), ("finite", finite), ("dense", dense), ("qr", lstsq)]
 
 
 def run_one(case, data, rep, op):
@@ -519,6 +528,9 @@ def remote_ops(case, mode, obj, X, rr):
                   (mm(X, Vn) * (z[:, None] * X if mode != "scaled" else X)).sum(1),
                   (mm(A, np.abs(Vn)) * (z[:, None] * A if mode != "scaled" else A)).sum(1), tol * 4,
                   "bilinear_diagonal(D, V, z * D)")
+        close(XtX.gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
+        close(XtX.gram_diagonal(obj, weights="w"), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0), tol,
+              "gram_diagonal(weights=)")
         if mode != "scaled":  # (not available on a scaled remote design: NotImplementedError)
             g = rr["gb"]
             levels = sorted(g.unique())
