@@ -51,8 +51,11 @@ reductions <- function(d, w, wna, Y, Yna) {
 }
 
 # one thread: the values of the single-threaded kernels before threading,
-# stored as hexadecimal strings by sprintf("%a") (local runs only: the
-# dense parts use BLAS, whose sums depend on the library). The file holds
+# stored as hexadecimal strings by sprintf("%a"). Local runs only, not on
+# CI (the CI variable, which GitHub Actions sets): the dense parts use BLAS,
+# whose sums depend on the library and on the processor it selects its
+# kernels for (OpenBLAS's Nehalem kernels change 10 of the entries, as on
+# the Ubuntu runners). The file holds
 # r1 (without %*%) as computed by the package before multithreaded
 # reductions (main at 369557e), with this file's code up to `r1 <- ...`:
 # lapply(r1, function(v) sprintf("%a", as.vector(v))). The structured X'Y,
@@ -62,7 +65,7 @@ reductions <- function(d, w, wna, Y, Yna) {
 # rows; the threaded checks below run on fewer rows, with smaller chunks.)
 design_threads(1)
 ref_file <- "threads_ref.rds"
-if (at_home() && file.exists(ref_file)) {
+if (at_home() && !nzchar(Sys.getenv("CI")) && file.exists(ref_file)) {
     r1 <- reductions(d, w, wna, Y, Yna)
     ref <- readRDS(ref_file)
     for (k in names(ref)) {
