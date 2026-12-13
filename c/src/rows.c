@@ -1309,8 +1309,8 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
 {
     if (!k) { xtx_zero(out, J->n); return; }
     colsel C = make_colsel(J->p, cols, k);
-    /* Repeats left by the host were unsafe to collapse. Grouping them
-       by parent column can lose a finite term through cancellation. */
+    /* Keep repeated columns on the ordered row path to avoid BLAS
+       regrouping a cancellation. */
     int repeats = 0;
     for (int j = 0; j < k && !repeats; j++) {
         int h = cols ? cols[j] : j;
@@ -1331,13 +1331,10 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
         scratch *s = S + t;
         int *c = pos + (xtx_len) t * k;
         double *x = val + (xtx_len) t * k;
-        int a = 0;
-        if (!repeats) {
-            int m = jac_entries(J, i, 0, s);
-            a = select_entries(&C, s->cols, s->vals, m, c, x);
-            if (outer)
-                for (int j = 0; j < a; j++) x[j] *= outer[i];
-        }
+        int m = jac_entries(J, i, 0, s);
+        int a = select_entries(&C, s->cols, s->vals, m, c, x);
+        if (outer)
+            for (int j = 0; j < a; j++) x[j] *= outer[i];
         /* Sparse entries arrive in parent order. Restore request order
            before accumulation without expanding omitted zeros. */
         for (int j = 1; j < a; j++) {
@@ -1353,7 +1350,7 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
         }
         /* Bound both the projection and its final product with the row. */
         double norm = abs_sum(x, a);
-        if (repeats || !(norm * vmax * fmax(1., norm) < SAFE_BOUND) ||
+        if (!(norm * vmax * fmax(1., norm) < SAFE_BOUND) ||
             (outer && !isfinite(outer[i]))) {
             selected_row(J, &C, i, outer, s, x);
             for (int j = 0; j < k; j++) c[j] = j;

@@ -1213,18 +1213,16 @@ xtx_remote_quad <- function(x, V) {
     ## sum_j l_j u_j u_j', it is sum_j l_j (x'u_j)^2: the squares of one
     ## product X L, added for the positive eigenvalues and subtracted for
     ## the negative ones (V need not be positive semi-definite).
-    S <- (V + t(V)) / 2
-    # Halve first only where addition overflowed, preserving subnormals.
-    if (any(!is.finite(S))) {
-        i <- which(!is.finite(S), arr.ind = TRUE)
-        S[i] <- V[i] / 2 + V[i[, 2:1, drop = FALSE]] / 2
-    }
-    e <- eigen(S, symmetric = TRUE)
+    ## Bound the eigenvalues by ncol(V) * max(abs(V)). Restore the
+    ## power-of-two scale only after taking the square roots.
+    scale <- if (max(abs(V)) >= .Machine$double.xmax / max(2, ncol(V))) 2^512 else 1
+    if (scale != 1) V <- V / scale
+    e <- eigen((V + t(V)) / 2, symmetric = TRUE)
     pos <- which(e$values > 0)
     neg <- which(e$values < 0)
     keep <- c(pos, neg)
     if (!length(keep)) return(zero)
-    L <- e$vectors[, keep, drop = FALSE] %*% diag(sqrt(abs(e$values[keep])), length(keep))
+    L <- e$vectors[, keep, drop = FALSE] %*% diag(sqrt(abs(e$values[keep])) * sqrt(scale), length(keep))
     P <- xtx_p_mult(x, L)
     P2 <- P * P
     if (!length(neg)) return(xtx_c_rowsums(P2))

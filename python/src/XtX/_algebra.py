@@ -833,9 +833,9 @@ class DesignColumns(_Algebra):
         kind = type(self._parent).__name__
         return f"<XtX.DesignColumns: {self.n} x {self.p} (of the {self._parent.p} columns of a {kind}): {cols}>"
 
-    def _blocks(self, rows: np.ndarray):
+    def _blocks(self, rows: np.ndarray, output_width: int = 0):
         """The dense rows `rows` of the parent, a block of about 2 MiB at a time: (positions, matrix)."""
-        step = _core.block_rows(max(self.p, self._parent.p), True)
+        step = _core.block_rows(max(self.p, self._parent.p, output_width), True)
         for k in range(0, len(rows), step):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
@@ -886,7 +886,7 @@ class DesignColumns(_Algebra):
             out, rows = np.empty((self.n, b.shape[1])), np.arange(self.n)
         else:
             out, rows = np.array(self._parent @ self._pad(b), dtype=np.float64), self._bad()
-        for r, Xc in self._blocks(rows):
+        for r, Xc in self._blocks(rows, b.shape[1]):
             out[r] = Xc[:, self._cols] @ b
         return out[:, 0] if vec else out
 
@@ -923,11 +923,11 @@ class DesignColumns(_Algebra):
         parent, cols = self._parent, self._cols
         if not self.p:
             return np.zeros(self.n)
-        if not self._dense_only(V, quad=True):
-            unique, inverse = np.unique(cols, return_inverse=True)
-            if unique.size < self.p:
-                V = _core.collapse(unique.size, inverse.astype(np.int32), V, True)
-                cols = unique
+        # Combining different columns changes the order of cancellation
+        # even with moderate coefficients. Only reduce a single repeated column.
+        if self.p > 1 and np.all(cols == cols[0]) and not self._dense_only(V, quad=True):
+            V = _core.collapse(1, np.zeros(self.p, dtype=np.int32), V, True)
+            cols = cols[:1]
         outer = None
         if isinstance(parent, DesignCombination) and parent._outer is not None:
             if _bounded(parent):

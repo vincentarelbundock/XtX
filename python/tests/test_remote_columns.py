@@ -231,3 +231,5 @@ def test_remote_quadratic_extreme_diagonal(con):
     D = XtX.design_matrix("0 + x + y", con, table="tiny")
     q = XtX.quadratic_diagonal(D, np.diag([1e308, -1e308]))
     np.testing.assert_array_equal(np.asarray(q), [0.])
+    q = XtX.quadratic_diagonal(D, 1e308 * np.array([[1., -1.], [-1., 1.]]))
+    np.testing.assert_allclose(np.asarray(q), [0.], atol=1e-12)

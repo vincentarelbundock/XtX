@@ -816,19 +816,18 @@ def _quad(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteCol
         zero = zero * scale
     if V.shape[1] == 0:
         return zero
-    with np.errstate(over="ignore"):
-        S = (V + V.T) / 2
-    overflow = ~np.isfinite(S)
-    if overflow.any():
-        S[overflow] = V[overflow] / 2 + V.T[overflow] / 2
-    w, U = np.linalg.eigh(S)
+    # Bound the spectrum before symmetrizing and restore scale after sqrt.
+    factor = 2.**512 if np.max(np.abs(V)) >= np.finfo(float).max / max(2, len(V)) else 1.
+    if factor != 1.:
+        V = V / factor
+    w, U = np.linalg.eigh((V + V.T) / 2)
     w, U = w[::-1], U[:, ::-1]  # (decreasing, as R's eigen())
     pos = np.flatnonzero(w > 0)
     neg = np.flatnonzero(w < 0)
     keep = np.concatenate([pos, neg])
     if not keep.size:
         return zero
-    L = U[:, keep] * np.sqrt(np.abs(w[keep]))
+    L = U[:, keep] * (np.sqrt(np.abs(w[keep])) * np.sqrt(factor))
     P = design_mult(D, L, None)
     if scale is not None:
         P = scale * P

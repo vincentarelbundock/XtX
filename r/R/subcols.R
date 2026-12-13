@@ -90,9 +90,9 @@ xtx_sub_bad <- function(x, quad = FALSE) {
 
 ## f(r, Xc, pos) for the rows `rows` of the parent of x, about 2 MiB at a
 ## time: r = rows[pos], Xc their dense rows (all the parent's columns).
-xtx_sub_blocks <- function(x, rows, f) {
+xtx_sub_blocks <- function(x, rows, f, output_width = 0L) {
     P <- xtx_sub_of(x)
-    step <- .Call(C_xtx_repair_rows, max(ncol(P), ncol(x)))
+    step <- .Call(C_xtx_repair_rows, max(ncol(P), ncol(x), output_width))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         pos <- k:min(length(rows), k + step - 1L)
         r <- rows[pos]
@@ -154,7 +154,8 @@ xtx_sub_mult <- function(x, B) {
         out <- P %*% xtx_sub_pad(x, Bm)
         rows <- xtx_sub_bad(x)
     }
-    xtx_sub_blocks(x, rows, function(r, Xc, pos) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm)
+    xtx_sub_blocks(x, rows, function(r, Xc, pos) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm,
+                   output_width = ncol(Bm))
     out
 }
 
@@ -165,10 +166,13 @@ xtx_sub_quad <- function(x, V) {
     cols <- xtx_sub_cols(x)
     storage.mode(V) <- "double"
     remote <- xtx_is_remote(P)
-    if (anyDuplicated(cols) && (if (remote) xtx_safe_product(V) else !xtx_sub_dense_only(x, V, quad = TRUE))) {
-        u <- sort(unique(cols))
-        V <- .Call(C_xtx_sub_collapse, length(u), match(cols, u), V, TRUE)
-        cols <- u
+    ## Preserve cancellation order across distinct columns.
+    if (length(cols) > 1L && all(cols == cols[1L])) {
+        safe <- if (remote) xtx_safe_product(V) else !xtx_sub_dense_only(x, V, quad = TRUE)
+        if (safe) {
+            V <- .Call(C_xtx_sub_collapse, 1L, rep.int(1L, length(cols)), V, TRUE)
+            cols <- cols[1L]
+        }
     }
     if (remote) return(xtx_column_label(xtx_remote_quad(xtx_sub(P, cols), V), ".quad"))
     if (!length(cols)) return(numeric(nrow(P)))

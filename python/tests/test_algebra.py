@@ -691,10 +691,11 @@ def test_selected_invalid_terms(second, offsets):
         _core.quad_sel(2, spec, np.eye(2), None, 1)
 
 
-def test_selected_finite_cancellation():
+@pytest.mark.parametrize("large", [1e16, 1e110])
+def test_selected_finite_cancellation(large):
     D = XtX.design_matrix(np.ones((2, 2)))
     V = np.zeros((3, 3))
-    V[:, 0] = [1e110, -1e110, 1.]
+    V[:, 0] = [large, -large, 1.]
     same(XtX.quadratic_diagonal(D[:, [0, 1, 0]], V), [1., 1.])
 
 
@@ -730,3 +731,6 @@ def test_repeated_repair_blocks(monkeypatch):
     monkeypatch.setattr(_diagonals, "_dense_rows", record)
     XtX.bilinear_diagonal(B, np.full((1024, 1), 1e110), D)
     assert sizes == [256, 256, 1]
+    narrow = D[:, [0, 0]]
+    assert [len(r) for r, _ in narrow._blocks(np.arange(513), 1024)] == [256, 256, 1]
+    np.testing.assert_allclose(narrow @ np.full((2, 1024), 1e110), 2e110)
