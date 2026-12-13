@@ -1196,6 +1196,75 @@ fail:
     return NULL;
 }
 
+static PyObject *py_gram_select_plan(PyObject *self, PyObject *args)
+{
+    double pp, n, entries;
+    int na, nb;
+    if (!PyArg_ParseTuple(args, "diidd", &pp, &na, &nb, &n, &entries)) return NULL;
+    int use = xtx_gram_select(pp, na, nb, n, entries);
+    if (use < 0) Py_RETURN_NONE;
+    return PyBool_FromLong(use);
+}
+
+static PyObject *py_large_groups(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int G;
+    if (!PyArg_ParseTuple(args, "ni", &n, &G)) return NULL;
+    return PyBool_FromLong(xtx_gram_large_groups(n, G));
+}
+
+static PyObject *py_gram_partition(PyObject *self, PyObject *args)
+{
+    int p, na, nb, G, use;
+    PyObject *codes, *weights;
+    if (!PyArg_ParseTuple(args, "iiiOiO", &p, &na, &nb, &codes, &G, &weights)) return NULL;
+    PyArrayObject *grp = as_array(codes, NPY_INT32, 0, 1), *w = NULL;
+    PyObject *out = NULL, *cuts = NULL, *order = NULL;
+    if (!grp) return NULL;
+    if (!xtx_gram_candidate(PyArray_SIZE(grp), p, na, nb, G)) goto skip;
+    int n = (int) PyArray_SIZE(grp);
+    if (weights != Py_None) {
+	w = as_array(weights, NPY_FLOAT64, 0, 1);
+	if (!w) goto done;
+	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
+    }
+    npy_intp len = G + 1;
+    cuts = PyArray_SimpleNew(1, &len, NPY_INT32);
+    if (!cuts) goto done;
+    int *ptr = PyArray_DATA((PyArrayObject *) cuts);
+    /* Groups.codes is writable. Both passes must see identical codes
+       even if another Python thread changes the original array. */
+    PyArrayObject *snapshot = (PyArrayObject *) PyArray_NewCopy(grp, NPY_CORDER);
+    if (!snapshot) goto done;
+    Py_DECREF(grp);
+    grp = snapshot;
+    const int *c = PyArray_DATA(grp);
+    const double *v = w ? PyArray_DATA(w) : NULL;
+    Py_BEGIN_ALLOW_THREADS
+    use = xtx_gram_counts(n, c, G, v, ptr);
+    Py_END_ALLOW_THREADS
+    if (!use) goto skip;
+    len = ptr[G];
+    order = PyArray_SimpleNew(1, &len, NPY_INT32);
+    if (!order) goto done;
+    int *rows = PyArray_DATA((PyArrayObject *) order);
+    Py_BEGIN_ALLOW_THREADS
+    xtx_gram_order(n, c, G, ptr, rows, 0);
+    Py_END_ALLOW_THREADS
+    out = PyTuple_Pack(2, order, cuts);
+    goto done;
+skip:
+    Py_INCREF(Py_None);
+    out = Py_None;
+done:
+    Py_DECREF(grp);
+    Py_XDECREF(w);
+    Py_XDECREF(cuts);
+    Py_XDECREF(order);
+    return out;
+}
+
 /* gram_sel(n, a, b, w, grp, G, nthreads): A[, ca]' diag(w) B[, cb] by the
    row-entry kernels (xtx_rows_gram_sel()), per group with grp.  a, b:
    (p, terms, scale, terms2, scale2, cols), the joint rows of one or two
@@ -3535,6 +3604,9 @@ static PyMethodDef methods[] = {
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
     {"rows_bilinear", py_rows_bilinear, METH_VARARGS, "diag(A V B') for two joint designs with the same rows."},
+    {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Select a Gram kernel, or request the row cost."},
+    {"large_groups", py_large_groups, METH_VARARGS, "Can a grouped Gram benefit from structured products?"},
+    {"gram_partition", py_gram_partition, METH_VARARGS, "Stable row partition for a structured grouped Gram, or None."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     /* a2yq */

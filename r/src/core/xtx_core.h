@@ -489,6 +489,21 @@ void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, dou
    weights, one per computed row. */
 void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
 		   const double *w, int nthreads, double *o);
+/* Selection for a block of a structured product. pp = parent columns'
+   product; na, nb = requested dimensions. Pass entries = -1 first:
+   returns -1 only when an estimate of row entries is needed, otherwise
+   1 for the selected kernel and 0 for the full product. */
+int xtx_gram_select(double pp, int na, int nb, double n, double entries);
+/* Grouped product of a single structured design. First check dimensions,
+   then count the rows in groups 1..G (0 or invalid codes are omitted).
+   A false result at either stage selects the row kernel. Otherwise
+   cuts[G+1] holds cumulative ends for xtx_gram_order, which fills order
+   (cuts[G] integers) stably and converts cuts to zero-based offsets.
+   base = 0 or 1 for the host's row indices. */
+int xtx_gram_large_groups(xtx_len n, int G);
+int xtx_gram_candidate(xtx_len n, int p, int na, int nb, int G);
+int xtx_gram_counts(int n, const int *codes, int G, const double *w, int *cuts);
+void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int base);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'
    diag(w) B[, cb] (na x nb), from the row entries of the selected columns
    only (the dense block's NaN and Inf semantics; a column left out never

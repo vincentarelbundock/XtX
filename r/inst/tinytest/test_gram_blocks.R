@@ -227,6 +227,16 @@ local({
     near(crossprod(Dl, by = dl$g), XtX:::xtx_gram_sel(Dl, NULL, codes = dl$g, G = 3L))
 })
 
+## Empty middle group, dropped rows, stable order at the batch threshold.
+local({
+    codes <- rep(c(3L, 1L, 0L), 3000)
+    plan <- .Call(XtX:::C_xtx_gram_partition, 2L, 2L, 2L, codes, 3L, NULL)
+    expect_identical(plan[[1L]], c(seq.int(2L, 9000L, 3L), seq.int(1L, 9000L, 3L)))
+    expect_identical(plan[[2L]], c(0L, 3000L, 3000L, 6000L))
+    codes[1L] <- 0L
+    expect_true(is.null(.Call(XtX:::C_xtx_gram_partition, 2L, 2L, 2L, codes, 3L, NULL)))
+})
+
 ## A narrow block of a wide parent and a batch with few selected rows.
 local({
     codes <- rep(1L, 2000)

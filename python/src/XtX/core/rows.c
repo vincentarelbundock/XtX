@@ -1284,6 +1284,57 @@ static void selgram_rows(const selgram *P, xtx_len r0, xtx_len r1, scratch *SA, 
     }
 }
 
+/* The selected pass costs about 20 ns per row entry vs 6 ns per
+   result entry for a structured product once the moments are made.
+   Round 20 / 6 up to 4 to favor structured moments near the crossover.
+   Restrict the selected kernel to blocks at least 16 times smaller,
+   where skipping the full allocation yields substantial savings. For
+   grouped products that saving applies to every group separately. */
+static int small_gram_block(double pp, int na, int nb)
+{
+    return pp >= 4096 && 16.0 * na * nb <= pp;
+}
+
+int xtx_gram_select(double pp, int na, int nb, double n, double entries)
+{
+    if (!small_gram_block(pp, na, nb)) return 0;
+    if (entries < 0) return -1;
+    return pp > 4.0 * n * entries;
+}
+
+/* The structured loop wins at about 2,000 rows per group (50 columns,
+   200,000 rows). Check both the upper bound and the selected batch.
+   Larger-than-int row positions stay on the long-index row kernel. */
+int xtx_gram_large_groups(xtx_len n, int G)
+{
+    return G > 0 && n / G >= 2000;
+}
+
+int xtx_gram_candidate(xtx_len n, int p, int na, int nb, int G)
+{
+    return n <= INT_MAX && xtx_gram_large_groups(n, G) && !small_gram_block((double) p * p, na, nb);
+}
+
+int xtx_gram_counts(int n, const int *codes, int G, const double *w, int *cuts)
+{
+    if (w && !xtx_core_safe_product(w, n)) return 0;
+    memset(cuts, 0, ((size_t) G + 1) * sizeof(int));
+    for (int i = 0; i < n; i++) {
+	int g = codes[i];
+	if (g > 0 && g <= G) cuts[g - 1]++;
+    }
+    for (int g = 1; g <= G; g++) cuts[g] += cuts[g - 1];
+    return xtx_gram_large_groups(cuts[G], G);
+}
+
+void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int base)
+{
+    for (int i = n; i-- > 0;) {
+	int g = codes[i];
+	if (g > 0 && g <= G) order[--cuts[g - 1]] = i + base;
+    }
+}
+
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const xtx_jrows *B, const int *cb, int nb,
 		       const int *rows, xtx_len n, const double *w,

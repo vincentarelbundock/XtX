@@ -358,6 +358,40 @@ SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     return out;
 }
 
+SEXP xtx_gram_select_plan(SEXP pp, SEXP na, SEXP nb, SEXP n, SEXP entries)
+{
+    int use = xtx_gram_select(asReal(pp), asInteger(na), asInteger(nb), asReal(n), asReal(entries));
+    return ScalarLogical(use < 0 ? NA_LOGICAL : use);
+}
+
+SEXP xtx_large_groups(SEXP codes, SEXP G)
+{
+    return ScalarLogical(xtx_gram_large_groups(XLENGTH(codes), asInteger(G)));
+}
+
+SEXP xtx_gram_partition(SEXP p, SEXP na, SEXP nb, SEXP codes, SEXP G_, SEXP W)
+{
+    int G = asInteger(G_);
+    if (!xtx_gram_candidate(XLENGTH(codes), asInteger(p), asInteger(na), asInteger(nb), G))
+	return R_NilValue;
+    int n = LENGTH(codes);
+    const int *grp = INTEGER_RO(codes);
+    const double *w = isNull(W) ? NULL : REAL_RO(W);
+    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
+    SEXP cuts = PROTECT(allocVector(INTSXP, G + 1));
+    if (!xtx_gram_counts(n, grp, G, w, INTEGER(cuts))) {
+	UNPROTECT(1);
+	return R_NilValue;
+    }
+    SEXP order = PROTECT(allocVector(INTSXP, INTEGER(cuts)[G]));
+    xtx_gram_order(n, grp, G, INTEGER(cuts), INTEGER(order), 1);
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(out, 0, order);
+    SET_VECTOR_ELT(out, 1, cuts);
+    UNPROTECT(3);
+    return out;
+}
+
 /* A[, ca]' diag(w) B[, cb], per group with grp (see xtx_rows_gram_sel()):
    ca, cb 1-based columns (NULL: all); B missing: B = A (symmetric when cb
    is NULL too).  w, grp: NULL or one value per computed row.  Returns an
