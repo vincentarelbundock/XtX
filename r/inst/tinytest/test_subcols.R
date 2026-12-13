@@ -51,7 +51,7 @@ expect_true(same(design_statistic(Ds, "mean", by = d$g, w = d$w), design_statist
 expect_true(same(rowsum(Ds, d$g), rowsum(Xs, d$g)))
 gg <- design_groups(Ds, d["g"])
 expect_true(same(design_statistic(Ds, "sum", by = gg), rowsum(Xs, d$g)))
-mo <- design_moments(Ds, d$y, d$w)
+mo <- augmented_gram(Ds, d$y, d$w)
 expect_true(same(mo$xtx, crossprod(Xs, d$w * Xs)))
 expect_true(same(drop(mo$xty), drop(crossprod(Xs, d$w * d$y))))
 expect_true(same(as.matrix(methods::as(Ds, "CsparseMatrix")), Xs))

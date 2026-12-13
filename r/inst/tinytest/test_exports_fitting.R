@@ -1,6 +1,6 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
 ## no internal function of XtX): col_math(), col_pmin() and col_pmax(checked
-## = FALSE), design_moments(), qr(D, y =), pivoted_chol(), design_subset()
+## = FALSE), augmented_gram(), qr(D, y =), pivoted_chol(), design_subset()
 ## (with keep = NULL: the alignment), design_key(), is.na() of a key,
 ## key_codes(), design_statistic() and the group functions on bare codes,
 ## the unexported design_group_sums() (bare codes and groupings), and the
@@ -34,14 +34,14 @@ expect_identical(col_pmin(u, 0, checked = FALSE), pmin(u, 0))
 expect_identical(col_pmax(c(1, NA), 0), pmax(c(1, NA), 0))
 expect_error(col_pmax(u, 0, checked = NA))
 
-## ---- design_moments() ----
-m <- design_moments(D, d$y, d$w)
+## ---- augmented_gram() ----
+m <- augmented_gram(D, d$y, d$w)
 X <- as.matrix(D)
 expect_true(same(m$xtx, crossprod(X, d$w * X)))
 expect_true(same(m$xty, crossprod(X, d$w * d$y)))
 expect_true(same(m$yty, sum(d$w * d$y^2)))
 expect_true(same(m$tss, sum(d$w * (d$y - weighted.mean(d$y, d$w))^2)))
-m0 <- design_moments(D, d$y)
+m0 <- augmented_gram(D, d$y)
 expect_true(same(m0$tss, sum((d$y - mean(d$y))^2)))
 ## X'WX and X'Wz from one cross-product of [X z] (xtx_gram_xty()): X'WX is
 ## that of crossprod() to rounding (the same moments, but the BLAS product
@@ -56,7 +56,7 @@ for (f in list(y ~ z1 + z2, y ~ z1 * f1 + f2, y ~ (z1 + z2) * f2 + f1, y ~ 0 + f
         Dz <- design_matrix(f, dz, contrasts.arg = ca[intersect(names(ca), all.vars(f))])
         Xz <- as.matrix(Dz)
         for (wz in list(NULL, dz$w)) {
-            mz <- design_moments(Dz, dz$y, wz)
+            mz <- augmented_gram(Dz, dz$y, wz)
             ref <- if (is.null(wz)) crossprod(Dz) else crossprod(Dz, wz * Dz)
             expect_true(same(mz$xtx, ref, 1e-13))
             expect_identical(attributes(mz$xtx), attributes(ref))
@@ -74,10 +74,10 @@ dbl <- function(v) if (is.null(v)) NULL else as.double(v)
 for (a in list(list(d3$y, NULL), list(d3$y, c(2L, 50000L, 1L)), list(dbl(d3$y), c(2L, 50000L, 1L)),
                list(d3$y, c(2, 5e4, 1)), list(c(NA, 2L, 3L), 1:3), list(d3$y, c(1L, NA, 2L)),
                list(c(50000L, 2L, 1L), c(50000L, 1L, 1L)), list(c(TRUE, FALSE, TRUE), 1:3))) {
-    expect_silent(design_moments(D3, a[[1]], a[[2]]))
-    expect_identical(suppressWarnings(design_moments(D3, a[[1]], a[[2]])), design_moments(D3, dbl(a[[1]]), dbl(a[[2]])))
+    expect_silent(augmented_gram(D3, a[[1]], a[[2]]))
+    expect_identical(suppressWarnings(augmented_gram(D3, a[[1]], a[[2]])), augmented_gram(D3, dbl(a[[1]]), dbl(a[[2]])))
 }
-expect_identical(design_moments(D3, d3$y)$yty, sum(as.double(d3$y)^2))
+expect_identical(augmented_gram(D3, d3$y)$yty, sum(as.double(d3$y)^2))
 ## the centered sum of squares: rows of zero weight and finite response
 ## add nothing (their squared deviation may overflow), a row of tiny weight
 ## its (representable) weighted square, also where the square underflows;
@@ -86,23 +86,23 @@ D1 <- design_matrix(~ 1, data.frame(a = 1:3))
 rel <- function(a, e) isTRUE(abs(a / e - 1) < 1e-14)
 for (nm in c(FALSE, TRUE)) {
     v <- function(x) if (nm) setNames(x, letters[seq_along(x)]) else x
-    m1 <- design_moments(D1, v(c(1, 3, 1e200)), c(1, 1, 0))
+    m1 <- augmented_gram(D1, v(c(1, 3, 1e200)), c(1, 1, 0))
     expect_identical(c(m1$yty, m1$tss), c(10, 2))
-    expect_identical(m1, design_moments(D1[1:2, ], v(c(1, 3)), c(1, 1)))
-    expect_true(rel(design_moments(D1, v(c(1, 3, 1e200)), c(1, 1, 1e-300))$tss, 1e100))
-    expect_true(rel(design_moments(D1[1:2, ], v(c(-1e-200, 1e-200)), c(1e300, 1e300))$tss, 2e-100))
+    expect_identical(m1, augmented_gram(D1[1:2, ], v(c(1, 3)), c(1, 1)))
+    expect_true(rel(augmented_gram(D1, v(c(1, 3, 1e200)), c(1, 1, 1e-300))$tss, 1e100))
+    expect_true(rel(augmented_gram(D1[1:2, ], v(c(-1e-200, 1e-200)), c(1e300, 1e300))$tss, 2e-100))
     ## a deviation z - zbar that overflows: 0 at zero weight, and with a
     ## tiny weight 4 (w h) h, h = z/2 - zbar/2
-    expect_identical(design_moments(D1[1:2, ], v(c(1e308, -1e308)), c(1, 0))$tss, 0)
-    expect_true(rel(design_moments(D1[1:2, ], v(c(1e308, -1e308)), c(1, 2^-1070))$tss, 4 * ((2^-1070 * 1e308) * 1e308)))
+    expect_identical(augmented_gram(D1[1:2, ], v(c(1e308, -1e308)), c(1, 0))$tss, 0)
+    expect_true(rel(augmented_gram(D1[1:2, ], v(c(1e308, -1e308)), c(1, 2^-1070))$tss, 4 * ((2^-1070 * 1e308) * 1e308)))
     ## missing or non-finite responses, and a zero total weight, stay NaN or NA
-    expect_true(is.na(design_moments(D1, v(c(1, 3, Inf)), c(1, 1, 0))$tss))
-    expect_true(is.na(design_moments(D1, v(c(1, 3, NA)), c(1, 1, 0))$tss))
-    expect_true(is.na(design_moments(D1, v(c(1, 3, 5)), c(0, 0, 0))$tss))
+    expect_true(is.na(augmented_gram(D1, v(c(1, 3, Inf)), c(1, 1, 0))$tss))
+    expect_true(is.na(augmented_gram(D1, v(c(1, 3, NA)), c(1, 1, 0))$tss))
+    expect_true(is.na(augmented_gram(D1, v(c(1, 3, 5)), c(0, 0, 0))$tss))
 }
 yb <- dz$y
 yb[1] <- 1e-60
-mb <- design_moments(Dz, yb, dz$w)
+mb <- augmented_gram(Dz, yb, dz$w)
 expect_identical(mb$xty, crossprod(Dz, dz$w * yb))
 
 ## ---- pivoted_chol() ----
@@ -207,8 +207,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(col_ifelse(tn, 1, 0, missing = 5)), sum(d$x <= 0 & d$x > -1) + 5 * sum(d$x > 0)))
     expect_true(same(sum(col_pmax(xr, 0, checked = FALSE)), sum(pmax(d$x, 0))))
     expect_true(same(sum(col_pmin(xr, 0, checked = FALSE)), sum(pmin(d$x, 0))))
-    ## design_moments()
-    mr <- design_moments(R, yr, wr)
+    ## augmented_gram()
+    mr <- augmented_gram(R, yr, wr)
     expect_true(same(mr$xtx, m$xtx, 1e-8))
     expect_true(same(mr$xty, m$xty, 1e-8))
     expect_true(same(mr$tss, m$tss, 1e-8))
@@ -221,14 +221,14 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "dz2", data.frame(y = c(1e308, -1e308), w = c(1, 0), t = c(1, 2^-1070), s = 1))
     Rz2 <- design_matrix(y ~ 1, con, table = "dz2")
     for (Ri in list(Rz2, Rz2 * design_column(Rz2, "s"))) {
-        expect_identical(design_moments(Ri, design_column(Rz2, "y"), design_column(Rz2, "w"))$tss, 0)
-        expect_true(rel(design_moments(Ri, design_column(Rz2, "y"), design_column(Rz2, "t"))$tss,
+        expect_identical(augmented_gram(Ri, design_column(Rz2, "y"), design_column(Rz2, "w"))$tss, 0)
+        expect_true(rel(augmented_gram(Ri, design_column(Rz2, "y"), design_column(Rz2, "t"))$tss,
                         4 * ((2^-1070 * 1e308) * 1e308)))
     }
     for (Ri in list(Rz, Rz * design_column(Rz, "s"))) {
-        expect_identical(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "w"))$tss, 2)
-        expect_true(rel(design_moments(Ri, design_column(Rz, "y"), design_column(Rz, "t"))$tss, 1e100))
-        expect_true(is.na(design_moments(Ri, design_column(Rz, "y"), 0 * design_column(Rz, "z"))$tss))
+        expect_identical(augmented_gram(Ri, design_column(Rz, "y"), design_column(Rz, "w"))$tss, 2)
+        expect_true(rel(augmented_gram(Ri, design_column(Rz, "y"), design_column(Rz, "t"))$tss, 1e100))
+        expect_true(is.na(augmented_gram(Ri, design_column(Rz, "y"), 0 * design_column(Rz, "z"))$tss))
     }
     ## the weighted products of the scan, as in memory: a zero weight on a
     ## huge response or column adds nothing (0 * Inf is NaN), a tiny weight
@@ -243,34 +243,34 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
         Rh <- design_matrix(f, con, table = "dh")
         Mh <- design_matrix(f, dh)
         for (wn in c("w", "t")) {
-            mr <- design_moments(Rh, design_column(Rh, "y"), design_column(Rh, wn))
-            mm <- design_moments(Mh, dh$y, dh[[wn]])
+            mr <- augmented_gram(Rh, design_column(Rh, "y"), design_column(Rh, wn))
+            mm <- augmented_gram(Mh, dh$y, dh[[wn]])
             for (k in c("xtx", "xty", "yty", "tss")) expect_true(same(mr[[k]], mm[[k]], 1e-14), info = paste(wn, k))
         }
         for (wn in c("n", "nan")) {
-            mr <- design_moments(Rh, design_column(Rh, "y"), design_column(Rh, wn))
+            mr <- augmented_gram(Rh, design_column(Rh, "y"), design_column(Rh, wn))
             expect_true(is.na(mr$yty) && all(is.na(mr$xty)) && is.na(mr$tss), info = wn)
         }
     }
-    expect_identical(as.vector(design_moments(Rh, design_column(Rh, "y"), design_column(Rh, "w"))$yty), 10)
+    expect_identical(as.vector(augmented_gram(Rh, design_column(Rh, "y"), design_column(Rh, "w"))$yty), 10)
     Ru <- design_matrix(y ~ 1, con, table = "dh")
-    mu <- design_moments(Ru, design_column(Ru, "u"))
+    mu <- augmented_gram(Ru, design_column(Ru, "u"))
     expect_true(is.nan(mu$xty[1L]) && mu$yty == Inf)
     ## an extreme product in range with its weight: x z = 2^-1040 (subnormal,
     ## exact) times w = 2^1020 is 2^-20, as in memory (not w x first: Inf)
     de <- data.frame(z = 2^-1060, x = 2^20, w = 2^1020)
     DBI::dbWriteTable(con, "de", de)
     Re <- design_matrix(z ~ 0 + x, con, table = "de")
-    me <- design_moments(Re, design_column(Re, "z"), design_column(Re, "w"))
+    me <- augmented_gram(Re, design_column(Re, "z"), design_column(Re, "w"))
     expect_identical(as.vector(me$xty), 2^-20)
-    expect_identical(as.vector(me$xty), as.vector(design_moments(design_matrix(z ~ 0 + x, de), de$z, de$w)$xty))
+    expect_identical(as.vector(me$xty), as.vector(augmented_gram(design_matrix(z ~ 0 + x, de), de$z, de$w)$xty))
     ## an infinite weight on a product that underflows (x x = 0): weight
     ## first, (w x) x = Inf, as in memory (not 0 * Inf)
     dn <- data.frame(x = 1e-200, w = Inf, y = 1e-200)
     DBI::dbWriteTable(con, "dn", dn)
     Rn <- design_matrix(y ~ 0 + x, con, table = "dn")
-    mn <- design_moments(Rn, design_column(Rn, "y"), design_column(Rn, "w"))
-    mm <- design_moments(design_matrix(y ~ 0 + x, dn), dn$y, dn$w)
+    mn <- augmented_gram(Rn, design_column(Rn, "y"), design_column(Rn, "w"))
+    mm <- augmented_gram(design_matrix(y ~ 0 + x, dn), dn$y, dn$w)
     for (k in c("xtx", "xty", "yty")) expect_identical(as.vector(mn[[k]]), as.vector(mm[[k]]), info = k)
     expect_identical(as.vector(mn$xtx), Inf)
     ## a design column that rounded to 0 stays 0: a = b = 2^-600, a:b = 0 in
@@ -278,8 +278,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     dz0 <- data.frame(a = 2^-600, b = 2^-600, y = 2^800, w = 2^-100)
     DBI::dbWriteTable(con, "dz0", dz0)
     Rz0 <- design_matrix(y ~ 0 + a:b, con, table = "dz0")
-    mz0 <- design_moments(Rz0, design_column(Rz0, "y"), design_column(Rz0, "w"))
-    mm <- design_moments(design_matrix(y ~ 0 + a:b, dz0), dz0$y, dz0$w)
+    mz0 <- augmented_gram(Rz0, design_column(Rz0, "y"), design_column(Rz0, "w"))
+    mm <- augmented_gram(design_matrix(y ~ 0 + a:b, dz0), dz0$y, dz0$w)
     expect_identical(c(as.vector(mz0$xtx), as.vector(mz0$xty)), c(0, 0))
     expect_identical(c(as.vector(mm$xtx), as.vector(mm$xty)), c(0, 0))
     ## a zero weight on an interaction column that overflows (x u = Inf): NaN,
@@ -287,16 +287,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     di <- data.frame(x = 1e200, u = 1e200, w = 0, y = 1)
     DBI::dbWriteTable(con, "di", di)
     Ri <- design_matrix(y ~ 0 + x:u, con, table = "di")
-    mi <- design_moments(Ri, design_column(Ri, "y"), design_column(Ri, "w"))
-    mm <- design_moments(design_matrix(y ~ 0 + x:u, di), di$y, di$w)
+    mi <- augmented_gram(Ri, design_column(Ri, "y"), design_column(Ri, "w"))
+    mm <- augmented_gram(design_matrix(y ~ 0 + x:u, di), di$y, di$w)
     expect_true(is.nan(mi$xtx[1L]) && is.nan(mi$xty[1L]) && is.nan(mm$xtx[1L]) && is.nan(mm$xty[1L]))
-    mi <- design_moments(Ri, design_column(Ri, "y"), design_column(Ri, "w") + 1)
+    mi <- augmented_gram(Ri, design_column(Ri, "y"), design_column(Ri, "w") + 1)
     expect_identical(c(mi$xtx[1L], mi$xty[1L]), c(Inf, Inf))
     ## a table emptied after the design: the sums of no rows are 0
     DBI::dbWriteTable(con, "d0", data.frame(y = c(1, 2), x = c(2, 3), w = c(1, 2)))
     R0 <- design_matrix(y ~ x, con, table = "d0")
     DBI::dbExecute(con, "DELETE FROM d0")
-    m0 <- design_moments(R0, design_column(R0, "y"), design_column(R0, "w"))
+    m0 <- augmented_gram(R0, design_column(R0, "y"), design_column(R0, "w"))
     expect_true(all(c(m0$xtx, m0$xty, m0$yty, m0$n, m0$sumw) == 0))
     ## qr(D, y =): X'y from the same scan, the same coefficients
     q <- qr(R, y = yr)
@@ -512,28 +512,28 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "dinf", data.frame(y = c(1, Inf, 2), w = c(1, 1, 1)))
     Ri <- design_matrix(~ 1, con, table = "dinf")
     Mi <- design_matrix(~ 1, data.frame(y = c(1, Inf, 2)))
-    expect_true(is.nan(design_moments(Ri, design_column(Ri, "y"))$tss))
-    expect_true(is.nan(design_moments(Ri, design_column(Ri, "y"), w = design_column(Ri, "w"))$tss))
-    expect_true(is.nan(design_moments(Mi, c(1, Inf, 2))$tss))
+    expect_true(is.nan(augmented_gram(Ri, design_column(Ri, "y"))$tss))
+    expect_true(is.nan(augmented_gram(Ri, design_column(Ri, "y"), w = design_column(Ri, "w"))$tss))
+    expect_true(is.nan(augmented_gram(Mi, c(1, Inf, 2))$tss))
     ## finite responses whose sum overflows: an infinite mean, tss Inf as in
     ## memory (the deviations are infinite), weighted or not
     DBI::dbWriteTable(con, "dbig", data.frame(y = c(1e308, 1e308), w = c(1, 1)))
     Rb <- design_matrix(~ 1, con, table = "dbig")
     Mb <- design_matrix(~ 1, data.frame(y = c(1e308, 1e308)))
-    expect_identical(design_moments(Mb, c(1e308, 1e308))$tss, Inf)
-    expect_identical(design_moments(Rb, design_column(Rb, "y"))$tss, Inf)
-    expect_identical(design_moments(Rb, design_column(Rb, "y"), w = design_column(Rb, "w"))$tss,
-                     design_moments(Mb, c(1e308, 1e308), w = c(1, 1))$tss)
+    expect_identical(augmented_gram(Mb, c(1e308, 1e308))$tss, Inf)
+    expect_identical(augmented_gram(Rb, design_column(Rb, "y"))$tss, Inf)
+    expect_identical(augmented_gram(Rb, design_column(Rb, "y"), w = design_column(Rb, "w"))$tss,
+                     augmented_gram(Mb, c(1e308, 1e308), w = c(1, 1))$tss)
     ## yty NaN by arithmetic (Inf - Inf), the mean and tss finite
     DBI::dbWriteTable(con, "dnan", data.frame(y = c(1e200, 1e200), v = c(2, -1)))
     Rn <- design_matrix(~ 1, con, table = "dnan")
-    mn <- design_moments(Rn, design_column(Rn, "y"), w = design_column(Rn, "v"))
+    mn <- augmented_gram(Rn, design_column(Rn, "y"), w = design_column(Rn, "v"))
     expect_true(is.nan(mn$yty))
-    expect_identical(mn$tss, design_moments(design_matrix(~ 1, data.frame(y = 1:2)), c(1e200, 1e200), w = c(2, -1))$tss)
+    expect_identical(mn$tss, augmented_gram(design_matrix(~ 1, data.frame(y = 1:2)), c(1e200, 1e200), w = c(2, -1))$tss)
     ## an exact zero factor: a zero term, not (w x) y = Inf * 0
     DBI::dbWriteTable(con, "dzero", data.frame(y = c(0, 1), x = c(1e200, 1), w = c(1e200, 1)))
     Rz0 <- design_matrix(y ~ x, con, table = "dzero")
-    mz <- design_moments(Rz0, design_column(Rz0, "y"), w = design_column(Rz0, "w"))
+    mz <- augmented_gram(Rz0, design_column(Rz0, "y"), w = design_column(Rz0, "w"))
     expect_identical(as.vector(mz$xty), c(1, 1))
     test_con_done(con)
 }

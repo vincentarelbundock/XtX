@@ -19,7 +19,7 @@
 #'   result is a base matrix, computed from grouped sums.
 #' * `crossprod(x)` and `crossprod(x, y)` with `y` another `design_matrix`
 #'   with the same rows: `t(X) %*% X` and `t(X) %*% Y`. Weighted
-#'   crossproducts are `crossprod(x, w * x)`; [design_moments()] computes
+#'   crossproducts are `crossprod(x, w * x)`; [augmented_gram()] computes
 #'   `X'WX`, `X'Wz` and `z'Wz` in one pass. The result can go to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; for least squares, see
 #'   [qr()][design_methods]. `y` can be a design of another formula on the
@@ -124,7 +124,7 @@
 #' formed without the other columns, and `as.vector(x[, "v"])` the values of
 #' one column. The other operations compute with `x`: results column by
 #' column (`crossprod()`, `colSums()`, [design_statistic()],
-#' [design_moments()]) are those of `x` at the columns `j`, and cost what
+#' [augmented_gram()]) are those of `x` at the columns `j`, and cost what
 #' they cost on `x` (except blocks of `crossprod()` of a wide design,
 #' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`,
 #' [quadratic_diagonal()]) take zeros for the other columns, and in memory a

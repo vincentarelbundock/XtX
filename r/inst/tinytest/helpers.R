@@ -209,7 +209,7 @@ record_queries <- function(expr) {
 plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 
 # Functions that are internal since the export surface was cut to six
-# functions (design_matrix, design_groups, design_statistic, design_moments,
+# functions (design_matrix, design_groups, design_statistic, augmented_gram,
 # design_finite, quadratic_diagonal) and base R methods. The tests keep
 # exercising them directly.
 for (.xtx_nm in c("as_design", "col_compute", "col_const", "col_ifelse", "col_math", "col_pmax",

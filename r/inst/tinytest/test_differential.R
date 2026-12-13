@@ -317,7 +317,7 @@ operations <- function(case, obj, X, A) {
                          "design_statistic(mean, by)"))
         },
         moments = function() {
-            mo <- design_moments(obj, y, w = w)
+            mo <- augmented_gram(obj, y, w = w)
             r <- all_true(
                 close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                 close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty"),
@@ -499,7 +499,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
                             rowSums((X %*% Vn) * (rr$z * X)), rowSums((A %*% abs(Vn)) * (rr$z * A)), 4 * tol,
                             "bilinear_diagonal(D, V, z * D)") else TRUE)
         if (mode != "scaled") {
-            mo <- design_moments(obj, with(obj, y), w = with(obj, w))  # (a remote design takes columns, not names)
+            mo <- augmented_gram(obj, with(obj, y), w = with(obj, w))  # (a remote design takes columns, not names)
             r <- c(r, list(close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                            close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty")))
         }

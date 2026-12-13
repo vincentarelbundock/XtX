@@ -5,7 +5,7 @@
 ## reading NULL. Every operation goes to the parent:
 ##
 ## * results that are column by column (crossprod(), colSums(), the
-##   statistics within groups, design_moments()) are those of the parent at
+##   statistics within groups, augmented_gram()) are those of the parent at
 ##   the selected columns: each entry depends on its own columns only, so
 ##   they are exact;
 ## * products that mix the columns of a row (%*%, rowSums(), rowMeans(),

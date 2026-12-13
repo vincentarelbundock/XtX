@@ -19,7 +19,7 @@
 #'   new design, in memory unchanged.
 #' @param moments `NULL`, or a function with no arguments that returns the
 #'   cross-product `X'WX` of `x` (with the weights of a fit, or none), such
-#'   as [design_moments()] computes for the fit itself. In memory, the mean
+#'   as [augmented_gram()] computes for the fit itself. In memory, the mean
 #'   and spread of the numeric variables that are columns of `x` then come
 #'   from its sums (with an intercept: each column's sum and sum of
 #'   squares) instead of a sample of rows, so that a fit that is not

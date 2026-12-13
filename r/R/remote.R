@@ -669,7 +669,7 @@ xtx_remote_gram_xty <- function(x, Y = NULL) {
     yc <- xtx_remote_cols(x, Y, "y")
     sc <- yc$D$scale
     if (is.null(sc) && length(yc$sql) == 1L)
-        return(design_moments(yc$D, Y, NULL, centered = FALSE))
+        return(augmented_gram(yc$D, Y, NULL, centered = FALSE))
     xtx_remote_moments(xtx_remote_unscaled(yc$D), yc$sql, xtx_sql_times(sc, sc), wy = sc, compress = FALSE)[c("xtx", "xty")]
 }
 

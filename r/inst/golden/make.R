@@ -74,7 +74,7 @@ for (nm in names(cases)) {
     put(nm, "gsum", design_statistic(D, "sum", by = d$by))
     for (wn in c("", "w_")) {
         w <- if (wn == "w_") d$w else NULL
-        mo <- design_moments(D, d$y, w)
+        mo <- augmented_gram(D, d$y, w)
         put(nm, paste0(wn, "mo_xtx"), mo$xtx)
         put(nm, paste0(wn, "mo_xty"), mo$xty)
         put(nm, paste0(wn, "mo_yty"), mo$yty)

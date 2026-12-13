@@ -9,11 +9,12 @@
 ## a plain double vector: the kernels read it directly, without coercion
 xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 
-#' Moments of a design and a response
+#' Gram of the augmented design `[X z]`
 #'
-#' `design_moments()` computes the weighted moments of a least squares
-#' problem, `X'WX`, `X'Wz` and `z'Wz`, and the total sum of squares of `z`
-#' around its weighted mean (computed in a separate pass around that mean,
+#' `augmented_gram()` computes the blocks of the Gram of the augmented
+#' design `[X z]`, the weighted moments of a least squares problem:
+#' `X'WX`, `X'Wz` and `z'Wz`, and the total sum of squares of `z` around
+#' its weighted mean (computed in a separate pass around that mean,
 #' which keeps its accuracy when the mean is large next to the variation).
 #' In memory these are one cross-product of `[X z]` (`X'WX` and `X'Wz` in
 #' one pass over the rows, when the structured kernels apply; otherwise two
@@ -35,13 +36,13 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' @examples
 #' d <- data.frame(y = rnorm(50), x = rnorm(50), f = gl(5, 10))
 #' D <- design_matrix(y ~ x + f, d)
-#' m <- design_moments(D, with(D, y))
+#' m <- augmented_gram(D, with(D, y))
 #' all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
 #' @export
-design_moments <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
+augmented_gram <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
     if (xtx_is_sub(x)) {
         cols <- xtx_sub_cols(x)
-        mo <- design_moments(xtx_sub_of(x), z, w, n, centered)
+        mo <- augmented_gram(xtx_sub_of(x), z, w, n, centered)
         mo$xtx <- mo$xtx[cols, cols, drop = FALSE]
         mo$xty <- if (is.matrix(mo$xty)) mo$xty[cols, , drop = FALSE] else mo$xty[cols]
         return(mo)
@@ -126,7 +127,7 @@ xtx_c_moments <- function(z, w, n) {
     wz <- if (is.null(w)) z else w * z
     sm <- xtx_c_sums(wz * z, if (is.null(w)) 0 else w, wz)
     zbar <- sm[3L] / (if (is.null(w)) n else sm[2L])
-    ## (remotely, as in design_moments())
+    ## (remotely, as in augmented_gram())
     if (is.na(zbar) && xtx_is_column(z)) return(unname(c(sm, zbar)))
     unname(c(sm, xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z, zbar))))
 }
