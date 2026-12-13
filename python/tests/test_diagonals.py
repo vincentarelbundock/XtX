@@ -137,14 +137,14 @@ def test_bilinear_threads():
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n), "z": rng.uniform(size=n)})
     G1, G2 = XtX.design_matrix("~ x * f", d), XtX.design_matrix("~ z + f", d)
     V = rng.normal(size=(G1.p, G2.p))
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         b1 = XtX.bilinear_diagonal(G1, V, G2)
-        XtX.threads(4)
+        XtX.options(threads=4)
         np.testing.assert_array_equal(XtX.bilinear_diagonal(G1, V, G2), b1)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
 
 
 # ---------------------------------------------------------------------------
@@ -227,15 +227,15 @@ def test_gram_diagonal_threads():
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n)})
     G = XtX.design_matrix("~ x * f", d)
     w = rng.uniform(size=n)
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         g1 = XtX.gram_diagonal(G, weights=w)
-        XtX.threads(4)
+        XtX.options(threads=4)
         np.testing.assert_allclose(XtX.gram_diagonal(G, weights=w), g1, rtol=1e-13)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
         _core.min_chunk_rows(old_chunk)
 
 

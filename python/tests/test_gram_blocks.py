@@ -149,16 +149,16 @@ def test_threads_same_values():
     d = pd.DataFrame({"x": rng.normal(size=m), "f": rng.integers(0, 300, m).astype(str)})
     D = XtX.design_matrix("~ x + f", d)
     K = np.array([0, 1, 50, 1])
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         a, b = _gram_sel(D, K), D.crossprod(by=d.f)
-        XtX.threads(4)
+        XtX.options(threads=4)
         near(_gram_sel(D, K), a, 1e-12)
         near(D.crossprod(by=d.f), b, 1e-12)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
         _core.min_chunk_rows(old_chunk)
 
 

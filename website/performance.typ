@@ -221,7 +221,7 @@ Each benchmark runs in a fresh R process on top of `setup.R`, shown first. It pu
   ]
 
   #calepin.elements.tab("Python")[
-Each Python benchmark runs in a fresh process on top of `setup.py`, shown first. It defines the dense kernels (`crossprod_dense()` and `gsum_dense()`, with the BLAS kernels and algebra of `XtX`), `median_time()`, and a check that every result agrees with the dense computation. `XtX` and NumPy run on one thread (`XtX.threads(1)`, and `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` set by `run.py`). `run.py` saves the median times in CSV files that the charts above read; `make bench-py` runs them all. The scripts are in #link("https://github.com/vincentarelbundock/XtX/tree/main/website/benchmarks/python")[`website/benchmarks/python`].
+Each Python benchmark runs in a fresh process on top of `setup.py`, shown first. It defines the dense kernels (`crossprod_dense()` and `gsum_dense()`, with the BLAS kernels and algebra of `XtX`), `median_time()`, and a check that every result agrees with the dense computation. `XtX` and NumPy run on one thread (`XtX.options(threads=1)`, and `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` set by `run.py`). `run.py` saves the median times in CSV files that the charts above read; `make bench-py` runs them all. The scripts are in #link("https://github.com/vincentarelbundock/XtX/tree/main/website/benchmarks/python")[`website/benchmarks/python`].
 
 #bench-code-py("setup")
 

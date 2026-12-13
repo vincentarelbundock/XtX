@@ -85,6 +85,35 @@ def test_mode_never_and_values(con):
         XtX.design_matrix("y ~ f", con, table="d", compress="sometimes")
 
 
+def test_mode_option_and_design(con):
+    # `compress=None` (the default) is the option `remote_compress`, read when the product runs; another value
+    # is the mode of that design, whatever the option, and of the designs filtered from it
+    D = XtX.design_matrix("y ~ f + k", con, table="d")
+    A = XtX.design_matrix("y ~ f + k", con, table="d", compress="always")
+    N = XtX.design_matrix("y ~ f + k", con, table="d", compress=False)
+    assert D.compress is None and A.compress is True and N.compress is False
+    assert D.filter(D.column("k") > 0).compress is None and A.filter(A.column("k") > 0).compress is True
+
+    def compresses(X):
+        X._log.clear()
+        X.crossprod()
+        return _compressed(X._log)
+
+    old = XtX.options(remote_compress=None)
+    try:
+        for mode, expected in (("auto", False), (True, True), (False, False), ("always", True), ("never", False)):
+            XtX.options(remote_compress=mode)
+            assert compresses(D) is expected, mode
+            assert compresses(A) and not compresses(N), mode
+            assert compresses(D.filter(D.column("k") > 0)) is expected, mode
+        with pytest.raises(ValueError, match="remote_compress"):
+            XtX.options(remote_compress="sometimes")
+    finally:
+        XtX.options(**old)
+    XtX.gram_diagonal(D)  # (its scan is never compressed, and leaves the mode of the design as it was)
+    assert D.compress is None
+
+
 def test_always_declines_when_rows_are_distinct(con):
     # the trial finds as many cells as rows: no cell comes back and the ordinary scan follows
     A = XtX.design_matrix("y ~ f + cont", con, table="d", compress=False)
@@ -136,22 +165,29 @@ def test_ratio_and_max_options(con):
     con.execute("CREATE TABLE d2 AS SELECT * FROM __t2")
     few = "y ~ " + " + ".join(f"x{i}" for i in range(1, 9)) + " + f"
     D = XtX.design_matrix(few, con, table="d2")
-    old = dict(RC.OPTIONS)
+    old = XtX.options()
     try:
         D._log.clear()
         D.crossprod()
         assert _compressed(D._log)
-        RC.OPTIONS["max"] = 5
+        XtX.options(remote_compress_max=5)
         D3 = XtX.design_matrix(few, con, table="d2")
         D3.crossprod()
         assert not _compressed(D3._log)
-        RC.OPTIONS["max"] = 1e6
-        RC.OPTIONS["ratio"] = 1e-9
+        XtX.options(remote_compress_max=1e6, remote_compress_ratio=1e-9)
         D2 = XtX.design_matrix(few, con, table="d2")
         D2.crossprod()
         assert not _compressed(D2._log[-1:])
+        # the options are read when the product runs: the design built first follows them
+        D._log.clear()
+        D.crossprod()
+        assert not _compressed(D._log)
+        XtX.options(remote_compress_ratio=None)
+        D._log.clear()
+        D.crossprod()
+        assert _compressed(D._log)
     finally:
-        RC.OPTIONS.update(old)
+        XtX.options(**old)
 
 
 def test_missing_values_dropped(con):

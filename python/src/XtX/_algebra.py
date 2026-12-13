@@ -28,7 +28,8 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _row_positions, threads
+from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
+from ._options import n_threads
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE, _DENSE = range(7)
 # Rows per block when a column subset forms its dense matrix (about 8 MiB of its parent's).
@@ -650,7 +651,7 @@ class DesignCombination(_Algebra):
         if same:
             t1 = [t for k, t in enumerate(t1) if k not in same]
             t2 = [t for k, t in enumerate(t2) if k not in same]
-        return _core.rows(op, self.n, self.p, t1, A, grp, G, threads(), s1, t2, s2)
+        return _core.rows(op, self.n, self.p, t1, A, grp, G, n_threads(), s1, t2, s2)
 
     def _skip(self, op: int, A: Any) -> frozenset:
         """The terms that operation `op` with operand `A` can leave out: those whose joint entries are all
@@ -779,7 +780,7 @@ def _rows_finite(x: Any) -> np.ndarray:
     if x.structured and (x._scale is None or _core.safe_scale(x._scale)):
         return np.ones(x.n, dtype=bool)
     d = x._unscaled()
-    return _core.rows(_FINITE, x.n, x.p, _terms(d), None, None, 1, threads(), x._scale).astype(bool)
+    return _core.rows(_FINITE, x.n, x.p, _terms(d), None, None, 1, n_threads(), x._scale).astype(bool)
 
 
 class DesignColumns(_Algebra):
@@ -1011,7 +1012,7 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         cb = np.arange(x.p, dtype=np.int32)
     wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
     grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
-    out = _core.gram_sel(x.n, a, b, wv, grp, int(G), threads(), cb)
+    out = _core.gram_sel(x.n, a, b, wv, grp, int(G), n_threads(), cb)
     return out.transpose(0, 2, 1) if grp is not None else out.T
 
 

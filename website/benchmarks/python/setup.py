@@ -14,7 +14,7 @@ from formulaic import model_matrix
 
 import XtX
 
-XtX.threads(1)
+XtX.options(threads=1)
 
 # BENCH_SIZE=quick (make bench-py-quick) checks the scripts on fewer rows and
 # at most 3 iterations; run.py then saves the results outside results/.
