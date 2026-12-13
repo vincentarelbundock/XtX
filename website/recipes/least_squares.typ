@@ -190,14 +190,14 @@ Without missing values, `design_matrix()` builds the model frame without the cop
 
 = Weights
 
-`design_moments()` returns $X^top W X$ and $X^top W y$ (and $y^top W y$) in one pass over the rows.
+`augmented_gram()` returns $X^top W X$ and $X^top W y$ (and $y^top W y$) in one pass over the rows.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 w <- runif(n, 0.5, 2)
 D <- design_matrix(fo, d)
-m <- design_moments(D, d$y, w)
+m <- augmented_gram(D, d$y, w)
 b <- drop(solve(m$xtx, m$xty))
 all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 ```
@@ -208,7 +208,7 @@ all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 w = rng.uniform(0.5, 2, n)
 D = XtX.design_matrix(fo, d)
 y = d["y"].to_numpy()
-m = XtX.design_moments(D, y, weights=w)
+m = XtX.augmented_gram(D, y, weights=w)
 b = np.linalg.solve(m["xtx"], m["xty"]).ravel()
 X = np.asarray(D)
 np.allclose(b, np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)[0])
