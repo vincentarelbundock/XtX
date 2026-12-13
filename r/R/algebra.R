@@ -958,30 +958,24 @@ xtx_gram_block <- function(x, y, w) {
     out
 }
 
-## Few large groups of one structured design (xtx_gram_weights()): the
-## structured product of each group's rows, at the columns, beats the pass
-## of the row kernels (which costs about 20 ns per entry of a row, against
-## a few for the structured moments) once the groups average 2,000 rows or
-## more (measured with 50 columns and 200,000 rows: twice as fast with 10
-## or 100 groups, slower from 1,000). NULL otherwise.
+## A grouped structured product uses a stable row partition from the
+## core. NULL delegates the product to the selected-column row kernel.
 xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
+    if (!.Call(C_xtx_large_groups, codes, G)) return(NULL)
     n <- nrow(x)
-    if (G == 0L || n / G < 2000) return(NULL)
     xw <- xtx_gram_weights(x, y, weights)
     if (!is.null(xw$y) || !xtx_struct_ok(xw$x) || !is.null(xtx_fold_of(xw$x))) return(NULL)
     w <- if (is.null(xw$w)) NULL else rep_len(as.double(xw$w), n)
-    if (!is.null(w) && !xtx_in_range(w, 1e-100, 1e100)) return(NULL)
     if (is.null(cx)) cx <- seq_len(ncol(x))
     if (is.null(cy)) cy <- if (is.null(y)) cx else seq_len(ncol(x))
-    ## Each group would allocate a full p x p matrix. Use the selected
-    ## kernel for small blocks, and exclude rows outside the batch (code 0).
-    if (xtx_small_gram_block(ncol(x)^2, length(cx), length(cy)) || sum(codes != 0L) < 2000 * G)
-        return(NULL)
+    plan <- .Call(C_xtx_gram_partition, ncol(x), length(cx), length(cy), as.integer(codes), G, w)
+    if (is.null(plan)) return(NULL)
+    rows <- plan[[1L]]
+    cuts <- plan[[2L]]
     out <- array(0, c(length(cx), length(cy), G))
-    rows <- split(seq_len(n), factor(codes, levels = seq_len(G)))
     for (k in seq_len(G)) {
-        r <- rows[[k]]
-        if (!length(r)) next
+        if (cuts[k] == cuts[k + 1L]) next
+        r <- rows[seq.int(cuts[k] + 1L, cuts[k + 1L])]
         Gk <- xtx_struct_gram(xw$x[r, ], if (is.null(w)) NULL else w[r])
         out[, , k] <- Gk[cx, cy, drop = FALSE]
     }
@@ -1264,21 +1258,8 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
                           w, rows, codes, as.integer(G), design_threads())))
 }
 
-xtx_small_gram_block <- function(pp, na, nb) {
-    pp >= 4096 && 16 * as.double(na) * nb <= pp
-}
-
-## Does the block X[, cx]' Y[, cy] of two parents in memory (y NULL: x) pay
-## from the selected columns rather than from the full product? Always when
-## the full product would not take the structured kernels (the selected
-## pass then reads fewer entries per row than the full one); else when the
-## block is at most a sixteenth of the full product and the full product is
-## large: at least 64 x 64, and more entries than 4 n a, with a the entries
-## per row (xtx_row_cost()). The selected pass costs about 20 ns per entry
-## of a row, the structured product about 6 ns per entry of the p x p
-## result once the moments are made (measured with a factor of 1,000 to
-## 20,000 levels: the crossover lies between 1,000 and 5,000 levels at
-## 500,000 rows and 6 entries per row).
+## The core requests the row cost only for narrow blocks of large
+## products. Evaluating it eagerly would sample rows on the common path.
 xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
     xw <- xtx_gram_weights(x, y, weights)
     full_fast <- if (is.null(xw$y)) xtx_struct_ok(xw$x)
@@ -1286,10 +1267,11 @@ xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
                       !any(xw$x$setup$nlevs > 0L) && !any(xw$y$setup$nlevs > 0L)
     if (!full_fast) return(TRUE)
     pp <- as.double(ncol(x)) * ncol(if (is.null(y)) x else y)
-    if (!xtx_small_gram_block(pp, na, nb)) return(FALSE)
+    plan <- .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), -1)
+    if (!is.na(plan)) return(plan)
     a <- xtx_row_cost(as_jac(xw$x))
     if (!is.null(xw$y)) a <- a + xtx_row_cost(as_jac(xw$y))
-    pp > 4 * as.double(nrow(x)) * a
+    .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), a)
 }
 
 ## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base

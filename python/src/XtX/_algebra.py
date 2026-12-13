@@ -1031,22 +1031,17 @@ def _row_entries(D: Design) -> float:
     return a
 
 
-def _small_gram_block(pp: float, na: int, nb: int) -> bool:
-    """A narrow selection from a large parent product."""
-    return pp >= 4096 and 16.0 * na * nb <= pp
-
-
 def _sel_pays(x: Any, y: Any, na: int, nb: int, w: Any) -> bool:
-    """Does a block of the Gram matrix of parents x and y (y None: x) pay from the selected columns rather
-    than from the full product? Always unless the full product takes the structured kernels; else when the
-    block is at most a sixteenth of the full product and the full product is large: at least 64 x 64, and
-    more entries than 4 n a, with a the entries per row (R: xtx_sel_pays(), which says why)."""
+    """Ask the core whether to use the selected columns, estimating row cost only on demand."""
     full_fast = (y is None and isinstance(x, Design) and x._scale is None and x.structured
                  and (w is None or _core.all_finite(w)))
     if not full_fast:
         return True
     pp = float(x.p) * float(x.p if y is None else y.p)
-    return _small_gram_block(pp, na, nb) and pp > 4.0 * x.n * _row_entries(x)
+    plan = _core.gram_select_plan(pp, na, nb, x.n, -1)
+    if plan is not None:
+        return plan
+    return _core.gram_select_plan(pp, na, nb, x.n, _row_entries(x))
 
 
 def _group_codes(by: Any, n: int) -> tuple:
@@ -1123,25 +1118,21 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
 
 
 def _gram_groups_loop(X: Any, Y: Any, cx: Any, cy: Any, w: Any, codes: np.ndarray, G: int) -> Any:
-    """Few large groups of one structured design: the structured product of each group's rows, at the columns,
-    beats the pass of the row kernels once the groups average 2,000 rows or more (R:
-    xtx_gram_groups_loop(), which gives the measurements). None otherwise."""
-    n = X.n
-    if (Y is not None or G == 0 or n / G < 2000 or not isinstance(X, Design) or X._scale is not None
-            or not X.structured or (w is not None and not _core.in_range(w, 1e-100, 1e100))):
+    """Use the core's stable partition for a structured product or return None for the row kernel."""
+    if (Y is not None or not _core.large_groups(X.n, G) or not isinstance(X, Design)
+            or X._scale is not None or not X.structured):
         return None
-    full = np.arange(X.p)
-    a = full if cx is None else cx
+    na = X.p if cx is None else len(cx)
+    nb = na if cy is None else len(cy)
+    plan = _core.gram_partition(X.p, na, nb, codes, G, w)
+    if plan is None:
+        return None
+    order, cuts = plan
+    a = np.arange(X.p) if cx is None else cx
     b = a if cy is None else cy
-    # Each group would allocate a full p x p matrix. Use the selected
-    # kernel for small blocks, and exclude rows outside the batch (code 0).
-    if _small_gram_block(X.p ** 2, len(a), len(b)) or np.count_nonzero(codes) < 2000 * G:
-        return None
-    out = np.zeros((G, len(a), len(b)))
-    order = np.argsort(codes, kind="stable")
-    cuts = np.searchsorted(codes[order], np.arange(G + 2))
+    out = np.zeros((G, na, nb))
     for k in range(G):
-        r = order[cuts[k + 1]:cuts[k + 2]]
+        r = order[cuts[k]:cuts[k + 1]]
         if r.size:
             Gk = X._rows(r).crossprod(weights=None if w is None else w[r])
             out[k] = Gk[np.ix_(a, b)]

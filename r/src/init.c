@@ -43,6 +43,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_entries_mean", (DL_FUNC) &xtx_jac_entries_mean, 7},
     {"xtx_jac_finite", (DL_FUNC) &xtx_jac_finite, 7},
     {"xtx_jac_gram", (DL_FUNC) &xtx_jac_gram, 15},
+    {"xtx_gram_select_plan", (DL_FUNC) &xtx_gram_select_plan, 5},
+    {"xtx_large_groups", (DL_FUNC) &xtx_large_groups, 2},
+    {"xtx_gram_partition", (DL_FUNC) &xtx_gram_partition, 6},
     {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 19},
     {"xtx_chol_pivot", (DL_FUNC) &xtx_chol_pivot, 8},
     /* xrtg */

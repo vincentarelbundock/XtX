@@ -280,6 +280,19 @@ def test_groups_few_large():
     near(D.crossprod(by=g), _gram_sel(D, None, codes=g, G=3))
 
 
+def test_group_partition_order():
+    # Exactly 2,000 selected rows per group on average, including an
+    # empty middle group. Preserve source order within each segment.
+    from XtX import _core
+
+    codes = np.tile(np.array([3, 1, 0], dtype=np.int32), 3000)
+    order, cuts = _core.gram_partition(2, 2, 2, codes, 3, None)
+    np.testing.assert_array_equal(cuts, [0, 3000, 3000, 6000])
+    np.testing.assert_array_equal(order, np.r_[1:9000:3, 0:9000:3])
+    codes[0] = 0
+    assert _core.gram_partition(2, 2, 2, codes, 3, None) is None
+
+
 def test_groups_narrow_block_and_small_batch():
     from XtX._algebra import _gram_groups_loop
 
