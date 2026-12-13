@@ -143,7 +143,8 @@
 #' `as.matrix(x)` returns the dense matrix, identical bit for bit to
 #' [stats::model.matrix()]. `as(x, "CsparseMatrix")` (or
 #' `as(x, "dgCMatrix")`) builds a column-compressed sparse matrix without
-#' forming the dense one, column by column: it is identical to converting
+#' forming the dense one, from each row's non-zero entries (in time
+#' proportional to their number): it is identical to converting
 #' `as.matrix(x)` to a general `dgCMatrix` (exact zeros are dropped, `NA`
 #' and `NaN` kept, and the sign of `-0` is lost), never a triangular or
 #' symmetric class. It is not the matrix of [Matrix::sparse.model.matrix()],
