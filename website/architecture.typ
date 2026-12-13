@@ -87,14 +87,14 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
 #table(
   columns: (auto, 1fr),
   [*File*], [*Holds*],
-  [`structured.c`], [The structured kernels: sums of the numeric products within factor levels (the moments), the dense fill, and the checks that decide whether they apply. Response moments (`xtx_core_moments()`)],
+  [`structured.c`], [The structured kernels: sums of the numeric products within factor levels (the moments), the dense fill, and the checks that decide whether they apply. Response moments (`xtx_core_moments()`), product range checks and QR response scaling],
   [`contract.c`], [Contraction of the moments with the contrasts, one Kronecker mode at a time: $X' Y$, $X B$, $"diag"(X V X')$ and grouped sums as finished products],
-  [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; the bilinear and Gram diagonals (`xtx_rows_bilinear()`, `xtx_rows_gram_diag()`)],
+  [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; Gram block selection, stable grouping of row positions, and the bilinear and Gram diagonals (`xtx_rows_bilinear()`, `xtx_rows_gram_diag()`)],
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
-  [`chol.c`], [Pivoted Cholesky factor with the limited pivoting of `lm()`, the core of `qr()`],
+  [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, QR rank checks and coefficient refinement],
   [`sql.c`], [The SQL generator of remote designs (DuckDB): from a description of the terms, the base and scan statements, `GROUPING SETS` merged under a cap on the cells, identifier quoting and the keys of the results],
-  [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values],
+  [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values and automatic compression],
 )
 
 #table(
@@ -104,7 +104,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [Python], [A per-thread arena, `longjmp()` to the wrapper (which raises), SciPy's BLAS. The terms come from formulaic's scoped terms.], [`python/src/XtX/_core.c`, `python/src/XtX/_formulaic.py`],
 )
 
-The work-splitting rules (`xtx_reduce_threads()`, `xtx_chunk_start()`) are in the core header, so both packages split a product the same way and give the same results for a given number of threads. The contraction with the contrasts is in the core too (`contract.c`); what stays in each language is the choice of kernel (`r/R/structured.R`, `python/src/XtX/_ops.py`) and the algebra above it. At one thread, the two packages agree bit for bit on the shared test cases (`r/inst/golden`).
+The work-splitting rules (`xtx_reduce_threads()`, `xtx_chunk_start()`) are in the core header, so both packages split a product the same way and give the same results for a given number of threads. The hosts describe the available representations and compute products using their own BLAS and LAPACK libraries. The core decides when a selected Gram block warrants a full product and partitions the rows for large groups. For QR, it checks the diagonal of the Gram matrix, evaluates suspect columns using norms measured by the host, and checks each refinement step for convergence. The shared tests in `r/inst/golden` use exact comparisons for arithmetic controlled by the core and tolerances where the libraries can differ.
 
 Each package must build from its own directory, so `r/src/core/` and `python/src/XtX/core/` are copies of `c/`, made by `make sync` at the root of the repository and committed. `make sync-check` fails when a copy differs from `c/`, and the pre-commit hook (`make hooks`) refuses a commit that stages them out of step. Edit the files in `c/` only. See `CONTRIBUTING.md`.
 
@@ -255,7 +255,7 @@ Abbreviations:
   [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [], [],
 )
 
-The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover only the structured column, on its plain products: $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `bilinear_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in four modes: plain, compression `TRUE`, scaled and filtered. Cells with no such test:
+The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `bilinear_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in four modes: plain, compression `TRUE`, scaled and filtered. Cells with no such test:
 
 - compression under `"auto"`;
 - the remote dense and sparse conversions (R);

@@ -24,6 +24,7 @@ A host (R: `r/src/host.c`, `r/src/structured.c`, `r/src/kernels.c`; Python: `pyt
 ```bash
 make py-install   # editable install in python/.venv (needs uv)
 make py-test      # pytest python/tests, in parallel workers (pytest-xdist)
+XTX_TESTS=full make py-test  # include all in-memory and remote differential seeds
 
 make test         # install the R package, run tinytest in parallel workers (tools/test-r.R, the fast tier)
 XTX_TESTS=full make test   # the full tier (Parquet, parity loops, slow regressions)
@@ -35,7 +36,7 @@ On CRAN only `r/inst/tinytest/test_cran.R` runs: every exported function once, i
 
 Tests keep their data small: a size is only large when the size is what is tested (a memory bound above a block size, a sample threshold). The threaded reductions split the rows in chunks of at least 8192 rows (the core's `xtx_red_min_rows`; R's fill uses half of it), so that small data run on one thread. A test lowers it to run the threaded paths on a few hundred rows: `old <- XtX:::xtx_min_chunk_rows(64)` then `XtX:::xtx_min_chunk_rows(old)` in R, `old = XtX._core.min_chunk_rows(64)` then `XtX._core.min_chunk_rows(old)` in Python (each returns the previous value; restore it, also on failure: `on.exit()`, `finally`). The structured kernels still split the rows in blocks of 2048 rows (`BLOCK`): their threaded tests need a few blocks, 6500 rows for 4 threads. The packages never change it.
 
-The R and Python suites share golden fixtures, `r/inst/golden`: data and expected results that both packages recompute at one thread and compare bit for bit, except the quantities that go through BLAS, which are held to a documented error bound (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Regenerate them only when the cases change, or on purpose when R's results change, with `Rscript inst/golden/make.R` from `r/` (XtX installed), then run both suites. The diff of `results.txt` is the review. See `r/inst/golden/README.md`.
+The R and Python suites share golden fixtures, `r/inst/golden`: data and expected results that both packages recompute at one thread and compare bit for bit, except the quantities that go through BLAS, which are held to a documented error bound (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Regenerate them only when the cases change, or on purpose when R's results change, with `Rscript inst/golden/make.R` from `r/` (XtX installed), then run both suites. Review the diff of `results.txt`. The QR and Gram boundary cases in `qr.csv` and `gram.csv` are hand-written and checked against analytical answers. See `r/inst/golden/README.md`.
 
 Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact SQL statements and products of 15 designs on a small DuckDB table, checked by `r/inst/tinytest/test_remote_golden.R`. A change to the SQL the engine sends shows up there; regenerate with `Rscript inst/remote-golden/make.R` from `r/` when the change is intended, and review the diff of `statements.txt`.
 
