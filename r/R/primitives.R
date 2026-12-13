@@ -687,7 +687,7 @@ Math.xtx_column <- function(x, ...) {
         abs = sprintf("abs(%s)", a), log1p = xtx_sql_log1p(sprintf("CAST(%s AS DOUBLE)", a)), expm1 = {
             ## (accurate near zero: the macro xtx_expm1)
             xtx_sql_macro_expm1(unclass(x)$frame)
-            sprintf("xtx_expm1(CAST(%s AS DOUBLE))", a)
+            xtx_sql_once(function(v) sprintf("xtx_expm1(%s)", v), sprintf("CAST(%s AS DOUBLE)", a))
         },
         cos = sprintf("cos(%s)", a), sin = sprintf("sin(%s)", a), tan = sprintf("tan(%s)", a),
         floor = sprintf("floor(%s)", a), ceiling = sprintf("ceil(%s)", a),
@@ -899,11 +899,31 @@ xtx_c_rowsums <- function(x) {
     xtx_column(unclass(x)$frame, sprintf("(%s)", paste(xtx_column_arith(x), collapse = " + ")))
 }
 
+## The SQL f(...) of SQL arguments (vectors: one per column) that a macro
+## body references many times. DuckDB expands a macro inline, a copy of the
+## argument at each reference (xtx_pnorm: 127), so nested macros grow
+## multiplicatively (qnorm(pnorm(x)): 12000 copies of x, seconds to plan):
+## an argument that calls a macro itself is bound once by a lambda instead.
+## (Its names count the lambdas inside the arguments: no two nest alike.)
+xtx_sql_once <- function(f, ...) {
+    args <- list(...)
+    n <- max(lengths(args))
+    args <- lapply(args, rep_len, n)
+    vapply(seq_len(n), function(i) {
+        a <- vapply(args, `[`, "", i)
+        bind <- grepl("xtx_[a-z0-9_]+\\(", a)
+        nm <- sprintf("xtx_l%d", sum(lengths(regmatches(a, gregexpr("lambda xtx_l", a, fixed = TRUE)))) + seq_along(a))
+        s <- do.call(f, as.list(ifelse(bind, nm, a)))
+        for (j in rev(which(bind))) s <- sprintf("list_transform([%s], lambda %s: %s)[1]", a[j], nm[j], s)
+        s
+    }, "")
+}
+
 ## distribution functions: stats in memory, DuckDB macros remotely
 xtx_c_macro <- function(x, fun, macro) {
     if (!xtx_is_column(x)) return(fun(x))
     xtx_sql_macros(unclass(x)$frame)
-    xtx_column(unclass(x)$frame, sprintf("%s(%s)", macro, xtx_column_arith(x)))
+    xtx_column(unclass(x)$frame, xtx_sql_once(function(a) sprintf("%s(%s)", macro, a), xtx_column_arith(x)))
 }
 xtx_c_pnorm <- function(x) xtx_c_macro(x, stats::pnorm, "xtx_pnorm")
 xtx_c_qnorm <- function(x) xtx_c_macro(x, stats::qnorm, "xtx_qnorm")

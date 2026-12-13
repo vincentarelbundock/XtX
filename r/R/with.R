@@ -47,8 +47,7 @@ xtx_with_functions <- function() {
         f <- xtx_column_frame(x, m, s)
         xtx_sql_macros(f)
         d <- function(v) sprintf("CAST(%s AS DOUBLE)", xtx_column_arith(v))
-        Q <- d(x); M <- d(m); S <- d(s)
-        xtx_column(f, case(Q, M, S, sprintf("((%s - %s) / %s)", Q, M, S)))
+        xtx_column(f, xtx_sql_once(function(Q, M, S) case(Q, M, S, sprintf("((%s - %s) / %s)", Q, M, S)), d(x), d(m), d(s)))
     }
     nan <- "CAST('NaN' AS DOUBLE)"
     pext <- function(fun, two, fast) {
