@@ -4,7 +4,7 @@
 \alias{augmented_gram}
 \title{Gram of the augmented design \verb{[X z]}}
 \usage{
-augmented_gram(x, z, weights = NULL, n = NULL, centered = TRUE)
+augmented_gram(x, z, weights = NULL, centered = TRUE)
 }
 \arguments{
 \item{x}{A design: a \code{design_matrix} or a remote design, unscaled.}
@@ -15,8 +15,6 @@ of \code{x}; for a remote design a column of \code{x}, such as \code{with(x, y)}
 \code{DBI::SQL()} expression over them.}
 
 \item{weights}{Weights, in the same form as \code{z}, or \code{NULL}.}
-
-\item{n}{The number of rows (default: those of \code{x}).}
 
 \item{centered}{Compute the total sum of squares around the mean
 (\code{FALSE}: the moments only, for a remote design).}

@@ -38,8 +38,17 @@ expect_error(augmented_gram(D, "nope"), "no column `nope`")
 expect_error(augmented_gram(M, "y"), "column names are for remote designs")
 expect_error(augmented_gram(M, d$y, "w"), "`z` and `weights` are numeric vectors")
 ## (the weights are `weights`, as in Python; xtx#yxcr)
-expect_identical(names(formals(augmented_gram))[1:3], c("x", "z", "weights"))
+expect_identical(names(formals(augmented_gram)), c("x", "z", "weights", "centered"))
 expect_identical(augmented_gram(M, d$y, weights = d$w), ref)
+## no `n` argument (xtx#yxcr): the mean of z is over the rows of the design, also where R computes the moments
+## of z, not the kernel: a z with names, a dim or a class in memory, a scaled remote design (filtered: fewer rows)
+tss <- function(y) sum((y - mean(y))^2)
+z50 <- d$y + 50
+for (z in list(setNames(z50, seq_along(z50)), matrix(z50, ncol = 1L), structure(z50, class = "xtx_test_num")))
+    expect_equal(augmented_gram(M, z)$tss, tss(z50), tolerance = 1e-12)
+for (X in list(2 * D, (2 * D)[, 1:2]))
+    expect_equal(augmented_gram(X, DBI::SQL("y + 50"))$tss, tss(z50), tolerance = 1e-12)
+expect_equal(augmented_gram(2 * Df, DBI::SQL("y + 50"))$tss, tss(z50[d$x > 0]), tolerance = 1e-12)
 
 for (X in list(D, 2 * D, D[, 1:2], Df))
     expect_error(design_finite(X), "not available for a remote design")

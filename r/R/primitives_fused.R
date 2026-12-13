@@ -28,7 +28,6 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #'   [design_methods]), the name of a column of the remote data, or a
 #'   `DBI::SQL()` expression over them.
 #' @param weights Weights, in the same form as `z`, or `NULL`.
-#' @param n The number of rows (default: those of `x`).
 #' @param centered Compute the total sum of squares around the mean
 #'   (`FALSE`: the moments only, for a remote design).
 #' @return A list with `xtx` (`X'WX`), `xty` (`X'Wz`, one column), `yty`
@@ -39,15 +38,15 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' m <- augmented_gram(D, with(D, y))
 #' all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
 #' @export
-augmented_gram <- function(x, z, weights = NULL, n = NULL, centered = TRUE) {
+augmented_gram <- function(x, z, weights = NULL, centered = TRUE) {
     if (xtx_is_sub(x)) {
         cols <- xtx_sub_cols(x)
-        mo <- augmented_gram(xtx_sub_of(x), z, weights, n, centered)
+        mo <- augmented_gram(xtx_sub_of(x), z, weights, centered)
         mo$xtx <- mo$xtx[cols, cols, drop = FALSE]
         mo$xty <- if (is.matrix(mo$xty)) mo$xty[cols, , drop = FALSE] else mo$xty[cols]
         return(mo)
     }
-    if (is.null(n)) n <- xtx_nrows(x)
+    n <- xtx_nrows(x)
     if (inherits(x, "xtx_remote")) {
         ## names of columns, or DBI::SQL() expressions, as crossprod() takes them (xtx#1ct6)
         if (is.character(z)) checkmate::assert_string(z, .var.name = "z")
