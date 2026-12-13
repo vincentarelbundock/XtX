@@ -270,14 +270,20 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans);
    without a non-zero value; *mx: 0 for all zeros); 0 when a value is not
    finite (*mn and *mx are then undefined). */
 int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx);
-/* Products of up to three bounded operands remain within 1e+-300. */
+/* A weight times a dense entry and three bounded operands both stay
+   within [1e-300, 1e300] in magnitude, apart from exact zeros. */
+#define XTX_PRODUCT_LO 1e-100
+#define XTX_PRODUCT_HI 1e100
+#define XTX_ENTRY_LO 1e-200
+#define XTX_ENTRY_HI 1e200
+
 int xtx_core_safe_product(const double *v, xtx_len len);
 int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi);
 
 /* QR responses in column-major order. Check returns -1 for nonfinite
    data, 0 for the ordinary path, 1 to split. Plan returns the number of
-   parts and writes one mask per original column. Restore validates the
-   masks against the number of parts before reading any data. */
+   parts and writes one mask per original column. Restore checks each mask
+   and the number of remaining parts before reading a band. */
 int xtx_core_response_check(const double *y, xtx_len len);
 xtx_len xtx_core_response_plan(const double *y, xtx_len n, xtx_len k, int *mask);
 void xtx_core_response_split(const double *y, xtx_len n, xtx_len k, const int *mask, double *out);

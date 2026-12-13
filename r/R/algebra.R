@@ -172,7 +172,7 @@ xtx_mult <- function(x, beta) {
     out <- NULL
     if (!is.null(st <- xtx_struct_single(J)) && xtx_safe_product(B)) {
         ## (the scale is applied after the product: within the bounds no
-        ## order overflows, see xtx_in_range())
+        ## order overflows, see xtx_safe_product())
         out <- xtx_struct_mult(st$design, B)
         if (!is.null(st$scale)) out <- st$scale * out
     }
@@ -1289,7 +1289,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     w <- xw$w
     ## (w: a product of scales within xtx_safe_scale(), hence finite. With
     ## the bounds of xtx_struct_ok() every term of the structured sums is
-    ## within 1e+-300, see xtx_in_range(): the sums are finite unless 1.8e8
+    ## within 1e+-300, see xtx_safe_product(): the sums are finite unless 1.8e8
     ## rows or more are all at the bounds, where the diagonal of the dense
     ## product overflows as well.)
     if (is.null(y) && xtx_struct_ok(x)) {
@@ -1348,7 +1348,7 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 ## differently in the last bits. Returns NULL outside the structured path.
 xtx_response_gram <- function(x, z, w = NULL) {
     n <- nrow(x)
-    if (!xtx_is_comb(x) && xtx_struct_ok(x) && is.double(z) && length(z) == n && xtx_in_range(z, 1e-50, 1e50) &&
+    if (!xtx_is_comb(x) && xtx_struct_ok(x) && is.double(z) && length(z) == n && xtx_safe_scale(z) &&
         (is.null(w) || (is.numeric(w) && length(w) == n && xtx_safe_scale(w)))) {
         wd <- if (is.null(w) || (is.double(w) && is.null(attributes(w)))) w else as.double(w)
         return(xtx_struct_gram(x, wd, if (is.null(attributes(z))) z else as.vector(z)))
@@ -1387,7 +1387,6 @@ xtx_safe_scale <- function(s) {
     .Call(C_xtx_safe_scale, as.double(s))
 }
 
-## Are all values finite, with non-zero absolute values within [lo, hi]?
 ## The structured kernels regroup products; with inputs within the bounds
 ## that xtx_struct_ok() enforces (1e-50 to 1e50 per factor), row scales
 ## within xtx_safe_scale() and the other operand of a product within
@@ -1399,6 +1398,7 @@ xtx_safe_product <- function(x, scales = NULL) {
     .Call(C_xtx_safe_product, x, scales)
 }
 
+## Are all values finite, with non-zero absolute values within [lo, hi]?
 xtx_in_range <- function(x, lo, hi) {
     if (!is.double(x)) storage.mode(x) <- "double"
     .Call(C_xtx_in_range, x, lo, hi)

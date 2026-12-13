@@ -371,7 +371,7 @@ def _center(x: Design, G: np.ndarray, R: np.ndarray, rank: int, pivot: np.ndarra
     Returns (R, centered) with the factor of the shifted design in R, or
     None."""
     k = rank
-    if k < 2 or not (_kappa2(R[:k, :k]) > 1e6):
+    if k < 2 or not (_kappa2(R[:k, :k]) > _core.QR_CENTER):
         return None
     keep = pivot[:k]
     al = pivot[k:]
@@ -404,7 +404,7 @@ def _center(x: Design, G: np.ndarray, R: np.ndarray, rank: int, pivot: np.ndarra
 # ----------------------------------------------------------------------
 
 
-def _refine(mult, xty, R11, keep, b, Y, p, steps=3):
+def _refine(mult, xty, R11, keep, b, Y, p, steps=_core.QR_STEPS):
     """Iterative refinement of b, the solution of R11'R11 b = X'Y for the
     columns `keep` of a design (R11 their factor; mult and xty the design's
     products). Stops once the correction is at the level of rounding, or
@@ -477,7 +477,7 @@ class DesignQR:
             a = np.ldexp(a, -col_exp[:, None])
         return a[:, 0] if vec else a
 
-    def _coef(self, Y: np.ndarray, steps: int = 3) -> np.ndarray:
+    def _coef(self, Y: np.ndarray, steps: int = _core.QR_STEPS) -> np.ndarray:
         """Least squares coefficients of the first `rank` pivoted columns
         (in the scaled columns of the dense fallback), refined on the
         residuals. Each step costs one product and one crossproduct with
@@ -507,7 +507,7 @@ class DesignQR:
         # kappa is the condition number of X with columns scaled to unit
         # norm (Cholesky is insensitive to column scaling). When that is
         # already at the level of rounding, refinement cannot help.
-        if _kappa2(R11) > 64:
+        if _kappa2(R11) > _core.QR_REFINE:
             b = _refine(lambda B: x @ B, lambda Z: x.T @ Z, R11, keep, b, Y, x.p, steps)
         return b
 

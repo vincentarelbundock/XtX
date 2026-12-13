@@ -989,6 +989,16 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
     }
 }
 
+static inline int exceptional_weight(double w)
+{
+    return fabs(w) > XTX_PRODUCT_HI || (w != 0 && fabs(w) < XTX_PRODUCT_LO);
+}
+
+static inline int exceptional_entry(double x)
+{
+    return fabs(x) > XTX_ENTRY_HI || (x != 0 && fabs(x) < XTX_ENTRY_LO);
+}
+
 /* Combine exponents before rounding a triple product when the first
    multiplication would lose range. Keep the usual order otherwise. */
 static double weighted_entry(double w, double x, double y)
@@ -1027,10 +1037,10 @@ static void jac_gram_diag_rows(const xtx_jrows *J, const int *rows, const double
 	    for (int u = 0; u < m; u++) o[c[u]] += v[u] * v[u];
 	    continue;
 	}
-	int wexc = fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100);
+	int wexc = exceptional_weight(wi);
 	for (int u = 0; u < m; u++) {
 	    double x = v[u];
-	    if (wexc || fabs(x) > 1e200 || (x != 0 && fabs(x) < 1e-200))
+	    if (wexc || exceptional_entry(x))
 		o[c[u]] += weighted_entry(wi, x, x);
 	    else
 		o[c[u]] += (wi * x) * x;
@@ -1085,8 +1095,8 @@ static void jac_gram_rows(const xtx_jrows *A, const xtx_jrows *B, int sym, const
 	    const int *c = SA->cols;
 	    const double *v = SA->vals;
 	    for (int u = 0; u < ma; u++) {
-		int exceptional = w && (fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100)
-                    || fabs(v[u]) > 1e200 || (v[u] != 0 && fabs(v[u]) < 1e-200));
+		int exceptional = w && (exceptional_weight(wi)
+                    || exceptional_entry(v[u]));
 		double wu = w && !exceptional ? wi * v[u] : v[u];
 		for (int t = 0; t < ma; t++) {
 		    if (c[t] < c[u]) continue;
@@ -1239,8 +1249,8 @@ static void selgram_rows(const selgram *P, xtx_len r0, xtx_len r1, scratch *SA, 
 		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
 	    }
 	    for (int u = 0; u < ka; u++) {
-		int exceptional = P->w && (fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100)
-		    || fabs(va[u]) > 1e200 || (va[u] != 0 && fabs(va[u]) < 1e-200));
+		int exceptional = P->w && (exceptional_weight(wi)
+		    || exceptional_entry(va[u]));
 		double wu = P->w && !exceptional ? wi * va[u] : va[u];
 		for (int t = 0; t < ka; t++) {
 		    if (pa[t] < pa[u]) continue;
@@ -1274,8 +1284,8 @@ static void selgram_rows(const selgram *P, xtx_len r0, xtx_len r1, scratch *SA, 
 	    }
 	}
 	for (int u = 0; u < ka; u++) {
-	    int exceptional = P->w && (fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100)
-		|| fabs(va[u]) > 1e200 || (va[u] != 0 && fabs(va[u]) < 1e-200));
+	    int exceptional = P->w && (exceptional_weight(wi)
+		|| exceptional_entry(va[u]));
 	    double wu = P->w && !exceptional ? wi * va[u] : va[u];
 	    double *oc = og + pa[u];
 	    for (int t = 0; t < kb; t++)

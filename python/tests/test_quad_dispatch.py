@@ -63,6 +63,8 @@ def test_extreme_V_takes_the_row_kernel_bitwise():
 def test_in_range_matches_the_core_scan():
     from XtX import _core
 
+    assert _core.in_range(np.array([0., 1e-200, -1e200]))
+    assert not _core.in_range(np.array([1e-201, 1e201]))
     assert _core.in_range(np.array([0.0, 1e-100, -1e100]), 1e-100, 1e100)
     assert not _core.in_range(np.array([1e-101]), 1e-100, 1e100)
     assert not _core.in_range(np.array([1e101]), 1e-100, 1e100)

@@ -2329,14 +2329,13 @@ done:
     return out;
 }
 
-/* Are all values finite, with non-zero absolute values within [lo, hi]?  The
-   same scan as R's xtx_in_range, so both languages take the same path in
-   the dispatch of diag(X V X'). */
+/* Default to the same range for dense weighted entries as rows.c. */
 static PyObject *py_in_range(PyObject *self, PyObject *args)
 {
     PyObject *x_o;
-    double lo, hi, mn, mx;
-    if (!PyArg_ParseTuple(args, "Odd", &x_o, &lo, &hi)) return NULL;
+    double lo = XTX_ENTRY_LO, hi = XTX_ENTRY_HI, mn, mx;
+    if (PyTuple_Size(args) == 1) x_o = PyTuple_GET_ITEM(args, 0);
+    else if (!PyArg_ParseTuple(args, "Odd", &x_o, &lo, &hi)) return NULL;
     PyArrayObject *x = (PyArrayObject *) PyArray_FromAny(x_o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
 							 NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
     if (!x) return NULL;

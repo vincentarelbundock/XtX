@@ -54,7 +54,7 @@ def _dense_gram(X, w):
     """Use range-aware row products for exceptional magnitudes."""
     if w is None:
         return X.T @ X
-    if _core.safe_product(w) and _core.in_range(X, 1e-200, 1e200):
+    if _core.safe_product(w) and _core.in_range(X):
         return X.T @ (X * w[:, None])
     return _rows.dense_weighted_gram(X, w, n_threads())
 

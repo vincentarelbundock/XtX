@@ -38,7 +38,7 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
 xtx_qr_center_memory <- function(x, G, ch) {
     k <- ch$rank
     if (k < 2L || !isTRUE(getOption("xtx.qr_center", TRUE))) return(ch)
-    if (!(xtx_qr_kappa2(ch$R[seq_len(k), seq_len(k), drop = FALSE]) > 1e6)) return(ch)
+    if (!(xtx_qr_kappa2(ch$R[seq_len(k), seq_len(k), drop = FALSE]) > the$qr_center)) return(ch)
     ctr <- xtx_qr_center_design(x)
     if (is.null(ctr)) return(ch)
     Gs <- crossprod(ctr$x)
@@ -903,7 +903,7 @@ xtx_qr_full <- function(qr, b, fill = 0) {
 ## one crossproduct with the design. Refinement stops once the correction
 ## is at the level of rounding, or stops shrinking (the attainable accuracy
 ## is reached), and after at most `steps` steps.
-xtx_qr_coef <- function(qr, Y, steps = 3L) {
+xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
     k <- qr$rank
     D <- qr$design
     keep <- qr$pivot[seq_len(k)]
@@ -941,7 +941,7 @@ xtx_qr_coef <- function(qr, Y, steps = 3L) {
     ## (Cholesky is insensitive to column scaling). When that is already at
     ## the level of rounding, refinement cannot help.
     R11 <- xtx_qr_R11(qr)
-    if (xtx_qr_kappa2(R11) > 64) b <- xtx_qr_refine(D, R11, keep, b, Y, qr$G, h, steps)
+    if (xtx_qr_kappa2(R11) > the$qr_refine) b <- xtx_qr_refine(D, R11, keep, b, Y, qr$G, h, steps)
     if (!is.null(qr$G)) attr(b, "moments") <- list(b = b, h = h[keep, , drop = FALSE], G = qr$G[keep, keep, drop = FALSE])
     b
 }
@@ -951,7 +951,7 @@ xtx_qr_coef <- function(qr, Y, steps = 3L) {
 ## correction is at the level of rounding, or stops shrinking. A response
 ## whose residual or correction is not finite (entries near the largest
 ## double) keeps its last finite coefficients.
-xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = 3L) {
+xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = the$qr_steps) {
     p <- ncol(D)
     full <- function(b) {
         out <- matrix(0, p, ncol(b))

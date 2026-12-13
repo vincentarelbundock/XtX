@@ -433,8 +433,8 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
 int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi)
 {
     double mn, mx;
-    return range_scan(v, len, &mn, &mx) && mn >= 1e-100 && mx <= 1e100 &&
-        (mx == 0 || (lo * lo * mn >= 1e-100 && hi * hi * mx <= 1e100));
+    return range_scan(v, len, &mn, &mx) && mn >= XTX_PRODUCT_LO && mx <= XTX_PRODUCT_HI &&
+        (mx == 0 || (lo * lo * mn >= XTX_PRODUCT_LO && hi * hi * mx <= XTX_PRODUCT_HI));
 }
 
 int xtx_core_safe_product(const double *v, xtx_len len)
