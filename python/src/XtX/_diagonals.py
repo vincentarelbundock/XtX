@@ -263,7 +263,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
         return np.zeros(0)
     if isinstance(x, DesignCombination) and x._outer is not None:
         if x._fold(weights=w):
-            w = x._outer**2 * (1.0 if w is None else w)
+            w = _core.scale_product(x._outer, x._outer, w)
             x = DesignCombination(list(x._parts), _checked=True)
         else:
             x = x._distributed()
@@ -302,16 +302,14 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
     if x._structure is None or not x.structured:
         return None
     s = x._scale
-    if s is not None and not _core.safe_scale(s):
-        return None
-    if w is not None and not _core.safe_product(w):
+    if not _core.can_fold(s, None, None, None, w):
         return None
     terms = _squared_terms(x._unscaled())
     if not _core.struct_ok(x.n, x.p, terms, x._structure.nvar, _core.TABLE_CAP):
         return None
     ww = None
     if s is not None or w is not None:
-        ww = (1.0 if s is None else np.asarray(s, dtype=np.float64)**2) * (1.0 if w is None else w)
+        ww = w if s is None else _core.scale_product(s, s, w)
         ww = np.asfortranarray(np.broadcast_to(ww, (x.n,)).reshape(x.n, 1))
     out = np.asarray(_core.contract_xty(x.n, x.p, terms, ww, n_threads()), dtype=np.float64).reshape(-1)
     return out if _core.all_finite(out) else None

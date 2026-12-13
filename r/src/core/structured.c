@@ -524,6 +524,35 @@ int xtx_core_safe_scale(const double *v, xtx_len len)
     return range_scan(v, len, &mn, &mx) && mn >= MAG_LO && mx <= MAG_HI;
 }
 
+static int foldable(xtx_operand x)
+{
+    return !x.v || xtx_core_safe_scale(x.v, x.n);
+}
+
+int xtx_core_can_fold(xtx_operand left, xtx_operand right, xtx_operand outer,
+                      xtx_operand weights, xtx_operand operand)
+{
+    return foldable(left) && foldable(right) && foldable(outer) && foldable(weights)
+        && (!operand.v || xtx_core_safe_product(operand.v, operand.n));
+}
+
+void xtx_core_scale_product(xtx_operand a, xtx_operand b, xtx_operand w, xtx_len n, double *out)
+{
+    /* Keep the multiplication order of the folded Gram. The common
+       vector case reads the weights once and needs no squared temporary. */
+    if (a.n == n && b.n == n && (!w.v || w.n == n)) {
+        if (w.v)
+            for (xtx_len i = 0; i < n; i++) out[i] = (a.v[i] * b.v[i]) * w.v[i];
+        else
+            for (xtx_len i = 0; i < n; i++) out[i] = a.v[i] * b.v[i];
+        return;
+    }
+    for (xtx_len i = 0; i < n; i++) {
+        double ab = a.v[a.n == 1 ? 0 : i] * b.v[b.n == 1 ? 0 : i];
+        out[i] = w.v ? ab * w.v[w.n == 1 ? 0 : i] : ab;
+    }
+}
+
 /* The scan of one variable (see xtx_scan), which depends on its values
    only.  Each term's check is a function of these and of the set-up, so a
    host can keep them (with the variables they were read from) and a design

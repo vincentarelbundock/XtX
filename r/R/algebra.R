@@ -170,7 +170,7 @@ xtx_mult <- function(x, beta) {
         if (!is.null(out)) return(out)
     }
     out <- NULL
-    if (!is.null(st <- xtx_struct_single(J)) && xtx_safe_product(B)) {
+    if (!is.null(st <- xtx_struct_single(J, B))) {
         ## (the scale is applied after the product: within the bounds no
         ## order overflows, see xtx_safe_product())
         out <- xtx_struct_mult(st$design, B)
@@ -200,9 +200,9 @@ xtx_crossprod <- function(x, w) {
     J <- as_jac(x)
     W <- w
     if (!is.double(W)) storage.mode(W) <- "double"
-    st <- xtx_struct_single(J)
+    st <- xtx_struct_single(J, W)
     out <- NULL
-    if (!is.null(st) && xtx_safe_product(W)) {
+    if (!is.null(st)) {
         ## the scale moves to the weights (safe within the bounds); a
         ## vector becomes a one-column matrix after the product with the
         ## scale (one copy, not two)
@@ -313,8 +313,8 @@ xtx_group_sums_codes <- function(x, codes, G) {
     if (is.null(out) && !is.null(J$design2)) {
         tx <- xtx_terms(x)
         part_ok <- function(t) is.null(xtx_fold_of(t$design)) &&
-            xtx_colsums_struct_ok(t$design, G) && xtx_safe_scale(t$scale)
-        if (all(vapply(tx, part_ok, NA))) {
+            xtx_colsums_struct_ok(t$design, G)
+        if (all(vapply(tx, part_ok, NA)) && xtx_can_fold(J$scale, J$scale2)) {
             out <- Reduce(`+`, lapply(tx, function(t) {
                 ws <- if (is.null(t$scale)) NULL else rep_len(as.double(t$scale), n)
                 xtx_gsums_memory(t$design, ws, list(list(G = G, codes = codes)))$gs[[1L]]$S
@@ -1179,15 +1179,16 @@ xtx_gram_weights <- function(x, y, weights = NULL) {
     }
     if (is.null(y)) {
         if (length(tx) == 1L && !is.null(tx[[1L]]$scale) && xtx_safe_scale(tx[[1L]]$scale)) {
-            w <- tx[[1L]]$scale^2
+            w <- xtx_scale_product(tx[[1L]]$scale, tx[[1L]]$scale)
             x <- tx[[1L]]$design
         }
     } else {
         ty <- xtx_terms(y)
         if (length(tx) == 1L && length(ty) == 1L &&
             xtx_same_design(tx[[1L]]$design, ty[[1L]]$design) &&
-            xtx_safe_scale(tx[[1L]]$scale) && xtx_safe_scale(ty[[1L]]$scale)) {
-            w <- xtx_times(tx[[1L]]$scale, if (is.null(ty[[1L]]$scale)) 1 else ty[[1L]]$scale)
+            xtx_can_fold(tx[[1L]]$scale, ty[[1L]]$scale)) {
+            w <- if (is.null(tx[[1L]]$scale)) ty[[1L]]$scale %||% 1 else
+                xtx_scale_product(tx[[1L]]$scale, ty[[1L]]$scale %||% 1)
             x <- tx[[1L]]$design
             y <- NULL
         }
@@ -1348,8 +1349,8 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
 ## differently in the last bits. Returns NULL outside the structured path.
 xtx_response_gram <- function(x, z, w = NULL) {
     n <- nrow(x)
-    if (!xtx_is_comb(x) && xtx_struct_ok(x) && is.double(z) && length(z) == n && xtx_safe_scale(z) &&
-        (is.null(w) || (is.numeric(w) && length(w) == n && xtx_safe_scale(w)))) {
+    if (!xtx_is_comb(x) && xtx_struct_ok(x) && is.double(z) && length(z) == n &&
+        (is.null(w) || (is.numeric(w) && length(w) == n)) && xtx_can_fold(z, w)) {
         wd <- if (is.null(w) || (is.double(w) && is.null(attributes(w)))) w else as.double(w)
         return(xtx_struct_gram(x, wd, if (is.null(attributes(z))) z else as.vector(z)))
     }
@@ -1373,10 +1374,24 @@ xtx_gram_xty <- function(x, z, w = NULL) {
 ## A plain design with row scales that the structured kernels can handle
 ## (moving the scale outside the product is safe), as list(design, scale),
 ## or NULL.
-xtx_struct_single <- function(J) {
+xtx_struct_single <- function(J, operand = NULL) {
     if (!is.null(J$design2) || !xtx_struct_ok(J$design)) return(NULL)
-    if (!xtx_safe_scale(J$scale)) return(NULL)
+    if (!xtx_can_fold(J$scale, operand = operand)) return(NULL)
     list(design = J$design, scale = J$scale)
+}
+
+## The core checks the two parts together with the optional operand.
+## A combination in R has already distributed its outer scale to the parts.
+xtx_can_fold <- function(left, right = NULL, operand = NULL) {
+    if (!is.null(left) && !is.double(left)) left <- as.double(left)
+    if (!is.null(right) && !is.double(right)) right <- as.double(right)
+    if (!is.null(operand) && !is.double(operand)) storage.mode(operand) <- "double"
+    .Call(C_xtx_can_fold, left, right, operand)
+}
+
+## The inputs have already passed the fold check.
+xtx_scale_product <- function(left, right, w = NULL) {
+    .Call(C_xtx_scale_product, as.double(left), as.double(right), if (!is.null(w)) as.double(w))
 }
 
 ## Can row scales be combined or moved to the other factor of a product

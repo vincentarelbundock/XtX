@@ -384,9 +384,7 @@ class Design:
 
     def _can_fold_scale(self, operand=None, *, weights=None):
         """Only regroup products when all factors are in the core's safe range."""
-        return (self.structured and _core.safe_scale(self._scale)
-                and (weights is None or _core.safe_scale(weights))
-                and (operand is None or _core.safe_product(operand)))
+        return self.structured and _core.can_fold(self._scale, None, None, weights, operand)
 
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
@@ -480,7 +478,7 @@ class Design:
             return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
         w = _as_weights(weights, self.n)
         if self._scale is not None and self._can_fold_scale(weights=w):
-            return self._unscaled().crossprod(weights=self._scale**2 * (1.0 if w is None else w))
+            return self._unscaled().crossprod(weights=_core.scale_product(self._scale, self._scale, w))
         if self._scale is None and self.structured and (w is None or _core.all_finite(w)):
             return _ops.gram(self, w)
         if self._structure is not None:
@@ -1073,9 +1071,11 @@ def augmented_gram(x: Design, z: Any, *, weights: Any = None, centered: bool = T
     if x._scale is not None and x._can_fold_scale(zc, weights=w):
         # X'WX and X'Wz of the scaled matrix: weights s^2 w, and z scaled by 1/s
         # is avoided (s may be 0) by using X'(s w z) directly
-        sw = x._scale**2 * (1.0 if w is None else w)
+        sw = _core.scale_product(x._scale, x._scale, w)
+        wz = zc[:, 0]
+        swz = _core.scale_product(x._scale, wz) if w is None else _core.scale_product(x._scale, w, wz)
         out = {"xtx": x._unscaled().crossprod(weights=sw),
-               "xty": x._unscaled().T @ (x._scale * (1.0 if w is None else w) * zc[:, 0]),
+               "xty": x._unscaled().T @ swz,
                "yty": mom[0]}
         if centered:
             out["tss"] = mom[3]
@@ -1175,7 +1175,7 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
     if not isinstance(x, Design):  # (a combination of designs or a column subset)
         return x._group_sums(codes, G, wv)
     if x._scale is not None and x._can_fold_scale(wv):
-        wv = x._scale * (1.0 if wv is None else wv)
+        wv = x._scale if wv is None else _core.scale_product(x._scale, wv)
         x = x._unscaled()
     if x._scale is None and x.structured and (wv is None or _core.all_finite(wv)):
         return _ops.gsum(x, codes, G, wv)

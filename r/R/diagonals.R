@@ -205,8 +205,8 @@ gram_diagonal <- function(x, weights = NULL) {
         if (is.null(weights)) colSums(x * x) else colSums(x * (weights * x))
     } else {
         J <- as_jac(x)
-        st <- xtx_struct_single(J)
-        g <- if (!is.null(st) && (is.null(weights) || xtx_safe_product(weights))) xtx_struct_gram_diag(st, weights)
+        st <- xtx_struct_single(J, weights)
+        g <- if (!is.null(st)) xtx_struct_gram_diag(st, weights)
         if (!is.null(g)) {
             g
         } else if (jac_kernel_ok(J)) {
@@ -250,7 +250,7 @@ xtx_struct_gram_diag <- function(st, w) {
     d2$vars <- v
     d2$cache <- new.env(parent = emptyenv())
     if (!xtx_struct_ok(d2)) return(NULL)
-    ww <- if (!is.null(st$scale)) st$scale^2 * (if (is.null(w)) 1 else w) else w
+    ww <- if (!is.null(st$scale)) xtx_scale_product(st$scale, st$scale, w) else w
     if (!is.null(ww)) ww <- matrix(rep_len(as.double(ww), nrow(d)), ncol = 1L)
     out <- xtx_struct_xty(d2, ww)
     if (xtx_all_finite(out)) out else NULL

@@ -2239,11 +2239,9 @@ static PyObject *py_safe_scale(PyObject *self, PyObject *arg)
     return PyBool_FromLong(ok);
 }
 
-static PyObject *py_safe_product(PyObject *self, PyObject *args)
+/* Range scans accept contiguous data in either storage order. */
+static PyArrayObject *fold_array(PyObject *arg)
 {
-    PyObject *arg;
-    double lo = 1., hi = 1.;
-    if (!PyArg_ParseTuple(args, "O|(dd)", &arg, &lo, &hi)) return NULL;
     PyArrayObject *x = (PyArrayObject *) PyArray_FROM_OTF(arg, NPY_FLOAT64, NPY_ARRAY_ALIGNED);
     if (!x) return NULL;
     if (!PyArray_ISONESEGMENT(x)) {
@@ -2252,6 +2250,71 @@ static PyObject *py_safe_product(PyObject *self, PyObject *args)
         if (!copy) return NULL;
         x = copy;
     }
+    return x;
+}
+
+static PyObject *py_can_fold(PyObject *self, PyObject *args)
+{
+    PyObject *obj[5] = {Py_None, Py_None, Py_None, Py_None, Py_None};
+    PyArrayObject *arrays[5] = {NULL};
+    xtx_operand v[5] = {{NULL, 0}};
+    PyObject *out = NULL;
+    if (!PyArg_ParseTuple(args, "O|OOOO", obj, obj+1, obj+2, obj+3, obj+4)) return NULL;
+    for (int i = 0; i < 5; i++) {
+        if (obj[i] == Py_None) continue;
+        arrays[i] = fold_array(obj[i]);
+        if (!arrays[i]) goto done;
+        v[i].v = PyArray_DATA(arrays[i]);
+        v[i].n = PyArray_SIZE(arrays[i]);
+    }
+    int ok;
+    Py_BEGIN_ALLOW_THREADS
+    ok = xtx_core_can_fold(v[0], v[1], v[2], v[3], v[4]);
+    Py_END_ALLOW_THREADS
+    out = PyBool_FromLong(ok);
+done:
+    for (int i = 0; i < 5; i++) Py_XDECREF(arrays[i]);
+    return out;
+}
+
+static PyObject *py_scale_product(PyObject *self, PyObject *args)
+{
+    PyObject *obj[3] = {NULL, NULL, Py_None};
+    PyArrayObject *arrays[3] = {NULL};
+    xtx_operand v[3] = {{NULL, 0}};
+    PyObject *out = NULL;
+    npy_intp n = 1;
+    if (!PyArg_ParseTuple(args, "OO|O", obj, obj+1, obj+2)) return NULL;
+    for (int i = 0; i < 3; i++) {
+        if (i == 2 && obj[i] == Py_None) break;
+        arrays[i] = as_array(obj[i], NPY_FLOAT64, 0, 1);
+        if (!arrays[i]) goto done;
+        v[i].n = PyArray_SIZE(arrays[i]);
+        v[i].v = PyArray_DATA(arrays[i]);
+        if (v[i].n == 1) continue;
+        if (n != 1 && n != v[i].n) {
+            PyErr_SetString(PyExc_ValueError, "Inconsistent scale lengths.");
+            goto done;
+        }
+        n = v[i].n;
+    }
+    out = PyArray_EMPTY(1, &n, NPY_DOUBLE, 0);
+    if (!out) goto done;
+    Py_BEGIN_ALLOW_THREADS
+    xtx_core_scale_product(v[0], v[1], v[2], n, PyArray_DATA((PyArrayObject *) out));
+    Py_END_ALLOW_THREADS
+done:
+    for (int i = 0; i < 3; i++) Py_XDECREF(arrays[i]);
+    return out;
+}
+
+static PyObject *py_safe_product(PyObject *self, PyObject *args)
+{
+    PyObject *arg;
+    double lo = 1., hi = 1.;
+    if (!PyArg_ParseTuple(args, "O|(dd)", &arg, &lo, &hi)) return NULL;
+    PyArrayObject *x = fold_array(arg);
+    if (!x) return NULL;
     int ok;
     Py_BEGIN_ALLOW_THREADS
     ok = xtx_core_safe_quad((const double *) PyArray_DATA(x), PyArray_SIZE(x), lo, hi);
@@ -3614,6 +3677,8 @@ static PyMethodDef methods[] = {
     {"quad", py_quad, METH_VARARGS, "diag(X S X') from tables."},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
+    {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},
+    {"scale_product", py_scale_product, METH_VARARGS, "Compose checked scales and optional weights."},
     {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
