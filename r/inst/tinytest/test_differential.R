@@ -242,6 +242,33 @@ operations <- function(case, obj, X, A) {
             close_to(rowSums(obj), rowSums(X), rowSums(A), tol, "rowSums"),
             close_to(colSums(w * obj), crossprod(X, w), crossprod(A, aw), tol, "colSums(w * D)"),
             if (n) close_to(colMeans(obj), colMeans(X), colMeans(A), tol, "colMeans") else TRUE),
+        gram_blocks = function() {
+            ## blocks X[, I]' W X[, J] (xtx#3d4a): through crossprod() (its
+            ## dispatch) and through the selected-columns kernel itself
+            if (!p) return(TRUE)
+            stream(case, 2002)
+            I <- sample(p, sample(seq_len(p + 1), 1), TRUE)
+            J <- sample(p, sample(seq_len(p + 1), 1), TRUE)
+            sel <- function(a, b, ...) {
+                o1 <- obj[, a]
+                o2 <- if (is.null(b)) o1 else obj[, b]
+                P <- XtX:::xtx_unsub(o1)
+                XtX:::xtx_gram_sel(P, NULL, XtX:::xtx_sub_cols(o1) %||% seq_len(ncol(P)),
+                                   XtX:::xtx_sub_cols(o2) %||% seq_len(ncol(P)), ...)
+            }
+            XI <- X[, I, drop = FALSE]
+            XJ <- X[, J, drop = FALSE]
+            AI <- A[, I, drop = FALSE]
+            AJ <- A[, J, drop = FALSE]
+            all_true(
+                close_to(crossprod(obj[, I]), crossprod(XI), crossprod(AI), tol, "crossprod(D[, I])"),
+                close_to(crossprod(obj[, I], obj[, J]), crossprod(XI, XJ), crossprod(AI, AJ), tol,
+                         "crossprod(D[, I], D[, J])"),
+                close_to(crossprod(obj[, I], w * obj[, J]), crossprod(XI, w * XJ), crossprod(AI, aw * AJ), tol,
+                         "crossprod(D[, I], w * D[, J])"),
+                close_to(sel(I, NULL), crossprod(XI), crossprod(AI), tol, "gram_sel(I)"),
+                close_to(sel(I, J), crossprod(XI, XJ), crossprod(AI, AJ), tol, "gram_sel(I, J)"))
+        },
         quad = function() close_to(quadratic_diagonal(obj, V), rowSums((X %*% V) * X),
                                    rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal"),
         statistic = function() {

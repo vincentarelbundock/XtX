@@ -23,6 +23,15 @@
 #'   `X'WX`, `X'Wz` and `z'Wz` in one pass. The result can go to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; for least squares, see
 #'   [qr()][design_methods].
+#' * `crossprod(x[, i], w * x[, j])`: a block of `X'WX`, in the order of
+#'   `i` and `j` (repeats kept). On a wide design (the block at most a
+#'   sixteenth of `X'X`, and `X'X` with more entries than `4 n a`, `a` the
+#'   entries of a row), or one whose full product would not take the
+#'   structured kernels, it is computed from the entries of
+#'   the selected columns only, row by row, without the `p x p` product (a
+#'   block of a few columns of a design with a factor of 20,000 levels costs
+#'   one pass over the rows); otherwise it is the full product at the
+#'   columns. Remotely, always the full product (one scan) at the columns.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
 #'   groups of rows, or weighted, are [design_statistic()]; the diagonal of
@@ -92,7 +101,8 @@
 #' one column. The other operations compute with `x`: results column by
 #' column (`crossprod()`, `colSums()`, [design_statistic()],
 #' [design_moments()]) are those of `x` at the columns `j`, and cost what
-#' they cost on `x`; products that mix columns (`%*%`, `rowSums()`,
+#' they cost on `x` (except blocks of `crossprod()` of a wide design,
+#' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`,
 #' [quadratic_diagonal()]) take zeros for the other columns, and in memory a
 #' row where another column is not finite comes from its dense row, so
 #' that `NA`, `NaN` and `Inf` are where `as.matrix(x)[, j]` puts them. So
@@ -505,6 +515,10 @@
 #' crossprod(J, rep(1, 100))
 #' D[1:3, c("x", "f2")]
 #' as(D[1:5, ], "CsparseMatrix")
+#'
+#' ## blocks of X'WX
+#' w <- runif(100)
+#' crossprod(D[, c("x", "f2", "x")], w * D[, "f3"])
 #'
 #' ## QR decomposition and least squares
 #' set.seed(1)

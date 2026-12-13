@@ -217,7 +217,7 @@ Abbreviations:
   [*Operation*], [*Dense*], [*Structured*], [*Scaled rows*], [*Row subset*], [*Column subset*], [*`D1 - D0`*],
   [$X b$], [Dn. R: a C kernel when scaled], [S, else Rk], [S, then times $s$; else Rk with $s$], [as plain], [the parent's product, with $b$ padded by zeros. Rows where an omitted column is not finite are redone from dense rows], [J],
   [$X' y$], [Dn], [S, else Rk], [S with $s y$; else Rk], [as plain], [the parent's product, then the columns], [J],
-  [$X' W X$], [Dn. Py: Rk when $X$ or $w$ is far from 1], [S, else Rk. R: a numeric kernel for designs without factors], [S with weights $s^2 w$; else Rk], [as plain], [the parent's $p times p$ product, then the columns], [J],
+  [$X' W X$], [Dn. Py: Rk when $X$ or $w$ is far from 1], [S, else Rk. R: a numeric kernel for designs without factors], [S with weights $s^2 w$; else Rk], [as plain], [blocks $X[, I]' W X[, J]$: Rk on the selected columns (`xtx_rows_gram_sel()`) when the parent is wide ($p^2 >= 4096$ and $p^2 > 4 n a$, $a$ the entries of a row; the block at most $p^2 / 16$) or its own product is not S; else the parent's $p times p$ product, then the columns], [J],
   [sums, means], [Dn], [S ($X' 1$), else Rk], [as $X' s$], [as plain], [the parent's sums, then the columns], [J],
   [`quadratic_diagonal`], [Dn], [S tables (under $2^23$ cells, $V$ in range, result finite; not for wide sparse rows with a symmetric $V$), else Rk], [S times $s^2$; else Rk], [as plain], [the parent's, with $V$ padded by zeros], [J],
   [`design_statistic(by =)`], [R: C grouped sums. Py: Dn], [S grouped sums, else Rk with the codes], [$s$ as a weight, then S or Rk], [as plain], [the parent's, then the columns], [R: S per design, summed (one grouping only; a list of groupings is an error). Py: J],
@@ -244,7 +244,7 @@ Abbreviations:
   [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: —], [R: compression is turned off], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
   [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [], [R: scale applied after reading], [as plain],
   [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [the mode is kept], [R: keeps the scale. Py: —], [composes],
-  [column subset], [R: `xtx_sub` (its `qr()` is not centered). Py: —], [], [], [],
+  [column subset], [R: `xtx_sub` (its `qr()` is not centered; a block of $X' W X$ is the full product at the columns). Py: —], [], [], [],
   [`D1 - D0`], [—], [], [], [],
   [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [], [],
 )

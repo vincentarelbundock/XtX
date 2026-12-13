@@ -265,6 +265,24 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 #' @method crossprod xtx_sub
 #' @export
 crossprod.xtx_sub <- function(x, y = NULL, ...) {
+    ## a block of the Gram matrix of designs in memory: from the selected
+    ## columns when that pays (xtx_sel_pays()), else the columns of the
+    ## full product
+    if (inherits(x, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(x) && (is.null(y) || (inherits(y, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(y)))) {
+        X <- xtx_unsub(x)
+        Y <- if (is.null(y)) NULL else xtx_unsub(y)
+        cx <- if (xtx_is_sub(x)) xtx_sub_cols(x)
+        cy <- if (is.null(y)) cx else if (xtx_is_sub(y)) xtx_sub_cols(y)
+        same <- is.null(Y) || identical(X, Y)
+        if (!is.null(Y) && nrow(Y) != nrow(X))
+            stop("The design matrices must have the same number of rows.", call. = FALSE)
+        if (xtx_sel_pays(X, if (same) NULL else Y, length(cx %||% seq_len(ncol(X))),
+                         length(cy %||% seq_len(ncol(Y %||% X))))) {
+            out <- xtx_gram_sel(X, if (same) NULL else Y, cx, cy)
+            dimnames(out) <- list(colnames(x), colnames(if (is.null(y)) x else y))
+            return(out)
+        }
+    }
     if (xtx_is_sub(x)) {
         cx <- xtx_sub_cols(x)
         X <- xtx_sub_of(x)

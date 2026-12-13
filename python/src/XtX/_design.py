@@ -457,12 +457,38 @@ class Design:
         """The transposed design: ``D.T @ Y`` is X'Y without forming X."""
         return Transposed(self)
 
-    def crossprod(self, *, weights: Any = None) -> np.ndarray:
+    def crossprod(self, other: Any = None, *, weights: Any = None) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
 
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's
         ``crossprod(D, w * D)`` is ``D.crossprod(weights=w)``.
+
+        Parameters
+        ----------
+        other
+            None (X'X), or a second design on the same rows, in the same
+            order: a :class:`Design` (another formula on the same data), a
+            :class:`DesignCombination` or columns ``D2[:, j]``. Gives the
+            ``p x q`` cross-Gram X' diag(weights) Y, from the row entries of
+            the two designs, without forming either (``D.T @ D2`` is the
+            same product). R: ``crossprod(X, w * Z)``.
+        weights
+            Optional row weights (one per row; any finite or non-finite
+            values, with the dense product's NaN semantics).
+
+        Examples
+        --------
+        >>> import numpy as np, pandas as pd, XtX
+        >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
+        >>> D = XtX.design_matrix("~ x", d)
+        >>> D.crossprod(XtX.design_matrix("~ 0 + f", d))
+        array([[2., 2.],
+               [4., 6.]])
         """
+        if other is not None:
+            from ._algebra import crossprod
+
+            return crossprod(self, other, weights=weights)
         w = _as_weights(weights, self.n)
         if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(weights=self._scale**2 * (1.0 if w is None else w))

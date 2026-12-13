@@ -280,6 +280,15 @@ crossproducts are \code{crossprod(x, w * x)}; \code{\link[=design_moments]{desig
 \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz} in one pass. The result can go to \code{\link[=chol]{chol()}},
 \code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; for least squares, see
 \link[=design_methods]{qr()}.
+\item \code{crossprod(x[, i], w * x[, j])}: a block of \verb{X'WX}, in the order of
+\code{i} and \code{j} (repeats kept). On a wide design (the block at most a
+sixteenth of \verb{X'X}, and \verb{X'X} with more entries than \verb{4 n a}, \code{a} the
+entries of a row), or one whose full product would not take the
+structured kernels, it is computed from the entries of
+the selected columns only, row by row, without the \verb{p x p} product (a
+block of a few columns of a design with a factor of 20,000 levels costs
+one pass over the rows); otherwise it is the full product at the
+columns. Remotely, always the full product (one scan) at the columns.
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for
 the dense matrix, without \code{na.rm} or \code{dims}. Sums and means within
 groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}; the diagonal of
@@ -356,7 +365,8 @@ formed without the other columns, and \code{as.vector(x[, "v"])} the values of
 one column. The other operations compute with \code{x}: results column by
 column (\code{crossprod()}, \code{colSums()}, \code{\link[=design_statistic]{design_statistic()}},
 \code{\link[=design_moments]{design_moments()}}) are those of \code{x} at the columns \code{j}, and cost what
-they cost on \code{x}; products that mix columns (\code{\%*\%}, \code{rowSums()},
+they cost on \code{x} (except blocks of \code{crossprod()} of a wide design,
+computed from the columns \code{j}: see \emph{Products and sums}); products that mix columns (\code{\%*\%}, \code{rowSums()},
 \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) take zeros for the other columns, and in memory a
 row where another column is not finite comes from its dense row, so
 that \code{NA}, \code{NaN} and \code{Inf} are where \code{as.matrix(x)[, j]} puts them. So
@@ -711,6 +721,10 @@ J <- design_matrix(D, transform(d, x = x + 1)) - D
 crossprod(J, rep(1, 100))
 D[1:3, c("x", "f2")]
 as(D[1:5, ], "CsparseMatrix")
+
+## blocks of X'WX
+w <- runif(100)
+crossprod(D[, c("x", "f2", "x")], w * D[, "f3"])
 
 ## QR decomposition and least squares
 set.seed(1)

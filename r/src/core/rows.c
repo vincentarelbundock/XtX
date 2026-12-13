@@ -952,3 +952,189 @@ void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_
 		o[k + (xtx_len) j * pa] = o[j + (xtx_len) k * pa];
     }
 }
+
+/* ------------------------------------------------------------------------
+   Gram blocks of selected columns, optionally per group (Kata 3d4a, qxxc)
+   ------------------------------------------------------------------------ */
+
+/* Where each column of a design goes in a selection: the output positions
+   of column c are pos[start[c] .. start[c + 1] - 1] (none when it is not
+   selected; several when it is repeated). */
+typedef struct {
+    int *start, *pos;
+} colsel;
+
+static colsel make_colsel(int p, const int *cols, int nc)
+{
+    colsel S;
+    S.start = (int *) xtx_alloc((size_t) p + 1, sizeof(int));
+    S.pos = (int *) xtx_alloc(nc > 0 ? (size_t) nc : 1, sizeof(int));
+    memset(S.start, 0, sizeof(int) * ((size_t) p + 1));
+    for (int k = 0; k < nc; k++) {
+	int c = cols ? cols[k] : k;
+	if (c < 0 || c >= p) xtx_error("internal error: column index out of range");
+	S.start[c + 1]++;
+    }
+    for (int c = 0; c < p; c++) S.start[c + 1] += S.start[c];
+    int *next = (int *) xtx_alloc((size_t) p + 1, sizeof(int));
+    memcpy(next, S.start, sizeof(int) * ((size_t) p + 1));
+    for (int k = 0; k < nc; k++) S.pos[next[cols ? cols[k] : k]++] = k;
+    return S;
+}
+
+/* The selected entries of a row (cols, vals of m entries): their output
+   positions and values; returns how many (at most nc). */
+static int select_entries(const colsel *C, const int *cols, const double *vals, int m,
+			  int *pos, double *sv)
+{
+    int k = 0;
+    for (int u = 0; u < m; u++) {
+	int c = cols[u];
+	for (int e = C->start[c]; e < C->start[c + 1]; e++) {
+	    pos[k] = C->pos[e];
+	    sv[k++] = vals[u];
+	}
+    }
+    return k;
+}
+
+typedef struct {
+    const xtx_jrows *A, *B;
+    const colsel *CA, *CB;
+    int na, nb, sym, same;
+    const int *rows, *grp;
+    const double *w;
+    int G;
+} selgram;
+
+/* Rows r0 .. r1 - 1 of the blocks, added to o (na x nb per group; the
+   upper triangle only when symmetric).  A row lists every column of a
+   factor whose selected entries meet a non-finite selected entry of the
+   other factor or a non-finite weight, as xtx_rows_gram() does with all
+   the columns: the dense block's 0 * Inf. */
+static void selgram_rows(const selgram *P, xtx_len r0, xtx_len r1, scratch *SA, scratch *SB,
+			 int *pa, double *va, int *pb, double *vb, double *o)
+{
+    int na = P->na, nb = P->nb;
+    xtx_len blk = (xtx_len) na * nb;
+    for (xtx_len r = r0; r < r1; r++) {
+	int g = 0;
+	if (P->grp) {
+	    g = P->grp[r];
+	    if (g < 1 || g > P->G) continue;
+	    g -= 1;
+	}
+	xtx_len i = row_at(P->rows, r);
+	double wi = P->w ? P->w[r] : 1.0;
+	int badw = !isfinite(wi);
+	double *og = o + blk * g;
+	int m = jac_entries(P->A, i, badw, SA);
+	int ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+	if (P->sym) {
+	    if (!badw && any_nonfinite(va, ka)) {
+		m = jac_entries(P->A, i, 1, SA);
+		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+	    }
+	    for (int u = 0; u < ka; u++) {
+		int exceptional = P->w && (fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100)
+		    || fabs(va[u]) > 1e200 || (va[u] != 0 && fabs(va[u]) < 1e-200));
+		double wu = P->w && !exceptional ? wi * va[u] : va[u];
+		for (int t = 0; t < ka; t++) {
+		    if (pa[t] < pa[u]) continue;
+		    og[pa[u] + (xtx_len) pa[t] * na] += exceptional ? weighted_entry(wi, va[u], va[t])
+			: wu * va[t];
+		}
+	    }
+	    continue;
+	}
+	int kb;
+	if (P->same) {
+	    kb = select_entries(P->CB, SA->cols, SA->vals, m, pb, vb);
+	    if (!badw && (any_nonfinite(va, ka) || any_nonfinite(vb, kb))) {
+		m = jac_entries(P->A, i, 1, SA);
+		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+		kb = select_entries(P->CB, SA->cols, SA->vals, m, pb, vb);
+	    }
+	} else {
+	    int mb = jac_entries(P->B, i, badw, SB);
+	    kb = select_entries(P->CB, SB->cols, SB->vals, mb, pb, vb);
+	    if (!badw) {
+		int bada = any_nonfinite(va, ka), badb = any_nonfinite(vb, kb);
+		if (bada) {
+		    mb = jac_entries(P->B, i, 1, SB);
+		    kb = select_entries(P->CB, SB->cols, SB->vals, mb, pb, vb);
+		}
+		if (badb) {
+		    m = jac_entries(P->A, i, 1, SA);
+		    ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+		}
+	    }
+	}
+	for (int u = 0; u < ka; u++) {
+	    int exceptional = P->w && (fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100)
+		|| fabs(va[u]) > 1e200 || (va[u] != 0 && fabs(va[u]) < 1e-200));
+	    double wu = P->w && !exceptional ? wi * va[u] : va[u];
+	    double *oc = og + pa[u];
+	    for (int t = 0; t < kb; t++)
+		oc[(xtx_len) pb[t] * na] += exceptional ? weighted_entry(wi, va[u], vb[t]) : wu * vb[t];
+	}
+    }
+}
+
+void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
+		       const xtx_jrows *B, const int *cb, int nb,
+		       const int *rows, xtx_len n, const double *w,
+		       const int *grp, int G, int nthreads_req, double *o)
+{
+    int same = B == NULL;
+    int sym = same && cb == NULL;
+    if (same) B = A;
+    if (sym) nb = na;
+    if (B->n != A->n) xtx_error("non-conformable arguments");
+    check_rows(rows, n, A->n);
+    if (!grp) G = 1;
+    if (!ca) na = A->p;
+    if (!cb && !sym) nb = B->p;
+    colsel CA = make_colsel(A->p, ca, na);
+    colsel CB = sym ? CA : make_colsel(B->p, cb, nb);
+    xtx_len len = (xtx_len) na * nb * G;
+    xtx_zero(o, len);
+    selgram P = {A, same ? NULL : B, &CA, &CB, na, nb, sym, same && !sym, rows, grp, w, G};
+    int T = 1;
+    if (nthreads_req > 1 && n >= 2 * XTX_RED_MIN_ROWS) {
+	scratch *S0 = alloc_scratch(1, A->p, A->nd);
+	double ma = jac_head_entries(A, rows, n, S0);
+	double fa = A->p > 0 ? (double) na / A->p : 0.0, fb = B->p > 0 ? (double) nb / B->p : 0.0;
+	double work = (double) n * ((same ? 1 : 2) * JAC_ROW_COST + ma * fa * ma * fb + ma);
+	T = xtx_reduce_threads(nthreads_req, n, work, (double) len);
+    }
+    int kmax = na > nb ? na : nb;
+    scratch *SA = alloc_scratch(T, A->p, A->nd);
+    scratch *SB = same ? NULL : alloc_scratch(T, B->p, B->nd);
+    int *pos = (int *) xtx_alloc(2 * (size_t) T * (kmax > 0 ? kmax : 1), sizeof(int));
+    double *val = (double *) xtx_alloc(2 * (size_t) T * (kmax > 0 ? kmax : 1), sizeof(double));
+    xtx_len kk = kmax > 0 ? kmax : 1;
+    if (T == 1) {
+	selgram_rows(&P, 0, n, SA, SB, pos, val, pos + kk, val + kk, o);
+    } else {
+	double **acc = xtx_chunk_acc(o, T, len);
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(T) schedule(static)
+#endif
+	for (int t = 0; t < T; t++) {
+	    if (t > 0) xtx_zero(acc[t], len);
+	    xtx_len b = 2 * kk * t;
+	    selgram_rows(&P, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
+			 &SA[t], same ? NULL : &SB[t], pos + b, val + b, pos + b + kk, val + b + kk, acc[t]);
+	}
+	xtx_combine(acc, T, len);
+    }
+    if (sym) {
+	for (int g = 0; g < G; g++) {
+	    double *og = o + (xtx_len) na * na * g;
+	    for (int j = 0; j < na; j++)
+		for (int k = j + 1; k < na; k++)
+		    og[k + (xtx_len) j * na] = og[j + (xtx_len) k * na];
+	}
+    }
+}

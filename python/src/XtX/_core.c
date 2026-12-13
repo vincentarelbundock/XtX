@@ -1128,6 +1128,147 @@ fail:
     return NULL;
 }
 
+/* gram_sel(n, a, b, w, grp, G, nthreads): A[, ca]' diag(w) B[, cb] by the
+   row-entry kernels (xtx_rows_gram_sel()), per group with grp.  a, b:
+   (p, terms, scale, terms2, scale2, cols), the joint rows of one or two
+   designs and the selected columns (0-based int32, or None for all); b
+   None: B = A, symmetric when a's cols are also b's (cols_b None with b
+   None).  w, grp: None or one value per row (grp int32, 1 .. G; another
+   value leaves the row out).  Returns na x nb, or G x na x nb with grp
+   (C order, each group's block an F-ordered na x nb matrix). */
+typedef struct {
+    design D, D2;
+    int two, p;
+    PyArrayObject *s, *s2, *cols;
+} jspec;
+
+static void jspec_free(jspec *J)
+{
+    Py_XDECREF(J->s); Py_XDECREF(J->s2); Py_XDECREF(J->cols);
+    design_free(&J->D);
+    if (J->two) design_free(&J->D2);
+}
+
+static int jspec_build(jspec *J, Py_ssize_t n, PyObject *spec)
+{
+    PyObject *terms, *s_o, *terms2, *s2_o, *cols_o;
+    memset(J, 0, sizeof(*J));
+    if (!PyArg_ParseTuple(spec, "iOOOOO", &J->p, &terms, &s_o, &terms2, &s2_o, &cols_o)) return -1;
+    if (design_build(&J->D, n, J->p, terms) < 0) return -1;
+    if (terms2 != Py_None) {
+	J->two = 1;
+	if (design_build(&J->D2, n, J->p, terms2) < 0) return -1;
+    }
+    if (s_o != Py_None) {
+	J->s = as_array(s_o, NPY_FLOAT64, 0, 1);
+	if (!J->s) return -1;
+	if (PyArray_SIZE(J->s) != n) { PyErr_SetString(PyExc_ValueError, "one scale per row"); return -1; }
+    }
+    if (s2_o != Py_None) {
+	J->s2 = as_array(s2_o, NPY_FLOAT64, 0, 1);
+	if (!J->s2) return -1;
+	if (!J->two || PyArray_SIZE(J->s2) != n) { PyErr_SetString(PyExc_ValueError, "one scale2 per row, with terms2"); return -1; }
+    }
+    if (cols_o != Py_None) {
+	J->cols = as_array(cols_o, NPY_INT32, 0, 1);
+	if (!J->cols) return -1;
+	const int *c = (const int *) PyArray_DATA(J->cols);
+	for (npy_intp k = 0; k < PyArray_SIZE(J->cols); k++)
+	    if (c[k] < 0 || c[k] >= J->p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); return -1; }
+    }
+    return 0;
+}
+
+typedef struct {
+    jspec *A, *B;
+    int na, nb, G, T;
+    Py_ssize_t n;
+    const double *w;
+    const int *grp, *cb;  /* cb: other columns of A (B NULL), or NULL */
+    double *out;
+} gram_sel_job;
+
+static void do_gram_sel(void *v)
+{
+    gram_sel_job *a = v;
+    jspec *A = a->A, *B = a->B;
+    xtx_rows *R = xtx_rows_new(&A->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+    xtx_rows *R2 = A->two ? xtx_rows_new(&A->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+    xtx_jrows JA, JB;
+    xtx_jrows_init(&JA, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, a->n,
+		   R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, a->n);
+    if (B) {
+	xtx_rows *Q = xtx_rows_new(&B->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+	xtx_rows *Q2 = B->two ? xtx_rows_new(&B->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+	xtx_jrows_init(&JB, Q, B->s ? (const double *) PyArray_DATA(B->s) : NULL, a->n,
+		       Q2, B->s2 ? (const double *) PyArray_DATA(B->s2) : NULL, a->n);
+    }
+    const int *cb = B ? (B->cols ? (const int *) PyArray_DATA(B->cols) : NULL) : a->cb;
+    xtx_rows_gram_sel(&JA, A->cols ? (const int *) PyArray_DATA(A->cols) : NULL, a->na,
+		      B ? &JB : NULL, cb, a->nb,
+		      NULL, a->n, a->w, a->grp, a->G, a->T, a->out);
+}
+
+static PyObject *py_gram_sel(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int G, nthreads;
+    PyObject *a_o, *b_o, *w_o, *grp_o, *cb_o = Py_None, *out = NULL;
+    jspec A, B;
+    int hasB = 0;
+    PyArrayObject *w = NULL, *grp = NULL, *cb = NULL;
+    if (!PyArg_ParseTuple(args, "nOOOOii|O", &n, &a_o, &b_o, &w_o, &grp_o, &G, &nthreads, &cb_o)) return NULL;
+    memset(&B, 0, sizeof(B));
+    if (jspec_build(&A, n, a_o) < 0) { jspec_free(&A); return NULL; }
+    if (b_o != Py_None) {
+	hasB = 1;
+	if (jspec_build(&B, n, b_o) < 0) goto fail;
+    }
+    /* b None with other columns of A (cb_o): the same rows, not symmetric */
+    if (!hasB && cb_o != Py_None) {
+	cb = as_array(cb_o, NPY_INT32, 0, 1);
+	if (!cb) goto fail;
+	const int *c = (const int *) PyArray_DATA(cb);
+	for (npy_intp k = 0; k < PyArray_SIZE(cb); k++)
+	    if (c[k] < 0 || c[k] >= A.p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); goto fail; }
+    }
+    if (w_o != Py_None) {
+	w = as_array(w_o, NPY_FLOAT64, 0, 1);
+	if (!w) goto fail;
+	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
+    }
+    if (grp_o != Py_None) {
+	grp = as_array(grp_o, NPY_INT32, 0, 1);
+	if (!grp) goto fail;
+	if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
+	if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
+    } else G = 1;
+    {
+	int na = A.cols ? (int) PyArray_SIZE(A.cols) : A.p;
+	int nb = hasB ? (B.cols ? (int) PyArray_SIZE(B.cols) : B.p) : (cb ? (int) PyArray_SIZE(cb) : na);
+	npy_intp dims3[3] = {G, nb, na}, dims2[2] = {nb, na};
+	/* C order G x nb x na: each group's block is an F-ordered na x nb
+	   matrix; transposed back by the caller */
+	out = grp ? PyArray_EMPTY(3, dims3, NPY_FLOAT64, 0) : PyArray_EMPTY(2, dims2, NPY_FLOAT64, 0);
+	if (!out) goto fail;
+	gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads), n,
+			    w ? (const double *) PyArray_DATA(w) : NULL,
+			    grp ? (const int *) PyArray_DATA(grp) : NULL,
+			    cb ? (const int *) PyArray_DATA(cb) : NULL,
+			    (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_gram_sel, &job) < 0) goto fail;
+    }
+    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb);
+    jspec_free(&A);
+    if (hasB) jspec_free(&B);
+    return out;
+fail:
+    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb); Py_XDECREF(out);
+    jspec_free(&A);
+    if (hasB) jspec_free(&B);
+    return NULL;
+}
+
 static PyObject *py_max_threads(PyObject *self, PyObject *args)
 {
 #ifdef _OPENMP
@@ -3145,6 +3286,7 @@ static PyMethodDef methods[] = {
     {"selection_mode", py_selection_mode, METH_VARARGS, "A mode contracted with a selection."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
+    {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     /* a2yq */
     {"group_sum", py_group_sum, METH_VARARGS, "Sums of the columns of a matrix within groups."},

@@ -266,6 +266,33 @@ def operations(case, obj, X, A):
             close(obj.crossprod(weights=w), mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol,
                   "crossprod(weights=)")
 
+    def gram_blocks():
+        # blocks X[:, I]' W X[:, J] (xtx#3d4a): through crossprod (its dispatch) and the selected-columns kernel
+        # itself
+        if not p:
+            return
+        from XtX._algebra import _gram_sel, _unsub
+
+        rb = np.random.default_rng([case.seed, 2002])
+        I = rb.choice(p, int(rb.integers(1, p + 2)), replace=True)
+        J = rb.choice(p, int(rb.integers(1, p + 2)), replace=True)
+        XI, XJ, AI, AJ = X[:, I], X[:, J], A[:, I], A[:, J]
+
+        def sel(a, b):
+            P, ca = _unsub(obj[:, a])
+            _, cb = _unsub(obj[:, b])
+            full = np.arange(P.p)
+            return _gram_sel(P, full if ca is None else ca, None, full if cb is None else cb)
+
+        with np.errstate(all="ignore"):
+            close(obj[:, I].crossprod(), mm(XI.T, XI), mm(AI.T, AI), tol, "D[:, I].crossprod()")
+            close(obj[:, I].crossprod(obj[:, J]), mm(XI.T, XJ), mm(AI.T, AJ), tol, "D[:, I].crossprod(D[:, J])")
+            close(obj[:, I].T @ obj[:, J], mm(XI.T, XJ), mm(AI.T, AJ), tol, "D[:, I].T @ D[:, J]")
+            close(obj[:, I].crossprod(obj[:, J], weights=w), mm(XI.T, XJ * w[:, None]), mm(AI.T, AJ * aw[:, None]),
+                  tol, "D[:, I].crossprod(D[:, J], weights=)")
+            close(sel(I, I), mm(XI.T, XI), mm(AI.T, AI), tol, "gram_sel(I)")
+            close(sel(I, J), mm(XI.T, XJ), mm(AI.T, AJ), tol, "gram_sel(I, J)")
+
     def sums():
         with np.errstate(all="ignore"):
             close(obj.sum(), X.sum(0), A.sum(0), tol, "sum()")
@@ -336,7 +363,8 @@ def operations(case, obj, X, A):
         bound = 1e3 * kappa * EPS * max(np.linalg.norm(y), 1.0)
         assert err <= bound, f"qr fitted: error {err:.3g} > {bound:.3g} (kappa {kappa:.3g})"
 
-    return [("matmul", matmul), ("tmatmul", tmatmul), ("crossprod", crossprod), ("sums", sums), ("quad", quad),
+    return [("matmul", matmul), ("tmatmul", tmatmul), ("crossprod", crossprod), ("gram_blocks", gram_blocks),
+            ("sums", sums), ("quad", quad),
             ("statistic", statistic), ("moments", moments), ("finite", finite), ("dense", dense), ("qr", lstsq)]
 
 

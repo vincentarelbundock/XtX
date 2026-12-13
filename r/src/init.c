@@ -33,6 +33,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_entries_mean", (DL_FUNC) &xtx_jac_entries_mean, 7},
     {"xtx_jac_finite", (DL_FUNC) &xtx_jac_finite, 7},
     {"xtx_jac_gram", (DL_FUNC) &xtx_jac_gram, 15},
+    {"xtx_jac_gram_sel", (DL_FUNC) &xtx_jac_gram_sel, 19},
     {"xtx_chol_pivot", (DL_FUNC) &xtx_chol_pivot, 8},
     /* xrtg */
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 4},

@@ -944,15 +944,10 @@ xtx_crossprod_sparse <- function(W, X) {
     S
 }
 
-## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base
-## matrix. When both are scaled rows of the same plain design, the scales
-## become weights of a symmetric product, so that identical rows of the
-## design can be grouped.
-xtx_gram <- function(x, y = NULL) {
-    n <- nrow(x)
-    if (!is.null(y) && nrow(y) != n)
-        stop("The design matrices must have the same number of rows.", call. = FALSE)
-    nm <- list(colnames(x), colnames(if (is.null(y)) x else y))
+## The scales of x and y as weights of one plain design, when both are
+## (scaled) rows of it, within xtx_safe_scale(): list(x, y, w), y NULL and w
+## the product of the scales (NULL for none); else x, y unchanged.
+xtx_gram_weights <- function(x, y) {
     w <- NULL
     tx <- xtx_terms(x)
     if (is.null(y)) {
@@ -970,6 +965,109 @@ xtx_gram <- function(x, y = NULL) {
             y <- NULL
         }
     }
+    list(x = x, y = y, w = w)
+}
+
+## t(X[, cx]) %*% Y[, cy] for designs in memory (y NULL: X), from the row
+## entries of the selected columns only (xtx_rows_gram_sel()): cx, cy
+## columns in any order, repeats allowed (NULL: all). With `codes` (one per
+## row, 1..G; 0 for a row left out) the G blocks, an array, from one pass
+## over the rows. Identical rows (of the same group) are grouped when both
+## sides are rows of one design. Unnamed.
+xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L) {
+    n <- nrow(x)
+    if (!is.null(y) && nrow(y) != n)
+        stop("The design matrices must have the same number of rows.", call. = FALSE)
+    xw <- xtx_gram_weights(x, y)
+    x <- xw$x
+    y <- xw$y
+    w <- xw$w
+    na <- if (is.null(cx)) ncol(x) else length(cx)
+    nb <- if (is.null(cy)) ncol(if (is.null(y)) x else y) else length(cy)
+    ## the symmetric product: one selection of one design
+    sym <- is.null(y) && identical(cx, cy)
+    if (is.null(y) && !sym && is.null(cy)) cy <- seq_len(ncol(x))
+    A <- as_jac(x)
+    B <- if (is.null(y)) NULL else as_jac(y)
+    if (!jac_kernel_ok(A) || (!is.null(B) && !jac_kernel_ok(B))) {
+        XA <- as.matrix(A)
+        XB <- if (is.null(B)) XA else as.matrix(B)
+        if (!is.null(cx)) XA <- XA[, cx, drop = FALSE]
+        if (!is.null(cy)) XB <- XB[, cy, drop = FALSE]
+        if (!is.null(w)) XB <- rep_len(as.double(w), n) * XB
+        if (is.null(codes)) return(unname(crossprod(XA, XB)))
+        out <- array(0, c(na, nb, G))
+        for (g in seq_len(G)) {
+            r <- which(codes == g)
+            if (length(r)) out[, , g] <- crossprod(XA[r, , drop = FALSE], XB[r, , drop = FALSE])
+        }
+        return(out)
+    }
+    if (!is.null(w)) w <- rep_len(as.double(w), n)
+    rows <- NULL
+    if (is.null(B)) {
+        cost <- xtx_row_cost(A)
+        g <- xtx_dedup_groups(A, codes, cost = cost * cost * na * nb / max(1, ncol(x))^2 + cost)
+        if (!is.null(g)) {
+            w <- drop(rowsum(if (is.null(w)) rep(1, n) else w, g$map, reorder = TRUE))
+            rows <- g$first
+            if (!is.null(codes)) codes <- codes[rows]
+        }
+    }
+    ## rows of no group (a batch of groups): left out of the pass
+    if (!is.null(codes) && any(codes == 0L)) {
+        keep <- which(codes != 0L)
+        rows <- if (is.null(rows)) keep else rows[keep]
+        codes <- codes[keep]
+        if (!is.null(w)) w <- w[keep]
+    }
+    if (!is.null(w)) w <- as.double(w)
+    if (!is.null(rows)) rows <- as.integer(rows)
+    if (!is.null(codes)) codes <- as.integer(codes)
+    Bargs <- if (is.null(B)) rep(list(NULL), 6L) else jac_args(B)
+    do.call(.Call, c(list(C_xtx_jac_gram_sel), jac_args(A), Bargs,
+                     list(if (is.null(cx)) NULL else as.integer(cx),
+                          if (sym || is.null(cy)) NULL else as.integer(cy),
+                          w, rows, codes, as.integer(G), design_threads())))
+}
+
+## Does the block X[, cx]' Y[, cy] of two parents in memory (y NULL: x) pay
+## from the selected columns rather than from the full product? Always when
+## the full product would not take the structured kernels (the selected
+## pass then reads fewer entries per row than the full one); else when the
+## block is at most a sixteenth of the full product and the full product is
+## large: at least 64 x 64, and more entries than 4 n a, with a the entries
+## per row (xtx_row_cost()). The selected pass costs about 20 ns per entry
+## of a row, the structured product about 6 ns per entry of the p x p
+## result once the moments are made (measured with a factor of 1,000 to
+## 20,000 levels: the crossover lies between 1,000 and 5,000 levels at
+## 500,000 rows and 6 entries per row).
+xtx_sel_pays <- function(x, y, na, nb) {
+    xw <- xtx_gram_weights(x, y)
+    full_fast <- if (is.null(xw$y)) xtx_struct_ok(xw$x)
+                 else !xtx_is_comb(xw$x) && !xtx_is_comb(xw$y) && xtx_struct_ok(xw$x) && xtx_struct_ok(xw$y) &&
+                      !any(xw$x$setup$nlevs > 0L) && !any(xw$y$setup$nlevs > 0L)
+    if (!full_fast) return(TRUE)
+    pp <- as.double(ncol(x)) * ncol(if (is.null(y)) x else y)
+    if (!(pp >= 4096 && 16 * as.double(na) * nb <= pp)) return(FALSE)
+    a <- xtx_row_cost(as_jac(xw$x))
+    if (!is.null(xw$y)) a <- a + xtx_row_cost(as_jac(xw$y))
+    pp > 4 * as.double(nrow(x)) * a
+}
+
+## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base
+## matrix. When both are scaled rows of the same plain design, the scales
+## become weights of a symmetric product, so that identical rows of the
+## design can be grouped.
+xtx_gram <- function(x, y = NULL) {
+    n <- nrow(x)
+    if (!is.null(y) && nrow(y) != n)
+        stop("The design matrices must have the same number of rows.", call. = FALSE)
+    nm <- list(colnames(x), colnames(if (is.null(y)) x else y))
+    xw <- xtx_gram_weights(x, y)
+    x <- xw$x
+    y <- xw$y
+    w <- xw$w
     ## (w: a product of scales within xtx_safe_scale(), hence finite. With
     ## the bounds of xtx_struct_ok() every term of the structured sums is
     ## within 1e+-300, see xtx_in_range(): the sums are finite unless 1.8e8
