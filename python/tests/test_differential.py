@@ -268,7 +268,7 @@ def operations(case, obj, X, A):
 
     def gram_blocks():
         # blocks X[:, I]' W X[:, J] (xtx#3d4a): through crossprod (its dispatch) and the selected-columns kernel
-        # itself
+        # itself, and the blocks of the groups of `by` (xtx#qxxc)
         if not p:
             return
         from XtX._algebra import _gram_sel, _unsub
@@ -292,6 +292,16 @@ def operations(case, obj, X, A):
                   tol, "D[:, I].crossprod(D[:, J], weights=)")
             close(sel(I, I), mm(XI.T, XI), mm(AI.T, AI), tol, "gram_sel(I)")
             close(sel(I, J), mm(XI.T, XJ), mm(AI.T, AJ), tol, "gram_sel(I, J)")
+            present = [g for g in range(G) if np.any(by == g)]
+            got = obj.crossprod(weights=w, by=by)
+            ref = np.stack([mm(X[by == g].T, X[by == g] * w[by == g, None]) for g in present])
+            ref_abs = np.stack([mm(A[by == g].T, A[by == g] * aw[by == g, None]) for g in present])
+            close(got, ref, ref_abs, tol, "crossprod(weights=, by=)")
+            order = np.arange(len(present))[::-1]
+            got = obj[:, I].crossprod(obj[:, J], by=by, groups=order)
+            ref = np.stack([mm(XI[by == present[k]].T, XJ[by == present[k]]) for k in order])
+            ref_abs = np.stack([mm(AI[by == present[k]].T, AJ[by == present[k]]) for k in order])
+            close(got, ref, ref_abs, tol, "D[:, I].crossprod(D[:, J], by=, groups=)")
 
     def sums():
         with np.errstate(all="ignore"):

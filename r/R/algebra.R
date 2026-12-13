@@ -765,6 +765,8 @@ xtx_left_mult <- function(M, x) {
 #' @method crossprod xtx_matrix
 #' @export
 crossprod.xtx_matrix <- function(x, y = NULL, ...) {
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)))
+    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size))
     if (!inherits(x, "xtx_matrix")) {
         ## t(W) %*% X, a K x p matrix: the transpose of crossprod(X, W). This
         ## is the form of a Jacobian pulled back through a linear map (a
@@ -775,6 +777,137 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
     }
     if (is.null(y) || inherits(y, "xtx_matrix")) return(xtx_gram(x, y))
     xtx_crossprod(x, y)
+}
+
+## The arguments of a call crossprod(x, y, by =, groups =, max_size =) of a
+## design in memory, or NULL for a call without named arguments. crossprod()
+## is a primitive whose dispatch drops the names of the arguments (they all
+## arrive as x, y, ...): they are read from the call. `args`: the values, in
+## the order of the call.
+xtx_crossprod_args <- function(call, args) {
+    nm <- names(call)
+    if (is.null(nm) || all(nm[-1L] == "")) return(NULL)
+    nm <- nm[-1L]
+    if (length(nm) != length(args))
+        stop("Call `crossprod(x, y, by = g)` with its arguments written out (not through `...`).", call. = FALSE)
+    known <- c("x", "y", "by", "groups", "max_size")
+    bad <- setdiff(nm[nm != ""], known)
+    if (length(bad))
+        stop(sprintf("`crossprod()` of a design takes `x`, `y`, `by`, `groups` and `max_size`, not `%s`; for weights, scale the rows: `crossprod(D, w * D)`.",
+                     bad[1L]), call. = FALSE)
+    if (anyDuplicated(nm[nm != ""])) stop("An argument of `crossprod()` is given twice.", call. = FALSE)
+    out <- list(x = NULL, y = NULL, by = NULL, groups = NULL, max_size = 1e8)
+    named <- nm != ""
+    out[nm[named]] <- args[named]
+    free <- setdiff(c("x", "y"), nm[named])
+    if (sum(!named) > length(free)) stop("`crossprod()` takes at most two unnamed arguments, `x` and `y`.", call. = FALSE)
+    out[free[seq_len(sum(!named))]] <- args[!named]
+    if (is.null(out$by)) {
+        if (!is.null(out$groups) || "max_size" %in% nm)
+            stop("`groups` and `max_size` go with `by`: `crossprod(x, y, by = g, groups = 1:10)`.", call. = FALSE)
+        if (is.null(out$x)) stop("`crossprod()` needs `x`.", call. = FALSE)
+        ## (no grouping: the call as without names)
+        return(list(x = out$x, y = out$y, by = NULL))
+    }
+    out
+}
+
+## crossprod(x, y, by = g): the Gram matrices t(X_g) %*% Y_g of the groups
+## of g, from one pass over the rows (see the topic design_methods). A call
+## without `by` (names only) is the ordinary product.
+xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = 1e8) {
+    if (is.null(by)) return(if (is.null(y)) crossprod(x) else crossprod(x, y))
+    is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
+    if (xtx_is_remote(x) || (!is.null(y) && xtx_is_remote(y)) || inherits(by, "xtx_groups") && xtx_is_column(by$codes))
+        stop("`crossprod(x, y, by = g)` is not available for remote designs: compute the Gram matrix of each group's rows, `crossprod(D[DBI::SQL(\"g = 1\"), ])`.",
+             call. = FALSE)
+    if (!is_mem(x) || !(is.null(y) || is_mem(y)))
+        stop("With `by`, `x` and `y` must be designs in memory (or columns of them, `D[, j]`); weights scale the rows of `y`: `crossprod(D, w * D, by = g)`.",
+             call. = FALSE)
+    n <- nrow(x)
+    if (!is.null(y) && nrow(y) != n)
+        stop("The design matrices must have the same number of rows.", call. = FALSE)
+    checkmate::assert_number(max_size, lower = 0)
+    w <- NULL
+    if (inherits(by, "xtx_groups")) {
+        xtx_groups_check(by, "by")
+        if (by$n != n) stop(sprintf("`by` groups %d rows, and `x` has %d.", by$n, n), call. = FALSE)
+        codes <- by$codes
+        G <- by$G
+        w <- by$weights
+        lv <- if (ncol(by$levels) == 1L) as.character(by$levels[[1L]])
+    } else if (is.atomic(by) && is.null(dim(by))) {
+        if (length(by) != n)
+            stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", n, length(by)), call. = FALSE)
+        if (anyNA(by))
+            stop("`by` has missing values: select the rows with a group, or recode the missing values.", call. = FALSE)
+        gc <- xtx_vector_codes(by)
+        codes <- gc$codes
+        G <- length(gc$levels)
+        lv <- as.character(gc$levels)
+    } else {
+        stop("`by` must be a grouping made by design_groups() or a vector of groups.", call. = FALSE)
+    }
+    if (!is.null(w)) {
+        if (!is.numeric(w) || length(w) != n)
+            stop(sprintf("The weights of the grouping must be a numeric vector with one value per row (%d).", n),
+                 call. = FALSE)
+        y <- w * (if (is.null(y)) x else y)
+    }
+    if (is.null(groups)) {
+        groups <- seq_len(G)
+    } else {
+        groups <- checkmate::asInteger(groups, lower = 1L, upper = G, any.missing = FALSE)
+        if (anyDuplicated(groups)) stop("`groups` has a group twice.", call. = FALSE)
+    }
+    m <- length(groups)
+    p <- ncol(x)
+    q <- ncol(if (is.null(y)) x else y)
+    size <- as.double(m) * p * q
+    if (size > max_size)
+        stop(sprintf("The Gram matrices of %d groups would hold %d x %d x %d = %.4g values (%s), above `max_size` = %.4g: take the groups in batches (`groups = `), or raise `max_size`.",
+                     m, m, p, q, size, format(structure(8 * size, class = "object_size"), units = "auto"), max_size),
+             call. = FALSE)
+    cg <- if (identical(groups, seq_len(G))) as.integer(codes) else match(codes, groups, nomatch = 0L)
+    X <- xtx_unsub(x)
+    Y <- if (is.null(y)) NULL else xtx_unsub(y)
+    cx <- if (xtx_is_sub(x)) xtx_sub_cols(x)
+    cy <- if (is.null(y)) cx else if (xtx_is_sub(y)) xtx_sub_cols(y)
+    if (!is.null(Y) && identical(X, Y)) {
+        Y <- NULL
+        ## (all the columns of the same design: not the symmetric product)
+        if (is.null(cy) && !is.null(cx)) cy <- seq_len(ncol(X))
+    }
+    out <- xtx_gram_groups_loop(X, Y, cx, cy, cg, m)
+    if (is.null(out)) out <- xtx_gram_sel(X, Y, cx, cy, codes = cg, G = m)
+    dimnames(out) <- list(colnames(x), colnames(if (is.null(y)) x else y), if (!is.null(lv)) lv[groups])
+    out
+}
+
+## Few large groups of one structured design (xtx_gram_weights()): the
+## structured product of each group's rows, at the columns, beats the pass
+## of the row kernels (which costs about 20 ns per entry of a row, against
+## a few for the structured moments) once the groups average 2,000 rows or
+## more (measured with 50 columns and 200,000 rows: twice as fast with 10
+## or 100 groups, slower from 1,000). NULL otherwise.
+xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G) {
+    n <- nrow(x)
+    if (G == 0L || n / G < 2000) return(NULL)
+    xw <- xtx_gram_weights(x, y)
+    if (!is.null(xw$y) || !xtx_struct_ok(xw$x) || !is.null(xtx_fold_of(xw$x))) return(NULL)
+    w <- if (is.null(xw$w)) NULL else rep_len(as.double(xw$w), n)
+    if (!is.null(w) && !xtx_in_range(w, 1e-100, 1e100)) return(NULL)
+    if (is.null(cx)) cx <- seq_len(ncol(x))
+    if (is.null(cy)) cy <- if (is.null(y)) cx else seq_len(ncol(x))
+    out <- array(0, c(length(cx), length(cy), G))
+    rows <- split(seq_len(n), factor(codes, levels = seq_len(G)))
+    for (k in seq_len(G)) {
+        r <- rows[[k]]
+        if (!length(r)) next
+        Gk <- xtx_struct_gram(xw$x[r, ], if (is.null(w)) NULL else w[r])
+        out[, , k] <- Gk[cx, cy, drop = FALSE]
+    }
+    out
 }
 
 ## t(): the transpose of a design, kept lazy (class "xtx_t"), so that code

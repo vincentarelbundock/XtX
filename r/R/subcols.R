@@ -265,6 +265,8 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 #' @method crossprod xtx_sub
 #' @export
 crossprod.xtx_sub <- function(x, y = NULL, ...) {
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)))
+    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size))
     ## a block of the Gram matrix of designs in memory: from the selected
     ## columns when that pays (xtx_sel_pays()), else the columns of the
     ## full product

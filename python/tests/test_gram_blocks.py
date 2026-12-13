@@ -28,6 +28,12 @@ def same_na(a, b):
     near(a[ok], b[ok])
 
 
+def blocks(A, B, g, w=None, levels=None):
+    lv = np.unique(g) if levels is None else levels
+    w = np.ones(len(g)) if w is None else w
+    return np.stack([mm(A[g == k].T, B[g == k] * w[g == k, None]) for k in lv])
+
+
 @pytest.fixture(scope="module")
 def case():
     rng = np.random.default_rng(42)
@@ -143,9 +149,10 @@ def test_threads_same_values():
     old = XtX.threads()
     try:
         XtX.threads(1)
-        a = _gram_sel(D, K)
+        a, b = _gram_sel(D, K), D.crossprod(by=d.f)
         XtX.threads(4)
         near(_gram_sel(D, K), a, 1e-12)
+        near(D.crossprod(by=d.f), b, 1e-12)
     finally:
         XtX.threads(old)
 
@@ -177,6 +184,97 @@ def test_cross_gram(case):
         D.crossprod(np.ones((len(d), 2)))
 
 
+# ---------------------------------------------------------------------------
+# C. Gram matrices per group
+# ---------------------------------------------------------------------------
+
+def test_groups(case):
+    d, D, X, w = case
+    p = X.shape[1]
+    g = XtX.design_groups(D, d[["g"]])
+    G = D.crossprod(by=g)
+    assert G.shape == (4, p, p)
+    assert list(g.levels.g) == ["s", "u", "v", "w"]
+    gv = d.g.to_numpy()
+    near(G, blocks(X, X, gv))
+    near(G.sum(0), X.T @ X)  # the sum over the groups is the Gram matrix
+    Gw = D.crossprod(weights=w, by=g)
+    near(Gw, blocks(X, X, gv, w))
+    near(Gw.sum(0), X.T @ (w[:, None] * X))
+    near(D.crossprod(by=d.k), blocks(X, X, d.k.to_numpy()))
+    a, b = cols(p, I), cols(p, J)
+    Z = XtX.design_matrix("~ np.square(x) + h:z + k", d)
+    near(D[:, a].crossprod(Z, by=d.g), blocks(X[:, a], np.asarray(Z), gv))
+    Jc = D.with_data(d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(D.with_data(d.assign(x=d.x + 1))) - X
+    near(Jc[:, a].crossprod(Jc[:, b], weights=w, by=g), blocks(Xc[:, a], Xc[:, b], gv, w))
+    Dd = XtX.design_matrix(np.asfortranarray(X.copy()))
+    near(Dd.crossprod(by=g), blocks(X, X, gv))
+    # the global column space: a group without a level has zeros there
+    G1 = G[0]  # "s"
+    for lv in set("bcdef") - set(d.f[d.g == "s"]):
+        j = D.columns.index(f"f[T.{lv}]")
+        assert np.all(G1[j] == 0)
+    assert np.all(G[:, D.columns.index("f[T.g]")] == 0)  # (the unused level)
+    # leave one group out by subtraction: the Gram matrix of the other rows
+    tot = X.T @ (w[:, None] * X)
+    for k, lab in enumerate(g.levels.g):
+        r = gv != lab
+        near(tot - Gw[k], X[r].T @ (w[r, None] * X[r]), 1e-9)
+
+
+def test_groups_shapes_and_batches(case):
+    d, D, X, w = case
+    n, p = X.shape
+    g = XtX.design_groups(D, d[["g"]])
+    G = D.crossprod(by=g)
+    near(D.crossprod(by=np.ones(n))[0], X.T @ X)
+    Gr = D[:, [0, 1]].crossprod(by=np.arange(n))
+    assert Gr.shape == (n, 2, 2)
+    near(Gr[17], np.outer(X[17, :2], X[17, :2]))
+    gs = np.where(np.arange(n) % 97 == 0, n - np.arange(n), 0)
+    near(D.crossprod(by=gs), blocks(X, X, gs))
+    near(D.crossprod(by=g, groups=[2, 0]), G[[2, 0]])
+    tot = D.crossprod(by=g, groups=[0, 1]).sum(0) + D.crossprod(by=g, groups=np.array([2, 3])).sum(0)
+    near(tot, X.T @ X)
+    with pytest.raises(ValueError, match=r"4 x 17 x 17"):
+        D.crossprod(by=g, max_size=100)
+    assert D.crossprod(by=g, groups=[1], max_size=300).shape == (1, p, p)
+    with pytest.raises(IndexError):
+        D.crossprod(by=g, groups=[4])
+    with pytest.raises(ValueError, match="twice"):
+        D.crossprod(by=g, groups=[1, 1])
+    with pytest.raises(TypeError):
+        D.crossprod(by=g, groups=[0.5])
+    with pytest.raises(ValueError, match="one value per row"):
+        D.crossprod(by=d.g.to_numpy()[1:])
+    with pytest.raises(ValueError, match="missing"):
+        D.crossprod(by=np.where(np.arange(n) == 3, None, d.g.to_numpy()))
+    with pytest.raises(ValueError, match="with `by`"):
+        D.crossprod(groups=[1])
+    with pytest.raises(ValueError, match="groups 10 rows"):
+        D.crossprod(by=XtX.design_groups(D[:10], d[["g"]].iloc[:10]))
+
+
+def test_groups_few_large():
+    """Few large groups: the structured product of each group's rows (the same values as the row kernels)."""
+    from XtX._algebra import _gram_groups_loop
+
+    rng = np.random.default_rng(11)
+    m = 9000
+    d = pd.DataFrame({"x": rng.normal(size=m), "f": rng.integers(0, 5, m).astype(str), "g": rng.integers(1, 4, m)})
+    D = XtX.design_matrix("~ x * f", d)
+    X = np.asarray(D)
+    w = rng.uniform(size=m)
+    g = d.g.to_numpy()
+    assert _gram_groups_loop(D, None, None, None, None, g.astype(np.int32), 3) is not None
+    near(D.crossprod(by=g), blocks(X, X, g))
+    near(D.crossprod(weights=w, by=g), blocks(X, X, g, w))
+    near(D[:, [3, 1, 3]].crossprod(D[:, [0, 2]], weights=w, by=g), blocks(X[:, [3, 1, 3]], X[:, [0, 2]], g, w))
+    near(D[:, [3, 1]].crossprod(D, by=g, groups=[2, 0]), blocks(X[:, [3, 1]], X, g, levels=[3, 1]))
+    near(D.crossprod(by=g), _gram_sel(D, None, codes=g, G=3))
+
+
 def test_remote_errors():
     duckdb = pytest.importorskip("duckdb")
     rng = np.random.default_rng(1)
@@ -186,6 +284,8 @@ def test_remote_errors():
     con.register("d", d)
     R = XtX.design_matrix("y ~ x", con, table="d")
     R2 = XtX.design_matrix("y ~ z", con, table="d")
+    with pytest.raises(NotImplementedError, match="per group"):
+        R.crossprod(by=XtX.design_groups(R, "g"))
     with pytest.raises(NotImplementedError, match="two remote designs"):
         R.crossprod(R2)
     near(R.crossprod(R), R.crossprod())

@@ -114,8 +114,10 @@ local({
     K <- c(1, 2, 50, 2)
     op <- options(xtx.threads = 1L)
     a <- sel(Dt, NULL, K, K)
+    b <- crossprod(Dt, by = dt$f)
     options(xtx.threads = 4L)
     near(sel(Dt, NULL, K, K), a, 1e-12)
+    near(crossprod(Dt, by = dt$f), b, 1e-12)
     options(op)
 })
 
@@ -135,12 +137,100 @@ near(sel(D, Z, I, c(2, 2)), crossprod(X[, I], Zm[, c(2, 2)]))
 expect_identical(dimnames(crossprod(D, Z)), list(colnames(X), colnames(Zm)))
 expect_error(crossprod(D, design_matrix(~ x, d[1:10, ])), "same number of rows")
 
+## ---------------------------------------------------------------------------
+## C. Gram matrices per group
+## ---------------------------------------------------------------------------
+
+blocks <- function(A, B, g, wt = rep(1, nrow(A)), lv = sort(unique(g))) {
+    out <- array(0, c(ncol(A), ncol(B), length(lv)))
+    for (k in seq_along(lv)) {
+        r <- g == lv[k]
+        out[, , k] <- crossprod(A[r, , drop = FALSE], wt[r] * B[r, , drop = FALSE])
+    }
+    out
+}
+gr <- design_groups(D, d["g"])
+G <- crossprod(D, by = gr)
+expect_identical(dim(G), c(p, p, 4L))
+expect_identical(dimnames(G), list(colnames(X), colnames(X), c("s", "u", "v", "w")))
+near(G, blocks(X, X, d$g))
+## the sum over the groups is the Gram matrix
+near(apply(G, 1:2, sum), crossprod(X))
+## weights: on y, or carried by the grouping
+Gw <- crossprod(D, w * D, by = gr)
+near(Gw, blocks(X, X, d$g, w))
+near(crossprod(D, by = w * gr), Gw)
+near(apply(Gw, 1:2, sum), crossprod(X, w * X))
+## a vector of groups, columns, two designs
+near(crossprod(D, by = d$k), blocks(X, X, d$k))
+expect_identical(dimnames(crossprod(D, by = d$k))[[3]], as.character(1:9))
+near(crossprod(D[, I], Z, by = d$g), blocks(X[, I], Zm, d$g))
+near(crossprod(Jc[, I], w * Jc[, J], by = gr), blocks(Xc[, I], Xc[, J], d$g, w))
+near(crossprod(Dd, by = gr), blocks(X, X, d$g))
+## the global column space: a group without a level has zeros there
+G1 <- crossprod(D, by = gr)[, , "s"]
+miss <- setdiff(levels(d$f)[-1], unique(as.character(d$f[d$g == "s"])))
+for (lv in miss) expect_true(all(G1[paste0("f", lv), ] == 0))
+expect_true(all(G[, "fg", ] == 0))  # (the unused level)
+## leave one group out by subtraction: the Gram matrix of the other rows
+for (k in seq_len(gr$G)) {
+    lab <- gr$levels$g[k]
+    near(crossprod(X, w * X) - Gw[, , k], crossprod(X[d$g != lab, ], w[d$g != lab] * X[d$g != lab, ]), 1e-9)
+}
+## one group; one group per row; skewed and unsorted groups
+near(crossprod(D, by = rep(1, n))[, , 1], crossprod(X))
+G_row <- crossprod(D[, c(1, 2)], by = seq_len(n))
+expect_identical(dim(G_row), c(2L, 2L, as.integer(n)))
+near(G_row[, , 17], tcrossprod(X[17, c(1, 2)]))
+gs <- ifelse(seq_len(n) %% 97 == 0, n - seq_len(n), 0L)
+near(crossprod(D, by = gs), blocks(X, X, gs))
+## batches: the groups asked for, in that order; their sum is the whole
+near(crossprod(D, by = gr, groups = c(3, 1)), G[, , c(3, 1)])
+expect_identical(dimnames(crossprod(D, by = gr, groups = 2))[[3]], "u")
+tot <- crossprod(D, by = gr, groups = 1:2)[, , 1] + crossprod(D, by = gr, groups = 1:2)[, , 2] +
+    apply(crossprod(D, by = gr, groups = 3:4), 1:2, sum)
+near(tot, crossprod(X))
+## the output-size guard, and errors
+expect_error(crossprod(D, by = gr, max_size = 100), "4 x 17 x 17")
+expect_error(crossprod(D, by = gr, max_size = 100), "groups =")
+expect_identical(dim(crossprod(D, by = gr, groups = 1, max_size = 300)), c(p, p, 1L))
+expect_error(crossprod(D, by = gr, groups = 5), "")
+expect_error(crossprod(D, by = gr, groups = c(1, 1)), "twice")
+expect_error(crossprod(D, by = d$g[-1]), "one value per row")
+expect_error(crossprod(D, by = replace(d$g, 3, NA)), "missing values")
+expect_error(crossprod(D, groups = 1), "go with `by`")
+expect_error(crossprod(D, D, by = gr, weights = w), "not `weights`")
+expect_error(crossprod(D, by = design_groups(D[1:10, ], d["g"][1:10, , drop = FALSE])), "groups 10 rows")
+expect_error(crossprod(D, matrix(1, n, 2), by = gr), "designs in memory")
+## names in any order
+near(crossprod(by = gr, x = D), G)
+
+## few large groups: the structured product of each group's rows (the
+## same values as the pass of the row kernels)
+local({
+    set.seed(11)
+    m <- 9000
+    dl <- data.frame(y = rnorm(m), x = rnorm(m), f = factor(sample(5, m, TRUE)), g = sample(3, m, TRUE))
+    Dl <- design_matrix(y ~ x * f, dl)
+    Xl <- as.matrix(Dl)
+    wl <- runif(m)
+    expect_false(is.null(XtX:::xtx_gram_groups_loop(Dl, NULL, NULL, NULL, dl$g, 3L)))
+    near(crossprod(Dl, by = dl$g), blocks(Xl, Xl, dl$g))
+    near(crossprod(Dl, wl * Dl, by = dl$g), blocks(Xl, Xl, dl$g, wl))
+    near(crossprod(Dl[, c(4, 2, 4)], wl * Dl[, c(1, 3)], by = dl$g), blocks(Xl[, c(4, 2, 4)], Xl[, c(1, 3)], dl$g, wl))
+    near(crossprod(Dl[, c(4, 2)], Dl, by = dl$g, groups = c(3, 1)), blocks(Xl[, c(4, 2)], Xl, dl$g, lv = c(3, 1)))
+    near(crossprod(Dl, by = dl$g), XtX:::xtx_gram_sel(Dl, NULL, codes = dl$g, G = 3L))
+})
+
 ## remote designs: clear errors
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(y ~ x + h, con, table = "d")
     R2 <- design_matrix(y ~ z, con, table = "d")
+    rg <- design_groups(R, "g")
+    expect_error(crossprod(R, by = rg), "not available for remote designs")
+    expect_error(crossprod(R[, 1:2], by = rg), "not available for remote designs")
     expect_error(crossprod(R, R2), "same design")
     ## blocks of one remote design: its Gram matrix at the columns
     Xr <- as.matrix(R)

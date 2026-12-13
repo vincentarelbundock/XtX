@@ -244,7 +244,8 @@ operations <- function(case, obj, X, A) {
             if (n) close_to(colMeans(obj), colMeans(X), colMeans(A), tol, "colMeans") else TRUE),
         gram_blocks = function() {
             ## blocks X[, I]' W X[, J] (xtx#3d4a): through crossprod() (its
-            ## dispatch) and through the selected-columns kernel itself
+            ## dispatch) and through the selected-columns kernel itself, and
+            ## the blocks of the groups of `by` (xtx#qxxc)
             if (!p) return(TRUE)
             stream(case, 2002)
             I <- sample(p, sample(seq_len(p + 1), 1), TRUE)
@@ -260,6 +261,15 @@ operations <- function(case, obj, X, A) {
             XJ <- X[, J, drop = FALSE]
             AI <- A[, I, drop = FALSE]
             AJ <- A[, J, drop = FALSE]
+            G <- crossprod(obj, w * obj, by = by)
+            lv <- sort(unique(by))
+            Gr <- array(0, c(p, p, length(lv)))
+            Ga <- Gr
+            for (k in seq_along(lv)) {
+                r <- by == lv[k]
+                Gr[, , k] <- crossprod(X[r, , drop = FALSE], w[r] * X[r, , drop = FALSE])
+                Ga[, , k] <- crossprod(A[r, , drop = FALSE], aw[r] * A[r, , drop = FALSE])
+            }
             all_true(
                 close_to(crossprod(obj[, I]), crossprod(XI), crossprod(AI), tol, "crossprod(D[, I])"),
                 close_to(crossprod(obj[, I], obj[, J]), crossprod(XI, XJ), crossprod(AI, AJ), tol,
@@ -267,7 +277,14 @@ operations <- function(case, obj, X, A) {
                 close_to(crossprod(obj[, I], w * obj[, J]), crossprod(XI, w * XJ), crossprod(AI, aw * AJ), tol,
                          "crossprod(D[, I], w * D[, J])"),
                 close_to(sel(I, NULL), crossprod(XI), crossprod(AI), tol, "gram_sel(I)"),
-                close_to(sel(I, J), crossprod(XI, XJ), crossprod(AI, AJ), tol, "gram_sel(I, J)"))
+                close_to(sel(I, J), crossprod(XI, XJ), crossprod(AI, AJ), tol, "gram_sel(I, J)"),
+                close_to(matrix(G, p), matrix(Gr, p), matrix(Ga, p), tol, "crossprod(D, w * D, by)"),
+                close_to(matrix(crossprod(obj[, I], obj[, J], by = by, groups = rev(seq_along(lv))), length(I)),
+                         matrix(vapply(rev(lv), function(k) crossprod(XI[by == k, , drop = FALSE], XJ[by == k, , drop = FALSE]),
+                                       numeric(length(I) * length(J))), length(I)),
+                         matrix(vapply(rev(lv), function(k) crossprod(AI[by == k, , drop = FALSE], AJ[by == k, , drop = FALSE]),
+                                       numeric(length(I) * length(J))), length(I)),
+                         tol, "crossprod(D[, I], D[, J], by, groups)"))
         },
         quad = function() close_to(quadratic_diagonal(obj, V), rowSums((X %*% V) * X),
                                    rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal"),

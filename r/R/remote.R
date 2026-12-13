@@ -775,6 +775,9 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     ## crossprod() is a primitive: its dispatch drops argument names, so
     ## that `crossprod(D, weights = "w")` would arrive as `y = "w"`
     nm <- names(sys.call())
+    if (!is.null(nm) && "by" %in% nm)
+        stop("`crossprod(x, y, by = g)` is not available for remote designs: compute the Gram matrix of each group's rows, `crossprod(D[DBI::SQL(\"g = 1\"), ])`.",
+             call. = FALSE)
     if (...length() || (!is.null(nm) && any(!nm %in% c("", "x", "y"))))
         stop("`crossprod()` of a remote design takes only `x` and `y`; for weights, scale the rows: `crossprod(D, \"w\" * D)`.",
              call. = FALSE)

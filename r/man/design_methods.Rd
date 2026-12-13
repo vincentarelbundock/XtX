@@ -292,6 +292,24 @@ the selected columns only, row by row, without the \verb{p x p} product (a
 block of a few columns of a design with a factor of 20,000 levels costs
 one pass over the rows); otherwise it is the full product at the
 columns. Remotely, always the full product (one scan) at the columns.
+\item \code{crossprod(x, y, by = g, groups = NULL, max_size = 1e8)}: the Gram
+matrices \code{t(X_g) \%*\% Y_g} of the rows of each group, from one pass over
+the rows (a few large groups of one structured design, averaging 2,000
+rows or more: the structured product of each group's rows), as a \code{ncol(x)} by \code{ncol(y)} by \code{G} array (the third dimension
+named by the levels of a key of one variable). \code{x} and \code{y} (\code{NULL}:
+\code{x}) are designs in memory or columns of them; weights scale \code{y},
+\code{crossprod(x, w * x, by = g)} (or are carried by the grouping,
+\code{by = w * g}). \code{g} is a grouping made by \code{\link[=design_groups]{design_groups()}} or a vector
+of groups with one value per row (sorted, as \code{\link[=rowsum]{rowsum()}}). Every group
+has all the columns: a group without a level of a factor has zeros in
+its rows and columns. The blocks sum to \code{crossprod(x, y)}, and
+\code{crossprod(x, w * x)} minus the block of a group is the Gram matrix of
+the other rows (leave one group out). \code{groups} (codes \verb{1..G}, no
+repeats) computes a batch of groups, in that order, so that memory
+follows the batch; a result of more than \code{max_size} values is an
+error that gives its size. Pass \code{by}, \code{groups} and \code{max_size} by name
+(\code{crossprod()} is a primitive: they are read from the call). Not for
+remote designs.
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for
 the dense matrix, without \code{na.rm} or \code{dims}. Sums and means within
 groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}; the diagonal of
@@ -324,7 +342,7 @@ The results agree with the same computation on the dense matrix up to
 floating point rounding (the order of the sums differs), with \code{NA} and
 \code{NaN} in the same places. Only \code{design \%*\% beta}, \code{M \%*\% design},
 \code{crossprod(design, w)}, \code{crossprod(w, design)} and
-\code{crossprod(design, design)} are supported.
+\code{crossprod(design, design)} (with \verb{by =}) are supported.
 \code{beta} must be finite: the kernels skip structural zeros, so \code{0 * Inf}
 terms that the dense product would turn into \code{NaN} are not computed.
 Designs that the kernels cannot handle (non-formula objects, terms with
@@ -725,12 +743,15 @@ crossprod(J, rep(1, 100))
 D[1:3, c("x", "f2")]
 as(D[1:5, ], "CsparseMatrix")
 
-## blocks and cross-Grams
+## blocks, cross-Grams and Gram matrices per group
 w <- runif(100)
 crossprod(D[, c("x", "f2", "x")], w * D[, "f3"])
 Z <- design_matrix(~ poly(x, 2), d)
 all.equal(crossprod(D, w * Z), crossprod(X, w * model.matrix(~ poly(x, 2), d)),
           check.attributes = FALSE)
+G <- crossprod(D, w * D, by = d$f)
+dim(G)
+all.equal(apply(G, 1:2, sum), crossprod(D, w * D))
 
 ## QR decomposition and least squares
 set.seed(1)

@@ -457,7 +457,8 @@ class Design:
         """The transposed design: ``D.T @ Y`` is X'Y without forming X."""
         return Transposed(self)
 
-    def crossprod(self, other: Any = None, *, weights: Any = None) -> np.ndarray:
+    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+                  max_size: float = 1e8) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
 
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's
@@ -475,6 +476,28 @@ class Design:
         weights
             Optional row weights (one per row; any finite or non-finite
             values, with the dense product's NaN semantics).
+        by
+            None, or the groups: a :class:`Groups` made by
+            :func:`design_groups` on this design, or one label per row
+            (sorted labels, as :func:`design_statistic`). Then the Gram
+            matrices X_g' diag(w_g) Y_g of every group, from one pass over
+            the rows (a few large groups of one structured design,
+            averaging 2,000 rows or more: the structured product of each
+            group's rows), as an array of shape ``(G, p, q)`` (group ``g`` at
+            ``out[g]``, in the order of ``by.levels``). Every group keeps
+            all the columns: a group without a factor level has zeros in
+            its rows and columns. R: ``crossprod(X, w * Z, by = g)``.
+        groups
+            With ``by``, the groups to compute: 0-based positions of the
+            groups (rows of ``by.levels``), without repeats; the output
+            then has ``len(groups)`` blocks in that order. A batch reads
+            the same rows but accumulates only its groups, so that
+            memory follows the batch.
+        max_size
+            With ``by``, the largest number of values (``G * p * q``) the
+            result may hold (default 1e8, 800 MB): above it, an error
+            gives the size; take the groups in batches with ``groups=``,
+            or raise the limit.
 
         Examples
         --------
@@ -484,11 +507,14 @@ class Design:
         >>> D.crossprod(XtX.design_matrix("~ 0 + f", d))
         array([[2., 2.],
                [4., 6.]])
+        >>> D.crossprod(by=d.f)[1]
+        array([[ 2.,  6.],
+               [ 6., 20.]])
         """
-        if other is not None:
+        if other is not None or by is not None or groups is not None:
             from ._algebra import crossprod
 
-            return crossprod(self, other, weights=weights)
+            return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
         w = _as_weights(weights, self.n)
         if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(weights=self._scale**2 * (1.0 if w is None else w))
