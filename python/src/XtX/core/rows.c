@@ -1230,11 +1230,59 @@ static int select_entries(const colsel *C, const int *cols, const double *vals, 
     return k;
 }
 
+/* Restore request order, including interleaved repeats. A different
+   order can overflow before a cancellation. */
+static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
+                         const double *outer, scratch *s, double *x)
+{
+    int m = jac_entries(J, i, 1, s);
+    for (int u = 0; u < m; u++) {
+        int h = s->cols[u];
+        double z = outer ? s->vals[u] * outer[i] : s->vals[u];
+        for (int j = C->start[h]; j < C->start[h + 1]; j++) x[C->pos[j]] = z;
+    }
+}
+
+/* For a wide dense selection, compute V' X' in panels. Keep factors
+   on the sparse path. If any selected value is unsafe, the caller
+   recomputes in row order, including any panels already written. */
+static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
+                          const double *V, const double *outer, double *out)
+{
+    if (k < 32 || J->n < 2) return 0;
+    for (int d = 0; d < J->nd; d++) {
+        const xtx_rows *K = J->d[d];
+        for (int t = 0; t < K->nterm; t++)
+            for (int h = 0; h < K->term[t].ncomp; h++)
+                if (K->term[t].comp[h].isfac) return 0;
+    }
+    if (!xtx_core_safe_product(V, (xtx_len) k * k)) return 0;
+    scratch *s = alloc_scratch(1, J->p, J->nd);
+    int block = J->n < DENSE_BLOCK ? (int) J->n : DENSE_BLOCK;
+    double *X = (double *) xtx_alloc((size_t) k * block, sizeof(double));
+    double *Y = (double *) xtx_alloc((size_t) k * block, sizeof(double));
+    for (xtx_len i = 0; i < J->n; i += block) {
+        int nb = J->n - i < block ? (int) (J->n - i) : block;
+        for (int r = 0; r < nb; r++)
+            selected_row(J, C, i + r, outer, s, X + (xtx_len) r * k);
+        if (!xtx_core_safe_product(X, (xtx_len) k * nb)) return 0;
+        xtx_dgemm("T", "N", k, nb, k, 1., V, k, X, k, 0., Y, k);
+        for (int r = 0; r < nb; r++) {
+            xtx_len base = (xtx_len) r * k;
+            long double sum = 0.;
+            for (int j = 0; j < k; j++) sum += X[base + j] * Y[base + j];
+            out[i + r] = (double) sum;
+        }
+    }
+    return 1;
+}
+
 void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, const double *outer, int nthreads, double *out)
 {
     if (!k) { xtx_zero(out, J->n); return; }
     colsel C = make_colsel(J->p, cols, k);
+    if (quad_sel_dense(J, &C, k, V, outer, out)) return;
     double vmax = abs_max(V, (xtx_len) k * k);
     int T = xtx_worker_count(nthreads, J->n);
     scratch *S = alloc_scratch(T, J->p, J->nd);
@@ -1255,14 +1303,7 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
         if (outer)
             for (int j = 0; j < a; j++) x[j] *= outer[i];
         if (!(abs_sum(x, a) * vmax < SAFE_BOUND) || (outer && !isfinite(outer[i]))) {
-            m = jac_entries(J, i, 1, s);
-            /* Restore request order, including interleaved repeats. A
-               different order can overflow before a cancellation. */
-            for (int u = 0; u < m; u++) {
-                int h = s->cols[u];
-                double z = outer ? s->vals[u] * outer[i] : s->vals[u];
-                for (int j = C.start[h]; j < C.start[h + 1]; j++) x[C.pos[j]] = z;
-            }
+            selected_row(J, &C, i, outer, s, x);
             for (int j = 0; j < k; j++) c[j] = j;
             a = k;
         }

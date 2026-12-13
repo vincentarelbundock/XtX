@@ -658,3 +658,16 @@ def test_narrow_quadratic_memory():
     finally:
         tracemalloc.stop()
     same(q, [3., 3.])
+
+
+def test_wide_selected_quadratic_panels():
+    rng = np.random.default_rng(7)
+    X = rng.normal(size=(139, 41))
+    cols = rng.permutation(41)[:35]
+    V = rng.normal(size=(35, 35))
+    # A partial final panel, with and without an exceptional entry.
+    for last in (0., 1e110):
+        X[-1, cols[0]] = last
+        D = XtX.design_matrix(X)
+        A = X[:, cols]
+        np.testing.assert_allclose(XtX.quadratic_diagonal(D[:, cols], V), ((A @ V) * A).sum(axis=1), atol=1e-12)
