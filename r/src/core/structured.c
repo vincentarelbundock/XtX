@@ -240,10 +240,11 @@ void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *o
                                (double) len + bufsize);
     double **acc = xtx_chunk_acc(out, T, len);
     double *buf = (double *) xtx_alloc((size_t) T * bufsize, sizeof(double));
+    int t;
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
-    for (int t = 0; t < T; t++) {
+    for (t = 0; t < T; t++) {
         double one = 1.0;
         double *a = buf + (size_t) t * bufsize, *b = a + (size_t) ld * A->p;
         xtx_len end = xtx_chunk_start(A->n, T, t + 1, BLOCK);
@@ -1159,10 +1160,11 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
     } else {
 	double **buf = moment_buffers(ws, T, np, GP.len, lg);
 	xtx_len tot = moment_total(np, GP.len, lg);
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(buf[t], tot);
 	    sgram_rows(S, &GP, w, xtx_chunk_start(S->n, T, t, BLOCK),
 		       xtx_chunk_start(S->n, T, t + 1, BLOCK), &ws[t]);
@@ -1355,10 +1357,11 @@ void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, do
     } else {
 	double **buf = moment_buffers(ws, T, S->nt, len, lg);
 	xtx_len tot = moment_total(S->nt, len, lg);
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(buf[t], tot);
 	    sxty_rows(S, Y, K, xtx_chunk_start(S->n, T, t, BLOCK),
 		      xtx_chunk_start(S->n, T, t + 1, BLOCK), &ws[t]);
@@ -1459,19 +1462,21 @@ void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int 
 	    for (int k = 0; k < K; k++) cs[a + (size_t) nip * k] = ptab[ip[a]][k];
 	}
 	xtx_len nchunks = (S.n + MULT_CHUNK - 1) / MULT_CHUNK;
+	xtx_len c;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-	for (xtx_len c = 0; c < nchunks; c++) {
+	for (c = 0; c < nchunks; c++) {
 	    xtx_len i0 = c * MULT_CHUNK, i1 = i0 + MULT_CHUNK < S.n ? i0 + MULT_CHUNK : S.n;
 	    for (int k = 0; k < K; k++)
 		mult_inplace(xs, cs + (size_t) nip * k, nip, o + (xtx_len) k * S.n, i0, i1);
 	}
     }
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len b = 0; b < nblocks; b++) {
+    for (b = 0; b < nblocks; b++) {
 	int th = 0;
 #ifdef _OPENMP
 	th = omp_get_thread_num();
@@ -1578,10 +1583,11 @@ void xtx_core_struct_quad(const sctx *Sp, const double *Sdd_in, const double *co
 	atab[t] = fac && qd > 0 ? atab_in[t] : NULL;
 	stab[t] = fac ? stab_in[t] : NULL;
     }
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len b = 0; b < nblocks; b++) {
+    for (b = 0; b < nblocks; b++) {
 	int th = 0;
 #ifdef _OPENMP
 	th = omp_get_thread_num();
@@ -1868,10 +1874,11 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 	cmap[t] = (int *) xtx_alloc((size_t) T->ns * (T->kc > 0 ? T->kc : 1), sizeof(int));
 	xtx_core_colmap(T, cmap[t]);
     }
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len b = 0; b < nblocks; b++) {
+    for (b = 0; b < nblocks; b++) {
 	xtx_len i0 = b * BLOCK;
 	int nb = (int) (n - i0 < BLOCK ? n - i0 : BLOCK);
 	for (int t = 0; t < S->nt; t++) {

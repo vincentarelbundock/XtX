@@ -317,10 +317,11 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     if (T == 1) {
 	struct_gsum_rows(&C, 0, n, acc[0], pacc[0], F[0], N[0], wb[0], dacc[0]);
     } else {
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(bufs[t], len);
 	    struct_gsum_rows(&C, xtx_chunk_start(n, T, t, BLOCK), xtx_chunk_start(n, T, t + 1, BLOCK),
 			     acc[t], pacc[t], F[t], N[t], wb[t], dacc[t]);
