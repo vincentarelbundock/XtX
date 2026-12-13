@@ -43,6 +43,14 @@ GitHub Actions (`.github/workflows`) runs on every push and pull request:
 - `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2, not on Python 3.10, where the remote tests skip); on Linux, the oldest supported formulaic (pinned exactly), the latest without the optional backends (their tests skip), and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`).
 - `sanitizers.yml`: both packages built with ASan and UBSan, default tier (allowed to fail for now).
 
+## Naming
+
+Public functions, in both packages:
+
+- A primitive that is a base-language operation on a design takes that verb: `crossprod()`, `%*%` / `@`, `colSums()` / `sum()`, and so on.
+- A specific mathematical quantity takes its name, bare: `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`, `augmented_gram()`.
+- The `design_` prefix is only for generic nouns and constructors: `design_matrix()`, `design_groups()`, `design_finite()`, `design_statistic()`.
+
 ## Documentation
 
 - R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.
