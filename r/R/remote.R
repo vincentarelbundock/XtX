@@ -861,7 +861,7 @@ setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
         x <- xtx_p_subset(x, i)
     }
     if (missing(j)) return(x)
-    xtx_sub(x, xtx_col_index(j, colnames(x)))
+    xtx_sub(x, xtx_col_index(j, colnames(x), ncol(x)))
 }
 
 ## A sparse matrix of the collected rows, with the guard of as.matrix().

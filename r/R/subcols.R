@@ -222,7 +222,7 @@ print.xtx_sub <- function(x, ...) {
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     if (!missing(i)) P <- P[i, ]
-    if (!missing(j)) cols <- cols[xtx_col_index(j, colnames(x))]
+    if (!missing(j)) cols <- cols[xtx_col_index(j, colnames(x), ncol(x))]
     xtx_sub(P, cols)
 }
 
