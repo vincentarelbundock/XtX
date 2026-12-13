@@ -48,9 +48,9 @@ if (mode == "formula") {
     else if (m == "lmXtX()") {
         D <- design_matrix(fo, d)
         ## lmXtX() on the prebuilt design: its first line, which builds the
-        ## design, replaced by the design built here
+        ## design, replaced by the design built here, given as `data`
         lmXtX_D <- lmXtX
-        body(lmXtX_D)[[2]] <- quote(D <- formula)
+        body(lmXtX_D)[[2]] <- quote(D <- data)
     }
     else X <- model.matrix(fo, d)
     f <- switch(m,
@@ -60,7 +60,7 @@ if (mode == "formula") {
         "speedglm" = function() coef(speedlm.fit(y, X, intercept = FALSE)),
         "MatrixModels" = function() MatrixModels:::lm.fit.sparse(SX, y),
         "fixest" = function() coef(feols.fit(y, X, notes = FALSE, warn = FALSE)),
-        "lmXtX()" = function() lmXtX_D(D, NULL)$coefficients)
+        "lmXtX()" = function() lmXtX_D(fo, D)$coefficients)
 }
 ref <- readRDS(file.path(outdir, sprintf("ref_%s_%d.rds", family, width)))
 status_kb <- function(key) {

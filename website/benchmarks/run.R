@@ -59,8 +59,8 @@ if (!capabilities("profmem")) {
 
 # (the chart helpers, chart.R and *_chart.R, are sourced by the pages, not
 # benchmarks; lmXtX.R defines the function of the least squares page and of
-# bench/ols)
-scripts <- setdiff(sub("\\.R$", "", list.files(".", "\\.R$")), c("setup", "run", "lmXtX"))
+# bench/ols; datasets.R defines the data of workflow.R and of bench/ols)
+scripts <- setdiff(sub("\\.R$", "", list.files(".", "\\.R$")), c("setup", "run", "lmXtX", "datasets"))
 scripts <- scripts[!grepl("(^|_)chart$", scripts)]
 # The model-fitting benchmarks are not on the site: they run only when
 # named (Rscript run.R lm)

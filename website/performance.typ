@@ -36,28 +36,24 @@ The task is written once and run on both sides. From a formula, a data frame `d`
 ```r
 library(XtX)
 
-# The algebra, shared: X and X_new are dense matrices or designs, and
-# `gsum` sums the rows of a matrix by cluster.
-ols <- function(X, X_new, y, cl, gsum) {
+# The algebra, shared: X and X_new are dense matrices or designs.
+ols <- function(X, X_new, y, cl) {
     XtXi <- chol2inv(chol(crossprod(X)))
     b <- drop(XtXi %*% crossprod(X, y))
     fitted <- drop(X %*% b)
-    S <- gsum((y - fitted) * X, cl)              # scores summed by cluster
+    S <- rowsum((y - fitted) * X, cl)            # scores summed by cluster
     V <- XtXi %*% crossprod(S) %*% XtXi          # cluster-robust variance (CR0)
     list(coef = b, se = sqrt(diag(V)), fitted = fitted,
          predicted = drop(X_new %*% b))
 }
 
-# The sums of the rows of a design by group, as rowsum() for a matrix
-rowsum_XtX <- function(x, group) design_statistic(x, "sum", by = group)
-
-# The two sides differ only in the matrices and the sums by cluster.
+# The two sides differ only in the matrices.
 # f[-2] is the right-hand side of the formula, for the new data.
 ols_Base <- function(f, d, d_new) {
-    ols(model.matrix(f, d), model.matrix(f[-2], d_new), d$y, d$cl, rowsum)
+    ols(model.matrix(f, d), model.matrix(f[-2], d_new), d$y, d$cl)
 }
 ols_XtX <- function(f, d, d_new) {
-    ols(design_matrix(f, d), design_matrix(f[-2], d_new), d$y, d$cl, rowsum_XtX)
+    ols(design_matrix(f, d), design_matrix(f[-2], d_new), d$y, d$cl)
 }
 
 ols_Base(f, d, d_new)    # base R
@@ -65,7 +61,7 @@ ols_XtX(f, d, d_new)     # XtX
 ```
 #calepin.setup(fenced-chunks: true)
 
-Both sides run the same algebra, `ols()`. `ols_Base()` and `ols_XtX()` differ only in the matrices, `model.matrix()` or `design_matrix()`, and the function that sums rows by cluster, `rowsum()` or `rowsum_XtX()`. The rest is the same code: `crossprod()`, `%*%` and `y * X` are methods of the design.
+Both sides run the same function, `ols()`. `ols_Base()` and `ols_XtX()` differ only in the matrices they give it, `model.matrix()` or `design_matrix()`. The rest is the same code: `crossprod()`, `%*%`, `y * X` and `rowsum()` are methods of the design.
   ]
 
   #calepin.elements.tab("Python")[
@@ -150,9 +146,9 @@ bench_workflow_chart(bench_workflow(), c("Base R", "XtX"),
 ```
 ]
 
-`XtX` is faster in every case, and the gain grows with the size and with the number of factors: about 2 to 4 times faster at 10,000 rows, 4 to 11 times at 100,000, and 5 to 12 times at 1,000,000, the most on many factors.
+`XtX` is faster in every case, and the gain grows with the size and with the number of factors: about 2 to 4 times faster at 10,000 rows, 4 to 12 times at 100,000, and 5 to 13 times at 1,000,000, the most on many factors.
 
-`XtX` allocates 5 to 8 times less memory at 10,000 rows and 11 to 47 times less from 100,000 rows on. At 1,000,000 rows, it allocates 50 to 170 MB, against 1.2 to 2.6 GB for base R, which holds `X`, `X_new` and the matrix of scores, `(y - fitted) * X`; `design_statistic()` adds the scores straight into their clusters.
+`XtX` allocates 5 to 8 times less memory at 10,000 rows and 11 to 47 times less from 100,000 rows on. At 1,000,000 rows, it allocates 50 to 170 MB, against 1.2 to 2.6 GB for base R, which holds `X`, `X_new` and the matrix of scores, `(y - fitted) * X`; `rowsum()` on a design adds the scores straight into their clusters.
   ]
 
   #calepin.elements.tab("Python")[
@@ -171,7 +167,7 @@ py_workflow_chart()
 ```
 ]
 
-`XtX` is faster from 100,000 rows on: 1.2 to 3.7 times faster at 100,000 rows and 1.5 to 8 times at 1,000,000, the most on many factors. At 10,000 rows, it is 1.1 to 1.4 times slower on the data with factors, because building a design with factors has a fixed cost in Python of about 5 to 10 ms, whatever the size; on the numeric data, it is about 1.1 times faster.
+`XtX` is faster from 100,000 rows on: 1.3 to 3.9 times faster at 100,000 rows and 1.6 to 8.5 times at 1,000,000, the most on many factors. At 10,000 rows, it is 1.1 to 1.4 times slower on the data with factors, because building a design with factors has a fixed cost in Python of about 3 to 11 ms, whatever the size; on the numeric data, it is about 1.1 times faster.
   ]
 ]
 
@@ -179,7 +175,7 @@ py_workflow_chart()
 
 This benchmark is in R only.
 
-When the dense matrix is needed, `as.matrix(design_matrix())` builds it, bit for bit the same as `model.matrix()`. This benchmark times it on the mixed data with 200,000 rows, with one and with four threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). On one thread, it is about 2.6 times faster than `model.matrix()` and allocates half the memory: the 45 MB of the matrix, with no copy of the data. Four threads are about 2.2 times faster than one. The memory column includes both the dense output and temporary allocations made while building it.
+When the dense matrix is needed, `as.matrix(design_matrix())` builds it, bit for bit the same as `model.matrix()`. This benchmark times it on the mixed data with 200,000 rows, with one and with four threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). On one thread, it is about 2 times faster than `model.matrix()` and allocates half the memory: the 45 MB of the matrix, with no copy of the data. Four threads are about 2.6 times faster than one. The memory column includes both the dense output and temporary allocations made while building it.
 
 #bench("threads")
 

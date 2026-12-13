@@ -1,9 +1,8 @@
 # One task, timed on several kinds of data and several sizes: least
 # squares coefficients, cluster-robust standard errors, predictions on the
-# data and predictions on new data. Base R and XtX run the same algebra,
-# ols(); ols_Base() and ols_XtX() differ only in the matrices
-# (model.matrix() or design_matrix()) and the function that sums rows by
-# cluster (rowsum() or design_statistic()).
+# data and predictions on new data. Base R and XtX run the same function,
+# ols(); ols_Base() and ols_XtX() differ only in the matrices they give it
+# (model.matrix() or design_matrix()).
 #
 # The time includes building the matrices, from the formula and the data
 # frames. Garbage collections are kept in the timings (filter_gc = FALSE):
@@ -14,28 +13,24 @@
 
 # --- The task -----------------------------------------------------------------
 
-# The algebra, shared: X and X_new are dense matrices or designs, and
-# `gsum` sums the rows of a matrix by cluster.
-ols <- function(X, X_new, y, cl, gsum) {
+# The algebra, shared: X and X_new are dense matrices or designs.
+ols <- function(X, X_new, y, cl) {
     XtXi <- chol2inv(chol(crossprod(X)))
     b <- drop(XtXi %*% crossprod(X, y))
     fitted <- drop(X %*% b)
-    S <- gsum((y - fitted) * X, cl)              # scores summed by cluster
+    S <- rowsum((y - fitted) * X, cl)            # scores summed by cluster
     V <- XtXi %*% crossprod(S) %*% XtXi          # cluster-robust variance (CR0)
     list(coef = b, se = sqrt(diag(V)), fitted = fitted,
          predicted = drop(X_new %*% b))
 }
 
-# The sums of the rows of a design by group, as rowsum() for a matrix
-rowsum_XtX <- function(x, group) design_statistic(x, "sum", by = group)
-
-# The two sides differ only in the matrices and the sums by cluster.
+# The two sides differ only in the matrices.
 # f[-2] is the right-hand side of the formula, for the new data.
 ols_Base <- function(f, d, d_new) {
-    ols(model.matrix(f, d), model.matrix(f[-2], d_new), d$y, d$cl, rowsum)
+    ols(model.matrix(f, d), model.matrix(f[-2], d_new), d$y, d$cl)
 }
 ols_XtX <- function(f, d, d_new) {
-    ols(design_matrix(f, d), design_matrix(f[-2], d_new), d$y, d$cl, rowsum_XtX)
+    ols(design_matrix(f, d), design_matrix(f[-2], d_new), d$y, d$cl)
 }
 
 # --- The data -----------------------------------------------------------------

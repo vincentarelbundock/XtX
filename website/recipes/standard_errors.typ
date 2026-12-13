@@ -200,7 +200,7 @@ np.allclose(a, b)
 
 The benchmark runs in a fresh R process. The `XtX` bar times the first call on a freshly built design; its label gives the time of a repeated call on the same design in parentheses.
 
-#bench("cluster")
+#bench("cluster", xtx: "\"DX\"")
 
 = On a database
 
