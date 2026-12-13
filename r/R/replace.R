@@ -164,7 +164,7 @@ xtx_fold <- function(x, vars, cv, base = NULL) {
             for (code in unique(ct[on])) {
                 cm <- if (code == 1L) x$setup$contr1[[i]] else x$setup$contr2[[i]]
                 sel <- on & ct == code
-                v[sel] <- cm[lev, dg[sel]]
+                v[sel] <- xtx_contr_rows(cm, lev)[, dg[sel]]
             }
             mult[on] <- mult[on] * v[on]
         } else {
@@ -198,7 +198,7 @@ xtx_fold_map <- function(s, r, cvi) {
     width <- function(set, i, k) {
         if (set$nlevs[i] > 0L) {
             cm <- if (fac[i, k] == 1L) set$contr1[[i]] else set$contr2[[i]]
-            if (is.null(cm)) NA_integer_ else ncol(cm)
+            if (is.null(cm)) NA_integer_ else xtx_contr_ncol(cm)
         } else set$columns[i]
     }
     p <- length(s$xnames)
