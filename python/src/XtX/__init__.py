@@ -1,4 +1,4 @@
-"""XtX: exact and fast model matrices.
+"""XtX: fast and memory-efficient algebra on model matrices.
 
 Build a design matrix from a formula and data with :func:`design_matrix`.
 Its matrix is identical, bit for bit, to formulaic's ``model_matrix()``;

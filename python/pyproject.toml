@@ -5,7 +5,7 @@ requires = ["meson-python>=0.16", "meson>=1.4", "numpy>=2.0"]
 [project]
 name = "XtX"
 version = "0.0.1"
-description = "Exact and fast model matrices: products with the design without forming it"
+description = "Fast and memory-efficient algebra on model matrices"
 readme = "README.md"
 license = "GPL-2.0-or-later"
 authors = [{ name = "Vincent Arel-Bundock" }]
