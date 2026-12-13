@@ -217,9 +217,9 @@
 #' **Calling the methods.** `qr.R()` is base R's function: it reads `R`
 #' from the object, from any package, without forming anything, so that
 #' `chol2inv(qr.R(qr(x)))` is `solve(crossprod(x))`. `qr.coef()`,
-#' `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()` and `qr.Q()` are S4
-#' generics created by this package (as the Matrix package does for its
-#' decompositions): they dispatch when XtX is attached, or when called as
+#' `qr.fitted()`, `qr.resid()`, `qr.qty()`, `qr.qy()` and `qr.Q()` are the
+#' S4 generics of the Matrix package, which this package exports again:
+#' they dispatch when XtX or Matrix is attached, or when called as
 #' `XtX::qr.coef()`, and compute as above. `qr()` and `solve()` are S3
 #' generics and always dispatch.
 #'
@@ -590,6 +590,7 @@
 #' }
 #' @aliases coerce,xtx_matrix,CsparseMatrix-method coerce,xtx_matrix,dgCMatrix-method coerce,xtx_remote,CsparseMatrix-method coerce,xtx_remote,dgCMatrix-method with.xtx_remote within.xtx_matrix
 #' @aliases colSums,xtx_sub-method colMeans,xtx_sub-method rowSums,xtx_sub-method rowMeans,xtx_sub-method coerce,xtx_sub,CsparseMatrix-method coerce,xtx_sub,dgCMatrix-method crossprod,sparseMatrix,xtx_sub-method
+#' @aliases qr.coef qr.fitted qr.resid qr.qty qr.qy qr.Q
 #' @name design_methods
 NULL
 

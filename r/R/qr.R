@@ -1022,6 +1022,18 @@ xtx_qr_fitted <- function(qr, Y) {
 NULL
 setOldClass("xtx_qr")
 
+## qr.coef() and the others are not generic in base R. Their S4 generics
+## are those of the Matrix package (implicit generics of base R's
+## functions), imported and exported again: the methods below are set on
+## them, and they dispatch when XtX or Matrix is attached, or as
+## XtX::qr.coef(). A generic created here instead (setMethod() without the
+## import) is a function named qr.coef in this namespace, which R CMD check
+## reports as an unregistered S3 method of qr() for the class "coef"; only
+## Matrix is exempt for these names (tools:::nonS3methods()).
+#' @importFrom Matrix qr.coef qr.fitted qr.resid qr.qty qr.qy qr.Q
+#' @export qr.coef qr.fitted qr.resid qr.qty qr.qy qr.Q
+NULL
+
 #' @rdname design_methods
 #' @exportMethod qr.coef
 setMethod("qr.coef", "xtx_qr", function(qr, y) {

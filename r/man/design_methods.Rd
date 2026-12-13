@@ -17,6 +17,12 @@
 \alias{coerce,xtx_sub,CsparseMatrix-method}
 \alias{coerce,xtx_sub,dgCMatrix-method}
 \alias{crossprod,sparseMatrix,xtx_sub-method}
+\alias{qr.coef}
+\alias{qr.fitted}
+\alias{qr.resid}
+\alias{qr.qty}
+\alias{qr.qy}
+\alias{qr.Q}
 \alias{Ops.xtx_matrix}
 \alias{colSums,xtx_matrix-method}
 \alias{colMeans,xtx_matrix-method}
@@ -495,9 +501,9 @@ methods give its results.
 \strong{Calling the methods.} \code{qr.R()} is base R's function: it reads \code{R}
 from the object, from any package, without forming anything, so that
 \code{chol2inv(qr.R(qr(x)))} is \code{solve(crossprod(x))}. \code{qr.coef()},
-\code{qr.fitted()}, \code{qr.resid()}, \code{qr.qty()}, \code{qr.qy()} and \code{qr.Q()} are S4
-generics created by this package (as the Matrix package does for its
-decompositions): they dispatch when XtX is attached, or when called as
+\code{qr.fitted()}, \code{qr.resid()}, \code{qr.qty()}, \code{qr.qy()} and \code{qr.Q()} are the
+S4 generics of the Matrix package, which this package exports again:
+they dispatch when XtX or Matrix is attached, or when called as
 \code{XtX::qr.coef()}, and compute as above. \code{qr()} and \code{solve()} are S3
 generics and always dispatch.
 
