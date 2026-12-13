@@ -102,7 +102,7 @@ xtx_sub_bad <- function(x, quad = FALSE) {
 ## time: r = rows[pos], Xc their dense rows (all the parent's columns).
 xtx_sub_blocks <- function(x, rows, f) {
     P <- xtx_sub_of(x)
-    step <- max(1L, 262144L %/% max(1L, ncol(P)))
+    step <- .Call(C_xtx_repair_rows, ncol(P))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         pos <- k:min(length(rows), k + step - 1L)
         r <- rows[pos]

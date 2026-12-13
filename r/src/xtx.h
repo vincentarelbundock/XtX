@@ -118,6 +118,8 @@ SEXP xtx_remote_xty(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_repair_rows(SEXP);
+SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);
 SEXP xtx_compress_plan(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_compress_ok(SEXP, SEXP, SEXP, SEXP);

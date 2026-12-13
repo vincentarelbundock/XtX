@@ -419,7 +419,7 @@ class Design:
         return Transposed(self)
 
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
-                  max_size: float = 1e8) -> np.ndarray:
+                  max_size: float = float(_core.GROUP_MAX)) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
 
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's

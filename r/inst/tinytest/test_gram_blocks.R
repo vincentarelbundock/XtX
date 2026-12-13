@@ -264,3 +264,10 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
 }
 
 options(op_matprod)
+
+## Plan a very wide temporary and a large output without allocating either.
+expect_identical(.Call(XtX:::C_xtx_repair_rows, 0L), 262144L)
+expect_identical(.Call(XtX:::C_xtx_repair_rows, 3L), 87381L)
+expect_identical(.Call(XtX:::C_xtx_repair_rows, 2^21), 1L)
+expect_identical(.Call(XtX:::C_xtx_group_values, 2^20, 2^20, 2^20), 2^60)
+expect_identical(XtX:::the$group_max, 1e8)

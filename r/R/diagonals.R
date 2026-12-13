@@ -114,7 +114,7 @@ xtx_sub_bilinear <- function(x, V, y) {
         rows <- sort(unique(c(if (sx) xtx_sub_bad(x, quad = TRUE), if (sy) xtx_sub_bad(y, quad = TRUE))))
     }
     dense <- function(a, r) if (is.matrix(a)) a[r, , drop = FALSE] else unname(as.matrix(a[r, ]))
-    step <- max(1L, 262144L %/% max(1L, ncol(xtx_unsub(x)), ncol(xtx_unsub(y))))
+    step <- .Call(C_xtx_repair_rows, max(ncol(xtx_unsub(x)), ncol(xtx_unsub(y))))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         r <- rows[k:min(length(rows), k + step - 1L)]
         q[r] <- rowSums((dense(x, r) %*% V) * dense(y, r))

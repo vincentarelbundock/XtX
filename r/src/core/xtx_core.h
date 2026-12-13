@@ -784,6 +784,26 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
+/* Temporary dense blocks, in doubles. Allow one row even when it
+   alone exceeds the target. A subset repair can need several buffers
+   concurrently; a BLAS panel must fit in cache. */
+#define XTX_DENSE_BLOCK 1048576
+#define XTX_REPAIR_BLOCK (XTX_DENSE_BLOCK / 4)
+#define XTX_BLAS_PANEL 65536
+#define XTX_DENSE_CHUNK 65536
+static inline int xtx_block_rows(xtx_len width, int budget)
+{
+    return width <= 1 ? budget : width > budget ? 1 : budget / (int) width;
+}
+
+/* The public limit is in values, applied to the requested batch. Widen
+   before multiplying so that even a rejected output fits the estimate. */
+#define XTX_GROUP_MAX 100000000
+static inline double xtx_group_size(int groups, int p, int q)
+{
+    return (double) groups * p * q;
+}
+
 /* A dense table of doubles (64 MiB). Hosts cache these defaults at load. */
 #define XTX_TABLE_CAP 8388608
 #define XTX_COMPRESS_MAX 1000000

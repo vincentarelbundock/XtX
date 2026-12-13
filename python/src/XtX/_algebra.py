@@ -32,10 +32,8 @@ from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _ro
 from ._options import n_threads
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE, _DENSE = range(7)
-# Rows per block when a column subset forms its dense matrix (about 8 MiB of its parent's).
-_BLOCK = 2**20
 # The default largest result of the Gram matrices per group (values).
-_MAX_SIZE = 1e8
+_MAX_SIZE = float(_core.GROUP_MAX)
 
 
 # ----------------------------------------------------------------------
@@ -836,7 +834,7 @@ class DesignColumns(_Algebra):
 
     def _blocks(self, rows: np.ndarray):
         """The dense rows `rows` of the parent, a block of about 2 MiB at a time: (positions, matrix)."""
-        step = max(1, (_BLOCK // 4) // max(1, self._parent.p))
+        step = _core.block_rows(self._parent.p, True)
         for k in range(0, len(rows), step):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
@@ -914,7 +912,7 @@ class DesignColumns(_Algebra):
         out = np.empty((self.n, self.p))
         if self.p == 0:
             return out
-        step = max(1, _BLOCK // max(1, self._parent.p))
+        step = _core.block_rows(self._parent.p)
         for i0 in range(0, self.n, step):
             i1 = min(self.n, i0 + step)
             out[i0:i1] = np.asarray(self._parent[i0:i1])[:, self._cols]
@@ -1094,15 +1092,15 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
         return _gram_sel(X, cx, Y, cy, w)
     codes, G = _group_codes(by, x.n)
     if groups is None:
-        sel = np.arange(G)
+        m = G
     else:
         sel = np.asarray(groups)
         if sel.ndim != 1 or sel.dtype.kind not in "iu":
             raise TypeError("`groups` must be integer positions of the groups (0-based, as rows of `by.levels`).")
         if sel.size and (sel.min() < 0 or sel.max() >= G):
             raise IndexError(f"`groups` must be within 0..{G - 1}.")
-    m = len(sel)
-    size = float(m) * nx * ny
+        m = len(sel)
+    size = _core.group_size(m, nx, ny)
     if size > max_size:
         raise ValueError(f"The Gram matrices of {m} groups would hold {m} x {nx} x {ny} = {size:.4g} values "
                          f"({8 * size / 2**20:.4g} MiB), above max_size={max_size:.4g}: take the groups in batches "

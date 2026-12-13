@@ -71,6 +71,7 @@ strip_srcref <- function(e) {
     the$qr_steps <- as.integer(defaults[[4L]])
     the$qr_refine <- defaults[[5L]]
     the$qr_center <- defaults[[6L]]
+    the$group_max <- defaults[[7L]]
     the$prep <- tryCatch(xtx_make_prep(), error = function(e) NULL)
     the$frame <- tryCatch(xtx_init_frame(), error = function(e) NULL)
 }

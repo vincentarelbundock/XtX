@@ -107,6 +107,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_remote_gsum", (DL_FUNC) &xtx_remote_gsum, 6},
     {"xtx_remote_na", (DL_FUNC) &xtx_remote_na, 8},
     {"xtx_remote_na_gsum", (DL_FUNC) &xtx_remote_na_gsum, 4},
+    {"xtx_repair_rows", (DL_FUNC) &xtx_repair_rows, 1},
+    {"xtx_group_values", (DL_FUNC) &xtx_group_values, 3},
     {"xtx_core_defaults", (DL_FUNC) &xtx_core_defaults, 0},
     {"xtx_compress_plan", (DL_FUNC) &xtx_compress_plan, 4},
     {"xtx_compress_ok", (DL_FUNC) &xtx_compress_ok, 4},
