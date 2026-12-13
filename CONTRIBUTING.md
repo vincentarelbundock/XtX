@@ -50,6 +50,7 @@ GitHub Actions (`.github/workflows`) runs on every push and pull request:
 - `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`).
 - `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2, not on Python 3.10, where the remote tests skip); on Linux, the oldest supported formulaic (pinned exactly), the latest without the optional backends (their tests skip), and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`).
 - `sanitizers.yml`: both packages built with ASan and UBSan, default tier (allowed to fail for now).
+- `wheels.yml` (on pull requests that touch `c/` or `python/`, on tags `py-v*` and by hand): the sdist and the PyPI wheels built with cibuildwheel, for CPython 3.10 to 3.14 on Linux (x86_64 and aarch64, manylinux and musllinux), macOS (x86_64 and arm64) and Windows (AMD64), each tested in a fresh environment (3.10 and 3.14 only); publishes on PyPI on a tag (see Releasing the Python package).
 
 ## Naming
 
@@ -91,3 +92,39 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 ## Benchmarks
 
 `make bench` (R, website results) and `make bench-py` (Python) save the results the site reads; `make bench-quick` and `make bench-py-quick` run small grids outside the repository. Run them on a quiet machine.
+
+## Releasing the R package
+
+The R and Python packages have their own versions and their own releases. For the R package, on CRAN:
+
+1. Bring the generated files up to date: run `make sync-check`, then `Rscript -e 'roxygen2::roxygenise("r")'`. After roxygen runs, `git status` must show no changes in `r/man` or `r/NAMESPACE`.
+2. Run the tests: `XTX_TESTS=full make test`. CI must pass on the commit to be released, `sanitizers.yml` included. It is allowed to fail on other commits, but CRAN runs its own ASan and UBSan checks.
+3. Set `Version` in `r/DESCRIPTION`, and give `r/NEWS.md` a `# XtX <version>` heading that lists the user-visible changes.
+4. Build and check as CRAN does, without the variables that run the tests at home:
+   ```bash
+   R CMD build r
+   env -u R_NOT_CRAN -u NOT_CRAN -u XTX_TESTS R CMD check --as-cran XtX_<version>.tar.gz
+   ```
+   The check must give no errors and no warnings. Explain each note in `cran-comments.md`. CRAN runs only `r/inst/tinytest/test_cran.R`, on one thread (see Tests).
+5. Check on the other platforms: R-devel on Windows (`devtools::check_win_devel("r")`), macOS (`devtools::check_mac_release("r")`), and rhub's sanitizer platforms (`clang-asan`, `clang-ubsan`, `valgrind`). OpenMP and the C code are the parts most likely to fail there.
+6. Write `r/cran-comments.md` (excluded from the tarball by `r/.Rbuildignore`). List the platforms checked and their results, and say that only `test_cran.R` runs on CRAN, while the other tests run in CI on every push.
+7. Submit with `devtools::submit_cran("r")`, then confirm the submission from the email CRAN sends to the maintainer.
+8. Once the package is accepted, tag the released commit `r-v<version>` and push the tag. Commit `r/CRAN-SUBMISSION`, which devtools writes and which records the submitted commit. Then set `Version` to `<version>.9000` and add a `# XtX (development version)` heading to `r/NEWS.md`.
+
+## Releasing the Python package
+
+The Python package goes to PyPI from `wheels.yml`, which builds the sdist and the wheels with cibuildwheel (configured in `python/pyproject.toml`, `[tool.cibuildwheel]`). It publishes through PyPI's trusted publishing, so no token is stored. Once, before the first release, set up trusted publishing on PyPI and on TestPyPI for this repository: workflow `wheels.yml`, environments `pypi` and `testpypi`. Create the two environments in the repository settings; a required reviewer on `pypi` adds a manual approval before each upload.
+
+1. Bring the copies of the core up to date: `make sync-check`. The README examples run as doctests in `python/tests/test_docs.py`, so a stale README fails the tests in step 2.
+2. Run the tests: `XTX_TESTS=full make py-test`. CI must pass on the commit to be released, `python.yml` and `sanitizers.yml` included.
+3. Set the version in its three places: `version` in `python/pyproject.toml`, `version` in `python/meson.build`, and `__version__` in `python/src/XtX/__init__.py`. `wheels.yml` fails when they differ, or when a tag names another version.
+4. Optionally, build locally with uv: `uv build python` makes the sdist, then a wheel from it, in `python/dist/` (ignored by git). `uvx cibuildwheel --only cp314-manylinux_x86_64 python` builds and tests one of the release wheels (needs docker). PyPI accepts only the wheels from cibuildwheel: a local `uv build` wheel is tagged `linux_x86_64`, which PyPI refuses.
+5. Try the release on TestPyPI: run `wheels.yml` by hand (Actions, Wheels, Run workflow) with `publish: testpypi`, or `gh workflow run wheels.yml -f publish=testpypi`. Then install it in a new environment:
+   ```bash
+   uv venv /tmp/xtx-release
+   uv pip install --python /tmp/xtx-release --index-url https://test.pypi.org/simple/ \
+     --extra-index-url https://pypi.org/simple/ --index-strategy unsafe-best-match "XtX==<version>"
+   ```
+   TestPyPI also accepts a version only once: to try a release again, give it a new version, such as `<version>rc2`.
+6. Tag the released commit `py-v<version>` and push the tag: `wheels.yml` builds, tests and publishes on PyPI. A version published on PyPI can never be uploaded again, not even after it is deleted.
+7. There is no Python changelog (`r/NEWS.md` is R's), so list the user-visible changes in a GitHub release for the tag.

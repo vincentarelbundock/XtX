@@ -1,0 +1,121 @@
+# The Python package for PyPI: the sdist and the wheels, built with
+# cibuildwheel (configured in python/pyproject.toml, [tool.cibuildwheel]) and
+# tested in a fresh environment, for CPython 3.10 to 3.14 on
+#   Linux x86_64 and aarch64 (manylinux and musllinux),
+#   macOS x86_64 and arm64 (without OpenMP: one thread),
+#   Windows AMD64 (MSVC).
+#
+# On a pull request that touches the package: build and test only.
+# On a tag py-v<version>: build, test and publish on PyPI.
+# By hand (workflow_dispatch): build and test, and publish on TestPyPI if asked.
+# Publishing uses PyPI's trusted publishing: no token is stored.
+name: Wheels
+
+on:
+  push:
+    tags: ["py-v*"]
+  pull_request:
+    paths:
+      - "c/**"
+      - "python/**"
+      - ".github/workflows/wheels.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the build"
+        type: choice
+        options: [none, testpypi]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sdist:
+    name: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version
+        run: |
+          # the three places of the version agree; on a tag, the tag names it
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' python/pyproject.toml)
+          m=$(sed -n "s/^  version: '\(.*\)',/\1/p" python/meson.build)
+          i=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' python/src/XtX/__init__.py)
+          echo "pyproject.toml $v, meson.build $m, __init__.py $i"
+          [ -n "$v" ] && [ "$v" = "$m" ] && [ "$v" = "$i" ] || { echo "the versions differ"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "py-v$v" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $v"; exit 1
+          fi
+      - name: Check the copies of the C core
+        run: make sync-check
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build the sdist
+        run: uv build --sdist python --out-dir dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+
+  wheels:
+    name: wheels (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: pypa/cibuildwheel@v4.4
+        with:
+          package-dir: python
+          output-dir: wheelhouse
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  testpypi:
+    name: publish on TestPyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == 'testpypi'
+    needs: [sdist, wheels]
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/XtX/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/ dist/*
+
+  pypi:
+    name: publish on PyPI
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/py-v')
+    needs: [sdist, wheels]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/XtX/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv publish --trusted-publishing always dist/*

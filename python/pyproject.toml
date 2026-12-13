@@ -29,3 +29,28 @@ test = ["pytest>=8", "pytest-xdist>=3", "polars>=1.0", "duckdb>=2.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# Wheels for PyPI, built by .github/workflows/wheels.yml (locally:
+# `uvx cibuildwheel python` from the root of the repository, with docker or
+# podman for the Linux wheels).
+[tool.cibuildwheel]
+build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
+archs = ["auto64"]
+build-frontend = "build[uv]"
+# Every build is tested, in a fresh environment; the full matrix of Pythons
+# runs in python.yml, so here only the oldest and the newest.
+test-skip = "cp311-* cp312-* cp313-*"
+test-requires = ["pytest", "pytest-xdist", "polars", "pyarrow", "duckdb>=2; python_version >= '3.11'"]
+# from python/, so that the golden fixtures (r/inst/golden) and the READMEs
+# are found next to the tests; `import XtX` finds the installed wheel
+test-command = "cd {package} && python -m pytest -ra -n auto tests"
+
+[tool.cibuildwheel.windows]
+# MSVC, not the MinGW gcc on the runners' PATH; delvewheel (the default
+# repair) bundles MSVC's OpenMP runtime, vcomp140.dll
+config-settings = { setup-args = "--vsenv" }
+
+[[tool.cibuildwheel.overrides]]
+# no musllinux wheels for pyarrow or duckdb: their tests skip
+select = "*-musllinux_*"
+test-requires = ["pytest", "pytest-xdist", "polars"]

@@ -3,3 +3,4 @@
 ^README\.Rmd$
 ^CRAN-SUBMISSION$
 ^air\.toml$
+^cran-comments\.md$
