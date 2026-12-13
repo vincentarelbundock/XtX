@@ -1213,7 +1213,13 @@ xtx_remote_quad <- function(x, V) {
     ## sum_j l_j u_j u_j', it is sum_j l_j (x'u_j)^2: the squares of one
     ## product X L, added for the positive eigenvalues and subtracted for
     ## the negative ones (V need not be positive semi-definite).
-    e <- eigen((V + t(V)) / 2, symmetric = TRUE)
+    S <- (V + t(V)) / 2
+    # Halve first only where addition overflowed, preserving subnormals.
+    if (any(!is.finite(S))) {
+        i <- which(!is.finite(S), arr.ind = TRUE)
+        S[i] <- V[i] / 2 + V[i[, 2:1, drop = FALSE]] / 2
+    }
+    e <- eigen(S, symmetric = TRUE)
     pos <- which(e$values > 0)
     neg <- which(e$values < 0)
     keep <- c(pos, neg)

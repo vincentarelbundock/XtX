@@ -134,6 +134,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     small <- design_matrix(~ 0 + x, con, table = "small_x")
     large <- quadratic_diagonal(small[, c(1, 1, 1)], diag(rep(7e307, 3)))
     expect_equal(srt(large) / 1e306, c(2.1, 2.1))
+    cancel <- quadratic_diagonal(small[, c(1, 1)], diag(c(1e308, -1e308)))
+    expect_equal(srt(cancel), c(0, 0))
     test_con_done(con)
 }
 
@@ -208,4 +210,11 @@ local({
     sizes <- integer()
     XtX:::xtx_sub_blocks(B, seq_len(513), function(r, Xc, pos) sizes <<- c(sizes, length(r)))
     expect_identical(sizes, c(256L, 256L, 1L))
+})
+
+local({
+    D <- design_matrix(~ 0 + a + b + c + d, data.frame(a = 1, b = 1, c = 1, d = Inf))
+    V <- matrix(0, 3, 3)
+    V[, 1] <- c(1e110, -1e110, 1)
+    expect_identical(quadratic_diagonal(D[, c(1, 3, 2)], V), 1)
 })

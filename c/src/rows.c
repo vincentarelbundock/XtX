@@ -1338,6 +1338,19 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
             if (outer)
                 for (int j = 0; j < a; j++) x[j] *= outer[i];
         }
+        /* Sparse entries arrive in parent order. Restore request order
+           before accumulation without expanding omitted zeros. */
+        for (int j = 1; j < a; j++) {
+            int h = j, col = c[j];
+            double value = x[j];
+            while (h && c[h - 1] > col) {
+                c[h] = c[h - 1];
+                x[h] = x[h - 1];
+                h--;
+            }
+            c[h] = col;
+            x[h] = value;
+        }
         /* Bound both the projection and its final product with the row. */
         double norm = abs_sum(x, a);
         if (repeats || !(norm * vmax * fmax(1., norm) < SAFE_BOUND) ||

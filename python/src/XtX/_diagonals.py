@@ -164,7 +164,7 @@ def _sub_bilinear(x: Any, V: np.ndarray, y: Any) -> np.ndarray:
         out = np.array(_bilinear(x._parent if sx else x, Vp, y._parent if sy else y), dtype=np.float64)
         rows = np.union1d(x._bad(True) if sx else np.zeros(0, dtype=np.intp),
                           y._bad(True) if sy else np.zeros(0, dtype=np.intp)).astype(np.intp)
-    pmax = max(x._parent.p if sx else x.shape[1], y._parent.p if sy else y.shape[1], 1)
+    pmax = max(x.shape[1], y.shape[1], x._parent.p if sx else 0, y._parent.p if sy else 0, 1)
     step = _core.block_rows(pmax, True)
     for k in range(0, len(rows), step):
         r = rows[k:k + step]

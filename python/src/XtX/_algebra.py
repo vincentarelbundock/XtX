@@ -835,7 +835,7 @@ class DesignColumns(_Algebra):
 
     def _blocks(self, rows: np.ndarray):
         """The dense rows `rows` of the parent, a block of about 2 MiB at a time: (positions, matrix)."""
-        step = _core.block_rows(self._parent.p, True)
+        step = _core.block_rows(max(self.p, self._parent.p), True)
         for k in range(0, len(rows), step):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
@@ -911,7 +911,7 @@ class DesignColumns(_Algebra):
         out = np.empty((self.n, self.p))
         if self.p == 0:
             return out
-        step = _core.block_rows(self._parent.p)
+        step = _core.block_rows(max(self.p, self._parent.p))
         for i0 in range(0, self.n, step):
             i1 = min(self.n, i0 + step)
             out[i0:i1] = np.asarray(self._parent[i0:i1])[:, self._cols]

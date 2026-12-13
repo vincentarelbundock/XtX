@@ -705,3 +705,28 @@ def test_selected_scalar_component(second):
     spec = (1, [(0, 1, [])] if second else bad, None, bad if second else None, None, np.array([0], dtype=np.int32))
     with pytest.raises(ValueError, match="vector or a matrix"):
         _core.quad_sel(2, spec, np.eye(1), None, 1)
+
+
+def test_selected_permuted_cancellation():
+    D = XtX.design_matrix(np.array([[1., 1., 1., np.inf]]))
+    V = np.zeros((3, 3))
+    V[:, 0] = [1e110, -1e110, 1.]
+    same(XtX.quadratic_diagonal(D[:, [0, 2, 1]], V), [1.])
+
+
+def test_repeated_repair_blocks(monkeypatch):
+    from XtX import _diagonals
+    D = XtX.design_matrix(np.ones((513, 1)))
+    B = D[:, np.zeros(1024, dtype=np.int32)]
+    assert [len(r) for r, _ in B._blocks(np.arange(513))] == [256, 256, 1]
+    sizes = []
+    dense = _diagonals._dense_rows
+
+    def record(x, rows):
+        if x is B:
+            sizes.append(len(rows))
+        return dense(x, rows)
+
+    monkeypatch.setattr(_diagonals, "_dense_rows", record)
+    XtX.bilinear_diagonal(B, np.full((1024, 1), 1e110), D)
+    assert sizes == [256, 256, 1]

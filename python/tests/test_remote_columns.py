@@ -224,3 +224,10 @@ def test_statement_is_rs(con):
 
     node = re.search(r"__xtx_p([0-9a-f]{8})_1", sql).group(1)
     assert sql == R_MULT.replace("NODE", node)
+
+
+def test_remote_quadratic_extreme_diagonal(con):
+    con.execute("CREATE TABLE tiny AS SELECT 0.1::DOUBLE AS x, 0.1::DOUBLE AS y")
+    D = XtX.design_matrix("0 + x + y", con, table="tiny")
+    q = XtX.quadratic_diagonal(D, np.diag([1e308, -1e308]))
+    np.testing.assert_array_equal(np.asarray(q), [0.])

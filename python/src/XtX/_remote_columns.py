@@ -816,7 +816,12 @@ def _quad(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteCol
         zero = zero * scale
     if V.shape[1] == 0:
         return zero
-    w, U = np.linalg.eigh((V + V.T) / 2)
+    with np.errstate(over="ignore"):
+        S = (V + V.T) / 2
+    overflow = ~np.isfinite(S)
+    if overflow.any():
+        S[overflow] = V[overflow] / 2 + V.T[overflow] / 2
+    w, U = np.linalg.eigh(S)
     w, U = w[::-1], U[:, ::-1]  # (decreasing, as R's eigen())
     pos = np.flatnonzero(w > 0)
     neg = np.flatnonzero(w < 0)
