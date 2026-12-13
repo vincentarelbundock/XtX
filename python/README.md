@@ -10,7 +10,7 @@ The kernels are the C core of the [R package of the same name](https://vincentar
 
 ```bash
 pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
-pip install duckdb   # optional: designs of rows that stay in a DuckDB table
+pip install "duckdb>=2"   # optional: designs of rows that stay in a DuckDB table
 ```
 
 ## Example
