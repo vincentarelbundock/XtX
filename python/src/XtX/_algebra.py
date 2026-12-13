@@ -8,7 +8,10 @@ entries of the two rows, add them column by column, and multiply: the
 difference of two rows is formed before any product, so identical entries
 cancel exactly and a quadratic form has its cross terms. Nothing of size
 n x p is formed. A design made from a numeric matrix enters the kernels as
-one numeric term.
+one numeric term. Terms with the same values in both designs and scales that
+cancel (s2 = -s1) have joint entries that are exactly +0: they are left out
+of the products when that cannot change a bit of the result
+(DesignCombination._skip).
 
 ``D[:, j]`` is a :class:`DesignColumns`: the parent and the positions of its
 columns. Results that are column by column (``.T @``, ``crossprod``, column
@@ -125,6 +128,95 @@ def _same_spec(a: Any, b: Any) -> bool:
         return bool(a == b)
     except Exception:  # (an equality that numpy arrays make ambiguous)
         return repr(a) == repr(b)
+
+
+def _bits(x: np.ndarray) -> np.ndarray:
+    return x.view(np.uint64 if x.dtype.itemsize == 8 else np.uint32)
+
+
+def _same_values(a: np.ndarray, b: np.ndarray) -> bool:
+    """Do two arrays hold the same bits (the same values, +0 and -0 apart)?"""
+    if a.shape != b.shape or a.dtype != b.dtype:
+        return False
+    if a is b or (a.__array_interface__["data"][0] == b.__array_interface__["data"][0]
+                  and a.strides == b.strides):
+        return True
+    a, b = np.ravel(a, order="K"), np.ravel(b, order="K")
+    if a.dtype.kind == "f":
+        a, b = _bits(a), _bits(b)
+    return bool(np.array_equal(a[:256], b[:256]) and np.array_equal(a, b))
+
+
+# Entries and scale products below this bound cannot overflow (as SAFE_BOUND in core/rows.c).
+_SAFE = np.finfo(np.float64).max / 16
+
+
+def _comp_bound(c: tuple) -> float:
+    """max(1, the largest magnitude) of a term's component, or inf when one of its values is not finite
+    (or a factor code is missing)."""
+    if c[0] == "n":
+        x = np.asarray(c[2], dtype=np.float64)
+        if not x.size:
+            return 1.0
+        lo, hi = float(x.min()), float(x.max())  # (NaN if one is)
+        return max(1.0, -lo, hi) if np.isfinite(lo) and np.isfinite(hi) else np.inf
+    # ("f", var, codes, logical, contrast): level = code - 1 + logical, in 0 .. rows of the contrast - 1
+    codes, lo = np.asarray(c[2]), 0 if c[3] else 1
+    if isinstance(c[4], tuple):  # (index map, columns): entries 0 and 1 (xtx#1qr7)
+        rows = len(c[4][0])
+        if codes.size and (int(codes.min()) < lo or int(codes.max()) >= lo + rows):
+            return np.inf
+        return 1.0
+    cm = np.asarray(c[4], dtype=np.float64)
+    if not _core.all_finite(np.ravel(cm)) or codes.size and (int(codes.min()) < lo
+                                                            or int(codes.max()) >= lo + cm.shape[0]):
+        return np.inf
+    return max(1.0, float(np.abs(cm).max())) if cm.size else 1.0
+
+
+def _same_comp(cu: tuple, cv: tuple) -> bool:
+    if cu[0] != cv[0] or len(cu) != len(cv):
+        return False
+    if cu[0] == "n":
+        return _same_values(np.asarray(cu[2], dtype=np.float64), np.asarray(cv[2], dtype=np.float64))
+    if isinstance(cu[4], tuple) or isinstance(cv[4], tuple):  # index maps (xtx#1qr7)
+        if not (isinstance(cu[4], tuple) and isinstance(cv[4], tuple) and cu[4][1] == cv[4][1]
+                and _same_values(np.asarray(cu[4][0]), np.asarray(cv[4][0]))):
+            return False
+    elif not _same_values(np.asarray(cu[4], dtype=np.float64), np.asarray(cv[4], dtype=np.float64)):
+        return False
+    return cu[3] == cv[3] and _same_values(np.asarray(cu[2]), np.asarray(cv[2]))
+
+
+def _same_terms(parts) -> tuple:
+    """(same, bound) for a combination (see DesignCombination._same_terms): the positions of the terms
+    whose joint entries are all exactly +0, and a bound on the magnitude of every joint entry (inf when
+    one may not be finite)."""
+    (d1, s1), (d2, s2) = parts
+    none = (frozenset(), np.inf)
+    if d1._structure is None or d2._structure is None:
+        return none
+    one = np.ones(d1.n)
+    a = one if s1 is None else s1
+    b = one if s2 is None else s2
+    if not (_core.all_finite(a) and np.array_equal(b, -a)):
+        return none
+    smax = max(1.0, float(np.abs(a).max())) if a.size else 1.0
+    t1, t2 = _terms(d1), _terms(d2)
+    if len(t1) != len(t2):
+        return none
+    same, bound = [], 1.0
+    for k, (u, v) in enumerate(zip(t1, t2)):
+        bu = smax * float(np.prod([_comp_bound(c) for c in u[2]]))
+        if (u[0] == v[0] and u[1] == v[1] and len(u[2]) == len(v[2])
+                and all(_same_comp(cu, cv) for cu, cv in zip(u[2], v[2]))):
+            bv = bu
+            if bu < _SAFE:
+                same.append(k)
+        else:
+            bv = smax * float(np.prod([_comp_bound(c) for c in v[2]]))
+        bound = max(bound, bu + bv)
+    return frozenset(same), bound
 
 
 def _check_pair(a: Design, b: Design) -> None:
@@ -541,7 +633,35 @@ class DesignCombination(_Algebra):
 
     def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
         (d1, s1), (d2, s2) = self._parts
-        return _core.rows(op, self.n, self.p, _terms(d1), A, grp, G, threads(), s1, _terms(d2), s2)
+        t1, t2 = _terms(d1), _terms(d2)
+        same = self._skip(op, A)
+        if same:
+            t1 = [t for k, t in enumerate(t1) if k not in same]
+            t2 = [t for k, t in enumerate(t2) if k not in same]
+        return _core.rows(op, self.n, self.p, t1, A, grp, G, threads(), s1, t2, s2)
+
+    def _skip(self, op: int, A: Any) -> frozenset:
+        """The terms that operation `op` with operand `A` can leave out: those whose joint entries are all
+        exactly +0 (the same values in both designs, finite and without missing codes, scales that cancel,
+        s2 = -s1, finite, and products that cannot overflow: s1 x + s2 x = s1 x - s1 x = +0). A product
+        with an entry +0 is a signed zero, which leaves a sum unchanged, when the other operand is finite:
+        the operand (coefficients, weights, V), and, for the products of two entries of a row (Gram matrix,
+        quadratic diagonal), the other entries, which must then all be finite (and, for the quadratic
+        diagonal, small enough that the row times V cannot overflow, where the kernel would list every
+        column)."""
+        info = self._cache.get("same_terms")
+        if info is None:
+            info = _same_terms(self._parts)
+            if not _shared_storage(self):
+                self._cache["same_terms"] = info
+        same, bound = info
+        if not same or (A is not None and not _core.all_finite(np.ravel(A, order="K"))):
+            return frozenset()
+        if op == _GRAM and not bound < _SAFE:
+            return frozenset()
+        if op == _QUAD and not self.p * bound * float(np.abs(A).max()) < _SAFE:
+            return frozenset()
+        return same
 
     def __matmul__(self, B: Any) -> np.ndarray:
         """J B: B a vector of p coefficients (gives n values) or a p x K matrix."""

@@ -83,6 +83,76 @@ static SEXP ColumnNames(SEXP x)
 	return VECTOR_ELT(dn, 1);
 }
 
+/* ---- Index maps (xtx#1qr7): the contrasts that contrasts() would give as
+   stats::contr.treatment(levels) (the first level dropped) or .Diag(levels)
+   (contrasts = FALSE), held as the 0-based column of each level's single 1
+   (-1 for none): an integer vector of class "xtx_cmap" with attributes
+   "ncol", "colnames" and "levels" (the rows), instead of the dense matrix. */
+
+int xtx_is_cmap(SEXP m)
+{
+    return TYPEOF(m) == INTSXP && inherits(m, "xtx_cmap");
+}
+
+int xtx_cm_nrow(SEXP m)
+{
+    return xtx_is_cmap(m) ? LENGTH(m) : nrows(m);
+}
+
+int xtx_cm_ncol(SEXP m)
+{
+    return xtx_is_cmap(m) ? asInteger(getAttrib(m, install("ncol"))) : ncols(m);
+}
+
+static SEXP cmap_new(SEXP levels, int base)
+{
+    int L = LENGTH(levels), k = base >= 0 ? L - 1 : L;
+    SEXP m = PROTECT(allocVector(INTSXP, L)), cn = PROTECT(allocVector(STRSXP, k));
+    int *mp = INTEGER(m);
+    for (int a = 0, j = 0; a < L; a++) {
+	if (a == base) { mp[a] = -1; continue; }
+	SET_STRING_ELT(cn, j, STRING_ELT(levels, a));
+	mp[a] = j++;
+    }
+    setAttrib(m, install("ncol"), ScalarInteger(k));
+    setAttrib(m, install("colnames"), cn);
+    setAttrib(m, install("levels"), levels);
+    classgets(m, mkString("xtx_cmap"));
+    UNPROTECT(2);
+    return m;
+}
+
+/* Index maps on, unless options(xtx.implicit_contrasts = FALSE) (tests). */
+static int cmap_enabled(void)
+{
+    SEXP o = GetOption1(install("xtx.implicit_contrasts"));
+    return isNull(o) || asLogical(o) != 0;
+}
+
+/* The index map of contrasts(x) for a factor x whose contrasts() would call
+   stats::contr.treatment, found as contrasts() finds its function (the
+   "contrasts" attribute, else getOption("contrasts"), looked up from rho);
+   else R_NilValue, and the caller evaluates contrasts(). */
+static SEXP cmap_treatment(SEXP x, int ordered, SEXP rho)
+{
+    if (!isFactor(x) || nlevels(x) < 2) return R_NilValue;
+    SEXP ctr = getAttrib(x, install("contrasts"));
+    if (isNull(ctr)) {
+	SEXP o = GetOption1(install("contrasts"));
+	if (!isString(o) || XLENGTH(o) < (ordered ? 2 : 1)) return R_NilValue;
+	ctr = ScalarString(STRING_ELT(o, ordered ? 1 : 0));
+    }
+    if (!isString(ctr) || XLENGTH(ctr) != 1 || STRING_ELT(ctr, 0) == NA_STRING) return R_NilValue;
+    PROTECT(ctr);
+    SEXP call = PROTECT(lang4(install("get0"), ctr, rho, mkString("function")));
+    SEXP fn = PROTECT(eval(call, R_BaseEnv));
+    SEXP ns = PROTECT(R_FindNamespace(mkString("stats")));
+    SEXP tr = PROTECT(eval(install("contr.treatment"), ns));
+    SEXP out = fn == tr ? cmap_new(getAttrib(x, R_LevelsSymbol), 0) : R_NilValue;
+    UNPROTECT(5);
+    return out;
+}
+
 /* Same result as R's internal R_typeToChar(), which is not part of the C API
    and is not declared in the installed headers of R >= 4.6.0. S4SXP, isS4()
    and type2char() are API in all R versions. */
@@ -224,13 +294,23 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		    k |= 2;
 	    }
 	    SETCADR(expr, VECTOR_ELT(variable, i));
+	    int implicit = cmap_enabled();
 	    if (k & 1) {
-		LOGICAL(CADDR(expr))[0] = 1;
-		SET_VECTOR_ELT(contr1, i, eval(expr, rho));
+		SEXP m = implicit ? cmap_treatment(VECTOR_ELT(variable, i), LOGICAL(ordered)[i], rho) : R_NilValue;
+		if (isNull(m)) {
+		    LOGICAL(CADDR(expr))[0] = 1;
+		    m = eval(expr, rho);
+		}
+		SET_VECTOR_ELT(contr1, i, m);
 	    }
 	    if (k & 2) {
-		LOGICAL(CADDR(expr))[0] = 0;
-		SET_VECTOR_ELT(contr2, i, eval(expr, rho));
+		/* contrasts(x, FALSE) is .Diag(levels(x)) */
+		if (implicit && isFactor(VECTOR_ELT(variable, i)))
+		    SET_VECTOR_ELT(contr2, i, cmap_new(getAttrib(VECTOR_ELT(variable, i), R_LevelsSymbol), -1));
+		else {
+		    LOGICAL(CADDR(expr))[0] = 0;
+		    SET_VECTOR_ELT(contr2, i, eval(expr, rho));
+		}
 	    }
 	}
     }
@@ -264,10 +344,10 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		if (INTEGER(nlevs)[i]) {
 		    switch (INTEGER(factors)[i + j * nVar]) {
 		    case 1:
-			dk *= ncols(VECTOR_ELT(contr1, i));
+			dk *= xtx_cm_ncol(VECTOR_ELT(contr1, i));
 			break;
 		    case 2:
-			dk *= ncols(VECTOR_ELT(contr2, i));
+			dk *= xtx_cm_ncol(VECTOR_ELT(contr2, i));
 			break;
 		    }
 		}
@@ -317,14 +397,9 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		    }
 		    first = 0;
 		    if (isFactor(var_i) || isLogical(var_i)) {
-			if (ll == 1) {
-			    x = ColumnNames(VECTOR_ELT(contr1, i));
-			    ll = ncols(VECTOR_ELT(contr1, i));
-			}
-			else {
-			    x = ColumnNames(VECTOR_ELT(contr2, i));
-			    ll = ncols(VECTOR_ELT(contr2, i));
-			}
+			SEXP cmi = VECTOR_ELT(ll == 1 ? contr1 : contr2, i);
+			x = xtx_is_cmap(cmi) ? getAttrib(cmi, install("colnames")) : ColumnNames(cmi);
+			ll = xtx_cm_ncol(cmi);
 			addp = translateChar(STRING_ELT(vnames, i));
 			if (strlen(buf) + strlen(addp) < BUFSIZE)
 			    bufp = AppendString(bufp, addp);
@@ -379,9 +454,9 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     /* R coerces the contrast matrices to double at fill time; doing it once
        here gives the same values. */
     for (i = 0; i < nVar; i++) {
-	if (VECTOR_ELT(contr1, i) != R_NilValue)
+	if (VECTOR_ELT(contr1, i) != R_NilValue && !xtx_is_cmap(VECTOR_ELT(contr1, i)))
 	    SET_VECTOR_ELT(contr1, i, coerceVector(VECTOR_ELT(contr1, i), REALSXP));
-	if (VECTOR_ELT(contr2, i) != R_NilValue)
+	if (VECTOR_ELT(contr2, i) != R_NilValue && !xtx_is_cmap(VECTOR_ELT(contr2, i)))
 	    SET_VECTOR_ELT(contr2, i, coerceVector(VECTOR_ELT(contr2, i), REALSXP));
     }
 
@@ -472,6 +547,34 @@ static void addfactor(double *x, R_xlen_t ldx, int nr, int ncx,
     }
 }
 
+/* firstfactor() and addfactor() of an index map (columns j0 .. j0 + ncc - 1
+   of its matrix): the entry of a level is 1 in its column and 0 elsewhere,
+   with the same operations as on the matrix. */
+static void firstfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
+			    const int *map, int j0, int ncc, const int *v, int adj)
+{
+    for (int j = 0; j < ncc; j++) {
+	double *xj = &x[j * ldx];
+	for (int i = 0; i < nr; i++)
+	    if (v[i] == NA_INTEGER) xj[i] = NA_REAL;
+	    else xj[i] = map[v[i] - 1 + adj] == j0 + j ? 1.0 : 0.0;
+    }
+}
+
+static void addfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
+			  const int *map, int j0, int ncc, const int *v, int adj)
+{
+    for (int k = ncc - 1; k >= 0; k--) {
+	for (int j = 0; j < ncx; j++) {
+	    double *xj = &x[j * ldx];
+	    double *yj = &x[(k * (R_xlen_t)ncx + j) * ldx];
+	    for (int i = 0; i < nr; i++)
+		if (v[i] == NA_INTEGER) yj[i] = NA_REAL;
+		else yj[i] = (map[v[i] - 1 + adj] == j0 + k ? 1.0 : 0.0) * xj[i];
+	}
+    }
+}
+
 static void firstvar(double *x, R_xlen_t ldx, int nr, int ncx,
 		     const double *c, R_xlen_t ldc, int ncc)
 {
@@ -546,11 +649,16 @@ static void colfill_column(colfill *F, int col, double *dst)
         SEXP v = VECTOR_ELT(F->vars, i);
         if (F->nlevs[i]) {
             SEXP cm = VECTOR_ELT(VECTOR_ELT(F->setup, f == 1 ? XTX_SETUP_CONTR1 : XTX_SETUP_CONTR2), i);
-            int nr = nrows(cm), nc = ncols(cm), adj = isLogical(v);
-            const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
+            int nr = xtx_cm_nrow(cm), nc = xtx_cm_ncol(cm), adj = isLogical(v);
             const int *codes = adj ? LOGICAL(v) : INTEGER(v);
-            if (first) firstfactor(dst, n, n, 0, c, nr, 1, codes, adj);
-            else addfactor(dst, n, n, 1, c, nr, 1, codes, adj);
+            if (xtx_is_cmap(cm)) {
+                if (first) firstfactor_map(dst, n, n, 0, INTEGER_RO(cm), rem % nc, 1, codes, adj);
+                else addfactor_map(dst, n, n, 1, INTEGER_RO(cm), rem % nc, 1, codes, adj);
+            } else {
+                const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
+                if (first) firstfactor(dst, n, n, 0, c, nr, 1, codes, adj);
+                else addfactor(dst, n, n, 1, c, nr, 1, codes, adj);
+            }
             rem /= nc;
         } else {
             int nc = F->width[i];
@@ -651,6 +759,7 @@ typedef struct {
     const double *num;    /* numeric values, or NULL */
     int adj, ncol;
     const double *c[3];   /* contrast matrices for fik = 1, 2 */
+    const int *m[3];      /* or their index maps */
     int nrc[3], ncc[3];
 } fillvar;
 
@@ -679,8 +788,11 @@ static void fill_rows(double *rx, R_xlen_t n, int r0, int nr, int intrcept,
 	    double *base = &rx[jstart * n + r0];
 	    if (jnext == jstart) {
 		if (nlevs[i] > 0) {
-		    firstfactor(base, n, nr, jnext - jstart, v->c[fik],
-				v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);
+		    if (v->m[fik])
+			firstfactor_map(base, n, nr, jnext - jstart, v->m[fik], 0, v->ncc[fik], v->code + r0, v->adj);
+		    else
+			firstfactor(base, n, nr, jnext - jstart, v->c[fik],
+				    v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);
 		    jnext = jnext + v->ncc[fik];
 		}
 		else {
@@ -690,8 +802,11 @@ static void fill_rows(double *rx, R_xlen_t n, int r0, int nr, int intrcept,
 	    }
 	    else {
 		if (nlevs[i] > 0) {
-		    addfactor(base, n, nr, jnext - jstart, v->c[fik],
-			      v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);
+		    if (v->m[fik])
+			addfactor_map(base, n, nr, jnext - jstart, v->m[fik], 0, v->ncc[fik], v->code + r0, v->adj);
+		    else
+			addfactor(base, n, nr, jnext - jstart, v->c[fik],
+				  v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);
 		    jnext = jnext + (jnext - jstart) * (v->ncc[fik] - 1);
 		}
 		else {
@@ -747,9 +862,10 @@ SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads_)
 	    for (int f = 1; f <= 2; f++) {
 		SEXP cm = VECTOR_ELT(f == 1 ? contr1 : contr2, i);
 		if (cm == R_NilValue) continue;
-		v->c[f] = REAL(cm);
-		v->nrc[f] = nrows(cm);
-		v->ncc[f] = ncols(cm);
+		if (xtx_is_cmap(cm)) v->m[f] = INTEGER(cm);
+		else v->c[f] = REAL(cm);
+		v->nrc[f] = xtx_cm_nrow(cm);
+		v->ncc[f] = xtx_cm_ncol(cm);
 	    }
 	} else {
 	    v->num = REAL(var_i);

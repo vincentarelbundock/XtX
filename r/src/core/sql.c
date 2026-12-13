@@ -1101,7 +1101,7 @@ fail:
 #define PRED_MAX_INLINE 65536
 
 typedef struct { int set, nlev, is_enum, ndict; const char *const *lev, *const *dict; } predvar;
-typedef struct { int set, Lt; const int *L; const double *C; const int *cols; } predpart;
+typedef struct { int set, Lt; const int *L; const double *C; const int *map; const int *cols; } predpart;
 
 struct xtx_sqlpred {
     const xtx_sql *g;
@@ -1157,7 +1157,14 @@ int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *
     predpart *p;
     if (t < 1 || t > q->g->npart) return 0;
     p = &q->pt[t - 1];
-    p->set = 1; p->Lt = Lt; p->L = L; p->C = C; p->cols = cols;
+    p->set = 1; p->Lt = Lt; p->L = L; p->C = C; p->map = NULL; p->cols = cols;
+    return 1;
+}
+
+int xtx_sqlpred_part_map(xtx_sqlpred *q, int t, int Lt, const int *L, const int *map, const int *cols)
+{
+    if (!xtx_sqlpred_part(q, t, Lt, L, NULL, cols)) return 0;
+    q->pt[t - 1].map = map;
     return 1;
 }
 
@@ -1367,7 +1374,24 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	ms = (const char **) malloc(sizeof(char *) * (size_t) (P->nM + 1));
 	nzrow = (size_t *) malloc(sizeof(size_t) * Lt);
 	if (!V || !used || !nz || !rest || !ms || !nzrow) { rc = -1; goto term_done; }
-	for (i = 0; i < P->ncols; i++) {
+	if (T->map) {
+	    /* an index map: one column per level at most, so each V[a] gets one term, as from the matrix */
+	    size_t a;
+	    for (i = 0; i < P->ncols; i++)
+		if (T->cols[i] - 1 < 0 || T->cols[i] - 1 >= p) { rc = -2; goto term_done; }
+	    for (a = 0; a < Lt; a++) {
+		int c = T->map[a], row;
+		if (c < 0) continue;
+		if (c >= P->ncols) { rc = -2; goto term_done; }
+		row = T->cols[c] - 1;
+		for (j = 0; j < K; j++) {
+		    double bc = B[(size_t) row + (size_t) p * (size_t) j];
+		    if (bc == 0) continue;
+		    V[(size_t) j * Lt + a] += bc * 1.0;
+		}
+	    }
+	}
+	for (i = 0; i < P->ncols && !T->map; i++) {
 	    int row = T->cols[i] - 1;
 	    const double *Ci = T->C + (size_t) i * Lt;
 	    size_t a, m = 0;

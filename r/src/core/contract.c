@@ -40,7 +40,8 @@ void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *ou
 	int l = T->nrc[f], ka = T->fnc[f];
 	xtx_len R = len / l;
 	double *o = (double *) xtx_alloc(at_least_one(R * ka), sizeof(double));
-	xtx_core_kron_mode(A, R, l, T->cm[f], ka, NULL, 1, o);
+	if (T->cm[f]) xtx_core_kron_mode(A, R, l, T->cm[f], ka, NULL, 1, o);
+	else xtx_core_map_mode(A, R, l, T->cmap[f], ka, o);
 	A = o;
 	len = R * ka;
     }
@@ -97,7 +98,13 @@ static double *mult_term(const sterm *T, const double *B, int K, int p)
 	double *o = (double *) xtx_alloc(at_least_one(R * l), sizeof(double));
 	int *col = (int *) xtx_alloc(at_least_one(l), sizeof(int));
 	double *val = (double *) xtx_alloc(at_least_one(l), sizeof(double));
-	if (xtx_core_selection(T->cm[f], l, k, col, val)) {
+	if (!T->cm[f]) {
+	    for (int a = 0; a < l; a++) {
+		col[a] = T->cmap[f][a] >= 0 ? T->cmap[f][a] : -1;
+		val[a] = T->cmap[f][a] >= 0 ? 1.0 : 0.0;
+	    }
+	    xtx_core_selection_mode(A, R, k, l, col, val, o);
+	} else if (xtx_core_selection(T->cm[f], l, k, col, val)) {
 	    xtx_core_selection_mode(A, R, k, l, col, val, o);
 	} else {
 	    double *ct = (double *) xtx_alloc(at_least_one((xtx_len) l * k), sizeof(double));
@@ -134,9 +141,10 @@ void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *
 static double *kron_contrasts(const sterm *T)
 {
     int l = T->nrc[0], k = T->fnc[0];
-    const double *C = T->cm[0];
+    const double *C = xtx_core_factor_dense(T, 0);
     for (int f = 1; f < T->nf; f++) {
 	int lf = T->nrc[f], kf = T->fnc[f];
+	const double *Cf = xtx_core_factor_dense(T, f);
 	double *N = (double *) xtx_alloc(at_least_one((xtx_len) l * lf * k * kf), sizeof(double));
 	xtx_len ln = (xtx_len) l * lf;
 	for (int jx = 0; jx < kf; jx++)
@@ -144,7 +152,7 @@ static double *kron_contrasts(const sterm *T)
 		for (int ix = 0; ix < lf; ix++)
 		    for (int iy = 0; iy < l; iy++)
 			N[(ix * (xtx_len) l + iy) + ln * (jx * (xtx_len) k + jy)] =
-			    T->cm[f][ix + (xtx_len) lf * jx] * C[iy + (xtx_len) l * jy];
+			    Cf[ix + (xtx_len) lf * jx] * C[iy + (xtx_len) l * jy];
 	C = N;
 	l *= lf;
 	k *= kf;
@@ -294,6 +302,12 @@ int xtx_core_quad_sparse_rows(const sctx *S)
 	double support = T->ns;
 	for (int f = 0; f < T->nf; f++) {
 	    int mx = 0;
+	    if (!T->cm[f]) {
+		/* an index map: one entry at most per level */
+		for (int a = 0; a < T->nrc[f] && !mx; a++) if (T->cmap[f][a] >= 0) mx = 1;
+		support *= mx;
+		continue;
+	    }
 	    for (int a = 0; a < T->nrc[f]; a++) {
 		int c = 0;
 		for (int j = 0; j < T->fnc[f]; j++)
@@ -317,28 +331,56 @@ int xtx_core_quad_sparse_rows(const sctx *S)
    cp (kc + 1 offsets), ci (the level) and cx (the value), the levels
    ascending within a column.  An entry is the product of the factors'
    entries, the later factors' on the left. */
+/* The non-zero entries of factor f's contrasts by column: p (k + 1
+   offsets), i (the levels, ascending within a column) and x (the values). */
+static xtx_len factor_csc(const sterm *T, int f, int **p_, int **i_, double **x_)
+{
+    int k = T->fnc[f], l = T->nrc[f];
+    const double *C = T->cm[f];
+    const int *map = T->cmap[f];
+    int *p = (int *) xtx_alloc((size_t) k + 1, sizeof(int));
+    xtx_len n = 0;
+    if (C) {
+	for (int j = 0; j < k; j++) {
+	    p[j] = (int) n;
+	    for (int a = 0; a < l; a++) if (C[a + (xtx_len) l * j] != 0.0) n++;
+	}
+    } else {
+	memset(p, 0, sizeof(int) * ((size_t) k + 1));
+	for (int a = 0; a < l; a++) if (map[a] >= 0) { p[map[a] + 1]++; n++; }
+	for (int j = 0; j < k; j++) p[j + 1] += p[j];
+    }
+    if (n > (xtx_len) INT_MAX) xtx_error("the contrasts of a term are too large");
+    p[k] = (int) n;
+    int *ix = (int *) xtx_alloc(at_least_one(n), sizeof(int));
+    double *x = (double *) xtx_alloc(at_least_one(n), sizeof(double));
+    if (C) {
+	xtx_len e = 0;
+	for (int j = 0; j < k; j++)
+	    for (int a = 0; a < l; a++)
+		if (C[a + (xtx_len) l * j] != 0.0) { ix[e] = a; x[e] = C[a + (xtx_len) l * j]; e++; }
+    } else {
+	int *cur = (int *) xtx_alloc(at_least_one(k), sizeof(int));
+	memcpy(cur, p, sizeof(int) * (size_t) k);
+	for (int a = 0; a < l; a++)
+	    if (map[a] >= 0) { ix[cur[map[a]]] = a; x[cur[map[a]]++] = 1.0; }
+    }
+    *p_ = p; *i_ = ix; *x_ = x;
+    return n;
+}
+
 static void contrast_entries(const sterm *T, int **cp_, int **ci_, double **cx_)
 {
     int f = 0;
     int ka = T->fnc[0], la = T->nrc[0];
-    xtx_len na = 0;
-    int *ap = (int *) xtx_alloc((size_t) ka + 1, sizeof(int));
-    for (int j = 0; j < ka; j++) {
-	ap[j] = (int) na;
-	for (int i = 0; i < la; i++) if (T->cm[0][i + (xtx_len) la * j] != 0.0) na++;
-    }
-    ap[ka] = (int) na;
-    int *ai = (int *) xtx_alloc(at_least_one(na), sizeof(int));
-    double *ax = (double *) xtx_alloc(at_least_one(na), sizeof(double));
-    xtx_len e = 0;
-    for (int j = 0; j < ka; j++)
-	for (int i = 0; i < la; i++)
-	    if (T->cm[0][i + (xtx_len) la * j] != 0.0) { ai[e] = i; ax[e] = T->cm[0][i + (xtx_len) la * j]; e++; }
+    int *ap, *ai;
+    double *ax;
+    xtx_len na = factor_csc(T, 0, &ap, &ai, &ax);
     for (f = 1; f < T->nf; f++) {
 	int kb = T->fnc[f], lb = T->nrc[f];
-	const double *B = T->cm[f];
-	xtx_len nb = 0;
-	for (xtx_len q = 0; q < (xtx_len) lb * kb; q++) if (B[q] != 0.0) nb++;
+	int *bp, *bi;
+	double *bx;
+	xtx_len nb = factor_csc(T, f, &bp, &bi, &bx);
 	double nn = (double) nb * (double) na;
 	if (nn > (double) INT_MAX || (double) ka * kb > (double) INT_MAX)
 	    xtx_error("the contrasts of a term are too large");
@@ -349,9 +391,9 @@ static void contrast_entries(const sterm *T, int **cp_, int **ci_, double **cx_)
 	for (int jb = 0; jb < kb; jb++)
 	    for (int ja = 0; ja < ka; ja++) {
 		np_[jb * (xtx_len) ka + ja] = (int) w;
-		for (int ib = 0; ib < lb; ib++) {
-		    double bv = B[ib + (xtx_len) lb * jb];
-		    if (bv == 0.0) continue;
+		for (int qb = bp[jb]; qb < bp[jb + 1]; qb++) {
+		    int ib = bi[qb];
+		    double bv = bx[qb];
 		    for (int q = ap[ja]; q < ap[ja + 1]; q++) {
 			ni[w] = (int) (ib * (xtx_len) la + ai[q]);
 			nx[w] = bv * ax[q];

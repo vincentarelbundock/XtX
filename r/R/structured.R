@@ -28,6 +28,29 @@ xtx_struct_ok <- function(d) {
     r[[1L]]
 }
 
+## A contrast of the set-up is a matrix, or an index map (xtx#1qr7): for
+## the contrasts of stats::contr.treatment() and contrasts(x, FALSE), an
+## integer vector of class "xtx_cmap" holding the 0-based column of each
+## level's single 1 (-1 for none), with attributes "ncol", "colnames" and
+## "levels" (src/modelmatrix.c), so that a factor of L levels does not hold
+## an L x (L - 1) matrix. These read either; xtx_contr_rows() and
+## xtx_contr_dense() give rows of the matrix, or all of it.
+xtx_contr_nrow <- function(m) if (inherits(m, "xtx_cmap")) length(m) else nrow(m)
+xtx_contr_ncol <- function(m) if (inherits(m, "xtx_cmap")) attr(m, "ncol") else ncol(m)
+xtx_contr_rows <- function(m, i) {
+    if (!inherits(m, "xtx_cmap")) return(m[i, , drop = FALSE])
+    r <- seq_along(m)
+    names(r) <- attr(m, "levels")
+    r <- r[i]
+    out <- matrix(0, length(r), attr(m, "ncol"), dimnames = list(names(r), attr(m, "colnames")))
+    j <- unclass(m)[r]
+    on <- !is.na(j) & j >= 0L
+    out[cbind(which(on), j[on] + 1L)] <- 1
+    out[is.na(j), ] <- NA
+    out
+}
+xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
+
 ## Term descriptions: off, colmap (0-based), fvar (the variable of each
 ## factor), fcm (their contrast matrices; C_t is their Kronecker product, the
 ## first factor varying fastest), cols (1-based global columns, ns x kc) and
@@ -44,10 +67,10 @@ xtx_struct_info <- function(d) {
     info <- lapply(.Call(C_xtx_struct_info, d$setup, d$vars), function(t) {
         names(t) <- c("off", "colmap", "fvar", "fcm")
         t$cols <- t$off + t$colmap + 1L
-        t$L <- prod(vapply(t$fcm, nrow, 1L))
+        t$L <- prod(vapply(t$fcm, xtx_contr_nrow, 1L))
         t$ns <- nrow(t$cols)
         t$nf <- length(t$fcm)
-        t$kf <- vapply(t$fcm, ncol, 1L)
+        t$kf <- vapply(t$fcm, xtx_contr_ncol, 1L)
         t$modes <- lapply(t$fcm, list)
         t
     })

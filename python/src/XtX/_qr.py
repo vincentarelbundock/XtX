@@ -286,7 +286,7 @@ def _shift_matrix(base: Design, shift: dict):
     for t in P._structure.terms:
         for c in t.components:
             if c.kind == "f" and c.var not in codes:
-                codes[c.var] = rng.integers(1, c.contrast.shape[0] + 1, m).astype(np.int32)
+                codes[c.var] = rng.integers(1, c.nrc + 1, m).astype(np.int32)
             elif c.kind == "n" and c.values.shape[1] == 1 and c.var not in nums:
                 nums[c.var] = rng.standard_normal(m)
 

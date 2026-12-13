@@ -234,8 +234,11 @@ def test_parts_use_the_contrast_of_a_single_factor_without_a_copy(con):
     terms = [t for t in B._structure.terms if t.count]
     for t, part in zip(terms, RC._parts(B)):
         fs = [c for c in t.components if c.kind == "f"]
-        if len(fs) == 1:
-            assert np.shares_memory(part[4], fs[0].contrast)
+        if len(fs) == 1:  # (an index map, xtx#1qr7, or the table)
+            if fs[0].cmap is not None:
+                assert np.shares_memory(part[4][0], fs[0].cmap)
+            else:
+                assert np.shares_memory(part[4], fs[0].contrast)
     B._log.clear()
     np.testing.assert_allclose(B.crossprod(), A.crossprod(), rtol=RTOL)
     assert _compressed(B._log)

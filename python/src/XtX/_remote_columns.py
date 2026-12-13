@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from . import _core
+from . import _formulaic as F
 from ._remote import _quote, _sql_double, _sql_rlog
 
 _counter = itertools.count(1)
@@ -104,13 +105,11 @@ def _parts(D: Any):
             cols.append(None)
             continue
         fac = [c for c in t.components if c.kind == "f"]
-        C = np.ones((1, 1))
-        for c in fac:  # (kron(C2, C1): the first factor varies fastest)
-            C = np.kron(np.asarray(c.contrast, dtype=np.float64), C)
-        if C.shape[1] != t.count:
+        C = F.kron_contrasts(fac)  # (an index map and its columns, or the table)
+        if (C[1] if isinstance(C, tuple) else C.shape[1]) != t.count:
             raise NotImplementedError("a term of this design has columns that remote predictions do not describe.")
-        Ls.append([int(c.contrast.shape[0]) for c in fac])
-        Cs.append(np.asfortranarray(C))
+        Ls.append([int(c.nrc) for c in fac])
+        Cs.append(C)
         cols.append(list(range(t.off + 1, t.off + t.count + 1)))
     return Ls, Cs, cols
 

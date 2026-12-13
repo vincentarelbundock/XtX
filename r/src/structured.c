@@ -130,8 +130,12 @@ void build_sctx(sctx *S, SEXP setup, SEXP vars)
 	    SEXP var_i = VECTOR_ELT(variable, i);
 	    if (nlevs[i] > 0) {
 		SEXP cm = VECTOR_ELT(fik == 1 ? contr1 : contr2, i);
-		xtx_core_term_factor(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
-				     REAL_RO(cm), nrows(cm), ncols(cm));
+		if (xtx_is_cmap(cm))
+		    xtx_core_term_factor_map(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
+					     INTEGER_RO(cm), LENGTH(cm), xtx_cm_ncol(cm));
+		else
+		    xtx_core_term_factor(T, i, fik, INTEGER_RO(var_i), isLogical(var_i),
+					 REAL_RO(cm), nrows(cm), ncols(cm));
 	    } else {
 		xtx_core_term_numeric(T, i, REAL_RO(var_i), ncols(var_i));
 	    }
@@ -252,11 +256,18 @@ SEXP xtx_kron_mode(SEXP X_, SEXP A_, SEXP B_)
 /* Compact prediction map, using a zero weight for empty contrast rows. */
 SEXP xtx_contrast_selection(SEXP cm)
 {
-    int l = nrows(cm);
+    int l = xtx_cm_nrow(cm);
     SEXP map = PROTECT(allocVector(VECSXP, 2));
     int *col = INTEGER(SET_VECTOR_ELT(map, 0, allocVector(INTSXP, l)));
     double *val = REAL(SET_VECTOR_ELT(map, 1, allocVector(REALSXP, l)));
-    int ok = xtx_core_selection(REAL_RO(cm), l, ncols(cm), col, val);
+    int ok = 1;
+    if (xtx_is_cmap(cm)) {
+	/* an index map is a selection of ones */
+	for (int a = 0; a < l; a++) {
+	    col[a] = INTEGER(cm)[a] >= 0 ? INTEGER(cm)[a] : -1;
+	    val[a] = INTEGER(cm)[a] >= 0 ? 1.0 : 0.0;
+	}
+    } else ok = xtx_core_selection(REAL_RO(cm), l, ncols(cm), col, val);
     UNPROTECT(1);
     return ok ? map : R_NilValue;
 }

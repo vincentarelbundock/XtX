@@ -78,6 +78,8 @@ static const xtx_crows *crows_lookup(void *a, int var, int sel)
 {
     crows_arg *A = (crows_arg *) a;
     R_xlen_t slot = (sel == 1 ? 0 : A->nVar) + (R_xlen_t) var;
+    /* (an index map: the core's rows of it take O(levels)) */
+    if (xtx_is_cmap(VECTOR_ELT(sel == 1 ? A->contr1 : A->contr2, var))) return NULL;
     SEXP rows = VECTOR_ELT(A->cache, slot);
     if (isNull(rows))
 	rows = SET_VECTOR_ELT(A->cache, slot,

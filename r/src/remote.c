@@ -55,7 +55,12 @@ static void build_rdesign(xtx_rdesign *D, SEXP desc, int p, int nvar, SEXP cap_)
 		if (var[c] < 0 || var[c] >= nvar) error("internal error: a term has a variable the design does not have");
 		if (kind[c] == 0) {
 		    SEXP m = isNull(cm) ? R_NilValue : VECTOR_ELT(cm, c);
-		    xtx_core_term_factor(T, var[c], 1, NULL, 0, isNull(m) ? NULL : REAL_RO(m), size[c], fnc[c]);
+		    if (xtx_is_cmap(m)) {
+			if (LENGTH(m) != size[c] || xtx_cm_ncol(m) != fnc[c])
+			    error("internal error: a contrast map does not match its factor");
+			xtx_core_term_factor_map(T, var[c], 1, NULL, 0, INTEGER_RO(m), size[c], fnc[c]);
+		    } else
+			xtx_core_term_factor(T, var[c], 1, NULL, 0, isNull(m) ? NULL : REAL_RO(m), size[c], fnc[c]);
 		} else {
 		    xtx_core_term_numeric(T, var[c], NULL, size[c]);
 		}
@@ -259,7 +264,7 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
 	    if (!mv[m]) error("internal error: the cells have no column %s", CHAR(STRING_ELT(M, m)));
 	}
 	q[t].ncol = LENGTH(col); q[t].col = cc; q[t].nS = nS; q[t].code = code; q[t].strides = REAL(st);
-	q[t].nM = nM; q[t].M = mv; q[t].L = nrows(C); q[t].C = REAL(C);
+	q[t].nM = nM; q[t].M = mv; q[t].L = nrows(C); q[t].C = REAL(C); q[t].map = NULL;
     }
     SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
     xtx_core_cell_design(G, p, np, q, NA_REAL, REAL(out));

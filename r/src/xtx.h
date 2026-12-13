@@ -29,6 +29,11 @@ enum {
 };
 
 SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho);
+/* A contrast of the set-up as an index map (class "xtx_cmap"), and the
+   dimensions of a contrast, a matrix or a map. */
+int xtx_is_cmap(SEXP m);
+int xtx_cm_nrow(SEXP m);
+int xtx_cm_ncol(SEXP m);
 SEXP xtx_vars(SEXP setup, SEXP vars);
 SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads);
 SEXP xtx_fill_columns(SEXP, SEXP, SEXP);

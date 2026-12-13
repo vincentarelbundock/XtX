@@ -332,12 +332,13 @@ class RemoteDesign(_RemoteRows):
             for c in t.components:
                 if c.kind == "f":
                     kind.append(0)
-                    size.append(c.contrast.shape[0])
-                    fnc.append(c.contrast.shape[1])
-                    cms.append(np.asfortranarray(c.contrast, dtype=np.float64))
+                    size.append(c.nrc)
+                    fnc.append(len(c.names))
+                    cms.append(c.core_contrast() if c.cmap is not None
+                               else np.asfortranarray(c.contrast, dtype=np.float64))
                     Sv.append(self._ids[c.var])
                     strides.append(stride)
-                    stride *= c.contrast.shape[0]
+                    stride *= c.nrc
                 else:
                     kind.append(1)
                     size.append(1)

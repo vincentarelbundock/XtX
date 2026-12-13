@@ -1174,7 +1174,9 @@ xtx_design_bound_compute <- function(d) {
         v <- if (!is.null(nm) && nm[i] %in% names(d$vars)) d$vars[[nm[i]]] else d$vars[[i]]
         if (is.factor(v) || s$nlevs[i] > 0L) {
             if (anyNA(v)) return(NULL)
-            cm <- c(unlist(s$contr1[[i]]), unlist(s$contr2[[i]]), 1)
+            ## (an index map's entries are 0 and 1)
+            ent <- function(m) if (inherits(m, "xtx_cmap")) 1 else unlist(m)
+            cm <- c(ent(s$contr1[[i]]), ent(s$contr2[[i]]), 1)
             if (!is.numeric(cm) || !xtx_all_finite(cm)) return(NULL)
             bounds[i] <- max(abs(cm))
         } else if (is.numeric(v) || is.logical(v)) {
