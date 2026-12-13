@@ -4,7 +4,7 @@
 \name{XtX-package}
 \alias{XtX}
 \alias{XtX-package}
-\title{XtX: Exact and Fast Model Matrices}
+\title{XtX: Fast and Memory-Efficient Algebra on Model Matrices}
 \description{
 Builds model matrices that are identical, bit for bit, to those of
 \code{\link[stats:model.matrix]{stats::model.matrix()}}, faster, and offers algebra on the design

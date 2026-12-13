@@ -58,7 +58,7 @@ design_subset <- function(x, keep = NULL, cols = list()) {
 #'   (strings) and `sql`, a list named as `cols`: the SQL expressions of
 #'   each column, a character vector.
 #' @examples
-#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
 #'     DBI::dbWriteTable(con, "d", data.frame(y = rnorm(10), x = rnorm(10), id = rep(1:5, 2)))
 #'     D <- design_matrix(~ x, con, table = "d")
@@ -106,7 +106,7 @@ design_relation <- function(x, cols) {
 #' D <- design_matrix(y ~ x + f, d)
 #' identical(design_columns(D, 2:3), as.matrix(D)[, 2:3])
 #'
-#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
 #'     DBI::dbWriteTable(con, "d", d)
 #'     Dr <- design_matrix(y ~ x + f, con, table = "d")

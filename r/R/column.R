@@ -173,7 +173,7 @@
 #' r <- design_column(D, "y") - D %*% b
 #' head(as.vector(r))
 #'
-#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
 #'     d$id <- seq_len(nrow(d))
 #'     DBI::dbWriteTable(con, "d", d)

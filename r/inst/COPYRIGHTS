@@ -1,0 +1,18 @@
+XtX is Copyright (C) 2026 Vincent Arel-Bundock, GPL (>= 2), except for
+the parts listed below.
+
+src/modelmatrix.c: xtx_setup() and xtx_fill() are a port of modelmatrix()
+from R's src/library/stats/src/model.c, GPL (>= 2):
+
+    Copyright (C) 1997--2025  The R Core Team
+    Copyright (C) 1995, 1996  Robert Gentleman and Ross Ihaka
+
+R/prep.R and R/frame.R: build modified copies of model.matrix.default(),
+model.frame.default() and parts of [.data.frame from the installed version
+of R (The R Core Team, GPL (>= 2)) when the package loads; no copy of that
+code is shipped.
+
+configure: the OpenMP detection is adapted from the configure scripts of
+'RcppArmadillo' (Copyright (C) Dirk Eddelbuettel, GPL (>= 2)) and
+'data.table' (Copyright (C) the data.table authors), rewritten in POSIX sh
+for a C test program.

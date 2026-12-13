@@ -89,7 +89,7 @@ design_statistic(1, "sum", by = g)[, 1]      # rows per firm
 z <- with(D, ifelse(y > 1, NA, y))
 design_statistic(list(n = !is.na(z), total = with(D, ifelse(is.na(z), 0, z))))
 
-if (requireNamespace("duckdb", quietly = TRUE)) {
+if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb())
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(y ~ x, con, table = "d")

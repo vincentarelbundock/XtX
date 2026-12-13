@@ -1,2 +1,4 @@
 #!/bin/sh
 rm -f src/Makevars config.log
+# R CMD build cleans src/ but not its subfolders: the objects of the C core
+rm -f src/*.o src/*.so src/*.dll src/core/*.o

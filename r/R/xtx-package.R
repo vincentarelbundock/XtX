@@ -37,7 +37,7 @@
 ## design_statistic(), augmented_gram(), design_finite() and
 ## quadratic_diagonal() are exported.
 
-#' XtX: Exact and Fast Model Matrices
+#' XtX: Fast and Memory-Efficient Algebra on Model Matrices
 #'
 #' Builds model matrices that are identical, bit for bit, to those of
 #' [stats::model.matrix()], faster, and offers algebra on the design

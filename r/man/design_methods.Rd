@@ -789,7 +789,7 @@ D <- design_matrix(y ~ x + I(x^2) + poly(x, 2), d)
 D1 <- within(D, x <- 1)
 all.equal(as.matrix(D1), as.matrix(design_matrix(D, transform(d, x = 1))))
 
-if (requireNamespace("duckdb", quietly = TRUE)) {
+if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb())
     d$id <- seq_len(nrow(d))
     DBI::dbWriteTable(con, "d", d)

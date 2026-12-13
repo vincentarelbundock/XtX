@@ -1,21 +1,24 @@
 Package: XtX
 Type: Package
-Title: Exact and Fast Model Matrices
+Title: Fast and Memory-Efficient Algebra on Model Matrices
 Version: 0.0.1
-Date: 2026-11-25
 Authors@R: c(
     person("Vincent", "Arel-Bundock", role = c("aut", "cre"),
            email = "vincent.arel-bundock@umontreal.ca",
            comment = c(ORCID = "0000-0003-2042-7063")),
     person("R Core Team", role = c("ctb", "cph"),
            comment = "Port of modelmatrix() from R's stats package"))
-Description: Builds model matrices that are identical, bit for bit, to those
-    returned by 'stats::model.matrix()', with a multi-threaded fill, reusable
-    plans for repeated calls on new data, and products with the design or
-    with Jacobians (X beta, X'w, X'X, diag(J V J')) and least squares QR
-    decompositions computed from factor codes and numeric variables without
-    forming the dense matrix.
+Description: Perform linear algebra on model matrices without materializing
+    them in memory (e.g., products, cross-products, column sums, QR
+    decompositions). Designs are stored as plans and computations are run
+    directly on factor codes and numeric variables, which saves time and
+    memory. A full matrix built on request is identical, bit for bit, to
+    the output of model.matrix(); algebraic operations agree, up to
+    rounding, with the same operations on that matrix. The data used in
+    the design can come from a data frame, a 'DuckDB' database or
+    'Parquet' files.
 License: GPL (>= 2)
+Copyright: See the file inst/COPYRIGHTS.
 URL: https://github.com/vincentarelbundock/XtX
 BugReports: https://github.com/vincentarelbundock/XtX/issues
 Depends: R (>= 4.4.0)

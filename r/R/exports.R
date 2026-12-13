@@ -130,7 +130,7 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #' # residual sum of squares of the fit on every row
 #' sum(p$w * fit$residuals^2) + p$within
 #'
-#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
 #'     DBI::dbWriteTable(con, "d", d)
 #'     R <- design_matrix(y ~ f + x, con, table = "d")

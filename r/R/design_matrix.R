@@ -202,7 +202,7 @@
 #' M %*% c(1, 2, 3, 4)
 #'
 #' # a remote design: the rows stay in DuckDB
-#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
 #'     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
 #'     DBI::dbWriteTable(con, "d", d)

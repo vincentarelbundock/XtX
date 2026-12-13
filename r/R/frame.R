@@ -137,7 +137,7 @@
 #' d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))
 #' identical(design_frame(y ~ x * f, d), model.frame(y ~ x * f, d))
 #'
-#' if (requireNamespace("duckdb", quietly = TRUE)) {
+#' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
 #'     d$w <- runif(10)
 #'     d$id <- rep(1:5, 2)
@@ -441,6 +441,9 @@ xtx_frame_na_body <- function(class) {
 ## `[.data.frame`: the statements that make `x[i, , drop = FALSE]` what
 ## xtx_wrap_na() takes it to be (attributes copied, row.names and class set
 ## last, columns subset one by one, row names subset).
+## These are patterns, never evaluated: xtx_make_frame() checks that each
+## occurs once in the body of base's `[.data.frame` (the .Internal() below
+## is base's own code, which XtX does not call).
 xtx_frame_subset_stmts <- list(
     quote(x <- .Internal(copyDFattr(xx, x))),
     quote(oldClass(x) <- attr(x, "row.names") <- NULL),
