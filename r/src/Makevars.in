@@ -5,8 +5,10 @@ CORE_OBJECTS = core/structured.o core/gsum.o core/contract.o core/rows.o core/gr
 OBJECTS = fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o sqlglue.o structured.o $(CORE_OBJECTS)
 
 PKG_CPPFLAGS = -Icore
-# The OpenMP flags below are filled in by ../configure
-PKG_CFLAGS = @OPENMP_CFLAGS@
+# The OpenMP flags below, and -ffp-contract=off (no fused multiply-add:
+# results bit for bit those of R) where the compiler has it, are filled in
+# by ../configure
+PKG_CFLAGS = @OPENMP_CFLAGS@ @FP_CFLAGS@
 PKG_LIBS = @OPENMP_LIBS@ $(BLAS_LIBS) $(FLIBS)
 
 # Every object depends on the headers (the core's term structure is shared):

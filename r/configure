@@ -90,6 +90,19 @@ else
   fi
 fi
 
+# No contraction of a * b + c into a fused multiply-add: the kernels
+# promise R's own results bit for bit (rowsum(), crossprod(), %*%), which
+# a compiler that targets FMA (x86-64-v3, arm64) would otherwise break.
+fp_cflags=""
+printf "checking whether the C compiler accepts -ffp-contract=off... "
+rm -f test-omp.o test-omp.so test-omp.dylib test-omp.dll
+if PKG_CFLAGS="-ffp-contract=off" "${R_HOME}/bin/R" CMD SHLIB test-omp.c >> "${owd}/config.log" 2>&1; then
+  echo "yes"
+  fp_cflags="-ffp-contract=off"
+else
+  echo "no"
+fi
+
 cd "${owd}" || exit 1
 rm -rf "${tmp}"
 
@@ -105,4 +118,5 @@ fi
 
 sed -e "s|@OPENMP_CFLAGS@|${openmp_cflags}|" \
     -e "s|@OPENMP_LIBS@|${openmp_libs}|" \
+    -e "s|@FP_CFLAGS@|${fp_cflags}|" \
     src/Makevars.in > src/Makevars || exit 1
