@@ -10,6 +10,13 @@
 \alias{coerce,xtx_remote,dgCMatrix-method}
 \alias{with.xtx_remote}
 \alias{within.xtx_matrix}
+\alias{colSums,xtx_sub-method}
+\alias{colMeans,xtx_sub-method}
+\alias{rowSums,xtx_sub-method}
+\alias{rowMeans,xtx_sub-method}
+\alias{coerce,xtx_sub,CsparseMatrix-method}
+\alias{coerce,xtx_sub,dgCMatrix-method}
+\alias{crossprod,sparseMatrix,xtx_sub-method}
 \alias{Ops.xtx_matrix}
 \alias{colSums,xtx_matrix-method}
 \alias{colMeans,xtx_matrix-method}

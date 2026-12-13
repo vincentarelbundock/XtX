@@ -84,7 +84,21 @@ def blas_bounds(r, y, w):
         "colsums": (X.sum(axis=0), n),
         "xb": (X @ b, p),
         "quad": (np.sum((X @ V) * X, axis=1), p * p),
-    }
+    } | ({} if X87 else moment_bounds(y, w))
+
+
+# The core sums the response moments in long double (as R's sum() does): the
+# fixtures were written with x87's 64-bit significand, and where long double
+# is another type (double on arm64 macOS and MSVC, binary128 on Linux arm64)
+# yty and tss are held to the bound of a sum, M from |z| and |z| + |zbar|.
+X87 = np.finfo(np.longdouble).nmant == 63
+
+
+def moment_bounds(y, w):
+    n, ay, aw = len(y), np.abs(y), np.abs(w)
+    yb, ybw = abs(np.mean(y)), abs(np.average(y, weights=w))
+    return {"mo_yty": (np.sum(ay * ay), n), "w_mo_yty": (np.sum(aw * ay * ay), n),
+            "mo_tss": (np.sum((ay + yb) ** 2), n), "w_mo_tss": (np.sum(aw * (ay + ybw) ** 2), n)}
 
 
 def bits(a):

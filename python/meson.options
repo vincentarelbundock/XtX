@@ -1,0 +1,3 @@
+# -Csetup-args=-Dopenmp=disabled builds the extension without OpenMP (one
+# thread); auto (default) uses OpenMP when the compiler has it.
+option('openmp', type: 'feature', value: 'auto', description: 'Build the C kernels with OpenMP')

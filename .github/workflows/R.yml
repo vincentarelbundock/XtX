@@ -1,0 +1,123 @@
+# The R package, built into a tarball and checked or installed from it.
+#
+# check: R CMD check of the built tarball (default test tier) on Linux,
+#   macOS and Windows.
+# linux: on Ubuntu, R CMD INSTALL of the tarball, then tinytest, under the
+#   reference BLAS and OpenBLAS (the golden fixtures hold the BLAS
+#   quantities to the bound of r/inst/golden/README.md), the full tier
+#   (XTX_TESTS=full) and a build without OpenMP (XTX_OPENMP=no).
+name: R
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  R_KEEP_PKG_SOURCE: yes
+
+jobs:
+  check:
+    name: check (${{ matrix.os }}, R ${{ matrix.r }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, r: release }
+          - { os: ubuntu-latest, r: devel }
+          - { os: ubuntu-latest, r: oldrel-1 }
+          - { os: macos-latest, r: release }
+          - { os: windows-latest, r: release }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          working-directory: r
+          extra-packages: any::rcmdcheck
+          needs: check
+      # rcmdcheck builds the tarball, then checks it (installing from it).
+      - uses: r-lib/actions/check-r-package@v2
+        with:
+          working-directory: r
+          args: 'c("--no-manual")'
+          upload-snapshots: false
+
+  linux:
+    name: linux (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: reference BLAS, blas: reference, tests: default, openmp: "yes" }
+          - { name: OpenBLAS, blas: openblas, tests: default, openmp: "yes" }
+          - { name: full tier, blas: openblas, tests: full, openmp: "yes" }
+          - { name: no OpenMP, blas: reference, tests: default, openmp: "no" }
+    env:
+      XTX_TESTS: ${{ matrix.tests }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          working-directory: r
+      - name: Select the BLAS (update-alternatives)
+        run: |
+          arch=x86_64-linux-gnu
+          if [ "${{ matrix.blas }}" = openblas ]; then
+            sudo apt-get install -y libopenblas0-pthread
+            dir=/usr/lib/$arch/openblas-pthread
+            sudo update-alternatives --set libblas.so.3-$arch $dir/libblas.so.3
+            sudo update-alternatives --set liblapack.so.3-$arch $dir/liblapack.so.3
+          else
+            sudo apt-get install -y libblas3 liblapack3
+            sudo update-alternatives --set libblas.so.3-$arch /usr/lib/$arch/blas/libblas.so.3
+            sudo update-alternatives --set liblapack.so.3-$arch /usr/lib/$arch/lapack/liblapack.so.3
+          fi
+      - name: Check that R loads the BLAS of this cell
+        shell: Rscript {0}
+        run: |
+          blas <- extSoftVersion()[["BLAS"]]
+          cat("BLAS:", blas, "\nLAPACK:", La_library(), "\n")
+          if (grepl("openblas", blas, ignore.case = TRUE) != ("${{ matrix.blas }}" == "openblas"))
+            stop("R does not use the ${{ matrix.blas }} BLAS")
+      - name: Build the tarball
+        run: |
+          # the compiler's default target (FMA or not: the kernels are built
+          # with -ffp-contract=off where the compiler has it)
+          gcc -Q --help=target | grep -E -- '-march=|-mfma ' || true
+          R CMD build --no-manual r
+      - name: Install from the tarball
+        env:
+          XTX_OPENMP: ${{ matrix.openmp }}
+        run: |
+          R CMD INSTALL XtX_*.tar.gz 2>&1 | tee install.log
+          so=$(Rscript -e 'cat(system.file("libs", "XtX.so", package = "XtX"))')
+          ldd "$so"
+          if [ "${{ matrix.openmp }}" = no ]; then
+            grep -q "XTX_OPENMP=no" install.log
+            if ldd "$so" | grep -q gomp; then echo "linked to libgomp"; exit 1; fi
+          else
+            ldd "$so" | grep -q gomp
+          fi
+      - name: tinytest (${{ matrix.tests }} tier)
+        shell: Rscript {0}
+        run: |
+          r <- tinytest::test_package("XtX", ncpu = 2L)
+          print(summary(r))
+          if (!isTRUE(all(as.data.frame(r)$result))) quit(status = 1)

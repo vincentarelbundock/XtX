@@ -14,7 +14,11 @@ libraries, and one OpenBLAS picks its kernel, hence its summation order, by
 CPU (`OPENBLAS_CORETYPE`), so those quantities can differ in the last bits.
 
 - Bit for bit: `X`, `gsum`, `mo_yty`, `mo_tss`, `w_mo_yty`, `w_mo_tss`: the
-  core's own arithmetic, the same in both bindings on every platform.
+  core's own arithmetic, the same in both bindings on every platform. The
+  moments (`*yty`, `*tss`) are summed in `long double`, as R's `sum()`
+  does; the fixtures have x87's 64-bit significand, and where `long double`
+  is another type (arm64 macOS, MSVC, Linux arm64) the tests hold them to
+  the bound below, with `M` from `|z|` and `|z| + |zbar|`.
 - Within an error bound: `xtx`, the weighted crossprod (`w_mo_xtx`), `xty`,
   `xb`, `quad`, `colsums`, `mo_xtx`, `mo_xty`, `w_mo_xtx`, `w_mo_xty`. The
   Gram matrices and `quad` (`dtrmm` and small `dgemm`/`dgemv` on the tables)
