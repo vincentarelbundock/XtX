@@ -440,3 +440,21 @@ def test_refine_overflow_keeps_finite(dense):
     X = np.c_[np.ones(3), d.x]
     np.testing.assert_allclose(B[:, 1], np.linalg.lstsq(X, Y[:, 1], rcond=None)[0], rtol=1e-8)
     np.testing.assert_allclose(q.coef(d.y.to_numpy()), [1.4e308 / 3, 0.0], rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("x,y", [(1e100, 1e220), (1e-100, 1e-230), (1e200, 1e300), (1e-200, 1e-300)])
+def test_response_range(x, y):
+    q = XtX.qr(np.full((4, 1), x))
+    Y = np.tile([y, 1., 0.], (4, 1))
+    np.testing.assert_allclose(q.coef(Y), Y[:1] / x, atol=0)
+    np.testing.assert_allclose(q.fitted(Y), Y, atol=0)
+    np.testing.assert_allclose(q.qty(Y), Y[:1] * 2, atol=0)
+    np.testing.assert_allclose(q.qy(Y[:1]), Y / 2, atol=0)
+    assert np.max(np.abs(q.resid(Y[:, 0]) / y)) < 1e-12
+
+
+def test_mixed_response_range():
+    y = np.array([1e220, 1e-230, 0., 7.])
+    q = XtX.qr(np.eye(4))
+    for op in (q.coef, q.fitted, q.qty, q.qy):
+        np.testing.assert_array_equal(op(y), y)

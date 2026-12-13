@@ -247,3 +247,22 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_error(base::qr.coef(qrb, db$y), "remote")
     DBI::dbDisconnect(con)
 }
+
+## X'Y can overflow or underflow when the result fits.
+for (x in c(1e100, 1e-100)) {
+    y <- if (x > 1) 1e220 else 1e-230
+    q <- qr(design_matrix(~ 0 + x, data.frame(x = rep(x, 4))))
+    Y <- cbind(a = rep(y, 4), b = 1, c = 0)
+    expect_equal(as.numeric(qr.coef(q, Y)) / c(y / x, 1 / x, 1), c(1, 1, 0))
+    expect_equal(qr.fitted(q, Y)[, 1] / y, rep(1, 4))
+    expect_equal(as.numeric(qr.qty(q, Y)) / c(y, 1, 1), c(2, 2, 0))
+    expect_equal(qr.qy(q, Y[1, , drop = FALSE])[, 1] / y, rep(.5, 4))
+    expect_true(max(abs(qr.resid(q, Y[, 1]) / y)) < 1e-12)
+}
+y <- c(1e220, 1e-230, 0, 7)
+q <- qr(design_matrix(~ 0 + f, data.frame(f = factor(1:4))))
+for (op in list(qr.coef, qr.fitted, qr.qty, qr.qy))
+    expect_identical(as.numeric(op(q, y)), y)
+## The dense fallback solves with X directly, so keep the original scale.
+q <- qr(design_matrix(~ 0 + x, data.frame(x = rep(1e-250, 4))))
+expect_equal(as.numeric(qr.coef(q, rep(1e-125, 4))) / 1e125, 1)
