@@ -22,6 +22,7 @@
 ##
 ## On a failure the message gives the seed, the representation, the operation
 ## and the case reduced to a few rows.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

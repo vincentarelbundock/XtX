@@ -1,5 +1,6 @@
 # The C kernels of the fixed-effect fits (src/fe.c) against the R code
 # they replace.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 ns <- asNamespace("XtX")

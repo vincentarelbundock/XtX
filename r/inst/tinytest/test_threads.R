@@ -3,6 +3,7 @@
 # whose sums are added in a fixed order. Results are identical for a given
 # number of threads; with one thread they are those of the single-threaded
 # kernels; with different numbers of threads they agree up to rounding.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

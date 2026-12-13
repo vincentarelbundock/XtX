@@ -1,5 +1,6 @@
 ## The primitive layer of the fitting core (R/primitives.R): in-memory
 ## methods against base R, and the remote methods against them.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 xtx_p_mult <- XtX:::xtx_p_mult

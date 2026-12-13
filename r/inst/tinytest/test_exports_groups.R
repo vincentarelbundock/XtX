@@ -4,6 +4,7 @@
 ## errors, and a one-way fixed-effect slope (within transformation through
 ## design_statistic()/group_lookup()) that reproduces lm() with factor dummies on
 ## both backends. Only exported functions.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

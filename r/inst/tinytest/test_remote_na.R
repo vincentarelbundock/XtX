@@ -3,6 +3,7 @@
 ## gives, in DuckDB, exactly what it gives in memory (NA where R gives NA,
 ## NaN where R gives NaN). In DuckDB NaN = NaN and NaN > 0 are true, NULL is
 ## NA, and is.na() on a remote column used to be per list element.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

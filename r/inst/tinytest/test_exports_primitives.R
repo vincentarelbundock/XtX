@@ -4,6 +4,7 @@
 ## col_const(), cbind() and rowSums() of columns, col_compute(table =
 ## FALSE), design_statistic() of a list of columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

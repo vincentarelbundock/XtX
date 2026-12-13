@@ -1,6 +1,7 @@
 ## Gram blocks without the full Gram (xtx#3d4a), cross-Grams of two designs
 ## on the same rows, and Gram matrices per group in one pass (xtx#qxxc),
 ## against dense references.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

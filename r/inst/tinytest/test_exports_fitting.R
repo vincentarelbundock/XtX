@@ -6,6 +6,7 @@
 ## the unexported design_group_sums() (bare codes and groupings), and the
 ## remote path of design_frame() with
 ## design_resolve(response =). In memory and on DuckDB, against base R.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

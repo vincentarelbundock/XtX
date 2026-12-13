@@ -6,6 +6,7 @@
 ## factors of the design: what is fetched is bounded by the cells of the
 ## terms involved. record_queries() (helpers.R) records every statement and
 ## the size of what it returns.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

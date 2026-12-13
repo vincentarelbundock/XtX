@@ -4,6 +4,7 @@
 ## of design_group_sums() for design_statistic(, by =)). Results agree with the
 ## dense computation and with the row kernels up to rounding, and a row's
 ## result does not depend on the other rows.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 set.seed(11)
 n <- 3000

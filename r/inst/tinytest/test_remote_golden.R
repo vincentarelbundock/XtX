@@ -5,6 +5,7 @@
 ## Also: the neutral description of a design (xtx_remote_describe()) holds
 ## everything the generators read: a design rebuilt from it alone sends the
 ## same statements and gives the same products.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

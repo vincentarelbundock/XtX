@@ -27,8 +27,11 @@ make py-test      # pytest python/tests
 
 make test         # install the R package, run tinytest (the fast tier)
 XTX_TESTS=full make test   # the full tier (Parquet, parity loops, slow regressions)
-R CMD check r
+R_NOT_CRAN=true R CMD check r    # with the fast tier
+env -u R_NOT_CRAN -u NOT_CRAN -u XTX_TESTS R CMD check r   # as CRAN: only r/inst/tinytest/test_cran.R, on one thread
 ```
+
+On CRAN only `r/inst/tinytest/test_cran.R` runs: every exported function once, in memory, on one thread. Every other test file starts with `if (!at_home()) exit_file("at home only: not run on CRAN")`, and a new test file must start with it too. `r/tests/tinytest.R` runs the files at home when `R_NOT_CRAN` (or `NOT_CRAN`) is `true` or `XTX_TESTS` is set. tinytest's `run_test_dir()` and `run_test_file()` are at home by default; `test_package()` is not: call `tinytest::test_package("XtX", at_home = TRUE)`, as `make test` does.
 
 The R and Python suites share golden fixtures, `r/inst/golden`: data and expected results that both packages recompute at one thread and compare bit for bit, except the quantities that go through BLAS, which are held to a documented error bound (`r/inst/tinytest/test_golden.R`, `python/tests/test_golden.py`). Regenerate them only when the cases change, or on purpose when R's results change, with `Rscript inst/golden/make.R` from `r/` (XtX installed), then run both suites. The diff of `results.txt` is the review. See `r/inst/golden/README.md`.
 
@@ -39,7 +42,7 @@ Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact S
 GitHub Actions (`.github/workflows`) runs on every push and pull request:
 
 - `sync.yml`: `make sync-check`.
-- `R.yml`: `R CMD check` of the built tarball (default tier) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`).
+- `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`).
 - `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2, not on Python 3.10, where the remote tests skip); on Linux, the oldest supported formulaic (pinned exactly), the latest without the optional backends (their tests skip), and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`).
 - `sanitizers.yml`: both packages built with ASan and UBSan, default tier (allowed to fail for now).
 

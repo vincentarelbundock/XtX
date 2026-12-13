@@ -2,6 +2,7 @@
 ## products of a remote design returning columns, as.vector(), as.matrix(),
 ## col_compute(), as.data.frame(), print/format and x[, j]. The same chain of public calls
 ## gives the same values in memory and on DuckDB. Only exported functions.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 
@@ -268,7 +269,7 @@ expect_equal(nrow(Dl), sum(i))
 test_con_done(con)
 
 ## ---- lifetime: valid while the connection is open ----
-con2 <- DBI::dbConnect(duckdb::duckdb())
+con2 <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 DBI::dbWriteTable(con2, "d", d)
 col <- design_matrix(fo, con2, table = "d") %*% b
 expect_equal(length(as.vector(col)), n)

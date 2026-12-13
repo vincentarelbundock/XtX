@@ -2,6 +2,7 @@
 ## missing values and the compressed path's statements come from the generator (core/sql.c), and
 ## the compressed assembly (the design of the cells, their weighted column sums by group) from
 ## core/assemble.c, exactly as R's colSums() and rowsum() add.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

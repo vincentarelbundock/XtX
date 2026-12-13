@@ -1,6 +1,7 @@
 # The grouping kernels (core groups.c, through the wrappers of src/fe.c)
 # give the bits of the plain R sums: one thread adds each group's rows in
 # row order, as rowsum() does.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 ns <- asNamespace("XtX")
 set.seed(7)

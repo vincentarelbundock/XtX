@@ -6,6 +6,7 @@
 # transformations, with and without weights and an intercept, against
 # the dense model matrix, the row kernel (xtx.structured = FALSE) and
 # several threads.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

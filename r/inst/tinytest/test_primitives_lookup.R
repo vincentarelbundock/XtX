@@ -1,5 +1,6 @@
 ## Lookup columns (R/primitives_lookup.R): xtx_c_lookup(), xtx_c_cbind() and
 ## xtx_c_const(), in memory against base R, and remotely against memory.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 xtx_c_lookup <- XtX:::xtx_c_lookup

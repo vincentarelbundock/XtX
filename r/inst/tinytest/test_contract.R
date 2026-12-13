@@ -1,6 +1,7 @@
 ## The contraction of the core's moments with the contrasts into finished
 ## products (src/contract.c): X'Y, X B, diag(X V X') and the grouped sums,
 ## against the dense matrix, for several contrasts, weights and K > 1.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 set.seed(21)
 n <- 2500

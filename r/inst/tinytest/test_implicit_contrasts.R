@@ -3,6 +3,7 @@
 ## stats::contr.treatment() or contrasts(x, FALSE), and every product is the
 ## same, bit for bit, as with the dense matrices
 ## (options(xtx.implicit_contrasts = FALSE)).
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 
@@ -109,7 +110,7 @@ expect_identical(as.matrix(D), {M <- stats::model.matrix(y ~ f, d); attr(M, "con
 
 ## remote designs (DuckDB, one thread: sums in a fixed order)
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     DBI::dbExecute(con, "SET threads = 1")
     dd <- d
     dd$o <- NULL

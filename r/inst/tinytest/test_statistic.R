@@ -2,6 +2,7 @@
 ## memory and on DuckDB. Ungrouped (a vector, one value per column) and
 ## grouped (a G x k matrix, or a list of them), with weights, against plain R
 ## on the dense matrix: colSums(), colMeans() and rowsum().
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

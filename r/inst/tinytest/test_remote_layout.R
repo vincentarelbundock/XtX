@@ -4,6 +4,7 @@
 ## It must reproduce, entry for entry, the layout read off a design built on
 ## a grid of levels (xtx_sql_layout_grid(), the former and now fallback
 ## extractor), and the design must be that of model.matrix().
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

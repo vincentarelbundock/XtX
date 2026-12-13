@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 
@@ -238,7 +239,7 @@ f_rds <- tempfile()
 saveRDS(qr(Db), f_rds)
 expect_equal(base::qr.coef(readRDS(f_rds), db$y), coef(fb))
 if (requireNamespace("duckdb", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     DBI::dbWriteTable(con, "db", db)
     Rb <- design_matrix(y ~ x * f + z, con, table = "db")
     qrb <- qr(Rb)

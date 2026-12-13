@@ -2,6 +2,7 @@
 ## as the driver does it, the byte order of products, the plan of a scan, and
 ## the generator's own requests (xtx_sql_request(): what Python calls)
 ## against the statements of the golden corpus.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

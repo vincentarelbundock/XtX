@@ -4,6 +4,7 @@
 ## the generator wrote it (kept here as sprintf() templates), so that every
 ## host sends the same bytes; the statements also run, and the request of a
 ## na.pass design gives the statements the engine sends.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

@@ -3,6 +3,7 @@
 ## the per-column flags (logical-valued, type). Per-row values are compared
 ## after matching on a key read in the same query (`id`); the data has
 ## repeated predictor values, and one fixture has no unique key at all.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
@@ -200,7 +201,7 @@ expect_error(crossprod(Ds, pp), "different remote designs")
 expect_error(design_statistic(Ds %*% b1, "sum", by = g), "another remote design")
 D2 <- design_matrix(y ~ x * f, con, table = "d")          # same data and formula
 expect_error(pp + D2 %*% b1, "different remote designs")
-con2 <- DBI::dbConnect(duckdb::duckdb())
+con2 <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 DBI::dbWriteTable(con2, "d", d)
 D3 <- design_matrix(y ~ x * f, con2, table = "d")
 expect_error(pp + D3 %*% b1, "different remote designs")

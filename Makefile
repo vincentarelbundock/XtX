@@ -23,7 +23,7 @@ install: sync ## Install the R package
 	R CMD INSTALL r
 
 test: install ## Run the R tests (tinytest)
-	cd r && Rscript -e 'tinytest::test_package("XtX")'
+	cd r && Rscript -e 'tinytest::test_package("XtX", at_home = TRUE)'
 
 # The Python package, in a virtual environment of its own (python/.venv,
 # made with uv): editable, so that python/src is what runs. The site's

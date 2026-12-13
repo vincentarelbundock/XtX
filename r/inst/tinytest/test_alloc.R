@@ -1,5 +1,6 @@
 ## The fused in-memory kernels (src/fused.c) give exactly what the R
 ## expressions they replace give. (Those of the fits: xtx.fit, test_kernels.R.)
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 ns <- asNamespace("XtX")

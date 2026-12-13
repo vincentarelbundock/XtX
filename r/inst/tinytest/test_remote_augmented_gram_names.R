@@ -1,6 +1,7 @@
 ## augmented_gram() of a remote design takes names of columns and DBI::SQL() expressions, as
 ## crossprod() does (Kata 1ct6); in memory a name is a clear error; design_finite() of a remote
 ## design is a clear error (not an assertion on `x`).
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

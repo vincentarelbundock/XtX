@@ -4,6 +4,7 @@
 ## design_statistic() of columns. Each result on a DuckDB table is compared with base R on the
 ## same values in memory (where a column is a plain vector), over NA, NaN,
 ## Inf and -Inf. Only exported functions (and base R, DBI) are called.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

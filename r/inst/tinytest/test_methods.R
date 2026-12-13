@@ -3,6 +3,7 @@
 ## new values of variables), design_matrix() of a numeric matrix, and the
 ## algebra of groupings (g %*% values, crossprod(g, x), w * g), in memory
 ## and on DuckDB.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 
@@ -276,7 +277,7 @@ expect_equal(as.ts(D), as.ts(X))
 expect_equal(ar(as.ts(D[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar,
              ar(as.ts(X[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar)
 if (requireNamespace("duckdb", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(fo, con, table = "d")
     expect_equal(rowsum(R, "firm"), rowsum(X, d$firm), check.attributes = FALSE)
@@ -306,7 +307,7 @@ expect_equal(D[1:4, ] %*% V %*% t(D[1:4, ]), X[1:4, ] %*% V %*% t(X[1:4, ]), che
 expect_error(D %*% t(D), "n x n")
 expect_error(t(D) %*% t(D), "supported")
 if (requireNamespace("duckdb", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(fo, con, table = "d")
     expect_equal(t(R) %*% "w", crossprod(R, "w"))

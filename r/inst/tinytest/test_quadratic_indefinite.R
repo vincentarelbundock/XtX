@@ -2,6 +2,7 @@
 ## remote design must agree with the dense computation when V is not
 ## positive semi-definite (it used to keep only the positive eigenvalues of
 ## V) and when V is not symmetric (only its symmetric part matters).
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

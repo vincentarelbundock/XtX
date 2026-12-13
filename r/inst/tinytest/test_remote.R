@@ -1,4 +1,5 @@
 ## Remote designs on DuckDB: results agree with the design in memory.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")
@@ -331,7 +332,7 @@ unlink(scratch, recursive = TRUE)
 ## factor() of an integer, the order of the type for an ENUM, sorted as
 ## text for as.character()
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     set.seed(31)
     n <- 400
     df <- data.frame(x = rnorm(n), xi = sample(c(2L, 9L, 10L, 11L, -3L), n, TRUE), ch = sample(c("b", "a", "c"), n, TRUE),

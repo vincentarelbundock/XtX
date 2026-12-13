@@ -1,6 +1,7 @@
 ## Remote designs on columns with hostile names: a column name is always a
 ## quoted identifier, never SQL, and never confused with the columns that
 ## XtX adds itself (kata hpmx).
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

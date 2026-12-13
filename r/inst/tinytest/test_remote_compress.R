@@ -1,6 +1,7 @@
 ## Compressed remote products are the scan of the SQL engine grouped by the
 ## cells of the design (factor codes and numeric variables): one query, the
 ## same results as the scan over the rows and as the dense computation.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

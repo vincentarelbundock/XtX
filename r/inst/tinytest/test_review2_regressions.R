@@ -1,4 +1,5 @@
 # Regression tests for the findings of Roborev job 1265.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 

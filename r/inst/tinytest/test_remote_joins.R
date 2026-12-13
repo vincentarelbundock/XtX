@@ -4,6 +4,7 @@
 ## the logical, or join on the text. Same results as in memory, for every
 ## column type, interactions mixing them, levels in another order than the
 ## ENUM type, and missing values.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

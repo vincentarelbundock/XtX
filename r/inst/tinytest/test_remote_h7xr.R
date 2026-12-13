@@ -4,6 +4,7 @@
 ## VALUES table for text), the logical and ENUM codes, the selected columns
 ## of a design (select = TRUE), levels that need quoting, missing keys, and
 ## the core's refusal of an incomplete description. Same values as in memory.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

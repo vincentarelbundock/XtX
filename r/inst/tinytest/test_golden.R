@@ -7,6 +7,7 @@
 ## one that wrote the fixtures. XTX_GOLDEN_BITWISE=1 compares everything bit
 ## for bit.
 
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 
 dir <- system.file("golden", package = "XtX")

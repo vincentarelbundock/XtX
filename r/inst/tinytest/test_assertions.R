@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
 d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))

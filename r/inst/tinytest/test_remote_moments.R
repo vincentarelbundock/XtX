@@ -1,5 +1,6 @@
 ## Compressed remote products: agreement with the uncompressed computation
 ## (the fits on remote data are tested in xtx.fit).
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

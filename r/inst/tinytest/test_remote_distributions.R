@@ -3,6 +3,7 @@
 ## tail of tiny probabilities (qnorm by symmetry, not 1 - p), p at 0 and 1
 ## and outside [0, 1], infinite and missing values, and locations and scales
 ## that are zero, negative, infinite, missing or columns.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

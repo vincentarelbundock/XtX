@@ -1,6 +1,7 @@
 ## The exported layer for package developers: design_parts(), plan_of()
 ## and design_patterns(). Only exported functions are called here (and base
 ## R / stats), in memory and on a DuckDB table.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 
@@ -217,7 +218,7 @@ expect_error(plan_of(structure(list(), class = "badfit")), "terms")
 ## design_relation(): the rows of a remote design and columns over them as
 ## what a query reads (connection, source, filter, expressions)
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     set.seed(5)
     dr <- data.frame(y = rnorm(30), x = rnorm(30), id = rep(1:6, 5), g = rep(c("a", "b", "c"), 10))
     dr$x[4] <- NA
@@ -251,7 +252,7 @@ expect_error(design_columns(Dm, 0L))
 expect_error(design_columns(Dm, ncol(Dm) + 1L))
 expect_error(design_columns(Xm))
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     dc$id <- seq_len(nrow(dc))
     DBI::dbWriteTable(con, "dc", dc)
     Dr <- design_matrix(y ~ x * f + z + s, con, table = "dc")

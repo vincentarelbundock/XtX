@@ -1,0 +1,82 @@
+## The tests that run on CRAN: every exported function once, in memory and
+## on one thread, against base R. Every other test file starts with
+##   if (!at_home()) exit_file("at home only: not run on CRAN")
+## and tests/tinytest.R runs the files at home only when R_NOT_CRAN (or
+## NOT_CRAN) is "true" or XTX_TESTS is set (see helpers.R for the tiers).
+library(XtX)
+op <- options(xtx.threads = 1L)
+
+set.seed(1)
+n <- 200
+d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n),
+                f = factor(sample(letters[1:4], n, TRUE)),
+                g = sample(c("u", "v", "w"), n, TRUE))
+fo <- y ~ x * f + poly(z, 2) + g
+D <- design_matrix(fo, d)
+X <- model.matrix(fo, d)
+fit <- lm(fo, d)
+
+## the matrix: that of model.matrix(), bit for bit
+expect_identical(as.matrix(D), X)
+expect_identical(design_matrix(fo, d, output = "matrix"), X)
+expect_identical(dim(D), dim(X))
+expect_identical(colnames(D), colnames(X))
+ca <- list(f = "contr.sum")
+expect_identical(as.matrix(design_matrix(fo, d, contrasts.arg = ca)),
+                 model.matrix(fo, d, contrasts.arg = ca))
+## from a fitted model, and on new data
+expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
+nd <- d[1:7, ]
+expect_identical(as.matrix(design_matrix(fit, newdata = nd)),
+                 model.matrix(delete.response(terms(fit)), nd, xlev = fit$xlevels))
+
+## products with the design: those of the dense matrix, up to rounding
+b <- rnorm(ncol(X))
+w <- runif(n)
+expect_equal(as.vector(D %*% b), as.vector(X %*% b))
+expect_equal(as.vector(t(D) %*% w), as.vector(t(X) %*% w))
+expect_equal(crossprod(D), crossprod(X))
+expect_equal(crossprod(D, d$y), crossprod(X, d$y))
+expect_equal(colSums(D), colSums(X))
+expect_equal(colMeans(D), colMeans(X))
+expect_equal(as.matrix(D[1:5, ]), X[1:5, ], check.attributes = FALSE)
+
+## least squares from the QR decomposition
+q <- qr(D)
+expect_equal(qr.coef(q, d$y), coef(fit))
+expect_equal(qr.fitted(q, d$y), unname(fitted(fit)))
+expect_equal(qr.resid(q, d$y), unname(resid(fit)))
+expect_equal(solve(q, d$y), coef(fit))
+
+## augmented_gram(): X'X, X'y, y'y and the total sum of squares
+m <- augmented_gram(D, with(D, y))
+expect_equal(m$xtx, crossprod(X))
+expect_equal(m$xty[, 1], crossprod(X, d$y)[, 1])
+expect_equal(m$yty, sum(d$y^2))
+expect_equal(m$tss, sum((d$y - mean(d$y))^2))
+
+## gram_diagonal(), quadratic_diagonal(), bilinear_diagonal()
+expect_equal(gram_diagonal(D, w), diag(crossprod(X, w * X)))
+V <- crossprod(matrix(rnorm(ncol(X)^2), ncol(X)))
+expect_equal(quadratic_diagonal(D, V), rowSums((X %*% V) * X), check.attributes = FALSE)
+D2 <- design_matrix(~ x + f, d, contrasts.arg = ca)
+X2 <- model.matrix(~ x + f, d, contrasts.arg = ca)
+V2 <- matrix(rnorm(ncol(X) * ncol(X2)), ncol(X))
+expect_equal(bilinear_diagonal(D, V2, D2), rowSums((X %*% V2) * X2), check.attributes = FALSE)
+
+## design_finite()
+expect_true(design_finite(D))
+d2 <- d
+d2$x[3] <- Inf
+expect_false(design_finite(design_matrix(fo, d2)))
+
+## design_groups() and design_statistic()
+gr <- design_groups(D, d["g"])
+expect_equal(design_statistic(D), colSums(X))
+expect_equal(design_statistic(D, "sum", by = gr), rowsum(X, d$g))
+expect_equal(design_statistic(D, "mean", by = d$g),
+             rowsum(X, d$g) / as.vector(table(d$g)), check.attributes = FALSE)
+expect_equal(design_statistic(D, "mean", by = gr, w = w),
+             rowsum(w * X, d$g) / as.vector(rowsum(w, d$g)), check.attributes = FALSE)
+
+options(op)

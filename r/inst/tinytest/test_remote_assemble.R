@@ -3,6 +3,7 @@
 ## by the cap of the table, option xtx.remote_assemble_cap) and the general
 ## terms (a design rebuilt from its description has no contrasts one by one)
 ## give the same products as the in-memory design.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 library(XtX)

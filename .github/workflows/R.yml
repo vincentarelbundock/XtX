@@ -27,6 +27,10 @@ jobs:
   check:
     name: check (${{ matrix.os }}, R ${{ matrix.r }})
     runs-on: ${{ matrix.os }}
+    # at home: the default tier of tests, not only the file CRAN runs
+    # (r/tests/tinytest.R)
+    env:
+      R_NOT_CRAN: true
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +133,6 @@ jobs:
       - name: tinytest (${{ matrix.tests }} tier)
         shell: Rscript {0}
         run: |
-          r <- tinytest::test_package("XtX", ncpu = 2L)
+          r <- tinytest::test_package("XtX", at_home = TRUE, ncpu = 2L)
           print(summary(r))
           if (!isTRUE(all(as.data.frame(r)$result))) quit(status = 1)

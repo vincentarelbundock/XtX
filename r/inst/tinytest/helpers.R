@@ -1,7 +1,14 @@
 # Shared helpers for the tests (sourced by each test file).
 #
-# Test tiers. By default (R CMD check, CRAN, quick iterations) the suite
-# runs a fast tier: every feature in memory and on a DuckDB table (the SQL
+# Test tiers. On CRAN only test_cran.R runs (every exported function once,
+# in memory, on one thread): every other file starts with
+#   if (!at_home()) exit_file("at home only: not run on CRAN")
+# and tests/tinytest.R (R CMD check) runs the files at home only when
+# R_NOT_CRAN (or NOT_CRAN) is "true" or XTX_TESTS is set. tinytest's
+# run_test_dir() and run_test_file() are at home by default; test_package()
+# is not: tinytest::test_package("XtX", at_home = TRUE).
+# At home (quick iterations, CI) the suite runs a fast tier by default:
+# every feature in memory and on a DuckDB table (the SQL
 # backend). XTX_TESTS=full runs the full tier: also on Parquet
 # files, every case of the parity loops remotely (both compression modes,
 # all fixed-effect cases), the random-formula sweeps at full length and the
@@ -10,7 +17,7 @@
 #   XTX_TESTS=full Rscript -e 'cl <- parallel::makeCluster(4); invisible(parallel::clusterEvalQ(cl, { library(XtX); options(xtx.threads = max(1L, parallel::detectCores() %/% 4L)) })); tinytest::run_test_dir(normalizePath("inst/tinytest"), cluster = cl)'
 # or one file after another (slower):
 #   XTX_TESTS=full Rscript -e 'tinytest::run_test_dir("inst/tinytest")'
-# tests/tinytest.R (R CMD check) runs the files in parallel the same way;
+# tests/tinytest.R (R CMD check, at home) runs the files in parallel the same way;
 # see there for the number of processes (XTX_TEST_NCPU).
 # Files shorten their loops with `full_tests` and `remote_modes`; a file
 # that only belongs to the full tier starts with
@@ -38,7 +45,7 @@ if (!exists(".xtx_test_db", envir = globalenv(), inherits = FALSE)) {
 test_con <- function() {
     st <- get(".xtx_test_db", envir = globalenv())
     if (is.null(st$con) || !DBI::dbIsValid(st$con)) {
-        st$con <- DBI::dbConnect(duckdb::duckdb())
+        st$con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
         st$home <- DBI::dbGetQuery(st$con, "SELECT current_database() AS db")$db
         st$db <- NULL
         st$i <- 0L

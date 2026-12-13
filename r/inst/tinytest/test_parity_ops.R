@@ -2,6 +2,7 @@
 ## operation on the same data, in memory and on a DuckDB table and a
 ## Parquet file (full tier). Two formulas: one that SQL computes, and one with a term
 ## evaluated in R into columns (also in small batches).
+if (!at_home()) exit_file("at home only: not run on CRAN")
 if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
     exit_file("duckdb is not installed")
 source("helpers.R")

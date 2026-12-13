@@ -3,6 +3,7 @@
 ## combined designs, duplicated rows, empty levels, zero columns, overflow,
 ## non-finite values), remote designs. The random representations are in
 ## test_differential.R.
+if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
 
