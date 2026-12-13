@@ -503,7 +503,6 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NUL
 ## (checked on prototype rows built, like the shifted design, from the
 ## frame's columns as stored).
 xtx_center_memory <- function(mt, mf, contrasts, sums = NULL, cache = NULL) {
-    if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
     if (attr(mt, "intercept") == 0L) return(NULL)
     ## the decision and the shift from the sums of a fit's cross-product
     ## (`sums`, xtx_center_sums()) for the variables that are columns,
