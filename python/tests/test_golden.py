@@ -24,7 +24,7 @@ from formulaic import model_matrix
 import XtX
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden"
-FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv")
+FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv")
 
 if not all((GOLDEN / f).is_file() for f in FILES):
     pytest.skip(f"golden fixtures not found in {GOLDEN} (standalone checkout)", allow_module_level=True)
@@ -189,3 +189,20 @@ def test_extreme_scales(dense):
         np.testing.assert_allclose(mom["xty"], X.T @ w)
         np.testing.assert_allclose(design @ [1e150], X @ [1e150])
         np.testing.assert_allclose(design.T @ (w * 1e150), X.T @ (w * 1e150))
+
+
+def test_qr_boundaries():
+    for x, y, coef, delta, rank in pd.read_csv(GOLDEN / "qr.csv").itertuples(index=False, name=None):
+        q = XtX.qr(XtX.design_matrix("0 + x", pd.DataFrame({"x": [x] * 4})))
+        np.testing.assert_allclose(q.coef([y] * 4), [coef], atol=0, rtol=1e-12)
+        D = XtX.design_matrix("0 + x + z", pd.DataFrame({"x": [1., 0.], "z": [1., delta]}))
+        assert XtX.qr(D).rank == rank
+
+
+def test_grouped_gram_boundaries():
+    for n, p, width in pd.read_csv(GOLDEN / "gram.csv").itertuples(index=False, name=None):
+        levels = np.arange(n) % p
+        D = XtX.design_matrix("0 + f", pd.DataFrame({"f": pd.Categorical(np.tile(levels, 2))}))
+        actual = D[:, :width].crossprod(by=np.repeat([0, 1], n))
+        expected = np.diag(np.bincount(levels)[:width])
+        np.testing.assert_array_equal(actual, np.stack([expected, expected]))

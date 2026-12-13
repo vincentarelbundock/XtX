@@ -127,3 +127,23 @@ for (k in seq_len(nrow(cs))) {
     }
 }
 options(old)
+
+cases <- read.csv(file.path(dir, "qr.csv"))
+for (i in seq_len(nrow(cases))) {
+    case <- cases[i, ]
+    q <- qr(design_matrix(~ 0 + x, data.frame(x = rep(case$x, 4))))
+    b <- as.numeric(qr.coef(q, rep(case$y, 4)))
+    expect_true(abs(b - case$coef) <= 1e-12 * abs(case$coef))
+    D <- design_matrix(~ 0 + x + z, data.frame(x = c(1, 0), z = c(1, case$delta)))
+    expect_equal(qr(D)$rank, case$rank)
+}
+
+cases <- read.csv(file.path(dir, "gram.csv"))
+for (i in seq_len(nrow(cases))) {
+    case <- cases[i, ]
+    f <- rep_len(seq_len(case$p), case$n)
+    D <- design_matrix(~ 0 + f, data.frame(f = factor(rep(f, 2))))
+    actual <- crossprod(D[, seq_len(case$width)], by = rep(1:2, each = case$n))
+    expected <- diag(tabulate(f)[seq_len(case$width)], nrow = case$width)
+    expect_equal(unname(actual), array(expected, c(case$width, case$width, 2)))
+}

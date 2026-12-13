@@ -72,3 +72,16 @@ Then run both test suites. Regenerate only when the cases change, or
 deliberately when the R results change; the diff of `results.txt` is the
 review.
 - `scales.csv` holds reciprocal extreme inputs and their expected scaled values for both bindings.
+
+## Numerical and dispatch boundaries
+
+The hand-written fixtures below are independent of the generated results.
+Both suites check them against simple analytical answers.
+
+- Each row in `qr.csv` tests a constant predictor and response (coefficient
+  `y / x`) and the numerical rank of the two columns (1, 0) and (1, delta)
+  at the default tolerance.
+- Each row in `gram.csv` gives the rows per group, factor levels and selected
+  width. Two identical groups repeat the levels cyclically. Their Gram blocks
+  are diagonal with the counts of the selected levels. Cases straddle the
+  group size, parent size and block fraction cutoffs.
