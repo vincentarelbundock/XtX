@@ -35,3 +35,20 @@ p <- .Call(ns$C_xtx_fe_code_pair, codes, G, b, 7L)
 key <- (codes - 1L) * 7L + b
 expect_identical(p[[1L]], match(key, sort(unique(key))))
 expect_identical(p[[3L]], match(sort(unique(key)), key))
+
+# Mix logical codes, simple terms and compound terms over a partial final block.
+local({
+    set.seed(19)
+    n <- 4101
+    d <- data.frame(f = factor(sample.int(4, n, TRUE)), h = sample(c(TRUE, FALSE), n, TRUE),
+                    x = rnorm(n), z = rnorm(n))
+    D <- design_matrix(~ x * f + f:h + z + z:h + x:z, d)
+    X <- as.matrix(D)
+    g <- seq_len(n) %% 7
+    for (w in list(NULL, rnorm(n))) {
+        WX <- if (is.null(w)) X else w * X
+        scores <- if (is.null(w)) rowsum(D, g) else rowsum(w * D, g)
+        expect_equal(unname(scores), unname(rowsum(WX, g)), tolerance = 1e-10)
+        expect_equal(unname(crossprod(D, weights = w)), unname(crossprod(X, WX)), tolerance = 1e-10)
+    }
+})

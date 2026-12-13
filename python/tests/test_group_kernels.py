@@ -89,3 +89,22 @@ def test_group_code(x):
 
 def test_group_code_missing():
     assert _core.group_code(np.array([1.0, np.nan]), 1000.0) is None
+
+
+def test_mixed_structured_sums_and_gram():
+    """Simple and compound factor terms together, including a partial final block."""
+    import XtX
+
+    rng = np.random.default_rng(19)
+    n = 4101
+    data = pd.DataFrame(dict(f=pd.Categorical(rng.integers(4, size=n)),
+                             h=pd.Categorical(rng.integers(3, size=n)),
+                             x=rng.normal(size=n), z=rng.normal(size=n)))
+    d = XtX.design_matrix("x * f + f:h + z + z:h + x:z", data)
+    x = np.asarray(d)
+    g = np.arange(n) % 7
+    for weights in (None, rng.normal(size=n)):
+        wx = x if weights is None else weights[:, None] * x
+        scores = XtX.design_statistic(d, "sum", by=g, weights=weights)
+        np.testing.assert_allclose(scores, np.stack([wx[g == i].sum(0) for i in range(7)]), atol=1e-10)
+        np.testing.assert_allclose(d.crossprod(weights=weights), x.T @ wx, atol=1e-10)

@@ -1054,6 +1054,19 @@ typedef struct {
     xtx_len *len;
 } gpairs;
 
+/* Reuse the unweighted term or the weighted panel already packed for
+   BLAS. Only non-dense weighted terms need a scratch column. */
+static inline const double *gram_column(const mws *ws, int t, int u,
+                                        const double *w, xtx_len i, int nb)
+{
+    const double *x = ws->Bk[t].N + (size_t) u * BLOCK;
+    if (!w) return x;
+    int off = ws->P.off[t];
+    if (off >= 0) return ws->WB + (size_t) (off + u) * BLOCK;
+    for (int r = 0; r < nb; r++) ws->wN[r] = w[i + r] * x[r];
+    return ws->wN;
+}
+
 /* Rows i0 .. i1 - 1 (i0 a multiple of BLOCK) of the moments of X'WX, added
    to ws->acc and ws->Gd. */
 static void sgram_rows(const sctx *S, const gpairs *G, const double *w,
@@ -1061,14 +1074,18 @@ static void sgram_rows(const sctx *S, const gpairs *G, const double *w,
 {
     const dpart *P = &ws->P;
     tblock *Bk = ws->Bk;
-    double **acc = ws->acc, *Gd = ws->Gd, *WB = ws->WB, *wN = ws->wN;
+    double **acc = ws->acc, *Gd = ws->Gd, *WB = ws->WB;
     int *Fx = ws->Fx;
     const int *nx = G->nx, *Lx = G->Lx;
     int *const *xpos = G->xpos, *const *xstr = G->xstr;
     int qd = P->q;
     for (xtx_len i0 = i0s; i0 < i1; i0 += BLOCK) {
 	int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
-	for (int t = 0; t < S->nt; t++) term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
+	for (int t = 0; t < S->nt; t++) {
+	    /* Dense pairs use BLAS. Mixed pairs only index the factor side. */
+	    if (P->off[t] >= 0) numeric_products(&S->t[t], S->n, i0, nb, BLOCK, Bk[t].N);
+	    else term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
+	}
 	if (qd > 0) {
 	    double one = 1.0;
 	    int ld = BLOCK;
@@ -1096,8 +1113,7 @@ static void sgram_rows(const sctx *S, const gpairs *G, const double *w,
 		double *M = acc[q];
 		if (s == t) {
 		    for (int u = 0; u < ns; u++) {
-			if (w) for (int r = 0; r < nb; r++) wN[r] = w[i0 + r] * Ns[(size_t) u * BLOCK + r];
-			else for (int r = 0; r < nb; r++) wN[r] = Ns[(size_t) u * BLOCK + r];
+			const double *wN = gram_column(ws, s, u, w, i0, nb);
 			for (int v = 0; v < ns; v++) {
 			    double *Muv = M + (xtx_len) Ls * (u + ns * v);
 			    if (Ls == 1) {
@@ -1125,8 +1141,7 @@ static void sgram_rows(const sctx *S, const gpairs *G, const double *w,
 		    }
 		    xtx_len LL = (xtx_len) Ls * Lt;
 		    for (int u = 0; u < ns; u++) {
-			if (w) for (int r = 0; r < nb; r++) wN[r] = w[i0 + r] * Ns[(size_t) u * BLOCK + r];
-			else for (int r = 0; r < nb; r++) wN[r] = Ns[(size_t) u * BLOCK + r];
+			const double *wN = gram_column(ws, s, u, w, i0, nb);
 			for (int v = 0; v < nt; v++) {
 			    double *Muv = M + LL * (u + ns * v);
 			    if (LL == 1) {
@@ -1264,7 +1279,7 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
     mws *ws = (mws *) xtx_alloc(T, sizeof(mws));
     for (int t = 0; t < T; t++) {
 	alloc_mws(&ws[t], S, np, NULL);
-	ws[t].wN = (double *) xtx_alloc(BLOCK, sizeof(double));
+	if (w) ws[t].wN = (double *) xtx_alloc(BLOCK, sizeof(double));
 	ws[t].Fx = (int *) xtx_alloc(BLOCK, sizeof(int));
 	if (qd > 0 && w) ws[t].WB = (double *) xtx_alloc((size_t) BLOCK * qd, sizeof(double));
     }

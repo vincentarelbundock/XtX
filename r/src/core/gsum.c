@@ -53,13 +53,20 @@ static int gsum_bycol(const sterm *T)
     return T->L == 1 && T->nf == 0 && T->ns == 1 && T->nn == 1 && T->nnc[0] == 1;
 }
 
+/* A single factor, optionally multiplied by a single numeric column,
+   already has both its codes and values in the input. */
+static int simple_factor(const sterm *t)
+{
+    return t->nf == 1 && t->ns == 1 && (t->nn == 0 || (t->nn == 1 && t->nnc[0] == 1));
+}
+
 typedef struct {
     const sctx *S;
     const int *toff;
     const int *bycol;    /* the terms summed column by column, nbc of them */
     int nbc;
     const int *rterm;    /* the terms of the row loop, nrt of them */
-    int nrt;
+    int nrt, nsimple; /* first nsimple use input codes and values directly */
     int nk, Q, K, offY, np;
     int ncount;          /* 1: the sums of the weights by column too (no row loop) */
     const int *const *codes;
@@ -162,18 +169,34 @@ static void struct_gsum_rows(const gsum_ctx *C, xtx_len i0_, xtx_len i1, double 
     }
     for (xtx_len i0 = i0_; i0 < i1; i0 += BLOCK) {
 	int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
-	for (int t = 0; !C->columns && t < S->nt; t++)
-	    if (C->toff[t] >= 0 && !C->bycol[t]) term_block(&S->t[t], n, i0, nb, F[t], N[t]);
+	for (int it = C->nsimple; it < C->nrt; it++) {
+	    int t = C->rterm[it];
+	    term_block(&S->t[t], n, i0, nb, F[t], N[t]);
+	}
 	for (int r = 0; r < nb; r++) wb[r] = C->w ? C->w[i0 + r] : 1.0;
 	if (C->columns) gsum_direct_rows(C, i0, nb, acc, wb);
 	for (int k = 0; !C->columns && !C->ncount && k < C->nk; k++) {
 	    const int *ck = C->codes[k] + i0;
 	    double *a = acc[k];
+	    for (int it = 0; it < C->nsimple; it++) {
+		int t = C->rterm[it];
+		const sterm *Tt = &S->t[t];
+		const int *code = Tt->code[0] + i0;
+		double *dst = a + C->toff[t] + (Tt->adj[0] - 1);
+		if (Tt->nn) {
+		    const double *x = Tt->num[0] + i0;
+		    for (int r = 0; r < nb; r++)
+			dst[(size_t) Q * (ck[r] - 1) + code[r]] += wb[r] * x[r];
+		} else {
+		    for (int r = 0; r < nb; r++)
+			dst[(size_t) Q * (ck[r] - 1) + code[r]] += wb[r];
+		}
+	    }
 	    for (int r = 0; r < nb; r++) {
 		double wi = wb[r];
 		double *base = a + (size_t) Q * (ck[r] - 1);
 		base[0] += wi;
-		for (int it = 0; it < C->nrt; it++) {
+		for (int it = C->nsimple; it < C->nrt; it++) {
 		    int t = C->rterm[it], o = C->toff[t];
 		    const sterm *Tt = &S->t[t];
 		    int L = Tt->L, f = F[t][r];
@@ -264,6 +287,14 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
 	nbc += bycol[t] = toff[t] >= 0 && gsum_bycol(&S.t[t]);
 	if (toff[t] >= 0 && !bycol[t]) rterm[nrt++] = t;
     }
+    int nsimple = 0;
+    for (int i = 0; i < nrt; i++) {
+        int t = rterm[i];
+        if (simple_factor(&S.t[t])) {
+            rterm[i] = rterm[nsimple];
+            rterm[nsimple++] = t;
+        }
+    }
     int ncount = !direct_cols && nrt == 0 && K == 0;
     /* one accumulator: the nk matrices, then the np dense crosstabs */
     xtx_len *off = (xtx_len *) xtx_alloc((size_t) nk + np + 1, sizeof(xtx_len));
@@ -303,7 +334,8 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
 	}
 	F[t] = (int **) xtx_alloc(nta, sizeof(int *));
 	N[t] = (double **) xtx_alloc(nta, sizeof(double *));
-	for (int u = 0; !direct_cols && u < S.nt; u++) {
+	for (int it = nsimple; it < nrt; it++) {
+	    int u = rterm[it];
 	    F[t][u] = (int *) xtx_alloc(BLOCK, sizeof(int));
 	    N[t][u] = (double *) xtx_alloc((size_t) BLOCK * (S.t[u].ns > 0 ? S.t[u].ns : 1), sizeof(double));
 	}
@@ -312,7 +344,7 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
 	for (int k = 0; k < nk; k++)
 	    dacc[t][k] = nbc + ncount > 0 ? (double *) xtx_alloc((size_t) (nbc + ncount) * G[k], sizeof(double)) : NULL;
     }
-    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nk, Q, K, offY, np, ncount, codes, w, Y,
+    gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nsimple, nk, Q, K, offY, np, ncount, codes, w, Y,
                    pa, pb, G, direct_cols ? columns : NULL };
     if (T == 1) {
 	struct_gsum_rows(&C, 0, n, acc[0], pacc[0], F[0], N[0], wb[0], dacc[0]);
