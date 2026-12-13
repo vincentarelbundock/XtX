@@ -60,7 +60,8 @@ Mn <- design_matrix(y ~ x + f, nd)
 gn <- design_groups(Mn, nd["a"], levels = g$levels)
 expect_identical(gn$codes, match(nd$a, g$levels$a))
 expect_equal(group_lookup(seq_len(g$G) * 10, gn), match(nd$a, g$levels$a) * 10)
-expect_error(design_statistic(1, "sum", by = gn), "no level")
+expect_error(design_statistic(1, "sum", by = gn), "no level (codes NA, from `levels`): use it with `g %*% values`", fixed = TRUE)
+expect_equal(as.vector(gn %*% (seq_len(g$G) * 10)), match(nd$a, g$levels$a) * 10)
 
 ## ---- remote: the same on DuckDB ----
 if (requireNamespace("duckdb", quietly = TRUE)) {

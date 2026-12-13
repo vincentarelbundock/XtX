@@ -133,7 +133,7 @@ xtx_qr_keep_seed <- function(expr) {
 #' @method qr xtx_remote
 #' @export
 qr.xtx_remote <- function(x, tol = 1e-07, ..., y = NULL) {
-    if (!is.null(y) && !xtx_is_column(y)) stop("`y` must be a column of the design (a `design_column()`).", call. = FALSE)
+    if (!is.null(y) && !xtx_is_column(y)) stop("`y` must be a column of the design, such as `with(x, y)`.", call. = FALSE)
     xtx_qr_remote(x, tol, y)
 }
 

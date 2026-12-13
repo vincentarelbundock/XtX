@@ -193,7 +193,7 @@ same(design_statistic(1, "sum", by = g)[, 1], ng)
 same(design_statistic(1, "sum", by = g, weights = w)[, 1], drop(rowsum(w, d$a)))
 same(design_statistic(1, "mean", by = g)[, 1], rep(1, g$G))
 ## names without a grouping need a design
-expect_error(design_statistic("y", "sum"), "need a design")
+expect_error(design_statistic("y", "sum"), "need a design: use `with(D, y)`", fixed = TRUE)
 
 ## ---- 8. zero weights, missing values ----
 w0 <- w

@@ -297,7 +297,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     q <- qr(R, y = yr)
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))
     expect_true(same(qr.coef(qr(R), yr), coef(lm(y ~ x + f, d)), 1e-8))
-    expect_error(qr(R, y = "y"), "column of the design")
+    ## (the message names what a user can write, and it works: xtx#yxcr)
+    expect_error(qr(R, y = "y"), "column of the design, such as `with(x, y)`", fixed = TRUE)
+    expect_true(same(qr.coef(qr(R, y = with(R, y)), yr), coef(lm(y ~ x + f, d)), 1e-8))
     ## design_subset(): the rows, and the columns over them
     sr <- design_subset(R, xr > 0, list(y = yr, none = NULL))
     expect_identical(dim(sr$x)[1L], as.numeric(sum(keep)))

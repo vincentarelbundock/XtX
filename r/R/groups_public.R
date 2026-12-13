@@ -459,8 +459,8 @@ xtx_groups_key_remote <- function(D, parts) {
             xtx_remote_cols(D, v, "key", numeric = FALSE)
         } else {
             stop(paste("`key`: for a remote design, give names of columns of the remote data,",
-                       "DBI::SQL() expressions or design_column()s of the design (remote rows have no",
-                       "order, so values in R cannot be matched with them)."), call. = FALSE)
+                       "DBI::SQL() expressions or columns of the design, such as `with(D, id)` (remote rows",
+                       "have no order, so values in R cannot be matched with them)."), call. = FALSE)
         }
         ## (a key column may move the design to a later frame, which keeps
         ## the columns read by the earlier parts)
@@ -529,7 +529,7 @@ xtx_groups_check <- function(g, what, na_ok = FALSE) {
     matched <- isTRUE(g$matched)
     if (!.Call(C_xtx_codes_valid, cd, G, matched && na_ok)) {
         if (matched && !na_ok && anyNA(cd) && .Call(C_xtx_codes_valid, cd, G, TRUE))
-            stop(sprintf("`%s` has rows with no level (codes NA, from `levels`): use it with group_lookup().",
+            stop(sprintf("`%s` has rows with no level (codes NA, from `levels`): use it with `g %%*%% values`.",
                          what), call. = FALSE)
         stop(sprintf("`%s$codes` must be within 1..G (%d), without missing values.", what, G), call. = FALSE)
     }
@@ -586,7 +586,7 @@ xtx_groups_col <- function(col, g, what) {
     }
     if (remote) {
         if (!xtx_is_column(col))
-            stop(sprintf(paste("`%s`: for a remote grouping, a column of its design (a design_column(), a",
+            stop(sprintf(paste("`%s`: for a remote grouping, a column of its design (such as `with(D, y)`, a",
                                "column name or DBI::SQL()); remote rows have no order, so values in R cannot",
                                "be matched with them."), what), call. = FALSE)
         if (!identical(unclass(col)$frame$id, g$design$id))

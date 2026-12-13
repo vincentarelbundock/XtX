@@ -143,7 +143,7 @@ xtx_stat_columns <- function(x, stat) {
 ## resolved against.
 xtx_stat_bind <- function(x) {
     if (is.character(x) || inherits(x, "SQL"))
-        stop("Columns given by name need a design: use design_column(), or a grouping in `by`.", call. = FALSE)
+        stop("Columns given by name need a design: use `with(D, y)`, or a grouping in `by`.", call. = FALSE)
     if (is.list(x) && is.null(oldClass(x))) {
         if (!length(x)) stop("`x` has no columns.", call. = FALSE)
         if (any(vapply(x, xtx_is_column, NA))) return(do.call(xtx_c_cbind, unname(x)))
@@ -152,7 +152,7 @@ xtx_stat_bind <- function(x) {
     if (xtx_is_column(x)) return(x)
     if (is.data.frame(x)) x <- as.matrix(x)
     if (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L))
-        stop("`x` must be a design, a numeric vector or matrix, a design_column(), or a list of columns.",
+        stop("`x` must be a design, a numeric vector or matrix, a column of a remote design, or a list of columns.",
              call. = FALSE)
     x
 }
@@ -212,8 +212,8 @@ xtx_stat_design_weights <- function(x, w) {
         if (is.character(w) && length(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
         if (is.character(w) || inherits(w, "SQL")) w <- design_column(x, w)
         if (!xtx_is_column(w))
-            stop("For a remote design, `weights` must be a design_column(), a column name or a DBI::SQL() expression.",
-                 call. = FALSE)
+            stop(paste("For a remote design, `weights` must be a column of the design (such as `with(D, w)`), a",
+                       "column name or a DBI::SQL() expression."), call. = FALSE)
         if (xtx_ncols(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
         return(w)
     }
@@ -223,10 +223,10 @@ xtx_stat_design_weights <- function(x, w) {
 ## The weights of columns without a grouping: a column of the same rows.
 xtx_stat_column_weights <- function(x, w) {
     if (is.character(w) || inherits(w, "SQL"))
-        stop("Columns given by name need a design: use design_column(), or a grouping in `by`.", call. = FALSE)
+        stop("Columns given by name need a design: use `with(D, y)`, or a grouping in `by`.", call. = FALSE)
     if (xtx_is_column(x)) {
         if (!xtx_is_column(w))
-            stop(paste("`weights` must be a design_column() of the design of `x`: remote rows have no order, so values",
+            stop(paste("`weights` must be a column of the design of `x`: remote rows have no order, so values",
                        "in R cannot be matched with them."), call. = FALSE)
         return(w)
     }
