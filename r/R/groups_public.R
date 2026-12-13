@@ -137,7 +137,7 @@
 #'
 #' # all the columns of a design, by firm; weighted; or by a plain vector
 #' design_statistic(D, "sum", by = g)
-#' design_statistic(D, "mean", by = g, w = runif(200))
+#' design_statistic(D, "mean", by = g, weights = runif(200))
 #' design_statistic(D, "sum", by = d$firm)
 #' crossprod(g, design_groups(D, d["region"]))
 #'
@@ -673,7 +673,7 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #' * `w * g` (or `g * w`): the grouping with weights `w`, one value per row
 #'   (a numeric vector in memory, a remote column remotely), for
 #'   `crossprod()`: `crossprod(w * g, x)` is the weighted sums
-#'   `design_statistic(x, "sum", by = g, w = w)` and `crossprod(g1, w * g2)`
+#'   `design_statistic(x, "sum", by = g, weights = w)` and `crossprod(g1, w * g2)`
 #'   the sums of the weights in each pair of groups.
 #'
 #' @param y For the algebra with groupings: a grouping, design, column or
@@ -719,7 +719,7 @@ crossprod.xtx_groups <- function(x, y = NULL, ...) {
         return(group_crosstab(x, y, w))
     }
     x$weights <- NULL
-    design_statistic(y, "sum", by = x, w = w)
+    design_statistic(y, "sum", by = x, weights = w)
 }
 
 #' @rdname design_groups

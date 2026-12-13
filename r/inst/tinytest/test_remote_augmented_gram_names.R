@@ -33,10 +33,13 @@ Df <- D[DBI::SQL("x > 0"), ]
 expect_true(same(moms(augmented_gram(Df, "y", "w")), moms(augmented_gram(M[d$x > 0, ], d$y[d$x > 0], d$w[d$x > 0]))))
 ## errors
 expect_error(augmented_gram(D, c("y", "x")), "z")
-expect_error(augmented_gram(D, "y", c("w", "x")), "w")
+expect_error(augmented_gram(D, "y", c("w", "x")), "weights")
 expect_error(augmented_gram(D, "nope"), "no column `nope`")
 expect_error(augmented_gram(M, "y"), "column names are for remote designs")
-expect_error(augmented_gram(M, d$y, "w"), "column names are for remote designs")
+expect_error(augmented_gram(M, d$y, "w"), "`z` and `weights` are numeric vectors")
+## (the weights are `weights`, as in Python; xtx#yxcr)
+expect_identical(names(formals(augmented_gram))[1:3], c("x", "z", "weights"))
+expect_identical(augmented_gram(M, d$y, weights = d$w), ref)
 
 for (X in list(D, 2 * D, D[, 1:2], Df))
     expect_error(design_finite(X), "not available for a remote design")

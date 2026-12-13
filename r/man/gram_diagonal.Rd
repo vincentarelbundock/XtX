@@ -4,20 +4,20 @@
 \alias{gram_diagonal}
 \title{The weighted sums of squares of the columns of a design}
 \usage{
-gram_diagonal(x, w = NULL)
+gram_diagonal(x, weights = NULL)
 }
 \arguments{
 \item{x}{A \code{design_matrix} (or scaled rows, a combination or a column
 subset of one), a remote design, or a numeric matrix.}
 
-\item{w}{\code{NULL} (all ones) or the weights: one value per row (for a
+\item{weights}{\code{NULL} (all ones) or the weights: one value per row (for a
 remote design, see Details).}
 }
 \value{
 A vector with one value per column, named by the columns.
 }
 \description{
-\code{gram_diagonal(x, w)} is \code{colSums(w * X^2)}, the diagonal of
+\code{gram_diagonal(x, weights = w)} is \code{colSums(w * X^2)}, the diagonal of
 \code{crossprod(x, w * x)}, without forming \code{X} or the \code{p} by \code{p} Gram
 matrix: memory of order \code{p} (per thread) instead of \code{p^2}, and work of
 order the number of non-zero entries. For column norms, the scaling of
@@ -39,7 +39,7 @@ computation (a non-finite weight meets the zeros of its row).
 
 For a remote design, one scan: by cell of the factors of each term, the
 sum of \code{w} times the square of the product of its numeric variables,
-then the squared contrasts. \code{w} is then the name of a column of the
+then the squared contrasts. \code{weights} is then the name of a column of the
 remote data, a \code{\link[DBI:SQL]{DBI::SQL()}} expression or a remote column of the design;
 the row scale of \code{s * D} multiplies it by \code{s^2}.
 }

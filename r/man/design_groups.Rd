@@ -168,7 +168,7 @@ group of \code{g2}) when it has \code{G1} non-zero entries:
 \item \code{w * g} (or \code{g * w}): the grouping with weights \code{w}, one value per row
 (a numeric vector in memory, a remote column remotely), for
 \code{crossprod()}: \code{crossprod(w * g, x)} is the weighted sums
-\code{design_statistic(x, "sum", by = g, w = w)} and \code{crossprod(g1, w * g2)}
+\code{design_statistic(x, "sum", by = g, weights = w)} and \code{crossprod(g1, w * g2)}
 the sums of the weights in each pair of groups.
 }
 }
@@ -196,7 +196,7 @@ coef(lm(y ~ x + firm, d))[["x"]]
 
 # all the columns of a design, by firm; weighted; or by a plain vector
 design_statistic(D, "sum", by = g)
-design_statistic(D, "mean", by = g, w = runif(200))
+design_statistic(D, "mean", by = g, weights = runif(200))
 design_statistic(D, "sum", by = d$firm)
 crossprod(g, design_groups(D, d["region"]))
 

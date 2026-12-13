@@ -19,12 +19,12 @@
 #' through `%*%` (see [design_methods]).
 #'
 #' @section Weights versus scaling:
-#' Scaling a design changes its data; `w` weights the statistic. With
-#' weights `w`, `"sum"` is `sum(w * x)`, the same value as the statistic of
-#' the scaled design `w * D` without `w`, and `"mean"` is `sum(w * x) /
+#' Scaling a design changes its data; `weights` weights the statistic. With
+#' `weights = w`, `"sum"` is `sum(w * x)`, the same value as the statistic of
+#' the scaled design `w * D` without `weights`, and `"mean"` is `sum(w * x) /
 #' sum(w)` (within each group; a zero total weight gives `NaN`). So
 #' `design_statistic(w * D, "mean", by = g)` is `sum(w * x) / n_g`, and
-#' `design_statistic(D, "mean", by = g, w = w)` is `sum(w * x) / sum(w)`.
+#' `design_statistic(D, "mean", by = g, weights = w)` is `sum(w * x) / sum(w)`.
 #'
 #' @section Missing values:
 #' Missing values propagate, as in [sum()] and [rowsum()]: a column (of a
@@ -49,7 +49,7 @@
 #'   them, from one pass over the rows), in memory a vector of groups with
 #'   one value per row (any atomic type, as for [rowsum()]), for a remote
 #'   design a column name or a `DBI::SQL()` expression.
-#' @param w `NULL`, or weights: one column over the rows of `x`, in the same
+#' @param weights `NULL`, or weights: one column over the rows of `x`, in the same
 #'   form as a column `x` (in memory a numeric vector with one value per
 #'   row; for a remote design a remote column, a column name or a
 #'   `DBI::SQL()` expression). See *Weights versus scaling*.
@@ -59,7 +59,7 @@
 #'   `G x k` numeric matrix, one row per group and one column per column of
 #'   `x` (see *Rows, designs and backends* in [design_groups] for its rows
 #'   and names). With `by` a list of groupings, a list of such matrices. The
-#'   shape depends on `by` only, never on `stat` or `w`.
+#'   shape depends on `by` only, never on `stat` or `weights`.
 #' @seealso [design_groups()] for groupings, and the section *Rows, designs
 #'   and backends* there for the columns and groups of each backend.
 #' @examples
@@ -69,12 +69,12 @@
 #' D <- design_matrix(y ~ x, d)
 #' g <- design_groups(D, d["firm"])
 #'
-#' design_statistic(D)                          # colSums(D)
-#' design_statistic(D, "mean", by = g)          # means within firms
-#' design_statistic(D, "mean", by = d$firm)     # by a plain vector
-#' design_statistic(D, "mean", by = g, w = d$w) # weighted means
-#' design_statistic(d$w * D, "sum", by = g)     # the same numerators
-#' design_statistic(1, "sum", by = g)[, 1]      # rows per firm
+#' design_statistic(D)                                # colSums(D)
+#' design_statistic(D, "mean", by = g)                # means within firms
+#' design_statistic(D, "mean", by = d$firm)           # by a plain vector
+#' design_statistic(D, "mean", by = g, weights = d$w) # weighted means
+#' design_statistic(d$w * D, "sum", by = g)           # the same numerators
+#' design_statistic(1, "sum", by = g)[, 1]            # rows per firm
 #'
 #' # columns, and missing values replaced first
 #' z <- with(D, ifelse(y > 1, NA, y))
@@ -86,17 +86,17 @@
 #'     R <- design_matrix(y ~ x, con, table = "d")
 #'     gr <- design_groups(R, "firm")
 #'     design_statistic(R, "mean", by = gr)
-#'     design_statistic(R, "mean", by = "firm", w = "w")
+#'     design_statistic(R, "mean", by = "firm", weights = "w")
 #'     design_statistic("y", "sum", by = gr)
 #'     design_statistic(with(R, y), "mean")
 #'     DBI::dbDisconnect(con)
 #' }
 #' @export
-design_statistic <- function(x, stat = "sum", by = NULL, w = NULL) {
+design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     checkmate::assert_choice(stat, c("sum", "mean"))
     if (xtx_is_sub(x))
-        return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, w), xtx_sub_cols(x)))
-    if (!is.null(w)) return(xtx_stat_weighted(x, stat, by, w))
+        return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
+    if (!is.null(weights)) return(xtx_stat_weighted(x, stat, by, weights))
     if (is.null(by)) return(xtx_stat_columns(x, stat))
     ## (bare codes go straight to their kernel, unchecked, from here)
     if (stat == "sum") return(xtx_group_sums(x, by))
@@ -186,12 +186,12 @@ xtx_stat_weighted <- function(x, stat, by, w) {
              else if (is.list(by) && is.null(oldClass(by))) Find(function(gi) inherits(gi, "xtx_groups"), by)
         if (!is.null(g)) {
             x <- xtx_groups_col(x, g, "x")
-            w <- xtx_groups_col(w, g, "w")
+            w <- xtx_groups_col(w, g, "weights")
         } else {
             x <- xtx_stat_bind(x)
             w <- xtx_stat_column_weights(x, w)
         }
-        if (xtx_ncols(w) != 1L) stop("`w` must be one column.", call. = FALSE)
+        if (xtx_ncols(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
         if (is.matrix(w)) w <- w[, 1L]
         ## (a k-column column times a one-column one: each column times w)
         xw <- x * w
@@ -209,12 +209,12 @@ xtx_stat_weighted <- function(x, stat, by, w) {
 ## memory a double vector with one value per row.
 xtx_stat_design_weights <- function(x, w) {
     if (inherits(x, "xtx_remote")) {
-        if (is.character(w) && length(w) != 1L) stop("`w` must be one column.", call. = FALSE)
+        if (is.character(w) && length(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
         if (is.character(w) || inherits(w, "SQL")) w <- design_column(x, w)
         if (!xtx_is_column(w))
-            stop("For a remote design, `w` must be a design_column(), a column name or a DBI::SQL() expression.",
+            stop("For a remote design, `weights` must be a design_column(), a column name or a DBI::SQL() expression.",
                  call. = FALSE)
-        if (xtx_ncols(w) != 1L) stop("`w` must be one column.", call. = FALSE)
+        if (xtx_ncols(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
         return(w)
     }
     xtx_stat_memory_weights(w, nrow(x))
@@ -226,7 +226,7 @@ xtx_stat_column_weights <- function(x, w) {
         stop("Columns given by name need a design: use design_column(), or a grouping in `by`.", call. = FALSE)
     if (xtx_is_column(x)) {
         if (!xtx_is_column(w))
-            stop(paste("`w` must be a design_column() of the design of `x`: remote rows have no order, so values",
+            stop(paste("`weights` must be a design_column() of the design of `x`: remote rows have no order, so values",
                        "in R cannot be matched with them."), call. = FALSE)
         return(w)
     }
@@ -234,14 +234,14 @@ xtx_stat_column_weights <- function(x, w) {
 }
 
 xtx_stat_memory_weights <- function(w, n) {
-    if (xtx_is_column(w)) stop("`w` is a remote column, and `x` is in memory.", call. = FALSE)
+    if (xtx_is_column(w)) stop("`weights` is a remote column, and `x` is in memory.", call. = FALSE)
     if (is.data.frame(w)) w <- as.matrix(w)
     if (!(is.numeric(w) || is.logical(w)) || !(is.null(dim(w)) || length(dim(w)) == 2L))
-        stop("`w` must be a numeric vector with one value per row of `x`.", call. = FALSE)
-    if (NCOL(w) != 1L) stop("`w` must be one column.", call. = FALSE)
+        stop("`weights` must be a numeric vector with one value per row of `x`.", call. = FALSE)
+    if (NCOL(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
     w <- as.double(w)
     if (length(w) != n)
-        stop(sprintf("`w` must have one value per row of `x`: %d, not %d.", n, length(w)), call. = FALSE)
+        stop(sprintf("`weights` must have one value per row of `x`: %d, not %d.", n, length(w)), call. = FALSE)
     w
 }
 

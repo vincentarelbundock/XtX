@@ -27,7 +27,7 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #'   of `x`; for a remote design a column of `x`, such as `with(x, y)` (see
 #'   [design_methods]), the name of a column of the remote data, or a
 #'   `DBI::SQL()` expression over them.
-#' @param w Weights, in the same form as `z`, or `NULL`.
+#' @param weights Weights, in the same form as `z`, or `NULL`.
 #' @param n The number of rows (default: those of `x`).
 #' @param centered Compute the total sum of squares around the mean
 #'   (`FALSE`: the moments only, for a remote design).
@@ -39,10 +39,10 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' m <- augmented_gram(D, with(D, y))
 #' all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
 #' @export
-augmented_gram <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
+augmented_gram <- function(x, z, weights = NULL, n = NULL, centered = TRUE) {
     if (xtx_is_sub(x)) {
         cols <- xtx_sub_cols(x)
-        mo <- augmented_gram(xtx_sub_of(x), z, w, n, centered)
+        mo <- augmented_gram(xtx_sub_of(x), z, weights, n, centered)
         mo$xtx <- mo$xtx[cols, cols, drop = FALSE]
         mo$xty <- if (is.matrix(mo$xty)) mo$xty[cols, , drop = FALSE] else mo$xty[cols]
         return(mo)
@@ -51,17 +51,17 @@ augmented_gram <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
     if (inherits(x, "xtx_remote")) {
         ## names of columns, or DBI::SQL() expressions, as crossprod() takes them (xtx#1ct6)
         if (is.character(z)) checkmate::assert_string(z, .var.name = "z")
-        if (is.character(w)) checkmate::assert_string(w, .var.name = "w")
+        if (is.character(weights)) checkmate::assert_string(weights, .var.name = "weights")
         if (is.character(z) || inherits(z, "SQL")) z <- design_column(x, z)
-        if (is.character(w) || inherits(w, "SQL")) w <- design_column(x, w)
-    } else if (is.character(z) || is.character(w)) {
-        stop("In memory, `z` and `w` are numeric vectors (column names are for remote designs).", call. = FALSE)
+        if (is.character(weights) || inherits(weights, "SQL")) weights <- design_column(x, weights)
+    } else if (is.character(z) || is.character(weights)) {
+        stop("In memory, `z` and `weights` are numeric vectors (column names are for remote designs).", call. = FALSE)
     }
     if (inherits(x, "xtx_remote") && is.null(x$scale) && xtx_is_column(z) &&
-        (is.null(w) || xtx_is_column(w))) {
-        x <- xtx_design_with(x, list(z, w))
+        (is.null(weights) || xtx_is_column(weights))) {
+        x <- xtx_design_with(x, list(z, weights))
         y <- xtx_remote_cols(x, z, "response")
-        weight <- if (!is.null(w)) xtx_remote_cols(y$D, w, "weights")$sql
+        weight <- if (!is.null(weights)) xtx_remote_cols(y$D, weights, "weights")$sql
         mo <- xtx_sql_moments(y$D, y$sql, weight, sum_y = centered)
         if (!centered) return(mo)
         zbar <- mo$sumy / mo$sumw
@@ -70,15 +70,15 @@ augmented_gram <- function(x, z, w = NULL, n = NULL, centered = TRUE) {
         ## response or an overflowed sum makes it, goes through the
         ## deviations, Inf or NaN as in memory)
         if (is.na(zbar)) mo$tss <- zbar
-        else mo$tss <- xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z, zbar))
+        else mo$tss <- xtx_colsum(if (is.null(weights)) (z - zbar)^2 else xtx_weighted_sq(weights, z, zbar))
         return(mo)
     }
-    ## integer (logical) z and w as doubles: their products could overflow,
+    ## integer (logical) z and weights as doubles: their products could overflow,
     ## and plain doubles take the fused kernel (classed vectors dispatch)
     if ((is.integer(z) || is.logical(z)) && !is.object(z)) storage.mode(z) <- "double"
-    if ((is.integer(w) || is.logical(w)) && !is.object(w)) storage.mode(w) <- "double"
-    sm <- xtx_c_moments(z, w, n)
-    g <- xtx_gram_xty(x, z, w)
+    if ((is.integer(weights) || is.logical(weights)) && !is.object(weights)) storage.mode(weights) <- "double"
+    sm <- xtx_c_moments(z, weights, n)
+    g <- xtx_gram_xty(x, z, weights)
     list(xtx = g$xtx, xty = g$xty, yty = sm[1L], tss = sm[4L])
 }
 

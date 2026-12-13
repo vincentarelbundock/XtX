@@ -4,7 +4,7 @@
 \alias{design_statistic}
 \title{Column statistics of a design, within groups and weighted}
 \usage{
-design_statistic(x, stat = "sum", by = NULL, w = NULL)
+design_statistic(x, stat = "sum", by = NULL, weights = NULL)
 }
 \arguments{
 \item{x}{A design (a \code{design_matrix} or a remote design: all its columns,
@@ -26,7 +26,7 @@ them, from one pass over the rows), in memory a vector of groups with
 one value per row (any atomic type, as for \code{\link[=rowsum]{rowsum()}}), for a remote
 design a column name or a \code{DBI::SQL()} expression.}
 
-\item{w}{\code{NULL}, or weights: one column over the rows of \code{x}, in the same
+\item{weights}{\code{NULL}, or weights: one column over the rows of \code{x}, in the same
 form as a column \code{x} (in memory a numeric vector with one value per
 row; for a remote design a remote column, a column name or a
 \code{DBI::SQL()} expression). See \emph{Weights versus scaling}.}
@@ -38,7 +38,7 @@ column). With \code{by} a grouping, a vector or a column name, a
 \verb{G x k} numeric matrix, one row per group and one column per column of
 \code{x} (see \emph{Rows, designs and backends} in \link{design_groups} for its rows
 and names). With \code{by} a list of groupings, a list of such matrices. The
-shape depends on \code{by} only, never on \code{stat} or \code{w}.
+shape depends on \code{by} only, never on \code{stat} or \code{weights}.
 }
 \description{
 The sum or the mean of each column of a design, or of columns, over all
@@ -55,11 +55,11 @@ through \code{\%*\%} (see \link{design_methods}).
 }
 \section{Weights versus scaling}{
 
-Scaling a design changes its data; \code{w} weights the statistic. With
-weights \code{w}, \code{"sum"} is \code{sum(w * x)}, the same value as the statistic of
-the scaled design \code{w * D} without \code{w}, and \code{"mean"} is \code{sum(w * x) / sum(w)} (within each group; a zero total weight gives \code{NaN}). So
+Scaling a design changes its data; \code{weights} weights the statistic. With
+\code{weights = w}, \code{"sum"} is \code{sum(w * x)}, the same value as the statistic of
+the scaled design \code{w * D} without \code{weights}, and \code{"mean"} is \code{sum(w * x) / sum(w)} (within each group; a zero total weight gives \code{NaN}). So
 \code{design_statistic(w * D, "mean", by = g)} is \code{sum(w * x) / n_g}, and
-\code{design_statistic(D, "mean", by = g, w = w)} is \code{sum(w * x) / sum(w)}.
+\code{design_statistic(D, "mean", by = g, weights = w)} is \code{sum(w * x) / sum(w)}.
 }
 
 \section{Missing values}{
@@ -78,12 +78,12 @@ d <- data.frame(y = rnorm(200), x = rnorm(200), w = runif(200),
 D <- design_matrix(y ~ x, d)
 g <- design_groups(D, d["firm"])
 
-design_statistic(D)                          # colSums(D)
-design_statistic(D, "mean", by = g)          # means within firms
-design_statistic(D, "mean", by = d$firm)     # by a plain vector
-design_statistic(D, "mean", by = g, w = d$w) # weighted means
-design_statistic(d$w * D, "sum", by = g)     # the same numerators
-design_statistic(1, "sum", by = g)[, 1]      # rows per firm
+design_statistic(D)                                # colSums(D)
+design_statistic(D, "mean", by = g)                # means within firms
+design_statistic(D, "mean", by = d$firm)           # by a plain vector
+design_statistic(D, "mean", by = g, weights = d$w) # weighted means
+design_statistic(d$w * D, "sum", by = g)           # the same numerators
+design_statistic(1, "sum", by = g)[, 1]            # rows per firm
 
 # columns, and missing values replaced first
 z <- with(D, ifelse(y > 1, NA, y))
@@ -95,7 +95,7 @@ if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietl
     R <- design_matrix(y ~ x, con, table = "d")
     gr <- design_groups(R, "firm")
     design_statistic(R, "mean", by = gr)
-    design_statistic(R, "mean", by = "firm", w = "w")
+    design_statistic(R, "mean", by = "firm", weights = "w")
     design_statistic("y", "sum", by = gr)
     design_statistic(with(R, y), "mean")
     DBI::dbDisconnect(con)
