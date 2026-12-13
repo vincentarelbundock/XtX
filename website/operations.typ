@@ -434,7 +434,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Fitted models], [`design_matrix(fit, newdata)`], [--],
   [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `quadratic_diagonal(D1 - D0, V)`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.quadratic_diagonal(D1 - D0, V)`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
-  [Out of core: tables, Parquet], [DuckDB tables (`table =`, `sql =`) and Parquet paths], [DuckDB tables (`table=`, `sql=`) and Parquet paths],
+  [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables and views (`table=`) and Parquet paths],
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `augmented_gram()`, `gram_diagonal()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `augmented_gram()`, `gram_diagonal()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`compress = "auto"`, `TRUE`, `FALSE`], [`compress="auto"`, `True`, `False`],

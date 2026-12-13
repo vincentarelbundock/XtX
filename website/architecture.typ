@@ -31,7 +31,7 @@ Three choices follow:
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
-  [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_compress.py`, `_remote_source.py`],
+  [Remote], [Designs over DuckDB tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_compress.py`, `_remote_source.py`],
   [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`],
 )
 
@@ -110,7 +110,7 @@ Each package must build from its own directory, so `r/src/core/` and `python/src
 
 = Out-of-core data
 
-A remote design is made from a DuckDB table, a SQL query or Parquet files. The rows stay in the database. How to use it is in #link("out-of-core.html")[Out-of-core data].
+A remote design is made from a DuckDB table or view, or from Parquet files. The rows stay in the database. How to use it is in #link("out-of-core.html")[Out-of-core data].
 
 == Primitives
 
@@ -175,7 +175,6 @@ Some inputs are code, run with the rights of the R or Python session and of the 
   [*Input*], [*R*], [*Python*],
   [Formulas], [R code. In memory it is evaluated as `model.frame()` does. Remotely it is translated to SQL from a fixed list of functions, or else evaluated in R, batch by batch.], [Python code. In memory formulaic evaluates it with `eval()`. Remotely it is translated to SQL from a fixed list (`+ - * / **`, `log`, `exp`, `sqrt`, `abs`, `I()`, `C()`) and is never evaluated in Python.],
   [`with(D, expr)`, `within()`], [R code, translated or evaluated in R like a formula], [`D.column(expr)`: translated like a formula, or else used as SQL text],
-  [`sql =`], [A query, run as given], [A query, run as given],
   [SQL expressions], [`DBI::SQL()` objects only: `DBI::SQL("x > 0")`], [A string that is not the name of a column (weights, `by`, `z`, `y` of `D.T @ y`, and `D.column()` when it has no translation)],
   [Names], [Strings: columns (`"w" * D`, `by = "g"`, `keep =`), `table =` (or a `DBI::Id()`)], [A string that is the exact name of a column, `table =`, `keep =`],
   [Data], [Values and levels], [Values and levels],
