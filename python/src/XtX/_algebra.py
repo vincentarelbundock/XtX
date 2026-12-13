@@ -228,8 +228,8 @@ def _check_pair(a: Design, b: Design) -> None:
     if a.p != b.p or a.columns != b.columns:
         raise ValueError("The designs must have the same columns (the same names, in the same order).")
     if (a.model_spec is None) != (b.model_spec is None) or not _same_spec(a.model_spec, b.model_spec):
-        raise ValueError("The designs must come from the same model spec (build one with `D.with_data()` of "
-                         "the other): the same formula, levels, contrasts and transform state.")
+        raise ValueError("The designs must come from the same model spec (build one with `design_matrix(D, data)` "
+                         "from the other): the same formula, levels, contrasts and transform state.")
     _check_rows(a, b)
 
 
@@ -509,8 +509,8 @@ class DesignCombination(_Algebra):
     """A combination of two designs: row i is ``s1[i] x1_i + s2[i] x2_i``.
 
     Made by ``D1 + D0``, ``D1 - D0`` or ``s1 * D1 - s0 * D0`` (``s`` a number
-    or one value per row), typically ``D1 = D.with_data(nd1)`` and
-    ``D0 = D.with_data(nd0)``, the designs of two counterfactual data sets:
+    or one value per row), typically ``D1 = design_matrix(D, nd1)`` and
+    ``D0 = design_matrix(D, nd0)``, the designs of two counterfactual data sets:
     ``J @ beta`` is then the comparison and
     ``np.sqrt(XtX.quadratic_diagonal(J, V))`` its standard error, without
     forming either matrix (R: ``D1 - D0``, ``s1 * D1 - s0 * D0``).
@@ -526,7 +526,7 @@ class DesignCombination(_Algebra):
 
     The two designs must have the same columns (names and order), the same
     model spec (formula, levels, contrasts and transform state: one design
-    and ``with_data()`` of it) and the same rows: ``n``, and, when both know
+    and ``design_matrix(D, data)`` of it) and the same rows: ``n``, and, when both know
     them, the same positions of their rows in their data (missing values can
     drop different rows of two data sets of the same length) and equal row
     indexes; an index with duplicate labels is only accepted when the
@@ -563,7 +563,7 @@ class DesignCombination(_Algebra):
     >>> import pandas as pd, numpy as np, XtX
     >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
     >>> D = XtX.design_matrix("~ x * f", d)
-    >>> J = D.with_data(d.assign(x=d.x + 1)) - D.with_data(d)
+    >>> J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
     >>> J
     <XtX.DesignCombination: 4 x 4 (D1 - D2): Intercept, x, f[T.b], x:f[T.b]>
     >>> np.asarray(J)
@@ -810,7 +810,7 @@ class DesignColumns(_Algebra):
     >>> import pandas as pd, numpy as np, XtX
     >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
     >>> D = XtX.design_matrix("~ x * f", d)
-    >>> J = D.with_data(d.assign(x=d.x + 1)) - D.with_data(d)
+    >>> J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
     >>> keep = ["x", "x:f[T.b]"]
     >>> J[:, keep] @ np.array([3.0, 4.0])
     array([3., 7., 3., 7.])

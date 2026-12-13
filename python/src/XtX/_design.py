@@ -144,8 +144,8 @@ class Design:
     columns : list of str
         The column names, those of formulaic's matrix.
     model_spec : formulaic.ModelSpec or None
-        What :meth:`with_data` applies to new data (None for a design made
-        from a numeric matrix).
+        What ``design_matrix(D, data)`` applies to new data (None for a
+        design made from a numeric matrix).
     index :
         The row index of the data (pandas), or None.
     structured : bool
@@ -553,12 +553,6 @@ class Design:
             return self.sum() / self.n
         w = _as_weights(weights, self.n)
         return self.sum(weights=w) / w.sum()
-
-    def with_data(self, data: Any, context: dict | None = None) -> "Design":
-        """The same design on new data (levels, contrasts and the state of
-        transforms such as ``poly()`` or ``center()`` are those of the
-        original data)."""
-        return design_matrix(self, data, context=context)
 
     def column(self, expr: str) -> np.ndarray:
         """An expression of the variables of the data, one value per row of the design (R's ``with(D, expr)``).

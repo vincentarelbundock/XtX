@@ -87,12 +87,13 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
     _same(ga.T @ A, gb.T @ B)
     # joint rows and new data with a level the design has not seen (a row of zeros)
     nd = d.assign(x=d["x"] + 1)
-    _same((A.with_data(nd) - A) @ b, (B.with_data(nd) - B) @ b)
-    _same(XtX.quadratic_diagonal(A.with_data(nd) - A, V), XtX.quadratic_diagonal(B.with_data(nd) - B, V))
+    _same((XtX.design_matrix(A, nd) - A) @ b, (XtX.design_matrix(B, nd) - B) @ b)
+    _same(XtX.quadratic_diagonal(XtX.design_matrix(A, nd) - A, V),
+          XtX.quadratic_diagonal(XtX.design_matrix(B, nd) - B, V))
     new = d.head(20).assign(f=["zz"] + list(d["f"].iloc[1:20]))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        An, Bn = A.with_data(new), B.with_data(new)
+        An, Bn = XtX.design_matrix(A, new), XtX.design_matrix(B, new)
     _same(An.to_numpy(), Bn.to_numpy())
     _same(An @ b, Bn @ b)
     _same(An.crossprod(), Bn.crossprod())

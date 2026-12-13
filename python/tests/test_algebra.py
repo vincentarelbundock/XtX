@@ -26,8 +26,8 @@ def setup():
     d = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n),
                       "f": rng.choice(list("abc"), n), "g": rng.choice(list("uv"), n)})
     D = XtX.design_matrix("~ x * f + z:g + f:g", d)
-    D1 = D.with_data(d.assign(x=d.x + 1))
-    D0 = D.with_data(d.assign(f="a"))
+    D1 = XtX.design_matrix(D, d.assign(x=d.x + 1))
+    D0 = XtX.design_matrix(D, d.assign(f="a"))
     return rng, d, D, D1, D0
 
 
@@ -127,7 +127,7 @@ def test_cancellation():
     b = np.array([1.0, 1e3, -2.0, 3.0, 5.0, 7.0])
     assert np.all(Z @ b == 0) and np.all(XtX.quadratic_diagonal(Z, np.eye(6)) == 0)
     assert np.all(Z.crossprod() == 0)
-    D1 = D.with_data(d.assign(x=d.x + 1e-3))
+    D1 = XtX.design_matrix(D, d.assign(x=d.x + 1e-3))
     J = D1 - D
     X = np.asarray(D1) - np.asarray(D)
     close(J @ b, X @ b, rtol=1e-15, atol=0)
@@ -177,7 +177,7 @@ def test_statistic_and_finite(setup):
 def test_nonfinite_inputs():
     d = pd.DataFrame({"x": [1.0, np.inf, 3.0, -np.inf, 5.0, 2.0], "f": list("ababab")})
     D = XtX.design_matrix("~ x * f", d)
-    D1 = D.with_data(d.assign(x=d.x * 2))
+    D1 = XtX.design_matrix(D, d.assign(x=d.x * 2))
     assert not D1.structured
     for J, X in [(D1 - D, np.asarray(D1) - np.asarray(D)),
                  (np.array([1.0, 0.0, 1.0, 1.0, np.nan, 1.0]) * D1 - D,
@@ -246,19 +246,19 @@ def test_row_correspondence():
     # equal n, but missing values dropped different rows
     a = d.assign(x=[np.nan, 2.0, 3.0, 4.0, 5.0])
     b = d.assign(x=[1.0, 2.0, 3.0, 4.0, np.nan])
-    Da, Db = D.with_data(a), D.with_data(b)
+    Da, Db = XtX.design_matrix(D, a), XtX.design_matrix(D, b)
     assert Da.n == Db.n == 4
     with pytest.raises(ValueError, match="not the same rows"):
         Da - Db
     # the same rows dropped: fine
     c = b.assign(x=b.x * 2)
-    same(np.asarray(D.with_data(c) - Db), np.asarray(D.with_data(c)) - np.asarray(Db))
+    same(np.asarray(XtX.design_matrix(D, c) - Db), np.asarray(XtX.design_matrix(D, c)) - np.asarray(Db))
     # the same positions under different indexes
     with pytest.raises(ValueError, match="row indexes"):
-        D.with_data(d.set_axis([5, 6, 7, 8, 9])) - D
+        XtX.design_matrix(D, d.set_axis([5, 6, 7, 8, 9])) - D
     # duplicate labels: matched by the positions of the rows
     dup = d.set_axis([0, 0, 1, 1, 2])
-    D1, D0 = D.with_data(dup.assign(x=dup.x + 1)), D.with_data(dup)
+    D1, D0 = XtX.design_matrix(D, dup.assign(x=dup.x + 1)), XtX.design_matrix(D, dup)
     close(np.asarray(D1 - D0), np.asarray(D1) - np.asarray(D0))
     # ... and refused when the positions are unknown
     D1._src = None
@@ -267,7 +267,7 @@ def test_row_correspondence():
     # polars data have no index: the positions are checked
     pl = pytest.importorskip("polars")
     P = XtX.design_matrix("~ x + f", pl.from_pandas(d))
-    Pa, Pb = P.with_data(pl.from_pandas(a)), P.with_data(pl.from_pandas(b))
+    Pa, Pb = XtX.design_matrix(P, pl.from_pandas(a)), XtX.design_matrix(P, pl.from_pandas(b))
     with pytest.raises(ValueError, match="not the same rows"):
         Pa - Pb
 
@@ -404,7 +404,7 @@ def test_columns_nonfinite_elsewhere():
     same(S.sum(axis=1), Xs.sum(1))
     same(S.crossprod(), Xs.T @ Xs)
     assert XtX.design_finite(S) and not XtX.design_finite(D[:, ["x"]])
-    J = D.with_data(d.assign(z=d.z * 3), ) - D
+    J = XtX.design_matrix(D, d.assign(z=d.z * 3)) - D
     Xj = np.asarray(J)[:, [2]]
     same(J[:, "z"] @ np.array([2.0]), Xj @ np.array([2.0]))
 
@@ -434,7 +434,7 @@ def test_memory_no_dense_matrix():
     dense = n * p * 8
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        D1, D0 = D.with_data(d.assign(x=d.x + 1)), D.with_data(d.assign(f="l0"))
+        D1, D0 = XtX.design_matrix(D, d.assign(x=d.x + 1)), XtX.design_matrix(D, d.assign(f="l0"))
     J = D1 - D0
     beta = rng.normal(size=p)
     V = np.eye(p)

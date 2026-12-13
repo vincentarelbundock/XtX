@@ -71,7 +71,7 @@ S = D.to_sparse()
 # Predictions on new data, with the same coding, and their standard errors
 sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)
 V = sigma2 * np.linalg.inv(XtX_)
-D_new = D.with_data(df.head())
+D_new = XtX.design_matrix(D, df.head())
 D_new @ beta
 np.sqrt(XtX.quadratic_diagonal(D_new, V))
 

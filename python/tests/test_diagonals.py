@@ -71,7 +71,7 @@ def test_bilinear_quadratic_identity_and_polarization(data, designs):
     np.testing.assert_array_equal(XtX.bilinear_diagonal(D1, V1, D1), XtX.quadratic_diagonal(D1, V1))
     np.testing.assert_allclose(XtX.bilinear_diagonal(D1, V1, XtX.design_matrix("~ x * f", data)),
                                XtX.quadratic_diagonal(D1, V1), rtol=1e-12, atol=1e-12)
-    D0 = D1.with_data(data.assign(x=data.x * 2))
+    D0 = XtX.design_matrix(D1, data.assign(x=data.x * 2))
     S = V1.T @ V1
     pol = (XtX.quadratic_diagonal(D1 + D0, S) - XtX.quadratic_diagonal(D1 - D0, S)) / 4
     np.testing.assert_allclose(XtX.bilinear_diagonal(D1, S, D0), pol, rtol=1e-9, atol=1e-9)
@@ -84,7 +84,7 @@ def test_bilinear_representations(data, designs):
     ref = bil(X1, V, X2)
     np.testing.assert_allclose(XtX.bilinear_diagonal(s * D1, V, D2), s * ref, rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(XtX.bilinear_diagonal(D1, V, s * D2), s * ref, rtol=1e-12, atol=1e-12)
-    J = D1.with_data(data.assign(x=data.x + 1)) - D1
+    J = XtX.design_matrix(D1, data.assign(x=data.x + 1)) - D1
     XJ = np.asarray(J)
     np.testing.assert_allclose(XtX.bilinear_diagonal(J, V, D2), bil(XJ, V, X2), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(XtX.bilinear_diagonal(D2, V.T, 2 * J), 2 * bil(XJ, V, X2), rtol=1e-12, atol=1e-12)
@@ -178,7 +178,7 @@ def test_gram_diagonal_representations(data, designs):
     w = data.w.to_numpy()
     s = np.round(np.random.default_rng(3).uniform(-2, 2, D1.n), 2)
     ref = lambda X, ww=w: (ww[:, None] * X**2).sum(0)  # noqa: E731
-    J = D1.with_data(data.assign(x=data.x + 1)) - D1
+    J = XtX.design_matrix(D1, data.assign(x=data.x + 1)) - D1
     XJ = np.asarray(J)
     np.testing.assert_allclose(XtX.gram_diagonal(s * J, weights=w), ref(s[:, None] * XJ), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(XtX.gram_diagonal(X1, weights=w), ref(X1), rtol=1e-12, atol=1e-12)

@@ -207,7 +207,7 @@ def representations(case, data):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            J = D.with_data(d1) - D.with_data(d0)
+            J = XtX.design_matrix(D, d1) - XtX.design_matrix(D, d0)
             X1 = np.asarray(R.model_spec.get_model_matrix(widen(d1)).to_numpy(), float)
             X0 = np.asarray(R.model_spec.get_model_matrix(widen(d0)).to_numpy(), float)
     except ValueError:
@@ -216,8 +216,8 @@ def representations(case, data):
         with np.errstate(all="ignore"):
             out["combination"] = (J, X1 - X0, np.abs(X1) + np.abs(X0))
             s1 = np.round(rng(4).uniform(0.5, 2, n), 2)
-            out["combination_scaled"] = (s1 * D.with_data(d1) - D.with_data(d0), s1[:, None] * X1 - X0,
-                                         np.abs(s1[:, None] * X1) + np.abs(X0))
+            out["combination_scaled"] = (s1 * XtX.design_matrix(D, d1) - XtX.design_matrix(D, d0),
+                                         s1[:, None] * X1 - X0, np.abs(s1[:, None] * X1) + np.abs(X0))
     return out
 
 
