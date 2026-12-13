@@ -280,6 +280,19 @@ def test_groups_few_large():
     near(D.crossprod(by=g), _gram_sel(D, None, codes=g, G=3))
 
 
+def test_groups_narrow_block_and_small_batch():
+    from XtX._algebra import _gram_groups_loop
+
+    codes = np.ones(2000, dtype=np.int32)
+    D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": np.tile(np.arange(500).astype(str), 4)}))
+    j = np.array([0])
+    assert _gram_groups_loop(D, None, j, j, None, codes, 1) is None
+    near(D[:, 0].crossprod(by=codes, max_size=1), [[[4.0]]])
+
+    codes[1:] = 0
+    assert _gram_groups_loop(D, None, None, None, None, codes, 1) is None
+
+
 def test_remote_errors():
     duckdb = pytest.importorskip("duckdb")
     rng = np.random.default_rng(1)

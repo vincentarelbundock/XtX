@@ -973,6 +973,10 @@ xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
     if (!is.null(w) && !xtx_in_range(w, 1e-100, 1e100)) return(NULL)
     if (is.null(cx)) cx <- seq_len(ncol(x))
     if (is.null(cy)) cy <- if (is.null(y)) cx else seq_len(ncol(x))
+    ## Each group would allocate a full p x p matrix. Use the selected
+    ## kernel for small blocks, and exclude rows outside the batch (code 0).
+    if (xtx_small_gram_block(ncol(x)^2, length(cx), length(cy)) || sum(codes != 0L) < 2000 * G)
+        return(NULL)
     out <- array(0, c(length(cx), length(cy), G))
     rows <- split(seq_len(n), factor(codes, levels = seq_len(G)))
     for (k in seq_len(G)) {
@@ -1260,6 +1264,10 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
                           w, rows, codes, as.integer(G), design_threads())))
 }
 
+xtx_small_gram_block <- function(pp, na, nb) {
+    pp >= 4096 && 16 * as.double(na) * nb <= pp
+}
+
 ## Does the block X[, cx]' Y[, cy] of two parents in memory (y NULL: x) pay
 ## from the selected columns rather than from the full product? Always when
 ## the full product would not take the structured kernels (the selected
@@ -1278,7 +1286,7 @@ xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
                       !any(xw$x$setup$nlevs > 0L) && !any(xw$y$setup$nlevs > 0L)
     if (!full_fast) return(TRUE)
     pp <- as.double(ncol(x)) * ncol(if (is.null(y)) x else y)
-    if (!(pp >= 4096 && 16 * as.double(na) * nb <= pp)) return(FALSE)
+    if (!xtx_small_gram_block(pp, na, nb)) return(FALSE)
     a <- xtx_row_cost(as_jac(xw$x))
     if (!is.null(xw$y)) a <- a + xtx_row_cost(as_jac(xw$y))
     pp > 4 * as.double(nrow(x)) * a

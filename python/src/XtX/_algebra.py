@@ -1031,6 +1031,11 @@ def _row_entries(D: Design) -> float:
     return a
 
 
+def _small_gram_block(pp: float, na: int, nb: int) -> bool:
+    """A narrow selection from a large parent product."""
+    return pp >= 4096 and 16.0 * na * nb <= pp
+
+
 def _sel_pays(x: Any, y: Any, na: int, nb: int, w: Any) -> bool:
     """Does a block of the Gram matrix of parents x and y (y None: x) pay from the selected columns rather
     than from the full product? Always unless the full product takes the structured kernels; else when the
@@ -1041,7 +1046,7 @@ def _sel_pays(x: Any, y: Any, na: int, nb: int, w: Any) -> bool:
     if not full_fast:
         return True
     pp = float(x.p) * float(x.p if y is None else y.p)
-    return pp >= 4096 and 16.0 * na * nb <= pp and pp > 4.0 * x.n * _row_entries(x)
+    return _small_gram_block(pp, na, nb) and pp > 4.0 * x.n * _row_entries(x)
 
 
 def _group_codes(by: Any, n: int) -> tuple:
@@ -1134,6 +1139,10 @@ def _gram_groups_loop(X: Any, Y: Any, cx: Any, cy: Any, w: Any, codes: np.ndarra
     full = np.arange(X.p)
     a = full if cx is None else cx
     b = a if cy is None else cy
+    # Each group would allocate a full p x p matrix. Use the selected
+    # kernel for small blocks, and exclude rows outside the batch (code 0).
+    if _small_gram_block(X.p ** 2, len(a), len(b)) or np.count_nonzero(codes) < 2000 * G:
+        return None
     out = np.zeros((G, len(a), len(b)))
     order = np.argsort(codes, kind="stable")
     cuts = np.searchsorted(codes[order], np.arange(G + 2))

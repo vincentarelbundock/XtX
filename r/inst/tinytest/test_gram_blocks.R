@@ -227,6 +227,16 @@ local({
     near(crossprod(Dl, by = dl$g), XtX:::xtx_gram_sel(Dl, NULL, codes = dl$g, G = 3L))
 })
 
+## A narrow block of a wide parent and a batch with few selected rows.
+local({
+    codes <- rep(1L, 2000)
+    D <- design_matrix(~ 0 + f, data.frame(f = factor(rep(1:500, 4))))
+    expect_true(is.null(XtX:::xtx_gram_groups_loop(D, NULL, 1L, 1L, codes, 1L)))
+    near(crossprod(D[, 1], by = codes, max_size = 1), array(4, c(1, 1, 1)))
+    codes[-1] <- 0L
+    expect_true(is.null(XtX:::xtx_gram_groups_loop(D, NULL, NULL, NULL, codes, 1L)))
+})
+
 ## remote designs: clear errors
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- test_con()
