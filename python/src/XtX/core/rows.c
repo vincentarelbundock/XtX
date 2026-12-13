@@ -1309,7 +1309,14 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
 {
     if (!k) { xtx_zero(out, J->n); return; }
     colsel C = make_colsel(J->p, cols, k);
-    if (quad_sel_dense(J, &C, k, V, outer, out)) return;
+    /* Repeats left by the host were unsafe to collapse. Grouping them
+       by parent column can lose a finite term through cancellation. */
+    int repeats = 0;
+    for (int j = 0; j < k && !repeats; j++) {
+        int h = cols ? cols[j] : j;
+        repeats = C.start[h + 1] - C.start[h] > 1;
+    }
+    if (!repeats && quad_sel_dense(J, &C, k, V, outer, out)) return;
     double vmax = abs_max(V, (xtx_len) k * k);
     int T = xtx_worker_count(nthreads, J->n);
     scratch *S = alloc_scratch(T, J->p, J->nd);
@@ -1324,14 +1331,17 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
         scratch *s = S + t;
         int *c = pos + (xtx_len) t * k;
         double *x = val + (xtx_len) t * k;
-        int m = jac_entries(J, i, 0, s);
-        int a = select_entries(&C, s->cols, s->vals, m, c, x);
-        /* Only selected entries can induce 0 * Inf or overflow. */
-        if (outer)
-            for (int j = 0; j < a; j++) x[j] *= outer[i];
+        int a = 0;
+        if (!repeats) {
+            int m = jac_entries(J, i, 0, s);
+            a = select_entries(&C, s->cols, s->vals, m, c, x);
+            if (outer)
+                for (int j = 0; j < a; j++) x[j] *= outer[i];
+        }
         /* Bound both the projection and its final product with the row. */
         double norm = abs_sum(x, a);
-        if (!(norm * vmax * fmax(1., norm) < SAFE_BOUND) || (outer && !isfinite(outer[i]))) {
+        if (repeats || !(norm * vmax * fmax(1., norm) < SAFE_BOUND) ||
+            (outer && !isfinite(outer[i]))) {
             selected_row(J, &C, i, outer, s, x);
             for (int j = 0; j < k; j++) c[j] = j;
             a = k;

@@ -437,7 +437,7 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 		if (keep(D, cm) < 0) return -1;
 		xtx_core_term_factor(T, var, 1, cp, logical, cmp, nrc, fnc);
 	    } else {
-		PyArrayObject *x = as_array(PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, 1, 1);
+		PyArrayObject *x = as_array(PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, 1, 2);
 		if (!x) return -1;
 		int nnc = PyArray_NDIM(x) == 2 ? (int) PyArray_DIM(x, 1) : 1;
 		if (PyArray_DIM(x, 0) != n) {

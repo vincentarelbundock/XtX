@@ -92,7 +92,7 @@ xtx_sub_bad <- function(x, quad = FALSE) {
 ## time: r = rows[pos], Xc their dense rows (all the parent's columns).
 xtx_sub_blocks <- function(x, rows, f) {
     P <- xtx_sub_of(x)
-    step <- .Call(C_xtx_repair_rows, ncol(P))
+    step <- .Call(C_xtx_repair_rows, max(ncol(P), ncol(x)))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         pos <- k:min(length(rows), k + step - 1L)
         r <- rows[pos]
@@ -165,7 +165,7 @@ xtx_sub_quad <- function(x, V) {
     cols <- xtx_sub_cols(x)
     storage.mode(V) <- "double"
     remote <- xtx_is_remote(P)
-    if (anyDuplicated(cols) && (remote || !xtx_sub_dense_only(x, V, quad = TRUE))) {
+    if (anyDuplicated(cols) && (if (remote) xtx_safe_product(V) else !xtx_sub_dense_only(x, V, quad = TRUE))) {
         u <- sort(unique(cols))
         V <- .Call(C_xtx_sub_collapse, length(u), match(cols, u), V, TRUE)
         cols <- u

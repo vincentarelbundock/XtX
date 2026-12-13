@@ -689,3 +689,19 @@ def test_selected_invalid_terms(second, offsets):
     spec = (2, valid if second else bad, None, bad if second else None, None, np.arange(2, dtype=np.int32))
     with pytest.raises(ValueError, match="cover each column"):
         _core.quad_sel(2, spec, np.eye(2), None, 1)
+
+
+def test_selected_finite_cancellation():
+    D = XtX.design_matrix(np.ones((2, 2)))
+    V = np.zeros((3, 3))
+    V[:, 0] = [1e110, -1e110, 1.]
+    same(XtX.quadratic_diagonal(D[:, [0, 1, 0]], V), [1., 1.])
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_selected_scalar_component(second):
+    from XtX import _core
+    bad = [(0, 1, [("n", 0, np.array(1.))])]
+    spec = (1, [(0, 1, [])] if second else bad, None, bad if second else None, None, np.array([0], dtype=np.int32))
+    with pytest.raises(ValueError, match="vector or a matrix"):
+        _core.quad_sel(2, spec, np.eye(1), None, 1)

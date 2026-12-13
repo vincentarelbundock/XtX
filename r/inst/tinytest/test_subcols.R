@@ -130,6 +130,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(chol2inv(base::qr.R(qr_)), solve(crossprod(Xs))))
     Ms <- as.matrix(Rs)
     expect_true(same(Ms[order(Ms[, "log(z)"]), ], Xs[order(Xs[, "log(z)"]), ]))
+    DBI::dbWriteTable(con, "small_x", data.frame(x = c(0.1, 0.1)))
+    small <- design_matrix(~ 0 + x, con, table = "small_x")
+    large <- quadratic_diagonal(small[, c(1, 1, 1)], diag(rep(7e307, 3)))
+    expect_equal(srt(large) / 1e306, c(2.1, 2.1))
     test_con_done(con)
 }
 
@@ -193,4 +197,15 @@ local({
     V <- matrix(0, 3, 3)
     V[, 1] <- c(1, -1, 1e-18)
     expect_identical(quadratic_diagonal(D[, c(1, 2, 1)], V), c(Inf, Inf))
+})
+
+local({
+    D <- design_matrix(~ x, data.frame(x = c(1, 1)))
+    V <- matrix(0, 3, 3)
+    V[, 1] <- c(1e110, -1e110, 1)
+    expect_identical(quadratic_diagonal(D[, c(1, 2, 1)], V), c(1, 1))
+    B <- design_matrix(matrix(1, 513, 1))[, rep(1L, 1024)]
+    sizes <- integer()
+    XtX:::xtx_sub_blocks(B, seq_len(513), function(r, Xc, pos) sizes <<- c(sizes, length(r)))
+    expect_identical(sizes, c(256L, 256L, 1L))
 })
