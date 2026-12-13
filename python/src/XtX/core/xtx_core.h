@@ -323,16 +323,6 @@ void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int
    the order of R's model.matrix().) */
 void xtx_core_fill(const sctx *S, int nthreads, double *X);
 
-/* Where each of the p columns of the dense matrix comes from, for
-   xtx_core_fill_column(): idx (3 p ints) gets, for column j, the term t
-   and the (u, k) of colmap_t at 3 j, 3 j + 1, 3 j + 2. Scratch: one
-   column map, of the widest term. */
-void xtx_core_column_index(const sctx *S, int p, int *idx);
-
-/* Column j (0-based) of the dense matrix, all n rows, into dst (n doubles):
-   the values of xtx_core_fill(), bit for bit. idx: xtx_core_column_index(). */
-void xtx_core_fill_column(const sctx *S, const int *idx, int j, double *dst);
-
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
    code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted
    sums by group: row 0 the sums of w, then each term's moments [L, ns]
