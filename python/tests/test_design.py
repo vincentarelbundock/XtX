@@ -565,6 +565,9 @@ def test_to_sparse_no_dense_intermediate():
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/clear_refs"), reason="needs Linux's peak RSS reset")
+# AddressSanitizer quarantines freed blocks (up to 256 MB), so the per-column scratch of the
+# column fill adds up in the peak RSS though it is freed and reused without it
+@pytest.mark.skipif("asan" in os.environ.get("LD_PRELOAD", ""), reason="peak RSS under AddressSanitizer")
 def test_to_sparse_scratch_is_linear_in_columns():
     # the C core's scratch (malloc, unseen by tracemalloc) for a 5000-column term was a column map per column,
     # 5000^2 ints (95 MB); now one map (xtx#c8r0). The peak RSS of the call, in a fresh process.
