@@ -42,6 +42,17 @@ jobs:
         with:
           r-version: ${{ matrix.r }}
           use-public-rspm: true
+      # Posit's binaries do not cover R-devel, so every dependency (duckdb
+      # above all) would compile from source (~35 min). r-universe builds CRAN
+      # for R-devel on the runner's Ubuntu: take its binaries, then CRAN.
+      - name: R-devel binaries from r-universe
+        if: matrix.r == 'devel' && runner.os == 'Linux'
+        run: |
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          rv=$(Rscript -e 'cat(R.version$major, sub("[.].*", "", R.version$minor), sep = ".")')
+          bin="https://cran.r-universe.dev/bin/linux/${codename}-$(uname -m)/${rv}"
+          echo "options(repos = c(BIN = \"$bin\", CRAN = \"https://cloud.r-project.org\"))" >> ~/.Rprofile
+          cat ~/.Rprofile
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           working-directory: r
