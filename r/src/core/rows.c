@@ -52,6 +52,8 @@ typedef struct {
 
 typedef struct {
     int ncomp, off, count;
+    int simple;   /* numeric components of one column each: one entry */
+    int onefac;   /* the factor of a term of one factor and one-column numeric components, or -1 */
     rcomp comp[SMAXC];
 } rterm;
 
@@ -156,6 +158,17 @@ xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup loo
 	    C->stride = stride;
 	    stride *= C->nc;
 	}
+	R->simple = R->ncomp > 0;
+	R->onefac = -1;
+	int nfac = 0, wide = 0;
+	for (int c = 0; c < R->ncomp; c++) {
+	    if (R->comp[c].isfac) {
+		nfac++;
+		R->onefac = c;
+	    } else if (R->comp[c].nc != 1) wide = 1;
+	}
+	R->simple = R->ncomp > 0 && nfac == 0 && !wide;
+	if (nfac != 1 || wide) R->onefac = -1;
     }
     return K;
 }
@@ -173,10 +186,12 @@ static inline int level_of(const rcomp *C, xtx_len i)
     return r >= 0 && r < C->nrc ? r : -1;
 }
 
-int xtx_rows_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
+/* The entries of terms t0 .. t1 - 1 of row i. */
+static int entries_range(const xtx_rows *K, xtx_len i, int force, int t0, int t1, int *cols,
+			 double *vals)
 {
     int m = 0;
-    for (int t = 0; t < K->nterm; t++) {
+    for (int t = t0; t < t1; t++) {
 	const rterm *T = &K->term[t];
 	int nc = T->ncomp;
 	if (nc == 0) {	/* the intercept */
@@ -283,6 +298,87 @@ int xtx_rows_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double 
     return m;
 }
 
+int xtx_rows_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
+{
+    return entries_range(K, i, force, 0, K->nterm, cols, vals);
+}
+
+/* The entries of row i of a term of one factor and one-column numeric
+   variables when its zero contrast entries can be skipped, as
+   entries_range() lists them (the same checks, bound and products, in the
+   same order); -1 when they cannot (a missing code, a value that is not
+   finite, a bound too large): entries_range() then lists them. */
+static int factor_entries(const xtx_rows *K, const rterm *T, xtx_len i, int *cols, double *vals)
+{
+    int nc = T->ncomp;
+    const rcomp *F = &T->comp[T->onefac];
+    int r = level_of(F, i);
+    if (r < 0 || F->cr->rowbad[r]) return -1;
+    double bound = 1.0;
+    for (int c = 0; c < nc; c++) {
+	const rcomp *C = &T->comp[c];
+	if (C->isfac) {
+	    bound *= (C->cr->rowmax[r] > 1.0 ? C->cr->rowmax[r] : 1.0);
+	} else {
+	    double v = C->num[i];
+	    if (!isfinite(v)) return -1;
+	    double mx = fabs(v);
+	    bound *= (mx > 1.0 ? mx : 1.0);
+	}
+    }
+    if (!(bound < SAFE_BOUND)) return -1;
+    xtx_len e0 = (xtx_len) F->cr->start[r], e1 = (xtx_len) F->cr->start[r + 1];
+    int m = 0;
+    for (xtx_len e = e0; e < e1; e++) {
+	double val = 0.0, vm = 0.0, vs = 0.0;
+	int hm = 0, hs = 0;
+	for (int c = 0; c < nc; c++) {
+	    const rcomp *C = &T->comp[c];
+	    double v = C->isfac ? F->cr->val[e] : C->num[i];
+	    if (K->order == XTX_ROWS_SEQUENTIAL) {
+		val = (c == 0) ? v : v * val;
+	    } else if (C->nc == 1) {
+		vs = hs ? vs * v : v;
+		hs = 1;
+	    } else {
+		vm = hm ? vm * v : v;
+		hm = 1;
+	    }
+	}
+	if (K->order != XTX_ROWS_SEQUENTIAL) val = hm ? (hs ? vm * vs : vm) : vs;
+	cols[m] = T->off + F->cr->col[e] * F->stride;
+	vals[m++] = val;
+    }
+    return m;
+}
+
+/* The entries of term t of row i, as entries_range() lists them: the
+   intercept and a product of one-column numeric variables directly (every
+   column is listed whatever `force`; the product in the host's order). */
+static inline int term_entries(const xtx_rows *K, int t, xtx_len i, int force, int *cols,
+			       double *vals)
+{
+    const rterm *T = &K->term[t];
+    if (T->ncomp == 0 && T->count == 1) {
+	cols[0] = T->off;
+	vals[0] = 1.0;
+	return 1;
+    }
+    if (T->onefac >= 0 && !force) {
+	int m = factor_entries(K, T, i, cols, vals);
+	if (m >= 0) return m;
+    }
+    if (!T->simple) return entries_range(K, i, force, t, t + 1, cols, vals);
+    double val = T->comp[0].num[i];
+    for (int c = 1; c < T->ncomp; c++) {
+	double v = T->comp[c].num[i];
+	val = K->order == XTX_ROWS_SEQUENTIAL ? v * val : val * v;
+    }
+    cols[0] = T->off;
+    vals[0] = val;
+    return 1;
+}
+
 /* ------------------------------------------------------------------------
    Jacobians
    ------------------------------------------------------------------------ */
@@ -316,6 +412,9 @@ typedef struct {
     int *cols;
     double *vals;
     int *where;   /* p entries, all -1 between calls */
+    int *pcols;   /* the entries of the second design pending (p) */
+    double *pvals;
+    int aligned;  /* jac_aligned(), -1 before the first row */
 } scratch;
 
 static scratch *alloc_scratch(int nthreads, int p, int nd)
@@ -326,12 +425,87 @@ static scratch *alloc_scratch(int nthreads, int p, int nd)
 	S[t].cols = (int *) xtx_alloc(cap, sizeof(int));
 	S[t].vals = (double *) xtx_alloc(cap, sizeof(double));
 	S[t].where = NULL;
+	S[t].pcols = NULL;
+	S[t].pvals = NULL;
+	S[t].aligned = -1;
 	if (nd == 2) {
 	    S[t].where = (int *) xtx_alloc(p > 0 ? p : 1, sizeof(int));
 	    for (int j = 0; j < p; j++) S[t].where[j] = -1;
+	    S[t].pcols = (int *) xtx_alloc(p > 0 ? p : 1, sizeof(int));
+	    S[t].pvals = (double *) xtx_alloc(p > 0 ? p : 1, sizeof(double));
 	}
     }
     return S;
+}
+
+/* Do the two designs have the same terms' columns: the same number of
+   terms, term t on the same columns in both, the terms in the order of
+   their columns and disjoint?  A column of term t of one design can then
+   only be listed by term t of the other. */
+static int jac_aligned(const xtx_jrows *J)
+{
+    if (J->nd != 2) return 0;
+    const xtx_rows *a = J->d[0], *b = J->d[1];
+    if (a->nterm != b->nterm) return 0;
+    int next = 0;
+    for (int t = 0; t < a->nterm; t++) {
+	const rterm *A = &a->term[t], *B = &b->term[t];
+	if (A->off != B->off || A->count != B->count || A->off < next) return 0;
+	next = A->off + A->count;
+    }
+    return 1;
+}
+
+/* jac_entries() for aligned designs, term by term: the same entries in the
+   same order, with the same arithmetic.  Term t of the first design gives
+   its entries in place, the matching entries of the second are added to
+   them, and the others wait (pcols, pvals) to come after every entry of the
+   first design, in the second design's order. */
+static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, double scale0,
+			       int f1, double scale1, scratch *S)
+{
+    const xtx_rows *d0 = J->d[0], *d1 = J->d[1];
+    const double *s0 = J->s[0], *s1 = J->s[1];
+    int p = J->p, *cols = S->cols, *where = S->where;
+    double *vals = S->vals;
+    int *tc = cols + p;      /* the second design's term (the first takes at most p) */
+    double *tv = vals + p;
+    int m = 0, pend = 0;
+    for (int t = 0; t < d0->nterm; t++) {
+	int m1 = term_entries(d0, t, i, f0, cols + m, vals + m);
+	if (s0) {
+	    for (int u = m; u < m + m1; u++) vals[u] = scale0 * vals[u];
+	}
+	int m2 = term_entries(d1, t, i, f1, tc, tv);
+	if (s1) {
+	    for (int u = 0; u < m2; u++) tv[u] = scale1 * tv[u];
+	}
+	if (m1 == 1 && m2 == 1 && cols[m] == tc[0]) {
+	    vals[m] = vals[m] + tv[0];
+	} else if (m2 > 0) {
+	    for (int u = 0; u < m2; u++) where[tc[u]] = u;
+	    for (int u = m; u < m + m1; u++) {
+		int k = where[cols[u]];
+		if (k >= 0) {
+		    vals[u] = vals[u] + tv[k];
+		    where[cols[u]] = -2;
+		}
+	    }
+	    for (int u = 0; u < m2; u++) {
+		if (where[tc[u]] != -2) {
+		    S->pcols[pend] = tc[u];
+		    S->pvals[pend++] = tv[u];
+		}
+		where[tc[u]] = -1;
+	    }
+	}
+	m += m1;
+    }
+    for (int u = 0; u < pend; u++) {
+	cols[m + u] = S->pcols[u];
+	vals[m + u] = S->pvals[u];
+    }
+    return m + pend;
 }
 
 /* Row i of the Jacobian, each column at most once.  The value of a column
@@ -344,6 +518,14 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
     const double *s0 = J->s[0];
     double scale0 = s0 ? s0[J->scalar[0] ? 0 : i] : 1.0;
     int f0 = force || !isfinite(scale0);
+    if (J->nd == 2) {
+	if (S->aligned < 0) S->aligned = jac_aligned(J);
+	if (S->aligned) {
+	    const double *s1 = J->s[1];
+	    double scale1 = s1 ? s1[J->scalar[1] ? 0 : i] : 1.0;
+	    return jac_entries_aligned(J, i, f0, scale0, force || !isfinite(scale1), scale1, S);
+	}
+    }
     int m = xtx_rows_entries(J->d[0], i, f0, cols, vals);
     if (s0) {
 	for (int u = 0; u < m; u++) vals[u] = scale0 * vals[u];
