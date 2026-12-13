@@ -186,3 +186,11 @@ local({
     A <- X[, cols]
     expect_equal(quadratic_diagonal(D[, cols], V), rowSums((A %*% V) * A))
 })
+
+## The projection fits, but the final multiplication overflows.
+local({
+    D <- design_matrix(matrix(1e180, 2, 2))
+    V <- matrix(0, 3, 3)
+    V[, 1] <- c(1, -1, 1e-18)
+    expect_identical(quadratic_diagonal(D[, c(1, 2, 1)], V), c(Inf, Inf))
+})

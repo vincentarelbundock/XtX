@@ -1278,6 +1278,8 @@ static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
     }
     scratch *s = direct ? NULL : alloc_scratch(1, J->p, J->nd);
     int block = J->n < DENSE_BLOCK ? (int) J->n : DENSE_BLOCK;
+    int limit = xtx_block_rows(k, XTX_BLAS_PANEL);
+    if (block > limit) block = limit;
     double *X = (double *) xtx_alloc((size_t) k * block, sizeof(double));
     double *Y = (double *) xtx_alloc((size_t) k * block, sizeof(double));
     for (xtx_len i = 0; i < J->n; i += block) {
@@ -1327,7 +1329,9 @@ void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
         /* Only selected entries can induce 0 * Inf or overflow. */
         if (outer)
             for (int j = 0; j < a; j++) x[j] *= outer[i];
-        if (!(abs_sum(x, a) * vmax < SAFE_BOUND) || (outer && !isfinite(outer[i]))) {
+        /* Bound both the projection and its final product with the row. */
+        double norm = abs_sum(x, a);
+        if (!(norm * vmax * fmax(1., norm) < SAFE_BOUND) || (outer && !isfinite(outer[i]))) {
             selected_row(J, &C, i, outer, s, x);
             for (int j = 0; j < k; j++) c[j] = j;
             a = k;

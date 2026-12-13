@@ -671,3 +671,21 @@ def test_wide_selected_quadratic_panels():
         D = XtX.design_matrix(X)
         A = X[:, cols]
         np.testing.assert_allclose(XtX.quadratic_diagonal(D[:, cols], V), ((A @ V) * A).sum(axis=1), atol=1e-12)
+
+
+def test_selected_final_product_overflow():
+    D = XtX.design_matrix(np.full((2, 2), 1e180))
+    V = np.zeros((3, 3))
+    V[:, 0] = [1., -1., 1e-18]
+    same(XtX.quadratic_diagonal(D[:, [0, 1, 0]], V), [np.inf, np.inf])
+
+
+@pytest.mark.parametrize("second", [False, True])
+@pytest.mark.parametrize("offsets", [[0], [0, 0]])
+def test_selected_invalid_terms(second, offsets):
+    from XtX import _core
+    valid = [(0, 1, []), (1, 1, [])]
+    bad = [(j, 1, []) for j in offsets]
+    spec = (2, valid if second else bad, None, bad if second else None, None, np.arange(2, dtype=np.int32))
+    with pytest.raises(ValueError, match="cover each column"):
+        _core.quad_sel(2, spec, np.eye(2), None, 1)

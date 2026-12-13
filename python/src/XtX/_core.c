@@ -1286,15 +1286,32 @@ static void jspec_free(jspec *J)
     if (J->two) design_free(&J->D2);
 }
 
+/* Row scratch holds p entries and direct gathers require every column.
+   Host terms partition the columns in increasing order. */
+static int row_design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
+{
+    if (design_build(D, n, p, terms) < 0) return -1;
+    int next = 0;
+    for (int i = 0; i < D->S.nt; i++) {
+        const sterm *t = D->S.t + i;
+        if (t->off != next) goto invalid;
+        next += t->count;
+    }
+    if (next == p) return 0;
+invalid:
+    PyErr_SetString(PyExc_ValueError, "terms must cover each column once in order");
+    return -1;
+}
+
 static int jspec_build(jspec *J, Py_ssize_t n, PyObject *spec)
 {
     PyObject *terms, *s_o, *terms2, *s2_o, *cols_o;
     memset(J, 0, sizeof(*J));
     if (!PyArg_ParseTuple(spec, "iOOOOO", &J->p, &terms, &s_o, &terms2, &s2_o, &cols_o)) return -1;
-    if (design_build(&J->D, n, J->p, terms) < 0) return -1;
+    if (row_design_build(&J->D, n, J->p, terms) < 0) return -1;
     if (terms2 != Py_None) {
 	J->two = 1;
-	if (design_build(&J->D2, n, J->p, terms2) < 0) return -1;
+	if (row_design_build(&J->D2, n, J->p, terms2) < 0) return -1;
     }
     if (s_o != Py_None) {
 	J->s = as_array(s_o, NPY_FLOAT64, 0, 1);
