@@ -4,12 +4,14 @@ Build a design matrix from a formula and data with :func:`design_matrix`.
 Its matrix is identical, bit for bit, to formulaic's ``model_matrix()``;
 its QR factorization is :func:`qr`;
 products with it (``D @ B``, ``D.T @ Y``, ``D.crossprod()``, column sums,
-:func:`quadratic_diagonal`, :func:`design_moments`, :func:`design_statistic`)
+:func:`quadratic_diagonal`, :func:`bilinear_diagonal`,
+:func:`design_moments`, :func:`design_statistic`)
 are computed from the factor codes and numeric columns, without forming
 the dense matrix, by the same C kernels as the R package XtX.
 """
 
 from ._algebra import DesignColumns, DesignCombination
+from ._diagonals import bilinear_diagonal
 from ._design import (
     Design,
     design_finite,
@@ -41,6 +43,7 @@ __all__ = [
     "design_matrix",
     "design_moments",
     "design_statistic",
+    "bilinear_diagonal",
     "qr",
     "quadratic_diagonal",
     "threads",

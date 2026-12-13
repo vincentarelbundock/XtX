@@ -228,6 +228,14 @@ def _check_pair(a: Design, b: Design) -> None:
     if (a.model_spec is None) != (b.model_spec is None) or not _same_spec(a.model_spec, b.model_spec):
         raise ValueError("The designs must come from the same model spec (build one with `D.with_data()` of "
                          "the other): the same formula, levels, contrasts and transform state.")
+    _check_rows(a, b)
+
+
+def _check_rows(a: Design | None, b: Design | None) -> None:
+    """Are the rows of `a` and `b` the same? The same number and, when both designs know them, the same positions in
+    their data and equal row indexes (None: a matrix, nothing to check)."""
+    if a is None or b is None or a is b:
+        return
     if a.n != b.n:
         raise ValueError(f"The designs must have the same rows: they have {a.n} and {b.n}.")
     pa, pb = _positions(a), _positions(b)

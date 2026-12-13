@@ -116,7 +116,7 @@ Reference: #link("reference/r/design_methods.html")[Base R methods].
 
 = Summaries
 
-Four functions compute what estimators need most often: sums and means by group, the moments of a least squares problem in one pass, the variance of each prediction, and a check that every entry is finite.
+These functions compute what estimators need most often: sums and means by group, the moments of a least squares problem in one pass, the variance of each prediction (and the covariance of two), and a check that every entry is finite.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -127,6 +127,7 @@ design_statistic(D, "sum", by = g, w = w)    #   weighted sums
 design_statistic(D, "mean", by = g, w = w)   #   weighted means
 design_moments(D, y, w)                      # X'WX, X'Wy, y'Wy and tss in one pass
 quadratic_diagonal(D, V)                     # diag(X V X'), e.g. leverages
+bilinear_diagonal(D1, V, D2)                 # diag(X V Z'), two designs on the same rows
 design_finite(D)                             # are all entries finite?
 ```
 ]
@@ -140,6 +141,7 @@ XtX.design_statistic(D, "sum", by=g, weights=w)    #   weighted sums
 XtX.design_statistic(D, "mean", by=g, weights=w)   #   weighted means
 XtX.design_moments(D, y, weights=w)                # X'WX, X'Wy, y'Wy and tss in one pass
 XtX.quadratic_diagonal(D, V)                       # diag(X V X'), e.g. leverages
+XtX.bilinear_diagonal(D1, V, D2)                   # diag(X V Z'), two designs on the same rows
 XtX.design_finite(D)                               # are all entries finite?
 ```
 ]
@@ -148,7 +150,9 @@ XtX.design_finite(D)                               # are all entries finite?
 
 `design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. The groups can also be a grouping (see #link("#groupings")[Groupings]) or, remotely, a column name.
 
-Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_moments.html")[design_moments], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/design_finite.html")[design_finite].
+`bilinear_diagonal(D1, V, D2)` takes two designs with the same rows and any columns (`V` has `ncol(D1)` rows and `ncol(D2)` columns, and is not assumed symmetric); `quadratic_diagonal(D, V)` is its case `D2 = D1`. It takes scaled rows, combinations (`D1 - D0`: the rows are added before the product), column subsets and, remotely, scaled rows of one remote design (a lazy column).
+
+Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_moments.html")[design_moments], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/bilinear_diagonal.html")[bilinear_diagonal], #link("reference/r/design_finite.html")[design_finite].
 
 = Threads
 
@@ -285,6 +289,7 @@ A column holds one value per row: a numeric vector in memory, and remotely a laz
 ```r
 D %*% beta; rowSums(D)              # columns of predictions and row sums
 quadratic_diagonal(D, V)            # diag(X V X'), a column
+bilinear_diagonal(D, V, s * D)      # diag(X V X' S), a column
 with(D, y)                          # a variable of the data, as a column
 with(D, ifelse(y > 0, log(y), NA))  # any R expression, SQL remotely,
 with(D, pmin(r, 0) + pnorm(eta))    #   ifelse(), pmin(), pnorm() included
@@ -304,6 +309,7 @@ with(D, x, compute = "t")           #   or in a permanent one
 ```python
 D @ b; D.sum(axis=1)                # columns of predictions and row sums
 XtX.quadratic_diagonal(D, V)        # diag(X V X'), a column
+XtX.bilinear_diagonal(D, V, s * D)  # diag(X V X' S), a column
 D.column("y")                       # a variable of the data, as a column
 D.column("y - 2 * x")               # an expression of the variables (numpy
                                     #   functions, I(), the design's context)
@@ -405,7 +411,7 @@ The two packages compute products with the same C kernels, and split the work th
   [], [*R*], [*Python*],
   [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`], [`XtX.design_matrix(formula, data)` (pandas, polars), `D.with_data(nd)`, `design_matrix(X)`],
   [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
-  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`],
+  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `design_finite()`],
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
   [Column selection], [`D[, j]`: numbers, names, logicals; `D[i, j]`], [`D[:, j]`: positions, names, slices, masks; `D[i, j]` with at most one array],
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],

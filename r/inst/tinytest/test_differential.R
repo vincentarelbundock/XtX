@@ -223,6 +223,12 @@ operations <- function(case, obj, X, A) {
     if (case$nan_weights && n) w[sample(n, 1)] <- NA
     aw <- abs(w)
     by <- sample(0:2, n, TRUE)
+    stream(case, 2002)  # (bilinear_diagonal())
+    s2 <- round(rnorm(n), 2)
+    s2[runif(n) < 0.1] <- 0
+    Vn <- matrix(round(rnorm(p * p) / max(p, 1), 3), p, p)  # (not symmetric)
+    Vr <- matrix(round(rnorm(2 * p), 3), p, 2)
+    Z <- matrix(round(rnorm(2 * n), 3), n, 2)
     all_true <- function(...) {
         for (r in list(...)) if (!isTRUE(r)) return(r)
         TRUE
@@ -244,6 +250,13 @@ operations <- function(case, obj, X, A) {
             if (n) close_to(colMeans(obj), colMeans(X), colMeans(A), tol, "colMeans") else TRUE),
         quad = function() close_to(quadratic_diagonal(obj, V), rowSums((X %*% V) * X),
                                    rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal"),
+        bilinear = function() all_true(
+            close_to(bilinear_diagonal(obj, Vn, s2 * obj), rowSums((X %*% Vn) * (s2 * X)),
+                     rowSums((A %*% abs(Vn)) * (abs(s2) * A)), 4 * tol, "bilinear_diagonal(D, V, s * D)"),
+            close_to(bilinear_diagonal(obj, Vr, Z), rowSums((X %*% Vr) * Z), rowSums((A %*% abs(Vr)) * abs(Z)),
+                     4 * tol, "bilinear_diagonal(D, V, Z)"),
+            close_to(bilinear_diagonal(Z, t(Vr), obj), rowSums((Z %*% t(Vr)) * X), rowSums((abs(Z) %*% t(abs(Vr))) * A),
+                     4 * tol, "bilinear_diagonal(Z, V, D)")),
         statistic = function() {
             S <- rowsum(w * X, by)
             Sa <- rowsum(aw * A, by)
@@ -415,6 +428,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
         aw <- abs(w)
         b <- seq(-1, 1, length.out = p)
         V <- diag(0.5, p) + 0.1
+        Vn <- V + outer(seq_len(p), seq_len(p), function(i, j) 0.05 * (i - j))  # (not symmetric)
         r <- list(
             close_to(crossprod(obj), crossprod(X), crossprod(A), tol, "crossprod(D)"),
             close_to(crossprod(obj, "w" * obj), crossprod(X, w * X), crossprod(A, aw * A), tol, "crossprod(D, w * D)"),
@@ -426,7 +440,10 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
             if (n) close_to(by_id(quadratic_diagonal(obj, V), rr$id, ".quad"), rowSums((X %*% V) * X),
                             rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal") else TRUE,
             close_to(design_statistic(obj, "sum", by = "gb", w = "w"), rowsum(w * X, rr$gb), rowsum(aw * A, rr$gb),
-                     tol, "design_statistic(sum, by)"))
+                     tol, "design_statistic(sum, by)"),
+            if (n) close_to(by_id(bilinear_diagonal(obj, Vn, "z" * obj), rr$id, ".bilinear"),
+                            rowSums((X %*% Vn) * (rr$z * X)), rowSums((A %*% abs(Vn)) * (rr$z * A)), 4 * tol,
+                            "bilinear_diagonal(D, V, z * D)") else TRUE)
         if (mode != "scaled") {
             mo <- design_moments(obj, with(obj, y), w = with(obj, w))  # (a remote design takes columns, not names)
             r <- c(r, list(close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),

@@ -26,7 +26,8 @@
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
 #'   groups of rows, or weighted, are [design_statistic()]; the diagonal of
-#'   `X V X'` is [quadratic_diagonal()].
+#'   `X V X'` is [quadratic_diagonal()], and that of `X V Y'` for another
+#'   design on the same rows [bilinear_diagonal()].
 #' * `rowsum(x, group)`: the column sums within groups, as [base::rowsum()]
 #'   on the dense matrix: `design_statistic(x, "sum", by = group)`, so
 #'   `group` can also be a grouping made by [design_groups()] or, remotely,
@@ -246,8 +247,8 @@
 #'   [design_statistic()] with `by` a grouping or `"g"` (a column, or a
 #'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
 #'   them).
-#' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and
-#'   `quadratic_diagonal(D, V)`: a remote column (see [design_methods]),
+#' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)`,
+#'   `quadratic_diagonal(D, V)` and `bilinear_diagonal(D, V, s * D)`: a remote column (see [design_methods]),
 #'   a lazy SQL expression over the rows of the design, where a design in
 #'   memory returns a vector. Arithmetic on it builds another column;
 #'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`

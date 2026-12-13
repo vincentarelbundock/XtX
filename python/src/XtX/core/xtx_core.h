@@ -456,9 +456,14 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
-/* o = diag(J V J') (n) for a finite symmetric p x p V. */
+/* o = diag(J V J') (n) for a finite p x p V. */
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
 		   int nthreads, double *o);
+/* o = diag(A V B') (n) for two Jacobians with the same rows and a finite
+   pa x pb V (not assumed symmetric); xtx_rows_quad() is the case B = A,
+   with the same arithmetic. */
+void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
+		       const double *V, int nthreads, double *o);
 /* out = J' diag(w) z, with one weight and response per row. */
 void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out);
 /* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n

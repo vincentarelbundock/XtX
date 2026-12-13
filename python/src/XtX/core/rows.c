@@ -714,14 +714,44 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
     xtx_combine(acc, T, len);
 }
 
+/* x' V z for the entries of two rows (V pa x pb, column-major): for each
+   entry of z, the projection of x on its column of V in double, like the
+   matrix product X V; the final sum in long double, like rowSums().  The
+   quadratic form passes the same row twice. */
+static double bilinear_row(const int *ca, const double *va, int ma, const int *cb,
+			   const double *vb, int mb, const double *v, int pa)
+{
+    long double s = 0.0;
+    for (int t = 0; t < mb; t++) {
+	const double *vt = v + (xtx_len) cb[t] * pa;
+	double acc = 0.0;
+	for (int u = 0; u < ma; u++) acc += va[u] * vt[ca[u]];
+	s += (long double) (vb[t] * acc);
+    }
+    return (double) s;
+}
+
+static double abs_max(const double *v, xtx_len len)
+{
+    double m = 0.0;
+    for (xtx_len j = 0; j < len; j++)
+	if (fabs(v[j]) > m) m = fabs(v[j]);
+    return m;
+}
+
+static double abs_sum(const double *v, int m)
+{
+    double s = 0.0;
+    for (int a = 0; a < m; a++) s += fabs(v[a]);
+    return s;
+}
+
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
 		   int nthreads_req, double *o)
 {
     check_rows(rows, n, J->n);
     int p = J->p, nthreads = xtx_worker_count(nthreads_req, n);
-    double vmax = 0.0;
-    for (xtx_len j = 0; j < (xtx_len) p * p; j++)
-	if (fabs(v[j]) > vmax) vmax = fabs(v[j]);
+    double vmax = abs_max(v, (xtx_len) p * p);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
 #ifdef _OPENMP
@@ -731,22 +761,40 @@ void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 	scratch *St = &S[thread_id()];
 	xtx_len ri = row_at(rows, i);
 	int m = jac_entries(J, ri, 0, St);
-	double sumabs = 0.0;
-	for (int a = 0; a < m; a++) sumabs += fabs(St->vals[a]);
-	if (!(sumabs * vmax < SAFE_BOUND))
+	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
 	    m = jac_entries(J, ri, 1, St);   /* every column */
-	const int *cols = St->cols;
-	const double *vals = St->vals;
-	/* the projection J V in double, like the matrix product; the final
-	   sum in long double, like rowSums() */
-	long double s = 0.0;
-	for (int a = 0; a < m; a++) {
-	    const double *va = v + (xtx_len) cols[a] * p;
-	    double acc = 0.0;
-	    for (int b = 0; b < m; b++) acc += vals[b] * va[cols[b]];
-	    s += (long double) (vals[a] * acc);
+	o[i] = bilinear_row(St->cols, St->vals, m, St->cols, St->vals, m, v, p);
+    }
+}
+
+void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
+		       const double *v, int nthreads_req, double *o)
+{
+    if (B->n != A->n) xtx_error("non-conformable arguments");
+    check_rows(rows, n, A->n);
+    int pa = A->p, pb = B->p, nthreads = xtx_worker_count(nthreads_req, n);
+    double vmax = abs_max(v, (xtx_len) pa * pb);
+    scratch *SA = alloc_scratch(nthreads, pa, A->nd);
+    scratch *SB = alloc_scratch(nthreads, pb, B->nd);
+
+#ifdef _OPENMP
+#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
+#endif
+    for (xtx_len i = 0; i < n; i++) {
+	int t = thread_id();
+	scratch *Sa = &SA[t], *Sb = &SB[t];
+	xtx_len ri = row_at(rows, i);
+	int ma = jac_entries(A, ri, 0, Sa);
+	int mb;
+	/* a projection x V that could overflow (or is not finite) meets the
+	   zeros of both rows: every column of both */
+	if (!(abs_sum(Sa->vals, ma) * vmax < SAFE_BOUND)) {
+	    ma = jac_entries(A, ri, 1, Sa);
+	    mb = jac_entries(B, ri, 1, Sb);
+	} else {
+	    mb = jac_entries(B, ri, 0, Sb);
 	}
-	o[i] = (double) s;
+	o[i] = bilinear_row(Sa->cols, Sa->vals, ma, Sb->cols, Sb->vals, mb, v, pa);
     }
 }
 

@@ -283,7 +283,8 @@ crossproducts are \code{crossprod(x, w * x)}; \code{\link[=design_moments]{desig
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for
 the dense matrix, without \code{na.rm} or \code{dims}. Sums and means within
 groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}; the diagonal of
-\verb{X V X'} is \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}.
+\verb{X V X'} is \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}, and that of \verb{X V Y'} for another
+design on the same rows \code{\link[=bilinear_diagonal]{bilinear_diagonal()}}.
 \item \code{rowsum(x, group)}: the column sums within groups, as \code{\link[base:rowsum]{base::rowsum()}}
 on the dense matrix: \code{design_statistic(x, "sum", by = group)}, so
 \code{group} can also be a grouping made by \code{\link[=design_groups]{design_groups()}} or, remotely,
@@ -520,8 +521,8 @@ groups. Only one design is involved: \code{crossprod(x, y)} needs \code{y} to be
 \code{\link[=design_statistic]{design_statistic()}} with \code{by} a grouping or \code{"g"} (a column, or a
 \code{DBI::SQL()} expression: the groups sorted as \code{\link[base:rowsum]{base::rowsum()}} sorts
 them).
-\item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and
-\code{quadratic_diagonal(D, V)}: a remote column (see \link{design_methods}),
+\item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)},
+\code{quadratic_diagonal(D, V)} and \code{bilinear_diagonal(D, V, s * D)}: a remote column (see \link{design_methods}),
 a lazy SQL expression over the rows of the design, where a design in
 memory returns a vector. Arithmetic on it builds another column;
 \code{as.vector(p)} reads its values into R, \code{as.data.frame(p, keep = "id")}

@@ -251,6 +251,12 @@ def operations(case, obj, X, A):
     V = V @ V.T / max(p, 1)
     by = rng.integers(0, 3, n)
     G = 3
+    r2 = np.random.default_rng([case.seed, 2002])  # (bilinear_diagonal())
+    s2 = np.round(r2.normal(size=n), 2)
+    s2[r2.random(n) < 0.1] = 0.0
+    Vn = np.round(r2.normal(size=(p, p)) / max(p, 1), 3)  # (not symmetric)
+    Vr = np.round(r2.normal(size=(p, 2)), 3)
+    Z = np.round(r2.normal(size=(n, 2)), 3)
 
     def matmul():
         close(obj @ b, mm(X, b), mm(A, np.abs(b)), tol, "D @ b")
@@ -281,6 +287,16 @@ def operations(case, obj, X, A):
             ref = (mm(X, V) * X).sum(1)
             ref_abs = (mm(A, np.abs(V)) * A).sum(1)
             close(XtX.quadratic_diagonal(obj, V), ref, ref_abs, tol * 4, "quadratic_diagonal")
+
+    def bilinear():
+        with np.errstate(all="ignore"):
+            Xs, As = s2[:, None] * X, np.abs(s2)[:, None] * A
+            close(XtX.bilinear_diagonal(obj, Vn, s2 * obj), (mm(X, Vn) * Xs).sum(1), (mm(A, np.abs(Vn)) * As).sum(1),
+                  tol * 4, "bilinear_diagonal(D, V, s * D)")
+            close(XtX.bilinear_diagonal(obj, Vr, Z), (mm(X, Vr) * Z).sum(1), (mm(A, np.abs(Vr)) * np.abs(Z)).sum(1),
+                  tol * 4, "bilinear_diagonal(D, V, Z)")
+            close(XtX.bilinear_diagonal(Z, Vr.T, obj), (mm(Z, Vr.T) * X).sum(1),
+                  (mm(np.abs(Z), np.abs(Vr.T)) * A).sum(1), tol * 4, "bilinear_diagonal(Z, V, D)")
 
     def statistic():
         with np.errstate(all="ignore"):
@@ -337,7 +353,7 @@ def operations(case, obj, X, A):
         assert err <= bound, f"qr fitted: error {err:.3g} > {bound:.3g} (kappa {kappa:.3g})"
 
     return [("matmul", matmul), ("tmatmul", tmatmul), ("crossprod", crossprod), ("sums", sums), ("quad", quad),
-            ("statistic", statistic), ("moments", moments), ("finite", finite), ("dense", dense), ("qr", lstsq)]
+            ("bilinear", bilinear), ("statistic", statistic), ("moments", moments), ("finite", finite), ("dense", dense), ("qr", lstsq)]
 
 
 def run_one(case, data, rep, op):
@@ -497,6 +513,12 @@ def remote_ops(case, mode, obj, X, rr):
             V = np.eye(p) * 0.5 + 0.1
             close(by_id(XtX.quadratic_diagonal(obj, V), rr)[:, 0], (mm(X, V) * X).sum(1),
                   (mm(A, np.abs(V)) * A).sum(1), tol * 4, "quadratic_diagonal")
+            Vn = V + 0.05 * np.subtract.outer(np.arange(p), np.arange(p))  # (not symmetric)
+            z = rr["z"].to_numpy(dtype=float)
+            close(by_id(XtX.bilinear_diagonal(obj, Vn, obj.column("z") * obj if mode != "scaled" else obj), rr)[:, 0],
+                  (mm(X, Vn) * (z[:, None] * X if mode != "scaled" else X)).sum(1),
+                  (mm(A, np.abs(Vn)) * (z[:, None] * A if mode != "scaled" else A)).sum(1), tol * 4,
+                  "bilinear_diagonal(D, V, z * D)")
         if mode != "scaled":  # (not available on a scaled remote design: NotImplementedError)
             g = rr["gb"]
             levels = sorted(g.unique())
