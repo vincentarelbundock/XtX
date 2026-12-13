@@ -63,8 +63,8 @@ for (cs in cases) {
     expect_identical(design_statistic(A, "sum", by = d$id), design_statistic(B, "sum", by = d$id), info = info)
     ## joint rows of new data
     nd <- transform(d, x = x + 1)
-    JA <- design_matrix(A, newdata = nd) - A
-    JB <- design_matrix(B, newdata = nd) - B
+    JA <- design_matrix(A, nd) - A
+    JB <- design_matrix(B, nd) - B
     expect_identical(JA %*% bb, JB %*% bb, info = info)
     expect_identical(quadratic_diagonal(JA, V), quadratic_diagonal(JB, V), info = info)
     expect_identical(crossprod(JA), crossprod(JB), info = info)

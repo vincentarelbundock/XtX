@@ -1,6 +1,6 @@
 ## Plans: a formula or a fitted model compiled for reuse on new data
-## (internal: users get the plan of a model with design_matrix(fit, newdata =
-## NULL), or reuse a design, design_matrix(D, newdata = batch); see "Reusing
+## (internal: users get the plan of a model with design_matrix(fit, output =
+## "plan"), or reuse a design, design_matrix(D, batch); see "Reusing
 ## a design or a fitted model on new data" in ?design_matrix).
 ##
 ## A plan records what building the model matrix of new data needs, as

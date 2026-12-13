@@ -111,8 +111,8 @@
 #' @section Subsets:
 #' `x[i, ]` keeps the rows `i`: the factor codes and numeric variables of
 #' those rows are copied, and the result is a design. For a design built by
-#' applying a plan to `newdata`, `design_matrix(plan, newdata)[i, ]` is
-#' identical to `design_matrix(plan, newdata[i, ])`. Scaled rows and
+#' applying a plan to new data, `design_matrix(plan, data)[i, ]` is
+#' identical to `design_matrix(plan, data[i, ])`. Scaled rows and
 #' combinations of two designs keep their scales for the selected rows.
 #' `i` can be positive integers (repeats allowed), negative integers or a
 #' logical vector, without missing values. Rows of a remote design have no
@@ -134,7 +134,7 @@
 #' a design. A subset is scaled (`w * x[, j]`) and combined with another
 #' subset of the same columns of a design with the same columns (`D1[, j] -
 #' D0[, j]`); `x[, j][i, ]`, `with()`, `within()`, `terms()`,
-#' [design_groups()] and `design_matrix(x[, j], newdata)` work with `x`.
+#' [design_groups()] and `design_matrix(x[, j], data)` work with `x`.
 #' All the columns in order give `x` itself. `j` can be positive or
 #' negative integers (repeats allowed), a logical vector or column names.
 #' `x[i, j]` selects the rows, then the columns.
@@ -297,7 +297,7 @@
 #' * `as.matrix(D)` collects the rows and builds the dense matrix, only when
 #'   there are at most `getOption("xtx.remote_max_rows", 1e5)` rows
 #'   or with `force = TRUE`.
-#' * `design_matrix(D, newdata)` applies the design to a data frame, and
+#' * `design_matrix(D, data)` applies the design to a data frame, and
 #'   `design_matrix(D, con, table = ...)` to other remote data.
 #' * `summary(D)`: the engine and, for each term, whether SQL computes it.
 #'
@@ -365,7 +365,7 @@
 #' the new values with the parameters of the training data (the `predvars`
 #' of `terms(D)`: the knots of the spline, the coefficients of
 #' [stats::poly()]; and the levels of a factor such as `factor(k)`), so the
-#' design is that of `design_matrix(D, newdata)` on the modified data (a
+#' design is that of `design_matrix(D, data)` on the modified data (a
 #' single value stands for one in every row, so `I(cumsum(x))` sums them). A
 #' variable assigned in the same call keeps its assigned value, even if one
 #' of its inputs changes too, and even if that value is its old one

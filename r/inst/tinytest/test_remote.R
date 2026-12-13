@@ -333,13 +333,14 @@ Dk <- design_matrix(y ~ x * f, dk)
 fit <- lm(y ~ x * f, dk)
 no_table <- "A DuckDB connection needs `table`, the name of a table or view."
 expect_error(design_matrix(y ~ x1, con), no_table, fixed = TRUE)
-expect_error(design_matrix(plan, newdata = con), no_table, fixed = TRUE)
+expect_error(design_matrix(plan, con), no_table, fixed = TRUE)
+expect_error(design_matrix(fit, newdata = con), no_table, fixed = TRUE)
 expect_error(design_matrix(y ~ x1, pq, table = "d"), "Give `table` only with a connection.", fixed = TRUE)
 no_con <- "`table` needs a DuckDB connection."
 expect_error(design_matrix(y ~ x * f, dk, table = "ds"), no_con, fixed = TRUE)
 expect_error(design_matrix(y ~ x * f, table = "ds"), no_con, fixed = TRUE)
 expect_error(design_matrix(Dk, dk, table = "ds"), no_con, fixed = TRUE)
-expect_error(design_matrix(plan, newdata = dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(plan, dk, table = "ds"), no_con, fixed = TRUE)
 expect_error(design_matrix(fit, table = "ds"), no_con, fixed = TRUE)
 expect_error(design_matrix(fit, newdata = dk, table = "ds"), no_con, fixed = TRUE)
 expect_error(design_matrix(X, table = "ds"), no_con, fixed = TRUE)
@@ -362,12 +363,24 @@ expect_error(design_matrix(y ~ x, con, table = "ds", chunksize = 64), "Unknown a
 expect_error(design_matrix(y ~ x1, pq, chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
 expect_error(design_matrix(plan, con, tabel = "ds"), "Unknown arguments: tabel", fixed = TRUE)
 expect_error(design_matrix(plan, con, table = "ds", chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
-expect_error(design_matrix(Dk, newdata = con, table = "ds", Engine = "sql"), "Unknown arguments: Engine", fixed = TRUE)
+expect_error(design_matrix(Dk, con, table = "ds", Engine = "sql"), "Unknown arguments: Engine", fixed = TRUE)
 expect_error(design_matrix(D, con, table = "ds", foo = 1, bar = 2), "Unknown arguments: foo, bar", fixed = TRUE)
 expect_inherits(design_matrix(fit, newdata = con, table = "ds", component = "mean"), "xtx_remote")
 expect_error(design_matrix(y ~ x, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
 expect_error(design_matrix(plan, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
 expect_error(design_frame(y ~ x, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
+
+## `newdata` is the new rows of a fitted model: with a remote design, a
+## column subset of one, or a remote source for another specification, an
+## error that points to `data`, also with `fallback = TRUE`
+for (obj in list(remote = D, subset = D[, 1:3])) {
+    expect_error(design_matrix(obj, newdata = con, table = "ds"), "`newdata` is for a fitted model", fixed = TRUE)
+    expect_error(design_matrix(obj, newdata = dk), "`newdata` is for a fitted model", fixed = TRUE)
+    expect_error(design_matrix(obj, newdata = dk, fallback = TRUE), "`newdata` is for a fitted model", fixed = TRUE)
+}
+for (obj in list(formula = y ~ x * f, design = Dk, plan = plan))
+    expect_error(design_matrix(obj, newdata = con, table = "ds", fallback = TRUE), "`newdata` is for a fitted model",
+                 fixed = TRUE)
 
 ## a view and a temporary view as `table`: the rows of a query, also
 ## when a variable is evaluated in R (a view has no rowid to read by)
@@ -381,7 +394,7 @@ for (v in c("ds_v", "ds_tv")) {
     expect_equal(dim(Dv), dim(Xv), info = v)
     expect_true(same(crossprod(Dv), crossprod(Xv)), info = v)
     expect_true(same(crossprod(Dv, "y"), crossprod(Xv, dv$y)), info = v)
-    expect_true(same(design_matrix(plan, newdata = con, table = v, output = "matrix"), Xv), info = v)
+    expect_true(same(design_matrix(plan, con, table = v, output = "matrix"), Xv), info = v)
     expect_true(same(crossprod(design_matrix(D[, 1:3], con, table = v)), crossprod(Xv[, 1:3])), info = v)
     Dv <- suppressMessages(design_matrix(y ~ splines::ns(x, 2) + f, con, table = v, chunk_size = 64))
     expect_true(same(crossprod(Dv), crossprod(model.matrix(y ~ splines::ns(x, 2) + f, dv))), info = v)

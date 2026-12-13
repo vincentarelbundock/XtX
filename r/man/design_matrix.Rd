@@ -25,7 +25,9 @@ it, through the dense computation, so that code can hold a design in
 every case, structured when a formula allows it and dense otherwise.}
 
 \item{data}{A data frame, as in \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
-new data to apply it to. A DuckDB connection (with \code{table})
+new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
+it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
+as the model does are \code{newdata}. A DuckDB connection (with \code{table})
 or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
@@ -41,8 +43,10 @@ otherwise ignored, as in \code{model.matrix.default()}. For remote data,
 \code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}); any other argument
 is then an error, unless \code{object} is a fitted model.}
 
-\item{newdata}{A new batch of observations. For a fitted model,
-\code{design_matrix(fit, newdata = batch)} uses its training encoding.
+\item{newdata}{For a fitted model only, a new batch of observations:
+\code{design_matrix(fit, newdata = batch)} uses its training encoding, as
+\code{\link[stats:predict]{stats::predict()}} does. With a formula, a design or a plan it is an
+error: their data is \code{data}.
 Omitting both data arguments for a fitted model gives the design of the
 rows it was fit to, from the model frame it stores (see the section
 \emph{The design of a fitted model}).}
@@ -101,7 +105,7 @@ kernels for products with finite designs (see \link{design_methods}).
 \code{design_matrix(fit, newdata = batch)} builds the model matrix of new data
 the way \code{\link[stats:predict.lm]{stats::predict.lm()}} does, from the pieces the model stores: the terms, with the parameters of transformations such
 as \code{\link[stats:poly]{stats::poly()}} or \code{\link[splines:ns]{splines::ns()}} fixed by the training data, the
-factor levels and the contrasts. \code{design_matrix(D, newdata = batch)} does
+factor levels and the contrasts. \code{design_matrix(D, batch)} does
 the same from a design \code{D} built on training data. Its dense matrix is
 identical to
 

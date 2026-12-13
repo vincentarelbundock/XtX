@@ -111,7 +111,19 @@ fit <- lm(fo, train)
 trained <- design_matrix(fit, output = "plan")
 deferred <- design_matrix(fo, output = "plan")
 expect_identical(as.matrix(design_matrix(fit, newdata = b)), as.matrix(design_matrix(trained, b)))
-expect_identical(as.matrix(design_matrix(design_matrix(deferred, train), newdata = b)), as.matrix(design_matrix(trained, b)))
+expect_identical(as.matrix(design_matrix(design_matrix(deferred, train), b)), as.matrix(design_matrix(trained, b)))
+## `newdata` is the new rows of a fitted model; the data of anything else
+## is `data`. Also with `fallback = TRUE`, which would give a dense matrix
+Db <- design_matrix(fo, train)
+for (obj in list(formula = fo, terms = terms(fo), specification = deferred, design = Db, plan = trained,
+                 subset = Db[, 1:3])) {
+    expect_error(design_matrix(obj, newdata = b), "`newdata` is for a fitted model", fixed = TRUE)
+    expect_error(design_matrix(obj, newdata = b), "design_matrix(D, data)", fixed = TRUE)
+    expect_error(design_matrix(obj, newdata = b, fallback = TRUE), "`newdata` is for a fitted model", fixed = TRUE)
+    expect_error(design_matrix(obj, newdata = b, output = "matrix"), "`newdata` is for a fitted model", fixed = TRUE)
+}
+expect_error(design_matrix(Db, train, newdata = b), "`newdata` is for a fitted model", fixed = TRUE)
+expect_error(design_matrix(fit, train, newdata = b), "only one of `data` and `newdata`", fixed = TRUE)
 expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
 ## (exported for package developers since jf7f)
 expect_false("design_parts" %in% getNamespaceExports("XtX"))

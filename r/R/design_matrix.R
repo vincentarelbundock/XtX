@@ -12,10 +12,14 @@
 #'   it, through the dense computation, so that code can hold a design in
 #'   every case, structured when a formula allows it and dense otherwise.
 #' @param data A data frame, as in [stats::model.matrix()]. For a design or plan, the
-#'   new data to apply it to. A DuckDB connection (with `table`)
+#'   new data to apply it to: `design_matrix(D, data)`. For a fitted model
+#'   it is passed to [stats::model.matrix()] unchanged: new rows to encode
+#'   as the model does are `newdata`. A DuckDB connection (with `table`)
 #'   or Parquet paths give a remote design: see [design_matrix()].
-#' @param newdata A new batch of observations. For a fitted model,
-#'   `design_matrix(fit, newdata = batch)` uses its training encoding.
+#' @param newdata For a fitted model only, a new batch of observations:
+#'   `design_matrix(fit, newdata = batch)` uses its training encoding, as
+#'   [stats::predict()] does. With a formula, a design or a plan it is an
+#'   error: their data is `data`.
 #'   Omitting both data arguments for a fitted model gives the design of the
 #'   rows it was fit to, from the model frame it stores (see the section
 #'   *The design of a fitted model*).
@@ -55,7 +59,7 @@
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data
 #' the way [stats::predict.lm()] does, from the pieces the model stores: the terms, with the parameters of transformations such
 #' as [stats::poly()] or [splines::ns()] fixed by the training data, the
-#' factor levels and the contrasts. `design_matrix(D, newdata = batch)` does
+#' factor levels and the contrasts. `design_matrix(D, batch)` does
 #' the same from a design `D` built on training data. Its dense matrix is
 #' identical to
 #' ```
@@ -248,6 +252,12 @@ design_matrix <- function(object, data = environment(object),
             stop("A numeric matrix is wrapped as a design as it is: no `data`, `newdata` or `output`.", call. = FALSE)
         return(as_design(object))
     }
+    ## `newdata` is the new rows of a fitted model, as in predict(); the data
+    ## of anything else is `data` (checked here: not an error for `fallback`)
+    if (!is.null(newdata) && (xtx_is_sub(object) ||
+        inherits(object, c("formula", "xtx_formula", "xtx_matrix", "xtx_plan", "xtx_remote"))))
+        stop("`newdata` is for a fitted model; with a formula, a design or a plan, give the data as `data`: ",
+             "`design_matrix(D, data)`.", call. = FALSE)
     ## a column subset: its design applied, then the same columns
     if (xtx_is_sub(object)) {
         if (identical(output, "plan"))
@@ -279,7 +289,7 @@ design_matrix <- function(object, data = environment(object),
 
     if (identical(output, "plan")) {
         if (has_new)
-            stop("A plan is applied to no rows: drop `newdata`, then use design_matrix(plan, newdata).",
+            stop("A plan is applied to no rows: drop `newdata`, then use design_matrix(plan, data).",
                  call. = FALSE)
         if (inherits(object, c("xtx_plan", "xtx_formula"))) return(object)
         if (inherits(object, "xtx_matrix")) return(xtx_plan_for_design(object))
@@ -311,8 +321,9 @@ design_matrix <- function(object, data = environment(object),
     ## a fitted model alone: the design of its training rows
     if (fitted && !has_data && !has_new) return(xtx_training_design(object, ...))
 
+    ## (`newdata`: of a fitted model)
     if (has_new) {
-        if (fitted) object <- xtx_plan_of(object, ...)
+        object <- xtx_plan_of(object, ...)
         data <- newdata
     }
     if (inherits(object, "xtx_formula")) {
