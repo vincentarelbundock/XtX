@@ -90,6 +90,9 @@ D %*% B                            # X B
 crossprod(D)                       # X'X, an ordinary matrix
 crossprod(D, w)                    # X'w
 crossprod(D, w * D)                # the weighted X'WX
+crossprod(D[, I], w * D[, J])      # a block of X'WX, without the full product
+crossprod(D, w * Z)                # X'WZ of two designs on the same rows
+crossprod(D, w * D, by = g)        # X_g'W_g X_g of each group: a p x p x G array
 colSums(D); colMeans(D)            # column sums and means
 rowSums(D); rowMeans(D)            # row sums and means
 ```
@@ -104,6 +107,9 @@ A @ D                              # A X
 D.crossprod()                      # X'X
 D.T @ Y                            # X'Y (R's crossprod(D, w) is D.T @ w)
 D.crossprod(weights=w)             # the weighted X'WX (R's crossprod(D, w * D))
+D[:, I].crossprod(D[:, J], weights=w)  # a block of X'WX, without the full product
+D.crossprod(Z, weights=w)          # X'WZ of two designs on the same rows (also D.T @ Z)
+D.crossprod(weights=w, by=g)       # X_g'W_g X_g of each group: a (G, p, p) array
 D.sum(); D.mean()                  # column sums and means
 D.sum(weights=w)                   # weighted column sums
 D.sum(axis=1); D.mean(axis=1)      # row sums and means
@@ -112,11 +118,15 @@ D.sum(axis=1); D.mean(axis=1)      # row sums and means
   ]
 ]
 
+A block of the Gram matrix, `crossprod(D[, I], D[, J])`, keeps the requested order and repeats. When the design is wide (the block at most a sixteenth of $X'X$, and $X'X$ with more entries than $4 n a$, $a$ the entries of a row), or when the full product would not take the structured kernels, it is computed from the entries of the selected columns, row by row, without the $p times p$ product: with treatment contrasts on a factor of 20,000 levels, a block of a few columns costs a pass over the rows instead of a $20,000 times 20,000$ matrix. Otherwise it is the full product at the selected columns. Two designs on the same rows in the same order (other formulas on the same data, combinations, columns) give their cross-Gram $X' W Z$ without forming either. Remotely, a block is the Gram matrix of the design at the columns (one scan), and the cross-Gram of two different remote designs is an error.
+
+With `by` (a grouping, or one label per row), `crossprod()` gives the Gram matrix of each group from one pass over the rows (or, for a few large groups of a structured design, averaging 2,000 rows or more, the structured product of each group's rows): `G` blocks of $p times q$, in the order of the groups' levels, each with all the columns (a group without a level of a factor has zeros there). Their sum is $X' W Z$, and $X' W X$ minus the block of a group is the Gram matrix without that group (leave-one-group-out). `groups =` (R: codes `1..G`; Python: 0-based positions) computes a batch of groups, and `max_size` (default $10^8$ values) stops a result of more than `max_size` values with an error that gives its size. In memory only.
+
 Reference: #link("reference/r/design_methods.html")[Base R methods].
 
 = Summaries
 
-Four functions compute what estimators need most often: sums and means by group, the moments of a least squares problem in one pass, the variance of each prediction, and a check that every entry is finite.
+These functions compute what estimators need most often: sums and means by group, the moments of a least squares problem in one pass, the variance of each prediction (and the covariance of two), the weighted sums of squares of the columns, and a check that every entry is finite.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -127,6 +137,8 @@ design_statistic(D, "sum", by = g, w = w)    #   weighted sums
 design_statistic(D, "mean", by = g, w = w)   #   weighted means
 design_moments(D, y, w)                      # X'WX, X'Wy, y'Wy and tss in one pass
 quadratic_diagonal(D, V)                     # diag(X V X'), e.g. leverages
+bilinear_diagonal(D1, V, D2)                 # diag(X V Z'), two designs on the same rows
+gram_diagonal(D, w)                          # colSums(w * X^2), without X'WX
 design_finite(D)                             # are all entries finite?
 ```
 ]
@@ -140,6 +152,8 @@ XtX.design_statistic(D, "sum", by=g, weights=w)    #   weighted sums
 XtX.design_statistic(D, "mean", by=g, weights=w)   #   weighted means
 XtX.design_moments(D, y, weights=w)                # X'WX, X'Wy, y'Wy and tss in one pass
 XtX.quadratic_diagonal(D, V)                       # diag(X V X'), e.g. leverages
+XtX.bilinear_diagonal(D1, V, D2)                   # diag(X V Z'), two designs on the same rows
+XtX.gram_diagonal(D, weights=w)                    # (w[:, None] * X**2).sum(0), without X'WX
 XtX.design_finite(D)                               # are all entries finite?
 ```
 ]
@@ -148,7 +162,9 @@ XtX.design_finite(D)                               # are all entries finite?
 
 `design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. The groups can also be a grouping (see #link("#groupings")[Groupings]) or, remotely, a column name.
 
-Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_moments.html")[design_moments], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/design_finite.html")[design_finite].
+`bilinear_diagonal(D1, V, D2)` takes two designs with the same rows and any columns (`V` has `ncol(D1)` rows and `ncol(D2)` columns, and is not assumed symmetric); `quadratic_diagonal(D, V)` is its case `D2 = D1`. `gram_diagonal()` gives the diagonal of `crossprod(D, w * D)` from the entries of each row, with memory of order $p$ instead of $p^2$; weights can be negative. Both take scaled rows, combinations (`D1 - D0`: the rows are added before the product or the square), column subsets and, remotely, one scan (`gram_diagonal()`) or a lazy column (`bilinear_diagonal()`, for scaled rows of one remote design).
+
+Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_moments.html")[design_moments], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/bilinear_diagonal.html")[bilinear_diagonal], #link("reference/r/gram_diagonal.html")[gram_diagonal], #link("reference/r/design_finite.html")[design_finite].
 
 = Threads
 
@@ -285,6 +301,7 @@ A column holds one value per row: a numeric vector in memory, and remotely a laz
 ```r
 D %*% beta; rowSums(D)              # columns of predictions and row sums
 quadratic_diagonal(D, V)            # diag(X V X'), a column
+bilinear_diagonal(D, V, s * D)      # diag(X V X' S), a column
 with(D, y)                          # a variable of the data, as a column
 with(D, ifelse(y > 0, log(y), NA))  # any R expression, SQL remotely,
 with(D, pmin(r, 0) + pnorm(eta))    #   ifelse(), pmin(), pnorm() included
@@ -304,6 +321,7 @@ with(D, x, compute = "t")           #   or in a permanent one
 ```python
 D @ b; D.sum(axis=1)                # columns of predictions and row sums
 XtX.quadratic_diagonal(D, V)        # diag(X V X'), a column
+XtX.bilinear_diagonal(D, V, s * D)  # diag(X V X' S), a column
 D.column("y")                       # a variable of the data, as a column
 D.column("y - 2 * x")               # an expression of the variables (numpy
                                     #   functions, I(), the design's context)
@@ -405,7 +423,7 @@ The two packages compute products with the same C kernels, and split the work th
   [], [*R*], [*Python*],
   [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`], [`XtX.design_matrix(formula, data)` (pandas, polars), `D.with_data(nd)`, `design_matrix(X)`],
   [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
-  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `design_finite()`],
+  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_moments()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal(weights=)`, `design_finite()`],
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
   [Column selection], [`D[, j]`: numbers, names, logicals; `D[i, j]`], [`D[:, j]`: positions, names, slices, masks; `D[i, j]` with at most one array],
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
@@ -417,7 +435,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `quadratic_diagonal(D1 - D0, V)`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.quadratic_diagonal(D1 - D0, V)`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Out of core: tables, Parquet], [DuckDB tables (`table =`, `sql =`) and Parquet paths], [DuckDB tables (`table=`, `sql=`) and Parquet paths],
-  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_moments()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_moments()`; weights and responses may be columns],
+  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_moments()`, `gram_diagonal()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_moments()`, `gram_diagonal()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`compress = "auto"`, `TRUE`, `FALSE`], [`compress="auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],

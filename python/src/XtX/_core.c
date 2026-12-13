@@ -410,6 +410,30 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 		}
 		const int *cp = (const int *) PyArray_DATA(codes);
 		if (keep(D, codes) < 0) return -1;
+		if (PyTuple_Check(cm_o)) {
+		    /* (map, ncols): an index map (int32, -1 for no column) */
+		    PyObject *map_o;
+		    int fnc;
+		    if (!PyArg_ParseTuple(cm_o, "Oi", &map_o, &fnc)) return -1;
+		    PyArrayObject *map = as_array(map_o, NPY_INT32, 0, 1);
+		    if (!map) return -1;
+		    if (PyArray_NDIM(map) != 1 || fnc < 0) {
+			Py_DECREF(map);
+			PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+			return -1;
+		    }
+		    int nrc = (int) PyArray_DIM(map, 0);
+		    const int *mp = (const int *) PyArray_DATA(map);
+		    for (int a = 0; a < nrc; a++)
+			if (mp[a] >= fnc) {
+			    Py_DECREF(map);
+			    PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+			    return -1;
+			}
+		    if (keep(D, map) < 0) return -1;
+		    xtx_core_term_factor_map(T, var, 1, cp, logical, mp, nrc, fnc);
+		    continue;
+		}
 		PyArrayObject *cm = as_array(cm_o, NPY_FLOAT64, 1, 2);
 		if (!cm) return -1;
 		if (PyArray_NDIM(cm) != 2) {
@@ -974,7 +998,8 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
    decline: the entries of each row in formulaic's order of products, a
    missing code as NaN.  One entry point, rows(op, ...): op 0 X B, 1 X' W
    (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
-   each row's entries are finite, 5 X' diag(w) z, 6 the dense matrix.  With
+   each row's entries are finite, 5 X' diag(w) z, 6 the dense matrix, 7
+   diag(X' diag(w) X) (w None for ones).  With
    a second design (terms2, scale2), X is the joint design of rows
    scale[i] x1_i + scale2[i] x2_i. */
 typedef struct {
@@ -999,6 +1024,7 @@ static void do_rows_op(void *v)
     case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_response(&J, a->A, a->A + a->S->n, (double *) a->out); break;
     case 6: xtx_rows_dense(&J, a->T, (double *) a->out); break;
+    case 7: xtx_rows_gram_diag(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -1013,7 +1039,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     int two = 0;
     if (!PyArg_ParseTuple(args, "iniOOOii|OOO", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads, &scale_o,
 			  &terms2, &scale2_o)) return NULL;
-    if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    if (op < 0 || op > 7) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (design_build(&D, n, p, terms) < 0) goto fail;
     if (terms2 != Py_None) {
 	two = 1;
@@ -1047,13 +1073,14 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	    } else G = 1;
 	    dims[0] = p; dims[1] = (npy_intp) K * G;
 	}
-    } else if (op == 2) {
+    } else if (op == 2 || op == 7) {
 	if (A_o != Py_None) {
 	    A = as_array(A_o, NPY_FLOAT64, 0, 1);
 	    if (!A) goto fail;
 	    if (PyArray_SIZE(A) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
 	}
 	dims[0] = p; dims[1] = p;
+	if (op == 7) nd = 1;
     } else if (op == 3) {
 	A = as_array(A_o, NPY_FLOAT64, 1, 2);
 	if (!A) goto fail;
@@ -1101,6 +1128,226 @@ fail:
     Py_XDECREF(out);
     design_free(&D);
     if (two) design_free(&D2);
+    return NULL;
+}
+
+/* diag(A V B') for two joint designs with the same rows (xtx_rows_bilinear()):
+   rows_bilinear(n, pa, termsA, scaleA, termsA2, scaleA2, pb, termsB, scaleB,
+   termsB2, scaleB2, V, nthreads); the second design of each side and the
+   scales are None when absent. */
+typedef struct {
+    const sctx *S[4];
+    const double *sc[4];
+    const double *V;
+    int T;
+    double *out;
+} bilinear_job;
+
+static void do_bilinear(void *v)
+{
+    bilinear_job *a = v;
+    xtx_rows *R[4];
+    for (int k = 0; k < 4; k++)
+	R[k] = a->S[k] ? xtx_rows_new(a->S[k], XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+    xtx_jrows A, B;
+    xtx_len n = a->S[0]->n;
+    xtx_jrows_init(&A, R[0], a->sc[0], n, R[1], a->sc[1], n);
+    xtx_jrows_init(&B, R[2], a->sc[2], n, R[3], a->sc[3], n);
+    xtx_rows_bilinear(&A, &B, NULL, n, a->V, a->T, a->out);
+}
+
+static PyObject *py_rows_bilinear(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int pa, pb, nthreads;
+    PyObject *t[4], *s_o[4], *V_o, *out = NULL;
+    PyArrayObject *sc[4] = {NULL, NULL, NULL, NULL}, *V = NULL;
+    design D[4];
+    int built[4] = {0, 0, 0, 0};
+    memset(D, 0, sizeof D);
+    if (!PyArg_ParseTuple(args, "niOOOOiOOOOOi", &n, &pa, &t[0], &s_o[0], &t[1], &s_o[1], &pb, &t[2], &s_o[2],
+			  &t[3], &s_o[3], &V_o, &nthreads)) return NULL;
+    if (t[0] == Py_None || t[2] == Py_None) { PyErr_SetString(PyExc_ValueError, "each side needs a design"); return NULL; }
+    for (int k = 0; k < 4; k++) {
+	int p = k < 2 ? pa : pb;
+	if (t[k] != Py_None) {
+	    if (design_build(&D[k], n, p, t[k]) < 0) goto fail;
+	    built[k] = 1;
+	}
+	if (s_o[k] != Py_None) {
+	    sc[k] = as_array(s_o[k], NPY_FLOAT64, 0, 1);
+	    if (!sc[k]) goto fail;
+	    if (PyArray_SIZE(sc[k]) != n || !built[k]) { PyErr_SetString(PyExc_ValueError, "one scale per row, with its design"); goto fail; }
+	}
+    }
+    V = as_array(V_o, NPY_FLOAT64, 1, 2);
+    if (!V) goto fail;
+    if (PyArray_NDIM(V) != 2 || PyArray_DIM(V, 0) != pa || PyArray_DIM(V, 1) != pb) {
+	PyErr_SetString(PyExc_ValueError, "V must be pa x pb");
+	goto fail;
+    }
+    {
+	npy_intp dims[1] = {n};
+	out = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
+	if (!out) goto fail;
+	bilinear_job job;
+	for (int k = 0; k < 4; k++) {
+	    job.S[k] = built[k] ? &D[k].S : NULL;
+	    job.sc[k] = sc[k] ? (const double *) PyArray_DATA(sc[k]) : NULL;
+	}
+	job.V = (const double *) PyArray_DATA(V);
+	job.T = threads_of(nthreads);
+	job.out = (double *) PyArray_DATA((PyArrayObject *) out);
+	if (run_core(do_bilinear, &job) < 0) goto fail;
+    }
+    for (int k = 0; k < 4; k++) { Py_XDECREF(sc[k]); if (built[k]) design_free(&D[k]); }
+    Py_XDECREF(V);
+    return out;
+fail:
+    for (int k = 0; k < 4; k++) { Py_XDECREF(sc[k]); if (built[k]) design_free(&D[k]); }
+    Py_XDECREF(V);
+    Py_XDECREF(out);
+    return NULL;
+}
+
+/* gram_sel(n, a, b, w, grp, G, nthreads): A[, ca]' diag(w) B[, cb] by the
+   row-entry kernels (xtx_rows_gram_sel()), per group with grp.  a, b:
+   (p, terms, scale, terms2, scale2, cols), the joint rows of one or two
+   designs and the selected columns (0-based int32, or None for all); b
+   None: B = A, symmetric when a's cols are also b's (cols_b None with b
+   None).  w, grp: None or one value per row (grp int32, 1 .. G; another
+   value leaves the row out).  Returns na x nb, or G x na x nb with grp
+   (C order, each group's block an F-ordered na x nb matrix). */
+typedef struct {
+    design D, D2;
+    int two, p;
+    PyArrayObject *s, *s2, *cols;
+} jspec;
+
+static void jspec_free(jspec *J)
+{
+    Py_XDECREF(J->s); Py_XDECREF(J->s2); Py_XDECREF(J->cols);
+    design_free(&J->D);
+    if (J->two) design_free(&J->D2);
+}
+
+static int jspec_build(jspec *J, Py_ssize_t n, PyObject *spec)
+{
+    PyObject *terms, *s_o, *terms2, *s2_o, *cols_o;
+    memset(J, 0, sizeof(*J));
+    if (!PyArg_ParseTuple(spec, "iOOOOO", &J->p, &terms, &s_o, &terms2, &s2_o, &cols_o)) return -1;
+    if (design_build(&J->D, n, J->p, terms) < 0) return -1;
+    if (terms2 != Py_None) {
+	J->two = 1;
+	if (design_build(&J->D2, n, J->p, terms2) < 0) return -1;
+    }
+    if (s_o != Py_None) {
+	J->s = as_array(s_o, NPY_FLOAT64, 0, 1);
+	if (!J->s) return -1;
+	if (PyArray_SIZE(J->s) != n) { PyErr_SetString(PyExc_ValueError, "one scale per row"); return -1; }
+    }
+    if (s2_o != Py_None) {
+	J->s2 = as_array(s2_o, NPY_FLOAT64, 0, 1);
+	if (!J->s2) return -1;
+	if (!J->two || PyArray_SIZE(J->s2) != n) { PyErr_SetString(PyExc_ValueError, "one scale2 per row, with terms2"); return -1; }
+    }
+    if (cols_o != Py_None) {
+	J->cols = as_array(cols_o, NPY_INT32, 0, 1);
+	if (!J->cols) return -1;
+	const int *c = (const int *) PyArray_DATA(J->cols);
+	for (npy_intp k = 0; k < PyArray_SIZE(J->cols); k++)
+	    if (c[k] < 0 || c[k] >= J->p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); return -1; }
+    }
+    return 0;
+}
+
+typedef struct {
+    jspec *A, *B;
+    int na, nb, G, T;
+    Py_ssize_t n;
+    const double *w;
+    const int *grp, *cb;  /* cb: other columns of A (B NULL), or NULL */
+    double *out;
+} gram_sel_job;
+
+static void do_gram_sel(void *v)
+{
+    gram_sel_job *a = v;
+    jspec *A = a->A, *B = a->B;
+    xtx_rows *R = xtx_rows_new(&A->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+    xtx_rows *R2 = A->two ? xtx_rows_new(&A->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+    xtx_jrows JA, JB;
+    xtx_jrows_init(&JA, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, a->n,
+		   R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, a->n);
+    if (B) {
+	xtx_rows *Q = xtx_rows_new(&B->D.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+	xtx_rows *Q2 = B->two ? xtx_rows_new(&B->D2.S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+	xtx_jrows_init(&JB, Q, B->s ? (const double *) PyArray_DATA(B->s) : NULL, a->n,
+		       Q2, B->s2 ? (const double *) PyArray_DATA(B->s2) : NULL, a->n);
+    }
+    const int *cb = B ? (B->cols ? (const int *) PyArray_DATA(B->cols) : NULL) : a->cb;
+    xtx_rows_gram_sel(&JA, A->cols ? (const int *) PyArray_DATA(A->cols) : NULL, a->na,
+		      B ? &JB : NULL, cb, a->nb,
+		      NULL, a->n, a->w, a->grp, a->G, a->T, a->out);
+}
+
+static PyObject *py_gram_sel(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int G, nthreads;
+    PyObject *a_o, *b_o, *w_o, *grp_o, *cb_o = Py_None, *out = NULL;
+    jspec A, B;
+    int hasB = 0;
+    PyArrayObject *w = NULL, *grp = NULL, *cb = NULL;
+    if (!PyArg_ParseTuple(args, "nOOOOii|O", &n, &a_o, &b_o, &w_o, &grp_o, &G, &nthreads, &cb_o)) return NULL;
+    memset(&B, 0, sizeof(B));
+    if (jspec_build(&A, n, a_o) < 0) { jspec_free(&A); return NULL; }
+    if (b_o != Py_None) {
+	hasB = 1;
+	if (jspec_build(&B, n, b_o) < 0) goto fail;
+    }
+    /* b None with other columns of A (cb_o): the same rows, not symmetric */
+    if (!hasB && cb_o != Py_None) {
+	cb = as_array(cb_o, NPY_INT32, 0, 1);
+	if (!cb) goto fail;
+	const int *c = (const int *) PyArray_DATA(cb);
+	for (npy_intp k = 0; k < PyArray_SIZE(cb); k++)
+	    if (c[k] < 0 || c[k] >= A.p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); goto fail; }
+    }
+    if (w_o != Py_None) {
+	w = as_array(w_o, NPY_FLOAT64, 0, 1);
+	if (!w) goto fail;
+	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
+    }
+    if (grp_o != Py_None) {
+	grp = as_array(grp_o, NPY_INT32, 0, 1);
+	if (!grp) goto fail;
+	if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
+	if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
+    } else G = 1;
+    {
+	int na = A.cols ? (int) PyArray_SIZE(A.cols) : A.p;
+	int nb = hasB ? (B.cols ? (int) PyArray_SIZE(B.cols) : B.p) : (cb ? (int) PyArray_SIZE(cb) : na);
+	npy_intp dims3[3] = {G, nb, na}, dims2[2] = {nb, na};
+	/* C order G x nb x na: each group's block is an F-ordered na x nb
+	   matrix; transposed back by the caller */
+	out = grp ? PyArray_EMPTY(3, dims3, NPY_FLOAT64, 0) : PyArray_EMPTY(2, dims2, NPY_FLOAT64, 0);
+	if (!out) goto fail;
+	gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads), n,
+			    w ? (const double *) PyArray_DATA(w) : NULL,
+			    grp ? (const int *) PyArray_DATA(grp) : NULL,
+			    cb ? (const int *) PyArray_DATA(cb) : NULL,
+			    (double *) PyArray_DATA((PyArrayObject *) out)};
+	if (run_core(do_gram_sel, &job) < 0) goto fail;
+    }
+    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb);
+    jspec_free(&A);
+    if (hasB) jspec_free(&B);
+    return out;
+fail:
+    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb); Py_XDECREF(out);
+    jspec_free(&A);
+    if (hasB) jspec_free(&B);
     return NULL;
 }
 
@@ -2460,6 +2707,22 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
 		}
 		if (kind[c] == 0) {
 		    const double *m = NULL;
+		    if (cml && PyTuple_Check(PySequence_Fast_GET_ITEM(cml, c))) {
+			/* (map, ncols): an index map */
+			PyObject *mo = PySequence_Fast_GET_ITEM(cml, c);
+			Py_ssize_t ml = 0;
+			const int *mp = PyTuple_GET_SIZE(mo) == 2
+			    ? (const int *) keep_array(R, PyTuple_GET_ITEM(mo, 0), NPY_INT32, &ml, 0) : NULL;
+			if (!mp) {
+			    if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+			    return -1;
+			}
+			int bad = ml != size[c];
+			for (Py_ssize_t a = 0; a < ml && !bad; a++) bad = mp[a] >= fnc[c];
+			if (bad) { PyErr_SetString(PyExc_ValueError, "invalid contrast map"); return -1; }
+			xtx_core_term_factor_map(T, var[c], 1, NULL, 0, mp, size[c], fnc[c]);
+			continue;
+		    }
 		    if (cml) {
 			PyObject *mo = PySequence_Fast_GET_ITEM(cml, c);
 			if (mo != Py_None) {
@@ -2766,6 +3029,7 @@ typedef struct {
     int *Lt, *ncol;
     const int **L;
     const double **C;
+    const int **map;          /* per part: an index map for C (C NULL), or NULL */
     const int **cols;
     const double *B;
     /* out: freed by the caller, whatever happened */
@@ -2790,7 +3054,8 @@ static void do_sql_predict(void *v)
 	for (int j = 0; j < a->nvar && ok; j++)
 	    if (!xtx_sqlpred_levels(q, j + 1, a->nlev[j], a->lev[j], a->is_enum[j], a->ndict[j], a->dict[j])) ok = 0;
 	for (int t = 0; t < a->npart && ok; t++)
-	    if (a->L[t] && !xtx_sqlpred_part(q, t + 1, a->Lt[t], a->L[t], a->C[t], a->cols[t])) ok = 0;
+	    if (a->L[t] && !(a->map[t] ? xtx_sqlpred_part_map(q, t + 1, a->Lt[t], a->L[t], a->map[t], a->cols[t])
+			     : xtx_sqlpred_part(q, t + 1, a->Lt[t], a->L[t], a->C[t], a->cols[t]))) ok = 0;
 	if (ok) a->rc = xtx_sqlpred_build(q, a->Kc, a->p, a->B);
 	if (a->rc == 0) {
 	    for (int k = 0; k < a->Kc; k++) {
@@ -2846,9 +3111,10 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	job.ncol = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
 	job.L = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
 	job.C = (const double **) pool_alloc(&P, (size_t) np * sizeof(double *));
+	job.map = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
 	job.cols = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
 	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict || !job.Lt || !job.ncol || !job.L || !job.C ||
-	    !job.cols) goto done;
+	    !job.map || !job.cols) goto done;
 	for (Py_ssize_t j = 0; j < nv; j++) {
 	    PyObject *l = PySequence_Fast_GET_ITEM(lev, j), *dj = PySequence_Fast_GET_ITEM(dc, j);
 	    int e = PyObject_IsTrue(PySequence_Fast_GET_ITEM(en, j));
@@ -2867,6 +3133,23 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	    if (l == Py_None) continue;
 	    job.L[t] = ints_of(&P, keepl, l, &n);
 	    if (!job.L[t]) goto done;
+	    if (PyTuple_Check(c)) {
+		/* (map, ncols): an index map of the part's rows */
+		PyObject *mo;
+		int nc;
+		if (!PyArg_ParseTuple(c, "Oi", &mo, &nc)) goto done;
+		PyArrayObject *Ma = as_array(mo, NPY_INT32, 0, 1);
+		if (!Ma) goto done;
+		if (PyList_Append(keepl, (PyObject *) Ma) < 0) { Py_DECREF(Ma); goto done; }
+		Py_DECREF(Ma);
+		if (PyArray_NDIM(Ma) != 1) { PyErr_SetString(PyExc_ValueError, "invalid contrast map"); goto done; }
+		job.Lt[t] = (int) PyArray_DIM(Ma, 0);
+		job.map[t] = (const int *) PyArray_DATA(Ma);
+		job.cols[t] = ints_of(&P, keepl, k, &n);
+		if (!job.cols[t]) goto done;
+		if (n != nc) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
+		continue;
+	    }
 	    PyArrayObject *Ca = as_array(c, NPY_FLOAT64, 1, 2);
 	    if (!Ca) goto done;
 	    if (PyList_Append(keepl, (PyObject *) Ca) < 0) { Py_DECREF(Ca); goto done; }
@@ -2969,9 +3252,31 @@ static PyObject *py_cell_design(PyObject *self, PyObject *args)
 		Py_DECREF(a);
 		if (bad) { PyErr_SetString(PyExc_ValueError, "the numeric columns must have one value per cell"); goto done; }
 	    }
-	    PyArrayObject *C = as_array(PySequence_Fast_GET_ITEM(el, 4), NPY_FLOAT64, 1, 2);
+	    PyObject *C_o = PySequence_Fast_GET_ITEM(el, 4);
+	    if (PyTuple_Check(C_o)) {
+		/* (map, ncols): an index map of the rows of C */
+		PyObject *mo;
+		int mnc;
+		if (!PyArg_ParseTuple(C_o, "Oi", &mo, &mnc)) goto done;
+		PyArrayObject *Ma = as_array(mo, NPY_INT32, 0, 1);
+		if (!Ma) goto done;
+		if (PyList_Append(keepl, (PyObject *) Ma) < 0) { Py_DECREF(Ma); goto done; }
+		Py_DECREF(Ma);
+		const int *mp = (const int *) PyArray_DATA(Ma);
+		int bad = PyArray_NDIM(Ma) != 1 || mnc != nc;
+		for (npy_intp a = 0; !bad && a < PyArray_SIZE(Ma); a++) bad = mp[a] >= mnc;
+		if (bad) { PyErr_SetString(PyExc_ValueError, "invalid contrast map"); goto done; }
+		q[t].C = NULL;
+		q[t].map = mp;
+		q[t].L = (int) PyArray_SIZE(Ma);
+		q[t].ncol = (int) nc; q[t].col = cols; q[t].nS = (int) ns; q[t].code = code; q[t].strides = strides;
+		q[t].nM = (int) nm; q[t].M = mv;
+		continue;
+	    }
+	    PyArrayObject *C = as_array(C_o, NPY_FLOAT64, 1, 2);
 	    if (!C) goto done;
 	    q[t].C = (const double *) PyArray_DATA(C);
+	    q[t].map = NULL;
 	    q[t].L = PyArray_NDIM(C) == 2 ? (int) PyArray_DIM(C, 0) : (int) PyArray_SIZE(C);
 	    int badc = (PyArray_NDIM(C) == 2 ? PyArray_DIM(C, 1) : 1) != nc;
 	    if (PyList_Append(keepl, (PyObject *) C) < 0) { Py_DECREF(C); goto done; }
@@ -3063,6 +3368,8 @@ static PyMethodDef methods[] = {
     {"selection_mode", py_selection_mode, METH_VARARGS, "A mode contracted with a selection."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
+    {"rows_bilinear", py_rows_bilinear, METH_VARARGS, "diag(A V B') for two joint designs with the same rows."},
+    {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     /* a2yq */
     {"group_sum", py_group_sum, METH_VARARGS, "Sums of the columns of a matrix within groups."},

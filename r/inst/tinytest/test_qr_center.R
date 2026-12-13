@@ -63,6 +63,9 @@ for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x)) {
 # on prototypes built, like the shifted design, from the frame's columns as
 # stored; such designs are now centered (no guard)
 ns <- asNamespace("XtX")
+# the design keeps the frame as a data frame, also where model.matrix()
+# unclasses it before its C routine (R-devel 4.7): centering reads nrow()
+expect_true(is.data.frame(unclass(design_matrix(y ~ f + x, dc))$vars))
 for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x, y ~ I(x^2) + f, y ~ log(x) * I(x^2))) {
     info <- paste(deparse(fo), "X T")
     D <- design_matrix(fo, dc)

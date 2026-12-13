@@ -29,6 +29,11 @@ enum {
 };
 
 SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho);
+/* A contrast of the set-up as an index map (class "xtx_cmap"), and the
+   dimensions of a contrast, a matrix or a map. */
+int xtx_is_cmap(SEXP m);
+int xtx_cm_nrow(SEXP m);
+int xtx_cm_ncol(SEXP m);
 SEXP xtx_vars(SEXP setup, SEXP vars);
 SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads);
 SEXP xtx_fill_columns(SEXP, SEXP, SEXP);
@@ -38,6 +43,8 @@ SEXP xtx_numeric_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_quad(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_bilinear(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_gram_diag(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_symmetric(SEXP);
 SEXP xtx_jac_sparse(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_dense(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -46,6 +53,7 @@ SEXP xtx_distinct_rows(SEXP, SEXP);
 SEXP xtx_jac_entries_mean(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_finite(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_gram(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_jac_gram_sel(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_chol_pivot(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 /* xrtg */
 SEXP xtx_struct_ok(SEXP, SEXP, SEXP, SEXP);

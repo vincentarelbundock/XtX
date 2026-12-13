@@ -62,10 +62,10 @@ static int clamp_int(double x)
     return x > INT_MAX / 2 ? 1 : (int) x;
 }
 
-/* The arrays of a term's components: 3 of pointers, then 12 of ints. */
+/* The arrays of a term's components: 4 of pointers, then 12 of ints. */
 size_t xtx_core_term_store(int ncomp)
 {
-    size_t b = (size_t) (ncomp > 0 ? ncomp : 0) * (3 * sizeof(void *) + 12 * sizeof(int));
+    size_t b = (size_t) (ncomp > 0 ? ncomp : 0) * (4 * sizeof(void *) + 12 * sizeof(int));
     return (b + 15) / 16 * 16;
 }
 
@@ -82,6 +82,7 @@ void xtx_core_term_begin(sterm *T, int off, int count, int ncomp, void *store)
     void **pp = (void **) store;
     T->code = (const int **) pp; pp += m;
     T->cm = (const double **) pp; pp += m;
+    T->cmap = (const int **) pp; pp += m;
     T->num = (const double **) pp; pp += m;
     int *ip = (int *) pp;
     int **f[12] = {&T->fvar, &T->fsel, &T->adj, &T->lstride, &T->nrc, &T->fnc,
@@ -103,12 +104,38 @@ void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logic
     T->fsel[c] = sel;
     T->adj[c] = logical ? 1 : 0;
     T->cm[c] = cm;
+    T->cmap[c] = NULL;
     T->nrc[c] = nrc;
     T->fnc[c] = fnc;
     T->lstride[c] = clamp_int(L);
     T->fstride[c] = clamp_int(stride);
     T->L = clamp_int(L * nrc);
     T->kc = clamp_int(kc * fnc);
+}
+
+void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int logical,
+			      const int *map, int nrc, int fnc)
+{
+    for (int a = 0; a < nrc; a++)
+	if (map[a] >= fnc) xtx_error("internal error: invalid contrast map");
+    xtx_core_term_factor(T, var, sel, code, logical, NULL, nrc, fnc);
+    T->cmap[T->nf - 1] = map;
+}
+
+/* The l x k matrix of an index map. */
+static const double *dense_of_map(const int *map, int l, int k)
+{
+    xtx_len len = (xtx_len) l * k;
+    double *m = (double *) xtx_alloc(len > 0 ? (size_t) len : 1, sizeof(double));
+    memset(m, 0, sizeof(double) * (size_t) len);
+    for (int a = 0; a < l; a++)
+	if (map[a] >= 0 && map[a] < k) m[a + (xtx_len) l * map[a]] = 1.0;
+    return m;
+}
+
+const double *xtx_core_factor_dense(const sterm *T, int f)
+{
+    return T->cm[f] ? T->cm[f] : dense_of_map(T->cmap[f], T->nrc[f], T->fnc[f]);
 }
 
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc)
@@ -213,10 +240,11 @@ void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *o
                                (double) len + bufsize);
     double **acc = xtx_chunk_acc(out, T, len);
     double *buf = (double *) xtx_alloc((size_t) T * bufsize, sizeof(double));
+    int t;
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
-    for (int t = 0; t < T; t++) {
+    for (t = 0; t < T; t++) {
         double one = 1.0;
         double *a = buf + (size_t) t * bufsize, *b = a + (size_t) ld * A->p;
         xtx_len end = xtx_chunk_start(A->n, T, t + 1, BLOCK);
@@ -462,6 +490,8 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 	    if (r->state != 1) var_scan(T, c, 1, S->n, r);
 	    int lo = 1 - T->adj[c], hi = T->nrc[c] - T->adj[c];
 	    if (r->imin < lo || r->imax > hi) { ok = 0; break; }
+	    /* (an index map's entries are ones: the range of a 0/1 matrix) */
+	    if (!T->cm[c]) continue;
 	    int k = 0;
 	    while (k < ncm && cmp[k] != T->cm[c]) k++;
 	    if (k == ncm) {
@@ -558,6 +588,19 @@ static void kron_mode(const double *X, xtx_len R, int l, const double *A, int ka
 /* Does every row of an l x k contrast matrix have at most one non-zero
    entry (treatment, SAS or indicator contrasts)?  Then its column for
    each level and that entry. */
+static int selection(const double *A, int l, int k, int *col, double *val);
+
+/* selection() of a dense matrix A, or of an index map (A NULL): always one. */
+static int selection_of(const double *A, const int *map, int l, int k, int *col, double *val)
+{
+    if (A) return selection(A, l, k, col, val);
+    for (int a = 0; a < l; a++) {
+	col[a] = map[a] >= 0 ? map[a] : -1;
+	val[a] = map[a] >= 0 ? 1.0 : 0.0;
+    }
+    return 1;
+}
+
 static int selection(const double *A, int l, int k, int *col, double *val)
 {
     for (int a = 0; a < l; a++) { col[a] = -1; val[a] = 0.0; }
@@ -595,22 +638,26 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
        sb */
     int nm = 0;
     const double *mA[2 * SMAXC], *mB[2 * SMAXC];
+    const int *pA[2 * SMAXC], *pB[2 * SMAXC]; /* index maps (mA, mB NULL) */
+    int hB[2 * SMAXC]; /* has a second contrast */
     int ml[2 * SMAXC], mka[2 * SMAXC], mkb[2 * SMAXC], ma[2 * SMAXC], sa[2 * SMAXC], sb[2 * SMAXC];
     for (int f = 0; f < A->nf; f++) {
 	int g = -1;
 	if (same) g = f;
 	else for (int h = 0; h < B->nf; h++) if (B->fvar[h] == A->fvar[f]) { g = h; break; }
-	mA[nm] = A->cm[f]; ml[nm] = A->nrc[f]; mka[nm] = A->fnc[f];
+	mA[nm] = A->cm[f]; pA[nm] = A->cmap[f]; ml[nm] = A->nrc[f]; mka[nm] = A->fnc[f];
 	ma[nm] = 0; sa[nm] = A->fstride[f];
-	mB[nm] = g >= 0 ? B->cm[g] : NULL; mkb[nm] = g >= 0 ? B->fnc[g] : 1;
+	hB[nm] = g >= 0;
+	mB[nm] = g >= 0 ? B->cm[g] : NULL; pB[nm] = g >= 0 ? B->cmap[g] : NULL;
+	mkb[nm] = g >= 0 ? B->fnc[g] : 1;
 	sb[nm] = g >= 0 ? B->fstride[g] : 0;
 	nm++;
     }
     for (int c = 0; c < nx; c++) {
 	int g = xpos[c];
-	mA[nm] = B->cm[g]; ml[nm] = B->nrc[g]; mka[nm] = B->fnc[g];
+	mA[nm] = B->cm[g]; pA[nm] = B->cmap[g]; ml[nm] = B->nrc[g]; mka[nm] = B->fnc[g];
 	ma[nm] = 1; sa[nm] = B->fstride[g];
-	mB[nm] = NULL; mkb[nm] = 1; sb[nm] = 0;
+	hB[nm] = 0; mB[nm] = NULL; pB[nm] = NULL; mkb[nm] = 1; sb[nm] = 0;
 	nm++;
     }
     /* selections: per level, the scale and the row and column offsets */
@@ -626,19 +673,25 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
     xtx_len *sw = (xtx_len *) xtx_alloc(2 * (size_t) (lsum > 0 ? lsum : 1), sizeof(xtx_len));
     for (int m = 0, used = 0; m < nm; m++) {
 	int l = ml[m];
-	sel[m] = selection(mA[m], l, mka[m], ca, va) &&
-	    (!mB[m] || selection(mB[m], l, mkb[m], cb, vb));
-	if (!sel[m]) { last = m; continue; }
+	sel[m] = selection_of(mA[m], pA[m], l, mka[m], ca, va) &&
+	    (!hB[m] || selection_of(mB[m], pB[m], l, mkb[m], cb, vb));
+	if (!sel[m]) {
+	    /* contracted: an index map as its matrix */
+	    if (!mA[m]) mA[m] = dense_of_map(pA[m], l, mka[m]);
+	    if (hB[m] && !mB[m]) mB[m] = dense_of_map(pB[m], l, mkb[m]);
+	    last = m;
+	    continue;
+	}
 	scl[m] = sclw + used;
 	srow[m] = sw + 2 * used;
 	scol[m] = sw + 2 * used + l;
 	used += l;
 	for (int a = 0; a < l; a++) {
-	    int ok = ca[a] >= 0 && (!mB[m] || cb[a] >= 0);
-	    scl[m][a] = ok ? va[a] * (mB[m] ? vb[a] : 1.0) : 0.0;
+	    int ok = ca[a] >= 0 && (!hB[m] || cb[a] >= 0);
+	    scl[m][a] = ok ? va[a] * (hB[m] ? vb[a] : 1.0) : 0.0;
 	    xtx_len oa = ok ? (xtx_len) sa[m] * ca[a] : 0;
 	    srow[m][a] = ma[m] ? 0 : oa;
-	    scol[m][a] = (ma[m] ? oa : 0) + (ok && mB[m] ? (xtx_len) sb[m] * cb[a] : 0);
+	    scol[m][a] = (ma[m] ? oa : 0) + (ok && hB[m] ? (xtx_len) sb[m] * cb[a] : 0);
 	}
     }
     /* only selections: no product, each moment goes to G in place */
@@ -1107,10 +1160,11 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
     } else {
 	double **buf = moment_buffers(ws, T, np, GP.len, lg);
 	xtx_len tot = moment_total(np, GP.len, lg);
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(buf[t], tot);
 	    sgram_rows(S, &GP, w, xtx_chunk_start(S->n, T, t, BLOCK),
 		       xtx_chunk_start(S->n, T, t + 1, BLOCK), &ws[t]);
@@ -1303,10 +1357,11 @@ void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, do
     } else {
 	double **buf = moment_buffers(ws, T, S->nt, len, lg);
 	xtx_len tot = moment_total(S->nt, len, lg);
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(buf[t], tot);
 	    sxty_rows(S, Y, K, xtx_chunk_start(S->n, T, t, BLOCK),
 		      xtx_chunk_start(S->n, T, t + 1, BLOCK), &ws[t]);
@@ -1407,19 +1462,21 @@ void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int 
 	    for (int k = 0; k < K; k++) cs[a + (size_t) nip * k] = ptab[ip[a]][k];
 	}
 	xtx_len nchunks = (S.n + MULT_CHUNK - 1) / MULT_CHUNK;
+	xtx_len c;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-	for (xtx_len c = 0; c < nchunks; c++) {
+	for (c = 0; c < nchunks; c++) {
 	    xtx_len i0 = c * MULT_CHUNK, i1 = i0 + MULT_CHUNK < S.n ? i0 + MULT_CHUNK : S.n;
 	    for (int k = 0; k < K; k++)
 		mult_inplace(xs, cs + (size_t) nip * k, nip, o + (xtx_len) k * S.n, i0, i1);
 	}
     }
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len b = 0; b < nblocks; b++) {
+    for (b = 0; b < nblocks; b++) {
 	int th = 0;
 #ifdef _OPENMP
 	th = omp_get_thread_num();
@@ -1526,10 +1583,11 @@ void xtx_core_struct_quad(const sctx *Sp, const double *Sdd_in, const double *co
 	atab[t] = fac && qd > 0 ? atab_in[t] : NULL;
 	stab[t] = fac ? stab_in[t] : NULL;
     }
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len b = 0; b < nblocks; b++) {
+    for (b = 0; b < nblocks; b++) {
 	int th = 0;
 #ifdef _OPENMP
 	th = omp_get_thread_num();
@@ -1648,10 +1706,14 @@ double xtx_core_min_nonzero(const sctx *S)
 	double prod = 1.0;
 	for (int c = 0; c < T->nf; c++) {
 	    double mn = INFINITY;
-	    xtx_len len = (xtx_len) T->nrc[c] * T->fnc[c];
-	    for (xtx_len e = 0; e < len; e++) {
-		double x = fabs(T->cm[c][e]);
-		if (x > 0.0 && x < mn) mn = x;
+	    if (!T->cm[c]) {
+		for (int a = 0; a < T->nrc[c]; a++) if (T->cmap[c][a] >= 0) { mn = 1.0; break; }
+	    } else {
+		xtx_len len = (xtx_len) T->nrc[c] * T->fnc[c];
+		for (xtx_len e = 0; e < len; e++) {
+		    double x = fabs(T->cm[c][e]);
+		    if (x > 0.0 && x < mn) mn = x;
+		}
 	    }
 	    if (isfinite(mn)) prod *= mn;
 	}
@@ -1699,6 +1761,19 @@ void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int 
     kron_mode(X, R, l, A, ka, B, kb, o, x, ia, ib);
 }
 
+void xtx_core_map_mode(const double *X, xtx_len R, int l, const int *map, int ka, double *o)
+{
+    memset(o, 0, sizeof(double) * (size_t) R * ka);
+    for (int a = 0; a < l; a++) {
+	int i = map[a], any = 0;
+	if (i < 0) continue;
+	for (xtx_len r = 0; r < R && !any; r++) if (X[a + (xtx_len) l * r] != 0.0) any = 1;
+	if (!any) continue;
+	double *oc = o + R * i;
+	for (xtx_len r = 0; r < R; r++) oc[r] += X[a + (xtx_len) l * r] * 1.0;
+    }
+}
+
 int xtx_core_selection(const double *A, int l, int k, int *col, double *val)
 {
     return selection(A, l, k, col, val);
@@ -1724,8 +1799,9 @@ void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, cons
    factors' contrast entries -- in formulaic's order: the components with
    several columns in the order they were added, times the product of the
    components with one column, also in that order. */
+#define FILL_MAPCOL 128
 static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0, int nb,
-			     double *col)
+			     double *col, const double *const *pre)
 {
     int nc = T->nf + T->nn;
     if (nc == 0) {
@@ -1738,6 +1814,22 @@ static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0
     /* the column of each numeric variable for numeric product u */
     int remu = u, nu[SMAXC];
     for (int q = 0; q < T->nn; q++) { nu[q] = remu % T->nnc[q]; remu /= T->nnc[q]; }
+    /* each factor's column k of its matrix, or its index map (an entry
+       read off a table, as fast as the matrix's) */
+    static const double zero_one[2] = {0.0, 1.0};
+    const double *fcol[SMAXC];
+    const int *fmap[SMAXC];
+    double mcol[SMAXC][FILL_MAPCOL];
+    for (int f = 0; f < T->nf; f++) {
+	fcol[f] = T->cm[f] ? T->cm[f] + (xtx_len) T->nrc[f] * fk[f] : NULL;
+	fmap[f] = T->cmap[f];
+	if (!fcol[f] && pre && pre[f]) fcol[f] = pre[f];
+	if (!fcol[f] && T->nrc[f] <= FILL_MAPCOL && T->nrc[f] <= nb) {
+	    /* few levels: the map's column k, written out */
+	    for (int a = 0; a < T->nrc[f]; a++) mcol[f][a] = zero_one[fmap[f][a] == fk[f]];
+	    fcol[f] = mcol[f];
+	}
+    }
     for (int r = 0; r < nb; r++) {
 	xtx_len i = i0 + r;
 	/* vm: the components with several columns; vs: those with one */
@@ -1752,7 +1844,9 @@ static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0
 		/* (a missing or unknown level: NaN) */
 		int cd = T->code[j][i];
 		int a = cd == INT_MIN ? -1 : cd + T->adj[j] - 1;
-		e = a >= 0 && a < T->nrc[j] ? T->cm[j][a + (xtx_len) T->nrc[j] * fk[j]] : NAN;
+		if (!(a >= 0 && a < T->nrc[j])) e = NAN;
+		else if (fcol[j]) e = fcol[j][a];
+		else e = zero_one[fmap[j][a] == fk[j]];
 	    }
 	    int width = T->ckind[c] ? T->nnc[j] : T->fnc[j];
 	    if (width == 1) {
@@ -1780,10 +1874,11 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 	cmap[t] = (int *) xtx_alloc((size_t) T->ns * (T->kc > 0 ? T->kc : 1), sizeof(int));
 	xtx_core_colmap(T, cmap[t]);
     }
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len b = 0; b < nblocks; b++) {
+    for (b = 0; b < nblocks; b++) {
 	xtx_len i0 = b * BLOCK;
 	int nb = (int) (n - i0 < BLOCK ? n - i0 : BLOCK);
 	for (int t = 0; t < S->nt; t++) {
@@ -1791,7 +1886,7 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 	    const int *m = cmap[t];
 	    for (int k = 0; k < T->kc; k++)
 		for (int u = 0; u < T->ns; u++)
-		    fill_term_column(T, n, k, u, i0, nb, X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0);
+		    fill_term_column(T, n, k, u, i0, nb, X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0, NULL);
 	}
     }
 }
@@ -1829,10 +1924,26 @@ void xtx_core_fill_column(const sctx *S, const int *idx, int j, double *dst)
     size_t q = 3 * (size_t) j;
     const sterm *T = &S->t[idx[q]];
     int u = idx[q + 1], k = idx[q + 2];
+    /* the column of each index map with more levels than the fill writes
+       out itself, when it has at most as many levels as rows */
+    void *mark = xtx_mark();
+    const double *pre[SMAXC];
+    static const double zero_one[2] = {0.0, 1.0};
+    int rem = k;
+    for (int f = 0; f < T->nf; f++) {
+	int fk = rem % T->fnc[f];
+	rem /= T->fnc[f];
+	pre[f] = NULL;
+	if (T->cm[f] || T->nrc[f] > S->n) continue;
+	double *c = (double *) xtx_alloc(T->nrc[f] > 0 ? (size_t) T->nrc[f] : 1, sizeof(double));
+	for (int a = 0; a < T->nrc[f]; a++) c[a] = zero_one[T->cmap[f][a] == fk];
+	pre[f] = c;
+    }
     for (xtx_len i0 = 0; i0 < S->n; i0 += BLOCK) {
 	int nb = (int) (S->n - i0 < BLOCK ? S->n - i0 : BLOCK);
-	fill_term_column(T, S->n, k, u, i0, nb, dst + i0);
+	fill_term_column(T, S->n, k, u, i0, nb, dst + i0, pre);
     }
+    xtx_release(mark);
 }
 
 /* The response moments of a response in one or two passes over the rows

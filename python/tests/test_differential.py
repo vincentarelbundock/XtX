@@ -251,6 +251,13 @@ def operations(case, obj, X, A):
     V = V @ V.T / max(p, 1)
     by = rng.integers(0, 3, n)
     G = 3
+    r2 = np.random.default_rng([case.seed, 2002])  # (gram_diagonal(), bilinear_diagonal())
+    sw = np.round(r2.normal(size=n), 3)
+    s2 = np.round(r2.normal(size=n), 2)
+    s2[r2.random(n) < 0.1] = 0.0
+    Vn = np.round(r2.normal(size=(p, p)) / max(p, 1), 3)  # (not symmetric)
+    Vr = np.round(r2.normal(size=(p, 2)), 3)
+    Z = np.round(r2.normal(size=(n, 2)), 3)
 
     def matmul():
         close(obj @ b, mm(X, b), mm(A, np.abs(b)), tol, "D @ b")
@@ -265,6 +272,43 @@ def operations(case, obj, X, A):
             close(obj.crossprod(), mm(X.T, X), mm(A.T, A), tol, "crossprod()")
             close(obj.crossprod(weights=w), mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol,
                   "crossprod(weights=)")
+
+    def gram_blocks():
+        # blocks X[:, I]' W X[:, J] (xtx#3d4a): through crossprod (its dispatch) and the selected-columns kernel
+        # itself, and the blocks of the groups of `by` (xtx#qxxc)
+        if not p:
+            return
+        from XtX._algebra import _gram_sel, _unsub
+
+        rb = np.random.default_rng([case.seed, 2002])
+        I = rb.choice(p, int(rb.integers(1, p + 2)), replace=True)
+        J = rb.choice(p, int(rb.integers(1, p + 2)), replace=True)
+        XI, XJ, AI, AJ = X[:, I], X[:, J], A[:, I], A[:, J]
+
+        def sel(a, b):
+            P, ca = _unsub(obj[:, a])
+            _, cb = _unsub(obj[:, b])
+            full = np.arange(P.p)
+            return _gram_sel(P, full if ca is None else ca, None, full if cb is None else cb)
+
+        with np.errstate(all="ignore"):
+            close(obj[:, I].crossprod(), mm(XI.T, XI), mm(AI.T, AI), tol, "D[:, I].crossprod()")
+            close(obj[:, I].crossprod(obj[:, J]), mm(XI.T, XJ), mm(AI.T, AJ), tol, "D[:, I].crossprod(D[:, J])")
+            close(obj[:, I].T @ obj[:, J], mm(XI.T, XJ), mm(AI.T, AJ), tol, "D[:, I].T @ D[:, J]")
+            close(obj[:, I].crossprod(obj[:, J], weights=w), mm(XI.T, XJ * w[:, None]), mm(AI.T, AJ * aw[:, None]),
+                  tol, "D[:, I].crossprod(D[:, J], weights=)")
+            close(sel(I, I), mm(XI.T, XI), mm(AI.T, AI), tol, "gram_sel(I)")
+            close(sel(I, J), mm(XI.T, XJ), mm(AI.T, AJ), tol, "gram_sel(I, J)")
+            present = [g for g in range(G) if np.any(by == g)]
+            got = obj.crossprod(weights=w, by=by)
+            ref = np.stack([mm(X[by == g].T, X[by == g] * w[by == g, None]) for g in present])
+            ref_abs = np.stack([mm(A[by == g].T, A[by == g] * aw[by == g, None]) for g in present])
+            close(got, ref, ref_abs, tol, "crossprod(weights=, by=)")
+            order = np.arange(len(present))[::-1]
+            got = obj[:, I].crossprod(obj[:, J], by=by, groups=order)
+            ref = np.stack([mm(XI[by == present[k]].T, XJ[by == present[k]]) for k in order])
+            ref_abs = np.stack([mm(AI[by == present[k]].T, AJ[by == present[k]]) for k in order])
+            close(got, ref, ref_abs, tol, "D[:, I].crossprod(D[:, J], by=, groups=)")
 
     def sums():
         with np.errstate(all="ignore"):
@@ -281,6 +325,24 @@ def operations(case, obj, X, A):
             ref = (mm(X, V) * X).sum(1)
             ref_abs = (mm(A, np.abs(V)) * A).sum(1)
             close(XtX.quadratic_diagonal(obj, V), ref, ref_abs, tol * 4, "quadratic_diagonal")
+
+    def gram_diag():
+        with np.errstate(all="ignore"):
+            close(XtX.gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
+            close(XtX.gram_diagonal(obj, weights=w), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0),
+                  tol, "gram_diagonal(weights=)")
+            close(XtX.gram_diagonal(obj, weights=sw), (X * (sw[:, None] * X)).sum(0),
+                  (A * (np.abs(sw)[:, None] * A)).sum(0), tol, "gram_diagonal(signed weights)")
+
+    def bilinear():
+        with np.errstate(all="ignore"):
+            Xs, As = s2[:, None] * X, np.abs(s2)[:, None] * A
+            close(XtX.bilinear_diagonal(obj, Vn, s2 * obj), (mm(X, Vn) * Xs).sum(1), (mm(A, np.abs(Vn)) * As).sum(1),
+                  tol * 4, "bilinear_diagonal(D, V, s * D)")
+            close(XtX.bilinear_diagonal(obj, Vr, Z), (mm(X, Vr) * Z).sum(1), (mm(A, np.abs(Vr)) * np.abs(Z)).sum(1),
+                  tol * 4, "bilinear_diagonal(D, V, Z)")
+            close(XtX.bilinear_diagonal(Z, Vr.T, obj), (mm(Z, Vr.T) * X).sum(1),
+                  (mm(np.abs(Z), np.abs(Vr.T)) * A).sum(1), tol * 4, "bilinear_diagonal(Z, V, D)")
 
     def statistic():
         with np.errstate(all="ignore"):
@@ -336,7 +398,8 @@ def operations(case, obj, X, A):
         bound = 1e3 * kappa * EPS * max(np.linalg.norm(y), 1.0)
         assert err <= bound, f"qr fitted: error {err:.3g} > {bound:.3g} (kappa {kappa:.3g})"
 
-    return [("matmul", matmul), ("tmatmul", tmatmul), ("crossprod", crossprod), ("sums", sums), ("quad", quad),
+    return [("matmul", matmul), ("tmatmul", tmatmul), ("crossprod", crossprod), ("gram_blocks", gram_blocks),
+            ("sums", sums), ("quad", quad), ("gram_diag", gram_diag), ("bilinear", bilinear),
             ("statistic", statistic), ("moments", moments), ("finite", finite), ("dense", dense), ("qr", lstsq)]
 
 
@@ -497,6 +560,15 @@ def remote_ops(case, mode, obj, X, rr):
             V = np.eye(p) * 0.5 + 0.1
             close(by_id(XtX.quadratic_diagonal(obj, V), rr)[:, 0], (mm(X, V) * X).sum(1),
                   (mm(A, np.abs(V)) * A).sum(1), tol * 4, "quadratic_diagonal")
+            Vn = V + 0.05 * np.subtract.outer(np.arange(p), np.arange(p))  # (not symmetric)
+            z = rr["z"].to_numpy(dtype=float)
+            close(by_id(XtX.bilinear_diagonal(obj, Vn, obj.column("z") * obj if mode != "scaled" else obj), rr)[:, 0],
+                  (mm(X, Vn) * (z[:, None] * X if mode != "scaled" else X)).sum(1),
+                  (mm(A, np.abs(Vn)) * (z[:, None] * A if mode != "scaled" else A)).sum(1), tol * 4,
+                  "bilinear_diagonal(D, V, z * D)")
+        close(XtX.gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
+        close(XtX.gram_diagonal(obj, weights="w"), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0), tol,
+              "gram_diagonal(weights=)")
         if mode != "scaled":  # (not available on a scaled remote design: NotImplementedError)
             g = rr["gb"]
             levels = sorted(g.unique())

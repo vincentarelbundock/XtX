@@ -457,12 +457,64 @@ class Design:
         """The transposed design: ``D.T @ Y`` is X'Y without forming X."""
         return Transposed(self)
 
-    def crossprod(self, *, weights: Any = None) -> np.ndarray:
+    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+                  max_size: float = 1e8) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
 
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's
         ``crossprod(D, w * D)`` is ``D.crossprod(weights=w)``.
+
+        Parameters
+        ----------
+        other
+            None (X'X), or a second design on the same rows, in the same
+            order: a :class:`Design` (another formula on the same data), a
+            :class:`DesignCombination` or columns ``D2[:, j]``. Gives the
+            ``p x q`` cross-Gram X' diag(weights) Y, from the row entries of
+            the two designs, without forming either (``D.T @ D2`` is the
+            same product). R: ``crossprod(X, w * Z)``.
+        weights
+            Optional row weights (one per row; any finite or non-finite
+            values, with the dense product's NaN semantics).
+        by
+            None, or the groups: a :class:`Groups` made by
+            :func:`design_groups` on this design, or one label per row
+            (sorted labels, as :func:`design_statistic`). Then the Gram
+            matrices X_g' diag(w_g) Y_g of every group, from one pass over
+            the rows (a few large groups of one structured design,
+            averaging 2,000 rows or more: the structured product of each
+            group's rows), as an array of shape ``(G, p, q)`` (group ``g`` at
+            ``out[g]``, in the order of ``by.levels``). Every group keeps
+            all the columns: a group without a factor level has zeros in
+            its rows and columns. R: ``crossprod(X, w * Z, by = g)``.
+        groups
+            With ``by``, the groups to compute: 0-based positions of the
+            groups (rows of ``by.levels``), without repeats; the output
+            then has ``len(groups)`` blocks in that order. A batch reads
+            the same rows but accumulates only its groups, so that
+            memory follows the batch.
+        max_size
+            With ``by``, the largest number of values (``G * p * q``) the
+            result may hold (default 1e8, 800 MB): above it, an error
+            gives the size; take the groups in batches with ``groups=``,
+            or raise the limit.
+
+        Examples
+        --------
+        >>> import numpy as np, pandas as pd, XtX
+        >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
+        >>> D = XtX.design_matrix("~ x", d)
+        >>> D.crossprod(XtX.design_matrix("~ 0 + f", d))
+        array([[2., 2.],
+               [4., 6.]])
+        >>> D.crossprod(by=d.f)[1]
+        array([[ 2.,  6.],
+               [ 6., 20.]])
         """
+        if other is not None or by is not None or groups is not None:
+            from ._algebra import crossprod
+
+            return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
         w = _as_weights(weights, self.n)
         if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(weights=self._scale**2 * (1.0 if w is None else w))
@@ -731,8 +783,10 @@ class Transposed:
         D = self.design
         if Y is D:
             return D.crossprod()
-        if isinstance(Y, Design):
-            Y = Y.to_numpy()
+        from ._algebra import _in_memory
+
+        if _in_memory(Y):  # (X'Y of two designs: without forming Y)
+            return D.crossprod(Y)
         y, vec = _as_float_matrix(Y, D.n, "Y")
         if D._scale is not None and D._can_fold_scale(y):
             out = D._unscaled().T @ np.asfortranarray(D._scale[:, None] * y)

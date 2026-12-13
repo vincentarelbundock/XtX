@@ -140,6 +140,21 @@ static void by_row(const double *A, int l, int k, int **rp_, int **ri_, double *
     *rp_ = rp; *ri_ = ri; *rv_ = rv;
 }
 
+/* by_row() of an index map. */
+static void by_row_map(const int *map, int l, int **rp_, int **ri_, double **rv_)
+{
+    int *rp = (int *) xtx_alloc((size_t) l + 1, sizeof(int));
+    int *ri = (int *) xtx_alloc(at_least_one(l), sizeof(int));
+    double *rv = (double *) xtx_alloc(at_least_one(l), sizeof(double));
+    int nnz = 0;
+    for (int a = 0; a < l; a++) {
+	rp[a] = nnz;
+	if (map[a] >= 0) { ri[nnz] = map[a]; rv[nnz++] = 1.0; }
+    }
+    rp[l] = nnz;
+    *rp_ = rp; *ri_ = ri; *rv_ = rv;
+}
+
 static void rows_prepare(const xtx_rdesign *D, rrows *R, int t)
 {
     if (R->ready) return;
@@ -174,7 +189,10 @@ static void rows_prepare(const xtx_rdesign *D, rrows *R, int t)
 	R->rp = (int **) xtx_alloc(nf, sizeof(int *));
 	R->ri = (int **) xtx_alloc(nf, sizeof(int *));
 	R->rv = (double **) xtx_alloc(nf, sizeof(double *));
-	for (int f = 0; f < T->nf; f++) by_row(T->cm[f], T->nrc[f], T->fnc[f], &R->rp[f], &R->ri[f], &R->rv[f]);
+	for (int f = 0; f < T->nf; f++) {
+	    if (T->cm[f]) by_row(T->cm[f], T->nrc[f], T->fnc[f], &R->rp[f], &R->ri[f], &R->rv[f]);
+	    else by_row_map(T->cmap[f], T->nrc[f], &R->rp[f], &R->ri[f], &R->rv[f]);
+	}
     }
     R->ready = 1;
 }
@@ -558,7 +576,8 @@ void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double
 	    int ok = lev >= 0 && lev < q->L;
 	    for (int s = 0; s < q->nS && ok; s++) ok = q->code[s][i] != INT_MIN;
 	    for (int j = 0; j < q->ncol; j++) {
-		double v = ok ? q->C[(xtx_len) (long) lev + (xtx_len) q->L * j] : na;
+		double v = !ok ? na : q->C ? q->C[(xtx_len) (long) lev + (xtx_len) q->L * j]
+		    : q->map[(long) lev] == j ? 1.0 : 0.0;
 		for (int m = 0; m < q->nM; m++) v = q->M[m][i] * v;
 		xtx_len at = i + (xtx_len) G * q->col[j];
 		X[at] = X[at] + v;

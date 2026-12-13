@@ -77,6 +77,10 @@ xtx_prepare <- function(object, data, contrasts.arg, xlev, data_missing) {
     } else {
         prep(object, data, contrasts.arg = contrasts.arg, xlev = xlev)
     }
+    ## R-devel (4.7) unclasses the frame before its C routine: the design
+    ## keeps a data frame, as with earlier versions (nrow(), `[`)
+    if (is.list(out$data) && is.null(oldClass(out$data)) && !is.null(attr(out$data, "row.names")))
+        oldClass(out$data) <- "data.frame"
     out$contrasts <- if (any(out$isF)) lapply(out$data[out$isF], attr, "contrasts") else NULL
     out
 }

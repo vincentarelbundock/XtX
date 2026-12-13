@@ -33,6 +33,8 @@ from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _ro
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE, _DENSE = range(7)
 # Rows per block when a column subset forms its dense matrix (about 8 MiB of its parent's).
 _BLOCK = 2**20
+# The default largest result of the Gram matrices per group (values).
+_MAX_SIZE = 1e8
 
 
 # ----------------------------------------------------------------------
@@ -161,8 +163,13 @@ def _comp_bound(c: tuple) -> float:
         lo, hi = float(x.min()), float(x.max())  # (NaN if one is)
         return max(1.0, -lo, hi) if np.isfinite(lo) and np.isfinite(hi) else np.inf
     # ("f", var, codes, logical, contrast): level = code - 1 + logical, in 0 .. rows of the contrast - 1
-    codes, cm = np.asarray(c[2]), np.asarray(c[4], dtype=np.float64)
-    lo = 0 if c[3] else 1
+    codes, lo = np.asarray(c[2]), 0 if c[3] else 1
+    if isinstance(c[4], tuple):  # (index map, columns): entries 0 and 1 (xtx#1qr7)
+        rows = len(c[4][0])
+        if codes.size and (int(codes.min()) < lo or int(codes.max()) >= lo + rows):
+            return np.inf
+        return 1.0
+    cm = np.asarray(c[4], dtype=np.float64)
     if not _core.all_finite(np.ravel(cm)) or codes.size and (int(codes.min()) < lo
                                                             or int(codes.max()) >= lo + cm.shape[0]):
         return np.inf
@@ -174,8 +181,13 @@ def _same_comp(cu: tuple, cv: tuple) -> bool:
         return False
     if cu[0] == "n":
         return _same_values(np.asarray(cu[2], dtype=np.float64), np.asarray(cv[2], dtype=np.float64))
-    return (cu[3] == cv[3] and _same_values(np.asarray(cu[2]), np.asarray(cv[2]))
-            and _same_values(np.asarray(cu[4], dtype=np.float64), np.asarray(cv[4], dtype=np.float64)))
+    if isinstance(cu[4], tuple) or isinstance(cv[4], tuple):  # index maps (xtx#1qr7)
+        if not (isinstance(cu[4], tuple) and isinstance(cv[4], tuple) and cu[4][1] == cv[4][1]
+                and _same_values(np.asarray(cu[4][0]), np.asarray(cv[4][0]))):
+            return False
+    elif not _same_values(np.asarray(cu[4], dtype=np.float64), np.asarray(cv[4], dtype=np.float64)):
+        return False
+    return cu[3] == cv[3] and _same_values(np.asarray(cu[2]), np.asarray(cv[2]))
 
 
 def _same_terms(parts) -> tuple:
@@ -218,6 +230,14 @@ def _check_pair(a: Design, b: Design) -> None:
     if (a.model_spec is None) != (b.model_spec is None) or not _same_spec(a.model_spec, b.model_spec):
         raise ValueError("The designs must come from the same model spec (build one with `D.with_data()` of "
                          "the other): the same formula, levels, contrasts and transform state.")
+    _check_rows(a, b)
+
+
+def _check_rows(a: Design | None, b: Design | None) -> None:
+    """Are the rows of `a` and `b` the same? The same number and, when both designs know them, the same positions in
+    their data and equal row indexes (None: a matrix, nothing to check)."""
+    if a is None or b is None or a is b:
+        return
     if a.n != b.n:
         raise ValueError(f"The designs must have the same rows: they have {a.n} and {b.n}.")
     pa, pb = _positions(a), _positions(b)
@@ -366,6 +386,8 @@ class TransposedAlgebra:
     def __matmul__(self, Y: Any) -> np.ndarray:
         if Y is self.design:
             return self.design.crossprod()
+        if _in_memory(Y):  # (X'Y of two designs: without forming Y)
+            return crossprod(self.design, Y)
         return self.design._tmatmul(Y)
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
@@ -678,9 +700,14 @@ class DesignCombination(_Algebra):
             out = self._distributed()._call(_CROSSPROD, y)
         return out[:, 0] if vec else out
 
-    def crossprod(self, *, weights: Any = None) -> np.ndarray:
+    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+                  max_size: float = _MAX_SIZE) -> np.ndarray:
         """J'J, or J' diag(weights) J with ``weights`` (one per row): p x p,
-        the cross products of the two designs included."""
+        the cross products of the two designs included. With ``other`` (a
+        design, combination or columns on the same rows) J' diag(weights) Y;
+        with ``by``, one block per group: see :meth:`Design.crossprod`."""
+        if other is not None or by is not None or groups is not None:
+            return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
         w = _as_weights(weights, self.n)
         if self._outer is None:
             return self._call(_GRAM, w)
@@ -874,11 +901,14 @@ class DesignColumns(_Algebra):
         out = (self._parent.T @ y)[self._cols]
         return out[:, 0] if vec else out
 
-    def crossprod(self, *, weights: Any = None) -> np.ndarray:
-        """X[:, j]' X[:, j], or with ``weights`` X[:, j]' diag(weights) X[:, j]: those of the parent at the
-        selected columns."""
-        G = self._parent.crossprod(weights=weights)
-        return G[np.ix_(self._cols, self._cols)]
+    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+                  max_size: float = _MAX_SIZE) -> np.ndarray:
+        """X[:, j]' X[:, j], or with ``weights`` X[:, j]' diag(weights) X[:, j]; with ``other`` (columns of the
+        same or another design on the same rows, or a design) the rectangular block X[:, j]' diag(weights) Y;
+        with ``by``, one block per group (see :meth:`Design.crossprod`). Computed from the entries of the
+        selected columns only when the parent is wide and the block small (or the parent's own product
+        would not take the structured kernels), else from the parent's product at the selected columns."""
+        return crossprod(self, other, weights=weights, by=by, groups=groups, max_size=max_size)
 
     def to_numpy(self) -> np.ndarray:
         """The dense matrix (n x p, float64), formed a block of the parent's rows at a time."""
@@ -925,3 +955,190 @@ class DesignColumns(_Algebra):
 
     def _scaled(self, s: Any) -> "DesignColumns":
         return DesignColumns(self._parent * s, self._cols)
+
+
+# ----------------------------------------------------------------------
+# Gram blocks, cross-Grams of two designs and Grams per group
+# ----------------------------------------------------------------------
+
+def _unsub(x: Any) -> tuple:
+    """A design, a combination or a column subset as (parent, columns or None)."""
+    if isinstance(x, DesignColumns):
+        return x._parent, x._cols
+    return x, None
+
+
+def _in_memory(x: Any) -> bool:
+    return isinstance(x, (Design, DesignCombination, DesignColumns))
+
+
+def _jspec(x: Any, cols: Any) -> tuple:
+    """The joint rows of a design or a combination (without its outer scale) for ``_core.gram_sel``."""
+    c = None if cols is None else np.ascontiguousarray(cols, dtype=np.int32)
+    if isinstance(x, DesignCombination):
+        (d1, s1), (d2, s2) = x._parts
+        return (x.p, _terms(d1), s1, _terms(d2), s2, c)
+    (d, s), = _parts(x)
+    return (x.p, _terms(d), s, None, None, c)
+
+
+def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, codes: Any = None,
+              G: int = 1) -> np.ndarray:
+    """X[:, cx]' diag(w) Y[:, cy] (y None: X; cx, cy None: all the columns) for designs or combinations in
+    memory, from the row entries of the selected columns only (core/rows.c, ``xtx_rows_gram_sel``); with
+    ``codes`` (int32, one per row, 1..G; 0 leaves a row out) the G blocks, a (G, nx, ny) array. The outer
+    scale of a combination becomes a weight when that cannot change the result (as ``crossprod``)."""
+    def fold(z):
+        nonlocal w
+        if isinstance(z, DesignCombination) and z._outer is not None:
+            if z._fold(weights=w):
+                return z, z._outer
+            return z._distributed(), None
+        return z, None
+    # (y and cy None: the symmetric product X[:, cx]' W X[:, cx])
+    sym = y is None and (cy is None or (cx is not None and np.array_equal(cx, cy)))
+    x, ox = fold(x)
+    oy = ox
+    if y is not None:
+        y, oy = fold(y)
+    for o in (ox, oy):
+        if o is not None:
+            w = o if w is None else w * o
+    a = _jspec(x, cx)
+    b = None if y is None else _jspec(y, cy)
+    cb = None if (y is not None or sym or cy is None) else np.ascontiguousarray(cy, dtype=np.int32)
+    if y is None and not sym and cy is None:
+        cb = np.arange(x.p, dtype=np.int32)
+    wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
+    grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
+    out = _core.gram_sel(x.n, a, b, wv, grp, int(G), threads(), cb)
+    return out.transpose(0, 2, 1) if grp is not None else out.T
+
+
+def _row_entries(D: Design) -> float:
+    """The entries of a row of a structured design: per term, the product of its components' columns (one for a
+    factor whose contrasts are an index map)."""
+    a = 0.0
+    for _off, _count, comps in D._core_terms():
+        e = 1.0
+        for c in comps:
+            if c[0] == "f":
+                e *= 1.0 if isinstance(c[4], tuple) else float(np.shape(c[4])[1])
+            else:
+                e *= float(np.shape(c[2])[1]) if np.ndim(c[2]) == 2 else 1.0
+        a += e
+    return a
+
+
+def _sel_pays(x: Any, y: Any, na: int, nb: int, w: Any) -> bool:
+    """Does a block of the Gram matrix of parents x and y (y None: x) pay from the selected columns rather
+    than from the full product? Always unless the full product takes the structured kernels; else when the
+    block is at most a sixteenth of the full product and the full product is large: at least 64 x 64, and
+    more entries than 4 n a, with a the entries per row (R: xtx_sel_pays(), which says why)."""
+    full_fast = (y is None and isinstance(x, Design) and x._scale is None and x.structured
+                 and (w is None or _core.all_finite(w)))
+    if not full_fast:
+        return True
+    pp = float(x.p) * float(x.p if y is None else y.p)
+    return pp >= 4096 and 16.0 * na * nb <= pp and pp > 4.0 * x.n * _row_entries(x)
+
+
+def _group_codes(by: Any, n: int) -> tuple:
+    """(codes int32 1..G, G) of a Groups or of one label per row (the sorted labels)."""
+    from ._groups import Groups
+    from ._remote_groups import RemoteGroups
+
+    if isinstance(by, RemoteGroups):
+        raise TypeError("`by` is a grouping of a remote design: per-group Gram matrices need designs in memory.")
+    if isinstance(by, Groups):
+        if by.n != n:
+            raise ValueError(f"`by` groups {by.n} rows, and the design has {n}.")
+        return by._sum_codes(), by.G
+    import pandas as pd
+
+    v = by.to_numpy() if hasattr(by, "to_numpy") else np.asarray(by)
+    if v.ndim != 1 or v.shape[0] != n:
+        raise ValueError(f"`by` must have one value per row of the design ({n}).")
+    codes, uniques = pd.factorize(v, sort=True, use_na_sentinel=True)
+    if np.any(codes < 0):
+        raise ValueError("`by` has missing values.")
+    return np.ascontiguousarray(codes.astype(np.int32) + 1), len(uniques)
+
+
+def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
+              max_size: float = _MAX_SIZE) -> np.ndarray:
+    """The Gram matrix X' diag(weights) Y of designs in memory (Design, DesignCombination, DesignColumns), Y = X
+    without ``other``; per group with ``by``. See :meth:`Design.crossprod`."""
+    from ._remote import RemoteDesign
+    from ._remote_scaled import RemoteScaled
+
+    if isinstance(other, (RemoteDesign, RemoteScaled)):
+        raise TypeError("The cross-Gram of a design in memory and a remote design is not defined: their rows "
+                        "do not correspond.")
+    if other is not None and not _in_memory(other):
+        raise TypeError("`other` must be a design in memory (a Design, a DesignCombination or columns D[:, j]); "
+                        "for X'Y with an array, use `D.T @ Y`.")
+    if other is not None and other.n != x.n:
+        raise ValueError(f"The designs must have the same rows: {x.n} and {other.n}.")
+    if by is None and (groups is not None):
+        raise ValueError("`groups` goes with `by`.")
+    w = _as_weights(weights, x.n)
+    X, cx = _unsub(x)
+    Y, cy = (None, cx) if other is None else _unsub(other)
+    if Y is X:
+        Y = None
+        if cy is None and cx is not None:  # (all the columns of the same design: not the symmetric product)
+            cy = np.arange(X.p)
+    nx, ny = x.p, (x.p if other is None else other.p)
+    if by is None:
+        if Y is None and cx is None and cy is None:
+            return X.crossprod(weights=w)
+        if Y is None and not _sel_pays(X, None, nx, ny, w):
+            G = X.crossprod(weights=w)
+            return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
+        return _gram_sel(X, cx, Y, cy, w)
+    codes, G = _group_codes(by, x.n)
+    if groups is None:
+        sel = np.arange(G)
+    else:
+        sel = np.asarray(groups)
+        if sel.ndim != 1 or sel.dtype.kind not in "iu":
+            raise TypeError("`groups` must be integer positions of the groups (0-based, as rows of `by.levels`).")
+        if sel.size and (sel.min() < 0 or sel.max() >= G):
+            raise IndexError(f"`groups` must be within 0..{G - 1}.")
+    m = len(sel)
+    size = float(m) * nx * ny
+    if size > max_size:
+        raise ValueError(f"The Gram matrices of {m} groups would hold {m} x {nx} x {ny} = {size:.4g} values "
+                         f"({8 * size / 2**20:.4g} MiB), above max_size={max_size:.4g}: take the groups in batches "
+                         "(`groups=`), or raise `max_size`.")
+    if groups is not None:
+        if len(np.unique(sel)) != m:
+            raise ValueError("`groups` has a group twice.")
+        recode = np.zeros(G + 1, dtype=np.int32)
+        recode[sel + 1] = np.arange(1, m + 1, dtype=np.int32)
+        codes = recode[codes]
+    out = _gram_groups_loop(X, Y, cx, cy, w, codes, m)
+    return _gram_sel(X, cx, Y, cy, w, codes, m) if out is None else out
+
+
+def _gram_groups_loop(X: Any, Y: Any, cx: Any, cy: Any, w: Any, codes: np.ndarray, G: int) -> Any:
+    """Few large groups of one structured design: the structured product of each group's rows, at the columns,
+    beats the pass of the row kernels once the groups average 2,000 rows or more (R:
+    xtx_gram_groups_loop(), which gives the measurements). None otherwise."""
+    n = X.n
+    if (Y is not None or G == 0 or n / G < 2000 or not isinstance(X, Design) or X._scale is not None
+            or not X.structured or (w is not None and not _core.in_range(w, 1e-100, 1e100))):
+        return None
+    full = np.arange(X.p)
+    a = full if cx is None else cx
+    b = a if cy is None else cy
+    out = np.zeros((G, len(a), len(b)))
+    order = np.argsort(codes, kind="stable")
+    cuts = np.searchsorted(codes[order], np.arange(G + 2))
+    for k in range(G):
+        r = order[cuts[k + 1]:cuts[k + 2]]
+        if r.size:
+            Gk = X._rows(r).crossprod(weights=None if w is None else w[r])
+            out[k] = Gk[np.ix_(a, b)]
+    return out

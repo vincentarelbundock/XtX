@@ -72,19 +72,21 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
     double cost_col = (double) ((k + Tc - 1) / Tc),
 	cost_row = (double) k / T + (double) (T - 1) * (double) len / (double) n;
     if (Tc > 1 && cost_col <= cost_row) {
+	int j;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(Tc) schedule(dynamic, 1)
 #endif
-	for (int j = 0; j < k; j++)
+	for (j = 0; j < k; j++)
 	    gsum_rows(codes, n, G, 1, w + (xtx_len) j * n, 0, n, o + (xtx_len) j * G);
     } else if (T == 1) {
 	gsum_rows(codes, n, G, k, w, 0, n, o);
     } else {
 	double **acc = xtx_chunk_acc(o, T, len);
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(acc[t], len);
 	    gsum_rows(codes, n, G, k, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1), acc[t]);
 	}
@@ -216,10 +218,11 @@ xtx_len xtx_crosstab_count(const xtx_crosstab *P, int k, int *pp)
     const int *lv = P->lv;
     const xtx_len *start = P->start;
     pp[0] = 0;
+    int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-    for (int t = 0; t < T; t++) {
+    for (t = 0; t < T; t++) {
 	int *mk = P->mark[t];
 	for (int g = 0; g <= P->Gb[k]; g++) mk[g] = 0;
 	for (int g = lv[t]; g < lv[t + 1]; g++) {
@@ -244,10 +247,11 @@ void xtx_crosstab_fill(const xtx_crosstab *P, int k, const double *w, const int 
     int T = P->T;
     const int *lv = P->lv;
     const xtx_len *start = P->start;
+    int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-    for (int t = 0; t < T; t++) {
+    for (t = 0; t < T; t++) {
 	int *mk = P->mark[t];
 	xtx_len *ps = P->pos[t];
 	for (int g = 0; g <= P->Gb[k]; g++) mk[g] = 0;

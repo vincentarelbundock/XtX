@@ -12,6 +12,9 @@ sync-check: ## Fail if a copy of the C core differs from c/
 	@for d in $(CORE_COPIES); do for f in $(CORE_FILES); do \
 	  cmp -s $$f $$d/$$(basename $$f) || { echo "$$d/$$(basename $$f) differs from $$f: run make sync"; exit 1; }; \
 	done; done
+	@# MSVC's OpenMP 2.0 (the Windows wheel) rejects a declaration in an omp for's init (C3015)
+	@! grep -n -A3 'pragma omp .*for' $(CORE_FILES) | grep -E '^[^ ]+-[0-9]+-[[:space:]]*for \([A-Za-z_]+ [A-Za-z_]+ =' \
+	  || { echo "declare the loop variable of each omp for before the loop (MSVC OpenMP 2.0)"; exit 1; }
 
 hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees of the repo)
 	git config core.hooksPath tools/hooks
@@ -29,7 +32,7 @@ PYTHON ?= python/.venv/bin/python
 
 py-install: sync ## Install the Python package (editable) into python/.venv
 	test -x $(PYTHON) || uv venv python/.venv
-	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest polars pyarrow duckdb
+	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest polars pyarrow "duckdb>=2"
 	uv pip install --python $(PYTHON) --no-build-isolation -e python
 
 py-test: sync-check ## Run the Python tests (after checking the copies of the C core)

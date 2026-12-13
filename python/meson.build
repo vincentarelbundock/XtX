@@ -5,7 +5,10 @@ project('XtX', 'c',
 
 py = import('python').find_installation(pure: false)
 numpy = dependency('numpy')
-openmp = dependency('openmp', required: false)
+openmp = dependency('openmp', required: get_option('openmp'))
+# No fused multiply-add contraction: the core's results are R's bit for bit
+# (MSVC does not contract by default and has no such flag).
+add_project_arguments(meson.get_compiler('c').get_supported_arguments('-ffp-contract=off'), language: 'c')
 
 # The shared C core: src/XtX/core is a copy of c/ at the root of the
 # repository (`make sync` there), so that the sdist builds on its own.
@@ -19,5 +22,5 @@ py.extension_module('_core',
   subdir: 'XtX')
 
 py.install_sources(
-  ['src/XtX/__init__.py', 'src/XtX/_algebra.py', 'src/XtX/_design.py', 'src/XtX/_formulaic.py', 'src/XtX/_groups.py', 'src/XtX/_ops.py', 'src/XtX/_qr.py', 'src/XtX/_remote.py', 'src/XtX/_remote_columns.py', 'src/XtX/_remote_compress.py', 'src/XtX/_remote_groups.py', 'src/XtX/_remote_scaled.py', 'src/XtX/_remote_source.py', 'src/XtX/_rowgroups.py', 'src/XtX/_rows.py'],
+  ['src/XtX/__init__.py', 'src/XtX/_algebra.py', 'src/XtX/_design.py', 'src/XtX/_diagonals.py', 'src/XtX/_formulaic.py', 'src/XtX/_groups.py', 'src/XtX/_ops.py', 'src/XtX/_qr.py', 'src/XtX/_remote.py', 'src/XtX/_remote_columns.py', 'src/XtX/_remote_compress.py', 'src/XtX/_remote_groups.py', 'src/XtX/_remote_scaled.py', 'src/XtX/_remote_source.py', 'src/XtX/_rowgroups.py', 'src/XtX/_rows.py'],
   subdir: 'XtX')

@@ -14,6 +14,9 @@ scoped term to the C core instead of multiplying:
   row of each level, obtained by running formulaic's encoder on the levels
   themselves, so that the entries are those formulaic would put in the
   matrix (treatment, sum, Helmert, polynomial or custom contrasts alike).
+  Treatment and SAS contrasts (and full dummies) give an index map
+  instead, the column of each level's single 1, so that a factor of L
+  levels takes O(L) memory rather than an L x (L - 1) table.
 
 The dense matrix that the core fills from this description multiplies a
 term's factors in the same order as formulaic, so it is identical to
@@ -43,11 +46,15 @@ from formulaic.materializers.pandas import PandasMaterializer
 from formulaic.materializers.types import EvaluatedFactor, FactorValues
 from formulaic.model_spec import ModelSpecs
 from formulaic.parser.types import Factor
+from formulaic.transforms.contrasts import SASContrasts, TreatmentContrasts
 
 try:  # formulaic >= 1.1
     from formulaic.materializers.types.scoped_term import ScopedTerm  # noqa: F401
 except ImportError:  # pragma: no cover
     pass
+
+# Treatment and SAS contrasts as index maps (False: dense tables, for tests)
+IMPLICIT = True
 
 
 @dataclass
@@ -59,10 +66,29 @@ class Component:
     expr: str
     names: list[str]
     codes: np.ndarray | None = None  # int32, 1-based (0: missing or unseen)
-    contrast: np.ndarray | None = None  # levels x columns, float64, Fortran
+    contrast: np.ndarray | None = None  # levels x columns, float64, Fortran (None with cmap)
     levels: list[Any] | None = None
     values: np.ndarray | None = None  # n x columns, float64, Fortran
     dtypes: list[np.dtype] = field(default_factory=list)  # of formulaic's encoded columns
+    cmap: np.ndarray | None = None  # int32: the column of each level's single 1 (-1: none), for contrast
+
+    @property
+    def nrc(self) -> int:
+        """The rows of the contrast table (the levels, and a row for unseen values)."""
+        return len(self.cmap) if self.cmap is not None else self.contrast.shape[0]
+
+    def dense_contrast(self) -> np.ndarray:
+        """The contrast table (built from the index map, when there is one)."""
+        if self.cmap is None:
+            return self.contrast
+        table = np.zeros((len(self.cmap), len(self.names)), dtype=np.float64, order="F")
+        rows = np.flatnonzero(self.cmap >= 0)
+        table[rows, self.cmap[rows]] = 1.0
+        return table
+
+    def core_contrast(self) -> Any:
+        """The contrasts as the core takes them: the table, or (index map, columns)."""
+        return self.contrast if self.cmap is None else (self.cmap, len(self.names))
 
     def column_dtypes(self, output: str) -> list[np.dtype]:
         """The dtypes of formulaic's encoded columns for an output: a
@@ -70,6 +96,24 @@ class Component:
         if output == "sparse" and self.kind == "f":
             return [np.dtype(np.float64)] * len(self.names)
         return self.dtypes
+
+
+def kron_contrasts(fac: list[Component]) -> Any:
+    """The Kronecker product of the contrasts of the factors `fac` (the first varying fastest): (index map, columns)
+    when every factor has an index map, else the dense table."""
+    if len(fac) == 1 and fac[0].cmap is not None:
+        return fac[0].cmap, len(fac[0].names)  # (not a copy)
+    if fac and all(c.cmap is not None for c in fac):
+        m, k = np.zeros(1, dtype=np.int64), 1
+        for c in fac:  # (kron(C2, C1): row a2 L1 + a1, column j2 k1 + j1)
+            a = c.cmap.astype(np.int64)
+            m = np.where((a[:, None] >= 0) & (m[None, :] >= 0), a[:, None] * k + m[None, :], -1).ravel()
+            k *= len(c.names)
+        return m.astype(np.int32), k
+    C = np.ones((1, 1))
+    for c in fac:
+        C = np.kron(np.asarray(c.dense_contrast(), dtype=np.float64), C)
+    return np.asfortranarray(C)
 
 
 @dataclass
@@ -106,7 +150,7 @@ class Term:
         comps = []
         for c in self.components:
             if c.kind == "f":
-                comps.append(("f", c.var, c.codes, False, c.contrast))
+                comps.append(("f", c.var, c.codes, False, c.core_contrast()))
             else:
                 comps.append(("n", c.var, c.values))
         return (self.off, self.count, comps)
@@ -185,9 +229,12 @@ def _raw(values: Any) -> Any:
     return values
 
 
-def _encode_levels(mat_spec: ModelSpec, ev: EvaluatedFactor, values: Any, reduced: bool) -> dict:
+def _encode_levels(mat_spec: ModelSpec, ev: EvaluatedFactor, values: Any, reduced: bool, sparse: bool = False) -> dict:
     """formulaic's encoding of `values` for factor `ev` (a fresh materializer,
-    so that nothing is taken from the caches of the real one)."""
+    so that nothing is taken from the caches of the real one); `sparse`: as
+    scipy sparse columns (the encoder state is the same)."""
+    if sparse:
+        mat_spec = mat_spec.update(output="sparse")
     scratch = PandasMaterializer(pd.DataFrame(index=range(len(values))))
     fake = EvaluatedFactor(
         factor=ev.factor,
@@ -197,22 +244,62 @@ def _encode_levels(mat_spec: ModelSpec, ev: EvaluatedFactor, values: Any, reduce
     return scratch._encode_evaled_factor(fake, mat_spec, [], reduced_rank=reduced)
 
 
+def _index_map(encoded: dict, nlev: int) -> np.ndarray | None:
+    """The column of each level's single 1 in formulaic's sparse encoding of the levels, -1 for none (int32);
+    None when a level has another value or several."""
+    cmap = np.full(nlev, -1, dtype=np.int32)
+    for j, v in enumerate(encoded.values()):
+        if not hasattr(v, "tocsc"):
+            return None
+        v = v.tocsc()
+        v.eliminate_zeros()
+        if v.shape != (nlev, 1) or not np.all(v.data == 1.0):
+            return None
+        rows = v.indices
+        if np.any(cmap[rows] >= 0) or len(np.unique(rows)) != len(rows):
+            return None
+        cmap[rows] = j
+    return cmap
+
+
+def _dummy_dtype() -> np.dtype:
+    """The dtype of formulaic's treatment columns (pandas' dummies)."""
+    return np.dtype(pd.get_dummies(pd.Series(pd.Categorical(["a"]))).dtypes.iloc[0])
+
+
 def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows: list[int]):
-    """Codes, levels and contrast table of a categorical factor."""
+    """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
+    factor."""
     raw = _raw(ev.values)
     data = _drop(raw, drop_rows)
     state = spec.encoder_state.get(ev.expr, (None, {}))[1]
     if "categories" not in state:
         # formulaic finds the levels from the data; the distinct values give
         # the same levels (a categorical keeps its categories) and set the
-        # encoder's state as encoding the whole column would
+        # encoder's state as encoding the whole column would (sparse: the
+        # dense encoding of many levels is levels x levels)
         series = data if isinstance(data, pd.Series) else pd.Series(data)
-        _encode_levels(spec, ev, series.drop_duplicates().reset_index(drop=True), reduced)
+        distinct = series.drop_duplicates().reset_index(drop=True)
+        try:
+            _encode_levels(spec, ev, distinct, reduced, sparse=IMPLICIT)
+        except Exception:
+            if not IMPLICIT:
+                raise
+            spec.encoder_state.pop(ev.expr, None)
+            _encode_levels(spec, ev, distinct, reduced)
         state = spec.encoder_state[ev.expr][1]
     levels = list(state["categories"])
-    encoded = _encode_levels(spec, ev, pd.Series(pd.Categorical(levels, categories=levels)), reduced)
+    contrasts = getattr(state.get("contrasts"), "contrasts", None)
+    cmap = None
+    if IMPLICIT and type(contrasts) in (TreatmentContrasts, SASContrasts):
+        encoded = _encode_levels(spec, ev, pd.Series(pd.Categorical(levels, categories=levels)), reduced, sparse=True)
+        cmap = _index_map(encoded, len(levels))
+    if cmap is None:
+        encoded = _encode_levels(spec, ev, pd.Series(pd.Categorical(levels, categories=levels)), reduced)
+        dtypes = [_dtype(v) for v in encoded.values()]
+    else:
+        dtypes = [_dummy_dtype()] * len(encoded)
     names = list(encoded)
-    dtypes = [_dtype(v) for v in encoded.values()]
     codes = pd.Categorical(np.asarray(data, dtype=object) if not isinstance(data, pd.Series) else data,
                            categories=levels).codes.astype(np.int32) + 1
     unseen = codes == 0
@@ -226,12 +313,16 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
             stacklevel=4,
         )
         codes[unseen] = len(levels) + 1
+    if cmap is not None:
+        if unseen.any():
+            cmap = np.append(cmap, np.int32(-1))
+        return codes, levels, None, names, dtypes, cmap
     # filled column by column: the table (levels x columns, dense) is the
     # largest object of a many-level factor; no second copy of it
     table = np.zeros((len(levels) + bool(unseen.any()), len(names)), dtype=np.float64, order="F")
     for j, v in enumerate(encoded.values()):
         table[:len(levels), j] = _columns(v)
-    return codes, levels, table, names, dtypes
+    return codes, levels, table, names, dtypes, None
 
 
 def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), **spec_overrides: Any):
@@ -364,9 +455,9 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
                 kind = ev.metadata.kind
                 var = variables.setdefault(ev.expr, len(variables))
                 if kind is Factor.Kind.CATEGORICAL:
-                    codes, levels, table, names, dtypes = _categorical(spec, ev, sf.reduced, drop_rows)
+                    codes, levels, table, names, dtypes, cmap = _categorical(spec, ev, sf.reduced, drop_rows)
                     comps.append(Component("f", var, ev.expr, names, codes=codes, contrast=table, levels=levels,
-                                           dtypes=dtypes))
+                                           dtypes=dtypes, cmap=cmap))
                 elif kind is Factor.Kind.NUMERICAL:
                     encoded = mat._encode_evaled_factor(ev, spec, drop_rows, reduced_rank=sf.reduced)
                     names = list(encoded)

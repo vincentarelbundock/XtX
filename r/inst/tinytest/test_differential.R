@@ -223,6 +223,13 @@ operations <- function(case, obj, X, A) {
     if (case$nan_weights && n) w[sample(n, 1)] <- NA
     aw <- abs(w)
     by <- sample(0:2, n, TRUE)
+    stream(case, 2002)  # (gram_diagonal(), bilinear_diagonal())
+    sw <- round(rnorm(n), 3)
+    s2 <- round(rnorm(n), 2)
+    s2[runif(n) < 0.1] <- 0
+    Vn <- matrix(round(rnorm(p * p) / max(p, 1), 3), p, p)  # (not symmetric)
+    Vr <- matrix(round(rnorm(2 * p), 3), p, 2)
+    Z <- matrix(round(rnorm(2 * n), 3), n, 2)
     all_true <- function(...) {
         for (r in list(...)) if (!isTRUE(r)) return(r)
         TRUE
@@ -242,8 +249,64 @@ operations <- function(case, obj, X, A) {
             close_to(rowSums(obj), rowSums(X), rowSums(A), tol, "rowSums"),
             close_to(colSums(w * obj), crossprod(X, w), crossprod(A, aw), tol, "colSums(w * D)"),
             if (n) close_to(colMeans(obj), colMeans(X), colMeans(A), tol, "colMeans") else TRUE),
+        gram_blocks = function() {
+            ## blocks X[, I]' W X[, J] (xtx#3d4a): through crossprod() (its
+            ## dispatch) and through the selected-columns kernel itself, and
+            ## the blocks of the groups of `by` (xtx#qxxc)
+            if (!p) return(TRUE)
+            stream(case, 2002)
+            I <- sample(p, sample(seq_len(p + 1), 1), TRUE)
+            J <- sample(p, sample(seq_len(p + 1), 1), TRUE)
+            sel <- function(a, b, ...) {
+                o1 <- obj[, a]
+                o2 <- if (is.null(b)) o1 else obj[, b]
+                P <- XtX:::xtx_unsub(o1)
+                XtX:::xtx_gram_sel(P, NULL, XtX:::xtx_sub_cols(o1) %||% seq_len(ncol(P)),
+                                   XtX:::xtx_sub_cols(o2) %||% seq_len(ncol(P)), ...)
+            }
+            XI <- X[, I, drop = FALSE]
+            XJ <- X[, J, drop = FALSE]
+            AI <- A[, I, drop = FALSE]
+            AJ <- A[, J, drop = FALSE]
+            G <- crossprod(obj, w * obj, by = by)
+            lv <- sort(unique(by))
+            Gr <- array(0, c(p, p, length(lv)))
+            Ga <- Gr
+            for (k in seq_along(lv)) {
+                r <- by == lv[k]
+                Gr[, , k] <- crossprod(X[r, , drop = FALSE], w[r] * X[r, , drop = FALSE])
+                Ga[, , k] <- crossprod(A[r, , drop = FALSE], aw[r] * A[r, , drop = FALSE])
+            }
+            all_true(
+                close_to(crossprod(obj[, I]), crossprod(XI), crossprod(AI), tol, "crossprod(D[, I])"),
+                close_to(crossprod(obj[, I], obj[, J]), crossprod(XI, XJ), crossprod(AI, AJ), tol,
+                         "crossprod(D[, I], D[, J])"),
+                close_to(crossprod(obj[, I], w * obj[, J]), crossprod(XI, w * XJ), crossprod(AI, aw * AJ), tol,
+                         "crossprod(D[, I], w * D[, J])"),
+                close_to(sel(I, NULL), crossprod(XI), crossprod(AI), tol, "gram_sel(I)"),
+                close_to(sel(I, J), crossprod(XI, XJ), crossprod(AI, AJ), tol, "gram_sel(I, J)"),
+                close_to(matrix(G, p), matrix(Gr, p), matrix(Ga, p), tol, "crossprod(D, w * D, by)"),
+                close_to(matrix(crossprod(obj[, I], obj[, J], by = by, groups = rev(seq_along(lv))), length(I)),
+                         matrix(vapply(rev(lv), function(k) crossprod(XI[by == k, , drop = FALSE], XJ[by == k, , drop = FALSE]),
+                                       numeric(length(I) * length(J))), length(I)),
+                         matrix(vapply(rev(lv), function(k) crossprod(AI[by == k, , drop = FALSE], AJ[by == k, , drop = FALSE]),
+                                       numeric(length(I) * length(J))), length(I)),
+                         tol, "crossprod(D[, I], D[, J], by, groups)"))
+        },
         quad = function() close_to(quadratic_diagonal(obj, V), rowSums((X %*% V) * X),
                                    rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal"),
+        gram_diag = function() all_true(
+            close_to(gram_diagonal(obj), colSums(X * X), colSums(A * A), tol, "gram_diagonal(D)"),
+            close_to(gram_diagonal(obj, w), colSums(X * (w * X)), colSums(A * (aw * A)), tol, "gram_diagonal(D, w)"),
+            close_to(gram_diagonal(obj, sw), colSums(X * (sw * X)), colSums(A * (abs(sw) * A)), tol,
+                     "gram_diagonal(D, signed w)")),
+        bilinear = function() all_true(
+            close_to(bilinear_diagonal(obj, Vn, s2 * obj), rowSums((X %*% Vn) * (s2 * X)),
+                     rowSums((A %*% abs(Vn)) * (abs(s2) * A)), 4 * tol, "bilinear_diagonal(D, V, s * D)"),
+            close_to(bilinear_diagonal(obj, Vr, Z), rowSums((X %*% Vr) * Z), rowSums((A %*% abs(Vr)) * abs(Z)),
+                     4 * tol, "bilinear_diagonal(D, V, Z)"),
+            close_to(bilinear_diagonal(Z, t(Vr), obj), rowSums((Z %*% t(Vr)) * X), rowSums((abs(Z) %*% t(abs(Vr))) * A),
+                     4 * tol, "bilinear_diagonal(Z, V, D)")),
         statistic = function() {
             S <- rowsum(w * X, by)
             Sa <- rowsum(aw * A, by)
@@ -373,9 +436,11 @@ local({
     ## 61, 78)
     expect_identical(drop(D[, c(2, 2)] %*% c(1, -0.5)), c(NaN, 0.5))
     ## entries beyond 1e100: summing the coefficients (or the entries of V)
-    ## would hide an overflow
+    ## would hide an overflow. (Inf - Inf is NaN; a BLAS built with fused
+    ## multiply-adds, as R's on arm64 macOS, gives Inf: either way not 0)
     D <- design_matrix(~ x, data.frame(x = c(1e300, 1)))
-    expect_identical(drop(D[, c(2, 2)] %*% c(1e10, -1e10)), c(NaN, 0))
+    xb <- drop(D[, c(2, 2)] %*% c(1e10, -1e10))
+    expect_true(!is.finite(xb[1L]) && identical(xb[2L], 0))
     expect_identical(quadratic_diagonal(D[, c(2, 2)], matrix(c(1, 0, 0, -1), 2)), c(NaN, 0))
 })
 
@@ -415,6 +480,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
         aw <- abs(w)
         b <- seq(-1, 1, length.out = p)
         V <- diag(0.5, p) + 0.1
+        Vn <- V + outer(seq_len(p), seq_len(p), function(i, j) 0.05 * (i - j))  # (not symmetric)
         r <- list(
             close_to(crossprod(obj), crossprod(X), crossprod(A), tol, "crossprod(D)"),
             close_to(crossprod(obj, "w" * obj), crossprod(X, w * X), crossprod(A, aw * A), tol, "crossprod(D, w * D)"),
@@ -426,7 +492,12 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
             if (n) close_to(by_id(quadratic_diagonal(obj, V), rr$id, ".quad"), rowSums((X %*% V) * X),
                             rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal") else TRUE,
             close_to(design_statistic(obj, "sum", by = "gb", w = "w"), rowsum(w * X, rr$gb), rowsum(aw * A, rr$gb),
-                     tol, "design_statistic(sum, by)"))
+                     tol, "design_statistic(sum, by)"),
+            close_to(gram_diagonal(obj), colSums(X * X), colSums(A * A), tol, "gram_diagonal(D)"),
+            close_to(gram_diagonal(obj, "w"), colSums(X * (w * X)), colSums(A * (aw * A)), tol, "gram_diagonal(D, w)"),
+            if (n) close_to(by_id(bilinear_diagonal(obj, Vn, "z" * obj), rr$id, ".bilinear"),
+                            rowSums((X %*% Vn) * (rr$z * X)), rowSums((A %*% abs(Vn)) * (rr$z * A)), 4 * tol,
+                            "bilinear_diagonal(D, V, z * D)") else TRUE)
         if (mode != "scaled") {
             mo <- design_moments(obj, with(obj, y), w = with(obj, w))  # (a remote design takes columns, not names)
             r <- c(r, list(close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),

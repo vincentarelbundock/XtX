@@ -179,6 +179,17 @@ near <- function(r, l, info) {
 }
 near(get(lgamma(v)), suppressWarnings(lgamma(dr$v)), "lgamma")
 near(get(gamma(v)), suppressWarnings(gamma(dr$v)), "gamma")
+## the edges of R's gammafn() and lgammafn(), written out in the SQL (not
+## the C library's, which differ on Windows): around xmax, xmin, xsml,
+## 1e-306, 1e17, the reflection below -10, and in between
+ge <- c(-0, 171.6, 171.7, -170.5, -170.6, -171.5, -10.5, -9.5, -11.25, -123456.7, -1e15 - 0.5,
+        -1e-310, -1e-300, 1e-307, -1e-306, 1e17, 2e17, 1e305, 3e305, 10, 11, 1, 2,
+        seq(-179.7, 179.9, length.out = 61), exp(seq(-700, 700, length.out = 41)), -exp(seq(-10, 40, length.out = 21)))
+dg <- data.frame(id = seq_along(ge), y = 1, v = ge)
+DBI::dbWriteTable(con, "dg", dg)
+vg <- design_column(design_matrix(y ~ id, con, table = "dg"), "v")
+near(get(lgamma(vg)), suppressWarnings(lgamma(ge)), "lgamma edges")
+near(get(gamma(vg)), suppressWarnings(gamma(ge)), "gamma edges")
 ## Math functions on a logical column
 expect_identical(get(round(v > 1, 1)), as.double(round(dr$v > 1, 1)))
 ## errors

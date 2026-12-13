@@ -124,10 +124,11 @@ static inline xtx_len xtx_chunk_start(xtx_len rows, int T, int t, xtx_len unit)
 static inline void xtx_combine(double **acc, int T, xtx_len len)
 {
     if (T <= 1) return;
+    xtx_len j;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static) if(len >= 65536)
 #endif
-    for (xtx_len j = 0; j < len; j++) {
+    for (j = 0; j < len; j++) {
 	double s = acc[0][j];
 	for (int t = 1; t < T; t++) s += acc[t][j];
 	acc[0][j] = s;
@@ -163,6 +164,10 @@ static inline void xtx_zero(double *x, xtx_len len)
        X_t[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k]
 
    where C_t is the Kronecker product of the factors' contrast matrices.
+   A factor's contrasts are a dense matrix (cm) or an index map (cmap,
+   cm NULL): level a has one entry 1 in column cmap[a], or none when
+   cmap[a] < 0 (treatment, SAS and indicator contrasts), so that a factor
+   of L levels takes O(L) memory.
 
    A factor's codes are 1-based (1 .. nrc), or 0-based logicals (adj = 1:
    FALSE is 0, TRUE is 1).  Contrast matrices and numeric matrices are
@@ -182,7 +187,8 @@ typedef struct {
     int *fvar;           /* index of each factor's variable (shared across terms) */
     int *fsel;           /* which contrast of that variable (1: full rank, 2: indicator), for the host */
     int *adj, *lstride, *nrc, *fnc, *fstride;
-    const double **cm;
+    const double **cm;   /* dense contrasts, nrc x fnc; NULL with an index map */
+    const int **cmap;    /* the index map (nrc ints), or NULL */
     const double **num;
     int *nvar;           /* index of each numeric's variable */
     int *nnc, *nstride;
@@ -209,6 +215,14 @@ size_t xtx_core_term_store(int ncomp);
 void xtx_core_term_begin(sterm *T, int off, int count, int ncomp, void *store);
 void xtx_core_term_factor(sterm *T, int var, int sel, const int *code, int logical,
 			  const double *cm, int nrc, int fnc);
+/* A factor whose contrasts are the index map `map` (nrc ints: the 0-based
+   column, < fnc, of level a's single entry 1, or < 0 for none). */
+void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int logical,
+			      const int *map, int nrc, int fnc);
+/* The contrasts of factor f of T as a dense nrc x fnc matrix: cm[f], or
+   built from its index map with xtx_alloc() (for the paths that keep a
+   dense algorithm). */
+const double *xtx_core_factor_dense(const sterm *T, int f);
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc);
 void xtx_core_term_end(sterm *T);
 /* The intercept: a term with no component. */
@@ -290,6 +304,8 @@ void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *o
    sum_a X[a, r] A[a, i] B[a, j] at column i + ka j. */
 void xtx_core_kron_mode(const double *X, xtx_len R, int l, const double *A, int ka,
 			const double *B, int kb, double *o);
+/* xtx_core_kron_mode() with B NULL and A the index map `map` (l ints). */
+void xtx_core_map_mode(const double *X, xtx_len R, int l, const int *map, int ka, double *o);
 /* Does every row of the l x k matrix A have at most one non-zero entry?
    Then col[a] (-1 for none) and val[a] for each row. */
 int xtx_core_selection(const double *A, int l, int k, int *col, double *val);
@@ -441,15 +457,37 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
    1 .. G, INT_MIN for none; NULL: G = 1) sums within groups. */
 void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
-/* o = diag(J V J') (n) for a finite symmetric p x p V. */
+/* o = diag(J V J') (n) for a finite p x p V. */
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
 		   int nthreads, double *o);
+/* o = diag(A V B') (n) for two Jacobians with the same rows and a finite
+   pa x pb V (not assumed symmetric); xtx_rows_quad() is the case B = A,
+   with the same arithmetic. */
+void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
+		       const double *V, int nthreads, double *o);
+/* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
+   w NULL (all ones) or one weight per computed row, any values. */
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
+			int nthreads, double *o);
 /* out = J' diag(w) z, with one weight and response per row. */
 void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out);
 /* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n
    weights, one per computed row. */
 void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
 		   const double *w, int nthreads, double *o);
+/* Gram blocks of selected columns, optionally per group: o = A[, ca]'
+   diag(w) B[, cb] (na x nb), from the row entries of the selected columns
+   only (the dense block's NaN and Inf semantics; a column left out never
+   counts).  ca: na 0-based columns of A, in any order, repeats allowed
+   (NULL: all of them, na = p of A); the same for cb.  B NULL: B = A, and
+   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  rows,
+   w as in xtx_rows_gram(); grp (NULL: G = 1): one code per computed row,
+   the block of group g (1 .. G) at o + na nb (g - 1), a row whose code is
+   outside 1 .. G left out. */
+void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
+		       const xtx_jrows *B, const int *cb, int nb,
+		       const int *rows, xtx_len n, const double *w,
+		       const int *grp, int G, int nthreads, double *o);
 /* Compressed sparse columns of J (exact zeros dropped, NaN kept): the
    count of entries per column (p + 1 doubles), then, with the column
    pointers cp (p + 1) built from it, the row indices and values. */
@@ -672,7 +710,8 @@ void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *ou
 /* A part of a term for the cells of a compressed scan: the design columns it
    fills (col, 0-based, ncol of them), its factors' codes (code[i], per cell,
    1-based, with `strides`) and numeric columns (M[i], per cell, multiplied
-   in the order given), and its contrast matrix C (L x ncol, column-major).
+   in the order given), and its contrast matrix C (L x ncol, column-major),
+   or with C NULL its index map (see sterm).
    The row of a cell is C[level] times the numeric columns, level =
    sum (code - 1) * stride; a level outside 0 .. L - 1 makes the row `na`. */
 typedef struct {
@@ -685,6 +724,7 @@ typedef struct {
     const double *const *M;
     int L;
     const double *C;
+    const int *map;  /* with C NULL: the index map of the rows of C (L ints) */
 } xtx_cellpart;
 /* X (G x p, column-major) = the design of G cells: the parts add into their columns. */
 void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double na, double *X);
@@ -863,6 +903,8 @@ int xtx_sqlpred_levels(xtx_sqlpred *q, int j, int nlev, const char *const *level
    design columns.  A part without columns needs no call.  Returns 0 on
    failure. */
 int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *C, const int *cols);
+/* The same with the index map of C's rows (Lt ints; see sterm) for C. */
+int xtx_sqlpred_part_map(xtx_sqlpred *q, int t, int Lt, const int *L, const int *map, const int *cols);
 /* Build for B (p x K, column-major).  Returns 0, -1 when memory runs out, or
    -2 when the description is incomplete (levels or a part's contrasts
    missing, a numeric column the variables do not have). */

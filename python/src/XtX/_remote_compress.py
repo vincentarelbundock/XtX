@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
+from . import _formulaic as F
 
 OPTIONS: dict[str, Any] = {"ratio": None, "max": 1e6}
 
@@ -79,7 +80,7 @@ def _parts(D: Any) -> list[tuple]:
     """The parts that have columns, for the cells: (cols (0-based), S (variable ids), strides, M (sorted names), C).
 
     C (combined levels x columns) is the Kronecker product of the contrasts of the factors of the term, the
-    first factor varying fastest, in the columns of the term.
+    first factor varying fastest, in the columns of the term; (index map, columns) when every factor has one.
     """
     if getattr(D, "_cparts", None) is not None:
         return D._cparts
@@ -88,13 +89,13 @@ def _parts(D: Any) -> list[tuple]:
     for k, t in enumerate(D._structure.terms):
         if t.count == 0:
             continue
-        C = None  # (one factor: its contrast itself, not a copy)
-        for c in t.components:
-            if c.kind == "f":
-                a = np.asarray(c.contrast, dtype=np.float64)
-                C = a if C is None else np.kron(a, C)
+        fac = [c for c in t.components if c.kind == "f"]
+        if len(fac) == 1 and fac[0].cmap is None:
+            C = np.asfortranarray(fac[0].contrast, dtype=np.float64)  # (its contrast itself, not a copy)
+        else:
+            C = F.kron_contrasts(fac)
         out.append((list(range(t.off, t.off + t.count)), list(Sv_[k]), [float(s) for s in st_[k]],
-                    sorted(Mv_[k]), np.ones((1, 1)) if C is None else np.asfortranarray(C)))
+                    sorted(Mv_[k]), C))
     D._cparts = out
     return out
 

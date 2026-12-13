@@ -142,8 +142,9 @@ xtx_summary_aggregates <- function(args, what) {
 #' to a double, where base R gives an integer, and `as.vector()` returns it
 #' as 0 and 1. Sums over many rows can differ from R's in the last bits
 #' (the database adds in another order, and R in extended precision);
-#' `gamma()` and `lgamma()` use the C library, R its own code (equal to
-#' rounding).
+#' `gamma()` and `lgamma()` follow R at their edges (zero, the negative
+#' integers, infinite and very large or small arguments) and use the C
+#' library elsewhere, R its own code (equal to rounding).
 #'
 #' @section Helpers:
 #' * `col_ifelse(test, yes, no)`: `yes` where `test` is `TRUE`, `no` where
@@ -290,6 +291,49 @@ mean.xtx_column <- function(x, trim = 0, na.rm = FALSE, ...) {
 
 ## ---- Math cases beyond primitives.R: round, signif, trunc, gamma, lgamma ----
 
+## gamma(x) and lgamma(x) in SQL, `d` a DOUBLE operand, with the cases of R's
+## gammafn() and lgammafn() (nmath) written out, so that the edges do not
+## depend on the C library under DuckDB (which differs on Windows): NaN for
+## NaN; gamma NaN at 0, the negative integers and -Inf, Inf beyond xmax, 0
+## below xmin, +-Inf where |x| < xsml, exp(lgamma) above 10 (as R, a log
+## then exp: within a few ulps of 700); lgamma Inf at the non-positive
+## integers and +-Inf, -log|x| below 1e-306, Inf beyond 2.53e305,
+## x (log x - 1) above 1e17 (R's formula), the reflection
+## log(pi / |sinpi(x)|) - lgamma(1 - x) below -10. The C library is called
+## only on finite arguments in its well-behaved range (and on 1 elsewhere,
+## as DuckDB evaluates every branch).
+xtx_sql_lgamma_pos <- function(y)  # y >= 1, finite
+    sprintf("(CASE WHEN %1$s > 1e17 THEN %1$s * (ln(%1$s) - 1) ELSE lgamma(CASE WHEN %1$s > 1e17 THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)", y)
+xtx_sql_lgamma <- function(d) {
+    nan <- "CAST('NaN' AS DOUBLE)"
+    inf <- "CAST('Infinity' AS DOUBLE)"
+    ## sinpi(x) for x < -10: sin(pi r), r = x mod 2 (exact for |x| < 2^52)
+    sinpi <- sprintf("sin(pi() * (%1$s - 2 * floor(%1$s / 2)))", d)
+    one_minus <- sprintf("(CASE WHEN %1$s < -10 THEN 1 - %1$s ELSE CAST(1 AS DOUBLE) END)", d)
+    paste0("(CASE WHEN isnan(", d, ") THEN ", nan,
+           sprintf(" WHEN isinf(%1$s) OR (%1$s <= 0 AND %1$s = floor(%1$s)) THEN %2$s", d, inf),
+           sprintf(" WHEN abs(%1$s) < 1e-306 THEN -ln(abs(%1$s))", d),
+           sprintf(" WHEN abs(%1$s) > 2.5327372760800758e+305 THEN %2$s", d, inf),
+           sprintf(" WHEN %1$s > 1e17 THEN %1$s * (ln(%1$s) - 1)", d),
+           sprintf(" WHEN %1$s < -10 THEN ln(pi() / abs(%2$s)) - %3$s", d, sinpi, xtx_sql_lgamma_pos(one_minus)),
+           sprintf(paste(" ELSE lgamma(CASE WHEN isnan(%1$s) OR isinf(%1$s) OR (%1$s <= 0 AND %1$s = floor(%1$s))",
+                         "OR abs(%1$s) < 1e-306 OR %1$s > 1e17 OR %1$s < -10 THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)"), d))
+}
+xtx_sql_gamma <- function(d) {
+    nan <- "CAST('NaN' AS DOUBLE)"
+    inf <- "CAST('Infinity' AS DOUBLE)"
+    paste0("(CASE WHEN isnan(", d, ") THEN ", nan,
+           sprintf(" WHEN %1$s = %2$s THEN %2$s", d, inf),
+           sprintf(" WHEN %1$s = 0 OR (%1$s < 0 AND %1$s = floor(%1$s)) THEN %2$s", d, nan),
+           sprintf(" WHEN %1$s > 171.61447887182298 THEN %2$s", d, inf),
+           sprintf(" WHEN %1$s < -170.5674972726612 THEN CAST(0 AS DOUBLE)", d),
+           sprintf(" WHEN abs(%1$s) < 2.2474362225598545e-308 THEN (CASE WHEN %1$s > 0 THEN %2$s ELSE -%2$s END)", d, inf),
+           sprintf(" WHEN %1$s > 10 THEN exp(lgamma(CASE WHEN isnan(%1$s) OR %1$s <= 10 OR %1$s > 171.61447887182298 THEN CAST(11 AS DOUBLE) ELSE %1$s END))", d),
+           sprintf(paste(" ELSE gamma(CASE WHEN isnan(%1$s) OR isinf(%1$s) OR (%1$s <= 0 AND %1$s = floor(%1$s))",
+                         "OR abs(%1$s) < 2.2474362225598545e-308 OR %1$s > 10 OR %1$s < -170.5674972726612",
+                         "THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)"), d))
+}
+
 ## R_pow_di(10, n) of R's nmath, as it computes it (repeated squaring), so
 ## that the constants of round() and signif() are those of R.
 xtx_pow_di <- function(x, n) {
@@ -399,9 +443,8 @@ xtx_math_sql <- function(x, generic, ...) {
         trunc = sprintf("trunc(%s)", d),
         round = xtx_sql_round(fr, a, digits(0)),
         signif = xtx_sql_signif(fr, a, digits(6)),
-        ## (DuckDB refuses gamma(0) and lgamma(0); R gives NaN and Inf)
-        gamma = sprintf("(CASE WHEN %1$s = 0 THEN CAST('NaN' AS DOUBLE) ELSE gamma(CASE WHEN %1$s = 0 THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)", d),
-        lgamma = sprintf("(CASE WHEN %1$s = 0 THEN CAST('Infinity' AS DOUBLE) ELSE lgamma(CASE WHEN %1$s = 0 THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)", d),
+        gamma = xtx_sql_gamma(d),
+        lgamma = xtx_sql_lgamma(d),
         cumsum = , cumprod = , cummax = , cummin =
             stop(sprintf("%s() is not supported for remote columns: remote rows have no order.", generic), call. = FALSE),
         stop(sprintf("%s() is not supported for remote columns.", generic), call. = FALSE))

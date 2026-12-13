@@ -168,3 +168,15 @@ local({
     expect_identical(attributes(within), attributes(beyond))
     expect_identical(beyond, unname(as.matrix(D))[, c(2, 2)] %*% (1e200 * unname(b)))
 })
+
+## columns of a design without column names (a numeric matrix without
+## names): selected by number, as for the matrix
+local({
+    M <- matrix(c(1, 2, 3, 4, 5, 7), 3)
+    D <- design_matrix(M)
+    expect_identical(unname(as.matrix(D[, 2])), M[, 2, drop = FALSE])
+    expect_identical(unname(as.matrix(D[, c(2, 1, 2)][, 3])), M[, 2, drop = FALSE])
+    expect_identical(unname(as.matrix(D[, -1])), M[, 2, drop = FALSE])
+    expect_error(D[, 3], "out of bounds")
+    expect_error(D[, "x"], "No column")
+})

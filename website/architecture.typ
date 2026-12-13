@@ -89,7 +89,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [*File*], [*Holds*],
   [`structured.c`], [The structured kernels: sums of the numeric products within factor levels (the moments), the dense fill, and the checks that decide whether they apply. Response moments (`xtx_core_moments()`)],
   [`contract.c`], [Contraction of the moments with the contrasts, one Kronecker mode at a time: $X' Y$, $X B$, $"diag"(X V X')$ and grouped sums as finished products],
-  [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill],
+  [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; the bilinear and Gram diagonals (`xtx_rows_bilinear()`, `xtx_rows_gram_diag()`)],
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky factor with the limited pivoting of `lm()`, the core of `qr()`],
@@ -217,9 +217,13 @@ Abbreviations:
   [*Operation*], [*Dense*], [*Structured*], [*Scaled rows*], [*Row subset*], [*Column subset*], [*`D1 - D0`*],
   [$X b$], [Dn. R: a C kernel when scaled], [S, else Rk], [S, then times $s$; else Rk with $s$], [as plain], [the parent's product, with $b$ padded by zeros. Rows where an omitted column is not finite are redone from dense rows], [J],
   [$X' y$], [Dn], [S, else Rk], [S with $s y$; else Rk], [as plain], [the parent's product, then the columns], [J],
-  [$X' W X$], [Dn. Py: Rk when $X$ or $w$ is far from 1], [S, else Rk. R: a numeric kernel for designs without factors], [S with weights $s^2 w$; else Rk], [as plain], [the parent's $p times p$ product, then the columns], [J],
+  [$X' W X$], [Dn. Py: Rk when $X$ or $w$ is far from 1], [S, else Rk. R: a numeric kernel for designs without factors], [S with weights $s^2 w$; else Rk], [as plain], [blocks $X[, I]' W X[, J]$: Rk on the selected columns (`xtx_rows_gram_sel()`) when the parent is wide ($p^2 >= 4096$ and $p^2 > 4 n a$, $a$ the entries of a row; the block at most $p^2 / 16$) or its own product is not S; else the parent's $p times p$ product, then the columns], [J],
+  [$X' W Z$, two designs], [R: Dn. Py: Rk], [R: the numeric kernel without factors ($n >= 256$, 8 columns or more), else Rk. Py: Rk], [Rk with the scales], [as plain], [Rk on the selected columns], [J],
+  [`crossprod(by =)`], [R: Dn by group. Py: Rk], [Rk with the group codes, one pass (R: identical rows of a group grouped); groups averaging 2,000 rows or more: S of each group's rows], [Rk with $s$], [as plain], [Rk on the selected columns], [J with the group codes],
   [sums, means], [Dn], [S ($X' 1$), else Rk], [as $X' s$], [as plain], [the parent's sums, then the columns], [J],
   [`quadratic_diagonal`], [Dn], [S tables (under $2^23$ cells, $V$ in range, result finite; not for wide sparse rows with a symmetric $V$), else Rk], [S times $s^2$; else Rk], [as plain], [the parent's, with $V$ padded by zeros], [J],
+  [`bilinear_diagonal`], [R: Dn. Py: Rk (one numeric term)], [Rk on two designs; the same object: `quadratic_diagonal`], [Rk with $s$], [as plain], [the parent's, with $V$ padded by zeros; rows where the parent is not finite from dense rows], [J],
+  [`gram_diagonal`], [R: Dn. Py: Rk (one numeric term)], [Rk], [Rk, the scaled entries squared], [as plain], [the parent's, then the columns], [J],
   [`design_statistic(by =)`], [R: C grouped sums. Py: Dn], [S grouped sums, else Rk with the codes], [$s$ as a weight, then S or Rk], [as plain], [the parent's, then the columns], [R: S per design, summed (one grouping only; a list of groupings is an error). Py: J],
   [`design_moments`], [Dn], [S on $[X, z]$ in one pass, else Rk], [R: two products. Py: S with $s^2 w$, else Rk], [as plain], [R: the parent's, then the columns. Py: dense], [R: two products (J). Py: dense],
   [`qr`], [Cholesky of $X'X$; centered (R and Py) when the first column is all ones, the rank is at least 2 and the estimated $kappa^2$ exceeds $10^6$], [Cholesky of $X'X$, centered when exact. Squares out of range: R a dense QR, Py columns scaled by powers of two (formed densely)], [as structured, with the scale], [as plain], [R: Cholesky, never centered. Py: dense], [R: Cholesky of the J product, never centered. Py: dense],
@@ -239,23 +243,27 @@ Abbreviations:
   [$X' W X$], [SQL `GROUP BY`], [`"auto"`: at least 8 numeric columns and an estimate of few patterns. `TRUE`: always], [weights $s_x s_y w$], [as plain],
   [sums, means], [SQL], [only with compression `TRUE`, never under `"auto"`], [the scale as a weight], [as plain],
   [`quadratic_diagonal`], [a lazy column, from the eigendecomposition of $(V + V')/2$], [never compressed], [the scale before squaring], [as plain],
+  [`bilinear_diagonal`], [a lazy column, from the SVD of $V$; both sides of one design (R: also column subsets)], [never compressed], [each side's scale], [as plain],
+  [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [never compressed], [weights $s^2 w$], [as plain],
   [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. R: a vector of values is an error], [only with compression `TRUE`], [R: yes. Py: —], [as plain],
   [`design_moments`], [one scan, then a second for the total sum of squares. `z` and the weights: names of columns, SQL or columns of the design], [R: never. Py: the first scan], [R: two products. Py: —], [as plain],
   [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: —], [R: compression is turned off], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
   [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [], [R: scale applied after reading], [as plain],
   [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [the mode is kept], [R: keeps the scale. Py: —], [composes],
-  [column subset], [R: `xtx_sub` (its `qr()` is not centered). Py: —], [], [], [],
+  [column subset], [R: `xtx_sub` (its `qr()` is not centered; a block of $X' W X$ is the full product at the columns). Py: —], [], [], [],
+  [$X' W Z$ of two designs, `crossprod(by =)`], [—], [], [], [],
   [`D1 - D0`], [—], [], [], [],
   [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [], [],
 )
 
-The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover only the structured column, on its plain products: $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, grouped sums, moments and (R) `qr` in four modes: plain, compression `TRUE`, scaled and filtered. Cells with no such test:
+The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover only the structured column, on its plain products: $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `bilinear_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in four modes: plain, compression `TRUE`, scaled and filtered. Cells with no such test:
 
 - compression under `"auto"`;
 - the remote dense and sparse conversions (R);
 - remote column subsets (R);
 - `finite_rows()`;
-- groupings and their algebra (`crossprod(g, D)`, `Groups`) on representations other than structured.
+- groupings and their algebra (`crossprod(g, D)`, `Groups`) on representations other than structured;
+- $X' W Z$ of two different designs (tested against dense references in `test_gram_blocks`; `crossprod(by =)` and blocks of columns are in the differential tests).
 
 Two cells are known to be wrong when an entry is not finite: `quadratic_diagonal` of a column subset (both packages: the zeros of the padded $V$ times `Inf` give `NaN`), and, in R, $X b$ of a column subset with a repeated column (the repeated coefficients are added before the product, so `Inf` stays `Inf` where the dense matrix has `Inf - Inf`).
 

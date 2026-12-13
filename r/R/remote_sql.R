@@ -202,26 +202,29 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
         cm <- lapply(seq_along(ii), function(a) {
             if (!isf[a]) return(NULL)
             m <- (if (f[ii[a]] == 1L) setup$contr1 else setup$contr2)[[ii[a]]]
+            if (inherits(m, "xtx_cmap")) return(m) # (an index map, for the core)
             if (!is.matrix(m)) m <- as.matrix(m)
             if (!is.double(m)) storage.mode(m) <- "double"
             if (is.null(dimnames(m))) m else unname(m)
         })
-        nc <- vapply(seq_along(ii), function(a) if (isf[a]) ncol(cm[[a]]) else setup$columns[ii[a]], 1L)
+        nc <- vapply(seq_along(ii), function(a) if (isf[a]) xtx_contr_ncol(cm[[a]]) else setup$columns[ii[a]], 1L)
         if (!identical(as.integer(vi[ii[isf]]), as.integer(part$S)) ||
             !identical(as.integer(vi[ii[!isf]]), as.integer(part$Mv)) ||
-            !identical(unname(vapply(cm[isf], nrow, 1L)), unname(as.integer(part$L))) ||
+            !identical(unname(vapply(cm[isf], xtx_contr_nrow, 1L)), unname(as.integer(part$L))) ||
             !identical(unname(as.integer(nc[!isf])), unname(as.integer(nk[part$Mv]))) ||
             prod(as.numeric(nc)) != count) return(NULL)
         stride <- cumprod(c(1, nc))[seq_along(nc)]
         comps[[r]] <- list(kind = as.integer(!isf), var = as.integer(vi[ii]),
-                           size = ifelse(isf, vapply(cm, function(m) if (is.null(m)) 0L else nrow(m), 1L), as.integer(nc)),
+                           size = ifelse(isf, vapply(cm, function(m) if (is.null(m)) 0L else xtx_contr_nrow(m), 1L),
+                                         as.integer(nc)),
                            fnc = ifelse(isf, as.integer(nc), 1L), cm = cm)
         ## the Kronecker product of the contrasts, and the 0-based column
         ## of each of its columns among those of the term
         K <- NULL
         col <- sum((as.numeric(part$u) - 1) * stride[!isf])
         for (a in which(isf)) {
-            K <- if (is.null(K)) cm[[a]] else kronecker(cm[[a]], K)
+            ma <- if (inherits(cm[[a]], "xtx_cmap")) unname(xtx_contr_dense(cm[[a]])) else cm[[a]]
+            K <- if (is.null(K)) ma else kronecker(ma, K)
             col <- as.vector(outer(col, (seq_len(nc[a]) - 1) * stride[a], `+`))
         }
         if (is.null(K)) K <- matrix(1, 1L, 1L)
