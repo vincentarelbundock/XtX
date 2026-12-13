@@ -137,8 +137,11 @@ class RemoteScaled(_RemoteRows):
         w = self._weights(w)
         return s if w is None else s * w
 
-    def crossprod(self, *, weights: Any = None) -> np.ndarray:
-        """X' diag(s^2 weights) X: p x p."""
+    def crossprod(self, other: Any = None, *, weights: Any = None) -> np.ndarray:
+        """X' diag(s^2 weights) X: p x p (``other``: as :meth:`RemoteDesign.crossprod`)."""
+        from ._remote import _remote_gram_args
+
+        _remote_gram_args(self, other)
         return self._base.crossprod(weights=self._times(weights, 2))
 
     @property

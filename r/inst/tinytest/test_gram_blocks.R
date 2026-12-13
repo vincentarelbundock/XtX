@@ -119,11 +119,29 @@ local({
     options(op)
 })
 
-## remote designs: a block is the full product at the columns
+## ---------------------------------------------------------------------------
+## B. Cross-Grams of two designs on the same rows
+## ---------------------------------------------------------------------------
+
+Z <- design_matrix(~ poly(x, 2) + h:z + k, d)
+Zm <- as.matrix(Z)
+near(crossprod(D, Z), crossprod(X, Zm))
+near(crossprod(D, w * Z), crossprod(X, w * Zm))
+near(crossprod(w * D, Z), crossprod(X, w * Zm))
+near(crossprod(D[, I], Z), crossprod(X[, I], Zm))
+near(crossprod(D[, I], Z[, c(3, 1, 3)]), crossprod(X[, I], Zm[, c(3, 1, 3)]))
+near(crossprod(Jc, Z), crossprod(Xc, Zm))
+near(sel(D, Z, I, c(2, 2)), crossprod(X[, I], Zm[, c(2, 2)]))
+expect_identical(dimnames(crossprod(D, Z)), list(colnames(X), colnames(Zm)))
+expect_error(crossprod(D, design_matrix(~ x, d[1:10, ])), "same number of rows")
+
+## remote designs: clear errors
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(y ~ x + h, con, table = "d")
+    R2 <- design_matrix(y ~ z, con, table = "d")
+    expect_error(crossprod(R, R2), "same design")
     ## blocks of one remote design: its Gram matrix at the columns
     Xr <- as.matrix(R)
     expect_equal(unname(crossprod(R[, c(3, 1, 3)], R[, 2])), unname(crossprod(Xr[, c(3, 1, 3)], Xr[, 2, drop = FALSE])))

@@ -757,8 +757,10 @@ class Transposed:
         D = self.design
         if Y is D:
             return D.crossprod()
-        if isinstance(Y, Design):
-            Y = Y.to_numpy()
+        from ._algebra import _in_memory
+
+        if _in_memory(Y):  # (X'Y of two designs: without forming Y)
+            return D.crossprod(Y)
         y, vec = _as_float_matrix(Y, D.n, "Y")
         if D._scale is not None and D._can_fold_scale(y):
             out = D._unscaled().T @ np.asfortranarray(D._scale[:, None] * y)

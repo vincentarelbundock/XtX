@@ -65,7 +65,7 @@ def test_blocks(case):
     near(D[:, a].T @ D[:, b], X[:, a].T @ X[:, b])
     near(D[:, a].crossprod(D[:, b], weights=w), X[:, a].T @ (w[:, None] * X[:, b]))
     near(D[:, a].crossprod(D), X[:, a].T @ X)
-    near(D.T @ D[:, b], X.T @ X[:, b])
+    near(D.crossprod(D[:, b]), X.T @ X[:, b])
     near(D[:, ["x", "f[T.b]", "x"]].crossprod(), X[:, [1, 2, 1]].T @ X[:, [1, 2, 1]])
     # the kernel itself (the dispatch picks the full product for this narrow design)
     near(_gram_sel(D, a), X[:, a].T @ X[:, a])
@@ -92,7 +92,7 @@ def test_blocks_representations(case):
     # all the columns on one side (D[:, j] of all of them in order is D itself): not the symmetric product
     near(Dd[:, a].crossprod(Dd), X[:, a].T @ X)
     near(Dd[:, a].crossprod(Dd[:, np.arange(X.shape[1])], weights=w), X[:, a].T @ (w[:, None] * X))
-    near(Dd.T @ Dd[:, b], X.T @ X[:, b])
+    near(Dd.crossprod(Dd[:, b]), X.T @ X[:, b])
 
 
 def test_wide_design_block():
@@ -148,3 +148,48 @@ def test_threads_same_values():
         near(_gram_sel(D, K), a, 1e-12)
     finally:
         XtX.threads(old)
+
+
+# ---------------------------------------------------------------------------
+# B. Cross-Grams of two designs on the same rows
+# ---------------------------------------------------------------------------
+
+def test_cross_gram(case):
+    d, D, X, w = case
+    p = X.shape[1]
+    a = cols(p, I)
+    Z = XtX.design_matrix("~ np.square(x) + h:z + k", d)
+    Zm = np.asarray(Z)
+    near(D.crossprod(Z), X.T @ Zm)
+    near(D.T @ Z, X.T @ Zm)
+    near(D.crossprod(Z, weights=w), X.T @ (w[:, None] * Zm))
+    near((D * w).crossprod(Z), X.T @ (w[:, None] * Zm))
+    near(D[:, a].crossprod(Z), X[:, a].T @ Zm)
+    near(D[:, a].T @ Z[:, [2, 0, 2]], X[:, a].T @ Zm[:, [2, 0, 2]])
+    Jc = D.with_data(d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(D.with_data(d.assign(x=d.x + 1))) - X
+    near(Jc.crossprod(Z), Xc.T @ Zm)
+    near(Jc.T @ Z, Xc.T @ Zm)
+    near(Z.crossprod(Jc, weights=w), Zm.T @ (w[:, None] * Xc))
+    with pytest.raises(ValueError, match="same rows"):
+        D.crossprod(XtX.design_matrix("~ x", d.iloc[:10]))
+    with pytest.raises(TypeError, match="design in memory"):
+        D.crossprod(np.ones((len(d), 2)))
+
+
+def test_remote_errors():
+    duckdb = pytest.importorskip("duckdb")
+    rng = np.random.default_rng(1)
+    d = pd.DataFrame({"y": rng.normal(size=50), "x": rng.normal(size=50), "z": rng.normal(size=50),
+                      "g": rng.choice(list("ab"), 50)})
+    con = duckdb.connect()
+    con.register("d", d)
+    R = XtX.design_matrix("y ~ x", con, table="d")
+    R2 = XtX.design_matrix("y ~ z", con, table="d")
+    with pytest.raises(NotImplementedError, match="two remote designs"):
+        R.crossprod(R2)
+    near(R.crossprod(R), R.crossprod())
+    D = XtX.design_matrix("y ~ x", d)
+    with pytest.raises(TypeError, match="remote"):
+        D.crossprod(R)
+    con.close()

@@ -279,7 +279,10 @@ with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}. Weighted
 crossproducts are \code{crossprod(x, w * x)}; \code{\link[=design_moments]{design_moments()}} computes
 \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz} in one pass. The result can go to \code{\link[=chol]{chol()}},
 \code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; for least squares, see
-\link[=design_methods]{qr()}.
+\link[=design_methods]{qr()}. \code{y} can be a design of another formula on the
+same rows, in the same order (the same data): \code{crossprod(x, w * y)} is
+the cross-Gram \verb{X'WZ}, from the rows of the two designs, without
+forming either.
 \item \code{crossprod(x[, i], w * x[, j])}: a block of \verb{X'WX}, in the order of
 \code{i} and \code{j} (repeats kept). On a wide design (the block at most a
 sixteenth of \verb{X'X}, and \verb{X'X} with more entries than \verb{4 n a}, \code{a} the
@@ -722,9 +725,12 @@ crossprod(J, rep(1, 100))
 D[1:3, c("x", "f2")]
 as(D[1:5, ], "CsparseMatrix")
 
-## blocks of X'WX
+## blocks and cross-Grams
 w <- runif(100)
 crossprod(D[, c("x", "f2", "x")], w * D[, "f3"])
+Z <- design_matrix(~ poly(x, 2), d)
+all.equal(crossprod(D, w * Z), crossprod(X, w * model.matrix(~ poly(x, 2), d)),
+          check.attributes = FALSE)
 
 ## QR decomposition and least squares
 set.seed(1)

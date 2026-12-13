@@ -22,7 +22,10 @@
 #'   crossproducts are `crossprod(x, w * x)`; [design_moments()] computes
 #'   `X'WX`, `X'Wz` and `z'Wz` in one pass. The result can go to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; for least squares, see
-#'   [qr()][design_methods].
+#'   [qr()][design_methods]. `y` can be a design of another formula on the
+#'   same rows, in the same order (the same data): `crossprod(x, w * y)` is
+#'   the cross-Gram `X'WZ`, from the rows of the two designs, without
+#'   forming either.
 #' * `crossprod(x[, i], w * x[, j])`: a block of `X'WX`, in the order of
 #'   `i` and `j` (repeats kept). On a wide design (the block at most a
 #'   sixteenth of `X'X`, and `X'X` with more entries than `4 n a`, `a` the
@@ -516,9 +519,12 @@
 #' D[1:3, c("x", "f2")]
 #' as(D[1:5, ], "CsparseMatrix")
 #'
-#' ## blocks of X'WX
+#' ## blocks and cross-Grams
 #' w <- runif(100)
 #' crossprod(D[, c("x", "f2", "x")], w * D[, "f3"])
+#' Z <- design_matrix(~ poly(x, 2), d)
+#' all.equal(crossprod(D, w * Z), crossprod(X, w * model.matrix(~ poly(x, 2), d)),
+#'           check.attributes = FALSE)
 #'
 #' ## QR decomposition and least squares
 #' set.seed(1)

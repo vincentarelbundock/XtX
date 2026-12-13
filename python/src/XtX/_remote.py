@@ -517,13 +517,15 @@ class RemoteDesign(_RemoteRows):
             out["sumy"] = sumy
         return out
 
-    def crossprod(self, *, weights: Any = None) -> np.ndarray:
+    def crossprod(self, other: Any = None, *, weights: Any = None) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
         design): p x p.
 
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, w * D)`` is
-        ``D.crossprod(weights=w)``.
+        ``D.crossprod(weights=w)``. The cross-Gram of two remote designs (``other``) is available for designs in
+        memory only: it raises ``NotImplementedError``.
         """
+        _remote_gram_args(self, other)
         return self._moments([], weights, True)["xtx"]
 
     @property
@@ -756,6 +758,18 @@ class RemoteDesign(_RemoteRows):
             return pd.Series(s, index=self.columns)
         ug, S = self._colsums(by, w, stat == "mean")
         return pd.DataFrame(S, columns=self.columns, index=pd.Index(ug, name="by"))
+
+
+def _remote_gram_args(D: Any, other: Any) -> None:
+    """The errors of the arguments of ``crossprod`` that only designs in memory take."""
+    if other is None or other is D:
+        return
+    from ._remote_scaled import RemoteScaled
+
+    if not isinstance(other, (RemoteDesign, RemoteScaled)):
+        raise TypeError("`other` must be a remote design; weights are given by keyword: `crossprod(weights=w)`.")
+    raise NotImplementedError("The cross-Gram of two remote designs is not available: build one design whose "
+                                  "formula has the columns of both, and take the block of its Gram matrix.")
 
 
 class RemoteTransposed:
