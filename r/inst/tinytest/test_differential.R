@@ -373,9 +373,11 @@ local({
     ## 61, 78)
     expect_identical(drop(D[, c(2, 2)] %*% c(1, -0.5)), c(NaN, 0.5))
     ## entries beyond 1e100: summing the coefficients (or the entries of V)
-    ## would hide an overflow
+    ## would hide an overflow. (Inf - Inf is NaN; a BLAS built with fused
+    ## multiply-adds, as R's on arm64 macOS, gives Inf: either way not 0)
     D <- design_matrix(~ x, data.frame(x = c(1e300, 1)))
-    expect_identical(drop(D[, c(2, 2)] %*% c(1e10, -1e10)), c(NaN, 0))
+    xb <- drop(D[, c(2, 2)] %*% c(1e10, -1e10))
+    expect_true(!is.finite(xb[1L]) && identical(xb[2L], 0))
     expect_identical(quadratic_diagonal(D[, c(2, 2)], matrix(c(1, 0, 0, -1), 2)), c(NaN, 0))
 })
 
