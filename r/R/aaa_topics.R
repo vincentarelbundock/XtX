@@ -545,6 +545,7 @@
 #'     DBI::dbDisconnect(con)
 #' }
 #' @aliases coerce,xtx_matrix,CsparseMatrix-method coerce,xtx_matrix,dgCMatrix-method coerce,xtx_remote,CsparseMatrix-method coerce,xtx_remote,dgCMatrix-method with.xtx_remote within.xtx_matrix
+#' @aliases colSums,xtx_sub-method colMeans,xtx_sub-method rowSums,xtx_sub-method rowMeans,xtx_sub-method coerce,xtx_sub,CsparseMatrix-method coerce,xtx_sub,dgCMatrix-method crossprod,sparseMatrix,xtx_sub-method
 #' @name design_methods
 NULL
 
