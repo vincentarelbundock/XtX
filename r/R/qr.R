@@ -13,9 +13,6 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
         ## finite entries whose squares overflow
         return(xtx_qr_dense(x, tol))
     }
-    dg <- diag(G)
-    ## squares near the limits of double precision lose the column's scale
-    if (any(dg > 1e280 | (dg > 0 & dg < 1e-280))) return(xtx_qr_dense(x, tol))
     ch <- xtx_qr_chol(x, G, tol)
     if (is.null(ch)) return(xtx_qr_dense(x, tol))
     ch <- xtx_qr_center_memory(x, G, ch)
@@ -776,51 +773,33 @@ pivoted_chol <- function(G, scale, tol, ties = c("keep", "drop"), band = NULL, r
 ## not zero in the data (its square underflowed).
 xtx_qr_chol <- function(x, G, tol) {
     p <- ncol(G)
-    ## columns taken from G alone are clearly above tol
-    susp <- max(1e-8, 100 * tol^2)
     dg <- diag(G)
-    ## On a wide, full-rank design the limited pivot keeps every column
-    ## in order. LAPACK factors it in blocks. Leave a margin above the
-    ## recheck band for rounding differences between the factorizations.
-    if (p >= 128L && nrow(x) >= p && all(dg > 0)) {
+    minabs <- if (any(dg == 0)) xtx_p_min_nonzero(x) else 0
+    plan <- .Call(C_xtx_qr_plan, dg, nrow(x), tol, minabs, inherits(x, "xtx_remote"))
+    if (is.null(plan)) return(NULL)
+    names(plan) <- c("hi", "dres", "lower")
+    if (!is.null(plan$lower)) {
         R <- tryCatch(chol(unname(G)), error = function(e) NULL)
-        if (!is.null(R) && all(is.finite(diag(R))) &&
-            all(diag(R) > sqrt(2 * susp) * sqrt(dg))) {
+        if (!is.null(R) && all(is.finite(diag(R))) && all(diag(R) > plan$lower))
             return(list(R = R, rank = p, pivot = seq_len(p), suspects = integer()))
-        }
     }
-    dres <- rep(NA_real_, p)
-    ## A zero norm in G is a zero column unless the column's non-zero
-    ## entries can be so small that their squares underflow: when the
-    ## design's smallest possible non-zero entry rules that out, zero
-    ## columns need no check against the data.
-    if (any(dg == 0) && xtx_p_min_nonzero(x)^2 > 1e-300) dres[dg == 0] <- 0
     recheck <- function(ch, new) {
         v <- xtx_qr_resid2(x, G, ch, new)
-        if (any(v$nonzero & !(dg[new] > 0))) return(NULL)
-        ## the kernel takes a column when dres >= tol^2 * G[j, j], that is,
-        ## when its residual norm is at least tol times its norm (as
-        ## dqrdc2, a tie with tol keeps the column)
-        list(dres = ifelse(v$nonzero, v$ratio^2 * dg[new], 0),
-             taken = v$nonzero & v$ratio > 0 & v$ratio >= tol)
+        out <- .Call(C_xtx_qr_recheck, dg[new], v$res, v$norm, tol)
+        if (!is.null(out)) names(out) <- c("dres", "taken")
+        out
     }
-    ## (every column with d <= susp * G[j, j], or a zero norm in G, is a
-    ## suspect)
-    pivoted_chol(G, dg, tol^2, "keep", band = list(lo = rep(-Inf, p), hi = susp * dg), recheck = recheck,
-               lup = min(nrow(x), p), dres = dres)
+    pivoted_chol(G, dg, tol^2, "keep", band = list(lo = rep(-Inf, p), hi = plan$hi), recheck = recheck,
+               lup = min(nrow(x), p), dres = plan$dres)
 }
 
-## For columns `cols` of x: the norm of the residual after projection on
-## the columns taken before each of them, relative to the column's norm,
-## both computed from the data (one refinement step) and scaled so that
-## neither overflows nor underflows; and whether the column has a non-zero
-## entry. In blocks of columns.
+## Residual and column norms for the shared recheck rule. Project in
+## blocks on the columns accepted before each suspect, refining once.
 xtx_qr_resid2 <- function(x, G, ch, cols) {
     acc <- ch$pivot[seq_len(ch$rank)]
     R <- ch$R
     p <- ncol(G)
-    ratio <- numeric(length(cols))
-    nonzero <- logical(length(cols))
+    res_norm <- col_norm <- numeric(length(cols))
     for (blk in split(seq_along(cols), (seq_along(cols) - 1L) %/% 32L)) {
         k <- length(blk)
         M <- matrix(0, p, k)
@@ -848,13 +827,11 @@ xtx_qr_resid2 <- function(x, G, ch, cols) {
         ## G[j, j] is zero (possibly underflow): then it comes from the data
         dz <- diag(G)[cols[blk]] == 0
         nrm <- xtx_p_colnorms(xtx_p_mult(x, cbind(M, E[, dz, drop = FALSE])))
-        res_n <- nrm[seq_len(k)]
-        col_n <- sqrt(diag(G)[cols[blk]])
-        col_n[dz] <- nrm[k + seq_len(sum(dz))]
-        nonzero[blk] <- col_n > 0
-        ratio[blk] <- ifelse(col_n > 0, res_n / col_n, 0)
+        res_norm[blk] <- nrm[seq_len(k)]
+        col_norm[blk] <- sqrt(diag(G)[cols[blk]])
+        col_norm[blk[dz]] <- nrm[k + seq_len(sum(dz))]
     }
-    list(ratio = ratio, nonzero = nonzero)
+    list(res = res_norm, norm = col_norm)
 }
 
 #' @export
@@ -1006,15 +983,10 @@ xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = 3L) {
     last <- Inf
     for (it in seq_len(steps)) {
         db <- xtx_qr_bs(R11, xtx_qr_bs(R11, residual(b)[keep, , drop = FALSE], transpose = TRUE))
-        nb <- b + db
-        bad <- colSums(!is.finite(nb)) > 0
-        if (all(bad)) break
-        db[, bad] <- 0
-        nb[, bad] <- b[, bad]
-        b <- nb
-        size <- max(abs(db)) / max(abs(b), .Machine$double.xmin)
-        if (!(size > 64 * .Machine$double.eps) || size > 0.25 * last) break
-        last <- size
+        update <- .Call(C_xtx_qr_update, b, db, last)
+        b <- update[[1L]]
+        last <- update[[2L]]
+        if (last == 0) break
     }
     b
 }

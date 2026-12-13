@@ -9,6 +9,29 @@ import XtX
 from XtX import _core
 
 
+def test_rank_policy_boundaries():
+    dg = np.array([0., 1e-280, 1e280])
+    _, dres, lower = _core.qr_plan(dg, 3, 1e-7, 1.)
+    assert lower is None and dres[0] == 0 and np.isnan(dres[1:]).all()
+    assert _core.qr_plan(np.array([1e-281]), 1, 1e-7, 0.) is None
+    assert _core.qr_plan(np.ones(128), 128, 1e-7, 0.)[2] is not None
+    assert _core.qr_recheck(np.zeros(1), np.ones(1), np.ones(1), .5) is None
+    dres, take = _core.qr_recheck(np.ones(2), np.array([.5, 0.]), np.ones(2), .5)
+    np.testing.assert_array_equal(dres, [.25, 0.])
+    np.testing.assert_array_equal(take, [1, 0])
+
+
+def test_refine_rejects_whole_response():
+    b = np.ones((2, 2))
+    db = np.array([[1., 1.], [np.inf, 1.]])
+    updated, size = _core.qr_update(b, db, np.inf)
+    np.testing.assert_array_equal(updated, [[1., 2.], [1., 2.]])
+    assert size == .5
+    assert _core.qr_update(b, db, size)[1] == 0
+    with pytest.raises(ValueError):
+        _core.qr_update(b, db[:, :1], size)
+
+
 def _data(n=400, seed=1):
     rng = np.random.default_rng(seed)
     d = pd.DataFrame(dict(

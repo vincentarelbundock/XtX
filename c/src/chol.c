@@ -4,9 +4,75 @@
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #include "xtx_core.h"
+
+/* Norms from X'X near the limits of double precision lose the column's
+   scale. Only in-memory designs can switch to a dense factorization.
+   Columns clearly above tolerance are judged from G alone. A wide,
+   full-rank design can use blocked LAPACK with an extra margin above
+   the recheck band for differences in rounding. */
+int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double minabs,
+                int remote, double *hi, double *dres, double *lower)
+{
+    double susp = fmax(1e-8, 100 * (tol * tol));
+    int blocked = p >= 128 && n >= p;
+    for (xtx_len j = 0; j < p; j++) {
+        double d = diag[j];
+        if (!remote && (d > 1e280 || (d > 0 && d < 1e-280))) return 0;
+        if (!(d > 0)) blocked = 0;
+        hi[j] = susp * d;
+        /* A zero diagonal needs no recheck if underflow is ruled out. */
+        dres[j] = d == 0 && minabs * minabs > 1e-300 ? 0 : NAN;
+    }
+    if (!blocked) return 1;
+    double margin = sqrt(2 * susp);
+    for (xtx_len j = 0; j < p; j++) lower[j] = margin * sqrt(diag[j]);
+    return 2;
+}
+
+int xtx_qr_recheck(xtx_len k, const double *diag, const double *res, const double *norm,
+                   double tol, double *dres, int *taken)
+{
+    for (xtx_len j = 0; j < k; j++) {
+        if (norm[j] > 0 && !(diag[j] > 0)) return 0;
+        double ratio = norm[j] > 0 ? res[j] / norm[j] : 0;
+        dres[j] = ratio * ratio * diag[j];
+        /* dqrdc2 keeps a tie, but a zero residual never adds rank. */
+        taken[j] = ratio > 0 && ratio >= tol;
+    }
+    return 1;
+}
+
+double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
+                     double last, double *out)
+{
+    double delta = 0, scale = DBL_MIN;
+    for (xtx_len j = 0; j < k; j++) {
+        xtx_len start = j * p, end = start + p;
+        double change = 0, peak = 0;
+        for (xtx_len i = start; i < end; i++) {
+            out[i] = b[i] + db[i];
+            if (!isfinite(out[i])) {
+                /* Discard this response's entire correction. */
+                change = peak = 0;
+                for (xtx_len h = start; h < end; h++) {
+                    out[h] = b[h];
+                    if (fabs(b[h]) > peak) peak = fabs(b[h]);
+                }
+                break;
+            }
+            if (fabs(out[i]) > peak) peak = fabs(out[i]);
+            if (fabs(db[i]) > change) change = fabs(db[i]);
+        }
+        if (peak > scale) scale = peak;
+        if (change > delta) delta = change;
+    }
+    double size = delta / scale;
+    return size > 64 * DBL_EPSILON && size <= 0.25 * last ? size : 0;
+}
 
 /* Pivoted Cholesky factor of a symmetric p x p matrix G with the limited
    column pivoting of LINPACK's dqrdc2 (as in qr() and lm()): columns are

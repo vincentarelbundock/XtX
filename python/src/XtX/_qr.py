@@ -112,15 +112,13 @@ def _pivoted_chol(G, scale, tol, ties, band, recheck, lup, dres):
 
 
 def _resid2(x, G, R, rank, pivot, cols):
-    """For the columns `cols` of x: the norm of the residual after
-    projection on the columns taken before each of them, relative to the
-    column's norm, both computed from the data (one refinement step), and
-    whether the column has a non-zero entry. In blocks of columns."""
+    """Residual and column norms for the shared recheck rule. Project in
+    blocks on the columns accepted before each suspect, refining once."""
     acc = pivot[:rank]
     p = G.shape[0]
     dg = np.diag(G)
-    ratio = np.zeros(len(cols))
-    nonzero = np.zeros(len(cols), dtype=bool)
+    residual = np.empty(len(cols))
+    norm = np.empty(len(cols))
     for b0 in range(0, len(cols), 32):
         blk = np.arange(b0, min(b0 + 32, len(cols)))
         k = len(blk)
@@ -147,13 +145,10 @@ def _resid2(x, G, R, rank, pivot, cols):
         # G[j, j] is zero (possibly underflow): then it comes from the data
         dz = dg[cols[blk]] == 0
         nrm = _col_norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
-        res_n = nrm[:k]
-        col_n = np.sqrt(dg[cols[blk]])
-        col_n[dz] = nrm[k:]
-        nonzero[blk] = col_n > 0
-        with np.errstate(invalid="ignore", divide="ignore"):
-            ratio[blk] = np.where(col_n > 0, res_n / np.where(col_n > 0, col_n, 1.0), 0.0)
-    return ratio, nonzero
+        residual[blk] = nrm[:k]
+        norm[blk] = np.sqrt(dg[cols[blk]])
+        norm[blk[dz]] = nrm[k:]
+    return residual, norm
 
 
 def _chol(x, G, tol):
@@ -163,38 +158,28 @@ def _chol(x, G, tol):
     Returns (R, rank, pivot), or None when a column with a zero norm in G
     is not zero in the data (its square underflowed)."""
     p = G.shape[0]
-    # columns taken from G alone are clearly above tol
-    susp = max(1e-8, 100 * tol**2)
     dg = np.diag(G).copy()
-    # On a wide, full-rank design the limited pivot keeps every column in
-    # order, and a blocked LAPACK factorization is much faster. Leave a
-    # margin above the recheck band for rounding differences.
-    if p >= 128 and x.n >= p and np.all(dg > 0):
+    minabs = _min_nonzero(x) if np.any(dg == 0) else 0.
+    plan = _core.qr_plan(dg, x.n, tol, minabs)
+    if plan is None:
+        return None
+    hi, dres, lower = plan
+    if lower is not None:
         try:
             Rw = np.linalg.cholesky(G).T
         except np.linalg.LinAlgError:
             Rw = None
-        if Rw is not None and np.all(np.isfinite(np.diag(Rw))) and \
-                np.all(np.diag(Rw) > np.sqrt(2 * susp) * np.sqrt(dg)):
+        if Rw is not None and np.all(np.isfinite(np.diag(Rw))) and np.all(np.diag(Rw) > lower):
             return np.ascontiguousarray(Rw), p, np.arange(p)
-    dres = np.full(p, np.nan)
-    # A zero norm in G is a zero column unless the column's non-zero
-    # entries can be so small that their squares underflow: when the
-    # design's smallest possible non-zero entry rules that out, zero
-    # columns need no check against the data.
-    if np.any(dg == 0) and _min_nonzero(x) ** 2 > 1e-300:
-        dres[dg == 0] = 0.0
 
     def recheck(R, rank, pivot, new):
-        ratio, nonzero = _resid2(x, G, R, rank, pivot, new)
-        if np.any(nonzero & ~(dg[new] > 0)):
+        res, norm = _resid2(x, G, R, rank, pivot, new)
+        result = _core.qr_recheck(dg[new], res, norm, tol)
+        if result is None:
             return None
-        # the kernel takes a column when dres >= tol^2 * G[j, j], that is,
-        # when its residual norm is at least tol times its norm (as
-        # dqrdc2, a tie with tol keeps the column)
-        return (np.where(nonzero, ratio**2 * dg[new], 0.0), nonzero & (ratio > 0) & (ratio >= tol))
+        return result[0], result[1].astype(bool)
 
-    return _pivoted_chol(G, dg, tol**2, True, (np.full(p, -np.inf), susp * dg), recheck,
+    return _pivoted_chol(G, dg, tol * tol, True, (np.full(p, -np.inf), hi), recheck,
                          min(x.n, p), dres)
 
 
@@ -426,24 +411,15 @@ def _refine(mult, xty, R11, keep, b, Y, p, steps=3):
     stops shrinking. A response whose residual or correction is not finite
     (entries near the largest double) keeps its last finite coefficients."""
     last = np.inf
-    eps = np.finfo(float).eps
     for _ in range(steps):
         full = np.zeros((p, b.shape[1]))
         full[keep] = b
         with np.errstate(over="ignore", invalid="ignore"):
             r = xty(Y - mult(full))
             db = _solve_normal(R11, r[keep])
-            nb = b + db
-        bad = ~np.all(np.isfinite(nb), axis=0)
-        if np.all(bad):
+        b, last = _core.qr_update(b, db, last)
+        if last == 0:
             break
-        db[:, bad] = 0.0
-        nb[:, bad] = b[:, bad]
-        b = nb
-        size = np.max(np.abs(db)) / max(np.max(np.abs(b)), np.finfo(float).tiny)
-        if not (size > 64 * eps) or size > 0.25 * last:
-            break
-        last = size
     return b
 
 
@@ -632,10 +608,6 @@ def _factor(D: Design, tol: float, colexp: np.ndarray | None = None) -> DesignQR
     with np.errstate(all="ignore"):
         G = np.asarray(D.crossprod(), dtype=np.float64)
     if not np.all(np.isfinite(G)):
-        return None
-    dg = np.diag(G)
-    # squares near the limits of double precision lose the column's scale
-    if np.any(dg > 1e280) or np.any((dg > 0) & (dg < 1e-280)):
         return None
     ch = _chol(D, G, tol)
     if ch is None:

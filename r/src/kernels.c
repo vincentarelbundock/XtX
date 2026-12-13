@@ -408,6 +408,45 @@ SEXP xtx_jac_gram_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     return out;
 }
 
+SEXP xtx_call_qr_plan(SEXP dg, SEXP n, SEXP tol, SEXP minabs, SEXP remote)
+{
+    R_xlen_t p = XLENGTH(dg);
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SEXP hi = SET_VECTOR_ELT(out, 0, allocVector(REALSXP, p));
+    SEXP dr = SET_VECTOR_ELT(out, 1, allocVector(REALSXP, p));
+    SEXP lower = SET_VECTOR_ELT(out, 2, allocVector(REALSXP, p));
+    int mode = xtx_qr_plan(p, asReal(n), REAL_RO(dg), asReal(tol), asReal(minabs),
+                           asLogical(remote), REAL(hi), REAL(dr), REAL(lower));
+    if (mode != 2) SET_VECTOR_ELT(out, 2, R_NilValue);
+    UNPROTECT(1);
+    return mode ? out : R_NilValue;
+}
+
+SEXP xtx_call_qr_recheck(SEXP dg, SEXP res, SEXP norm, SEXP tol)
+{
+    R_xlen_t k = XLENGTH(dg);
+    if (XLENGTH(res) != k || XLENGTH(norm) != k) error("inconsistent QR norm lengths");
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SEXP dr = SET_VECTOR_ELT(out, 0, allocVector(REALSXP, k));
+    SEXP taken = SET_VECTOR_ELT(out, 1, allocVector(LGLSXP, k));
+    int ok = xtx_qr_recheck(k, REAL_RO(dg), REAL_RO(res), REAL_RO(norm), asReal(tol),
+                            REAL(dr), LOGICAL(taken));
+    UNPROTECT(1);
+    return ok ? out : R_NilValue;
+}
+
+SEXP xtx_call_qr_update(SEXP b, SEXP db, SEXP last)
+{
+    if (!isMatrix(b) || !isMatrix(db) || nrows(b) != nrows(db) || ncols(b) != ncols(db))
+        error("inconsistent QR correction dimensions");
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SEXP next_b = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, nrows(b), ncols(b)));
+    double size = xtx_qr_update(nrows(b), ncols(b), REAL_RO(b), REAL_RO(db), asReal(last), REAL(next_b));
+    SET_VECTOR_ELT(out, 1, ScalarReal(size));
+    UNPROTECT(1);
+    return out;
+}
+
 /* Pivoted Cholesky factor with the limited column pivoting of dqrdc2 (as in
    qr() and lm()): the loop is xtx_core_chol_pivot() of the shared core
    (core/chol.c), which describes the rule, the suspect band and the
