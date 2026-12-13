@@ -421,7 +421,8 @@ negative integers (repeats allowed), a logical vector or column names.
 \code{as.matrix(x)} returns the dense matrix, identical bit for bit to
 \code{\link[stats:model.matrix]{stats::model.matrix()}}. \code{as(x, "CsparseMatrix")} (or
 \code{as(x, "dgCMatrix")}) builds a column-compressed sparse matrix without
-forming the dense one, column by column: it is identical to converting
+forming the dense one, from each row's non-zero entries (in time
+proportional to their number): it is identical to converting
 \code{as.matrix(x)} to a general \code{dgCMatrix} (exact zeros are dropped, \code{NA}
 and \code{NaN} kept, and the sign of \code{-0} is lost), never a triangular or
 symmetric class. It is not the matrix of \code{\link[Matrix:sparse.model.matrix]{Matrix::sparse.model.matrix()}},

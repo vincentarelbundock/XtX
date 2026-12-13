@@ -343,8 +343,8 @@ class Design:
         Parameters
         ----------
         format : {"csc", "csr"}
-            Compressed sparse columns (built directly, one column at a time)
-            or rows (converted from it).
+            Compressed sparse columns (built directly from the rows'
+            entries) or rows (converted from it).
 
         Returns
         -------
@@ -355,7 +355,7 @@ class Design:
             (``nan``, ``inf``) kept as stored entries. A row scale (``s * D``)
             is applied. The indices are int32, or int64 when the rows or the
             stored entries exceed the int32 range. A structured design is
-            never formed densely (one dense column at a time); a design made
+            never formed densely; a design made
             from a numeric matrix, or scaled by non-finite values, goes
             through its dense matrix.
 
@@ -390,8 +390,8 @@ class Design:
 
     def _to_csc(self, dtype: Any) -> Any:
         """The matrix as a SciPy CSC matrix, as ``scipy.sparse.csc_matrix()``
-        gives it from the dense matrix, built one column at a time (the row
-        scale applied to the non-zero entries)."""
+        gives it from the dense matrix, built from the rows' entries in
+        O(n + nnz + p) (the row scale applied to the non-zero entries)."""
         import scipy.sparse
 
         s = self._scale
@@ -399,7 +399,7 @@ class Design:
         if self._dense is not None or not (s is None or _core.all_finite(s)):
             return scipy.sparse.csc_matrix(self.to_numpy(), dtype=dtype)
         # int64 indices beyond int32
-        indptr, indices, data = _core.sparse(self.n, self.p, self._core_terms())
+        indptr, indices, data = _core.sparse(self.n, self.p, self._core_terms(), False, self._threads())
         if s is not None:
             data = s[indices] * data
         if data.dtype != dtype:

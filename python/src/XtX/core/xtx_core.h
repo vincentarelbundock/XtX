@@ -323,16 +323,6 @@ void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int
    the order of R's model.matrix().) */
 void xtx_core_fill(const sctx *S, int nthreads, double *X);
 
-/* Where each of the p columns of the dense matrix comes from, for
-   xtx_core_fill_column(): idx (3 p ints) gets, for column j, the term t
-   and the (u, k) of colmap_t at 3 j, 3 j + 1, 3 j + 2. Scratch: one
-   column map, of the widest term. */
-void xtx_core_column_index(const sctx *S, int p, int *idx);
-
-/* Column j (0-based) of the dense matrix, all n rows, into dst (n doubles):
-   the values of xtx_core_fill(), bit for bit. idx: xtx_core_column_index(). */
-void xtx_core_fill_column(const sctx *S, const int *idx, int j, double *dst);
-
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
    code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted
    sums by group: row 0 the sums of w, then each term's moments [L, ns]
@@ -488,11 +478,16 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
 		       const xtx_jrows *B, const int *cb, int nb,
 		       const int *rows, xtx_len n, const double *w,
 		       const int *grp, int G, int nthreads, double *o);
-/* Compressed sparse columns of J (exact zeros dropped, NaN kept): the
-   count of entries per column (p + 1 doubles), then, with the column
-   pointers cp (p + 1) built from it, the row indices and values. */
-void xtx_rows_sparse_count(const xtx_jrows *J, double *cnt);
-void xtx_rows_sparse_fill(const xtx_jrows *J, const int *cp, int *ii, double *xx);
+/* Compressed sparse columns of J (exact zeros dropped, NaN kept), in
+   O(n + nnz + p), on up to nthreads threads (the same result for any
+   number): xtx_rows_sparse_count() fills the column pointers cp (p + 1;
+   cp[p] the number of entries) and returns the counts the fill needs
+   (xtx_alloc()); xtx_rows_sparse_fill() then writes the row indices (int32,
+   or int64 when `wide`; ii and xx hold cp[p] entries), increasing within
+   each column, and the values. */
+typedef struct xtx_sparse xtx_sparse;
+xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads, int64_t *cp);
+void xtx_rows_sparse_fill(xtx_sparse *P, const int64_t *cp, int wide, void *ii, double *xx);
 /* The dense matrix of J (n x p); returns 1 when it has a NaN. */
 int xtx_rows_dense(const xtx_jrows *J, int nthreads, double *o);
 /* Mean number of entries per row over the first k rows. */

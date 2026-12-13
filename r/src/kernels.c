@@ -254,29 +254,28 @@ SEXP xtx_jac_gram_diag(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2
 
 /* Compressed sparse column form of J: list(p, i, x), 0-based.  Exact
    zeros (+0 and -0) are dropped, as as(<matrix>, "CsparseMatrix") does;
-   NA and NaN are kept.  Values are those of the dense matrix, bit for bit. */
+   NA and NaN are kept.  Values are those of the dense matrix, bit for bit.
+   From the row entries, in O(n + nnz + p). */
 SEXP xtx_jac_sparse(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
-		   SEXP s2)
+		   SEXP s2, SEXP nthreads_)
 {
     rjac R;
     build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
     int p = R.J.p;
-    double *cnt = (double *) R_alloc((size_t) p + 1, sizeof(double));
-    xtx_rows_sparse_count(&R.J, cnt);
-    double total = 0.0;
-    for (int j = 0; j < p; j++) total += cnt[j];
-    if (total > INT_MAX)
+    if (R.J.n > INT_MAX) error("the sparse matrix would have more than %d rows", INT_MAX);
+    int64_t *cp64 = (int64_t *) R_alloc((size_t) p + 1, sizeof(int64_t));
+    xtx_sparse *P = xtx_rows_sparse_count(&R.J, asInteger(nthreads_), cp64);
+    if (cp64[p] > INT_MAX)
 	error("the sparse matrix would have %.0f non-zero entries, more than %d",
-	      total, INT_MAX);
+	      (double) cp64[p], INT_MAX);
 
     SEXP colp = PROTECT(allocVector(INTSXP, (R_xlen_t)p + 1));
     int *cp = INTEGER(colp);
-    cp[0] = 0;
-    for (int j = 0; j < p; j++) cp[j + 1] = cp[j] + (int) cnt[j];
+    for (int j = 0; j <= p; j++) cp[j] = (int) cp64[j];
     int nnz = cp[p];
     SEXP ri = PROTECT(allocVector(INTSXP, nnz));
     SEXP rx = PROTECT(allocVector(REALSXP, nnz));
-    xtx_rows_sparse_fill(&R.J, cp, INTEGER(ri), REAL(rx));
+    xtx_rows_sparse_fill(P, cp64, 0, INTEGER(ri), REAL(rx));
 
     SEXP out = PROTECT(allocVector(VECSXP, 3));
     SET_VECTOR_ELT(out, 0, colp);

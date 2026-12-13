@@ -195,59 +195,50 @@ static int run_core(void (*job)(void *), void *arg)
 typedef struct { const sctx *S; int T; double *X; } fill_job;
 static void do_fill(void *v) { fill_job *a = v; xtx_core_fill(a->S, a->T, a->X); }
 
-/* The compressed sparse columns of the dense matrix: each column filled
-   by xtx_core_fill_column() (the values of xtx_core_fill(), bit for bit),
-   then its exact zeros (+0 and -0) dropped, as scipy.sparse.csc_matrix()
-   does on the dense matrix; NaN is kept. One dense column at a time; the
-   entries grow in buffers (malloc, 64-bit positions), which the caller
-   frees. status: 0, or 1 out of memory. */
+/* The compressed sparse columns of the dense matrix, from the row entries
+   (xtx_rows_sparse_count() and _fill(): the values of xtx_core_fill(), bit
+   for bit, exact zeros (+0 and -0) dropped as scipy.sparse.csc_matrix()
+   does on the dense matrix, NaN kept), in O(n + nnz + p).  The arrays are
+   malloc'd once their sizes are known (int32 indices, or int64 when `wide`,
+   the rows or the entries exceed int32); the caller hands them to NumPy or
+   frees them.  status: 0, or 1 out of memory. */
 typedef struct {
-    const sctx *S; int p; int64_t *indptr;
-    int64_t *ii; double *xx; size_t cap, nnz; double *col; int status;
+    const sctx *S; int T, wide; int64_t *cp;
+    void *indptr, *ii; double *xx; int64_t nnz; int status;
 } sparse_job;
+
 static void do_sparse(void *v)
 {
     sparse_job *a = v;
     xtx_len n = a->S->n;
-    a->indptr[0] = 0;
-    /* (the columns' terms once: O(p) scratch, not a column map per column) */
-    int *idx = (int *) xtx_alloc(3 * (size_t) (a->p > 0 ? a->p : 1), sizeof(int));
-    xtx_core_column_index(a->S, a->p, idx);
-    for (int j = 0; j < a->p; j++) {
-	xtx_core_fill_column(a->S, idx, j, a->col);
-	if (a->nnz + (size_t) n > a->cap) {
-	    size_t cap = a->cap;
-	    while (a->nnz + (size_t) n > cap) cap *= 2;
-	    int64_t *ii = (int64_t *) realloc(a->ii, cap * sizeof(int64_t));
-	    if (!ii) { a->status = 1; return; }
-	    a->ii = ii;
-	    double *xx = (double *) realloc(a->xx, cap * sizeof(double));
-	    if (!xx) { a->status = 1; return; }
-	    a->xx = xx;
-	    a->cap = cap;
-	}
-	for (xtx_len r = 0; r < n; r++) {
-	    double x = a->col[r];
-	    if (x == 0.0) continue;
-	    a->ii[a->nnz] = (int64_t) r;
-	    a->xx[a->nnz] = x;
-	    a->nnz++;
-	}
-	a->indptr[j + 1] = (int64_t) a->nnz;
-    }
+    int p = a->S->p;
+    xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN, NULL, NULL);
+    xtx_jrows J;
+    xtx_jrows_init(&J, R, NULL, n, NULL, NULL, n);
+    xtx_sparse *P = xtx_rows_sparse_count(&J, a->T, a->cp);
+    a->nnz = a->cp[p];
+    a->wide = a->wide || a->nnz > (int64_t) INT32_MAX || n > INT32_MAX;
+    size_t w = a->wide ? sizeof(int64_t) : sizeof(int32_t), m = a->nnz > 0 ? (size_t) a->nnz : 1;
+    a->indptr = malloc(((size_t) p + 1) * w);
+    a->ii = malloc(m * w);
+    a->xx = (double *) malloc(m * sizeof(double));
+    if (!a->indptr || !a->ii || !a->xx) { a->status = 1; return; }
+    xtx_rows_sparse_fill(P, a->cp, a->wide, a->ii, a->xx);
+    if (a->wide) memcpy(a->indptr, a->cp, ((size_t) p + 1) * sizeof(int64_t));
+    else for (int j = 0; j <= p; j++) ((int32_t *) a->indptr)[j] = (int32_t) a->cp[j];
 }
 
-/* Copy n 64-bit positions into a new int32 array, or int64 when `wide`. */
-static PyObject *index_array(const int64_t *x, npy_intp n, int wide)
+static void free_capsule(PyObject *cap) { free(PyCapsule_GetPointer(cap, NULL)); }
+
+/* A 1-d array of len elements of `type` over malloc'd x, which it frees
+   (x is freed here on failure). */
+static PyObject *owned_array(void *x, npy_intp len, int type)
 {
-    PyObject *out = PyArray_EMPTY(1, &n, wide ? NPY_INT64 : NPY_INT32, 0);
-    if (!out || !n) return out;
-    if (wide) {
-	memcpy(PyArray_DATA((PyArrayObject *) out), x, (size_t) n * sizeof(int64_t));
-    } else {
-	int32_t *o = (int32_t *) PyArray_DATA((PyArrayObject *) out);
-	for (npy_intp k = 0; k < n; k++) o[k] = (int32_t) x[k];
-    }
+    PyObject *cap = PyCapsule_New(x, NULL, free_capsule);
+    if (!cap) { free(x); return NULL; }
+    PyObject *out = PyArray_SimpleNewFromData(1, &len, type, x);
+    if (!out) { Py_DECREF(cap); return NULL; }
+    if (PyArray_SetBaseObject((PyArrayObject *) out, cap) < 0) { Py_DECREF(out); return NULL; }
     return out;
 }
 
@@ -523,40 +514,35 @@ fail:
 static PyObject *py_sparse(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
-    int p;
+    int p, wide = 0, nthreads = 1;
     PyObject *terms, *indptr = NULL, *indices = NULL, *data = NULL;
     design D = {0};
     sparse_job job = {0};
-    int wide = 0;
-    if (!PyArg_ParseTuple(args, "niO|p", &n, &p, &terms, &wide)) return NULL;
+    if (!PyArg_ParseTuple(args, "niO|pi", &n, &p, &terms, &wide, &nthreads)) return NULL;
     if (design_build(&D, n, p, terms) < 0) goto fail;
     job.S = &D.S;
-    job.p = p;
-    job.indptr = (int64_t *) malloc(((size_t) p + 1) * sizeof(int64_t));
-    job.cap = n > 1024 ? (size_t) n : 1024;
-    job.ii = (int64_t *) malloc(job.cap * sizeof(int64_t));
-    job.xx = (double *) malloc(job.cap * sizeof(double));
-    job.col = (double *) malloc((n > 0 ? (size_t) n : 1) * sizeof(double));
-    if (!job.indptr || !job.ii || !job.xx || !job.col) { PyErr_NoMemory(); goto fail; }
+    job.T = threads_of(nthreads);
+    job.wide = wide;
+    job.cp = (int64_t *) malloc(((size_t) p + 1) * sizeof(int64_t));
+    if (!job.cp) { PyErr_NoMemory(); goto fail; }
     if (run_core(do_sparse, &job) < 0) goto fail;
     if (job.status == 1) { PyErr_NoMemory(); goto fail; }
-    wide = wide || job.nnz > (size_t) INT32_MAX || n > INT32_MAX;
-    npy_intp dn = (npy_intp) job.nnz;
-    indptr = index_array(job.indptr, (npy_intp) p + 1, wide);
-    if (!indptr) goto fail;
-    free(job.indptr); job.indptr = NULL;
-    indices = index_array(job.ii, dn, wide);
-    if (!indices) goto fail;
-    free(job.ii); job.ii = NULL;
-    data = PyArray_EMPTY(1, &dn, NPY_FLOAT64, 0);
-    if (!data) goto fail;
-    if (job.nnz) memcpy(PyArray_DATA((PyArrayObject *) data), job.xx, job.nnz * sizeof(double));
-    free(job.xx); free(job.col);
+    free(job.cp); job.cp = NULL;
     design_free(&D);
+    int type = job.wide ? NPY_INT64 : NPY_INT32;
+    /* each call takes its buffer, also on failure */
+    void *ip = job.indptr, *ii = job.ii, *xx = job.xx;
+    job.indptr = job.ii = NULL; job.xx = NULL;
+    indptr = owned_array(ip, (npy_intp) p + 1, type);
+    indices = owned_array(ii, (npy_intp) job.nnz, type);
+    data = owned_array(xx, (npy_intp) job.nnz, NPY_FLOAT64);
+    if (!indptr || !indices || !data) goto fail_py;
     return Py_BuildValue("NNN", indptr, indices, data);
 fail:
-    free(job.indptr); free(job.ii); free(job.xx); free(job.col);
+    free(job.cp); free(job.indptr); free(job.ii); free(job.xx);
     design_free(&D);
+    return NULL;
+fail_py:
     Py_XDECREF(indptr);
     Py_XDECREF(indices);
     Py_XDECREF(data);

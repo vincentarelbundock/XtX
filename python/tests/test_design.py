@@ -534,7 +534,7 @@ def test_to_sparse_int64_indices(data, monkeypatch):
     parts = _core.sparse(D.n, D.p, D._core_terms(), True)
     assert all(a.dtype == np.int64 for a in parts[:2])
     sparse = _core.sparse
-    monkeypatch.setattr(_core, "sparse", lambda n, p, terms: sparse(n, p, terms, True))
+    monkeypatch.setattr(_core, "sparse", lambda n, p, terms, wide=False, T=1: sparse(n, p, terms, True, T))
 
     def no_dense(*a, **k):
         raise AssertionError("to_sparse() formed the dense matrix")
@@ -587,6 +587,54 @@ print(status("VmHWM") - base)
 """
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert float(out.stdout) < 20, out.stdout
+
+
+def test_to_sparse_from_row_entries_any_threads():
+    # built from the rows' entries in row chunks (xtx#8mj9): the dense matrix's CSC form, bit for bit,
+    # for any number of threads, with nan, inf, -0, missing levels and dense contrasts
+    rng = np.random.default_rng(8)
+    n = 30000  # row chunks of at least 8192 rows: up to 3
+    d = pd.DataFrame({"x": rng.normal(size=n), "z": rng.uniform(size=n),
+                      "g": pd.Categorical(rng.choice(list("abcd"), n)), "f": pd.Categorical(rng.integers(0, 200, n))})
+    d.loc[[3, 100, 20000], "x"] = [np.nan, np.inf, -0.0]
+    d.loc[[5, 29999], "z"] = [0.0, -np.inf]
+    old = XtX.threads()
+    try:
+        for fo in ("~ 0 + f", "~ f:x + g", "~ C(g, contr.poly) * x + f", "~ poly(z, 2):g + x:z"):
+            D = XtX.design_matrix(fo, d)
+            X = np.asarray(D)
+            s = rng.normal(size=D.n)
+            s[::7] = 0.0
+            for T in (1, 2, 3):
+                XtX.threads(T)
+                assert same_sparse(D.to_sparse(), X), (fo, T)
+                with np.errstate(invalid="ignore"):
+                    assert same_sparse((s * D).to_sparse(), np.asarray(s * D)), (fo, T)
+                    assert same_sparse(D[::3].to_sparse(), X[::3]), (fo, T)
+    finally:
+        XtX.threads(old)
+
+
+def test_to_sparse_is_linear_in_entries():
+    # O(n + nnz + p), not O(n p) (xtx#8mj9): 200k rows of a 20k-level factor took 9.7 s, filling every column
+    import time
+
+    rng = np.random.default_rng(9)
+    n = 200_000
+    D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(rng.integers(0, 20_000, n))}))
+    assert D.p > 19_000
+    old = XtX.threads()
+    try:
+        XtX.threads(1)
+        best = np.inf
+        for _ in range(3):
+            t0 = time.perf_counter()
+            S = D.to_sparse()
+            best = min(best, time.perf_counter() - t0)
+    finally:
+        XtX.threads(old)
+    assert S.shape == (n, D.p) and S.nnz == n and np.all(S.data == 1.0)
+    assert best < 1.0, best
 
 
 def test_many_level_factor_builds_one_contrast_table():

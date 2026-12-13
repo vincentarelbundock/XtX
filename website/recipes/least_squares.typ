@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-Least squares coefficients need only $X^top X$ and $X^top y$, and `XtX` computes both from the factor codes and the numeric variables, without forming the dense matrix. This page starts with a complete least squares fit, `lmXtX()`, checks it against `lm()`, and compares it with other fast implementations. The recipes that follow fit a linear model by QR and by the normal equations, with missing values, with weights and on a database.
+Least squares coefficients need only $X^top X$ and $X^top y$, and `XtX` computes both from the factor codes and the numeric variables, without forming the dense matrix. This page starts with a complete least squares fit, `lmXtX()`, checks it against `lm()`, and compares it with other fast implementations. The recipes that follow fit a linear model by QR and by the normal equations, with missing values, with weights, with factors of many levels and on a database.
 
 = A complete least squares fit
 
@@ -215,6 +215,60 @@ np.allclose(b, np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=No
 ```
   ]
 ]
+
+= Wide factors: a sparse Gram
+
+With a factor of thousands of levels (firms, workers, products), $X^top X$ is mostly zeros: each row has one entry per factor, and the dense $p times p$ product of 20,000 columns takes 3.2 GB. The sparse matrix of the design, `as(D, "CsparseMatrix")` in R and `D.to_sparse()` in Python, is built from each row's non-zero entries, in time proportional to their number, without the dense matrix. Its Gram stays sparse, and a sparse Cholesky factorization solves the normal equations. In R, `Matrix::solve()` on the symmetric `dsCMatrix` that `crossprod()` returns uses CHOLMOD, and `Matrix::Cholesky()` keeps the factor for several right-hand sides. In Python, `scipy.sparse.linalg.spsolve()` uses SuperLU; `sksparse.cholmod.cholesky()` (the scikit-sparse package) gives CHOLMOD when it is installed.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+library(Matrix)
+set.seed(1)
+m <- 2e5
+dw <- data.frame(
+    y = rnorm(m), x = rnorm(m),
+    firm = factor(sample(10000, m, TRUE)),      # 10,000 levels
+    year = factor(sample(2001:2020, m, TRUE)))  # 20 levels
+D <- design_matrix(y ~ x + firm + year, dw)
+S <- as(D, "CsparseMatrix")          # n x p dgCMatrix
+G <- crossprod(S)                    # sparse X'X (dsCMatrix)
+b <- solve(G, crossprod(S, dw$y))    # sparse Cholesky (CHOLMOD)
+max(abs(crossprod(S, dw$y - S %*% b)))  # the normal equations hold
+
+w <- runif(m, 0.5, 2)
+Sw <- sqrt(w) * S                    # the rows scaled: still sparse
+bw <- solve(crossprod(Sw), crossprod(Sw, sqrt(w) * dw$y))
+max(abs(crossprod(S, w * (dw$y - S %*% bw))))
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import scipy.sparse as sp
+from scipy.sparse.linalg import spsolve
+rng = np.random.default_rng(1)
+m = 200_000
+dw = pd.DataFrame({
+    "y": rng.normal(size=m), "x": rng.normal(size=m),
+    "firm": pd.Categorical(rng.integers(0, 10_000, m)),     # 10,000 levels
+    "year": pd.Categorical(rng.integers(2001, 2021, m))})   # 20 levels
+D = XtX.design_matrix("y ~ x + firm + year", dw)
+S = D.to_sparse()                    # n x p CSC matrix
+G = (S.T @ S).tocsc()                # sparse X'X
+y = dw["y"].to_numpy()
+b = spsolve(G, S.T @ y)
+np.abs(S.T @ (y - S @ b)).max()      # the normal equations hold
+
+w = rng.uniform(0.5, 2, m)
+Gw = (S.T @ sp.diags(w) @ S).tocsc()  # X'WX, still sparse
+bw = spsolve(Gw, S.T @ (w * y))
+np.abs(S.T @ (w * (y - S @ bw))).max()
+```
+  ]
+]
+
+Measured on 1,000,000 rows with 20,000 firms and 30 years (20,030 columns), on an AMD Ryzen AI 7 PRO 450 with 8 threads: the sparse matrix takes 0.03 s in R and 0.02 s in Python, its Gram 0.25 s and 0.19 s, and the whole fit (matrix, Gram and sparse solve) 0.8 s in R and 0.3 s in Python. The dense $X^top X$ from `crossprod(D)` takes 2.0 s and 0.7 s and holds 3.2 GB, and solving it took 25 s with NumPy's OpenBLAS (on one thread). Before `XtX` built the sparse matrix from the rows' entries, the conversion alone took 48 s in R and 49 s in Python on this design.
 
 = On a database
 

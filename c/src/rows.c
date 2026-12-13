@@ -803,32 +803,111 @@ void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, 
     }
 }
 
-void xtx_rows_sparse_count(const xtx_jrows *J, double *cnt)
+/* Compressed sparse columns in O(n + nnz + p): the rows are split into T
+   chunks (boundaries fixed by n and T), each counted into its own p column
+   counts; the fill then writes chunk t of column j from cp[j] plus the
+   entries of the chunks before it, rows in order.  The result does not
+   depend on T.  Chunks of at least SPARSE_MIN_ROWS rows, and T p counts at
+   most n + 2^16 (their prefix sums stay O(n)). */
+#define SPARSE_MIN_ROWS 8192
+
+struct xtx_sparse {
+    const xtx_jrows *J;
+    int T;
+    int64_t *cnt;   /* T x p: chunk t's counts at cnt + t p, then its cursors */
+};
+
+/* jac_entries() for the sparse form: a single design term by term, with
+   the fast paths of term_entries() (the same entries, in the same order,
+   with the same arithmetic). */
+static int sparse_entries(const xtx_jrows *J, xtx_len i, scratch *S)
 {
-    int p = J->p;
-    scratch *S = alloc_scratch(1, p, J->nd);
-    for (int j = 0; j <= p; j++) cnt[j] = 0.0;
-    for (xtx_len i = 0; i < J->n; i++) {
-	int m = jac_entries(J, i, 0, S);
-	for (int u = 0; u < m; u++)
-	    if (!(S->vals[u] == 0.0)) cnt[S->cols[u]] += 1.0;
+    if (J->nd != 1) return jac_entries(J, i, 0, S);
+    const xtx_rows *K = J->d[0];
+    const double *s0 = J->s[0];
+    double scale0 = s0 ? s0[J->scalar[0] ? 0 : i] : 1.0;
+    int f0 = !isfinite(scale0), m = 0;
+    for (int t = 0; t < K->nterm; t++) m += term_entries(K, t, i, f0, S->cols + m, S->vals + m);
+    if (s0) {
+	for (int u = 0; u < m; u++) S->vals[u] = scale0 * S->vals[u];
     }
+    return m;
 }
 
-void xtx_rows_sparse_fill(const xtx_jrows *J, const int *cp, int *ii, double *xx)
+xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t *cp)
 {
+    xtx_len n = J->n;
     int p = J->p;
-    scratch *S = alloc_scratch(1, p, J->nd);
-    int *next = (int *) xtx_alloc(p > 0 ? p : 1, sizeof(int));
-    for (int j = 0; j < p; j++) next[j] = cp[j];
-    for (xtx_len i = 0; i < J->n; i++) {
-	int m = jac_entries(J, i, 0, S);
-	for (int u = 0; u < m; u++) {
-	    double v = S->vals[u];
-	    if (v == 0.0) continue;
-	    int k = next[S->cols[u]]++;
-	    ii[k] = (int) i;
-	    xx[k] = v;
+    int T = xtx_worker_count(nthreads_req, n / SPARSE_MIN_ROWS);
+    while (T > 1 && (double) T * p > (double) n + 65536.0) T--;
+    xtx_sparse *P = (xtx_sparse *) xtx_alloc(1, sizeof(xtx_sparse));
+    P->J = J;
+    P->T = T;
+    P->cnt = (int64_t *) xtx_alloc((size_t) T * (p > 0 ? p : 1), sizeof(int64_t));
+    scratch *S = alloc_scratch(T, p, J->nd);
+    int64_t *cnt = P->cnt;
+
+    int t;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static, 1)
+#endif
+    for (t = 0; t < T; t++) {
+	int64_t *c = cnt + (size_t) t * p;
+	scratch *St = &S[t];
+	for (int j = 0; j < p; j++) c[j] = 0;
+	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
+	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+	    int m = sparse_entries(J, i, St);
+	    for (int u = 0; u < m; u++)
+		if (!(St->vals[u] == 0.0)) c[St->cols[u]]++;
+	}
+    }
+    cp[0] = 0;
+    for (int j = 0; j < p; j++) {
+	int64_t k = cp[j];
+	for (t = 0; t < T; t++) k += cnt[(size_t) t * p + j];
+	cp[j + 1] = k;
+    }
+    return P;
+}
+
+void xtx_rows_sparse_fill(xtx_sparse *P, const int64_t *cp, int wide, void *ii, double *xx)
+{
+    const xtx_jrows *J = P->J;
+    xtx_len n = J->n;
+    int p = J->p, T = P->T;
+    int64_t *cnt = P->cnt;
+    /* the counts become each chunk's first position in each column */
+    for (int j = 0; j < p; j++) {
+	int64_t k = cp[j];
+	for (int t = 0; t < T; t++) {
+	    int64_t c = cnt[(size_t) t * p + j];
+	    cnt[(size_t) t * p + j] = k;
+	    k += c;
+	}
+    }
+    scratch *S = alloc_scratch(T, p, J->nd);
+    int32_t *i32 = wide ? NULL : (int32_t *) ii;
+    int64_t *i64 = wide ? (int64_t *) ii : NULL;
+
+    int t;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static, 1)
+#endif
+    for (t = 0; t < T; t++) {
+	int64_t *next = cnt + (size_t) t * p;
+	scratch *St = &S[t];
+	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
+	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+	    int m = sparse_entries(J, i, St);
+	    for (int u = 0; u < m; u++) {
+		double v = St->vals[u];
+		if (v == 0.0) continue;
+		int64_t k = next[St->cols[u]]++;
+		if (wide) i64[k] = (int64_t) i;
+		else i32[k] = (int32_t) i;
+		xx[k] = v;
+	    }
 	}
     }
 }
