@@ -2,8 +2,10 @@
 # cibuildwheel (configured in python/pyproject.toml, [tool.cibuildwheel]) and
 # tested in a fresh environment, for CPython 3.10 to 3.14 on
 #   Linux x86_64 and aarch64 (manylinux and musllinux),
-#   macOS x86_64 and arm64 (without OpenMP: one thread),
+#   macOS x86_64 and arm64 (OpenMP: R's runtime, bundled; macOS 11 and later),
 #   Windows AMD64 (MSVC).
+# Every wheel is built with OpenMP (-Dopenmp=enabled) and checked to run on
+# several threads.
 #
 # On a pull request that touches the package: build and test only.
 # On a tag py-v<version>: build, test and publish on PyPI.

@@ -37,22 +37,34 @@ testpaths = ["tests"]
 build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
 archs = ["auto64"]
 build-frontend = "build[uv]"
+# OpenMP is required: without it, meson's auto would build one-thread wheels
+config-settings = { setup-args = "-Dopenmp=enabled" }
 # Every build is tested, in a fresh environment; the full matrix of Pythons
 # runs in python.yml, so here only the oldest and the newest.
 test-skip = "cp311-* cp312-* cp313-*"
 test-requires = ["pytest", "pytest-xdist", "polars", "pyarrow", "duckdb>=2; python_version >= '3.11'"]
-# run from a temporary directory, so that `import XtX` finds the installed
-# wheel (no `cd`: on Windows, cmd's cd does not change the drive); the tests
-# find the golden fixtures (r/inst/golden) and the READMEs from their own path
-test-command = "python -m pytest -ra -n auto {package}/tests"
+# First, the wheel runs on several threads. Then the tests, from a temporary
+# directory, so that `import XtX` finds the installed wheel (no `cd`: on
+# Windows, cmd's cd does not change the drive); the tests find the golden
+# fixtures (r/inst/golden) and the READMEs from their own path.
+test-command = [
+    "python -c \"from XtX import _core; n = _core.max_threads(); print('OpenMP threads:', n); assert n > 1\"",
+    "python -m pytest -ra -n auto {package}/tests",
+]
+
+[tool.cibuildwheel.macos]
+# Apple's clang has no OpenMP runtime: R's (mac.r-project.org/openmp), for
+# macOS 11 and later; delocate (the default repair) bundles libomp.dylib
+before-all = "sh {project}/tools/install-libomp-macos.sh"
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
 
 [tool.cibuildwheel.windows]
 # MSVC, not the MinGW gcc on the runners' PATH; delvewheel (the default
 # repair) bundles MSVC's OpenMP runtime, vcomp140.dll
-config-settings = { setup-args = "--vsenv" }
+config-settings = { setup-args = ["--vsenv", "-Dopenmp=enabled"] }
 
 [[tool.cibuildwheel.overrides]]
-# no musllinux wheels for pyarrow or duckdb, and polars without pyarrow fails
-# (formulaic and XtX convert polars columns to pandas): their tests skip
+# no musllinux wheels for pyarrow or duckdb: their tests skip, and polars runs
+# without pyarrow
 select = "*-musllinux_*"
-test-requires = ["pytest", "pytest-xdist"]
+test-requires = ["pytest", "pytest-xdist", "polars"]

@@ -9,6 +9,7 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
+from _frames import to_polars
 
 FORMULAS = [
     "y ~ x + z",
@@ -286,11 +287,37 @@ def test_to_formulaic(data, formula, output):
 @pytest.mark.parametrize("output", ["narwhals", "pandas", "numpy", "sparse"])
 @pytest.mark.parametrize("formula", FORMULAS + INT_FORMULAS)
 def test_to_formulaic_polars(data, formula, output):
-    pl = pytest.importorskip("polars")
-    ps = pl.from_pandas(data.assign(g=data.g.astype(str)))
+    pytest.importorskip("polars")
+    pytest.importorskip("pyarrow")  # formulaic's model_matrix() encodes polars factors through pyarrow
+    ps = to_polars(data.assign(g=data.g.astype(str)))
     D = XtX.design_matrix(formula, ps)
     assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, ps, output=output).rhs,
                              numeric_products(D))
+
+
+def test_polars_factors_as_pandas(data):
+    # polars factors (string, categorical, enum) give the design of
+    # the same pandas data, with or without pyarrow (polars' to_pandas() needs it)
+    pl = pytest.importorskip("polars")
+    d = data.iloc[:500].assign(h=data.h.iloc[:500].astype(object))
+    d.loc[d.index[3], "h"] = None
+    ps = to_polars(d).with_columns(e=pl.Series(d["h"].tolist(), dtype=pl.Enum(["Z", "X", "Y", "W"])))
+    # a polars categorical has its categories in the order they occur (as has its to_pandas())
+    de = d.assign(e=pd.Categorical(d["h"], categories=["Z", "X", "Y", "W"], ordered=True),
+                  g=pd.Categorical(d["g"].astype(str), categories=ps["g"].unique(maintain_order=True).to_list()))
+    # (not booleans: formulaic encodes a polars boolean as a factor, a pandas one as a number)
+    for f in ["y ~ g * x + h", "y ~ g:h + k", "y ~ e + x", "y ~ 0 + e:g + k:x"]:
+        D, E = XtX.design_matrix(f, ps), XtX.design_matrix(f, de)
+        assert D.columns == E.columns
+        assert np.array_equal(np.asarray(D), np.asarray(E))
+        assert np.array_equal(D.crossprod(), E.crossprod())
+    for key in ["g", "e"]:  # a categorical and an enum key (one missing value: refused, as in pandas)
+        if key == "e":
+            ps, de = ps.slice(4), de.iloc[4:]
+        D, E = XtX.design_matrix("y ~ x", ps), XtX.design_matrix("y ~ x", de)
+        G, H = XtX.design_groups(D, ps[key]), XtX.design_groups(E, de[key])
+        assert np.array_equal(G.codes, H.codes)
+        assert G.levels.iloc[:, 0].astype(str).tolist() == H.levels.iloc[:, 0].astype(str).tolist()
 
 
 # narrow numeric variables: XtX evaluates them as float64 before products
@@ -671,10 +698,6 @@ def test_to_formulaic_default_and_repr(data):
     nd = data.iloc[:10]
     mm = model_matrix("y ~ g * k + x", sub).rhs
     assert same_model_matrix(XtX.design_matrix(D, nd).to_formulaic(), mm.model_spec.get_model_matrix(nd), prods)
-    pl = pytest.importorskip("polars")
-    ps = pl.from_pandas(sub.assign(g=sub.g.astype(str)))
-    assert same_model_matrix(XtX.design_matrix("y ~ g * k + x", ps).to_formulaic(),
-                             model_matrix("y ~ g * k + x", ps).rhs, prods)
     X = XtX.design_matrix(np.ones((3, 2)))
     assert X.to_formulaic("numpy").shape == (3, 2)
     with pytest.raises(ValueError):
@@ -683,6 +706,11 @@ def test_to_formulaic_default_and_repr(data):
         D.to_formulaic("narwhals")  # pandas data
     assert "Design" in repr(D)
     assert D.T.shape == (D.p, D.n)
+    pytest.importorskip("polars")
+    pytest.importorskip("pyarrow")  # formulaic's model_matrix() encodes polars factors through pyarrow
+    ps = to_polars(sub.assign(g=sub.g.astype(str)))
+    assert same_model_matrix(XtX.design_matrix("y ~ g * k + x", ps).to_formulaic(),
+                             model_matrix("y ~ g * k + x", ps).rhs, prods)
 
 
 def test_errors(data):

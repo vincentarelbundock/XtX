@@ -49,6 +49,8 @@ from formulaic.model_spec import ModelSpecs
 from formulaic.parser.types import Factor
 from formulaic.transforms.contrasts import ContrastsState, SASContrasts, TreatmentContrasts
 
+from ._pandas import to_pandas
+
 try:  # formulaic >= 1.1
     from formulaic.materializers.types.scoped_term import ScopedTerm  # noqa: F401
 except ImportError:  # pragma: no cover
@@ -228,7 +230,7 @@ def _raw(values: Any) -> Any:
     if isinstance(values, FactorValues):
         values = values.__wrapped__
     if hasattr(values, "to_pandas") and not isinstance(values, (pd.Series, pd.DataFrame)):
-        values = values.to_pandas()  # polars, pyarrow
+        values = to_pandas(values)  # polars, pyarrow
     return values
 
 

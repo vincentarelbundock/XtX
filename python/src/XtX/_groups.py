@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from . import _core
+from ._pandas import to_pandas
 
 # Integer keys whose range is at most this many values are coded by direct
 # indexing (levels sorted for free); wider ones by hashing, sorted after.
@@ -28,7 +29,7 @@ def _values(v: Any) -> Any:
     if isinstance(v, pd.Categorical):
         return v
     if hasattr(v, "to_pandas"):  # polars / pyarrow
-        return _values(v.to_pandas())
+        return _values(to_pandas(v))
     if hasattr(v, "to_numpy") and not isinstance(v, np.ndarray):
         return v.to_numpy()
     # NumPy can promote mixed labels to strings (even NaN becomes "nan")

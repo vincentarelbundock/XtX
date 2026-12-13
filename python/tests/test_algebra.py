@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from _frames import to_polars
 
 
 def same(a, b):
@@ -266,8 +267,8 @@ def test_row_correspondence():
         D1 - D0
     # polars data have no index: the positions are checked
     pl = pytest.importorskip("polars")
-    P = XtX.design_matrix("~ x + f", pl.from_pandas(d))
-    Pa, Pb = XtX.design_matrix(P, pl.from_pandas(a)), XtX.design_matrix(P, pl.from_pandas(b))
+    P = XtX.design_matrix("~ x + f", to_polars(d))
+    Pa, Pb = XtX.design_matrix(P, to_polars(a)), XtX.design_matrix(P, to_polars(b))
     with pytest.raises(ValueError, match="not the same rows"):
         Pa - Pb
 

@@ -11,6 +11,7 @@ import pandas as pd
 from . import _core, _ops, _rows
 from . import _formulaic as F
 from ._options import n_threads
+from ._pandas import to_pandas
 
 
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
@@ -971,7 +972,7 @@ def _frame_dtypes(m: Any) -> list[np.dtype] | None:
         try:
             import narwhals as nw
 
-            return [np.dtype(dt) for dt in nw.from_native(m, eager_only=True).to_pandas().dtypes]
+            return [np.dtype(dt) for dt in to_pandas(nw.from_native(m, eager_only=True)).dtypes]
         except Exception:
             return None
     return None
