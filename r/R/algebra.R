@@ -438,10 +438,12 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #' by blocks of rows (half the work of `X %*% V`), and the factors through
 #' tables of their levels. The result agrees with the dense computation up
 #' to floating point rounding, with `NA` and `NaN` in the same places; a
-#' row's last bits can depend on its place in a block of rows, never on the
-#' number of threads. `V` must be finite. A plain numeric matrix `x` is
-#' accepted too, so that code which sometimes holds a design and sometimes
-#' a dense matrix needs one path.
+#' row's last bits can depend on its place in a block of rows. They do not
+#' depend on the number of threads, unless the BLAS runs on several threads
+#' of its own: then one thread and several can differ in the last bits (see
+#' the options in [XtX-package]). `V` must be finite. A plain numeric
+#' matrix `x` is accepted too, so that code which sometimes holds a design
+#' and sometimes a dense matrix needs one path.
 #'
 #' @param x A `design_matrix`, a remote design or a numeric matrix.
 #' @param V A square numeric matrix with `ncol(x)` rows.
