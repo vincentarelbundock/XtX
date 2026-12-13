@@ -427,6 +427,36 @@ SEXP xtx_safe_scale(SEXP x)
     return ScalarLogical(xtx_core_safe_scale(REAL_RO(x), XLENGTH(x)));
 }
 
+static xtx_operand fold_input(SEXP x)
+{
+    xtx_operand a = {NULL, 0};
+    if (!isNull(x)) {
+        a.v = REAL_RO(x);
+        a.n = XLENGTH(x);
+    }
+    return a;
+}
+
+SEXP xtx_can_fold(SEXP left, SEXP right, SEXP operand)
+{
+    xtx_operand none = {NULL, 0};
+    return ScalarLogical(xtx_core_can_fold(fold_input(left), fold_input(right), none, none,
+                                            fold_input(operand)));
+}
+
+SEXP xtx_scale_product(SEXP left, SEXP right, SEXP weights)
+{
+    if (isNull(left) || isNull(right)) error("Expected two scales.");
+    xtx_operand a = fold_input(left), b = fold_input(right), w = fold_input(weights);
+    xtx_len n = a.n != 1 ? a.n : b.n != 1 ? b.n : w.v ? w.n : 1;
+    if ((a.n != 1 && a.n != n) || (b.n != 1 && b.n != n) || (w.v && w.n != 1 && w.n != n))
+        error("Inconsistent scale lengths.");
+    SEXP out = PROTECT(allocVector(REALSXP, n));
+    xtx_core_scale_product(a, b, w, n, REAL(out));
+    UNPROTECT(1);
+    return out;
+}
+
 SEXP xtx_safe_product(SEXP x, SEXP scales)
 {
     if (isNull(scales)) return ScalarLogical(xtx_core_safe_product(REAL_RO(x), XLENGTH(x)));

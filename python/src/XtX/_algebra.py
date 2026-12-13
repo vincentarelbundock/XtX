@@ -71,8 +71,7 @@ def _bounded(x: Any) -> bool:
     overflow, underflow or a change of NaN? A structured design (its variables within the structured
     kernels' bounds) or a dense one with non-zero magnitudes in [1e-100, 1e100], with safe scales."""
     if isinstance(x, DesignCombination):
-        return (all(_bounded(d) and (sc is None or _core.safe_scale(sc)) for d, sc in x._parts)
-                and (x._outer is None or _core.safe_scale(x._outer)))
+        return x._fold()
     if x._scale is not None and not _core.safe_scale(x._scale):
         return False
     if x._structure is not None:
@@ -641,8 +640,9 @@ class DesignCombination(_Algebra):
 
     def _fold(self, operand: Any = None, weights: Any = None) -> bool:
         """Can the outer scale be applied to a product of the joint rows? (The rule of a scaled Design.)"""
-        return (_bounded(self) and (weights is None or _core.safe_scale(weights))
-                and (operand is None or _core.safe_product(operand)))
+        (left, s), (right, t) = self._parts
+        return (_bounded(left) and _bounded(right)
+                and _core.can_fold(s, t, self._outer, weights, operand))
 
     def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
         (d1, s1), (d2, s2) = self._parts
@@ -713,7 +713,7 @@ class DesignCombination(_Algebra):
         if self._outer is None:
             return self._call(_GRAM, w)
         if self._fold(weights=w):
-            return self._call(_GRAM, self._outer**2 * (1.0 if w is None else w))
+            return self._call(_GRAM, _core.scale_product(self._outer, self._outer, w))
         return self._distributed()._call(_GRAM, w)
 
     def to_numpy(self) -> np.ndarray:
@@ -751,7 +751,7 @@ class DesignCombination(_Algebra):
         x = self
         if self._outer is not None:
             if self._fold(weights=wv):
-                wv = self._outer * (1.0 if wv is None else wv)
+                wv = self._outer if wv is None else _core.scale_product(self._outer, wv)
             else:
                 x = self._distributed()
         W = np.ones((self.n, 1)) if wv is None else wv.reshape(-1, 1)
@@ -1000,9 +1000,12 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
     oy = ox
     if y is not None:
         y, oy = fold(y)
-    for o in (ox, oy):
-        if o is not None:
-            w = o if w is None else w * o
+    if ox is not None and oy is not None:
+        # Preserve the selected kernel's original (w * ox) * oy order.
+        w = _core.scale_product(ox, oy) if w is None else _core.scale_product(w, ox, oy)
+    elif ox is not None or oy is not None:
+        o = ox if ox is not None else oy
+        w = o if w is None else _core.scale_product(w, o)
     a = _jspec(x, cx)
     b = None if y is None else _jspec(y, cy)
     cb = None if (y is not None or sym or cy is None) else np.ascontiguousarray(cy, dtype=np.int32)
