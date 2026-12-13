@@ -55,14 +55,6 @@ def _dense_rows(x: Any, r: np.ndarray) -> np.ndarray:
     return np.asarray(x[r], dtype=np.float64) if _is_design(x) else x[r]
 
 
-def _pad_rows(x: DesignColumns, V: np.ndarray) -> np.ndarray:
-    """The rows of V of the selected columns as those of the parent: zero for the other columns, summed over a
-    repeated column."""
-    out = np.zeros((x._parent.p, V.shape[1]))
-    np.add.at(out, x._cols, V)
-    return out
-
-
 def bilinear_diagonal(x: Any, V: Any, y: Any) -> Any:
     """diag(X V Y') for two designs with the same rows: ``((X @ V) * Y).sum(1)``.
 
@@ -156,7 +148,7 @@ def _bilinear(x: Any, V: np.ndarray, y: Any) -> np.ndarray:
 
 
 def _sub_bilinear(x: Any, V: np.ndarray, y: Any) -> np.ndarray:
-    """With a column subset on either side (as DesignColumns._quad): the parents' with V padded by zeros, the rows
+    """With a column subset on either side on input: the parents' with V padded by zeros, the rows
     where a parent is not finite (its zeros would meet an Inf) from their dense rows; every row so when summing the
     entries of V over a repeated column could overflow or lose a NaN."""
     sx, sy = isinstance(x, DesignColumns), isinstance(y, DesignColumns)
@@ -166,9 +158,9 @@ def _sub_bilinear(x: Any, V: np.ndarray, y: Any) -> np.ndarray:
     else:
         Vp = V
         if sx:
-            Vp = _pad_rows(x, Vp)
+            Vp = x._pad(Vp)
         if sy:
-            Vp = _pad_rows(y, Vp.T).T
+            Vp = y._pad(Vp.T).T
         out = np.array(_bilinear(x._parent if sx else x, Vp, y._parent if sy else y), dtype=np.float64)
         rows = np.union1d(x._bad(True) if sx else np.zeros(0, dtype=np.intp),
                           y._bad(True) if sy else np.zeros(0, dtype=np.intp)).astype(np.intp)

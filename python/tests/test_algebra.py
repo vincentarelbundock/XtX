@@ -637,3 +637,24 @@ def test_columns_nonfinite_rows_no_copy_of_selection():
     same(q, np.full(n, P - 1.0))
     # (the parent's own products use blocks of 8 MiB, and a few at once)
     assert peak < n * P * 8 / 2
+
+
+def test_selected_quadratic_cancellation():
+    D = XtX.design_matrix(np.ones((2, 2)))
+    V = np.array([[1e16, 1.], [-1e16, 1.]])
+    same(XtX.quadratic_diagonal(D[:, [0, 0]], V), [2., 2.])
+    # An intermediate sum over two copies of column zero would overflow.
+    V = np.zeros((3, 3))
+    V[:, 0] = [1e308, -1e308, 1e308]
+    same(XtX.quadratic_diagonal(D[:, [0, 1, 0]], V), [1e308, 1e308])
+
+
+def test_narrow_quadratic_memory():
+    D = XtX.design_matrix(np.ones((2, 4000)))
+    tracemalloc.start()
+    try:
+        q = XtX.quadratic_diagonal(D[:, [0, 1, 0]], np.eye(3))
+        assert tracemalloc.get_traced_memory()[1] < 4 * 2**20
+    finally:
+        tracemalloc.stop()
+    same(q, [3., 3.])

@@ -16,9 +16,10 @@ of the products when that cannot change a bit of the result
 ``D[:, j]`` is a :class:`DesignColumns`: the parent and the positions of its
 columns. Results that are column by column (``.T @``, ``crossprod``, column
 sums) are those of the parent at the columns; products that mix the columns
-of a row (``@``, :func:`quadratic_diagonal`, row sums) take coefficients
+of a row (``@``, row sums) take coefficients
 padded with zeros, and the rows where a column left out is not finite (0 *
 Inf is NaN) are computed from their dense rows, found once and kept.
+Quadratic forms use the selected entries directly.
 """
 
 from __future__ import annotations
@@ -792,12 +793,12 @@ class DesignColumns(_Algebra):
     from the parent: results column by column (``x.T @ Y``,
     ``x.crossprod()``, column sums and means, :func:`design_statistic`) are
     the parent's at the selected columns; products that mix the columns of
-    a row (``x @ B``, :func:`quadratic_diagonal`, row sums) are the parent's
+    a row (``x @ B``, row sums) are the parent's
     with coefficients that are zero for the other columns (and summed over
     a repeated column), the rows where a column left out is not finite
     (where 0 * Inf would give NaN) computed from their dense rows, a block
-    at a time; for :func:`quadratic_diagonal`, every row that is not finite
-    in the parent (V padded with zeros meets an Inf of a selected column too). With a repeated column and coefficients or entries that are
+    at a time. Quadratic forms operate on the selected row entries directly.
+    For matrix products with a repeated column and coefficients or entries that are
     not finite or beyond about ``1e100``, where summing coefficients could
     overflow or lose a NaN, every row is computed from its dense row. Rows
     (``x[i]``), columns of columns (``x[:, k]``), scales (``s * x``) and
@@ -878,9 +879,7 @@ class DesignColumns(_Algebra):
         return not _core.safe_product(operand)
 
     def _pad(self, b: np.ndarray) -> np.ndarray:
-        out = np.zeros((self._parent.p, b.shape[1]))
-        np.add.at(out, self._cols, b)
-        return out
+        return _core.collapse(self._parent.p, self._cols.astype(np.int32, copy=False), b, False)
 
     def __matmul__(self, B: Any) -> np.ndarray:
         """X[:, j] B: B a vector of p coefficients (one per selected column) or a p x K matrix."""
@@ -921,19 +920,23 @@ class DesignColumns(_Algebra):
         return out
 
     def _quad(self, V: np.ndarray) -> np.ndarray:
-        from ._design import quadratic_diagonal
-
-        cols, P = self._cols, self._parent.p
-        if self._dense_only(V, quad=True):
-            out, rows = np.empty(self.n), np.arange(self.n)
-        else:
-            Vp = np.zeros((P, P))
-            np.add.at(Vp, (cols[:, None], cols[None, :]), V)
-            out, rows = np.array(quadratic_diagonal(self._parent, Vp), dtype=np.float64), self._bad(True)
-        for r, Xc in self._blocks(rows):
-            X = Xc[:, cols]
-            out[r] = np.sum((X @ V) * X, axis=1)
-        return out
+        # Collapse safe repeats before evaluating the selected rows. Outside
+        # those bounds, retain each occurrence so 0 * Inf is still observed.
+        parent, cols = self._parent, self._cols
+        if not self.p:
+            return np.zeros(self.n)
+        if not self._dense_only(V, quad=True):
+            unique, inverse = np.unique(cols, return_inverse=True)
+            if unique.size < self.p:
+                V = _core.collapse(unique.size, inverse.astype(np.int32), V, True)
+                cols = unique
+        outer = None
+        if isinstance(parent, DesignCombination) and parent._outer is not None:
+            if _bounded(parent):
+                outer = parent._outer
+            else:
+                parent = parent._distributed()
+        return _core.quad_sel(self.n, _jspec(parent, cols), V, outer, n_threads())
 
     def _finite(self) -> np.ndarray:
         fin = _rows_finite(self._parent)

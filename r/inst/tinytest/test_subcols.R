@@ -164,3 +164,14 @@ local({
     expect_error(D[, 3], "out of bounds")
     expect_error(D[, "x"], "No column")
 })
+
+## Collapse rows before columns. Keep the requested order when
+## collapsing the two copies of the intercept would overflow.
+local({
+    D <- design_matrix(~ x, data.frame(x = c(1, 1)))
+    V <- matrix(c(1e16, -1e16, 1, 1), 2)
+    expect_identical(quadratic_diagonal(D[, c(1, 1)], V), c(2, 2))
+    V <- matrix(0, 3, 3)
+    V[, 1] <- c(1e308, -1e308, 1e308)
+    expect_identical(quadratic_diagonal(D[, c(1, 2, 1)], V), c(1e308, 1e308))
+})
