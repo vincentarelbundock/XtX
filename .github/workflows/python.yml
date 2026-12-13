@@ -62,13 +62,13 @@ jobs:
           echo "PY=$PWD/$py" >> "$GITHUB_ENV"
           # duckdb >= 2 (pyproject's floor) has no wheels for Python 3.10: the
           # remote tests skip there (importorskip)
-          $py -m pip install dist/*.whl pytest polars pyarrow "duckdb>=2; python_version >= '3.11'"
+          $py -m pip install dist/*.whl pytest pytest-xdist polars pyarrow "duckdb>=2; python_version >= '3.11'"
           $py -m pip list
       - name: pytest
         working-directory: python
         run: |
           "$PY" -c "import XtX; print(XtX.__file__); assert 'site-packages' in XtX.__file__"
-          "$PY" -m pytest -ra tests
+          "$PY" -m pytest -ra -n auto tests
 
   deps:
     name: deps (${{ matrix.name }})
@@ -105,7 +105,7 @@ jobs:
       - name: Install the wheel into a fresh environment
         run: |
           python -m venv venv
-          venv/bin/python -m pip install dist/*.whl pytest ${{ matrix.install }}
+          venv/bin/python -m pip install dist/*.whl pytest pytest-xdist ${{ matrix.install }}
           venv/bin/python -m pip list
       - name: Check the environment
         run: |
@@ -129,4 +129,4 @@ jobs:
           fi
       - name: pytest
         working-directory: python
-        run: ../venv/bin/python -m pytest -ra tests
+        run: ../venv/bin/python -m pytest -ra -n auto tests
