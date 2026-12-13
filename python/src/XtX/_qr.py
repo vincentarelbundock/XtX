@@ -56,18 +56,6 @@ def _kappa2(R11: np.ndarray) -> float:
     return np.inf if (info != 0 or rc <= 0) else (1.0 / rc) ** 2
 
 
-def _col_norms(M: np.ndarray) -> np.ndarray:
-    """Euclidean norms of the columns, scaled so that neither the squares
-    overflow nor underflow."""
-    if M.shape[1] == 0:
-        return np.zeros(0)
-    mx = np.max(np.abs(M), axis=0)
-    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
-        s = np.where(mx > 0, mx, 1.0)
-        out = mx * np.sqrt(np.sum((M / s) ** 2, axis=0))
-    return np.where(mx > 0, out, 0.0)
-
-
 def _min_nonzero(x: Design) -> float:
     """The smallest absolute value of a non-zero entry (inf: none)."""
     out = np.inf
@@ -144,7 +132,7 @@ def _resid2(x, G, R, rank, pivot, cols):
         # a column's norm is sqrt(G[j, j]), accurate to rounding, unless
         # G[j, j] is zero (possibly underflow): then it comes from the data
         dz = dg[cols[blk]] == 0
-        nrm = _col_norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
+        nrm = _core.col_norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
         residual[blk] = nrm[:k]
         norm[blk] = np.sqrt(dg[cols[blk]])
         norm[blk[dz]] = nrm[k:]
@@ -261,10 +249,10 @@ def _shift_matrix(base: Design, shift: dict):
     of a column to 1e-16 of its largest only)."""
     p = base.p
     n = base.n
-    if p > 2000 or n == 0:
+    m = _core.center_rows(p)
+    if not m or n == 0:
         return None
     rng = np.random.default_rng(20261209)
-    m = max(4 * p, 200)
     P = base._rows(rng.integers(0, n, m))
     codes: dict = {}
     nums: dict = {}
@@ -286,34 +274,24 @@ def _shift_matrix(base: Design, shift: dict):
 
     X0 = build({})
     X1 = build(shift)
-    X1u = build({v: 1.0 for v in shift})
     if np.linalg.matrix_rank(X0) < p:
         return None
     Tm = np.linalg.lstsq(X0, X1, rcond=None)[0]
-    if not np.all(np.isfinite(Tm)) or np.max(np.abs(X0 @ Tm - X1)) > 1e-8 * max(1.0, np.max(np.abs(X1))):
+    Tm = _core.center_check(np.matmul(X0, Tm, order="F"), X1, Tm)
+    del X1
+    if Tm is None:
         return None
-    ts = np.maximum(1.0, np.max(np.abs(Tm), axis=0))[None, :] * np.ones((p, 1))
-    low = np.tril_indices(p, -1)
-    if np.any(np.abs(np.diag(Tm) - 1) > 1e-8 * np.diag(ts)) or np.any(np.abs(Tm[low]) > 1e-8 * ts[low]):
-        return None
-    Tm[low] = 0.0
-    Tm[np.abs(Tm) < 1e-10 * ts] = 0.0
-    np.fill_diagonal(Tm, 1.0)
-    # the closed form: the shifted variables of each term and the term of each column
-    tv = [frozenset(c.var for c in t.components if c.var in shift) for t in base._structure.terms]
-    col_term = np.concatenate([np.full(t.count, i) for i, t in enumerate(base._structure.terms)])
+    # Each column inherits the shifted variables of its term.
+    member = np.zeros((len(shift), p), dtype=np.int32, order="F")
+    ids = {name: i for i, name in enumerate(shift)}
+    for t in base._structure.terms:
+        for c in t.components:
+            if c.var in ids:
+                member[ids[c.var], t.off:t.off + t.count] = 1
+    X1u = build({v: 1.0 for v in shift})
     K = np.round(np.linalg.lstsq(X0, X1u, rcond=None)[0])
-    nt = len(tv)
-    Su = np.ones((nt, nt))
-    for i in range(nt):
-        for j in range(nt):
-            Su[i, j] = np.prod([shift[v] for v in tv[j] - tv[i]])
-    Tx = K * Su[np.ix_(col_term, col_term)]
-    Tx[low] = 0.0
-    np.fill_diagonal(Tx, 1.0)
-    if not np.all(np.isfinite(Tx)) or np.any(np.abs(Tx - Tm) > 1e-6 * ts):
-        return Tm
-    return Tx
+    Tx = _core.center_closed(K, member, np.array(list(shift.values())), Tm)
+    return Tm if Tx is None else Tx
 
 
 def _centering(x: Design):

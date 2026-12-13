@@ -403,21 +403,7 @@ SEXP xtx_col_norms(SEXP x)
     const double *v = REAL_RO(x);
     SEXP out = PROTECT(allocVector(REALSXP, nc));
     double *o = REAL(out);
-    for (int j = 0; j < nc; j++) {
-	const double *c = v + (R_xlen_t) j * nr;
-	double scale = 0.0, ssq = 1.0;
-	for (int i = 0; i < nr; i++) {
-	    double a = fabs(c[i]);
-	    if (a == 0.0) continue;
-	    if (scale < a) {
-		ssq = 1.0 + ssq * (scale / a) * (scale / a);
-		scale = a;
-	    } else {
-		ssq += (a / scale) * (a / scale);
-	    }
-	}
-	o[j] = scale * sqrt(ssq);
-    }
+    xtx_core_col_norms(nr, nc, v, o);
     UNPROTECT(1);
     return out;
 }

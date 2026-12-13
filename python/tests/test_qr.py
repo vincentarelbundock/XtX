@@ -495,3 +495,24 @@ def test_response_bands():
             _core.response_restore(parts, invalid, None)
     with pytest.raises(ValueError, match="exponents"):
         _core.response_restore(parts, mask, np.zeros(2, dtype=int))
+
+
+def test_scaled_column_norms():
+    a = np.array([[3e200, 3e-200, 0.], [4e200, 4e-200, 0.]])
+    np.testing.assert_allclose(_core.col_norms(a), [5e200, 5e-200, 0.], rtol=1e-15, atol=0)
+    np.testing.assert_array_equal(_core.col_norms(a[:0]), np.zeros(3))
+
+
+def test_center_transform():
+    assert [_core.center_rows(p) for p in (1, 2000, 2001)] == [200, 8000, 0]
+    T = np.array([[1., -2., -3., 6.], [0., 1., 0., -3.], [0., 0., 1., -2.], [0., 0., 0., 1.]])
+    member = np.array([[0, 1, 0, 1], [0, 0, 1, 1]], dtype=np.int32)
+    K = np.sign(T)
+    noisy = T + 1e-12 * (T == 0)
+    np.testing.assert_array_equal(_core.center_check(noisy, T, noisy), T)
+    assert _core.center_check(T, K, T) is None
+    assert _core.center_check(T, T, T.T) is None
+    np.testing.assert_array_equal(_core.center_closed(K, member, [2., 3.], T), T)
+    assert _core.center_closed(K, member, [2., 4.], T) is None
+    with pytest.raises(ValueError, match="dimensions"):
+        _core.center_closed(K, member[:, :-1], [2., 3.], T)

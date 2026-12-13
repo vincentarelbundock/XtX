@@ -9,6 +9,92 @@
 #include <string.h>
 #include "xtx_core.h"
 
+/* A scaled sum of squares avoids overflowing or losing small columns
+   when measuring suspect residuals. */
+void xtx_core_col_norms(xtx_len nr, xtx_len nc, const double *v, double *o)
+{
+    for (xtx_len j = 0; j < nc; j++) {
+	const double *c = v + j * nr;
+	double scale = 0.0, ssq = 1.0;
+	for (xtx_len i = 0; i < nr; i++) {
+	    double a = fabs(c[i]);
+	    if (a == 0.0) continue;
+	    if (scale < a) {
+		ssq = 1.0 + ssq * (scale / a) * (scale / a);
+		scale = a;
+	    } else {
+		ssq += (a / scale) * (a / scale);
+	    }
+	}
+	o[j] = scale * sqrt(ssq);
+    }
+}
+
+int xtx_center_rows(xtx_len p)
+{
+    if (p <= 0 || p > 2000) return 0;
+    return p < 50 ? 200 : 4 * (int) p;
+}
+
+/* The column of an interaction can contain both unit entries and a
+   product of shifts near 1e14. Compare relative to that column's scale. */
+static double center_scale(const double *x, xtx_len p)
+{
+    double scale = 1.;
+    for (xtx_len i = 0; i < p; i++) {
+        if (!isfinite(x[i])) return 0.;
+        if (fabs(x[i]) > scale) scale = fabs(x[i]);
+    }
+    return scale;
+}
+
+int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
+                     const double *T, double *out)
+{
+    double scale = 1., residual = 0.;
+    for (xtx_len i = 0; i < m * p; i++) {
+        double d = fabs(product[i] - target[i]);
+        if (!isfinite(d)) return 0;
+        if (d > residual) residual = d;
+        if (fabs(target[i]) > scale) scale = fabs(target[i]);
+    }
+    if (residual > 1e-8 * scale) return 0;
+    for (xtx_len j = 0; j < p; j++) {
+        double s = center_scale(T + j * p, p);
+        if (!s) return 0;
+        for (xtx_len i = 0; i < p; i++) {
+            xtx_len k = i + j * p;
+            if (i >= j && fabs(T[k] - (i == j)) > 1e-8 * s) return 0;
+            out[k] = i >= j ? (i == j) : (fabs(T[k]) < 1e-10 * s ? 0. : T[k]);
+        }
+    }
+    return 1;
+}
+
+/* Each off-diagonal coefficient is K[i,j] times the product of shifts
+   present in j but absent from i. Skip zeros before forming products. */
+int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
+                      const double *shift, const double *T, double *out)
+{
+    for (xtx_len j = 0; j < p; j++) {
+        double s = T ? center_scale(T + j * p, p) : 1.;
+        if (!s) return 0;
+        for (xtx_len i = 0; i < p; i++) {
+            xtx_len k = i + j * p;
+            double x = i == j;
+            if (i < j && K[k] != 0.) {
+                long double prod = 1.;
+                for (xtx_len v = 0; v < nv; v++)
+                    if (membership[j * nv + v] && !membership[i * nv + v]) prod *= shift[v];
+                x = K[k] * (double) prod;
+            }
+            if (!isfinite(x) || (T && fabs(x - T[k]) > 1e-6 * s)) return 0;
+            out[k] = x;
+        }
+    }
+    return 1;
+}
+
 /* Norms from X'X near the limits of double precision lose the column's
    scale. Only in-memory designs can switch to a dense factorization.
    Columns clearly above tolerance are judged from G alone. A wide,
