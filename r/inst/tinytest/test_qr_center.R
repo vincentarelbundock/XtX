@@ -382,3 +382,25 @@ for (Do in list(design_matrix(y ~ x, do), as_design(Xo))) {
     expect_equal(bo[, 2L], unname(coef(lm(Yo[, 2L] ~ do$x))), tolerance = 1e-8)
     expect_equal(unname(qr.coef(qo, do$y)), c(1.4e308 / 3, 0), tolerance = 1e-12)
 }
+
+## Scaled norms, prototype cleanup, and exact interaction coefficients.
+local({
+    X <- rbind(c(3e200, 3e-200, 0), c(4e200, 4e-200, 0))
+    expect_equal(XtX:::xtx_p_colnorms(X) / c(5e200, 5e-200, 1), c(1, 1, 0))
+    Tm <- rbind(c(1, -2, -3, 6), c(0, 1, 0, -3), c(0, 0, 1, -2), c(0, 0, 0, 1))
+    K <- sign(Tm)
+    member <- rbind(c(0L, 1L, 0L, 1L), c(0L, 0L, 1L, 1L))
+    noisy <- Tm + 1e-12 * (Tm == 0)
+    expect_identical(.Call(XtX:::C_xtx_center_check, noisy, Tm, noisy), Tm)
+    expect_null(.Call(XtX:::C_xtx_center_check, Tm, Tm, t(Tm)))
+    expect_identical(.Call(XtX:::C_xtx_center_closed, K, member, c(2, 3), Tm), Tm)
+    expect_null(.Call(XtX:::C_xtx_center_closed, K, member, c(2, 4), Tm))
+})
+
+## Older serialized plans store vars/assign instead of membership.
+local({
+    cache <- new.env(parent = emptyenv())
+    cache$center_closed <- list(x = list(K = diag(2), vars = list("x"), assign = 0:1))
+    expect_null(XtX:::xtx_center_cached(cache, c(x = 1)))
+    expect_null(XtX:::xtx_center_sample(list(p = 2001L)))
+})

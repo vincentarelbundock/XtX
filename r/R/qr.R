@@ -248,13 +248,13 @@ xtx_center <- function(D) {
 }
 
 xtx_center_sample <- function(D) {
+    if (!.Call(C_xtx_center_rows, D$p)) return(NULL)
     plan <- D$plan
     sample <- xtx_remote_sample(D)
     if (!nrow(sample)) return(NULL)
     mf <- tryCatch(design_frame(plan$terms, sample, xlev = plan$xlevels, na.action = stats::na.omit),
                    error = function(e) NULL)
     if (is.null(mf) || !nrow(mf)) return(NULL)
-    if (D$p > 2000L) return(NULL)
     xtx_center_shift(xtx_center_means(mf), mf, function(fr) xtx_frame_design(D, fr), D$p)
 }
 
@@ -363,7 +363,8 @@ xtx_center_shift <- function(means, proto_frame, build, p, cache = NULL) {
     key <- xtx_center_key(shift)
     hit <- xtx_center_cached(cache, shift)
     if (!is.null(hit)) return(hit)
-    m <- max(4L * p, 200L)
+    m <- .Call(C_xtx_center_rows, p)
+    if (!m) return(NULL)
     ## (the prototype rows are drawn at random, from the caller's stream,
     ## whose state is then restored: a fit leaves the random numbers drawn
     ## after it unchanged)
@@ -395,16 +396,8 @@ xtx_center_shift <- function(means, proto_frame, build, p, cache = NULL) {
     q <- qr(X0)
     if (q$rank < p) return(NULL)
     Tm <- unname(qr.coef(q, X1))
-    if (!all(is.finite(Tm)) || max(abs(X0 %*% Tm - X1)) > 1e-8 * max(1, abs(X1))) return(NULL)
-    ## (relative to the scale of each column of T: the shift of a product
-    ## of variables far from zero, such as x * z with x and z near 1e7,
-    ## puts entries near 1e14 and near 1 in T)
-    ts <- matrix(pmax(1, apply(abs(Tm), 2L, max)), p, p, byrow = TRUE)
-    if (any(abs(diag(Tm) - 1) > 1e-8 * diag(ts)) || any(abs(Tm[lower.tri(Tm)]) > 1e-8 * ts[lower.tri(ts)]))
-        return(NULL)
-    Tm[lower.tri(Tm)] <- 0
-    Tm[abs(Tm) < 1e-10 * ts] <- 0
-    diag(Tm) <- 1
+    Tm <- .Call(C_xtx_center_check, X0 %*% Tm, X1, Tm)
+    if (is.null(Tm)) return(NULL)
     list(shift = shift, T = xtx_center_exact(Tm, shift, proto, build, q, attr(X0, "assign"), tt,
                                              cache = cache, key = key))
 }
@@ -415,8 +408,9 @@ xtx_center_key <- function(shift) paste(sort(names(shift)), collapse = "\r")
 
 xtx_center_cached <- function(cache, shift) {
     hit <- if (!is.null(cache)) cache$center_closed[[xtx_center_key(shift)]]
-    if (is.null(hit)) return(NULL)
-    list(shift = shift, T = xtx_center_closed(hit$K, shift, hit$vars, hit$assign))
+    if (is.null(hit$member)) return(NULL)
+    Tm <- .Call(C_xtx_center_closed, hit$K, hit$member, shift[hit$names], NULL)
+    if (!is.null(Tm)) list(shift = shift, T = Tm)
 }
 
 ## The value of `expr`, with the state of the random number generator as it
@@ -429,26 +423,6 @@ xtx_keep_seed <- function(expr) {
             else if (exists(".Random.seed", envir = genv, inherits = FALSE))
                 rm(".Random.seed", envir = genv))
     expr
-}
-
-## T of xtx_center_exact() from its constants K (T at unit shifts), the
-## shifted variables of each term (`vars`, the intercept first) and the
-## term of each column (`assign`): the product of the shifts of the
-## variables a term has and another lacks, computed once per distinct set
-## of shifted variables (many terms share one, such as those that
-## interact with no shifted variable).
-xtx_center_closed <- function(K, shift, vars, assign) {
-    keys <- vapply(vars, paste, "", collapse = "\r")
-    uk <- unique(keys)
-    uv <- vars[match(uk, keys)]
-    nu <- length(uv)
-    Su <- matrix(1, nu, nu)
-    for (j in seq_len(nu)) for (i in seq_len(nu)) Su[i, j] <- prod(shift[setdiff(uv[[j]], uv[[i]])])
-    ix <- match(keys, uk)[assign + 1L]
-    Tx <- K * Su[ix, ix, drop = FALSE]
-    Tx[lower.tri(Tx)] <- 0
-    diag(Tx) <- 1
-    Tx
 }
 
 ## T of xtx_center_shift() to rounding in every entry. The least squares
@@ -471,24 +445,25 @@ xtx_center_closed <- function(K, shift, vars, assign) {
 xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NULL, key = NULL) {
     p <- ncol(Tm)
     fac <- if (!is.null(tt)) attr(tt, "factors")
-    if (is.null(assign) || length(assign) != p || !is.matrix(fac) || max(assign) > ncol(fac)) return(Tm)
+    if (is.null(assign) || length(assign) != p || !is.matrix(fac) ||
+        anyNA(assign) || any(assign < 0L) || max(assign) > ncol(fac)) return(Tm)
     unit <- proto
     for (nm in names(shift)) unit[[nm]] <- proto[[nm]] - 1
     X1 <- tryCatch(as.matrix(build(unit)), error = function(e) NULL)
     if (is.null(X1) || ncol(X1) != p) return(Tm)
     K <- unname(qr.coef(q, X1))
     if (!all(is.finite(K))) return(Tm)
-    ## the shifted variables of each term (0: the intercept, none), and the
-    ## product of the shifts of those a term has and another lacks
-    vars <- lapply(c(0L, seq_len(ncol(fac))), function(t) {
-        if (t == 0L) character(0) else intersect(rownames(fac)[fac[, t] > 0], names(shift))
-    })
+    ## Each column inherits its term's shifted variables. The intercept
+    ## has none. Keep the shift order with K for later fits of this setup.
+    vars <- intersect(rownames(fac), names(shift))
+    if (!length(vars)) return(Tm)
+    member <- cbind(0L, fac[vars, , drop = FALSE])[, assign + 1L, drop = FALSE]
+    storage.mode(member) <- "integer"
     K <- round(K)
-    Tx <- xtx_center_closed(K, shift, vars, assign)
-    ts <- matrix(pmax(1, apply(abs(Tm), 2L, max)), p, p, byrow = TRUE)
-    if (!all(is.finite(Tx)) || any(abs(Tx - Tm) > 1e-6 * ts)) return(Tm)
+    Tx <- .Call(C_xtx_center_closed, K, member, shift[vars], Tm)
+    if (is.null(Tx)) return(Tm)
     if (!is.null(cache) && !is.null(key))
-        cache$center_closed[[key]] <- list(K = K, vars = vars, assign = assign)
+        cache$center_closed[[key]] <- list(K = K, member = member, names = vars)
     Tx
 }
 
@@ -522,7 +497,7 @@ xtx_center_memory <- function(mt, mf, contrasts, sums = NULL, cache = NULL) {
     m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
     attr(m0, "terms") <- mt
     p <- tryCatch(ncol(design_matrix(mt, m0, contrasts.arg = contrasts)), error = function(e) NA)
-    if (is.na(p) || p > 2000L) return(NULL)
+    if (is.na(p)) return(NULL)
     xtx_center_shift(means, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p,
                      cache = cache)
 }

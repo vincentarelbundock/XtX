@@ -651,6 +651,19 @@ int xtx_core_chol_pivot(int p, const double *G, const double *scale, double tol,
 			const double *lo, const double *hi, int lup, const double *dres,
 			double *R, int *pivot, int *suspects, int *nsus);
 
+/* QR centering. All matrices are column major. The prototype has m rows
+   (zero when too wide). Check the p x p transform T against the m x p
+   prototype product and target. Return 1 and write its cleaned form on
+   success. The closed form uses K at unit shifts, and membership[v,j]
+   tells whether column j contains shifted variable v. Pass NULL for T to
+   reuse a previously checked K with new shifts. */
+void xtx_core_col_norms(xtx_len n, xtx_len p, const double *x, double *out);
+int xtx_center_rows(xtx_len p);
+int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *target,
+                     const double *T, double *out);
+int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
+                      const double *shift, const double *T, double *out);
+
 /* QR of a design. Prepare the p upper limits of the suspect band and
    initial residuals. Return 0 for a dense fallback, 1 for pivoting, 2
    to try LAPACK first (then lower holds strict diagonal lower bounds).
