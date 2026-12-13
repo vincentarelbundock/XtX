@@ -99,14 +99,14 @@ train$f <- factor(train$f, levels = c("d", "b", "a", "c", "never"))
 fo <- y ~ o * x + f + l:poly(z, 2)
 ca <- list(f = "contr.sum")
 Dm <- design_matrix(fo, train, contrasts.arg = ca)
-D <- suppressMessages(design_matrix(Dm, newdata = con, table = "d"))
+D <- suppressMessages(design_matrix(Dm, con, table = "d"))
 check_layout(D, model.matrix(fo, train, contrasts.arg = ca), "plan with ordered factor and unused level")
 
 ## a fitted model whose method drops the intercept after the coding: the
 ## factor keeps its contrasts (not the dummy coding of y ~ 0 + f)
 plan <- ns$xtx_new_plan(stats::terms(y ~ f * x + g), list(f = sort(unique(m$f)), g = sort(unique(m$g))),
                         list(f = "contr.treatment", g = "contr.sum"), NULL, drop_intercept = TRUE)
-D <- suppressMessages(design_matrix(plan, newdata = con, table = "d"))
+D <- suppressMessages(design_matrix(plan, con, table = "d"))
 X <- model.matrix(y ~ f * x + g, m, contrasts.arg = list(f = "contr.treatment", g = "contr.sum"))
 Xd <- X[, -1L, drop = FALSE]
 attr(Xd, "assign") <- attr(X, "assign")[-1L]
@@ -131,7 +131,7 @@ d2$x[c(1, 5)] <- c(Inf, 1e300)
 d2$z[2] <- NaN
 DBI::dbWriteTable(con, "d2", d2)
 Da <- suppressMessages(design_matrix(y ~ x * f + poly(z, 2):g, con, table = "d"))
-Db <- suppressMessages(design_matrix(Da, newdata = con, table = "d2"))
+Db <- suppressMessages(design_matrix(Da, con, table = "d2"))
 expect_identical(Db$sql_layout, "setup")
 expect_identical(Db$sql_terms, ns$xtx_sql_prepare(Db, NULL)$sql_terms)
 ## (the variables are numbered as the plan has them, the rest is the same)

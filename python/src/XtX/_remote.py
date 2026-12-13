@@ -1,6 +1,6 @@
 """Remote designs: the rows stay in DuckDB.
 
-``design_matrix(formula, con, table="d")`` (or ``sql="SELECT ..."``) returns a
+``design_matrix(formula, con, table="d")`` returns a
 :class:`RemoteDesign`: the model matrix of ``formula`` on the rows of a table
 in a DuckDB connection, never formed and never read.  Its products are
 computed by the database, which sends back sums by cell of the factors'
@@ -882,14 +882,13 @@ def _filter(vars_: list[_Var], kw: list | None) -> str:
     return " AND ".join("(%s)" % c for c in cond) if cond else "TRUE"
 
 
-def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | None = None, *,
+def remote_design(formula: Any, con: Any, table: str | None = None, *,
                   na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False,
-                  compress: Any = None) -> RemoteDesign:
-    """See :func:`XtX.design_matrix`."""
-    if (table is None) == (sql is None):
-        raise ValueError("Give the remote rows as exactly one of `table` (a table or view name) or `sql` (a SELECT query).")
+                  compress: Any = None, _select: str | None = None) -> RemoteDesign:
+    """See :func:`XtX.design_matrix`.  ``_select``: the statement of rows that are not a table (Parquet paths)."""
+    if table is None and _select is None:
+        raise ValueError("A DuckDB connection needs `table`, the name of a table or view.")
     _no_nul(table, "table")
-    _no_nul(sql, "sql")
     if na_action != "drop":
         raise NotImplementedError('remote designs drop the rows with a missing value (na_action = "drop").')
     if isinstance(formula, RemoteDesign):
@@ -903,7 +902,7 @@ def remote_design(formula: Any, con: Any, table: str | None = None, sql: str | N
         return con.execute(q)
 
     kw = [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
-    select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else str(sql).strip().rstrip(";")
+    select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else _select
     types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
     lhs, rhs = _factors(formula)

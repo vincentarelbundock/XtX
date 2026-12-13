@@ -242,8 +242,10 @@ out <- capture.output(print(Dc))
 expect_identical(sum(grepl("cannot be translated", out, fixed = TRUE)), 0L)
 expect_identical(sum(grepl("^engine: sql, on columns computed in R.*poly\\(z, 2\\)", out)), 1L)
 
-## sql= source, as.matrix, reuse of a remote design
-D <- design_matrix(y ~ x1 + f1, con, sql = "SELECT * FROM d WHERE id <= 200")
+## the rows of a query (a temporary view as `table`), as.matrix, reuse of
+## a remote design
+DBI::dbExecute(con, "CREATE TEMP VIEW d200 AS SELECT * FROM d WHERE id <= 200")
+D <- design_matrix(y ~ x1 + f1, con, table = "d200")
 M <- design_matrix(y ~ x1 + f1, dd[dd$id <= 200, ])
 expect_true(same(crossprod(D), crossprod(M)))
 expect_equal(unname(as.matrix(D)), unname(as.matrix(M)))
@@ -318,9 +320,88 @@ for (engine in "sql") {
 expect_error(DBI::SQL("nope + 1") * design_matrix(y ~ x, con, table = "ds"), "invalid SQL expression")
 
 ## errors
-expect_error(design_matrix(y ~ x1, con), "exactly one of")
 expect_error(design_matrix(y ~ nope, con, table = "d"))
 expect_error(crossprod(design_matrix(y ~ x1, con, table = "d"), "nope"), "no column")
+
+## `table` is an argument of design_matrix(), after `...`: needed with a
+## connection, refused with Parquet paths and with data in memory
+fm <- formals(design_matrix)
+expect_true(match("table", names(fm)) > match("...", names(fm)))
+expect_null(fm$table)
+plan <- design_matrix(y ~ x * f, dk, output = "plan")
+Dk <- design_matrix(y ~ x * f, dk)
+fit <- lm(y ~ x * f, dk)
+no_table <- "A DuckDB connection needs `table`, the name of a table or view."
+expect_error(design_matrix(y ~ x1, con), no_table, fixed = TRUE)
+expect_error(design_matrix(plan, con), no_table, fixed = TRUE)
+expect_error(design_matrix(fit, newdata = con), no_table, fixed = TRUE)
+expect_error(design_matrix(y ~ x1, pq, table = "d"), "Give `table` only with a connection.", fixed = TRUE)
+no_con <- "`table` needs a DuckDB connection."
+expect_error(design_matrix(y ~ x * f, dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(Dk, dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(plan, dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(fit, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(fit, newdata = dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(X, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(Dk[, 1:2], dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, dk, table = "ds", output = "plan"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, dk, table = "ds", output = "matrix"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, dk, table = "ds", fallback = TRUE), no_con, fixed = TRUE)
+## it follows the calls design_matrix() makes to itself
+expect_true(same(design_matrix(y ~ x * f, con, table = "ds", output = "matrix"), X))
+expect_inherits(design_matrix(y ~ x * f, con, table = "ds", fallback = TRUE), "xtx_remote")
+D <- design_matrix(y ~ x * f, con, table = "ds")
+expect_true(same(crossprod(design_matrix(D[, 1:3], con, table = "ds", na.action = stats::na.omit)),
+                 crossprod(model.matrix(~ x * f, ds)[, 1:3])))
+
+## a name in `...` that remote data do not take is an error, whatever the
+## specification (a fitted model gives `...` to its plan, as in memory);
+## `sql` is such a name: a query is given as a view
+expect_error(design_matrix(y ~ x, con, tabel = "ds"), "Unknown arguments: tabel", fixed = TRUE)
+expect_error(design_matrix(y ~ x, con, table = "ds", chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
+expect_error(design_matrix(y ~ x1, pq, chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
+expect_error(design_matrix(plan, con, tabel = "ds"), "Unknown arguments: tabel", fixed = TRUE)
+expect_error(design_matrix(plan, con, table = "ds", chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
+expect_error(design_matrix(Dk, con, table = "ds", Engine = "sql"), "Unknown arguments: Engine", fixed = TRUE)
+expect_error(design_matrix(D, con, table = "ds", foo = 1, bar = 2), "Unknown arguments: foo, bar", fixed = TRUE)
+expect_inherits(design_matrix(fit, newdata = con, table = "ds", component = "mean"), "xtx_remote")
+expect_error(design_matrix(y ~ x, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
+expect_error(design_matrix(plan, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
+expect_error(design_frame(y ~ x, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
+
+## `newdata` is the new rows of a fitted model: with a remote design, a
+## column subset of one, or a remote source for another specification, an
+## error that points to `data`, also with `fallback = TRUE`
+for (obj in list(remote = D, subset = D[, 1:3])) {
+    expect_error(design_matrix(obj, newdata = con, table = "ds"), "`newdata` is for a fitted model", fixed = TRUE)
+    expect_error(design_matrix(obj, newdata = dk), "`newdata` is for a fitted model", fixed = TRUE)
+    expect_error(design_matrix(obj, newdata = dk, fallback = TRUE), "`newdata` is for a fitted model", fixed = TRUE)
+}
+for (obj in list(formula = y ~ x * f, design = Dk, plan = plan))
+    expect_error(design_matrix(obj, newdata = con, table = "ds", fallback = TRUE), "`newdata` is for a fitted model",
+                 fixed = TRUE)
+
+## a view and a temporary view as `table`: the rows of a query, also
+## when a variable is evaluated in R (a view has no rowid to read by)
+q <- "SELECT * FROM ds WHERE y IS NOT NULL AND cl <= 6"
+DBI::dbExecute(con, paste("CREATE VIEW ds_v AS", q))
+DBI::dbExecute(con, paste("CREATE TEMP VIEW ds_tv AS", q))
+dv <- dk[dk$cl <= 6, ]
+Xv <- model.matrix(y ~ x * f, dv)
+for (v in c("ds_v", "ds_tv")) {
+    Dv <- design_matrix(y ~ x * f, con, table = v)
+    expect_equal(dim(Dv), dim(Xv), info = v)
+    expect_true(same(crossprod(Dv), crossprod(Xv)), info = v)
+    expect_true(same(crossprod(Dv, "y"), crossprod(Xv, dv$y)), info = v)
+    expect_true(same(design_matrix(plan, con, table = v, output = "matrix"), Xv), info = v)
+    expect_true(same(crossprod(design_matrix(D[, 1:3], con, table = v)), crossprod(Xv[, 1:3])), info = v)
+    Dv <- suppressMessages(design_matrix(y ~ splines::ns(x, 2) + f, con, table = v, chunk_size = 64))
+    expect_true(same(crossprod(Dv), crossprod(model.matrix(y ~ splines::ns(x, 2) + f, dv))), info = v)
+    expect_true(same(crossprod(design_frame(y ~ x * f, con, table = v)$x), crossprod(Xv)), info = v)
+}
+DBI::dbExecute(con, "DROP VIEW ds_tv")
+DBI::dbExecute(con, "DROP VIEW d200")
 
 test_con_done(con)
 unlink(scratch, recursive = TRUE)
@@ -364,3 +445,24 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     expect_equal(unname(as.matrix(crossprod(D2))), unname(as.matrix(crossprod(D))), tolerance = 1e-12)
     test_con_done(con)
 }
+
+## a database opened read-only takes a temporary view (not a view, nor a
+## table): the rows of a query there too, with a variable evaluated in R
+db <- tempfile(fileext = ".duckdb")
+rw <- DBI::dbConnect(duckdb::duckdb(db))
+DBI::dbWriteTable(rw, "ds", ds)
+DBI::dbExecute(rw, paste("CREATE VIEW ds_v AS", q))
+DBI::dbDisconnect(rw, shutdown = TRUE)
+ro <- DBI::dbConnect(duckdb::duckdb(db, read_only = TRUE, config = list(threads = "1")))
+expect_error(DBI::dbExecute(ro, "CREATE VIEW nope AS SELECT * FROM ds"), "read-only")
+DBI::dbExecute(ro, paste("CREATE TEMP VIEW ds_tv AS", q))
+b <- seq_len(ncol(X))
+for (v in c("ds_v", "ds_tv")) {
+    Dv <- design_matrix(y ~ x * f, ro, table = v)
+    expect_true(same(crossprod(Dv), crossprod(Xv)), info = v)
+    expect_true(same(sum(as.vector(Dv %*% b)), sum(Xv %*% b)), info = v)
+    Dv <- suppressMessages(design_matrix(y ~ splines::ns(x, 2) + f, ro, table = v, chunk_size = 64))
+    expect_true(same(crossprod(Dv), crossprod(model.matrix(y ~ splines::ns(x, 2) + f, dv))), info = v)
+}
+DBI::dbDisconnect(ro, shutdown = TRUE)
+unlink(db)

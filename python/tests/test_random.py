@@ -92,7 +92,7 @@ def test_random_formula_identical_to_formulaic(seed):
         finally:
             XtX.options(threads=before)
         ref_new, ref_err = outcome(lambda: mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
-        got_new, err = outcome(lambda: np.asarray(D.with_data(new)))
+        got_new, err = outcome(lambda: np.asarray(XtX.design_matrix(D, new)))
         assert (ref_err is None) == (err is None), (f, ref_err, err)
         if ref_err is None:
             assert np.array_equal(bits(got_new), bits(ref_new)), f

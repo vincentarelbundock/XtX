@@ -12,6 +12,7 @@ design_matrix(
   na.action = stats::na.pass,
   ...,
   newdata = NULL,
+  table = NULL,
   output = c("design", "plan", "matrix"),
   fallback = FALSE
 )
@@ -24,8 +25,10 @@ it, through the dense computation, so that code can hold a design in
 every case, structured when a formula allows it and dense otherwise.}
 
 \item{data}{A data frame, as in \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
-new data to apply it to. A DuckDB connection (with \code{table} or \code{sql} in
-\code{...}) or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
+new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
+it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
+as the model does are \code{newdata}. A DuckDB connection (with \code{table})
+or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
@@ -37,13 +40,21 @@ has one row per row of \code{data}.}
 component, such as \code{component = "precision"} for a beta regression.
 Without \code{newdata}, passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} for non-formula objects;
 otherwise ignored, as in \code{model.matrix.default()}. For remote data,
-\code{table}, \code{sql}, \code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}).}
+\code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}); any other argument
+is then an error, unless \code{object} is a fitted model.}
 
-\item{newdata}{A new batch of observations. For a fitted model,
-\code{design_matrix(fit, newdata = batch)} uses its training encoding.
+\item{newdata}{For a fitted model only, a new batch of observations:
+\code{design_matrix(fit, newdata = batch)} uses its training encoding, as
+\code{\link[stats:predict]{stats::predict()}} does. With a formula, a design or a plan it is an
+error: their data is \code{data}.
 Omitting both data arguments for a fitted model gives the design of the
 rows it was fit to, from the model frame it stores (see the section
 \emph{The design of a fitted model}).}
+
+\item{table}{With a DuckDB connection as the data, the rows of the
+design: the name of a table or view (a character string or a
+\code{\link[DBI:Id]{DBI::Id()}}), given by name. With Parquet paths, or data in memory, it
+is an error. See the section \emph{Remote data}.}
 
 \item{output}{What to return: \code{"design"} (the default), a design matrix
 object; \code{"plan"}, the compiled specification that builds the designs of
@@ -91,7 +102,7 @@ section Options of \link{XtX-package}.
 \code{design_matrix(fit, newdata = batch)} builds the model matrix of new data
 the way \code{\link[stats:predict.lm]{stats::predict.lm()}} does, from the pieces the model stores: the terms, with the parameters of transformations such
 as \code{\link[stats:poly]{stats::poly()}} or \code{\link[splines:ns]{splines::ns()}} fixed by the training data, the
-factor levels and the contrasts. \code{design_matrix(D, newdata = batch)} does
+factor levels and the contrasts. \code{design_matrix(D, batch)} does
 the same from a design \code{D} built on training data. Its dense matrix is
 identical to
 
@@ -134,21 +145,28 @@ database, and products with the design run there, so that data larger
 than memory can be used.
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{design_matrix(formula, con, table = "flights")
-design_matrix(formula, con, sql = "SELECT * FROM flights WHERE year > 2000")
 design_matrix(formula, "path/to/*.parquet")
 design_matrix(spec, con, table = "new_flights")   # fit in R, score in the database
 }\if{html}{\out{</div>}}
 
-With remote data, \code{\link[=design_matrix]{design_matrix()}} takes, through \code{...}: \code{table} or \code{sql} (the remote rows: a
-table name, or a \code{SELECT} query; not with Parquet paths), \code{engine}
+With remote data, \code{\link[=design_matrix]{design_matrix()}} takes \code{table} (the remote rows of a
+connection: the name of a table or view; not with Parquet paths) and,
+through \code{...}, \code{engine}
 (\code{"auto"}, or \code{"sql"} to refuse variables that must be evaluated in R)
 and \code{chunk_size} (rows per batch when variables are evaluated in R,
 default \code{getOption("xtx.chunk_size", 250000)}).
 
 \code{con} must be a \link[DBI:dbConnect]{DBI} connection to DuckDB (packages
-DBI and duckdb). Give either \code{table}, the name of a table or view (a
-character string or a \code{\link[DBI:Id]{DBI::Id()}}), or \code{sql}, a \code{SELECT} query. A
-character vector of Parquet paths (globs allowed) opens a private
+DBI and duckdb), and \code{table} the name of a table or view (a character
+string or a \code{\link[DBI:Id]{DBI::Id()}}). For the rows of a query, make a view of it, a
+temporary one for instance (which a read-only database allows), and
+give its name:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{DBI::dbExecute(con, "CREATE TEMP VIEW recent AS SELECT * FROM flights WHERE year > 2000")
+design_matrix(formula, con, table = "recent")
+}\if{html}{\out{</div>}}
+
+A character vector of Parquet paths (globs allowed) opens a private
 in-memory DuckDB connection that reads them with \code{read_parquet()}; it is
 closed when the design is garbage collected.
 
@@ -156,7 +174,7 @@ closed when the design is garbage collected.
 expected (\code{table}, \code{"w" * D}, \code{by = "g"}, \code{keep}) is a name: it is quoted
 as an SQL identifier, whatever characters it holds, and is never read as
 SQL (in a formula, write such a name in backticks). SQL comes only from
-\code{sql} and from \code{DBI::SQL()} expressions, and runs as given. Formulas and
+\code{DBI::SQL()} expressions, and runs as given. Formulas and
 \code{with()} expressions are R code, translated to SQL or evaluated in R, as
 \code{\link[stats:model.frame]{stats::model.frame()}} evaluates a formula. Pass these only from sources
 you trust.

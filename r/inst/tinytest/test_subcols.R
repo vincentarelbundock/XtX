@@ -68,9 +68,9 @@ expect_error(Ds * D, "between two design")
 # the design of the model: variables, terms, new data
 expect_true(same(with(Ds, x + 1), d$x + 1))
 expect_equal(attr(terms(Ds), "term.labels"), attr(terms(D), "term.labels"))
-expect_inherits(design_matrix(Ds, newdata = d[1:7, ]), "xtx_sub")
-expect_true(same(as.matrix(design_matrix(Ds, newdata = d[1:7, ])), Xs[1:7, ]))
-expect_true(same(design_matrix(Ds, newdata = d[1:7, ], output = "matrix"), Xs[1:7, ]))
+expect_inherits(design_matrix(Ds, d[1:7, ]), "xtx_sub")
+expect_true(same(as.matrix(design_matrix(Ds, d[1:7, ])), Xs[1:7, ]))
+expect_true(same(design_matrix(Ds, d[1:7, ], output = "matrix"), Xs[1:7, ]))
 expect_error(design_matrix(Ds, output = "plan"), "no plan")
 
 # least squares; the columns of the coefficients that are not aliased

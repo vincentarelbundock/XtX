@@ -153,12 +153,40 @@ def test_missing_response_and_weight(con):
     assert np.isfinite(D.crossprod()).all()
 
 
-def test_query_source(con):
+def test_view_source(con):
+    # the rows of a query: a view, or a temporary view, as `table`
     df = _load(con, _frame())
-    D = XtX.design_matrix("y ~ f + x", con, sql="SELECT * FROM d WHERE g < 2")
+    con.execute("CREATE VIEW dv AS SELECT * FROM d WHERE g < 2")
+    con.execute("CREATE TEMP VIEW dtv AS SELECT * FROM d WHERE g < 2")
     E = XtX.design_matrix("y ~ f + x", df[df["g"] < 2])
-    _same(D.crossprod(), E.crossprod())
-    assert D.n == E.n
+    for view in ("dv", "dtv"):
+        D = XtX.design_matrix("y ~ f + x", con, table=view)
+        _same(D.crossprod(), E.crossprod())
+        _same(D.T @ "y", E.T @ df.loc[df["g"] < 2, "y"].to_numpy())
+        assert D.n == E.n
+
+
+def test_temporary_view_on_a_read_only_database(tmp_path):
+    # a database opened read-only takes a temporary view (not a view, nor a table): the rows of a query there too
+    path = str(tmp_path / "d.duckdb")
+    rw = duckdb.connect(path)
+    df = _load(rw, _frame())
+    rw.execute("CREATE VIEW dv AS SELECT * FROM d WHERE g < 2")
+    rw.close()
+    ro = duckdb.connect(path, read_only=True)
+    try:
+        with pytest.raises(duckdb.Error, match="read-only"):
+            ro.execute("CREATE VIEW nope AS SELECT * FROM d")
+        ro.execute("CREATE TEMP VIEW dtv AS SELECT * FROM d WHERE g < 2")
+        E = XtX.design_matrix("y ~ f + x", df[df["g"] < 2])
+        b = np.arange(1.0, E.shape[1] + 1)
+        for view in ("dv", "dtv"):
+            D = XtX.design_matrix("y ~ f + x", ro, table=view)
+            _same(D.crossprod(), E.crossprod())
+            _same(np.sort(np.asarray(D @ b)), np.sort(E @ b))
+            assert D.n == E.n
+    finally:
+        ro.close()
 
 
 def test_enum_levels_follow_the_type(con):
@@ -218,12 +246,12 @@ def test_errors(con):
         D("y ~ nope")
     with pytest.raises(NotImplementedError):
         D("y ~ poly(x, 2)")
-    with pytest.raises(ValueError, match="exactly one"):
+    with pytest.raises(ValueError, match="A DuckDB connection needs `table`"):
         XtX.design_matrix("y ~ x", con)
-    with pytest.raises(ValueError, match="exactly one"):
-        XtX.design_matrix("y ~ x", con, table="d", sql="SELECT 1")
-    with pytest.raises(ValueError, match="DuckDB connection"):
+    with pytest.raises(ValueError, match="`table` needs a DuckDB connection"):
         XtX.design_matrix("y ~ x", _frame(), table="d")
+    with pytest.raises(TypeError, match="sql"):  # (a query is given as a view)
+        XtX.design_matrix("y ~ x", con, sql="SELECT * FROM d")
     with pytest.raises(NotImplementedError):
         D("y ~ x", na_action="ignore")
     X = D("y ~ f + x")
@@ -233,8 +261,9 @@ def test_errors(con):
         X.T @ "no_such_column"
     with pytest.raises(ValueError):
         X.sum(axis=2)
+    con.execute("CREATE TEMP VIEW none AS SELECT * FROM d WHERE g < 0")
     with pytest.raises(ValueError, match="no rows"):
-        XtX.design_matrix("y ~ x", con, sql="SELECT * FROM d WHERE g < 0")
+        XtX.design_matrix("y ~ x", con, table="none")
     with pytest.raises(TypeError):
         XtX.design_statistic(X, "sum", by=np.arange(3))
 
@@ -281,7 +310,7 @@ DOMAIN_FORMULAS = [
 ]
 
 
-@pytest.mark.parametrize("source", ["table", "sql", "parquet"])
+@pytest.mark.parametrize("source", ["table", "view", "parquet"])
 @pytest.mark.parametrize("formula", DOMAIN_FORMULAS)
 def test_transforms_undefined_at_one_keep_levels(con, tmp_path, formula, source):
     # the structure of a remote design does not evaluate numeric expressions (at a stand-in value where
@@ -290,8 +319,9 @@ def test_transforms_undefined_at_one_keep_levels(con, tmp_path, formula, source)
     df = _load(con, _domain_frame())
     if source == "table":
         D = XtX.design_matrix(formula, con, table="d")
-    elif source == "sql":
-        D = XtX.design_matrix(formula, con, sql="SELECT * FROM d WHERE TRUE")
+    elif source == "view":
+        con.execute("CREATE TEMP VIEW dv AS SELECT * FROM d WHERE TRUE")
+        D = XtX.design_matrix(formula, con, table="dv")
     else:
         path = tmp_path / "d.parquet"
         con.execute(f"COPY d TO '{path}' (FORMAT PARQUET)")

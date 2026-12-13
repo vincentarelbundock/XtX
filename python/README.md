@@ -27,7 +27,7 @@ beta = np.array([10.0, 2.0, -1.0])
 D @ beta
 
 new = pd.DataFrame({"x": [4.0, 5.0], "group": "a"})
-D.with_data(new) @ beta
+XtX.design_matrix(D, new) @ beta
 
 np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 
@@ -39,8 +39,8 @@ A comparison and its standard error, without forming either design:
 quadratic form has its cross terms, and `J[:, keep]` selects columns.
 
 ```python
-D1 = D.with_data(d.assign(x=d.x + 1))
-D0 = D.with_data(d)
+D1 = XtX.design_matrix(D, d.assign(x=d.x + 1))
+D0 = XtX.design_matrix(D, d)
 J = D1 - D0                      # rows of D1 minus rows of D0
 V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
 estimate = J @ beta

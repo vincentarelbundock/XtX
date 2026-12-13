@@ -83,7 +83,7 @@ all.equal(a, b, check.attributes = FALSE)
 ```python
 V = (e @ e / (D.n - D.p)) * bread                  # vcov of the coefficients
 def fast_predict_se(D, V, newdata):
-    return np.sqrt(XtX.quadratic_diagonal(D.with_data(newdata), V))
+    return np.sqrt(XtX.quadratic_diagonal(XtX.design_matrix(D, newdata), V))
 
 X = np.asarray(D)
 np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))

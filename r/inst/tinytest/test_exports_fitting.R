@@ -388,7 +388,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_identical(dim(fr4$x)[1L], as.numeric(sum(!is.na(d$a))))
     expect_error(design_frame(y ~ x, con, table = "d2", nosuch), "No column `nosuch` in the remote data.", fixed = TRUE)
     expect_error(design_frame(y ~ x, con, table = "d2", foo = 1), "Unknown arguments: foo", fixed = TRUE)
-    expect_error(design_frame(y ~ x, con), "exactly one")
+    expect_error(design_frame(y ~ x, con), "needs `table`", fixed = TRUE)
     ## na.action
     expect_identical(design_frame(y ~ x + a, con, table = "d2", na.action = na.exclude)$na.action, "exclude")
     expect_error(design_frame(y ~ x + a, con, table = "d2", na.action = "na.fail"), "missing values in object")

@@ -205,7 +205,7 @@ within.xtx_matrix <- function(data, expr, ...) {
     ## inputs changed too)
     kept <- intersect(union(changed, assigned), names(vars))
     ## (the terms of the plan have the predvars that fix the parameters of
-    ## the transformations to the training data, as design_matrix(x, newdata))
+    ## the transformations to the training data, as design_matrix(x, data))
     tt <- tryCatch(xtx_plan_for_design(x)$terms, error = function(err) xtx_design_terms(x))
     vlist <- as.list(attr(tt, "variables"))[-1L]
     pv <- attr(tt, "predvars")

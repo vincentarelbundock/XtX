@@ -10,4 +10,4 @@
   their `qr.*()` methods.
 * Groupings and grouped statistics: `design_groups()`, `design_statistic()`.
 * `design_finite()` finds the rows with non-finite values.
-* Remote designs on a 'DuckDB' table, a SQL query or 'Parquet' files.
+* Remote designs on a 'DuckDB' table or view, or 'Parquet' files.
