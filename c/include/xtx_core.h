@@ -124,10 +124,11 @@ static inline xtx_len xtx_chunk_start(xtx_len rows, int T, int t, xtx_len unit)
 static inline void xtx_combine(double **acc, int T, xtx_len len)
 {
     if (T <= 1) return;
+    xtx_len j;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static) if(len >= 65536)
 #endif
-    for (xtx_len j = 0; j < len; j++) {
+    for (j = 0; j < len; j++) {
 	double s = acc[0][j];
 	for (int t = 1; t < T; t++) s += acc[t][j];
 	acc[0][j] = s;

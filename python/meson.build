@@ -5,16 +5,10 @@ project('XtX', 'c',
 
 py = import('python').find_installation(pure: false)
 numpy = dependency('numpy')
-cc = meson.get_compiler('c')
 openmp = dependency('openmp', required: get_option('openmp'))
-# MSVC's default OpenMP (/openmp, version 2.0) rejects C99 loop declarations
-# in `omp for` (C3015); its LLVM runtime (/openmp:llvm, OpenMP 3.1) accepts them.
-if cc.get_id() == 'msvc' and openmp.found()
-  openmp = declare_dependency(compile_args: ['/openmp:llvm'], link_args: ['/openmp:llvm'])
-endif
 # No fused multiply-add contraction: the core's results are R's bit for bit
 # (MSVC does not contract by default and has no such flag).
-add_project_arguments(cc.get_supported_arguments('-ffp-contract=off'), language: 'c')
+add_project_arguments(meson.get_compiler('c').get_supported_arguments('-ffp-contract=off'), language: 'c')
 
 # The shared C core: src/XtX/core is a copy of c/ at the root of the
 # repository (`make sync` there), so that the sdist builds on its own.

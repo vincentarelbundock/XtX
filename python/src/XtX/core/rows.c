@@ -386,10 +386,11 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
     if (K == 1) {
+	xtx_len i;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-	for (xtx_len i = 0; i < n; i++) {
+	for (i = 0; i < n; i++) {
 	    scratch *St = &S[thread_id()];
 	    int m = jac_entries(J, row_at(rows, i), force, St);
 	    double s = 0.0;
@@ -408,10 +409,11 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 	for (int c = 0; c < p; c++) bt[(size_t) c * K + k] = b[c + (xtx_len) k * p];
     double *buf = (double *) xtx_alloc((size_t) nthreads * DENSE_BLOCK * K, sizeof(double));
 
+    xtx_len blk;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len blk = 0; blk < nblocks; blk++) {
+    for (blk = 0; blk < nblocks; blk++) {
 	int t = thread_id();
 	scratch *St = &S[t];
 	double *A = buf + (size_t) t * DENSE_BLOCK * K;
@@ -494,10 +496,11 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
 	return;
     }
     double **acc = xtx_chunk_acc(o, T, len);
+    int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-    for (int t = 0; t < T; t++) {
+    for (t = 0; t < T; t++) {
 	if (t > 0) xtx_zero(acc[t], len);
 	jac_crossprod_rows(J, rows, w, grp, n, K, p, xtx_chunk_start(n, T, t, 1),
 			   xtx_chunk_start(n, T, t + 1, 1), &S[t], acc[t]);
@@ -515,10 +518,11 @@ void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 	if (fabs(v[j]) > vmax) vmax = fabs(v[j]);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
+    xtx_len i;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len i = 0; i < n; i++) {
+    for (i = 0; i < n; i++) {
 	scratch *St = &S[thread_id()];
 	xtx_len ri = row_at(rows, i);
 	int m = jac_entries(J, ri, 0, St);
@@ -582,10 +586,11 @@ int xtx_rows_dense(const xtx_jrows *J, int nthreads_req, double *o)
     int *nan = (int *) xtx_alloc(nthreads, sizeof(int));
     for (int t = 0; t < nthreads; t++) nan[t] = 0;
 
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len b = 0; b < nblocks; b++) {
+    for (b = 0; b < nblocks; b++) {
 	int t = thread_id();
 	scratch *St = &S[t];
 	double *B = buf + (size_t) t * DENSE_BLOCK * p;
@@ -626,10 +631,11 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
     int p = J->p, nthreads = xtx_worker_count(nthreads_req, n);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
+    xtx_len i;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
-    for (xtx_len i = 0; i < n; i++) {
+    for (i = 0; i < n; i++) {
 	scratch *St = &S[thread_id()];
 	int m = jac_entries(J, i, 0, St);
 	o[i] = !any_nonfinite(St->vals, m);
@@ -726,10 +732,11 @@ void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_
 	jac_gram_rows(A, B, sym, rows, w, pa, 0, n, SA, SB, o);
     } else {
 	double **acc = xtx_chunk_acc(o, T, len);
+	int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
-	for (int t = 0; t < T; t++) {
+	for (t = 0; t < T; t++) {
 	    if (t > 0) xtx_zero(acc[t], len);
 	    jac_gram_rows(A, B, sym, rows, w, pa,
 			  xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
