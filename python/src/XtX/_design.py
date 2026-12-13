@@ -462,7 +462,7 @@ class Design:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
 
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's
-        ``crossprod(D, w * D)`` is ``D.crossprod(weights=w)``.
+        ``crossprod(D, weights = w)`` is ``D.crossprod(weights=w)``.
 
         Parameters
         ----------
@@ -472,7 +472,7 @@ class Design:
             :class:`DesignCombination` or columns ``D2[:, j]``. Gives the
             ``p x q`` cross-Gram X' diag(weights) Y, from the row entries of
             the two designs, without forming either (``D.T @ D2`` is the
-            same product). R: ``crossprod(X, w * Z)``.
+            same product). R: ``crossprod(X, Z, weights = w)``.
         weights
             Optional row weights (one per row; any finite or non-finite
             values, with the dense product's NaN semantics).
@@ -486,7 +486,7 @@ class Design:
             group's rows), as an array of shape ``(G, p, q)`` (group ``g`` at
             ``out[g]``, in the order of ``by.levels``). Every group keeps
             all the columns: a group without a factor level has zeros in
-            its rows and columns. R: ``crossprod(X, w * Z, by = g)``.
+            its rows and columns. R: ``crossprod(X, Z, weights = w, by = g)``.
         groups
             With ``by``, the groups to compute: 0-based positions of the
             groups (rows of ``by.levels``), without repeats; the output

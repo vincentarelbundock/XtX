@@ -89,10 +89,10 @@ Products and sums with a design are computed from the factor codes and numeric v
 D %*% B                            # X B
 crossprod(D)                       # X'X, an ordinary matrix
 crossprod(D, w)                    # X'w
-crossprod(D, w * D)                # the weighted X'WX
-crossprod(D[, I], w * D[, J])      # a block of X'WX, without the full product
-crossprod(D, w * Z)                # X'WZ of two designs on the same rows
-crossprod(D, w * D, by = g)        # X_g'W_g X_g of each group: a p x p x G array
+crossprod(D, weights = w)          # the weighted X'WX
+crossprod(D[, I], D[, J], weights = w)  # a block of X'WX, without the full product
+crossprod(D, Z, weights = w)       # X'WZ of two designs on the same rows
+crossprod(D, weights = w, by = g)  # X_g'W_g X_g of each group: a p x p x G array
 colSums(D); colMeans(D)            # column sums and means
 rowSums(D); rowMeans(D)            # row sums and means
 ```
@@ -106,7 +106,7 @@ D @ B                              # X B
 A @ D                              # A X
 D.crossprod()                      # X'X
 D.T @ Y                            # X'Y (R's crossprod(D, w) is D.T @ w)
-D.crossprod(weights=w)             # the weighted X'WX (R's crossprod(D, w * D))
+D.crossprod(weights=w)             # the weighted X'WX
 D[:, I].crossprod(D[:, J], weights=w)  # a block of X'WX, without the full product
 D.crossprod(Z, weights=w)          # X'WZ of two designs on the same rows (also D.T @ Z)
 D.crossprod(weights=w, by=g)       # X_g'W_g X_g of each group: a (G, p, p) array
@@ -220,7 +220,7 @@ D1 - D0; s1 * D1 - s0 * D0         # arithmetic between two designs
   ]
 ]
 
-Weights are a row scale: `crossprod(D, w * D)` and `D.crossprod(weights=w)` are the same product. A selection keeps the scales of its rows. In Python, `D[i]` and `D[:, j]` always have two dimensions; `D[i, j]` selects rows then columns, and two arrays at once are an error (write `D[i][:, j]`).
+Weights are a row scale: `crossprod(D, weights = w)`, `crossprod(D, w * D)` and `D.crossprod(weights=w)` are the same product. In both languages `weights` goes by name, with designs on both sides: the weighted `X'Wy` of a vector is `crossprod(D, w * y)` in R and `D.T @ (w * y)` in Python. A selection keeps the scales of its rows. In Python, `D[i]` and `D[:, j]` always have two dimensions; `D[i, j]` selects rows then columns, and two arrays at once are an error (write `D[i][:, j]`).
 
 In Python, `D1 - D0` (a `DesignCombination`) and `D[:, j]` (a `DesignColumns`) have the products of designs: `@`, `.T @`, `crossprod(weights=)`, `sum()`, `mean()`, rows, columns, scaling, `quadratic_diagonal()`, `design_statistic()` and `design_finite()`. The rows of the two designs are added before any product, so that `quadratic_diagonal(D1 - D0, V)` has its cross terms. The two designs must have the same columns, the same model spec (one design and `with_data()` of it) and the same rows of their data: data sets of the same length whose missing values drop different rows are an error. A combination has at most two designs, in both languages.
 
