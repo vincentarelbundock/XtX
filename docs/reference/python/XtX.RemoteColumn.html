@@ -2996,6 +2996,14 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../r/augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../r/bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3012,11 +3020,11 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
     
     
@@ -3045,6 +3053,14 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignCombination.html" aria-label="DesignCombination">DesignCombination</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
 
     
@@ -3061,6 +3077,22 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.RemoteGroups.html" aria-label="RemoteGroups">RemoteGroups</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.RemoteScaled.html" aria-label="RemoteScaled">RemoteScaled</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3073,11 +3105,11 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
     
     
@@ -3092,6 +3124,10 @@ html:not([data-theme]) {
 <li class="calepin-website-sidebar-link"><a href="XtX.threads.html" aria-label="threads">threads</a></li>
 
     
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.where.html" aria-label="where">where</a></li>
+
+    
 </ul>
 
 
@@ -3104,7 +3140,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.RemoteColumn">A lazy SQL expression over the rows of a remote design: one value per row (or <code>k</code> values, a matrix column).</h2><h3 id="description">Description</h3><p>Made by <code>D @ b</code> (and <code>D @ B</code> for a p x K matrix: K columns), <code>D.sum(axis=1)</code>, <code>D.mean(axis=1)</code>, <code>quadratic_diagonal</code> and <code>D.column("y")</code>. Arithmetic builds new columns (<code>+ - * / **</code> with numbers and with columns of the same design, unary <code>-</code>), and so do numpy’s <code>exp</code>, <code>log</code> (R’s at zero and below), <code>sqrt</code> and <code>abs</code>; nothing is read until the values are asked for:</p><p>* <code>np.asarray(col)</code> or <code>col.to_numpy()</code>: the values, one query over the rows of the design (a vector for a column, an n x k matrix for k columns); * <code>col.to_frame(keep=["id"])</code>: a data frame, with columns of the data read in the same query. Remote rows have no order: to match the values with other data, keep a key column; * <code>col[:, j]</code>: columns of a matrix column; * <code>col.compute()</code>: the column computed once, in a projection that later expressions refer to by name.</p><p>Numpy arrays do not combine with a remote column (a value per row, and the rows have no order): use a column of the design (<code>D.column("w")</code>). <code>repr(col)</code> shows the SQL, without reading anything.</p><p>A one-column <code>RemoteColumn</code> of a design is also accepted where that design takes weights or a response: <code>D.crossprod(w)</code>, <code>D.T @ y</code>, <code>D.sum(weights=w)</code>, <code>D.mean(weights=w)</code>, <code>design_statistic(D, stat, by=, w=)</code> and <code>augmented_gram(D, z, w)</code>. A column of another design raises an error. The database evaluates the column inside the scan, so the residuals of a fit, and weights computed from them, are never read.</p><h3 id="attributes">Attributes</h3><p><code>shape</code></p><p><code>sql</code></p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
+            <h2 id="XtX.RemoteColumn">A lazy SQL expression over the rows of a remote design: one value per row (or <code>k</code> values, a matrix column).</h2><h3 id="description">Description</h3><p>Made by <code>D @ b</code> (and <code>D @ B</code> for a p x K matrix: K columns), <code>D.sum(axis=1)</code>, <code>D.mean(axis=1)</code>, <code>quadratic_diagonal</code> and <code>D.column("y")</code>. Arithmetic builds new columns (<code>+ - * / **</code> with numbers and with columns of the same design, unary <code>-</code>), and so do numpy’s <code>exp</code>, <code>log</code> (R’s at zero and below), <code>sqrt</code> and <code>abs</code>; nothing is read until the values are asked for:</p><p>* <code>np.asarray(col)</code> or <code>col.to_numpy()</code>: the values, one query over the rows of the design (a vector for a column, an n x k matrix for k columns); * <code>col.to_frame(keep=["id"])</code>: a data frame, with columns of the data read in the same query. Remote rows have no order: to match the values with other data, keep a key column; * <code>col[:, j]</code>: columns of a matrix column; * <code>col.compute()</code>: the column computed once, in a projection that later expressions refer to by name.</p><p>Numpy arrays do not combine with a remote column (a value per row, and the rows have no order): use a column of the design (<code>D.column("w")</code>). <code>repr(col)</code> shows the SQL, without reading anything.</p><p>Comparisons (<code>&lt; &lt;= > >= == !=</code>, and numpy’s <code>less</code>, <code>equal</code>, ...) build *Boolean* columns, combined with <code>&amp;</code>, <code>|</code> and <code>~</code> (not <code>and</code>, <code>or</code>, <code>not</code>: <code>bool(col)</code> raises), and so do <code>np.isnan</code>, <code>np.isinf</code> and <code>np.isfinite</code>. <code>np.maximum</code>, <code>np.minimum</code> and <code>XtX.where</code> select values. The rule for missing values is NumPy’s on the values <code>to_numpy()</code> reads, where SQL NULL is read as NaN: a comparison with NaN or NULL is False (<code>!=</code>: True), so that a Boolean column is never missing; <code>np.isnan</code> is True for NULL and NaN; <code>np.maximum</code> and <code>np.minimum</code> give NaN where either value is missing. (R’s remote columns follow R instead: a comparison with <code>NA</code> is <code>NA</code>.) A Boolean column reads as booleans and enters arithmetic as 0 and 1 (<code>1 + (x > 0)</code>; <code>(x > 0) + (y > 0)</code> is 2 where both hold, where numpy adds booleans as a logical or), and it can be used as weights.</p><p>A one-column <code>RemoteColumn</code> of a design is also accepted where that design takes weights or a response: <code>D.crossprod(weights=w)</code>, <code>D.T @ y</code>, <code>D.sum(weights=w)</code>, <code>D.mean(weights=w)</code>, <code>design_statistic(D, stat, by=, weights=)</code> and <code>augmented_gram(D, z, weights=)</code>. A column of another design raises an error. The database evaluates the column inside the scan, so the residuals of a fit, and weights computed from them, are never read.</p><h3 id="attributes">Attributes</h3><p><code>shape</code></p><p><code>sql</code></p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
 <span class="calepin-syntax-scope-10">import</span> XtX
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]})
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
@@ -3112,8 +3148,35 @@ con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-s
 D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
 r <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">-</span> D <span class="calepin-syntax-scope-24">@</span> np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>])
 <span class="calepin-syntax-scope-21">isinstance</span>(r<span class="calepin-syntax-scope-26">,</span> XtX.RemoteColumn)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">w <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">/</span> (<span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">abs</span>(r))
-A <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">crossprod</span>(w)
-<span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(A<span class="calepin-syntax-scope-26">,</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d).<span class="calepin-syntax-scope-22">crossprod</span>(<span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">/</span> (<span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">+</span> np.<span class="calepin-syntax-scope-22">abs</span>(d.y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span> <span class="calepin-syntax-scope-24">-</span> d.x)))))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><h2 id="XtX.RemoteColumn.compute">The column computed once, in a projection: later expressions refer to its values by name instead of repeating its SQL (an iterative computation keeps its SQL small this way), and each query that reads them computes them once per row. Nothing is created in the database and no statement is run. Columns computed separately combine with each other and with the other columns of their design.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">compute</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.RemoteColumn.sql">The statement that reads the values (what <code>to_numpy()</code> runs).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">sql</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.RemoteColumn.to_frame">A data frame: the columns <code>keep</code> of the remote data (a key, to match the rows with other data), then the values, named <code>nm</code> (by default <code>.fitted</code> for <code>D @ b</code>, <code>.rowsum</code>, <code>.rowmean</code>, <code>.quad</code>, the column name for <code>D.column("y")</code>, else <code>.value</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_frame</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">keep</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">nm</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h2 id="XtX.RemoteColumn.to_numpy">The values, read in one query over every row of the design (a missing value is NaN): for results that fit in memory. A vector (n) for a column made from a vector, an n x k matrix otherwise. The rows come in no particular order (see <code>to_frame</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_numpy</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
+A <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">crossprod</span>(<span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>w)
+<span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(A<span class="calepin-syntax-scope-26">,</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d).<span class="calepin-syntax-scope-22">crossprod</span>(<span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">/</span> (<span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">+</span> np.<span class="calepin-syntax-scope-22">abs</span>(d.y <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span> <span class="calepin-syntax-scope-24">-</span> d.x)))))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">big <span class="calepin-syntax-scope-27">=</span> (D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">></span> <span class="calepin-syntax-scope-23">2</span>) <span class="calepin-syntax-scope-24">&amp;</span> (r <span class="calepin-syntax-scope-24">&lt;</span> <span class="calepin-syntax-scope-23">1</span>)
+<span class="calepin-syntax-scope-17">int</span>(np.<span class="calepin-syntax-scope-22">sum</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(big)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>2</code></pre></div><h2 id="XtX.RemoteColumn.compute">The column computed once, in a projection: later expressions refer to its values by name instead of repeating its SQL (an iterative computation keeps its SQL small this way), and each query that reads them computes them once per row. Nothing is created in the database and no statement is run. Columns computed separately combine with each other and with the other columns of their design.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">compute</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.RemoteColumn.max">The largest value (<code>np.max(col)</code> calls it), with the rules of <code>min</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">max</span>(
+  <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">dtype</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">out</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
+)</code></pre></div><h2 id="XtX.RemoteColumn.mean">The mean of the values (<code>np.mean(col)</code> calls it): the sum (see <code>sum</code>, the same rules and one query) over the number of values. No row gives NaN, with numpy’s <code>RuntimeWarning</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">mean</span>(
+  <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">dtype</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">out</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
+)</code></pre></div><h2 id="XtX.RemoteColumn.min">The smallest value (<code>np.min(col)</code> calls it), with the axes and the single query of <code>sum</code>: NaN if a value is NULL or NaN (as <code>np.min</code>); no row raises <code>ValueError</code>, as numpy does.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">min</span>(
+  <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">dtype</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">out</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
+)</code></pre></div><h2 id="XtX.RemoteColumn.sql">The statement that reads the values (what <code>to_numpy()</code> runs).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">sql</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.RemoteColumn.sum">The sum of the values (<code>np.sum(col)</code> calls it): <code>axis=None</code>, of all of them (a number); <code>axis=0</code>, of each column (a number for a column made from a vector, k numbers for a matrix column); <code>axis=1</code>, of each row of a matrix column: a lazy column.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">sum</span>(
+  <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">dtype</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">out</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
+)</code></pre></div><h3 id="description-2">Description</h3><p><code>axis</code> None or 0 runs one query over the rows of the design, at each call (nothing is cached). The rules are numpy’s on the values that <code>to_numpy</code> reads (SQL NULL read as NaN): a NULL or NaN makes the sum NaN (<code>np.sum</code>, not <code>np.nansum</code>), as do <code>inf</code> and <code>-inf</code> together; no row gives 0. A Boolean column sums to the number of rows where it holds (an integer). The database adds in its own order: the last bits can differ from numpy’s.</p><h3 id="examples-2">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
+<span class="calepin-syntax-scope-10">import</span> XtX
+con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
+<span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> (</span><span class="calepin-syntax-scope-6">VALUES</span><span class="calepin-syntax-scope-3"> (</span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-3">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-3">, </span><span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-3">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-3">), (</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-3">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-3">, </span><span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-3">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-3">), (</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-3">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-3">, </span><span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-3">)) t(y, x)</span><span class="calepin-syntax-scope-4">"</span>)
+D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
+y, x <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>), D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>)
+<span class="calepin-syntax-scope-17">float</span>(y.<span class="calepin-syntax-scope-22">sum</span>()), <span class="calepin-syntax-scope-17">float</span>(np.<span class="calepin-syntax-scope-22">mean</span>(y)), <span class="calepin-syntax-scope-17">float</span>(y.<span class="calepin-syntax-scope-22">min</span>()), <span class="calepin-syntax-scope-17">float</span>(np.<span class="calepin-syntax-scope-22">max</span>(<span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> y))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(6.0, 2.0, 1.0, 6.0)</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-17">float</span>(x.<span class="calepin-syntax-scope-22">sum</span>())  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> (x is NULL in a row: NaN, as np.sum)</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>nan</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-17">int</span>((y <span class="calepin-syntax-scope-24">></span> <span class="calepin-syntax-scope-23">1</span>).<span class="calepin-syntax-scope-22">sum</span>()), <span class="calepin-syntax-scope-17">float</span>(XtX.<span class="calepin-syntax-scope-22">where</span>(np.<span class="calepin-syntax-scope-22">isnan</span>(x)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> x).<span class="calepin-syntax-scope-22">sum</span>())</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(2, 5.0)</code></pre></div><h2 id="XtX.RemoteColumn.to_frame">A data frame: the columns <code>keep</code> of the remote data (a key, to match the rows with other data), then the values, named <code>nm</code> (by default <code>.fitted</code> for <code>D @ b</code>, <code>.rowsum</code>, <code>.rowmean</code>, <code>.quad</code>, the column name for <code>D.column("y")</code>, else <code>.value</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_frame</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">keep</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">nm</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h2 id="XtX.RemoteColumn.to_numpy">The values, read in one query over every row of the design (a missing value is NaN): for results that fit in memory. A vector (n) for a column made from a vector, an n x k matrix otherwise; of booleans for a Boolean column (a comparison). The rows come in no particular order (see <code>to_frame</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_numpy</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3131,11 +3194,23 @@ A <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-s
                     
                     <li class="level-2"><a href="#XtX.RemoteColumn.compute">The column computed once, in a projection: later expressions refer to its values by name instead of repeating its SQL (an iterative computation keeps its SQL small this way), and each query that reads them computes them once per row. Nothing is created in the database and no statement is run. Columns computed separately combine with each other and with the other columns of their design.</a></li>
                     
+                    <li class="level-2"><a href="#XtX.RemoteColumn.max">The largest value (np.max(col) calls it), with the rules of min.</a></li>
+                    
+                    <li class="level-2"><a href="#XtX.RemoteColumn.mean">The mean of the values (np.mean(col) calls it): the sum (see sum, the same rules and one query) over the number of values. No row gives NaN, with numpy’s RuntimeWarning.</a></li>
+                    
+                    <li class="level-2"><a href="#XtX.RemoteColumn.min">The smallest value (np.min(col) calls it), with the axes and the single query of sum: NaN if a value is NULL or NaN (as np.min); no row raises ValueError, as numpy does.</a></li>
+                    
                     <li class="level-2"><a href="#XtX.RemoteColumn.sql">The statement that reads the values (what to_numpy() runs).</a></li>
+                    
+                    <li class="level-2"><a href="#XtX.RemoteColumn.sum">The sum of the values (np.sum(col) calls it): axis=None, of all of them (a number); axis=0, of each column (a number for a column made from a vector, k numbers for a matrix column); axis=1, of each row of a matrix column: a lazy column.</a></li>
+                    
+                    <li class="level-3"><a href="#description-2">Description</a></li>
+                    
+                    <li class="level-3"><a href="#examples-2">Examples</a></li>
                     
                     <li class="level-2"><a href="#XtX.RemoteColumn.to_frame">A data frame: the columns keep of the remote data (a key, to match the rows with other data), then the values, named nm (by default .fitted for D @ b, .rowsum, .rowmean, .quad, the column name for D.column(&quot;y&quot;), else .value).</a></li>
                     
-                    <li class="level-2"><a href="#XtX.RemoteColumn.to_numpy">The values, read in one query over every row of the design (a missing value is NaN): for results that fit in memory. A vector (n) for a column made from a vector, an n x k matrix otherwise. The rows come in no particular order (see to_frame).</a></li>
+                    <li class="level-2"><a href="#XtX.RemoteColumn.to_numpy">The values, read in one query over every row of the design (a missing value is NaN): for results that fit in memory. A vector (n) for a column made from a vector, an n x k matrix otherwise; of booleans for a Boolean column (a comparison). The rows come in no particular order (see to_frame).</a></li>
                     
                 </ul>
             </nav>
@@ -3294,6 +3369,34 @@ A <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-s
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3304,6 +3407,41 @@ A <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-s
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             

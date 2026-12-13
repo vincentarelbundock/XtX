@@ -15,23 +15,32 @@
 - [M-estimation](https://vincentarelbundock.github.io/XtX/recipes/m_estimation.html): An M-estimator, such as Huber's robust regression, is fitted by iteratively reweighted least squares: each step computes the residuals, turns them into weights, and solves a weighted least squares problem. Every step is a product, a column or a weighted crossproduct of the…
 - [Predictions](https://vincentarelbundock.github.io/XtX/recipes/prediction.html): A prediction starts with new rows coded exactly as the training rows were: the same polynomial, the same factor levels, the same contrasts. These recipes build that design from a fitted model's own encoding, then compute predictions and counterfactual predictions, without forming…
 - [Standard errors](https://vincentarelbundock.github.io/XtX/recipes/standard_errors.html): Standard errors need more than the coefficients: the diagonal of $X V X^top$ for predictions and leverage, and, for robust standard errors (heteroskedasticity-consistent and clustered), products of the design scaled by the residuals and sums of its rows within clusters. XtX…
-- [Design](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Design.html): def column(self, expr: str)
+- [Design](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Design.html): def add(self, other: Any)
+- [DesignColumns](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignColumns.html): def crossprod( self, other: Any = None,
+- [DesignCombination](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignCombination.html): def crossprod( self, other: Any = None,
 - [DesignQR](https://vincentarelbundock.github.io/XtX/reference/python/XtX.DesignQR.html): def coef(self, y: Any)
 - [Groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Groups.html): def matmul(self, values: Any)
 - [RemoteColumn](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteColumn.html): def compute(self)
 - [RemoteDesign](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html): def column(self, column: str)
+- [RemoteGroups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html)
+- [RemoteScaled](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html): def column(self, column: str)
+- [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/python/XtX.augmented_gram.html): def augmentedgram( x: Design, z: Any,
+- [bilinear_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.bilinear_diagonal.html): def bilineardiagonal(x: Any, V: Any, y: Any)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html): def designfinite(x: Design)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html): def designgroups(D: Any, key: Any, levels: pd.DataFrame | None = None)
 - [design_matrix](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_matrix.html): def designmatrix( formula: Any, data: Any = None,
-- [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/python/XtX.augmented_gram.html): def designmoments( x: Design, z: Any, w: Any = None, centered: bool = True
-- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html): def designstatistic( x: Design, stat: str = "sum", by: Any = None, w: Any = None
+- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html): def designstatistic( x: Design, stat: str = "sum", by: Any = None,
+- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_diagonal.html): def gramdiagonal(x: Any, , weights: Any = None)
 - [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html): def qr(D: Any, tol: float = 1e-7)
 - [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html): def quadraticdiagonal(x: Any, V: Any)
 - [threads](https://vincentarelbundock.github.io/XtX/reference/python/XtX.threads.html): def threads(n: float | None = None)
+- [where](https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html): def where(condition: Any, x: Any, y: Any)
+- [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/r/augmented_gram.html): augmentedgram(x, z, w = NULL, n = NULL, centered = TRUE)
+- [bilinear_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/bilinear_diagonal.html): bilineardiagonal(x, V, y)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html): designfinite(x)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html): designgroups(x, key, levels = NULL)
 - [design_matrix](https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html): designmatrix( object, data = environment(object), contrasts.arg = NULL, xlev = NULL, na.action = stats::na.pass, ..., newdata = NULL, output = c("design", "plan", "matrix"), fallback = FALSE
 - [Base R methods](https://vincentarelbundock.github.io/XtX/reference/r/design_methods.html): Ops(e1, e2)
-- [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/r/augmented_gram.html): designmoments(x, z, w = NULL, n = NULL, centered = TRUE)
 - [design_statistic](https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html): designstatistic(x, stat = "sum", by = NULL, w = NULL)
+- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html): gramdiagonal(x, w = NULL)
 - [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html): quadraticdiagonal(x, V)

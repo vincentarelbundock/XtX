@@ -2986,6 +2986,14 @@ html:not([data-theme]) {
 <ul>
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3002,11 +3010,11 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
     
     
@@ -3035,6 +3043,14 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignCombination.html" aria-label="DesignCombination">DesignCombination</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
 
     
@@ -3051,6 +3067,22 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.RemoteGroups.html" aria-label="RemoteGroups">RemoteGroups</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.RemoteScaled.html" aria-label="RemoteScaled">RemoteScaled</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3063,11 +3095,11 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
 
     
     
@@ -3080,6 +3112,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.threads.html" aria-label="threads">threads</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.where.html" aria-label="where">where</a></li>
 
     
 </ul>
@@ -3174,7 +3210,7 @@ out <span class="calepin-syntax-scope-27">=</span> rng.<span class="calepin-synt
 d.loc[out, <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-27">+=</span> <span class="calepin-syntax-scope-23">20</span>                         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> 50 gross outliers</span>
 
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
-con.<span class="calepin-syntax-scope-22">register</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d_df</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;_duckdb.DuckDBPyConnection object at 0x7b3b4414ce40></code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> d_df</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;_duckdb.DuckDBPyConnection object at 0x7b3b4414ce40></code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">
+con.<span class="calepin-syntax-scope-22">register</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d_df</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;_duckdb.DuckDBPyConnection object at 0x71d9630e1040></code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> d_df</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;_duckdb.DuckDBPyConnection object at 0x71d9630e1040></code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">
 D_mem <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
 D_db <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div></wa-tab-panel></wa-tab-group><h2 id="huber-regression">Huber regression</h2><p>The loop starts from least squares. Each step scales the residuals by their median absolute deviation, gives the rows with large residuals the Huber weights <code>pmin(1, k * s / abs(e))</code>, and solves the weighted normal equations, until the coefficients stop changing. In R, <code>with(D, ..., compute = TRUE)</code> stores the residuals in a temporary table, since they are used several times (in memory it returns the vector). The median of the residuals is computed in R or NumPy, from their values (<code>np.asarray(e)</code> reads the residuals of a remote column).</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-3" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-3" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">huber</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">k</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">345</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">tol</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1e-8</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">maxit</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">50</span>) {
     y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y)
@@ -3207,7 +3243,7 @@ $iterations
         e <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">-</span> D <span class="calepin-syntax-scope-24">@</span> b
         c <span class="calepin-syntax-scope-27">=</span> k <span class="calepin-syntax-scope-24">*</span> np.<span class="calepin-syntax-scope-22">median</span>(np.<span class="calepin-syntax-scope-22">abs</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(e))) <span class="calepin-syntax-scope-24">/</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">6745</span>  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> k times the MAD scale</span>
         w <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> c <span class="calepin-syntax-scope-24">/</span> (c <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">abs</span>(e) <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">abs</span>(c <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-21">abs</span>(e)))         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> Huber weights min(1, c / |e|)</span>
-        b1 <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">solve</span>(D.<span class="calepin-syntax-scope-22">crossprod</span>(w)<span class="calepin-syntax-scope-26">,</span> D.T <span class="calepin-syntax-scope-24">@</span> (w <span class="calepin-syntax-scope-24">*</span> y))
+        b1 <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">solve</span>(D.<span class="calepin-syntax-scope-22">crossprod</span>(<span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>w)<span class="calepin-syntax-scope-26">,</span> D.T <span class="calepin-syntax-scope-24">@</span> (w <span class="calepin-syntax-scope-24">*</span> y))
         <span class="calepin-syntax-scope-10">if</span> np.<span class="calepin-syntax-scope-22">max</span>(np.<span class="calepin-syntax-scope-22">abs</span>(b1 <span class="calepin-syntax-scope-24">-</span> b)) <span class="calepin-syntax-scope-24">&lt;</span> tol:
             <span class="calepin-syntax-scope-10">break</span>
         b <span class="calepin-syntax-scope-27">=</span> b1
@@ -3215,12 +3251,10 @@ $iterations
 
 h_mem <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">huber</span>(D_mem)
 h_db <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">huber</span>(D_db)
-h_db</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>{'coef': array([1.00318845, 1.0012307 , 1.00200136, 0.02963678]), 'scale': 1.0206268625528354, 'iterations': 10}</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">np.<span class="calepin-syntax-scope-22">allclose</span>(h_mem[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">coef</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> h_db[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">coef</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rtol</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1e-10</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>In R, the same estimator in <code>MASS::rlm()</code>, with the same tuning constant and scale, gives the same coefficients:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">r <span class="calepin-syntax-scope-27">&lt;-</span> MASS::<span class="calepin-syntax-scope-22">rlm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">k</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">345</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">scale.est</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">MAD</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">acc</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1e-10</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">maxit</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">100</span>)
-<span class="calepin-syntax-scope-21">all.equal</span>(h_db<span class="calepin-syntax-scope-6">$</span>coef<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(r))
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>Least squares is pulled by the outliers; the Huber fit stays near the fit on the data without them:</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-5" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-5" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">rbind</span>(<span class="calepin-syntax-scope-28">least_squares</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d))<span class="calepin-syntax-scope-26">,</span>
+h_db</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>{'coef': array([1.00318845, 1.0012307 , 1.00200136, 0.02963678]), 'scale': 1.020626862552835, 'iterations': 10}</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">np.<span class="calepin-syntax-scope-22">allclose</span>(h_mem[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">coef</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> h_db[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">coef</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rtol</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1e-10</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>In R, the same estimator in <code>MASS::rlm()</code>, with the same tuning constant and scale, gives the same coefficients:</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">r <span class="calepin-syntax-scope-27">&lt;-</span> MASS::<span class="calepin-syntax-scope-22">rlm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">k</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">345</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">scale.est</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">MAD</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">acc</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1e-10</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">maxit</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">100</span>)
+<span class="calepin-syntax-scope-21">all.equal</span>(h_db<span class="calepin-syntax-scope-6">$</span>coef<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">coef</span>(r))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><p>Least squares is pulled by the outliers; the Huber fit stays near the fit on the data without them:</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-5" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-5" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">rbind</span>(<span class="calepin-syntax-scope-28">least_squares</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d))<span class="calepin-syntax-scope-26">,</span>
       <span class="calepin-syntax-scope-28">huber</span> <span class="calepin-syntax-scope-27">=</span> h_db<span class="calepin-syntax-scope-6">$</span>coef<span class="calepin-syntax-scope-26">,</span>
-      <span class="calepin-syntax-scope-28">without_outliers</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-24">-</span>out<span class="calepin-syntax-scope-26">,</span> ])))
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                 (Intercept)        x        fb          fc
+      <span class="calepin-syntax-scope-28">without_outliers</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">coef</span>(<span class="calepin-syntax-scope-21">lm</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-24">-</span>out<span class="calepin-syntax-scope-26">,</span> ])))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                 (Intercept)        x        fb          fc
 least_squares      1.2235927 1.016458 0.9290464 -0.06362567
 huber              0.9996942 1.005973 1.0176978 -0.02820032
 without_outliers   0.9870044 1.007228 1.0102729 -0.02626318</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-6" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-6"><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">coefs</span>(<span class="calepin-syntax-scope-28">data</span>):
@@ -3229,8 +3263,7 @@ without_outliers   0.9870044 1.007228 1.0102729 -0.02626318</code></pre></div></
 
 pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">least_squares</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-22">coefs</span>(d)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">huber</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> h_db[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">coef</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span>
               <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">without_outliers</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-22">coefs</span>(d.<span class="calepin-syntax-scope-22">drop</span>(<span class="calepin-syntax-scope-28">index</span><span class="calepin-syntax-scope-27">=</span>out))}<span class="calepin-syntax-scope-26">,</span>
-             <span class="calepin-syntax-scope-28">index</span><span class="calepin-syntax-scope-27">=</span>D_mem.columns).T
-</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                  Intercept         x    f[T.b]    f[T.c]
+             <span class="calepin-syntax-scope-28">index</span><span class="calepin-syntax-scope-27">=</span>D_mem.columns).T</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                  Intercept         x    f[T.b]    f[T.c]
 least_squares      1.216008  0.975964  1.022354 -0.079986
 huber              1.003188  1.001231  1.002001  0.029637
 without_outliers   0.992407  1.005309  0.985198  0.024610</code></pre></div></wa-tab-panel></wa-tab-group>
@@ -3321,6 +3354,69 @@ without_outliers   0.992407  1.005309  0.985198  0.024610</code></pre></div></wa
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             
