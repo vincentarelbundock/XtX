@@ -279,7 +279,7 @@ crossprod.xtx_sub <- function(x, y = NULL, ...) {
         if (!is.null(Y) && nrow(Y) != nrow(X))
             stop("The design matrices must have the same number of rows.", call. = FALSE)
         if (xtx_sel_pays(X, if (same) NULL else Y, length(cx %||% seq_len(ncol(X))),
-                         length(cy %||% seq_len(ncol(Y %||% X))))) {
+                         length(cy %||% seq_len(ncol(Y %||% X))), symmetric = same && identical(cx, cy))) {
             out <- xtx_gram_sel(X, if (same) NULL else Y, cx, cy)
             dimnames(out) <- list(colnames(x), colnames(if (is.null(y)) x else y))
             return(out)

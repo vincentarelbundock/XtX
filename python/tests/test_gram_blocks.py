@@ -337,3 +337,20 @@ def test_memory_planning():
     assert _core.GROUP_MAX == 1e8
     D = XtX.design_matrix(np.ones((5, 2)))
     assert [len(x) for _, _, x in _ops.dense_chunks(D, chunk=2)] == [2, 2, 1]
+
+
+def test_direct_numeric_selection():
+    rng = np.random.default_rng(137)
+    data = pd.DataFrame(rng.normal(size=(131, 80)), columns=[f"x{i}" for i in range(80)])
+    d = XtX.design_matrix("1+" + "+".join(data.columns), data)
+    x = np.asarray(d)
+    w = rng.normal(size=len(data))
+    g = np.arange(len(data)) % 3
+    for cols in ([80, 0, 2], [2, 0, 2]):
+        b, z = d[:, cols], x[:, cols]
+        v = rng.normal(size=(3, 3))
+        near(XtX.quadratic_diagonal(b, v), ((z @ v) * z).sum(1))
+        near(b.crossprod(), z.T @ z)
+        near(b.crossprod(weights=w), z.T @ (z * w[:, None]))
+        near(b.crossprod(by=g, weights=w, groups=[2, 0]),
+             np.stack([z[g == i].T @ (z[g == i] * w[g == i, None]) for i in (2, 0)]))

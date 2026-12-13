@@ -948,7 +948,7 @@ xtx_gram_block <- function(x, y, w) {
     px <- seq_len(ncol(X))
     py <- seq_len(ncol(Y %||% X))
     block <- !is.null(cx) || !is.null(cy)
-    out <- if (block && xtx_sel_pays(X, Y, length(cx %||% px), length(cy %||% py), w)) {
+    out <- if (block && xtx_sel_pays(X, Y, length(cx %||% px), length(cy %||% py), w, symmetric = identical(cx, cy))) {
         xtx_gram_sel(X, Y, cx, cy, weights = w)
     } else {
         xtx_gram(X, Y, w)[cx %||% px, cy %||% py, drop = FALSE]
@@ -1232,7 +1232,10 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
     }
     if (!is.null(w)) w <- rep_len(as.double(w), n)
     rows <- NULL
-    if (is.null(B)) {
+    ## The direct path reads only the selection. Avoid scanning the whole
+    ## parent for duplicates unless explicitly requested.
+    direct <- sym && !is.null(cx) && xtx_direct_numeric(x) && !isTRUE(getOption("xtx.dedup"))
+    if (is.null(B) && !direct) {
         cost <- xtx_row_cost(A)
         g <- xtx_dedup_groups(A, codes, cost = cost * cost * na * nb / max(1, ncol(x))^2 + cost)
         if (!is.null(g)) {
@@ -1258,9 +1261,14 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
                           w, rows, codes, as.integer(G), design_threads())))
 }
 
+xtx_direct_numeric <- function(x) {
+    !xtx_is_comb(x) && kernel_ok(x) && !any(x$setup$nlevs > 0L) &&
+        all(colSums(x$setup$factors != 0L) <= 1L)
+}
+
 ## The core requests the row cost only for narrow blocks of large
 ## products. Evaluating it eagerly would sample rows on the common path.
-xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
+xtx_sel_pays <- function(x, y, na, nb, weights = NULL, symmetric = FALSE) {
     xw <- xtx_gram_weights(x, y, weights)
     full_fast <- if (is.null(xw$y)) xtx_struct_ok(xw$x)
                  else !xtx_is_comb(xw$x) && !xtx_is_comb(xw$y) && xtx_struct_ok(xw$x) && xtx_struct_ok(xw$y) &&
@@ -1269,7 +1277,7 @@ xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
     pp <- as.double(ncol(x)) * ncol(if (is.null(y)) x else y)
     plan <- .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), -1)
     if (!is.na(plan)) return(plan)
-    a <- xtx_row_cost(as_jac(xw$x))
+    a <- if (symmetric && is.null(xw$y) && xtx_direct_numeric(xw$x)) na else xtx_row_cost(as_jac(xw$x))
     if (!is.null(xw$y)) a <- a + xtx_row_cost(as_jac(xw$y))
     .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), a)
 }

@@ -271,3 +271,21 @@ expect_identical(.Call(XtX:::C_xtx_repair_rows, 3L), 87381L)
 expect_identical(.Call(XtX:::C_xtx_repair_rows, 2^21), 1L)
 expect_identical(.Call(XtX:::C_xtx_group_values, 2^20, 2^20, 2^20), 2^60)
 expect_identical(XtX:::the$group_max, 1e8)
+
+local({
+    set.seed(137)
+    D <- design_matrix(~ ., as.data.frame(matrix(rnorm(131 * 80), 131)))
+    X <- as.matrix(D)
+    w <- rnorm(131)
+    g <- seq_len(131) %% 3
+    for (cols in list(c(81, 1, 3), c(3, 1, 3))) {
+        B <- D[, cols]
+        Z <- X[, cols]
+        V <- matrix(rnorm(9), 3)
+        near(quadratic_diagonal(B, V), rowSums((Z %*% V) * Z))
+        near(crossprod(B), crossprod(Z))
+        near(crossprod(B, weights = w), crossprod(Z, Z * w))
+        ref <- lapply(c(2, 0), function(i) crossprod(Z[g == i, ], Z[g == i, ] * w[g == i]))
+        near(crossprod(B, by = g, weights = w, groups = c(3L, 1L)), simplify2array(ref))
+    }
+})

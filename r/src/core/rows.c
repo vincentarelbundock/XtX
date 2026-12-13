@@ -1243,13 +1243,38 @@ static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
     }
 }
 
-/* For a wide dense selection, compute V' X' in panels. Keep factors
+/* Resolve selected numeric columns once. A NULL source denotes an intercept. */
+static const double **numeric_sources(const xtx_jrows *J, const colsel *C, int k)
+{
+    if (J->nd != 1 || J->s[0] || !k) return NULL;
+    const xtx_rows *K = J->d[0];
+    for (int t = 0; t < K->nterm; t++) {
+        const rterm *T = K->term + t;
+        if (!T->ncomp && T->count == 1) continue;
+        if (T->ncomp != 1 || T->comp[0].isfac || T->count != T->comp[0].nc) return NULL;
+    }
+    const double **src = xtx_alloc(k, sizeof(*src));
+    for (int t = 0; t < K->nterm; t++) {
+        const rterm *T = K->term + t;
+        for (int h = 0; h < T->count; h++) {
+            int col = T->off + h;
+            for (int j = C->start[col]; j < C->start[col + 1]; j++)
+                src[C->pos[j]] = T->ncomp ? T->comp[0].num + (xtx_len) h * K->n : NULL;
+        }
+    }
+    return src;
+}
+
+/* For a direct or wide dense selection, compute V' X' in panels. Keep factors
    on the sparse path. If any selected value is unsafe, the caller
    recomputes in row order, including any panels already written. */
 static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
                           const double *V, const double *outer, double *out)
 {
-    if (k < 32 || J->n < 2) return 0;
+    if (J->n < 2) return 0;
+    const double **src = outer ? NULL : numeric_sources(J, C, k);
+    int direct = src != NULL;
+    if (k < 32 && !direct) return 0;
     for (int d = 0; d < J->nd; d++) {
         const xtx_rows *K = J->d[d];
         for (int t = 0; t < K->nterm; t++)
@@ -1257,25 +1282,6 @@ static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
                 if (K->term[t].comp[h].isfac) return 0;
     }
     if (!xtx_core_safe_product(V, (xtx_len) k * k)) return 0;
-    /* Plain numeric terms already store contiguous columns. Gather those
-       directly, avoiding a scan of every parent term for each row. */
-    const xtx_rows *K = J->d[0];
-    int direct = J->nd == 1 && !J->s[0] && !outer;
-    for (int t = 0; direct && t < K->nterm; t++)
-        direct = K->term[t].ncomp == 1 &&
-                 K->term[t].count == K->term[t].comp[0].nc;
-    const double **src = NULL;
-    if (direct) {
-        src = (const double **) xtx_alloc(k, sizeof(*src));
-        for (int t = 0; t < K->nterm; t++) {
-            const rterm *term = K->term + t;
-            for (int h = 0; h < term->count; h++) {
-                int col = term->off + h;
-                for (int j = C->start[col]; j < C->start[col + 1]; j++)
-                    src[C->pos[j]] = term->comp[0].num + (xtx_len) h * K->n;
-            }
-        }
-    }
     scratch *s = direct ? NULL : alloc_scratch(1, J->p, J->nd);
     int block = J->n < DENSE_BLOCK ? (int) J->n : DENSE_BLOCK;
     int limit = xtx_block_rows(k, XTX_BLAS_PANEL);
@@ -1287,7 +1293,7 @@ static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
         if (direct) {
             for (int j = 0; j < k; j++)
                 for (int r = 0; r < nb; r++)
-                    X[(xtx_len) r * k + j] = src[j][i + r];
+                    X[(xtx_len) r * k + j] = src[j] ? src[j][i + r] : 1.;
         } else {
             for (int r = 0; r < nb; r++)
                 selected_row(J, C, i + r, outer, s, X + (xtx_len) r * k);
@@ -1367,6 +1373,7 @@ typedef struct {
     const int *rows, *grp;
     const double *w;
     int G;
+    const double **src;
 } selgram;
 
 /* Rows r0 .. r1 - 1 of the blocks, added to o (na x nb per group; the
@@ -1390,10 +1397,18 @@ static void selgram_rows(const selgram *P, xtx_len r0, xtx_len r1, scratch *SA, 
 	double wi = P->w ? P->w[r] : 1.0;
 	int badw = !isfinite(wi);
 	double *og = o + blk * g;
-	int m = jac_entries(P->A, i, badw, SA);
-	int ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+	int m = 0, ka = na;
+	if (P->src) {
+	    for (int j = 0; j < na; j++) {
+		pa[j] = j;
+		va[j] = P->src[j] ? P->src[j][i] : 1.;
+	    }
+	} else {
+	    m = jac_entries(P->A, i, badw, SA);
+	    ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
+	}
 	if (P->sym) {
-	    if (!badw && any_nonfinite(va, ka)) {
+	    if (!P->src && !badw && any_nonfinite(va, ka)) {
 		m = jac_entries(P->A, i, 1, SA);
 		ka = select_entries(P->CA, SA->cols, SA->vals, m, pa, va);
 	    }
@@ -1512,7 +1527,8 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
     colsel CB = sym ? CA : make_colsel(B->p, cb, nb);
     xtx_len len = (xtx_len) na * nb * G;
     xtx_zero(o, len);
-    selgram P = {A, same ? NULL : B, &CA, &CB, na, nb, sym, same && !sym, rows, grp, w, G};
+    selgram P = {A, same ? NULL : B, &CA, &CB, na, nb, sym, same && !sym, rows, grp, w, G,
+                 sym && ca ? numeric_sources(A, &CA, na) : NULL};
     int T = 1;
     if (nthreads_req > 1 && n >= 2 * XTX_RED_MIN_ROWS) {
 	scratch *S0 = alloc_scratch(1, A->p, A->nd);
