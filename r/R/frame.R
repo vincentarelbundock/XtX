@@ -365,8 +365,21 @@ xtx_unused_levels <- function(x) {
 xtx_frame_c_call <- quote(.External2(C_modelframe, formula, rownames, variables, varnames,
                                     extras, extranames, subset, na.action))
 
+## `e` without srcref attributes at any depth: installed with keep.source
+## (R_KEEP_PKG_SOURCE=yes), the braces of a quoted constant carry them, and
+## identical() to the code of stats then fails.
+xtx_unsrcref <- function(e) {
+    if (!is.call(e)) return(e)
+    attributes(e) <- NULL
+    for (i in seq_along(e)) {
+        ei <- e[[i]]
+        if (!missing(ei) && !is.null(ei)) e[[i]] <- xtx_unsrcref(ei)
+    }
+    e
+}
+
 ## model.frame.default(): the whole statement that applies `xlev`.
-xtx_frame_xlev_stmt <- quote(
+xtx_frame_xlev_stmt <- xtx_unsrcref(quote(
     if (length(xlev)) {
         for (nm in names(xlev)) if (!is.null(xl <- xlev[[nm]])) {
             xi <- data[[nm]]
@@ -398,7 +411,7 @@ xtx_frame_xlev_stmt <- quote(
                             domain = NA, call. = FALSE)
             }
         }
-    })
+    }))
 
 ## na.omit.data.frame(); na.exclude.data.frame() is the same with the class
 ## "exclude".
