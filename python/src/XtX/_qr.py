@@ -486,14 +486,38 @@ class DesignQR:
         out[self._keep()] = b
         return out
 
-    def _y(self, y: Any, what: str = "y") -> tuple[np.ndarray, bool]:
-        Y, vec = _as_float_matrix(y, self.design.n, what)
-        if not np.all(np.isfinite(Y)):
-            raise ValueError(f"`{what}` must be finite.")
-        return Y, vec
+    def _y(self, y: Any, rows: int | None = None):
+        Y, vec = _as_float_matrix(y, self.design.n if rows is None else rows, "y")
+        if _core.in_range(Y.T, 1e-120, 1e120):
+            return Y, vec, None
+        if not _core.all_finite(Y.T):
+            raise ValueError("`y` must be finite.")
+        # X'Y can overflow or underflow even when X'X and the answer fit.
+        # Split each response into disjoint bands before scaling by powers
+        # of two, so a large observation never erases a tiny one. Each
+        # operation is linear in Y. The scaled entries lie within [1e-120, 1e120] in magnitude.
+        parts, bands = [], []
+        for j, col in enumerate(Y.T):
+            mag = np.abs(col)
+            exp = np.where(mag > 1e120, 720, np.where((mag < 1e-120) & (mag > 0), -720, 0))
+            for e in np.unique(exp):
+                if e == 0 and np.any(exp) and not np.any((exp == 0) & (mag > 0)):
+                    continue
+                parts.append(np.ldexp(np.where(exp == e, col, 0.), -e))
+                bands.append((j, e))
+        return np.stack(parts).T, vec, bands
 
     @staticmethod
-    def _out(a: np.ndarray, vec: bool) -> np.ndarray:
+    def _out(a: np.ndarray, vec: bool, bands, col_exp=None) -> np.ndarray:
+        # Combine design and response exponents before ldexp: undoing one
+        # first could overflow even when the coefficient is representable.
+        if bands is not None:
+            out = np.zeros((len(a), bands[-1][0] + 1))
+            for col, (j, e) in zip(a.T, bands):
+                out[:, j] += np.ldexp(col, e if col_exp is None else e - col_exp)
+            a = out
+        elif col_exp is not None:
+            a = np.ldexp(a, -col_exp[:, None])
         return a[:, 0] if vec else a
 
     def _coef(self, Y: np.ndarray, steps: int = 3) -> np.ndarray:
@@ -545,35 +569,31 @@ class DesignQR:
     def coef(self, y: Any) -> np.ndarray:
         """Least squares coefficients of ``y``; NaN for the columns not kept
         (R: ``qr.coef()``, NA)."""
-        Y, vec = self._y(y)
+        Y, vec, bands = self._y(y)
         b = self._full(self._coef(Y), np.nan)
-        if self._e is not None:
-            b = np.ldexp(b, -self._e[:, None])
-        return self._out(b, vec)
+        return self._out(b, vec, bands, self._e)
 
     def fitted(self, y: Any) -> np.ndarray:
         """The fitted values (the projection of ``y`` on the kept columns)."""
-        Y, vec = self._y(y)
-        return self._out(self._fitted(Y), vec)
+        Y, vec, bands = self._y(y)
+        return self._out(self._fitted(Y), vec, bands)
 
     def resid(self, y: Any) -> np.ndarray:
         """The residuals ``y - fitted(y)``."""
-        Y, vec = self._y(y)
-        return self._out(Y - self._fitted(Y), vec)
+        Y, vec, bands = self._y(y)
+        return self._out(Y - self._fitted(Y), vec, bands)
 
     def qty(self, y: Any) -> np.ndarray:
         """The first ``rank`` entries of Q'y."""
-        Y, vec = self._y(y)
+        Y, vec, bands = self._y(y)
         keep = self._keep()
         out = _bs(self._R11(), (self._x.T @ Y)[keep], True)
-        return self._out(out, vec)
+        return self._out(out, vec, bands)
 
     def qy(self, y: Any) -> np.ndarray:
         """Q y for ``y`` with ``rank`` rows (n values: Q is n x rank)."""
-        Z, vec = _as_float_matrix(y, self.rank, "y")
-        if not np.all(np.isfinite(Z)):
-            raise ValueError("`y` must be finite.")
-        return self._out(self._x @ self._full(_bs(self._R11(), Z)), vec)
+        Z, vec, bands = self._y(y, self.rank)
+        return self._out(self._x @ self._full(_bs(self._R11(), Z)), vec, bands)
 
     def Q(self) -> np.ndarray:
         """The n x rank matrix Q (R's ``qr.Q()``; not the complete Q)."""

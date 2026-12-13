@@ -864,9 +864,15 @@ print.xtx_qr <- function(x, ...) {
     invisible(x)
 }
 
-## y as a finite double matrix with `rows` rows; remembers whether it was a
-## vector.
-xtx_qr_y <- function(y, rows, what = "y") {
+## Base R's dense fallback uses Householder QR directly and does not
+## form X'Y. Keep its original response scale for the triangular solve.
+xtx_qr_response <- function(qr, y) {
+    if (!is.null(qr$dense)) return(xtx_qr_y(y, nrow(qr$design), scale = FALSE))
+    xtx_p_y(qr$design, y)
+}
+
+## Response as a finite double matrix, retaining the original shape.
+xtx_qr_y <- function(y, rows, what = "y", scale = TRUE) {
     vec <- !is.matrix(y)
     Y <- if (vec) matrix(y, ncol = 1L) else y
     if (!is.numeric(Y) && !is.logical(Y))
@@ -874,10 +880,32 @@ xtx_qr_y <- function(y, rows, what = "y") {
     if (nrow(Y) != rows)
         stop(sprintf("`%s` must have %d rows.", what, rows), call. = FALSE)
     ## (in C, without the logical vector of is.finite())
-    if (!xtx_all_finite(Y))
-        stop(sprintf("`%s` must be finite.", what), call. = FALSE)
     storage.mode(Y) <- "double"
-    list(Y = unname(Y), vec = vec,
+    split <- scale && !xtx_in_range(Y, 1e-120, 1e120)
+    if ((!scale || split) && !xtx_all_finite(Y))
+        stop(sprintf("`%s` must be finite.", what), call. = FALSE)
+    ## X'Y can overflow or underflow with finite X'X and solution.
+    ## Split each response into disjoint bands before scaling by powers
+    ## of two, so a large observation never erases a tiny one. All these
+    ## operations are linear in Y. Restore the scale in xtx_qr_out().
+    bands <- NULL
+    if (split) {
+        e <- matrix(0, nrow(Y), ncol(Y))
+        e[abs(Y) > 1e120] <- 720
+        e[abs(Y) < 1e-120 & Y != 0] <- -720
+        bands <- which(rbind(colSums(e < 0) > 0,
+                             colSums(e == 0 & Y != 0) > 0 | colSums(Y != 0) == 0,
+                             colSums(e > 0) > 0), arr.ind = TRUE)
+        bands <- list(col = bands[, 2L], exponent = (bands[, 1L] - 2) * 720)
+        parts <- matrix(0, nrow(Y), length(bands$col))
+        for (j in seq_along(bands$col)) {
+            i <- bands$col[j]
+            use <- e[, i] == bands$exponent[j]
+            parts[use, j] <- Y[use, i] / 2^bands$exponent[j]
+        }
+        Y <- parts
+    }
+    list(Y = unname(Y), vec = vec, bands = bands,
          rows = if (vec) names(y) else rownames(y),
          cols = if (vec) NULL else colnames(y))
 }
@@ -994,6 +1022,15 @@ xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = 3L) {
 ## The result as a vector or a matrix like `y`, with row names `rows` and
 ## (for a matrix) the column names of `y`.
 xtx_qr_out <- function(out, yy, rows = yy$rows) {
+    if (!is.null(yy$bands)) {
+        bands <- yy$bands
+        ans <- matrix(0, nrow(out), max(bands$col))
+        for (j in seq_along(bands$col)) {
+            i <- bands$col[j]
+            ans[, i] <- ans[, i] + out[, j] * 2^bands$exponent[j]
+        }
+        out <- ans
+    }
     if (yy$vec) {
         out <- out[, 1L]
         names(out) <- rows
@@ -1038,7 +1075,7 @@ NULL
 #' @rdname design_methods
 #' @exportMethod qr.coef
 setMethod("qr.coef", "xtx_qr", function(qr, y) {
-    yy <- xtx_p_y(qr$design, y)
+    yy <- xtx_qr_response(qr, y)
     b <- xtx_qr_coef(qr, yy$Y)
     out <- xtx_qr_full(qr, b, fill = NA_real_)
     out <- xtx_qr_out(out, yy, colnames(qr$design))
@@ -1052,14 +1089,14 @@ setMethod("qr.coef", "xtx_qr", function(qr, y) {
 setMethod("qr.fitted", "xtx_qr", function(qr, y, k = qr$rank) {
     if (!identical(as.integer(k), as.integer(qr$rank)))
         stop("Only `k = qr$rank` is supported for design matrices.", call. = FALSE)
-    yy <- xtx_p_y(qr$design, y)
+    yy <- xtx_qr_response(qr, y)
     xtx_qr_result(qr, xtx_qr_fitted(qr, yy$Y), ".fitted", yy)
 })
 
 #' @rdname design_methods
 #' @exportMethod qr.resid
 setMethod("qr.resid", "xtx_qr", function(qr, y) {
-    yy <- xtx_p_y(qr$design, y)
+    yy <- xtx_qr_response(qr, y)
     xtx_qr_result(qr, yy$Y - xtx_qr_fitted(qr, yy$Y), ".resid", yy)
 })
 
@@ -1068,7 +1105,7 @@ setMethod("qr.resid", "xtx_qr", function(qr, y) {
 setMethod("qr.qty", "xtx_qr", function(qr, y) {
     k <- qr$rank
     keep <- qr$pivot[seq_len(k)]
-    yy <- xtx_p_y(qr$design, y)
+    yy <- xtx_qr_response(qr, y)
     if (!is.null(qr$dense))
         return(xtx_qr_out(base::qr.qty(qr$dense, yy$Y)[seq_len(k), , drop = FALSE], yy,
                         yy$rows[seq_len(k)]))
@@ -1081,7 +1118,7 @@ setMethod("qr.qty", "xtx_qr", function(qr, y) {
 #' @exportMethod qr.qy
 setMethod("qr.qy", "xtx_qr", function(qr, y) {
     k <- qr$rank
-    yy <- xtx_qr_y(y, k)
+    yy <- xtx_qr_y(y, k, scale = is.null(qr$dense) && !inherits(qr$design, "xtx_remote"))
     if (!is.null(qr$dense)) {
         Z <- matrix(0, nrow(qr$design), ncol(yy$Y))
         Z[seq_len(k), ] <- yy$Y
