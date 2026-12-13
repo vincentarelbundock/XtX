@@ -1,4 +1,4 @@
-"""Sources of remote designs beyond a table or a query (Parquet paths), and design_moments() on remote designs.
+"""Sources of remote designs beyond a table or a query (Parquet paths), and augmented_gram() on remote designs.
 
 Kata e711.
 """
@@ -56,7 +56,7 @@ def parquet_design(formula: Any, paths: Any, *, table: str | None = None, sql: s
 
 
 def remote_moments(D: Any, z: Any, w: Any = None, centered: bool = True) -> dict[str, Any]:
-    """design_moments() of a remote design: R's remote path, from the database.
+    """augmented_gram() of a remote design: R's remote path, from the database.
 
     ``z`` and ``w`` are a column or a SQL expression of the table, or a column of the design.  Returns
     ``xtx``, ``xty`` (a vector), ``yty``, ``n`` (the rows used), ``sumw`` (the

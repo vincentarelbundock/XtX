@@ -108,7 +108,7 @@ def test_moments_and_statistics(design):
     z = rng.normal(size=D.n)
     w = rng.uniform(0.5, 2, D.n)
     with np.errstate(all="ignore"):
-        m = XtX.design_moments(D, z, weights=w)
+        m = XtX.augmented_gram(D, z, weights=w)
         same(m["xtx"], X.T @ (X * w[:, None]))
         same(m["xty"], X.T @ (w * z))
         assert np.isclose(m["yty"], np.sum(w * z * z))
@@ -167,7 +167,7 @@ def test_extreme_weight_symmetry(dense, weight):
     base = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0 + x + y", data)
     D = base * 1e150
     expected = np.sign(weight) * np.array([[0., 1e-200], [1e-200, 1.]])
-    for gram in (D.crossprod(weights=[weight]), XtX.design_moments(D, [1.], weights=[weight])["xtx"]):
+    for gram in (D.crossprod(weights=[weight]), XtX.augmented_gram(D, [1.], weights=[weight])["xtx"]):
         np.testing.assert_allclose(gram, expected, atol=0)
         np.testing.assert_array_equal(gram, gram.T)
 
@@ -191,5 +191,5 @@ def test_weighted_exponent_range(dense):
     np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
     data = pd.DataFrame({"x": [1e40]})
     D = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0+x", data)
-    mo = XtX.design_moments(D * 1e100, [1e-180], weights=[1e-180])
+    mo = XtX.augmented_gram(D * 1e100, [1e-180], weights=[1e-180])
     np.testing.assert_allclose(mo["xty"], [1e-220], atol=0)

@@ -7,7 +7,7 @@ source("helpers.R")
 library(XtX)
 
 expect_equal(sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
-             sort(c("bilinear_diagonal", "design_finite", "design_groups", "design_matrix", "design_moments",
+             sort(c("augmented_gram", "bilinear_diagonal", "design_finite", "design_groups", "design_matrix",
                     "design_statistic", "gram_diagonal", "quadratic_diagonal", "colSums", "colMeans", "rowSums",
                     "rowMeans", "coerce", "qr.coef", "qr.fitted", "qr.resid", "qr.qty", "qr.qy",
                     "qr.Q")))

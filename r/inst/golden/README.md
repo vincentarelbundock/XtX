@@ -60,7 +60,7 @@ extra dependency.
   same matrix under R's `model.matrix()` and formulaic's `model_matrix()`.
 - `results.txt`: pairs of lines, `@ <case> <key> <nrow> <ncol>` then the
   values column-major. Keys: `X` (model matrix), `b`, `V` (inputs), `xtx`,
-  `xty`, `xb`, `quad`, `colsums`, `gsum`, `mo_*` and `w_mo_*` (design_moments
+  `xty`, `xb`, `quad`, `colsums`, `gsum`, `mo_*` and `w_mo_*` (augmented_gram
   without and with weights; `w_mo_xtx` is also the weighted crossprod).
 
 Regenerate, from `r/`, with XtX installed (it asserts R's own matrix equals

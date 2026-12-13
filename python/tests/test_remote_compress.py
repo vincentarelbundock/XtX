@@ -215,11 +215,11 @@ def test_cell_weight_sums_that_overflow_fall_back_to_the_rows():
     c = duckdb.connect()
     c.register("d", d)
     M = XtX.design_matrix("y ~ 0 + x", d)
-    want = XtX.design_moments(M, d["y"].to_numpy(), weights=d["w"].to_numpy())
+    want = XtX.augmented_gram(M, d["y"].to_numpy(), weights=d["w"].to_numpy())
     wsum = XtX.design_statistic(M, "sum", weights=d["w"].to_numpy())
     for compress in (False, True):
         D = XtX.design_matrix("y ~ 0 + x", c, table="d", compress=compress)
-        got = XtX.design_moments(D, "y", weights="w")
+        got = XtX.augmented_gram(D, "y", weights="w")
         np.testing.assert_allclose(got["xtx"], want["xtx"], rtol=1e-14)
         np.testing.assert_allclose(got["xty"], want["xty"], rtol=1e-14)
         np.testing.assert_allclose(XtX.design_statistic(D, "sum", weights="w"), wsum, rtol=1e-14)
@@ -242,8 +242,8 @@ def test_parts_use_the_contrast_of_a_single_factor_without_a_copy(con):
     B._log.clear()
     np.testing.assert_allclose(B.crossprod(), A.crossprod(), rtol=RTOL)
     assert _compressed(B._log)
-    np.testing.assert_allclose(XtX.design_moments(B, "y", weights="w")["xtx"],
-                               XtX.design_moments(A, "y", weights="w")["xtx"], rtol=RTOL)
+    np.testing.assert_allclose(XtX.augmented_gram(B, "y", weights="w")["xtx"],
+                               XtX.augmented_gram(A, "y", weights="w")["xtx"], rtol=RTOL)
 
 
 def test_row_products_that_overflow_take_the_rows():
@@ -260,5 +260,5 @@ def test_row_products_that_overflow_take_the_rows():
                   XtX.design_statistic(D, "mean", by="g", weights="w")):
             assert np.isnan(np.asarray(r, dtype=float)).all(), compress
         D = XtX.design_matrix("y ~ 0 + x", c, table="d6", compress=compress)
-        assert XtX.design_moments(D, "y", weights="w")["xty"][0] == 0.0, compress
+        assert XtX.augmented_gram(D, "y", weights="w")["xty"][0] == 0.0, compress
     c.close()

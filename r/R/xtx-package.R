@@ -34,7 +34,7 @@
 ## bare group codes and keys (group_codes.R), rows with their columns
 ## (rows.R), col_math(), pivoted_chol(), and the remote path of
 ## design_frame() (remote_resolve.R). Only design_matrix(), design_groups(),
-## design_statistic(), design_moments(), design_finite() and
+## design_statistic(), augmented_gram(), design_finite() and
 ## quadratic_diagonal() are exported.
 
 #' XtX: Exact and Fast Model Matrices

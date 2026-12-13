@@ -5,7 +5,7 @@ Its matrix is identical, bit for bit, to formulaic's ``model_matrix()``;
 its QR factorization is :func:`qr`;
 products with it (``D @ B``, ``D.T @ Y``, ``D.crossprod()``, column sums,
 :func:`quadratic_diagonal`, :func:`bilinear_diagonal`,
-:func:`gram_diagonal`, :func:`design_moments`, :func:`design_statistic`)
+:func:`gram_diagonal`, :func:`augmented_gram`, :func:`design_statistic`)
 are computed from the factor codes and numeric columns, without forming
 the dense matrix, by the same C kernels as the R package XtX.
 """
@@ -14,9 +14,9 @@ from ._algebra import DesignColumns, DesignCombination
 from ._diagonals import bilinear_diagonal, gram_diagonal
 from ._design import (
     Design,
+    augmented_gram,
     design_finite,
     design_matrix,
-    design_moments,
     design_statistic,
     quadratic_diagonal,
     threads,
@@ -41,8 +41,8 @@ __all__ = [
     "design_finite",
     "design_groups",
     "design_matrix",
-    "design_moments",
     "design_statistic",
+    "augmented_gram",
     "bilinear_diagonal",
     "gram_diagonal",
     "qr",

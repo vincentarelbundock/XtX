@@ -60,13 +60,13 @@ def test_by_and_moments(con, compress):
     got = XtX.design_statistic(D, "sum", by=g, weights=w)
     ref = XtX.design_statistic(E, "sum", by=E.column("g") + 1, weights=we)
     _same(got.sort_index().to_numpy(), ref.sort_index().to_numpy())
-    m = XtX.design_moments(D, r, weights=w)
-    me = XtX.design_moments(E, re, weights=we)
+    m = XtX.augmented_gram(D, r, weights=w)
+    me = XtX.augmented_gram(E, re, weights=we)
     for k in ("xtx", "xty", "yty", "tss", "sumy", "n", "sumw"):
         if k in me:
             _same(m[k], me[k])
-    m = XtX.design_moments(D, "y", weights=w, centered=False)
-    _same(m["xty"], XtX.design_moments(E, E.column("y"), weights=we, centered=False)["xty"])
+    m = XtX.augmented_gram(D, "y", weights=w, centered=False)
+    _same(m["xty"], XtX.augmented_gram(E, E.column("y"), weights=we, centered=False)["xty"])
 
 
 @pytest.mark.parametrize("compress", [False, True])
@@ -108,7 +108,7 @@ def test_other_design_and_shapes(con):
     D2 = XtX.design_matrix("y ~ x", con, table="d")
     other = D2.column("w")
     for call in (lambda: D.crossprod(weights=other), lambda: D.T @ other, lambda: D.sum(weights=other),
-                 lambda: XtX.design_moments(D, "y", weights=other), lambda: XtX.design_statistic(D, "sum", by=other)):
+                 lambda: XtX.augmented_gram(D, "y", weights=other), lambda: XtX.design_statistic(D, "sum", by=other)):
         with pytest.raises(ValueError, match="another remote design"):
             call()
     with pytest.raises(ValueError, match="one column"):

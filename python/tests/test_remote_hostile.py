@@ -32,7 +32,7 @@ def test_embedded_nul_is_refused(con):
         with pytest.raises(ValueError, match="null character"):
             XtX.design_matrix("y ~ x", con, **kw)
     for f in (lambda: D.column("x\0 + 1"), lambda: XtX.design_statistic(D, "sum", by="x\0"),
-              lambda: D.T @ "y\0", lambda: XtX.design_moments(D, "y\0")):
+              lambda: D.T @ "y\0", lambda: XtX.augmented_gram(D, "y\0")):
         with pytest.raises(ValueError, match="null character"):
             f()
     with pytest.raises(ValueError, match="null character"):
@@ -82,8 +82,8 @@ def test_hostile_names_compute(con, compress, table):
         np.testing.assert_allclose(np.asarray(XtX.design_statistic(D, "mean", by=by, weights="__xtx_w")),
                                    np.asarray(XtX.design_statistic(M, "mean", by=key, weights=w)), rtol=1e-10)
     for z in ("__xtx_y1", 'a"b', "x;DROP TABLE t;--"):
-        a = XtX.design_moments(D, z, weights="__xtx_w")
-        b = XtX.design_moments(M, d[z].to_numpy(), weights=w)
+        a = XtX.augmented_gram(D, z, weights="__xtx_w")
+        b = XtX.augmented_gram(M, d[z].to_numpy(), weights=w)
         np.testing.assert_allclose([a["tss"], *a["xty"]], [b["tss"], *b["xty"]], rtol=1e-10)
     np.testing.assert_allclose(np.sort(np.asarray(D.column("log(`my col` ** 2) + `a\"b`"))),
                                np.sort(np.log(d["my col"] ** 2) + d['a"b']), rtol=1e-12)

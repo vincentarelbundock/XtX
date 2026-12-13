@@ -42,8 +42,8 @@ for (tb in tabs) for (mode in c(FALSE, TRUE)) {
                      rowsum(w * X, g) / as.vector(rowsum(w, g))), info = paste(info, "by"))
     expect_true(same(design_statistic(D, "sum", by = 'f"ac'), rowsum(X, d[['f"ac']])), info = paste(info, "by text"))
     for (z in c("x;DROP TABLE t;--", 'a"b')) {
-        a <- design_moments(D, design_column(D, z), w = design_column(D, "__xtx_w"))
-        b <- design_moments(M, d[[z]], w = w)
+        a <- augmented_gram(D, design_column(D, z), w = design_column(D, "__xtx_w"))
+        b <- augmented_gram(M, d[[z]], w = w)
         expect_true(same(c(a$tss, a$xty), c(b$tss, b$xty)), info = paste(info, "moments", z))
     }
     r <- with(D, `my col` - `a"b`)

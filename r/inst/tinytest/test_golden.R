@@ -118,7 +118,7 @@ for (k in seq_len(nrow(cs))) {
     expect_golden("colsums", colSums(D), r, bounds, info)
     expect_golden("gsum", design_statistic(D, "sum", by = dat$by), r, bounds, info)
     for (pre in c("", "w_")) {
-        mo <- design_moments(D, dat$y, if (pre == "w_") dat$w)
+        mo <- augmented_gram(D, dat$y, if (pre == "w_") dat$w)
         for (key in c("xtx", "xty", "yty", "tss"))
             expect_golden(paste0(pre, "mo_", key), mo[[key]], r, bounds, info)
     }

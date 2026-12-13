@@ -47,7 +47,7 @@ def check_products(D, X, rng):
         np.testing.assert_allclose(D.mean(weights=w), (w @ X) / w.sum(), atol=1e-10)
     np.testing.assert_allclose(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1), atol=1e-9)
     z = rng.normal(size=n)
-    m = XtX.design_moments(D, z, weights=w)
+    m = XtX.augmented_gram(D, z, weights=w)
     np.testing.assert_allclose(m["xtx"], X.T @ (X * w[:, None]), atol=1e-10)
     np.testing.assert_allclose(m["xty"], X.T @ (w * z), atol=1e-10)
     np.testing.assert_allclose(m["yty"], np.sum(w * z * z), atol=1e-10)

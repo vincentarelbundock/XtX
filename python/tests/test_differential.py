@@ -358,7 +358,7 @@ def operations(case, obj, X, A):
 
     def moments():
         with np.errstate(all="ignore"):
-            m = XtX.design_moments(obj, y, weights=w)
+            m = XtX.augmented_gram(obj, y, weights=w)
             close(m["xtx"], mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol, "moments xtx")
             close(m["xty"], mm(X.T, w * y), mm(A.T, np.abs(w * y)), tol, "moments xty")
             close(m["yty"], np.sum(w * y * y), np.sum(aw * y * y), tol, "moments yty")
@@ -579,7 +579,7 @@ def remote_ops(case, mode, obj, X, rr):
             got = XtX.design_statistic(obj, "sum", by="gb", weights="w")
             assert list(got.index) == levels, f"design_statistic groups {list(got.index)} != {levels}"
             close(got.to_numpy(), S, Sa, tol, "design_statistic(sum, by)")
-            m = XtX.design_moments(obj, "y", weights="w")
+            m = XtX.augmented_gram(obj, "y", weights="w")
             close(m["xtx"], mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol, "moments xtx")
             close(m["xty"], mm(X.T, w * y), mm(A.T, np.abs(w * y)), tol, "moments xty")
 

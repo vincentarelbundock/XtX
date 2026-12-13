@@ -283,7 +283,7 @@ a contrast matrix. \code{w} can be a sparse matrix of the Matrix package
 result is a base matrix, computed from grouped sums.
 \item \code{crossprod(x)} and \code{crossprod(x, y)} with \code{y} another \code{design_matrix}
 with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}. Weighted
-crossproducts are \code{crossprod(x, w * x)}; \code{\link[=design_moments]{design_moments()}} computes
+crossproducts are \code{crossprod(x, w * x)}; \code{\link[=augmented_gram]{augmented_gram()}} computes
 \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz} in one pass. The result can go to \code{\link[=chol]{chol()}},
 \code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; for least squares, see
 \link[=design_methods]{qr()}. \code{y} can be a design of another formula on the
@@ -395,7 +395,7 @@ every method above accepts. \code{as.matrix(x[, j])} is \code{as.matrix(x)[, j]}
 formed without the other columns, and \code{as.vector(x[, "v"])} the values of
 one column. The other operations compute with \code{x}: results column by
 column (\code{crossprod()}, \code{colSums()}, \code{\link[=design_statistic]{design_statistic()}},
-\code{\link[=design_moments]{design_moments()}}) are those of \code{x} at the columns \code{j}, and cost what
+\code{\link[=augmented_gram]{augmented_gram()}}) are those of \code{x} at the columns \code{j}, and cost what
 they cost on \code{x} (except blocks of \code{crossprod()} of a wide design,
 computed from the columns \code{j}: see \emph{Products and sums}); products that mix columns (\code{\%*\%}, \code{rowSums()},
 \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) take zeros for the other columns, and in memory a

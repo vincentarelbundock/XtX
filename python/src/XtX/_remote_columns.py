@@ -205,7 +205,7 @@ class RemoteColumn:
 
     A one-column ``RemoteColumn`` of a design is also accepted where that design takes weights or a response:
     ``D.crossprod(weights=w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
-    ``design_statistic(D, stat, by=, weights=)`` and ``design_moments(D, z, weights=)``.  A column of another
+    ``design_statistic(D, stat, by=, weights=)`` and ``augmented_gram(D, z, weights=)``.  A column of another
     design raises an error.  The database evaluates the column inside the scan, so the residuals of a fit, and
     weights computed from them, are never read.
 
