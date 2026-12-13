@@ -34,6 +34,12 @@ fast_seeds <- 1:25
 full_seeds <- 26:250
 seeds <- if (full_tests) c(fast_seeds, full_seeds) else fast_seeds
 remote_seeds <- if (full_tests) 1:70 else 1:8
+## test_differential_<k>.R sets `shard` (1..4) and sources this file: each runs
+## a quarter of the seeds, so that parallel runs (ncpu) share the work
+if (!exists("shard")) shard <- NA_integer_
+in_shard <- function(s) if (is.na(shard)) s else s[(s - 1L) %% 4L == shard - 1L]
+seeds <- in_shard(seeds)
+remote_seeds <- in_shard(remote_seeds)
 
 ## TRUE, or a message
 close_to <- function(got, ref, ref_abs, tol, what) {
@@ -425,7 +431,8 @@ for (seed in seeds) {
 
 ## Bugs found by the loop above, fixed (a new one: pin it here with an
 ## expectation that states the bug, and skip its cell in known()).
-local({
+## (in the first shard only)
+if (is.na(shard) || shard == 1L) local({
     op <- options(na.action = "na.pass")
     on.exit(options(op))
     D <- design_matrix(~ x, data.frame(x = c(Inf, 1)))
@@ -446,9 +453,11 @@ local({
 })
 
 ## a factor with a single level: model.matrix() and design_matrix() both refuse it
-d1 <- data.frame(x = 1:4, h = factor(rep("one", 4)))
-msg <- tryCatch(model.matrix(~ x + h, d1), error = conditionMessage)
-expect_error(design_matrix(~ x + h, d1), msg, fixed = TRUE)
+if (is.na(shard) || shard == 1L) {
+    d1 <- data.frame(x = 1:4, h = factor(rep("one", 4)))
+    msg <- tryCatch(model.matrix(~ x + h, d1), error = conditionMessage)
+    expect_error(design_matrix(~ x + h, d1), msg, fixed = TRUE)
+}
 
 ## ---------------------------------------------------------------------------
 ## Remote designs (DuckDB): plain, compressed, scaled, filtered
