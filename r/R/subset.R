@@ -12,13 +12,12 @@
         x <- out
     }
     if (missing(j)) return(x)
-    xtx_sub(x, xtx_col_index(j, colnames(x)))
+    xtx_sub(x, xtx_col_index(j, colnames(x), ncol(x)))
 }
 
 ## Positive column indices from a matrix-style column subscript (numbers,
 ## logicals or names), as for a matrix.
-xtx_col_index <- function(j, cn) {
-    p <- length(cn)
+xtx_col_index <- function(j, cn, p = length(cn)) {
     if (is.character(j)) {
         k <- match(j, cn)
         if (anyNA(k)) stop(sprintf("No column %s in the design.", paste0("`", j[is.na(k)], "`", collapse = ", ")),

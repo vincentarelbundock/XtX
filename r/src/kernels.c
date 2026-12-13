@@ -359,6 +359,56 @@ SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     return out;
 }
 
+/* A[, ca]' diag(w) B[, cb], per group with grp (see xtx_rows_gram_sel()):
+   ca, cb 1-based columns (NULL: all); B missing: B = A (symmetric when cb
+   is NULL too).  w, grp: NULL or one value per computed row.  Returns an
+   na x nb matrix, or an na x nb x G array with grp. */
+SEXP xtx_jac_gram_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
+		     SEXP b1, SEXP bv1, SEXP bs1, SEXP b2, SEXP bv2, SEXP bs2,
+		     SEXP ca_, SEXP cb_, SEXP W, SEXP rows_, SEXP grp_, SEXP G_, SEXP nthreads_)
+{
+    rjac A, B;
+    build_jac(&A, a1, av1, as1, a2, av2, as2);
+    int same = isNull(b1);
+    int nprot = A.nprot;
+    if (!same) {
+	build_jac(&B, b1, bv1, bs1, b2, bv2, bs2);
+	nprot += B.nprot;
+	if (B.J.n != A.J.n) error("non-conformable arguments");
+    }
+    R_xlen_t n = nrows_of(rows_, A.J.n);
+    const double *w = isNull(W) ? NULL : REAL_RO(W);
+    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
+    const int *grp = isNull(grp_) ? NULL : INTEGER_RO(grp_);
+    if (grp && XLENGTH(grp_) != n) error("internal error: one group per row");
+    int G = grp ? asInteger(G_) : 1;
+    int pb = same ? A.J.p : B.J.p;
+    int na = isNull(ca_) ? A.J.p : LENGTH(ca_);
+    int nb = isNull(cb_) ? (same ? na : pb) : LENGTH(cb_);
+    int *ca = NULL, *cb = NULL;
+    if (!isNull(ca_)) {
+	ca = (int *) R_alloc(na > 0 ? na : 1, sizeof(int));
+	for (int k = 0; k < na; k++) ca[k] = INTEGER_RO(ca_)[k] - 1;
+    }
+    if (!isNull(cb_)) {
+	cb = (int *) R_alloc(nb > 0 ? nb : 1, sizeof(int));
+	for (int k = 0; k < nb; k++) cb[k] = INTEGER_RO(cb_)[k] - 1;
+    }
+    SEXP out;
+    if (grp) {
+	SEXP dim = PROTECT(allocVector(INTSXP, 3));
+	INTEGER(dim)[0] = na; INTEGER(dim)[1] = nb; INTEGER(dim)[2] = G;
+	out = PROTECT(allocArray(REALSXP, dim));
+	nprot++;
+    } else {
+	out = PROTECT(allocMatrix(REALSXP, na, nb));
+    }
+    xtx_rows_gram_sel(&A.J, ca, na, same ? NULL : &B.J, cb, nb, rows_ptr(rows_), n, w,
+		      grp, G, asInteger(nthreads_), REAL(out));
+    UNPROTECT(1 + nprot);
+    return out;
+}
+
 /* Pivoted Cholesky factor with the limited column pivoting of dqrdc2 (as in
    qr() and lm()): the loop is xtx_core_chol_pivot() of the shared core
    (core/chol.c), which describes the rule, the suspect band and the

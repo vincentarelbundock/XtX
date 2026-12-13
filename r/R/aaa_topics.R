@@ -22,7 +22,37 @@
 #'   crossproducts are `crossprod(x, w * x)`; [design_moments()] computes
 #'   `X'WX`, `X'Wz` and `z'Wz` in one pass. The result can go to [chol()],
 #'   [chol2inv()], [eigen()] or [solve()]; for least squares, see
-#'   [qr()][design_methods].
+#'   [qr()][design_methods]. `y` can be a design of another formula on the
+#'   same rows, in the same order (the same data): `crossprod(x, w * y)` is
+#'   the cross-Gram `X'WZ`, from the rows of the two designs, without
+#'   forming either.
+#' * `crossprod(x[, i], w * x[, j])`: a block of `X'WX`, in the order of
+#'   `i` and `j` (repeats kept). On a wide design (the block at most a
+#'   sixteenth of `X'X`, and `X'X` with more entries than `4 n a`, `a` the
+#'   entries of a row), or one whose full product would not take the
+#'   structured kernels, it is computed from the entries of
+#'   the selected columns only, row by row, without the `p x p` product (a
+#'   block of a few columns of a design with a factor of 20,000 levels costs
+#'   one pass over the rows); otherwise it is the full product at the
+#'   columns. Remotely, always the full product (one scan) at the columns.
+#' * `crossprod(x, y, by = g, groups = NULL, max_size = 1e8)`: the Gram
+#'   matrices `t(X_g) %*% Y_g` of the rows of each group, from one pass over
+#'   the rows (a few large groups of one structured design, averaging 2,000
+#'   rows or more: the structured product of each group's rows), as a `ncol(x)` by `ncol(y)` by `G` array (the third dimension
+#'   named by the levels of a key of one variable). `x` and `y` (`NULL`:
+#'   `x`) are designs in memory or columns of them; weights scale `y`,
+#'   `crossprod(x, w * x, by = g)` (or are carried by the grouping,
+#'   `by = w * g`). `g` is a grouping made by [design_groups()] or a vector
+#'   of groups with one value per row (sorted, as [rowsum()]). Every group
+#'   has all the columns: a group without a level of a factor has zeros in
+#'   its rows and columns. The blocks sum to `crossprod(x, y)`, and
+#'   `crossprod(x, w * x)` minus the block of a group is the Gram matrix of
+#'   the other rows (leave one group out). `groups` (codes `1..G`, no
+#'   repeats) computes a batch of groups, in that order, so that memory
+#'   follows the batch; a result of more than `max_size` values is an
+#'   error that gives its size. Pass `by`, `groups` and `max_size` by name
+#'   (`crossprod()` is a primitive: they are read from the call). Not for
+#'   remote designs.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
 #'   groups of rows, or weighted, are [design_statistic()]; the diagonal of
@@ -57,7 +87,7 @@
 #' floating point rounding (the order of the sums differs), with `NA` and
 #' `NaN` in the same places. Only `design %*% beta`, `M %*% design`,
 #' `crossprod(design, w)`, `crossprod(w, design)` and
-#' `crossprod(design, design)` are supported.
+#' `crossprod(design, design)` (with `by =`) are supported.
 #' `beta` must be finite: the kernels skip structural zeros, so `0 * Inf`
 #' terms that the dense product would turn into `NaN` are not computed.
 #' Designs that the kernels cannot handle (non-formula objects, terms with
@@ -95,7 +125,8 @@
 #' one column. The other operations compute with `x`: results column by
 #' column (`crossprod()`, `colSums()`, [design_statistic()],
 #' [design_moments()]) are those of `x` at the columns `j`, and cost what
-#' they cost on `x`; products that mix columns (`%*%`, `rowSums()`,
+#' they cost on `x` (except blocks of `crossprod()` of a wide design,
+#' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`,
 #' [quadratic_diagonal()]) take zeros for the other columns, and in memory a
 #' row where another column is not finite comes from its dense row, so
 #' that `NA`, `NaN` and `Inf` are where `as.matrix(x)[, j]` puts them. So
@@ -508,6 +539,16 @@
 #' crossprod(J, rep(1, 100))
 #' D[1:3, c("x", "f2")]
 #' as(D[1:5, ], "CsparseMatrix")
+#'
+#' ## blocks, cross-Grams and Gram matrices per group
+#' w <- runif(100)
+#' crossprod(D[, c("x", "f2", "x")], w * D[, "f3"])
+#' Z <- design_matrix(~ poly(x, 2), d)
+#' all.equal(crossprod(D, w * Z), crossprod(X, w * model.matrix(~ poly(x, 2), d)),
+#'           check.attributes = FALSE)
+#' G <- crossprod(D, w * D, by = d$f)
+#' dim(G)
+#' all.equal(apply(G, 1:2, sum), crossprod(D, w * D))
 #'
 #' ## QR decomposition and least squares
 #' set.seed(1)

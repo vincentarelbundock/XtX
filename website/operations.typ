@@ -90,6 +90,9 @@ D %*% B                            # X B
 crossprod(D)                       # X'X, an ordinary matrix
 crossprod(D, w)                    # X'w
 crossprod(D, w * D)                # the weighted X'WX
+crossprod(D[, I], w * D[, J])      # a block of X'WX, without the full product
+crossprod(D, w * Z)                # X'WZ of two designs on the same rows
+crossprod(D, w * D, by = g)        # X_g'W_g X_g of each group: a p x p x G array
 colSums(D); colMeans(D)            # column sums and means
 rowSums(D); rowMeans(D)            # row sums and means
 ```
@@ -104,6 +107,9 @@ A @ D                              # A X
 D.crossprod()                      # X'X
 D.T @ Y                            # X'Y (R's crossprod(D, w) is D.T @ w)
 D.crossprod(weights=w)             # the weighted X'WX (R's crossprod(D, w * D))
+D[:, I].crossprod(D[:, J], weights=w)  # a block of X'WX, without the full product
+D.crossprod(Z, weights=w)          # X'WZ of two designs on the same rows (also D.T @ Z)
+D.crossprod(weights=w, by=g)       # X_g'W_g X_g of each group: a (G, p, p) array
 D.sum(); D.mean()                  # column sums and means
 D.sum(weights=w)                   # weighted column sums
 D.sum(axis=1); D.mean(axis=1)      # row sums and means
@@ -111,6 +117,10 @@ D.sum(axis=1); D.mean(axis=1)      # row sums and means
 ]
   ]
 ]
+
+A block of the Gram matrix, `crossprod(D[, I], D[, J])`, keeps the requested order and repeats. When the design is wide (the block at most a sixteenth of $X'X$, and $X'X$ with more entries than $4 n a$, $a$ the entries of a row), or when the full product would not take the structured kernels, it is computed from the entries of the selected columns, row by row, without the $p times p$ product: with treatment contrasts on a factor of 20,000 levels, a block of a few columns costs a pass over the rows instead of a $20,000 times 20,000$ matrix. Otherwise it is the full product at the selected columns. Two designs on the same rows in the same order (other formulas on the same data, combinations, columns) give their cross-Gram $X' W Z$ without forming either. Remotely, a block is the Gram matrix of the design at the columns (one scan), and the cross-Gram of two different remote designs is an error.
+
+With `by` (a grouping, or one label per row), `crossprod()` gives the Gram matrix of each group from one pass over the rows (or, for a few large groups of a structured design, averaging 2,000 rows or more, the structured product of each group's rows): `G` blocks of $p times q$, in the order of the groups' levels, each with all the columns (a group without a level of a factor has zeros there). Their sum is $X' W Z$, and $X' W X$ minus the block of a group is the Gram matrix without that group (leave-one-group-out). `groups =` (R: codes `1..G`; Python: 0-based positions) computes a batch of groups, and `max_size` (default $10^8$ values) stops a result of more than `max_size` values with an error that gives its size. In memory only.
 
 Reference: #link("reference/r/design_methods.html")[Base R methods].
 

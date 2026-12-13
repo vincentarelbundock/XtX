@@ -474,6 +474,19 @@ void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, dou
    weights, one per computed row. */
 void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
 		   const double *w, int nthreads, double *o);
+/* Gram blocks of selected columns, optionally per group: o = A[, ca]'
+   diag(w) B[, cb] (na x nb), from the row entries of the selected columns
+   only (the dense block's NaN and Inf semantics; a column left out never
+   counts).  ca: na 0-based columns of A, in any order, repeats allowed
+   (NULL: all of them, na = p of A); the same for cb.  B NULL: B = A, and
+   with cb NULL too the symmetric A[, ca]' diag(w) A[, ca] (nb = na).  rows,
+   w as in xtx_rows_gram(); grp (NULL: G = 1): one code per computed row,
+   the block of group g (1 .. G) at o + na nb (g - 1), a row whose code is
+   outside 1 .. G left out. */
+void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
+		       const xtx_jrows *B, const int *cb, int nb,
+		       const int *rows, xtx_len n, const double *w,
+		       const int *grp, int G, int nthreads, double *o);
 /* Compressed sparse columns of J (exact zeros dropped, NaN kept): the
    count of entries per column (p + 1 doubles), then, with the column
    pointers cp (p + 1) built from it, the row indices and values. */
