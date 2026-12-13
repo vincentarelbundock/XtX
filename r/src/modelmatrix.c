@@ -547,32 +547,70 @@ static void addfactor(double *x, R_xlen_t ldx, int nr, int ncx,
     }
 }
 
-/* firstfactor() and addfactor() of an index map (columns j0 .. j0 + ncc - 1
-   of its matrix): the entry of a level is 1 in its column and 0 elsewhere,
-   with the same operations as on the matrix. */
-static void firstfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
-			    const int *map, int j0, int ncc, const int *v, int adj)
+/* firstfactor() and addfactor() of an index map of nrc levels (columns
+   j0 .. j0 + ncc - 1 of its matrix): the entry of a level is 1 in its column
+   and 0 elsewhere, with the same operations as on the matrix.
+
+   A column of the map is first written as a table over the levels (nrc
+   doubles), and the cells read the table, as firstfactor() and addfactor()
+   read a column of the matrix: comparing the map for each cell takes about
+   twice as long. The cells compare the map when there is no table: in a
+   block with fewer rows than the map has levels, where writing a table for
+   each column would cost more than the cells, or without memory. */
+static double *map_table(int nrc, int nr)
 {
+    return nrc <= nr ? (double *) malloc((size_t) nrc * sizeof(double)) : NULL;
+}
+
+static void map_column(double *tab, const int *map, int nrc, int col)
+{
+    for (int a = 0; a < nrc; a++)
+	tab[a] = map[a] == col ? 1.0 : 0.0;
+}
+
+static void firstfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
+			    const int *map, int nrc, int j0, int ncc, const int *v, int adj)
+{
+    double *tab = map_table(nrc, nr);
     for (int j = 0; j < ncc; j++) {
 	double *xj = &x[j * ldx];
-	for (int i = 0; i < nr; i++)
-	    if (v[i] == NA_INTEGER) xj[i] = NA_REAL;
-	    else xj[i] = map[v[i] - 1 + adj] == j0 + j ? 1.0 : 0.0;
+	if (tab) {
+	    map_column(tab, map, nrc, j0 + j);
+	    XTX_UNROLL
+	    for (int i = 0; i < nr; i++)
+		if (v[i] == NA_INTEGER) xj[i] = NA_REAL;
+		else xj[i] = tab[v[i] - 1 + adj];
+	} else {
+	    for (int i = 0; i < nr; i++)
+		if (v[i] == NA_INTEGER) xj[i] = NA_REAL;
+		else xj[i] = map[v[i] - 1 + adj] == j0 + j ? 1.0 : 0.0;
+	}
     }
+    free(tab);
 }
 
 static void addfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
-			  const int *map, int j0, int ncc, const int *v, int adj)
+			  const int *map, int nrc, int j0, int ncc, const int *v, int adj)
 {
+    double *tab = map_table(nrc, nr);
     for (int k = ncc - 1; k >= 0; k--) {
+	if (tab) map_column(tab, map, nrc, j0 + k);
 	for (int j = 0; j < ncx; j++) {
 	    double *xj = &x[j * ldx];
 	    double *yj = &x[(k * (R_xlen_t)ncx + j) * ldx];
-	    for (int i = 0; i < nr; i++)
-		if (v[i] == NA_INTEGER) yj[i] = NA_REAL;
-		else yj[i] = (map[v[i] - 1 + adj] == j0 + k ? 1.0 : 0.0) * xj[i];
+	    if (tab) {
+		XTX_UNROLL
+		for (int i = 0; i < nr; i++)
+		    if (v[i] == NA_INTEGER) yj[i] = NA_REAL;
+		    else yj[i] = tab[v[i] - 1 + adj] * xj[i];
+	    } else {
+		for (int i = 0; i < nr; i++)
+		    if (v[i] == NA_INTEGER) yj[i] = NA_REAL;
+		    else yj[i] = (map[v[i] - 1 + adj] == j0 + k ? 1.0 : 0.0) * xj[i];
+	    }
 	}
     }
+    free(tab);
 }
 
 static void firstvar(double *x, R_xlen_t ldx, int nr, int ncx,
@@ -652,8 +690,8 @@ static void colfill_column(colfill *F, int col, double *dst)
             int nr = xtx_cm_nrow(cm), nc = xtx_cm_ncol(cm), adj = isLogical(v);
             const int *codes = adj ? LOGICAL(v) : INTEGER(v);
             if (xtx_is_cmap(cm)) {
-                if (first) firstfactor_map(dst, n, n, 0, INTEGER_RO(cm), rem % nc, 1, codes, adj);
-                else addfactor_map(dst, n, n, 1, INTEGER_RO(cm), rem % nc, 1, codes, adj);
+                if (first) firstfactor_map(dst, n, n, 0, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
+                else addfactor_map(dst, n, n, 1, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
             } else {
                 const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
                 if (first) firstfactor(dst, n, n, 0, c, nr, 1, codes, adj);
@@ -731,7 +769,7 @@ static void fill_rows(double *rx, R_xlen_t n, int r0, int nr, int intrcept,
 	    if (jnext == jstart) {
 		if (nlevs[i] > 0) {
 		    if (v->m[fik])
-			firstfactor_map(base, n, nr, jnext - jstart, v->m[fik], 0, v->ncc[fik], v->code + r0, v->adj);
+			firstfactor_map(base, n, nr, jnext - jstart, v->m[fik], v->nrc[fik], 0, v->ncc[fik], v->code + r0, v->adj);
 		    else
 			firstfactor(base, n, nr, jnext - jstart, v->c[fik],
 				    v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);
@@ -745,7 +783,7 @@ static void fill_rows(double *rx, R_xlen_t n, int r0, int nr, int intrcept,
 	    else {
 		if (nlevs[i] > 0) {
 		    if (v->m[fik])
-			addfactor_map(base, n, nr, jnext - jstart, v->m[fik], 0, v->ncc[fik], v->code + r0, v->adj);
+			addfactor_map(base, n, nr, jnext - jstart, v->m[fik], v->nrc[fik], 0, v->ncc[fik], v->code + r0, v->adj);
 		    else
 			addfactor(base, n, nr, jnext - jstart, v->c[fik],
 				  v->nrc[fik], v->ncc[fik], v->code + r0, v->adj);

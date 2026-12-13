@@ -90,6 +90,40 @@ b <- coef(fit)
 expect_identical(RA %*% b, RB %*% b)
 expect_identical(as.matrix(RA), as.matrix(RB))
 
+## The dense fill writes each column of a map as a table over its levels and
+## reads the cells from it; a block with fewer rows than the map has levels
+## compares the map for each cell instead (xtx#41jd). Both give the cells of
+## the dense contrasts: with more levels than rows (25 rows, 60 levels), in
+## chunks of rows on several threads (32 rows here: fewer than the levels of
+## k, more than those of f), on new rows with missing codes, and for single
+## columns.
+dk <- data.frame(y = rnorm(n), x = rnorm(n), f = d$f,
+                 k = factor(sample(sprintf("k%02d", 1:60), n, TRUE), levels = sprintf("k%02d", 1:60)))
+dm <- dk
+dm$k[c(2L, 17L, 140L)] <- NA
+dm$f[c(5L, 17L)] <- NA
+old_threads <- design_threads()
+old_chunk <- XtX:::xtx_min_chunk_rows(64)
+for (rows in list(seq_len(n), 1:25)) for (th in c(1L, 4L)) {
+    design_threads(th)
+    for (fo in list(y ~ k, y ~ 0 + k + x, y ~ x:k, y ~ f:k, y ~ f * k)) {
+        info <- paste(deparse(fo), length(rows), "rows,", th, "threads")
+        A <- build(TRUE, fo, dk[rows, ])
+        B <- build(FALSE, fo, dk[rows, ])
+        expect_true(has_map(A), info = info)
+        expect_false(has_map(B), info = info)
+        expect_identical(as.matrix(A), as.matrix(B), info = info)
+        MA <- build(TRUE, A, newdata = dm[rows, ])
+        MB <- build(FALSE, B, newdata = dm[rows, ])
+        expect_true(anyNA(as.matrix(MA)), info = info)
+        expect_identical(as.matrix(MA), as.matrix(MB), info = info)
+        j <- c(1L, 2L, ncol(A))
+        expect_identical(as.matrix(MA[, j]), as.matrix(MB[, j]), info = info)
+    }
+}
+XtX:::xtx_min_chunk_rows(old_chunk)
+design_threads(old_threads)
+
 ## a factor of L levels holds L integers
 L <- 500L
 dl <- data.frame(y = as.numeric(seq_len(2L * L)), g = factor(sprintf("%05d", seq_len(2L * L) %% L)))
