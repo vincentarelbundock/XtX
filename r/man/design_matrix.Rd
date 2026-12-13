@@ -12,6 +12,8 @@ design_matrix(
   na.action = stats::na.pass,
   ...,
   newdata = NULL,
+  table = NULL,
+  sql = NULL,
   output = c("design", "plan", "matrix"),
   fallback = FALSE
 )
@@ -24,8 +26,8 @@ it, through the dense computation, so that code can hold a design in
 every case, structured when a formula allows it and dense otherwise.}
 
 \item{data}{A data frame, as in \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
-new data to apply it to. A DuckDB connection (with \code{table} or \code{sql} in
-\code{...}) or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
+new data to apply it to. A DuckDB connection (with \code{table} or \code{sql})
+or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
@@ -37,13 +39,19 @@ has one row per row of \code{data}.}
 component, such as \code{component = "precision"} for a beta regression.
 Without \code{newdata}, passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} for non-formula objects;
 otherwise ignored, as in \code{model.matrix.default()}. For remote data,
-\code{table}, \code{sql}, \code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}).}
+\code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}).}
 
 \item{newdata}{A new batch of observations. For a fitted model,
 \code{design_matrix(fit, newdata = batch)} uses its training encoding.
 Omitting both data arguments for a fitted model gives the design of the
 rows it was fit to, from the model frame it stores (see the section
 \emph{The design of a fitted model}).}
+
+\item{table, sql}{With a DuckDB connection as the data, the rows of the
+design: \code{table}, the name of a table or view (a character string or a
+\code{\link[DBI:Id]{DBI::Id()}}), or \code{sql}, a \code{SELECT} query. Give exactly one of the two,
+by name. With Parquet paths, or data in memory, they are an error. See
+the section \emph{Remote data}.}
 
 \item{output}{What to return: \code{"design"} (the default), a design matrix
 object; \code{"plan"}, the compiled specification that builds the designs of
@@ -142,8 +150,9 @@ design_matrix(formula, "path/to/*.parquet")
 design_matrix(spec, con, table = "new_flights")   # fit in R, score in the database
 }\if{html}{\out{</div>}}
 
-With remote data, \code{\link[=design_matrix]{design_matrix()}} takes, through \code{...}: \code{table} or \code{sql} (the remote rows: a
-table name, or a \code{SELECT} query; not with Parquet paths), \code{engine}
+With remote data, \code{\link[=design_matrix]{design_matrix()}} takes \code{table} or \code{sql} (the remote
+rows of a connection: a table name, or a \code{SELECT} query; exactly one of
+the two, and none with Parquet paths) and, through \code{...}, \code{engine}
 (\code{"auto"}, or \code{"sql"} to refuse variables that must be evaluated in R)
 and \code{chunk_size} (rows per batch when variables are evaluated in R,
 default \code{getOption("xtx.chunk_size", 250000)}).

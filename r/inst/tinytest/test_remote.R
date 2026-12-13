@@ -322,6 +322,40 @@ expect_error(design_matrix(y ~ x1, con), "exactly one of")
 expect_error(design_matrix(y ~ nope, con, table = "d"))
 expect_error(crossprod(design_matrix(y ~ x1, con, table = "d"), "nope"), "no column")
 
+## `table` and `sql` are arguments of design_matrix(), after `...`: exactly
+## one with a connection, none with Parquet paths nor with data in memory
+fm <- formals(design_matrix)
+expect_true(all(match(c("table", "sql"), names(fm)) > match("...", names(fm))))
+expect_null(fm$table)
+expect_null(fm$sql)
+plan <- design_matrix(y ~ x * f, dk, output = "plan")
+Dk <- design_matrix(y ~ x * f, dk)
+fit <- lm(y ~ x * f, dk)
+expect_error(design_matrix(y ~ x, con, table = "ds", sql = "SELECT * FROM ds"), "exactly one of")
+expect_error(design_matrix(plan, newdata = con), "exactly one of")
+expect_error(design_matrix(y ~ x1, pq, table = "d"), "only with a connection")
+expect_error(design_matrix(y ~ x1, pq, sql = "SELECT * FROM d"), "only with a connection")
+no_con <- "`table` and `sql` need a DuckDB connection."
+expect_error(design_matrix(y ~ x * f, dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, dk, sql = "SELECT * FROM ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(Dk, dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(plan, newdata = dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(fit, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(fit, newdata = dk, sql = "SELECT * FROM ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(X, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(Dk[, 1:2], dk, table = "ds"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, dk, table = "ds", output = "plan"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, dk, table = "ds", output = "matrix"), no_con, fixed = TRUE)
+expect_error(design_matrix(y ~ x * f, dk, table = "ds", fallback = TRUE), no_con, fixed = TRUE)
+## they follow the calls design_matrix() makes to itself
+expect_true(same(design_matrix(y ~ x * f, con, table = "ds", output = "matrix"), X))
+q <- "SELECT * FROM ds WHERE y IS NOT NULL"
+expect_true(same(design_matrix(plan, newdata = con, sql = q, output = "matrix"), X))
+expect_inherits(design_matrix(y ~ x * f, con, table = "ds", fallback = TRUE), "xtx_remote")
+D <- design_matrix(y ~ x * f, con, table = "ds")
+expect_true(same(crossprod(design_matrix(D[, 1:3], con, sql = q)), crossprod(X[, 1:3])))
+
 test_con_done(con)
 unlink(scratch, recursive = TRUE)
 
