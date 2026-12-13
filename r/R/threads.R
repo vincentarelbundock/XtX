@@ -35,6 +35,15 @@ xtx_max_threads <- function() {
     max(1L, min(.Call(C_xtx_omp_max_threads), lim))
 }
 
+## For the tests: the fewest rows of a chunk of a threaded reduction (8192;
+## also half of it per chunk of R's fill), set to `n` (unless NULL) so that
+## the threaded paths run on small data. Returns the previous value
+## (invisibly when setting). Restore it with xtx_min_chunk_rows(8192).
+xtx_min_chunk_rows <- function(n = NULL) {
+    old <- .Call(C_xtx_min_chunk_rows, if (is.null(n)) NULL else as.numeric(n))
+    if (is.null(n)) old else invisible(old)
+}
+
 ## n (a count >= 0, 0 for all, or a fraction in (0, 1)) as a number of
 ## threads in 1 .. xtx_max_threads(), as fixest's check_set_nthreads().
 xtx_resolve_threads <- function(n, warn) {

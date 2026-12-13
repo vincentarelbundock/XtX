@@ -39,6 +39,17 @@
 #endif
 
 #define SAFE_BOUND (DBL_MAX / 16)
+
+/* XTX_RED_MIN_ROWS (xtx_core.h): changed by the tests only */
+xtx_len xtx_red_min_rows = 8192;
+
+xtx_len xtx_set_min_chunk_rows(xtx_len rows)
+{
+    xtx_len old = xtx_red_min_rows;
+    xtx_red_min_rows = rows > 0 ? rows : 1;
+    return old;
+}
+
 #define DENSE_BLOCK 64
 
 typedef struct {
@@ -807,9 +818,8 @@ void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, 
    chunks (boundaries fixed by n and T), each counted into its own p column
    counts; the fill then writes chunk t of column j from cp[j] plus the
    entries of the chunks before it, rows in order.  The result does not
-   depend on T.  Chunks of at least SPARSE_MIN_ROWS rows, and T p counts at
+   depend on T.  Chunks of at least XTX_RED_MIN_ROWS rows, and T p counts at
    most n + 2^16 (their prefix sums stay O(n)). */
-#define SPARSE_MIN_ROWS 8192
 
 struct xtx_sparse {
     const xtx_jrows *J;
@@ -838,7 +848,7 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
 {
     xtx_len n = J->n;
     int p = J->p;
-    int T = xtx_worker_count(nthreads_req, n / SPARSE_MIN_ROWS);
+    int T = xtx_worker_count(nthreads_req, n / XTX_RED_MIN_ROWS);
     while (T > 1 && (double) T * p > (double) n + 65536.0) T--;
     xtx_sparse *P = (xtx_sparse *) xtx_alloc(1, sizeof(xtx_sparse));
     P->J = J;
