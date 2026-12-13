@@ -73,9 +73,11 @@ D <- design_matrix(~ q, d)
 expect_identical(unname(as.matrix(design_statistic(D, "sum", by = d$g))[, 2L]), as.vector(rowsum(d$q, d$g)))
 expect_identical(unname(colSums(D)[2L]), sum(d$q))
 
-# several threads: repeatable, and the same sums up to rounding
+# several threads: repeatable, and the same sums up to rounding (chunks of
+# at least 64 rows, 8192 by default; blocks of 2048 rows: 4 blocks)
 if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
-    m <- 40000
+    old_chunk <- XtX:::xtx_min_chunk_rows(64)
+    m <- 6500
     dd <- data.frame(x1 = rnorm(m), x2 = rnorm(m), z = runif(m), g = sample(1:50, m, TRUE),
                      f = factor(sample(letters[1:4], m, TRUE)))
     ww <- runif(m)
@@ -94,6 +96,8 @@ if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
         expect_true(strict_identical(ra[[i]], rb[[i]]), info = paste("threads, repeated:", i))
         expect_equal(ra[[i]], r1[[i]], tolerance = 1e-10, info = paste("threads vs 1:", i))
     }
+    expect_true(any(!mapply(strict_identical, ra, r1)), info = "threads: threaded")
+    XtX:::xtx_min_chunk_rows(old_chunk)
 }
 
 design_threads(old_threads)

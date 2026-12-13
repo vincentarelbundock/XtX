@@ -91,7 +91,7 @@ expect_identical(RA %*% b, RB %*% b)
 expect_identical(as.matrix(RA), as.matrix(RB))
 
 ## a factor of L levels holds L integers
-L <- 3000L
+L <- 500L
 dl <- data.frame(y = as.numeric(seq_len(2L * L)), g = factor(sprintf("%05d", seq_len(2L * L) %% L)))
 D <- design_matrix(y ~ g, dl)
 cm <- D$setup$contr1[[2L]]

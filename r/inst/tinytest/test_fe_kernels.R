@@ -72,13 +72,16 @@ expect_identical(ct$n, tabulate(ct$codes, ct$G))
 expect_equal(unname(as.list(ct$levels)), unname(as.list(lv)), check.attributes = FALSE)
 
 # ---- sums of the FE fits on several threads (xtx_fe_gsum(),
-# xtx_fe_struct_gsum() with dense crosstabs, xtx_fe_crosstabs())
+# xtx_fe_struct_gsum() with dense crosstabs, xtx_fe_crosstabs()), with
+# chunks of at least 64 rows (XtX:::xtx_min_chunk_rows(), 8192 by default;
+# the structured sums split the rows in blocks of 2048 rows: 4 blocks)
 old_threads <- design_threads()
+old_chunk <- XtX:::xtx_min_chunk_rows(64)
 set.seed(7)
-n <- 40000
-fd <- data.frame(id = rep(1:4000, each = 10), t = rep(1:10, 4000), firm = sample(300, n, TRUE),
+n <- 6500
+fd <- data.frame(id = rep(1:650, each = 10), t = rep(1:10, 650), firm = sample(300, n, TRUE),
                  x1 = rnorm(n), x2 = rnorm(n), w = runif(n) + 0.1)
-fd$y <- fd$x1 - fd$x2 + rnorm(300)[fd$firm] + rnorm(4000)[fd$id] + rnorm(n)
+fd$y <- fd$x1 - fd$x2 + rnorm(300)[fd$firm] + rnorm(650)[fd$id] + rnorm(n)
 fd$cnt <- rpois(n, exp(0.3 * fd$x1))
 cds <- lapply(fd[c("id", "firm", "t")], function(v) ns$xtx_c_codes(v, max(v)))
 perm <- sample(n)
@@ -94,8 +97,8 @@ for (wt in list(NULL, fd$w)) for (pm in list(seq_len(n), perm)) {
     a <- cds$firm$codes[pm]
     bs <- list(cds$id$codes[pm], cds$t$codes[pm])
     ww <- if (!is.null(wt)) wt[pm]
-    c1 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(4000L, 10L), 1L)
-    c4 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(4000L, 10L), 4L)
+    c1 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(650L, 10L), 1L)
+    c4 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(650L, 10L), 4L)
     expect_true(strict_identical(c1, c4))
     for (k in 1:2) {
         r <- ct_ref(a, bs[[k]], ww)
@@ -121,10 +124,10 @@ for (wt in list(NULL, fd$w)) {
 }
 # grouped sums: one thread as rowsum(); a given number of threads repeats
 W <- cbind(fd$x1, fd$w)
-g1 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 4000L, W, 1L)
+g1 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 1L)
 expect_equal(g1, unname(rowsum(W, cds$id$codes)), tolerance = 1e-13)
-g4 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 4000L, W, 4L)
-expect_true(strict_identical(g4, .Call(ns$C_xtx_fe_gsum, cds$id$codes, 4000L, W, 4L)))
+g4 <- .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 4L)
+expect_true(strict_identical(g4, .Call(ns$C_xtx_fe_gsum, cds$id$codes, 650L, W, 4L)))
 expect_equal(g4, g1, tolerance = 1e-12)
 for (wt in list(NULL, fd$w)) {
     design_threads(4)
@@ -141,13 +144,14 @@ design_threads(old_threads)
 ## the sums of the single-threaded pass
 local({
     set.seed(2)
-    n <- 2e4
+    n <- 500
     X <- matrix(rnorm(n * 6), n)
-    codes <- sample.int(2e4, n, TRUE)
-    one <- .Call(XtX:::C_xtx_fe_gsum, codes, 20000L, X, 1L)
-    expect_identical(.Call(XtX:::C_xtx_fe_gsum, codes, 20000L, X, 4L), one)
+    codes <- sample.int(500, n, TRUE)
+    one <- .Call(XtX:::C_xtx_fe_gsum, codes, 500L, X, 1L)
+    expect_identical(.Call(XtX:::C_xtx_fe_gsum, codes, 500L, X, 4L), one)
     r <- rowsum(X, codes)
-    ref <- matrix(0, 20000L, 6L)
+    ref <- matrix(0, 500L, 6L)
     ref[as.integer(rownames(r)), ] <- r
     expect_equal(one, ref)
 })
+XtX:::xtx_min_chunk_rows(old_chunk)

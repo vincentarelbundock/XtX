@@ -50,8 +50,10 @@ expect_true(strict_identical(as.matrix(design_matrix(fit)), stats::model.matrix(
 expect_false(identical(design_matrix(fit)$path, "dense"))
 expect_true(strict_identical(design_matrix(fit, output = "matrix"), stats::model.matrix(fit)))
 
-# Threads: same bits for several row chunks
-big <- fuzz_data(20000)
+# Threads: same bits for several row chunks (of at least 32 rows here,
+# 4096 by default: half of XtX:::xtx_min_chunk_rows())
+big <- fuzz_data(300)
+old_chunk <- XtX:::xtx_min_chunk_rows(64)
 for (fo in list(y ~ x1 * f1 + o1 + poly(z, 2), ~ 0 + f2:ch + m:lg)) {
     ref <- stats::model.matrix(fo, big)
     for (th in c(1L, 3L)) {
@@ -59,6 +61,7 @@ for (fo in list(y ~ x1 * f1 + o1 + poly(z, 2), ~ 0 + f2:ch + m:lg)) {
         expect_true(strict_identical(as.matrix(design_matrix(fo, big)), ref), info = paste(deparse(fo), th))
     }
 }
+XtX:::xtx_min_chunk_rows(old_chunk)
 design_threads(old_threads)
 
 # Randomized comparison --------------------------------------------------

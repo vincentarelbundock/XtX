@@ -131,8 +131,9 @@ def test_bilinear_nonfinite():
 
 
 def test_bilinear_threads():
+    # (the rows are split among the threads, any number of rows)
     rng = np.random.default_rng(4)
-    n = 30000
+    n = 300
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n), "z": rng.uniform(size=n)})
     G1, G2 = XtX.design_matrix("~ x * f", d), XtX.design_matrix("~ z + f", d)
     V = rng.normal(size=(G1.p, G2.p))
@@ -228,12 +229,15 @@ def test_gram_diagonal_overflow_nonfinite():
 
 
 def test_gram_diagonal_threads():
+    from XtX import _core
+
     rng = np.random.default_rng(5)
-    n = 30000
+    n = 400  # chunks of at least 64 rows (8192 by default)
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n)})
     G = XtX.design_matrix("~ x * f", d)
     w = rng.uniform(size=n)
     old = XtX.threads()
+    old_chunk = _core.min_chunk_rows(64)
     try:
         XtX.threads(1)
         g1 = XtX.gram_diagonal(G, weights=w)
@@ -241,6 +245,7 @@ def test_gram_diagonal_threads():
         np.testing.assert_allclose(XtX.gram_diagonal(G, weights=w), g1, rtol=1e-13)
     finally:
         XtX.threads(old)
+        _core.min_chunk_rows(old_chunk)
 
 
 # ---------------------------------------------------------------------------

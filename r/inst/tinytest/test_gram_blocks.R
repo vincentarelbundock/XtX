@@ -70,14 +70,14 @@ near(crossprod(Dd, Dd[, J]), crossprod(X, X[, J]))
 ## its columns, without the p x p product, and equals the dense columns
 local({
     set.seed(7)
-    m <- 3000
-    L <- 2500
+    m <- 600
+    L <- 500
     dw <- data.frame(y = rnorm(m), x = rnorm(m), f = factor(sample(L, m, TRUE), levels = 1:L),
                      h = factor(sample(5, m, TRUE)))
     W <- design_matrix(y ~ x + h + f, dw)
     expect_true(XtX:::xtx_sel_pays(W, NULL, 8, 8))
     expect_false(XtX:::xtx_sel_pays(W, NULL, ncol(W), ncol(W)))
-    K <- c(1, 2, 3, ncol(W), 100, 2, 1500)
+    K <- c(1, 2, 3, ncol(W), 100, 2, 400)
     XK <- as.matrix(W[, K])
     near(crossprod(W[, K]), crossprod(XK))
     near(crossprod(W[, K], W[, c(7, 2)]), crossprod(XK, as.matrix(W[, c(7, 2)])))
@@ -107,13 +107,16 @@ local({
     same_na(sel(Dn, wn * Dn, c(1, 5), c(1, 4)), crossprod(Xn[, c(1, 5)], wn * Xn[, c(1, 4)]))
 })
 
-## threads: the same values
+## threads: the same values (chunks of at least 64 rows, 8192 by default;
+## the structured kernels' blocks of 2048 rows: 4 blocks)
 local({
-    m <- 40000
+    m <- 6500
     dt <- data.frame(y = rnorm(m), x = rnorm(m), f = factor(sample(300, m, TRUE)))
     Dt <- design_matrix(y ~ x + f, dt)
     K <- c(1, 2, 50, 2)
     op <- options(xtx.threads = 1L)
+    old_chunk <- XtX:::xtx_min_chunk_rows(64)
+    on.exit(XtX:::xtx_min_chunk_rows(old_chunk))
     a <- sel(Dt, NULL, K, K)
     b <- crossprod(Dt, by = dt$f)
     options(xtx.threads = 4L)

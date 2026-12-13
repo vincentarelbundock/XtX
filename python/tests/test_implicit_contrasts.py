@@ -117,7 +117,7 @@ def test_missing_codes_match_dense_tables(monkeypatch):
 
 def test_many_levels_take_no_table(monkeypatch):
     # a factor of L levels holds L ints, not an L x (L - 1) table
-    L = 3000
+    L = 500
     d = pd.DataFrame({"y": np.arange(2.0 * L), "g": (np.arange(2 * L) % L).astype(str)})
     D = _build(monkeypatch, True, "y ~ g", d)
     (c,) = [c for t in D._structure.terms for c in t.components]

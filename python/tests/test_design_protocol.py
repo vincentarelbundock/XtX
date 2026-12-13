@@ -6,7 +6,7 @@ from XtX import design_matrix
 
 
 def test_small_subset_memory(monkeypatch):
-    D = design_matrix(np.ones((10000, 1)))
+    D = design_matrix(np.ones((1000, 1)))
     arange = np.arange
 
     def limited(*args, **kwargs):

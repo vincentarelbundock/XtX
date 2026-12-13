@@ -68,16 +68,17 @@ expect_false("xtx_sparse" %in% getNamespaceExports("XtX"))
 ## with NA, NaN, Inf, -0, missing levels, dense contrasts and a matrix column
 local({
     set.seed(23)
-    n <- 30000 # row chunks of at least 8192 rows: up to 3
+    n <- 400 # row chunks of at least 64 rows (8192 by default): up to 3
     d <- data.frame(x = rnorm(n), z = runif(n), g = factor(sample(letters[1:4], n, TRUE)),
-                    f = factor(sample.int(200, n, TRUE)))
-    d$x[c(3, 100, 20000)] <- c(NA, Inf, -0)
+                    f = factor(sample.int(60, n, TRUE), levels = 1:62))
+    d$x[c(3, 100, 350)] <- c(NA, Inf, -0)
     d$z[c(5, n)] <- c(0, -Inf)
     d$f[c(7, 9)] <- NA
     d$M <- matrix(rnorm(2 * n), n)
     d$M[1:3, 2] <- c(NaN, 0, -Inf)
     old <- options(xtx.threads = 1L)
-    on.exit(options(old))
+    old_chunk <- XtX:::xtx_min_chunk_rows(64)
+    on.exit({ options(old); XtX:::xtx_min_chunk_rows(old_chunk) })
     for (fo in list(~ 0 + f, ~ f:x + g, ~ g * f, ~ I(z^2):g + x:z + M:g + f:z)) {
         D <- design_matrix(fo, d, contrasts.arg = if ("g" %in% all.vars(fo)) list(g = "contr.sum"))
         m <- nrow(D)
@@ -94,17 +95,21 @@ local({
 })
 
 ## O(n + nnz + p), not O(n p) (xtx#8mj9): 200k rows of a 20k-level factor
-## took 3.5 s, filling every column
+## took 3.5 s, filling every column. On 4000 rows, 5000 levels instead of
+## 20 cost about as much; filling every column, some 100 times more.
 local({
     set.seed(24)
-    n <- 200000
-    D <- design_matrix(~ 0 + f, data.frame(f = factor(sample.int(20000, n, TRUE))))
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
     S <- NULL
-    best <- min(vapply(1:3, function(k) system.time(S <<- sparse_of(D))[["elapsed"]], 0))
-    expect_true(Matrix::nnzero(S) == n && all(S@x == 1))
-    expect_true(best < 1, info = paste(best, "seconds"))
+    secs <- function(L) {
+        D <- design_matrix(~ 0 + f, data.frame(f = factor(sample.int(L, 4000, TRUE), levels = seq_len(L))))
+        min(vapply(1:5, function(k) system.time(for (i in 1:20) S <<- sparse_of(D))[["elapsed"]], 0))
+    }
+    few <- secs(20)
+    many <- secs(5000)
+    expect_true(Matrix::nnzero(S) == 4000 && all(S@x == 1) && ncol(S) == 5000)
+    expect_true(many < 10 * max(few, 0.005), info = paste(many, few, "seconds"))
 })
 
 ## crossprod(W, D) with a sparse W (Matrix): t(W) %*% X without the dense
