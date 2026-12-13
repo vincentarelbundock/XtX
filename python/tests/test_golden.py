@@ -24,7 +24,7 @@ from formulaic import model_matrix
 import XtX
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden"
-FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv")
+FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv", "selected.csv")
 
 if not all((GOLDEN / f).is_file() for f in FILES):
     pytest.skip(f"golden fixtures not found in {GOLDEN} (standalone checkout)", allow_module_level=True)
@@ -206,3 +206,13 @@ def test_grouped_gram_boundaries():
         actual = D[:, :width].crossprod(by=np.repeat([0, 1], n))
         expected = np.diag(np.bincount(levels)[:width])
         np.testing.assert_array_equal(actual, np.stack([expected, expected]))
+
+
+def test_centered_and_repeated_columns():
+    d = pd.read_csv(GOLDEN / "selected.csv")
+    D = XtX.design_matrix("1 + x", d)
+    q = XtX.qr(D)
+    np.testing.assert_allclose(q.coef(3 * d.x - 2), [-2., 3.], atol=1e-7, rtol=0)
+    J = D * d.s.to_numpy() - D * d.t.to_numpy()
+    V = np.array([[1e16, 1.], [-1e16, 1.]])
+    np.testing.assert_array_equal(XtX.quadratic_diagonal(J[:, [0, 0]], V), d.quad)

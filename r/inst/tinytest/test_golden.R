@@ -147,3 +147,10 @@ for (i in seq_len(nrow(cases))) {
     expected <- diag(tabulate(f)[seq_len(case$width)], nrow = case$width)
     expect_equal(unname(actual), array(expected, c(case$width, case$width, 2)))
 }
+
+d <- read.csv(file.path(dir, "selected.csv"))
+D <- design_matrix(~ x, d)
+expect_true(all(abs(qr.coef(qr(D), 3 * d$x - 2) - c(-2, 3)) <= 1e-7))
+J <- D * d$s - D * d$t
+V <- matrix(c(1e16, -1e16, 1, 1), 2L)
+expect_identical(as.numeric(quadratic_diagonal(J[, c(1, 1)], V)), as.double(d$quad))

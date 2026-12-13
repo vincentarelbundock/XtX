@@ -85,3 +85,11 @@ Both suites check them against simple analytical answers.
   width. Two identical groups repeat the levels cyclically. Their Gram blocks
   are diagonal with the counts of the selected levels. Cases straddle the
   group size, parent size and block fraction cutoffs.
+
+In `selected.csv`, `x` is offset from zero to exercise QR centering.
+The true coefficients of the response `3 * x - 2` are (-2, 3).
+For the difference between the designs scaled by `s` and `t`, select
+the intercept twice. With rows (1e16, 1) and (-1e16, 1) in the quadratic
+form, the first column cancels and the second sums to 2. The expected
+diagonal is `2 * (s - t)^2`. Both bindings must combine repeated columns
+in the same order.
