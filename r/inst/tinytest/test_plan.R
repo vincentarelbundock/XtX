@@ -12,6 +12,20 @@ train <- fuzz_data(300, special = FALSE)
 fo <- y ~ x1 * f1 + poly(z, 2) + ch + lg + o1 + m + splines::ns(x2, 3)
 p <- plan_of(fo, train)
 expect_inherits(p, "xtx_plan")
+
+## A plan keeps the names its variables are computed from, so that each
+## application records the inputs for within() without parsing the terms
+## again (xtx#41jd). The record is the one read column by column with `[[`,
+## also from a plan made before it kept the names.
+expect_identical(p$inputs, XtX:::xtx_term_inputs(p$terms))
+rec <- design_matrix(p, train)$data_inputs
+expect_true(all(c("x1", "f1", "z", "m") %in% names(rec)))
+expect_identical(rec, lapply(train[names(rec)], function(v) {
+    if (is.matrix(v)) list(ncol = ncol(v), colnames = colnames(v)) else NA
+}))
+p_before <- p
+p_before$inputs <- NULL
+expect_identical(design_matrix(p_before, train)$data_inputs, rec)
 expect_false(is.null(p$fast))
 
 # fast path: subsets, reordered rows, a single row, NA values (na.pass)

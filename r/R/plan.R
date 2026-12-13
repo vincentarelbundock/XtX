@@ -139,6 +139,8 @@ xtx_plan_for_design <- function(design) {
 ## `data_classes`: the classes of the training variables (the "dataClasses"
 ## attribute of the training model frame's terms), which new data must
 ## match as in predict.lm(); NULL when unknown (no check).
+## The plan keeps `inputs`, the names its variables are computed from, for
+## xtx_data_inputs() on each application.
 xtx_new_plan <- function(tt, xlevels, contrasts, data, drop_intercept = FALSE,
                         data_classes = attr(tt, "dataClasses")) {
     ttx <- stats::delete.response(tt)
@@ -155,7 +157,8 @@ xtx_new_plan <- function(tt, xlevels, contrasts, data, drop_intercept = FALSE,
     plan <- structure(list(terms = ttx, xlevels = xlevels,
                            contrasts = contrasts, fast = NULL, lazy = NULL,
                            drop_intercept = drop_intercept,
-                           data_classes = data_classes),
+                           data_classes = data_classes,
+                           inputs = xtx_term_inputs(ttx)),
                       class = "xtx_plan")
     if (is.null(data)) {
         plan$lazy <- new.env(parent = emptyenv())
