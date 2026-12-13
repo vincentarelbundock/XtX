@@ -81,11 +81,15 @@
 #'
 #' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()])
 #' compute each row independently, so their results do not depend on the
-#' number of threads. Sums over rows (`crossprod()`, `colSums()` and
-#' `colMeans()`, with or without groups) split the rows into fixed blocks,
-#' one per thread, whose sums are added in a fixed order: results are
-#' identical for a given number of threads, and can differ in the last
-#' digits between numbers of threads. Small problems run on one thread.
+#' number of threads. One exception: the dense columns of
+#' [quadratic_diagonal()] go through the BLAS, and a BLAS that runs on
+#' several threads of its own (OpenBLAS built with OpenMP, for example) can
+#' change the last digits between one thread and several. Sums over rows
+#' (`crossprod()`, `colSums()` and `colMeans()`, with or without groups)
+#' split the rows into fixed blocks, one per thread, whose sums are added
+#' in a fixed order: results are identical for a given number of threads,
+#' and can differ in the last digits between numbers of threads. Small
+#' problems run on one thread.
 #'
 #' @useDynLib XtX, .registration = TRUE, .fixes = "C_"
 #' @import stats

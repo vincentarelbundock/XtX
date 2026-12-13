@@ -26,10 +26,12 @@ The dense columns of the design go through a triangular matrix product
 by blocks of rows (half the work of \code{X \%*\% V}), and the factors through
 tables of their levels. The result agrees with the dense computation up
 to floating point rounding, with \code{NA} and \code{NaN} in the same places; a
-row's last bits can depend on its place in a block of rows, never on the
-number of threads. \code{V} must be finite. A plain numeric matrix \code{x} is
-accepted too, so that code which sometimes holds a design and sometimes
-a dense matrix needs one path.
+row's last bits can depend on its place in a block of rows. They do not
+depend on the number of threads, unless the BLAS runs on several threads
+of its own: then one thread and several can differ in the last bits (see
+the options in \link{XtX-package}). \code{V} must be finite. A plain numeric
+matrix \code{x} is accepted too, so that code which sometimes holds a design
+and sometimes a dense matrix needs one path.
 }
 \examples{
 d <- data.frame(x = rnorm(100), f = gl(4, 25))

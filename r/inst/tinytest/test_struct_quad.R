@@ -48,9 +48,9 @@ for (contr in c("contr.treatment", "contr.sum")) {
     options(oc)
 }
 
-## a row's result is the same bit for bit for any number of threads; its
-## position in a block of rows can change its last bits (the dense part is
-## a matrix product by block of rows)
+## a row's position in a block of rows can change its last bits (the dense
+## part is a matrix product by block of rows); so can one thread against
+## several when the BLAS runs on threads of its own (see below)
 f <- y ~ poly(x, 3) * f1 + z:f2 + z
 D <- design_matrix(f, d)
 V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
@@ -64,10 +64,18 @@ Vm <- crossprod(matrix(rnorm(ncol(Dm)^2), ncol(Dm))) / ncol(Dm)
 qm <- quadratic_diagonal(Dm, Vm)
 expect_true(close_rel(quadratic_diagonal(Dm[i, ], Vm), qm[i]))
 expect_true(close_rel(qm, rowSums((as.matrix(Dm) %*% Vm) * as.matrix(Dm))))
+## Several threads: the same bits for any number of them. One thread
+## against several: the same bits with a sequential BLAS; an OpenMP BLAS
+## splits a block's product among its own threads when xtx runs on one
+## (outside a parallel region), which can change a row's last bits.
 ot <- options(xtx.threads = 1L)
 q1 <- quadratic_diagonal(Dm, Vm)
+options(xtx.threads = 2L)
+q2 <- quadratic_diagonal(Dm, Vm)
 options(xtx.threads = 3L)
-expect_identical(quadratic_diagonal(Dm, Vm), q1)
+q3 <- quadratic_diagonal(Dm, Vm)
+expect_identical(q3, q2)
+expect_true(close_rel(q3, q1))
 options(ot)
 
 ## identical rows: computed every one, with no search for groups

@@ -1611,8 +1611,11 @@ void xtx_core_struct_quad(const sctx *Sp, const double *Sdd_in, const double *co
 	       has the same shape, a full block (the last one padded with
 	       zeros): a multithreaded BLAS, which splits a product according
 	       to its shape and to whether it is called from a parallel region,
-	       then gives the same result whatever the number of threads of
-	       xtx, as the other kernels do. */
+	       then gives the same result for any number of threads of xtx
+	       above one. On one thread the loop is not a parallel region, and
+	       an OpenMP BLAS splits each product among its own threads: a
+	       row's last bits can then differ from those on several threads
+	       (with a sequential BLAS they are the same). */
 	    double *W = Wt[th];
 	    memcpy(W, w, sizeof(double) * (size_t) qd * nb);
 	    if (nb < BLOCK) memset(W + (size_t) qd * nb, 0, sizeof(double) * (size_t) qd * (BLOCK - nb));
