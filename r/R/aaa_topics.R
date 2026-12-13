@@ -159,8 +159,8 @@
 #' built from a formula rarely need it: their kernels cost little per row.
 #' It pays on combinations of designs, such as `s1 * D1 - s0 * D0`. The
 #' groups are found once per object and cached. The option `xtx.dedup`
-#' controls this: `"auto"` (default) groups when the work saved certainly
-#' pays for hashing every row, `TRUE` always groups and `FALSE` never does.
+#' (`"auto"`, `TRUE` or `FALSE`) controls this: see the section Options of
+#' [XtX-package].
 #'
 #' @section QR decomposition:
 #' `qr(x)` decomposes a `design_matrix` as `X P = Q R` without forming the
@@ -295,8 +295,8 @@
 #'   the design, with the other columns of that query; reading a column
 #'   creates nothing in the database.
 #' * `as.matrix(D)` collects the rows and builds the dense matrix, only when
-#'   there are at most `getOption("xtx.remote_max_rows", 1e5)` rows
-#'   or with `force = TRUE`.
+#'   there are at most as many rows as the option `xtx.remote_max_rows`
+#'   allows (see the section Options of [XtX-package]) or with `force = TRUE`.
 #' * `design_matrix(D, newdata)` applies the design to a data frame, and
 #'   `design_matrix(D, con, table = ...)` to other remote data.
 #' * `summary(D)`: the engine and, for each term, whether SQL computes it.
@@ -416,9 +416,11 @@
 #' of the rows also groups by the numeric variables, which returns each
 #' pattern with its number of rows and the sums of the weights and
 #' responses, and the result is computed from the design of the patterns,
-#' in memory. The option `xtx.remote_compress` controls it.
+#' in memory. The option `xtx.remote_compress` controls it (the three
+#' options of this section are listed, with their defaults, in the section
+#' Options of [XtX-package]).
 #' `TRUE` always compresses (unless every row is distinct); `FALSE` never
-#' does. With `"auto"` (default), the choice depends on the operation:
+#' does. With `"auto"`, the choice depends on the operation:
 #' * `colSums()` and `colMeans()` are never compressed (grouping by the
 #'   numeric variables costs more than it saves);
 #' * `crossprod()` is compressed only for designs with many numeric columns
@@ -428,12 +430,12 @@
 #'   designs skip the decision entirely.
 #'
 #' These thresholds are provisional. The option
-#' `xtx.remote_compress_ratio` (unset by default), when set, caps
+#' `xtx.remote_compress_ratio`, when set, caps
 #' every one of these ratios: under `"auto"`, the patterns must then also be
 #' at most that fraction of the rows.
 #'
 #' In every case the number of patterns must also be at most
-#' `getOption("xtx.remote_compress_max", 1e6)`. To decide, a design
+#' the option `xtx.remote_compress_max`. To decide, a design
 #' with a continuous numeric column (a `DOUBLE` column with many distinct
 #' values in a sample of the rows) is not compressed, at almost no cost;
 #' otherwise the number of patterns is estimated over all the rows

@@ -93,10 +93,9 @@
 #' optionally on several threads (see the option `xtx.threads` in [XtX-package]), and performs exactly
 #' the same floating point operations as R for every cell.
 #'
-#' **Options.**
-#' * `xtx.structured` (default `TRUE`): use the column-structured
-#'   kernels for products with finite designs (see [design_methods]).
-#' * `xtx.dedup`: see [design_methods].
+#' The options of the package (`xtx.threads`, `xtx.dedup`, `xtx.structured`
+#' and those of remote designs) are listed, with their defaults, in the
+#' section Options of [XtX-package].
 #'
 #' @section Remote data:
 #' With a DBI connection to DuckDB, or the path of Parquet files, as `data`,

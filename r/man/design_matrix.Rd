@@ -82,12 +82,9 @@ a port of the one in R's stats package; its fill visits rows in chunks,
 optionally on several threads (see the option \code{xtx.threads} in \link{XtX-package}), and performs exactly
 the same floating point operations as R for every cell.
 
-\strong{Options.}
-\itemize{
-\item \code{xtx.structured} (default \code{TRUE}): use the column-structured
-kernels for products with finite designs (see \link{design_methods}).
-\item \code{xtx.dedup}: see \link{design_methods}.
-}
+The options of the package (\code{xtx.threads}, \code{xtx.dedup}, \code{xtx.structured}
+and those of remote designs) are listed, with their defaults, in the
+section Options of \link{XtX-package}.
 }
 \section{Reusing a design or a fitted model on new data}{
 

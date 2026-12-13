@@ -439,8 +439,8 @@ weights within each pattern, which changes only the rounding. Designs
 built from a formula rarely need it: their kernels cost little per row.
 It pays on combinations of designs, such as \code{s1 * D1 - s0 * D0}. The
 groups are found once per object and cached. The option \code{xtx.dedup}
-controls this: \code{"auto"} (default) groups when the work saved certainly
-pays for hashing every row, \code{TRUE} always groups and \code{FALSE} never does.
+(\code{"auto"}, \code{TRUE} or \code{FALSE}) controls this: see the section Options of
+\link{XtX-package}.
 }
 
 \section{QR decomposition}{
@@ -582,8 +582,8 @@ product is SQL that each query reading it computes over the rows of
 the design, with the other columns of that query; reading a column
 creates nothing in the database.
 \item \code{as.matrix(D)} collects the rows and builds the dense matrix, only when
-there are at most \code{getOption("xtx.remote_max_rows", 1e5)} rows
-or with \code{force = TRUE}.
+there are at most as many rows as the option \code{xtx.remote_max_rows}
+allows (see the section Options of \link{XtX-package}) or with \code{force = TRUE}.
 \item \code{design_matrix(D, newdata)} applies the design to a data frame, and
 \code{design_matrix(D, con, table = ...)} to other remote data.
 \item \code{summary(D)}: the engine and, for each term, whether SQL computes it.
@@ -714,9 +714,11 @@ and \code{colMeans()} can compress: the one scan
 of the rows also groups by the numeric variables, which returns each
 pattern with its number of rows and the sums of the weights and
 responses, and the result is computed from the design of the patterns,
-in memory. The option \code{xtx.remote_compress} controls it.
+in memory. The option \code{xtx.remote_compress} controls it (the three
+options of this section are listed, with their defaults, in the section
+Options of \link{XtX-package}).
 \code{TRUE} always compresses (unless every row is distinct); \code{FALSE} never
-does. With \code{"auto"} (default), the choice depends on the operation:
+does. With \code{"auto"}, the choice depends on the operation:
 \itemize{
 \item \code{colSums()} and \code{colMeans()} are never compressed (grouping by the
 numeric variables costs more than it saves);
@@ -728,12 +730,12 @@ designs skip the decision entirely.
 }
 
 These thresholds are provisional. The option
-\code{xtx.remote_compress_ratio} (unset by default), when set, caps
+\code{xtx.remote_compress_ratio}, when set, caps
 every one of these ratios: under \code{"auto"}, the patterns must then also be
 at most that fraction of the rows.
 
 In every case the number of patterns must also be at most
-\code{getOption("xtx.remote_compress_max", 1e6)}. To decide, a design
+the option \code{xtx.remote_compress_max}. To decide, a design
 with a continuous numeric column (a \code{DOUBLE} column with many distinct
 values in a sample of the rows) is not compressed, at almost no cost;
 otherwise the number of patterns is estimated over all the rows

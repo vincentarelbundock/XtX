@@ -44,14 +44,40 @@
 #' without forming the dense matrix.
 #'
 #' @section Options:
-#' `options(xtx.threads = )` sets the number of threads of the dense fill
-#' and of the kernels: an integer, `0` for all available threads, or a
-#' number strictly between 0 and 1 for that fraction of them (rounded up).
-#' Without the option, half of the available threads are used (rounded up,
-#' as in fixest), and one thread during `R CMD check`. The available threads
-#' are those OpenMP reports, capped by the environment variable
-#' `OMP_THREAD_LIMIT`; without OpenMP, one. A larger number is capped, and
-#' an invalid value is an error at the next operation.
+#' The options of the package, set with [options()] as in
+#' `options(xtx.threads = 4)`:
+#'
+#' * `xtx.threads` (default: half of the available threads, rounded up, as
+#'   in fixest; one thread during `R CMD check`): the number of threads of
+#'   the dense fill and of the kernels: an integer, `0` for all available
+#'   threads, or a number strictly between 0 and 1 for that fraction of
+#'   them (rounded up). The available threads are those OpenMP reports,
+#'   capped by the environment variable `OMP_THREAD_LIMIT`; without OpenMP,
+#'   one. A larger number is capped, and an invalid value is an error at
+#'   the next operation.
+#' * `xtx.dedup` (default `"auto"`): whether the kernels compute once per
+#'   group of rows whose inputs are identical: `"auto"` when the work saved
+#'   certainly pays for hashing every row, `TRUE` always, `FALSE` never. See
+#'   the section Repeated rows of [design_methods].
+#' * `xtx.structured` (default `TRUE`): `FALSE` turns off the
+#'   column-structured kernels of the products with finite designs; the
+#'   kernels that compute row by row are used instead.
+#' * `xtx.chunk_size` (default `250000`): the rows per batch when variables
+#'   of a remote design are evaluated in R; the default of the argument
+#'   `chunk_size` of [design_matrix()].
+#' * `xtx.remote_max_rows` (default `1e5`): the most rows of a remote design
+#'   that `as.matrix()` and the conversion to a sparse matrix collect in
+#'   memory without `force = TRUE`.
+#' * `xtx.remote_compress` (default `"auto"`): whether the products of a
+#'   remote design are computed from its distinct rows: `"auto"` (by the
+#'   rule of each operation), `TRUE` (always) or `FALSE` (never); another
+#'   value is an error. See the section Compression of remote designs of
+#'   [design_methods].
+#' * `xtx.remote_compress_ratio` (unset by default): when set, `"auto"`
+#'   compresses only when the distinct rows are also at most that fraction
+#'   of the rows.
+#' * `xtx.remote_compress_max` (default `1e6`): the most distinct rows that
+#'   a compressed product may have.
 #'
 #' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()])
 #' compute each row independently, so their results do not depend on the
