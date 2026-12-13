@@ -268,7 +268,7 @@ np.abs(S.T @ (w * (y - S @ bw))).max()
   ]
 ]
 
-Measured on 1,000,000 rows with 20,000 firms and 30 years (20,030 columns), on an AMD Ryzen AI 7 PRO 450 with 8 threads: the sparse matrix takes 0.03 s in R and 0.02 s in Python, its Gram 0.25 s and 0.19 s, and the whole fit (matrix, Gram and sparse solve) 0.8 s in R and 0.3 s in Python. The dense $X^top X$ from `crossprod(D)` takes 2.0 s and 0.7 s and holds 3.2 GB, and solving it took 25 s with NumPy's OpenBLAS (on one thread). Before `XtX` built the sparse matrix from the rows' entries, the conversion alone took 20 to 60 seconds at this size.
+Measured on 1,000,000 rows with 20,000 firms and 30 years (20,030 columns), on an AMD Ryzen AI 7 PRO 450 with 8 threads: the sparse matrix takes 0.03 s in R and 0.02 s in Python, its Gram 0.25 s and 0.19 s, and the whole fit (matrix, Gram and sparse solve) 0.8 s in R and 0.3 s in Python. The dense $X^top X$ from `crossprod(D)` takes 2.0 s and 0.7 s and holds 3.2 GB, and solving it took 25 s with NumPy's OpenBLAS (on one thread). Before `XtX` built the sparse matrix from the rows' entries, the conversion alone took 48 s in R and 49 s in Python on this design.
 
 = On a database
 
