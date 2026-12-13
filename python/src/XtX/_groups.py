@@ -31,6 +31,10 @@ def _values(v: Any) -> Any:
         return _values(v.to_pandas())
     if hasattr(v, "to_numpy") and not isinstance(v, np.ndarray):
         return v.to_numpy()
+    # NumPy can promote mixed labels to strings (even NaN becomes "nan")
+    # or round large integers to floats before we have assigned codes.
+    if isinstance(v, (list, tuple)) and v and any(type(x) is not type(v[0]) for x in v):
+        return np.asarray(v, dtype=object)
     return np.asarray(v)
 
 
@@ -76,19 +80,26 @@ def _code_variable(v: Any, name: str) -> tuple[np.ndarray, int, Any]:
             codes = rank[codes - 1]
             vals = vals[order]
         return np.ascontiguousarray(codes, dtype=np.int32), int(G), vals.astype(src.dtype)
-    # strings, objects, dates...: factorize, then sort the levels (strings by
-    # code point, which is the byte order of their UTF-8: the C locale)
-    codes, uniques = pd.factorize(pd.Series(a) if kind == "O" else a, sort=False, use_na_sentinel=True)
-    if (codes < 0).any():
-        raise ValueError(_na_msg(name))
-    uniques = np.asarray(uniques)
     try:
-        order = np.argsort(uniques, kind="stable")
+        return _factorize(a, _na_msg(name))
     except TypeError as e:
         raise ValueError(f"`key`: variable `{name}` has values that cannot be ordered.") from e
-    rank = np.empty(len(uniques), dtype=np.int32)
-    rank[order] = np.arange(1, len(uniques) + 1, dtype=np.int32)
-    return np.ascontiguousarray(rank[codes]), len(uniques), uniques[order]
+
+
+def _factorize(values: np.ndarray, missing: str) -> tuple[np.ndarray, int, np.ndarray]:
+    """Sorted levels and one-based codes. Pandas sorts numbers before strings."""
+    codes, uniques = pd.factorize(values, sort=True, use_na_sentinel=True)
+    if (codes < 0).any():
+        raise ValueError(missing)
+    return np.ascontiguousarray(codes.astype(np.int32) + 1), len(uniques), uniques
+
+
+def _by_codes(by: Any, n: int) -> tuple[np.ndarray, int, np.ndarray]:
+    """A vector of labels passed directly to crossprod or design_statistic."""
+    v = np.asarray(_values(by))
+    if v.shape != (n,):
+        raise ValueError(f"`by` must have one value per row of the design ({n}).")
+    return _factorize(v, "`by` has missing values.")
 
 
 def _na_msg(name: str) -> str:
