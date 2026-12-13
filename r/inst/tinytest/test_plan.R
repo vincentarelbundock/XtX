@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -20,19 +22,31 @@ expect_inherits(p, "xtx_plan")
 expect_identical(p$inputs, XtX:::xtx_term_inputs(p$terms))
 rec <- design_matrix(p, train)$data_inputs
 expect_true(all(c("x1", "f1", "z", "m") %in% names(rec)))
-expect_identical(rec, lapply(train[names(rec)], function(v) {
-    if (is.matrix(v)) list(ncol = ncol(v), colnames = colnames(v)) else NA
-}))
+expect_identical(
+    rec,
+    lapply(train[names(rec)], function(v) {
+        if (is.matrix(v)) list(ncol = ncol(v), colnames = colnames(v)) else NA
+    })
+)
 p_before <- p
 p_before$inputs <- NULL
 expect_identical(design_matrix(p_before, train)$data_inputs, rec)
 expect_false(is.null(p$fast))
 
 # fast path: subsets, reordered rows, a single row, NA values (na.pass)
-nd_list <- list(train[1:5, ], train[c(9, 3, 3, 200), ], train[7, ],
-                transform(train[1:10, ], x1 = replace(x1, 2, NA), ch = replace(ch, 3, NA),
-                          f1 = replace(f1, 4, NA), lg = replace(lg, 5, NA)),
-                transform(train[1:6, ], x1 = c(Inf, -0, NaN, 1, -Inf, 3)))
+nd_list <- list(
+    train[1:5, ],
+    train[c(9, 3, 3, 200), ],
+    train[7, ],
+    transform(
+        train[1:10, ],
+        x1 = replace(x1, 2, NA),
+        ch = replace(ch, 3, NA),
+        f1 = replace(f1, 4, NA),
+        lg = replace(lg, 5, NA)
+    ),
+    transform(train[1:6, ], x1 = c(Inf, -0, NaN, 1, -Inf, 3))
+)
 for (nd in nd_list) {
     D <- design_matrix(p, nd)
     expect_identical(D$path, "fast")
@@ -52,12 +66,10 @@ expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
 # new levels and missing columns: same errors as the reference
 nd <- train[1:4, ]
 nd$ch[1] <- "zzz"
-expect_true(same_outcome(capture(function() as.matrix(design_matrix(p, nd))),
-                         capture(function() reference(p, nd))))
+expect_true(same_outcome(capture(function() as.matrix(design_matrix(p, nd))), capture(function() reference(p, nd))))
 nd <- train[1:4, ]
 nd$f1 <- factor(c("a", "b", "q", "a"))
-expect_true(same_outcome(capture(function() as.matrix(design_matrix(p, nd))),
-                         capture(function() reference(p, nd))))
+expect_true(same_outcome(capture(function() as.matrix(design_matrix(p, nd))), capture(function() reference(p, nd))))
 expect_error(as.matrix(design_matrix(p, train[1:4, setdiff(names(train), "x1")])))
 
 # other na.action: general path, rows dropped as in the reference
@@ -82,9 +94,13 @@ for (k in 1:60) {
     # With the response also on the right-hand side, delete.response()
     # leaves a term without variables, and R's C routine returns that
     # column uninitialised: the reference itself is not deterministic.
-    if ("y" %in% all.vars(fk[[3L]])) next
+    if ("y" %in% all.vars(fk[[3L]])) {
+        next
+    }
     pk <- tryCatch(plan_of(fk, tr), error = function(e) NULL, warning = function(w) NULL)
-    if (is.null(pk)) next
+    if (is.null(pk)) {
+        next
+    }
     rows <- sample(nrow(tr), sample(1:12, 1), replace = TRUE)
     nd <- tr[rows, ]
     a <- capture(function() as.matrix(design_matrix(pk, nd)))
@@ -129,8 +145,14 @@ expect_identical(as.matrix(design_matrix(design_matrix(deferred, train), b)), as
 ## `newdata` is the new rows of a fitted model; the data of anything else
 ## is `data`. Also with `fallback = TRUE`, which would give a dense matrix
 Db <- design_matrix(fo, train)
-for (obj in list(formula = fo, terms = terms(fo), specification = deferred, design = Db, plan = trained,
-                 subset = Db[, 1:3])) {
+for (obj in list(
+    formula = fo,
+    terms = terms(fo),
+    specification = deferred,
+    design = Db,
+    plan = trained,
+    subset = Db[, 1:3]
+)) {
     expect_error(design_matrix(obj, newdata = b), "`newdata` is for a fitted model", fixed = TRUE)
     expect_error(design_matrix(obj, newdata = b), "design_matrix(D, data)", fixed = TRUE)
     expect_error(design_matrix(obj, newdata = b, fallback = TRUE), "`newdata` is for a fitted model", fixed = TRUE)
@@ -146,8 +168,13 @@ expect_false("design_plan" %in% getNamespaceExports("XtX"))
 ## output = : the design of a fitted model's training rows, plans, matrices
 local({
     set.seed(3)
-    d <- data.frame(y = rnorm(60), x = rnorm(60), f = gl(3, 20), lg = rep(c(TRUE, FALSE), 30),
-                    ch = rep(c("u", "v", "w"), 20))
+    d <- data.frame(
+        y = rnorm(60),
+        x = rnorm(60),
+        f = gl(3, 20),
+        lg = rep(c(TRUE, FALSE), 30),
+        ch = rep(c("u", "v", "w"), 20)
+    )
     d$b <- rbinom(60, 1, 0.5)
     fl <- lm(y ~ splines::ns(x, 3) * f + lg + ch, data = d)
     fg <- glm(b ~ poly(x, 2) + f, family = binomial, data = d)
@@ -178,10 +205,14 @@ local({
     ## formulas: a plan learned from training data, and a deferred one
     p <- design_matrix(y ~ poly(x, 2) + f, d, output = "plan")
     expect_inherits(p, "xtx_plan")
-    expect_identical(as.matrix(design_matrix(p, d[1:4, ])),
-                     as.matrix(design_matrix(design_matrix(y ~ poly(x, 2) + f, d), d[1:4, ])))
+    expect_identical(
+        as.matrix(design_matrix(p, d[1:4, ])),
+        as.matrix(design_matrix(design_matrix(y ~ poly(x, 2) + f, d), d[1:4, ]))
+    )
     expect_inherits(design_matrix(y ~ x, output = "plan"), "xtx_formula")
     ## output = "matrix" with new data is the dense matrix of the design
-    expect_identical(design_matrix(fl, newdata = d[1:5, ], output = "matrix"),
-                     as.matrix(design_matrix(fl, newdata = d[1:5, ])))
+    expect_identical(
+        design_matrix(fl, newdata = d[1:5, ], output = "matrix"),
+        as.matrix(design_matrix(fl, newdata = d[1:5, ]))
+    )
 })

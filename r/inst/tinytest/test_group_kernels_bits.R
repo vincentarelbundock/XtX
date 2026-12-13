@@ -1,7 +1,9 @@
 # The grouping kernels (core groups.c, through the wrappers of src/fe.c)
 # give the bits of the plain R sums: one thread adds each group's rows in
 # row order, as rowsum() does.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 library(XtX)
 ns <- asNamespace("XtX")
 set.seed(7)
@@ -40,8 +42,7 @@ expect_identical(p[[3L]], match(sort(unique(key)), key))
 local({
     set.seed(19)
     n <- 4101
-    d <- data.frame(f = factor(sample.int(4, n, TRUE)), h = sample(c(TRUE, FALSE), n, TRUE),
-                    x = rnorm(n), z = rnorm(n))
+    d <- data.frame(f = factor(sample.int(4, n, TRUE)), h = sample(c(TRUE, FALSE), n, TRUE), x = rnorm(n), z = rnorm(n))
     D <- design_matrix(~ x * f + f:h + z + z:h + x:z, d)
     X <- as.matrix(D)
     g <- seq_len(n) %% 7

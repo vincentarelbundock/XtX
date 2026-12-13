@@ -3,16 +3,27 @@
 ## by the cap of the table, option xtx.remote_assemble_cap) and the general
 ## terms (a design rebuilt from its description has no contrasts one by one)
 ## give the same products as the in-memory design.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 library(XtX)
 source("helpers.R")
 con <- test_con()
 set.seed(5)
 n <- 400
-d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n), w = runif(n) + .5, k = sample(1:3, n, TRUE),
-                f = sample(letters[1:5], n, TRUE), g = sample(LETTERS[1:7], n, TRUE), stringsAsFactors = FALSE)
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n),
+    w = runif(n) + 0.5,
+    k = sample(1:3, n, TRUE),
+    f = sample(letters[1:5], n, TRUE),
+    g = sample(LETTERS[1:7], n, TRUE),
+    stringsAsFactors = FALSE
+)
 DBI::dbWriteTable(con, "a", d)
 paths <- function() XtX:::the$assembled
 for (fm in list(y ~ f * g + x, y ~ f * x + poly(z, 2):g, y ~ 0 + f:g + x:z)) {
@@ -58,9 +69,15 @@ expect_identical(.Call(XtX:::C_xtx_remote_cell_colsums, X, w, 7L, as.integer(g))
 expect_identical(.Call(XtX:::C_xtx_remote_cell_colsums, X, NULL, 0L, NULL), colSums(X))
 
 n <- 600
-d <- data.frame(y = rnorm(n), x = sample(c(0.5, 1, 2), n, TRUE), w = sample(1:3, n, TRUE) + 0.5,
-                k = sample(1:4, n, TRUE), f = sample(letters[1:3], n, TRUE), h = sample(LETTERS[1:2], n, TRUE),
-                stringsAsFactors = FALSE)
+d <- data.frame(
+    y = rnorm(n),
+    x = sample(c(0.5, 1, 2), n, TRUE),
+    w = sample(1:3, n, TRUE) + 0.5,
+    k = sample(1:4, n, TRUE),
+    f = sample(letters[1:3], n, TRUE),
+    h = sample(LETTERS[1:2], n, TRUE),
+    stringsAsFactors = FALSE
+)
 DBI::dbWriteTable(con, "cs", d)
 fm <- y ~ f * h + x
 D <- suppressMessages(design_matrix(fm, con, table = "cs"))

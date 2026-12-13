@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -7,13 +9,26 @@ old_threads <- design_threads()
 # Fixed cases ------------------------------------------------------------
 set.seed(1)
 d <- fuzz_data(200)
-fixed <- list(y ~ x1 * f1 + o1, ~ 0 + f1:x1 + poly(z, 3), y ~ (x1 + f1 + ch)^2 + lg,
-              ~ log(z) + f1 %in% o1, y ~ splines::ns(z, 3) * f2, ~ 1, ~ 0 + f1,
-              y ~ x1 + y, y ~ m * f1, ~ 0 + ch:lg + i1)
+fixed <- list(
+    y ~ x1 * f1 + o1,
+    ~ 0 + f1:x1 + poly(z, 3),
+    y ~ (x1 + f1 + ch)^2 + lg,
+    ~ log(z) + f1 %in% o1,
+    y ~ splines::ns(z, 3) * f2,
+    ~1,
+    ~ 0 + f1,
+    y ~ x1 + y,
+    y ~ m * f1,
+    ~ 0 + ch:lg + i1
+)
 for (fo in fixed) {
-    expect_true(same_outcome(capture(function() as.matrix(design_matrix(fo, d))),
-                             capture(function() stats::model.matrix(fo, d))),
-                info = deparse(fo))
+    expect_true(
+        same_outcome(
+            capture(function() as.matrix(design_matrix(fo, d))),
+            capture(function() stats::model.matrix(fo, d))
+        ),
+        info = deparse(fo)
+    )
 }
 
 # Signed zeros, NaN payloads, Inf: bitwise, not just ==
@@ -26,22 +41,32 @@ expect_true(any(X0 == 0 & 1 / X0 < 0, na.rm = TRUE)) # negative zeros are there
 # contrasts.arg, xlev, missing data argument
 expect_true(strict_identical(
     as.matrix(design_matrix(y ~ f1 * o1, d, contrasts.arg = list(f1 = "contr.sum", o1 = stats::contr.treatment(3)))),
-    stats::model.matrix(y ~ f1 * o1, d, contrasts.arg = list(f1 = "contr.sum", o1 = stats::contr.treatment(3)))))
-y <- d$y; x1 <- d$x1; f1 <- d$f1
+    stats::model.matrix(y ~ f1 * o1, d, contrasts.arg = list(f1 = "contr.sum", o1 = stats::contr.treatment(3)))
+))
+y <- d$y
+x1 <- d$x1
+f1 <- d$f1
 expect_true(strict_identical(as.matrix(design_matrix(y ~ x1 + f1)), stats::model.matrix(y ~ x1 + f1)))
 
 # terms object and an existing model frame
 mf <- stats::model.frame(y ~ x1 * f2 + ch, d)
-expect_true(strict_identical(as.matrix(design_matrix(attr(mf, "terms"), mf)), stats::model.matrix(attr(mf, "terms"), mf)))
+expect_true(strict_identical(
+    as.matrix(design_matrix(attr(mf, "terms"), mf)),
+    stats::model.matrix(attr(mf, "terms"), mf)
+))
 
 # Errors and warnings match stats
 d1 <- d
 d1$f1 <- factor(rep("a", nrow(d1)))
-expect_true(same_outcome(capture(function() as.matrix(design_matrix(y ~ f1, d1))),
-                         capture(function() stats::model.matrix(y ~ f1, d1))))
+expect_true(same_outcome(
+    capture(function() as.matrix(design_matrix(y ~ f1, d1))),
+    capture(function() stats::model.matrix(y ~ f1, d1))
+))
 dc <- data.frame(y = 1:3, z = complex(real = 1:3, imaginary = 1))
-expect_true(same_outcome(capture(function() as.matrix(design_matrix(y ~ z, dc))),
-                         capture(function() stats::model.matrix(y ~ z, dc))))
+expect_true(same_outcome(
+    capture(function() as.matrix(design_matrix(y ~ z, dc))),
+    capture(function() stats::model.matrix(y ~ z, dc))
+))
 
 # A fitted model alone: the design of its training rows, from its model
 # frame; output = "matrix" is the matrix stats builds
@@ -87,14 +112,21 @@ expect_true(all(ok), info = sprintf("%d of %d random cases differ", sum(!ok), n_
 # Zero rows
 d0 <- fuzz_data(5)[0, ]
 for (fo in list(y ~ x1 * f1, ~ 0 + f2 + ch)) {
-    expect_true(same_outcome(capture(function() as.matrix(design_matrix(fo, d0))),
-                             capture(function() stats::model.matrix(fo, d0))), info = deparse(fo))
+    expect_true(
+        same_outcome(
+            capture(function() as.matrix(design_matrix(fo, d0))),
+            capture(function() stats::model.matrix(fo, d0))
+        ),
+        info = deparse(fo)
+    )
 }
 
 # Regressions found by Roborev job 1262 (was test_review_regressions.R)
 close_na <- function(a, b, tol = 1e-10) {
-    a <- unname(as.matrix(a)); b <- unname(as.matrix(b))
-    identical(dim(a), dim(b)) && identical(is.na(a), is.na(b)) &&
+    a <- unname(as.matrix(a))
+    b <- unname(as.matrix(b))
+    identical(dim(a), dim(b)) &&
+        identical(is.na(a), is.na(b)) &&
         identical(is.nan(a), is.nan(b)) &&
         isTRUE(all.equal(a[!is.na(a)], b[!is.na(b)], tolerance = tol))
 }
@@ -116,11 +148,18 @@ expect_identical(w, "problem with term 2 in model.matrix: no columns are assigne
 
 # 2. The fast path evaluates the variables together, as model.frame() does
 dd <- data.frame(x = rnorm(10), z = rnorm(10))
-fo <- ~ I({ z <- x + 1; z }) + z
+fo <- ~ I({
+    z <- x + 1
+    z
+}) +
+    z
 p <- plan_of(fo, dd)
 nd <- dd[3:6, ]
-ref <- stats::model.matrix(p$terms, stats::model.frame(p$terms, nd, xlev = p$xlevels,
-                           na.action = stats::na.pass), contrasts.arg = p$contrasts)
+ref <- stats::model.matrix(
+    p$terms,
+    stats::model.frame(p$terms, nd, xlev = p$xlevels, na.action = stats::na.pass),
+    contrasts.arg = p$contrasts
+)
 expect_true(strict_identical(as.matrix(design_matrix(p, nd)), ref))
 
 # 3. Jacobian entries of the two designs are combined before products
@@ -138,8 +177,10 @@ X4 <- as.matrix(D4)
 for (bad in c(NA, Inf, NaN)) {
     w4 <- c(bad, 1, 2, 3)
     expect_true(close_na(crossprod(D4, w4), crossprod(X4, w4)), info = paste("weight", bad))
-    expect_true(close_na(t(design_statistic(w4 * D4, "sum", by = c(1, 1, 2, 2))),
-                         cbind(crossprod(X4[1:2, ], w4[1:2]), crossprod(X4[3:4, ], w4[3:4]))))
+    expect_true(close_na(
+        t(design_statistic(w4 * D4, "sum", by = c(1, 1, 2, 2))),
+        cbind(crossprod(X4[1:2, ], w4[1:2]), crossprod(X4[3:4, ], w4[3:4]))
+    ))
 }
 
 # 5. Non-finite scales give NaN where the dense Jacobian has Inf * 0
@@ -174,8 +215,7 @@ expect_true(close_na(quadratic_diagonal(D7, V7), rowSums((X7 %*% V7) * X7)))
 
 # 8. Formula subclasses with their own method keep their dispatch, and
 #    omitted arguments stay omitted
-registerS3method("model.matrix", "xtx_test_formula",
-                 function(object) "custom method", envir = globalenv())
+registerS3method("model.matrix", "xtx_test_formula", function(object) "custom method", envir = globalenv())
 fo8 <- structure(y ~ x, class = c("xtx_test_formula", "formula"))
 expect_identical(as.matrix(design_matrix(fo8)), "custom method")
 expect_identical(design_matrix(fo8)$path, "dense")

@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 d <- read.csv(system.file("golden", "scales.csv", package = "XtX"))
 D <- design_matrix(~ 0 + x, d) * d$scale
 expect_equal(as.numeric(crossprod(D)), sum(d$expected^2))

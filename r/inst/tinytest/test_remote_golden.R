@@ -5,14 +5,21 @@
 ## Also: the neutral description of a design (xtx_remote_describe()) holds
 ## everything the generators read: a design rebuilt from it alone sends the
 ## same statements and gives the same products.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 library(XtX)
 
 dir <- system.file("remote-golden", package = "XtX")
-if (!nzchar(dir)) dir <- file.path("..", "remote-golden")
-if (!file.exists(file.path(dir, "statements.txt"))) exit_file("remote golden corpus not found")
+if (!nzchar(dir)) {
+    dir <- file.path("..", "remote-golden")
+}
+if (!file.exists(file.path(dir, "statements.txt"))) {
+    exit_file("remote golden corpus not found")
+}
 source(file.path(dir, "cases.R"))
 
 ## statements.txt: "@ <case> <setup|scan> <count>" then that many lines
@@ -42,9 +49,11 @@ read_products <- function(file) {
 stmts <- read_statements(file.path(dir, "statements.txt"))
 prods <- read_products(file.path(dir, "products.txt"))
 close_enough <- function(a, b) {
-    a <- unname(as.matrix(a)); b <- unname(as.matrix(b))
-    identical(dim(a), dim(b)) && (all(a == b | (is.na(a) & is.na(b))) ||
-        isTRUE(all.equal(a, b, tolerance = 1e-10)))
+    a <- unname(as.matrix(a))
+    b <- unname(as.matrix(b))
+    identical(dim(a), dim(b)) &&
+        (all(a == b | (is.na(a) & is.na(b))) ||
+            isTRUE(all.equal(a, b, tolerance = 1e-10)))
 }
 
 source("helpers.R")
@@ -58,7 +67,9 @@ for (case in golden_cases) {
     expect_identical(r$scan, stmts[[case$name]]$scan, info = paste(info, "scan statements"))
     for (key in names(r$values)) {
         v <- r$values[[key]]
-        if (is.null(v)) next
+        if (is.null(v)) {
+            next
+        }
         v <- if (is.matrix(v)) v else matrix(v, length(v), 1L)
         expect_true(close_enough(v, prods[[case$name]][[key]]), info = paste(info, key))
     }
@@ -73,8 +84,11 @@ for (case in golden_cases) {
     q <- r$request
     if (case$op == "moments") {
         m <- XtX:::xtx_sql_moments(D2, as.character(q$ys), q$w, q$gram, wy = q$wy, cap = q$cap)
-        expect_identical(log$sql, XtX:::xtx_sql_moments(D2, as.character(q$ys), q$w, q$gram, wy = q$wy, cap = q$cap,
-                                                        sql_only = TRUE), info = paste(info, "sql_only"))
+        expect_identical(
+            log$sql,
+            XtX:::xtx_sql_moments(D2, as.character(q$ys), q$w, q$gram, wy = q$wy, cap = q$cap, sql_only = TRUE),
+            info = paste(info, "sql_only")
+        )
         v <- list(xtx = m$xtx, xty = m$xty)
     } else {
         s <- XtX:::xtx_sql_colsums(D2, q$group, q$w, q$mean, cap = q$cap)
@@ -82,11 +96,15 @@ for (case in golden_cases) {
     }
     options(op)
     expect_identical(log$sql, stmts[[case$name]]$scan, info = paste(info, "from the spec"))
-    for (key in names(v)) expect_true(close_enough(v[[key]], prods[[case$name]][[key]]), info = paste(info, "spec", key))
+    for (key in names(v)) {
+        expect_true(close_enough(v[[key]], prods[[case$name]][[key]]), info = paste(info, "spec", key))
+    }
 }
 test_con_done(con)
 
 ## the JSON writer
-expect_identical(XtX:::xtx_json(list(a = 1L, b = I(2L), c = c("x\"y", "z"), d = NULL, e = list(1.5, TRUE), f = NA)),
-                 "{\"a\":1,\"b\":[2],\"c\":[\"x\\\"y\",\"z\"],\"d\":null,\"e\":[1.5,true],\"f\":null}")
+expect_identical(
+    XtX:::xtx_json(list(a = 1L, b = I(2L), c = c("x\"y", "z"), d = NULL, e = list(1.5, TRUE), f = NA)),
+    "{\"a\":1,\"b\":[2],\"c\":[\"x\\\"y\",\"z\"],\"d\":null,\"e\":[1.5,true],\"f\":null}"
+)
 expect_identical(XtX:::xtx_json(0.1), "0.10000000000000001")

@@ -15,9 +15,10 @@ xtx_sparse <- function(x) {
     parts <- do.call(.Call, c(list(C_xtx_jac_sparse), jac_args(J), list(design_threads())))
     d <- dim(x)
     dn <- dimnames(x)
-    if (is.null(dn[[1L]]) && is.null(dn[[2L]])) dn <- list(NULL, NULL)
-    methods::new("dgCMatrix", i = parts[[2L]], p = parts[[1L]], x = parts[[3L]],
-                 Dim = as.integer(d), Dimnames = dn)
+    if (is.null(dn[[1L]]) && is.null(dn[[2L]])) {
+        dn <- list(NULL, NULL)
+    }
+    methods::new("dgCMatrix", i = parts[[2L]], p = parts[[1L]], x = parts[[3L]], Dim = as.integer(d), Dimnames = dn)
 }
 
 ## as(<design_matrix>, "CsparseMatrix") and as(..., "dgCMatrix")

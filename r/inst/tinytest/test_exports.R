@@ -1,7 +1,9 @@
 ## The exported layer for package developers: design_parts(), plan_of()
 ## and design_patterns(). Only exported functions are called here (and base
 ## R / stats), in memory and on a DuckDB table.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -13,7 +15,10 @@ expect_false(any(c("design_parts", "design_patterns") %in% getNamespaceExports("
 ## method is written for.)
 ns <- asNamespace("XtX")
 fns <- Filter(function(f) is.function(get(f, ns)), ls(ns))
-hidden <- setdiff(grep("^(?!xtx_)[a-z][a-z0-9_]*$", fns, value = TRUE, perl = TRUE), c(getNamespaceExports("XtX"), "design_parts"))
+hidden <- setdiff(
+    grep("^(?!xtx_)[a-z][a-z0-9_]*$", fns, value = TRUE, perl = TRUE),
+    c(getNamespaceExports("XtX"), "design_parts")
+)
 pd <- utils::getParseData(parse(text = unlist(lapply(fns, function(f) deparse(get(f, ns)))), keep.source = TRUE))
 msgs <- pd$text[pd$token == "STR_CONST"]
 named <- vapply(hidden, function(h) any(grepl(paste0("\\b", h, "\\("), msgs)), NA)
@@ -26,8 +31,13 @@ same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolera
 
 set.seed(17)
 n <- 600
-d <- data.frame(f = sample(c("a", "b", "c"), n, TRUE), x = sample(0:4, n, TRUE) / 2,
-                g = sample(1:3, n, TRUE), w = sample(c(0.5, 1, 2), n, TRUE), xc = rnorm(n))
+d <- data.frame(
+    f = sample(c("a", "b", "c"), n, TRUE),
+    x = sample(0:4, n, TRUE) / 2,
+    g = sample(1:3, n, TRUE),
+    w = sample(c(0.5, 1, 2), n, TRUE),
+    xc = rnorm(n)
+)
 d$y <- d$x + match(d$f, c("a", "b", "c")) + rnorm(n)
 fo <- y ~ f * x
 
@@ -39,13 +49,21 @@ sorted <- function(p) {
     K <- if (!is.null(p$keys)) matrix(as.double(p$keys), nrow(p$keys))
     M <- cbind(X, K)
     o <- do.call(order, unname(as.data.frame(M)))
-    list(x = X[o, , drop = FALSE], z = p$z[o], w = p$w[o], within = p$within, rows = p$rows,
-         keys = if (!is.null(K)) K[o, , drop = FALSE])
+    list(
+        x = X[o, , drop = FALSE],
+        z = p$z[o],
+        w = p$w[o],
+        within = p$within,
+        rows = p$rows,
+        keys = if (!is.null(K)) K[o, , drop = FALSE]
+    )
 }
 
 ## The reference in base R: group the rows of model.matrix() (and keys).
 reference <- function(X, z, w = NULL, K = NULL) {
-    if (is.null(w)) w <- rep(1, length(z))
+    if (is.null(w)) {
+        w <- rep(1, length(z))
+    }
     M <- cbind(unname(X), K)
     key <- do.call(paste, c(lapply(seq_len(ncol(M)), function(j) sprintf("%a", as.double(M[, j]))), sep = "\r"))
     idx <- match(key, unique(key))
@@ -55,14 +73,23 @@ reference <- function(X, z, w = NULL, K = NULL) {
     within <- sum(w[pos] * (z[pos] - m[idx[pos]])^2)
     keep <- sw > 0
     U <- M[!duplicated(key), , drop = FALSE][keep, , drop = FALSE]
-    p <- list(x = U[, seq_len(ncol(X)), drop = FALSE], z = m[keep], w = sw[keep], within = within,
-              rows = length(z), keys = if (!is.null(K)) U[, -seq_len(ncol(X)), drop = FALSE])
+    p <- list(
+        x = U[, seq_len(ncol(X)), drop = FALSE],
+        z = m[keep],
+        w = sw[keep],
+        within = within,
+        rows = length(z),
+        keys = if (!is.null(K)) U[, -seq_len(ncol(X)), drop = FALSE]
+    )
     sorted(p)
 }
 
 same_patterns <- function(a, b, tol = 1e-9) {
-    same(a$x, b$x, tol) && same(a$z, b$z, tol) && same(a$w, b$w, tol) &&
-        same(a$within, b$within, tol) && same(a$rows, b$rows) &&
+    same(a$x, b$x, tol) &&
+        same(a$z, b$z, tol) &&
+        same(a$w, b$w, tol) &&
+        same(a$within, b$within, tol) &&
+        same(a$rows, b$rows) &&
         (is.null(a$keys) && is.null(b$keys) || same(a$keys, b$keys, tol))
 }
 
@@ -154,8 +181,13 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
 
     ## design_column()s of the design, and products with it, as in memory
     b <- coef(lm(fo, d))
-    prc <- design_patterns(R, design_column(R, "y") - R %*% b, 2 * design_column(R, "w"),
-                           keys = design_column(R, "g"), compress = TRUE)
+    prc <- design_patterns(
+        R,
+        design_column(R, "y") - R %*% b,
+        2 * design_column(R, "w"),
+        keys = design_column(R, "g"),
+        compress = TRUE
+    )
     pmc <- design_patterns(D, d$y - D %*% b, 2 * d$w, keys = d$g, compress = TRUE)
     expect_true(same_patterns(sorted(prc), sorted(pmc)))
     expect_true(same_patterns(sorted(pmc), reference(X, d$y - drop(X %*% b), 2 * d$w, cbind(d$g))))
@@ -187,8 +219,10 @@ fo2 <- y ~ poly(x, 2) + f
 pf <- plan_of(fo2, tr)
 expect_inherits(pf, "xtx_plan")
 mf <- model.frame(pf$terms, nd, xlev = pf$xlevels)
-expect_true(strict_identical(as.matrix(design_matrix(pf, nd)),
-                             model.matrix(pf$terms, mf, contrasts.arg = pf$contrasts)))
+expect_true(strict_identical(
+    as.matrix(design_matrix(pf, nd)),
+    model.matrix(pf$terms, mf, contrasts.arg = pf$contrasts)
+))
 expect_identical(plan_of(terms(fo2), tr)$xlevels, pf$xlevels)
 
 ## on lm and glm fits: the columns predict() uses
@@ -205,8 +239,10 @@ expect_identical(design_parts(fg)$xlevels, fg$xlevels)
 pg <- plan_of(fg)
 expect_true(same(drop(as.matrix(design_matrix(pg, nd)) %*% coef(fg)), predict(fg, nd), 1e-12))
 ## the same plan as design_matrix(fit, output = "plan")
-expect_true(strict_identical(as.matrix(design_matrix(pg, nd)),
-                             as.matrix(design_matrix(design_matrix(fg, output = "plan"), nd))))
+expect_true(strict_identical(
+    as.matrix(design_matrix(pg, nd)),
+    as.matrix(design_matrix(design_matrix(fg, output = "plan"), nd))
+))
 
 ## a toy class with its own design_parts() method works with plan_of()
 toy <- structure(list(formula = y ~ log(x) + f, levels = list(f = levels(tr$f))), class = "toyfit")
@@ -235,16 +271,24 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     dr <- data.frame(y = rnorm(30), x = rnorm(30), id = rep(1:6, 5), g = rep(c("a", "b", "c"), 10))
     dr$x[4] <- NA
     DBI::dbWriteTable(con, "dr", dr)
-    D <- design_matrix(~ x, con, table = "dr")
+    D <- design_matrix(~x, con, table = "dr")
     r <- design_relation(D, list(xb = D %*% c(1, 2), key = design_key(D, c("id", "g"))))
     expect_identical(names(r$sql), c("xb", "key"))
     expect_identical(lengths(r$sql), c(xb = 1L, key = 2L))
-    got <- DBI::dbGetQuery(r$con, sprintf("SELECT %s AS id, SUM(%s) AS s FROM (%s) AS s WHERE %s GROUP BY 1 ORDER BY 1",
-                                          r$sql$key[1L], r$sql$xb, r$select, r$filter))
+    got <- DBI::dbGetQuery(
+        r$con,
+        sprintf(
+            "SELECT %s AS id, SUM(%s) AS s FROM (%s) AS s WHERE %s GROUP BY 1 ORDER BY 1",
+            r$sql$key[1L],
+            r$sql$xb,
+            r$select,
+            r$filter
+        )
+    )
     ok <- !is.na(dr$x)
     expect_equal(got$s, as.vector(tapply(1 + 2 * dr$x[ok], dr$id[ok], sum)), tolerance = 1e-12)
     expect_error(design_relation(D, list(a = 1)), "must be a column")
-    expect_error(design_relation(design_matrix(~ x, dr), list(a = 1)))
+    expect_error(design_relation(design_matrix(~x, dr), list(a = 1)))
     DBI::dbDisconnect(con)
 }
 
@@ -253,8 +297,14 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
 ## (no term of the other columns times zero, no product by one), with the
 ## values of the dense matrix, also where another variable is infinite.
 set.seed(6)
-dc <- data.frame(y = rnorm(40), x = rnorm(40), z = runif(40) + 5, f = factor(sample(c("a", "b", "c"), 40, TRUE)),
-                 s = sample(c("u", "v"), 40, TRUE), stringsAsFactors = FALSE)
+dc <- data.frame(
+    y = rnorm(40),
+    x = rnorm(40),
+    z = runif(40) + 5,
+    f = factor(sample(c("a", "b", "c"), 40, TRUE)),
+    s = sample(c("u", "v"), 40, TRUE),
+    stringsAsFactors = FALSE
+)
 Dm <- design_matrix(y ~ x * f + z + s, dc)
 expect_identical(design_columns(Dm), as.matrix(Dm)[, seq_len(ncol(Dm)), drop = FALSE])
 expect_identical(design_columns(Dm, c(3L, 1L)), as.matrix(Dm)[, c(3L, 1L)])
@@ -271,19 +321,45 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     cols <- design_columns(Dr)
     r <- design_relation(Dr, list(x = cols, id = design_key(Dr, "id")))
     expect_identical(length(r$sql$x), ncol(Dm))
-    got <- DBI::dbGetQuery(r$con, sprintf("SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1", r$sql$id,
-                                          paste(sprintf("%s AS c%d", r$sql$x, seq_along(r$sql$x)), collapse = ", "),
-                                          r$select, r$filter))
+    got <- DBI::dbGetQuery(
+        r$con,
+        sprintf(
+            "SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1",
+            r$sql$id,
+            paste(sprintf("%s AS c%d", r$sql$x, seq_along(r$sql$x)), collapse = ", "),
+            r$select,
+            r$filter
+        )
+    )
     expect_equal(unname(as.matrix(got[-1L])), unname(Xm), tolerance = 1e-14)
     ## a subset of the columns, in the order asked
     r2 <- design_relation(Dr, list(x = design_columns(Dr, c(4L, 2L)), id = design_key(Dr, "id")))
-    got2 <- DBI::dbGetQuery(r2$con, sprintf("SELECT %s AS id, %s AS a, %s AS b FROM (%s) AS s WHERE %s ORDER BY 1", r2$sql$id,
-                                            r2$sql$x[1L], r2$sql$x[2L], r2$select, r2$filter))
+    got2 <- DBI::dbGetQuery(
+        r2$con,
+        sprintf(
+            "SELECT %s AS id, %s AS a, %s AS b FROM (%s) AS s WHERE %s ORDER BY 1",
+            r2$sql$id,
+            r2$sql$x[1L],
+            r2$sql$x[2L],
+            r2$select,
+            r2$filter
+        )
+    )
     expect_equal(unname(as.matrix(got2[-1L])), unname(Xm[, c(4L, 2L)]), tolerance = 1e-14)
     ## Repeated remote columns retain the requested order.
     r3 <- design_relation(Dr, list(x = design_columns(Dr, c(4L, 4L, 2L)), id = design_key(Dr, "id")))
-    got3 <- DBI::dbGetQuery(r3$con, sprintf("SELECT %s AS id, %s AS a, %s AS b, %s AS c FROM (%s) AS s WHERE %s ORDER BY 1",
-                                            r3$sql$id, r3$sql$x[1L], r3$sql$x[2L], r3$sql$x[3L], r3$select, r3$filter))
+    got3 <- DBI::dbGetQuery(
+        r3$con,
+        sprintf(
+            "SELECT %s AS id, %s AS a, %s AS b, %s AS c FROM (%s) AS s WHERE %s ORDER BY 1",
+            r3$sql$id,
+            r3$sql$x[1L],
+            r3$sql$x[2L],
+            r3$sql$x[3L],
+            r3$select,
+            r3$filter
+        )
+    )
     expect_equal(unname(as.matrix(got3[-1L])), unname(Xm[, c(4L, 4L, 2L)]), tolerance = 1e-14)
     ## the SQL of the columns of numeric variables: the variable itself (as
     ## products with unit vectors, every variable times a constant)
@@ -299,8 +375,16 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     DBI::dbWriteTable(con, "di", di)
     Di <- design_matrix(y ~ x + z, con, table = "di")
     ri <- design_relation(Di, list(x = design_columns(Di), id = design_key(Di, "id")))
-    gi <- DBI::dbGetQuery(ri$con, sprintf("SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1", ri$sql$id,
-                                          paste(sprintf("%s AS c%d", ri$sql$x, 1:3), collapse = ", "), ri$select, ri$filter))
+    gi <- DBI::dbGetQuery(
+        ri$con,
+        sprintf(
+            "SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1",
+            ri$sql$id,
+            paste(sprintf("%s AS c%d", ri$sql$x, 1:3), collapse = ", "),
+            ri$select,
+            ri$filter
+        )
+    )
     expect_identical(unname(as.matrix(gi[-1L])), unname(cbind(1, di$x, di$z)))
     ## and finite_rows(), built on it, still flags the row
     expect_identical(as.vector(XtX:::finite_rows(Di)) == 1, c(TRUE, FALSE, TRUE, TRUE))
@@ -311,11 +395,18 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     ## NULL where the factor is missing (na.pass), as the dense matrix has NA.
     set.seed(8)
     n1 <- 60
-    d1 <- data.frame(id = seq_len(n1), x = rnorm(n1), f = sample(c("a", "b", "c", "d"), n1, TRUE),
-                     e = sample(c("p", "q", "r"), n1, TRUE), e2 = sample(c("k", "m"), n1, TRUE),
-                     b = sample(c(TRUE, FALSE), n1, TRUE), k = sample(c(2L, 5L, 9L), n1, TRUE),
-                     h = sample(c("u", "v", "w"), n1, TRUE), q = sample(sprintf("q%02d", 1:12), n1, TRUE),
-                     stringsAsFactors = FALSE)
+    d1 <- data.frame(
+        id = seq_len(n1),
+        x = rnorm(n1),
+        f = sample(c("a", "b", "c", "d"), n1, TRUE),
+        e = sample(c("p", "q", "r"), n1, TRUE),
+        e2 = sample(c("k", "m"), n1, TRUE),
+        b = sample(c(TRUE, FALSE), n1, TRUE),
+        k = sample(c(2L, 5L, 9L), n1, TRUE),
+        h = sample(c("u", "v", "w"), n1, TRUE),
+        q = sample(sprintf("q%02d", 1:12), n1, TRUE),
+        stringsAsFactors = FALSE
+    )
     d1$f[c(3, 17)] <- NA
     d1$b[5] <- NA
     DBI::dbWriteTable(con, "d1", d1)
@@ -327,14 +418,25 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     d1m <- d1
     d1m$e <- factor(d1m$e, levels = c("p", "q", "r"))
     d1m$e2 <- factor(d1m$e2)
-    spec1 <- design_matrix(fo1, d1m[!is.na(d1m$f) & !is.na(d1m$b), ], contrasts.arg = list(h = "contr.helmert", q = "contr.sum"))
+    spec1 <- design_matrix(
+        fo1,
+        d1m[!is.na(d1m$f) & !is.na(d1m$b), ],
+        contrasts.arg = list(h = "contr.helmert", q = "contr.sum")
+    )
     M1 <- as.matrix(design_matrix(spec1, d1m, na.action = na.pass))
     M1 <- matrix(M1, nrow(M1))
     D1 <- design_matrix(spec1, con, table = "d1", na.action = na.pass)
     r1 <- design_relation(D1, list(x = design_columns(D1), id = design_key(D1, "id")))
-    g1 <- DBI::dbGetQuery(r1$con, sprintf("SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1", r1$sql$id,
-                                          paste(sprintf("%s AS c%d", r1$sql$x, seq_len(ncol(M1))), collapse = ", "),
-                                          r1$select, r1$filter))
+    g1 <- DBI::dbGetQuery(
+        r1$con,
+        sprintf(
+            "SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1",
+            r1$sql$id,
+            paste(sprintf("%s AS c%d", r1$sql$x, seq_len(ncol(M1))), collapse = ", "),
+            r1$select,
+            r1$filter
+        )
+    )
     expect_equal(unname(as.matrix(g1[-1L])), unname(M1), tolerance = 1e-14)
     expect_identical(is.na(unname(as.matrix(g1[-1L]))), is.na(unname(M1)))
     ## the dummies need no table of levels: only h's Helmert columns do
@@ -344,8 +446,16 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     ## a product with dense coefficients (lists and joins) agrees as well
     beta1 <- rnorm(ncol(M1))
     rp <- design_relation(D1, list(x = D1 %*% beta1, id = design_key(D1, "id")))
-    gp <- DBI::dbGetQuery(rp$con, sprintf("SELECT %s AS id, %s AS p FROM (%s) AS s WHERE %s ORDER BY 1", rp$sql$id,
-                                          rp$sql$x, rp$select, rp$filter))
+    gp <- DBI::dbGetQuery(
+        rp$con,
+        sprintf(
+            "SELECT %s AS id, %s AS p FROM (%s) AS s WHERE %s ORDER BY 1",
+            rp$sql$id,
+            rp$sql$x,
+            rp$select,
+            rp$filter
+        )
+    )
     expect_equal(gp$p, drop(M1 %*% beta1), tolerance = 1e-12)
     DBI::dbDisconnect(con)
 }

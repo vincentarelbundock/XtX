@@ -3,21 +3,48 @@
 ## new values of variables), design_matrix() of a numeric matrix, and the
 ## algebra of groupings (g %*% values, crossprod(g, x), w * g), in memory
 ## and on DuckDB.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
-expect_equal(sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
-             sort(c("augmented_gram", "bilinear_diagonal", "design_finite", "design_groups", "design_matrix",
-                    "design_statistic", "gram_diagonal", "quadratic_diagonal", "colSums", "colMeans", "rowSums",
-                    "rowMeans", "coerce", "qr.coef", "qr.fitted", "qr.resid", "qr.qty", "qr.qy",
-                    "qr.Q")))
+expect_equal(
+    sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
+    sort(c(
+        "augmented_gram",
+        "bilinear_diagonal",
+        "design_finite",
+        "design_groups",
+        "design_matrix",
+        "design_statistic",
+        "gram_diagonal",
+        "quadratic_diagonal",
+        "colSums",
+        "colMeans",
+        "rowSums",
+        "rowMeans",
+        "coerce",
+        "qr.coef",
+        "qr.fitted",
+        "qr.resid",
+        "qr.qty",
+        "qr.qy",
+        "qr.Q"
+    ))
+)
 
 set.seed(3)
 n <- 60
-d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n) + 0.5, f = gl(3, 20),
-                firm = sample(c("a", "b", "c", "d"), n, TRUE), w = runif(n),
-                flag = sample(c(TRUE, FALSE), n, TRUE))
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n) + 0.5,
+    f = gl(3, 20),
+    firm = sample(c("a", "b", "c", "d"), n, TRUE),
+    w = runif(n),
+    flag = sample(c(TRUE, FALSE), n, TRUE)
+)
 fo <- y ~ x * f + log(z)
 D <- design_matrix(fo, d)
 X <- model.matrix(fo, d)
@@ -61,7 +88,13 @@ expect_true(same_pred(within(DF, x <- d$x + 1), transform(d, x = x + 1)))
 ## a factor, by the label of a level
 expect_true(same_pred(within(DF, f <- "2"), transform(d, f = factor("2", levels = levels(f)))))
 ## two variables at once, and a variable of the model frame by its name
-expect_true(same_pred(within(DF, { x <- 0; z <- 2 }), transform(d, x = 0, z = 2)))
+expect_true(same_pred(
+    within(DF, {
+        x <- 0
+        z <- 2
+    }),
+    transform(d, x = 0, z = 2)
+))
 expect_true(same_pred(within(DF, `log(z)` <- log(3)), transform(d, z = 3)))
 ## nothing changed: the design itself
 expect_identical(within(DF, NULL), DF)
@@ -75,14 +108,26 @@ expect_error(within(M, x <- 1), "within")
 D2 <- design_matrix(~ x + I(x^2), data.frame(x = 1:3))
 expect_equal(unname(as.matrix(within(D2, x <- 0))[, 3]), c(0, 0, 0))
 set.seed(7)
-dp <- data.frame(y = rnorm(30), x = runif(30, 1, 3), z = rnorm(30),
-                 g = sample(c("a", "b", "c"), 30, TRUE), k = sample(1:3, 30, TRUE))
+dp <- data.frame(
+    y = rnorm(30),
+    x = runif(30, 1, 3),
+    z = rnorm(30),
+    g = sample(c("a", "b", "c"), 30, TRUE),
+    k = sample(1:3, 30, TRUE)
+)
 DP <- design_matrix(y ~ x + I(x^2) + log(x) + x:z + poly(x, 2) + splines::ns(x, 3) + factor(k) + g + z, dp)
-same_new <- function(Dn, nd, X = as.matrix(design_matrix(DP, nd)))
+same_new <- function(Dn, nd, X = as.matrix(design_matrix(DP, nd))) {
     isTRUE(all.equal(as.matrix(Dn), X, check.attributes = FALSE))
+}
 expect_true(same_new(within(DP, x <- 2), transform(dp, x = 2)))
 expect_true(same_new(within(DP, x <- x + 0.5), transform(dp, x = x + 0.5)))
-expect_true(same_new(within(DP, { x <- 2; z <- 0 }), transform(dp, x = 2, z = 0)))
+expect_true(same_new(
+    within(DP, {
+        x <- 2
+        z <- 0
+    }),
+    transform(dp, x = 2, z = 0)
+))
 ## an input outside the model frame, and the levels of factor(k) kept
 expect_true(same_new(within(DP, k <- 1L), transform(dp, k = 1L)))
 expect_true(same_new(within(DP, k <- rev(dp$k)), transform(dp, k = rev(k))))
@@ -91,13 +136,25 @@ expect_true(same_new(within(DP, g <- "b"), transform(dp, g = "b")))
 ## a variable assigned keeps its value, even when its input changes too
 X2 <- as.matrix(design_matrix(DP, transform(dp, x = 2)))
 X2[, "I(x^2)"] <- 7
-expect_true(same_new(within(DP, { x <- 2; `I(x^2)` <- 7 }), X = X2))
+expect_true(same_new(
+    within(DP, {
+        x <- 2
+        `I(x^2)` <- 7
+    }),
+    X = X2
+))
 ## a subset of rows
 expect_true(same_new(within(DP[5:10, ], x <- 2), transform(dp, x = 2)[5:10, ]))
 ## an input outside the model frame that is not assigned
 D3 <- design_matrix(~ x + I(x * w), data.frame(x = 1:3, w = 4:6))
 expect_error(within(D3, x <- 0), "cannot be computed again")
-expect_equal(unname(as.matrix(within(D3, { x <- 0; w <- 1 }))[, 3]), c(0, 0, 0))
+expect_equal(
+    unname(as.matrix(within(D3, {
+        x <- 0
+        w <- 1
+    }))[, 3]),
+    c(0, 0, 0)
+)
 ## ... even when a variable of that name is in the environment of the formula
 w <- 100
 D3 <- design_matrix(~ x + I(x * w), data.frame(x = 1:3, w = 4:6))
@@ -113,21 +170,56 @@ D5 <- design_matrix(~ x + I(cumsum(x)), data.frame(x = c(1, 5, 7, 2)))
 expect_equal(unname(as.matrix(within(D5, x <- 2))[, 3]), c(2, 4, 6, 8))
 expect_equal(unname(as.matrix(within(D5[2:3, ], x <- 2))[, 3]), c(2, 4))
 ## a variable assigned its own value keeps it
-expect_equal(unname(as.matrix(within(D2, { x <- 2; `I(x^2)` <- `I(x^2)` }))[, 3]), c(1, 4, 9))
+expect_equal(
+    unname(as.matrix(within(D2, {
+        x <- 2
+        `I(x^2)` <- `I(x^2)`
+    }))[, 3]),
+    c(1, 4, 9)
+)
 ## assignments count as they are evaluated (xtx#2wv3): not one in a branch
 ## not taken; one by assign(), or in a function, even of the old value
-expect_equal(unname(as.matrix(within(D2, { x <- 0; if (FALSE) `I(x^2)` <- 7 }))[, 3]), c(0, 0, 0))
-expect_equal(unname(as.matrix(within(D2, { x <- 0; if (TRUE) `I(x^2)` <- 7 }))[, 3]), c(7, 7, 7))
-expect_equal(unname(as.matrix(within(D2, { x <- 2; assign("I(x^2)", `I(x^2)`) }))[, 3]), c(1, 4, 9))
-expect_equal(unname(as.matrix(within(D2, { x <- 2; invisible(lapply(1, function(i) `I(x^2)` <<- `I(x^2)`)) }))[, 3]),
-             c(1, 4, 9))
+expect_equal(
+    unname(as.matrix(within(D2, {
+        x <- 0
+        if (FALSE) `I(x^2)` <- 7
+    }))[, 3]),
+    c(0, 0, 0)
+)
+expect_equal(
+    unname(as.matrix(within(D2, {
+        x <- 0
+        if (TRUE) `I(x^2)` <- 7
+    }))[, 3]),
+    c(7, 7, 7)
+)
+expect_equal(
+    unname(as.matrix(within(D2, {
+        x <- 2
+        assign("I(x^2)", `I(x^2)`)
+    }))[, 3]),
+    c(1, 4, 9)
+)
+expect_equal(
+    unname(as.matrix(within(D2, {
+        x <- 2
+        invisible(lapply(1, function(i) `I(x^2)` <<- `I(x^2)`))
+    }))[, 3]),
+    c(1, 4, 9)
+)
 expect_equal(unname(as.matrix(within(D2, x[2] <- 5))[, 2:3]), cbind(c(1, 5, 3), c(1, 25, 9)))
 ## a column of the data that is not a variable of the model frame is never
 ## read from the environment, even where its stored values match (x all 0)
 w <- 100
 D7 <- design_matrix(~ x + I(x * w), data.frame(x = c(0, 0, 0), w = 4:6))
 expect_error(within(D7, x <- 1), "column of the data")
-expect_equal(unname(as.matrix(within(D7, { x <- 1; w <- 2 }))[, 3]), c(2, 2, 2))
+expect_equal(
+    unname(as.matrix(within(D7, {
+        x <- 1
+        w <- 2
+    }))[, 3]),
+    c(2, 2, 2)
+)
 expect_error(within(design_matrix(~ I(x * w), data.frame(x = c(0, 0, 0), w = 4:6)), x <- 1), "column of the data")
 rm(w)
 ## (a design of a fitted model has no record: its stored values are checked)
@@ -153,9 +245,13 @@ expect_equal(unname(as.matrix(within(Dmn, m <- c(10, 20)))[, 2]), c(10, 10, 10))
 ## rows (each column read by `[[`)
 dl <- list(x = c(0, 0, 0, 0), w = c(2, 5, 3, 1))
 for (pkg in c("tibble", "data.table")) {
-    if (!requireNamespace(pkg, quietly = TRUE)) next
+    if (!requireNamespace(pkg, quietly = TRUE)) {
+        next
+    }
     dd <- if (pkg == "tibble") tibble::as_tibble(dl) else data.table::as.data.table(dl)
-    if (pkg == "data.table") data.table::setkeyv(dd, "w")
+    if (pkg == "data.table") {
+        data.table::setkeyv(dd, "w")
+    }
     Dd <- design_matrix(~ x + I(x * w), dd)
     expect_equal(sort(names(Dd$data_inputs)), c("w", "x"), info = pkg)
     expect_error(within(Dd, x <- 1), "column of the data", info = pkg)
@@ -200,8 +296,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(sum(with(R, ifelse(y > 0, y, 0))), sum(pmax(d$y, 0)))
     expect_equal(sum(with(R, pmax(r, 0))), sum(pmax(d$y - drop(eta), 0)))
     expect_equal(sum(with(R, pmin(r, 0, -1))), sum(pmin(d$y - drop(eta), -1)))
-    expect_equal(sum(with(R, pnorm(etar, mean = 1, sd = 2, lower.tail = FALSE))),
-                 sum(pnorm(drop(eta), 1, 2, lower.tail = FALSE)))
+    expect_equal(
+        sum(with(R, pnorm(etar, mean = 1, sd = 2, lower.tail = FALSE))),
+        sum(pnorm(drop(eta), 1, 2, lower.tail = FALSE))
+    )
     expect_equal(sum(with(R, dnorm(x, sd = 2))), sum(dnorm(d$x, sd = 2)))
     expect_equal(sum(with(R, pcauchy(x))), sum(pcauchy(d$x)))
     expect_equal(sum(with(R, firm == "a")), sum(d$firm == "a"))
@@ -214,7 +312,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## other columns of the design
     expect_message(lp <- with(R, pnorm(x, log.p = TRUE)), "R")
     expect_equal(sum(lp), sum(pnorm(d$x, log.p = TRUE)))
-    double_it <- function(v) { stopifnot(is.numeric(v)); v * 2 }
+    double_it <- function(v) {
+        stopifnot(is.numeric(v))
+        v * 2
+    }
     expect_message(with(R, double_it(x)), "R")
     expect_equal(sum(with(R, double_it(x)) + r), sum(d$x * 2 + d$y - drop(eta)))
     expect_error(with(R, double_it(r)))
@@ -234,8 +335,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(sum(dm^2), sum((d$y - ave(d$y, d$firm))^2))
     expect_equal(crossprod(gr, R), crossprod(g, D), check.attributes = FALSE)
     expect_equal(crossprod(with(R, w) * gr, R), crossprod(d$w * g, D), check.attributes = FALSE)
-    expect_equal(as.matrix(crossprod(gr, design_groups(R, "f"))), as.matrix(crossprod(g, g2)),
-                 check.attributes = FALSE)
+    expect_equal(as.matrix(crossprod(gr, design_groups(R, "f"))), as.matrix(crossprod(g, g2)), check.attributes = FALSE)
 }
 
 # terms(): the terms of a design, with the predvars of its transformations
@@ -257,9 +357,9 @@ expect_equal(rowsum(D, design_groups(D, d["firm"])), design_statistic(D, "sum", 
 expect_identical(rowsum(D, d$firm, reorder = FALSE), rowsum(X, d$firm, reorder = FALSE))
 expect_identical(rownames(rowsum(D, d$firm, reorder = FALSE)), unique(d$firm))
 expect_equal(rowsum(d$w * D, d$f, reorder = FALSE), rowsum(d$w * X, d$f, reorder = FALSE))
-ff <- factor(d$firm, levels = c("d", "c", "b", "a", "zz"))            # factor, unused level
+ff <- factor(d$firm, levels = c("d", "c", "b", "a", "zz")) # factor, unused level
 expect_equal(rowsum(D, ff, reorder = FALSE), rowsum(X, ff, reorder = FALSE))
-gnum <- rep(c(3.5, -1, 2), length.out = nrow(d))                       # numeric groups
+gnum <- rep(c(3.5, -1, 2), length.out = nrow(d)) # numeric groups
 expect_equal(rowsum(D, gnum, reorder = FALSE), rowsum(X, gnum, reorder = FALSE))
 expect_equal(rowsum(D[, c(1, 3)], d$firm, reorder = FALSE), rowsum(X[, c(1, 3)], d$firm, reorder = FALSE))
 expect_equal(crossprod(rowsum(d$w * D, d$firm, reorder = FALSE)), crossprod(rowsum(d$w * X, d$firm)))
@@ -269,8 +369,10 @@ expect_error(rowsum(D, d$firm, reorder = NA), "reorder")
 expect_error(rowsum(D, d$firm, na.rm = TRUE), "na.rm")
 expect_error(rowsum(D, d$firm, foo = 1), "foo")
 expect_equal(as.ts(D), as.ts(X))
-expect_equal(ar(as.ts(D[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar,
-             ar(as.ts(X[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar)
+expect_equal(
+    ar(as.ts(D[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar,
+    ar(as.ts(X[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar
+)
 if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(rowsum(R, "firm"), rowsum(X, d$firm), check.attributes = FALSE)
     expect_equal(dimnames(rowsum(R, "firm")), dimnames(rowsum(X, d$firm)))
@@ -326,7 +428,11 @@ expect_equal(tcrossprod(t(D_m), M_m), tcrossprod(t(X_m), M_m), check.attributes 
 expect_equal(tcrossprod(M_m, t(D_m)), tcrossprod(M_m, t(X_m)), check.attributes = FALSE)
 expect_equal(tcrossprod(t(D_m)), crossprod(X_m), check.attributes = FALSE)
 expect_equal(tcrossprod(d_m$x * D_m, B_m), tcrossprod(d_m$x * X_m, B_m), check.attributes = FALSE)
-expect_equal(tcrossprod(B_m[, c(1, 3)], D_m[, c(1, 3)]), tcrossprod(B_m[, c(1, 3)], X_m[, c(1, 3)]), check.attributes = FALSE)
+expect_equal(
+    tcrossprod(B_m[, c(1, 3)], D_m[, c(1, 3)]),
+    tcrossprod(B_m[, c(1, 3)], X_m[, c(1, 3)]),
+    check.attributes = FALSE
+)
 expect_error(tcrossprod(D_m), "n x n")
 expect_error(tcrossprod(D_m, D_m), "n x n")
 expect_error(tcrossprod(D_m, seq_len(ncol(X_m))), "rows")
@@ -335,8 +441,11 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     R_m <- design_matrix(y ~ x * f, con, table = "d_m")
     expect_error(M_m %*% R_m, "no order")
     expect_error(M_m %*% R_m[, 1:2], "no order")
-    expect_equal(sort(as.vector(tcrossprod(R_m, B_m[1, , drop = FALSE]))),
-                 sort(drop(tcrossprod(X_m, B_m[1, , drop = FALSE]))), check.attributes = FALSE)
+    expect_equal(
+        sort(as.vector(tcrossprod(R_m, B_m[1, , drop = FALSE]))),
+        sort(drop(tcrossprod(X_m, B_m[1, , drop = FALSE]))),
+        check.attributes = FALSE
+    )
     expect_equal(tcrossprod(t(R_m), "x"), crossprod(X_m, d_m$x), check.attributes = FALSE)
     expect_error(tcrossprod(B_m, R_m), "remote")
     test_con_done(con)

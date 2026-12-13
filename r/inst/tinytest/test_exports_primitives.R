@@ -4,7 +4,9 @@
 ## col_const(), cbind() and rowSums() of columns, col_compute(table =
 ## FALSE), design_statistic() of a list of columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -12,9 +14,17 @@ same <- function(a, b, tol = 1e-8) isTRUE(all.equal(as.vector(a), as.vector(b), 
 
 set.seed(71)
 n <- 300
-d <- data.frame(id = seq_len(n), y = rnorm(n), x = rnorm(n), x2 = rnorm(n) + 5, w = runif(n, 0.5, 2),
-                f = factor(sample(letters[1:4], n, TRUE)), a = sample(1:15, n, TRUE),
-                b = sample(1:6, n, TRUE), stringsAsFactors = FALSE)
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    x2 = rnorm(n) + 5,
+    w = runif(n, 0.5, 2),
+    f = factor(sample(letters[1:4], n, TRUE)),
+    a = sample(1:15, n, TRUE),
+    b = sample(1:6, n, TRUE),
+    stringsAsFactors = FALSE
+)
 d$yb <- rbinom(n, 1, plogis(0.4 * d$x))
 d$yp <- rpois(n, exp(0.3 * d$x))
 ## a singleton level of a
@@ -42,7 +52,10 @@ expect_identical(col_compute(d$y, table = FALSE), d$y)
 yn <- d$y
 yn[3] <- NA
 expect_equal(unname(design_statistic(list(yn, col_ifelse(is.na(yn), 0, yn)), "sum")), c(NA, sum(yn, na.rm = TRUE)))
-expect_equal(unname(design_statistic(list(a = col_ifelse(is.na(yn), 0, yn), b = d$y), "sum")), c(sum(yn, na.rm = TRUE), sum(d$y)))
+expect_equal(
+    unname(design_statistic(list(a = col_ifelse(is.na(yn), 0, yn), b = d$y), "sum")),
+    c(sum(yn, na.rm = TRUE), sum(d$y))
+)
 
 ## ---- design_output() ----
 ref <- lm(y ~ x + f, d, weights = w)
@@ -60,7 +73,11 @@ Mn <- design_matrix(y ~ x + f, nd)
 gn <- design_groups(Mn, nd["a"], levels = g$levels)
 expect_identical(gn$codes, match(nd$a, g$levels$a))
 expect_equal(group_lookup(seq_len(g$G) * 10, gn), match(nd$a, g$levels$a) * 10)
-expect_error(design_statistic(1, "sum", by = gn), "no level (codes NA, from `levels`): use it with `g %*% values`", fixed = TRUE)
+expect_error(
+    design_statistic(1, "sum", by = gn),
+    "no level (codes NA, from `levels`): use it with `g %*% values`",
+    fixed = TRUE
+)
 expect_equal(as.vector(gn %*% (seq_len(g$G) * 10)), match(nd$a, g$levels$a) * 10)
 
 ## ---- remote: the same on DuckDB ----
@@ -79,7 +96,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(pc), 2 * sum(d$y)))
     expect_error(col_compute(yr, name = "t", table = FALSE), "only with")
     ynr <- col_ifelse(design_column(R, "id") == 3, NA, yr)
-    expect_equal(unname(design_statistic(list(ynr, col_ifelse(is.na(ynr), 0, ynr), yr), "sum")), c(NA, sum(yn, na.rm = TRUE), sum(d$y)))
+    expect_equal(
+        unname(design_statistic(list(ynr, col_ifelse(is.na(ynr), 0, ynr), yr), "sum")),
+        c(NA, sum(yn, na.rm = TRUE), sum(d$y))
+    )
     ## NaN without NA gives NaN, as in R; a count with NA rows (never NULL
     ## after !is.na()) counts them as FALSE
     expect_true(is.nan(design_statistic(col_ifelse(design_column(R, "id") == 3, NaN, yr), "sum")))

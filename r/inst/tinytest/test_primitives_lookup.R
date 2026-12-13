@@ -1,6 +1,8 @@
 ## Lookup columns (R/primitives_lookup.R): xtx_c_lookup(), xtx_c_cbind() and
 ## xtx_c_const(), in memory against base R, and remotely against memory.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 xtx_c_lookup <- XtX:::xtx_c_lookup
@@ -14,10 +16,15 @@ xtx_colsum <- XtX:::xtx_colsum
 
 set.seed(11)
 n <- 200
-d <- data.frame(code = sample(0:6, n, TRUE), a = sample(c("u", "v", "w"), n, TRUE),
-                b = sample(1:4, n, TRUE), x = rnorm(n), y = rnorm(n))
+d <- data.frame(
+    code = sample(0:6, n, TRUE),
+    a = sample(c("u", "v", "w"), n, TRUE),
+    b = sample(1:4, n, TRUE),
+    x = rnorm(n),
+    y = rnorm(n)
+)
 d$a[3] <- NA
-vals <- c(10, 20, 30, 40, 50)          # codes 1..5; 0 and 6 have no value
+vals <- c(10, 20, 30, 40, 50) # codes 1..5; 0 and 6 have no value
 lv <- data.frame(a = c("u", "u", "v", "w"), b = c(1L, 2L, 1L, 4L), stringsAsFactors = FALSE)
 lvals <- c(1.5, 2.5, 3.5, 4.5)
 
@@ -38,10 +45,13 @@ expect_error(xtx_c_lookup(lvals, d["a"], lv), "numbers of columns")
 ## several columns of values: one lookup
 vm <- cbind(vals, -vals)
 expect_equal(xtx_c_lookup(vm, d$code), cbind(ref_codes, -ref_codes), check.attributes = FALSE)
-expect_equal(xtx_c_lookup(cbind(lvals, 2 * lvals), d[c("a", "b")], lv), cbind(ref_lv, 2 * ref_lv),
-             check.attributes = FALSE)
+expect_equal(
+    xtx_c_lookup(cbind(lvals, 2 * lvals), d[c("a", "b")], lv),
+    cbind(ref_lv, 2 * ref_lv),
+    check.attributes = FALSE
+)
 ## xtx_p_materialize() and xtx_c_freeze(table = TRUE) are identities in memory
-Dm <- design_matrix(~ x, d)
+Dm <- design_matrix(~x, d)
 expect_identical(XtX:::xtx_p_materialize(Dm), Dm)
 expect_identical(col_compute(d$x), d$x)
 
@@ -49,7 +59,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     d$.row <- seq_len(n)
     DBI::dbWriteTable(con, "d", d)
-    D <- design_matrix(~ x, con, table = "d", na.action = na.pass)
+    D <- design_matrix(~x, con, table = "d", na.action = na.pass)
     rc <- function(sql) xtx_p_column(D, sql)
     row <- rc("s.\".row\"")
     ## integer codes; values of rows in the database have no order: carry
@@ -100,7 +110,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ci <- xtx_c_lookup(1:7, rc("s.code + 1"))
     expect_equal(XtX:::xtx_frame_nodes(unclass(ci)$frame)[[1L]]$ref$type, "integer")
     fr <- XtX:::xtx_frame_ready(unclass(ci)$frame, unclass(ci)$sql)
-    expect_true(is.integer(DBI::dbGetQuery(con, sprintf("SELECT %s AS v FROM (%s) AS s", unclass(ci)$sql, fr$src$select))$v))
+    expect_true(is.integer(
+        DBI::dbGetQuery(con, sprintf("SELECT %s AS v FROM (%s) AS s", unclass(ci)$sql, fr$src$select))$v
+    ))
     ## xtx_c_groupsums(): several coded groupings and a total in one query,
     ## as xtx_p_groupsum() and xtx_colsum() (NA for a group with a missing value)
     xtx_c_codes <- XtX:::xtx_c_codes
@@ -152,7 +164,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(byrow(lk + lk2), ref_codes + ref_lv)
     expect_equal(unname(byrow(xtx_c_cbind(lk, lk2))), unname(cbind(ref_codes, ref_lv)))
     lk3 <- xtx_c_lookup(vals, rc("s.code"))
-    expect_equal(ntables(), t0 + 1L)             # the table of values of the lookup
+    expect_equal(ntables(), t0 + 1L) # the table of values of the lookup
     expect_equal(byrow(lk2 + lk3), ref_lv + ref_codes)
     expect_equal(byrow(lk3 + lk2 + rc("s.x")), ref_codes + ref_lv + d$x)
     p1 <- xtx_p_mult(D, c(0, 2))
@@ -262,16 +274,20 @@ local({
         u <- unique(key[o])
         list(codes = match(key, u), G = length(u))
     }
-    for (d in list(data.frame(a = sample(9, n, TRUE), b = sample(c("y", "X", "z"), n, TRUE)),
-                   data.frame(a = sample(4000, n, TRUE), b = sample(4000, n, TRUE)),
-                   data.frame(a = sample(60, n, TRUE), b = round(rnorm(n), 1), c = sample(c(TRUE, FALSE), n, TRUE)))) {
+    for (d in list(
+        data.frame(a = sample(9, n, TRUE), b = sample(c("y", "X", "z"), n, TRUE)),
+        data.frame(a = sample(4000, n, TRUE), b = sample(4000, n, TRUE)),
+        data.frame(a = sample(60, n, TRUE), b = round(rnorm(n), 1), c = sample(c(TRUE, FALSE), n, TRUE))
+    )) {
         cd <- XtX:::xtx_fe_code_term(d, names(d))
         r <- ref(d)
         expect_identical(cd$codes, r$codes)
         expect_identical(cd$G, r$G)
         expect_identical(cd$n, tabulate(r$codes, r$G))
         first <- match(seq_len(r$G), r$codes)
-        for (v in names(d)) expect_equal(cd$levels[[v]], if (is.logical(d[[v]])) as.integer(d[[v]][first]) else d[[v]][first])
+        for (v in names(d)) {
+            expect_equal(cd$levels[[v]], if (is.logical(d[[v]])) as.integer(d[[v]][first]) else d[[v]][first])
+        }
     }
 })
 
@@ -281,8 +297,13 @@ local({
 local({
     set.seed(12)
     m <- 3000
-    lv <- unique(data.frame(a = sample(1e5, m, TRUE), s = sample(c("p", "Q", "r"), m, TRUE),
-                            x = round(rnorm(m), 3), b = sample(1e5, m, TRUE), stringsAsFactors = FALSE))
+    lv <- unique(data.frame(
+        a = sample(1e5, m, TRUE),
+        s = sample(c("p", "Q", "r"), m, TRUE),
+        x = round(rnorm(m), 3),
+        b = sample(1e5, m, TRUE),
+        stringsAsFactors = FALSE
+    ))
     new <- lv[sample(nrow(lv), 4000, TRUE), ]
     new$a[1:5] <- NA
     new$s[6:10] <- NA
@@ -304,6 +325,8 @@ local({
     expect_identical(XtX:::xtx_match_keys(n5, l5), w5)
     expect_true(all(is.na(w5[1:5])) && !anyNA(w5[-(1:5)]))
     ## integers against doubles: matched on their values
-    expect_identical(XtX:::xtx_match_keys(data.frame(a = c(2L, 5L), b = c("u", "v")),
-                                          data.frame(a = c(5, 2), b = c("v", "u"))), c(2L, 1L))
+    expect_identical(
+        XtX:::xtx_match_keys(data.frame(a = c(2L, 5L), b = c("u", "v")), data.frame(a = c(5, 2), b = c("v", "u"))),
+        c(2L, 1L)
+    )
 })

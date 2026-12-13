@@ -62,8 +62,7 @@ xtx_plan_model <- function(object, ...) {
             xlevels <- xlevels[names(xlevels) %in% vnames]
             if (!length(xlevels)) xlevels <- NULL
         }
-        plan <- xtx_new_plan(parts$terms, xlevels, parts$contrasts, NULL,
-                            drop_intercept = drop_intercept)
+        plan <- xtx_new_plan(parts$terms, xlevels, parts$contrasts, NULL, drop_intercept = drop_intercept)
         xtx_plan_cache_set(key, plan)
     }
     plan
@@ -85,7 +84,9 @@ xtx_plan_cache_get <- function(key) {
     entries <- xtx_plan_cache$entries
     for (i in seq_along(entries)) {
         if (identical(entries[[i]]$key, key)) {
-            if (i > 1L) xtx_plan_cache$entries <- c(entries[i], entries[-i])
+            if (i > 1L) {
+                xtx_plan_cache$entries <- c(entries[i], entries[-i])
+            }
             return(entries[[i]]$plan)
         }
     }
@@ -99,21 +100,30 @@ xtx_plan_cache_clear <- function() {
 
 xtx_plan_cache_set <- function(key, plan) {
     entries <- c(list(list(key = key, plan = plan)), xtx_plan_cache$entries)
-    if (length(entries) > xtx_plan_cache_size) entries <- entries[seq_len(xtx_plan_cache_size)]
+    if (length(entries) > xtx_plan_cache_size) {
+        entries <- entries[seq_len(xtx_plan_cache_size)]
+    }
     xtx_plan_cache$entries <- entries
     invisible(plan)
 }
 
 ## Assemble the plan on first reuse, without evaluating the training formula again.
 xtx_plan_for_design <- function(design) {
-    if (!is.null(design$plan)) return(design$plan)
-    if (!is.null(design$cache$plan)) return(design$cache$plan)
+    if (!is.null(design$plan)) {
+        return(design$plan)
+    }
+    if (!is.null(design$cache$plan)) {
+        return(design$cache$plan)
+    }
     tt <- design$training_terms
-    if (is.null(tt))
+    if (is.null(tt)) {
         stop("Reusing a design requires a design built from a formula or a plan with training metadata.", call. = FALSE)
+    }
 
     frame <- attr(design$vars, "terms")
-    if (is.null(frame)) frame <- design$frame_terms
+    if (is.null(frame)) {
+        frame <- design$frame_terms
+    }
     ## The supplied frame may contain extra variables or use a different order.
     vars <- as.list(attr(tt, "variables"))[-1L]
     frame_vars <- as.list(attr(frame, "variables"))[-1L]
@@ -126,8 +136,7 @@ xtx_plan_for_design <- function(design) {
     ## model.matrix converts logicals to factors after building the model frame.
     classes <- attr(frame, "dataClasses")
     xlevels <- xlevels[!names(xlevels) %in% names(classes)[classes == "logical"]]
-    plan <- xtx_new_plan(tt, xlevels, design$contrasts, data = NULL,
-                        data_classes = classes)
+    plan <- xtx_new_plan(tt, xlevels, design$contrasts, data = NULL, data_classes = classes)
     design$cache$plan <- plan
     plan
 }
@@ -141,25 +150,36 @@ xtx_plan_for_design <- function(design) {
 ## match as in predict.lm(); NULL when unknown (no check).
 ## The plan keeps `inputs`, the names its variables are computed from, for
 ## xtx_data_inputs() on each application.
-xtx_new_plan <- function(tt, xlevels, contrasts, data, drop_intercept = FALSE,
-                        data_classes = attr(tt, "dataClasses")) {
+xtx_new_plan <- function(tt, xlevels, contrasts, data, drop_intercept = FALSE, data_classes = attr(tt, "dataClasses")) {
     ttx <- stats::delete.response(tt)
     ## With the response also on the right-hand side (y ~ y + x),
     ## delete.response() leaves a term with no variables. R's C routine
     ## then reserves a column it never fills, shifting the columns after
     ## it. Refuse rather than reproduce that.
     fac <- attr(ttx, "factors")
-    if (length(attr(ttx, "term.labels")) &&
-        (!length(fac) || any(colSums(fac != 0) == 0))) {
-        stop("The response also appears on the right-hand side of the formula; ",
-             "remove it before building a plan.", call. = FALSE)
+    if (
+        length(attr(ttx, "term.labels")) &&
+            (!length(fac) || any(colSums(fac != 0) == 0))
+    ) {
+        stop(
+            "The response also appears on the right-hand side of the formula; ",
+            "remove it before building a plan.",
+            call. = FALSE
+        )
     }
-    plan <- structure(list(terms = ttx, xlevels = xlevels,
-                           contrasts = contrasts, fast = NULL, lazy = NULL,
-                           drop_intercept = drop_intercept,
-                           data_classes = data_classes,
-                           inputs = xtx_term_inputs(ttx)),
-                      class = "xtx_plan")
+    plan <- structure(
+        list(
+            terms = ttx,
+            xlevels = xlevels,
+            contrasts = contrasts,
+            fast = NULL,
+            lazy = NULL,
+            drop_intercept = drop_intercept,
+            data_classes = data_classes,
+            inputs = xtx_term_inputs(ttx)
+        ),
+        class = "xtx_plan"
+    )
     if (is.null(data)) {
         plan$lazy <- new.env(parent = emptyenv())
         plan$lazy$fast <- NULL
@@ -176,8 +196,9 @@ xtx_new_plan <- function(tt, xlevels, contrasts, data, drop_intercept = FALSE,
 print.xtx_plan <- function(x, ...) {
     cat("<design_plan>\n")
     cat("terms:   ", deparse2(stats::formula(x$terms)), "\n")
-    if (length(x$xlevels))
+    if (length(x$xlevels)) {
         cat("factors: ", paste(names(x$xlevels), collapse = ", "), "\n")
+    }
     fast <- if (!is.null(x$fast) || !is.null(x$lazy$fast)) {
         "yes"
     } else if (!is.null(x$lazy) && x$lazy$failures < xtx_lazy_attempts) {
@@ -215,10 +236,14 @@ xtx_apply_general <- function(plan, newdata, na.action, vals = NULL) {
     ## supplied as a factor, say): the error of predict.lm(). The fast path
     ## needs no check: it accepts a variable only with the kind it had in
     ## training, and hands anything else to this path.
-    if (!is.null(plan$data_classes)) stats::.checkMFClasses(plan$data_classes, mf)
+    if (!is.null(plan$data_classes)) {
+        stats::.checkMFClasses(plan$data_classes, mf)
+    }
     d <- design_matrix(plan$terms, mf, contrasts.arg = plan$contrasts)
     ## the fast path reuses this set-up, so it drops the column too
-    if (isTRUE(plan$drop_intercept)) d <- xtx_drop_intercept(d)
+    if (isTRUE(plan$drop_intercept)) {
+        d <- xtx_drop_intercept(d)
+    }
     d
 }
 
@@ -234,7 +259,9 @@ xtx_drop_intercept <- function(d) {
             att <- attributes(X)
             X <- X[, -1L, drop = FALSE]
             attr(X, "assign") <- a[-1L]
-            if (!is.null(att$contrasts)) attr(X, "contrasts") <- att$contrasts
+            if (!is.null(att$contrasts)) {
+                attr(X, "contrasts") <- att$contrasts
+            }
             d$dense <- X
         }
         return(d)
@@ -258,17 +285,20 @@ xtx_lazy_attempts <- 3L
 xtx_apply_plan <- function(plan, newdata, na.action) {
     eligible <- is.data.frame(newdata) &&
         (identical(na.action, stats::na.pass) || identical(na.action, "na.pass"))
-    if (!eligible) return(xtx_apply_general(plan, newdata, na.action))
+    if (!eligible) {
+        return(xtx_apply_general(plan, newdata, na.action))
+    }
     spec <- if (is.null(plan$lazy)) plan$fast else plan$lazy$fast
     if (!is.null(spec)) {
         d <- xtx_apply_fast(plan, spec, newdata)
-        if (inherits(d, "xtx_matrix")) return(d)
+        if (inherits(d, "xtx_matrix")) {
+            return(d)
+        }
         if (!is.null(d)) return(xtx_apply_general(plan, newdata, na.action, vals = d))
     } else if (!is.null(plan$lazy) && plan$lazy$failures < xtx_lazy_attempts) {
         g <- xtx_apply_general_checked(plan, newdata)
         if (!g$warned) {
-            spec <- tryCatch(xtx_fast_spec_from(plan, g$design, g$vals),
-                             error = function(e) NULL)
+            spec <- tryCatch(xtx_fast_spec_from(plan, g$design, g$vals), error = function(e) NULL)
             if (is.null(spec)) {
                 plan$lazy$failures <- plan$lazy$failures + 1L
             } else {
@@ -287,18 +317,23 @@ xtx_apply_plan <- function(plan, newdata, na.action) {
 xtx_apply_general_checked <- function(plan, data) {
     warned <- FALSE
     vals <- NULL
-    d <- withCallingHandlers({
-        vals <- eval(xtx_plan_predvars(plan), data, environment(plan$terms))
-        xtx_apply_general(plan, data, stats::na.pass, vals = vals)
-    }, warning = function(w) {
-        warned <<- TRUE
-    })
+    d <- withCallingHandlers(
+        {
+            vals <- eval(xtx_plan_predvars(plan), data, environment(plan$terms))
+            xtx_apply_general(plan, data, stats::na.pass, vals = vals)
+        },
+        warning = function(w) {
+            warned <<- TRUE
+        }
+    )
     list(design = d, warned = warned, vals = vals)
 }
 
 xtx_plan_predvars <- function(plan) {
     pv <- attr(plan$terms, "predvars")
-    if (is.null(pv)) pv <- attr(plan$terms, "variables")
+    if (is.null(pv)) {
+        pv <- attr(plan$terms, "variables")
+    }
     pv
 }
 
@@ -306,7 +341,9 @@ xtx_plan_predvars <- function(plan) {
 ## must reproduce it. Returns NULL when the fast path cannot be used.
 xtx_fast_spec <- function(plan, data) {
     g <- xtx_apply_general_checked(plan, data)
-    if (g$warned) return(NULL)
+    if (g$warned) {
+        return(NULL)
+    }
     xtx_fast_spec_from(plan, g$design, g$vals)
 }
 
@@ -316,9 +353,15 @@ xtx_fast_spec_from <- function(plan, d, vals) {
     ttx <- plan$terms
     pv <- xtx_plan_predvars(plan)
     exprs <- as.list(pv)[-1L]
-    if (!length(exprs)) return(NULL)
-    if (!identical(d$path, "general")) return(NULL)
-    if (length(vals) != length(exprs) || length(d$vars) != length(exprs)) return(NULL)
+    if (!length(exprs)) {
+        return(NULL)
+    }
+    if (!identical(d$path, "general")) {
+        return(NULL)
+    }
+    if (length(vals) != length(exprs) || length(d$vars) != length(exprs)) {
+        return(NULL)
+    }
     env <- environment(ttx)
 
     vars <- vector("list", length(exprs))
@@ -326,14 +369,17 @@ xtx_fast_spec_from <- function(plan, d, vals) {
         raw <- vals[[j]]
         prepared <- d$vars[[j]]
         nm <- names(d$vars)[j]
-        v <- list(expr = exprs[[j]], name = nm,
-                  symbol = if (is.name(exprs[[j]])) as.character(exprs[[j]]) else NULL)
+        v <- list(expr = exprs[[j]], name = nm, symbol = if (is.name(exprs[[j]])) as.character(exprs[[j]]) else NULL)
         if (is.factor(prepared)) {
-            if (!is.null(attr(raw, "contrasts"))) return(NULL)
+            if (!is.null(attr(raw, "contrasts"))) {
+                return(NULL)
+            }
             if (is.character(raw)) {
                 v$kind <- "character"
             } else if (is.factor(raw)) {
-                if (!identical(names(attributes(raw)), c("levels", "class"))) return(NULL)
+                if (!identical(names(attributes(raw)), c("levels", "class"))) {
+                    return(NULL)
+                }
                 v$kind <- if (is.ordered(raw)) "ordered" else "factor"
             } else if (is.logical(raw) && is.null(attributes(raw))) {
                 v$kind <- "logical"
@@ -343,21 +389,29 @@ xtx_fast_spec_from <- function(plan, d, vals) {
             ## a character variable takes its levels from the data unless
             ## the plan fixes them, so other data may encode it differently
             ## (model.matrix() always gives logicals the levels FALSE, TRUE)
-            if (identical(v$kind, "character") && is.null(plan$xlevels[[nm]]))
+            if (identical(v$kind, "character") && is.null(plan$xlevels[[nm]])) {
                 return(NULL)
+            }
             ## contrasts the plan does not fix follow options("contrasts")
             ## at each call, which a cached set-up would not
-            if (is.null(plan$contrasts[[nm]])) return(NULL)
+            if (is.null(plan$contrasts[[nm]])) {
+                return(NULL)
+            }
             v$levels <- levels(prepared)
             v$class <- class(prepared)
             v$contrasts <- attr(prepared, "contrasts")
-            v$attributes <- list(levels = v$levels, class = v$class,
-                                 contrasts = v$contrasts)
-            if (identical(v$kind, "logical") && !identical(v$levels, c("FALSE", "TRUE")))
+            v$attributes <- list(levels = v$levels, class = v$class, contrasts = v$contrasts)
+            if (identical(v$kind, "logical") && !identical(v$levels, c("FALSE", "TRUE"))) {
                 return(NULL)
-        } else if (is.numeric(prepared) && !is.object(prepared) ||
-                   is.numeric(prepared) && (inherits(prepared, "AsIs") || is.matrix(prepared))) {
-            if (is.factor(raw) || !is.numeric(raw)) return(NULL)
+            }
+        } else if (
+            is.numeric(prepared) &&
+                !is.object(prepared) ||
+                is.numeric(prepared) && (inherits(prepared, "AsIs") || is.matrix(prepared))
+        ) {
+            if (is.factor(raw) || !is.numeric(raw)) {
+                return(NULL)
+            }
             v$kind <- "numeric"
             v$ncol <- NCOL(prepared)
             v$is_matrix <- is.matrix(prepared)
@@ -368,16 +422,24 @@ xtx_fast_spec_from <- function(plan, d, vals) {
         vars[[j]] <- v
     }
     symbols <- vapply(vars, function(v) !is.null(v$symbol), NA)
-    list(vars = vars, setup = d$setup, contrasts = d$contrasts,
-         names = names(d$vars), env = env, predvars = pv,
-         all_symbols = all(symbols))
+    list(
+        vars = vars,
+        setup = d$setup,
+        contrasts = d$contrasts,
+        names = names(d$vars),
+        env = env,
+        predvars = pv,
+        all_symbols = all(symbols)
+    )
 }
 
 ## Build the list that the general path would hand to the C routine, or
 ## return NULL to fall back to the general path.
 xtx_apply_fast <- function(plan, spec, newdata) {
     n <- .row_names_info(newdata, 2L)
-    if (n < 1L) return(NULL)
+    if (n < 1L) {
+        return(NULL)
+    }
     specs <- spec$vars
     ## Evaluate all the variables at once, as model.frame() does, so that
     ## expressions see the same data mask. Variables that are plain columns
@@ -391,33 +453,48 @@ xtx_apply_fast <- function(plan, spec, newdata) {
     for (j in seq_along(specs)) {
         v <- specs[[j]]
         x <- if (is.null(vals)) .subset2(newdata, v$symbol) else vals[[j]]
-        if (is.null(x)) return(give_up)
-        if (NROW(x) != n) return(give_up)
+        if (is.null(x)) {
+            return(give_up)
+        }
+        if (NROW(x) != n) {
+            return(give_up)
+        }
         kind <- v$kind
         if (kind == "numeric") {
-            if (!is.numeric(x) || is.factor(x)) return(give_up)
+            if (!is.numeric(x) || is.factor(x)) {
+                return(give_up)
+            }
             if (v$is_matrix) {
-                if (!is.matrix(x) || ncol(x) != v$ncol ||
-                    !identical(colnames(x), v$colnames)) return(give_up)
+                if (!is.matrix(x) || ncol(x) != v$ncol || !identical(colnames(x), v$colnames)) return(give_up)
             } else if (!is.null(dim(x))) {
                 return(give_up)
             }
         } else if (kind == "factor" || kind == "ordered") {
             ## same levels and class, nothing else: the model frame would
             ## keep the codes as they are
-            if (!identical(names(attributes(x)), c("levels", "class")) ||
-                !identical(oldClass(x), v$class) ||
-                !identical(attr(x, "levels"), v$levels)) return(give_up)
+            if (
+                !identical(names(attributes(x)), c("levels", "class")) ||
+                    !identical(oldClass(x), v$class) ||
+                    !identical(attr(x, "levels"), v$levels)
+            ) {
+                return(give_up)
+            }
             attr(x, "contrasts") <- v$contrasts
         } else {
-            if (!is.null(attributes(x))) return(give_up)
+            if (!is.null(attributes(x))) {
+                return(give_up)
+            }
             if (kind == "character") {
-                if (!is.character(x)) return(give_up)
+                if (!is.character(x)) {
+                    return(give_up)
+                }
                 codes <- match(x, v$levels)
                 ## new levels: the general path raises the error
                 if (anyNA(codes) && any(is.na(codes) & !is.na(x))) return(give_up)
             } else {
-                if (!is.logical(x)) return(give_up)
+                if (!is.logical(x)) {
+                    return(give_up)
+                }
                 codes <- as.integer(x) + 1L
             }
             attributes(codes) <- v$attributes

@@ -1,15 +1,18 @@
 ## Gram blocks without the full Gram (xtx#3d4a), cross-Grams of two designs
 ## on the same rows, and Gram matrices per group in one pass (xtx#qxxc),
 ## against dense references.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
-op_matprod <- options(matprod = "internal")  # (0 * Inf gives NaN in the references)
+op_matprod <- options(matprod = "internal") # (0 * Inf gives NaN in the references)
 sel <- XtX:::xtx_gram_sel
 near <- function(a, b, tol = 1e-10) expect_equal(unname(a), unname(b), tolerance = tol)
 same_na <- function(a, b) {
-    a <- unname(a); b <- unname(b)
+    a <- unname(a)
+    b <- unname(b)
     expect_identical(is.na(a), is.na(b))
     expect_identical(is.infinite(a) & !is.na(a), is.infinite(b) & !is.na(b))
     ok <- is.finite(b)
@@ -18,15 +21,20 @@ same_na <- function(a, b) {
 
 set.seed(42)
 n <- 400
-d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n, 0.5, 2),
-                f = factor(sample(letters[1:6], n, TRUE), levels = letters[1:7]),  # "g" unused
-                h = factor(sample(c("p", "q", "r"), n, TRUE)), k = sample(1:9, n, TRUE),
-                g = sample(c("u", "v", "w", "s"), n, TRUE, prob = c(0.7, 0.2, 0.08, 0.02)))
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n, 0.5, 2),
+    f = factor(sample(letters[1:6], n, TRUE), levels = letters[1:7]), # "g" unused
+    h = factor(sample(c("p", "q", "r"), n, TRUE)),
+    k = sample(1:9, n, TRUE),
+    g = sample(c("u", "v", "w", "s"), n, TRUE, prob = c(0.7, 0.2, 0.08, 0.02))
+)
 D <- design_matrix(y ~ x * f + log(z) + h, d)
 X <- as.matrix(D)
 p <- ncol(X)
 w <- runif(n, -1, 2)
-I <- c(3, 1, 3, p, 8)  # request order, a repeat
+I <- c(3, 1, 3, p, 8) # request order, a repeat
 J <- c(2, p, 5, 5, 1)
 
 ## ---------------------------------------------------------------------------
@@ -72,8 +80,12 @@ local({
     set.seed(7)
     m <- 600
     L <- 500
-    dw <- data.frame(y = rnorm(m), x = rnorm(m), f = factor(sample(L, m, TRUE), levels = 1:L),
-                     h = factor(sample(5, m, TRUE)))
+    dw <- data.frame(
+        y = rnorm(m),
+        x = rnorm(m),
+        f = factor(sample(L, m, TRUE), levels = 1:L),
+        h = factor(sample(5, m, TRUE))
+    )
     W <- design_matrix(y ~ x + h + f, dw)
     expect_true(XtX:::xtx_sel_pays(W, NULL, 8, 8))
     expect_false(XtX:::xtx_sel_pays(W, NULL, ncol(W), ncol(W)))
@@ -93,14 +105,15 @@ local({
     dn$z[11] <- Inf
     Dn <- design_matrix(y ~ x * f + log(z) + h, dn)
     Xn <- as.matrix(Dn)
-    for (a in list(c(1, 3), c(2, 3, 2), c(p, 1), seq_len(p), which(colnames(Xn) == "log(z)")))
+    for (a in list(c(1, 3), c(2, 3, 2), c(p, 1), seq_len(p), which(colnames(Xn) == "log(z)"))) {
         for (b in list(c(1, 4), p, c(2, 2))) {
             same_na(crossprod(Dn[, a]), crossprod(Xn[, a, drop = FALSE]))
             same_na(crossprod(Dn[, a], Dn[, b]), crossprod(Xn[, a, drop = FALSE], Xn[, b, drop = FALSE]))
             same_na(sel(Dn, NULL, a, a), crossprod(Xn[, a, drop = FALSE]))
             same_na(sel(Dn, NULL, a, b), crossprod(Xn[, a, drop = FALSE], Xn[, b, drop = FALSE]))
         }
-    expect_true(all(is.finite(crossprod(Dn[, c(1, 5)]))))  # (x left out)
+    }
+    expect_true(all(is.finite(crossprod(Dn[, c(1, 5)])))) # (x left out)
     wn <- w
     wn[3] <- NaN
     same_na(sel(wn * Dn, NULL, c(1, 3), c(1, 3)), crossprod(Xn[, c(1, 3)], wn^2 * Xn[, c(1, 3)]))
@@ -139,7 +152,7 @@ near(crossprod(D[, I], Z[, c(3, 1, 3)]), crossprod(X[, I], Zm[, c(3, 1, 3)]))
 near(crossprod(Jc, Z), crossprod(Xc, Zm))
 near(sel(D, Z, I, c(2, 2)), crossprod(X[, I], Zm[, c(2, 2)]))
 expect_identical(dimnames(crossprod(D, Z)), list(colnames(X), colnames(Zm)))
-expect_error(crossprod(D, design_matrix(~ x, d[1:10, ])), "same number of rows")
+expect_error(crossprod(D, design_matrix(~x, d[1:10, ])), "same number of rows")
 
 ## ---------------------------------------------------------------------------
 ## C. Gram matrices per group
@@ -149,7 +162,7 @@ blocks <- function(A, B, g, wt = rep(1, nrow(A)), lv = sort(unique(g))) {
     out <- array(0, c(ncol(A), ncol(B), length(lv)))
     for (k in seq_along(lv)) {
         r <- g == lv[k]
-        out[, , k] <- crossprod(A[r, , drop = FALSE], wt[r] * B[r, , drop = FALSE])
+        out[,, k] <- crossprod(A[r, , drop = FALSE], wt[r] * B[r, , drop = FALSE])
     }
     out
 }
@@ -172,26 +185,29 @@ near(crossprod(D[, I], Z, by = d$g), blocks(X[, I], Zm, d$g))
 near(crossprod(Jc[, I], w * Jc[, J], by = gr), blocks(Xc[, I], Xc[, J], d$g, w))
 near(crossprod(Dd, by = gr), blocks(X, X, d$g))
 ## the global column space: a group without a level has zeros there
-G1 <- crossprod(D, by = gr)[, , "s"]
+G1 <- crossprod(D, by = gr)[,, "s"]
 miss <- setdiff(levels(d$f)[-1], unique(as.character(d$f[d$g == "s"])))
-for (lv in miss) expect_true(all(G1[paste0("f", lv), ] == 0))
-expect_true(all(G[, "fg", ] == 0))  # (the unused level)
+for (lv in miss) {
+    expect_true(all(G1[paste0("f", lv), ] == 0))
+}
+expect_true(all(G[, "fg", ] == 0)) # (the unused level)
 ## leave one group out by subtraction: the Gram matrix of the other rows
 for (k in seq_len(gr$G)) {
     lab <- gr$levels$g[k]
-    near(crossprod(X, w * X) - Gw[, , k], crossprod(X[d$g != lab, ], w[d$g != lab] * X[d$g != lab, ]), 1e-9)
+    near(crossprod(X, w * X) - Gw[,, k], crossprod(X[d$g != lab, ], w[d$g != lab] * X[d$g != lab, ]), 1e-9)
 }
 ## one group; one group per row; skewed and unsorted groups
-near(crossprod(D, by = rep(1, n))[, , 1], crossprod(X))
+near(crossprod(D, by = rep(1, n))[,, 1], crossprod(X))
 G_row <- crossprod(D[, c(1, 2)], by = seq_len(n))
 expect_identical(dim(G_row), c(2L, 2L, as.integer(n)))
-near(G_row[, , 17], tcrossprod(X[17, c(1, 2)]))
+near(G_row[,, 17], tcrossprod(X[17, c(1, 2)]))
 gs <- ifelse(seq_len(n) %% 97 == 0, n - seq_len(n), 0L)
 near(crossprod(D, by = gs), blocks(X, X, gs))
 ## batches: the groups asked for, in that order; their sum is the whole
-near(crossprod(D, by = gr, groups = c(3, 1)), G[, , c(3, 1)])
+near(crossprod(D, by = gr, groups = c(3, 1)), G[,, c(3, 1)])
 expect_identical(dimnames(crossprod(D, by = gr, groups = 2))[[3]], "u")
-tot <- crossprod(D, by = gr, groups = 1:2)[, , 1] + crossprod(D, by = gr, groups = 1:2)[, , 2] +
+tot <- crossprod(D, by = gr, groups = 1:2)[,, 1] +
+    crossprod(D, by = gr, groups = 1:2)[,, 2] +
     apply(crossprod(D, by = gr, groups = 3:4), 1:2, sum)
 near(tot, crossprod(X))
 ## the output-size guard, and errors
@@ -204,7 +220,7 @@ expect_error(crossprod(D, by = d$g[-1]), "one value per row")
 expect_error(crossprod(D, by = replace(d$g, 3, NA)), "missing values")
 expect_error(crossprod(D, groups = 1), "go with `by`")
 expect_error(crossprod(D, D, by = gr, w = w), "not `w`")
-near(crossprod(D, D, by = gr, weights = w), Gw)  # (xtx#7t62, test_crossprod_weights.R)
+near(crossprod(D, D, by = gr, weights = w), Gw) # (xtx#7t62, test_crossprod_weights.R)
 expect_error(crossprod(D, by = design_groups(D[1:10, ], d["g"][1:10, , drop = FALSE])), "groups 10 rows")
 expect_error(crossprod(D, matrix(1, n, 2), by = gr), "designs in memory")
 ## names in any order
@@ -274,7 +290,7 @@ expect_identical(XtX:::the$group_max, 1e8)
 
 local({
     set.seed(137)
-    D <- design_matrix(~ ., as.data.frame(matrix(rnorm(131 * 80), 131)))
+    D <- design_matrix(~., as.data.frame(matrix(rnorm(131 * 80), 131)))
     X <- as.matrix(D)
     w <- rnorm(131)
     g <- seq_len(131) %% 3

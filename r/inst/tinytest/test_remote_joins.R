@@ -4,9 +4,12 @@
 ## the logical, or join on the text. Same results as in memory, for every
 ## column type, interactions mixing them, levels in another order than the
 ## ENUM type, and missing values.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 source("helpers.R")
 library(XtX)
 
@@ -19,10 +22,15 @@ rd <- function(tab) {
 
 set.seed(5)
 n <- 600
-d <- data.frame(id = seq_len(n), x = rnorm(n), z = runif(n),
-                e = factor(sample(c("p", "q", "r", "s"), n, TRUE), levels = c("s", "q", "p", "r", "unused")),
-                h = sample(c("aa", "bb", "cc"), n, TRUE), b = sample(c(TRUE, FALSE), n, TRUE),
-                g = sample(1:4, n, TRUE))
+d <- data.frame(
+    id = seq_len(n),
+    x = rnorm(n),
+    z = runif(n),
+    e = factor(sample(c("p", "q", "r", "s"), n, TRUE), levels = c("s", "q", "p", "r", "unused")),
+    h = sample(c("aa", "bb", "cc"), n, TRUE),
+    b = sample(c(TRUE, FALSE), n, TRUE),
+    g = sample(1:4, n, TRUE)
+)
 d$y <- d$x + as.integer(d$e) - 0.5 * d$b + rnorm(n)
 d$k <- rpois(n, exp(0.2 + 0.3 * d$x + 0.1 * as.integer(d$e)))
 ## missing factor, text and logical values

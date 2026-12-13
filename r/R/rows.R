@@ -28,7 +28,9 @@
 #' @noRd
 design_subset <- function(x, keep = NULL, cols = list()) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
-    if (is.null(keep)) return(list(x = x, cols = xtx_cols_map(cols, function(col) xtx_c_on(col, x))))
+    if (is.null(keep)) {
+        return(list(x = x, cols = xtx_cols_map(cols, function(col) xtx_c_on(col, x))))
+    }
     x2 <- xtx_p_subset(x, keep)
     walk <- function(v) {
         if (is.list(v) && is.null(oldClass(v))) lapply(v, walk) else xtx_c_subset(v, keep, x2)
@@ -71,14 +73,19 @@ design_subset <- function(x, keep = NULL, cols = list()) {
 design_relation <- function(x, cols) {
     checkmate::assert_class(x, "xtx_remote")
     checkmate::assert_list(cols, names = "unique", min.len = 1L)
-    for (nm in names(cols))
+    for (nm in names(cols)) {
         if (!xtx_is_column(cols[[nm]])) stop(sprintf("`cols$%s` must be a column of the design.", nm), call. = FALSE)
+    }
     all <- do.call(xtx_c_cbind, unname(cols))
     u <- unclass(all)
     fr <- xtx_frame_ready(u$frame, u$sql)
     k <- vapply(cols, xtx_ncols, 1L)
-    list(con = xtx_con(fr), select = fr$src$select, filter = fr$filter,
-         sql = unname(split(u$sql, rep(seq_along(cols), k))) |> stats::setNames(names(cols)))
+    list(
+        con = xtx_con(fr),
+        select = fr$src$select,
+        filter = fr$filter,
+        sql = unname(split(u$sql, rep(seq_along(cols), k))) |> stats::setNames(names(cols))
+    )
 }
 
 #' The columns of a design, as columns over its rows

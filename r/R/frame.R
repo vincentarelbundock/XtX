@@ -167,8 +167,9 @@ design_frame <- function(...) {
             ## (an object with a model.frame() method of its own may never
             ## evaluate its second argument: it is not looked at)
             f <- if (i[1L] > 0L) ...elt(i[1L])
-            if ((!is.object(f) || inherits(f, "formula")) && xtx_is_remote_source(...elt(i[2L])))
+            if ((!is.object(f) || inherits(f, "formula")) && xtx_is_remote_source(...elt(i[2L]))) {
                 return(xtx_frame_remote(..., .caller = caller))
+            }
         }
     }
     frame <- the$frame
@@ -189,7 +190,9 @@ design_frame <- function(...) {
 ## `formula` and `data` as model.frame() matches them: by name, else the
 ## first and the next unnamed arguments. 0: not given.
 xtx_frame_data_arg <- function(nm, n) {
-    if (is.null(nm)) return(c(1L, 2L))
+    if (is.null(nm)) {
+        return(c(1L, 2L))
+    }
     un <- which(is.na(nm) | !nzchar(nm))
     ## (names match partially, as in a call of model.frame(): `f =` is the
     ## formula of the generic, `dat =` the data of model.frame.default(),
@@ -201,8 +204,12 @@ xtx_frame_data_arg <- function(nm, n) {
     f <- pre("formula")
     d <- pre("data", 2L)
     k <- 0L
-    if (f == 0L) f <- if (length(un) > k) un[k <- k + 1L] else 0L
-    if (d == 0L) d <- if (length(un) > k) un[k + 1L] else 0L
+    if (f == 0L) {
+        f <- if (length(un) > k) un[k <- k + 1L] else 0L
+    }
+    if (d == 0L) {
+        d <- if (length(un) > k) un[k + 1L] else 0L
+    }
     c(f, d)
 }
 
@@ -213,7 +220,9 @@ xtx_frame_generic <- function(...) stats::model.frame(...)
 ## it, or if another `model.frame.default` is visible from the caller.
 xtx_frame_default_is_stats <- function(original, caller) {
     tbl <- asNamespace("stats")[[".__S3MethodsTable__."]]
-    if (!identical(tbl[["model.frame.default"]], original)) return(FALSE)
+    if (!identical(tbl[["model.frame.default"]], original)) {
+        return(FALSE)
+    }
     f <- get0("model.frame.default", envir = caller, mode = "function")
     is.null(f) || identical(f, original)
 }
@@ -227,12 +236,20 @@ xtx_frame_default_is_stats <- function(original, caller) {
 xtx_na <- function(na.action, rho) {
     fn <- na.action
     if (is.character(fn)) {
-        if (!length(fn) || is.na(fn[1L])) return(na.action)
+        if (!length(fn) || is.na(fn[1L])) {
+            return(na.action)
+        }
         fn <- get0(fn[1L], envir = rho, mode = "function")
     }
-    if (!is.function(fn)) return(na.action)
-    if (identical(fn, stats::na.omit)) return(the$na_omit)
-    if (identical(fn, stats::na.exclude)) return(the$na_exclude)
+    if (!is.function(fn)) {
+        return(na.action)
+    }
+    if (identical(fn, stats::na.omit)) {
+        return(the$na_omit)
+    }
+    if (identical(fn, stats::na.exclude)) {
+        return(the$na_exclude)
+    }
     na.action
 }
 
@@ -247,9 +264,13 @@ xtx_na <- function(na.action, rho) {
 ## `subset` makes of a 3-d array) goes to the real function. A column with
 ## a missing value does too.
 xtx_col_unchanged <- function(x, n) {
-    if (!is.atomic(x) || is.null(x)) return(FALSE)
+    if (!is.atomic(x) || is.null(x)) {
+        return(FALSE)
+    }
     an <- names(attributes(x))
-    if (is.null(an)) return(length(x) == n && !anyNA(x))
+    if (is.null(an)) {
+        return(length(x) == n && !anyNA(x))
+    }
     cl <- oldClass(x)
     d <- attr(x, "dim")
     ok <- if (is.null(d)) {
@@ -261,7 +282,9 @@ xtx_col_unchanged <- function(x, n) {
             }
     } else {
         dn <- attr(x, "dimnames")
-        length(d) == 2L && d[1L] == n && d[2L] >= 1L &&
+        length(d) == 2L &&
+            d[1L] == n &&
+            d[2L] >= 1L &&
             (is.null(cl) || identical(cl, "AsIs")) &&
             identical(an, c("dim", if (!is.null(dn)) "dimnames", if (!is.null(cl)) "class")) &&
             (is.null(dn) || all(names(attributes(dn)) %in% "names"))
@@ -294,20 +317,27 @@ xtx_wrap_na <- function(method, generic) {
     stats_ns <- asNamespace("stats")
     function(object, ...) {
         ## (C_modelframe never does this: dispatch as it would)
-        if (...length() || !identical(oldClass(object), "data.frame"))
+        if (...length() || !identical(oldClass(object), "data.frame")) {
             return(do.call(generic, list(object, ...), envir = stats_ns))
+        }
         n <- .row_names_info(object, 2L)
-        if (n < 1L || !length(object)) return(method(object))
+        if (n < 1L || !length(object)) {
+            return(method(object))
+        }
         cols <- unclass(object)
-        for (x in cols) if (!xtx_col_unchanged(x, n)) return(method(object))
+        for (x in cols) {
+            if (!xtx_col_unchanged(x, n)) return(method(object))
+        }
         a <- attributes(object) # row names in full, as `[.data.frame` reads them
         rn <- .row_names_info(object, 0L)
-        if (is.null(attributes(rn)) &&
-            if (is.integer(rn)) {
-                (length(rn) == 2L && is.na(rn[1L])) || isTRUE(.Call(C_xtx_int_unique, rn))
-            } else {
-                is.character(rn) && isTRUE(.Call(C_xtx_str_unique, rn))
-            }) {
+        if (
+            is.null(attributes(rn)) &&
+                if (is.integer(rn)) {
+                    (length(rn) == 2L && is.na(rn[1L])) || isTRUE(.Call(C_xtx_int_unique, rn))
+                } else {
+                    is.character(rn) && isTRUE(.Call(C_xtx_str_unique, rn))
+                }
+        ) {
             keep <- !(names(a) %in% c("row.names", "class"))
             a <- c(a[keep], a["row.names"], a["class"])
         } else {
@@ -316,7 +346,9 @@ xtx_wrap_na <- function(method, generic) {
             attributes(shell) <- a
             shell <- method(shell)
             a <- attributes(shell)
-            if (length(shell) || !identical(a[["names"]], character())) return(method(object))
+            if (length(shell) || !identical(a[["names"]], character())) {
+                return(method(object))
+            }
             a[["names"]] <- names(cols)
         }
         attributes(cols) <- a
@@ -337,23 +369,28 @@ xtx_wrap_na <- function(method, generic) {
 ## (factor() would give the NA level to missing values) or duplicates (an
 ## error in R).
 xtx_same_factor <- function(xi, xl) {
-    if (typeof(xi) != "integer" || !identical(names(attributes(xi)), c("levels", "class")))
+    if (typeof(xi) != "integer" || !identical(names(attributes(xi)), c("levels", "class"))) {
         return(FALSE)
+    }
     cl <- oldClass(xi)
-    if (!identical(cl, "factor") && !identical(cl, c("ordered", "factor"))) return(FALSE)
+    if (!identical(cl, "factor") && !identical(cl, c("ordered", "factor"))) {
+        return(FALSE)
+    }
     lv <- attr(xi, "levels")
-    if (!is.character(xl) || !is.null(attributes(xl)) ||
-        !is.character(lv) || !is.null(attributes(lv))) return(FALSE)
-    if (!identical(lv, xl) || !identical(Encoding(lv), Encoding(xl)) ||
-        anyNA(xl) || anyDuplicated(xl)) return(FALSE)
+    if (!is.character(xl) || !is.null(attributes(xl)) || !is.character(lv) || !is.null(attributes(lv))) {
+        return(FALSE)
+    }
+    if (!identical(lv, xl) || !identical(Encoding(lv), Encoding(xl)) || anyNA(xl) || anyDuplicated(xl)) {
+        return(FALSE)
+    }
     .Call(C_xtx_codes_ok, xi, length(xl))
 }
 
 ## For drop.unused.levels: length(unique(x[!is.na(x)])) < length(levels(x))
 ## for a factor x, from its codes in C when they are all NA or in range.
 xtx_unused_levels <- function(x) {
-    r <- if (typeof(x) == "integer") .Call(C_xtx_levels_unused, x, length(levels(x))) else NA
-    if (is.na(r)) length(unique(x[!is.na(x)])) < length(levels(x)) else r
+    r <- if (typeof(x) == "integer") .Call(C_xtx_levels_unused, x, nlevels(x)) else NA
+    if (is.na(r)) length(unique(x[!is.na(x)])) < nlevels(x) else r
 }
 
 ## Building the patched function -------------------------------------------
@@ -362,14 +399,25 @@ xtx_unused_levels <- function(x) {
 ## them reads differently does not get the corresponding patch.
 
 ## model.frame.default(): the call of the C routine.
-xtx_frame_c_call <- quote(.External2(C_modelframe, formula, rownames, variables, varnames,
-                                    extras, extranames, subset, na.action))
+xtx_frame_c_call <- quote(.External2(
+    C_modelframe,
+    formula,
+    rownames,
+    variables,
+    varnames,
+    extras,
+    extranames,
+    subset,
+    na.action
+))
 
 ## `e` without srcref attributes at any depth: installed with keep.source
 ## (R_KEEP_PKG_SOURCE=yes), the braces of a quoted constant carry them, and
 ## identical() to the code of stats then fails.
 xtx_unsrcref <- function(e) {
-    if (!is.call(e)) return(e)
+    if (!is.call(e)) {
+        return(e)
+    }
     attributes(e) <- NULL
     for (i in seq_along(e)) {
         ei <- e[[i]]
@@ -379,6 +427,7 @@ xtx_unsrcref <- function(e) {
 }
 
 ## model.frame.default(): the whole statement that applies `xlev`.
+# fmt: skip
 xtx_frame_xlev_stmt <- xtx_unsrcref(quote(
     if (length(xlev)) {
         for (nm in names(xlev)) if (!is.null(xl <- xlev[[nm]])) {
@@ -415,6 +464,7 @@ xtx_frame_xlev_stmt <- xtx_unsrcref(quote(
 
 ## na.omit.data.frame(); na.exclude.data.frame() is the same with the class
 ## "exclude".
+# fmt: skip
 xtx_frame_na_body <- function(class) {
     bquote({
         n <- length(object)
@@ -450,7 +500,8 @@ xtx_frame_subset_stmts <- list(
     quote(x[[j]] <- if (length(dim(xj)) != 2L) xj[i] else xj[i, , drop = FALSE]),
     quote(rows <- rows[i]),
     quote(attr(x, "row.names") <- rows),
-    quote(oldClass(x) <- oldClass(xx)))
+    quote(oldClass(x) <- oldClass(xx))
+)
 
 ## Replace every occurrence of `from` in `e` by `to`, counting them in
 ## `count$n`.
@@ -480,21 +531,30 @@ xtx_count <- function(e, what) {
 ## which patches it has; or NULL when none applies. `na` and `xlev` say
 ## which patches to try. The other arguments are the functions the na
 ## patch depends on (arguments so that tests can alter them).
-xtx_make_frame <- function(f = get("model.frame.default", envir = asNamespace("stats")),
-                          na = TRUE, xlev = TRUE,
-                          omit = get("na.omit.data.frame", envir = asNamespace("stats")),
-                          exclude = get("na.exclude.data.frame", envir = asNamespace("stats")),
-                          subset = get("[.data.frame", envir = baseenv())) {
-    if (!is.function(f)) return(NULL)
+xtx_make_frame <- function(
+    f = get("model.frame.default", envir = asNamespace("stats")),
+    na = TRUE,
+    xlev = TRUE,
+    omit = get("na.omit.data.frame", envir = asNamespace("stats")),
+    exclude = get("na.exclude.data.frame", envir = asNamespace("stats")),
+    subset = get("[.data.frame", envir = baseenv())
+) {
+    if (!is.function(f)) {
+        return(NULL)
+    }
     b <- body(f)
-    if (!is.call(b) || !identical(b[[1L]], as.name("{"))) return(NULL)
+    if (!is.call(b) || !identical(b[[1L]], as.name("{"))) {
+        return(NULL)
+    }
     stmts <- as.list(b)
     has_na <- has_xlev <- FALSE
 
-    if (na &&
-        identical(body(omit), xtx_frame_na_body("omit")) &&
-        identical(body(exclude), xtx_frame_na_body("exclude")) &&
-        all(vapply(xtx_frame_subset_stmts, function(s) xtx_count(body(subset), s) == 1L, NA))) {
+    if (
+        na &&
+            identical(body(omit), xtx_frame_na_body("omit")) &&
+            identical(body(exclude), xtx_frame_na_body("exclude")) &&
+            all(vapply(xtx_frame_subset_stmts, function(s) xtx_count(body(subset), s) == 1L, NA))
+    ) {
         count <- new.env(parent = emptyenv())
         count$n <- 0L
         to <- xtx_frame_c_call
@@ -514,23 +574,30 @@ xtx_make_frame <- function(f = get("model.frame.default", envir = asNamespace("s
         c1$n <- c2$n <- c3$n <- 0L
         ## `.xtx_same` is a variable of the patched function's frame; R's
         ## code runs unchanged whenever it is FALSE
-        s <- xtx_replace(stmts[[idx]], quote(xi <- xi[, drop = TRUE]),
-                        quote(xi <- if (.xtx_same <- .xtx_same_factor(xi, xl)) xi else xi[, drop = TRUE]),
-                        c1)
-        s <- xtx_replace(s, quote(data[[nm]] <- factor(xi, levels = xl, exclude = NULL)),
-                        quote(data[[nm]] <- if (.xtx_same) xi else factor(xi, levels = xl, exclude = NULL)),
-                        c2)
+        s <- xtx_replace(
+            stmts[[idx]],
+            quote(xi <- xi[, drop = TRUE]),
+            quote(xi <- if (.xtx_same <- .xtx_same_factor(xi, xl)) xi else xi[, drop = TRUE]),
+            c1
+        )
+        s <- xtx_replace(
+            s,
+            quote(data[[nm]] <- factor(xi, levels = xl, exclude = NULL)),
+            quote(data[[nm]] <- if (.xtx_same) xi else factor(xi, levels = xl, exclude = NULL)),
+            c2
+        )
         ## (drop.unused.levels: whether a level is unused, from one pass
         ## over the codes in C instead of unique() of a copy)
-        s <- xtx_replace(s, quote(length(unique(x[!is.na(x)])) < length(levels(x))),
-                        quote(.xtx_unused_levels(x)), c3)
+        s <- xtx_replace(s, quote(length(unique(x[!is.na(x)])) < length(levels(x))), quote(.xtx_unused_levels(x)), c3)
         if (c1$n == 1L && c2$n == 1L && c3$n == 1L) {
             stmts[[idx]] <- s
             has_xlev <- TRUE
         }
     }
 
-    if (!has_na && !has_xlev) return(NULL)
+    if (!has_na && !has_xlev) {
+        return(NULL)
+    }
     fun <- f
     body(fun) <- as.call(stmts)
     ## Every name resolves as in stats, except the two helpers.
@@ -548,15 +615,18 @@ xtx_make_frame <- function(f = get("model.frame.default", envir = asNamespace("s
 ## and of subsetting).
 xtx_frame_selftest <- function(fun) {
     same <- function(...) {
-        identical(stats::model.frame(...), fun(...),
-                  num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
+        identical(stats::model.frame(...), fun(...), num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
     }
     probes <- function() {
-        d <- data.frame(y = c(1.5, 2, 3, 4, 5), x = c(1L, 2L, 4L, 3L, 5L),
-                        l = c(TRUE, FALSE, TRUE, TRUE, FALSE), s = c("u", "v", "u", "w", "v"),
-                        f = factor(c("a", "b", "a", "c", "b")),
-                        o = factor(c("lo", "hi", "lo", "hi", "lo"), levels = c("lo", "hi"), ordered = TRUE),
-                        stringsAsFactors = FALSE)
+        d <- data.frame(
+            y = c(1.5, 2, 3, 4, 5),
+            x = c(1L, 2L, 4L, 3L, 5L),
+            l = c(TRUE, FALSE, TRUE, TRUE, FALSE),
+            s = c("u", "v", "u", "w", "v"),
+            f = factor(c("a", "b", "a", "c", "b")),
+            o = factor(c("lo", "hi", "lo", "hi", "lo"), levels = c("lo", "hi"), ordered = TRUE),
+            stringsAsFactors = FALSE
+        )
         d$m <- matrix(c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), 5L, 2L, dimnames = list(NULL, c("p", "q")))
         d$a <- I(c(5, 4, 3, 2, 1))
         named <- d
@@ -576,18 +646,32 @@ xtx_frame_selftest <- function(fun) {
         ## missing values
         frames <- list(d, d[c(1L, 3L, 4L), ], d[c(4L, 1L, 3L), ], d[1:2, ], named, holes)
         for (na in list(stats::na.omit, stats::na.exclude)) {
-            for (dd in frames) if (!same(fo, dd, na.action = na)) return(FALSE)
-            if (!same(fx, d, na.action = na, xlev = xl)) return(FALSE)
-            if (!same(fx, holes, na.action = na, xlev = xl)) return(FALSE)
-            if (!same(fl, lst, na.action = na)) return(FALSE)
-            if (!same(fo, d, na.action = na, subset = c(TRUE, FALSE, TRUE, TRUE, TRUE),
-                      weights = c(1, 2, 1, 2, 1)))
+            for (dd in frames) {
+                if (!same(fo, dd, na.action = na)) return(FALSE)
+            }
+            if (!same(fx, d, na.action = na, xlev = xl)) {
                 return(FALSE)
+            }
+            if (!same(fx, holes, na.action = na, xlev = xl)) {
+                return(FALSE)
+            }
+            if (!same(fl, lst, na.action = na)) {
+                return(FALSE)
+            }
+            if (!same(fo, d, na.action = na, subset = c(TRUE, FALSE, TRUE, TRUE, TRUE), weights = c(1, 2, 1, 2, 1))) {
+                return(FALSE)
+            }
         }
-        if (!same(fo, d, na.action = "na.omit")) return(FALSE)
+        if (!same(fo, d, na.action = "na.omit")) {
+            return(FALSE)
+        }
         for (na in list(stats::na.pass, NULL)) {
-            if (!same(fx, d, na.action = na, xlev = xl)) return(FALSE)
-            if (!same(fx, d, na.action = na, xlev = xr)) return(FALSE)
+            if (!same(fx, d, na.action = na, xlev = xl)) {
+                return(FALSE)
+            }
+            if (!same(fx, d, na.action = na, xlev = xr)) {
+                return(FALSE)
+            }
             if (!same(fx, holes, na.action = na, xlev = xl)) return(FALSE)
         }
         TRUE
@@ -604,11 +688,15 @@ xtx_init_frame <- function() {
     the$na_omit <- xtx_wrap_na(omit, stats::na.omit)
     the$na_exclude <- xtx_wrap_na(exclude, stats::na.exclude)
     frame <- xtx_make_frame()
-    if (is.null(frame) || xtx_frame_selftest(frame$fun)) return(frame)
+    if (is.null(frame) || xtx_frame_selftest(frame$fun)) {
+        return(frame)
+    }
     ## One patch does not reproduce stats on this version of R: keep the
     ## other, if it does alone.
     for (which in list(c(TRUE, FALSE), c(FALSE, TRUE))) {
-        if (!frame[[c("na", "xlev")[which]]]) next
+        if (!frame[[c("na", "xlev")[which]]]) {
+            next
+        }
         one <- xtx_make_frame(na = which[1L], xlev = which[2L])
         if (!is.null(one) && xtx_frame_selftest(one$fun)) return(one)
     }

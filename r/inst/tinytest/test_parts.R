@@ -1,13 +1,19 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
 set.seed(4)
 n <- 200
-d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n, 1, 2),
-                f = factor(sample(letters[1:3], n, TRUE)),
-                ch = sample(c("u", "v", "w"), n, TRUE),
-                g = factor(rep(1:20, length.out = n)))
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n, 1, 2),
+    f = factor(sample(letters[1:3], n, TRUE)),
+    ch = sample(c("u", "v", "w"), n, TRUE),
+    g = factor(rep(1:20, length.out = n))
+)
 d$yb <- stats::plogis(d$y)
 d$yo <- cut(d$y, 3, ordered_result = TRUE)
 d$yc <- rpois(n, 3)
@@ -17,8 +23,7 @@ nd <- nd[nd$f != "c", ]
 rhs <- ~ poly(x, 2) * f + log(z) + ch
 
 reference <- function(plan, newdata) {
-    mf <- stats::model.frame(plan$terms, newdata, xlev = plan$xlevels,
-                             na.action = stats::na.pass)
+    mf <- stats::model.frame(plan$terms, newdata, xlev = plan$xlevels, na.action = stats::na.pass)
     X <- stats::model.matrix(plan$terms, mf, contrasts.arg = plan$contrasts)
     if (isTRUE(plan$drop_intercept)) {
         att <- attributes(X)
@@ -34,8 +39,7 @@ check_fit <- function(fit, beta, pred, label, ...) {
     expect_inherits(p, "xtx_plan", info = label)
     X <- as.matrix(design_matrix(p, nd))
     expect_true(strict_identical(X, reference(p, nd)), info = label)
-    expect_equal(unname(drop(X %*% beta)), unname(as.numeric(pred)),
-                 tolerance = 1e-10, info = label)
+    expect_equal(unname(drop(X %*% beta)), unname(as.numeric(pred)), tolerance = 1e-10, info = label)
     # the second call takes the fast path prepared by the first
     D <- design_matrix(p, nd)
     expect_identical(D$path, "fast", info = label)
@@ -79,11 +83,15 @@ if (requireNamespace("glmmTMB", quietly = TRUE)) {
 
 if (requireNamespace("betareg", quietly = TRUE)) {
     fit <- betareg::betareg(yb ~ poly(x, 2) * f + log(z) + ch | x + f, d)
-    check_fit(fit, coef(fit, model = "mean"), predict(fit, nd, type = "link"),
-              "betareg mean")
+    check_fit(fit, coef(fit, model = "mean"), predict(fit, nd, type = "link"), "betareg mean")
     phi <- predict(fit, nd, type = "precision")
-    check_fit(fit, coef(fit, model = "precision"), fit$link$precision$linkfun(phi),
-              "betareg precision", component = "precision")
+    check_fit(
+        fit,
+        coef(fit, model = "precision"),
+        fit$link$precision$linkfun(phi),
+        "betareg precision",
+        component = "precision"
+    )
 }
 
 if (requireNamespace("ordinal", quietly = TRUE)) {
@@ -110,11 +118,19 @@ if (requireNamespace("lme4", quietly = TRUE)) {
 }
 
 if (requireNamespace("glmmTMB", quietly = TRUE)) {
-    fit <- suppressWarnings(glmmTMB::glmmTMB(yz ~ poly(x, 2) + f + (1 | g),
-                                             ziformula = ~ poly(x, 2) + ch,
-                                             family = poisson(), data = d))
-    check_fit(fit, glmmTMB::fixef(fit)$zi, predict(fit, nd, type = "zlink", re.form = NA),
-              "glmmTMB zi", component = "zi")
+    fit <- suppressWarnings(glmmTMB::glmmTMB(
+        yz ~ poly(x, 2) + f + (1 | g),
+        ziformula = ~ poly(x, 2) + ch,
+        family = poisson(),
+        data = d
+    ))
+    check_fit(
+        fit,
+        glmmTMB::fixef(fit)$zi,
+        predict(fit, nd, type = "zlink", re.form = NA),
+        "glmmTMB zi",
+        component = "zi"
+    )
     expect_error(plan_of(fit, component = "disp"), "no fixed effects")
     # contrasts the user did not supply are fixed by the plan
     expect_identical(XtX:::design_parts(fit)$contrasts, list(f = "contr.treatment"))
@@ -127,8 +143,11 @@ if (requireNamespace("MASS", quietly = TRUE)) {
     X <- as.matrix(design_matrix(p, nd))
     expect_true(strict_identical(X, reference(p, nd)))
     eta <- drop(X[, names(coef(fit))] %*% coef(fit))
-    expect_equal(unname(stats::plogis(fit$zeta[1] - eta)),
-                 unname(predict(fit, nd, type = "probs")[, 1]), tolerance = 1e-8)
+    expect_equal(
+        unname(stats::plogis(fit$zeta[1] - eta)),
+        unname(predict(fit, nd, type = "probs")[, 1]),
+        tolerance = 1e-8
+    )
     fit <- MASS::glm.nb(update(rhs, yc ~ .), d)
     check_fit(fit, coef(fit), predict(fit, nd), "glm.nb")
 }
@@ -154,11 +173,9 @@ if (requireNamespace("survival", quietly = TRUE)) {
     expect_true(strict_identical(X, stats::model.matrix(fit, data = nd)))
     # strata() and cluster() terms are removed
     fit <- survival::coxph(Surv(time, status) ~ poly(x, 2) + strata(f) + ch + cluster(g), d)
-    check_fit(fit, coef(fit), predict(fit, nd, type = "lp", reference = "zero"),
-              "coxph with strata and cluster")
+    check_fit(fit, coef(fit), predict(fit, nd, type = "lp", reference = "zero"), "coxph with strata and cluster")
     X <- as.matrix(design_matrix(plan_of(fit), nd))
-    expect_equal(unclass(X)[, ], unclass(stats::model.matrix(fit, data = nd))[, ],
-                 check.attributes = FALSE)
+    expect_equal(unclass(X)[,], unclass(stats::model.matrix(fit, data = nd))[,], check.attributes = FALSE)
     fit <- survival::coxph(Surv(time, status) ~ x * strata(f), d)
     expect_error(plan_of(fit), "strata")
 
@@ -186,13 +203,16 @@ if (requireNamespace("ivreg", quietly = TRUE)) {
 if (requireNamespace("pscl", quietly = TRUE)) {
     # the component terms of pscl models carry no predvars
     fit <- pscl::zeroinfl(yz ~ poly(x, 2) + f | poly(x, 2) + ch, d)
-    check_fit(fit, coef(fit, model = "count"), log(predict(fit, nd, type = "count")),
-              "zeroinfl count")
-    check_fit(fit, coef(fit, model = "zero"), stats::qlogis(predict(fit, nd, type = "zero")),
-              "zeroinfl zero", component = "zero")
+    check_fit(fit, coef(fit, model = "count"), log(predict(fit, nd, type = "count")), "zeroinfl count")
+    check_fit(
+        fit,
+        coef(fit, model = "zero"),
+        stats::qlogis(predict(fit, nd, type = "zero")),
+        "zeroinfl zero",
+        component = "zero"
+    )
     fit <- pscl::hurdle(yz ~ poly(x, 2) + f | x + ch, d)
-    check_fit(fit, coef(fit, model = "count"), log(predict(fit, nd, type = "count")),
-              "hurdle count")
+    check_fit(fit, coef(fit, model = "count"), log(predict(fit, nd, type = "count")), "hurdle count")
 }
 
 # a plan without training data prepares its fast path on first use
@@ -237,16 +257,16 @@ fit <- lm(y ~ x + ch, d)
 p <- plan_of(fit)
 bad <- d[1:3, ]
 bad$ch[1] <- "zzz"
-expect_true(same_outcome(capture(function() as.matrix(design_matrix(p, bad))),
-                         capture(function() reference(p, bad))))
+expect_true(same_outcome(capture(function() as.matrix(design_matrix(p, bad))), capture(function() reference(p, bad))))
 expect_true(strict_identical(as.matrix(design_matrix(p, d[1:3, ])), reference(p, d[1:3, ])))
 
 # a custom method; malformed parts are rejected
 design_parts.my_model <- function(model, ...) model$parts
 registerS3method("design_parts", "my_model", design_parts.my_model, asNamespace("XtX"))
-obj <- structure(list(parts = list(terms = terms(y ~ x + f), xlevels = list(f = letters[1:3]),
-                                   contrasts = list(f = "contr.sum"))),
-                 class = "my_model")
+obj <- structure(
+    list(parts = list(terms = terms(y ~ x + f), xlevels = list(f = letters[1:3]), contrasts = list(f = "contr.sum"))),
+    class = "my_model"
+)
 p <- plan_of(obj)
 expect_true(strict_identical(as.matrix(design_matrix(p, nd)), reference(p, nd)))
 obj$parts$terms <- y ~ x
@@ -254,8 +274,7 @@ expect_error(plan_of(obj), "terms")
 
 # without stored levels, a character variable is encoded from each
 # batch's own values: the first batch must not fix its levels for later ones
-obj <- structure(list(parts = list(terms = terms(~ x + ch + lg), xlevels = NULL,
-                                   contrasts = NULL)), class = "my_model")
+obj <- structure(list(parts = list(terms = terms(~ x + ch + lg), xlevels = NULL, contrasts = NULL)), class = "my_model")
 p <- plan_of(obj)
 b1 <- data.frame(x = 1:4, ch = c("a", "b", "c", "a"), lg = c(TRUE, FALSE, TRUE, TRUE))
 b2 <- data.frame(x = 1:3, ch = c("a", "b", "a"), lg = c(TRUE, FALSE, TRUE))
@@ -274,8 +293,10 @@ for (k in 1:2) {
 }
 
 # contrasts the plan does not fix follow options("contrasts") at every call
-obj <- structure(list(parts = list(terms = terms(~ x + f), xlevels = list(f = letters[1:3]),
-                                   contrasts = NULL)), class = "my_model")
+obj <- structure(
+    list(parts = list(terms = terms(~ x + f), xlevels = list(f = letters[1:3]), contrasts = NULL)),
+    class = "my_model"
+)
 p <- plan_of(obj)
 invisible(as.matrix(design_matrix(p, nd)))
 old_opts <- options(contrasts = c("contr.sum", "contr.poly"))
@@ -308,7 +329,11 @@ expect_true(identical(plan_of(fit1)$lazy, p1$lazy))
 # different contrasts: a different plan
 fit2 <- lm(update(rhs, y ~ .), d, contrasts = list(f = "contr.sum"))
 expect_false(identical(plan_of(fit2)$lazy, p1$lazy))
-expect_true(strict_identical(as.matrix(design_matrix(fit2, newdata = nd)),
-                             model.matrix(delete.response(terms(fit2)),
-                                          model.frame(delete.response(terms(fit2)), nd, xlev = fit2$xlevels),
-                                          contrasts.arg = fit2$contrasts)))
+expect_true(strict_identical(
+    as.matrix(design_matrix(fit2, newdata = nd)),
+    model.matrix(
+        delete.response(terms(fit2)),
+        model.frame(delete.response(terms(fit2)), nd, xlev = fit2$xlevels),
+        contrasts.arg = fit2$contrasts
+    )
+))

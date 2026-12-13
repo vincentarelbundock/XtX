@@ -58,7 +58,9 @@ key_codes <- function(key) xtx_c_dense_codes(key, raw = TRUE)
 ## The bare codes of a grouping of design_groups() (bare codes as they
 ## are): for the functions that take either.
 xtx_group_codes <- function(x) {
-    if (xtx_is_codes(x)) return(x)
+    if (xtx_is_codes(x)) {
+        return(x)
+    }
     xtx_groups_check(x, "x", na_ok = TRUE)
     xtx_groups_codes(x)
 }
@@ -81,9 +83,15 @@ xtx_group_codes <- function(x) {
 ## with pairs, a list with gs (that list) and ct (one sparse crosstab per
 ## pair).
 design_group_sums <- function(x, groups, w = NULL, extra = NULL, pairs = NULL) {
-    if (is.matrix(x)) x <- as_design(x)
+    if (is.matrix(x)) {
+        x <- as_design(x)
+    }
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
-    if (!all(vapply(groups, xtx_is_codes, NA))) groups <- lapply(groups, xtx_group_codes)
-    if (is.null(pairs)) return(xtx_p_colsums_groups(if (is.null(w)) x else xtx_p_scale(x, w), groups, extra))
+    if (!all(vapply(groups, xtx_is_codes, NA))) {
+        groups <- lapply(groups, xtx_group_codes)
+    }
+    if (is.null(pairs)) {
+        return(xtx_p_colsums_groups(if (is.null(w)) x else xtx_p_scale(x, w), groups, extra))
+    }
     xtx_p_fe_sums(x, w, groups, extra = extra, pairs = pairs)
 }

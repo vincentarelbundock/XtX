@@ -16,10 +16,16 @@
 ## which hands on its struct_scan) scans only the variables it does not
 ## share (identical objects).
 xtx_struct_ok <- function(d) {
-    if (!isTRUE(getOption("xtx.structured", TRUE))) return(FALSE)
-    if (xtx_is_comb(d) || !kernel_ok(d)) return(FALSE)
+    if (!isTRUE(getOption("xtx.structured", TRUE))) {
+        return(FALSE)
+    }
+    if (xtx_is_comb(d) || !kernel_ok(d)) {
+        return(FALSE)
+    }
     cache <- d$cache
-    if (!is.null(cache) && !is.null(cache$struct_ok)) return(cache$struct_ok)
+    if (!is.null(cache) && !is.null(cache$struct_ok)) {
+        return(cache$struct_ok)
+    }
     r <- .Call(C_xtx_struct_ok, d$setup, d$vars, the$table_cap, if (!is.null(cache)) cache$struct_scan)
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
@@ -38,7 +44,9 @@ xtx_struct_ok <- function(d) {
 xtx_contr_nrow <- function(m) if (inherits(m, "xtx_cmap")) length(m) else nrow(m)
 xtx_contr_ncol <- function(m) if (inherits(m, "xtx_cmap")) attr(m, "ncol") else ncol(m)
 xtx_contr_rows <- function(m, i) {
-    if (!inherits(m, "xtx_cmap")) return(m[i, , drop = FALSE])
+    if (!inherits(m, "xtx_cmap")) {
+        return(m[i, , drop = FALSE])
+    }
     r <- seq_along(m)
     names(r) <- attr(m, "levels")
     r <- r[i]
@@ -62,8 +70,12 @@ xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, se
 ## in the design's own cache for a set-up made before that environment.
 xtx_struct_info <- function(d) {
     cache <- attr(d$setup, "xtx_shared")
-    if (is.null(cache)) cache <- d$cache
-    if (!is.null(cache) && !is.null(cache$struct_info)) return(cache$struct_info)
+    if (is.null(cache)) {
+        cache <- d$cache
+    }
+    if (!is.null(cache) && !is.null(cache$struct_info)) {
+        return(cache$struct_info)
+    }
     info <- lapply(.Call(C_xtx_struct_info, d$setup, d$vars), function(t) {
         names(t) <- c("off", "colmap", "fvar", "fcm")
         t$cols <- t$off + t$colmap + 1L
@@ -80,7 +92,9 @@ xtx_struct_info <- function(d) {
     plain <- which(vapply(info, function(Tt) Tt$nf == 0L, NA))
     attr(info, "plain") <- plain
     attr(info, "plain_cols") <- unlist(lapply(info[plain], function(Tt) Tt$cols))
-    if (!is.null(cache)) cache$struct_info <- info
+    if (!is.null(cache)) {
+        cache$struct_info <- info
+    }
     info
 }
 
@@ -101,13 +115,17 @@ xtx_struct_gram <- function(d, w = NULL, Y = NULL) {
 ## t(X) %*% Y, Y an n x K finite matrix (a vector: one column).
 ## Y NULL: a column of ones (column sums, without reading a vector of ones).
 xtx_struct_xty <- function(d, Y) {
-    if (!is.null(Y) && !is.double(Y)) storage.mode(Y) <- "double"
+    if (!is.null(Y) && !is.double(Y)) {
+        storage.mode(Y) <- "double"
+    }
     .Call(C_xtx_contract_xty, d$setup, d$vars, Y, design_threads())
 }
 
 ## X %*% B, B a p x K finite matrix.
 xtx_struct_mult <- function(d, B) {
-    if (!is.double(B)) storage.mode(B) <- "double"
+    if (!is.double(B)) {
+        storage.mode(B) <- "double"
+    }
     .Call(C_xtx_contract_mult, d$setup, d$vars, B, design_threads())
 }
 
@@ -115,12 +133,20 @@ xtx_struct_mult <- function(d, B) {
 ## building large dense contrast products. Use the maximum support over
 ## all levels: dispatch must be the same on a subset or deduplicated rows.
 xtx_quad_sparse_rows <- function(d) {
-    if (ncol(d) < 128L) return(FALSE)
+    if (ncol(d) < 128L) {
+        return(FALSE)
+    }
     cache <- attr(d$setup, "xtx_shared")
-    if (is.null(cache)) cache <- d$cache
-    if (!is.null(cache$quad_sparse)) return(cache$quad_sparse)
+    if (is.null(cache)) {
+        cache <- d$cache
+    }
+    if (!is.null(cache$quad_sparse)) {
+        return(cache$quad_sparse)
+    }
     sparse <- .Call(C_xtx_contract_quad_sparse, d$setup, d$vars)
-    if (!is.null(cache)) cache$quad_sparse <- sparse
+    if (!is.null(cache)) {
+        cache$quad_sparse <- sparse
+    }
     sparse
 }
 
@@ -128,10 +154,16 @@ xtx_quad_sparse_rows <- function(d) {
 ## non-zero entries of the terms' contrasts), cached like the above.
 xtx_gsum_plan <- function(d) {
     cache <- attr(d$setup, "xtx_shared")
-    if (is.null(cache)) cache <- d$cache
-    if (!is.null(cache$gsum_plan)) return(cache$gsum_plan)
+    if (is.null(cache)) {
+        cache <- d$cache
+    }
+    if (!is.null(cache$gsum_plan)) {
+        return(cache$gsum_plan)
+    }
     plan <- .Call(C_xtx_contract_gsum_plan, d$setup, d$vars)
-    if (!is.null(cache)) cache$gsum_plan <- plan
+    if (!is.null(cache)) {
+        cache$gsum_plan <- plan
+    }
     plan
 }
 

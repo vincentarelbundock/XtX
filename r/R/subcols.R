@@ -45,9 +45,10 @@ xtx_sub <- function(x, cols) {
         x <- xtx_sub_of(x)
     }
     cols <- as.integer(cols)
-    if (identical(cols, seq_len(ncol(x)))) return(x)
-    structure(list(sub_of = x, sub_cols = cols, sub_env = new.env(parent = emptyenv())),
-              class = "xtx_sub")
+    if (identical(cols, seq_len(ncol(x)))) {
+        return(x)
+    }
+    structure(list(sub_of = x, sub_cols = cols, sub_env = new.env(parent = emptyenv())), class = "xtx_sub")
 }
 
 ## Coefficients B (one per selected column: a vector, or a matrix with one
@@ -56,8 +57,12 @@ xtx_sub <- function(x, cols) {
 xtx_sub_pad <- function(x, B) {
     cols <- xtx_sub_cols(x)
     Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
-    if (nrow(Bm) != length(cols)) stop("non-conformable arguments", call. = FALSE)
-    if (!is.numeric(Bm)) stop("non-numeric coefficients", call. = FALSE)
+    if (nrow(Bm) != length(cols)) {
+        stop("non-conformable arguments", call. = FALSE)
+    }
+    if (!is.numeric(Bm)) {
+        stop("non-numeric coefficients", call. = FALSE)
+    }
     storage.mode(Bm) <- "double"
     out <- .Call(C_xtx_sub_collapse, ncol(xtx_sub_of(x)), cols, Bm, FALSE)
     colnames(out) <- colnames(Bm)
@@ -72,12 +77,16 @@ xtx_sub_pad <- function(x, B) {
 xtx_sub_bad <- function(x, quad = FALSE) {
     env <- .subset2(x, "sub_env")
     key <- if (quad) "bad_quad" else "bad"
-    if (!is.null(env[[key]])) return(env[[key]])
+    if (!is.null(env[[key]])) {
+        return(env[[key]])
+    }
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     other <- setdiff(seq_len(ncol(P)), cols)
     cand <- if (length(other)) which(!finite_rows(P)) else integer()
-    rows <- if (quad) cand else {
+    rows <- if (quad) {
+        cand
+    } else {
         hit <- logical(length(cand))
         xtx_sub_blocks(x, cand, function(r, Xc, pos) {
             hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
@@ -109,8 +118,12 @@ xtx_sub_blocks <- function(x, rows, f, output_width = 0L) {
 ## squares them, so it also needs s^2 |V| within [1e-100, 1e100], for x s V
 ## s x within 1e+-300.
 xtx_sub_dense_only <- function(x, operand, quad = FALSE) {
-    if (!anyDuplicated(xtx_sub_cols(x))) return(FALSE)
-    if (!xtx_sub_bounded(x)) return(TRUE)
+    if (!anyDuplicated(xtx_sub_cols(x))) {
+        return(FALSE)
+    }
+    if (!xtx_sub_bounded(x)) {
+        return(TRUE)
+    }
     scales <- if (quad) xtx_sub_bounded(x, scales = TRUE)
     !xtx_safe_product(operand, scales)
 }
@@ -121,11 +134,15 @@ xtx_sub_bounded <- function(x, scales = FALSE) {
     env <- .subset2(x, "sub_env")
     if (is.null(env$bounded)) {
         terms <- xtx_terms(xtx_sub_of(x))
-        env$bounded <- all(vapply(terms, function(t) {
-            d <- t$design
-            xtx_safe_scale(t$scale) &&
-                (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_safe_product(d$dense)))
-        }, logical(1)))
+        env$bounded <- all(vapply(
+            terms,
+            function(t) {
+                d <- t$design
+                xtx_safe_scale(t$scale) &&
+                    (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_safe_product(d$dense)))
+            },
+            logical(1)
+        ))
         a <- unlist(lapply(terms, function(t) if (is.null(t$scale)) 1 else abs(t$scale)))
         a <- a[a != 0]
         env$scales <- if (length(a)) range(a) else c(1, 1)
@@ -140,22 +157,25 @@ xtx_sub_bounded <- function(x, scales = FALSE) {
 xtx_sub_mult <- function(x, B) {
     P <- xtx_sub_of(x)
     Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
-    if (xtx_is_remote(P)) return(xtx_p_mult(P, xtx_sub_pad(x, Bm), select = TRUE))
+    if (xtx_is_remote(P)) {
+        return(xtx_p_mult(P, xtx_sub_pad(x, Bm), select = TRUE))
+    }
     cols <- xtx_sub_cols(x)
     if (xtx_sub_dense_only(x, Bm)) {
-        if (nrow(Bm) != length(cols)) stop("non-conformable arguments", call. = FALSE)
+        if (nrow(Bm) != length(cols)) {
+            stop("non-conformable arguments", call. = FALSE)
+        }
         ## (the checks of xtx_mult())
         beta <- Bm
         checkmate::assert_matrix(beta, mode = "numeric", any.missing = FALSE)
         checkmate::assert_true(all(is.finite(beta)))
-        out <- matrix(0, nrow(P), ncol(Bm))  # (unnamed, as the product of the parent)
+        out <- matrix(0, nrow(P), ncol(Bm)) # (unnamed, as the product of the parent)
         rows <- seq_len(nrow(P))
     } else {
         out <- P %*% xtx_sub_pad(x, Bm)
         rows <- xtx_sub_bad(x)
     }
-    xtx_sub_blocks(x, rows, function(r, Xc, pos) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm,
-                   output_width = ncol(Bm))
+    xtx_sub_blocks(x, rows, function(r, Xc, pos) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm, output_width = ncol(Bm))
     out
 }
 
@@ -174,12 +194,15 @@ xtx_sub_quad <- function(x, V) {
             cols <- cols[1L]
         }
     }
-    if (remote) return(xtx_column_label(xtx_remote_quad(xtx_sub(P, cols), V), ".quad"))
-    if (!length(cols)) return(numeric(nrow(P)))
+    if (remote) {
+        return(xtx_column_label(xtx_remote_quad(xtx_sub(P, cols), V), ".quad"))
+    }
+    if (!length(cols)) {
+        return(numeric(nrow(P)))
+    }
     J <- as_jac(P)
     if (jac_kernel_ok(J)) {
-        return(do.call(.Call, c(list(C_xtx_jac_quad_sel), jac_args(J),
-                                list(cols, V, design_threads()))))
+        return(do.call(.Call, c(list(C_xtx_jac_quad_sel), jac_args(J), list(cols, V, design_threads()))))
     }
     q <- numeric(nrow(P))
     xtx_sub_blocks(x, seq_len(nrow(P)), function(r, Xc, pos) {
@@ -192,7 +215,9 @@ xtx_sub_quad <- function(x, V) {
 ## A statistic of the parent (a vector, a G x p matrix or a list of them) at
 ## the selected columns.
 xtx_sub_select <- function(out, cols) {
-    if (is.list(out) && !is.matrix(out)) return(lapply(out, xtx_sub_select, cols = cols))
+    if (is.list(out) && !is.matrix(out)) {
+        return(lapply(out, xtx_sub_select, cols = cols))
+    }
     if (is.matrix(out)) out[, cols, drop = FALSE] else out[cols]
 }
 
@@ -209,27 +234,38 @@ dimnames.xtx_sub <- function(x) {
 print.xtx_sub <- function(x, ...) {
     d <- dim(x)
     cat(sprintf("<design_matrix: %s rows x %d columns>\n", format(d[1L]), d[2L]))
-    cat(sprintf("%d of the %d columns of a %sdesign\n", d[2L], ncol(xtx_sub_of(x)),
-                if (xtx_is_remote(x)) "remote " else ""))
+    cat(sprintf(
+        "%d of the %d columns of a %sdesign\n",
+        d[2L],
+        ncol(xtx_sub_of(x)),
+        if (xtx_is_remote(x)) "remote " else ""
+    ))
     xtx_print_columns(dimnames(x)[[2L]])
     invisible(x)
 }
 
 #' @export
 `[.xtx_sub` <- function(x, i, j, ..., drop = FALSE) {
-    if (nargs() - as.integer(!missing(drop)) < 3L)
+    if (nargs() - as.integer(!missing(drop)) < 3L) {
         stop("Select rows with `x[i, ]` and columns with `x[, j]`.", call. = FALSE)
+    }
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
-    if (!missing(i)) P <- P[i, ]
-    if (!missing(j)) cols <- cols[xtx_col_index(j, colnames(x), ncol(x))]
+    if (!missing(i)) {
+        P <- P[i, ]
+    }
+    if (!missing(j)) {
+        cols <- cols[xtx_col_index(j, colnames(x), ncol(x))]
+    }
     xtx_sub(P, cols)
 }
 
 #' @export
 as.matrix.xtx_sub <- function(x, ...) {
     P <- xtx_sub_of(x)
-    if (xtx_is_remote(P)) return(as.matrix(as.matrix(P, ...)[, xtx_sub_cols(x), drop = FALSE]))
+    if (xtx_is_remote(P)) {
+        return(as.matrix(as.matrix(P, ...)[, xtx_sub_cols(x), drop = FALSE]))
+    }
     xtx_p_columns(P, xtx_sub_cols(x))
 }
 
@@ -248,15 +284,19 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 
 #' @export
 `%*%.xtx_sub` <- function(x, y) {
-    if (!xtx_is_sub(x)) return(xtx_left_mult(x, y))
-    if (inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column")))
+    if (!xtx_is_sub(x)) {
+        return(xtx_left_mult(x, y))
+    }
+    if (inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column"))) {
         stop("Only `design %*% beta` is supported, with `beta` numeric.", call. = FALSE)
+    }
     out <- xtx_sub_mult(x, y)
     if (xtx_is_remote(x)) {
         k <- NCOL(y)
         lab <- if (k == 1L) ".fitted" else colnames(y)
-        if (k > 1L && (is.null(lab) || anyNA(lab) || any(lab == "") || anyDuplicated(lab)))
+        if (k > 1L && (is.null(lab) || anyNA(lab) || any(lab == "") || anyDuplicated(lab))) {
             lab <- paste0(".fitted", seq_len(k))
+        }
         out <- xtx_column_label(out, lab)
     }
     out
@@ -266,36 +306,60 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 #' @export
 crossprod.xtx_sub <- function(x, y = NULL, ...) {
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
+    if (!is.null(a)) {
+        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
+    }
     ## a block of the Gram matrix of designs in memory: from the selected
     ## columns when that pays (xtx_sel_pays()), else the columns of the
     ## full product
-    if (inherits(x, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(x) && (is.null(y) || (inherits(y, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(y)))) {
+    if (
+        inherits(x, c("xtx_matrix", "xtx_sub")) &&
+            !xtx_is_remote(x) &&
+            (is.null(y) || (inherits(y, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(y)))
+    ) {
         X <- xtx_unsub(x)
         Y <- if (is.null(y)) NULL else xtx_unsub(y)
         cx <- if (xtx_is_sub(x)) xtx_sub_cols(x)
-        cy <- if (is.null(y)) cx else if (xtx_is_sub(y)) xtx_sub_cols(y)
+        cy <- if (is.null(y)) {
+            cx
+        } else if (xtx_is_sub(y)) {
+            xtx_sub_cols(y)
+        }
         same <- is.null(Y) || identical(X, Y)
-        if (!is.null(Y) && nrow(Y) != nrow(X))
+        if (!is.null(Y) && nrow(Y) != nrow(X)) {
             stop("The design matrices must have the same number of rows.", call. = FALSE)
-        if (xtx_sel_pays(X, if (same) NULL else Y, length(cx %||% seq_len(ncol(X))),
-                         length(cy %||% seq_len(ncol(Y %||% X))), symmetric = same && identical(cx, cy))) {
+        }
+        if (
+            xtx_sel_pays(
+                X,
+                if (same) NULL else Y,
+                length(cx %||% seq_len(ncol(X))),
+                length(cy %||% seq_len(ncol(Y %||% X))),
+                symmetric = same && identical(cx, cy)
+            )
+        ) {
             out <- xtx_gram_sel(X, if (same) NULL else Y, cx, cy)
-            dimnames(out) <- list(colnames(x), colnames(if (is.null(y)) x else y))
+            dimnames(out) <- list(colnames(x), colnames(y %||% x))
             return(out)
         }
     }
     if (xtx_is_sub(x)) {
         cx <- xtx_sub_cols(x)
         X <- xtx_sub_of(x)
-        if (is.null(y)) return(crossprod(X)[cx, cx, drop = FALSE])
-        if (xtx_is_sub(y)) return(crossprod(X, xtx_sub_of(y))[cx, xtx_sub_cols(y), drop = FALSE])
+        if (is.null(y)) {
+            return(crossprod(X)[cx, cx, drop = FALSE])
+        }
+        if (xtx_is_sub(y)) {
+            return(crossprod(X, xtx_sub_of(y))[cx, xtx_sub_cols(y), drop = FALSE])
+        }
         return(crossprod(X, y)[cx, , drop = FALSE])
     }
     ## y is the subset
     cy <- xtx_sub_cols(y)
     Y <- xtx_sub_of(y)
-    if (inherits(x, c("xtx_matrix", "xtx_remote"))) return(crossprod(x, Y)[, cy, drop = FALSE])
+    if (inherits(x, c("xtx_matrix", "xtx_remote"))) {
+        return(crossprod(x, Y)[, cy, drop = FALSE])
+    }
     t(crossprod(y, x))
 }
 
@@ -307,22 +371,35 @@ chooseOpsMethod.xtx_sub <- function(x, y, mx, my, cl, reverse) TRUE
 Ops.xtx_sub <- function(e1, e2) {
     op <- .Generic
     f <- get(op, envir = baseenv())
-    if (nargs() == 1L) return(xtx_sub(f(xtx_sub_of(e1)), xtx_sub_cols(e1)))
+    if (nargs() == 1L) {
+        return(xtx_sub(f(xtx_sub_of(e1)), xtx_sub_cols(e1)))
+    }
     s1 <- xtx_is_sub(e1)
     s2 <- xtx_is_sub(e2)
     is_design <- function(e) inherits(e, c("xtx_matrix", "xtx_remote", "xtx_sub"))
     if (op %in% c("*", "/")) {
-        if (is_design(e1) && is_design(e2))
+        if (is_design(e1) && is_design(e2)) {
             stop(sprintf("`%s` between two design matrices is not supported.", op), call. = FALSE)
+        }
         D <- if (s1) e1 else e2
         out <- if (s1) f(xtx_sub_of(e1), e2) else f(e1, xtx_sub_of(e2))
         return(xtx_sub(out, xtx_sub_cols(D)))
     }
     if (op %in% c("+", "-")) {
-        if (!(s1 && s2) || !identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) ||
-            !identical(colnames(xtx_sub_of(e1)), colnames(xtx_sub_of(e2))))
-            stop(sprintf("`%s` of column subsets needs two designs with the same columns, subset alike: take the columns of the result, `(D1 %s D0)[, j]`.",
-                         op, op), call. = FALSE)
+        if (
+            !(s1 && s2) ||
+                !identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) ||
+                !identical(colnames(xtx_sub_of(e1)), colnames(xtx_sub_of(e2)))
+        ) {
+            stop(
+                sprintf(
+                    "`%s` of column subsets needs two designs with the same columns, subset alike: take the columns of the result, `(D1 %s D0)[, j]`.",
+                    op,
+                    op
+                ),
+                call. = FALSE
+            )
+        }
         return(xtx_sub(f(xtx_sub_of(e1), xtx_sub_of(e2)), xtx_sub_cols(e1)))
     }
     stop(sprintf("`%s` is not supported for design matrices.", op), call. = FALSE)
@@ -350,20 +427,27 @@ rowsum.xtx_sub <- xtx_rowsum
 #' @method qr xtx_sub
 #' @export
 qr.xtx_sub <- function(x, tol = 1e-07, ...) {
-    if (!xtx_is_remote(x)) return(qr.xtx_matrix(x, tol = tol, ...))
+    if (!xtx_is_remote(x)) {
+        return(qr.xtx_matrix(x, tol = tol, ...))
+    }
     ## remotely, as qr() of a remote design, without its centering (which
     ## needs the terms) and without a dense fallback
     checkmate::assert_number(tol, lower = 0, finite = TRUE)
     G <- crossprod(x)
     storage.mode(G) <- "double"
-    if (!all(is.finite(G))) stop("NA/NaN/Inf in 'x'", call. = FALSE)
+    if (!all(is.finite(G))) {
+        stop("NA/NaN/Inf in 'x'", call. = FALSE)
+    }
     ch <- xtx_qr_chol(x, G, tol)
-    if (is.null(ch)) stop("The squares of some entries of the design underflow.", call. = FALSE)
+    if (is.null(ch)) {
+        stop("The squares of some entries of the design underflow.", call. = FALSE)
+    }
     R <- ch$R
     cn <- colnames(x)
-    if (!is.null(cn)) colnames(R) <- cn[ch$pivot]
-    xtx_qr_base(structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol),
-                          class = "xtx_qr"))
+    if (!is.null(cn)) {
+        colnames(R) <- cn[ch$pivot]
+    }
+    xtx_qr_base(structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol), class = "xtx_qr"))
 }
 
 setMethod("colSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
@@ -399,14 +483,18 @@ xtx_sub_rowvec <- function(out, x) {
     out
 }
 
-setAs("xtx_sub", "CsparseMatrix", function(from)
-    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE])
-setAs("xtx_sub", "dgCMatrix", function(from)
-    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE])
+setAs("xtx_sub", "CsparseMatrix", function(from) {
+    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE]
+})
+setAs("xtx_sub", "dgCMatrix", function(from) {
+    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE]
+})
 
 setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_sub"), function(x, y = NULL, ...) {
     xtx_crossprod_sparse_only(...)
-    if (xtx_is_remote(y)) stop("`crossprod(<sparse matrix>, design)` needs a design in memory.", call. = FALSE)
+    if (xtx_is_remote(y)) {
+        stop("`crossprod(<sparse matrix>, design)` needs a design in memory.", call. = FALSE)
+    }
     xtx_crossprod_sparse(x, xtx_sub_of(y))[, xtx_sub_cols(y), drop = FALSE]
 })
 
@@ -416,11 +504,15 @@ xtx_sub_finite_rows <- function(x) {
     cols <- xtx_sub_cols(x)
     if (xtx_is_remote(P)) {
         S <- xtx_p_columns(P, cols)
-        return(xtx_column(unclass(S)$frame,
-                          paste(sprintf("COALESCE(isfinite(%s), FALSE)", unclass(S)$sql), collapse = " AND ")))
+        return(xtx_column(
+            unclass(S)$frame,
+            paste(sprintf("COALESCE(isfinite(%s), FALSE)", unclass(S)$sql), collapse = " AND ")
+        ))
     }
     fr <- finite_rows(P)
     cand <- which(!fr)
-    if (length(cand)) fr[cand] <- rowSums(!is.finite(as.matrix(P[cand, ])[, cols, drop = FALSE])) == 0
+    if (length(cand)) {
+        fr[cand] <- rowSums(!is.finite(as.matrix(P[cand, ])[, cols, drop = FALSE])) == 0
+    }
     fr
 }

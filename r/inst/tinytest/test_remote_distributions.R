@@ -3,9 +3,12 @@
 ## tail of tiny probabilities (qnorm by symmetry, not 1 - p), p at 0 and 1
 ## and outside [0, 1], infinite and missing values, and locations and scales
 ## that are zero, negative, infinite, missing or columns.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 source("helpers.R")
 library(XtX)
 
@@ -14,14 +17,15 @@ p <- c(1e-20, 1e-30, 1e-40, 0, 1, 0.3, 0.7, 1 - 1e-12, -0.1, 1.1, NA, NaN, Inf, 
 x <- c(-60, -3, 0, 2, 7, 60, Inf, -Inf, NA, NaN, 1, -1, 0.5, 3, 0, 38.6, -45)
 d <- data.frame(id = seq_along(p), p = p, x = x)
 DBI::dbWriteTable(con, "d", d)
-R <- design_matrix(~ id, con, table = "d")
+R <- design_matrix(~id, con, table = "d")
 id <- XtX:::design_column(R, "id")
 rows <- function(col) {
     m <- XtX:::xtx_p_collect(XtX:::xtx_c_cbind(id, col))
     m[order(m[, 1L]), 2L]
 }
 same <- function(a, b) {
-    identical(is.na(a), is.na(b)) && identical(is.nan(a), is.nan(b)) &&
+    identical(is.na(a), is.na(b)) &&
+        identical(is.nan(a), is.nan(b)) &&
         isTRUE(all.equal(a[!is.na(a)], b[!is.na(b)], tolerance = 1e-14))
 }
 check <- function(e) {
@@ -77,16 +81,19 @@ plan <- function(col) {
     sum(nchar(e[e[[1L]] == "logical_plan", 2L]))
 }
 size <- function(e) plan(eval(call("with", R, e)))
-for (e in list(c(quote(qnorm(pnorm(x))), quote(qnorm(x)), quote(pnorm(x))),
-               c(quote(pnorm(qnorm(p))), quote(pnorm(p)), quote(qnorm(p))),
-               c(quote(pnorm(pnorm(pnorm(x)))), quote(pnorm(x)), quote(pnorm(x)), quote(pnorm(x))),
-               c(quote(qnorm(pnorm(x, 1, 2), x, 2)), quote(qnorm(x, x, 2)), quote(pnorm(x, 1, 2))),
-               c(quote(dnorm(pcauchy(x))), quote(dnorm(x)), quote(pcauchy(x))),
-               c(quote(expm1(dnorm(x))), quote(expm1(x)), quote(dnorm(x))),
-               c(quote(signif(pnorm(x), 3)), quote(signif(x, 3)), quote(pnorm(x))),
-               c(quote(round(signif(x, 3), 1)), quote(round(x, 1)), quote(signif(x, 3))),
-               c(quote(signif(signif(x, 3), 2)), quote(signif(x, 2)), quote(signif(x, 3)))))
+for (e in list(
+    c(quote(qnorm(pnorm(x))), quote(qnorm(x)), quote(pnorm(x))),
+    c(quote(pnorm(qnorm(p))), quote(pnorm(p)), quote(qnorm(p))),
+    c(quote(pnorm(pnorm(pnorm(x)))), quote(pnorm(x)), quote(pnorm(x)), quote(pnorm(x))),
+    c(quote(qnorm(pnorm(x, 1, 2), x, 2)), quote(qnorm(x, x, 2)), quote(pnorm(x, 1, 2))),
+    c(quote(dnorm(pcauchy(x))), quote(dnorm(x)), quote(pcauchy(x))),
+    c(quote(expm1(dnorm(x))), quote(expm1(x)), quote(dnorm(x))),
+    c(quote(signif(pnorm(x), 3)), quote(signif(x, 3)), quote(pnorm(x))),
+    c(quote(round(signif(x, 3), 1)), quote(round(x, 1)), quote(signif(x, 3))),
+    c(quote(signif(signif(x, 3), 2)), quote(signif(x, 2)), quote(signif(x, 3)))
+)) {
     expect_true(size(e[[1L]]) < 2 * sum(vapply(e[-1L], size, 0)), info = deparse(e[[1L]]))
+}
 ## (signif() alone: xtx_pow10() at a dozen places, without a list literal
 ## of 401 values at each)
 expect_true(size(quote(signif(x, 3))) < 5 * size(quote(pnorm(x))))
@@ -95,8 +102,10 @@ DBI::dbExecute(con, "PRAGMA explain_output = 'physical_only'")
 ## values of the one inside)
 inner <- function(e, f) {
     e <- substitute(e)
-    expect_true(same(rows(eval(call("with", R, call(f, e)))), get(f)(rows(eval(call("with", R, e))))),
-                info = paste(f, deparse(e)))
+    expect_true(
+        same(rows(eval(call("with", R, call(f, e)))), get(f)(rows(eval(call("with", R, e))))),
+        info = paste(f, deparse(e))
+    )
 }
 inner(pnorm(x), "qnorm")
 inner(qnorm(p), "pnorm")

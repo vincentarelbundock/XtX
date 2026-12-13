@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -91,19 +93,39 @@ local({
 local({
     set.seed(21)
     n <- 3000
-    d <- data.frame(y = rnorm(n), x1 = rnorm(n), f = factor(sample(letters[1:6], n, TRUE)),
-                    tr = factor(sample(c("a", "b"), n, TRUE)), g = sample(40, n, TRUE))
+    d <- data.frame(
+        y = rnorm(n),
+        x1 = rnorm(n),
+        f = factor(sample(letters[1:6], n, TRUE)),
+        tr = factor(sample(c("a", "b"), n, TRUE)),
+        g = sample(40, n, TRUE)
+    )
     D <- design_matrix(y ~ tr * (x1 + f), d)
-    d1 <- d; d1$tr <- factor("b", levels = c("a", "b"))
-    d0 <- d; d0$tr <- factor("a", levels = c("a", "b"))
-    D1 <- design_matrix(D, d1); D0 <- design_matrix(D, d0)
-    X1 <- as.matrix(D1); X0 <- as.matrix(D0)
-    s1 <- runif(n); s0 <- runif(n)
+    d1 <- d
+    d1$tr <- factor("b", levels = c("a", "b"))
+    d0 <- d
+    d0$tr <- factor("a", levels = c("a", "b"))
+    D1 <- design_matrix(D, d1)
+    D0 <- design_matrix(D, d0)
+    X1 <- as.matrix(D1)
+    X0 <- as.matrix(D0)
+    s1 <- runif(n)
+    s0 <- runif(n)
     for (st in c(TRUE, FALSE)) {
         op <- options(xtx.structured = st)
         expect_equal(design_statistic(D1 - D0, "sum", by = d$g), rowsum(X1 - X0, d$g), tolerance = 1e-12, info = st)
-        expect_equal(design_statistic(s1 * D1 - s0 * D0, "sum", by = d$g), rowsum(s1 * X1 - s0 * X0, d$g), tolerance = 1e-12, info = st)
-        expect_equal(design_statistic(D1 - D0, "mean", by = d$f), rowsum(X1 - X0, d$f) / as.vector(table(d$f)), tolerance = 1e-12, info = st)
+        expect_equal(
+            design_statistic(s1 * D1 - s0 * D0, "sum", by = d$g),
+            rowsum(s1 * X1 - s0 * X0, d$g),
+            tolerance = 1e-12,
+            info = st
+        )
+        expect_equal(
+            design_statistic(D1 - D0, "mean", by = d$f),
+            rowsum(X1 - X0, d$f) / as.vector(table(d$f)),
+            tolerance = 1e-12,
+            info = st
+        )
         options(op)
     }
 })
@@ -115,8 +137,13 @@ local({
 local({
     set.seed(5)
     n <- 400
-    d <- data.frame(y = rnorm(n), x = rnorm(n), f = factor(sample(letters[1:4], n, TRUE)),
-                    g = sample(c(3, 1, 7), n, TRUE), h = sample(c("p", "q"), n, TRUE))
+    d <- data.frame(
+        y = rnorm(n),
+        x = rnorm(n),
+        f = factor(sample(letters[1:4], n, TRUE)),
+        g = sample(c(3, 1, 7), n, TRUE),
+        h = sample(c("p", "q"), n, TRUE)
+    )
     D <- design_matrix(y ~ x * f, d)
     X <- as.matrix(D)
     w <- runif(n)
@@ -148,7 +175,11 @@ local({
     expect_error(design_statistic(D, "sum", by = hn), "missing values")
     expect_error(design_statistic(D, "sum", by = d$h[-1]), "one value per row")
     ## columns by a grouping
-    expect_equal(design_statistic(cbind(a = d$y, b = d$x), "sum", by = g), rowsum(cbind(a = d$y, b = d$x), d$g), tolerance = 1e-12)
+    expect_equal(
+        design_statistic(cbind(a = d$y, b = d$x), "sum", by = g),
+        rowsum(cbind(a = d$y, b = d$x), d$g),
+        tolerance = 1e-12
+    )
     ## a list of groupings: one matrix per grouping
     L <- design_statistic(D, "sum", by = list(g, g2))
     expect_equal(L[[1L]], S, tolerance = 1e-12)
@@ -170,8 +201,13 @@ local({
 # threads (rows past one block, terms with and without factors)
 set.seed(4)
 n4 <- 5000
-d4 <- data.frame(x = rnorm(n4), z = rnorm(n4), f = factor(sample(letters[1:5], n4, TRUE)),
-                 h = factor(sample(1:3, n4, TRUE)), b = sample(c(TRUE, FALSE), n4, TRUE))
+d4 <- data.frame(
+    x = rnorm(n4),
+    z = rnorm(n4),
+    f = factor(sample(letters[1:5], n4, TRUE)),
+    h = factor(sample(1:3, n4, TRUE)),
+    b = sample(c(TRUE, FALSE), n4, TRUE)
+)
 for (fo in list(~ x + z + I(x * z), ~ x * f + h, ~ 0 + x + f:z + poly(z, 2) + b, ~ x:z + f:h)) {
     D4 <- design_matrix(fo, d4)
     for (th in c(1L, 3L)) {

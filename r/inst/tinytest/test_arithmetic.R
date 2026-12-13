@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 design_row_groups <- XtX:::design_row_groups
@@ -63,10 +65,10 @@ expect_stdout(print(X1 - X0), "combination of two designs")
 expect_error(X0 * X1, "between two design matrices")
 expect_error(1 / X0, "design first")
 expect_error(X0 + 1, "two design matrices")
-expect_error(X0 ^ 2, "not supported")
+expect_error(X0^2, "not supported")
 expect_error(1:3 * X0, "length 30")
 expect_error(X1 - X0 + X0, "at most two designs")
-X2 <- design_matrix(~ x, d)
+X2 <- design_matrix(~x, d)
 expect_error(X0 - X2, "same rows and columns")
 
 # fuzz: the dense matrix of a combination is the dense arithmetic, bit for
@@ -86,8 +88,11 @@ for (k in 1:60) {
     fd2$f1 <- factor(sample(levels(fd$f1), nrow(fd), TRUE), levels = levels(fd$f1))
     D1 <- tryCatch(suppressWarnings(design_matrix(fo, fd, contrasts.arg = ctr)), error = function(e) NULL)
     D2 <- tryCatch(suppressWarnings(design_matrix(fo, fd2, contrasts.arg = ctr)), error = function(e) NULL)
-    if (is.null(D1) || is.null(D2) || !identical(dim(D1), dim(D2)) ||
-        !identical(dimnames(D1)[[2]], dimnames(D2)[[2]])) next
+    if (
+        is.null(D1) || is.null(D2) || !identical(dim(D1), dim(D2)) || !identical(dimnames(D1)[[2]], dimnames(D2)[[2]])
+    ) {
+        next
+    }
     M1 <- as.matrix(D1)
     M2 <- as.matrix(D2)
     s1 <- special_scale(nrow(D1))

@@ -1,9 +1,12 @@
 ## Compressed remote products are the scan of the SQL engine grouped by the
 ## cells of the design (factor codes and numeric variables): one query, the
 ## same results as the scan over the rows and as the dense computation.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 source("helpers.R")
 library(XtX)
 
@@ -28,9 +31,15 @@ queries <- function(expr, ...) {
 
 set.seed(7)
 n <- 2000
-d <- data.frame(xd = sample(0:4, n, TRUE) / 2, xe = sample(0:2, n, TRUE), f = sample(c("a", "b", "c"), n, TRUE),
-                lg = sample(c(TRUE, FALSE), n, TRUE), w = sample(1:3, n, TRUE),
-                g = sample(1:6, n, TRUE), xc = rnorm(n))
+d <- data.frame(
+    xd = sample(0:4, n, TRUE) / 2,
+    xe = sample(0:2, n, TRUE),
+    f = sample(c("a", "b", "c"), n, TRUE),
+    lg = sample(c(TRUE, FALSE), n, TRUE),
+    w = sample(1:3, n, TRUE),
+    g = sample(1:6, n, TRUE),
+    xc = rnorm(n)
+)
 d$y <- d$xd + rnorm(n)
 d$ym <- d$y
 d$ym[5] <- NA
@@ -42,7 +51,9 @@ M <- as.matrix(design_matrix(fo, d))
 ## TRUE: one query per product, the numeric variables as keys of the
 ## GROUP BY; the dense results
 ## (a numeric variable __xtx_v<j> among the keys of the SELECT of the cells)
-grouped_scan <- function(sql) grepl("\\(SELECT (__xtx_[a-z0-9]+, )*__xtx_v[0-9]+,", sql) && grepl("GROUP BY ALL", sql, fixed = TRUE)
+grouped_scan <- function(sql) {
+    grepl("\\(SELECT (__xtx_[a-z0-9]+, )*__xtx_v[0-9]+,", sql) && grepl("GROUP BY ALL", sql, fixed = TRUE)
+}
 q <- queries(crossprod(D, "w" * D), xtx.remote_compress = TRUE)
 expect_true(same(q$value, crossprod(M, d$w * M)))
 expect_equal(length(q$sql), 1L)
@@ -55,12 +66,12 @@ expect_true(grouped_scan(q$sql))
 ## results beyond rounding)
 for (mode in list(TRUE, FALSE, "auto")) {
     info <- paste("mode", mode)
-    expect_true(same(with_opts(crossprod(D, "w" * D), xtx.remote_compress = mode),
-                     crossprod(M, d$w * M)), info = info)
-    expect_true(same(with_opts(crossprod(D, "y"), xtx.remote_compress = mode), crossprod(M, d$y)),
-                info = info)
-    expect_true(same(with_opts(design_statistic("w" * D, "sum", by = "g"), xtx.remote_compress = mode),
-                     rowsum(d$w * M, d$g)), info = info)
+    expect_true(same(with_opts(crossprod(D, "w" * D), xtx.remote_compress = mode), crossprod(M, d$w * M)), info = info)
+    expect_true(same(with_opts(crossprod(D, "y"), xtx.remote_compress = mode), crossprod(M, d$y)), info = info)
+    expect_true(
+        same(with_opts(design_statistic("w" * D, "sum", by = "g"), xtx.remote_compress = mode), rowsum(d$w * M, d$g)),
+        info = info
+    )
     expect_true(same(with_opts(colSums(D), xtx.remote_compress = mode), colSums(M)), info = info)
     expect_true(same(with_opts(colMeans(D), xtx.remote_compress = mode), colMeans(M)), info = info)
 }
@@ -70,8 +81,12 @@ for (mode in list(TRUE, FALSE, "auto")) {
 ## distinct products of numeric variables) neither
 D <- suppressMessages(design_matrix(fo, con, table = "d"))
 expect_equal(XtX:::xtx_compress_numeric(D), 3L)
-for (e in list(quote(design_statistic(D, "sum", by = "g")), quote(colMeans(D)), quote(crossprod(D, "w" * D)),
-               quote(crossprod(D, "y")))) {
+for (e in list(
+    quote(design_statistic(D, "sum", by = "g")),
+    quote(colMeans(D)),
+    quote(crossprod(D, "w" * D)),
+    quote(crossprod(D, "y"))
+)) {
     q <- queries(eval(e), xtx.remote_compress = "auto")
     expect_equal(length(q$sql), 1L, info = deparse(e))
     expect_false(grouped_scan(q$sql), info = deparse(e))
@@ -186,7 +201,10 @@ expect_identical(trial(r), c(FALSE, TRUE, FALSE))
 expect_identical(r$log$rows, c(0L, 0L, 1L))
 ## and the fits' patterns (xtx_fit_suffstats() calls xtx_sql_patterns()):
 ## NULL, with nothing fetched, over the cap
-pt <- fetched(XtX:::xtx_sql_patterns(DW, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"), xtx.remote_compress_max = 10)
+pt <- fetched(
+    XtX:::xtx_sql_patterns(DW, "CAST(s.y AS DOUBLE)", mode = "auto", fit = "glm"),
+    xtx.remote_compress_max = 10
+)
 expect_null(pt$value)
 expect_identical(pt$log$rows[trial(pt)], 0L)
 pt <- fetched(XtX:::xtx_sql_patterns(DW, "CAST(s.y AS DOUBLE)", mode = TRUE))
@@ -215,36 +233,51 @@ expect_identical(pt$log$rows, 0L)
 ## group missing, in every mode (xtx#zjkm); the weights of group b sum to
 ## zero, which is not missing. (Few cells, 12 for 18 rows, so that TRUE
 ## compresses.)
-dz <- data.frame(id = 0:17, g = rep(c("c", "b", "a"), 6), x = rep(c(1, 1, 1, 2, 2, 2), 3),
-                 f = rep(c("u", "v"), each = 9))
+dz <- data.frame(
+    id = 0:17,
+    g = rep(c("c", "b", "a"), 6),
+    x = rep(c(1, 1, 1, 2, 2, 2), 3),
+    f = rep(c("u", "v"), each = 9)
+)
 dz$w <- dz$id %% 4 + 1
 dz$w[17L] <- -12
 DBI::dbWriteTable(con, "dz0", dz)
-cases <- list(list("CASE WHEN id = 4 THEN NULL ELSE w END", 1, 5L),
-              list("CASE WHEN id IN (0, 6) THEN 'NaN'::DOUBLE ELSE w END", 1, c(1L, 7L)),
-              list("CASE WHEN id IN (2, 4) THEN NULL ELSE w END", 1, c(3L, 5L)),
-              list("w * 2", 2, integer()))
-for (fz in list(~ x, ~ x + f)) for (cs in cases) {
-    DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE dz AS SELECT id, g, x, f, %s AS w2, w FROM dz0 ORDER BY x DESC", cs[[1]]))
-    Dz <- suppressMessages(design_matrix(fz, con, table = "dz"))
-    Lz <- design_matrix(fz, dz)
-    wv <- dz$w * cs[[2]]
-    wv[cs[[3]]] <- NA
-    bad <- unique(dz$g[cs[[3]]])
-    for (mode in list(TRUE, FALSE, "auto")) for (wz in list(DBI::SQL(cs[[1]]), "w2")) {
-        info <- paste(deparse(fz), cs[[1]], mode, wz)
-        for (stat in c("sum", "mean")) {
-            q <- queries(design_statistic(Dz, stat, by = "g", weights = wz), xtx.remote_compress = mode)
-            r <- q$value
-            ## (weighted means by group, xtx_remote_wmeans(), compress too: xtx#h82p)
-            if (isTRUE(mode)) expect_true(any(vapply(q$sql, grouped_scan, NA)), info = info)
-            e <- design_statistic(Lz, stat, by = dz$g, weights = wv)
-            expect_equal(rownames(r), rownames(e), info = info)
-            expect_true(same(r, e), info = info)
-            if (stat == "sum") expect_equal(unname(apply(is.na(r), 1L, any)), rownames(r) %in% bad, info = info)
+cases <- list(
+    list("CASE WHEN id = 4 THEN NULL ELSE w END", 1, 5L),
+    list("CASE WHEN id IN (0, 6) THEN 'NaN'::DOUBLE ELSE w END", 1, c(1L, 7L)),
+    list("CASE WHEN id IN (2, 4) THEN NULL ELSE w END", 1, c(3L, 5L)),
+    list("w * 2", 2, integer())
+)
+for (fz in list(~x, ~ x + f)) {
+    for (cs in cases) {
+        DBI::dbExecute(
+            con,
+            sprintf("CREATE OR REPLACE TABLE dz AS SELECT id, g, x, f, %s AS w2, w FROM dz0 ORDER BY x DESC", cs[[1]])
+        )
+        Dz <- suppressMessages(design_matrix(fz, con, table = "dz"))
+        Lz <- design_matrix(fz, dz)
+        wv <- dz$w * cs[[2]]
+        wv[cs[[3]]] <- NA
+        bad <- unique(dz$g[cs[[3]]])
+        for (mode in list(TRUE, FALSE, "auto")) {
+            for (wz in list(DBI::SQL(cs[[1]]), "w2")) {
+                info <- paste(deparse(fz), cs[[1]], mode, wz)
+                for (stat in c("sum", "mean")) {
+                    q <- queries(design_statistic(Dz, stat, by = "g", weights = wz), xtx.remote_compress = mode)
+                    r <- q$value
+                    ## (weighted means by group, xtx_remote_wmeans(), compress too: xtx#h82p)
+                    if (isTRUE(mode)) {
+                        expect_true(any(vapply(q$sql, grouped_scan, NA)), info = info)
+                    }
+                    e <- design_statistic(Lz, stat, by = dz$g, weights = wv)
+                    expect_equal(rownames(r), rownames(e), info = info)
+                    expect_true(same(r, e), info = info)
+                    if (stat == "sum") expect_equal(unname(apply(is.na(r), 1L, any)), rownames(r) %in% bad, info = info)
+                }
+                u <- with_opts(design_statistic(Dz, "sum", weights = wz), xtx.remote_compress = mode)
+                expect_equal(all(is.na(u)), length(cs[[3]]) > 0, info = info)
+            }
         }
-        u <- with_opts(design_statistic(Dz, "sum", weights = wz), xtx.remote_compress = mode)
-        expect_equal(all(is.na(u)), length(cs[[3]]) > 0, info = info)
     }
 }
 
@@ -276,8 +309,14 @@ DBI::dbWriteTable(con, "d6", d6, overwrite = TRUE)
 for (mode in list(FALSE, TRUE)) {
     D5 <- design_matrix(y ~ 0 + x, con, table = "d5")
     w5 <- design_column(D5, "w")
-    r <- with_opts(c(colSums(w5 * D5), design_statistic(D5, "sum", by = "g", weights = w5),
-                     design_statistic(D5, "mean", by = "g", weights = w5)), xtx.remote_compress = mode)
+    r <- with_opts(
+        c(
+            colSums(w5 * D5),
+            design_statistic(D5, "sum", by = "g", weights = w5),
+            design_statistic(D5, "mean", by = "g", weights = w5)
+        ),
+        xtx.remote_compress = mode
+    )
     expect_true(all(is.nan(r)), info = paste(mode))
     D6 <- design_matrix(y ~ 0 + x, con, table = "d6")
     w6 <- design_column(D6, "w")

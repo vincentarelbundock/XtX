@@ -21,16 +21,23 @@ the <- new.env(parent = emptyenv())
 
 xtx_make_prep <- function(f = get("model.matrix.default", envir = asNamespace("stats"))) {
     b <- body(f)
-    if (!is.call(b) || !identical(b[[1L]], as.name("{"))) return(NULL)
+    if (!is.call(b) || !identical(b[[1L]], as.name("{"))) {
+        return(NULL)
+    }
     stmts <- as.list(b)
     call_stmt <- quote(ans <- .External2(C_modelmatrix, t, data))
     tail_expected <- list(
         quote(if (any(isF)) attr(ans, "contrasts") <- lapply(data[isF], attr, "contrasts")),
-        quote(ans))
+        quote(ans)
+    )
     idx <- which(vapply(stmts, function(e) identical(e, call_stmt), NA))
-    if (length(idx) != 1L) return(NULL)
+    if (length(idx) != 1L) {
+        return(NULL)
+    }
     tail_actual <- stmts[-seq_len(idx)]
-    if (!identical(lapply(tail_actual, strip_srcref), tail_expected)) return(NULL)
+    if (!identical(lapply(tail_actual, strip_srcref), tail_expected)) {
+        return(NULL)
+    }
     new <- stmts[seq_len(idx - 1L)]
     new[[idx]] <- quote(return(list(t = t, data = data, isF = isF, rho = environment())))
     new <- lapply(new, xtx_swap_model_frame)
@@ -46,8 +53,9 @@ xtx_make_prep <- function(f = get("model.matrix.default", envir = asNamespace("s
 ## model.matrix.default() by design_frame() with the same arguments (see
 ## frame.R: the same model frame, without redundant copies).
 xtx_swap_model_frame <- function(e) {
-    if (is.call(e) && identical(strip_srcref(e), quote(model.frame(object, data, xlev = xlev))))
+    if (is.call(e) && identical(strip_srcref(e), quote(model.frame(object, data, xlev = xlev)))) {
         return(quote(design_frame(object, data, xlev = xlev)))
+    }
     if (is.call(e)) {
         for (i in seq_along(e)[-1L]) {
             ei <- e[[i]]
@@ -80,7 +88,9 @@ strip_srcref <- function(e) {
 ## code of this version of R is not recognised.
 xtx_prepare <- function(object, data, contrasts.arg, xlev, data_missing) {
     prep <- the$prep
-    if (is.null(prep)) return(NULL)
+    if (is.null(prep)) {
+        return(NULL)
+    }
     out <- if (data_missing) {
         prep(object, contrasts.arg = contrasts.arg, xlev = xlev)
     } else {
@@ -88,8 +98,9 @@ xtx_prepare <- function(object, data, contrasts.arg, xlev, data_missing) {
     }
     ## R-devel (4.7) unclasses the frame before its C routine: the design
     ## keeps a data frame, as with earlier versions (nrow(), `[`)
-    if (is.list(out$data) && is.null(oldClass(out$data)) && !is.null(attr(out$data, "row.names")))
+    if (is.list(out$data) && is.null(oldClass(out$data)) && !is.null(attr(out$data, "row.names"))) {
         oldClass(out$data) <- "data.frame"
+    }
     out$contrasts <- if (any(out$isF)) lapply(out$data[out$isF], attr, "contrasts") else NULL
     out
 }

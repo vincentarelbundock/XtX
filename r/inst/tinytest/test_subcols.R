@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -11,8 +13,14 @@ same <- function(a, b) isTRUE(all.equal(a, b, check.attributes = FALSE))
 
 set.seed(5)
 n <- 80
-d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n) + 0.5, f = gl(4, 20),
-                g = factor(sample(letters[1:3], n, TRUE)), w = runif(n))
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n) + 0.5,
+    f = gl(4, 20),
+    g = factor(sample(letters[1:3], n, TRUE)),
+    w = runif(n)
+)
 D <- design_matrix(y ~ x * f + log(z) + g, d)
 X <- as.matrix(D)
 j <- c(1, 3, 5, 6, 9)
@@ -26,7 +34,7 @@ expect_inherits(Ds, "xtx_sub")
 expect_equal(dim(Ds), dim(Xs))
 expect_equal(colnames(Ds), colnames(Xs))
 expect_true(same(as.vector(D[, "x"]), d$x))
-expect_identical(D[, seq_len(ncol(D))], D)                 # all columns: the design
+expect_identical(D[, seq_len(ncol(D))], D) # all columns: the design
 expect_true(same(as.matrix(Ds[, c(2, 4)]), Xs[, c(2, 4)])) # a subset of a subset
 expect_identical(class(Ds[, c(2, 4)]), "xtx_sub")
 expect_true(same(as.matrix(Ds[1:5, ]), Xs[1:5, ]))
@@ -39,7 +47,10 @@ expect_true(same(crossprod(Ds, D), crossprod(Xs, X)))
 expect_true(same(t(Ds) %*% d$y, t(Xs) %*% d$y))
 expect_equal(rowSums(Ds), rowSums(Xs))
 expect_equal(rowMeans(Ds), rowMeans(Xs))
-expect_true(same(design_statistic(Ds, "mean", by = d$g, weights = d$w), design_statistic(Xs, "mean", by = d$g, weights = d$w)))
+expect_true(same(
+    design_statistic(Ds, "mean", by = d$g, weights = d$w),
+    design_statistic(Xs, "mean", by = d$g, weights = d$w)
+))
 expect_true(same(rowsum(Ds, d$g), rowsum(Xs, d$g)))
 gg <- design_groups(Ds, d["g"])
 expect_true(same(design_statistic(Ds, "sum", by = gg), rowsum(Xs, d$g)))
@@ -153,7 +164,7 @@ local({
         expect_identical(quadratic_diagonal(E[, c(1, 1)], V), rowSums((X %*% V) * X))
     }
     ## the product has the same attributes on both sides of the threshold
-    D <- design_matrix(~ x, data.frame(x = c(1, 2)))
+    D <- design_matrix(~x, data.frame(x = c(1, 2)))
     b <- matrix(c(1, 2), 2, dimnames = list(NULL, "b"))
     within <- D[, c(2, 2)] %*% b
     beyond <- D[, c(2, 2)] %*% (1e200 * b)
@@ -176,7 +187,7 @@ local({
 ## Collapse rows before columns. Keep the requested order when
 ## collapsing the two copies of the intercept would overflow.
 local({
-    D <- design_matrix(~ x, data.frame(x = c(1, 1)))
+    D <- design_matrix(~x, data.frame(x = c(1, 1)))
     V <- matrix(c(1e16, -1e16, 1, 1), 2)
     expect_identical(quadratic_diagonal(D[, c(1, 1)], V), c(2, 2))
     V <- matrix(0, 3, 3)
@@ -204,7 +215,7 @@ local({
 })
 
 local({
-    D <- design_matrix(~ x, data.frame(x = c(1, 1)))
+    D <- design_matrix(~x, data.frame(x = c(1, 1)))
     V <- matrix(0, 3, 3)
     V[, 1] <- c(1e16, -1e16, 1)
     expect_identical(quadratic_diagonal(D[, c(1, 2, 1)], V), c(1, 1))

@@ -6,7 +6,9 @@
 ## the unexported design_group_sums() (bare codes and groupings), and the
 ## remote path of design_frame() with
 ## design_resolve(response =). In memory and on DuckDB, against base R.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -14,9 +16,16 @@ same <- function(a, b, tol = 1e-10) isTRUE(all.equal(as.vector(a), as.vector(b),
 
 set.seed(31)
 n <- 200
-d <- data.frame(id = seq_len(n), y = rnorm(n), x = rnorm(n), w = runif(n, 0.5, 2),
-                f = factor(sample(letters[1:4], n, TRUE)), a = sample(1:12, n, TRUE),
-                b = sample(c("u", "v", "w"), n, TRUE), stringsAsFactors = FALSE)
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    w = runif(n, 0.5, 2),
+    f = factor(sample(letters[1:4], n, TRUE)),
+    a = sample(1:12, n, TRUE),
+    b = sample(c("u", "v", "w"), n, TRUE),
+    stringsAsFactors = FALSE
+)
 d$a[c(3, 50)] <- NA
 D <- design_matrix(y ~ x + f, d)
 
@@ -46,8 +55,14 @@ expect_true(same(m0$tss, sum((d$y - mean(d$y))^2)))
 ## and sum it in another order), X'Wz that of crossprod(D, w z) to rounding; on numeric, factor (treatment and sum contrasts) and mixed
 ## designs, with and without weights and an intercept, and with z outside
 ## the bounds of the structured kernels (the two products then).
-dz <- data.frame(y = rnorm(5000), z1 = rnorm(5000), z2 = rnorm(5000) + 1e3, f1 = factor(sample(30, 5000, TRUE)),
-                 f2 = factor(sample(4, 5000, TRUE)), w = runif(5000, 0, 2))
+dz <- data.frame(
+    y = rnorm(5000),
+    z1 = rnorm(5000),
+    z2 = rnorm(5000) + 1e3,
+    f1 = factor(sample(30, 5000, TRUE)),
+    f2 = factor(sample(4, 5000, TRUE)),
+    w = runif(5000, 0, 2)
+)
 for (f in list(y ~ z1 + z2, y ~ z1 * f1 + f2, y ~ (z1 + z2) * f2 + f1, y ~ 0 + f1 + z1:f2, y ~ f1:f2)) {
     for (ca in list(NULL, list(f1 = "contr.sum", f2 = "contr.helmert"))) {
         Dz <- design_matrix(f, dz, contrasts.arg = ca[intersect(names(ca), all.vars(f))])
@@ -57,7 +72,7 @@ for (f in list(y ~ z1 + z2, y ~ z1 * f1 + f2, y ~ (z1 + z2) * f2 + f1, y ~ 0 + f
             ref <- if (is.null(wz)) crossprod(Dz) else crossprod(Dz, wz * Dz)
             expect_true(same(mz$xtx, ref, 1e-13))
             expect_identical(attributes(mz$xtx), attributes(ref))
-            expect_true(same(mz$xty, crossprod(Xz, (if (is.null(wz)) 1 else wz) * dz$y), 1e-13))
+            expect_true(same(mz$xty, crossprod(Xz, (wz %||% 1) * dz$y), 1e-13))
             expect_identical(dimnames(mz$xty), list(colnames(Dz), NULL))
         }
     }
@@ -68,9 +83,16 @@ for (f in list(y ~ z1 + z2, y ~ z1 * f1 + f2, y ~ (z1 + z2) * f2 + f1, y ~ 0 + f
 d3 <- data.frame(x = 1:3, y = 100000L + 1:3)
 D3 <- design_matrix(y ~ x, d3)
 dbl <- function(v) if (is.null(v)) NULL else as.double(v)
-for (a in list(list(d3$y, NULL), list(d3$y, c(2L, 50000L, 1L)), list(dbl(d3$y), c(2L, 50000L, 1L)),
-               list(d3$y, c(2, 5e4, 1)), list(c(NA, 2L, 3L), 1:3), list(d3$y, c(1L, NA, 2L)),
-               list(c(50000L, 2L, 1L), c(50000L, 1L, 1L)), list(c(TRUE, FALSE, TRUE), 1:3))) {
+for (a in list(
+    list(d3$y, NULL),
+    list(d3$y, c(2L, 50000L, 1L)),
+    list(dbl(d3$y), c(2L, 50000L, 1L)),
+    list(d3$y, c(2, 5e4, 1)),
+    list(c(NA, 2L, 3L), 1:3),
+    list(d3$y, c(1L, NA, 2L)),
+    list(c(50000L, 2L, 1L), c(50000L, 1L, 1L)),
+    list(c(TRUE, FALSE, TRUE), 1:3)
+)) {
     expect_silent(augmented_gram(D3, a[[1]], a[[2]]))
     expect_identical(suppressWarnings(augmented_gram(D3, a[[1]], a[[2]])), augmented_gram(D3, dbl(a[[1]]), dbl(a[[2]])))
 }
@@ -79,7 +101,7 @@ expect_identical(augmented_gram(D3, d3$y)$yty, sum(as.double(d3$y)^2))
 ## add nothing (their squared deviation may overflow), a row of tiny weight
 ## its (representable) weighted square, also where the square underflows;
 ## the same in the C kernel and in the R code of other vectors (named)
-D1 <- design_matrix(~ 1, data.frame(a = 1:3))
+D1 <- design_matrix(~1, data.frame(a = 1:3))
 rel <- function(a, e) isTRUE(abs(a / e - 1) < 1e-14)
 for (nm in c(FALSE, TRUE)) {
     v <- function(x) if (nm) setNames(x, letters[seq_along(x)]) else x
@@ -210,15 +232,20 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## the centered sum of squares in SQL, as in memory: zero weights and
     ## tiny weights on a large deviation, and a zero total weight that stays
     ## missing; on a scaled design (the moments of remote columns)
-    DBI::dbWriteTable(con, "dz", data.frame(y = c(1, 3, 1e200, 5), w = c(1, 1, 0, 0), t = c(1, 1, 1e-300, 0),
-                                            z = 1, s = 1))
+    DBI::dbWriteTable(
+        con,
+        "dz",
+        data.frame(y = c(1, 3, 1e200, 5), w = c(1, 1, 0, 0), t = c(1, 1, 1e-300, 0), z = 1, s = 1)
+    )
     Rz <- design_matrix(y ~ 1, con, table = "dz")
     DBI::dbWriteTable(con, "dz2", data.frame(y = c(1e308, -1e308), w = c(1, 0), t = c(1, 2^-1070), s = 1))
     Rz2 <- design_matrix(y ~ 1, con, table = "dz2")
     for (Ri in list(Rz2, Rz2 * design_column(Rz2, "s"))) {
         expect_identical(augmented_gram(Ri, design_column(Rz2, "y"), design_column(Rz2, "w"))$tss, 0)
-        expect_true(rel(augmented_gram(Ri, design_column(Rz2, "y"), design_column(Rz2, "t"))$tss,
-                        4 * ((2^-1070 * 1e308) * 1e308)))
+        expect_true(rel(
+            augmented_gram(Ri, design_column(Rz2, "y"), design_column(Rz2, "t"))$tss,
+            4 * ((2^-1070 * 1e308) * 1e308)
+        ))
     }
     for (Ri in list(Rz, Rz * design_column(Rz, "s"))) {
         expect_identical(augmented_gram(Ri, design_column(Rz, "y"), design_column(Rz, "w"))$tss, 2)
@@ -229,8 +256,14 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## huge response or column adds nothing (0 * Inf is NaN), a tiny weight
     ## its representable product; missing weights (NULL or NaN) make the
     ## sums missing, and a NaN sum is not read as 0
-    dh <- data.frame(y = c(1, 3, 1e200), x = c(1, 2, 1e200), w = c(1, 1, 0), t = c(1, 1, 1e-300),
-                     n = c(1, NA, 1), u = c(Inf, -Inf, 1))
+    dh <- data.frame(
+        y = c(1, 3, 1e200),
+        x = c(1, 2, 1e200),
+        w = c(1, 1, 0),
+        t = c(1, 1, 1e-300),
+        n = c(1, NA, 1),
+        u = c(Inf, -Inf, 1)
+    )
     DBI::dbWriteTable(con, "dh", dh)
     DBI::dbExecute(con, "ALTER TABLE dh ADD COLUMN nan DOUBLE")
     DBI::dbExecute(con, "UPDATE dh SET nan = CASE WHEN y = 3 THEN CAST('NaN' AS DOUBLE) ELSE 1 END")
@@ -240,7 +273,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
         for (wn in c("w", "t")) {
             mr <- augmented_gram(Rh, design_column(Rh, "y"), design_column(Rh, wn))
             mm <- augmented_gram(Mh, dh$y, dh[[wn]])
-            for (k in c("xtx", "xty", "yty", "tss")) expect_true(same(mr[[k]], mm[[k]], 1e-14), info = paste(wn, k))
+            for (k in c("xtx", "xty", "yty", "tss")) {
+                expect_true(same(mr[[k]], mm[[k]], 1e-14), info = paste(wn, k))
+            }
         }
         for (wn in c("n", "nan")) {
             mr <- augmented_gram(Rh, design_column(Rh, "y"), design_column(Rh, wn))
@@ -266,7 +301,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Rn <- design_matrix(y ~ 0 + x, con, table = "dn")
     mn <- augmented_gram(Rn, design_column(Rn, "y"), design_column(Rn, "w"))
     mm <- augmented_gram(design_matrix(y ~ 0 + x, dn), dn$y, dn$w)
-    for (k in c("xtx", "xty", "yty")) expect_identical(as.vector(mn[[k]]), as.vector(mm[[k]]), info = k)
+    for (k in c("xtx", "xty", "yty")) {
+        expect_identical(as.vector(mn[[k]]), as.vector(mm[[k]]), info = k)
+    }
     expect_identical(as.vector(mn$xtx), Inf)
     ## a design column that rounded to 0 stays 0: a = b = 2^-600, a:b = 0 in
     ## memory, so X'Wy is 0 with y = 2^800, w = 2^-100 (not a b y w = 2^-500)
@@ -371,11 +408,15 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_inherits(fr1, "xtx_remote_frame")
     expect_identical(design_frame(y ~ x, d), model.frame(y ~ x, d))
     expect_identical(design_frame(data = d, y ~ x, weights = w), model.frame(data = d, y ~ x, weights = w))
-    yy <- d$y; xx <- d$x
+    yy <- d$y
+    xx <- d$x
     expect_identical(design_frame(yy ~ xx), model.frame(yy ~ xx))
     ## an argument evaluated in R, an offset() term and an `offset`: one sum
-    expect_message(fr2 <- design_frame(y ~ x + offset(w), con, table = "d2", weights = myf(w), offset = x),
-                   "Evaluated in R: weights `myf(w)`", fixed = TRUE)
+    expect_message(
+        fr2 <- design_frame(y ~ x + offset(w), con, table = "d2", weights = myf(w), offset = x),
+        "Evaluated in R: weights `myf(w)`",
+        fixed = TRUE
+    )
     expect_true(same(sum(fr2$weights), 3 * sum(d$w)))
     expect_true(same(sum(fr2$offset), sum(d$w + d$x)))
     expect_error(design_frame(y ~ x, con, table = "d2", weights = myf(w), engine = "sql"), "SQL engine cannot")
@@ -395,14 +436,25 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_error(design_frame(y ~ x + a, con, table = "d2", na.action = na.pass), "NA/NaN/Inf in 'x'")
     expect_error(design_frame(y ~ x, con, table = "d2", na.action = function(x) x), "`na.action` must be")
     ## columns of the wrong type as weights and offset: the errors of lm()
-    expect_error(design_frame(y ~ x, con, table = "d2", weights = b), "'weights' must be a numeric vector", fixed = TRUE)
-    expect_error(design_frame(y ~ x, con, table = "d2", weights = lg), "'weights' must be a numeric vector", fixed = TRUE)
+    expect_error(
+        design_frame(y ~ x, con, table = "d2", weights = b),
+        "'weights' must be a numeric vector",
+        fixed = TRUE
+    )
+    expect_error(
+        design_frame(y ~ x, con, table = "d2", weights = lg),
+        "'weights' must be a numeric vector",
+        fixed = TRUE
+    )
     expect_error(design_frame(y ~ x, con, table = "d2", offset = dt), "'offset' must be numeric", fixed = TRUE)
-    expect_error(design_frame(y ~ x + offset(b), con, table = "d2"), "non-numeric argument to binary operator",
-                 fixed = TRUE)
+    expect_error(
+        design_frame(y ~ x + offset(b), con, table = "d2"),
+        "non-numeric argument to binary operator",
+        fixed = TRUE
+    )
     expect_error(design_frame(y ~ x, con, table = "d2", subset = x > 100), "0 (non-NA) cases", fixed = TRUE)
     ## the response, of any type
-    r0 <- design_frame(~ x, con, table = "d2")$response
+    r0 <- design_frame(~x, con, table = "d2")$response
     expect_identical(r0$kind, "none")
     rl <- design_frame(lg ~ f, con, table = "d2")$response
     expect_identical(rl$kind, "logical")
@@ -446,7 +498,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     unlink(pq)
 
     ## ---- design_resolve(response =): the response on an existing design ----
-    R2 <- design_matrix(~ x, con, table = "d2")
+    R2 <- design_matrix(~x, con, table = "d2")
     rr <- design_resolve(R2, list(weights = quote(w)), environment(), response = quote(cbind(s1, s2)))
     expect_identical(rr$response$kind, "matrix")
     expect_equal(sum(rr$response$cols[[2L]]), sum(d$s2))
@@ -474,8 +526,11 @@ expect_identical(col_ifelse(c(1, -1, NA, NaN, 0), 1, 0, missing = 0), c(1, 1, 0,
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "dm", cbind(id = 1:5, data.frame(v = c(1, -1, NA, NaN, 0), u = 1:5)))
-    Rm <- design_matrix(~ u, con, table = "dm", na.action = na.pass)
-    rows <- function(col) { o <- as.data.frame(col, keep = "id"); o[[2L]][order(o$id)] }
+    Rm <- design_matrix(~u, con, table = "dm", na.action = na.pass)
+    rows <- function(col) {
+        o <- as.data.frame(col, keep = "id")
+        o[[2L]][order(o$id)]
+    }
     v <- design_column(Rm, DBI::SQL("s.v"))
     ## a numeric remote test: NaN is missing, as in memory
     expect_equal(rows(col_ifelse(v, 1, 0, missing = 0)), c(1, 1, 0, 0, 0))
@@ -497,7 +552,7 @@ expect_identical(col_math(c(1, 2.5, 10), "lgamma_positive"), lgamma(c(1, 2.5, 10
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "dl", data.frame(u = c(1, 2.5, 10, 100)))
-    Rl <- design_matrix(~ u, con, table = "dl")
+    Rl <- design_matrix(~u, con, table = "dl")
     expect_equal(sum(col_math(design_column(Rl, "u"), "lgamma_positive")), sum(lgamma(c(1, 2.5, 10, 100))))
     test_con_done(con)
 }
@@ -507,26 +562,31 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "dinf", data.frame(y = c(1, Inf, 2), w = c(1, 1, 1)))
-    Ri <- design_matrix(~ 1, con, table = "dinf")
-    Mi <- design_matrix(~ 1, data.frame(y = c(1, Inf, 2)))
+    Ri <- design_matrix(~1, con, table = "dinf")
+    Mi <- design_matrix(~1, data.frame(y = c(1, Inf, 2)))
     expect_true(is.nan(augmented_gram(Ri, design_column(Ri, "y"))$tss))
     expect_true(is.nan(augmented_gram(Ri, design_column(Ri, "y"), weights = design_column(Ri, "w"))$tss))
     expect_true(is.nan(augmented_gram(Mi, c(1, Inf, 2))$tss))
     ## finite responses whose sum overflows: an infinite mean, tss Inf as in
     ## memory (the deviations are infinite), weighted or not
     DBI::dbWriteTable(con, "dbig", data.frame(y = c(1e308, 1e308), w = c(1, 1)))
-    Rb <- design_matrix(~ 1, con, table = "dbig")
-    Mb <- design_matrix(~ 1, data.frame(y = c(1e308, 1e308)))
+    Rb <- design_matrix(~1, con, table = "dbig")
+    Mb <- design_matrix(~1, data.frame(y = c(1e308, 1e308)))
     expect_identical(augmented_gram(Mb, c(1e308, 1e308))$tss, Inf)
     expect_identical(augmented_gram(Rb, design_column(Rb, "y"))$tss, Inf)
-    expect_identical(augmented_gram(Rb, design_column(Rb, "y"), weights = design_column(Rb, "w"))$tss,
-                     augmented_gram(Mb, c(1e308, 1e308), weights = c(1, 1))$tss)
+    expect_identical(
+        augmented_gram(Rb, design_column(Rb, "y"), weights = design_column(Rb, "w"))$tss,
+        augmented_gram(Mb, c(1e308, 1e308), weights = c(1, 1))$tss
+    )
     ## yty NaN by arithmetic (Inf - Inf), the mean and tss finite
     DBI::dbWriteTable(con, "dnan", data.frame(y = c(1e200, 1e200), v = c(2, -1)))
-    Rn <- design_matrix(~ 1, con, table = "dnan")
+    Rn <- design_matrix(~1, con, table = "dnan")
     mn <- augmented_gram(Rn, design_column(Rn, "y"), weights = design_column(Rn, "v"))
     expect_true(is.nan(mn$yty))
-    expect_identical(mn$tss, augmented_gram(design_matrix(~ 1, data.frame(y = 1:2)), c(1e200, 1e200), weights = c(2, -1))$tss)
+    expect_identical(
+        mn$tss,
+        augmented_gram(design_matrix(~1, data.frame(y = 1:2)), c(1e200, 1e200), weights = c(2, -1))$tss
+    )
     ## an exact zero factor: a zero term, not (w x) y = Inf * 0
     DBI::dbWriteTable(con, "dzero", data.frame(y = c(0, 1), x = c(1e200, 1), w = c(1e200, 1)))
     Rz0 <- design_matrix(y ~ x, con, table = "dzero")

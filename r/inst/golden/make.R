@@ -15,21 +15,23 @@ here <- local({
 ## model.matrix() and formulaic's model_matrix() (checked below when
 ## Python's formulaic is available; see README.md for the dropped ones).
 cases <- c(
-    numerics       = "y ~ x + z",
+    numerics = "y ~ x + z",
     numerics_nocpt = "y ~ 0 + x + z",
-    factor         = "y ~ f + x",
-    factor_nocpt   = "y ~ 0 + f + x",
-    two_factors    = "y ~ f + g + x",
-    factor_x_num   = "y ~ f * x",
-    num_x_num      = "y ~ x * z",
-    factor_x_fac   = "y ~ f * g",
-    mixed          = "y ~ f * x + g + z"
+    factor = "y ~ f + x",
+    factor_nocpt = "y ~ 0 + f + x",
+    two_factors = "y ~ f + g + x",
+    factor_x_num = "y ~ f * x",
+    num_x_num = "y ~ x * z",
+    factor_x_fac = "y ~ f * g",
+    mixed = "y ~ f * x + g + z"
 )
 
 set.seed(20261209)
 n <- 240
 d <- data.frame(
-    y = rnorm(n), x = rnorm(n) * 3, z = runif(n),
+    y = rnorm(n),
+    x = rnorm(n) * 3,
+    z = runif(n),
     f = factor(sample(c("a", "b", "c"), n, TRUE)),
     g = factor(sample(c("u", "v"), n, TRUE)),
     w = runif(n, 0.5, 2),
@@ -40,8 +42,12 @@ hex <- function(x) sprintf("%a", as.numeric(x))
 
 ## data.txt: tab separated; numeric columns as hex floats, factors as text.
 dd <- d
-for (v in c("y", "x", "z", "w")) dd[[v]] <- hex(d[[v]])
-dd$f <- as.character(d$f); dd$g <- as.character(d$g); dd$by <- as.character(d$by)
+for (v in c("y", "x", "z", "w")) {
+    dd[[v]] <- hex(d[[v]])
+}
+dd$f <- as.character(d$f)
+dd$g <- as.character(d$g)
+dd$by <- as.character(d$by)
 write.table(dd, file.path(here, "data.txt"), sep = "\t", quote = FALSE, row.names = FALSE)
 
 ## results.txt: for each entry a header line "@ <case> <key> <nrow> <ncol>"
@@ -49,8 +55,7 @@ write.table(dd, file.path(here, "data.txt"), sep = "\t", quote = FALSE, row.name
 out <- character()
 put <- function(case, key, m) {
     m <- if (is.null(dim(m))) matrix(m, ncol = 1L) else unname(as.matrix(m))
-    out <<- c(out, sprintf("@ %s %s %d %d", case, key, nrow(m), ncol(m)),
-              paste(hex(m), collapse = " "))
+    out <<- c(out, sprintf("@ %s %s %d %d", case, key, nrow(m), ncol(m)), paste(hex(m), collapse = " "))
 }
 ## the formulas, one per case
 writeLines(sprintf("%s\t%s", names(cases), cases), file.path(here, "cases.txt"))
@@ -62,7 +67,8 @@ for (nm in names(cases)) {
     stopifnot(identical(matrix(as.matrix(D), nrow(M)), matrix(M, nrow(M))))
     p <- ncol(M)
     b <- rnorm(p)
-    A <- matrix(rnorm(p * p), p); V <- crossprod(A) / p
+    A <- matrix(rnorm(p * p), p)
+    V <- crossprod(A) / p
     put(nm, "X", M)
     put(nm, "b", b)
     put(nm, "V", V)

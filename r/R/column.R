@@ -200,19 +200,33 @@ design_column <- function(x, column) {
         xtx_numeric_cols(D, xtx_remote_column(D, column, "column"))
         return(xtx_column_label(xtx_column(D, sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, column))), column))
     }
-    if (!inherits(x, "xtx_matrix"))
+    if (!inherits(x, "xtx_matrix")) {
         stop("`x` must be a design: a `design_matrix` or a remote design.", call. = FALSE)
-    if (inherits(column, "SQL"))
-        stop("A DBI::SQL() expression makes a column only of a remote design; in memory, use the vector itself.",
-             call. = FALSE)
+    }
+    if (inherits(column, "SQL")) {
+        stop(
+            "A DBI::SQL() expression makes a column only of a remote design; in memory, use the vector itself.",
+            call. = FALSE
+        )
+    }
     checkmate::assert_string(column, .var.name = "column")
     vars <- (if (xtx_is_comb(x)) x$design else x)$vars
-    if (is.null(vars) || !column %in% names(vars))
-        stop(sprintf(paste("`%s` is not a variable of the design: in memory, a design keeps only the",
-                           "variables of its model frame; use the vector itself."), column), call. = FALSE)
+    if (is.null(vars) || !column %in% names(vars)) {
+        stop(
+            sprintf(
+                paste(
+                    "`%s` is not a variable of the design: in memory, a design keeps only the",
+                    "variables of its model frame; use the vector itself."
+                ),
+                column
+            ),
+            call. = FALSE
+        )
+    }
     v <- vars[[column]]
-    if (!is.null(dim(v)) || !(is.numeric(v) || is.logical(v)))
+    if (!is.null(dim(v)) || !(is.numeric(v) || is.logical(v))) {
         stop(sprintf("Variable `%s` is not a numeric vector.", column), call. = FALSE)
+    }
     as.double(v)
 }
 
@@ -227,9 +241,12 @@ xtx_column_label <- function(x, label) {
 ## Stop when the connection of a remote column is closed.
 xtx_column_valid <- function(x) {
     con <- xtx_con(unclass(x)$frame)
-    if (!DBI::dbIsValid(con))
-        stop("The connection of this remote column is closed: a column is valid only while its connection is open.",
-             call. = FALSE)
+    if (!DBI::dbIsValid(con)) {
+        stop(
+            "The connection of this remote column is closed: a column is valid only while its connection is open.",
+            call. = FALSE
+        )
+    }
     invisible(con)
 }
 
@@ -237,9 +254,18 @@ xtx_column_valid <- function(x) {
 #' @export
 as.vector.xtx_column <- function(x, mode = "any") {
     k <- xtx_ncols(x)
-    if (k != 1L)
-        stop(sprintf(paste("This remote column has %d columns: as.vector() reads a column with one column;",
-                           "use as.matrix() for several, or x[, j] for one of them."), k), call. = FALSE)
+    if (k != 1L) {
+        stop(
+            sprintf(
+                paste(
+                    "This remote column has %d columns: as.vector() reads a column with one column;",
+                    "use as.matrix() for several, or x[, j] for one of them."
+                ),
+                k
+            ),
+            call. = FALSE
+        )
+    }
     xtx_column_valid(x)
     as.vector(xtx_p_collect(x), mode)
 }
@@ -260,10 +286,14 @@ as.matrix.xtx_column <- function(x, ...) {
 #' @noRd
 col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TRUE) {
     ## (in memory a column is the vector itself: nothing to store)
-    if (!xtx_is_column(x)) return(x)
+    if (!xtx_is_column(x)) {
+        return(x)
+    }
     checkmate::assert_flag(overwrite, .var.name = "overwrite")
     checkmate::assert_flag(table, .var.name = "table")
-    if (!table && !is.null(name)) stop("`name` applies only with `table = TRUE`.", call. = FALSE)
+    if (!table && !is.null(name)) {
+        stop("`name` applies only with `table = TRUE`.", call. = FALSE)
+    }
     lab <- unclass(x)$label
     ## (a projection runs no statement: the connection is checked by the
     ## query that reads it)
@@ -277,14 +307,22 @@ col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TR
         return(if (is.null(lab)) out else xtx_column_label(out, lab))
     }
     checkmate::assert_string(name, min.chars = 1L, .var.name = "name")
-    if (!overwrite && DBI::dbExistsTable(con, name))
-        stop(sprintf("A table `%s` already exists on the connection: choose another `name`, or use `overwrite = TRUE`.",
-                     name), call. = FALSE)
+    if (!overwrite && DBI::dbExistsTable(con, name)) {
+        stop(
+            sprintf(
+                "A table `%s` already exists on the connection: choose another `name`, or use `overwrite = TRUE`.",
+                name
+            ),
+            call. = FALSE
+        )
+    }
     sql <- unclass(x)$sql
     k <- length(sql)
     nm <- nm %||% lab %||% (if (k == 1L) ".value" else paste0(".value", seq_len(k)))
     checkmate::assert_character(nm, len = k, any.missing = FALSE, min.chars = 1L, unique = TRUE, .var.name = "nm")
-    if (any(startsWith(nm, "__xtx_"))) stop("`nm`: names starting with `__xtx_` are reserved.", call. = FALSE)
+    if (any(startsWith(nm, "__xtx_"))) {
+        stop("`nm`: names starting with `__xtx_` are reserved.", call. = FALSE)
+    }
     ## The table: the rows of the column's frame (the design's filter), with
     ## the columns of its source and the values, as xtx_c_freeze(table =
     ## TRUE) makes the temporary one (xtx_store()); so the column returned
@@ -292,12 +330,23 @@ col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TR
     ## columns of its design.
     fr <- unclass(x)$frame
     taken <- intersect(nm, names(xtx_frame_root(fr)$types))
-    if (length(taken))
-        stop(sprintf("`nm`: the table already has a column `%s` (from the data); name the values with `nm`.",
-                     taken[1L]), call. = FALSE)
+    if (length(taken)) {
+        stop(
+            sprintf("`nm`: the table already has a column `%s` (from the data); name the values with `nm`.", taken[1L]),
+            call. = FALSE
+        )
+    }
     tab <- xtx_store(fr, stats::setNames(sql, nm), name = name, overwrite = overwrite)
-    xtx_column_label(xtx_column(tab, sprintf("s.%s", xtx_qi(tab, nm)), notnull = unclass(x)$notnull %||% FALSE,
-                                lgl = xtx_column_lgl(x), type = xtx_column_type(x)), nm)
+    xtx_column_label(
+        xtx_column(
+            tab,
+            sprintf("s.%s", xtx_qi(tab, nm)),
+            notnull = unclass(x)$notnull %||% FALSE,
+            lgl = xtx_column_lgl(x),
+            type = xtx_column_type(x)
+        ),
+        nm
+    )
 }
 
 #' @rdname design_methods
@@ -311,29 +360,46 @@ as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ...,
     checkmate::assert_character(nm, len = k, any.missing = FALSE, unique = TRUE, .var.name = "nm")
     if (!is.null(keep)) {
         xtx_remote_column(fr, keep, "keep", several = TRUE)
-        if (any(startsWith(keep, "__xtx_")))
+        if (any(startsWith(keep, "__xtx_"))) {
             stop("`keep`: only columns of the remote data can be kept.", call. = FALSE)
-        if (any(nm %in% keep))
-            stop(sprintf("`keep`: column `%s` has the name of the values; rename them with `nm`.",
-                         intersect(nm, keep)[1L]), call. = FALSE)
+        }
+        if (any(nm %in% keep)) {
+            stop(
+                sprintf(
+                    "`keep`: column `%s` has the name of the values; rename them with `nm`.",
+                    intersect(nm, keep)[1L]
+                ),
+                call. = FALSE
+            )
+        }
     }
-    items <- c(if (length(keep)) paste0("s.", xtx_qi(fr, keep)),
-               sprintf("CAST(%s AS DOUBLE) AS %s", sql, xtx_qi(fr, nm)))
-    xtx_query(fr, sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "),
-                         fr$src$select, fr$filter))
+    items <- c(
+        if (length(keep)) paste0("s.", xtx_qi(fr, keep)),
+        sprintf("CAST(%s AS DOUBLE) AS %s", sql, xtx_qi(fr, nm))
+    )
+    xtx_query(fr, sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter))
 }
 
 #' @rdname design_methods
 #' @export
 `[.xtx_column` <- function(x, i, j, ..., drop = TRUE) {
-    if (!missing(i))
-        stop("Remote rows have no order: a remote column selects only columns, with `x[, j]`; ",
-             "select rows of the design instead, with `D[i, ]`.", call. = FALSE)
-    if (missing(j)) return(x)
-    if (!is.numeric(j) && !is.logical(j))
+    if (!missing(i)) {
+        stop(
+            "Remote rows have no order: a remote column selects only columns, with `x[, j]`; ",
+            "select rows of the design instead, with `D[i, ]`.",
+            call. = FALSE
+        )
+    }
+    if (missing(j)) {
+        return(x)
+    }
+    if (!is.numeric(j) && !is.logical(j)) {
         stop("Select the columns of a remote column by number or with a logical vector.", call. = FALSE)
+    }
     idx <- seq_len(xtx_ncols(x))[j]
-    if (!length(idx) || anyNA(idx)) stop("Column index out of range.", call. = FALSE)
+    if (!length(idx) || anyNA(idx)) {
+        stop("Column index out of range.", call. = FALSE)
+    }
     xtx_column_pick(x, idx)
 }
 
@@ -346,13 +412,20 @@ format.xtx_column <- function(x, ...) {
     open <- tryCatch(DBI::dbIsValid(con), error = function(e) FALSE)
     ## (the cached row count only: printing reads no row and runs no query)
     n <- xtx_nrows(fr)
-    top <- sprintf("<design_column: %s x %d, on <%s>%s>", if (is.null(n)) "?" else xtx_fmt_count(n),
-                   length(sql), class(con)[1L], if (open) "" else " (closed)")
+    top <- sprintf(
+        "<design_column: %s x %d, on <%s>%s>",
+        if (is.null(n)) "?" else xtx_fmt_count(n),
+        length(sql),
+        class(con)[1L],
+        if (open) "" else " (closed)"
+    )
     shown <- utils::head(sql, 3L)
     lab <- unclass(x)$label
     pre <- if (is.null(lab)) "" else paste0(utils::head(lab, 3L), ": ")
     body <- paste0("  ", pre, ifelse(nchar(shown) > 70L, paste0(substr(shown, 1L, 67L), "..."), shown))
-    if (length(sql) > 3L) body <- c(body, sprintf("  ... (%d more)", length(sql) - 3L))
+    if (length(sql) > 3L) {
+        body <- c(body, sprintf("  ... (%d more)", length(sql) - 3L))
+    }
     c(top, body)
 }
 

@@ -4,27 +4,35 @@
 ## wherever one design is on both sides or two designs differ; the
 ## symmetric kernel for a combination of two designs; identical rows grouped
 ## or not; remote designs, statement for statement; and what is refused.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
-op_matprod <- options(matprod = "internal")  # (0 * Inf gives NaN in the references)
+op_matprod <- options(matprod = "internal") # (0 * Inf gives NaN in the references)
 near <- function(a, b, tol = 1e-10) expect_equal(unname(a), unname(b), tolerance = tol)
 blocks <- function(A, B, g, wt, lv = sort(unique(g))) {
     out <- array(0, c(ncol(A), ncol(B), length(lv)))
     for (k in seq_along(lv)) {
         r <- g == lv[k]
-        out[, , k] <- crossprod(A[r, , drop = FALSE], wt[r] * B[r, , drop = FALSE])
+        out[,, k] <- crossprod(A[r, , drop = FALSE], wt[r] * B[r, , drop = FALSE])
     }
     out
 }
 
 set.seed(7)
 n <- 300
-d <- data.frame(y = rnorm(n), x = round(rnorm(n), 1), z = runif(n, 0.5, 2),
-                f = factor(sample(letters[1:5], n, TRUE)), h = factor(sample(c("p", "q", "r"), n, TRUE)),
-                g = sample(c("u", "v", "w"), n, TRUE), id = seq_len(n))
-d$w <- runif(n, -1, 2)  # (signed)
+d <- data.frame(
+    y = rnorm(n),
+    x = round(rnorm(n), 1),
+    z = runif(n, 0.5, 2),
+    f = factor(sample(letters[1:5], n, TRUE)),
+    h = factor(sample(c("p", "q", "r"), n, TRUE)),
+    g = sample(c("u", "v", "w"), n, TRUE),
+    id = seq_len(n)
+)
+d$w <- runif(n, -1, 2) # (signed)
 d$s <- round(rnorm(n), 2)
 fo <- y ~ x * f + log(z) + h
 D <- design_matrix(fo, d)
@@ -34,9 +42,9 @@ Zm <- as.matrix(Z)
 p <- ncol(X)
 w <- d$w
 s <- d$s
-I <- c(3, 1, 3, p)  # request order, a repeat
+I <- c(3, 1, 3, p) # request order, a repeat
 J <- c(2, p, 5)
-Dd <- design_matrix(unname(X) + 0)  # (backed by a dense matrix)
+Dd <- design_matrix(unname(X) + 0) # (backed by a dense matrix)
 gr <- design_groups(D, d["g"])
 D50 <- D[1:50, ]
 
@@ -57,7 +65,8 @@ cases <- list(
     list(crossprod(D, Z[, c(2, 1)], weights = w), crossprod(D, w * Z[, c(2, 1)]), crossprod(X, w * Zm[, c(2, 1)])),
     list(crossprod(D50, weights = w[1:50]), crossprod(D50, w[1:50] * D50), crossprod(X[1:50, ], w[1:50] * X[1:50, ])),
     list(crossprod(Dd, weights = w), crossprod(Dd, w * Dd), crossprod(X, w * X)),
-    list(crossprod(Dd[, I], Dd[, J], weights = w), crossprod(Dd[, I], w * Dd[, J]), crossprod(X[, I], w * X[, J])))
+    list(crossprod(Dd[, I], Dd[, J], weights = w), crossprod(Dd[, I], w * Dd[, J]), crossprod(X[, I], w * X[, J]))
+)
 for (k in seq_along(cases)) {
     expect_identical(cases[[k]][[1L]], cases[[k]][[2L]], info = paste("case", k))
     near(cases[[k]][[1L]], cases[[k]][[3L]])
@@ -90,8 +99,10 @@ Gw <- crossprod(D, weights = w, by = gr)
 expect_identical(Gw, crossprod(D, w * D, by = gr))
 near(Gw, blocks(X, X, d$g, w))
 near(apply(Gw, 1:2, sum), crossprod(X, w * X))
-expect_identical(crossprod(D[, I], Z, weights = w, by = d$g, groups = c(3, 1)),
-                 crossprod(D[, I], w * Z, by = d$g, groups = c(3, 1)))
+expect_identical(
+    crossprod(D[, I], Z, weights = w, by = d$g, groups = c(3, 1)),
+    crossprod(D[, I], w * Z, by = d$g, groups = c(3, 1))
+)
 near(crossprod(D[, I], Z, weights = w, by = d$g, groups = c(3, 1)), blocks(X[, I], Zm, d$g, w, c("w", "u")))
 expect_identical(crossprod(D, weights = w, by = s * gr), crossprod(D, (s * w) * D, by = gr))
 expect_error(crossprod(D, weights = w, by = gr, max_size = 100), "max_size")
@@ -138,28 +149,48 @@ near(crossprod(Jc, Z, weights = w), crossprod(Xc, w * Zm))
 
 local({
     set.seed(9)
-    dr <- d[sample(25, 500, TRUE), ]  # 25 patterns
-    wr <- runif(500, -1, 2)          # distinct within a pattern
+    dr <- d[sample(25, 500, TRUE), ] # 25 patterns
+    wr <- runif(500, -1, 2) # distinct within a pattern
     gk <- sample(2, 500, TRUE)
     Xr <- as.matrix(design_matrix(D, dr))
     Xj <- as.matrix(design_matrix(D, transform(dr, x = x + 1))) - 0.5 * Xr
-    for (structured in c(TRUE, FALSE)) for (mode in list(TRUE, FALSE, "auto")) {
-        op <- options(xtx.dedup = mode, xtx.structured = structured)
-        Dn <- design_matrix(D, dr)   # (new objects: the groups are cached)
-        Jn <- design_matrix(D, transform(dr, x = x + 1)) - 0.5 * Dn
-        info <- sprintf("dedup %s, structured %s", format(mode), structured)
-        expect_equal(unname(crossprod(Dn, weights = wr)), unname(crossprod(Xr, wr * Xr)), tolerance = 1e-10, info = info)
-        expect_identical(crossprod(Dn, weights = wr), crossprod(Dn, wr * Dn), info = info)
-        expect_equal(unname(crossprod(Jn, weights = wr)), unname(crossprod(Xj, wr * Xj)), tolerance = 1e-10, info = info)
-        expect_equal(unname(crossprod(Dn[, I], Dn[, J], weights = wr, by = gk)), blocks(Xr[, I], Xr[, J], gk, wr),
-                     tolerance = 1e-10, info = info)
-        expect_equal(unname(crossprod(Jn, weights = wr, by = gk)), blocks(Xj, Xj, gk, wr), tolerance = 1e-10,
-                     info = info)
-        if (isTRUE(mode)) {
-            expect_true(length(Jn$cache$groups$first) <= 25L, info = info)
-            if (!structured) expect_true(length(Dn$cache$groups$first) <= 25L, info = info)
+    for (structured in c(TRUE, FALSE)) {
+        for (mode in list(TRUE, FALSE, "auto")) {
+            op <- options(xtx.dedup = mode, xtx.structured = structured)
+            Dn <- design_matrix(D, dr) # (new objects: the groups are cached)
+            Jn <- design_matrix(D, transform(dr, x = x + 1)) - 0.5 * Dn
+            info <- sprintf("dedup %s, structured %s", format(mode), structured)
+            expect_equal(
+                unname(crossprod(Dn, weights = wr)),
+                unname(crossprod(Xr, wr * Xr)),
+                tolerance = 1e-10,
+                info = info
+            )
+            expect_identical(crossprod(Dn, weights = wr), crossprod(Dn, wr * Dn), info = info)
+            expect_equal(
+                unname(crossprod(Jn, weights = wr)),
+                unname(crossprod(Xj, wr * Xj)),
+                tolerance = 1e-10,
+                info = info
+            )
+            expect_equal(
+                unname(crossprod(Dn[, I], Dn[, J], weights = wr, by = gk)),
+                blocks(Xr[, I], Xr[, J], gk, wr),
+                tolerance = 1e-10,
+                info = info
+            )
+            expect_equal(
+                unname(crossprod(Jn, weights = wr, by = gk)),
+                blocks(Xj, Xj, gk, wr),
+                tolerance = 1e-10,
+                info = info
+            )
+            if (isTRUE(mode)) {
+                expect_true(length(Jn$cache$groups$first) <= 25L, info = info)
+                if (!structured) expect_true(length(Dn$cache$groups$first) <= 25L, info = info)
+            }
+            options(op)
         }
-        options(op)
     }
 })
 
@@ -167,9 +198,9 @@ local({
 ## D. The weights: one value per row, of any value
 ## ---------------------------------------------------------------------------
 
-expect_identical(crossprod(D, weights = d$x > 0), crossprod(D, as.numeric(d$x > 0) * D))  # logical
-expect_identical(crossprod(D, weights = d$id), crossprod(D, d$id * D))                    # integer
-expect_identical(crossprod(D, weights = matrix(w, ncol = 1L)), crossprod(D, w * D))       # one column
+expect_identical(crossprod(D, weights = d$x > 0), crossprod(D, as.numeric(d$x > 0) * D)) # logical
+expect_identical(crossprod(D, weights = d$id), crossprod(D, d$id * D)) # integer
+expect_identical(crossprod(D, weights = matrix(w, ncol = 1L)), crossprod(D, w * D)) # one column
 near(crossprod(D, weights = numeric(n)), matrix(0, p, p))
 ## missing and infinite weights: where the dense product has them
 wn <- w
@@ -191,7 +222,7 @@ expect_error(crossprod(D, weights = d["w"]), "must be a numeric vector")
 expect_error(crossprod(D, weights = "w"), "In memory, `weights` is a numeric vector")
 expect_error(crossprod(D, weights = w, by = gr[["codes"]][-1]), "one value per row")
 expect_error(crossprod(D, weights = w[-1], by = gr), "one value per row of `x`: 300, not 299")
-expect_error(crossprod(D, design_matrix(~ x, d[1:10, ]), weights = w), "same number of rows")
+expect_error(crossprod(D, design_matrix(~x, d[1:10, ]), weights = w), "same number of rows")
 
 ## ---------------------------------------------------------------------------
 ## E. The arguments are read from the call: by name, in any order, also
@@ -222,7 +253,7 @@ expect_error(crossprod(D, d$y, weights = w), "goes with the Gram matrix of desig
 expect_error(crossprod(D, cbind(d$y, 1), weights = w), "goes with the Gram matrix of designs")
 expect_error(crossprod(D[, I], d$y, weights = w), "goes with the Gram matrix of designs")
 expect_error(crossprod(gr, D, weights = w), "a grouping carries its own weights")
-near(crossprod(w * D, d$y), crossprod(X, w * d$y))  # (the spelling the message gives)
+near(crossprod(w * D, d$y), crossprod(X, w * d$y)) # (the spelling the message gives)
 ## a sparse matrix first: an extra argument was once ignored
 local({
     W <- Matrix::sparseMatrix(i = seq_len(n), j = match(d$g, c("u", "v", "w")), x = 1, dims = c(n, 3L))
@@ -292,7 +323,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     expect_error(crossprod(R, D, weights = "w"), "two designs in memory, or one remote design")
     expect_error(crossprod(R, "y", weights = "w"), "goes with the Gram matrix of designs")
     expect_error(crossprod(R, "y", "w"), "at most two unnamed arguments")
-    near(crossprod("w" * R, "y"), crossprod(X, w * d$y), 1e-8)  # (the spelling the message gives)
+    near(crossprod("w" * R, "y"), crossprod(X, w * d$y), 1e-8) # (the spelling the message gives)
     ## a missing weight: missing products, as a missing scale
     DBI::dbExecute(con, "UPDATE d SET w = NULL WHERE id = 1")
     expect_true(all(is.na(crossprod(R, weights = "w"))))

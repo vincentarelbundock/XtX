@@ -4,7 +4,9 @@
 ## errors, and a one-way fixed-effect slope (within transformation through
 ## design_statistic()/group_lookup()) that reproduces lm() with factor dummies on
 ## both backends. Only exported functions.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -12,12 +14,17 @@ same <- function(a, b, tol = 1e-8) isTRUE(all.equal(as.vector(a), as.vector(b), 
 
 set.seed(59)
 n <- 400
-d <- data.frame(id = seq_len(n), y = rnorm(n), x = rnorm(n), w = runif(n, 0.5, 2),
-                ## mixed case: the levels are sorted in the C locale ("C" first)
-                firm = sample(c("b", "a", "C", "d", "e"), n, TRUE),
-                year = sample(2001:2004, n, TRUE),
-                flag = sample(c(TRUE, FALSE), n, TRUE),
-                stringsAsFactors = FALSE)
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    w = runif(n, 0.5, 2),
+    ## mixed case: the levels are sorted in the C locale ("C" first)
+    firm = sample(c("b", "a", "C", "d", "e"), n, TRUE),
+    year = sample(2001:2004, n, TRUE),
+    flag = sample(c(TRUE, FALSE), n, TRUE),
+    stringsAsFactors = FALSE
+)
 d$region <- ifelse(d$firm %in% c("a", "b"), "north", "south")
 ## a column and a weight with missing values (not in the formula: no row
 ## of the design is dropped)
@@ -77,7 +84,7 @@ expect_true(same(design_statistic(d$flag, "sum", by = g), rowsum(as.double(d$fla
 sn <- design_statistic(d$yn, "sum", by = g)
 bad_g <- unique(g$codes[c(1, 7)])
 expect_true(all(is.na(sn[bad_g, 1])))
-expect_true(all(!is.na(sn[-bad_g, 1])))
+expect_true(!anyNA(sn[-bad_g, 1]))
 
 ## Plain dense designs use the fixed-order grouped-sum kernel, independently
 ## of the requested thread count.  These values distinguish row chunking in
@@ -88,11 +95,15 @@ dense_group_results <- local({
     n_dense <- 1000000L
     codes <- rep.int(1L, n_dense)
     at <- c(1L, 500001L, 500002L)
-    vapply(list(c(1e16, -1e16, 1), c(-1e308, 1e308, 1e308)), function(values) {
-        X <- matrix(0, n_dense, 1L)
-        X[at, 1L] <- values
-        design_statistic(as_design(X), "sum", by = codes)[1L, 1L]
-    }, numeric(1))
+    vapply(
+        list(c(1e16, -1e16, 1), c(-1e308, 1e308, 1e308)),
+        function(values) {
+            X <- matrix(0, n_dense, 1L)
+            X[at, 1L] <- values
+            design_statistic(as_design(X), "sum", by = codes)[1L, 1L]
+        },
+        numeric(1)
+    )
 })
 expect_identical(dense_group_results, c(1, 1e308))
 
@@ -211,8 +222,9 @@ expect_equal(within_slope(M, g), ref1, tolerance = 1e-10)
 expect_equal(within_slope(M, gmy), ref2, tolerance = 1e-10)
 expect_equal(within_slope(M, g, d$w), refw, tolerance = 1e-10)
 
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 
 expect_error(design_groups(M, DBI::SQL("firm")), "only of a remote design")
 
@@ -247,8 +259,10 @@ expect_true(same(design_statistic(design_column(R, "y"), "sum", by = gr), design
 expect_true(same(design_statistic(DBI::SQL("y * 2"), "sum", by = gr), 2 * design_statistic(d$y, "sum", by = g)))
 expect_identical(design_statistic(1, "sum", by = gr), design_statistic(1, "sum", by = g))
 expect_true(same(design_statistic(c("y", "x"), "sum", by = gr), design_statistic(cbind(d$y, d$x), "sum", by = g)))
-expect_true(same(design_statistic(list(design_column(R, "y"), design_column(R, "x")), "sum", by = gr),
-                 design_statistic(cbind(d$y, d$x), "sum", by = g)))
+expect_true(same(
+    design_statistic(list(design_column(R, "y"), design_column(R, "x")), "sum", by = gr),
+    design_statistic(cbind(d$y, d$x), "sum", by = g)
+))
 expect_identical(dim(design_statistic(c("y", "x"), "sum", by = gr)), c(5L, 2L))
 expect_identical(dimnames(design_statistic("y", "sum", by = gr)), list(as.character(gr$levels[[1L]]), "y"))
 expect_true(same(design_statistic("yn", "sum", by = gr), design_statistic(d$yn, "sum", by = g)))
@@ -262,14 +276,20 @@ expect_equal(design_statistic(R, "mean", by = gr), design_statistic(M, "mean", b
 ## (by a column, the groups of rowsum(): sorted in the locale, as a vector)
 expect_equal(design_statistic(R, "sum", by = "firm"), design_statistic(M, "sum", by = d$firm), tolerance = 1e-10)
 expect_equal(design_statistic(R, "mean", by = "firm"), design_statistic(M, "mean", by = d$firm), tolerance = 1e-10)
-expect_equal(design_statistic("y", "sum", by = list(gr, gr))[[2L]], design_statistic("y", "sum", by = gr), tolerance = 1e-10)
+expect_equal(
+    design_statistic("y", "sum", by = list(gr, gr))[[2L]],
+    design_statistic("y", "sum", by = gr),
+    tolerance = 1e-10
+)
 expect_error(design_statistic(M, "sum", by = gr), "same backend")
 expect_error(design_statistic(R, "sum", by = 1:3), "column name")
 ## a product of the design (pending), and a column computed first
 b <- c(0.5, -1)
 expect_true(same(design_statistic(R %*% b, "sum", by = gr), design_statistic(drop(M %*% b), "sum", by = g)))
-expect_true(same(design_statistic(col_compute(design_column(R, "y") - R %*% b), "sum", by = gr),
-                 design_statistic(d$y - drop(M %*% b), "sum", by = g)))
+expect_true(same(
+    design_statistic(col_compute(design_column(R, "y") - R %*% b), "sum", by = gr),
+    design_statistic(d$y - drop(M %*% b), "sum", by = g)
+))
 
 ## group_lookup
 lk <- group_lookup(vals, gr)
@@ -328,7 +348,10 @@ expect_true(same(design_statistic(p, "sum", by = gr), design_statistic(drop(M %*
 expect_true(same(as.matrix(group_crosstab(gr, gr2)), as.matrix(ct)))
 mix <- group_lookup(vals, gr) + group_lookup(c(1, 2, 3, 4), gr2) * design_column(R, "x")
 expect_true(same(by_id(mix), vals[g$codes] + c(1, 2, 3, 4)[g2$codes] * d$x))
-expect_true(same(design_statistic(mix, "sum", by = grm), design_statistic(vals[g$codes] + c(1, 2, 3, 4)[g2$codes] * d$x, "sum", by = gm)))
+expect_true(same(
+    design_statistic(mix, "sum", by = grm),
+    design_statistic(vals[g$codes] + c(1, 2, 3, 4)[g2$codes] * d$x, "sum", by = gm)
+))
 
 ## the within slope on DuckDB
 expect_equal(within_slope(R, gr), ref1, tolerance = 1e-8)

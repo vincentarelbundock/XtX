@@ -52,33 +52,46 @@
 bilinear_diagonal <- function(x, V, y) {
     rx <- xtx_is_remote(x)
     ry <- xtx_is_remote(y)
-    for (a in list(x, y))
-        if (!inherits(xtx_unsub(a), c("xtx_matrix", "xtx_remote")))
+    for (a in list(x, y)) {
+        if (!inherits(xtx_unsub(a), c("xtx_matrix", "xtx_remote"))) {
             checkmate::assert_matrix(a, mode = "numeric", .var.name = if (identical(a, x)) "x" else "y")
+        }
+    }
     checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(y), any.missing = FALSE)
     checkmate::assert_true(all(is.finite(V)))
     storage.mode(V) <- "double"
-    if (rx || ry) return(xtx_remote_bilinear(x, V, y))
-    if (nrow(x) != nrow(y))
+    if (rx || ry) {
+        return(xtx_remote_bilinear(x, V, y))
+    }
+    if (nrow(x) != nrow(y)) {
         stop(sprintf("`x` and `y` must have the same rows: they have %d and %d.", nrow(x), nrow(y)), call. = FALSE)
+    }
     xtx_bilinear(x, V, y)
 }
 
 ## In memory (x and y checked).
 xtx_bilinear <- function(x, V, y) {
-    if (identical(x, y)) return(quadratic_diagonal(x, V))
+    if (identical(x, y)) {
+        return(quadratic_diagonal(x, V))
+    }
     sx <- xtx_is_sub(x)
     sy <- xtx_is_sub(y)
-    if (sx || sy) return(xtx_sub_bilinear(x, V, y))
+    if (sx || sy) {
+        return(xtx_sub_bilinear(x, V, y))
+    }
     ## (X V, then its product with the entries of Y: the order, and so the
     ## NaN of 0 * Inf, of rowSums((X %*% V) * Y))
-    if (is.matrix(y)) return(unname(rowSums((if (is.matrix(x)) x %*% V else xtx_p_mult(x, V)) * y)))
-    if (is.matrix(x)) return(unname(rowSums((x %*% V) * as.matrix(y))))
+    if (is.matrix(y)) {
+        return(unname(rowSums((if (is.matrix(x)) x %*% V else xtx_p_mult(x, V)) * y)))
+    }
+    if (is.matrix(x)) {
+        return(unname(rowSums((x %*% V) * as.matrix(y))))
+    }
     A <- as_jac(x)
     B <- as_jac(y)
-    if (jac_kernel_ok(A) && jac_kernel_ok(B))
-        return(do.call(.Call, c(list(C_xtx_jac_bilinear), jac_args(A), jac_args(B),
-                                list(V, NULL, design_threads()))))
+    if (jac_kernel_ok(A) && jac_kernel_ok(B)) {
+        return(do.call(.Call, c(list(C_xtx_jac_bilinear), jac_args(A), jac_args(B), list(V, NULL, design_threads()))))
+    }
     ## (a design the kernels decline is dense)
     unname(rowSums((if (jac_kernel_ok(A)) xtx_p_mult(x, V) else as.matrix(x) %*% V) * as.matrix(y)))
 }
@@ -87,7 +100,9 @@ xtx_bilinear <- function(x, V, y) {
 ## columns of a subset as those of its parent: zero for the other columns,
 ## summed over a repeated column.
 xtx_sub_pad_side <- function(x, V, cols = FALSE) {
-    if (cols) return(t(xtx_sub_pad_side(x, t(V))))
+    if (cols) {
+        return(t(xtx_sub_pad_side(x, t(V))))
+    }
     unname(xtx_sub_pad(x, V))
 }
 
@@ -104,8 +119,12 @@ xtx_sub_bilinear <- function(x, V, y) {
         rows <- seq_len(n)
     } else {
         Vp <- V
-        if (sx) Vp <- xtx_sub_pad_side(x, Vp)
-        if (sy) Vp <- xtx_sub_pad_side(y, Vp, cols = TRUE)
+        if (sx) {
+            Vp <- xtx_sub_pad_side(x, Vp)
+        }
+        if (sy) {
+            Vp <- xtx_sub_pad_side(y, Vp, cols = TRUE)
+        }
         q <- xtx_bilinear(xtx_unsub(x), Vp, xtx_unsub(y))
         rows <- sort(unique(c(if (sx) xtx_sub_bad(x, quad = TRUE), if (sy) xtx_sub_bad(y, quad = TRUE))))
     }
@@ -123,7 +142,9 @@ xtx_sub_bilinear <- function(x, V, y) {
 ## X U S and one Y W, as lazy columns.
 xtx_remote_bilinear <- function(x, V, y) {
     msg <- "`bilinear_diagonal()` of remote designs needs `x` and `y` from the same remote design (possibly with scaled rows or a subset of its columns)."
-    if (!(xtx_is_remote(x) && xtx_is_remote(y))) stop(msg, call. = FALSE)
+    if (!(xtx_is_remote(x) && xtx_is_remote(y))) {
+        stop(msg, call. = FALSE)
+    }
     if (xtx_is_sub(x)) {
         V <- xtx_sub_pad_side(x, V)
         x <- xtx_sub_of(x)
@@ -132,12 +153,18 @@ xtx_remote_bilinear <- function(x, V, y) {
         V <- xtx_sub_pad_side(y, V, cols = TRUE)
         y <- xtx_sub_of(y)
     }
-    if (!xtx_remote_same(x, y)) stop(msg, call. = FALSE)
+    if (!xtx_remote_same(x, y)) {
+        stop(msg, call. = FALSE)
+    }
     zero <- xtx_column(x, "CAST(0 AS DOUBLE)")
-    if (!length(V)) return(xtx_column_label(zero, ".bilinear"))
+    if (!length(V)) {
+        return(xtx_column_label(zero, ".bilinear"))
+    }
     s <- svd(V)
     keep <- which(s$d > 0)
-    if (!length(keep)) return(xtx_column_label(zero, ".bilinear"))
+    if (!length(keep)) {
+        return(xtx_column_label(zero, ".bilinear"))
+    }
     P <- xtx_p_mult(x, s$u[, keep, drop = FALSE] %*% diag(s$d[keep], length(keep)))
     Q <- xtx_p_mult(y, s$v[, keep, drop = FALSE])
     xtx_column_label(xtx_c_rowsums(P * Q), ".bilinear")
@@ -188,29 +215,36 @@ gram_diagonal <- function(x, weights = NULL) {
         names(out) <- colnames(x)
         return(out)
     }
-    if (inherits(x, "xtx_remote")) return(xtx_remote_gram_diag(x, weights))
-    if (!inherits(x, "xtx_matrix")) checkmate::assert_matrix(x, mode = "numeric")
+    if (inherits(x, "xtx_remote")) {
+        return(xtx_remote_gram_diag(x, weights))
+    }
+    if (!inherits(x, "xtx_matrix")) {
+        checkmate::assert_matrix(x, mode = "numeric")
+    }
     n <- nrow(x)
     if (!is.null(weights)) {
         checkmate::assert_numeric(weights, len = n)
-        if (!is.null(dim(weights)) && length(dim(weights)) != 2L) stop("`weights` must be a vector.", call. = FALSE)
+        if (!is.null(dim(weights)) && length(dim(weights)) != 2L) {
+            stop("`weights` must be a vector.", call. = FALSE)
+        }
         weights <- as.double(weights)
     }
     out <- if (is.matrix(x)) {
-        if (!is.double(x)) storage.mode(x) <- "double"
+        if (!is.double(x)) {
+            storage.mode(x) <- "double"
+        }
         if (is.null(weights)) colSums(x * x) else colSums(x * (weights * x))
     } else {
         J <- as_jac(x)
         st <- xtx_struct_single(J, weights)
         g <- if (!is.null(st)) xtx_struct_gram_diag(st, weights)
-        if (!is.null(g)) {
-            g
-        } else if (jac_kernel_ok(J)) {
-            do.call(.Call, c(list(C_xtx_jac_gram_diag), jac_args(J), list(weights, NULL, design_threads())))
-        } else {
-            X <- as.matrix(J)
-            if (is.null(weights)) colSums(X * X) else colSums(X * (weights * X))
-        }
+        g %||%
+            if (jac_kernel_ok(J)) {
+                do.call(.Call, c(list(C_xtx_jac_gram_diag), jac_args(J), list(weights, NULL, design_threads())))
+            } else {
+                X <- as.matrix(J)
+                if (is.null(weights)) colSums(X * X) else colSums(X * (weights * X))
+            }
     }
     out <- as.vector(out)
     names(out) <- colnames(x)
@@ -231,7 +265,9 @@ xtx_struct_gram_diag <- function(st, w) {
     s <- d$setup
     s$contr1 <- lapply(s$contr1, sq)
     s$contr2 <- lapply(s$contr2, sq)
-    if (!is.null(s$contrast_rows)) s$contrast_rows <- vector("list", length(s$contrast_rows))
+    if (!is.null(s$contrast_rows)) {
+        s$contrast_rows <- vector("list", length(s$contrast_rows))
+    }
     attr(s, "xtx_shared") <- NULL
     v <- d$vars
     for (j in seq_along(v)) {
@@ -245,9 +281,13 @@ xtx_struct_gram_diag <- function(st, w) {
     d2$setup <- s
     d2$vars <- v
     d2$cache <- new.env(parent = emptyenv())
-    if (!xtx_struct_ok(d2)) return(NULL)
+    if (!xtx_struct_ok(d2)) {
+        return(NULL)
+    }
     ww <- if (!is.null(st$scale)) xtx_scale_product(st$scale, st$scale, w) else w
-    if (!is.null(ww)) ww <- matrix(rep_len(as.double(ww), nrow(d)), ncol = 1L)
+    if (!is.null(ww)) {
+        ww <- matrix(rep_len(as.double(ww), nrow(d)), ncol = 1L)
+    }
     out <- xtx_struct_xty(d2, ww)
     if (xtx_all_finite(out)) out else NULL
 }
@@ -277,15 +317,20 @@ xtx_remote_squared <- function(D) {
         t$C <- t$C * t$C
         t
     })
-    if (!is.null(D$sql_comps))
+    if (!is.null(D$sql_comps)) {
         D$sql_comps <- lapply(D$sql_comps, function(cm) {
-            if (!is.null(cm)) cm$cm <- lapply(cm$cm, sq)
+            if (!is.null(cm)) {
+                cm$cm <- lapply(cm$cm, sq)
+            }
             cm
         })
+    }
     ## (a copy of the cache, without the units of the assembly, which are
     ## those of the contrasts)
     cache <- new.env(parent = emptyenv())
-    for (nm in setdiff(ls(D$cache, all.names = TRUE), "units")) assign(nm, get(nm, D$cache), envir = cache)
+    for (nm in setdiff(ls(D$cache, all.names = TRUE), "units")) {
+        assign(nm, get(nm, D$cache), envir = cache)
+    }
     D$cache <- cache
     D
 }

@@ -7,22 +7,42 @@
 ## one that wrote the fixtures. XTX_GOLDEN_BITWISE=1 compares everything bit
 ## for bit.
 
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 
 dir <- system.file("golden", package = "XtX")
-if (!nzchar(dir)) dir <- file.path("..", "golden")
-if (!file.exists(file.path(dir, "results.txt"))) exit_file("golden fixtures not found")
+if (!nzchar(dir)) {
+    dir <- file.path("..", "golden")
+}
+if (!file.exists(file.path(dir, "results.txt"))) {
+    exit_file("golden fixtures not found")
+}
 
-hexnum <- function(x) as.numeric(x)  # as.numeric("0x1.8p+1") reads a hex float
+hexnum <- function(x) as.numeric(x) # as.numeric("0x1.8p+1") reads a hex float
 
-dat <- read.table(file.path(dir, "data.txt"), sep = "\t", header = TRUE,
-                  colClasses = "character", stringsAsFactors = FALSE)
-for (v in c("y", "x", "z", "w")) dat[[v]] <- hexnum(dat[[v]])
-dat$f <- factor(dat$f); dat$g <- factor(dat$g); dat$by <- as.integer(dat$by)
+dat <- read.table(
+    file.path(dir, "data.txt"),
+    sep = "\t",
+    header = TRUE,
+    colClasses = "character",
+    stringsAsFactors = FALSE
+)
+for (v in c("y", "x", "z", "w")) {
+    dat[[v]] <- hexnum(dat[[v]])
+}
+dat$f <- factor(dat$f)
+dat$g <- factor(dat$g)
+dat$by <- as.integer(dat$by)
 
-cs <- read.table(file.path(dir, "cases.txt"), sep = "\t", quote = "",
-                 col.names = c("name", "formula"), stringsAsFactors = FALSE)
+cs <- read.table(
+    file.path(dir, "cases.txt"),
+    sep = "\t",
+    quote = "",
+    col.names = c("name", "formula"),
+    stringsAsFactors = FALSE
+)
 
 lines <- readLines(file.path(dir, "results.txt"))
 heads <- seq(1L, length(lines), by = 2L)
@@ -46,14 +66,25 @@ strict <- Sys.getenv("XTX_GOLDEN_BITWISE") == "1"
 ## (Higham, Accuracy and Stability of Numerical Algorithms, section 3.1),
 ## so they differ by at most 2 gamma_K M.
 golden_bounds <- function(r, y, w) {
-    X <- abs(r$X); n <- nrow(X); p <- ncol(X)
-    G <- crossprod(X); Gw <- crossprod(X, abs(w) * X)
-    c(list(xtx = list(G, n), mo_xtx = list(G, n), w_mo_xtx = list(Gw, n),
-         xty = list(crossprod(X, abs(y)), n), mo_xty = list(crossprod(X, abs(y)), n),
-         w_mo_xty = list(crossprod(X, abs(w) * abs(y)), n),
-         colsums = list(colSums(X), n), xb = list(X %*% abs(r$b), p),
-         quad = list(rowSums((X %*% abs(r$V)) * X), p * p)),
-      if (!x87) golden_moment_bounds(y, w))
+    X <- abs(r$X)
+    n <- nrow(X)
+    p <- ncol(X)
+    G <- crossprod(X)
+    Gw <- crossprod(X, abs(w) * X)
+    c(
+        list(
+            xtx = list(G, n),
+            mo_xtx = list(G, n),
+            w_mo_xtx = list(Gw, n),
+            xty = list(crossprod(X, abs(y)), n),
+            mo_xty = list(crossprod(X, abs(y)), n),
+            w_mo_xty = list(crossprod(X, abs(w) * abs(y)), n),
+            colsums = list(colSums(X), n),
+            xb = list(X %*% abs(r$b), p),
+            quad = list(rowSums((X %*% abs(r$V)) * X), p * p)
+        ),
+        if (!x87) golden_moment_bounds(y, w)
+    )
 }
 ## The core sums the response moments in long double (as sum() does): the
 ## fixtures were written with x87's 64-bit significand, and where long double
@@ -61,32 +92,53 @@ golden_bounds <- function(r, y, w) {
 ## tss are held to the bound of a sum, M from |z| and |z| + |zbar|.
 x87 <- identical(.Machine$longdouble.digits, 64L)
 golden_moment_bounds <- function(y, w) {
-    n <- length(y); ay <- abs(y); aw <- abs(w)
-    yb <- abs(mean(y)); ybw <- abs(weighted.mean(y, w))
-    list(mo_yty = list(sum(ay * ay), n), w_mo_yty = list(sum(aw * ay * ay), n),
-         mo_tss = list(sum((ay + yb)^2), n), w_mo_tss = list(sum(aw * (ay + ybw)^2), n))
+    n <- length(y)
+    ay <- abs(y)
+    aw <- abs(w)
+    yb <- abs(mean(y))
+    ybw <- abs(weighted.mean(y, w))
+    list(
+        mo_yty = list(sum(ay * ay), n),
+        w_mo_yty = list(sum(aw * ay * ay), n),
+        mo_tss = list(sum((ay + yb)^2), n),
+        w_mo_tss = list(sum(aw * (ay + ybw)^2), n)
+    )
 }
-golden_gamma <- function(k) { u <- .Machine$double.eps / 2; k * u / (1 - k * u) }
+golden_gamma <- function(k) {
+    u <- .Machine$double.eps / 2
+    k * u / (1 - k * u)
+}
 
 ## The problems with `got` against `expected` within `bound` (character(0)
 ## if none).
 golden_problems <- function(key, got, expected, bound) {
     tol <- 2 * golden_gamma(bound[[2L]] + 4) * matrix(bound[[1L]], nrow(expected))
     out <- character()
-    if (!identical(is.nan(got), is.nan(expected)) || !identical(is.na(got), is.na(expected)))
+    if (!identical(is.nan(got), is.nan(expected)) || !identical(is.na(got), is.na(expected))) {
         out <- c(out, "NaN/NA entries differ")
+    }
     inf <- is.infinite(got) | is.infinite(expected)
-    if (any(inf & (got != expected | is.na(got != expected))))
+    if (any(inf & (got != expected | is.na(got != expected)))) {
         out <- c(out, "infinite entries differ")
+    }
     fin <- is.finite(got) & is.finite(expected)
     d <- ifelse(fin, abs(got - expected), 0)
-    over <- d > tol  # (a structural zero, M = 0, must be exactly zero)
-    if (any(over))
-        out <- c(out, sprintf("%d of %d entries beyond the bound (max abs diff %.3g, up to %.3g times the bound)",
-                              sum(over), length(over), max(d),
-                              max(d[over] / pmax(tol[over], .Machine$double.xmin))))
-    if (any(fin & abs(expected) > tol & sign(got) != sign(expected)))
+    over <- d > tol # (a structural zero, M = 0, must be exactly zero)
+    if (any(over)) {
+        out <- c(
+            out,
+            sprintf(
+                "%d of %d entries beyond the bound (max abs diff %.3g, up to %.3g times the bound)",
+                sum(over),
+                length(over),
+                max(d),
+                max(d[over] / pmax(tol[over], .Machine$double.xmin))
+            )
+        )
+    }
+    if (any(fin & abs(expected) > tol & sign(got) != sign(expected))) {
         out <- c(out, "entries change sign")
+    }
     if (length(out)) paste(key, out, sep = ": ") else out
 }
 
@@ -96,11 +148,15 @@ expect_golden <- function(key, got, r, bounds, info) {
     if (strict || is.null(bounds[[key]])) {
         ## bit for bit (strict_identical(): -0 is not 0)
         e <- r[[key]]
-        nbad <- if (identical(dim(got), dim(e)))
+        nbad <- if (identical(dim(got), dim(e))) {
             sum(!mapply(identical, got, e, MoreArgs = list(num.eq = FALSE)))
-        else NA
-        return(expect_true(strict_identical(got, e),
-                           info = sprintf("%s: %s: %s of %d entries differ in their bits", info, key, nbad, length(e))))
+        } else {
+            NA
+        }
+        return(expect_true(
+            strict_identical(got, e),
+            info = sprintf("%s: %s: %s of %d entries differ in their bits", info, key, nbad, length(e))
+        ))
     }
     p <- golden_problems(key, got, r[[key]], bounds[[key]])
     expect_true(length(p) == 0L, info = paste(info, paste(p, collapse = "; "), sep = ": "))
@@ -122,8 +178,9 @@ for (k in seq_len(nrow(cs))) {
     expect_golden("gsum", design_statistic(D, "sum", by = dat$by), r, bounds, info)
     for (pre in c("", "w_")) {
         mo <- augmented_gram(D, dat$y, if (pre == "w_") dat$w)
-        for (key in c("xtx", "xty", "yty", "tss"))
+        for (key in c("xtx", "xty", "yty", "tss")) {
             expect_golden(paste0(pre, "mo_", key), mo[[key]], r, bounds, info)
+        }
     }
 }
 options(old)
@@ -149,7 +206,7 @@ for (i in seq_len(nrow(cases))) {
 }
 
 d <- read.csv(file.path(dir, "selected.csv"))
-D <- design_matrix(~ x, d)
+D <- design_matrix(~x, d)
 expect_true(all(abs(qr.coef(qr(D), 3 * d$x - 2) - c(-2, 3)) <= 1e-7))
 J <- D * d$s - D * d$t
 V <- matrix(c(1e16, -1e16, 1, 1), 2L)

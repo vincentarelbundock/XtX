@@ -6,7 +6,9 @@
 # transformations, with and without weights and an intercept, against
 # the dense model matrix, the row kernel (xtx.structured = FALSE) and
 # several threads.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -18,22 +20,28 @@ close <- function(a, b, tol = 1e-10) isTRUE(all.equal(unname(as.matrix(a)), unna
 set.seed(7)
 n <- 3000
 d <- data.frame(
-    y = rnorm(n), x1 = rnorm(n), x2 = rnorm(n, 5), z = runif(n, 1, 2),
+    y = rnorm(n),
+    x1 = rnorm(n),
+    x2 = rnorm(n, 5),
+    z = runif(n, 1, 2),
     k = sample(1:9, n, TRUE),
     f = factor(sample(letters[1:6], n, TRUE)),
-    g = sample(1:37, n, TRUE), h = sample(1:5, n, TRUE))
+    g = sample(1:37, n, TRUE),
+    h = sample(1:5, n, TRUE)
+)
 w <- runif(n, -1, 2)
 Y <- cbind(d$y, d$z)
 G <- max(d$g)
 cnt <- tabulate(d$g, G)
 
 formulas <- list(
-    ~ x1 + x2 + z,                          # numeric only, with an intercept
-    ~ 0 + x1 + x2,                          # without an intercept
-    ~ x1 + k + log(z) + I(x2^2),            # integer variable, transformations
-    ~ x1 + poly(z, 2) + x2,                 # a matrix-valued variable (not in place)
-    ~ x1 * f + x2 + x1:x2,                  # with factors and interactions
-    ~ f + x1)                               # factor first
+    ~ x1 + x2 + z, # numeric only, with an intercept
+    ~ 0 + x1 + x2, # without an intercept
+    ~ x1 + k + log(z) + I(x2^2), # integer variable, transformations
+    ~ x1 + poly(z, 2) + x2, # a matrix-valued variable (not in place)
+    ~ x1 * f + x2 + x1:x2, # with factors and interactions
+    ~ f + x1
+) # factor first
 
 for (fo in formulas) {
     lab <- deparse(fo)
@@ -51,7 +59,10 @@ for (fo in formulas) {
     expect_true(close(D %*% cbind(b, rev(b)), X %*% cbind(b, rev(b))), info = paste(lab, "X B"))
     # grouped sums against the dense matrix
     expect_true(close(design_statistic(D, "sum", by = d$g), rowsum(X, d$g)), info = paste(lab, "grouped sums"))
-    expect_true(close(design_statistic(w * D, "sum", by = d$g), rowsum(w * X, d$g)), info = paste(lab, "weighted grouped sums"))
+    expect_true(
+        close(design_statistic(w * D, "sum", by = d$g), rowsum(w * X, d$g)),
+        info = paste(lab, "weighted grouped sums")
+    )
     expect_true(close(design_statistic(D, "mean", by = d$g), rowsum(X, d$g) / cnt), info = paste(lab, "grouped means"))
     # two groupings in one pass
     two <- design_statistic(w * D, "sum", by = list(design_groups(D, d["g"]), design_groups(D, d["h"])))
@@ -69,7 +80,7 @@ for (fo in formulas) {
 # variable whose values sum exactly (multiples of 1/8), however the rows
 # are grouped
 d$q <- sample(-40:40, n, TRUE) / 8
-D <- design_matrix(~ q, d)
+D <- design_matrix(~q, d)
 expect_identical(unname(as.matrix(design_statistic(D, "sum", by = d$g))[, 2L]), as.vector(rowsum(d$q, d$g)))
 expect_identical(unname(colSums(D)[2L]), sum(d$q))
 
@@ -78,14 +89,25 @@ expect_identical(unname(colSums(D)[2L]), sum(d$q))
 if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
     old_chunk <- XtX:::xtx_min_chunk_rows(64)
     m <- 6500
-    dd <- data.frame(x1 = rnorm(m), x2 = rnorm(m), z = runif(m), g = sample(1:50, m, TRUE),
-                     f = factor(sample(letters[1:4], m, TRUE)))
+    dd <- data.frame(
+        x1 = rnorm(m),
+        x2 = rnorm(m),
+        z = runif(m),
+        g = sample(1:50, m, TRUE),
+        f = factor(sample(letters[1:4], m, TRUE))
+    )
     ww <- runif(m)
     run <- function() {
         D <- design_matrix(~ x1 + x2 + z + f, dd)
-        list(colSums(D), colSums(ww * D), crossprod(D, cbind(dd$x1, dd$z)),
-             D %*% seq_len(ncol(D)), D %*% cbind(1, seq_len(ncol(D))),
-             design_statistic(ww * D, "sum", by = dd$g), design_statistic(D, "mean", by = dd$g))
+        list(
+            colSums(D),
+            colSums(ww * D),
+            crossprod(D, cbind(dd$x1, dd$z)),
+            D %*% seq_len(ncol(D)),
+            D %*% cbind(1, seq_len(ncol(D))),
+            design_statistic(ww * D, "sum", by = dd$g),
+            design_statistic(D, "mean", by = dd$g)
+        )
     }
     design_threads(1)
     r1 <- run()
@@ -96,7 +118,7 @@ if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
         expect_true(strict_identical(ra[[i]], rb[[i]]), info = paste("threads, repeated:", i))
         expect_equal(ra[[i]], r1[[i]], tolerance = 1e-10, info = paste("threads vs 1:", i))
     }
-    expect_true(any(!mapply(strict_identical, ra, r1)), info = "threads: threaded")
+    expect_true(!all(mapply(strict_identical, ra, r1)), info = "threads: threaded")
     XtX:::xtx_min_chunk_rows(old_chunk)
 }
 

@@ -11,7 +11,9 @@
         xtx_carry_groups(x, out, idx$rows)
         x <- out
     }
-    if (missing(j)) return(x)
+    if (missing(j)) {
+        return(x)
+    }
     xtx_sub(x, xtx_col_index(j, colnames(x), ncol(x)))
 }
 
@@ -20,24 +22,37 @@
 xtx_col_index <- function(j, cn, p = length(cn)) {
     if (is.character(j)) {
         k <- match(j, cn)
-        if (anyNA(k)) stop(sprintf("No column %s in the design.", paste0("`", j[is.na(k)], "`", collapse = ", ")),
-                           call. = FALSE)
+        if (anyNA(k)) {
+            stop(sprintf("No column %s in the design.", paste0("`", j[is.na(k)], "`", collapse = ", ")), call. = FALSE)
+        }
         return(k)
     }
     if (is.logical(j)) {
-        if (anyNA(j)) stop("Column indices cannot be missing.", call. = FALSE)
-        if (length(j) > p) stop("Column index out of bounds.", call. = FALSE)
+        if (anyNA(j)) {
+            stop("Column indices cannot be missing.", call. = FALSE)
+        }
+        if (length(j) > p) {
+            stop("Column index out of bounds.", call. = FALSE)
+        }
         return(which(rep_len(j, p)))
     }
-    if (!is.numeric(j) || anyNA(j)) stop("Columns are selected by numbers, logicals or names.", call. = FALSE)
+    if (!is.numeric(j) || anyNA(j)) {
+        stop("Columns are selected by numbers, logicals or names.", call. = FALSE)
+    }
     j <- trunc(j)
     if (any(j < 0)) {
-        if (any(j > 0)) stop("Cannot mix positive and negative column indices.", call. = FALSE)
-        if (any(-j > p)) stop("Column index out of bounds.", call. = FALSE)
+        if (any(j > 0)) {
+            stop("Cannot mix positive and negative column indices.", call. = FALSE)
+        }
+        if (any(-j > p)) {
+            stop("Column index out of bounds.", call. = FALSE)
+        }
         return(setdiff(seq_len(p), -j))
     }
     j <- j[j != 0]
-    if (any(j > p)) stop("Column index out of bounds.", call. = FALSE)
+    if (any(j > p)) {
+        stop("Column index out of bounds.", call. = FALSE)
+    }
     as.integer(j)
 }
 
@@ -47,7 +62,9 @@ xtx_col_index <- function(j, cn, p = length(cn)) {
 ## (FALSE) is not carried over, since the subset may have fewer distinct rows.
 xtx_carry_groups <- function(x, out, rows) {
     g <- if (is.environment(x$cache)) x$cache$groups else NULL
-    if (!is.list(g)) return(invisible(NULL))
+    if (!is.list(g)) {
+        return(invisible(NULL))
+    }
     m <- g$map[rows]
     map <- match(m, unique(m))
     first <- match(seq_len(max(0L, map)), map)
@@ -59,7 +76,9 @@ xtx_carry_groups <- function(x, out, rows) {
 ## repeats (so the selected row names need make.unique()).
 xtx_row_index <- function(i, n) {
     if (is.logical(i)) {
-        if (anyNA(i)) stop("Row indices cannot be missing.", call. = FALSE)
+        if (anyNA(i)) {
+            stop("Row indices cannot be missing.", call. = FALSE)
+        }
         if (length(i) != n) {
             stop(sprintf("A logical row index must have %d values (one per row).", n), call. = FALSE)
         }
@@ -68,19 +87,29 @@ xtx_row_index <- function(i, n) {
     if (!is.numeric(i) || is.object(i)) {
         stop("Rows must be selected with integer or logical indices.", call. = FALSE)
     }
-    if (anyNA(i)) stop("Row indices cannot be missing.", call. = FALSE)
+    if (anyNA(i)) {
+        stop("Row indices cannot be missing.", call. = FALSE)
+    }
     if (is.double(i) && (min(i, 0) <= -2^31 || max(i, 0) >= 2^31)) {
         stop("Row indices must be finite and within the integer range.", call. = FALSE)
     }
     i <- as.integer(i)
-    if (!length(i)) return(list(rows = i, dup = FALSE))
+    if (!length(i)) {
+        return(list(rows = i, dup = FALSE))
+    }
     lo <- min(i)
     if (lo < 0L) {
-        if (any(i > 0L)) stop("Cannot mix positive and negative row indices.", call. = FALSE)
+        if (any(i > 0L)) {
+            stop("Cannot mix positive and negative row indices.", call. = FALSE)
+        }
         return(list(rows = seq_len(n)[i], dup = FALSE))
     }
-    if (lo == 0L) i <- i[i != 0L]
-    if (length(i) && max(i) > n) stop("Row index out of bounds.", call. = FALSE)
+    if (lo == 0L) {
+        i <- i[i != 0L]
+    }
+    if (length(i) && max(i) > n) {
+        stop("Row index out of bounds.", call. = FALSE)
+    }
     list(rows = i, dup = length(i) > n || anyDuplicated(i) > 0L)
 }
 
@@ -106,7 +135,9 @@ xtx_rows <- function(x, rows, dup) {
         X <- x$dense
         att <- attributes(X)
         Y <- X[rows, , drop = FALSE]
-        for (nm in setdiff(names(att), c("dim", "dimnames"))) attr(Y, nm) <- att[[nm]]
+        for (nm in setdiff(names(att), c("dim", "dimnames"))) {
+            attr(Y, nm) <- att[[nm]]
+        }
         out["dense"] <- list(Y)
         return(out)
     }
@@ -126,7 +157,9 @@ xtx_var_rows <- function(v, rows) {
     if (is.matrix(v)) {
         y <- unclass(v)[rows, , drop = FALSE]
         dn <- dimnames(v)
-        if (!is.null(dn[[1L]])) dn[[1L]] <- dn[[1L]][rows]
+        if (!is.null(dn[[1L]])) {
+            dn[[1L]] <- dn[[1L]][rows]
+        }
         att$dim <- dim(y)
         att$dimnames <- dn
     } else {
@@ -140,6 +173,8 @@ xtx_var_rows <- function(v, rows) {
 ## Row names of the selected rows, as `[.data.frame` gives them.
 xtx_row_names <- function(rn, rows, dup) {
     new <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
-    if (dup) new <- make.unique(as.character(new))
+    if (dup) {
+        new <- make.unique(as.character(new))
+    }
     new
 }

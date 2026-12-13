@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -18,13 +20,14 @@ d <- data.frame(
     f1 = sample(c("b", "a", "c", "d"), n, TRUE),
     f2 = factor(sample(c("u", "v", "w"), n, TRUE), levels = c("w", "u", "v", "unused")),
     lg = sample(c(TRUE, FALSE), n, TRUE),
-    w = runif(n, 0.5, 2))
+    w = runif(n, 0.5, 2)
+)
 d$y <- d$xd + d$xc + as.integer(factor(d$f1)) + rnorm(n)
-d$xs <- 100 * d$xc + 1e7  # far from zero, not aliased by lm()
-d$xt <- d$xc + 1e7        # so close to aliased that lm() drops it
+d$xs <- 100 * d$xc + 1e7 # far from zero, not aliased by lm()
+d$xt <- d$xc + 1e7 # so close to aliased that lm() drops it
 d$xd7 <- d$xd + 1e7
-d$xb <- 1e7 + 10 * d$xe   # ~1e7 with a small variance
-d$f3 <- d$f1              # aliased with f1
+d$xb <- 1e7 + 10 * d$xe # ~1e7 with a small variance
+d$f3 <- d$f1 # aliased with f1
 d$y[c(3, 50)] <- NA
 d$f1[7] <- NA
 d$xc[9] <- NaN
@@ -153,13 +156,23 @@ expect_null(design_center(design_matrix(y ~ u + f, ds)))
 # when the design has no intercept (no exact shift).
 set.seed(9)
 n2 <- 3000L
-dm <- data.frame(y = rnorm(n2), x = 100 + rnorm(n2), u = rnorm(n2), v = 2 + rnorm(n2, sd = 0.5), q = rnorm(n2, 1e4),
-                 f = gl(3, 1, n2), wt = runif(n2, 0.5, 2))
+dm <- data.frame(
+    y = rnorm(n2),
+    x = 100 + rnorm(n2),
+    u = rnorm(n2),
+    v = 2 + rnorm(n2, sd = 0.5),
+    q = rnorm(n2, 1e4),
+    f = gl(3, 1, n2),
+    wt = runif(n2, 0.5, 2)
+)
 Dm <- design_matrix(y ~ x + u + v + log(v + 10) + f + q:f, dm)
 cnm <- colnames(Dm)
 G <- crossprod(Dm)
 called <- 0L
-mom <- function() { called <<- called + 1L; G }
+mom <- function() {
+    called <<- called + 1L
+    G
+}
 sm <- XtX:::xtx_center_sums(Dm$setup, G, n2)
 expect_identical(sort(names(sm)), sort(c("x", "u", "v", "log(v + 10)")))
 for (nm in c("x", "u", "v")) {
@@ -185,7 +198,10 @@ expect_null(design_center(design_matrix(y ~ u + f, dm), moments = function() cro
 # no intercept: no shift, and the moments are not computed
 called <- 0L
 D0 <- design_matrix(y ~ 0 + x + u, dm)
-expect_null(design_center(D0, moments = function() { called <<- called + 1L; crossprod(D0) }))
+expect_null(design_center(D0, moments = function() {
+    called <<- called + 1L
+    crossprod(D0)
+}))
 expect_identical(called, 0L)
 # the decision from the sums is that of the exact mean and sd() of every
 # row, also for variables near |mean| = sd (within the rounding of the
@@ -221,7 +237,9 @@ G1 <- crossprod(Dk)
 w2 <- rexp(200)
 G2 <- crossprod(Dk, w2 * Dk)
 shared <- attr(Dk$setup, "xtx_shared")
-if (exists("center_closed", envir = shared)) rm("center_closed", envir = shared)
+if (exists("center_closed", envir = shared)) {
+    rm("center_closed", envir = shared)
+}
 c1 <- design_center(Dk, moments = function() G1)
 expect_true(exists("center_closed", envir = shared))
 c2 <- design_center(Dk, moments = function() G2)
@@ -291,7 +309,12 @@ dense_check <- function(X, Y, s = NULL, info, worse = TRUE) {
     qn <- qr(D)
     expect_null(qn$centered, info = paste(info, "option"))
     expect_identical(qn$pivot, q$pivot, info = paste(info, "option pivot"))
-    if (worse) expect_true(verr(chol2inv(qr.R(qn)[i, i, drop = FALSE]), chol2inv(R0)) > 1e-8, info = paste(info, "option (R'R)^-1"))
+    if (worse) {
+        expect_true(
+            verr(chol2inv(qr.R(qn)[i, i, drop = FALSE]), chol2inv(R0)) > 1e-8,
+            info = paste(info, "option (R'R)^-1")
+        )
+    }
 }
 set.seed(11)
 n <- 300
@@ -302,7 +325,7 @@ y <- 1 + x1 - x2 + 2 * x3 + rnorm(n)
 Xd <- cbind(a = 1, x1 = x1, x2 = x2, x3 = x3)
 dense_check(Xd, y, info = "offsets")
 w <- runif(n, 0.1, 5)
-w[sample(n, 100)] <- 0  # zero scales
+w[sample(n, 100)] <- 0 # zero scales
 dense_check(Xd, y, sqrt(w), info = "weighted")
 dense_check(Xd, cbind(y, x1 + rnorm(n), rnorm(n)), info = "responses")
 x1r <- 1e5 + round(rnorm(n) * 1024) / 1024

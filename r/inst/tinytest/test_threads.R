@@ -3,7 +3,9 @@
 # whose sums are added in a fixed order. Results are identical for a given
 # number of threads; with one thread they are those of the single-threaded
 # kernels; with different numbers of threads they agree up to rounding.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -13,10 +15,13 @@ old_opts <- options(xtx.dedup = FALSE)
 set.seed(42)
 n <- 40000
 d <- data.frame(
-    y = rnorm(n), x = rnorm(n), z = runif(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n),
     f1 = factor(sample(sprintf("a%02d", 1:12), n, TRUE)),
     f2 = factor(sample(letters[1:5], n, TRUE)),
-    g = sample(1:40, n, TRUE))
+    g = sample(1:40, n, TRUE)
+)
 w <- runif(n)
 wna <- w
 wna[c(7, 20000, 39999)] <- NA
@@ -84,7 +89,9 @@ args[[5]][c(11, 5001), 2] <- NA
 old_chunk <- XtX:::xtx_min_chunk_rows(64)
 r1 <- do.call(reductions, args)
 r1b <- do.call(reductions, args)
-for (k in names(r1)) expect_true(strict_identical(r1[[k]], r1b[[k]]), info = paste("1 thread, repeated:", k))
+for (k in names(r1)) {
+    expect_true(strict_identical(r1[[k]], r1b[[k]]), info = paste("1 thread, repeated:", k))
+}
 
 # several threads (when OpenMP is available)
 if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
@@ -98,10 +105,13 @@ if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
             expect_equal(ra[[k]], r1[[k]], tolerance = 1e-10, info = paste(nt, "threads vs 1:", k))
         }
         # the threaded path ran: some sums differ in the last digits
-        expect_true(any(!mapply(strict_identical, ra, r1)), info = paste(nt, "threads: threaded"))
-        for (st in c("structured", "row"))
-            expect_true(any(!mapply(strict_identical, ra[grepl(st, names(ra))], r1[grepl(st, names(r1))])),
-                        info = paste(nt, "threads: threaded,", st))
+        expect_true(!all(mapply(strict_identical, ra, r1)), info = paste(nt, "threads: threaded"))
+        for (st in c("structured", "row")) {
+            expect_true(
+                !all(mapply(strict_identical, ra[grepl(st, names(ra))], r1[grepl(st, names(r1))])),
+                info = paste(nt, "threads: threaded,", st)
+            )
+        }
     }
     # small problems run on one thread (the default chunks)
     XtX:::xtx_min_chunk_rows(old_chunk)

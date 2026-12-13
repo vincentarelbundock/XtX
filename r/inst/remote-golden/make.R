@@ -22,16 +22,28 @@ hex <- function(x) sprintf("%a", as.numeric(x))
 specs <- statements <- products <- character()
 for (case in golden_cases) {
     r <- golden_run(case, con)
-    specs <- c(specs, XtX:::xtx_json(list(name = case$name, formula = deparse(case$formula),
-                                          spec = r$spec, request = r$request)))
-    statements <- c(statements, sprintf("@ %s setup %d", case$name, length(r$setup)), r$setup,
-                    sprintf("@ %s scan %d", case$name, length(r$scan)), r$scan)
+    specs <- c(
+        specs,
+        XtX:::xtx_json(list(name = case$name, formula = deparse(case$formula), spec = r$spec, request = r$request))
+    )
+    statements <- c(
+        statements,
+        sprintf("@ %s setup %d", case$name, length(r$setup)),
+        r$setup,
+        sprintf("@ %s scan %d", case$name, length(r$scan)),
+        r$scan
+    )
     for (key in names(r$values)) {
         v <- r$values[[key]]
-        if (is.null(v)) next
+        if (is.null(v)) {
+            next
+        }
         v <- if (is.matrix(v)) v else matrix(v, length(v), 1L)
-        products <- c(products, sprintf("@ %s %s %d %d", case$name, key, nrow(v), ncol(v)),
-                      paste(hex(v), collapse = " "))
+        products <- c(
+            products,
+            sprintf("@ %s %s %d %d", case$name, key, nrow(v), ncol(v)),
+            paste(hex(v), collapse = " ")
+        )
     }
 }
 writeLines(specs, file.path(here, "specs.jsonl"))

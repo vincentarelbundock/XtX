@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -24,7 +26,11 @@ expect_identical(dim(D), dim(M))
 expect_identical(colnames(D), colnames(M))
 expect_identical(as_design(S), S)
 expect_identical(as.matrix(as_design(unname(M))), unname(M))
-expect_equal(design_statistic(w * as_design(unname(M)), "sum", by = g), rowsum(w * unname(M), g), check.attributes = FALSE)
+expect_equal(
+    design_statistic(w * as_design(unname(M)), "sum", by = g),
+    rowsum(w * unname(M), g),
+    check.attributes = FALSE
+)
 expect_error(as_design(M[, c(1, 1)]), "unique")
 expect_error(as_design(matrix("a", 2, 2, dimnames = list(NULL, c("a", "b")))), "numeric")
 Mi <- matrix(1:4, 2, dimnames = list(NULL, c("a", "b")))
@@ -34,8 +40,9 @@ expect_identical(as.matrix(as_design(Mi)), matrix(as.double(1:4), 2, dimnames = 
 # partial block. Row scales must be applied before the dot product.
 Mb <- matrix(rnorm(35001L * 2L), ncol = 2L)
 Bb <- matrix(rnorm(6L), nrow = 2L)
-for (s in list(-2, runif(nrow(Mb))))
+for (s in list(-2, runif(nrow(Mb)))) {
     expect_equal((s * as_design(Mb)) %*% Bb, (s * Mb) %*% Bb)
+}
 Mc <- rbind(c(1 + .Machine$double.eps, 1), c(1, 1))
 bc <- c(1, -1)
 expect_identical((3 * as_design(Mc)) %*% bc, (3 * Mc) %*% bc)
@@ -68,8 +75,10 @@ expect_equal(design_statistic(J, "mean", by = g), rowsum(J, g) / as.vector(table
 expect_identical(colSums(J), base::colSums(J))
 expect_identical(colMeans(J), base::colMeans(J))
 codes <- structure(list(codes = as.integer(g), G = 3L), class = "xtx_codes")
-expect_equal(XtX:::design_group_sums(M, list(codes), w = w)[[1L]]$S,
-             XtX:::design_group_sums(S, list(codes), w = w)[[1L]]$S)
+expect_equal(
+    XtX:::design_group_sums(M, list(codes), w = w)[[1L]]$S,
+    XtX:::design_group_sums(S, list(codes), w = w)[[1L]]$S
+)
 expect_error(quadratic_diagonal(matrix("a", 2, 2), diag(2)), "numeric")
 
 # design_matrix(fallback = TRUE)
@@ -78,10 +87,13 @@ expect_identical(as.matrix(design_matrix(m, newdata = d, fallback = TRUE)), as.m
 # one that cannot (here a fitted class whose design_parts() method fails,
 # while stats can still build its matrix): the dense matrix of
 # predict.lm(), as a design
-registerS3method("design_parts", "xtx_test_broken",
-                 function(model, ...) stop("cannot build"), envir = asNamespace("XtX"))
-obj <- structure(list(terms = terms(m), xlevels = m$xlevels, contrasts = m$contrasts),
-                 class = "xtx_test_broken")
+registerS3method(
+    "design_parts",
+    "xtx_test_broken",
+    function(model, ...) stop("cannot build"),
+    envir = asNamespace("XtX")
+)
+obj <- structure(list(terms = terms(m), xlevels = m$xlevels, contrasts = m$contrasts), class = "xtx_test_broken")
 nd <- d[c(3, 17, 40), ]
 expect_error(design_matrix(obj, newdata = nd), "cannot build")
 fb <- design_matrix(obj, newdata = nd, fallback = TRUE)
@@ -91,8 +103,7 @@ expect_equal(drop(fb %*% coef(m)), unname(predict(m, nd)))
 expect_equal(quadratic_diagonal(fb, V), quadratic_diagonal(S[c(3, 17, 40), ], V))
 # when stats fails too, the original error
 expect_error(design_matrix(obj, newdata = d[, c("y", "f")], fallback = TRUE), "cannot build")
-expect_error(design_matrix(structure(list(), class = "xtx_test_none"), newdata = d, fallback = TRUE),
-             "terms")
+expect_error(design_matrix(structure(list(), class = "xtx_test_none"), newdata = d, fallback = TRUE), "terms")
 expect_error(design_matrix(m, newdata = d, fallback = NA), "fallback")
 
 # grouped sums of dense-backed designs (the sparse indicator kernel) agree
@@ -107,13 +118,17 @@ for (X in list(D, w * D, w * D - (2 * w) * D, w * D - (2 * w) * as_design(2 * M)
     expect_error(design_statistic(X, "sum", by = gg), "missing values")
     expect_equal(design_statistic(X, "sum", by = gg2), rowsum(Md, gg2), check.attributes = FALSE)
     expect_identical(rownames(design_statistic(X, "sum", by = gg2)), c("1", "2", "3"))
-    expect_equal(design_statistic(X, "mean", by = g), rowsum(Md, g) / as.vector(table(g)),
-                 check.attributes = FALSE)
+    expect_equal(design_statistic(X, "mean", by = g), rowsum(Md, g) / as.vector(table(g)), check.attributes = FALSE)
 }
 Di <- as_design(matrix(1:12, 6, dimnames = list(NULL, c("a", "b"))))
-expect_identical(design_statistic(Di, "sum", by = rep(1:2, 3)), rowsum(matrix(as.double(1:12), 6, dimnames = list(NULL, c("a", "b"))), rep(1:2, 3)))
+expect_identical(
+    design_statistic(Di, "sum", by = rep(1:2, 3)),
+    rowsum(matrix(as.double(1:12), 6, dimnames = list(NULL, c("a", "b"))), rep(1:2, 3))
+)
 # non-finite values propagate as in rowsum()
-Mn <- M; Mn[2, 3] <- NA; Mn[5, 1] <- Inf
+Mn <- M
+Mn[2, 3] <- NA
+Mn[5, 1] <- Inf
 expect_equal(design_statistic(as_design(Mn), "sum", by = g), rowsum(Mn, g), check.attributes = FALSE)
 # integer codes 1..G (the shortcut) and codes with gaps or out of order
 for (gi in list(as.integer(g), c(4L, as.integer(g[-1])), c(2L, rep(1L, 39)))) {
@@ -132,15 +147,17 @@ expect_inherits(plan_of(y ~ x1 + y:f1, d), "xtx_plan") # interactions with y are
 
 # 2. The stats fallback does not evaluate the caller's arguments twice
 calls <- 0
-make_data <- function() { calls <<- calls + 1; d }
+make_data <- function() {
+    calls <<- calls + 1
+    d
+}
 X <- as.matrix(design_matrix(stats::lm(y ~ x1 + f1, data = make_data())))
 expect_equal(calls, 1)
 calls <- 0
 D <- design_matrix(stats::lm(y ~ x1, data = make_data()))
 expect_equal(calls, 1)
 # omitted arguments stay omitted; supplied ones are passed on
-registerS3method("model.matrix", "xtx_args_formula",
-                 function(object, ...) names(list(...)), envir = globalenv())
+registerS3method("model.matrix", "xtx_args_formula", function(object, ...) names(list(...)), envir = globalenv())
 fo <- structure(y ~ x1, class = c("xtx_args_formula", "formula"))
 expect_null(as.matrix(design_matrix(fo)))
 expect_identical(as.matrix(design_matrix(fo, data = d)), "data")
@@ -149,31 +166,51 @@ expect_identical(as.matrix(design_matrix(fo, xlev = list())), "xlev")
 # 3. Fast path falling back after evaluating: transformations run once
 counter <- new.env()
 counter$n <- 0
-tick <- function(x) { counter$n <- counter$n + 1; x }
+tick <- function(x) {
+    counter$n <- counter$n + 1
+    x
+}
 p <- plan_of(y ~ tick(x1) + f1, d)
 nd <- d[1:5, ]
 nd$f1 <- factor(as.character(nd$f1), levels = rev(levels(d$f1))) # forces fallback
 counter$n <- 0
 X3 <- as.matrix(design_matrix(p, nd))
 expect_equal(counter$n, 1)
-ref <- stats::model.matrix(p$terms, stats::model.frame(p$terms, nd, xlev = p$xlevels,
-                           na.action = stats::na.pass), contrasts.arg = p$contrasts)
+ref <- stats::model.matrix(
+    p$terms,
+    stats::model.frame(p$terms, nd, xlev = p$xlevels, na.action = stats::na.pass),
+    contrasts.arg = p$contrasts
+)
 expect_true(strict_identical(X3, ref))
 # fallback errors are the reference's errors
 nd2 <- d[1:5, ]
 nd2$f1 <- factor(c("a", "b", "q", "a", "b"))
 expect_true(same_outcome(
     capture(function() as.matrix(design_matrix(p, nd2))),
-    capture(function() stats::model.matrix(p$terms, stats::model.frame(
-        p$terms, nd2, xlev = p$xlevels, na.action = stats::na.pass),
-        contrasts.arg = p$contrasts))))
+    capture(function() {
+        stats::model.matrix(
+            p$terms,
+            stats::model.frame(
+                p$terms,
+                nd2,
+                xlev = p$xlevels,
+                na.action = stats::na.pass
+            ),
+            contrasts.arg = p$contrasts
+        )
+    })
+))
 # a fallback with NA rows dropped by na.omit keeps the reference row names
 nd3 <- transform(d[1:6, ], x1 = replace(x1, 2, NA))
 nd3$f1 <- factor(as.character(nd3$f1), levels = rev(levels(d$f1)))
 expect_true(strict_identical(
     as.matrix(design_matrix(p, nd3, na.action = stats::na.omit)),
-    stats::model.matrix(p$terms, stats::model.frame(p$terms, nd3, xlev = p$xlevels,
-                        na.action = stats::na.omit), contrasts.arg = p$contrasts)))
+    stats::model.matrix(
+        p$terms,
+        stats::model.frame(p$terms, nd3, xlev = p$xlevels, na.action = stats::na.omit),
+        contrasts.arg = p$contrasts
+    )
+))
 
 # 4. The quadratic form sums like rowSums(): no overflow from cancelling terms
 d4 <- data.frame(a = 1, b = 1)
@@ -183,8 +220,7 @@ X4 <- as.matrix(D4)
 expect_identical(quadratic_diagonal(D4, V4), unname(rowSums((X4 %*% V4) * X4)))
 
 # 5. A method returning NULL is returned as is
-registerS3method("model.matrix", "xtx_null_formula",
-                 function(object, ...) NULL, envir = globalenv())
+registerS3method("model.matrix", "xtx_null_formula", function(object, ...) NULL, envir = globalenv())
 fo5 <- structure(y ~ x1, class = c("xtx_null_formula", "formula"))
 expect_null(as.matrix(design_matrix(fo5)))
 expect_null(as.matrix(design_matrix(fo5)))

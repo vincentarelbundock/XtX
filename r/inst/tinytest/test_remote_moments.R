@@ -1,8 +1,11 @@
 ## Compressed remote products: agreement with the uncompressed computation
 ## (the fits on remote data are tested in xtx.fit).
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 source("helpers.R")
 library(XtX)
 
@@ -24,12 +27,13 @@ d <- data.frame(
     lg = sample(c(TRUE, FALSE), n, TRUE),
     w = runif(n, 0.5, 2),
     cl = sample(1:30, n, TRUE),
-    id = seq_len(n))
+    id = seq_len(n)
+)
 d$y <- d$xd + d$xc + as.integer(factor(d$f1)) + rnorm(n)
-d$xs <- 100 * d$xc + 1e7  # far from zero, not aliased by lm()
-d$xt <- d$xc + 1e7        # so close to aliased that lm() drops it
+d$xs <- 100 * d$xc + 1e7 # far from zero, not aliased by lm()
+d$xt <- d$xc + 1e7 # so close to aliased that lm() drops it
 d$xd7 <- d$xd + 1e7
-d$f3 <- d$f1              # aliased with f1
+d$f3 <- d$f1 # aliased with f1
 d$y[c(3, 50)] <- NA
 d$f1[7] <- NA
 d$xc[9] <- NaN
@@ -54,9 +58,14 @@ for (engine in "auto") {
     expect_true(same(crossprod(D, "w" * D), no_compress(crossprod(D, "w" * D))), info = engine)
     expect_true(same(crossprod(D), no_compress(crossprod(D))), info = engine)
     expect_true(same(crossprod(D, "xc"), no_compress(crossprod(D, "xc"))), info = engine)
-    expect_true(same(design_statistic("w" * D, "sum", by = "cl"), no_compress(design_statistic("w" * D, "sum", by = "cl"))),
-                info = engine)
-    expect_true(same(design_statistic(D, "mean", by = "cl"), no_compress(design_statistic(D, "mean", by = "cl"))), info = engine)
+    expect_true(
+        same(design_statistic("w" * D, "sum", by = "cl"), no_compress(design_statistic("w" * D, "sum", by = "cl"))),
+        info = engine
+    )
+    expect_true(
+        same(design_statistic(D, "mean", by = "cl"), no_compress(design_statistic(D, "mean", by = "cl"))),
+        info = engine
+    )
     expect_true(same(colMeans(D), no_compress(colMeans(D))), info = engine)
 }
 ## a response or weights column with missing values: no compression, NA

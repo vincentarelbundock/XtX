@@ -3,16 +3,24 @@
 ## stats::contr.treatment() or contrasts(x, FALSE), and every product is the
 ## same, bit for bit, as with the dense matrices
 ## (options(xtx.implicit_contrasts = FALSE)).
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
 set.seed(1324)
 n <- 150L
-d <- data.frame(y = rnorm(n), x = rnorm(n), w = runif(n, 0.5, 2),
-                f = factor(sample(letters[1:5], n, TRUE)), h = factor(sample(c("u", "v", "w"), n, TRUE)),
-                o = factor(sample(c("lo", "mid", "hi"), n, TRUE), levels = c("lo", "mid", "hi"), ordered = TRUE),
-                g = factor(sample(sprintf("l%02d", 1:30), n, TRUE)), id = sample(1:7, n, TRUE))
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    w = runif(n, 0.5, 2),
+    f = factor(sample(letters[1:5], n, TRUE)),
+    h = factor(sample(c("u", "v", "w"), n, TRUE)),
+    o = factor(sample(c("lo", "mid", "hi"), n, TRUE), levels = c("lo", "mid", "hi"), ordered = TRUE),
+    g = factor(sample(sprintf("l%02d", 1:30), n, TRUE)),
+    id = sample(1:7, n, TRUE)
+)
 
 build <- function(implicit, ...) {
     old <- options(xtx.implicit_contrasts = implicit)
@@ -29,9 +37,9 @@ cases <- list(
     list(y ~ f * h + x),
     list(y ~ 0 + f:x + h),
     list(y ~ f + g + f:g + x),
-    list(y ~ o + f),                                         # contr.poly stays dense
-    list(y ~ f + h, contrasts.arg = list(f = "contr.sum")),  # a dense contrast and a map
-    list(y ~ f + f:h, contrasts.arg = list(f = "contr.sum")),# dense contr1, map contr2 of one variable
+    list(y ~ o + f), # contr.poly stays dense
+    list(y ~ f + h, contrasts.arg = list(f = "contr.sum")), # a dense contrast and a map
+    list(y ~ f + f:h, contrasts.arg = list(f = "contr.sum")), # dense contr1, map contr2 of one variable
     list(y ~ h + f:x, contrasts.arg = list(h = "contr.helmert")),
     list(y ~ f * h, contrasts.arg = list(h = "contr.treatment"))
 )
@@ -49,7 +57,15 @@ for (cs in cases) {
     V <- crossprod(matrix(rnorm(p * p), p))
     Y <- matrix(rnorm(n * 2L), n)
     expect_identical(as.matrix(A), as.matrix(B), info = info)
-    expect_identical(as.matrix(A), {M <- stats::model.matrix(fo, d, contrasts.arg = ca); attr(M, "contrasts") <- attr(as.matrix(B), "contrasts"); M}, info = info)
+    expect_identical(
+        as.matrix(A),
+        {
+            M <- stats::model.matrix(fo, d, contrasts.arg = ca)
+            attr(M, "contrasts") <- attr(as.matrix(B), "contrasts")
+            M
+        },
+        info = info
+    )
     expect_identical(crossprod(A), crossprod(B), info = info)
     expect_identical(crossprod(A, Y), crossprod(B, Y), info = info)
     expect_identical(crossprod(d$w * A), crossprod(d$w * B), info = info)
@@ -97,28 +113,34 @@ expect_identical(as.matrix(RA), as.matrix(RB))
 ## chunks of rows on several threads (32 rows here: fewer than the levels of
 ## k, more than those of f), on new rows with missing codes, and for single
 ## columns.
-dk <- data.frame(y = rnorm(n), x = rnorm(n), f = d$f,
-                 k = factor(sample(sprintf("k%02d", 1:60), n, TRUE), levels = sprintf("k%02d", 1:60)))
+dk <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    f = d$f,
+    k = factor(sample(sprintf("k%02d", 1:60), n, TRUE), levels = sprintf("k%02d", 1:60))
+)
 dm <- dk
 dm$k[c(2L, 17L, 140L)] <- NA
 dm$f[c(5L, 17L)] <- NA
 old_threads <- design_threads()
 old_chunk <- XtX:::xtx_min_chunk_rows(64)
-for (rows in list(seq_len(n), 1:25)) for (th in c(1L, 4L)) {
-    design_threads(th)
-    for (fo in list(y ~ k, y ~ 0 + k + x, y ~ x:k, y ~ f:k, y ~ f * k)) {
-        info <- paste(deparse(fo), length(rows), "rows,", th, "threads")
-        A <- build(TRUE, fo, dk[rows, ])
-        B <- build(FALSE, fo, dk[rows, ])
-        expect_true(has_map(A), info = info)
-        expect_false(has_map(B), info = info)
-        expect_identical(as.matrix(A), as.matrix(B), info = info)
-        MA <- build(TRUE, A, dm[rows, ])
-        MB <- build(FALSE, B, dm[rows, ])
-        expect_true(anyNA(as.matrix(MA)), info = info)
-        expect_identical(as.matrix(MA), as.matrix(MB), info = info)
-        j <- c(1L, 2L, ncol(A))
-        expect_identical(as.matrix(MA[, j]), as.matrix(MB[, j]), info = info)
+for (rows in list(seq_len(n), 1:25)) {
+    for (th in c(1L, 4L)) {
+        design_threads(th)
+        for (fo in list(y ~ k, y ~ 0 + k + x, y ~ x:k, y ~ f:k, y ~ f * k)) {
+            info <- paste(deparse(fo), length(rows), "rows,", th, "threads")
+            A <- build(TRUE, fo, dk[rows, ])
+            B <- build(FALSE, fo, dk[rows, ])
+            expect_true(has_map(A), info = info)
+            expect_false(has_map(B), info = info)
+            expect_identical(as.matrix(A), as.matrix(B), info = info)
+            MA <- build(TRUE, A, dm[rows, ])
+            MB <- build(FALSE, B, dm[rows, ])
+            expect_true(anyNA(as.matrix(MA)), info = info)
+            expect_identical(as.matrix(MA), as.matrix(MB), info = info)
+            j <- c(1L, 2L, ncol(A))
+            expect_identical(as.matrix(MA[, j]), as.matrix(MB[, j]), info = info)
+        }
     }
 }
 XtX:::xtx_min_chunk_rows(old_chunk)
@@ -133,14 +155,21 @@ expect_true(inherits(cm, "xtx_cmap"))
 expect_true(as.numeric(object.size(D$setup)) < 1e6)
 expect_identical(crossprod(D, dl$y), crossprod(build(FALSE, y ~ g, dl), dl$y))
 ## a contrast function that is not stats::contr.treatment is evaluated
-assign("xtx_test_contr", function(n, contrasts = TRUE) stats::contr.treatment(n, contrasts = contrasts),
-       envir = globalenv())
+assign(
+    "xtx_test_contr",
+    function(n, contrasts = TRUE) stats::contr.treatment(n, contrasts = contrasts),
+    envir = globalenv()
+)
 old <- options(contrasts = c("xtx_test_contr", "contr.poly"))
 D <- design_matrix(y ~ f, d)
 options(old)
 rm("xtx_test_contr", envir = globalenv())
 expect_false(inherits(D$setup$contr1[[2L]], "xtx_cmap"))
-expect_identical(as.matrix(D), {M <- stats::model.matrix(y ~ f, d); attr(M, "contrasts") <- list(f = "xtx_test_contr"); M})
+expect_identical(as.matrix(D), {
+    M <- stats::model.matrix(y ~ f, d)
+    attr(M, "contrasts") <- list(f = "xtx_test_contr")
+    M
+})
 
 ## remote designs (DuckDB, one thread: sums in a fixed order)
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {

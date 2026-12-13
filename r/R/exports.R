@@ -8,13 +8,23 @@
 ## patterns); TRUE searches in any case. Either way, a fit on more than
 ## half as many patterns as rows is not worth compressing.
 xtx_fit_groups <- function(x, compress) {
-    if (isFALSE(compress) || nrow(x) < 2L) return(NULL)
+    if (isFALSE(compress) || nrow(x) < 2L) {
+        return(NULL)
+    }
     J <- as_jac(x)
-    if (!jac_kernel_ok(J)) return(NULL)
+    if (!jac_kernel_ok(J)) {
+        return(NULL)
+    }
     g <- if (isTRUE(compress)) xtx_dedup_groups(J, force = TRUE) else xtx_dedup_groups(J, max_ratio = 0.5)
-    if (is.null(g)) return(NULL)
-    if (length(g$first) == nrow(x)) return(NULL)
-    if (!isTRUE(compress) && length(g$first) > 0.5 * nrow(x)) return(NULL)
+    if (is.null(g)) {
+        return(NULL)
+    }
+    if (length(g$first) == nrow(x)) {
+        return(NULL)
+    }
+    if (!isTRUE(compress) && length(g$first) > 0.5 * nrow(x)) {
+        return(NULL)
+    }
     g
 }
 
@@ -139,10 +149,10 @@ xtx_fit_suffstats <- function(z, w, map, G) {
 #'     DBI::dbDisconnect(con)
 #' }
 #' @noRd
-design_patterns <- function(x, z, w = NULL, keys = NULL, compress = "auto", fit = c("lm", "glm"),
-                            check = TRUE) {
-    if (!(isTRUE(compress) || isFALSE(compress) || identical(compress, "auto")))
+design_patterns <- function(x, z, w = NULL, keys = NULL, compress = "auto", fit = c("lm", "glm"), check = TRUE) {
+    if (!(isTRUE(compress) || isFALSE(compress) || identical(compress, "auto"))) {
         stop("`compress` must be \"auto\", TRUE or FALSE.", call. = FALSE)
+    }
     fit <- match.arg(fit)
     checkmate::assert_flag(check)
     out <- if (!check) {
@@ -155,43 +165,63 @@ design_patterns <- function(x, z, w = NULL, keys = NULL, compress = "auto", fit 
     } else {
         stop("`x` must be a design: a `design_matrix` or a remote design.", call. = FALSE)
     }
-    if (is.null(out)) return(NULL)
+    if (is.null(out)) {
+        return(NULL)
+    }
     ## the stable public list
     np <- nrow(out$x)
-    list(x = out$x, z = as.double(out$z), w = if (is.null(out$w)) rep(1, np) else as.double(out$w),
-         within = as.double(out$within), rows = as.double(out$rows), keys = out$keys)
+    list(
+        x = out$x,
+        z = as.double(out$z),
+        w = if (is.null(out$w)) rep(1, np) else as.double(out$w),
+        within = as.double(out$within),
+        rows = as.double(out$rows),
+        keys = out$keys
+    )
 }
 
 xtx_patterns_memory <- function(x, z, w, keys, compress, fit = "lm") {
-    if (xtx_is_comb(x)) stop("`x` must not be a scaled design.", call. = FALSE)
+    if (xtx_is_comb(x)) {
+        stop("`x` must not be a scaled design.", call. = FALSE)
+    }
     n <- nrow(x)
     vec <- function(v, what) {
         ## (a one-column matrix, such as D %*% b, is a vector)
-        if (is.matrix(v) && ncol(v) == 1L) v <- v[, 1L]
-        if (!(is.numeric(v) || is.logical(v)) || !is.null(dim(v)) || length(v) != n)
+        if (is.matrix(v) && ncol(v) == 1L) {
+            v <- v[, 1L]
+        }
+        if (!(is.numeric(v) || is.logical(v)) || !is.null(dim(v)) || length(v) != n) {
             stop(sprintf("`%s` must be a numeric vector with one value per row of `x`.", what), call. = FALSE)
+        }
         as.double(v)
     }
     z <- vec(z, "z")
-    if (!all(is.finite(z))) stop("`z` has missing or infinite values.", call. = FALSE)
+    if (!all(is.finite(z))) {
+        stop("`z` has missing or infinite values.", call. = FALSE)
+    }
     if (!is.null(w)) {
         w <- vec(w, "w")
         if (!all(is.finite(w)) || any(w < 0)) stop("`w` must be finite and non-negative.", call. = FALSE)
     }
     knames <- NULL
     if (!is.null(keys)) {
-        if (is.data.frame(keys)) keys <- as.matrix(keys)
+        if (is.data.frame(keys)) {
+            keys <- as.matrix(keys)
+        }
         if (!is.matrix(keys)) {
             keys <- matrix(keys, ncol = 1L)
             colnames(keys) <- "keys"
         }
-        if (!(is.numeric(keys) || is.logical(keys)) || nrow(keys) != n)
+        if (!(is.numeric(keys) || is.logical(keys)) || nrow(keys) != n) {
             stop("`keys` must be numeric, with one row per row of `x`.", call. = FALSE)
+        }
         knames <- colnames(keys) %||% paste0("keys", seq_len(ncol(keys)))
         storage.mode(keys) <- "double"
     }
     out <- xtx_p_patterns(x, z, w, compress, keys = keys, fit = fit)
-    if (!is.null(out$keys)) colnames(out$keys) <- knames
+    if (!is.null(out$keys)) {
+        colnames(out$keys) <- knames
+    }
     out
 }
 
@@ -200,10 +230,14 @@ xtx_patterns_memory <- function(x, z, w, keys, compress, fit = "lm") {
 ## which moves the design to the frame of a remote column), then the scan of
 ## xtx_sql_patterns() on their SQL.
 xtx_patterns_remote <- function(x, z, w, keys, compress, fit = "lm") {
-    if (!is.null(x$scale)) stop("`x` must not be a scaled design.", call. = FALSE)
+    if (!is.null(x$scale)) {
+        stop("`x` must not be a scaled design.", call. = FALSE)
+    }
     zc <- xtx_remote_cols(x, z, "z")
     D <- zc$D
-    if (length(zc$sql) != 1L) stop("`z` must be one column.", call. = FALSE)
+    if (length(zc$sql) != 1L) {
+        stop("`z` must be one column.", call. = FALSE)
+    }
     ws <- NULL
     if (!is.null(w)) {
         wc <- xtx_remote_cols(D, w, "w")
@@ -223,17 +257,31 @@ xtx_patterns_remote <- function(x, z, w, keys, compress, fit = "lm") {
     ## the checks of the vectors in memory, in one query
     dbl <- function(e) sprintf("CAST(%s AS DOUBLE)", e)
     chk <- sprintf("SUM(CASE WHEN COALESCE(isfinite(%s), FALSE) THEN 0 ELSE 1 END) AS bad_z", dbl(zc$sql))
-    if (!is.null(ws))
-        chk <- c(chk, sprintf("SUM(CASE WHEN COALESCE(isfinite(%s) AND %s >= 0, FALSE) THEN 0 ELSE 1 END) AS bad_w",
-                              dbl(ws), dbl(ws)))
+    if (!is.null(ws)) {
+        chk <- c(
+            chk,
+            sprintf(
+                "SUM(CASE WHEN COALESCE(isfinite(%s) AND %s >= 0, FALSE) THEN 0 ELSE 1 END) AS bad_w",
+                dbl(ws),
+                dbl(ws)
+            )
+        )
+    }
     s <- xtx_query(D, sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(chk, collapse = ", "), D$src$select, D$filter))
-    if (isTRUE(as.numeric(s$bad_z) > 0)) stop("`z` has missing or infinite values.", call. = FALSE)
-    if (!is.null(ws) && isTRUE(as.numeric(s$bad_w) > 0))
+    if (isTRUE(as.numeric(s$bad_z) > 0)) {
+        stop("`z` has missing or infinite values.", call. = FALSE)
+    }
+    if (!is.null(ws) && isTRUE(as.numeric(s$bad_w) > 0)) {
         stop("`w` must be finite and non-negative.", call. = FALSE)
-    if (isFALSE(compress)) return(NULL)
+    }
+    if (isFALSE(compress)) {
+        return(NULL)
+    }
     mode <- if (isTRUE(compress)) TRUE else xtx_compress_mode()
     pt <- xtx_sql_patterns(D, zc$sql, ws, keys = ks, mode = mode, fit = fit)
-    if (is.null(pt)) return(NULL)
+    if (is.null(pt)) {
+        return(NULL)
+    }
     pos <- which(pt$sw > 0)
     K <- NULL
     if (!is.null(ks)) {
@@ -241,6 +289,12 @@ xtx_patterns_remote <- function(x, z, w, keys, compress, fit = "lm") {
         storage.mode(K) <- "double"
         colnames(K) <- knames
     }
-    list(x = xtx_dense_design(pt$x[pos, , drop = FALSE]), z = pt$sy[pos] / pt$sw[pos], w = pt$sw[pos],
-         within = sum(pt$within), rows = sum(pt$n), keys = K)
+    list(
+        x = xtx_dense_design(pt$x[pos, , drop = FALSE]),
+        z = pt$sy[pos] / pt$sw[pos],
+        w = pt$sw[pos],
+        within = sum(pt$within),
+        rows = sum(pt$n),
+        keys = K
+    )
 }

@@ -6,9 +6,12 @@
 ## factors of the design: what is fetched is bounded by the cells of the
 ## terms involved. record_queries() (helpers.R) records every statement and
 ## the size of what it returns.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 library(XtX)
 source("helpers.R")
 
@@ -16,11 +19,22 @@ con <- test_con()
 same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
 set.seed(3)
 n <- 30000
-Lf <- 40L; Lg <- 30L; Lh <- 20L; G <- 7L
-d <- data.frame(id = seq_len(n), y = rnorm(n), y2 = rnorm(n), x = rnorm(n), w = runif(n, 1, 2),
-                grp = sample(seq_len(G), n, TRUE),
-                f = sample(sprintf("f%02d", seq_len(Lf)), n, TRUE), g = sample(sprintf("g%02d", seq_len(Lg)), n, TRUE),
-                h = sample(sprintf("h%02d", seq_len(Lh)), n, TRUE), stringsAsFactors = FALSE)
+Lf <- 40L
+Lg <- 30L
+Lh <- 20L
+G <- 7L
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    y2 = rnorm(n),
+    x = rnorm(n),
+    w = runif(n, 1, 2),
+    grp = sample(seq_len(G), n, TRUE),
+    f = sample(sprintf("f%02d", seq_len(Lf)), n, TRUE),
+    g = sample(sprintf("g%02d", seq_len(Lg)), n, TRUE),
+    h = sample(sprintf("h%02d", seq_len(Lh)), n, TRUE),
+    stringsAsFactors = FALSE
+)
 DBI::dbWriteTable(con, "d", d)
 fo <- y ~ x + f + g + h
 M <- model.matrix(fo, d)
@@ -48,7 +62,9 @@ expect_true(all(r$log$up_rows == 0L))
 ## statements
 budget <- function(expr, rows, cols, count, ref = NULL, info) {
     r <- record_queries(expr)
-    if (!is.null(ref)) expect_true(same(r$value, ref), info = paste(info, ": value"))
+    if (!is.null(ref)) {
+        expect_true(same(r$value, ref), info = paste(info, ": value"))
+    }
     expect_true(r$count <= count, info = sprintf("%s: %d statements (at most %d)", info, r$count, count))
     expect_true(r$max_rows <= rows, info = sprintf("%s: %d rows (at most %d)", info, r$max_rows, rows))
     expect_true(r$fetched <= rows * cols, info = sprintf("%s: %.0f values (at most %d)", info, r$fetched, rows * cols))
@@ -69,8 +85,14 @@ budget(colSums(D), terms, 8L, 1L, colSums(M), "colSums")
 budget(colMeans("w" * D), terms, 9L, 2L, colMeans(d$w * M), "colMeans, scaled")
 ## sums within groups: by group and term
 budget(design_statistic(D, "sum", by = "grp"), G * terms, 4L, 4L, rowsum(M, d$grp), "colSums by group")
-budget(design_statistic("w" * D, "mean", by = "grp"), G * terms, 4L, 5L,
-       rowsum(d$w * M, d$grp) / as.vector(table(d$grp)), "colMeans by group, scaled")
+budget(
+    design_statistic("w" * D, "mean", by = "grp"),
+    G * terms,
+    4L,
+    5L,
+    rowsum(d$w * M, d$grp) / as.vector(table(d$grp)),
+    "colMeans by group, scaled"
+)
 ## X'X: a block of two factors needs their crosstab, so the cells of the
 ## pairs of terms; never those of the three factors together
 r <- budget(crossprod(D), pairs, 9L, 1L, crossprod(M), "X'X")

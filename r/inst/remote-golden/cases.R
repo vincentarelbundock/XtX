@@ -8,18 +8,19 @@ golden_data <- function(n = 24L) {
     i <- seq_len(n) - 1L
     x1 <- (i * 7L) %% 4L + 1
     d <- data.frame(
-        y   = 0.25 * ((i * 13L) %% 17L) + x1,
-        y2  = 0.5 * ((i * 11L) %% 7L),
-        x1  = x1,
-        x2  = 0.5 + ((i * 5L) %% 9L) / 2,
-        f1  = c("a", "b", "c")[i %% 3L + 1L],
-        f2  = c("u", "v")[(i %/% 3L) %% 2L + 1L],
-        f3  = c("p", "q", "r", "s")[(i %/% 2L + i) %% 4L + 1L],
-        f4  = c("k", "l", "m", "n", "o")[(i * 3L) %% 5L + 1L],
-        lg  = (i %% 5L) < 2L,
-        w   = 0.5 + (i %% 4L) / 2,
-        g   = i %% 4L,
-        stringsAsFactors = FALSE)
+        y = 0.25 * ((i * 13L) %% 17L) + x1,
+        y2 = 0.5 * ((i * 11L) %% 7L),
+        x1 = x1,
+        x2 = 0.5 + ((i * 5L) %% 9L) / 2,
+        f1 = c("a", "b", "c")[i %% 3L + 1L],
+        f2 = c("u", "v")[(i %/% 3L) %% 2L + 1L],
+        f3 = c("p", "q", "r", "s")[(i %/% 2L + i) %% 4L + 1L],
+        f4 = c("k", "l", "m", "n", "o")[(i * 3L) %% 5L + 1L],
+        lg = (i %% 5L) < 2L,
+        w = 0.5 + (i %% 4L) / 2,
+        g = i %% 4L,
+        stringsAsFactors = FALSE
+    )
     d
 }
 
@@ -27,32 +28,45 @@ golden_data <- function(n = 24L) {
 ## (the Python prototype reads the same file).
 golden_table <- function(con, dir) {
     DBI::dbExecute(con, "DROP TABLE IF EXISTS d")
-    DBI::dbExecute(con, sprintf(paste(
-        "CREATE TABLE d AS SELECT * FROM read_csv('%s', header = true, columns = {'y': 'DOUBLE', 'y2': 'DOUBLE',",
-        "'x1': 'DOUBLE', 'x2': 'DOUBLE', 'f1': 'VARCHAR', 'f2': 'VARCHAR', 'f3': 'VARCHAR', 'f4': 'VARCHAR', 'lg': 'BOOLEAN',",
-        "'w': 'DOUBLE', 'g': 'INTEGER'})"), file.path(dir, "data.csv")))
+    DBI::dbExecute(
+        con,
+        sprintf(
+            paste(
+                "CREATE TABLE d AS SELECT * FROM read_csv('%s', header = true, columns = {'y': 'DOUBLE', 'y2': 'DOUBLE',",
+                "'x1': 'DOUBLE', 'x2': 'DOUBLE', 'f1': 'VARCHAR', 'f2': 'VARCHAR', 'f3': 'VARCHAR', 'f4': 'VARCHAR', 'lg': 'BOOLEAN',",
+                "'w': 'DOUBLE', 'g': 'INTEGER'})"
+            ),
+            file.path(dir, "data.csv")
+        )
+    )
 }
 
 ## name, formula, operation, arguments. Operations: "moments"
 ## (xtx_sql_moments(): ys, w, wy, compress) and "colsums" (xtx_sql_colsums():
 ## group, w, mean, compress). compress = TRUE asks for the compressed scan.
 golden_cases <- list(
-    list(name = "numeric",     formula = y ~ x1 + x2,              op = "moments", ys = "s.y"),
-    list(name = "one_factor",  formula = y ~ f1 + x1,              op = "moments", ys = "s.y"),
-    list(name = "interaction", formula = y ~ f1 * f2,              op = "moments", ys = "s.y"),
+    list(name = "numeric", formula = y ~ x1 + x2, op = "moments", ys = "s.y"),
+    list(name = "one_factor", formula = y ~ f1 + x1, op = "moments", ys = "s.y"),
+    list(name = "interaction", formula = y ~ f1 * f2, op = "moments", ys = "s.y"),
     list(name = "three_factors", formula = y ~ f1 + f2 + f3 + x1, op = "moments", ys = "s.y"),
-    list(name = "grouping_sets", formula = y ~ f1 + f2 + f3 + f4,  op = "moments", ys = "s.y"),
-    list(name = "factor_x_num", formula = y ~ f1 * x1,             op = "moments", ys = "s.y"),
-    list(name = "logical",     formula = y ~ lg + x2,              op = "moments", ys = "s.y"),
+    list(name = "grouping_sets", formula = y ~ f1 + f2 + f3 + f4, op = "moments", ys = "s.y"),
+    list(name = "factor_x_num", formula = y ~ f1 * x1, op = "moments", ys = "s.y"),
+    list(name = "logical", formula = y ~ lg + x2, op = "moments", ys = "s.y"),
     list(name = "expressions", formula = y ~ log(x2) + I(x1^2) + sqrt(x2), op = "moments", ys = "s.y"),
-    list(name = "weights",     formula = y ~ f1 + x1,              op = "moments", ys = "s.y", w = "s.w"),
-    list(name = "two_responses", formula = y ~ f1 + x1,            op = "moments", ys = c("s.y", "s.y2")),
-    list(name = "wy",          formula = y ~ f1 * x1,              op = "moments", ys = "s.y", w = "s.w", wy = "s.w"),
-    list(name = "compressed",  formula = y ~ f1 + x1,              op = "moments", ys = "s.y", compress = TRUE),
-    list(name = "compressed_w", formula = y ~ f1 * f2 + x1,        op = "moments", ys = c("s.y", "s.y2"), w = "s.w",
-         compress = TRUE),
-    list(name = "colsums_group", formula = y ~ f1 + x1,            op = "colsums", group = "s.g"),
-    list(name = "colsums_mean_w", formula = y ~ f1 * x1,           op = "colsums", w = "s.w", mean = TRUE)
+    list(name = "weights", formula = y ~ f1 + x1, op = "moments", ys = "s.y", w = "s.w"),
+    list(name = "two_responses", formula = y ~ f1 + x1, op = "moments", ys = c("s.y", "s.y2")),
+    list(name = "wy", formula = y ~ f1 * x1, op = "moments", ys = "s.y", w = "s.w", wy = "s.w"),
+    list(name = "compressed", formula = y ~ f1 + x1, op = "moments", ys = "s.y", compress = TRUE),
+    list(
+        name = "compressed_w",
+        formula = y ~ f1 * f2 + x1,
+        op = "moments",
+        ys = c("s.y", "s.y2"),
+        w = "s.w",
+        compress = TRUE
+    ),
+    list(name = "colsums_group", formula = y ~ f1 + x1, op = "colsums", group = "s.g"),
+    list(name = "colsums_mean_w", formula = y ~ f1 * x1, op = "colsums", w = "s.w", mean = TRUE)
 )
 
 ## Runs a case on `con` (the table d loaded): returns the spec and request

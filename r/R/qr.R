@@ -4,23 +4,29 @@
 qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
     checkmate::assert_number(tol, lower = 0, finite = TRUE)
     dots <- list(...)
-    if (isTRUE(dots$LAPACK))
+    if (isTRUE(dots$LAPACK)) {
         stop("`LAPACK = TRUE` is not supported for design matrices.", call. = FALSE)
+    }
     G <- crossprod(x)
     storage.mode(G) <- "double"
     if (!all(is.finite(G))) {
-        if (!all(finite_rows(x))) stop("NA/NaN/Inf in 'x'", call. = FALSE)
+        if (!all(finite_rows(x))) {
+            stop("NA/NaN/Inf in 'x'", call. = FALSE)
+        }
         ## finite entries whose squares overflow
         return(xtx_qr_dense(x, tol))
     }
     ch <- xtx_qr_chol(x, G, tol)
-    if (is.null(ch)) return(xtx_qr_dense(x, tol))
+    if (is.null(ch)) {
+        return(xtx_qr_dense(x, tol))
+    }
     ch <- xtx_qr_center_memory(x, G, ch)
     R <- ch$R
     cn <- colnames(x)
-    if (!is.null(cn)) colnames(R) <- cn[ch$pivot]
-    out <- structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol),
-                     class = "xtx_qr")
+    if (!is.null(cn)) {
+        colnames(R) <- cn[ch$pivot]
+    }
+    out <- structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol), class = "xtx_qr")
     out$centered <- ch$centered
     xtx_qr_base(out)
 }
@@ -37,13 +43,21 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
 ## below, the factor is that of X'X, unchanged.
 xtx_qr_center_memory <- function(x, G, ch) {
     k <- ch$rank
-    if (k < 2L || !isTRUE(getOption("xtx.qr_center", TRUE))) return(ch)
-    if (!(xtx_qr_kappa2(ch$R[seq_len(k), seq_len(k), drop = FALSE]) > the$qr_center)) return(ch)
+    if (k < 2L || !isTRUE(getOption("xtx.qr_center", TRUE))) {
+        return(ch)
+    }
+    if (!(xtx_qr_kappa2(ch$R[seq_len(k), seq_len(k), drop = FALSE]) > the$qr_center)) {
+        return(ch)
+    }
     ctr <- xtx_qr_center_design(x)
-    if (is.null(ctr)) return(ch)
+    if (is.null(ctr)) {
+        return(ch)
+    }
     Gs <- crossprod(ctr$x)
     storage.mode(Gs) <- "double"
-    if (!all(is.finite(Gs))) return(ch)
+    if (!all(is.finite(Gs))) {
+        return(ch)
+    }
     xtx_qr_centered(ch, G, ctr$T, ctr$x, list(xtx = Gs))
 }
 
@@ -63,15 +77,23 @@ xtx_qr_kappa2 <- function(R11) {
 ## decides the shift does not change the session's random numbers. A dense
 ## design, see xtx_qr_center_dense().
 xtx_qr_center_design <- function(x) {
-    if (inherits(x, "xtx_remote")) return(NULL)
+    if (inherits(x, "xtx_remote")) {
+        return(NULL)
+    }
     sc <- NULL
     if (xtx_is_comb(x)) {
-        if (!is.null(x$design2)) return(NULL)
+        if (!is.null(x$design2)) {
+            return(NULL)
+        }
         sc <- x$scale
         x <- x$design
     }
-    if (identical(x$path, "dense")) return(xtx_qr_center_dense(x$dense, sc))
-    if (is.null(x$vars) || !is.environment(x$cache)) return(NULL)
+    if (identical(x$path, "dense")) {
+        return(xtx_qr_center_dense(x$dense, sc))
+    }
+    if (is.null(x$vars) || !is.environment(x$cache)) {
+        return(NULL)
+    }
     key <- list(x$vars, x$setup, x$contrasts, colnames(x))
     hit <- x$cache$qr_center
     if (!is.null(hit) && identical(hit$key, key)) {
@@ -80,8 +102,12 @@ xtx_qr_center_design <- function(x) {
         ctr <- xtx_qr_keep_seed(tryCatch(xtx_p_center(x), error = function(e) NULL))
         x$cache$qr_center <- list(key = key, value = ctr)
     }
-    if (is.null(ctr)) return(NULL)
-    if (!is.null(sc)) ctr$x <- xtx_scale(ctr$x, sc)
+    if (is.null(ctr)) {
+        return(NULL)
+    }
+    if (!is.null(sc)) {
+        ctr$x <- xtx_scale(ctr$x, sc)
+    }
     ctr
 }
 
@@ -96,17 +122,23 @@ xtx_qr_center_design <- function(x) {
 xtx_qr_center_dense <- function(X, sc = NULL) {
     n <- nrow(X)
     p <- ncol(X)
-    if (p < 2L || !all(X[, 1L] == 1)) return(NULL)
+    if (p < 2L || !all(X[, 1L] == 1)) {
+        return(NULL)
+    }
     if (is.null(sc)) {
         mu <- colMeans(X)
     } else {
         w <- rep_len(sc, n)^2
         mu <- colSums(w * X) / sum(w)
     }
-    if (!all(is.finite(mu))) return(NULL)
+    if (!all(is.finite(mu))) {
+        return(NULL)
+    }
     mu[1L] <- 0
     xs <- xtx_dense_design(X - rep(mu, each = n)) # (not as_design(): it would reject duplicate names that the dense fallback accepts)
-    if (!is.null(sc)) xs <- xtx_scale(xs, sc)
+    if (!is.null(sc)) {
+        xs <- xtx_scale(xs, sc)
+    }
     Tm <- diag(p)
     Tm[1L, -1L] <- -mu[-1L]
     list(x = xs, T = Tm)
@@ -116,11 +148,13 @@ xtx_qr_center_dense <- function(X, sc = NULL) {
 xtx_qr_keep_seed <- function(expr) {
     env <- globalenv()
     seed <- get0(".Random.seed", envir = env, inherits = FALSE)
-    on.exit(if (is.null(seed)) {
-        if (exists(".Random.seed", envir = env, inherits = FALSE)) rm(".Random.seed", envir = env)
-    } else {
-        assign(".Random.seed", seed, envir = env)
-    })
+    on.exit(
+        if (is.null(seed)) {
+            if (exists(".Random.seed", envir = env, inherits = FALSE)) rm(".Random.seed", envir = env)
+        } else {
+            assign(".Random.seed", seed, envir = env)
+        }
+    )
     expr
 }
 
@@ -130,7 +164,9 @@ xtx_qr_keep_seed <- function(expr) {
 #' @method qr xtx_remote
 #' @export
 qr.xtx_remote <- function(x, tol = 1e-07, ..., y = NULL) {
-    if (!is.null(y) && !xtx_is_column(y)) stop("`y` must be a column of the design, such as `with(x, y)`.", call. = FALSE)
+    if (!is.null(y) && !xtx_is_column(y)) {
+        stop("`y` must be a column of the design, such as `with(x, y)`.", call. = FALSE)
+    }
     xtx_qr_remote(x, tol, y)
 }
 
@@ -168,18 +204,37 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
     }
     G <- mo$xtx
     storage.mode(G) <- "double"
-    if (!all(is.finite(G))) stop("NA/NaN/Inf in 'x'", call. = FALSE)
+    if (!all(is.finite(G))) {
+        stop("NA/NaN/Inf in 'x'", call. = FALSE)
+    }
     ch <- xtx_qr_chol(x, G, tol)
-    if (is.null(ch)) stop("The squares of some entries of the design underflow.", call. = FALSE)
-    if (!is.null(mc)) ch <- xtx_qr_centered(ch, G, ctr$T, xs, mc, Y)
+    if (is.null(ch)) {
+        stop("The squares of some entries of the design underflow.", call. = FALSE)
+    }
+    if (!is.null(mc)) {
+        ch <- xtx_qr_centered(ch, G, ctr$T, xs, mc, Y)
+    }
     R <- ch$R
     cn <- colnames(x)
-    if (!is.null(cn)) colnames(R) <- cn[ch$pivot]
-    out <- structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol, G = unname(G),
-                          response_ss = if (is.null(mc)) mo$yty else mc$yty,
-                          weight_sum = if (is.null(mc)) mo$sumw else mc$sumw,
-                          centered = ch$centered, xty = mo$xty, xty_of = if (!is.null(mo$xty)) xtx_column_key(Y)),
-                     class = "xtx_qr")
+    if (!is.null(cn)) {
+        colnames(R) <- cn[ch$pivot]
+    }
+    out <- structure(
+        list(
+            design = x,
+            R = R,
+            rank = ch$rank,
+            pivot = ch$pivot,
+            tol = tol,
+            G = unname(G),
+            response_ss = if (is.null(mc)) mo$yty else mc$yty,
+            weight_sum = if (is.null(mc)) mo$sumw else mc$sumw,
+            centered = ch$centered,
+            xty = mo$xty,
+            xty_of = if (!is.null(mo$xty)) xtx_column_key(Y)
+        ),
+        class = "xtx_qr"
+    )
     xtx_qr_base(out)
 }
 
@@ -194,7 +249,9 @@ xtx_qr_for <- function(x, tol, Y) {
 xtx_qr_xty <- function(q, D, Y) {
     ## (the response by its identity, xtx_column_key(): the same SQL text
     ## over another design or stored relation is another response)
-    if (!is.null(q$xty) && xtx_is_column(Y) && identical(q$xty_of, xtx_column_key(Y))) return(q$xty)
+    if (!is.null(q$xty) && xtx_is_column(Y) && identical(q$xty_of, xtx_column_key(Y))) {
+        return(q$xty)
+    }
     xtx_p_crossprod(D, Y)
 }
 
@@ -204,7 +261,9 @@ xtx_qr_xty <- function(q, D, Y) {
 ## when the kept columns do not allow it (a kept column of X~ uses an
 ## aliased column of X).
 xtx_qr_centered <- function(ch, G, Tm, xs, mc, Y = NULL) {
-    if (ch$rank == 0L) return(ch)
+    if (ch$rank == 0L) {
+        return(ch)
+    }
     k <- ch$rank
     p <- length(ch$pivot)
     keep <- ch$pivot[seq_len(k)]
@@ -214,11 +273,17 @@ xtx_qr_centered <- function(ch, G, Tm, xs, mc, Y = NULL) {
     ## (xtx_chol_pivot()) takes columns in order and moves only the others
     ## to the end. Anything else would be a bug, not a design to fall back
     ## on silently.
-    if (is.unsorted(keep)) stop("internal error: the kept columns are not in order", call. = FALSE)
+    if (is.unsorted(keep)) {
+        stop("internal error: the kept columns are not in order", call. = FALSE)
+    }
     ## (not when a kept column of X~ uses an aliased column of X)
-    if (length(al) && any(Tm[al, keep] != 0)) return(ch)
+    if (length(al) && any(Tm[al, keep] != 0)) {
+        return(ch)
+    }
     Rt <- tryCatch(chol(unname(mc$xtx[keep, keep, drop = FALSE])), error = function(e) NULL)
-    if (is.null(Rt)) return(ch)
+    if (is.null(Rt)) {
+        return(ch)
+    }
     R11 <- Rt %*% backsolve(Tm[keep, keep, drop = FALSE], diag(k))
     R <- ch$R
     R[seq_len(k), seq_len(k)] <- R11
@@ -226,15 +291,21 @@ xtx_qr_centered <- function(ch, G, Tm, xs, mc, Y = NULL) {
         R[seq_len(k), k + seq_along(al)] <- backsolve(R11, unname(G[keep, al, drop = FALSE]), transpose = TRUE)
     }
     ch$R <- R
-    ch$centered <- list(design = xs, T = Tm[keep, keep, drop = FALSE], Rt = Rt, xty = mc$xty,
-                        xty_of = if (!is.null(mc$xty)) xtx_column_key(Y))
+    ch$centered <- list(
+        design = xs,
+        T = Tm[keep, keep, drop = FALSE],
+        Rt = Rt,
+        xty = mc$xty,
+        xty_of = if (!is.null(mc$xty)) xtx_column_key(Y)
+    )
     ch
 }
 
 ## The remote design with numeric variables shifted (their SQL).
 xtx_shifted <- function(x, shift) {
-    for (nm in names(shift))
+    for (nm in names(shift)) {
         x$vars[[nm]]$sql <- sprintf("(%s - %s)", x$vars[[nm]]$sql, xtx_sql_double(shift[[nm]]))
+    }
     x
 }
 
@@ -243,18 +314,28 @@ xtx_shifted <- function(x, shift) {
 ## (nothing to center, or no such T); from a sample of its rows.
 xtx_center <- function(D) {
     ## (once for a design: its scaled copies share the cache)
-    if (is.null(D$cache$center)) D$cache$center <- list(xtx_center_sample(D))
+    if (is.null(D$cache$center)) {
+        D$cache$center <- list(xtx_center_sample(D))
+    }
     D$cache$center[[1L]]
 }
 
 xtx_center_sample <- function(D) {
-    if (!.Call(C_xtx_center_rows, D$p)) return(NULL)
+    if (!.Call(C_xtx_center_rows, D$p)) {
+        return(NULL)
+    }
     plan <- D$plan
     sample <- xtx_remote_sample(D)
-    if (!nrow(sample)) return(NULL)
-    mf <- tryCatch(design_frame(plan$terms, sample, xlev = plan$xlevels, na.action = stats::na.omit),
-                   error = function(e) NULL)
-    if (is.null(mf) || !nrow(mf)) return(NULL)
+    if (!nrow(sample)) {
+        return(NULL)
+    }
+    mf <- tryCatch(
+        design_frame(plan$terms, sample, xlev = plan$xlevels, na.action = stats::na.omit),
+        error = function(e) NULL
+    )
+    if (is.null(mf) || !nrow(mf)) {
+        return(NULL)
+    }
     xtx_center_shift(xtx_center_means(mf), mf, function(fr) xtx_frame_design(D, fr), D$p)
 }
 
@@ -277,18 +358,24 @@ xtx_center_means <- function(frame, idx = NULL, vars = names(frame), sums = NULL
     shift <- numeric(0)
     for (nm in setdiff(vars, resp)) {
         v <- frame[[nm]]
-        if (!identical(stats::.MFclass(v), "numeric")) next
+        if (!identical(stats::.MFclass(v), "numeric")) {
+            next
+        }
         num <- c(num, nm)
         s <- sums[[nm]]
         if (!is.null(s)) {
             mu <- s[["mean"]]
             sdv <- s[["sd"]]
         } else {
-            if (!is.null(idx)) v <- v[idx]
+            if (!is.null(idx)) {
+                v <- v[idx]
+            }
             mu <- mean(v)
             sdv <- stats::sd(v)
         }
-        if (!is.finite(sdv)) sdv <- 0
+        if (!is.finite(sdv)) {
+            sdv <- 0
+        }
         ## only variables whose mean is large compared with their spread
         if (is.finite(mu) && abs(mu) > sdv) shift[[nm]] <- mu
     }
@@ -323,15 +410,21 @@ xtx_center_means <- function(frame, idx = NULL, vars = names(frame), sums = NULL
 xtx_center_sums <- function(setup, G, n) {
     assign <- setup$assign
     ic <- which(assign == 0L)
-    if (length(ic) != 1L || !is.matrix(G) || nrow(G) != length(assign)) return(NULL)
+    if (length(ic) != 1L || !is.matrix(G) || nrow(G) != length(assign)) {
+        return(NULL)
+    }
     fac <- setup$factors
-    if (!is.matrix(fac) || !ncol(fac)) return(NULL)
+    if (!is.matrix(fac) || !ncol(fac)) {
+        return(NULL)
+    }
     s0 <- G[[ic, ic]]
     out <- list()
     for (t in seq_len(ncol(fac))) {
         v <- which(fac[, t] != 0)
         j <- which(assign == t)
-        if (length(v) != 1L || length(j) != 1L) next
+        if (length(v) != 1L || length(j) != 1L) {
+            next
+        }
         s1 <- G[[ic, j]]
         mu <- s1 / s0
         vr <- (G[[j, j]] - s1 * mu) / s0 * (n / (n - 1))
@@ -356,15 +449,21 @@ xtx_center_sums <- function(setup, G, n) {
 ## set of shifted variables, and later fits of the set-up (the replicates
 ## of a bootstrap, say) skip the prototypes.
 xtx_center_shift <- function(means, proto_frame, build, p, cache = NULL) {
-    if (is.null(means)) return(NULL)
+    if (is.null(means)) {
+        return(NULL)
+    }
     tt <- attr(proto_frame, "terms")
     num <- means$num
     shift <- means$shift
     key <- xtx_center_key(shift)
     hit <- xtx_center_cached(cache, shift)
-    if (!is.null(hit)) return(hit)
+    if (!is.null(hit)) {
+        return(hit)
+    }
     m <- .Call(C_xtx_center_rows, p)
-    if (!m) return(NULL)
+    if (!m) {
+        return(NULL)
+    }
     ## (the prototype rows are drawn at random, from the caller's stream,
     ## whose state is then restored: a fit leaves the random numbers drawn
     ## after it unchanged)
@@ -387,19 +486,31 @@ xtx_center_shift <- function(means, proto_frame, build, p, cache = NULL) {
     ## stored (a model frame: its "terms"), as the shifted design is: a
     ## variable such as I(x^2) or log(x) is a column of the frame, shifted
     ## on its own, not rebuilt from a shifted x (design.matrix#r6g7).
-    if (!is.null(tt)) attr(proto, "terms") <- tt
+    if (!is.null(tt)) {
+        attr(proto, "terms") <- tt
+    }
     shifted <- proto
-    for (nm in names(shift)) shifted[[nm]] <- proto[[nm]] - shift[[nm]]
+    for (nm in names(shift)) {
+        shifted[[nm]] <- proto[[nm]] - shift[[nm]]
+    }
     X0 <- tryCatch(as.matrix(build(proto)), error = function(e) NULL)
     X1 <- tryCatch(as.matrix(build(shifted)), error = function(e) NULL)
-    if (is.null(X0) || is.null(X1) || ncol(X0) != p || ncol(X1) != p) return(NULL)
+    if (is.null(X0) || is.null(X1) || ncol(X0) != p || ncol(X1) != p) {
+        return(NULL)
+    }
     q <- qr(X0)
-    if (q$rank < p) return(NULL)
+    if (q$rank < p) {
+        return(NULL)
+    }
     Tm <- unname(qr.coef(q, X1))
     Tm <- .Call(C_xtx_center_check, X0 %*% Tm, X1, Tm)
-    if (is.null(Tm)) return(NULL)
-    list(shift = shift, T = xtx_center_exact(Tm, shift, proto, build, q, attr(X0, "assign"), tt,
-                                             cache = cache, key = key))
+    if (is.null(Tm)) {
+        return(NULL)
+    }
+    list(
+        shift = shift,
+        T = xtx_center_exact(Tm, shift, proto, build, q, attr(X0, "assign"), tt, cache = cache, key = key)
+    )
 }
 
 ## The key of a set of shifted variables in the cache of xtx_center_shift(),
@@ -408,7 +519,9 @@ xtx_center_key <- function(shift) paste(sort(names(shift)), collapse = "\r")
 
 xtx_center_cached <- function(cache, shift) {
     hit <- if (!is.null(cache)) cache$center_closed[[xtx_center_key(shift)]]
-    if (is.null(hit$member)) return(NULL)
+    if (is.null(hit$member)) {
+        return(NULL)
+    }
     Tm <- .Call(C_xtx_center_closed, hit$K, hit$member, shift[hit$names], NULL)
     if (!is.null(Tm)) list(shift = shift, T = Tm)
 }
@@ -418,10 +531,16 @@ xtx_center_cached <- function(cache, shift) {
 xtx_keep_seed <- function(expr) {
     genv <- globalenv()
     had <- exists(".Random.seed", envir = genv, inherits = FALSE)
-    if (had) seed <- get(".Random.seed", envir = genv, inherits = FALSE)
-    on.exit(if (had) assign(".Random.seed", seed, envir = genv)
-            else if (exists(".Random.seed", envir = genv, inherits = FALSE))
-                rm(".Random.seed", envir = genv))
+    if (had) {
+        seed <- get(".Random.seed", envir = genv, inherits = FALSE)
+    }
+    on.exit(
+        if (had) {
+            assign(".Random.seed", seed, envir = genv)
+        } else if (exists(".Random.seed", envir = genv, inherits = FALSE)) {
+            rm(".Random.seed", envir = genv)
+        }
+    )
     expr
 }
 
@@ -445,25 +564,44 @@ xtx_keep_seed <- function(expr) {
 xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NULL, key = NULL) {
     p <- ncol(Tm)
     fac <- if (!is.null(tt)) attr(tt, "factors")
-    if (is.null(assign) || length(assign) != p || !is.matrix(fac) ||
-        anyNA(assign) || any(assign < 0L) || max(assign) > ncol(fac)) return(Tm)
+    if (
+        is.null(assign) ||
+            length(assign) != p ||
+            !is.matrix(fac) ||
+            anyNA(assign) ||
+            any(assign < 0L) ||
+            max(assign) > ncol(fac)
+    ) {
+        return(Tm)
+    }
     unit <- proto
-    for (nm in names(shift)) unit[[nm]] <- proto[[nm]] - 1
+    for (nm in names(shift)) {
+        unit[[nm]] <- proto[[nm]] - 1
+    }
     X1 <- tryCatch(as.matrix(build(unit)), error = function(e) NULL)
-    if (is.null(X1) || ncol(X1) != p) return(Tm)
+    if (is.null(X1) || ncol(X1) != p) {
+        return(Tm)
+    }
     K <- unname(qr.coef(q, X1))
-    if (!all(is.finite(K))) return(Tm)
+    if (!all(is.finite(K))) {
+        return(Tm)
+    }
     ## Each column inherits its term's shifted variables. The intercept
     ## has none. Keep the shift order with K for later fits of this setup.
     vars <- intersect(rownames(fac), names(shift))
-    if (!length(vars)) return(Tm)
+    if (!length(vars)) {
+        return(Tm)
+    }
     member <- cbind(0L, fac[vars, , drop = FALSE])[, assign + 1L, drop = FALSE]
     storage.mode(member) <- "integer"
     K <- round(K)
     Tx <- .Call(C_xtx_center_closed, K, member, shift[vars], Tm)
-    if (is.null(Tx)) return(Tm)
-    if (!is.null(cache) && !is.null(key))
+    if (is.null(Tx)) {
+        return(Tm)
+    }
+    if (!is.null(cache) && !is.null(key)) {
         cache$center_closed[[key]] <- list(K = K, member = member, names = vars)
+    }
     Tx
 }
 
@@ -476,8 +614,12 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NUL
 ## frame's columns as stored).
 xtx_center_memory <- function(mt, mf, contrasts, sums = NULL, cache = NULL) {
     ## (a developer switch: xtx.fit turns the centering of its fits off with it)
-    if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
-    if (attr(mt, "intercept") == 0L) return(NULL)
+    if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
+        return(NULL)
+    }
+    if (attr(mt, "intercept") == 0L) {
+        return(NULL)
+    }
     ## the decision and the shift from the sums of a fit's cross-product
     ## (`sums`, xtx_center_sums()) for the variables that are columns,
     ## otherwise from a systematic sample of rows (any
@@ -488,25 +630,36 @@ xtx_center_memory <- function(mt, mf, contrasts, sums = NULL, cache = NULL) {
     tv <- xtx_terms_vars(mt)$names
     nr <- nrow(mf)
     attr(mf, "terms") <- mt
-    means <- xtx_center_means(mf, if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5),
-                              intersect(tv, names(mf)), sums)
-    if (is.null(means)) return(NULL)
+    means <- xtx_center_means(
+        mf,
+        if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5),
+        intersect(tv, names(mf)),
+        sums
+    )
+    if (is.null(means)) {
+        return(NULL)
+    }
     ## (a later fit of the set-up: T from the cache, without prototypes)
     hit <- xtx_center_cached(cache, means$shift)
-    if (!is.null(hit)) return(hit)
+    if (!is.null(hit)) {
+        return(hit)
+    }
     m0 <- mf[seq_len(min(nrow(mf), 2000L)), , drop = FALSE]
     attr(m0, "terms") <- mt
     p <- tryCatch(ncol(design_matrix(mt, m0, contrasts.arg = contrasts)), error = function(e) NA)
-    if (is.na(p)) return(NULL)
-    xtx_center_shift(means, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p,
-                     cache = cache)
+    if (is.na(p)) {
+        return(NULL)
+    }
+    xtx_center_shift(means, m0, function(fr) design_matrix(mt, fr, contrasts.arg = contrasts), p, cache = cache)
 }
 
 ## The in-memory design of a model frame of the plan's terms.
 xtx_frame_design <- function(D, mf) {
     plan <- D$plan
     d <- design_matrix(plan$terms, mf, contrasts.arg = plan$contrasts)
-    if (isTRUE(plan$drop_intercept)) d <- xtx_drop_intercept(d)
+    if (isTRUE(plan$drop_intercept)) {
+        d <- xtx_drop_intercept(d)
+    }
     d
 }
 
@@ -520,9 +673,13 @@ xtx_qr_dense <- function(x, tol) {
     Rd <- base::qr.R(q)
     R[seq_len(nrow(Rd)), ] <- Rd
     cn <- colnames(x)
-    if (!is.null(cn)) colnames(R) <- cn[q$pivot]
-    xtx_qr_base(structure(list(design = x, R = R, rank = q$rank, pivot = q$pivot, tol = tol, dense = q),
-                          class = "xtx_qr"))
+    if (!is.null(cn)) {
+        colnames(R) <- cn[q$pivot]
+    }
+    xtx_qr_base(structure(
+        list(design = x, R = R, rank = q$rank, pivot = q$pivot, tol = tol, dense = q),
+        class = "xtx_qr"
+    ))
 }
 
 ## The factorization as a base R QR decomposition (class "qr"), so that base
@@ -562,13 +719,19 @@ xtx_qr_base <- function(q) {
 ## computed without cancellation, and v_rest = -x_rest / nrm, ||v||^2 = 2 v1,
 ## which is all that LINPACK's H = I - v v' / v1 needs.)
 xtx_qr_householder <- function(src) {
-    if (!is.null(src$compact)) return(src$compact)
+    if (!is.null(src$compact)) {
+        return(src$compact)
+    }
     q <- src$q
     D <- q$design
-    if (xtx_is_remote(D))
-        stop("Base R's QR functions (qr.coef(), qr.qy(), ...) need the rows of the design in order, ",
-             "which a remote design does not have; call XtX::qr.coef(), XtX::qr.fitted(), ... ",
-             "(they dispatch when XtX is attached).", call. = FALSE)
+    if (xtx_is_remote(D)) {
+        stop(
+            "Base R's QR functions (qr.coef(), qr.qy(), ...) need the rows of the design in order, ",
+            "which a remote design does not have; call XtX::qr.coef(), XtX::qr.fitted(), ... ",
+            "(they dispatch when XtX is attached).",
+            call. = FALSE
+        )
+    }
     A <- as.matrix(D)[, q$pivot, drop = FALSE]
     A <- matrix(as.double(A), nrow(A), ncol(A), dimnames = list(NULL, colnames(q$R)))
     n <- nrow(A)
@@ -583,7 +746,9 @@ xtx_qr_householder <- function(src) {
         alpha <- x[1L]
         rest <- x[-1L]
         s2 <- sum(rest^2)
-        if (s2 == 0 && alpha >= 0) next
+        if (s2 == 0 && alpha >= 0) {
+            next
+        }
         nrm <- sqrt(alpha^2 + s2)
         v1 <- if (alpha > 0) s2 / (nrm + alpha) / nrm else (nrm - alpha) / nrm
         v <- c(v1, -rest / nrm)
@@ -596,7 +761,9 @@ xtx_qr_householder <- function(src) {
         A[rows[-1L], l] <- v[-1L]
         qraux[l] <- v1
     }
-    if (k < p && k < n) A[(k + 1L):n, (k + 1L):p] <- 0
+    if (k < p && k < n) {
+        A[(k + 1L):n, (k + 1L):p] <- 0
+    }
     src$compact <- list(qr = A, qraux = qraux)
 }
 
@@ -616,16 +783,24 @@ dimnames.xtx_qr_compact <- function(x) list(NULL, colnames(x$src$q$R))
 `[.xtx_qr_compact` <- function(x, i, j, ..., drop = TRUE) {
     src <- x$src
     narg <- nargs() - !missing(drop)
-    if (narg == 2L) return(if (missing(i)) xtx_qr_householder(src)$qr else xtx_qr_householder(src)$qr[i])
+    if (narg == 2L) {
+        return(if (missing(i)) xtx_qr_householder(src)$qr else xtx_qr_householder(src)$qr[i])
+    }
     d <- xtx_qr_src_dim(src)
-    rows <- if (missing(i)) seq_len(d[1L]) else if (is.character(i)) NULL else seq_len(d[1L])[i]
+    rows <- if (missing(i)) {
+        seq_len(d[1L])
+    } else if (is.character(i)) {
+        NULL
+    } else {
+        seq_len(d[1L])[i]
+    }
     m <- if (d[1L] > d[2L] && !is.null(rows) && !anyNA(rows) && all(rows <= d[2L])) {
         R <- src$q$R
         R[rows, , drop = FALSE]
     } else {
         xtx_qr_householder(src)$qr[if (missing(i)) TRUE else i, , drop = FALSE]
     }
-    if (missing(j)) m[, , drop = drop] else m[, j, drop = drop]
+    if (missing(j)) m[,, drop = drop] else m[, j, drop = drop]
 }
 
 ## (an assignment makes a copy: the compact form, as a matrix)
@@ -635,7 +810,7 @@ dimnames.xtx_qr_compact <- function(x) list(NULL, colnames(x$src$q$R))
     if (nargs() == 3L) {
         if (missing(i)) m[] <- value else m[i] <- value
     } else if (missing(i) && missing(j)) {
-        m[, ] <- value
+        m[,] <- value
     } else if (missing(i)) {
         m[, j] <- value
     } else if (missing(j)) {
@@ -658,8 +833,11 @@ as.vector.xtx_qr_compact <- function(x, mode = "any") as.vector(xtx_qr_household
 #' @export
 print.xtx_qr_compact <- function(x, ...) {
     d <- xtx_qr_src_dim(x$src)
-    cat(sprintf("<compact QR of a %s x %d design: R from the object; the rest formed when first needed>\n",
-                format(d[1L]), d[2L]))
+    cat(sprintf(
+        "<compact QR of a %s x %d design: R from the object; the rest formed when first needed>\n",
+        format(d[1L]),
+        d[2L]
+    ))
     invisible(x)
 }
 
@@ -718,23 +896,46 @@ print.xtx_qr_aux <- function(x, ...) {
 #' ch$rank
 #' ch$pivot
 #' @noRd
-pivoted_chol <- function(G, scale, tol, ties = c("keep", "drop"), band = NULL, recheck = NULL,
-                       lup = ncol(G), dres = rep(NA_real_, ncol(G))) {
+pivoted_chol <- function(
+    G,
+    scale,
+    tol,
+    ties = c("keep", "drop"),
+    band = NULL,
+    recheck = NULL,
+    lup = ncol(G),
+    dres = rep(NA_real_, ncol(G))
+) {
     ties <- match.arg(ties)
     p <- ncol(G)
     lo <- if (is.null(band)) double(0) else as.double(band$lo)
     hi <- if (is.null(band)) double(0) else as.double(band$hi)
     repeat {
-        ch <- .Call(C_xtx_chol_pivot, G, as.double(scale), as.double(tol), ties == "keep", lo, hi,
-                    as.integer(lup), as.double(dres))
+        ch <- .Call(
+            C_xtx_chol_pivot,
+            G,
+            as.double(scale),
+            as.double(tol),
+            ties == "keep",
+            lo,
+            hi,
+            as.integer(lup),
+            as.double(dres)
+        )
         names(ch) <- c("R", "rank", "pivot", "suspects")
         new <- ch$suspects[is.na(dres[ch$suspects])]
-        if (length(new) == 0L) return(ch)
+        if (length(new) == 0L) {
+            return(ch)
+        }
         v <- recheck(ch, new)
-        if (is.null(v)) return(NULL)
+        if (is.null(v)) {
+            return(NULL)
+        }
         dres[new] <- v$dres
         taken <- new[v$taken]
-        if (length(taken) == 0L) return(ch)
+        if (length(taken) == 0L) {
+            return(ch)
+        }
         ## a suspect turned out to be independent: every later column,
         ## suspects included, was judged without it
         dres[seq_len(p) > min(taken)] <- NA_real_
@@ -751,21 +952,34 @@ xtx_qr_chol <- function(x, G, tol) {
     dg <- diag(G)
     minabs <- if (any(dg == 0)) xtx_p_min_nonzero(x) else 0
     plan <- .Call(C_xtx_qr_plan, dg, nrow(x), tol, minabs, inherits(x, "xtx_remote"))
-    if (is.null(plan)) return(NULL)
+    if (is.null(plan)) {
+        return(NULL)
+    }
     names(plan) <- c("hi", "dres", "lower")
     if (!is.null(plan$lower)) {
         R <- tryCatch(chol(unname(G)), error = function(e) NULL)
-        if (!is.null(R) && all(is.finite(diag(R))) && all(diag(R) > plan$lower))
+        if (!is.null(R) && all(is.finite(diag(R))) && all(diag(R) > plan$lower)) {
             return(list(R = R, rank = p, pivot = seq_len(p), suspects = integer()))
+        }
     }
     recheck <- function(ch, new) {
         v <- xtx_qr_resid2(x, G, ch, new)
         out <- .Call(C_xtx_qr_recheck, dg[new], v$res, v$norm, tol)
-        if (!is.null(out)) names(out) <- c("dres", "taken")
+        if (!is.null(out)) {
+            names(out) <- c("dres", "taken")
+        }
         out
     }
-    pivoted_chol(G, dg, tol^2, "keep", band = list(lo = rep(-Inf, p), hi = plan$hi), recheck = recheck,
-               lup = min(nrow(x), p), dres = plan$dres)
+    pivoted_chol(
+        G,
+        dg,
+        tol^2,
+        "keep",
+        band = list(lo = rep(-Inf, p), hi = plan$hi),
+        recheck = recheck,
+        lup = min(nrow(x), p),
+        dres = plan$dres
+    )
 }
 
 ## Residual and column norms for the shared recheck rule. Project in
@@ -811,15 +1025,16 @@ xtx_qr_resid2 <- function(x, G, ch, cols) {
 
 #' @export
 print.xtx_qr <- function(x, ...) {
-    cat(sprintf("<design_qr: %d x %d design, rank %d>\n",
-                nrow(x$design), ncol(x$design), x$rank))
+    cat(sprintf("<design_qr: %d x %d design, rank %d>\n", nrow(x$design), ncol(x$design), x$rank))
     invisible(x)
 }
 
 ## Base R's dense fallback uses Householder QR directly and does not
 ## form X'Y. Keep its original response scale for the triangular solve.
 xtx_qr_response <- function(qr, y) {
-    if (!is.null(qr$dense)) return(xtx_qr_y(y, nrow(qr$design), scale = FALSE))
+    if (!is.null(qr$dense)) {
+        return(xtx_qr_y(y, nrow(qr$design), scale = FALSE))
+    }
     xtx_p_y(qr$design, y)
 }
 
@@ -827,23 +1042,30 @@ xtx_qr_response <- function(qr, y) {
 xtx_qr_y <- function(y, rows, what = "y", scale = TRUE) {
     vec <- !is.matrix(y)
     Y <- if (vec) matrix(y, ncol = 1L) else y
-    if (!is.numeric(Y) && !is.logical(Y))
+    if (!is.numeric(Y) && !is.logical(Y)) {
         stop(sprintf("`%s` must be numeric.", what), call. = FALSE)
-    if (nrow(Y) != rows)
+    }
+    if (nrow(Y) != rows) {
         stop(sprintf("`%s` must have %d rows.", what, rows), call. = FALSE)
+    }
     ## (in C, without the logical vector of is.finite())
     storage.mode(Y) <- "double"
-    if (!scale && !xtx_all_finite(Y))
+    if (!scale && !xtx_all_finite(Y)) {
         stop(sprintf("`%s` must be finite.", what), call. = FALSE)
+    }
     split <- if (scale) .Call(C_xtx_response_split, Y)
     bands <- NULL
     if (!is.null(split)) {
         Y <- split[[1L]]
         bands <- split[[2L]]
     }
-    list(Y = unname(Y), vec = vec, bands = bands,
-         rows = if (vec) names(y) else rownames(y),
-         cols = if (vec) NULL else colnames(y))
+    list(
+        Y = unname(Y),
+        vec = vec,
+        bands = bands,
+        rows = if (vec) names(y) else rownames(y),
+        cols = if (vec) NULL else colnames(y)
+    )
 }
 
 ## R11 (the factor of the first `rank` pivoted columns) and triangular
@@ -854,7 +1076,9 @@ xtx_qr_R11 <- function(qr) {
 }
 
 xtx_qr_bs <- function(R11, rhs, transpose = FALSE) {
-    if (nrow(R11) == 0L) return(matrix(0, 0L, ncol(rhs)))
+    if (nrow(R11) == 0L) {
+        return(matrix(0, 0L, ncol(rhs)))
+    }
     backsolve(R11, rhs, transpose = transpose)
 }
 
@@ -882,8 +1106,9 @@ xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
     k <- qr$rank
     D <- qr$design
     keep <- qr$pivot[seq_len(k)]
-    if (!is.null(qr$dense))
+    if (!is.null(qr$dense)) {
         return(base::qr.coef(qr$dense, as.matrix(Y))[keep, , drop = FALSE])
+    }
     if (!is.null(qr$centered)) {
         ## a remote design with numeric variables shifted (xtx_qr_centered()):
         ## X~'Y on the shifted design, solved with its well-conditioned
@@ -910,14 +1135,20 @@ xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
     }
     h <- xtx_qr_xty(qr, D, Y)
     b <- xtx_qr_solve(qr, h[keep, , drop = FALSE])
-    if (k == 0L) return(b)
+    if (k == 0L) {
+        return(b)
+    }
     ## The normal equations lose about kappa^2 * eps of accuracy, where
     ## kappa is the condition number of X with columns scaled to unit norm
     ## (Cholesky is insensitive to column scaling). When that is already at
     ## the level of rounding, refinement cannot help.
     R11 <- xtx_qr_R11(qr)
-    if (xtx_qr_kappa2(R11) > the$qr_refine) b <- xtx_qr_refine(D, R11, keep, b, Y, qr$G, h, steps)
-    if (!is.null(qr$G)) attr(b, "moments") <- list(b = b, h = h[keep, , drop = FALSE], G = qr$G[keep, keep, drop = FALSE])
+    if (xtx_qr_kappa2(R11) > the$qr_refine) {
+        b <- xtx_qr_refine(D, R11, keep, b, Y, qr$G, h, steps)
+    }
+    if (!is.null(qr$G)) {
+        attr(b, "moments") <- list(b = b, h = h[keep, , drop = FALSE], G = qr$G[keep, keep, drop = FALSE])
+    }
     b
 }
 
@@ -953,7 +1184,9 @@ xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = the$qr
 ## The result as a vector or a matrix like `y`, with row names `rows` and
 ## (for a matrix) the column names of `y`.
 xtx_qr_out <- function(out, yy, rows = yy$rows) {
-    if (!is.null(yy$bands)) out <- .Call(C_xtx_response_restore, out, yy$bands)
+    if (!is.null(yy$bands)) {
+        out <- .Call(C_xtx_response_restore, out, yy$bands)
+    }
     if (yy$vec) {
         out <- out[, 1L]
         names(out) <- rows
@@ -969,13 +1202,18 @@ xtx_qr_out <- function(out, yy, rows = yy$rows) {
 xtx_qr_result <- function(qr, cols, prefix, yy, rows = yy$rows) {
     k <- xtx_ncols(cols)
     nm <- if (k == 1L) prefix else paste0(prefix, seq_len(k))
-    xtx_p_output(qr$design, stats::setNames(lapply(seq_len(k), function(j) xtx_c_col(cols, j)), nm),
-               memory = function(d) xtx_qr_out(unname(as.matrix(d)), yy, rows))
+    xtx_p_output(
+        qr$design,
+        stats::setNames(lapply(seq_len(k), function(j) xtx_c_col(cols, j)), nm),
+        memory = function(d) xtx_qr_out(unname(as.matrix(d)), yy, rows)
+    )
 }
 
 ## The fitted values of y (a column, one or several).
 xtx_qr_fitted <- function(qr, Y) {
-    if (!is.null(qr$dense)) return(unname(base::qr.fitted(qr$dense, Y)))
+    if (!is.null(qr$dense)) {
+        return(unname(base::qr.fitted(qr$dense, Y)))
+    }
     xtx_p_mult(qr$design, xtx_qr_full(qr, xtx_qr_coef(qr, Y)))
 }
 
@@ -1003,15 +1241,18 @@ setMethod("qr.coef", "xtx_qr", function(qr, y) {
     out <- xtx_qr_full(qr, b, fill = NA_real_)
     out <- xtx_qr_out(out, yy, colnames(qr$design))
     ## (the moments of the solution, when the factorization has them)
-    if (!is.null(attr(b, "moments"))) attr(out, "moments") <- attr(b, "moments")
+    if (!is.null(attr(b, "moments"))) {
+        attr(out, "moments") <- attr(b, "moments")
+    }
     out
 })
 
 #' @rdname design_methods
 #' @exportMethod qr.fitted
 setMethod("qr.fitted", "xtx_qr", function(qr, y, k = qr$rank) {
-    if (!identical(as.integer(k), as.integer(qr$rank)))
+    if (!identical(as.integer(k), as.integer(qr$rank))) {
         stop("Only `k = qr$rank` is supported for design matrices.", call. = FALSE)
+    }
     yy <- xtx_qr_response(qr, y)
     xtx_qr_result(qr, xtx_qr_fitted(qr, yy$Y), ".fitted", yy)
 })
@@ -1029,11 +1270,10 @@ setMethod("qr.qty", "xtx_qr", function(qr, y) {
     k <- qr$rank
     keep <- qr$pivot[seq_len(k)]
     yy <- xtx_qr_response(qr, y)
-    if (!is.null(qr$dense))
-        return(xtx_qr_out(base::qr.qty(qr$dense, yy$Y)[seq_len(k), , drop = FALSE], yy,
-                        yy$rows[seq_len(k)]))
-    out <- xtx_qr_bs(xtx_qr_R11(qr), xtx_p_crossprod(qr$design, yy$Y)[keep, , drop = FALSE],
-                   transpose = TRUE)
+    if (!is.null(qr$dense)) {
+        return(xtx_qr_out(base::qr.qty(qr$dense, yy$Y)[seq_len(k), , drop = FALSE], yy, yy$rows[seq_len(k)]))
+    }
+    out <- xtx_qr_bs(xtx_qr_R11(qr), xtx_p_crossprod(qr$design, yy$Y)[keep, , drop = FALSE], transpose = TRUE)
     xtx_qr_out(out, yy, yy$rows[seq_len(k)])
 })
 
@@ -1054,14 +1294,23 @@ setMethod("qr.qy", "xtx_qr", function(qr, y) {
 #' @rdname design_methods
 #' @exportMethod qr.Q
 setMethod("qr.Q", "xtx_qr", function(qr, complete = FALSE, Dvec) {
-    if (!isFALSE(complete))
+    if (!isFALSE(complete)) {
         stop("`complete = TRUE` is not supported for design matrices.", call. = FALSE)
-    if (!missing(Dvec))
+    }
+    if (!missing(Dvec)) {
         stop("`Dvec` is not supported for design matrices.", call. = FALSE)
+    }
     k <- qr$rank
-    if (!is.null(qr$dense)) return(unname(base::qr.Q(qr$dense)[, seq_len(k), drop = FALSE]))
-    xtx_qr_result(qr, xtx_p_mult(qr$design, xtx_qr_full(qr, xtx_qr_bs(xtx_qr_R11(qr), diag(1, k)))), ".Q",
-                list(vec = FALSE, cols = NULL), NULL)
+    if (!is.null(qr$dense)) {
+        return(unname(base::qr.Q(qr$dense)[, seq_len(k), drop = FALSE]))
+    }
+    xtx_qr_result(
+        qr,
+        xtx_p_mult(qr$design, xtx_qr_full(qr, xtx_qr_bs(xtx_qr_R11(qr), diag(1, k)))),
+        ".Q",
+        list(vec = FALSE, cols = NULL),
+        NULL
+    )
 })
 
 #' @rdname design_methods
@@ -1070,9 +1319,13 @@ setMethod("qr.Q", "xtx_qr", function(qr, complete = FALSE, Dvec) {
 solve.xtx_qr <- function(a, b, ...) {
     n <- nrow(a$design)
     p <- ncol(a$design)
-    if (a$rank != min(n, p)) stop("singular matrix 'a' in solve", call. = FALSE)
+    if (a$rank != min(n, p)) {
+        stop("singular matrix 'a' in solve", call. = FALSE)
+    }
     if (missing(b)) {
-        if (n != p) stop("only square matrices can be inverted", call. = FALSE)
+        if (n != p) {
+            stop("only square matrices can be inverted", call. = FALSE)
+        }
         b <- diag(1, n)
     }
     ## as solve.qr(): coefficients outside the basis are zero, so that the

@@ -22,17 +22,17 @@ if (requireNamespace("tinytest", quietly = TRUE)) {
     } else {
         ncpu <- suppressWarnings(as.integer(Sys.getenv("XTX_TEST_NCPU")))
         cores <- parallel::detectCores()
-        if (is.na(cores)) cores <- 1L
+        if (is.na(cores)) {
+            cores <- 1L
+        }
         if (is.na(ncpu)) {
             limit <- Sys.getenv("_R_CHECK_LIMIT_CORES_")
             ncpu <- if (nzchar(limit) && !identical(toupper(limit), "FALSE")) 1L else min(4L, cores - 1L)
         }
         if (ncpu > 1L) {
             cl <- parallel::makeCluster(ncpu, outfile = "")
-            parallel::clusterCall(cl, function(n) options(xtx.threads = n),
-                                  max(1L, cores %/% ncpu))
-            tryCatch(tinytest::test_package("XtX", at_home = TRUE, ncpu = cl),
-                     finally = parallel::stopCluster(cl))
+            parallel::clusterCall(cl, function(n) options(xtx.threads = n), max(1L, cores %/% ncpu))
+            tryCatch(tinytest::test_package("XtX", at_home = TRUE, ncpu = cl), finally = parallel::stopCluster(cl))
         } else {
             tinytest::test_package("XtX", at_home = TRUE)
         }

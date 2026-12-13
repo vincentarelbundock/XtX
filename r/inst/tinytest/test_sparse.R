@@ -1,24 +1,31 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
-if (!requireNamespace("Matrix", quietly = TRUE)) exit_file("Matrix not installed")
+if (!requireNamespace("Matrix", quietly = TRUE)) {
+    exit_file("Matrix not installed")
+}
 
 sparse_of <- function(x) methods::as(x, "CsparseMatrix")
 same_sparse <- function(a, b) {
-    identical(class(a), class(b)) && identical(a@Dim, b@Dim) &&
-        identical(a@Dimnames, b@Dimnames) && identical(a@p, b@p) &&
-        identical(a@i, b@i) && strict_identical(a@x, b@x)
+    identical(class(a), class(b)) &&
+        identical(a@Dim, b@Dim) &&
+        identical(a@Dimnames, b@Dimnames) &&
+        identical(a@p, b@p) &&
+        identical(a@i, b@i) &&
+        strict_identical(a@x, b@x)
 }
 # as(<matrix>, "CsparseMatrix") may return a triangular or symmetric class
 # for square matrices; as(<design>, "CsparseMatrix") always returns a general dgCMatrix
-dense_ref <- function(x) methods::as(methods::as(methods::as(as.matrix(x), "dMatrix"),
-                                                  "generalMatrix"), "CsparseMatrix")
+dense_ref <- function(x) {
+    methods::as(methods::as(methods::as(as.matrix(x), "dMatrix"), "generalMatrix"), "CsparseMatrix")
+}
 
 # fixed and random designs, including NA rows, Inf, -0, overflow
 set.seed(21)
 d <- fuzz_data(300, special = TRUE)
-for (fo in list(y ~ x1 * f1 + f2, ~ 0 + f1:f2:o1, y ~ poly(z, 3) * ch + m:lg, ~ 1,
-                ~ 0 + x1:x2:f1, y ~ f1 * f2)) {
+for (fo in list(y ~ x1 * f1 + f2, ~ 0 + f1:f2:o1, y ~ poly(z, 3) * ch + m:lg, ~1, ~ 0 + x1:x2:f1, y ~ f1 * f2)) {
     D <- suppressWarnings(design_matrix(fo, d, contrasts.arg = list(f2 = "contr.sum")))
     expect_true(same_sparse(sparse_of(D), dense_ref(D)), info = deparse(fo))
 }
@@ -32,9 +39,10 @@ set.seed(22)
 for (k in 1:80) {
     dk <- fuzz_data(sample(c(1, 5, 60), 1), special = TRUE, na = stats::runif(1) < 0.3)
     fk <- fuzz_formula(stats::runif(1) < 0.7)
-    D <- tryCatch(suppressWarnings(design_matrix(fk, dk, contrasts.arg = fuzz_contrasts(dk))),
-                  error = function(e) NULL)
-    if (is.null(D)) next
+    D <- tryCatch(suppressWarnings(design_matrix(fk, dk, contrasts.arg = fuzz_contrasts(dk))), error = function(e) NULL)
+    if (is.null(D)) {
+        next
+    }
     expect_true(same_sparse(sparse_of(D), dense_ref(D)), info = paste(k, deparse(fk)))
 }
 
@@ -43,7 +51,8 @@ tr <- fuzz_data(100, special = FALSE)
 p <- design_matrix(y ~ x1 * f1 + ch, tr)
 X0 <- design_matrix(p, tr)
 X1 <- design_matrix(p, transform(tr, x1 = x1 + 1))
-s0 <- runif(100); s0[3] <- Inf
+s0 <- runif(100)
+s0[3] <- Inf
 J <- runif(100) * X1 - s0 * X0
 expect_true(same_sparse(sparse_of(J), dense_ref(J)))
 expect_identical(Matrix::nnzero(sparse_of(rep(1, 100) * X0 - X0)), 0L)
@@ -69,8 +78,12 @@ expect_false("xtx_sparse" %in% getNamespaceExports("XtX"))
 local({
     set.seed(23)
     n <- 400 # row chunks of at least 64 rows (8192 by default): up to 3
-    d <- data.frame(x = rnorm(n), z = runif(n), g = factor(sample(letters[1:4], n, TRUE)),
-                    f = factor(sample.int(60, n, TRUE), levels = 1:62))
+    d <- data.frame(
+        x = rnorm(n),
+        z = runif(n),
+        g = factor(sample(letters[1:4], n, TRUE)),
+        f = factor(sample.int(60, n, TRUE), levels = 1:62)
+    )
     d$x[c(3, 100, 350)] <- c(NA, Inf, -0)
     d$z[c(5, n)] <- c(0, -Inf)
     d$f[c(7, 9)] <- NA
@@ -78,7 +91,10 @@ local({
     d$M[1:3, 2] <- c(NaN, 0, -Inf)
     old <- options(xtx.threads = 1L)
     old_chunk <- XtX:::xtx_min_chunk_rows(64)
-    on.exit({ options(old); XtX:::xtx_min_chunk_rows(old_chunk) })
+    on.exit({
+        options(old)
+        XtX:::xtx_min_chunk_rows(old_chunk)
+    })
     for (fo in list(~ 0 + f, ~ f:x + g, ~ g * f, ~ I(z^2):g + x:z + M:g + f:z)) {
         D <- design_matrix(fo, d, contrasts.arg = if ("g" %in% all.vars(fo)) list(g = "contr.sum"))
         m <- nrow(D)
@@ -88,8 +104,9 @@ local({
         R <- lapply(E, dense_ref)
         for (T in 1:3) {
             options(xtx.threads = T)
-            for (k in seq_along(E))
+            for (k in seq_along(E)) {
                 expect_true(same_sparse(sparse_of(E[[k]]), R[[k]]), info = paste(deparse(fo), T, k))
+            }
         }
     }
 })
@@ -104,7 +121,17 @@ local({
     S <- NULL
     secs <- function(L) {
         D <- design_matrix(~ 0 + f, data.frame(f = factor(sample.int(L, 4000, TRUE), levels = seq_len(L))))
-        min(vapply(1:5, function(k) system.time(for (i in 1:20) S <<- sparse_of(D))[["elapsed"]], 0))
+        min(vapply(
+            1:5,
+            function(k) {
+                system.time(
+                    for (i in 1:20) {
+                        S <<- sparse_of(D)
+                    }
+                )[["elapsed"]]
+            },
+            0
+        ))
     }
     few <- secs(20)
     many <- secs(5000)
@@ -120,8 +147,13 @@ local({
     d <- data.frame(y = rnorm(n), x = rnorm(n), f = factor(sample(letters[1:5], n, TRUE)), z = runif(n))
     D <- design_matrix(y ~ x * f + z, d)
     Dm <- as.matrix(D)
-    W <- Matrix::sparseMatrix(i = c(1:n, sample(n, 500)), j = c(sample(40, n, TRUE), sample(40, 500, TRUE)),
-                              x = rnorm(n + 500), dims = c(n, 40), dimnames = list(NULL, paste0("o", 1:40)))
+    W <- Matrix::sparseMatrix(
+        i = c(1:n, sample(n, 500)),
+        j = c(sample(40, n, TRUE), sample(40, 500, TRUE)),
+        x = rnorm(n + 500),
+        dims = c(n, 40),
+        dimnames = list(NULL, paste0("o", 1:40))
+    )
     W[100:200, ] <- 0
     W <- Matrix::drop0(W)
     a <- crossprod(W, D)
@@ -133,7 +165,9 @@ local({
     Wn <- methods::as(W != 0, "nMatrix")
     expect_equal(crossprod(Wn, D), as.matrix(Matrix::crossprod(Wn, Dm)), tolerance = 1e-12, check.attributes = FALSE)
     expect_equal(crossprod(methods::as(W, "TsparseMatrix"), D), a, tolerance = 1e-12)
-    expect_true(all(crossprod(Matrix::sparseMatrix(i = integer(), j = integer(), x = numeric(), dims = c(n, 3)), D) == 0))
+    expect_true(all(
+        crossprod(Matrix::sparseMatrix(i = integer(), j = integer(), x = numeric(), dims = c(n, 3)), D) == 0
+    ))
     expect_error(crossprod(W[-1, ], D), "non-conformable")
     ## the difference of two designs (a Jacobian of a contrast)
     d0 <- d
@@ -145,7 +179,11 @@ local({
     expect_equal(crossprod(W, J), as.matrix(Matrix::crossprod(W, Jm)), tolerance = 1e-12)
     expect_equal(crossprod(W, D - D0), as.matrix(Matrix::crossprod(W, Dm - as.matrix(D0))), tolerance = 1e-12)
     ## a reference row compared with every other row: one heavy row
-    Wr <- Matrix::sparseMatrix(i = c(rep(1L, n - 1L), 2:n), j = c(1:(n - 1L), 1:(n - 1L)),
-                               x = c(rep(-1, n - 1L), rep(1, n - 1L)), dims = c(n, n - 1L))
+    Wr <- Matrix::sparseMatrix(
+        i = c(rep(1L, n - 1L), 2:n),
+        j = c(1:(n - 1L), 1:(n - 1L)),
+        x = c(rep(-1, n - 1L), rep(1, n - 1L)),
+        dims = c(n, n - 1L)
+    )
     expect_equal(crossprod(Wr, D), as.matrix(Matrix::crossprod(Wr, Dm)), tolerance = 1e-12, check.attributes = FALSE)
 })

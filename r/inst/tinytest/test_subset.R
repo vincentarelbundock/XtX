@@ -1,8 +1,13 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 ## the search of a costly row kernel, cost the square of a row
-search_groups <- function(D) { J <- XtX:::as_jac(D); XtX:::xtx_dedup_groups(J, cost = XtX:::xtx_row_cost(J)^2) }
+search_groups <- function(D) {
+    J <- XtX:::as_jac(D)
+    XtX:::xtx_dedup_groups(J, cost = XtX:::xtx_row_cost(J)^2)
+}
 
 # Row subsetting: design_matrix(plan, nd)[i, ] is design_matrix(plan, nd[i, ]),
 # in the strict sense, on fuzzed data and formulas with transformations,
@@ -13,7 +18,8 @@ formulas <- list(
     y ~ poly(z, 2) * f1 + o1 + ch + lg,
     y ~ x1:f2 + m + log(z),
     y ~ f1 * f2 * ch,
-    y ~ 0 + f1 + x2)
+    y ~ 0 + f1 + x2
+)
 for (k in 1:30) {
     n <- sample(8:40, 1)
     d <- fuzz_data(n, special = TRUE, na = k %% 3 == 0)
@@ -22,11 +28,12 @@ for (k in 1:30) {
     D <- design_matrix(p, d)
     idx <- list(
         sample(n, sample(1:n, 1)),
-        sample(n, n + 3, replace = TRUE),     # repeats
-        -sample(n, 2),                        # negative
-        sample(c(TRUE, FALSE), n, TRUE),      # logical
+        sample(n, n + 3, replace = TRUE), # repeats
+        -sample(n, 2), # negative
+        sample(c(TRUE, FALSE), n, TRUE), # logical
         integer(0),
-        rev(seq_len(n)))
+        rev(seq_len(n))
+    )
     for (i in idx) {
         a <- capture(function() as.matrix(design_matrix(p, d[i, , drop = FALSE])))
         b <- capture(function() as.matrix(D[i, ]))
@@ -44,10 +51,10 @@ expect_true(strict_identical(as.matrix(D[i, ]), as.matrix(design_matrix(fit, new
 # Compact source row names, including a repeated index in a small selection
 # and a named logical mask whose names should not reach the selected rows.
 plain <- data.frame(x = seq_len(100L))
-Dp <- design_matrix(~ x, plain)
+Dp <- design_matrix(~x, plain)
 mask <- setNames(plain$x %% 17L == 0L, letters[(plain$x %% 26L) + 1L])
 for (idx in list(c(99L, 3L, 99L), mask, -c(20L, 20L))) {
-    expect_identical(as.matrix(Dp[idx, ]), model.matrix(~ x, plain[idx, , drop = FALSE]))
+    expect_identical(as.matrix(Dp[idx, ]), model.matrix(~x, plain[idx, , drop = FALSE]))
 }
 
 # products and summaries on the subset agree with the subset of the products
@@ -98,8 +105,10 @@ expect_true(strict_identical(as.matrix(Dd[c(2, 4), ]), model.matrix(~ x1 + f1, d
 
 # the subset is a design of its own: reuse, and cached groups are not shared
 expect_identical(dim(D[i, ]), c(length(i), ncol(D)))
-expect_true(strict_identical(as.matrix(design_matrix(D[1:3, ], d[4:6, ])),
-                             as.matrix(design_matrix(fit, newdata = d[4:6, ]))))
+expect_true(strict_identical(
+    as.matrix(design_matrix(D[1:3, ], d[4:6, ])),
+    as.matrix(design_matrix(fit, newdata = d[4:6, ]))
+))
 
 # errors
 expect_equal(as.matrix(D[, 1]), as.matrix(D)[, 1, drop = FALSE], check.attributes = FALSE)

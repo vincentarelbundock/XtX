@@ -38,9 +38,13 @@ remote_modes <- if (full_tests) c("sql", "parquet") else "sql"
 # statement) opens one with DBI::dbConnect().
 if (!exists(".xtx_test_db", envir = globalenv(), inherits = FALSE)) {
     assign(".xtx_test_db", new.env(), envir = globalenv())
-    reg.finalizer(get(".xtx_test_db", envir = globalenv()), function(e) {
-        if (!is.null(e$con) && DBI::dbIsValid(e$con)) DBI::dbDisconnect(e$con)
-    }, onexit = TRUE)
+    reg.finalizer(
+        get(".xtx_test_db", envir = globalenv()),
+        function(e) {
+            if (!is.null(e$con) && DBI::dbIsValid(e$con)) DBI::dbDisconnect(e$con)
+        },
+        onexit = TRUE
+    )
 }
 test_con <- function() {
     st <- get(".xtx_test_db", envir = globalenv())
@@ -59,15 +63,18 @@ test_con <- function() {
 }
 test_con_done <- function(con) {
     st <- get(".xtx_test_db", envir = globalenv())
-    if (is.null(st$db)) return(invisible())
+    if (is.null(st$db)) {
+        return(invisible())
+    }
     DBI::dbExecute(con, sprintf("USE %s", DBI::dbQuoteIdentifier(con, st$home)))
     DBI::dbExecute(con, sprintf("DETACH DATABASE IF EXISTS %s", st$db))
     st$db <- NULL
     ## temporary tables hold data: drop the file's (temporary views are only
     ## queries; data frames registered with duckdb_register() stay)
     tmp <- DBI::dbGetQuery(con, "SELECT table_name FROM duckdb_tables() WHERE temporary")$table_name
-    for (tn in tmp)
+    for (tn in tmp) {
         DBI::dbExecute(con, sprintf("DROP TABLE IF EXISTS temp.main.%s", DBI::dbQuoteIdentifier(con, tn)))
+    }
     invisible()
 }
 
@@ -83,14 +90,19 @@ capture <- function(f) {
         warning = function(cond) {
             w <<- c(w, conditionMessage(cond))
             invokeRestart("muffleWarning")
-        })
+        }
+    )
     list(value = v, warnings = w)
 }
 
 same_outcome <- function(a, b) {
     if (inherits(a$value, "captured_error") || inherits(b$value, "captured_error")) {
-        return(inherits(a$value, "captured_error") && inherits(b$value, "captured_error") &&
-               identical(a$value$msg, b$value$msg) && identical(a$warnings, b$warnings))
+        return(
+            inherits(a$value, "captured_error") &&
+                inherits(b$value, "captured_error") &&
+                identical(a$value$msg, b$value$msg) &&
+                identical(a$warnings, b$warnings)
+        )
     }
     strict_identical(a$value, b$value) && identical(a$warnings, b$warnings)
 }
@@ -99,8 +111,12 @@ same_outcome <- function(a, b) {
 fuzz_data <- function(n, special = TRUE, na = FALSE) {
     num <- function() {
         x <- rnorm(n)
-        if (special && n >= 6) x[sample(n, 4)] <- sample(c(-0, Inf, -Inf, 0, 1e300, -1e-300), 4)
-        if (na && n >= 3) x[sample(n, 1)] <- sample(c(NA, NaN), 1)
+        if (special && n >= 6) {
+            x[sample(n, 4)] <- sample(c(-0, Inf, -Inf, 0, 1e300, -1e-300), 4)
+        }
+        if (na && n >= 3) {
+            x[sample(n, 1)] <- sample(c(NA, NaN), 1)
+        }
         x
     }
     fac <- function(k) {
@@ -108,10 +124,16 @@ fuzz_data <- function(n, special = TRUE, na = FALSE) {
         x <- sample(lev, n, TRUE)
         ## level order that is not alphabetical, and sometimes a level
         ## that never occurs (the bugs found in Rfast and mdl)
-        if (stats::runif(1) < 0.5) lev <- sample(lev)
-        if (stats::runif(1) < 0.3) lev <- append(lev, "zz", after = sample(0:k, 1))
+        if (stats::runif(1) < 0.5) {
+            lev <- sample(lev)
+        }
+        if (stats::runif(1) < 0.3) {
+            lev <- append(lev, "zz", after = sample(0:k, 1))
+        }
         f <- factor(x, levels = lev)
-        if (na && n >= 3) f[sample(n, 1)] <- NA
+        if (na && n >= 3) {
+            f[sample(n, 1)] <- NA
+        }
         f
     }
     d <- data.frame(
@@ -124,36 +146,74 @@ fuzz_data <- function(n, special = TRUE, na = FALSE) {
         o1 = factor(sample(c("lo", "mid", "hi"), n, TRUE), levels = c("lo", "mid", "hi"), ordered = TRUE),
         ch = sample(c("u", "v", "w"), n, TRUE),
         lg = sample(c(TRUE, FALSE), n, TRUE),
-        stringsAsFactors = FALSE)
-    if (na && n >= 3) d$lg[sample(n, 1)] <- NA
+        stringsAsFactors = FALSE
+    )
+    if (na && n >= 3) {
+        d$lg[sample(n, 1)] <- NA
+    }
     d$m <- I(matrix(rnorm(2 * n), n, 2, dimnames = list(NULL, c("a", "b"))))
     d$z <- runif(n, 1, 2)
-    if (stats::runif(1) < 0.3) rownames(d) <- paste0("r", sample(1e6, n))
+    if (stats::runif(1) < 0.3) {
+        rownames(d) <- paste0("r", sample(1e6, n))
+    }
     d
 }
 
-fuzz_terms <- c("x1", "x2", "i1", "f1", "f2", "o1", "ch", "lg", "m", "poly(z, 2)",
-                "I(x2^2)", "log(z)", "splines::ns(z, 3)", "y")
+fuzz_terms <- c(
+    "x1",
+    "x2",
+    "i1",
+    "f1",
+    "f2",
+    "o1",
+    "ch",
+    "lg",
+    "m",
+    "poly(z, 2)",
+    "I(x2^2)",
+    "log(z)",
+    "splines::ns(z, 3)",
+    "y"
+)
 
 fuzz_formula <- function(response = TRUE) {
     k <- sample(1:3, 1)
     tm <- sample(fuzz_terms, k)
     ops <- sample(c(" + ", " * ", ":", " + ", " %in% "), max(0, k - 1), TRUE)
     rhs <- tm[1]
-    if (k > 1) for (j in 2:k) rhs <- paste0(rhs, ops[j - 1], tm[j])
-    if (stats::runif(1) < 0.15) rhs <- paste0("(", rhs, ")^2")
-    if (stats::runif(1) < 0.25) rhs <- paste0("0 + ", rhs)
-    if (stats::runif(1) < 0.05) rhs <- sample(c("1", "0 + f1", "-1 + x1"), 1)
+    if (k > 1) {
+        for (j in 2:k) {
+            rhs <- paste0(rhs, ops[j - 1], tm[j])
+        }
+    }
+    if (stats::runif(1) < 0.15) {
+        rhs <- paste0("(", rhs, ")^2")
+    }
+    if (stats::runif(1) < 0.25) {
+        rhs <- paste0("0 + ", rhs)
+    }
+    if (stats::runif(1) < 0.05) {
+        rhs <- sample(c("1", "0 + f1", "-1 + x1"), 1)
+    }
     stats::as.formula(paste(if (response) "y" else "", "~", rhs), env = globalenv())
 }
 
 fuzz_contrasts <- function(d) {
-    if (stats::runif(1) < 0.6) return(NULL)
-    pool <- list(f1 = "contr.sum", f2 = sample(c("contr.helmert", "contr.sum"), 1),
-                 o1 = "contr.treatment", ch = "contr.SAS", lg = "contr.sum")
+    if (stats::runif(1) < 0.6) {
+        return(NULL)
+    }
+    pool <- list(
+        f1 = "contr.sum",
+        f2 = sample(c("contr.helmert", "contr.sum"), 1),
+        o1 = "contr.treatment",
+        ch = "contr.SAS",
+        lg = "contr.sum"
+    )
     keep <- sample(names(pool), sample(1:3, 1))
     out <- pool[keep]
-    if ("f2" %in% keep && stats::runif(1) < 0.5) out$f2 <- stats::contr.poly(nlevels(d$f2))
+    if ("f2" %in% keep && stats::runif(1) < 0.5) {
+        out$f2 <- stats::contr.poly(nlevels(d$f2))
+    }
     out
 }
 
@@ -177,38 +237,79 @@ record_queries <- function(expr) {
     enter <- function() state$depth <- state$depth + 1L
     leave <- function(fn, frame, value) {
         state$depth <- state$depth - 1L
-        if (state$depth > 0L) return(invisible())
+        if (state$depth > 0L) {
+            return(invisible())
+        }
         arg <- function(nm) tryCatch(get(nm, envir = frame, inherits = FALSE), error = function(e) NULL)
         sql <- arg("statement") %||% arg("name")
-        sql <- if (is.character(sql) || inherits(sql, "SQL")) paste(as.character(sql), collapse = " ") else NA_character_
-        up <- if (fn %in% c("dbWriteTable", "dbAppendTable")) arg("value") else if (fn == "duckdb_register") arg("df")
+        sql <- if (is.character(sql) || inherits(sql, "SQL")) {
+            paste(as.character(sql), collapse = " ")
+        } else {
+            NA_character_
+        }
+        up <- if (fn %in% c("dbWriteTable", "dbAppendTable")) {
+            arg("value")
+        } else if (fn == "duckdb_register") {
+            arg("df")
+        }
         got <- if (fn == "dbGetQuery" && is.data.frame(value)) dim(value) else c(0L, 0L)
         state$log[[length(state$log) + 1L]] <- data.frame(
-            fn = fn, sql = sql, rows = got[1L], cols = got[2L],
-            up_rows = if (is.data.frame(up)) nrow(up) else 0L, up_cols = if (is.data.frame(up)) ncol(up) else 0L,
-            stringsAsFactors = FALSE)
+            fn = fn,
+            sql = sql,
+            rows = got[1L],
+            cols = got[2L],
+            up_rows = if (is.data.frame(up)) nrow(up) else 0L,
+            up_cols = if (is.data.frame(up)) ncol(up) else 0L,
+            stringsAsFactors = FALSE
+        )
         invisible()
     }
     `%||%` <- function(a, b) if (is.null(a)) b else a
-    fns <- list(DBI = c("dbGetQuery", "dbExecute", "dbSendQuery", "dbSendStatement",
-                        "dbWriteTable", "dbAppendTable"),
-                duckdb = "duckdb_register")
+    fns <- list(
+        DBI = c("dbGetQuery", "dbExecute", "dbSendQuery", "dbSendStatement", "dbWriteTable", "dbAppendTable"),
+        duckdb = "duckdb_register"
+    )
     traced <- list()
-    on.exit(for (t in traced) suppressMessages(untrace(t[[2]], where = asNamespace(t[[1]]))))
-    for (pkg in names(fns)) for (f in fns[[pkg]]) {
-        ## (the exit call is evaluated in the frame of the traced function:
-        ## its arguments and its value)
-        suppressMessages(trace(f, tracer = as.call(list(enter)),
-                               exit = as.call(list(leave, f, quote(environment()), quote(returnValue()))),
-                               print = FALSE, where = asNamespace(pkg)))
-        traced[[length(traced) + 1L]] <- list(pkg, f)
+    on.exit(
+        for (t in traced) {
+            suppressMessages(untrace(t[[2]], where = asNamespace(t[[1]])))
+        }
+    )
+    for (pkg in names(fns)) {
+        for (f in fns[[pkg]]) {
+            ## (the exit call is evaluated in the frame of the traced function:
+            ## its arguments and its value)
+            suppressMessages(trace(
+                f,
+                tracer = as.call(list(enter)),
+                exit = as.call(list(leave, f, quote(environment()), quote(returnValue()))),
+                print = FALSE,
+                where = asNamespace(pkg)
+            ))
+            traced[[length(traced) + 1L]] <- list(pkg, f)
+        }
     }
     value <- expr
-    log <- if (length(state$log)) do.call(rbind, state$log)
-           else data.frame(fn = character(), sql = character(), rows = integer(), cols = integer(),
-                           up_rows = integer(), up_cols = integer(), stringsAsFactors = FALSE)
-    list(value = value, count = nrow(log), log = log, fetched = sum(as.numeric(log$rows) * log$cols),
-         max_rows = if (nrow(log)) max(log$rows) else 0L)
+    log <- if (length(state$log)) {
+        do.call(rbind, state$log)
+    } else {
+        data.frame(
+            fn = character(),
+            sql = character(),
+            rows = integer(),
+            cols = integer(),
+            up_rows = integer(),
+            up_cols = integer(),
+            stringsAsFactors = FALSE
+        )
+    }
+    list(
+        value = value,
+        count = nrow(log),
+        log = log,
+        fetched = sum(as.numeric(log$rows) * log$cols),
+        max_rows = if (nrow(log)) max(log$rows) else 0L
+    )
 }
 
 # The plan of a formula and training data, or of a fitted model (internal
@@ -219,10 +320,33 @@ plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 # functions (design_matrix, design_groups, design_statistic, augmented_gram,
 # design_finite, quadratic_diagonal) and base R methods. The tests keep
 # exercising them directly.
-for (.xtx_nm in c("as_design", "col_compute", "col_const", "col_ifelse", "col_math", "col_pmax",
-                  "col_pmin", "design_center", "design_column", "design_columns", "design_frame",
-                  "design_key", "key_codes", "design_output", "design_patterns", "design_relation",
-                  "design_replace", "design_resolve", "design_subset", "design_threads",
-                  "group_crosstab", "group_lookup", "group_nested", "pivoted_chol", "design_parts"))
+for (.xtx_nm in c(
+    "as_design",
+    "col_compute",
+    "col_const",
+    "col_ifelse",
+    "col_math",
+    "col_pmax",
+    "col_pmin",
+    "design_center",
+    "design_column",
+    "design_columns",
+    "design_frame",
+    "design_key",
+    "key_codes",
+    "design_output",
+    "design_patterns",
+    "design_relation",
+    "design_replace",
+    "design_resolve",
+    "design_subset",
+    "design_threads",
+    "group_crosstab",
+    "group_lookup",
+    "group_nested",
+    "pivoted_chol",
+    "design_parts"
+)) {
     assign(.xtx_nm, getFromNamespace(.xtx_nm, "XtX"))
+}
 rm(.xtx_nm)

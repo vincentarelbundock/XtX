@@ -1,6 +1,8 @@
 ## The primitive layer of the fitting core (R/primitives.R): in-memory
 ## methods against base R, and the remote methods against them.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 xtx_p_mult <- XtX:::xtx_p_mult
@@ -20,8 +22,14 @@ same <- function(a, b, tol = 1e-8) isTRUE(all.equal(unname(a), unname(b), tolera
 
 set.seed(5)
 n <- 300
-d <- data.frame(y = rnorm(n), x = rnorm(n), xd = sample(1:3, n, TRUE),
-                f = sample(c("a", "b", "c"), n, TRUE), g = sample(1:7, n, TRUE), w = runif(n))
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    xd = sample(1:3, n, TRUE),
+    f = sample(c("a", "b", "c"), n, TRUE),
+    g = sample(1:7, n, TRUE),
+    w = runif(n)
+)
 D <- design_matrix(y ~ x * f + xd, d)
 X <- as.matrix(D)
 B <- matrix(rnorm(ncol(X) * 2), ncol(X))
@@ -31,8 +39,7 @@ V <- crossprod(matrix(rnorm(ncol(X)^2), ncol(X)))
 ## lookup finds its frame at its first use)
 ns <- asNamespace("XtX")
 fns <- Filter(function(f) is.function(get(f, envir = ns)), ls(ns, all.names = TRUE))
-expect_identical(fns[vapply(fns, function(f) "along" %in% names(formals(get(f, envir = ns))), NA)],
-                 character(0))
+expect_identical(fns[vapply(fns, function(f) "along" %in% names(formals(get(f, envir = ns))), NA)], character(0))
 
 ## in memory: the primitives are the existing kernels
 expect_true(same(xtx_p_mult(D, B), X %*% B))
@@ -81,7 +88,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(xtx_p_crossprod(R, y * w), crossprod(Xr, dd$y * dd$w)))
     expect_true(same(xtx_p_colsums(xtx_p_scale(R, w), g), rowsum(dd$w * Xr, dd$g)))
     expect_true(same(xtx_p_groupsum(y * w, g), rowsum(dd$y * dd$w, dd$g)))
-    expect_true(same(as.vector(as.matrix(xtx_p_crosstab(xtx_p_column(R, 's."f"'), g, w))), as.vector(xtabs(w ~ f + g, dd))))
+    expect_true(same(
+        as.vector(as.matrix(xtx_p_crosstab(xtx_p_column(R, 's."f"'), g, w))),
+        as.vector(xtabs(w ~ f + g, dd))
+    ))
     ## products are columns: residuals, refinement, quadratic forms
     b <- rnorm(ncol(Xr))
     r <- y - xtx_p_mult(R, b)
@@ -101,7 +111,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sort(o$.r), sort(drop(dd$y - Xr %*% b))))
     ## NA semantics: sums with a NULL are NA
     DBI::dbWriteTable(con, "na", data.frame(y = c(1, NA, 3), x = 1:3))
-    Rn <- design_matrix(~ x, con, table = "na")
+    Rn <- design_matrix(~x, con, table = "na")
     expect_true(is.na(xtx_colsum(xtx_p_column(Rn, 'CAST(s."y" AS DOUBLE)'))))
     test_con_done(con)
 }
@@ -163,8 +173,12 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(xtx_colsum(XtX:::xtx_c_on(y, Rs)), sum(dd$y[dd$x > 0])))
     ## arguments: SQL, translatable R, and R evaluated in batches
     myf <- function(v) v^2 + 1
-    rr <- xtx_p_resolve(R, list(a = quote(2 * w), b = DBI::SQL("x + 1"), c = quote(myf(x)), s = quote(x > 0)),
-                      environment(), logical = "s")
+    rr <- xtx_p_resolve(
+        R,
+        list(a = quote(2 * w), b = DBI::SQL("x + 1"), c = quote(myf(x)), s = quote(x > 0)),
+        environment(),
+        logical = "s"
+    )
     expect_identical(names(rr$evaluated), "c")
     expect_true(same(xtx_colsum(rr$cols$a), sum(2 * dd$w)))
     expect_true(same(xtx_colsum(rr$cols$b), sum(dd$x + 1)))
@@ -173,8 +187,13 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## patterns with keys, remotely
     Rd <- design_matrix(y ~ xd + f, con, table = "d")
     kzr <- round(xtx_p_column(Rd, 'CAST(s."x" AS DOUBLE)'))
-    ptr <- xtx_p_patterns(Rd, xtx_p_column(Rd, 'CAST(s."y" AS DOUBLE)') - kzr, xtx_p_column(Rd, 'CAST(s."w" AS DOUBLE)'),
-                        compress = TRUE, keys = kzr)
+    ptr <- xtx_p_patterns(
+        Rd,
+        xtx_p_column(Rd, 'CAST(s."y" AS DOUBLE)') - kzr,
+        xtx_p_column(Rd, 'CAST(s."w" AS DOUBLE)'),
+        compress = TRUE,
+        keys = kzr
+    )
     lpr <- lm.wfit(as.matrix(ptr$x), ptr$z, ptr$w)
     expect_true(same(coef(lpr), coef(lm(y ~ xd + f, dd, weights = w, offset = round(x)))))
     expect_true(same(XtX:::xtx_p_collect(XtX:::xtx_c_lgamma(w))[1:3], lgamma(dd$w[1:3])))

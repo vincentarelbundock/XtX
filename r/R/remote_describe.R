@@ -24,23 +24,42 @@ xtx_remote_describe <- function(D) {
     I <- base::I
     vars <- lapply(seq_along(D$vars), function(j) {
         v <- D$vars[[j]]
-        list(id = j, name = v$name, kind = v$kind, col = v$col,
-             sql = if (identical(v$kind, "numeric")) I(as.character(v$sql)),
-             levels = if (!is.null(v$levels)) I(as.character(v$levels)))
+        list(
+            id = j,
+            name = v$name,
+            kind = v$kind,
+            col = v$col,
+            sql = if (identical(v$kind, "numeric")) I(as.character(v$sql)),
+            levels = if (!is.null(v$levels)) I(as.character(v$levels))
+        )
     })
     parts <- lapply(D$sql_terms, function(t) {
-        list(term = t$term, S = I(as.integer(t$S)), L = I(as.integer(t$L)), Lt = as.integer(t$Lt),
-             M = I(as.character(t$M)), strides = I(as.numeric(t$strides)), cols = I(as.integer(t$cols)),
-             C = lapply(seq_len(nrow(t$C)), function(i) I(as.numeric(t$C[i, ]))))
+        list(
+            term = t$term,
+            S = I(as.integer(t$S)),
+            L = I(as.integer(t$L)),
+            Lt = as.integer(t$Lt),
+            M = I(as.character(t$M)),
+            strides = I(as.numeric(t$strides)),
+            cols = I(as.integer(t$cols)),
+            C = lapply(seq_len(nrow(t$C)), function(i) I(as.numeric(t$C[i, ])))
+        )
     })
     terms <- lapply(D$terms, function(t) list(index = t$index, label = t$label, vars = I(as.integer(t$vars))))
     types <- D$src$types
-    list(version = 1L,
-         source = list(select = D$src$select,
-                       types = stats::setNames(lapply(types, function(x) x), names(types))),
-         filter = D$filter, na = D$na, n = as.numeric(D$cache$n %||% D$n), p = as.integer(D$p),
-         colnames = I(as.character(D$colnames)), assign = I(as.integer(D$assign)),
-         vars = vars, terms = terms, parts = parts)
+    list(
+        version = 1L,
+        source = list(select = D$src$select, types = stats::setNames(lapply(types, function(x) x), names(types))),
+        filter = D$filter,
+        na = D$na,
+        n = as.numeric(D$cache$n %||% D$n),
+        p = as.integer(D$p),
+        colnames = I(as.character(D$colnames)),
+        assign = I(as.integer(D$assign)),
+        vars = vars,
+        terms = terms,
+        parts = parts
+    )
 }
 
 ## The request of a product, in the same neutral form: the arguments of
@@ -48,11 +67,20 @@ xtx_remote_describe <- function(D) {
 xtx_remote_request <- function(op, ...) {
     a <- list(...)
     I <- base::I
-    switch(op,
-        moments = list(op = op, ys = I(as.character(a$ys %||% character())), w = a$w, wy = a$wy,
-                       gram = isTRUE(a$gram %||% TRUE), cap = a$cap, sum_y = isTRUE(a$sum_y)),
+    switch(
+        op,
+        moments = list(
+            op = op,
+            ys = I(as.character(a$ys %||% character())),
+            w = a$w,
+            wy = a$wy,
+            gram = isTRUE(a$gram %||% TRUE),
+            cap = a$cap,
+            sum_y = isTRUE(a$sum_y)
+        ),
         colsums = list(op = op, group = a$group, w = a$w, mean = isTRUE(a$mean), cap = a$cap),
-        stop("unknown request: ", op))
+        stop("unknown request: ", op)
+    )
 }
 
 ## A design with only what the spec holds, to test that the spec is
@@ -62,28 +90,54 @@ xtx_remote_request <- function(op, ...) {
 xtx_remote_from_spec <- function(spec, con) {
     num <- function(x) as.numeric(unlist(x))
     vars <- lapply(spec$vars, function(v) {
-        list(name = v$name, kind = v$kind, col = v$col, sql = if (!is.null(v$sql)) as.character(unlist(v$sql)),
-             levels = if (!is.null(v$levels)) as.character(unlist(v$levels)))
+        list(
+            name = v$name,
+            kind = v$kind,
+            col = v$col,
+            sql = if (!is.null(v$sql)) as.character(unlist(v$sql)),
+            levels = if (!is.null(v$levels)) as.character(unlist(v$levels))
+        )
     })
     names(vars) <- vapply(vars, function(v) v$name, "")
-    terms <- lapply(spec$terms, function(t) list(index = as.integer(t$index), label = t$label,
-                                                 vars = as.integer(unlist(t$vars))))
+    terms <- lapply(spec$terms, function(t) {
+        list(index = as.integer(t$index), label = t$label, vars = as.integer(unlist(t$vars)))
+    })
     parts <- lapply(spec$parts, function(t) {
         C <- do.call(rbind, lapply(t$C, num))
-        if (is.null(C)) C <- matrix(0, 0L, 0L)
-        list(term = as.integer(t$term), S = as.integer(unlist(t$S)), L = as.integer(unlist(t$L)),
-             Lt = as.integer(t$Lt), M = as.character(unlist(t$M)), strides = num(t$strides),
-             cols = as.integer(unlist(t$cols)), C = C)
+        if (is.null(C)) {
+            C <- matrix(0, 0L, 0L)
+        }
+        list(
+            term = as.integer(t$term),
+            S = as.integer(unlist(t$S)),
+            L = as.integer(unlist(t$L)),
+            Lt = as.integer(t$Lt),
+            M = as.character(unlist(t$M)),
+            strides = num(t$strides),
+            cols = as.integer(unlist(t$cols)),
+            C = C
+        )
     })
     cache <- new.env(parent = emptyenv())
     cache$n <- spec$n
     holder <- new.env(parent = emptyenv())
     holder$con <- con
-    structure(list(src = list(select = spec$source$select, types = unlist(spec$source$types), holder = holder),
-                   vars = vars, terms = terms, sql_terms = parts, filter = spec$filter, na = spec$na,
-                   n = spec$n, p = as.integer(spec$p), colnames = as.character(unlist(spec$colnames)),
-                   assign = as.integer(unlist(spec$assign)), cache = cache),
-              class = "xtx_remote")
+    structure(
+        list(
+            src = list(select = spec$source$select, types = unlist(spec$source$types), holder = holder),
+            vars = vars,
+            terms = terms,
+            sql_terms = parts,
+            filter = spec$filter,
+            na = spec$na,
+            n = spec$n,
+            p = as.integer(spec$p),
+            colnames = as.character(unlist(spec$colnames)),
+            assign = as.integer(unlist(spec$assign)),
+            cache = cache
+        ),
+        class = "xtx_remote"
+    )
 }
 
 ## A small JSON writer (the package has no JSON dependency). Named lists are
@@ -100,22 +154,36 @@ xtx_json <- function(x) {
         paste0("\"", s, "\"")
     }
     one <- function(v) {
-        if (is.na(v)) return("null")
-        if (is.character(v)) return(str(v))
-        if (is.logical(v)) return(if (v) "true" else "false")
-        if (is.integer(v)) return(sprintf("%d", v))
-        if (!is.finite(v)) stop("a non-finite number cannot be written as JSON", call. = FALSE)
+        if (is.na(v)) {
+            return("null")
+        }
+        if (is.character(v)) {
+            return(str(v))
+        }
+        if (is.logical(v)) {
+            return(if (v) "true" else "false")
+        }
+        if (is.integer(v)) {
+            return(sprintf("%d", v))
+        }
+        if (!is.finite(v)) {
+            stop("a non-finite number cannot be written as JSON", call. = FALSE)
+        }
         sprintf("%.17g", v)
     }
     w <- function(x) {
-        if (is.null(x)) return("null")
+        if (is.null(x)) {
+            return("null")
+        }
         if (is.list(x)) {
             if (!is.null(names(x))) {
                 return(paste0("{", paste(paste0(str(names(x)), ":", vapply(x, w, "")), collapse = ","), "}"))
             }
             return(paste0("[", paste(vapply(x, w, ""), collapse = ","), "]"))
         }
-        if (length(x) == 1L && !inherits(x, "AsIs")) return(one(x))
+        if (length(x) == 1L && !inherits(x, "AsIs")) {
+            return(one(x))
+        }
         paste0("[", paste(vapply(x, one, ""), collapse = ","), "]")
     }
     w(x)

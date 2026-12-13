@@ -1,12 +1,13 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 library(XtX)
 source("helpers.R")
 set.seed(19)
 
 ## Partial fills must reproduce the full fill's arithmetic and dimnames,
 ## including repeated indices, missing codes and signed zeros.
-d <- data.frame(x = c(0, -0, 2, 3, 4, 5), f = factor(rep(1:3, 2)),
-                l = rep(c(TRUE, FALSE), 3), row.names = letters[1:6])
+d <- data.frame(x = c(0, -0, 2, 3, 4, 5), f = factor(rep(1:3, 2)), l = rep(c(TRUE, FALSE), 3), row.names = letters[1:6])
 d$m <- I(cbind(d$x, d$x + 1))
 D <- design_matrix(~ 0 + f + l:m:f + x:m, d, contrasts.arg = list(f = "contr.sum"))
 bad <- d
@@ -62,8 +63,11 @@ expect_equal(crossprod(A, B), expected, tolerance = 1e-10)
 options(op)
 XtX:::xtx_min_chunk_rows(old_chunk)
 short <- seq_len(257L)
-expect_equal(crossprod(A[short, ], B[short, ]),
-             crossprod(as.matrix(A)[short, ], as.matrix(B)[short, ]), tolerance = 1e-10)
+expect_equal(
+    crossprod(A[short, ], B[short, ]),
+    crossprod(as.matrix(A)[short, ], as.matrix(B)[short, ]),
+    tolerance = 1e-10
+)
 
 ## Wide treatment-coded predictions give the same answer on a subset
 ## even when some levels are absent.
@@ -113,7 +117,7 @@ for (fo in list(~ x * f * g, ~ x * g * f)) {
 ## Identically sized contrast matrices can need different prediction kernels.
 d <- data.frame(f = gl(4, 2))
 for (contrast in c("contr.treatment", "contr.helmert")) {
-    D <- design_matrix(~ f, d, contrasts.arg = list(f = contrast))
+    D <- design_matrix(~f, d, contrasts.arg = list(f = contrast))
     b <- seq_len(ncol(D))
     expect_equal(D %*% b, unname(as.matrix(D) %*% b))
     terms <- XtX:::xtx_struct_info(D)

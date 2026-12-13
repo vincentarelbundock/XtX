@@ -4,9 +4,12 @@
 ## It must reproduce, entry for entry, the layout read off a design built on
 ## a grid of levels (xtx_sql_layout_grid(), the former and now fallback
 ## extractor), and the design must be that of model.matrix().
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 library(XtX)
 source("helpers.R")
 ns <- asNamespace("XtX")
@@ -14,10 +17,17 @@ ns <- asNamespace("XtX")
 con <- test_con()
 set.seed(11)
 n <- 300
-d <- data.frame(id = seq_len(n), y = rnorm(n), x = rnorm(n), z = runif(n, 1, 2),
-                f = sample(letters[1:4], n, TRUE), g = sample(LETTERS[1:3], n, TRUE),
-                h = sample(c("u", "v"), n, TRUE), l = sample(c(TRUE, FALSE), n, TRUE),
-                stringsAsFactors = FALSE)
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n, 1, 2),
+    f = sample(letters[1:4], n, TRUE),
+    g = sample(LETTERS[1:3], n, TRUE),
+    h = sample(c("u", "v"), n, TRUE),
+    l = sample(c(TRUE, FALSE), n, TRUE),
+    stringsAsFactors = FALSE
+)
 ## an ENUM with a dictionary in another order than the sorted levels, and
 ## a level in no row
 d$e <- factor(sample(c("s", "q", "p"), n, TRUE), levels = c("s", "q", "p", "unused"))
@@ -33,20 +43,28 @@ check_layout <- function(D, X, info) {
     old <- ns$xtx_sql_prepare(D, NULL)
     expect_identical(old$sql_layout, "grid", info = info)
     expect_identical(length(D$sql_terms), length(old$sql_terms), info = paste(info, ": parts"))
-    for (field in c("term", "S", "L", "Lt", "M", "strides", "cols", "C"))
-        expect_identical(lapply(D$sql_terms, `[[`, field), lapply(old$sql_terms, `[[`, field),
-                         info = paste(info, ":", field))
+    for (field in c("term", "S", "L", "Lt", "M", "strides", "cols", "C")) {
+        expect_identical(
+            lapply(D$sql_terms, `[[`, field),
+            lapply(old$sql_terms, `[[`, field),
+            info = paste(info, ":", field)
+        )
+    }
     ## every column of the design belongs to the parts of its term
     cols <- lapply(D$sql_terms, function(t) t$cols)
     expect_identical(sort(unique(as.integer(unlist(cols)))), seq_len(ncol(D)), info = paste(info, ": columns"))
-    for (t in D$sql_terms)
+    for (t in D$sql_terms) {
         expect_identical(dim(t$C), c(t$Lt, length(t$cols)), info = paste(info, ": dim of C"))
+    }
     ## assignment, labels and values against the dense reference
     if (!is.null(X)) {
         expect_identical(as.character(colnames(D)), as.character(colnames(X)), info = paste(info, ": names"))
         expect_identical(D$assign, attr(X, "assign"), info = paste(info, ": assign"))
-        expect_equal(unname(as.matrix(D, force = TRUE)[order(m$id), , drop = FALSE]),
-                     unname(X[order(m$id), , drop = FALSE]), info = paste(info, ": values"))
+        expect_equal(
+            unname(as.matrix(D, force = TRUE)[order(m$id), , drop = FALSE]),
+            unname(X[order(m$id), , drop = FALSE]),
+            info = paste(info, ": values")
+        )
         if (ncol(X)) {
             expect_equal(unname(crossprod(D)), unname(crossprod(X)), info = paste(info, ": crossprod"))
             expect_equal(unname(colSums(D)), unname(colSums(X)), info = paste(info, ": colSums"))
@@ -61,27 +79,56 @@ remote <- function(f, ...) suppressMessages(design_matrix(f, con, table = "d", .
 ## variables (alone, several, with factors: their parts take nonconsecutive
 ## columns), nested and reordered interactions, the unused level of an ENUM
 formulas <- list(
-    y ~ 1, y ~ 0, y ~ x, ~ x + f, ~ 0 + f, y ~ 0 + f + x, y ~ 0 + x + f, y ~ 0 + f:g + x:g,
-    y ~ f * g * x, y ~ l + x:l, y ~ 0 + l, y ~ 0 + x:f + l:f, y ~ f %in% g, y ~ g:f + x:g:f + f,
-    y ~ x:f + z, y ~ f * g * h * l, y ~ log(z) * f + I(x^2):g:f, y ~ e * x + e:g, y ~ 0 + e + e:f,
-    y ~ poly(x, 2), y ~ poly(x, 2) * f * g, y ~ poly(x, 2):poly(z, 3):f + g, y ~ 0 + poly(x, 2):f + f,
-    y ~ f:poly(x, 2):g:poly(z, 2), y ~ o + x:o, y ~ x + offset(z) + f)
+    y ~ 1,
+    y ~ 0,
+    y ~ x,
+    ~ x + f,
+    ~ 0 + f,
+    y ~ 0 + f + x,
+    y ~ 0 + x + f,
+    y ~ 0 + f:g + x:g,
+    y ~ f * g * x,
+    y ~ l + x:l,
+    y ~ 0 + l,
+    y ~ 0 + x:f + l:f,
+    y ~ f %in% g,
+    y ~ g:f + x:g:f + f,
+    y ~ x:f + z,
+    y ~ f * g * h * l,
+    y ~ log(z) * f + I(x^2):g:f,
+    y ~ e * x + e:g,
+    y ~ 0 + e + e:f,
+    y ~ poly(x, 2),
+    y ~ poly(x, 2) * f * g,
+    y ~ poly(x, 2):poly(z, 3):f + g,
+    y ~ 0 + poly(x, 2):f + f,
+    y ~ f:poly(x, 2):g:poly(z, 2),
+    y ~ o + x:o,
+    y ~ x + offset(z) + f
+)
 contrasts_list <- list(
     default = NULL,
     named = list(f = "contr.sum", g = "contr.helmert", e = "contr.SAS", o = "contr.treatment"),
     ## a selection (treatment with another base) and dense custom matrices,
     ## with and without column names
-    custom = list(f = contr.treatment(4, base = 3),
-                  g = matrix(c(1, 2, 3, -1, 0.5, 7), 3, 2, dimnames = list(NULL, c("p", "q"))),
-                  e = matrix(c(1, 0, 0, 0, 0.25, -3, 2, 0), 4, 2)))
-for (cn in names(contrasts_list)) for (f in formulas) {
-    ca <- contrasts_list[[cn]]
-    ca <- ca[names(ca) %in% all.vars(f)]
-    if (!length(ca)) ca <- NULL
-    info <- paste(deparse(f), cn)
-    D <- remote(f, contrasts.arg = ca)
-    X <- model.matrix(f, m, contrasts.arg = ca)
-    check_layout(D, X, info)
+    custom = list(
+        f = contr.treatment(4, base = 3),
+        g = matrix(c(1, 2, 3, -1, 0.5, 7), 3, 2, dimnames = list(NULL, c("p", "q"))),
+        e = matrix(c(1, 0, 0, 0, 0.25, -3, 2, 0), 4, 2)
+    )
+)
+for (cn in names(contrasts_list)) {
+    for (f in formulas) {
+        ca <- contrasts_list[[cn]]
+        ca <- ca[names(ca) %in% all.vars(f)]
+        if (!length(ca)) {
+            ca <- NULL
+        }
+        info <- paste(deparse(f), cn)
+        D <- remote(f, contrasts.arg = ca)
+        X <- model.matrix(f, m, contrasts.arg = ca)
+        check_layout(D, X, info)
+    }
 }
 expect_identical(n_checked, 3L * length(formulas))
 
@@ -104,8 +151,13 @@ check_layout(D, model.matrix(fo, train, contrasts.arg = ca), "plan with ordered 
 
 ## a fitted model whose method drops the intercept after the coding: the
 ## factor keeps its contrasts (not the dummy coding of y ~ 0 + f)
-plan <- ns$xtx_new_plan(stats::terms(y ~ f * x + g), list(f = sort(unique(m$f)), g = sort(unique(m$g))),
-                        list(f = "contr.treatment", g = "contr.sum"), NULL, drop_intercept = TRUE)
+plan <- ns$xtx_new_plan(
+    stats::terms(y ~ f * x + g),
+    list(f = sort(unique(m$f)), g = sort(unique(m$g))),
+    list(f = "contr.treatment", g = "contr.sum"),
+    NULL,
+    drop_intercept = TRUE
+)
 D <- suppressMessages(design_matrix(plan, con, table = "d"))
 X <- model.matrix(y ~ f * x + g, m, contrasts.arg = list(f = "contr.treatment", g = "contr.sum"))
 Xd <- X[, -1L, drop = FALSE]
@@ -135,8 +187,9 @@ Db <- suppressMessages(design_matrix(Da, con, table = "d2"))
 expect_identical(Db$sql_layout, "setup")
 expect_identical(Db$sql_terms, ns$xtx_sql_prepare(Db, NULL)$sql_terms)
 ## (the variables are numbered as the plan has them, the rest is the same)
-for (field in c("term", "L", "Lt", "strides", "cols", "C"))
+for (field in c("term", "L", "Lt", "strides", "cols", "C")) {
     expect_identical(lapply(Db$sql_terms, `[[`, field), lapply(Da$sql_terms, `[[`, field), info = field)
+}
 
 ## an interaction of more variables than the structured kernels take
 ## (SMAXC, 32, in src/structured.h): the layout needs no such limit
@@ -158,8 +211,7 @@ expect_equal(unname(crossprod(D)), unname(crossprod(model.matrix(fk, mk))))
 the <- get("the", ns)
 prep <- the$prep
 the$prep <- NULL
-D <- tryCatch(remote(y ~ f * x + poly(z, 2):g, contrasts.arg = list(f = "contr.sum")),
-              finally = the$prep <- prep)
+D <- tryCatch(remote(y ~ f * x + poly(z, 2):g, contrasts.arg = list(f = "contr.sum")), finally = the$prep <- prep)
 expect_identical(D$sql_layout, "grid")
 Dn <- remote(y ~ f * x + poly(z, 2):g, contrasts.arg = list(f = "contr.sum"))
 expect_identical(Dn$sql_layout, "setup")

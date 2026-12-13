@@ -94,20 +94,33 @@
 #' @export
 design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     checkmate::assert_choice(stat, c("sum", "mean"))
-    if (xtx_is_sub(x))
+    if (xtx_is_sub(x)) {
         return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
-    if (!is.null(weights)) return(xtx_stat_weighted(x, stat, by, weights))
-    if (is.null(by)) return(xtx_stat_columns(x, stat))
+    }
+    if (!is.null(weights)) {
+        return(xtx_stat_weighted(x, stat, by, weights))
+    }
+    if (is.null(by)) {
+        return(xtx_stat_columns(x, stat))
+    }
     ## (bare codes go straight to their kernel, unchecked, from here)
-    if (stat == "sum") return(xtx_group_sums(x, by))
+    if (stat == "sum") {
+        return(xtx_group_sums(x, by))
+    }
     ## (remotely, by a column: one query for the sums and the counts)
-    if (inherits(x, "xtx_remote") && xtx_is_group_name(by))
+    if (inherits(x, "xtx_remote") && xtx_is_group_name(by)) {
         return(xtx_remote_colsums(x, by, TRUE, mean = TRUE))
+    }
     ## (a vector of groups in memory: its codes once for the sums and counts)
-    if (is.atomic(by) && !inherits(x, "xtx_remote")) return(xtx_group_sums(x, by, mean = TRUE))
+    if (is.atomic(by) && !inherits(x, "xtx_remote")) {
+        return(xtx_group_sums(x, by, mean = TRUE))
+    }
     S <- xtx_group_sums(x, by)
-    n <- if (is.list(by) && is.null(oldClass(by))) lapply(by, xtx_groups_counts, x = x)
-         else xtx_groups_counts(x, by)
+    n <- if (is.list(by) && is.null(oldClass(by))) {
+        lapply(by, xtx_groups_counts, x = x)
+    } else {
+        xtx_groups_counts(x, by)
+    }
     if (is.list(S) && !is.matrix(S)) Map(`/`, S, n) else S / n
 }
 
@@ -118,7 +131,9 @@ xtx_is_group_name <- function(by) (is.character(by) && length(by) == 1L) || inhe
 ## design, of sum()/mean() for columns (remotely one query for all of them).
 xtx_stat_columns <- function(x, stat) {
     mean <- stat == "mean"
-    if (inherits(x, "xtx_remote")) return(xtx_remote_colsums(x, NULL, TRUE, mean = mean))
+    if (inherits(x, "xtx_remote")) {
+        return(xtx_remote_colsums(x, NULL, TRUE, mean = mean))
+    }
     if (inherits(x, "xtx_matrix")) {
         s <- xtx_col_sums(x)
         return(if (mean) s / nrow(x) else s)
@@ -129,10 +144,18 @@ xtx_stat_columns <- function(x, stat) {
         ## (NA when a value is NULL, else the sum, NaN with a NaN: as sum();
         ## over the rows for the mean, as mean())
         s <- xtx_column_sums(list(x), rep(FALSE, xtx_ncols(x)))
-        if (mean) s <- s / xtx_column_nrows(x)
+        if (mean) {
+            s <- s / xtx_column_nrows(x)
+        }
         return(xtx_stat_names(s, cn))
     }
-    s <- if (is.matrix(x)) (if (mean) colMeans(x) else colSums(x)) else if (mean) mean(x) else sum(x)
+    s <- if (is.matrix(x)) {
+        (if (mean) colMeans(x) else colSums(x))
+    } else if (mean) {
+        mean(x)
+    } else {
+        sum(x)
+    }
     out <- as.double(s)
     names(out) <- names(s)
     xtx_stat_names(out, cn)
@@ -142,26 +165,42 @@ xtx_stat_columns <- function(x, stat) {
 ## constant column), a data frame as a matrix. Names need a design to be
 ## resolved against.
 xtx_stat_bind <- function(x) {
-    if (is.character(x) || inherits(x, "SQL"))
+    if (is.character(x) || inherits(x, "SQL")) {
         stop("Columns given by name need a design: use `with(D, y)`, or a grouping in `by`.", call. = FALSE)
+    }
     if (is.list(x) && is.null(oldClass(x))) {
-        if (!length(x)) stop("`x` has no columns.", call. = FALSE)
-        if (any(vapply(x, xtx_is_column, NA))) return(do.call(xtx_c_cbind, unname(x)))
+        if (!length(x)) {
+            stop("`x` has no columns.", call. = FALSE)
+        }
+        if (any(vapply(x, xtx_is_column, NA))) {
+            return(do.call(xtx_c_cbind, unname(x)))
+        }
         x <- do.call(cbind, x)
     }
-    if (xtx_is_column(x)) return(x)
-    if (is.data.frame(x)) x <- as.matrix(x)
-    if (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L))
-        stop("`x` must be a design, a numeric vector or matrix, a column of a remote design, or a list of columns.",
-             call. = FALSE)
+    if (xtx_is_column(x)) {
+        return(x)
+    }
+    if (is.data.frame(x)) {
+        x <- as.matrix(x)
+    }
+    if (!(is.numeric(x) || is.logical(x)) || !(is.null(dim(x)) || length(dim(x)) == 2L)) {
+        stop(
+            "`x` must be a design, a numeric vector or matrix, a column of a remote design, or a list of columns.",
+            call. = FALSE
+        )
+    }
     x
 }
 
 ## The names of the columns on a result (a vector, a matrix, or a list of
 ## matrices), when there is one per column.
 xtx_stat_names <- function(S, cn) {
-    if (is.null(cn)) return(S)
-    if (is.list(S) && !is.matrix(S)) return(lapply(S, xtx_stat_names, cn = cn))
+    if (is.null(cn)) {
+        return(S)
+    }
+    if (is.list(S) && !is.matrix(S)) {
+        return(lapply(S, xtx_stat_names, cn = cn))
+    }
     if (is.matrix(S)) {
         if (length(cn) == ncol(S)) colnames(S) <- cn
     } else if (length(cn) == length(S)) {
@@ -177,13 +216,17 @@ xtx_stat_weighted <- function(x, stat, by, w) {
     cn <- NULL
     if (xtx_is_design(x)) {
         w <- xtx_stat_design_weights(x, w)
-        if (stat == "mean" && inherits(x, "xtx_remote") && xtx_is_group_name(by))
+        if (stat == "mean" && inherits(x, "xtx_remote") && xtx_is_group_name(by)) {
             return(xtx_remote_wmeans(x, by, w))
+        }
         xw <- xtx_p_scale(x, w)
     } else {
         cn <- xtx_groups_colnames(x)
-        g <- if (inherits(by, "xtx_groups")) by
-             else if (is.list(by) && is.null(oldClass(by))) Find(function(gi) inherits(gi, "xtx_groups"), by)
+        g <- if (inherits(by, "xtx_groups")) {
+            by
+        } else if (is.list(by) && is.null(oldClass(by))) {
+            Find(function(gi) inherits(gi, "xtx_groups"), by)
+        }
         if (!is.null(g)) {
             x <- xtx_groups_col(x, g, "x")
             w <- xtx_groups_col(w, g, "weights")
@@ -191,16 +234,26 @@ xtx_stat_weighted <- function(x, stat, by, w) {
             x <- xtx_stat_bind(x)
             w <- xtx_stat_column_weights(x, w)
         }
-        if (xtx_ncols(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
-        if (is.matrix(w)) w <- w[, 1L]
+        if (xtx_ncols(w) != 1L) {
+            stop("`weights` must be one column.", call. = FALSE)
+        }
+        if (is.matrix(w)) {
+            w <- w[, 1L]
+        }
         ## (a k-column column times a one-column one: each column times w)
         xw <- x * w
     }
     num <- xtx_stat_names(design_statistic(xw, "sum", by), cn)
-    if (stat == "sum") return(num)
+    if (stat == "sum") {
+        return(num)
+    }
     den <- design_statistic(w, "sum", by)
-    if (is.list(num) && !is.matrix(num)) return(Map(function(a, b) a / b[, 1L], num, den))
-    if (is.matrix(num)) return(num / den[, 1L])
+    if (is.list(num) && !is.matrix(num)) {
+        return(Map(function(a, b) a / b[, 1L], num, den))
+    }
+    if (is.matrix(num)) {
+        return(num / den[, 1L])
+    }
     num / unname(den)
 }
 
@@ -209,12 +262,24 @@ xtx_stat_weighted <- function(x, stat, by, w) {
 ## memory a double vector with one value per row.
 xtx_stat_design_weights <- function(x, w) {
     if (inherits(x, "xtx_remote")) {
-        if (is.character(w) && length(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
-        if (is.character(w) || inherits(w, "SQL")) w <- design_column(x, w)
-        if (!xtx_is_column(w))
-            stop(paste("For a remote design, `weights` must be a column of the design (such as `with(D, w)`), a",
-                       "column name or a DBI::SQL() expression."), call. = FALSE)
-        if (xtx_ncols(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
+        if (is.character(w) && length(w) != 1L) {
+            stop("`weights` must be one column.", call. = FALSE)
+        }
+        if (is.character(w) || inherits(w, "SQL")) {
+            w <- design_column(x, w)
+        }
+        if (!xtx_is_column(w)) {
+            stop(
+                paste(
+                    "For a remote design, `weights` must be a column of the design (such as `with(D, w)`), a",
+                    "column name or a DBI::SQL() expression."
+                ),
+                call. = FALSE
+            )
+        }
+        if (xtx_ncols(w) != 1L) {
+            stop("`weights` must be one column.", call. = FALSE)
+        }
         return(w)
     }
     xtx_stat_memory_weights(w, nrow(x))
@@ -222,26 +287,41 @@ xtx_stat_design_weights <- function(x, w) {
 
 ## The weights of columns without a grouping: a column of the same rows.
 xtx_stat_column_weights <- function(x, w) {
-    if (is.character(w) || inherits(w, "SQL"))
+    if (is.character(w) || inherits(w, "SQL")) {
         stop("Columns given by name need a design: use `with(D, y)`, or a grouping in `by`.", call. = FALSE)
+    }
     if (xtx_is_column(x)) {
-        if (!xtx_is_column(w))
-            stop(paste("`weights` must be a column of the design of `x`: remote rows have no order, so values",
-                       "in R cannot be matched with them."), call. = FALSE)
+        if (!xtx_is_column(w)) {
+            stop(
+                paste(
+                    "`weights` must be a column of the design of `x`: remote rows have no order, so values",
+                    "in R cannot be matched with them."
+                ),
+                call. = FALSE
+            )
+        }
         return(w)
     }
     xtx_stat_memory_weights(w, NROW(x))
 }
 
 xtx_stat_memory_weights <- function(w, n) {
-    if (xtx_is_column(w)) stop("`weights` is a remote column, and `x` is in memory.", call. = FALSE)
-    if (is.data.frame(w)) w <- as.matrix(w)
-    if (!(is.numeric(w) || is.logical(w)) || !(is.null(dim(w)) || length(dim(w)) == 2L))
+    if (xtx_is_column(w)) {
+        stop("`weights` is a remote column, and `x` is in memory.", call. = FALSE)
+    }
+    if (is.data.frame(w)) {
+        w <- as.matrix(w)
+    }
+    if (!(is.numeric(w) || is.logical(w)) || !(is.null(dim(w)) || length(dim(w)) == 2L)) {
         stop("`weights` must be a numeric vector with one value per row of `x`.", call. = FALSE)
-    if (NCOL(w) != 1L) stop("`weights` must be one column.", call. = FALSE)
+    }
+    if (NCOL(w) != 1L) {
+        stop("`weights` must be one column.", call. = FALSE)
+    }
     w <- as.double(w)
-    if (length(w) != n)
+    if (length(w) != n) {
         stop(sprintf("`weights` must have one value per row of `x`: %d, not %d.", n, length(w)), call. = FALSE)
+    }
     w
 }
 
@@ -259,7 +339,9 @@ xtx_remote_wmeans <- function(x, by, w) {
     ## (compressed as xtx_remote_colsums(), when the cells are few enough)
     cap <- xtx_compress_cap(U, group = gc$sql, op = "colsums")
     cs <- if (!is.null(cap)) xtx_sql_colsums(U, gc$sql, x$scale, FALSE, cap = cap, group_totals = tot)
-    if (is.null(cs)) cs <- xtx_sql_colsums(U, gc$sql, x$scale, FALSE, group_totals = tot)
+    if (is.null(cs)) {
+        cs <- xtx_sql_colsums(U, gc$sql, x$scale, FALSE, group_totals = tot)
+    }
     cs$sums / cs$totals[, 1L]
 }
 
@@ -274,15 +356,23 @@ xtx_remote_wmeans <- function(x, by, w) {
 xtx_rowsum <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
     xtx_no_extra_args("rowsum", ...)
     checkmate::assert_flag(reorder)
-    if (!isFALSE(na.rm)) stop("`na.rm = TRUE` is not supported for design matrices.", call. = FALSE)
-    if (reorder) return(design_statistic(x, "sum", by = group))
-    if (xtx_is_remote(x))
-        stop("`reorder = FALSE` orders the groups by their first row, and the rows of a remote design have no order: use `reorder = TRUE`.",
-             call. = FALSE)
-    if (!is.atomic(group) || !is.null(dim(group)))
+    if (!isFALSE(na.rm)) {
+        stop("`na.rm = TRUE` is not supported for design matrices.", call. = FALSE)
+    }
+    if (reorder) {
+        return(design_statistic(x, "sum", by = group))
+    }
+    if (xtx_is_remote(x)) {
+        stop(
+            "`reorder = FALSE` orders the groups by their first row, and the rows of a remote design have no order: use `reorder = TRUE`.",
+            call. = FALSE
+        )
+    }
+    if (!is.atomic(group) || !is.null(dim(group))) {
         stop("`reorder = FALSE` needs `group` as a vector with one value per row.", call. = FALSE)
+    }
     ugroup <- unique(group[!is.na(group)])
-    out <- design_statistic(x, "sum", by = match(group, ugroup))   # NA stays NA: an error there
+    out <- design_statistic(x, "sum", by = match(group, ugroup)) # NA stays NA: an error there
     rownames(out) <- as.character(ugroup)
     out
 }

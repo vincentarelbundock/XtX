@@ -1,21 +1,31 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
 # compare numbers to rounding, with NA/NaN in the same places
 close_enough <- function(a, b, tol = 1e-10) {
-    a <- unname(as.matrix(a)); b <- unname(as.matrix(b))
-    if (!identical(dim(a), dim(b))) return(FALSE)
-    if (!identical(is.na(a), is.na(b))) return(FALSE)
+    a <- unname(as.matrix(a))
+    b <- unname(as.matrix(b))
+    if (!identical(dim(a), dim(b))) {
+        return(FALSE)
+    }
+    if (!identical(is.na(a), is.na(b))) {
+        return(FALSE)
+    }
     ok <- !is.na(a)
-    if (!identical(a[ok] == Inf, b[ok] == Inf) || !identical(a[ok] == -Inf, b[ok] == -Inf)) return(FALSE)
+    if (!identical(a[ok] == Inf, b[ok] == Inf) || !identical(a[ok] == -Inf, b[ok] == -Inf)) {
+        return(FALSE)
+    }
     fin <- ok & is.finite(a)
     isTRUE(all(abs(a[fin] - b[fin]) <= tol * pmax(1, abs(b[fin]))))
 }
 
 check_design <- function(D, info) {
     X <- as.matrix(D)
-    p <- ncol(X); n <- nrow(X)
+    p <- ncol(X)
+    n <- nrow(X)
     b <- rnorm(p)
     B <- matrix(rnorm(2 * p), p)
     w <- rnorm(n)
@@ -26,8 +36,7 @@ check_design <- function(D, info) {
     expect_true(close_enough(D %*% B, X %*% B), info = paste(info, "mult matrix"))
     expect_true(close_enough(crossprod(D, w), crossprod(X, w)), info = paste(info, "crossprod"))
     expect_true(close_enough(crossprod(D, W), crossprod(X, W)), info = paste(info, "crossprod matrix"))
-    expect_true(close_enough(design_statistic(w * D, "sum", by = g), rowsum(w * X, g)),
-                info = paste(info, "rowsum"))
+    expect_true(close_enough(design_statistic(w * D, "sum", by = g), rowsum(w * X, g)), info = paste(info, "rowsum"))
     expect_true(close_enough(colSums(D), colSums(X)), info = paste(info, "colSums"))
     expect_true(close_enough(rowMeans(D), rowMeans(X)), info = paste(info, "rowMeans"))
     expect_true(close_enough(quadratic_diagonal(D, V), rowSums((X %*% V) * X)), info = paste(info, "quad"))
@@ -42,7 +51,8 @@ d <- fuzz_data(300, special = TRUE)
 for (fo in list(y ~ x1 * f1 + f2, y ~ poly(z, 3) * ch + m:lg, ~ 0 + x1:x2:f1)) {
     D0 <- design_matrix(fo, d)
     D1 <- design_matrix(D0, transform(d, x1 = x1 + 1, z = z * 1.1))
-    X0 <- as.matrix(D0); X1 <- as.matrix(D1)
+    X0 <- as.matrix(D0)
+    X1 <- as.matrix(D1)
     w <- rnorm(nrow(d))
     expect_true(close_enough(crossprod(D0, D1), crossprod(X0, X1)), info = deparse(fo))
     expect_true(close_enough(crossprod(D1 - D0, w * D0), crossprod(X1 - X0, w * X0)), info = deparse(fo))
@@ -51,9 +61,16 @@ for (fo in list(y ~ x1 * f1 + f2, y ~ poly(z, 3) * ch + m:lg, ~ 0 + x1:x2:f1)) {
 
 set.seed(4)
 d <- fuzz_data(400, special = TRUE)
-forms <- list(y ~ x1 * f1 + f2, ~ 0 + f1:f2:o1, y ~ poly(z, 3) * ch + m:lg,
-              y ~ splines::ns(z, 3):f2 + i1, ~ 1, ~ 0 + x1:x2:f1,
-              y ~ f1 * f2, y ~ x1 + y)
+forms <- list(
+    y ~ x1 * f1 + f2,
+    ~ 0 + f1:f2:o1,
+    y ~ poly(z, 3) * ch + m:lg,
+    y ~ splines::ns(z, 3):f2 + i1,
+    ~1,
+    ~ 0 + x1:x2:f1,
+    y ~ f1 * f2,
+    y ~ x1 + y
+)
 for (fo in forms) {
     D <- suppressWarnings(design_matrix(fo, d, contrasts.arg = list(f2 = "contr.sum", o1 = "contr.helmert")))
     check_design(D, deparse(fo))
@@ -71,9 +88,14 @@ check_design(D, "NA rows")
 old <- design_threads()
 big <- fuzz_data(6500)
 D <- design_matrix(y ~ x1 * f1 + poly(z, 2) + ch, big)
-b <- rnorm(ncol(D)); V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
-design_threads(1); m1 <- D %*% b; q1 <- quadratic_diagonal(D, V)
-design_threads(4); m4 <- D %*% b; q4 <- quadratic_diagonal(D, V)
+b <- rnorm(ncol(D))
+V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
+design_threads(1)
+m1 <- D %*% b
+q1 <- quadratic_diagonal(D, V)
+design_threads(4)
+m4 <- D %*% b
+q4 <- quadratic_diagonal(D, V)
 design_threads(old)
 expect_true(strict_identical(m1, m4))
 expect_true(strict_identical(q1, q4))
@@ -84,7 +106,8 @@ tr <- fuzz_data(500, special = FALSE)
 p <- design_matrix(y ~ x1 * f1 + poly(z, 2) + ch, tr)
 X0 <- design_matrix(p, tr)
 X1 <- design_matrix(p, transform(tr, x1 = x1 + 1))
-s0 <- runif(500); s1 <- runif(500)
+s0 <- runif(500)
+s1 <- runif(500)
 J <- s1 * X1 - s0 * X0
 Jd <- as.matrix(J)
 expect_true(close_enough(Jd, s1 * as.matrix(X1) - s0 * as.matrix(X0)))

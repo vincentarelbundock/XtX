@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -6,8 +8,14 @@ library(XtX)
 # variables, from the values of the variables of its model frame.
 set.seed(91)
 n <- 60L
-d <- data.frame(y = rnorm(n), a = runif(n), z = rnorm(n), m = rep(0:1, 30), f = gl(3, 20),
-                g = factor(sample(c("u", "v"), n, TRUE)))
+d <- data.frame(
+    y = rnorm(n),
+    a = runif(n),
+    z = rnorm(n),
+    m = rep(0:1, 30),
+    f = gl(3, 20),
+    g = factor(sample(c("u", "v"), n, TRUE))
+)
 fit <- lm(y ~ splines::ns(a, 3) * (f + z) + m * g, data = d)
 D <- design_matrix(fit, newdata = d)
 b <- coef(fit)
@@ -27,7 +35,10 @@ for (a0 in c(0.1, 0.5, 0.93)) {
 }
 # one value per row, an integer variable given doubles, and a factor
 a1 <- runif(n)
-Dr <- design_replace(D, list("splines::ns(a, 3)" = eval(pv[[3L]], list(a = a1)), m = 1, g = factor("v", levels = c("u", "v"))))
+Dr <- design_replace(
+    D,
+    list("splines::ns(a, 3)" = eval(pv[[3L]], list(a = a1)), m = 1, g = factor("v", levels = c("u", "v")))
+)
 nd <- transform(d, a = a1, m = 1L, g = factor("v", levels = c("u", "v")))
 expect_equal(unname(as.matrix(Dr)), ref_at(nd), tolerance = 1e-14)
 # the original design is unchanged, and the set-up and its cache are shared
@@ -56,8 +67,15 @@ expect_error(design_replace(as.matrix(D), list(z = 1)), "design in memory")
 # the dense design; as.matrix() is unchanged (the dense design itself).
 set.seed(92)
 n <- 300L
-d3 <- data.frame(y = rnorm(n), a = runif(n), z = rnorm(n), u = rnorm(n), f = gl(3, 100),
-                 g = factor(sample(letters[1:4], n, TRUE)), m = rep(0:1, 150))
+d3 <- data.frame(
+    y = rnorm(n),
+    a = runif(n),
+    z = rnorm(n),
+    u = rnorm(n),
+    f = gl(3, 100),
+    g = factor(sample(letters[1:4], n, TRUE)),
+    m = rep(0:1, 150)
+)
 fit3 <- lm(y ~ splines::ns(a, 4) * m * (z + f) + u:g + poly(z, 2):a, data = d3)
 D3 <- design_matrix(fit3, newdata = d3)
 pv3 <- attr(terms(fit3), "predvars")
@@ -110,8 +128,15 @@ mm_new <- function(fit, nd) {
 }
 set.seed(93)
 n <- 240L
-d4 <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n), f = gl(4, 60), g = factor(sample(c("p", "q", "r"), n, TRUE)),
-                 h = factor(sample(c("s", "t"), n, TRUE)), l = sample(c(TRUE, FALSE), n, TRUE))
+d4 <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = rnorm(n),
+    f = gl(4, 60),
+    g = factor(sample(c("p", "q", "r"), n, TRUE)),
+    h = factor(sample(c("s", "t"), n, TRUE)),
+    l = sample(c(TRUE, FALSE), n, TRUE)
+)
 forms <- list(y ~ x * f + g + f:z, y ~ x:f + z + g, y ~ x * f * g, y ~ splines::ns(x, 3) * f + l * z + h)
 for (fo in forms) {
     fit4 <- lm(fo, data = d4, contrasts = if (identical(fo, forms[[3L]])) list(f = "contr.sum") else NULL)
@@ -125,7 +150,12 @@ for (fo in forms) {
         X <- mm_new(fit4, transform(d4, f = factor(lev, levels = levels(d4$f))))
         expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0, info = info)
         expect_equal(unname(drop(Dr %*% b4)), unname(drop(X %*% b4)), tolerance = 1e-12, info = info)
-        expect_equal(unname(design_statistic(w4 * Dr, "sum", by = d4$g)), unname(rowsum(w4 * X, d4$g)), tolerance = 1e-12, info = info)
+        expect_equal(
+            unname(design_statistic(w4 * Dr, "sum", by = d4$g)),
+            unname(rowsum(w4 * X, d4$g)),
+            tolerance = 1e-12,
+            info = info
+        )
     }
 }
 # a logical variable (a factor of the design) and a factor folded with a
@@ -134,8 +164,14 @@ fit5 <- lm(y ~ splines::ns(x, 3) * f + l * z + h, data = d4)
 D5 <- design_matrix(fit5, newdata = d4)
 b5 <- rnorm(ncol(D5))
 pv5 <- attr(terms(fit5), "predvars")
-Dr <- design_replace(D5, list(l = factor("TRUE", levels = c("FALSE", "TRUE")), f = factor("3", levels = levels(d4$f)),
-                              "splines::ns(x, 3)" = eval(pv5[[3L]], list(x = 0.2))))
+Dr <- design_replace(
+    D5,
+    list(
+        l = factor("TRUE", levels = c("FALSE", "TRUE")),
+        f = factor("3", levels = levels(d4$f)),
+        "splines::ns(x, 3)" = eval(pv5[[3L]], list(x = 0.2))
+    )
+)
 X <- mm_new(fit5, transform(d4, l = TRUE, f = factor("3", levels = levels(d4$f)), x = 0.2))
 expect_false(is.null(XtX:::xtx_fold_of(Dr)))
 expect_equal(unname(drop(Dr %*% b5)), unname(drop(X %*% b5)), tolerance = 1e-12)
@@ -149,11 +185,20 @@ expect_equal(unname(design_statistic(Dr, "sum", by = d4$g)), unname(rowsum(X, d4
 # repairs a design that the base declined.
 set.seed(93)
 n <- 5000L
-d6 <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n), u = rnorm(n), f = gl(5, n / 5),
-                 g = factor(sample(c("p", "q", "r"), n, TRUE)))
+d6 <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = rnorm(n),
+    u = rnorm(n),
+    f = gl(5, n / 5),
+    g = factor(sample(c("p", "q", "r"), n, TRUE))
+)
 fo6 <- y ~ x * f + x:z + u + g
 full_ok <- function(D) .Call(XtX:::C_xtx_struct_ok, D$setup, D$vars, 2^23, NULL)[[1L]]
-with_val <- function(v, pos, val) { v[pos] <- val; v }
+with_val <- function(v, pos, val) {
+    v[pos] <- val
+    v
+}
 bad_code <- function(f, pos, code) {
     v <- unclass(f)
     v[pos] <- code
@@ -172,12 +217,15 @@ cases <- list(
     x_large = list(x = with_val(rnorm(n), 7L, 1e30)),
     factor_na = list(f = with_val(d6$f, 3L, NA)),
     factor_high = list(g = bad_code(d6$g, n, 4L)),
-    factor_low = list(g = bad_code(d6$g, 1L, 0L)))
-bases <- list(ok = d6,
-              z_large = transform(d6, z = with_val(z, 9L, 1e30)),
-              xz_large = transform(d6, x = with_val(x, 7L, 1e30), z = with_val(z, 9L, 1e30)),
-              x_inf = transform(d6, x = with_val(x, 2L, Inf)),
-              f_na = transform(d6, f = with_val(f, 2L, NA)))
+    factor_low = list(g = bad_code(d6$g, 1L, 0L))
+)
+bases <- list(
+    ok = d6,
+    z_large = transform(d6, z = with_val(z, 9L, 1e30)),
+    xz_large = transform(d6, x = with_val(x, 7L, 1e30), z = with_val(z, 9L, 1e30)),
+    x_inf = transform(d6, x = with_val(x, 2L, Inf)),
+    f_na = transform(d6, f = with_val(f, 2L, NA))
+)
 p6 <- design_matrix(fo6, d6)
 for (bn in names(bases)) {
     D <- design_matrix(p6, bases[[bn]])
@@ -191,7 +239,9 @@ for (bn in names(bases)) {
         expect_identical(XtX:::xtx_struct_ok(Dr), ref, info = info)
         # the same verdict as the design of the data with these values
         nd <- bases[[bn]]
-        for (v in names(cases[[cn]])) nd[[v]] <- cases[[cn]][[v]]
+        for (v in names(cases[[cn]])) {
+            nd[[v]] <- cases[[cn]][[v]]
+        }
         expect_identical(ref, full_ok(design_matrix(p6, nd)), info = info)
     }
 }

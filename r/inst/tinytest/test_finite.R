@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -8,19 +10,22 @@ ref <- function(x) unname(rowSums(!is.finite(as.matrix(x))) == 0)
 set.seed(202)
 formulas <- list(
     y ~ x1 * f1 + f2,
-    y ~ x1 * x2 + o1,           # 1e300 * 1e300 overflows
+    y ~ x1 * x2 + o1, # 1e300 * 1e300 overflows
     y ~ poly(z, 2) * f1 + ch + lg,
     y ~ x1:f2 + m,
-    y ~ 0 + f1:x2)
+    y ~ 0 + f1:x2
+)
 for (k in 1:40) {
     n <- sample(6:40, 1)
     d <- fuzz_data(n, special = TRUE, na = k %% 2 == 0)
     fo <- formulas[[1 + k %% length(formulas)]]
-    D <- design_matrix(fo, d)      # NA rows dropped, as by model.matrix()
+    D <- design_matrix(fo, d) # NA rows dropped, as by model.matrix()
     expect_identical(XtX:::finite_rows(D), ref(D), info = paste(deparse(fo), "k =", k))
-    D <- design_matrix(D, d)       # every row (na.pass)
+    D <- design_matrix(D, d) # every row (na.pass)
     s <- rnorm(n)
-    if (n >= 3) s[sample(n, 1)] <- sample(c(Inf, NaN, 1e300), 1)
+    if (n >= 3) {
+        s[sample(n, 1)] <- sample(c(Inf, NaN, 1e300), 1)
+    }
     D1 <- design_matrix(D, transform(d, x2 = x2 * 2))
     for (J in list(s * D, D1 - D, s * D1 + 2 * D)) {
         expect_identical(XtX:::finite_rows(J), ref(J), info = paste(deparse(fo), "k =", k, "(combination)"))
@@ -50,7 +55,17 @@ D3 <- design_matrix(~ x * f, d3)
 M3 <- as.matrix(D3)
 for (b in list(c(1, 2, Inf, 4), c(1, NA, 3, 4), c(1, 2, 3, 4))) {
     J3 <- XtX:::as_jac(D3)
-    o <- .Call(XtX:::C_xtx_jac_mult, XtX:::jac_args(J3)[[1]], XtX:::jac_args(J3)[[2]], XtX:::jac_args(J3)[[3]],
-               NULL, NULL, NULL, matrix(b, ncol = 1), NULL, 1L)
+    o <- .Call(
+        XtX:::C_xtx_jac_mult,
+        XtX:::jac_args(J3)[[1]],
+        XtX:::jac_args(J3)[[2]],
+        XtX:::jac_args(J3)[[3]],
+        NULL,
+        NULL,
+        NULL,
+        matrix(b, ncol = 1),
+        NULL,
+        1L
+    )
     expect_equal(drop(o), drop(unname(M3) %*% b))
 }

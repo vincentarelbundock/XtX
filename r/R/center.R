@@ -37,7 +37,9 @@ design_center <- function(x, cols = list(), moments = NULL) {
     checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
     checkmate::assert_function(moments, null.ok = TRUE)
     ctr <- xtx_p_center(x, moments)
-    if (is.null(ctr)) return(NULL)
+    if (is.null(ctr)) {
+        return(NULL)
+    }
     xc <- ctr$x
     list(x = xc, T = ctr$T, cols = xtx_cols_map(cols, function(col) xtx_c_on(col, xc)))
 }

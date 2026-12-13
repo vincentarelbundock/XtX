@@ -234,34 +234,54 @@
 #'     DBI::dbDisconnect(con)
 #' }
 #' @export
-design_matrix <- function(object, data = environment(object),
-                          contrasts.arg = NULL, xlev = NULL,
-                          na.action = stats::na.pass, ..., newdata = NULL,
-                          table = NULL,
-                          output = c("design", "plan", "matrix"),
-                          fallback = FALSE) {
+design_matrix <- function(
+    object,
+    data = environment(object),
+    contrasts.arg = NULL,
+    xlev = NULL,
+    na.action = stats::na.pass,
+    ...,
+    newdata = NULL,
+    table = NULL,
+    output = c("design", "plan", "matrix"),
+    fallback = FALSE
+) {
     output <- match.arg(output)
     checkmate::assert_flag(fallback)
     ## `table` goes with remote data only (xtx_source() checks it there)
-    if (!is.null(table) &&
-        !((!missing(data) && xtx_is_remote_source(data)) || xtx_is_remote_source(newdata)))
+    if (
+        !is.null(table) &&
+            !((!missing(data) && xtx_is_remote_source(data)) || xtx_is_remote_source(newdata))
+    ) {
         stop("`table` needs a DuckDB connection.", call. = FALSE)
+    }
     if (is.matrix(object) && is.numeric(object)) {
-        if (!missing(data) || !is.null(newdata) || !identical(output, "design"))
+        if (!missing(data) || !is.null(newdata) || !identical(output, "design")) {
             stop("A numeric matrix is wrapped as a design as it is: no `data`, `newdata` or `output`.", call. = FALSE)
+        }
         return(as_design(object))
     }
     ## `newdata` is the new rows of a fitted model, as in predict(); the data
     ## of anything else is `data` (checked here: not an error for `fallback`)
-    if (!is.null(newdata) && (xtx_is_sub(object) ||
-        inherits(object, c("formula", "xtx_formula", "xtx_matrix", "xtx_plan", "xtx_remote"))))
-        stop("`newdata` is for a fitted model; with a formula, a design or a plan, give the data as `data`: ",
-             "`design_matrix(D, data)`.", call. = FALSE)
+    if (
+        !is.null(newdata) &&
+            (xtx_is_sub(object) ||
+                inherits(object, c("formula", "xtx_formula", "xtx_matrix", "xtx_plan", "xtx_remote")))
+    ) {
+        stop(
+            "`newdata` is for a fitted model; with a formula, a design or a plan, give the data as `data`: ",
+            "`design_matrix(D, data)`.",
+            call. = FALSE
+        )
+    }
     ## a column subset: its design applied, then the same columns
     if (xtx_is_sub(object)) {
-        if (identical(output, "plan"))
-            stop("A column subset has no plan of its own: make the plan of its design, then select the columns of the designs it makes.",
-                 call. = FALSE)
+        if (identical(output, "plan")) {
+            stop(
+                "A column subset has no plan of its own: make the plan of its design, then select the columns of the designs it makes.",
+                call. = FALSE
+            )
+        }
         call <- match.call()
         call$object <- xtx_sub_of(object)
         call$output <- "design"
@@ -272,30 +292,52 @@ design_matrix <- function(object, data = environment(object),
         call <- match.call()
         call$fallback <- FALSE
         out <- tryCatch(eval(call, parent.frame()), error = function(e) e)
-        if (!inherits(out, "error")) return(out)
-        dense <- xtx_fallback_dense(object, data, contrasts.arg, xlev, na.action,
-                                    newdata, missing(data), list(...), parent.frame())
-        if (is.null(dense)) stop(out)
+        if (!inherits(out, "error")) {
+            return(out)
+        }
+        dense <- xtx_fallback_dense(
+            object,
+            data,
+            contrasts.arg,
+            xlev,
+            na.action,
+            newdata,
+            missing(data),
+            list(...),
+            parent.frame()
+        )
+        if (is.null(dense)) {
+            stop(out)
+        }
         return(as_design(dense))
     }
     checkmate::qassert(contrasts.arg, c("0", "l"))
     checkmate::qassert(xlev, c("0", "l"))
     has_data <- !missing(data)
     has_new <- !is.null(newdata)
-    if (has_data && has_new) stop("Supply only one of `data` and `newdata`.", call. = FALSE)
-    if (inherits(object, "xtx_remote")) object <- object$plan
+    if (has_data && has_new) {
+        stop("Supply only one of `data` and `newdata`.", call. = FALSE)
+    }
+    if (inherits(object, "xtx_remote")) {
+        object <- object$plan
+    }
     fitted <- !inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan"))
 
     if (identical(output, "plan")) {
-        if (has_new)
-            stop("A plan is applied to no rows: drop `newdata`, then use design_matrix(plan, data).",
-                 call. = FALSE)
-        if (inherits(object, c("xtx_plan", "xtx_formula"))) return(object)
-        if (inherits(object, "xtx_matrix")) return(xtx_plan_for_design(object))
-        if (fitted) return(xtx_plan_of(object, ...))
+        if (has_new) {
+            stop("A plan is applied to no rows: drop `newdata`, then use design_matrix(plan, data).", call. = FALSE)
+        }
+        if (inherits(object, c("xtx_plan", "xtx_formula"))) {
+            return(object)
+        }
+        if (inherits(object, "xtx_matrix")) {
+            return(xtx_plan_for_design(object))
+        }
+        if (fitted) {
+            return(xtx_plan_of(object, ...))
+        }
         if (!has_data) {
-            return(structure(list(formula = object, contrasts = contrasts.arg, xlevels = xlev),
-                             class = "xtx_formula"))
+            return(structure(list(formula = object, contrasts = contrasts.arg, xlevels = xlev), class = "xtx_formula"))
         }
         return(xtx_plan_formula(object, data, contrasts.arg, xlev))
     }
@@ -305,20 +347,32 @@ design_matrix <- function(object, data = environment(object),
         if (fitted && !has_data && !has_new) {
             return(xtx_call_stats(object, list(), list(...), parent.frame()))
         }
-        args <- list(object, contrasts.arg = contrasts.arg, xlev = xlev,
-                     na.action = na.action, newdata = newdata, table = table)
-        if (has_data) args$data <- data
+        args <- list(
+            object,
+            contrasts.arg = contrasts.arg,
+            xlev = xlev,
+            na.action = na.action,
+            newdata = newdata,
+            table = table
+        )
+        if (has_data) {
+            args$data <- data
+        }
         return(as.matrix(do.call(design_matrix, c(args, list(...)))))
     }
 
     ## remote data (see remote.R)
-    if (has_data && xtx_is_remote_source(data))
+    if (has_data && xtx_is_remote_source(data)) {
         return(xtx_remote(object, data, contrasts.arg, xlev, list(table = table, ...), na.action))
-    if (has_new && xtx_is_remote_source(newdata))
+    }
+    if (has_new && xtx_is_remote_source(newdata)) {
         return(xtx_remote(object, newdata, contrasts.arg, xlev, list(table = table, ...), na.action))
+    }
 
     ## a fitted model alone: the design of its training rows
-    if (fitted && !has_data && !has_new) return(xtx_training_design(object, ...))
+    if (fitted && !has_data && !has_new) {
+        return(xtx_training_design(object, ...))
+    }
 
     ## (`newdata`: of a fitted model)
     if (has_new) {
@@ -326,11 +380,15 @@ design_matrix <- function(object, data = environment(object),
         data <- newdata
     }
     if (inherits(object, "xtx_formula")) {
-        if (missing(data)) stop("Supply training data to apply a formula specification.", call. = FALSE)
+        if (missing(data)) {
+            stop("Supply training data to apply a formula specification.", call. = FALSE)
+        }
         return(design_matrix(object$formula, data, contrasts.arg = object$contrasts, xlev = object$xlevels))
     }
     if (inherits(object, "xtx_matrix")) {
-        if (missing(data)) stop("`data` is required when reusing a design.", call. = FALSE)
+        if (missing(data)) {
+            stop("`data` is required when reusing a design.", call. = FALSE)
+        }
         object <- xtx_plan_for_design(object)
     }
     if (inherits(object, "xtx_plan")) {
@@ -347,9 +405,15 @@ design_matrix <- function(object, data = environment(object),
     ## models, formula subclasses with their own method) go to stats, with
     ## exactly the arguments the caller supplied.
     supplied <- list()
-    if (!missing(data)) supplied["data"] <- list(data)
-    if (!missing(contrasts.arg)) supplied["contrasts.arg"] <- list(contrasts.arg)
-    if (!missing(xlev)) supplied["xlev"] <- list(xlev)
+    if (!missing(data)) {
+        supplied["data"] <- list(data)
+    }
+    if (!missing(contrasts.arg)) {
+        supplied["contrasts.arg"] <- list(contrasts.arg)
+    }
+    if (!missing(xlev)) {
+        supplied["xlev"] <- list(xlev)
+    }
     if (!xtx_uses_default_method(object, parent.frame())) {
         return(xtx_dense_design(xtx_call_stats(object, supplied, list(...), parent.frame())))
     }
@@ -362,10 +426,13 @@ design_matrix <- function(object, data = environment(object),
     }
     design <- xtx_new_design(prep$t, prep$data, prep$contrasts, rho = prep$rho)
     design$training_terms <- prep$t
-    if (!missing(data)) design$data_inputs <- xtx_data_inputs(prep$t, data)
+    if (!missing(data)) {
+        design$data_inputs <- xtx_data_inputs(prep$t, data)
+    }
     ## Subsetting a supplied model frame can discard its trained predvars.
-    if (is.null(attr(prep$data, "terms")) && !missing(data))
+    if (is.null(attr(prep$data, "terms")) && !missing(data)) {
         design$frame_terms <- attr(data, "terms")
+    }
     design
 }
 
@@ -378,8 +445,12 @@ design_matrix <- function(object, data = environment(object),
 ## stored, by .subset(): no method of `[` or `[[` (`[` of a data.table
 ## selects rows; `[[` of a data frame costs several times the reading).
 xtx_data_inputs <- function(tt, data, inputs = NULL) {
-    if (!is.list(data) || is.null(names(data)) || !is.null(attr(data, "terms"))) return(NULL)
-    if (is.null(inputs)) inputs <- xtx_term_inputs(tt)
+    if (!is.list(data) || is.null(names(data)) || !is.null(attr(data, "terms"))) {
+        return(NULL)
+    }
+    if (is.null(inputs)) {
+        inputs <- xtx_term_inputs(tt)
+    }
     lapply(.subset(data, inputs[inputs %in% names(data)]), function(v) {
         if (is.matrix(v)) list(ncol = ncol(v), colnames = colnames(v)) else NA
     })
@@ -393,23 +464,32 @@ xtx_term_inputs <- function(tt) {
 ## The dense model matrix stats builds for the same request, or NULL: for
 ## design_matrix(fallback = TRUE). A fitted model with new data follows
 ## stats::predict.lm(); anything else goes to stats::model.matrix().
-xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action,
-                               newdata, no_data, dots, env) {
-    tryCatch({
-        if (!is.null(newdata) && !inherits(object, c("formula", "terms"))) {
-            tt <- stats::delete.response(stats::terms(object))
-            mf <- stats::model.frame(tt, newdata, na.action = na.action,
-                                     xlev = object$xlevels)
-            stats::model.matrix(tt, mf, contrasts.arg = object$contrasts)
-        } else {
-            supplied <- list()
-            if (!no_data) supplied["data"] <- list(data)
-            if (!is.null(newdata)) supplied["data"] <- list(newdata)
-            if (!is.null(contrasts.arg)) supplied["contrasts.arg"] <- list(contrasts.arg)
-            if (!is.null(xlev)) supplied["xlev"] <- list(xlev)
-            xtx_call_stats(object, supplied, dots, env)
-        }
-    }, error = function(e) NULL)
+xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, newdata, no_data, dots, env) {
+    tryCatch(
+        {
+            if (!is.null(newdata) && !inherits(object, c("formula", "terms"))) {
+                tt <- stats::delete.response(stats::terms(object))
+                mf <- stats::model.frame(tt, newdata, na.action = na.action, xlev = object$xlevels)
+                stats::model.matrix(tt, mf, contrasts.arg = object$contrasts)
+            } else {
+                supplied <- list()
+                if (!no_data) {
+                    supplied["data"] <- list(data)
+                }
+                if (!is.null(newdata)) {
+                    supplied["data"] <- list(newdata)
+                }
+                if (!is.null(contrasts.arg)) {
+                    supplied["contrasts.arg"] <- list(contrasts.arg)
+                }
+                if (!is.null(xlev)) {
+                    supplied["xlev"] <- list(xlev)
+                }
+                xtx_call_stats(object, supplied, dots, env)
+            }
+        },
+        error = function(e) NULL
+    )
 }
 
 ## The design of the rows a fitted model was fit to, from the model frame it
@@ -421,9 +501,12 @@ xtx_training_design <- function(object, ...) {
     vnames <- vapply(as.list(attr(plan$terms, "variables"))[-1L], deparse2, "")
     idx <- match(vnames, names(frame))
     if (anyNA(idx)) {
-        stop("The model frame the model stores lacks variables of its terms (",
-             paste0("`", vnames[is.na(idx)], "`", collapse = ", "),
-             "): give the data with `newdata`.", call. = FALSE)
+        stop(
+            "The model frame the model stores lacks variables of its terms (",
+            paste0("`", vnames[is.na(idx)], "`", collapse = ", "),
+            "): give the data with `newdata`.",
+            call. = FALSE
+        )
     }
     vals <- lapply(idx, function(i) .subset2(frame, i))
     design <- xtx_apply_general(plan, frame, stats::na.pass, vals = vals)
@@ -441,8 +524,11 @@ xtx_training_frame <- function(object) {
         if (!is.data.frame(frame)) frame <- object[["frame"]]
     }
     if (!is.data.frame(frame) || !inherits(attr(frame, "terms"), "terms")) {
-        stop("The model does not store its model frame (was it fitted with ",
-             "`model = FALSE`?): give the data with `newdata`.", call. = FALSE)
+        stop(
+            "The model does not store its model frame (was it fitted with ",
+            "`model = FALSE`?): give the data with `newdata`.",
+            call. = FALSE
+        )
     }
     frame
 }
@@ -451,13 +537,18 @@ xtx_training_frame <- function(object) {
 ## method? UseMethod() looks for a method in the calling environment, then
 ## in the S3 methods table of stats; so do we (getS3method() is ~10x slower).
 xtx_uses_default_method <- function(object, env) {
-    if (!inherits(object, c("formula", "terms"))) return(FALSE)
+    if (!inherits(object, c("formula", "terms"))) {
+        return(FALSE)
+    }
     tbl <- asNamespace("stats")[[".__S3MethodsTable__."]]
     for (cl in class(object)) {
         nm <- paste0("model.matrix.", cl)
-        if (!is.null(get0(nm, envir = env, mode = "function")) ||
-            !is.null(get0(nm, envir = tbl, inherits = FALSE)))
+        if (
+            !is.null(get0(nm, envir = env, mode = "function")) ||
+                !is.null(get0(nm, envir = tbl, inherits = FALSE))
+        ) {
             return(FALSE)
+        }
     }
     TRUE
 }
@@ -477,7 +568,9 @@ xtx_call_stats <- function(object, supplied, dots, env) {
     if (length(dots)) {
         e$.xtx_dots <- dots
         nms <- names(dots)
-        if (is.null(nms)) nms <- rep("", length(dots))
+        if (is.null(nms)) {
+            nms <- rep("", length(dots))
+        }
         extra <- lapply(seq_along(dots), function(k) call("[[", quote(.xtx_dots), k))
         names(extra) <- nms
         args <- c(args, extra)
@@ -486,16 +579,14 @@ xtx_call_stats <- function(object, supplied, dots, env) {
 }
 
 deparse2 <- function(x) {
-    paste(deparse(x, width.cutoff = 500L, backtick = !is.symbol(x) && is.language(x)),
-          collapse = " ")
+    paste(deparse(x, width.cutoff = 500L, backtick = !is.symbol(x) && is.language(x)), collapse = " ")
 }
 
 ## `vars` is the list given to R's C routine. xtx_setup() runs every check,
 ## contrast evaluation and warning of that routine, in the same order.
 ## `rho` is the frame of the prepared model.matrix.default() call, where R's
 ## C routine evaluates contrasts().
-xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
-                          rho = environment()) {
+xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment()) {
     ## (plain copies of ALTREP variables, such as factors that stats made
     ## wrappers by setting their contrasts: the kernels would copy them at
     ## every call)
@@ -508,9 +599,15 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
         ## the designs of new data from a fit or a reused design.
         attr(setup, "xtx_shared") <- new.env(parent = emptyenv())
     }
-    out <- list(setup = setup, vars = vars, contrasts = contrasts,
-                n = NROW(.subset2(vars, 1L)), dense = NULL, path = path,
-                cache = new.env(parent = emptyenv()))
+    out <- list(
+        setup = setup,
+        vars = vars,
+        contrasts = contrasts,
+        n = NROW(.subset2(vars, 1L)),
+        dense = NULL,
+        path = path,
+        cache = new.env(parent = emptyenv())
+    )
     class(out) <- "xtx_matrix"
     out
 }
@@ -533,16 +630,21 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general",
 #' quadratic_diagonal(c(1, 1, 2, 2) * D, diag(2))
 #' @noRd
 as_design <- function(x) {
-    if (inherits(x, "xtx_matrix")) return(x)
+    if (inherits(x, "xtx_matrix")) {
+        return(x)
+    }
     checkmate::assert_matrix(x, mode = "numeric")
-    if (!is.null(colnames(x))) checkmate::assert_matrix(x, col.names = "unique")
-    if (!is.double(x)) storage.mode(x) <- "double"
+    if (!is.null(colnames(x))) {
+        checkmate::assert_matrix(x, col.names = "unique")
+    }
+    if (!is.double(x)) {
+        storage.mode(x) <- "double"
+    }
     xtx_dense_design(x)
 }
 
 xtx_dense_design <- function(X) {
-    out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"),
-                n = nrow(X), dense = X, path = "dense")
+    out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"), n = nrow(X), dense = X, path = "dense")
     out["dense"] <- list(X) # keep the element even when X is NULL
     class(out) <- "xtx_matrix"
     out
@@ -550,24 +652,38 @@ xtx_dense_design <- function(X) {
 
 #' @export
 as.matrix.xtx_matrix <- function(x, ...) {
-    if (xtx_is_comb(x)) return(xtx_comb_dense(x))
-    if (identical(x$path, "dense")) return(x$dense)
+    if (xtx_is_comb(x)) {
+        return(xtx_comb_dense(x))
+    }
+    if (identical(x$path, "dense")) {
+        return(x$dense)
+    }
     ans <- .Call(C_xtx_fill, x$setup, x$vars, design_threads())
-    if (!is.null(x$contrasts)) attr(ans, "contrasts") <- x$contrasts
+    if (!is.null(x$contrasts)) {
+        attr(ans, "contrasts") <- x$contrasts
+    }
     ans
 }
 
 #' @export
 dim.xtx_matrix <- function(x) {
-    if (xtx_is_comb(x)) return(dim(x$design))
-    if (identical(x$path, "dense")) return(dim(x$dense))
+    if (xtx_is_comb(x)) {
+        return(dim(x$design))
+    }
+    if (identical(x$path, "dense")) {
+        return(dim(x$dense))
+    }
     c(x$n, length(x$setup$xnames))
 }
 
 #' @export
 dimnames.xtx_matrix <- function(x) {
-    if (xtx_is_comb(x)) return(dimnames(x$design))
-    if (identical(x$path, "dense")) return(dimnames(x$dense))
+    if (xtx_is_comb(x)) {
+        return(dimnames(x$design))
+    }
+    if (identical(x$path, "dense")) {
+        return(dimnames(x$dense))
+    }
     rn <- attr(x$vars, "row.names")
     list(if (is.null(rn)) NULL else as.character(rn), x$setup$xnames)
 }
@@ -585,7 +701,9 @@ print.xtx_matrix <- function(x, ...) {
 
 ## The first column names of a design, for print().
 xtx_print_columns <- function(cn) {
-    if (!length(cn)) return(invisible())
+    if (!length(cn)) {
+        return(invisible())
+    }
     shown <- utils::head(cn, 8L)
     more <- if (length(cn) > 8L) sprintf(" ... (%d more)", length(cn) - 8L) else ""
     cat("columns:", paste(shown, collapse = ", "), more, "\n")

@@ -3,19 +3,29 @@
 ## the per-column flags (logical-valued, type). Per-row values are compared
 ## after matching on a key read in the same query (`id`); the data has
 ## repeated predictor values, and one fixture has no unique key at all.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 
 same <- function(a, b, tol = 1e-10) isTRUE(all.equal(as.vector(a), as.vector(b), tolerance = tol))
 set.seed(7)
 n <- 240
 ## (predictor values repeat: 6 distinct rows of predictors)
-d <- data.frame(id = sample(n), x = rep(c(-1, 0, 2), 80), f = rep(c("a", "b"), each = 120),
-                z = c(NA, NaN, rnorm(n - 2)), s = rep(c("u", "v", NA, "w"), 60), i = rep(1:5, 48),
-                g = rep(c("k1", "k2", "k3", "k4"), 60), stringsAsFactors = FALSE)
+d <- data.frame(
+    id = sample(n),
+    x = rep(c(-1, 0, 2), 80),
+    f = rep(c("a", "b"), each = 120),
+    z = c(NA, NaN, rnorm(n - 2)),
+    s = rep(c("u", "v", NA, "w"), 60),
+    i = rep(1:5, 48),
+    g = rep(c("k1", "k2", "k3", "k4"), 60),
+    stringsAsFactors = FALSE
+)
 d$y <- d$x + rnorm(n)
 d <- d[order(d$id), ]
 M <- design_matrix(y ~ x * f, d)
@@ -34,8 +44,10 @@ by_id <- function(col) {
     if (ncol(out) == 1L) out[, 1L] else out
 }
 objects_now <- function() {
-    list(views = DBI::dbGetQuery(con, "SELECT view_name FROM duckdb_views() WHERE NOT internal ORDER BY 1")$view_name,
-         tables = DBI::dbGetQuery(con, "SELECT table_name FROM duckdb_tables() ORDER BY 1")$table_name)
+    list(
+        views = DBI::dbGetQuery(con, "SELECT view_name FROM duckdb_views() WHERE NOT internal ORDER BY 1")$view_name,
+        tables = DBI::dbGetQuery(con, "SELECT table_name FROM duckdb_tables() ORDER BY 1")$table_name
+    )
 }
 
 ## ---- products read in either order ----
@@ -149,11 +161,11 @@ expect_true(length(unique(got[, 1])) > 1L)
 ## ---- a stored ancestor and a lazy descendant ----
 st <- col_compute(pp)
 t1 <- objects_now()
-expect_true(same(by_id(st + qq), m1 + m2))                # an original expression on the stored relation
+expect_true(same(by_id(st + qq), m1 + m2)) # an original expression on the stored relation
 expect_true(same(by_id(qq - st), m2 - m1))
-expect_true(same(by_id(st - pp), rep(0, n)))              # the product it was made from
+expect_true(same(by_id(st - pp), rep(0, n))) # the product it was made from
 expect_true(same(by_id(st + l1 + f2), m1 + ref1 + 2 * m2))
-expect_true(same(by_id(D %*% b2 + st), m1 + m2))          # a product made after the store
+expect_true(same(by_id(D %*% b2 + st), m1 + m2)) # a product made after the store
 expect_identical(objects_now(), t1)
 ## the stored value is read from the table, not computed again
 sql <- record_queries(as.vector(st))$log$sql
@@ -193,13 +205,13 @@ expect_true(same(by_id(sa + qq), m1 + m2))
 expect_true(same(by_id(sb + pp), m1 + m2))
 
 ## ---- another design, subset or connection ----
-Ds <- D[DBI::SQL("TRUE"), ]                               # every row kept: still another design
+Ds <- D[DBI::SQL("TRUE"), ] # every row kept: still another design
 expect_equal(nrow(Ds), n)
 expect_error(pp + Ds %*% b1, "different remote designs")
 expect_error(pp + design_column(Ds, "y"), "different remote designs")
 expect_error(crossprod(Ds, pp), "different remote designs")
 expect_error(design_statistic(Ds %*% b1, "sum", by = g), "another remote design")
-D2 <- design_matrix(y ~ x * f, con, table = "d")          # same data and formula
+D2 <- design_matrix(y ~ x * f, con, table = "d") # same data and formula
 expect_error(pp + D2 %*% b1, "different remote designs")
 con2 <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 DBI::dbWriteTable(con2, "d", d)
@@ -259,7 +271,7 @@ bad <- lk + design_column(D, DBI::SQL("CAST(s AS DOUBLE)"))
 expect_error(as.vector(bad), "Could not convert")
 expect_error(sum(bad), "Could not convert")
 expect_identical(objects_now(), t1)
-expect_true(same(by_id(lk + pp), ref1 + m1))               # retry with the same handles
+expect_true(same(by_id(lk + pp), ref1 + m1)) # retry with the same handles
 ## a compilation error (an invalid expression) is reported when the column
 ## is made, and nothing is left behind
 expect_error(design_column(D, DBI::SQL("nope + 1")), "invalid SQL")
@@ -308,7 +320,10 @@ expect_true(same(by_id(stb + pb + lb), 2 * mb + 1 - ref1))
 expect_true(same(by_id(sta - 1), m1))
 ## (distinct internal names: the nodes and tables of the two never meet)
 expect_false(any(node(pa) %in% node(pb)))
-expect_false(identical(XtX:::xtx_frame_root(unclass(sta)$frame)$select, XtX:::xtx_frame_root(unclass(stb)$frame)$select))
+expect_false(identical(
+    XtX:::xtx_frame_root(unclass(sta)$frame)$select,
+    XtX:::xtx_frame_root(unclass(stb)$frame)$select
+))
 expect_error(sta + stb, "different remote designs")
 
 ## ---- the response of a QR is known by its identity, not its SQL text ----
@@ -321,14 +336,14 @@ DBI::dbWriteTable(con, "dz", transform(d, v = y))
 Dz <- design_matrix(y ~ x * f, con, table = "dz")
 vz <- design_column(Dz, "v")
 qz <- XtX:::xtx_qr_for(Dz, 1e-7, vz)
-out <- design_output(Dz, list(w = vz * 3), design = TRUE)   # a design whose data has another `v`? no: `w`
+out <- design_output(Dz, list(w = vz * 3), design = TRUE) # a design whose data has another `v`? no: `w`
 vw <- design_column(out, DBI::SQL("w"))
 expect_false(identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(vw)))
 expect_identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(design_column(Dz, "v")))
 k1 <- XtX:::xtx_column_key(col_compute(vz, name = "zz1", nm = "val"))
 k2 <- XtX:::xtx_column_key(col_compute(vz * 2, name = "zz2", nm = "val"))
-expect_identical(k1$sql, k2$sql)                           # the same text
-expect_false(identical(k1, k2))                            # two responses
+expect_identical(k1$sql, k2$sql) # the same text
+expect_false(identical(k1, k2)) # two responses
 
 ## ---- flags per output column: logical values, types ----
 x <- design_column(D, "x")

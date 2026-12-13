@@ -1,6 +1,8 @@
 ## The fused in-memory kernels (src/fused.c) give exactly what the R
 ## expressions they replace give. (Those of the fits: xtx.fit, test_kernels.R.)
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 ns <- asNamespace("XtX")
@@ -61,7 +63,7 @@ expect_error(.Call(cl("xtx_fe_gsum"), codes[[1L]] + 0, 7L, zz, 1L), "integer")
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "fzc", data.frame(zz = zz, w = ww, c1 = codes[[1L]], c2 = codes[[2L]]))
-    RC <- design_matrix(~ 1, con, table = "fzc")
+    RC <- design_matrix(~1, con, table = "fzc")
     rcc <- function(nm) ns$xtx_p_column(RC, sprintf('CAST(s."%s" AS DOUBLE)', nm))
     for (wt in list(NULL, "w")) {
         wm <- if (!is.null(wt)) ww

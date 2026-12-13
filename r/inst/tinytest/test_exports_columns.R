@@ -4,9 +4,12 @@
 ## design_statistic() of columns. Each result on a DuckDB table is compared with base R on the
 ## same values in memory (where a column is a plain vector), over NA, NaN,
 ## Inf and -Inf. Only exported functions (and base R, DBI) are called.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 source("helpers.R")
 library(XtX)
 
@@ -55,7 +58,8 @@ cases <- list(
     nan = list("a IS NOT NULL", function(v) !(is.na(v) & !is.nan(v))),
     na = list("a IS NULL OR NOT isnan(a)", function(v) !is.nan(v)),
     missing = list("a IS NULL OR isnan(a)", function(v) is.na(v)),
-    all = list("TRUE", function(v) rep(TRUE, length(v))))
+    all = list("TRUE", function(v) rep(TRUE, length(v)))
+)
 
 for (nm in names(cases)) {
     cs <- cases[[nm]]
@@ -70,30 +74,57 @@ for (nm in names(cases)) {
         info <- function(f) sprintf("%s(), case %s, na.rm = %s", f, nm, na.rm)
         for (f in c("sum", "prod", "mean")) {
             fun <- match.fun(f)
-            same_run(run(function() fun(ar, na.rm = na.rm)), run(function() fun(al, na.rm = na.rm)), info(f),
-                     loose = mixed)
+            same_run(
+                run(function() fun(ar, na.rm = na.rm)),
+                run(function() fun(al, na.rm = na.rm)),
+                info(f),
+                loose = mixed
+            )
         }
-        same_run(run(function() sum(ar, br, na.rm = na.rm)), run(function() sum(al, bl, na.rm = na.rm)),
-                 info("sum(a, b)"), loose = mixed)
-        same_run(run(function() sum(ar, 1, na.rm = na.rm)), run(function() sum(al, 1, na.rm = na.rm)),
-                 info("sum(a, 1)"), loose = mixed)
+        same_run(
+            run(function() sum(ar, br, na.rm = na.rm)),
+            run(function() sum(al, bl, na.rm = na.rm)),
+            info("sum(a, b)"),
+            loose = mixed
+        )
+        same_run(
+            run(function() sum(ar, 1, na.rm = na.rm)),
+            run(function() sum(al, 1, na.rm = na.rm)),
+            info("sum(a, 1)"),
+            loose = mixed
+        )
         for (f in c("min", "max", "range")) {
             fun <- match.fun(f)
             same_run(run(function() fun(ar, na.rm = na.rm)), run(function() fun(al, na.rm = na.rm)), info(f))
-            same_run(run(function() fun(ar, br, na.rm = na.rm)), run(function() fun(al, bl, na.rm = na.rm)),
-                     info(paste0(f, "(a, b)")))
-            same_run(run(function() fun(ar, -10, NA, na.rm = na.rm)),
-                     run(function() fun(al, -10, NA, na.rm = na.rm)), info(paste0(f, "(a, -10, NA)")))
+            same_run(
+                run(function() fun(ar, br, na.rm = na.rm)),
+                run(function() fun(al, bl, na.rm = na.rm)),
+                info(paste0(f, "(a, b)"))
+            )
+            same_run(
+                run(function() fun(ar, -10, NA, na.rm = na.rm)),
+                run(function() fun(al, -10, NA, na.rm = na.rm)),
+                info(paste0(f, "(a, -10, NA)"))
+            )
         }
-        same_run(run(function() range(ar, na.rm = na.rm, finite = TRUE)),
-                 run(function() range(al, na.rm = na.rm, finite = TRUE)), info("range(finite = TRUE)"))
+        same_run(
+            run(function() range(ar, na.rm = na.rm, finite = TRUE)),
+            run(function() range(al, na.rm = na.rm, finite = TRUE)),
+            info("range(finite = TRUE)")
+        )
         for (f in c("any", "all")) {
             fun <- match.fun(f)
             same_run(run(function() fun(ar > 0, na.rm = na.rm)), run(function() fun(al > 0, na.rm = na.rm)), info(f))
-            same_run(run(function() fun(ar > 0, br < 1, na.rm = na.rm)),
-                     run(function() fun(al > 0, bl < 1, na.rm = na.rm)), info(paste0(f, "(a > 0, b < 1)")))
-            same_run(run(function() fun(is.na(ar), na.rm = na.rm)), run(function() fun(is.na(al), na.rm = na.rm)),
-                     info(paste0(f, "(is.na(a))")))
+            same_run(
+                run(function() fun(ar > 0, br < 1, na.rm = na.rm)),
+                run(function() fun(al > 0, bl < 1, na.rm = na.rm)),
+                info(paste0(f, "(a > 0, b < 1)"))
+            )
+            same_run(
+                run(function() fun(is.na(ar), na.rm = na.rm)),
+                run(function() fun(is.na(al), na.rm = na.rm)),
+                info(paste0(f, "(is.na(a))"))
+            )
         }
     }
 }
@@ -152,20 +183,53 @@ expect_equal(mean(exp(design_column(Q, "x"))), mean(exp(dd$x)))
 expect_error(mean(design_column(Q, "y"), trim = 0.1), "trim")
 
 ## ---- Math: round, signif, trunc, gamma, lgamma ----
-rv <- c(NA, NaN, Inf, -Inf, 0, -0.5, 0.5, 1.5, 2.5, -2.5, 0.15, 0.25, 0.35, -0.045, 1.005, 2.675, 123.456,
-        -987.654321, 1234.5, 1e-300, 1e300, 5e-324, 1.23456789e-310, 0.1 + 0.2, 1 / 3, 2^52 + 0.5,
-        12345678.9, -3, 7, 10.5, 170.5, 200)
+rv <- c(
+    NA,
+    NaN,
+    Inf,
+    -Inf,
+    0,
+    -0.5,
+    0.5,
+    1.5,
+    2.5,
+    -2.5,
+    0.15,
+    0.25,
+    0.35,
+    -0.045,
+    1.005,
+    2.675,
+    123.456,
+    -987.654321,
+    1234.5,
+    1e-300,
+    1e300,
+    5e-324,
+    1.23456789e-310,
+    0.1 + 0.2,
+    1 / 3,
+    2^52 + 0.5,
+    12345678.9,
+    -3,
+    7,
+    10.5,
+    170.5,
+    200
+)
 dr <- data.frame(id = seq_along(rv), y = 1, v = rv)
 DBI::dbWriteTable(con, "dr", dr)
 Rr <- design_matrix(y ~ id, con, table = "dr")
 v <- design_column(Rr, "v")
 expect_identical(get(v), dr$v)
-for (dig in c(0, 1, 2, 3, -1, -2, 0.4, 2.6, 15, 16, 309, 320, 400, -308, -400))
+for (dig in c(0, 1, 2, 3, -1, -2, 0.4, 2.6, 15, 16, 309, 320, 400, -308, -400)) {
     expect_identical(get(round(v, dig)), round(dr$v, dig), info = sprintf("round(v, %s)", dig))
+}
 expect_identical(get(round(v)), round(dr$v))
 expect_identical(get(round(v, digits = 2)), round(dr$v, digits = 2))
-for (dig in c(1, 2, 3, 6, 10, 15, 17, 22, 23, 0, -1, 2.5, Inf, -Inf))
+for (dig in c(1, 2, 3, 6, 10, 15, 17, 22, 23, 0, -1, 2.5, Inf, -Inf)) {
     expect_identical(get(signif(v, dig)), signif(dr$v, dig), info = sprintf("signif(v, %s)", dig))
+}
 expect_identical(get(signif(v)), signif(dr$v))
 expect_identical(get(trunc(v)), trunc(dr$v))
 ## gamma and lgamma: the C library remotely, R's own code in memory
@@ -183,9 +247,34 @@ near(get(gamma(v)), suppressWarnings(gamma(dr$v)), "gamma")
 ## the edges of R's gammafn() and lgammafn(), written out in the SQL (not
 ## the C library's, which differ on Windows): around xmax, xmin, xsml,
 ## 1e-306, 1e17, the reflection below -10, and in between
-ge <- c(-0, 171.6, 171.7, -170.5, -170.6, -171.5, -10.5, -9.5, -11.25, -123456.7, -1e15 - 0.5,
-        -1e-310, -1e-300, 1e-307, -1e-306, 1e17, 2e17, 1e305, 3e305, 10, 11, 1, 2,
-        seq(-179.7, 179.9, length.out = 61), exp(seq(-700, 700, length.out = 41)), -exp(seq(-10, 40, length.out = 21)))
+ge <- c(
+    -0,
+    171.6,
+    171.7,
+    -170.5,
+    -170.6,
+    -171.5,
+    -10.5,
+    -9.5,
+    -11.25,
+    -123456.7,
+    -1e15 - 0.5,
+    -1e-310,
+    -1e-300,
+    1e-307,
+    -1e-306,
+    1e17,
+    2e17,
+    1e305,
+    3e305,
+    10,
+    11,
+    1,
+    2,
+    seq(-179.7, 179.9, length.out = 61),
+    exp(seq(-700, 700, length.out = 41)),
+    -exp(seq(-10, 40, length.out = 21))
+)
 dg <- data.frame(id = seq_along(ge), y = 1, v = ge)
 DBI::dbWriteTable(con, "dg", dg)
 vg <- design_column(design_matrix(y ~ id, con, table = "dg"), "v")
@@ -237,8 +326,18 @@ expect_identical(unname(cbind(P2$p1, P2$p2)), pmax(Pm[, 1:2], 3))
 
 ## design_statistic() of a list of columns: one value per column, named by
 ## the list (no column mixes NA and NaN, whose sum in R depends on the platform)
-sums <- function(a, b) design_statistic(list(n = is.finite(a), s = col_ifelse(is.finite(a), a, 0),
-                                             a = col_ifelse(is.nan(a), 0, a), b = col_ifelse(is.na(b), -1, b), 2), "sum")
+sums <- function(a, b) {
+    design_statistic(
+        list(
+            n = is.finite(a),
+            s = col_ifelse(is.finite(a), a, 0),
+            a = col_ifelse(is.nan(a), 0, a),
+            b = col_ifelse(is.na(b), -1, b),
+            2
+        ),
+        "sum"
+    )
+}
 expect_identical(unname(sums(a, b)), unname(sums(d$a, d$b)))
 expect_identical(unname(sums(a, b))[5L], 2 * nrow(d))
 expect_identical(names(sums(a, b))[1:4], c("n", "s", "a", "b"))
@@ -247,14 +346,12 @@ expect_identical(names(bare(a, b))[1:2], c("a", "b"))
 ## (no na.rm: col_ifelse(is.na(.), 0, .) does it)
 dropna <- function(a, b) design_statistic(list(a = col_ifelse(is.na(a), 0, a), b = col_ifelse(is.na(b), 0, b)), "sum")
 expect_identical(dropna(a, b), dropna(d$a, d$b))
-expect_identical(unname(design_statistic(list(is.na(a), is.nan(a)), "sum")),
-                 c(sum(is.na(d$a)), sum(is.nan(d$a))) + 0)
+expect_identical(unname(design_statistic(list(is.na(a), is.nan(a)), "sum")), c(sum(is.na(d$a)), sum(is.nan(d$a))) + 0)
 expect_null(names(design_statistic(list(a + 0, 1), "sum")))
 ## (a mix of NA and NaN: NA remotely; R's sum depends on the platform)
 expect_true(is.na(design_statistic(a, "sum")))
 expect_true(is.na(design_statistic(d$a, "sum")))
-expect_identical(design_statistic(list(x = col_ifelse(is.na(a), 0, a)), "sum"),
-                 c(x = sum(ifelse(is.na(d$a), 0, d$a))))
+expect_identical(design_statistic(list(x = col_ifelse(is.na(a), 0, a)), "sum"), c(x = sum(ifelse(is.na(d$a), 0, d$a))))
 
 ## ---- errors: columns of two designs, vectors with remote columns, designs ----
 R2 <- design_matrix(y ~ id, con, table = "d")
@@ -277,9 +374,12 @@ Mq <- design_matrix(y ~ x, dd)
 bq <- drop(solve(crossprod(Mq), crossprod(Mq, dd$y)))
 scores <- function(D, g) {
     e <- design_column(D, "y") - drop(D %*% bq)
-    list(S = unname(design_statistic(e * D, "sum", by = g)), S2 = unname(design_statistic(D * e, "sum", by = g)),
-         xwx = crossprod(D, design_column(D, "y")^2 * D),
-         xdx = crossprod(D, D / (1 + design_column(D, "y")^2)))
+    list(
+        S = unname(design_statistic(e * D, "sum", by = g)),
+        S2 = unname(design_statistic(D * e, "sum", by = g)),
+        xwx = crossprod(D, design_column(D, "y")^2 * D),
+        xdx = crossprod(D, D / (1 + design_column(D, "y")^2))
+    )
 }
 sm <- scores(Mq, dd$g)
 sr <- scores(Q, "g")
@@ -307,8 +407,12 @@ huber_step <- function(D, b, k = 1.345) {
     u <- abs(e) / s
     w <- col_pmin(1, k / u)
     b1 <- drop(solve(crossprod(D, w * D), crossprod(D, w * y)))
-    list(coef = b1, scale = s, range = range(e),
-         sums = design_statistic(list(downweighted = u > k, weight = w, big = col_ifelse(abs(e) > 10, 1, 0)), "sum"))
+    list(
+        coef = b1,
+        scale = s,
+        range = range(e),
+        sums = design_statistic(list(downweighted = u > k, weight = w, big = col_ifelse(abs(e) > 10, 1, 0)), "sum")
+    )
 }
 set.seed(48)
 n <- 2000

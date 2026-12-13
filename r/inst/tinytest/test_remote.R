@@ -1,7 +1,10 @@
 ## Remote designs on DuckDB: results agree with the design in memory.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 source("helpers.R")
 library(XtX)
 
@@ -39,7 +42,10 @@ check_remote <- function(Dr, M, dd, rows, info) {
     expect_identical(colnames(Dr), colnames(M), info = info)
     expect_true(same(crossprod(Dr), crossprod(M)), info = paste(info, "X'X"))
     ## (two columns: one query)
-    expect_true(same(crossprod(Dr, c("w", "y")), crossprod(M, cbind(dd$w, dd$y)[rows, ])), info = paste(info, "X'[w y]"))
+    expect_true(
+        same(crossprod(Dr, c("w", "y")), crossprod(M, cbind(dd$w, dd$y)[rows, ])),
+        info = paste(info, "X'[w y]")
+    )
     w <- dd$w[rows]
     expect_true(same(crossprod(Dr, "w" * Dr), crossprod(M, w * M)), info = paste(info, "X'WX"))
     expect_true(same(crossprod(sqrt(2) * Dr), crossprod(sqrt(2) * M)), info = paste(info, "(sX)'(sX)"))
@@ -49,7 +55,9 @@ check_remote <- function(Dr, M, dd, rows, info) {
     ## by a column name the remote groups are those of rowsum(): a missing
     ## group is a row of its own, with its warning (in memory, a plain vector
     ## with a missing group is an error)
-    if (anyNA(g)) expect_error(design_statistic(M, "sum", by = g), "missing values", info = info)
+    if (anyNA(g)) {
+        expect_error(design_statistic(M, "sum", by = g), "missing values", info = info)
+    }
     X <- as.matrix(M)
     a <- capture(function() design_statistic(Dr, "sum", by = "g"))
     b <- capture(function() rowsum(X, g))
@@ -81,13 +89,18 @@ checked <- c(sql = 0, evaluated = 0)
 for (i in seq_len(if (full_tests) 40 else 30)) {
     fo <- fuzz_formula()
     ## (a remote design needs a plan, which refuses the response on the right)
-    if ("m" %in% all.vars(fo) || "y" %in% all.vars(fo[[3L]])) next
+    if ("m" %in% all.vars(fo) || "y" %in% all.vars(fo[[3L]])) {
+        next
+    }
     ctr <- fuzz_contrasts(dd)
     M <- capture(function() design_matrix(fo, dd, contrasts.arg = ctr))
     for (engine in "auto") {
         info <- paste(deparse(fo), engine)
-        Dr <- capture(function() suppressMessages(
-            design_matrix(fo, con, table = "d", contrasts.arg = ctr, engine = engine, chunk_size = 150)))
+        Dr <- capture(function() {
+            suppressMessages(
+                design_matrix(fo, con, table = "d", contrasts.arg = ctr, engine = engine, chunk_size = 150)
+            )
+        })
         if (inherits(M$value, "captured_error")) {
             expect_inherits(Dr$value, "captured_error", info = info)
             next
@@ -107,10 +120,14 @@ expect_true(all(checked > 5))
 ## fit in R, score in the database: a specification from part of the data
 for (i in seq_len(if (full_tests) 25 else 10)) {
     fo <- fuzz_formula(response = FALSE)
-    if ("m" %in% all.vars(fo)) next
+    if ("m" %in% all.vars(fo)) {
+        next
+    }
     train <- dd[1:120, ]
     spec <- capture(function() design_matrix(fo, train, contrasts.arg = fuzz_contrasts(train)))
-    if (inherits(spec$value, "captured_error")) next
+    if (inherits(spec$value, "captured_error")) {
+        next
+    }
     spec <- spec$value
     plan <- design_matrix(spec, output = "plan")
     ## rows with missing values kept (na.pass, the default) or dropped
@@ -119,12 +136,17 @@ for (i in seq_len(if (full_tests) 25 else 10)) {
         rows <- if (na == "na.pass") seq_len(nrow(dd)) else kept_rows(NULL, dd, plan)
         for (engine in "auto") {
             info <- paste("spec", deparse(fo), engine, na)
-            Dr <- capture(function() suppressMessages(
-                design_matrix(spec, con, table = "d", engine = engine, chunk_size = 150, na.action = get(na))))
+            Dr <- capture(function() {
+                suppressMessages(
+                    design_matrix(spec, con, table = "d", engine = engine, chunk_size = 150, na.action = get(na))
+                )
+            })
             if (inherits(M$value, "captured_error")) {
                 ## new levels: the same error as in memory
                 expect_inherits(Dr$value, "captured_error", info = info)
-                if (inherits(Dr$value, "captured_error")) expect_identical(Dr$value$msg, M$value$msg, info = info)
+                if (inherits(Dr$value, "captured_error")) {
+                    expect_identical(Dr$value$msg, M$value$msg, info = info)
+                }
                 next
             }
             if (inherits(Dr$value, "captured_error")) {
@@ -149,7 +171,11 @@ for (engine in "auto") {
     expect_true(same(crossprod(Dr), crossprod(M)), info = engine)
     expect_identical(is.na(crossprod(Dr)), is.na(crossprod(M)), info = engine)
     expect_true(same(design_statistic(Dr, "sum", by = "g"), design_statistic(M, "sum", by = nd$g)), info = engine)
-    expect_identical(is.na(design_statistic(Dr, "sum", by = "g")), is.na(design_statistic(M, "sum", by = nd$g)), info = engine)
+    expect_identical(
+        is.na(design_statistic(Dr, "sum", by = "g")),
+        is.na(design_statistic(M, "sum", by = nd$g)),
+        info = engine
+    )
     p <- as.data.frame(Dr %*% seq_len(4), keep = "z")
     p <- p[order(p$z), ]
     expect_identical(is.na(p$.fitted), c(FALSE, TRUE, TRUE, TRUE, FALSE), info = engine)
@@ -181,13 +207,21 @@ expect_error(suppressMessages(crossprod(design_matrix(spec3, con, table = "badty
 train <- data.frame(x = rnorm(10), ch = rep(c("u", "v"), 5))
 spec <- design_matrix(~ x + ch, train)
 DBI::dbWriteTable(con, "newlev", data.frame(x = 1:4, ch = c("u", "w", "a", NA)))
-msg <- tryCatch(design_matrix(spec, DBI::dbReadTable(con, "newlev"), na.action = stats::na.omit),
-                error = conditionMessage)
+msg <- tryCatch(
+    design_matrix(spec, DBI::dbReadTable(con, "newlev"), na.action = stats::na.omit),
+    error = conditionMessage
+)
 expect_error(design_matrix(spec, con, table = "newlev"), msg, fixed = TRUE)
 
 ## NaN and NA rows, transformations giving NaN
-na <- data.frame(y = c(1, 2, NA, 4, 5, 6, 7, 8), x = c(1, NaN, 3, 4, -1, 6, 7, 8),
-                 f = c("a", "b", "a", NA, "b", "a", "b", "a"), w = 1, g = 1, id = 1:8)
+na <- data.frame(
+    y = c(1, 2, NA, 4, 5, 6, 7, 8),
+    x = c(1, NaN, 3, 4, -1, 6, 7, 8),
+    f = c("a", "b", "a", NA, "b", "a", "b", "a"),
+    w = 1,
+    g = 1,
+    id = 1:8
+)
 DBI::dbWriteTable(con, "na", na)
 fo <- y ~ log(x) * f
 M <- suppressWarnings(design_matrix(fo, na))
@@ -212,9 +246,22 @@ expect_true(all(is.na(crossprod(Dr2, "w"))))
 ## Inf, -Inf, for any base, and near 0 for log1p
 lx <- c(NA, NaN, Inf, -Inf, 0, -0.5, -1, -2, 1e-10, -1e-12, 3e-17, 1, 2.5, 1e300)
 DBI::dbWriteTable(con, "lg", data.frame(y = seq_along(lx), x = lx))
-lgf <- list(y ~ log(x), y ~ log(x, 2), y ~ log(x, 10), y ~ log(x, 3), y ~ log(base = 0.5, x),
-            y ~ log(x, 1), y ~ log(x, 0), y ~ log(x, Inf), y ~ log(x, 1e-3), y ~ log2(x), y ~ log10(x),
-            y ~ log1p(x), y ~ log1p(2 * x) + log(x + 1, 2), y ~ log(abs(x), 0.25) + x)
+lgf <- list(
+    y ~ log(x),
+    y ~ log(x, 2),
+    y ~ log(x, 10),
+    y ~ log(x, 3),
+    y ~ log(base = 0.5, x),
+    y ~ log(x, 1),
+    y ~ log(x, 0),
+    y ~ log(x, Inf),
+    y ~ log(x, 1e-3),
+    y ~ log2(x),
+    y ~ log10(x),
+    y ~ log1p(x),
+    y ~ log1p(2 * x) + log(x + 1, 2),
+    y ~ log(abs(x), 0.25) + x
+)
 for (fo in lgf) {
     M <- suppressWarnings(design_matrix(fo, data.frame(y = seq_along(lx), x = lx)))
     Dr <- design_matrix(fo, con, table = "lg")
@@ -225,10 +272,16 @@ for (fo in lgf) {
 ## a base that is not a constant is evaluated in R
 expect_message(design_matrix(y ~ log(x, y), con, table = "lg"), "Evaluated in R", fixed = TRUE)
 
-expect_message(design_matrix(y ~ poly(z, 2) + f1, con, table = "d"),
-               "Evaluated in R: term `poly(z, 2)` cannot be translated", fixed = TRUE)
-expect_error(design_matrix(y ~ poly(z, 2) + f1, con, table = "d", engine = "sql"),
-             "SQL engine cannot compute this design", fixed = TRUE)
+expect_message(
+    design_matrix(y ~ poly(z, 2) + f1, con, table = "d"),
+    "Evaluated in R: term `poly(z, 2)` cannot be translated",
+    fixed = TRUE
+)
+expect_error(
+    design_matrix(y ~ poly(z, 2) + f1, con, table = "d", engine = "sql"),
+    "SQL engine cannot compute this design",
+    fixed = TRUE
+)
 expect_silent(D <- design_matrix(y ~ x1 * f1 + I(x2^2) + log(z, 10), con, table = "d"))
 expect_identical(D$engine, "sql")
 expect_stdout(print(summary(D, sql = TRUE)), "GROUP BY")
@@ -301,8 +354,7 @@ for (fo in list(y ~ x1 * f2 + ch + lg, y ~ splines::ns(z, 3) + f1)) {
 ## SQL expressions as weights and groups; sandwich meats (with the
 ## residuals of a remote fit: tests of xtx.fit)
 set.seed(11)
-ds <- data.frame(y = rnorm(300), x = rnorm(300), f = sample(letters[1:4], 300, TRUE),
-                 cl = sample(1:12, 300, TRUE))
+ds <- data.frame(y = rnorm(300), x = rnorm(300), f = sample(letters[1:4], 300, TRUE), cl = sample(1:12, 300, TRUE))
 ds$y[5] <- NA
 DBI::dbWriteTable(con, "ds", ds)
 dk <- ds[!is.na(ds$y), ]
@@ -314,8 +366,13 @@ for (engine in "sql") {
     expect_true(same(crossprod(sw * D, "y"), crossprod(X, (1 + abs(dk$x)) * dk$y)), info = engine)
     expect_true(same(crossprod(D, DBI::SQL("y * x")), crossprod(X, dk$y * dk$x)), info = engine)
     expect_true(same(design_statistic(D, "sum", by = DBI::SQL("cl % 3")), rowsum(X, dk$cl %% 3)), info = engine)
-    expect_true(same(design_statistic(DBI::SQL("2 * x") * D, "mean", by = "cl"),
-                     rowsum(2 * dk$x * X, dk$cl) / as.vector(table(dk$cl))), info = engine)
+    expect_true(
+        same(
+            design_statistic(DBI::SQL("2 * x") * D, "mean", by = "cl"),
+            rowsum(2 * dk$x * X, dk$cl) / as.vector(table(dk$cl))
+        ),
+        info = engine
+    )
 }
 expect_error(DBI::SQL("nope + 1") * design_matrix(y ~ x, con, table = "ds"), "invalid SQL expression")
 
@@ -352,8 +409,10 @@ expect_error(design_matrix(y ~ x * f, dk, table = "ds", fallback = TRUE), no_con
 expect_true(same(design_matrix(y ~ x * f, con, table = "ds", output = "matrix"), X))
 expect_inherits(design_matrix(y ~ x * f, con, table = "ds", fallback = TRUE), "xtx_remote")
 D <- design_matrix(y ~ x * f, con, table = "ds")
-expect_true(same(crossprod(design_matrix(D[, 1:3], con, table = "ds", na.action = stats::na.omit)),
-                 crossprod(model.matrix(~ x * f, ds)[, 1:3])))
+expect_true(same(
+    crossprod(design_matrix(D[, 1:3], con, table = "ds", na.action = stats::na.omit)),
+    crossprod(model.matrix(~ x * f, ds)[, 1:3])
+))
 
 ## a name in `...` that remote data do not take is an error, whatever the
 ## specification (a fitted model gives `...` to its plan, as in memory);
@@ -378,9 +437,13 @@ for (obj in list(remote = D, subset = D[, 1:3])) {
     expect_error(design_matrix(obj, newdata = dk), "`newdata` is for a fitted model", fixed = TRUE)
     expect_error(design_matrix(obj, newdata = dk, fallback = TRUE), "`newdata` is for a fitted model", fixed = TRUE)
 }
-for (obj in list(formula = y ~ x * f, design = Dk, plan = plan))
-    expect_error(design_matrix(obj, newdata = con, table = "ds", fallback = TRUE), "`newdata` is for a fitted model",
-                 fixed = TRUE)
+for (obj in list(formula = y ~ x * f, design = Dk, plan = plan)) {
+    expect_error(
+        design_matrix(obj, newdata = con, table = "ds", fallback = TRUE),
+        "`newdata` is for a fitted model",
+        fixed = TRUE
+    )
+}
 
 ## a view and a temporary view as `table`: the rows of a query, also
 ## when a variable is evaluated in R (a view has no rowid to read by)
@@ -415,16 +478,30 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     con <- test_con()
     set.seed(31)
     n <- 400
-    df <- data.frame(x = rnorm(n), xi = sample(c(2L, 9L, 10L, 11L, -3L), n, TRUE), ch = sample(c("b", "a", "c"), n, TRUE),
-                     en = factor(sample(c("z", "m", "a"), n, TRUE), levels = c("z", "m", "a")), lg = sample(c(TRUE, FALSE), n, TRUE))
+    df <- data.frame(
+        x = rnorm(n),
+        xi = sample(c(2L, 9L, 10L, 11L, -3L), n, TRUE),
+        ch = sample(c("b", "a", "c"), n, TRUE),
+        en = factor(sample(c("z", "m", "a"), n, TRUE), levels = c("z", "m", "a")),
+        lg = sample(c(TRUE, FALSE), n, TRUE)
+    )
     df$xi[7] <- NA
     DBI::dbWriteTable(con, "df", df)
-    for (fo in list(~ factor(xi), ~ x * as.factor(xi), ~ as.character(xi), ~ factor(ch) + x, ~ as.character(ch),
-                    ~ factor(en), ~ as.character(en) + factor(xi))) {
+    for (fo in list(
+        ~ factor(xi),
+        ~ x * as.factor(xi),
+        ~ as.character(xi),
+        ~ factor(ch) + x,
+        ~ as.character(ch),
+        ~ factor(en),
+        ~ as.character(en) + factor(xi)
+    )) {
         info <- deparse(fo)
         msgs <- character()
-        D <- withCallingHandlers(design_matrix(fo, con, table = "df"),
-                                 message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") })
+        D <- withCallingHandlers(design_matrix(fo, con, table = "df"), message = function(m) {
+            msgs <<- c(msgs, conditionMessage(m))
+            invokeRestart("muffleMessage")
+        })
         M <- model.matrix(fo, df)
         expect_false(any(grepl("Evaluated in R", msgs)), info = info)
         expect_identical(colnames(D), colnames(M), info = info)
@@ -434,8 +511,10 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     ## other columns and other calls are evaluated in R, as before
     for (fo in list(~ factor(lg), ~ factor(round(x)), ~ factor(xi, levels = c(2, 9)))) {
         msgs <- character()
-        D <- withCallingHandlers(design_matrix(fo, con, table = "df"),
-                                 message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") })
+        D <- withCallingHandlers(design_matrix(fo, con, table = "df"), message = function(m) {
+            msgs <<- c(msgs, conditionMessage(m))
+            invokeRestart("muffleMessage")
+        })
         expect_true(any(grepl("Evaluated in R", msgs)), info = deparse(fo))
         expect_identical(colnames(D), colnames(model.matrix(fo, df)), info = deparse(fo))
     }

@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 design_row_groups <- XtX:::design_row_groups
@@ -23,9 +25,11 @@ expect_identical(length(g$first), length(unique(key)))
 # Jacobian groups derived from the designs' cached groups
 X0 <- design_matrix(p, d)
 X1 <- design_matrix(p, transform(d, x1 = x1 + 1))
-invisible(design_row_groups(X0)); invisible(design_row_groups(X1))
+invisible(design_row_groups(X0))
+invisible(design_row_groups(X1))
 b <- rnorm(ncol(X0), sd = 0.3)
-e0 <- drop(X0 %*% b); e1 <- drop(X1 %*% b)  # scales are functions of the row
+e0 <- drop(X0 %*% b)
+e1 <- drop(X1 %*% b) # scales are functions of the row
 J <- stats::dlogis(e1) * X1 - stats::dlogis(e0) * X0
 derived <- XtX:::xtx_groups_from_designs(J)
 expect_false(is.null(derived))
@@ -57,8 +61,8 @@ options(op)
 
 # Preserve first-occurrence ids as the hash table grows and rehashes.
 set.seed(537)
-keys <- sample.int(300L, 2000L, replace = TRUE)  # (the table starts with 128 slots)
-g <- design_row_groups(design_matrix(~ x, data.frame(x = as.double(keys))))
+keys <- sample.int(300L, 2000L, replace = TRUE) # (the table starts with 128 slots)
+g <- design_row_groups(design_matrix(~x, data.frame(x = as.double(keys))))
 u <- unique(keys)
 expect_identical(g$map, match(keys, u))
 expect_identical(g$first, match(u, keys))
@@ -68,11 +72,11 @@ expect_identical(g$counts, tabulate(g$map))
 # (xtx_fit_groups()): NULL as soon as one numeric column has more distinct
 # values than the limit, otherwise the same groups as the search alone
 row_groups_ratio <- function(x, ratio) {
-    J <- XtX:::as_jac(design_matrix(~ x, data.frame(x = x)))
+    J <- XtX:::as_jac(design_matrix(~x, data.frame(x = x)))
     do.call(.Call, c(list(XtX:::C_xtx_row_groups), XtX:::jac_args(J), list(NULL, ratio)))
 }
 set.seed(42)
-n <- 5000  # (the bucket count needs 4096 rows at least)
+n <- 5000 # (the bucket count needs 4096 rows at least)
 expect_null(row_groups_ratio(rnorm(n), 0.5))
 expect_null(row_groups_ratio(rep(rnorm(n / 2 + 1), length.out = n), 0.5))
 for (k in c(n / 2, n / 2 - 1, 700, 3)) {

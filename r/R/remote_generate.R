@@ -12,7 +12,9 @@
 ## kept with the connection. Without one, the list compiled into the core.
 xtx_sql_kw <- function(D) {
     holder <- D$src$holder
-    if (is.null(holder)) return(NULL)
+    if (is.null(holder)) {
+        return(NULL)
+    }
     kw <- holder$kw
     if (is.null(kw)) {
         words <- tryCatch(xtx_con(D)@reserved_words, error = function(e) NULL)
@@ -24,15 +26,25 @@ xtx_sql_kw <- function(D) {
 ## Quote identifiers as the driver does: unless a plain word that is no keyword.
 xtx_qi <- function(D, x) {
     x <- as.character(x)
-    if (anyNA(x)) stop("Cannot pass NA to dbQuoteIdentifier()", call. = FALSE)
+    if (anyNA(x)) {
+        stop("Cannot pass NA to dbQuoteIdentifier()", call. = FALSE)
+    }
     .Call(C_xtx_c_sql_quote, xtx_sql_kw(D), enc2utf8(x))
 }
 
 xtx_sql_kind <- function(kind) match(kind, c("factor", "logical", "numeric"), 4L)
 
 xtx_sql_coltype <- function(type) {
-    if (is.null(type)) return(0L)
-    if (identical(type, "logical")) 1L else if (type %in% c("character", "factor")) 2L else 0L
+    if (is.null(type)) {
+        return(0L)
+    }
+    if (identical(type, "logical")) {
+        1L
+    } else if (type %in% c("character", "factor")) {
+        2L
+    } else {
+        0L
+    }
 }
 
 ## The description of the design for the generator: its source and filter,
@@ -43,14 +55,20 @@ xtx_sql_args <- function(D, parts = TRUE) {
     types <- D$src$types
     vars <- D$vars
     st <- if (parts) D$sql_terms
-    list(D$src$select, D$filter, as.numeric(D$cache$n %||% D$n %||% 0),
-         vapply(vars, function(v) xtx_sql_kind(v$kind), 1L, USE.NAMES = FALSE),
-         vapply(vars, function(v) as.character(v$col %||% NA_character_), "", USE.NAMES = FALSE),
-         vapply(vars, function(v) xtx_sql_coltype(if (!is.null(v$col)) types[[v$col]]), 1L, USE.NAMES = FALSE),
-         vapply(vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE),
-         lapply(vars, function(v) if (identical(v$kind, "numeric")) as.character(v$sql)),
-         lapply(st, function(t) as.integer(t$S)), lapply(st, function(t) as.character(t$M)),
-         lapply(st, function(t) as.numeric(t$strides)), vapply(st, function(t) length(t$cols), 1L, USE.NAMES = FALSE))
+    list(
+        D$src$select,
+        D$filter,
+        as.numeric(D$cache$n %||% D$n %||% 0),
+        vapply(vars, function(v) xtx_sql_kind(v$kind), 1L, USE.NAMES = FALSE),
+        vapply(vars, function(v) as.character(v$col %||% NA_character_), "", USE.NAMES = FALSE),
+        vapply(vars, function(v) xtx_sql_coltype(if (!is.null(v$col)) types[[v$col]]), 1L, USE.NAMES = FALSE),
+        vapply(vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE),
+        lapply(vars, function(v) if (identical(v$kind, "numeric")) as.character(v$sql)),
+        lapply(st, function(t) as.integer(t$S)),
+        lapply(st, function(t) as.character(t$M)),
+        lapply(st, function(t) as.numeric(t$strides)),
+        vapply(st, function(t) length(t$cols), 1L, USE.NAMES = FALSE)
+    )
 }
 
 ## Names, in the base query, of the numeric columns of variables j (with
@@ -87,7 +105,9 @@ xtx_sql_key <- function(D, v) {
 ## byte order (not the locale's), so that every host writes the same
 ## statement. The first n1 columns M are the factors of one column of the
 ## design, the others those of another.
-xtx_sql_prod <- function(M, w = NULL, y = NULL, n1 = length(M)) .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), w, as.integer(n1))
+xtx_sql_prod <- function(M, w = NULL, y = NULL, n1 = length(M)) {
+    .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), w, as.integer(n1))
+}
 
 ## 1 where a (double) expression of the base query is missing, to sum.
 xtx_sql_missing <- function(e) .Call(C_xtx_c_sql_missing, as.character(e))
@@ -128,9 +148,19 @@ xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
     out <- NULL
     planned <- NULL
     plan <- function() {
-        if (is.null(planned))
-            planned <<- .Call(C_xtx_c_sql_scan, base, as.integer(pmax(1L, levels)), as.character(by),
-                              as.numeric(limit %||% NA_real_), as.numeric(D$cache$n %||% D$n %||% 0), U, e, aggs)
+        if (is.null(planned)) {
+            planned <<- .Call(
+                C_xtx_c_sql_scan,
+                base,
+                as.integer(pmax(1L, levels)),
+                as.character(by),
+                as.numeric(limit %||% NA_real_),
+                as.numeric(D$cache$n %||% D$n %||% 0),
+                U,
+                e,
+                aggs
+            )
+        }
         planned
     }
     list(
@@ -149,8 +179,11 @@ xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
                 res <- xtx_sql_decode(D, xtx_query(D, p$sql[k]))
                 ## the rows of each set
                 masks <- p$masks[[k]]
-                parts <- if (!length(masks)) list(res)
-                         else lapply(masks, function(m) res[res$`__xtx_gs` == m, , drop = FALSE])
+                parts <- if (!length(masks)) {
+                    list(res)
+                } else {
+                    lapply(masks, function(m) res[res$`__xtx_gs` == m, , drop = FALSE])
+                }
                 for (i in which(p$items[, 1L] == k - 1L)) {
                     r <- parts[[p$items[i, 3L]]]
                     m <- as.double(r[[paste0("__xtx_m", p$items[i, 2L])]])
@@ -162,7 +195,8 @@ xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
             invisible()
         },
         get = function(id) out[[id]],
-        total = function(id) sum(out[[id]]$m))
+        total = function(id) sum(out[[id]]$m)
+    )
 }
 
 ## The scan statements of a request from the generator itself (op "moments":
@@ -174,8 +208,15 @@ xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
 xtx_sql_request <- function(D, op, req) {
     cap <- if (is.null(req$cap)) NA_real_ else as.numeric(req$cap)
     r <- if (op == "moments") {
-        list(as.character(req$ys %||% character()), req$w, req$wy, isTRUE(req$gram %||% TRUE), isTRUE(req$sum_y), cap,
-             if (!is.null(req$bad)) as.logical(req$bad))
+        list(
+            as.character(req$ys %||% character()),
+            req$w,
+            req$wy,
+            isTRUE(req$gram %||% TRUE),
+            isTRUE(req$sum_y),
+            cap,
+            if (!is.null(req$bad)) as.logical(req$bad)
+        )
     } else {
         list(req$group, req$w, cap)
     }
@@ -210,17 +251,33 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
     enum <- vapply(vars, function(v) v$kind == "factor" && identical(types[[v$col]], "factor"), NA)
     levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(v$levels))
     dict <- lapply(seq_along(vars), function(j) {
-        if (!enum[j]) return(NULL)
+        if (!enum[j]) {
+            return(NULL)
+        }
         d <- levels(D$src$proto[[vars[[j]]$col]])
         if (!is.null(d)) as.character(d)
     })
     has <- vapply(st, function(t) length(t$cols) > 0L, NA)
     storage.mode(B) <- "double"
-    .Call(C_xtx_c_sql_predict, xtx_sql_args(D), xtx_sql_kw(D), levs, enum, dict,
-          lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$L)),
-          lapply(seq_along(st), function(k) if (has[k]) { C <- st[[k]]$C; storage.mode(C) <- "double"; C }),
-          lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$cols)),
-          B, isTRUE(select))
+    .Call(
+        C_xtx_c_sql_predict,
+        xtx_sql_args(D),
+        xtx_sql_kw(D),
+        levs,
+        enum,
+        dict,
+        lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$L)),
+        lapply(seq_along(st), function(k) {
+            if (has[k]) {
+                C <- st[[k]]$C
+                storage.mode(C) <- "double"
+                C
+            }
+        }),
+        lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$cols)),
+        B,
+        isTRUE(select)
+    )
 }
 
 
@@ -236,17 +293,31 @@ xtx_sql_count <- function(D, select, filter = NULL) xtx_sql_text(D, "count", sel
 xtx_sql_count_missing <- function(D, select, e) xtx_sql_text(D, "count_missing", select, e)
 
 ## SELECT DISTINCT of columns (raw names) in the rows used; `alias` for one.
-xtx_sql_distinct <- function(D, select, filter, cols, alias = NULL)
+xtx_sql_distinct <- function(D, select, filter, cols, alias = NULL) {
     xtx_sql_text(D, "distinct", select, filter, as.character(cols), alias)
+}
 
 ## The query of the levels of a key (SQL expressions `fields`).
-xtx_sql_levels_query <- function(D, select, filter, fields, raw = FALSE)
+xtx_sql_levels_query <- function(D, select, filter, fields, raw = FALSE) {
     xtx_sql_text(D, "levels", select, filter, as.character(fields), isTRUE(raw))
+}
 ## ---- y0cf: column sums with totals and missing-value terms; compressed patterns ----
 
 ## The XTX_SQL_ROLE_* of the generator (core/xtx_core.h) that the plans below are read by.
-xtx_sql_roles <- c(N = 1L, SW = 2L, NAW = 3L, TERM = 10L, MAXW = 11L, TOTAL = 20L, TOTALNULL = 21L, BAD = 22L,
-                   PAT_N = 23L, PAT_SW = 24L, PAT_SY = 25L, PAT_WITHIN = 26L)
+xtx_sql_roles <- c(
+    N = 1L,
+    SW = 2L,
+    NAW = 3L,
+    TERM = 10L,
+    MAXW = 11L,
+    TOTAL = 20L,
+    TOTALNULL = 21L,
+    BAD = 22L,
+    PAT_N = 23L,
+    PAT_SW = 24L,
+    PAT_SY = 25L,
+    PAT_WITHIN = 26L
+)
 
 ## The item (row of the plan) with role `role` and first index `a`, or integer(0).
 xtx_sql_item_of <- function(p, role, a = 0L) which(p$roles[, 1L] == xtx_sql_roles[[role]] & p$roles[, 2L] == a)
@@ -259,8 +330,11 @@ xtx_sql_run <- function(D, p) {
     for (k in seq_along(p$sql)) {
         res <- xtx_sql_decode(D, xtx_query(D, p$sql[k]))
         masks <- p$masks[[k]]
-        parts <- if (!length(masks)) list(res)
-                 else lapply(masks, function(m) res[res$`__xtx_gs` == m, , drop = FALSE])
+        parts <- if (!length(masks)) {
+            list(res)
+        } else {
+            lapply(masks, function(m) res[res$`__xtx_gs` == m, , drop = FALSE])
+        }
         for (i in which(p$items[, 1L] == k - 1L)) {
             r <- parts[[p$items[i, 3L]]]
             m <- as.double(r[[paste0("__xtx_m", p$items[i, 2L])]])
@@ -276,9 +350,20 @@ xtx_sql_run <- function(D, p) {
 ## which parts to sum (a logical per part), the cell cap (NULL: not compressed).
 xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use, cap) {
     ok <- vapply(bad, function(k) xtx_sql_term_ok(D, k), "")
-    .Call(C_xtx_c_sql_colsums_ex, xtx_sql_args(D), xtx_sql_kw(D),
-          list(group, w, as.character(unname(totals)), as.integer(bad), as.character(ok), as.logical(use),
-               if (is.null(cap)) NA_real_ else as.numeric(cap)))
+    .Call(
+        C_xtx_c_sql_colsums_ex,
+        xtx_sql_args(D),
+        xtx_sql_kw(D),
+        list(
+            group,
+            w,
+            as.character(unname(totals)),
+            as.integer(bad),
+            as.character(ok),
+            as.logical(use),
+            if (is.null(cap)) NA_real_ else as.numeric(cap)
+        )
+    )
 }
 
 ## The plan of xtx_sql_patterns(): the response z, weights w, SQL of the keys and the cell cap.

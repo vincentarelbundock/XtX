@@ -8,9 +8,13 @@ op <- options(xtx.threads = 1L)
 
 set.seed(1)
 n <- 200
-d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n),
-                f = factor(sample(letters[1:4], n, TRUE)),
-                g = sample(c("u", "v", "w"), n, TRUE))
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n),
+    f = factor(sample(letters[1:4], n, TRUE)),
+    g = sample(c("u", "v", "w"), n, TRUE)
+)
 fo <- y ~ x * f + poly(z, 2) + g
 D <- design_matrix(fo, d)
 X <- model.matrix(fo, d)
@@ -22,13 +26,14 @@ expect_identical(design_matrix(fo, d, output = "matrix"), X)
 expect_identical(dim(D), dim(X))
 expect_identical(colnames(D), colnames(X))
 ca <- list(f = "contr.sum")
-expect_identical(as.matrix(design_matrix(fo, d, contrasts.arg = ca)),
-                 model.matrix(fo, d, contrasts.arg = ca))
+expect_identical(as.matrix(design_matrix(fo, d, contrasts.arg = ca)), model.matrix(fo, d, contrasts.arg = ca))
 ## from a fitted model, and on new data
 expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
 nd <- d[1:7, ]
-expect_identical(as.matrix(design_matrix(fit, newdata = nd)),
-                 model.matrix(delete.response(terms(fit)), nd, xlev = fit$xlevels))
+expect_identical(
+    as.matrix(design_matrix(fit, newdata = nd)),
+    model.matrix(delete.response(terms(fit)), nd, xlev = fit$xlevels)
+)
 
 ## products with the design: those of the dense matrix, up to rounding
 b <- rnorm(ncol(X))
@@ -75,9 +80,11 @@ expect_false(design_finite(design_matrix(fo, d2)))
 gr <- design_groups(D, d["g"])
 expect_equal(design_statistic(D), colSums(X))
 expect_equal(design_statistic(D, "sum", by = gr), rowsum(X, d$g))
-expect_equal(design_statistic(D, "mean", by = d$g),
-             rowsum(X, d$g) / as.vector(table(d$g)), check.attributes = FALSE)
-expect_equal(design_statistic(D, "mean", by = gr, weights = w),
-             rowsum(w * X, d$g) / as.vector(rowsum(w, d$g)), check.attributes = FALSE)
+expect_equal(design_statistic(D, "mean", by = d$g), rowsum(X, d$g) / as.vector(table(d$g)), check.attributes = FALSE)
+expect_equal(
+    design_statistic(D, "mean", by = gr, weights = w),
+    rowsum(w * X, d$g) / as.vector(rowsum(w, d$g)),
+    check.attributes = FALSE
+)
 
 options(op)

@@ -1,9 +1,14 @@
 # Grouping identical rows never changes results.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 ## the search of a costly row kernel, cost the square of a row
-search_groups <- function(D) { J <- XtX:::as_jac(D); XtX:::xtx_dedup_groups(J, cost = XtX:::xtx_row_cost(J)^2) }
+search_groups <- function(D) {
+    J <- XtX:::as_jac(D)
+    XtX:::xtx_dedup_groups(J, cost = XtX:::xtx_row_cost(J)^2)
+}
 old <- options(xtx.dedup = "auto")
 
 with_mode <- function(mode, f) {
@@ -14,26 +19,32 @@ with_mode <- function(mode, f) {
 
 set.seed(31)
 base <- fuzz_data(40, special = TRUE, na = TRUE)
-d <- base[sample(nrow(base), 4000, replace = TRUE), ]  # many duplicates
-d$x1[1:3] <- c(0, -0, NaN)                              # distinct bits, same value
-p <- design_matrix(y ~ x1 * f1 + poly(z, 2) + ch + lg + o1, base[stats::complete.cases(base), ],
-             contrasts.arg = list(f1 = "contr.sum"))
+d <- base[sample(nrow(base), 4000, replace = TRUE), ] # many duplicates
+d$x1[1:3] <- c(0, -0, NaN) # distinct bits, same value
+p <- design_matrix(
+    y ~ x1 * f1 + poly(z, 2) + ch + lg + o1,
+    base[stats::complete.cases(base), ],
+    contrasts.arg = list(f1 = "contr.sum")
+)
 
-for (k in 1:2) { # fresh objects, then cached groups
+for (k in 1:2) {
+    # fresh objects, then cached groups
     D_on <- design_matrix(p, d)
     D_off <- design_matrix(p, d)
     P <- ncol(D_on)
-    b <- rnorm(P); B <- matrix(rnorm(2 * P), P); w <- rnorm(nrow(d))
+    b <- rnorm(P)
+    B <- matrix(rnorm(2 * P), P)
+    w <- rnorm(nrow(d))
     w[5] <- NA
     V <- crossprod(matrix(rnorm(P * P), P))
     g <- sample(c("a", "b", "c"), nrow(d), TRUE)
     for (rep in 1:2) {
-        expect_true(strict_identical(with_mode(TRUE, function() quadratic_diagonal(D_on, V)),
-                                     with_mode(FALSE, function() quadratic_diagonal(D_off, V))))
-        expect_true(strict_identical(with_mode(TRUE, function() D_on %*% b),
-                                     with_mode(FALSE, function() D_off %*% b)))
-        expect_true(strict_identical(with_mode(TRUE, function() D_on %*% B),
-                                     with_mode(FALSE, function() D_off %*% B)))
+        expect_true(strict_identical(
+            with_mode(TRUE, function() quadratic_diagonal(D_on, V)),
+            with_mode(FALSE, function() quadratic_diagonal(D_off, V))
+        ))
+        expect_true(strict_identical(with_mode(TRUE, function() D_on %*% b), with_mode(FALSE, function() D_off %*% b)))
+        expect_true(strict_identical(with_mode(TRUE, function() D_on %*% B), with_mode(FALSE, function() D_off %*% B)))
         a <- with_mode(TRUE, function() crossprod(D_on, w))
         e <- with_mode(FALSE, function() crossprod(D_off, w))
         expect_identical(is.na(a), is.na(e))
@@ -51,21 +62,29 @@ for (k in 1:2) { # fresh objects, then cached groups
 X0 <- design_matrix(p, d)
 X1 <- design_matrix(p, transform(d, x1 = x1 + 1))
 s0 <- stats::plogis(rnorm(40))[match(rownames(d), rownames(d))]
-s0 <- rep_len(stats::runif(13), nrow(d))  # breaks some duplicate patterns
+s0 <- rep_len(stats::runif(13), nrow(d)) # breaks some duplicate patterns
 J_on <- 0.5 * X1 - s0 * X0
 J_off <- 0.5 * X1 - s0 * X0
 V <- crossprod(matrix(rnorm(ncol(X0)^2), ncol(X0)))
-expect_true(strict_identical(with_mode(TRUE, function() quadratic_diagonal(J_on, V)),
-                             with_mode(FALSE, function() quadratic_diagonal(J_off, V))))
-expect_equal(with_mode(TRUE, function() crossprod(J_on, rep(1, nrow(d)))),
-             with_mode(FALSE, function() crossprod(J_off, rep(1, nrow(d)))), tolerance = 1e-10)
+expect_true(strict_identical(
+    with_mode(TRUE, function() quadratic_diagonal(J_on, V)),
+    with_mode(FALSE, function() quadratic_diagonal(J_off, V))
+))
+expect_equal(
+    with_mode(TRUE, function() crossprod(J_on, rep(1, nrow(d)))),
+    with_mode(FALSE, function() crossprod(J_off, rep(1, nrow(d)))),
+    tolerance = 1e-10
+)
 
 # auto mode: no groups when every row is distinct
 du <- data.frame(x = rnorm(5000), f = gl(5, 1000))
 Du <- design_matrix(~ x * f, du)
 q <- quadratic_diagonal(Du, diag(ncol(Du)))
 expect_null(Du$cache$groups) # no search
-expect_true(strict_identical(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(~ x * f, du), diag(ncol(Du))))))
+expect_true(strict_identical(
+    q,
+    with_mode(FALSE, function() quadratic_diagonal(design_matrix(~ x * f, du), diag(ncol(Du))))
+))
 
 options(old)
 
@@ -82,8 +101,12 @@ memo <- attr(Dd$setup, "xtx_shared")
 cnt <- memo[[paste0("distinct", match("poly(x, 3)", names(Dd$vars)))]]
 expect_false(cnt$exact)
 expect_true(cnt$count < nrow(du) / 2)
-expect_true(strict_identical(qd, with_mode(TRUE, function()
-    quadratic_diagonal(design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum")), diag(ncol(Dd))))))
+expect_true(strict_identical(
+    qd,
+    with_mode(TRUE, function() {
+        quadratic_diagonal(design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum")), diag(ncol(Dd)))
+    })
+))
 options(op)
 
 # The bound sees repeated rows of factors and of numeric columns with few
@@ -91,8 +114,12 @@ options(op)
 # for bit with the groups forced on or off.
 op <- options(xtx.dedup = "auto")
 set.seed(32)
-dl <- data.frame(f = factor(sample(5, 6000, TRUE)), g = factor(sample(4, 6000, TRUE)),
-                 h = factor(sample(3, 6000, TRUE)), x50 = sample(rnorm(50), 6000, TRUE))
+dl <- data.frame(
+    f = factor(sample(5, 6000, TRUE)),
+    g = factor(sample(4, 6000, TRUE)),
+    h = factor(sample(3, 6000, TRUE)),
+    x50 = sample(rnorm(50), 6000, TRUE)
+)
 ## (poly() can give equal inputs rows that differ in the last bits: the
 ## distinct rows of its matrix, not the 50 values of x50)
 u <- nrow(unique(unclass(poly(dl$x50, 2))))
@@ -157,10 +184,10 @@ set.seed(77)
 n <- 1000L
 vals <- function(k) sample(rnorm(k))[rep_len(seq_len(k), n)]
 dd <- data.frame(y = rnorm(n), x = rnorm(n), f = factor(sample(4, n, TRUE)), k = sample(5, n, TRUE) + 0.5)
-check_decision(dd, y ~ x + f)                        # all distinct: rows
-check_decision(dd, y ~ k * f)                        # few patterns
-check_decision(transform(dd, x = vals(500)), y ~ x)  # exactly n / 2 patterns
-check_decision(transform(dd, x = vals(501)), y ~ x)  # one more
+check_decision(dd, y ~ x + f) # all distinct: rows
+check_decision(dd, y ~ k * f) # few patterns
+check_decision(transform(dd, x = vals(500)), y ~ x) # exactly n / 2 patterns
+check_decision(transform(dd, x = vals(501)), y ~ x) # one more
 # a numeric column (the first) with few values, and many row patterns
 check_decision(transform(dd, x = vals(501)), y ~ k + x)
 check_decision(transform(dd, x = vals(450)), y ~ k + x)

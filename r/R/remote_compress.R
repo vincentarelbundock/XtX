@@ -26,8 +26,9 @@
 ## (xtx_sql_scan(), `limit`), and the ordinary scan follows.
 
 xtx_compress_mode <- function(mode = getOption("xtx.remote_compress", "auto")) {
-    if (!(isTRUE(mode) || isFALSE(mode) || identical(mode, "auto")))
+    if (!(isTRUE(mode) || isFALSE(mode) || identical(mode, "auto"))) {
         stop("Option `xtx.remote_compress` must be \"auto\", TRUE or FALSE.", call. = FALSE)
+    }
     mode
 }
 
@@ -48,13 +49,14 @@ xtx_compress_mode <- function(mode = getOption("xtx.remote_compress", "auto")) {
 ## a design and a set of keys; the operations differ only in `ratio`.
 xtx_compress_worth <- function(D, keys, n, group = character(), ratio) {
     ck <- paste(c(D$filter, keys, group), collapse = "\r")
-    if (is.null(D$cache$worth[[ck]])) D$cache$worth[[ck]] <- xtx_compress_estimate(D, keys, n, group)
+    if (is.null(D$cache$worth[[ck]])) {
+        D$cache$worth[[ck]] <- xtx_compress_estimate(D, keys, n, group)
+    }
     xtx_compress_ok(D$cache$worth[[ck]], ratio)
 }
 
 xtx_compress_ok <- function(e, ratio) {
-    .Call(C_xtx_compress_ok, e[["est"]], e[["rows"]], ratio,
-          getOption("xtx.remote_compress_max", the$compress_max))
+    .Call(C_xtx_compress_ok, e[["est"]], e[["rows"]], ratio, getOption("xtx.remote_compress_max", the$compress_max))
 }
 
 ## c(est, rows): the estimated number of patterns (Inf for continuous keys,
@@ -67,7 +69,10 @@ xtx_compress_estimate <- function(D, keys, n, group = character()) {
         dd <- vapply(seq_along(dbl), function(j) as.numeric(res[[paste0("d", j)]]), 0)
         if (m > 0 && any(dd > the$sample_ratio * m)) return(c(est = Inf, rows = n))
     }
-    res <- xtx_query(D, xtx_sql_text(D, "est_patterns", D$src$select, D$filter, as.character(keys), as.character(group)))
+    res <- xtx_query(
+        D,
+        xtx_sql_text(D, "est_patterns", D$src$select, D$filter, as.character(keys), as.character(group))
+    )
     c(est = as.numeric(res$est), rows = as.numeric(res$n))
 }
 
@@ -78,7 +83,9 @@ xtx_compress_keys <- function(D) {
     ## offset() terms are not in the design (the fit subtracts them from
     ## the response)
     off <- attr(tt, "offset")
-    if (length(off)) pv <- pv[-off]
+    if (length(off)) {
+        pv <- pv[-off]
+    }
     unique(unlist(lapply(D$vars[pv], function(v) v$inputs)))
 }
 
@@ -113,11 +120,20 @@ xtx_compress_keys <- function(D) {
 ##    These ratios are PROVISIONAL, from a noisy machine: confirm them on a
 ##    quiet one with bench/compression/run.R.
 xtx_compress_rule <- function(op, n = NULL) {
-    rule <- .Call(C_xtx_compress_plan, op, n %||% Inf, getOption("xtx.remote_compress_ratio") %||% Inf,
-                  getOption("xtx.remote_compress_max", the$compress_max))
-    if (is.null(rule)) return(NULL)
+    rule <- .Call(
+        C_xtx_compress_plan,
+        op,
+        n %||% Inf,
+        getOption("xtx.remote_compress_ratio") %||% Inf,
+        getOption("xtx.remote_compress_max", the$compress_max)
+    )
+    if (is.null(rule)) {
+        return(NULL)
+    }
     names(rule) <- c("numeric", "ratio", "cap")
-    if (is.null(n)) rule$cap <- NULL
+    if (is.null(n)) {
+        rule$cap <- NULL
+    }
     rule
 }
 
@@ -133,18 +149,35 @@ xtx_compress_numeric <- function(D) {
 ## they are not compressed. `group`: SQL expressions that also split the
 ## cells (the groups of colSums(), the keys of xtx_p_patterns()). `op`: the
 ## operation, for the rule of "auto" (xtx_compress_rule()).
-xtx_compress_cap <- function(D, mode = xtx_compress_mode(), group = character(),
-                            op = c("lm", "wlm", "glm", "products", "colsums")) {
+xtx_compress_cap <- function(
+    D,
+    mode = xtx_compress_mode(),
+    group = character(),
+    op = c("lm", "wlm", "glm", "products", "colsums")
+) {
     op <- match.arg(op)
-    if (isFALSE(mode) || !identical(D$na, "omit")) return(NULL)
+    if (isFALSE(mode) || !identical(D$na, "omit")) {
+        return(NULL)
+    }
     n <- D$cache$n %||% D$n
-    if (n < 2) return(NULL)
-    if (isTRUE(mode)) return(n)
+    if (n < 2) {
+        return(NULL)
+    }
+    if (isTRUE(mode)) {
+        return(n)
+    }
     rule <- xtx_compress_rule(op, n)
-    if (is.null(rule) || xtx_compress_numeric(D) < rule$numeric) return(NULL)
+    if (is.null(rule) || xtx_compress_numeric(D) < rule$numeric) {
+        return(NULL)
+    }
     cols <- xtx_compress_keys(D)
-    if (length(c(cols, group)) && !xtx_compress_bounded(D, n, group, rule$ratio) &&
-        !xtx_compress_worth(D, cols, n, group, rule$ratio)) return(NULL)
+    if (
+        length(c(cols, group)) &&
+            !xtx_compress_bounded(D, n, group, rule$ratio) &&
+            !xtx_compress_worth(D, cols, n, group, rule$ratio)
+    ) {
+        return(NULL)
+    }
     rule$cap
 }
 
@@ -156,9 +189,13 @@ xtx_compress_cap <- function(D, mode = xtx_compress_mode(), group = character(),
 ## estimate. The estimate (xtx_compress_estimate()) is a full scan, about
 ## a quarter of the time of a compressed lm on 1e8 rows of Parquet.
 xtx_compress_bounded <- function(D, n, group, ratio) {
-    if (length(group)) return(FALSE)
+    if (length(group)) {
+        return(FALSE)
+    }
     ck <- xtx_sql_cells(D, cap = n)
-    if (length(ck$by)) return(FALSE)
+    if (length(ck$by)) {
+        return(FALSE)
+    }
     cells <- prod(vapply(D$vars[ck$S], function(v) max(1, length(v$levels)), 0))
     xtx_compress_ok(c(est = cells, rows = n), ratio)
 }
@@ -167,10 +204,14 @@ xtx_compress_bounded <- function(D, n, group, ratio) {
 ## sum is within their combined levels), and `by`, the numeric columns of
 ## the base query (xtx_sql_base()). Nothing without `cap` (not compressed).
 xtx_sql_cells <- function(D, cap) {
-    if (is.null(cap)) return(list(S = integer(), by = character()))
+    if (is.null(cap)) {
+        return(list(S = integer(), by = character()))
+    }
     st <- Filter(function(t) length(t$cols) > 0L, D$sql_terms)
-    list(S = sort(unique(as.integer(unlist(lapply(st, function(t) t$S))))),
-         by = unique(unlist(lapply(st, function(t) t$M))))
+    list(
+        S = sort(unique(as.integer(unlist(lapply(st, function(t) t$S))))),
+        by = unique(unlist(lapply(st, function(t) t$M)))
+    )
 }
 
 ## The design of the cells (the rows of `res`, a result of the scan), or
@@ -178,11 +219,19 @@ xtx_sql_cells <- function(D, cap) {
 ## many as the rows, and returned none of them (xtx_sql_scan(), `limit`).
 xtx_sql_cell_design <- function(D, res, cap) {
     G <- nrow(res)
-    if (G == 0L || G > xtx_sql_limit(D, cap)) return(NULL)
+    if (G == 0L || G > xtx_sql_limit(D, cap)) {
+        return(NULL)
+    }
     ## (each part's contrasts; the numeric columns multiplied in the locale's order, as ever)
-    parts <- lapply(Filter(function(t) length(t$cols) > 0L, D$sql_terms), function(Tt)
-        list(as.integer(Tt$cols), as.integer(Tt$S), as.numeric(Tt$strides), sort(Tt$M),
-             if (is.double(Tt$C)) Tt$C else matrix(as.double(Tt$C), nrow(Tt$C))))
+    parts <- lapply(Filter(function(t) length(t$cols) > 0L, D$sql_terms), function(Tt) {
+        list(
+            as.integer(Tt$cols),
+            as.integer(Tt$S),
+            as.numeric(Tt$strides),
+            sort(Tt$M),
+            if (is.double(Tt$C)) Tt$C else matrix(as.double(Tt$C), nrow(Tt$C))
+        )
+    })
     X <- .Call(C_xtx_remote_cell_design, res, parts, D$p)
     dimnames(X) <- list(NULL, D$colnames)
     attr(X, "assign") <- D$assign
@@ -197,18 +246,32 @@ xtx_sql_cell_design <- function(D, res, cap) {
 ## does not pay. `fit`: "lm" or "glm", for the rule of "auto" (a weighted
 ## "lm" is "wlm").
 xtx_sql_patterns <- function(D, z, w = NULL, keys = NULL, mode = xtx_compress_mode(), fit = "lm") {
-    op <- if (identical(fit, "glm")) "glm" else if (is.null(w)) "lm" else "wlm"
+    op <- if (identical(fit, "glm")) {
+        "glm"
+    } else if (is.null(w)) {
+        "lm"
+    } else {
+        "wlm"
+    }
     cap <- xtx_compress_cap(D, mode, keys, op = op)
-    if (is.null(cap)) return(NULL)
+    if (is.null(cap)) {
+        return(NULL)
+    }
     ck <- xtx_sql_cells(D, cap)
     gn <- if (length(keys)) paste0("__xtx_g", seq_along(keys)) else character()
     p <- xtx_sql_patterns_plan(D, z, w, keys, cap)
     sc <- xtx_sql_run(D, p)
-    id <- list(n = xtx_sql_item_of(p, "PAT_N"), sw = xtx_sql_item_of(p, "PAT_SW"), sy = xtx_sql_item_of(p, "PAT_SY"),
-               within = if (is.null(w)) xtx_sql_item_of(p, "PAT_WITHIN"))
+    id <- list(
+        n = xtx_sql_item_of(p, "PAT_N"),
+        sw = xtx_sql_item_of(p, "PAT_SW"),
+        sy = xtx_sql_item_of(p, "PAT_SY"),
+        within = if (is.null(w)) xtx_sql_item_of(p, "PAT_WITHIN")
+    )
     res <- sc$get(id$n)$res
     X <- xtx_sql_cell_design(D, res, cap)
-    if (is.null(X)) return(NULL)
+    if (is.null(X)) {
+        return(NULL)
+    }
     kc <- c(if (length(ck$S)) paste0("__xtx_c", ck$S), ck$by, gn)
     within <- if (is.null(w)) {
         sc$get(id$within)$m
@@ -220,14 +283,28 @@ xtx_sql_patterns <- function(D, z, w = NULL, keys = NULL, mode = xtx_compress_mo
         v[is.na(v)] <- 0
         v
     }
-    list(x = X, n = sc$get(id$n)$m, sw = sc$get(id$sw)$m, sy = sc$get(id$sy)$m, within = within,
-         keys = if (length(gn)) as.matrix(res[gn]))
+    list(
+        x = X,
+        n = sc$get(id$n)$m,
+        sw = sc$get(id$sw)$m,
+        sy = sc$get(id$sy)$m,
+        within = within,
+        keys = if (length(gn)) as.matrix(res[gn])
+    )
 }
 
 ## For each row of `a`, the matching row of `b` (same values, NA matching NA).
 xtx_match_rows <- function(a, b) {
-    key <- function(d) do.call(paste, c(lapply(d, function(x) {
-        if (is.double(x)) sprintf("%a", x) else as.character(x)
-    }), sep = "\r"))
+    key <- function(d) {
+        do.call(
+            paste,
+            c(
+                lapply(d, function(x) {
+                    if (is.double(x)) sprintf("%a", x) else as.character(x)
+                }),
+                sep = "\r"
+            )
+        )
+    }
     match(key(a), key(b))
 }

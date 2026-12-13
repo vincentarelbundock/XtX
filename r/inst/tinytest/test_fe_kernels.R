@@ -1,6 +1,8 @@
 # The C kernels of the fixed-effect fits (src/fe.c) against the R code
 # they replace.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 ns <- asNamespace("XtX")
@@ -12,7 +14,9 @@ code_ref <- function(v) {
         used <- tabulate(as.integer(v), nlevels(v)) > 0L
         return(list(codes = cumsum(used)[as.integer(v)], G = sum(used), levels = levels(v)[used]))
     }
-    if (is.logical(v)) v <- as.integer(v)
+    if (is.logical(v)) {
+        v <- as.integer(v)
+    }
     u <- sort(unique(v), method = "radix")
     list(codes = match(v, u), G = length(u), levels = u)
 }
@@ -34,7 +38,8 @@ cases <- list(
     int_gaps = sample(c(1:20, 31:40), n, TRUE),
     dbl_dense1 = as.double(c(1:60, sample(1:60, n - 60, TRUE))),
     const = rep(7, n),
-    many = sample(1e5, n, TRUE) + 0.5)
+    many = sample(1e5, n, TRUE) + 0.5
+)
 for (nm in names(cases)) {
     v <- cases[[nm]]
     a <- ns$xtx_fe_code(v)
@@ -79,8 +84,14 @@ old_threads <- design_threads()
 old_chunk <- XtX:::xtx_min_chunk_rows(64)
 set.seed(7)
 n <- 6500
-fd <- data.frame(id = rep(1:650, each = 10), t = rep(1:10, 650), firm = sample(300, n, TRUE),
-                 x1 = rnorm(n), x2 = rnorm(n), w = runif(n) + 0.1)
+fd <- data.frame(
+    id = rep(1:650, each = 10),
+    t = rep(1:10, 650),
+    firm = sample(300, n, TRUE),
+    x1 = rnorm(n),
+    x2 = rnorm(n),
+    w = runif(n) + 0.1
+)
 fd$y <- fd$x1 - fd$x2 + rnorm(300)[fd$firm] + rnorm(650)[fd$id] + rnorm(n)
 fd$cnt <- rpois(n, exp(0.3 * fd$x1))
 cds <- lapply(fd[c("id", "firm", "t")], function(v) ns$xtx_c_codes(v, max(v)))
@@ -89,24 +100,36 @@ perm <- sample(n)
 # crosstabs: the sums of w by pair of levels, in row order, as the sparse
 # matrix of the pairs; the same entries on any number of threads
 ct_ref <- function(a, b, w) {
-    M <- Matrix::sparseMatrix(i = b, j = a, x = if (is.null(w)) rep(1, length(a)) else w,
-                              dims = c(max(b), max(a)), repr = "C")
+    M <- Matrix::sparseMatrix(
+        i = b,
+        j = a,
+        x = w %||% rep(1, length(a)),
+        dims = c(max(b), max(a)),
+        repr = "C"
+    )
     list(p = M@p, i = M@i)
 }
-for (wt in list(NULL, fd$w)) for (pm in list(seq_len(n), perm)) {
-    a <- cds$firm$codes[pm]
-    bs <- list(cds$id$codes[pm], cds$t$codes[pm])
-    ww <- if (!is.null(wt)) wt[pm]
-    c1 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(650L, 10L), 1L)
-    c4 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(650L, 10L), 4L)
-    expect_true(strict_identical(c1, c4))
-    for (k in 1:2) {
-        r <- ct_ref(a, bs[[k]], ww)
-        expect_identical(c1[[k]][[1L]], r$p)
-        expect_identical(c1[[k]][[2L]], r$i)
-        M <- Matrix::sparseMatrix(i = bs[[k]], j = a, x = if (is.null(ww)) rep(1, n) else ww, repr = "C",
-                                  dims = c(max(bs[[k]]), 300L))
-        expect_equal(c1[[k]][[3L]], M@x, tolerance = 1e-13)
+for (wt in list(NULL, fd$w)) {
+    for (pm in list(seq_len(n), perm)) {
+        a <- cds$firm$codes[pm]
+        bs <- list(cds$id$codes[pm], cds$t$codes[pm])
+        ww <- if (!is.null(wt)) wt[pm]
+        c1 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(650L, 10L), 1L)
+        c4 <- .Call(ns$C_xtx_fe_crosstabs, a, bs, ww, 300L, c(650L, 10L), 4L)
+        expect_true(strict_identical(c1, c4))
+        for (k in 1:2) {
+            r <- ct_ref(a, bs[[k]], ww)
+            expect_identical(c1[[k]][[1L]], r$p)
+            expect_identical(c1[[k]][[2L]], r$i)
+            M <- Matrix::sparseMatrix(
+                i = bs[[k]],
+                j = a,
+                x = ww %||% rep(1, n),
+                repr = "C",
+                dims = c(max(bs[[k]]), 300L)
+            )
+            expect_equal(c1[[k]][[3L]], M@x, tolerance = 1e-13)
+        }
     }
 }
 # the dense crosstabs of the grouped-sums pass: the entries of the sparse

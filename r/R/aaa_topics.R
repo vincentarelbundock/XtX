@@ -617,4 +617,3 @@
 #' @aliases qr.coef qr.fitted qr.resid qr.qty qr.qy qr.Q
 #' @name design_methods
 NULL
-

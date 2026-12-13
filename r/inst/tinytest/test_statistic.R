@@ -2,7 +2,9 @@
 ## memory and on DuckDB. Ungrouped (a vector, one value per column) and
 ## grouped (a G x k matrix, or a list of them), with weights, against plain R
 ## on the dense matrix: colSums(), colMeans() and rowsum().
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -11,10 +13,15 @@ same <- function(a, b, info = NULL) expect_equal(a, b, check.attributes = FALSE,
 
 set.seed(101)
 n <- 300
-d <- data.frame(id = seq_len(n), y = rnorm(n), x = rnorm(n), w = runif(n, 0.5, 2),
-                f = factor(sample(c("p", "q", "r"), n, TRUE)),
-                a = sample(c(2L, 5L, 3L, 1L, 4L), n, TRUE),
-                b = sample(1:3, n, TRUE))
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    w = runif(n, 0.5, 2),
+    f = factor(sample(c("p", "q", "r"), n, TRUE)),
+    a = sample(c(2L, 5L, 3L, 1L, 4L), n, TRUE),
+    b = sample(1:3, n, TRUE)
+)
 fo <- y ~ x + f
 D <- design_matrix(fo, d)
 X <- as.matrix(D)
@@ -34,8 +41,11 @@ for (p in 1:9) {
         info <- paste(p, "variables, intercept:", icpt)
         expect_identical(unname(design_statistic(Dk, "sum", by = d$a)), unname(rowsum(Xk, d$a)), info = info)
         expect_identical(unname(design_statistic(w * Dk, "sum", by = d$a)), unname(rowsum(w * Xk, d$a)), info = info)
-        expect_identical(unname(design_statistic(Dk, "mean", by = d$a)),
-                         unname(rowsum(Xk, d$a) / as.double(table(d$a))), info = info)
+        expect_identical(
+            unname(design_statistic(Dk, "mean", by = d$a)),
+            unname(rowsum(Xk, d$a) / as.double(table(d$a))),
+            info = info
+        )
     }
 }
 options(old_threads)
@@ -68,8 +78,10 @@ same(design_statistic(D, "mean", weights = w), colSums(w * X) / sum(w))
 expect_identical(names(design_statistic(D, "mean", weights = w)), colnames(D))
 ## the weights are not the scale of the design
 same(design_statistic(w * D, "mean"), colSums(w * X) / n)
-expect_false(isTRUE(all.equal(unname(design_statistic(w * D, "mean")),
-                              unname(design_statistic(D, "mean", weights = w)))))
+expect_false(isTRUE(all.equal(
+    unname(design_statistic(w * D, "mean")),
+    unname(design_statistic(D, "mean", weights = w))
+)))
 
 ## ---- 3. ungrouped, columns in memory ----
 v <- design_statistic(d$y, "sum")
@@ -219,10 +231,15 @@ expect_true(all(is.nan(design_statistic(D, "mean", by = gl)["9", ])))
 
 ## ---- 9. the shape depends on `by` only ----
 shape <- function(r) {
-    if (is.list(r)) paste("list of", paste(vapply(r, function(m) if (is.matrix(m)) "matrix" else "other", ""), collapse = ","))
-    else if (is.matrix(r)) "matrix"
-    else if (is.null(dim(r))) "vector"
-    else "other"
+    if (is.list(r)) {
+        paste("list of", paste(vapply(r, function(m) if (is.matrix(m)) "matrix" else "other", ""), collapse = ","))
+    } else if (is.matrix(r)) {
+        "matrix"
+    } else if (is.null(dim(r))) {
+        "vector"
+    } else {
+        "other"
+    }
 }
 for (by in list(NULL, g, list(g, g2), d$f)) {
     for (ww in list(NULL, w)) {
@@ -267,8 +284,9 @@ expect_false(any(c("group_sums", "group_means", "col_sums", "design_group_sums")
 expect_true("design_statistic" %in% getNamespaceExports("XtX"))
 
 ## ---- 11. on DuckDB: the same results, up to rounding ----
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 
 con <- test_con()
 DBI::dbWriteTable(con, "d", d)

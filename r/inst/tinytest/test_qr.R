@@ -1,4 +1,6 @@
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -6,8 +8,10 @@ library(XtX)
 # dense matrix, up to rounding: same rank and pivot, coefficients (NA for
 # aliased columns), fitted values, residuals, and R, Q and t(Q) y up to sign.
 close_to <- function(a, b, tol = 1e-8) {
-    a <- unname(as.matrix(a)); b <- unname(as.matrix(b))
-    identical(dim(a), dim(b)) && identical(is.na(a), is.na(b)) &&
+    a <- unname(as.matrix(a))
+    b <- unname(as.matrix(b))
+    identical(dim(a), dim(b)) &&
+        identical(is.na(a), is.na(b)) &&
         isTRUE(all(abs(a[!is.na(a)] - b[!is.na(b)]) <= tol * pmax(1, abs(b[!is.na(b)]))))
 }
 
@@ -37,8 +41,15 @@ check_qr <- function(D, y, info) {
 
 set.seed(11)
 d <- fuzz_data(300, special = FALSE)
-forms <- list(y ~ x1 * f1 + f2, y ~ poly(z, 3) * ch + m:lg, y ~ splines::ns(z, 3):f2 + i1,
-              y ~ 1, y ~ f1 * f2 * o1, y ~ x1 + x2 + I(x1 + x2) + f1, y ~ 0 + f1 + f2)
+forms <- list(
+    y ~ x1 * f1 + f2,
+    y ~ poly(z, 3) * ch + m:lg,
+    y ~ splines::ns(z, 3):f2 + i1,
+    y ~ 1,
+    y ~ f1 * f2 * o1,
+    y ~ x1 + x2 + I(x1 + x2) + f1,
+    y ~ 0 + f1 + f2
+)
 for (fo in forms) {
     D <- suppressWarnings(design_matrix(fo, d, contrasts.arg = list(f2 = "contr.sum", o1 = "contr.helmert")))
     check_qr(D, d$y + d$x1, deparse(fo))
@@ -48,9 +59,10 @@ for (fo in forms) {
 for (r in 1:40) {
     d <- fuzz_data(sample(c(5, 30, 200), 1), special = FALSE)
     fo <- fuzz_formula()
-    D <- tryCatch(suppressWarnings(design_matrix(fo, d, contrasts.arg = fuzz_contrasts(d))),
-                  error = function(e) NULL)
-    if (is.null(D) || ncol(D) == 0L || !all(is.finite(as.matrix(D)))) next
+    D <- tryCatch(suppressWarnings(design_matrix(fo, d, contrasts.arg = fuzz_contrasts(d))), error = function(e) NULL)
+    if (is.null(D) || ncol(D) == 0L || !all(is.finite(as.matrix(D)))) {
+        next
+    }
     check_qr(D, d$x1 * 2 + rnorm(nrow(d)), paste(r, deparse(fo)))
 }
 
@@ -104,23 +116,25 @@ expect_error(qr.Q(q, complete = TRUE), "complete")
 expect_error(qr.qy(q, rnorm(6)), "2 rows")
 expect_error(solve(q), "only square")
 expect_error(qr(D, LAPACK = TRUE), "LAPACK")
-dd <- data.frame(y = rnorm(6), x = rnorm(6)); dd$h <- 2 * dd$x
+dd <- data.frame(y = rnorm(6), x = rnorm(6))
+dd$h <- 2 * dd$x
 expect_error(solve(qr(design_matrix(y ~ x + h, dd)), dd$y), "singular")
 
 # Roborev 1271 regressions ----------------------------------------------
 
 same_qr <- function(D, y, tol = 1e-07) {
     X <- as.matrix(D)
-    q <- qr(D, tol = tol); q0 <- qr(X, tol = tol)
-    identical(q$rank, q0$rank) && identical(q$pivot, q0$pivot) &&
-        isTRUE(all.equal(qr.coef(q, y), qr.coef(q0, y)))
+    q <- qr(D, tol = tol)
+    q0 <- qr(X, tol = tol)
+    identical(q$rank, q0$rank) && identical(q$pivot, q0$pivot) && isTRUE(all.equal(qr.coef(q, y), qr.coef(q0, y)))
 }
 
 # 1. After a suspect column is accepted, later suspects are judged again:
 #    with orthonormal a and z, a + 2e-5 z is a combination of a and a + 1e-5 z
 set.seed(1)
 Z <- qr.Q(qr(matrix(rnorm(300), 100)))
-a <- Z[, 1]; z <- Z[, 2]
+a <- Z[, 1]
+z <- Z[, 2]
 d1 <- data.frame(y = rnorm(100), x1 = a, x2 = a + 1e-5 * z, x3 = a + 2e-5 * z)
 D1 <- design_matrix(y ~ 0 + x1 + x2 + x3, d1)
 expect_equal(qr(D1)$rank, 2L)
@@ -186,10 +200,10 @@ fb <- lm(y ~ x * f + z, db)
 expect_true(is.qr(qb))
 expect_inherits(qb, "xtx_qr")
 expect_identical(base::qr.R(qb), qb$R)
-expect_true(is.null(qb$qr$src$compact))                         # qr.R() formed nothing
+expect_true(is.null(qb$qr$src$compact)) # qr.R() formed nothing
 expect_equal(chol2inv(base::qr.R(qb)), solve(crossprod(Xb)), check.attributes = FALSE)
 expect_equal(base::qr.coef(qb, db$y), coef(fb))
-expect_false(is.null(qb$qr$src$compact))                        # formed, and kept
+expect_false(is.null(qb$qr$src$compact)) # formed, and kept
 expect_equal(base::qr.fitted(qb, db$y), fitted(fb), check.attributes = FALSE)
 expect_equal(base::qr.resid(qb, db$y), residuals(fb), check.attributes = FALSE)
 expect_equal(qr.solve(qb, db$y), coef(fb))
@@ -213,10 +227,12 @@ qa0 <- qr(as.matrix(Da))
 expect_equal(qa$rank, qa0$rank)
 expect_equal(base::qr.coef(qa, da$y), qr.coef(qa0, da$y))
 expect_equal(base::qr.fitted(qa, da$y), qr.fitted(qa0, da$y), check.attributes = FALSE)
-expect_equal(base::qr.R(qa, complete = TRUE)[(qa$rank + 1):ncol(Da), qa$rank + 1, drop = FALSE] * 0,
-             base::qr.R(qa, complete = TRUE)[(qa$rank + 1):ncol(Da), qa$rank + 1, drop = FALSE])
+expect_equal(
+    base::qr.R(qa, complete = TRUE)[(qa$rank + 1):ncol(Da), qa$rank + 1, drop = FALSE] * 0,
+    base::qr.R(qa, complete = TRUE)[(qa$rank + 1):ncol(Da), qa$rank + 1, drop = FALSE]
+)
 # a saturated design (n == p), which LINPACK would read past a p x p matrix
-Ds <- design_matrix(~ f, data.frame(f = gl(4, 1)))
+Ds <- design_matrix(~f, data.frame(f = gl(4, 1)))
 ys <- c(1, 4, 2, 8)
 expect_equal(base::qr.coef(qr(Ds), ys), solve(as.matrix(Ds), ys))
 qs <- qr(Ds)
@@ -256,13 +272,14 @@ for (x in c(1e100, 1e-100)) {
     expect_equal(as.numeric(qr.coef(q, Y)) / c(y / x, 1 / x, 1), c(1, 1, 0))
     expect_equal(qr.fitted(q, Y)[, 1] / y, rep(1, 4))
     expect_equal(as.numeric(qr.qty(q, Y)) / c(y, 1, 1), c(2, 2, 0))
-    expect_equal(qr.qy(q, Y[1, , drop = FALSE])[, 1] / y, rep(.5, 4))
+    expect_equal(qr.qy(q, Y[1, , drop = FALSE])[, 1] / y, rep(0.5, 4))
     expect_true(max(abs(qr.resid(q, Y[, 1]) / y)) < 1e-12)
 }
 y <- c(1e220, 1e-230, 0, 7)
 q <- qr(design_matrix(~ 0 + f, data.frame(f = factor(1:4))))
-for (op in list(qr.coef, qr.fitted, qr.qty, qr.qy))
+for (op in list(qr.coef, qr.fitted, qr.qty, qr.qy)) {
     expect_identical(as.numeric(op(q, y)), y)
+}
 ## The dense fallback solves with X directly, so keep the original scale.
 q <- qr(design_matrix(~ 0 + x, data.frame(x = rep(1e-250, 4))))
 expect_equal(as.numeric(qr.coef(q, rep(1e-125, 4))) / 1e125, 1)

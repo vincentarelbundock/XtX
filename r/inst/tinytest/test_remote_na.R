@@ -3,9 +3,12 @@
 ## gives, in DuckDB, exactly what it gives in memory (NA where R gives NA,
 ## NaN where R gives NaN). In DuckDB NaN = NaN and NaN > 0 are true, NULL is
 ## NA, and is.na() on a remote column used to be per list element.
-if (!at_home()) exit_file("at home only: not run on CRAN")
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 source("helpers.R")
 library(XtX)
 
@@ -19,19 +22,29 @@ xtx_c_is_finite <- XtX:::xtx_c_is_finite
 xtx_c_key <- XtX:::xtx_c_key
 ## a complete key, from is.na() of its variables (as xtx.fit computes it)
 key_complete <- function(key) {
-    if (!inherits(key, "xtx_column")) return(stats::complete.cases(key))
+    if (!inherits(key, "xtx_column")) {
+        return(stats::complete.cases(key))
+    }
     na <- is.na(key)
     ok <- !na[, 1L]
-    for (j in seq_len(ncol(na))[-1L]) ok <- ok & !na[, j]
+    for (j in seq_len(ncol(na))[-1L]) {
+        ok <- ok & !na[, j]
+    }
     ok
 }
 xtx_colsum <- XtX:::xtx_colsum
 
 vals <- c(NA, NaN, Inf, -Inf, 0, 1, -2.5)
 g <- expand.grid(a = vals, b = vals)
-d <- data.frame(id = seq_len(nrow(g)), y = 1, a = g$a, b = g$b,
-                f = ifelse(is.na(g$a) & !is.nan(g$a), NA, c("u", "v")[1 + (seq_len(nrow(g)) %% 2)]),
-                i = ifelse(is.nan(g$b), NA, seq_len(nrow(g))), stringsAsFactors = FALSE)
+d <- data.frame(
+    id = seq_len(nrow(g)),
+    y = 1,
+    a = g$a,
+    b = g$b,
+    f = ifelse(is.na(g$a) & !is.nan(g$a), NA, c("u", "v")[1 + (seq_len(nrow(g)) %% 2)]),
+    i = ifelse(is.nan(g$b), NA, seq_len(nrow(g))),
+    stringsAsFactors = FALSE
+)
 con <- test_con()
 DBI::dbWriteTable(con, "d", d)
 R <- design_matrix(y ~ id, con, table = "d")
@@ -158,7 +171,9 @@ check(a^Inf, d$a^Inf, "^Inf")
 check(a^-Inf, d$a^-Inf, "^-Inf")
 checkm(a^NA, d$a^NA, is.nan(d$a), "^NA")
 checkm(a^NaN, d$a^NaN, is.na(d$a) & !is.nan(d$a), "^NaN")
-for (k in list(1, 0, -1, -2.5, 2, Inf, -Inf)) check(k^b, k^d$b, paste(format(k), "^"))
+for (k in list(1, 0, -1, -2.5, 2, Inf, -Inf)) {
+    check(k^b, k^d$b, paste(format(k), "^"))
+}
 checkm(NA^b, NA^d$b, is.nan(d$b), "NA ^")
 checkm(NaN^b, NaN^d$b, is.na(d$b) & !is.nan(d$b), "NaN ^")
 

@@ -49,33 +49,52 @@ augmented_gram <- function(x, z, weights = NULL, centered = TRUE) {
     n <- xtx_nrows(x)
     if (inherits(x, "xtx_remote")) {
         ## names of columns, or DBI::SQL() expressions, as crossprod() takes them (xtx#1ct6)
-        if (is.character(z)) checkmate::assert_string(z, .var.name = "z")
-        if (is.character(weights)) checkmate::assert_string(weights, .var.name = "weights")
-        if (is.character(z) || inherits(z, "SQL")) z <- design_column(x, z)
+        if (is.character(z)) {
+            checkmate::assert_string(z, .var.name = "z")
+        }
+        if (is.character(weights)) {
+            checkmate::assert_string(weights, .var.name = "weights")
+        }
+        if (is.character(z) || inherits(z, "SQL")) {
+            z <- design_column(x, z)
+        }
         if (is.character(weights) || inherits(weights, "SQL")) weights <- design_column(x, weights)
     } else if (is.character(z) || is.character(weights)) {
         stop("In memory, `z` and `weights` are numeric vectors (column names are for remote designs).", call. = FALSE)
     }
-    if (inherits(x, "xtx_remote") && is.null(x$scale) && xtx_is_column(z) &&
-        (is.null(weights) || xtx_is_column(weights))) {
+    if (
+        inherits(x, "xtx_remote") &&
+            is.null(x$scale) &&
+            xtx_is_column(z) &&
+            (is.null(weights) || xtx_is_column(weights))
+    ) {
         x <- xtx_design_with(x, list(z, weights))
         y <- xtx_remote_cols(x, z, "response")
         weight <- if (!is.null(weights)) xtx_remote_cols(y$D, weights, "weights")$sql
         mo <- xtx_sql_moments(y$D, y$sql, weight, sum_y = centered)
-        if (!centered) return(mo)
+        if (!centered) {
+            return(mo)
+        }
         zbar <- mo$sumy / mo$sumw
         ## (a missing mean, as a zero total weight or a missing response
         ## makes it, is the sum of squares; an infinite one, as an infinite
         ## response or an overflowed sum makes it, goes through the
         ## deviations, Inf or NaN as in memory)
-        if (is.na(zbar)) mo$tss <- zbar
-        else mo$tss <- xtx_colsum(if (is.null(weights)) (z - zbar)^2 else xtx_weighted_sq(weights, z, zbar))
+        if (is.na(zbar)) {
+            mo$tss <- zbar
+        } else {
+            mo$tss <- xtx_colsum(if (is.null(weights)) (z - zbar)^2 else xtx_weighted_sq(weights, z, zbar))
+        }
         return(mo)
     }
     ## integer (logical) z and weights as doubles: their products could overflow,
     ## and plain doubles take the fused kernel (classed vectors dispatch)
-    if ((is.integer(z) || is.logical(z)) && !is.object(z)) storage.mode(z) <- "double"
-    if ((is.integer(weights) || is.logical(weights)) && !is.object(weights)) storage.mode(weights) <- "double"
+    if ((is.integer(z) || is.logical(z)) && !is.object(z)) {
+        storage.mode(z) <- "double"
+    }
+    if ((is.integer(weights) || is.logical(weights)) && !is.object(weights)) {
+        storage.mode(weights) <- "double"
+    }
     sm <- xtx_c_moments(z, weights, n)
     g <- xtx_gram_xty(x, z, weights)
     list(xtx = g$xtx, xty = g$xty, yty = sm[1L], tss = sm[4L])
@@ -92,13 +111,23 @@ xtx_weighted_sq <- function(w, z, zbar) {
         b <- sprintf("CAST(%s AS DOUBLE)", xtx_column_operand(w))
         m <- xtx_sql_double(zbar)
         d <- sprintf("(%s - %s)", a, m)
-        return(xtx_column(xtx_column_frame(w, z), sprintf(paste(
-            "CASE WHEN %2$s = 0 AND isfinite(%1$s) AND isfinite(%3$s) THEN CAST(0 AS DOUBLE)",
-            "WHEN isfinite(%1$s) AND isfinite(%3$s) AND isinf(%4$s)",
-            "THEN ((%2$s * (%1$s * 0.5e0 - %3$s * 0.5e0)) * (%1$s * 0.5e0 - %3$s * 0.5e0)) * 4e0",
-            "WHEN isfinite(%4$s) AND %4$s <> 0 AND (isinf(%4$s * %4$s) OR %4$s * %4$s < %5$s)",
-            "THEN (%2$s * %4$s) * %4$s ELSE %2$s * (%4$s * %4$s) END"),
-            a, b, m, d, xtx_sql_double(.Machine$double.xmin))))
+        return(xtx_column(
+            xtx_column_frame(w, z),
+            sprintf(
+                paste(
+                    "CASE WHEN %2$s = 0 AND isfinite(%1$s) AND isfinite(%3$s) THEN CAST(0 AS DOUBLE)",
+                    "WHEN isfinite(%1$s) AND isfinite(%3$s) AND isinf(%4$s)",
+                    "THEN ((%2$s * (%1$s * 0.5e0 - %3$s * 0.5e0)) * (%1$s * 0.5e0 - %3$s * 0.5e0)) * 4e0",
+                    "WHEN isfinite(%4$s) AND %4$s <> 0 AND (isinf(%4$s * %4$s) OR %4$s * %4$s < %5$s)",
+                    "THEN (%2$s * %4$s) * %4$s ELSE %2$s * (%4$s * %4$s) END"
+                ),
+                a,
+                b,
+                m,
+                d,
+                xtx_sql_double(.Machine$double.xmin)
+            )
+        ))
     }
     w <- rep_len(w, length(z))
     d <- z - zbar
@@ -124,9 +153,11 @@ xtx_c_moments <- function(z, w, n) {
         return(.Call(C_xtx_fe_moments, z, w))
     }
     wz <- if (is.null(w)) z else w * z
-    sm <- xtx_c_sums(wz * z, if (is.null(w)) 0 else w, wz)
+    sm <- xtx_c_sums(wz * z, w %||% 0, wz)
     zbar <- sm[3L] / (if (is.null(w)) n else sm[2L])
     ## (remotely, as in augmented_gram())
-    if (is.na(zbar) && xtx_is_column(z)) return(unname(c(sm, zbar)))
+    if (is.na(zbar) && xtx_is_column(z)) {
+        return(unname(c(sm, zbar)))
+    }
     unname(c(sm, xtx_colsum(if (is.null(w)) (z - zbar)^2 else xtx_weighted_sq(w, z, zbar))))
 }

@@ -37,32 +37,54 @@
 #'           unname(predict(fit, transform(d, a = 0.5))))
 #' @noRd
 design_replace <- function(x, values) {
-    if (!inherits(x, "xtx_matrix") || xtx_is_comb(x) || identical(x$path, "dense") ||
-        !is.list(x$vars) || is.null(names(x$vars)))
+    if (
+        !inherits(x, "xtx_matrix") ||
+            xtx_is_comb(x) ||
+            identical(x$path, "dense") ||
+            !is.list(x$vars) ||
+            is.null(names(x$vars))
+    ) {
         stop("`x` must be a design in memory from design_matrix().", call. = FALSE)
-    if (missing(values) || !length(values)) return(x)
-    if (!is.list(values) || is.data.frame(values))
+    }
+    if (missing(values) || !length(values)) {
+        return(x)
+    }
+    if (!is.list(values) || is.data.frame(values)) {
         stop("`values` must be a list of new values, named by variables of the design.", call. = FALSE)
+    }
     vals <- values
     nms <- names(vals)
-    if (is.null(nms) || any(!nzchar(nms)) || anyDuplicated(nms))
+    if (is.null(nms) || !all(nzchar(nms)) || anyDuplicated(nms)) {
         stop("The new values must be named, once each, by variables of the design.", call. = FALSE)
+    }
     bad <- setdiff(nms, names(x$vars))
-    if (length(bad))
-        stop(sprintf("Not a variable of the design: %s (its variables: %s).",
-                     paste0("\"", bad, "\"", collapse = ", "),
-                     paste0("\"", names(x$vars), "\"", collapse = ", ")), call. = FALSE)
+    if (length(bad)) {
+        stop(
+            sprintf(
+                "Not a variable of the design: %s (its variables: %s).",
+                paste0("\"", bad, "\"", collapse = ", "),
+                paste0("\"", names(x$vars), "\"", collapse = ", ")
+            ),
+            call. = FALSE
+        )
+    }
     n <- x$n
     vars <- x$vars
     ## numeric variables given one value (row) for every row, and factors
     ## given one level: products fold them into the coefficients (xtx_fold())
     single <- vapply(nms, function(nm) xtx_is_single(vars[[nm]], vals[[nm]], n), NA)
-    for (nm in nms) vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
+    for (nm in nms) {
+        vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
+    }
     out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = x$setup, path = x$path)
     ## (the scans of the variables of x, if x was checked: those of the
     ## variables not replaced are not redone, see xtx_struct_ok())
-    if (is.environment(x$cache)) out$cache$struct_scan <- x$cache$struct_scan
-    for (f in c("training_terms", "frame_terms", "plan", "data_inputs")) if (!is.null(x[[f]])) out[[f]] <- x[[f]]
+    if (is.environment(x$cache)) {
+        out$cache$struct_scan <- x$cache$struct_scan
+    }
+    for (f in c("training_terms", "frame_terms", "plan", "data_inputs")) {
+        if (!is.null(x[[f]])) out[[f]] <- x[[f]]
+    }
     if (any(single) && isTRUE(getOption("xtx.fold", TRUE))) {
         const <- nms[single]
         ## (a factor: the index of its level)
@@ -90,11 +112,20 @@ terms.xtx_remote <- function(x, ...) xtx_design_terms(x)
 ## Is `new` one value (row) for a numeric variable `old` of a design with n > 1
 ## rows, or one level for a factor (see design_replace())?
 xtx_is_single <- function(old, new, n) {
-    if (n <= 1L) return(FALSE)
-    if (is.factor(old)) return(is.factor(new) && length(new) == 1L && !is.na(new))
-    if (!is.numeric(old) || !is.numeric(new) || is.factor(new)) return(FALSE)
-    if (is.matrix(old)) (is.matrix(new) && nrow(new) == 1L) || (!is.matrix(new) && length(new) == ncol(old))
-    else is.null(dim(new)) && length(new) == 1L
+    if (n <= 1L) {
+        return(FALSE)
+    }
+    if (is.factor(old)) {
+        return(is.factor(new) && length(new) == 1L && !is.na(new))
+    }
+    if (!is.numeric(old) || !is.numeric(new) || is.factor(new)) {
+        return(FALSE)
+    }
+    if (is.matrix(old)) {
+        (is.matrix(new) && nrow(new) == 1L) || (!is.matrix(new) && length(new) == ncol(old))
+    } else {
+        is.null(dim(new)) && length(new) == 1L
+    }
 }
 
 ## Folding variables that are the same in every row (design_replace() with a
@@ -125,26 +156,40 @@ xtx_fold <- function(x, vars, cv, base = NULL) {
     ## (a factor becomes a numeric variable of ones, and leaves the contrasts)
     ones <- function(v) if (is.matrix(v)) matrix(1, nrow(v), 1L) else rep(1, length(v))
     vars_red <- vars
-    for (nm in const) vars_red[[nm]] <- ones(vars[[nm]])
+    for (nm in const) {
+        vars_red[[nm]] <- ones(vars[[nm]])
+    }
     contr_red <- x$contrasts[setdiff(names(x$contrasts), const)]
-    if (!length(contr_red)) contr_red <- NULL
+    if (!length(contr_red)) {
+        contr_red <- NULL
+    }
     st <- if (!is.null(shared)) shared$fold[[key]]
     if (is.null(st)) {
         tt <- xtx_design_terms(x)
-        if (is.null(tt)) return(NULL)
+        if (is.null(tt)) {
+            return(NULL)
+        }
         red0 <- tryCatch(xtx_new_design(tt, vars_red, contr_red), error = function(e) NULL)
-        if (is.null(red0)) return(NULL)
+        if (is.null(red0)) {
+            return(NULL)
+        }
         map <- xtx_fold_map(x$setup, red0$setup, match(const, rownames(x$setup$factors)))
-        if (is.null(map)) return(NULL)
+        if (is.null(map)) {
+            return(NULL)
+        }
         st <- c(list(setup = red0$setup, const = const), map)
         if (!is.null(shared)) shared$fold[[key]] <- st
     }
     red <- NULL
     hit <- if (!is.null(base) && is.environment(x$cache)) x$cache$fold_red[[key]]
-    if (!is.null(hit) && identical(hit$base, base)) red <- hit$red
+    if (!is.null(hit) && identical(hit$base, base)) {
+        red <- hit$red
+    }
     if (is.null(red)) {
         red <- xtx_new_design(xtx_design_terms(x), vars_red, contr_red, setup = st$setup, path = x$path)
-        if (is.environment(x$cache)) red$cache$struct_scan <- x$cache$struct_scan
+        if (is.environment(x$cache)) {
+            red$cache$struct_scan <- x$cache$struct_scan
+        }
         if (!is.null(base) && is.environment(x$cache)) x$cache$fold_red[[key]] <- list(base = base, red = red)
     }
     ## (the columns of `digit` follow the folded variables in the order the
@@ -193,13 +238,17 @@ xtx_fold_of <- function(d) {
 ## first varying fastest, each with its number of columns (a factor: those
 ## of its contrast in the term), as in R's model.matrix().
 xtx_fold_map <- function(s, r, cvi) {
-    if (anyNA(cvi) || !identical(s$nterms, r$nterms) || !identical(s$intercept, r$intercept)) return(NULL)
+    if (anyNA(cvi) || !identical(s$nterms, r$nterms) || !identical(s$intercept, r$intercept)) {
+        return(NULL)
+    }
     fac <- s$factors
     width <- function(set, i, k) {
         if (set$nlevs[i] > 0L) {
             cm <- if (fac[i, k] == 1L) set$contr1[[i]] else set$contr2[[i]]
             if (is.null(cm)) NA_integer_ else xtx_contr_ncol(cm)
-        } else set$columns[i]
+        } else {
+            set$columns[i]
+        }
     }
     p <- length(s$xnames)
     idx <- integer(p)
@@ -211,12 +260,18 @@ xtx_fold_map <- function(s, r, cvi) {
         pos <- pos_r <- 1L
     }
     for (k in seq_len(s$nterms)) {
-        if (k - 1L == s$rhs_response || s$count[k] <= 0L) next
+        if (k - 1L == s$rhs_response || s$count[k] <= 0L) {
+            next
+        }
         vk <- which(fac[, k] != 0L & s$columns != 0L)
         w <- vapply(vk, function(i) width(s, i, k), 1L)
         wr <- vapply(vk, function(i) width(r, i, k), 1L)
-        if (anyNA(w) || anyNA(wr) || prod(w) != s$count[k] || prod(wr) != r$count[k]) return(NULL)
-        if (!all(wr[vk %in% cvi] == 1L) || !all(wr[!vk %in% cvi] == w[!vk %in% cvi])) return(NULL)
+        if (anyNA(w) || anyNA(wr) || prod(w) != s$count[k] || prod(wr) != r$count[k]) {
+            return(NULL)
+        }
+        if (!all(wr[vk %in% cvi] == 1L) || !all(wr[!vk %in% cvi] == w[!vk %in% cvi])) {
+            return(NULL)
+        }
         c0 <- seq_len(s$count[k]) - 1L
         stride <- cumprod(c(1L, w))[seq_along(w)]
         stride_r <- cumprod(c(1L, wr))[seq_along(wr)]
@@ -226,14 +281,17 @@ xtx_fold_map <- function(s, r, cvi) {
             if (vk[j] %in% cvi) {
                 digit[pos + c0 + 1L, match(vk[j], cvi)] <- dj + 1L
                 ctype[pos + c0 + 1L, match(vk[j], cvi)] <- fac[vk[j], k]
+            } else {
+                ri <- ri + dj * stride_r[j]
             }
-            else ri <- ri + dj * stride_r[j]
         }
         idx[pos + c0 + 1L] <- pos_r + ri + 1L
         pos <- pos + s$count[k]
         pos_r <- pos_r + r$count[k]
     }
-    if (pos != p || pos_r != length(r$xnames)) return(NULL)
+    if (pos != p || pos_r != length(r$xnames)) {
+        return(NULL)
+    }
     list(idx = idx, digit = digit, ctype = ctype)
 }
 
@@ -251,32 +309,55 @@ xtx_fold_coef <- function(fold, B) {
 xtx_replace_var <- function(old, new, n, nm) {
     what <- function(msg) stop(sprintf("The new value of \"%s\" %s.", nm, msg), call. = FALSE)
     if (is.factor(old)) {
-        if (!is.factor(new) || !identical(levels(new), levels(old)) || !identical(class(new), class(old)))
+        if (!is.factor(new) || !identical(levels(new), levels(old)) || !identical(class(new), class(old))) {
             what("must be a factor with the levels and class of the variable")
-        if (length(new) == 1L && n != 1L) new <- new[rep.int(1L, n)]
-        if (length(new) != n) what(sprintf("must have %d values or one", n))
+        }
+        if (length(new) == 1L && n != 1L) {
+            new <- new[rep.int(1L, n)]
+        }
+        if (length(new) != n) {
+            what(sprintf("must have %d values or one", n))
+        }
         attr(new, "contrasts") <- attr(old, "contrasts")
         return(new)
     }
-    if (!is.numeric(old)) what("cannot be replaced: only numeric variables and factors can")
-    if (!is.numeric(new) || is.factor(new)) what("must be numeric")
+    if (!is.numeric(old)) {
+        what("cannot be replaced: only numeric variables and factors can")
+    }
+    if (!is.numeric(new) || is.factor(new)) {
+        what("must be numeric")
+    }
     if (is.matrix(old)) {
         k <- ncol(old)
         if (!is.matrix(new)) {
-            if (length(new) != k) what(sprintf("must be a matrix with %d columns, or one row of %d values", k, k))
+            if (length(new) != k) {
+                what(sprintf("must be a matrix with %d columns, or one row of %d values", k, k))
+            }
             new <- matrix(new, nrow = 1L)
         }
-        if (ncol(new) != k) what(sprintf("must have %d columns", k))
-        if (nrow(new) == 1L && n != 1L) new <- new[rep.int(1L, n), , drop = FALSE]
-        if (nrow(new) != n) what(sprintf("must have %d rows or one", n))
+        if (ncol(new) != k) {
+            what(sprintf("must have %d columns", k))
+        }
+        if (nrow(new) == 1L && n != 1L) {
+            new <- new[rep.int(1L, n), , drop = FALSE]
+        }
+        if (nrow(new) != n) {
+            what(sprintf("must have %d rows or one", n))
+        }
         out <- old
         attributes(new) <- NULL
         out[] <- as.double(new)
         storage.mode(out) <- "double"
         return(out)
     }
-    if (!is.null(dim(new))) what("must be a vector")
-    if (length(new) == 1L && n != 1L) new <- rep.int(new, n)
-    if (length(new) != n) what(sprintf("must have %d values or one", n))
+    if (!is.null(dim(new))) {
+        what("must be a vector")
+    }
+    if (length(new) == 1L && n != 1L) {
+        new <- rep.int(new, n)
+    }
+    if (length(new) != n) {
+        what(sprintf("must have %d values or one", n))
+    }
     as.double(new)
 }

@@ -2,7 +2,9 @@
 ## remote design must agree with the dense computation when V is not
 ## positive semi-definite (it used to keep only the positive eigenvalues of
 ## V) and when V is not symmetric (only its symmetric part matters).
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -17,10 +19,18 @@ D2 <- design_matrix(y ~ x * f, d2)
 X2 <- as.matrix(D2)
 p <- ncol(X2)
 A <- matrix(rnorm(p * p), p)
-Vs <- list(indefinite = diag(rep(c(1, -2), length.out = p)), negative = -crossprod(A), asymmetric = A,
-           semidefinite = tcrossprod(A[, 1:2]), zero = matrix(0, p, p), symmetric = A + t(A))
+Vs <- list(
+    indefinite = diag(rep(c(1, -2), length.out = p)),
+    negative = -crossprod(A),
+    asymmetric = A,
+    semidefinite = tcrossprod(A[, 1:2]),
+    zero = matrix(0, p, p),
+    symmetric = A + t(A)
+)
 ref <- lapply(Vs, function(V) unname(rowSums((X2 %*% V) * X2)))
-for (nm in names(Vs)) expect_equal(quadratic_diagonal(D2, Vs[[nm]]), ref[[nm]], info = nm)
+for (nm in names(Vs)) {
+    expect_equal(quadratic_diagonal(D2, Vs[[nm]]), ref[[nm]], info = nm)
+}
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
@@ -33,12 +43,17 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     R <- design_matrix(y ~ x, con, table = "d")
     expect_equal(rows(quadratic_diagonal(R, V)), c(1, -3))
     R2 <- design_matrix(y ~ x * f, con, table = "d2")
-    for (nm in names(Vs)) expect_equal(rows(quadratic_diagonal(R2, Vs[[nm]])), ref[[nm]], tolerance = 1e-10, info = nm)
+    for (nm in names(Vs)) {
+        expect_equal(rows(quadratic_diagonal(R2, Vs[[nm]])), ref[[nm]], tolerance = 1e-10, info = nm)
+    }
     ## scaled rows: the scale enters both factors of the form
     w <- design_column(R2, "x")
     expect_equal(rows(quadratic_diagonal(w * R2, Vs$indefinite)), d2$x^2 * ref$indefinite, tolerance = 1e-10)
     ## the result combines with other columns of the design
-    expect_equal(rows(quadratic_diagonal(R2, Vs$indefinite) + R2 %*% rep(1, p)), ref$indefinite + unname(rowSums(X2)),
-                 tolerance = 1e-10)
+    expect_equal(
+        rows(quadratic_diagonal(R2, Vs$indefinite) + R2 %*% rep(1, p)),
+        ref$indefinite + unname(rowSums(X2)),
+        tolerance = 1e-10
+    )
     test_con_done(con)
 }

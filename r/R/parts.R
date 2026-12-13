@@ -96,7 +96,9 @@ xtx_parts <- function(terms, xlevels, contrasts, drop_intercept = NULL) {
         stop("The model does not store a terms object.", call. = FALSE)
     }
     out <- list(terms = terms, xlevels = xlevels, contrasts = contrasts)
-    if (!is.null(drop_intercept)) out$drop_intercept <- drop_intercept
+    if (!is.null(drop_intercept)) {
+        out$drop_intercept <- drop_intercept
+    }
     out
 }
 
@@ -105,15 +107,20 @@ xtx_parts <- function(terms, xlevels, contrasts, drop_intercept = NULL) {
 ## methods build the model frame from the full terms instead. Copy the
 ## predvars of the full terms to the variables of the component.
 xtx_inherit_predvars <- function(tt, full) {
-    if (!inherits(tt, "terms") || !is.null(attr(tt, "predvars")) ||
-        !inherits(full, "terms") || is.null(attr(full, "predvars"))) return(tt)
+    if (
+        !inherits(tt, "terms") ||
+            !is.null(attr(tt, "predvars")) ||
+            !inherits(full, "terms") ||
+            is.null(attr(full, "predvars"))
+    ) {
+        return(tt)
+    }
     vars <- as.list(attr(tt, "variables"))[-1L]
     fvars <- vapply(as.list(attr(full, "variables"))[-1L], deparse2, "")
     fpred <- as.list(attr(full, "predvars"))[-1L]
     idx <- match(vapply(vars, deparse2, ""), fvars)
     if (anyNA(idx)) {
-        stop("Could not match the variables of the model component to those ",
-             "of the full model.", call. = FALSE)
+        stop("Could not match the variables of the model component to those ", "of the full model.", call. = FALSE)
     }
     attr(tt, "predvars") <- as.call(c(list(as.name("list")), fpred[idx]))
     tt
@@ -127,8 +134,7 @@ xtx_parts_stored <- function(model) {
 design_parts.default <- function(model, ...) {
     tt <- tryCatch(stats::terms(model), error = function(e) NULL)
     if (!inherits(tt, "terms")) {
-        stop("`object` must be a formula, a terms object, or a fitted model ",
-             "with a terms() method.", call. = FALSE)
+        stop("`object` must be a formula, a terms object, or a fitted model ", "with a terms() method.", call. = FALSE)
     }
     ## `[[` on lists only: no partial matching, and S4 models have no `$`
     stored <- function(nm) if (is.list(model)) model[[nm]] else NULL
@@ -187,7 +193,9 @@ design_parts.ivreg <- function(model, ...) {
     ## transformations such as poly() are those of the training data: ivreg
     ## keeps them only in the terms of the stored model frame
     full <- attr(model[["model"]], "terms")
-    if (is.null(attr(full, "predvars"))) full <- model[["terms"]][["full"]]
+    if (is.null(attr(full, "predvars"))) {
+        full <- model[["terms"]][["full"]]
+    }
     tt <- xtx_inherit_predvars(model[["terms"]][["regressors"]], full)
     xtx_parts(tt, model[["levels"]], model[["contrasts"]][["regressors"]])
 }
@@ -213,12 +221,13 @@ design_parts.coxph <- function(model, ...) {
         ord <- attr(tx, "order")
         interacts <- any(vapply(st$vars, function(v) any(ord[fac[v, ] > 0] > 1), NA))
         if (interacts) {
-            stop("coxph models whose strata() terms interact with other ",
-                 "terms are not supported.", call. = FALSE)
+            stop("coxph models whose strata() terms interact with other ", "terms are not supported.", call. = FALSE)
         }
         drop <- c(drop, st$terms)
     }
-    if (length(drop)) tt <- tt[-drop]
+    if (length(drop)) {
+        tt <- tt[-drop]
+    }
     xtx_parts(tt, model[["xlevels"]], model[["contrasts"]], drop_intercept = TRUE)
 }
 
@@ -240,8 +249,7 @@ design_parts.merMod <- function(model, ...) {
     ## levels come from the model frame, the contrasts from the fixed-effects
     ## model matrix
     tt <- stats::terms(model, fixed.only = TRUE)
-    xtx_parts(tt, stats::.getXlevels(tt, stats::model.frame(model)),
-             attr(stats::model.matrix(model), "contrasts"))
+    xtx_parts(tt, stats::.getXlevels(tt, stats::model.frame(model)), attr(stats::model.matrix(model), "contrasts"))
 }
 
 #' @exportS3Method
@@ -250,8 +258,7 @@ design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...
     info <- model[["modelInfo"]]
     tt <- info[["terms"]][[component]][["fixed"]]
     if (!inherits(tt, "terms")) {
-        stop(sprintf("The model has no fixed effects for component \"%s\".", component),
-             call. = FALSE)
+        stop(sprintf("The model has no fixed effects for component \"%s\".", component), call. = FALSE)
     }
     ## glmmTMB stores only the contrasts the user supplied; the others are
     ## those model.matrix() chose when the model was fitted
@@ -259,10 +266,10 @@ design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...
     contrasts <- info[["contrasts"]]
     for (v in vapply(as.list(attr(tt, "variables"))[-1L], deparse2, "")) {
         x <- mf[[v]]
-        if (!is.null(contrasts[[v]]) || !(is.factor(x) || is.character(x) || is.logical(x)))
+        if (!is.null(contrasts[[v]]) || !(is.factor(x) || is.character(x) || is.logical(x))) {
             next
-        contrasts[[v]] <- if (!is.null(attr(x, "contrasts"))) attr(x, "contrasts")
-                          else getOption("contrasts")[[if (is.ordered(x)) 2L else 1L]]
+        }
+        contrasts[[v]] <- attr(x, "contrasts") %||% getOption("contrasts")[[if (is.ordered(x)) 2L else 1L]]
     }
     xtx_parts(tt, stats::.getXlevels(tt, mf), contrasts)
 }
@@ -270,8 +277,7 @@ design_parts.glmmTMB <- function(model, component = c("cond", "zi", "disp"), ...
 #' @exportS3Method
 design_parts.betareg <- function(model, component = c("mean", "precision"), ...) {
     component <- match.arg(component)
-    xtx_parts(model[["terms"]][[component]], model[["levels"]][[component]],
-             model[["contrasts"]][[component]])
+    xtx_parts(model[["terms"]][[component]], model[["levels"]][[component]], model[["contrasts"]][[component]])
 }
 
 #' @exportS3Method

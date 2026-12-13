@@ -24,7 +24,9 @@
 ## D$sql_terms its unit (1-based) and numeric product u (0-based), 0 and 0
 ## for a part with no columns.
 xtx_sql_units <- function(D) {
-    if (!is.null(D$cache$units)) return(D$cache$units)
+    if (!is.null(D$cache$units)) {
+        return(D$cache$units)
+    }
     st <- D$sql_terms
     term_of <- vapply(st, function(t) t$term, 1L)
     unit <- integer(length(st))
@@ -32,10 +34,13 @@ xtx_sql_units <- function(D) {
     desc <- list()
     for (k in seq_along(D$terms)) {
         rs <- which(term_of == k & vapply(st, function(t) length(t$cols) > 0L, NA))
-        if (!length(rs)) next
+        if (!length(rs)) {
+            next
+        }
         cols <- st[[rs[1L]]]$cols
-        if (!identical(as.integer(cols), as.integer(cols[1L] + seq_along(cols) - 1L)))
+        if (!identical(as.integer(cols), as.integer(cols[1L] + seq_along(cols) - 1L))) {
             stop("internal error: the columns of a term are not consecutive", call. = FALSE)
+        }
         off <- as.integer(cols[1L] - 1L)
         cm <- D$sql_comps[[rs[1L]]]
         ns <- if (is.null(cm)) NA_real_ else prod(as.numeric(cm$size[cm$kind == 1L]))
@@ -46,8 +51,16 @@ xtx_sql_units <- function(D) {
         } else {
             for (r in rs) {
                 p <- st[[r]]
-                desc[[length(desc) + 1L]] <- list(off, length(cols), rep(0L, length(p$S)), as.integer(p$S) - 1L,
-                                                  as.integer(p$L), rep(1L, length(p$S)), NULL, p$C)
+                desc[[length(desc) + 1L]] <- list(
+                    off,
+                    length(cols),
+                    rep(0L, length(p$S)),
+                    as.integer(p$S) - 1L,
+                    as.integer(p$L),
+                    rep(1L, length(p$S)),
+                    NULL,
+                    p$C
+                )
                 unit[r] <- length(desc)
             }
         }
@@ -62,8 +75,17 @@ xtx_sql_units <- function(D) {
 ## group of each cell (grp, 0-based).
 xtx_sql_item <- function(U, s, t, g, k = 0L, grp = NULL) {
     nm <- grep("^__xtx_c[0-9]+$", names(g$res), value = TRUE)
-    list(U$unit[s] - 1L, U$u[s], if (is.na(t)) 0L else U$unit[t] - 1L, if (is.na(t)) 0L else U$u[t], as.integer(k),
-         as.integer(substring(nm, 8L)) - 1L, unname(lapply(as.list(g$res)[nm], as.integer)), grp, as.double(g$m))
+    list(
+        U$unit[s] - 1L,
+        U$u[s],
+        if (is.na(t)) 0L else U$unit[t] - 1L,
+        if (is.na(t)) 0L else U$u[t],
+        as.integer(k),
+        as.integer(substring(nm, 8L)) - 1L,
+        unname(lapply(as.list(g$res)[nm], as.integer)),
+        grp,
+        as.double(g$m)
+    )
 }
 
 ## The cap of the dense table of a pair of cells: that of the in-memory
@@ -100,13 +122,17 @@ xtx_assemble_gsum <- function(D, items, G) {
 ## missing weight. Any of xtx, xty, yty may be NULL.
 xtx_assemble_na <- function(D, xtx, xty, yty, cols, ymiss, naw) {
     K <- if (is.null(xty)) 0L else ncol(xty)
-    if (!length(cols) && !any(ymiss) && !isTRUE(naw)) return(list(xtx = xtx, xty = xty, yty = yty))
+    if (!length(cols) && !any(ymiss) && !isTRUE(naw)) {
+        return(list(xtx = xtx, xty = xty, yty = yty))
+    }
     r <- .Call(C_xtx_remote_na, xtx, xty, yty, as.integer(cols), as.logical(ymiss), isTRUE(naw), D$p, K)
     list(xtx = r[[1L]], xty = r[[2L]], yty = r[[3L]])
 }
 
 ## The same for sums by group (G x p): `gna` a logical per group (NULL: all).
 xtx_assemble_na_gsum <- function(sums, cols, gna, naw) {
-    if (!length(cols) && !isTRUE(naw)) return(sums)
+    if (!length(cols) && !isTRUE(naw)) {
+        return(sums)
+    }
     .Call(C_xtx_remote_na_gsum, sums, as.integer(cols), gna, isTRUE(naw))
 }

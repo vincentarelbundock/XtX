@@ -67,14 +67,23 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     }
     if (!xtx_is_column(key)) {
         if (is.null(levels)) {
-            if (!is.integer(key)) key <- as.integer(key)
+            if (!is.integer(key)) {
+                key <- as.integer(key)
+            }
             ## (a matrix of values gives an n x k matrix, in one call)
             return(.Call(C_xtx_fe_lookup, values, key))
         }
-        kd <- if (is.data.frame(key) || is.list(key)) as.data.frame(key, stringsAsFactors = FALSE)
-              else data.frame(key, stringsAsFactors = FALSE)
-        if (ncol(kd) != ncol(levels)) stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
-        for (j in seq_along(kd)) if (is.factor(kd[[j]])) kd[[j]] <- as.character(kd[[j]])
+        kd <- if (is.data.frame(key) || is.list(key)) {
+            as.data.frame(key, stringsAsFactors = FALSE)
+        } else {
+            data.frame(key, stringsAsFactors = FALSE)
+        }
+        if (ncol(kd) != ncol(levels)) {
+            stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
+        }
+        for (j in seq_along(kd)) {
+            if (is.factor(kd[[j]])) kd[[j]] <- as.character(kd[[j]])
+        }
         i <- xtx_match_keys(kd, levels)
         return(if (mat) values[i, , drop = FALSE] else values[i])
     }
@@ -89,17 +98,30 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
         tab <- data.frame(code = seq_len(nrow(vm)))
         on <- sprintf("CAST(%s AS BIGINT) = l.code", ksql[1L])
     } else {
-        if (length(ksql) != ncol(levels)) stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
+        if (length(ksql) != ncol(levels)) {
+            stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
+        }
         lcols <- paste0("k", seq_along(ksql))
         tab <- stats::setNames(as.data.frame(levels, stringsAsFactors = FALSE), lcols)
-        for (j in seq_along(tab)) if (is.factor(tab[[j]])) tab[[j]] <- as.character(tab[[j]])
-        on <- vapply(seq_along(ksql), function(j) {
-            if (is.character(tab[[j]])) sprintf("CAST(%s AS VARCHAR) = l.%s", ksql[j], lcols[j])
-            else sprintf("%s = l.%s", ksql[j], lcols[j])
-        }, "")
+        for (j in seq_along(tab)) {
+            if (is.factor(tab[[j]])) tab[[j]] <- as.character(tab[[j]])
+        }
+        on <- vapply(
+            seq_along(ksql),
+            function(j) {
+                if (is.character(tab[[j]])) {
+                    sprintf("CAST(%s AS VARCHAR) = l.%s", ksql[j], lcols[j])
+                } else {
+                    sprintf("%s = l.%s", ksql[j], lcols[j])
+                }
+            },
+            ""
+        )
         on <- paste(on, collapse = " AND ")
     }
-    for (j in seq_along(vcols)) tab[[vcols[j]]] <- if (int) as.integer(vm[, j]) else vm[, j]
+    for (j in seq_along(vcols)) {
+        tab[[vcols[j]]] <- if (int) as.integer(vm[, j]) else vm[, j]
+    }
     ## (the table of values belongs to the session of the connection, as
     ## any temporary table: it lives until the connection is closed)
     tn <- xtx_tmp_name("xtx_lookup")
@@ -108,9 +130,15 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     col <- paste0(stem, if (mat) paste0("_", seq_along(vcols)))
     ## (a node: each read that names the column joins the table to its
     ## source, once)
-    node <- xtx_node("lookup", stem, col, xtx_frame_nodes(frame), sprintf("l.%s AS %s", vcols, q(col)),
-                     sprintf(" LEFT JOIN %s AS l ON %s", q(tn), on),
-                     ref = list(table = tn, key = ksql, type = if (int) "integer" else "double"))
+    node <- xtx_node(
+        "lookup",
+        stem,
+        col,
+        xtx_frame_nodes(frame),
+        sprintf("l.%s AS %s", vcols, q(col)),
+        sprintf(" LEFT JOIN %s AS l ON %s", q(tn), on),
+        ref = list(table = tn, key = ksql, type = if (int) "integer" else "double")
+    )
     xtx_column(xtx_frame_add(xtx_remote_unscaled(frame), node), sprintf("s.%s", q(col)))
 }
 
@@ -121,8 +149,14 @@ xtx_write_temp <- function(con, name, df) {
     reg <- paste0(name, "_r")
     duckdb::duckdb_register(con, reg, df)
     on.exit(duckdb::duckdb_unregister(con, reg))
-    DBI::dbExecute(con, sprintf("CREATE TEMPORARY TABLE %s AS SELECT * FROM %s",
-                                DBI::dbQuoteIdentifier(con, name), DBI::dbQuoteIdentifier(con, reg)))
+    DBI::dbExecute(
+        con,
+        sprintf(
+            "CREATE TEMPORARY TABLE %s AS SELECT * FROM %s",
+            DBI::dbQuoteIdentifier(con, name),
+            DBI::dbQuoteIdentifier(con, reg)
+        )
+    )
     invisible(name)
 }
 
@@ -133,11 +167,14 @@ xtx_write_temp <- function(con, name, df) {
 ## positions of a row's values among the distinct values of the levels
 ## then make one number per row, matched to the same numbers of the levels.
 xtx_match_keys <- function(d, levels) {
-    plain <- function(x, y) !is.object(x) && !is.object(y) && is.numeric(x) && is.numeric(y) &&
-        is.null(dim(x)) && is.null(dim(y))
+    plain <- function(x, y) {
+        !is.object(x) && !is.object(y) && is.numeric(x) && is.numeric(y) && is.null(dim(x)) && is.null(dim(y))
+    }
     if (length(d) == 1L && plain(d[[1L]], levels[[1L]])) {
         codes <- match(d[[1L]], levels[[1L]])
-        if (anyNA(levels[[1L]])) codes[is.na(d[[1L]])] <- NA_integer_
+        if (anyNA(levels[[1L]])) {
+            codes[is.na(d[[1L]])] <- NA_integer_
+        }
         return(codes)
     }
     pos <- function(x, y) {
@@ -170,26 +207,36 @@ xtx_match_keys <- function(d, levels) {
 ## One string per row of a data frame of key values (doubles to 17 digits).
 xtx_lookup_keys <- function(d) {
     v <- lapply(d, function(x) if (is.double(x)) format(x, digits = 17, trim = TRUE) else as.character(x))
-    if (length(v) == 1L) return(v[[1L]])
+    if (length(v) == 1L) {
+        return(v[[1L]])
+    }
     do.call(paste, c(v, sep = "\r"))
 }
 
 xtx_c_key <- function(x, vars, data = NULL) {
     if (inherits(x, "xtx_remote")) {
         miss <- setdiff(vars, names(x$src$types))
-        if (length(miss)) stop(sprintf("No column `%s` in the remote data.", miss[1L]), call. = FALSE)
+        if (length(miss)) {
+            stop(sprintf("No column `%s` in the remote data.", miss[1L]), call. = FALSE)
+        }
         return(xtx_column(x, sprintf("s.%s", xtx_qi(x, vars)), type = unname(x$src$types[vars])))
     }
-    d <- if (is.null(data)) x$vars else data
+    d <- data %||% x$vars
     miss <- setdiff(vars, names(d))
-    if (length(miss)) stop(sprintf("No variable `%s` in the data.", miss[1L]), call. = FALSE)
+    if (length(miss)) {
+        stop(sprintf("No variable `%s` in the data.", miss[1L]), call. = FALSE)
+    }
     cols <- lapply(vars, function(v) d[[v]])
     ## (vectors of one length without names, the usual key: the data frame
     ## that as.data.frame() makes of them, without its checks, a third of a
     ## millisecond for three keys)
     n <- length(cols[[1L]])
-    if (n > 0L && all(vapply(cols, function(v) is.atomic(v) && is.null(dim(v)) && is.null(names(v)) && length(v) == n, NA)))
+    if (
+        n > 0L &&
+            all(vapply(cols, function(v) is.atomic(v) && is.null(dim(v)) && is.null(names(v)) && length(v) == n, NA))
+    ) {
         return(structure(cols, names = vars, class = "data.frame", row.names = .set_row_names(n)))
+    }
     out <- as.data.frame(cols, stringsAsFactors = FALSE)
     names(out) <- vars
     out
@@ -205,7 +252,9 @@ xtx_c_dense_codes <- function(key, raw = FALSE) {
     sql <- unclass(key)$sql
     frame <- xtx_frame_ready(unclass(key)$frame, sql)
     composite <- raw && length(sql) > 1L
-    if (composite) tuple <- xtx_sql_text(frame, "tuple", as.character(sql))
+    if (composite) {
+        tuple <- xtx_sql_text(frame, "tuple", as.character(sql))
+    }
     ## (a composite key also gets a lossless scalar key for GROUPING SETS
     ## and joins on a tuple; the original columns stay for R's level order
     ## and fixef labels)
@@ -213,7 +262,9 @@ xtx_c_dense_codes <- function(key, raw = FALSE) {
     counts <- lv$n
     tuple_values <- lv$tuple
     lv$n <- lv$tuple <- NULL
-    for (j in seq_along(lv)) if (is.factor(lv[[j]])) lv[[j]] <- as.character(lv[[j]])
+    for (j in seq_along(lv)) {
+        if (is.factor(lv[[j]])) lv[[j]] <- as.character(lv[[j]])
+    }
     ord <- do.call(order, c(unname(as.list(lv)), method = "radix"))
     lv <- lv[ord, , drop = FALSE]
     rownames(lv) <- NULL
@@ -238,15 +289,21 @@ xtx_c_dense_codes <- function(key, raw = FALSE) {
 xtx_fe_code <- function(v) {
     if (is.factor(v)) {
         r <- .Call(C_xtx_fe_code, as.integer(v), nlevels(v) + 1)
-        if (!is.null(r)) return(list(codes = r[[1L]], G = r[[2L]], levels = levels(v)[r[[3L]]], n = r[[4L]]))
+        if (!is.null(r)) {
+            return(list(codes = r[[1L]], G = r[[2L]], levels = levels(v)[r[[3L]]], n = r[[4L]]))
+        }
         cd <- xtx_fe_compact(as.integer(v), nlevels(v))
         return(list(codes = cd$codes, G = cd$G, levels = levels(v)[cd$used]))
     }
-    if (is.logical(v)) v <- as.integer(v)
+    if (is.logical(v)) {
+        v <- as.integer(v)
+    }
     if (is.numeric(v) || (is.character(v) && is.null(attributes(v)))) {
         r <- .Call(C_xtx_fe_code, v, max(4 * length(v), 1e6))
         if (!is.null(r)) {
-            if (length(r) == 4L) return(list(codes = r[[1L]], G = r[[2L]], levels = r[[3L]], n = r[[4L]]))
+            if (length(r) == 4L) {
+                return(list(codes = r[[1L]], G = r[[2L]], levels = r[[3L]], n = r[[4L]]))
+            }
             ## hashed: levels in order of first appearance, sorted here
             ## (as plain values: not for a class with its own order)
             u <- r[[3L]]
@@ -254,8 +311,7 @@ xtx_fe_code <- function(v) {
                 o <- order(u, method = "radix")
                 rank <- integer(length(o))
                 rank[o] <- seq_along(o)
-                return(list(codes = .Call(C_xtx_fe_recode, r[[1L]], rank), G = r[[2L]], levels = u[o],
-                            n = r[[4L]][o]))
+                return(list(codes = .Call(C_xtx_fe_recode, r[[1L]], rank), G = r[[2L]], levels = u[o], n = r[[4L]][o]))
             }
         }
     }
@@ -266,7 +322,9 @@ xtx_fe_code <- function(v) {
 ## Renumber codes so that the levels that occur are 1..G.
 xtx_fe_compact <- function(cd, G) {
     used <- tabulate(cd, nbins = G) > 0L
-    if (all(used)) return(list(codes = cd, G = G, used = used))
+    if (all(used)) {
+        return(list(codes = cd, G = G, used = used))
+    }
     map <- cumsum(used)
     list(codes = map[cd], G = sum(used), used = used)
 }
@@ -294,26 +352,39 @@ xtx_fe_code_term <- function(d, vars) {
 }
 
 xtx_c_subset <- function(col, keep, x2) {
-    if (is.null(col)) return(NULL)
-    if (xtx_is_codes(col)) stop("Codes change with the rows: compute them again.", call. = FALSE)
-    if (xtx_is_column(col)) return(xtx_c_on(col, x2))
+    if (is.null(col)) {
+        return(NULL)
+    }
+    if (xtx_is_codes(col)) {
+        stop("Codes change with the rows: compute them again.", call. = FALSE)
+    }
+    if (xtx_is_column(col)) {
+        return(xtx_c_on(col, x2))
+    }
     k <- if (is.logical(keep) && !anyNA(keep)) keep else !is.na(keep) & keep
     if (is.data.frame(col) || is.matrix(col)) col[k, , drop = FALSE] else col[k]
 }
 
 xtx_p_nested <- function(a, b) {
-    if (identical(a, b)) return(TRUE)
-    if (!xtx_is_column(a$codes) && !xtx_is_column(b$codes))
+    if (identical(a, b)) {
+        return(TRUE)
+    }
+    if (!xtx_is_column(a$codes) && !xtx_is_column(b$codes)) {
         return(.Call(C_xtx_fe_nested, a$codes, b$codes, b$G))
+    }
     ct <- xtx_p_crosstab(a, b) # Ga x Gb
     all(diff(ct@p) == 1L)
 }
 
 xtx_p_center <- function(x, moments = NULL) {
     if (inherits(x, "xtx_remote")) {
-        if (!isTRUE(getOption("xtx.remote_center", TRUE))) return(NULL)
+        if (!isTRUE(getOption("xtx.remote_center", TRUE))) {
+            return(NULL)
+        }
         ctr <- xtx_center(x)
-        if (is.null(ctr)) return(NULL)
+        if (is.null(ctr)) {
+            return(NULL)
+        }
         x2 <- xtx_shifted(x, ctr$shift)
         x2$cache <- new.env(parent = emptyenv())
         x2$from <- c(x$id, x$from)
@@ -322,12 +393,16 @@ xtx_p_center <- function(x, moments = NULL) {
     }
     mt <- x$training_terms
     mf <- x$vars
-    if (is.null(mt) || is.null(mf)) return(NULL)
+    if (is.null(mt) || is.null(mf)) {
+        return(NULL)
+    }
     ## (the sums of the cross-product of the fit, when it gives one: the
     ## fit computes it anyway, and reuses it when no centering applies)
     sums <- if (is.function(moments)) xtx_center_sums(x$setup, moments(), nrow(x))
     ctr <- xtx_center_memory(mt, mf, x$contrasts, sums, cache = attr(x$setup, "xtx_shared"))
-    if (is.null(ctr)) return(NULL)
+    if (is.null(ctr)) {
+        return(NULL)
+    }
     ## The centered design: x with its shifted variables replaced (the columns
     ## as stored, as T was found: design.matrix#r6g7), which shares the
     ## set-up of x. It is kept in the cache of x for the same shift: a fit of
@@ -338,11 +413,14 @@ xtx_p_center <- function(x, moments = NULL) {
     ## variables never change; this guards against a copy of x whose
     ## variables were changed by hand, which would share its cache).
     hit <- if (is.environment(x$cache)) x$cache$centered
-    if (!is.null(hit) && identical(hit$shift, ctr$shift) && identical(hit$vars, mf))
+    if (!is.null(hit) && identical(hit$shift, ctr$shift) && identical(hit$vars, mf)) {
         return(list(x = hit$x, T = ctr$T))
+    }
     vals <- lapply(names(ctr$shift), function(nm) mf[[nm]] - ctr$shift[[nm]])
     names(vals) <- names(ctr$shift)
     xc <- design_replace(x, vals)
-    if (is.environment(x$cache)) x$cache$centered <- list(shift = ctr$shift, vars = mf, x = xc)
+    if (is.environment(x$cache)) {
+        x$cache$centered <- list(shift = ctr$shift, vars = mf, x = xc)
+    }
     list(x = xc, T = ctr$T)
 }

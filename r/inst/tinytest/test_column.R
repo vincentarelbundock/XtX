@@ -2,7 +2,9 @@
 ## products of a remote design returning columns, as.vector(), as.matrix(),
 ## col_compute(), as.data.frame(), print/format and x[, j]. The same chain of public calls
 ## gives the same values in memory and on DuckDB. Only exported functions.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 source("helpers.R")
 library(XtX)
 
@@ -10,8 +12,15 @@ same <- function(a, b, tol = 1e-8) isTRUE(all.equal(as.vector(a), as.vector(b), 
 
 set.seed(41)
 n <- 300
-d <- data.frame(id = seq_len(n), y = rnorm(n), x = rnorm(n), z = runif(n, 1, 2), w = runif(n, 0.5, 2),
-                f = sample(c("b", "a", "c"), n, TRUE), flag = sample(c(TRUE, FALSE), n, TRUE))
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n, 1, 2),
+    w = runif(n, 0.5, 2),
+    f = sample(c("b", "a", "c"), n, TRUE),
+    flag = sample(c(TRUE, FALSE), n, TRUE)
+)
 fo <- y ~ x * f + log(z)
 M <- design_matrix(fo, d)
 p <- ncol(M)
@@ -45,8 +54,9 @@ chain_cols <- function(D) {
 }
 chain_quad <- function(D) design_column(D, "y") / sqrt(quadratic_diagonal(D, V))
 
-if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE))
+if (!requireNamespace("duckdb", quietly = TRUE) || !requireNamespace("DBI", quietly = TRUE)) {
     exit_file("duckdb is not installed")
+}
 
 expect_error(design_column(M, DBI::SQL("y")), "only of a remote design")
 
@@ -97,7 +107,7 @@ expect_true(same(by_id(design_column(D, "flag")), as.numeric(d$flag)))
 yw <- design_column(D, DBI::SQL("y * w"))
 expect_identical(names(as.data.frame(yw)), ".value")
 expect_true(same(by_id(yw), d$y * d$w))
-expect_true(same(by_id(design_column("w" * D, "y")), d$y))  # not scaled
+expect_true(same(by_id(design_column("w" * D, "y")), d$y)) # not scaled
 expect_error(design_column(D, "nope"), "no column")
 expect_error(design_column(D, "f"), "not numeric")
 expect_error(design_column(D, DBI::SQL("nope + 1")), "invalid SQL")
@@ -187,8 +197,8 @@ expect_equal(length(as.vector(p2)), n)
 s12 <- p1 + p2
 expect_true(same(by_id(s12), two(M)))
 expect_true(same(sum(s12), sum(two(M))))
-expect_equal(nviews(), v0)                       # no view, for any read
-expect_identical(p1, p10)                        # a read leaves the column as it was
+expect_equal(nviews(), v0) # no view, for any read
+expect_identical(p1, p10) # a read leaves the column as it was
 expect_true(same(by_id(p2 - p1), M %*% b2 - M %*% b))
 expect_true(same(by_id(p1 * p2 + p1), (M %*% b) * (M %*% b2) + M %*% b))
 ## a product and a quadratic form, each read first
@@ -254,7 +264,9 @@ expect_error(col_compute(r, name = c("a", "b")), "name")
 Dsub <- D[DBI::SQL("x > 0"), ]
 ct <- col_compute(design_column(Dsub, "y") * 2, name = "xtx_test_sub")
 expect_equal(nrow(DBI::dbReadTable(con, "xtx_test_sub")), sum(d$x > 0))
-for (tn in c("xtx_test_resid", "xtx_test_y", "xtx_test_p", "xtx_test_sub")) DBI::dbRemoveTable(con, tn)
+for (tn in c("xtx_test_resid", "xtx_test_y", "xtx_test_p", "xtx_test_sub")) {
+    DBI::dbRemoveTable(con, tn)
+}
 
 ## ---- rows of the design ----
 i <- d$x > 0

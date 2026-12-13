@@ -20,7 +20,9 @@
 design_threads <- function(n = NULL) {
     if (is.null(n)) {
         n <- getOption("xtx.threads")
-        if (is.null(n)) n <- if (xtx_is_r_check()) 1L else 0.5
+        if (is.null(n)) {
+            n <- if (xtx_is_r_check()) 1L else 0.5
+        }
         return(xtx_resolve_threads(n, warn = FALSE))
     }
     n <- xtx_resolve_threads(n, warn = TRUE)
@@ -31,7 +33,9 @@ design_threads <- function(n = NULL) {
 ## The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT.
 xtx_max_threads <- function() {
     lim <- suppressWarnings(as.integer(Sys.getenv("OMP_THREAD_LIMIT")))
-    if (is.na(lim) || lim < 1L) lim <- .Machine$integer.max
+    if (is.na(lim) || lim < 1L) {
+        lim <- .Machine$integer.max
+    }
     max(1L, min(.Call(C_xtx_omp_max_threads), lim))
 }
 
@@ -47,17 +51,32 @@ xtx_min_chunk_rows <- function(n = NULL) {
 ## n (a count >= 0, 0 for all, or a fraction in (0, 1)) as a number of
 ## threads in 1 .. xtx_max_threads(), as fixest's check_set_nthreads().
 xtx_resolve_threads <- function(n, warn) {
-    ok <- is.numeric(n) && length(n) == 1L && !is.na(n) &&
-        ((n > 0 && n < 1) || (n >= 0 && n == round(n)))
-    if (!ok)
-        stop("`n` must be a number of threads (0 for all of them) or a fraction strictly between 0 and 1.",
-             call. = FALSE)
+    ok <- is.numeric(n) && length(n) == 1L && !is.na(n) && ((n > 0 && n < 1) || (n >= 0 && n == round(n)))
+    if (!ok) {
+        stop(
+            "`n` must be a number of threads (0 for all of them) or a fraction strictly between 0 and 1.",
+            call. = FALSE
+        )
+    }
     m <- xtx_max_threads()
-    if (n == 0) return(m)
-    if (n < 1) return(max(1L, as.integer(ceiling(m * n))))
+    if (n == 0) {
+        return(m)
+    }
+    if (n < 1) {
+        return(max(1L, as.integer(ceiling(m * n))))
+    }
     if (n > m) {
-        if (warn) warning(sprintf("Asked for %d threads while the maximum is %d. Set to %d threads instead.",
-                                  as.integer(n), m, m), call. = FALSE)
+        if (warn) {
+            warning(
+                sprintf(
+                    "Asked for %d threads while the maximum is %d. Set to %d threads instead.",
+                    as.integer(n),
+                    m,
+                    m
+                ),
+                call. = FALSE
+            )
+        }
         return(m)
     }
     as.integer(n)
@@ -68,8 +87,9 @@ xtx_resolve_threads <- function(n, warn) {
 ## starts, and reading the whole environment costs more than many of the
 ## products that ask for the number of threads.
 xtx_is_r_check <- function() {
-    if (is.null(xtx_session$r_check))
+    if (is.null(xtx_session$r_check)) {
         xtx_session$r_check <- sum(grepl("_R_CHECK", names(Sys.getenv()), fixed = TRUE)) > 10
+    }
     xtx_session$r_check
 }
 

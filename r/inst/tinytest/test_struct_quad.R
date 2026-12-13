@@ -4,16 +4,31 @@
 ## of design_group_sums() for design_statistic(, by =)). Results agree with the
 ## dense computation and with the row kernels up to rounding, and a row's
 ## result does not depend on the other rows.
-if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!at_home()) {
+    exit_file("at home only: not run on CRAN")
+}
 library(XtX)
 set.seed(11)
 n <- 3000
-d <- data.frame(y = rnorm(n), x = rnorm(n), z = runif(n),
-                f1 = factor(sample(letters[1:6], n, TRUE)),
-                f2 = factor(sample(LETTERS[1:4], n, TRUE)),
-                f3 = factor(sample(c("u", "v", "w"), n, TRUE)))
-forms <- list(y ~ x + z, y ~ 0 + x + z, y ~ f1, y ~ 0 + f1, y ~ x * f1 + f2, y ~ x * z * f1,
-              y ~ f1:f2:f3 + x, y ~ poly(x, 3) * f1 + z:f2, y ~ f1 * f2 * f3 + poly(z, 2):f1)
+d <- data.frame(
+    y = rnorm(n),
+    x = rnorm(n),
+    z = runif(n),
+    f1 = factor(sample(letters[1:6], n, TRUE)),
+    f2 = factor(sample(LETTERS[1:4], n, TRUE)),
+    f3 = factor(sample(c("u", "v", "w"), n, TRUE))
+)
+forms <- list(
+    y ~ x + z,
+    y ~ 0 + x + z,
+    y ~ f1,
+    y ~ 0 + f1,
+    y ~ x * f1 + f2,
+    y ~ x * z * f1,
+    y ~ f1:f2:f3 + x,
+    y ~ poly(x, 3) * f1 + z:f2,
+    y ~ f1 * f2 * f3 + poly(z, 2):f1
+)
 close_rel <- function(a, b) max(abs(a - b) / (1 + abs(b))) < 1e-11
 w <- runif(n, 0.5, 2)
 g <- sample(c("a", "b", "c"), n, TRUE)
@@ -29,7 +44,7 @@ for (contr in c("contr.treatment", "contr.sum")) {
         X <- model.matrix(f, d)
         D <- design_matrix(f, d)
         p <- ncol(X)
-        V <- matrix(rnorm(p * p), p)        # any finite matrix: not symmetric
+        V <- matrix(rnorm(p * p), p) # any finite matrix: not symmetric
         ref <- unname(rowSums((X %*% V) * X))
         st <- XtX:::xtx_struct_single(XtX:::as_jac(D))
         expect_false(is.null(st))
@@ -40,10 +55,11 @@ for (contr in c("contr.treatment", "contr.sum")) {
         ## grouped sums, with and without weights
         expect_true(close_rel(design_statistic(D, "sum", by = g), rowsum(X, g)))
         expect_true(close_rel(design_statistic(w * D, "sum", by = g), rowsum(w * X, g)))
-        expect_identical(dimnames(design_statistic(w * D, "sum", by = g)),
-                         dimnames(rows_kernel(function() design_statistic(w * D, "sum", by = g))))
-        expect_true(close_rel(design_statistic(D, "mean", by = g),
-                              rowsum(X, g) / as.vector(table(g))))
+        expect_identical(
+            dimnames(design_statistic(w * D, "sum", by = g)),
+            dimnames(rows_kernel(function() design_statistic(w * D, "sum", by = g)))
+        )
+        expect_true(close_rel(design_statistic(D, "mean", by = g), rowsum(X, g) / as.vector(table(g))))
     }
     options(oc)
 }
@@ -58,7 +74,7 @@ q <- quadratic_diagonal(D, V)
 i <- sample(n, 700)
 expect_true(close_rel(quadratic_diagonal(D[i, ], V), q[i]))
 dm <- cbind(d, matrix(rnorm(n * 20), n, dimnames = list(NULL, paste0("v", 1:20))))
-many <- reformulate(c(paste0("v", 1:20), "f1"), "y")   # enough dense columns for the BLAS
+many <- reformulate(c(paste0("v", 1:20), "f1"), "y") # enough dense columns for the BLAS
 Dm <- design_matrix(many, dm)
 Vm <- crossprod(matrix(rnorm(ncol(Dm)^2), ncol(Dm))) / ncol(Dm)
 qm <- quadratic_diagonal(Dm, Vm)
