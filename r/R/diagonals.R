@@ -206,7 +206,7 @@ gram_diagonal <- function(x, weights = NULL) {
     } else {
         J <- as_jac(x)
         st <- xtx_struct_single(J)
-        g <- if (!is.null(st) && (is.null(weights) || xtx_in_range(weights, 1e-100, 1e100))) xtx_struct_gram_diag(st, weights)
+        g <- if (!is.null(st) && (is.null(weights) || xtx_safe_product(weights))) xtx_struct_gram_diag(st, weights)
         if (!is.null(g)) {
             g
         } else if (jac_kernel_ok(J)) {

@@ -54,7 +54,7 @@ def _dense_gram(X, w):
     """Use range-aware row products for exceptional magnitudes."""
     if w is None:
         return X.T @ X
-    if _core.in_range(w, 1e-100, 1e100) and _core.in_range(X, 1e-200, 1e200):
+    if _core.safe_product(w) and _core.in_range(X, 1e-200, 1e200):
         return X.T @ (X * w[:, None])
     return _rows.dense_weighted_gram(X, w, n_threads())
 
@@ -386,7 +386,7 @@ class Design:
         """Only regroup products when all factors are in the core's safe range."""
         return (self.structured and _core.safe_scale(self._scale)
                 and (weights is None or _core.safe_scale(weights))
-                and (operand is None or _core.in_range(operand, 1e-100, 1e100)))
+                and (operand is None or _core.safe_product(operand)))
 
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
@@ -1015,7 +1015,7 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     # overflow, and give way to the row kernel when they return non-finite
     # values.
     if (x._scale is None and x.structured and not (_ops.quad_sparse_rows(x) and _is_symmetric(V))
-            and _core.in_range(V, 1e-100, 1e100)):
+            and _core.safe_product(V)):
         out = _ops.quad(x, V)
         if out is not None and _core.all_finite(out):
             return out

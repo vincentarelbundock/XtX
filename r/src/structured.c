@@ -427,6 +427,46 @@ SEXP xtx_safe_scale(SEXP x)
     return ScalarLogical(xtx_core_safe_scale(REAL_RO(x), XLENGTH(x)));
 }
 
+SEXP xtx_safe_product(SEXP x, SEXP scales)
+{
+    if (isNull(scales)) return ScalarLogical(xtx_core_safe_product(REAL_RO(x), XLENGTH(x)));
+    if (XLENGTH(scales) != 2) error("Expected two scale bounds.");
+    const double *s = REAL_RO(scales);
+    return ScalarLogical(xtx_core_safe_quad(REAL_RO(x), XLENGTH(x), s[0], s[1]));
+}
+
+SEXP xtx_response_split(SEXP y)
+{
+    if (!isMatrix(y) || !isReal(y)) error("Expected a double response matrix.");
+    const double *v = REAL_RO(y);
+    int check = xtx_core_response_check(v, XLENGTH(y));
+    if (check < 0) error("`y` must be finite.");
+    if (!check) return R_NilValue;
+    int n = nrows(y), k = ncols(y);
+    SEXP mask = PROTECT(allocVector(INTSXP, k));
+    xtx_len parts = xtx_core_response_plan(v, n, k, INTEGER(mask));
+    if (parts > INT_MAX) error("Too many response columns.");
+    SEXP result = PROTECT(allocVector(VECSXP, 2));
+    SEXP out = PROTECT(allocMatrix(REALSXP, n, (int) parts));
+    xtx_core_response_split(v, n, k, INTEGER_RO(mask), REAL(out));
+    SET_VECTOR_ELT(result, 0, out);
+    SET_VECTOR_ELT(result, 1, mask);
+    UNPROTECT(3);
+    return result;
+}
+
+SEXP xtx_response_restore(SEXP a, SEXP mask)
+{
+    if (!isMatrix(a) || !isReal(a) || TYPEOF(mask) != INTSXP || XLENGTH(mask) > INT_MAX)
+        error("Invalid QR response.");
+    SEXP out = PROTECT(allocMatrix(REALSXP, nrows(a), LENGTH(mask)));
+    if (!xtx_core_response_restore(REAL_RO(a), nrows(a), ncols(a), INTEGER_RO(mask),
+                                   LENGTH(mask), NULL, REAL(out)))
+        error("Invalid QR response bands.");
+    UNPROTECT(1);
+    return out;
+}
+
 /* Are all values finite, with non-zero absolute values within [lo, hi]?
    (No allocation.) */
 SEXP xtx_in_range(SEXP x, SEXP lo_, SEXP hi_)
