@@ -45,8 +45,7 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
     const double *B = REAL_RO(B_);
     for (R_xlen_t j = 0; j < XLENGTH(B_); j++)
         if (!(fabs(B[j]) <= limit)) return R_NilValue;
-    int ld = 65536 / p; /* at most 512 KiB, or one row for a wider design */
-    if (ld < 1) ld = 1;
+    int ld = xtx_block_rows(p, XTX_BLAS_PANEL);
     if (ld > n) ld = n;
     double *buf = (double *) R_alloc((size_t) ld * p, sizeof(double));
     SEXP out = PROTECT(allocMatrix(REALSXP, n, k));

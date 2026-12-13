@@ -811,7 +811,7 @@ xtx_crossprod_args <- function(call, args, env = NULL) {
         stop(sprintf("`crossprod()` of a design takes `x`, `y`, `weights`, `by`, `groups` and `max_size`, not `%s`.",
                      bad[1L]), call. = FALSE)
     if (anyDuplicated(nm[nm != ""])) stop("An argument of `crossprod()` is given twice.", call. = FALSE)
-    out <- list(x = NULL, y = NULL, weights = NULL, by = NULL, groups = NULL, max_size = 1e8)
+    out <- list(x = NULL, y = NULL, weights = NULL, by = NULL, groups = NULL, max_size = the$group_max)
     named <- nm != ""
     out[nm[named]] <- args[named]
     free <- setdiff(c("x", "y"), nm[named])
@@ -831,7 +831,7 @@ xtx_crossprod_args <- function(call, args, env = NULL) {
 ## of g, from one pass over the rows (see the topic design_methods); with
 ## `weights`, t(X_g) %*% diag(w_g) %*% Y_g. A call without `by` (names
 ## only) is the ordinary product, or the weighted one.
-xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = 1e8, weights = NULL) {
+xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, weights = NULL) {
     if (is.null(by)) {
         if (!is.null(weights)) return(xtx_crossprod_weights(x, y, weights))
         return(if (is.null(y)) crossprod(x) else crossprod(x, y))
@@ -882,7 +882,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = 1e8, weights = 
     m <- length(groups)
     p <- ncol(x)
     q <- ncol(if (is.null(y)) x else y)
-    size <- as.double(m) * p * q
+    size <- .Call(C_xtx_group_values, m, p, q)
     if (size > max_size)
         stop(sprintf("The Gram matrices of %d groups would hold %d x %d x %d = %.4g values (%s), above `max_size` = %.4g: take the groups in batches (`groups = `), or raise `max_size`.",
                      m, m, p, q, size, format(structure(8 * size, class = "object_size"), units = "auto"), max_size),

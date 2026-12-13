@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._algebra import _BLOCK, DesignColumns, DesignCombination, _Algebra, _check_rows, _terms
+from ._algebra import DesignColumns, DesignCombination, _Algebra, _check_rows, _terms
 from ._design import Design, _as_weights
 from ._options import n_threads
 
@@ -173,7 +173,7 @@ def _sub_bilinear(x: Any, V: np.ndarray, y: Any) -> np.ndarray:
         rows = np.union1d(x._bad(True) if sx else np.zeros(0, dtype=np.intp),
                           y._bad(True) if sy else np.zeros(0, dtype=np.intp)).astype(np.intp)
     pmax = max(x._parent.p if sx else x.shape[1], y._parent.p if sy else y.shape[1], 1)
-    step = max(1, (_BLOCK // 4) // pmax)
+    step = _core.block_rows(pmax, True)
     for k in range(0, len(rows), step):
         r = rows[k:k + step]
         out[r] = np.sum((_dense_rows(x, r) @ V) * _dense_rows(y, r), axis=1)

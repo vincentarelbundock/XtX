@@ -3428,6 +3428,21 @@ done:
 typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
 static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
 
+static PyObject *py_block_rows(PyObject *self, PyObject *args)
+{
+    Py_ssize_t width;
+    int repair = 0;
+    if (!PyArg_ParseTuple(args, "n|p", &width, &repair)) return NULL;
+    return PyLong_FromLong(xtx_block_rows(width, repair ? XTX_REPAIR_BLOCK : XTX_DENSE_BLOCK));
+}
+
+static PyObject *py_group_size(PyObject *self, PyObject *args)
+{
+    int groups, p, q;
+    if (!PyArg_ParseTuple(args, "iii", &groups, &p, &q)) return NULL;
+    return PyFloat_FromDouble(xtx_group_size(groups, p, q));
+}
+
 static PyObject *py_compress_plan(PyObject *self, PyObject *args)
 {
     const char *op;
@@ -3662,6 +3677,8 @@ static PyMethodDef methods[] = {
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
     {"sql_estimate", py_sql_estimate, METH_VARARGS, "The statements of the estimate of compressed products."},
+    {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
+    {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},
     {"compress_plan", py_compress_plan, METH_VARARGS, "Automatic compression rule and cell cap."},
     {"compress_ok", py_compress_ok, METH_VARARGS, "Does the estimated cell count justify compression?"},
     {"scan_limit", py_scan_limit, METH_VARARGS, "Maximum cells for a compressed trial."},
@@ -3693,6 +3710,8 @@ PyMODINIT_FUNC PyInit__core(void)
     PyObject *max_cells = PyFloat_FromDouble(XTX_COMPRESS_MAX);
     PyObject *fraction = PyFloat_FromDouble(XTX_SAMPLE_RATIO);
     if (!max_cells || !fraction || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
+        PyModule_AddIntConstant(m, "DENSE_CHUNK", XTX_DENSE_CHUNK) < 0 ||
+        PyModule_AddIntConstant(m, "GROUP_MAX", XTX_GROUP_MAX) < 0 ||
         PyModule_AddIntConstant(m, "QR_STEPS", XTX_QR_STEPS) < 0 ||
         PyModule_AddIntConstant(m, "QR_REFINE", XTX_QR_REFINE) < 0 ||
         PyModule_AddIntConstant(m, "QR_CENTER", XTX_QR_CENTER) < 0 ||

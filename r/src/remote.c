@@ -230,15 +230,26 @@ static const double *as_doubles(SEXP x)
     return z;
 }
 
+SEXP xtx_repair_rows(SEXP width)
+{
+    return ScalarInteger(xtx_block_rows(asInteger(width), XTX_REPAIR_BLOCK));
+}
+
+SEXP xtx_group_values(SEXP groups, SEXP p, SEXP q)
+{
+    return ScalarReal(xtx_group_size(asInteger(groups), asInteger(p), asInteger(q)));
+}
+
 SEXP xtx_core_defaults(void)
 {
-    SEXP out = PROTECT(allocVector(REALSXP, 6));
+    SEXP out = PROTECT(allocVector(REALSXP, 7));
     REAL(out)[0] = XTX_TABLE_CAP;
     REAL(out)[1] = XTX_COMPRESS_MAX;
     REAL(out)[2] = XTX_SAMPLE_RATIO;
     REAL(out)[3] = XTX_QR_STEPS;
     REAL(out)[4] = XTX_QR_REFINE;
     REAL(out)[5] = XTX_QR_CENTER;
+    REAL(out)[6] = XTX_GROUP_MAX;
     UNPROTECT(1);
     return out;
 }

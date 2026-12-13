@@ -324,3 +324,16 @@ def test_remote_errors():
     with pytest.raises(TypeError, match="remote"):
         D.crossprod(R)
     con.close()
+
+
+def test_memory_planning():
+    from XtX import _core, _ops
+
+    assert _core.block_rows(0) == 2**20
+    assert _core.block_rows(3, True) == (2**18) // 3
+    assert _core.block_rows(2**21) == 1
+    assert _core.block_rows(2**21, True) == 1
+    assert _core.group_size(2**20, 2**20, 2**20) == 2**60
+    assert _core.GROUP_MAX == 1e8
+    D = XtX.design_matrix(np.ones((5, 2)))
+    assert [len(x) for _, _, x in _ops.dense_chunks(D, chunk=2)] == [2, 2, 1]
