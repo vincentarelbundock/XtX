@@ -628,14 +628,14 @@ def _factor(D: Design, tol: float, colexp: np.ndarray | None = None) -> DesignQR
     return DesignQR(D, D, R, rank, pivot, tol, colexp, centered)
 
 
-def qr(D: Any, tol: float = 1e-7) -> DesignQR:
+def qr(x: Any, tol: float = 1e-7) -> DesignQR:
     """The QR factorization of a design, as R's ``qr()`` of a design matrix.
 
     Parameters
     ----------
-    D
-        A :class:`Design`, or anything :func:`design_matrix` accepts for
-        ``D`` (a numeric matrix). Weights are a row scale: ``qr(D * np.sqrt(w))``.
+    x
+        A :class:`Design`, or a numeric matrix (which :func:`design_matrix`
+        wraps as a dense design). Weights are a row scale: ``qr(D * np.sqrt(w))``.
     tol
         The tolerance of the rank: a column is dropped when its residual
         norm after the columns before it is below ``tol`` times its norm
@@ -690,34 +690,34 @@ def qr(D: Any, tol: float = 1e-7) -> DesignQR:
     """
     from ._remote import _RemoteRows
 
-    if isinstance(D, _RemoteRows):
+    if isinstance(x, _RemoteRows):
         raise NotImplementedError("qr() is not available on a remote design: solve the normal equations from "
                                   "crossprod() and `D.T @ y`, or build the design from a data frame.")
-    if not isinstance(D, Design):
-        D = design_matrix(D)
+    if not isinstance(x, Design):
+        x = design_matrix(x)
     if not (isinstance(tol, (int, float)) and np.isfinite(tol) and tol >= 0):
         raise ValueError("`tol` must be a non-negative number.")
     tol = float(tol)
-    x = _snapshot(D)
-    out = _factor(x, tol)
+    D = _snapshot(x)
+    out = _factor(D, tol)
     if out is not None:
-        out.design = D
+        out.design = x
         return out
-    if not design_finite(x):
+    if not design_finite(D):
         raise ValueError("NA/NaN/Inf in 'x'")
     # finite entries whose squares overflow or underflow: factor the design
     # with its columns scaled by powers of two (the rule of the pivoting is
     # relative to each column's norm, so the pivots are those of X), and
     # undo the scaling in the results. The exponents are kept, not 2^-e,
     # which can overflow (entries near 1e-310).
-    X = x._fill_rows(0, x.n)  # (read only)
-    mx = np.max(np.abs(X), axis=0) if x.n else np.zeros(x.p)
-    e = np.zeros(x.p, dtype=np.int64)
+    X = D._fill_rows(0, D.n)  # (read only)
+    mx = np.max(np.abs(X), axis=0) if D.n else np.zeros(D.p)
+    e = np.zeros(D.p, dtype=np.int64)
     nz = mx > 0
     e[nz] = np.frexp(mx[nz])[1]
     Ds = design_matrix(np.asfortranarray(np.ldexp(X, -e)))
     out = _factor(Ds, tol, e)
     if out is None:
         raise ValueError("The squares of some entries of the design overflow or underflow.")
-    out.design = D
+    out.design = x
     return out

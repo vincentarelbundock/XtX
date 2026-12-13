@@ -357,6 +357,10 @@ def test_errors_and_repr(d):
         q.coef(np.ones(9))
     with pytest.raises(ValueError, match="tol"):
         XtX.qr(np.eye(2), tol=-1)
+    # (the design is `x`, as in the other functions and in R: `D` is no argument)
+    with pytest.raises(TypeError):
+        XtX.qr(D=np.eye(2))
+    np.testing.assert_array_equal(XtX.qr(x=np.eye(2), tol=1e-9).R(), XtX.qr(np.eye(2), 1e-9).R())
     assert "rank 3" in repr(q)
 
 
