@@ -115,14 +115,14 @@ def test_products_match_dense(data, formula):
 def test_threads_give_identical_results(data):
     D = XtX.design_matrix("y ~ g * h * x + poly(z, 2)", data)
     V = np.eye(D.p)
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         a = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
-        XtX.threads(4)
+        XtX.options(threads=4)
         b = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
     for u, v in zip(a, b):
         assert same_bits(u, v)
 
@@ -133,11 +133,10 @@ def test_new_data_uses_training_state(data):
     mm = model_matrix(f, data).rhs
     new = data.iloc[:80]
     new = new[new.g != "a"]
-    D2 = D.with_data(new)
+    D2 = XtX.design_matrix(D, new)
     assert same_bits(np.asarray(D2), mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
     assert D2.columns == D.columns
-    D3 = XtX.design_matrix(D, new)
-    assert same_bits(np.asarray(D3), np.asarray(D2))
+    assert not hasattr(D, "with_data")  # (design_matrix(D, data) is the one way)
 
 
 def test_unseen_levels_are_zero_rows(data):
@@ -151,7 +150,7 @@ def test_unseen_levels_are_zero_rows(data):
     new.loc[new.index[2], "h"] = "Q"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        D2 = D.with_data(new)
+        D2 = XtX.design_matrix(D, new)
         X2 = mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64)
     assert same_bits(np.asarray(D2), X2)
     assert close(D2.crossprod(), X2.T @ X2)
@@ -371,10 +370,10 @@ def test_narrow_numeric_products_are_float64(formula):
     assert list(Fi.dtypes) == list(D.to_formulaic("pandas").dtypes)
     new = narrow_data(25, 4)
     new.loc[1, ["a", "b", "u", "v", "s"]] = [-128, -128, 255, 255, -30000]
-    for E in (D.with_data(new), XtX.design_matrix(D, new)):
-        assert same_bits(np.asarray(E), narrow_reference(formula, new))
-        M = E.to_formulaic("numpy").__wrapped__
-        assert M.dtype == np.float64 and same_bits(M, np.asarray(E))
+    E = XtX.design_matrix(D, new)
+    assert same_bits(np.asarray(E), narrow_reference(formula, new))
+    M = E.to_formulaic("numpy").__wrapped__
+    assert M.dtype == np.float64 and same_bits(M, np.asarray(E))
 
 
 def test_narrow_numeric_dtypes():
@@ -396,7 +395,7 @@ def test_narrow_numeric_dtypes():
     assert F.dtypes.tolist() == mm.dtypes.tolist()[:4] + [np.float64] * 2
     assert F["z:w"].iloc[0] == 100.0 * float(np.float32(1.23)) != 123.0
     assert same_bits(F.to_numpy(dtype=np.float64), np.asarray(D))
-    for E in (D[[1]], D[[0, 0]], D.with_data(d.iloc[::-1])):
+    for E in (D[[1]], D[[0, 0]], XtX.design_matrix(D, d.iloc[::-1])):
         assert E.to_formulaic().dtypes.tolist() == F.dtypes.tolist()
 
 
@@ -601,7 +600,7 @@ def test_to_sparse_from_row_entries_any_threads():
                       "f": pd.Categorical(rng.integers(0, 60, n), categories=range(62))})
     d.loc[[3, 100, 350], "x"] = [np.nan, np.inf, -0.0]
     d.loc[[5, 399], "z"] = [0.0, -np.inf]
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
     try:
         for fo in ("~ 0 + f", "~ f:x + g", "~ C(g, contr.poly) * x + f", "~ poly(z, 2):g + x:z"):
@@ -610,13 +609,13 @@ def test_to_sparse_from_row_entries_any_threads():
             s = rng.normal(size=D.n)
             s[::7] = 0.0
             for T in (1, 2, 3):
-                XtX.threads(T)
+                XtX.options(threads=T)
                 assert same_sparse(D.to_sparse(), X), (fo, T)
                 with np.errstate(invalid="ignore"):
                     assert same_sparse((s * D).to_sparse(), np.asarray(s * D)), (fo, T)
                     assert same_sparse(D[::3].to_sparse(), X[::3]), (fo, T)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
         _core.min_chunk_rows(old_chunk)
 
 
@@ -626,7 +625,7 @@ def test_to_sparse_is_linear_in_entries():
     import time
 
     rng = np.random.default_rng(9)
-    old = XtX.threads()
+    old = XtX.options()["threads"]
 
     def secs(L):
         D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(rng.integers(0, L, 4000),
@@ -640,11 +639,11 @@ def test_to_sparse_is_linear_in_entries():
         return best, S
 
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         few, _ = secs(20)
         many, S = secs(5000)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
     assert S.shape == (4000, 5000) and S.nnz == 4000 and np.all(S.data == 1.0)
     assert many < 10 * max(few, 0.005), (many, few)
 
@@ -671,7 +670,7 @@ def test_to_formulaic_default_and_repr(data):
     assert same_model_matrix(D.to_formulaic(), model_matrix("y ~ g * k + x", sub).rhs, prods)
     nd = data.iloc[:10]
     mm = model_matrix("y ~ g * k + x", sub).rhs
-    assert same_model_matrix(D.with_data(nd).to_formulaic(), mm.model_spec.get_model_matrix(nd), prods)
+    assert same_model_matrix(XtX.design_matrix(D, nd).to_formulaic(), mm.model_spec.get_model_matrix(nd), prods)
     pl = pytest.importorskip("polars")
     ps = pl.from_pandas(sub.assign(g=sub.g.astype(str)))
     assert same_model_matrix(XtX.design_matrix("y ~ g * k + x", ps).to_formulaic(),
@@ -695,7 +694,7 @@ def test_errors(data):
     with pytest.raises(ValueError):
         XtX.quadratic_diagonal(D, np.eye(D.p + 1))
     with pytest.raises(ValueError):
-        XtX.threads(-1)
+        XtX.options(threads=-1)
 
 
 def test_core_errors_raise():

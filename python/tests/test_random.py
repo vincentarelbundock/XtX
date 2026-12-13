@@ -85,14 +85,14 @@ def test_random_formula_identical_to_formulaic(seed):
                  if len(t.components) > 1 and any(c.kind == "n" for c in t.components) for nm in t.names}
         assert list(F.dtypes) == [np.dtype(np.float64) if nm in prods else dt for nm, dt in mm.dtypes.items()], f
         assert F.index.equals(mm.index), f
-        before = XtX.threads()
+        before = XtX.options()["threads"]
         try:
-            XtX.threads(4)
+            XtX.options(threads=4)
             assert np.array_equal(bits(np.asarray(XtX.design_matrix(f, d))), bits(np.asarray(D))), f
         finally:
-            XtX.threads(before)
+            XtX.options(threads=before)
         ref_new, ref_err = outcome(lambda: mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
-        got_new, err = outcome(lambda: np.asarray(D.with_data(new)))
+        got_new, err = outcome(lambda: np.asarray(XtX.design_matrix(D, new)))
         assert (ref_err is None) == (err is None), (f, ref_err, err)
         if ref_err is None:
             assert np.array_equal(bits(got_new), bits(ref_new)), f

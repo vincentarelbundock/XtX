@@ -71,7 +71,7 @@ def test_bilinear_quadratic_identity_and_polarization(data, designs):
     np.testing.assert_array_equal(XtX.bilinear_diagonal(D1, V1, D1), XtX.quadratic_diagonal(D1, V1))
     np.testing.assert_allclose(XtX.bilinear_diagonal(D1, V1, XtX.design_matrix("~ x * f", data)),
                                XtX.quadratic_diagonal(D1, V1), rtol=1e-12, atol=1e-12)
-    D0 = D1.with_data(data.assign(x=data.x * 2))
+    D0 = XtX.design_matrix(D1, data.assign(x=data.x * 2))
     S = V1.T @ V1
     pol = (XtX.quadratic_diagonal(D1 + D0, S) - XtX.quadratic_diagonal(D1 - D0, S)) / 4
     np.testing.assert_allclose(XtX.bilinear_diagonal(D1, S, D0), pol, rtol=1e-9, atol=1e-9)
@@ -84,7 +84,7 @@ def test_bilinear_representations(data, designs):
     ref = bil(X1, V, X2)
     np.testing.assert_allclose(XtX.bilinear_diagonal(s * D1, V, D2), s * ref, rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(XtX.bilinear_diagonal(D1, V, s * D2), s * ref, rtol=1e-12, atol=1e-12)
-    J = D1.with_data(data.assign(x=data.x + 1)) - D1
+    J = XtX.design_matrix(D1, data.assign(x=data.x + 1)) - D1
     XJ = np.asarray(J)
     np.testing.assert_allclose(XtX.bilinear_diagonal(J, V, D2), bil(XJ, V, X2), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(XtX.bilinear_diagonal(D2, V.T, 2 * J), 2 * bil(XJ, V, X2), rtol=1e-12, atol=1e-12)
@@ -137,14 +137,14 @@ def test_bilinear_threads():
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n), "z": rng.uniform(size=n)})
     G1, G2 = XtX.design_matrix("~ x * f", d), XtX.design_matrix("~ z + f", d)
     V = rng.normal(size=(G1.p, G2.p))
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         b1 = XtX.bilinear_diagonal(G1, V, G2)
-        XtX.threads(4)
+        XtX.options(threads=4)
         np.testing.assert_array_equal(XtX.bilinear_diagonal(G1, V, G2), b1)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +178,7 @@ def test_gram_diagonal_representations(data, designs):
     w = data.w.to_numpy()
     s = np.round(np.random.default_rng(3).uniform(-2, 2, D1.n), 2)
     ref = lambda X, ww=w: (ww[:, None] * X**2).sum(0)  # noqa: E731
-    J = D1.with_data(data.assign(x=data.x + 1)) - D1
+    J = XtX.design_matrix(D1, data.assign(x=data.x + 1)) - D1
     XJ = np.asarray(J)
     np.testing.assert_allclose(XtX.gram_diagonal(s * J, weights=w), ref(s[:, None] * XJ), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(XtX.gram_diagonal(X1, weights=w), ref(X1), rtol=1e-12, atol=1e-12)
@@ -227,15 +227,15 @@ def test_gram_diagonal_threads():
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n)})
     G = XtX.design_matrix("~ x * f", d)
     w = rng.uniform(size=n)
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         g1 = XtX.gram_diagonal(G, weights=w)
-        XtX.threads(4)
+        XtX.options(threads=4)
         np.testing.assert_allclose(XtX.gram_diagonal(G, weights=w), g1, rtol=1e-13)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
         _core.min_chunk_rows(old_chunk)
 
 

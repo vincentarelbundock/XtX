@@ -149,7 +149,7 @@ xtx_remote_bilinear <- function(x, V, y) {
 
 #' The weighted sums of squares of the columns of a design
 #'
-#' `gram_diagonal(x, w)` is `colSums(w * X^2)`, the diagonal of
+#' `gram_diagonal(x, weights = w)` is `colSums(w * X^2)`, the diagonal of
 #' `crossprod(x, w * x)`, without forming `X` or the `p` by `p` Gram
 #' matrix: memory of order `p` (per thread) instead of `p^2`, and work of
 #' order the number of non-zero entries. For column norms, the scaling of
@@ -170,13 +170,13 @@ xtx_remote_bilinear <- function(x, V, y) {
 #'
 #' For a remote design, one scan: by cell of the factors of each term, the
 #' sum of `w` times the square of the product of its numeric variables,
-#' then the squared contrasts. `w` is then the name of a column of the
+#' then the squared contrasts. `weights` is then the name of a column of the
 #' remote data, a [DBI::SQL()] expression or a remote column of the design;
 #' the row scale of `s * D` multiplies it by `s^2`.
 #'
 #' @param x A `design_matrix` (or scaled rows, a combination or a column
 #'   subset of one), a remote design, or a numeric matrix.
-#' @param w `NULL` (all ones) or the weights: one value per row (for a
+#' @param weights `NULL` (all ones) or the weights: one value per row (for a
 #'   remote design, see Details).
 #' @return A vector with one value per column, named by the columns.
 #' @seealso [crossprod()][design_methods], [bilinear_diagonal()]
@@ -186,34 +186,34 @@ xtx_remote_bilinear <- function(x, V, y) {
 #' w <- runif(100)
 #' all.equal(gram_diagonal(D, w), diag(crossprod(D, w * D)))
 #' @export
-gram_diagonal <- function(x, w = NULL) {
+gram_diagonal <- function(x, weights = NULL) {
     if (xtx_is_sub(x)) {
-        out <- gram_diagonal(xtx_sub_of(x), w)[xtx_sub_cols(x)]
+        out <- gram_diagonal(xtx_sub_of(x), weights)[xtx_sub_cols(x)]
         names(out) <- colnames(x)
         return(out)
     }
-    if (inherits(x, "xtx_remote")) return(xtx_remote_gram_diag(x, w))
+    if (inherits(x, "xtx_remote")) return(xtx_remote_gram_diag(x, weights))
     if (!inherits(x, "xtx_matrix")) checkmate::assert_matrix(x, mode = "numeric")
     n <- nrow(x)
-    if (!is.null(w)) {
-        checkmate::assert_numeric(w, len = n)
-        if (!is.null(dim(w)) && length(dim(w)) != 2L) stop("`w` must be a vector.", call. = FALSE)
-        w <- as.double(w)
+    if (!is.null(weights)) {
+        checkmate::assert_numeric(weights, len = n)
+        if (!is.null(dim(weights)) && length(dim(weights)) != 2L) stop("`weights` must be a vector.", call. = FALSE)
+        weights <- as.double(weights)
     }
     out <- if (is.matrix(x)) {
         if (!is.double(x)) storage.mode(x) <- "double"
-        if (is.null(w)) colSums(x * x) else colSums(x * (w * x))
+        if (is.null(weights)) colSums(x * x) else colSums(x * (weights * x))
     } else {
         J <- as_jac(x)
         st <- xtx_struct_single(J)
-        g <- if (!is.null(st) && (is.null(w) || xtx_in_range(w, 1e-100, 1e100))) xtx_struct_gram_diag(st, w)
+        g <- if (!is.null(st) && (is.null(weights) || xtx_in_range(weights, 1e-100, 1e100))) xtx_struct_gram_diag(st, weights)
         if (!is.null(g)) {
             g
         } else if (jac_kernel_ok(J)) {
-            do.call(.Call, c(list(C_xtx_jac_gram_diag), jac_args(J), list(w, NULL, design_threads())))
+            do.call(.Call, c(list(C_xtx_jac_gram_diag), jac_args(J), list(weights, NULL, design_threads())))
         } else {
             X <- as.matrix(J)
-            if (is.null(w)) colSums(X * X) else colSums(X * (w * X))
+            if (is.null(weights)) colSums(X * X) else colSums(X * (weights * X))
         }
     }
     out <- as.vector(out)
@@ -264,7 +264,7 @@ xtx_struct_gram_diag <- function(st, w) {
 xtx_remote_gram_diag <- function(x, w) {
     wsql <- NULL
     if (!is.null(w)) {
-        wc <- xtx_remote_cols(x, w, "w")
+        wc <- xtx_remote_cols(x, w, "weights")
         x <- wc$D
         wsql <- wc$sql
     }

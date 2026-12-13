@@ -46,8 +46,7 @@ xtx_compress_mode <- function(mode = getOption("xtx.remote_compress", "auto")) {
 ## The real GROUP BY gives up as well when it has more patterns than
 ## that (xtx_sql_scan(), `limit`; xtx_sql_cell_design()). The estimate is asked once for the rows of
 ## a design and a set of keys; the operations differ only in `ratio`.
-xtx_compress_worth <- function(D, keys, n, group = character(),
-                              ratio = getOption("xtx.remote_compress_ratio", 0.1)) {
+xtx_compress_worth <- function(D, keys, n, group = character(), ratio) {
     ck <- paste(c(D$filter, keys, group), collapse = "\r")
     if (is.null(D$cache$worth[[ck]])) D$cache$worth[[ck]] <- xtx_compress_estimate(D, keys, n, group)
     xtx_compress_ok(D$cache$worth[[ck]], ratio)

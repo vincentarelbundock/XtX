@@ -87,8 +87,8 @@ def test_blocks_representations(case):
     d, D, X, w = case
     p = X.shape[1]
     a, b = cols(p, I), cols(p, J)
-    Jc = D.with_data(d.assign(x=d.x + 1)) - D
-    Xc = np.asarray(D.with_data(d.assign(x=d.x + 1))) - X
+    Jc = XtX.design_matrix(D, d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(XtX.design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc[:, a].crossprod(Jc[:, b]), Xc[:, a].T @ Xc[:, b])
     near((2 * Jc)[:, a].crossprod(Jc[:, b], weights=w), 2 * Xc[:, a].T @ (w[:, None] * Xc[:, b]))
     near(D[:50][:, a].crossprod(), X[:50, a].T @ X[:50, a])
@@ -149,16 +149,16 @@ def test_threads_same_values():
     d = pd.DataFrame({"x": rng.normal(size=m), "f": rng.integers(0, 300, m).astype(str)})
     D = XtX.design_matrix("~ x + f", d)
     K = np.array([0, 1, 50, 1])
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
     try:
-        XtX.threads(1)
+        XtX.options(threads=1)
         a, b = _gram_sel(D, K), D.crossprod(by=d.f)
-        XtX.threads(4)
+        XtX.options(threads=4)
         near(_gram_sel(D, K), a, 1e-12)
         near(D.crossprod(by=d.f), b, 1e-12)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
         _core.min_chunk_rows(old_chunk)
 
 
@@ -178,8 +178,8 @@ def test_cross_gram(case):
     near((D * w).crossprod(Z), X.T @ (w[:, None] * Zm))
     near(D[:, a].crossprod(Z), X[:, a].T @ Zm)
     near(D[:, a].T @ Z[:, [2, 0, 2]], X[:, a].T @ Zm[:, [2, 0, 2]])
-    Jc = D.with_data(d.assign(x=d.x + 1)) - D
-    Xc = np.asarray(D.with_data(d.assign(x=d.x + 1))) - X
+    Jc = XtX.design_matrix(D, d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(XtX.design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc.crossprod(Z), Xc.T @ Zm)
     near(Jc.T @ Z, Xc.T @ Zm)
     near(Z.crossprod(Jc, weights=w), Zm.T @ (w[:, None] * Xc))
@@ -210,8 +210,8 @@ def test_groups(case):
     a, b = cols(p, I), cols(p, J)
     Z = XtX.design_matrix("~ np.square(x) + h:z + k", d)
     near(D[:, a].crossprod(Z, by=d.g), blocks(X[:, a], np.asarray(Z), gv))
-    Jc = D.with_data(d.assign(x=d.x + 1)) - D
-    Xc = np.asarray(D.with_data(d.assign(x=d.x + 1))) - X
+    Jc = XtX.design_matrix(D, d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(XtX.design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc[:, a].crossprod(Jc[:, b], weights=w, by=g), blocks(Xc[:, a], Xc[:, b], gv, w))
     Dd = XtX.design_matrix(np.asfortranarray(X.copy()))
     near(Dd.crossprod(by=g), blocks(X, X, gv))

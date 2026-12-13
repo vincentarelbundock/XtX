@@ -241,6 +241,12 @@ operations <- function(case, obj, X, A) {
         for (r in list(...)) if (!isTRUE(r)) return(r)
         TRUE
     }
+    ## crossprod(x, y, weights = w) is the computation of crossprod(x, w * y), to the bit, except for a
+    ## combination of two designs, whose weights go to its symmetric product (xtx#7t62)
+    as_route <- function(got, route, obj, what) {
+        if (length(XtX:::xtx_terms(XtX:::xtx_unsub(obj))) == 2L || strict_identical(got, route)) TRUE
+        else sprintf("%s: not the bits of the route", what)
+    }
     list(
         matmul = function() all_true(
             close_to(obj %*% b, X %*% b, A %*% abs(b), tol, "D %*% b"),
@@ -250,7 +256,10 @@ operations <- function(case, obj, X, A) {
             close_to(crossprod(obj, Y), crossprod(X, Y), crossprod(A, abs(Y)), tol, "crossprod(D, Y)")),
         crossprod = function() all_true(
             close_to(crossprod(obj), crossprod(X), crossprod(A), tol, "crossprod(D)"),
-            close_to(crossprod(obj, w * obj), crossprod(X, w * X), crossprod(A, aw * A), tol, "crossprod(D, w * D)")),
+            close_to(crossprod(obj, w * obj), crossprod(X, w * X), crossprod(A, aw * A), tol, "crossprod(D, w * D)"),
+            close_to(crossprod(obj, weights = w), crossprod(X, w * X), crossprod(A, aw * A), tol,
+                     "crossprod(D, weights = w)"),
+            as_route(crossprod(obj, weights = w), crossprod(obj, w * obj), obj, "crossprod(D, weights = w)")),
         sums = function() all_true(
             close_to(colSums(obj), colSums(X), colSums(A), tol, "colSums"),
             close_to(rowSums(obj), rowSums(X), rowSums(A), tol, "rowSums"),
@@ -276,6 +285,7 @@ operations <- function(case, obj, X, A) {
             AI <- A[, I, drop = FALSE]
             AJ <- A[, J, drop = FALSE]
             G <- crossprod(obj, w * obj, by = by)
+            Gk <- if (n) crossprod(obj[, I], obj[, J], weights = w, by = by, groups = 1L)
             lv <- sort(unique(by))
             Gr <- array(0, c(p, p, length(lv)))
             Ga <- Gr
@@ -290,6 +300,17 @@ operations <- function(case, obj, X, A) {
                          "crossprod(D[, I], D[, J])"),
                 close_to(crossprod(obj[, I], w * obj[, J]), crossprod(XI, w * XJ), crossprod(AI, aw * AJ), tol,
                          "crossprod(D[, I], w * D[, J])"),
+                close_to(crossprod(obj[, I], obj[, J], weights = w), crossprod(XI, w * XJ), crossprod(AI, aw * AJ), tol,
+                         "crossprod(D[, I], D[, J], weights = w)"),
+                as_route(crossprod(obj[, I], obj[, J], weights = w), crossprod(obj[, I], w * obj[, J]), obj,
+                         "crossprod(D[, I], D[, J], weights = w)"),
+                close_to(matrix(crossprod(obj, weights = w, by = by), p), matrix(Gr, p), matrix(Ga, p), tol,
+                         "crossprod(D, weights = w, by)"),
+                as_route(crossprod(obj, weights = w, by = by), G, obj, "crossprod(D, weights = w, by)"),
+                if (n) close_to(matrix(Gk, length(I)),
+                                crossprod(XI[by == lv[1L], , drop = FALSE], (w * XJ)[by == lv[1L], , drop = FALSE]),
+                                crossprod(AI[by == lv[1L], , drop = FALSE], (aw * AJ)[by == lv[1L], , drop = FALSE]),
+                                tol, "crossprod(D[, I], D[, J], weights = w, by, groups)") else TRUE,
                 close_to(sel(I, NULL), crossprod(XI), crossprod(AI), tol, "gram_sel(I)"),
                 close_to(sel(I, J), crossprod(XI, XJ), crossprod(AI, AJ), tol, "gram_sel(I, J)"),
                 close_to(matrix(G, p), matrix(Gr, p), matrix(Ga, p), tol, "crossprod(D, w * D, by)"),
@@ -319,12 +340,12 @@ operations <- function(case, obj, X, A) {
             Sa <- rowsum(aw * A, by)
             tot <- drop(rowsum(w, by))
             all_true(
-                close_to(design_statistic(obj, "sum", by = by, w = w), S, Sa, tol, "design_statistic(sum, by)"),
-                close_to(design_statistic(obj, "mean", by = by, w = w), S / tot, Sa / abs(tot), 4 * tol,
+                close_to(design_statistic(obj, "sum", by = by, weights = w), S, Sa, tol, "design_statistic(sum, by)"),
+                close_to(design_statistic(obj, "mean", by = by, weights = w), S / tot, Sa / abs(tot), 4 * tol,
                          "design_statistic(mean, by)"))
         },
         moments = function() {
-            mo <- augmented_gram(obj, y, w = w)
+            mo <- augmented_gram(obj, y, weights = w)
             r <- all_true(
                 close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                 close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty"),
@@ -494,6 +515,10 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
         r <- list(
             close_to(crossprod(obj), crossprod(X), crossprod(A), tol, "crossprod(D)"),
             close_to(crossprod(obj, "w" * obj), crossprod(X, w * X), crossprod(A, aw * A), tol, "crossprod(D, w * D)"),
+            close_to(crossprod(obj, weights = "w"), crossprod(X, w * X), crossprod(A, aw * A), tol,
+                     "crossprod(D, weights = w)"),
+            close_to(crossprod(obj, weights = with(obj, w)), crossprod(X, w * X), crossprod(A, aw * A), tol,
+                     "crossprod(D, weights = column)"),
             close_to(crossprod(obj, "y"), crossprod(X, y), crossprod(A, abs(y)), tol, "crossprod(D, y)"),
             close_to(colSums(obj), colSums(X), colSums(A), tol, "colSums"),
             close_to(colSums("w" * obj), crossprod(X, w), crossprod(A, aw), tol, "colSums(w * D)"),
@@ -501,7 +526,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
             if (n) close_to(by_id(obj %*% b, rr$id, ".fitted"), X %*% b, A %*% abs(b), tol, "D %*% b") else TRUE,
             if (n) close_to(by_id(quadratic_diagonal(obj, V), rr$id, ".quad"), rowSums((X %*% V) * X),
                             rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal") else TRUE,
-            close_to(design_statistic(obj, "sum", by = "gb", w = "w"), rowsum(w * X, rr$gb), rowsum(aw * A, rr$gb),
+            close_to(design_statistic(obj, "sum", by = "gb", weights = "w"), rowsum(w * X, rr$gb), rowsum(aw * A, rr$gb),
                      tol, "design_statistic(sum, by)"),
             close_to(gram_diagonal(obj), colSums(X * X), colSums(A * A), tol, "gram_diagonal(D)"),
             close_to(gram_diagonal(obj, "w"), colSums(X * (w * X)), colSums(A * (aw * A)), tol, "gram_diagonal(D, w)"),
@@ -509,7 +534,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
                             rowSums((X %*% Vn) * (rr$z * X)), rowSums((A %*% abs(Vn)) * (rr$z * A)), 4 * tol,
                             "bilinear_diagonal(D, V, z * D)") else TRUE)
         if (mode != "scaled") {
-            mo <- augmented_gram(obj, with(obj, y), w = with(obj, w))  # (a remote design takes columns, not names)
+            mo <- augmented_gram(obj, with(obj, y), weights = with(obj, w))  # (a remote design takes columns, not names)
             r <- c(r, list(close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                            close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty")))
         }

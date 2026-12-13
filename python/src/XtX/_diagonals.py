@@ -15,7 +15,8 @@ import numpy as np
 
 from . import _core
 from ._algebra import _BLOCK, DesignColumns, DesignCombination, _Algebra, _check_rows, _terms
-from ._design import Design, _as_weights, threads
+from ._design import Design, _as_weights
+from ._options import n_threads
 
 _GRAM_DIAG = 7
 
@@ -146,7 +147,7 @@ def _bilinear(x: Any, V: np.ndarray, y: Any) -> np.ndarray:
     Vf = np.asfortranarray(V)
     ta, sa, ta2, sa2, oa = _side(x, Vf)
     tb, sb, tb2, sb2, ob = _side(y, Vf)
-    out = _core.rows_bilinear(x.n, x.p, ta, sa, ta2, sa2, y.p, tb, sb, tb2, sb2, Vf, threads())
+    out = _core.rows_bilinear(x.n, x.p, ta, sa, ta2, sa2, y.p, tb, sb, tb2, sb2, Vf, n_threads())
     if oa is not None:
         out = oa * out
     if ob is not None:
@@ -272,8 +273,8 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
             return out
     t, s, t2, s2, _ = _side(x)
     if t2 is None:
-        return _core.rows(_GRAM_DIAG, x.n, x.p, t, w, None, 1, threads(), s)
-    return _core.rows(_GRAM_DIAG, x.n, x.p, t, w, None, 1, threads(), s, t2, s2)
+        return _core.rows(_GRAM_DIAG, x.n, x.p, t, w, None, 1, n_threads(), s)
+    return _core.rows(_GRAM_DIAG, x.n, x.p, t, w, None, 1, n_threads(), s, t2, s2)
 
 
 def _squared_terms(D: Design) -> list:
@@ -312,7 +313,7 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
     if s is not None or w is not None:
         ww = (1.0 if s is None else np.asarray(s, dtype=np.float64)**2) * (1.0 if w is None else w)
         ww = np.asfortranarray(np.broadcast_to(ww, (x.n,)).reshape(x.n, 1))
-    out = np.asarray(_core.contract_xty(x.n, x.p, terms, ww, threads()), dtype=np.float64).reshape(-1)
+    out = np.asarray(_core.contract_xty(x.n, x.p, terms, ww, n_threads()), dtype=np.float64).reshape(-1)
     return out if _core.all_finite(out) else None
 
 
@@ -320,7 +321,7 @@ def _remote_gram_diag(D: Any, w: Any) -> np.ndarray:
     """The column sums (not compressed) of the "squared" design, whose parts have their numeric products squared
     and their contrasts squared entry by entry. Two parts of a term never share a column (each writes the columns of
     its own numeric product), so the square of a column is the square of its one part: no cross terms."""
-    terms, desc, mode = D._terms, D._desc, D.__dict__.get("compress", None)
+    terms, desc, mode = D._terms, D._desc, D.__dict__.get("compress", None)  # (None: the option)
     sq = [t[:6] + ([c if c is None or isinstance(c, tuple) else np.asfortranarray(c * c) for c in t[6]]
                    if t[6] is not None else None,) + t[7:] for t in terms]
     d = list(desc)
@@ -331,7 +332,4 @@ def _remote_gram_diag(D: Any, w: Any) -> np.ndarray:
         return np.asarray(D._colsums(None, w, False), dtype=np.float64)
     finally:
         D._terms, D._desc = terms, desc
-        if mode is None:
-            del D.compress
-        else:
-            D.compress = mode
+        D.compress = mode

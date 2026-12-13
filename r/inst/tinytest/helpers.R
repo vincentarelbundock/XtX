@@ -212,7 +212,7 @@ record_queries <- function(expr) {
 }
 
 # The plan of a formula and training data, or of a fitted model (internal
-# to XtX; users reach plans through design_matrix(, newdata = )).
+# to XtX; users reach plans through design_matrix(, output = "plan")).
 plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 
 # Functions that are internal since the export surface was cut to six

@@ -40,7 +40,7 @@ def test_memory_lines_up_with_matrix_rows():
     assert np.array_equal(z, np.log(zz.z) * zz.y + zz.x ** 2)
 
 
-def test_rows_selection_scale_and_with_data():
+def test_rows_selection_scale_and_new_data():
     d = _na_frame()
     D = XtX.design_matrix("y ~ x + f", d)
     y, x = D.column("y"), D.column("x")
@@ -52,7 +52,7 @@ def test_rows_selection_scale_and_with_data():
     S = 3.0 * D[i]  # a scale is ignored
     assert np.array_equal(S.column("y"), D.column("y")[i])
     d2 = d.iloc[10:40].copy()
-    E = D.with_data(d2)
+    E = XtX.design_matrix(D, d2)
     ok = d2[["x", "f"]].notna().all(axis=1).to_numpy()
     assert np.array_equal(E.column("y"), d2["y"].to_numpy()[ok])
     assert np.array_equal(E[[0, 1]].column("x"), d2["x"].to_numpy()[ok][:2])
@@ -69,7 +69,7 @@ def test_polars_and_context():
     F = XtX.design_matrix("y ~ x + z", d, context={"scale": 10.0, "shift": np.float64(2)})
     ok = d["x"].notna().to_numpy()
     assert np.array_equal(F.column("scale * y + shift"), 10.0 * d.y.to_numpy()[ok] + 2)
-    with_ctx = F.with_data(d, context={"scale": 3.0})
+    with_ctx = XtX.design_matrix(F, d, context={"scale": 3.0})
     assert np.array_equal(with_ctx.column("scale * y"), 3.0 * d.y.to_numpy()[ok])
 
 

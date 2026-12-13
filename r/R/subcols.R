@@ -265,8 +265,8 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 #' @method crossprod xtx_sub
 #' @export
 crossprod.xtx_sub <- function(x, y = NULL, ...) {
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)))
-    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size))
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
+    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
     ## a block of the Gram matrix of designs in memory: from the selected
     ## columns when that pays (xtx_sel_pays()), else the columns of the
     ## full product
@@ -405,6 +405,7 @@ setAs("xtx_sub", "dgCMatrix", function(from)
     methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE])
 
 setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_sub"), function(x, y = NULL, ...) {
+    xtx_crossprod_sparse_only(...)
     if (xtx_is_remote(y)) stop("`crossprod(<sparse matrix>, design)` needs a design in memory.", call. = FALSE)
     xtx_crossprod_sparse(x, xtx_sub_of(y))[, xtx_sub_cols(y), drop = FALSE]
 })

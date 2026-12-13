@@ -31,7 +31,7 @@ Three choices follow:
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
-  [Remote], [Designs over DuckDB tables, queries and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_compress.py`, `_remote_source.py`],
+  [Remote], [Designs over DuckDB tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_compress.py`, `_remote_source.py`],
   [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`],
 )
 
@@ -43,7 +43,7 @@ Three choices follow:
 
 The fill performs the same floating point operations as R, cell by cell. Only the order in which rows are visited changes. This is why `as.matrix(D)` is identical to `model.matrix()`, including `NA`, `NaN`, `Inf` and the sign of zero.
 
-*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, newdata)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`r/R/parts.R`).
+*Plans.* A plan keeps what a design fixes for later data: the terms, the transformations that depend on the data (`poly()`, `ns()`, `scale()`) with their training parameters, the factor levels and the contrasts (`r/R/plan.R`). `design_matrix(plan, data)` applies it to new rows. Remote designs carry a plan too. An internal generic, `design_parts()`, extracts these parts from a fitted model, with methods for the common model classes (`r/R/parts.R`).
 
 *Python.* formulaic builds a model matrix in three steps: it evaluates each factor of the formula, decides which categorical factors lose a level so that the matrix is structurally full rank, and multiplies the encoded factors of each term column by column. The Python package runs formulaic's own code for the first two steps and replaces the third (`python/src/XtX/_formulaic.py`). A numeric factor gives its encoded columns. A categorical factor gives integer codes and a small table: the encoded row of each level, obtained by running formulaic's encoder on the levels themselves, so that its entries are those formulaic puts in the matrix, whatever the contrasts. The dense fill multiplies the factors of each term in the order formulaic does (the factors with several columns, then the product of those with one column), which is why `np.asarray(D)` is identical bit for bit. The numeric columns are float64, so interactions of narrow integer or `float32` variables are computed in float64, deliberately, where formulaic computes them in the narrow dtype (and can wrap around or round). A term that formulaic scales by a constant is not described in this way; such a design wraps formulaic's dense matrix.
 
@@ -70,9 +70,9 @@ In memory there are two sets of kernels:
 
 Both packages use the row kernels: in Python, a design with a value that is not finite, or so large that a product could overflow, goes through them too, and Jacobians of two designs (`D1 - D0`) are R only.
 
-*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so both packages use the same kernel; in both it is internal (Python has no `xtx.dedup` option yet). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
+*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so both packages use the same kernel; in both it is internal (Python's `XtX.options()` has no `dedup` yet). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
 
-*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.threads()` in Python). The default is half of the available threads.
+*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.options(threads=)` in Python). The default is half of the available threads.
 
 The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`r/R/algebra.R`; `r/R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
 
@@ -110,7 +110,7 @@ Each package must build from its own directory, so `r/src/core/` and `python/src
 
 = Out-of-core data
 
-A remote design is made from a DuckDB table, a SQL query or Parquet files. The rows stay in the database. How to use it is in #link("out-of-core.html")[Out-of-core data].
+A remote design is made from a DuckDB table or view, or from Parquet files. The rows stay in the database. How to use it is in #link("out-of-core.html")[Out-of-core data].
 
 == Primitives
 
@@ -160,11 +160,11 @@ A variable that SQL cannot compute, such as a call to an R function with no tran
 
 When the data have few patterns, the scan also groups by the numeric variables of the design. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells (`r/R/remote_compress.R`).
 
-With `options(xtx.remote_compress = "auto")`, the default, each operation has its own rule, because compression does not pay equally: column sums have no products to save, while `crossprod()` saves one product per pair of columns. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
+With `options(xtx.remote_compress = "auto")`, the default (`XtX.options(remote_compress="auto")` in Python), each operation has its own rule, because compression does not pay equally: column sums have no products to save, while `crossprod()` saves one product per pair of columns. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
 
 #site-diagram("remote-compress")
 
-A numeric column is a distinct product of numeric variables in a term. The shares of the rows are provisional: `xtx.remote_compress_ratio` caps them, and `xtx.remote_compress_max` sets the limit of one million patterns. In memory the rule is that of repeated rows above (option `xtx.dedup`).
+A numeric column is a distinct product of numeric variables in a term. The shares of the rows are provisional: the option `xtx.remote_compress_ratio` caps them, and `xtx.remote_compress_max` sets the limit of one million patterns (`remote_compress_ratio` and `remote_compress_max` in Python). In memory the rule is that of repeated rows above (option `xtx.dedup`).
 
 == Trusted input
 
@@ -175,7 +175,6 @@ Some inputs are code, run with the rights of the R or Python session and of the 
   [*Input*], [*R*], [*Python*],
   [Formulas], [R code. In memory it is evaluated as `model.frame()` does. Remotely it is translated to SQL from a fixed list of functions, or else evaluated in R, batch by batch.], [Python code. In memory formulaic evaluates it with `eval()`. Remotely it is translated to SQL from a fixed list (`+ - * / **`, `log`, `exp`, `sqrt`, `abs`, `I()`, `C()`) and is never evaluated in Python.],
   [`with(D, expr)`, `within()`], [R code, translated or evaluated in R like a formula], [`D.column(expr)`: translated like a formula, or else used as SQL text],
-  [`sql =`], [A query, run as given], [A query, run as given],
   [SQL expressions], [`DBI::SQL()` objects only: `DBI::SQL("x > 0")`], [A string that is not the name of a column (weights, `by`, `z`, `y` of `D.T @ y`, and `D.column()` when it has no translation)],
   [Names], [Strings: columns (`"w" * D`, `by = "g"`, `keep =`), `table =` (or a `DBI::Id()`)], [A string that is the exact name of a column, `table =`, `keep =`],
   [Data], [Values and levels], [Values and levels],

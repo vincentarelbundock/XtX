@@ -37,6 +37,7 @@ expect_equal(as.vector(D %*% b), as.vector(X %*% b))
 expect_equal(as.vector(t(D) %*% w), as.vector(t(X) %*% w))
 expect_equal(crossprod(D), crossprod(X))
 expect_equal(crossprod(D, d$y), crossprod(X, d$y))
+expect_equal(crossprod(D, weights = w), crossprod(X, w * X))
 expect_equal(colSums(D), colSums(X))
 expect_equal(colMeans(D), colMeans(X))
 expect_equal(as.matrix(D[1:5, ]), X[1:5, ], check.attributes = FALSE)
@@ -76,7 +77,7 @@ expect_equal(design_statistic(D), colSums(X))
 expect_equal(design_statistic(D, "sum", by = gr), rowsum(X, d$g))
 expect_equal(design_statistic(D, "mean", by = d$g),
              rowsum(X, d$g) / as.vector(table(d$g)), check.attributes = FALSE)
-expect_equal(design_statistic(D, "mean", by = gr, w = w),
+expect_equal(design_statistic(D, "mean", by = gr, weights = w),
              rowsum(w * X, d$g) / as.vector(rowsum(w, d$g)), check.attributes = FALSE)
 
 options(op)

@@ -1,5 +1,5 @@
-## Out-of-core designs: the rows of the design live in a DuckDB table, a SQL
-## query or Parquet files, and never all at once in R.
+## Out-of-core designs: the rows of the design live in a DuckDB table or
+## view, or in Parquet files, and never all at once in R.
 ##
 ## A remote design holds the source (connection and SQL), a design_plan
 ## (terms with fixed transformations, levels, contrasts), a description of
@@ -43,11 +43,14 @@ xtx_remote <- function(object, source, contrasts.arg, xlev, dots, na.action = st
     if (is.null(nms)) nms <- rep("", length(dots))
     ra <- dots[nms %in% xtx_remote_keys]
     rest <- dots[!nms %in% xtx_remote_keys]
+    ## (only a fitted model takes other arguments: those of design_parts())
+    if (length(rest) && inherits(object, c("formula", "xtx_formula", "xtx_plan", "xtx_matrix")))
+        stop("Unknown arguments: ", paste(names(rest), collapse = ", "), call. = FALSE)
     engine <- ra$engine %||% "auto"
     checkmate::assert_choice(engine, c("auto", "sql"), .var.name = "engine")
     chunk_size <- ra$chunk_size %||% getOption("xtx.chunk_size", 250000)
     checkmate::assert_number(chunk_size, lower = 1, finite = TRUE, .var.name = "chunk_size")
-    src <- if (inherits(source, "xtx_src")) source else xtx_source(source, ra$table, ra$sql)
+    src <- if (inherits(source, "xtx_src")) source else xtx_source(source, ra$table)
     if (!is.null(subset)) {
         src$select <- sprintf("SELECT s.* FROM (%s) AS s WHERE %s", src$select, subset)
         src$base_table <- NULL
@@ -60,7 +63,6 @@ xtx_remote <- function(object, source, contrasts.arg, xlev, dots, na.action = st
         object <- object$formula
     }
     if (inherits(object, "formula")) {
-        if (length(rest)) stop("Unknown arguments: ", paste(names(rest), collapse = ", "), call. = FALSE)
         D <- xtx_remote_formula(object, src, contrasts.arg, xlev, extra, drop_unused, override)
     } else {
         if (!is.null(contrasts.arg) || !is.null(xlev))
@@ -91,18 +93,18 @@ xtx_remote_na <- function(na.action) {
 ## (in a holder environment, so that a private connection is closed once
 ## nothing refers to it), the SELECT statement that reads the rows, and the
 ## columns with their types. `source`: a DuckDB connection (with `table`, the
-## name of a table, or `sql`, a query), or Parquet paths. Returns a list of
+## name of a table or view), or Parquet paths. Returns a list of
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
 ## `base_table` (a table that can be read in batches by rowid), `label`,
 ## `proto` (a data frame with no rows and the columns of the data) and
 ## `types` (the kind of each column: "double", "integer", "logical",
 ## "character", "factor" or "other").
-xtx_source <- function(source, table = NULL, sql = NULL) {
+xtx_source <- function(source, table = NULL) {
     holder <- new.env(parent = emptyenv())
     base_table <- NULL
     if (is.character(source)) {
-        if (!is.null(table) || !is.null(sql))
-            stop("Give `table` or `sql` only with a connection.", call. = FALSE)
+        if (!is.null(table))
+            stop("Give `table` only with a connection.", call. = FALSE)
         holder$con <- DBI::dbConnect(duckdb::duckdb())
         holder$own <- TRUE
         reg.finalizer(holder, function(e) {
@@ -118,23 +120,18 @@ xtx_source <- function(source, table = NULL, sql = NULL) {
         holder$con <- source
         holder$own <- FALSE
         con <- source
-        if (is.null(table) == is.null(sql))
-            stop("Give exactly one of `table` and `sql`.", call. = FALSE)
-        if (!is.null(table)) {
-            qt <- as.character(DBI::dbQuoteIdentifier(con, table))
-            select <- sprintf("SELECT * FROM %s", qt)
-            label <- sprintf("table %s", qt)
-            ## a base table can be read in batches by rowid, without a copy
-            ok <- tryCatch({
-                DBI::dbGetQuery(con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
-                TRUE
-            }, error = function(e) FALSE)
-            if (ok) base_table <- qt
-        } else {
-            checkmate::assert_string(sql, .var.name = "sql")
-            select <- sub(";[[:space:]]*$", "", sql)
-            label <- "SQL query"
-        }
+        if (is.null(table))
+            stop("A DuckDB connection needs `table`, the name of a table or view.", call. = FALSE)
+        qt <- as.character(DBI::dbQuoteIdentifier(con, table))
+        select <- sprintf("SELECT * FROM %s", qt)
+        label <- sprintf("table %s", qt)
+        ## a base table (not a view) can be read in batches by rowid,
+        ## without a copy
+        ok <- tryCatch({
+            DBI::dbGetQuery(con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
+            TRUE
+        }, error = function(e) FALSE)
+        if (ok) base_table <- qt
     }
     proto <- DBI::dbGetQuery(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
     types <- vapply(proto, xtx_col_type, "")
@@ -700,12 +697,12 @@ as.data.frame.xtx_remote_table <- function(x, ...) {
 ## Scaled rows, as `w * D` for a design in memory: the scale is a SQL
 ## expression over the columns of the remote data (a number, a column
 ## name, or a DBI::SQL() expression), kept unevaluated in `x$scale`.
-xtx_remote_scale_sql <- function(D, s, op) {
+xtx_remote_scale_sql <- function(D, s, op, what = "scale") {
     if (inherits(s, "SQL")) {
-        checkmate::assert_string(as.character(s), .var.name = "scale")
+        checkmate::assert_string(as.character(s), .var.name = what)
         e <- sprintf("(%s)", as.character(s))
     } else if (is.character(s)) {
-        xtx_numeric_cols(D, xtx_remote_column(D, s, "scale"))
+        xtx_numeric_cols(D, xtx_remote_column(D, s, what))
         e <- sprintf("CAST(%s AS DOUBLE)", xtx_qi(D, s))
     } else if (is.numeric(s) && length(s) == 1L && is.null(dim(s))) {
         e <- xtx_sql_double(s)
@@ -716,8 +713,25 @@ xtx_remote_scale_sql <- function(D, s, op) {
     if (op == "/") e <- sprintf("(CAST(1 AS DOUBLE) / %s)", e)
     out <- if (is.null(D$scale)) e else sprintf("%s * %s", D$scale, e)
     ## check the expression now
-    xtx_remote_extend(D, c(`__xtx_scale` = out), "scale")
+    xtx_remote_extend(D, c(`__xtx_scale` = out), what)
     out
+}
+
+## A remote design (or columns of one) with its rows scaled by the weights
+## of crossprod(x, y, weights = w): the name of a column, a DBI::SQL()
+## expression or a remote column of the design, as `w * D` takes them (a
+## number is not a weight per row: Python refuses it too).
+xtx_remote_weighted <- function(D, weights) {
+    if (xtx_is_sub(D)) return(xtx_sub(xtx_remote_weighted(xtx_sub_of(D), weights), xtx_sub_cols(D)))
+    if (xtx_is_column(weights)) {
+        if (xtx_ncols(weights) != 1L) stop("`weights` must be one column.", call. = FALSE)
+        return(xtx_p_scale(D, weights))
+    }
+    if (!is.character(weights))
+        stop("For a remote design, `weights` must be a column name, a DBI::SQL() expression or a remote column of the design.",
+             call. = FALSE)
+    D$scale <- xtx_remote_scale_sql(D, weights, "*", "weights")
+    D
 }
 
 #' @export
@@ -769,17 +783,13 @@ as.matrix.xtx_remote <- function(x, force = FALSE, ...) as.matrix(xtx_remote_col
 #' @method crossprod xtx_remote
 #' @export
 crossprod.xtx_remote <- function(x, y = NULL, ...) {
+    ## crossprod() is a primitive: its dispatch drops argument names, so
+    ## that `crossprod(D, weights = "w")` arrives as `y = "w"`: they are
+    ## read from the call (`by` is refused there for a remote design)
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
+    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
     if (!inherits(x, "xtx_remote"))
         stop("Only `crossprod(design)`, `crossprod(design, design)` and `crossprod(design, \"column\")` are supported, with a design first.",
-             call. = FALSE)
-    ## crossprod() is a primitive: its dispatch drops argument names, so
-    ## that `crossprod(D, weights = "w")` would arrive as `y = "w"`
-    nm <- names(sys.call())
-    if (!is.null(nm) && "by" %in% nm)
-        stop("`crossprod(x, y, by = g)` is not available for remote designs: compute the Gram matrix of each group's rows, `crossprod(D[DBI::SQL(\"g = 1\"), ])`.",
-             call. = FALSE)
-    if (...length() || (!is.null(nm) && any(!nm %in% c("", "x", "y"))))
-        stop("`crossprod()` of a remote design takes only `x` and `y`; for weights, scale the rows: `crossprod(D, \"w\" * D)`.",
              call. = FALSE)
     if (is.null(y) || inherits(y, "xtx_remote")) {
         ## X' diag(s_x s_y) X

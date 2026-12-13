@@ -133,10 +133,10 @@ def compare(key, got, expected, bound=None):
 
 @pytest.fixture(autouse=True)
 def one_thread():
-    old = XtX.threads()
-    XtX.threads(1)
+    old = XtX.options()["threads"]
+    XtX.options(threads=1)
     yield
-    XtX.threads(old)
+    XtX.options(threads=old)
 
 
 @pytest.mark.parametrize("case", list(CASES))

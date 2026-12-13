@@ -133,7 +133,7 @@ xtx_qr_keep_seed <- function(expr) {
 #' @method qr xtx_remote
 #' @export
 qr.xtx_remote <- function(x, tol = 1e-07, ..., y = NULL) {
-    if (!is.null(y) && !xtx_is_column(y)) stop("`y` must be a column of the design (a `design_column()`).", call. = FALSE)
+    if (!is.null(y) && !xtx_is_column(y)) stop("`y` must be a column of the design, such as `with(x, y)`.", call. = FALSE)
     xtx_qr_remote(x, tol, y)
 }
 
@@ -503,6 +503,7 @@ xtx_center_exact <- function(Tm, shift, proto, build, q, assign, tt, cache = NUL
 ## (checked on prototype rows built, like the shifted design, from the
 ## frame's columns as stored).
 xtx_center_memory <- function(mt, mf, contrasts, sums = NULL, cache = NULL) {
+    ## (a developer switch: xtx.fit turns the centering of its fits off with it)
     if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
     if (attr(mt, "intercept") == 0L) return(NULL)
     ## the decision and the shift from the sums of a fit's cross-product

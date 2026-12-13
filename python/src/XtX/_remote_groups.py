@@ -217,7 +217,7 @@ def remote_groups(D: Any, key: Any, levels: Any = None) -> RemoteGroups:
         df["__xtx_g"] = pd.Series([conv(v) for v in df["__xtx_g"]], index=df.index, dtype=object)
     if df["__xtx_g"].isna().any():
         raise ValueError(f"`key` has missing values (column `{key}`): every row of the design needs a group. Select "
-                         f"the rows with a key first (for instance `sql=` with `WHERE {key} IS NOT NULL`).")
+                         f"the rows with a key first (for instance a view with `WHERE {key} IS NOT NULL`, as `table`).")
     # the order of design_statistic(D, by=key): sorted() of the values the database returns
     lv = pd.Index(sorted(df["__xtx_g"].unique()))
     counts = np.zeros(len(lv), dtype=np.int64)

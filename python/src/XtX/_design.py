@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import math
-import os
 from dataclasses import replace
 from typing import Any
 
@@ -12,42 +10,7 @@ import pandas as pd
 
 from . import _core, _ops, _rows
 from . import _formulaic as F
-
-_THREADS: list[int | float | None] = [None]
-
-
-def _max_threads() -> int:
-    m = _core.max_threads()
-    lim = os.environ.get("OMP_THREAD_LIMIT")
-    if lim and lim.isdigit() and int(lim) > 0:
-        m = min(m, int(lim))
-    return max(1, m)
-
-
-def _resolve_threads(n: float) -> int:
-    if not (isinstance(n, (int, float)) and not isinstance(n, bool)) or n < 0 or (n >= 1 and n != round(n)):
-        raise ValueError("`n` must be a number of threads (0 for all of them) or a fraction strictly between 0 and 1.")
-    m = _max_threads()
-    if n == 0:
-        return m
-    if n < 1:
-        return max(1, math.ceil(m * n))
-    return min(int(n), m)
-
-
-def threads(n: float | None = None) -> int:
-    """Get or set the number of threads of XtX's kernels.
-
-    With no argument, return the number of threads in use (by default half
-    of those available). With `n`, set it: a count, 0 for all the threads,
-    or a fraction strictly between 0 and 1 of them. Results are the same
-    for a given number of threads, whatever the machine.
-    """
-    if n is None:
-        cur = _THREADS[0]
-        return _resolve_threads(0.5 if cur is None else cur)
-    _THREADS[0] = _resolve_threads(n)
-    return _THREADS[0]
+from ._options import n_threads
 
 
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
@@ -93,7 +56,7 @@ def _dense_gram(X, w):
         return X.T @ X
     if _core.in_range(w, 1e-100, 1e100) and _core.in_range(X, 1e-200, 1e200):
         return X.T @ (X * w[:, None])
-    return _rows.dense_weighted_gram(X, w, threads())
+    return _rows.dense_weighted_gram(X, w, n_threads())
 
 
 
@@ -144,8 +107,8 @@ class Design:
     columns : list of str
         The column names, those of formulaic's matrix.
     model_spec : formulaic.ModelSpec or None
-        What :meth:`with_data` applies to new data (None for a design made
-        from a numeric matrix).
+        What ``design_matrix(D, data)`` applies to new data (None for a
+        design made from a numeric matrix).
     index :
         The row index of the data (pandas), or None.
     structured : bool
@@ -197,7 +160,7 @@ class Design:
         return self.n
 
     def _threads(self) -> int:
-        return threads()
+        return n_threads()
 
     def _core_terms(self) -> list:
         terms = self._cache.get("core_terms")
@@ -462,7 +425,7 @@ class Design:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
 
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's
-        ``crossprod(D, w * D)`` is ``D.crossprod(weights=w)``.
+        ``crossprod(D, weights = w)`` is ``D.crossprod(weights=w)``.
 
         Parameters
         ----------
@@ -472,7 +435,7 @@ class Design:
             :class:`DesignCombination` or columns ``D2[:, j]``. Gives the
             ``p x q`` cross-Gram X' diag(weights) Y, from the row entries of
             the two designs, without forming either (``D.T @ D2`` is the
-            same product). R: ``crossprod(X, w * Z)``.
+            same product). R: ``crossprod(X, Z, weights = w)``.
         weights
             Optional row weights (one per row; any finite or non-finite
             values, with the dense product's NaN semantics).
@@ -486,7 +449,7 @@ class Design:
             group's rows), as an array of shape ``(G, p, q)`` (group ``g`` at
             ``out[g]``, in the order of ``by.levels``). Every group keeps
             all the columns: a group without a factor level has zeros in
-            its rows and columns. R: ``crossprod(X, w * Z, by = g)``.
+            its rows and columns. R: ``crossprod(X, Z, weights = w, by = g)``.
         groups
             With ``by``, the groups to compute: 0-based positions of the
             groups (rows of ``by.levels``), without repeats; the output
@@ -553,12 +516,6 @@ class Design:
             return self.sum() / self.n
         w = _as_weights(weights, self.n)
         return self.sum(weights=w) / w.sum()
-
-    def with_data(self, data: Any, context: dict | None = None) -> "Design":
-        """The same design on new data (levels, contrasts and the state of
-        transforms such as ``poly()`` or ``center()`` are those of the
-        original data)."""
-        return design_matrix(self, data, context=context)
 
     def column(self, expr: str) -> np.ndarray:
         """An expression of the variables of the data, one value per row of the design (R's ``with(D, expr)``).
@@ -868,7 +825,7 @@ def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | Non
 
 def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
                   na_action: str = "drop", ensure_full_rank: bool = True,
-                  table: str | None = None, sql: str | None = None, compress: Any = "auto") -> Design:
+                  table: str | None = None, compress: Any = None) -> Design:
     """Build a design matrix without forming it.
 
     Parameters
@@ -881,36 +838,41 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         A 2-d numeric array is wrapped as a dense design.
     data
         A pandas or polars data frame, or anything formulaic accepts.
-        Or a DuckDB connection (with `table` or `sql`), or the path of
+        Or a DuckDB connection (with `table`), or the path of
         Parquet files (a string, globs allowed, or a list of them, as in R):
         the rows then stay in the database and the result is a
         :class:`RemoteDesign`; see below.  Parquet paths open a private
         in-memory DuckDB connection that reads the files with
         ``read_parquet()``; it is closed when the design is garbage
-        collected (`table` and `sql` are then refused).
+        collected (`table` is then refused).
     context
         Extra names for the formula's expressions.
     na_action, ensure_full_rank
         As in ``formulaic.model_matrix()``.
 
-    table, sql
-        With a DuckDB connection as `data`: the name of a table or view, or
-        a ``SELECT`` query, holding the rows (exactly one of the two).
-        `table` is quoted as one identifier; `sql` is run as given.  Trusted
+    table
+        With a DuckDB connection as `data`: the name of the table or view
+        that holds the rows, quoted as one identifier.  For the rows of a
+        query, make a view of it, a temporary one for instance (which a
+        read-only database allows), and give its name:
+        ``con.execute("CREATE TEMP VIEW v AS SELECT ...")``, then
+        ``design_matrix(formula, con, table="v")``.  Trusted
         input: formulas are Python code (formulaic evaluates them in memory;
-        remotely they are translated to SQL, never evaluated), and `sql` and
-        the SQL expressions that remote designs take are run with the rights
+        remotely they are translated to SQL, never evaluated), and the SQL
+        expressions that remote designs take are run with the rights
         of the connection; pass them only from sources you trust.  Column
         names are always quoted, whatever characters they hold (backticks in
         a formula: ``"y ~ `my col`"``).
     compress
         For a remote design: whether its products are computed from the distinct rows of the design (cells of
-        the factors' levels and the values of the numeric variables) instead of the rows.  ``"auto"`` (the
-        default, R's ``xtx.remote_compress``) compresses ``crossprod()`` and ``D.T @ y`` when the design has at
-        least 8 numeric columns and an estimate says that there are few distinct rows (at most 1% of the
-        rows, and at most ``XtX._remote_compress.OPTIONS["max"]``, 1e6); column sums are not compressed.
+        the factors' levels and the values of the numeric variables) instead of the rows.  ``None`` (the
+        default) is the option ``remote_compress`` of :func:`options`, read when a product runs; another value
+        sets the mode of this design, whatever the option.  ``"auto"`` (the default of the option) compresses
+        ``crossprod()`` and ``D.T @ y`` when the design has at least 8 numeric columns and an estimate says
+        that there are few distinct rows (at most 1% of the rows, or the option ``remote_compress_ratio`` if
+        it is smaller, and at most the option ``remote_compress_max``); column sums are not compressed.
         ``True`` (``"always"``) compresses unless every row is distinct, ``False`` (``"never"``) never.  The
-        products are the same either way, up to rounding.  The mode is also the attribute ``D.compress``.
+        products are the same either way, up to rounding.  The argument is also the attribute ``D.compress``.
 
     Returns
     -------
@@ -954,15 +916,15 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     if is_parquet_source(data):
         from ._remote_source import parquet_design
 
-        return parquet_design(formula, data, table=table, sql=sql, na_action=na_action,
+        return parquet_design(formula, data, table=table, na_action=na_action,
                               ensure_full_rank=ensure_full_rank, compress=compress)
     if is_connection(data):
         from ._remote import remote_design
 
-        return remote_design(formula, data, table=table, sql=sql, na_action=na_action,
+        return remote_design(formula, data, table=table, na_action=na_action,
                              ensure_full_rank=ensure_full_rank, compress=compress)
-    if table is not None or sql is not None:
-        raise ValueError("`table` and `sql` need a DuckDB connection as `data`.")
+    if table is not None:
+        raise ValueError("`table` needs a DuckDB connection as `data`.")
     if data is None:
         X = np.asarray(formula, dtype=np.float64)
         if X.ndim != 2:

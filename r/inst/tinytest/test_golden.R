@@ -113,6 +113,8 @@ for (k in seq_len(nrow(cs))) {
     bounds <- golden_bounds(r, dat$y, dat$w)
     expect_golden("X", as.matrix(D), r, bounds, info)
     expect_golden("xtx", crossprod(D), r, bounds, info)
+    ## (as Python's D.crossprod(weights=w), "wxtx" in test_golden.py)
+    expect_golden("w_mo_xtx", crossprod(D, weights = dat$w), r, bounds, info)
     expect_golden("xty", crossprod(D, dat$y), r, bounds, info)
     expect_golden("xb", D %*% drop(r$b), r, bounds, info)
     expect_golden("quad", quadratic_diagonal(D, r$V), r, bounds, info)

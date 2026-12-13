@@ -637,8 +637,8 @@ setMethod("rowSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
 xtx_col_check <- function(x, what) {
     if (xtx_is_column(x)) return(invisible())
     if (inherits(x, c("xtx_matrix", "xtx_remote")))
-        stop(sprintf("`%s` is a design, not a column: use design_column(), or a product with the design.", what),
-             call. = FALSE)
+        stop(sprintf("`%s` is a design, not a column: use one of its columns, such as `with(D, y)`, or a product with it.",
+                     what), call. = FALSE)
     if (!is.numeric(x) && !is.logical(x))
         stop(sprintf("`%s` must be a column or a number.", what), call. = FALSE)
     invisible()

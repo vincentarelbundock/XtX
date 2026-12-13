@@ -12,14 +12,41 @@ without forming the dense matrix.
 }
 \section{Options}{
 
-\code{options(xtx.threads = )} sets the number of threads of the dense fill
-and of the kernels: an integer, \code{0} for all available threads, or a
-number strictly between 0 and 1 for that fraction of them (rounded up).
-Without the option, half of the available threads are used (rounded up,
-as in fixest), and one thread during \verb{R CMD check}. The available threads
-are those OpenMP reports, capped by the environment variable
-\code{OMP_THREAD_LIMIT}; without OpenMP, one. A larger number is capped, and
-an invalid value is an error at the next operation.
+The options of the package, set with \code{\link[=options]{options()}} as in
+\code{options(xtx.threads = 4)}:
+\itemize{
+\item \code{xtx.threads} (default: half of the available threads, rounded up, as
+in fixest; one thread during \verb{R CMD check}): the number of threads of
+the dense fill and of the kernels: an integer, \code{0} for all available
+threads, or a number strictly between 0 and 1 for that fraction of
+them (rounded up). The available threads are those OpenMP reports,
+capped by the environment variable \code{OMP_THREAD_LIMIT}; without OpenMP,
+one. A larger number is capped, and an invalid value is an error at
+the next operation.
+\item \code{xtx.dedup} (default \code{"auto"}): whether the kernels compute once per
+group of rows whose inputs are identical: \code{"auto"} when the work saved
+certainly pays for hashing every row, \code{TRUE} always, \code{FALSE} never. See
+the section Repeated rows of \link{design_methods}.
+\item \code{xtx.structured} (default \code{TRUE}): \code{FALSE} turns off the
+column-structured kernels of the products with finite designs; the
+kernels that compute row by row are used instead.
+\item \code{xtx.chunk_size} (default \code{250000}): the rows per batch when variables
+of a remote design are evaluated in R; the default of the argument
+\code{chunk_size} of \code{\link[=design_matrix]{design_matrix()}}.
+\item \code{xtx.remote_max_rows} (default \code{1e5}): the most rows of a remote design
+that \code{as.matrix()} and the conversion to a sparse matrix collect in
+memory without \code{force = TRUE}.
+\item \code{xtx.remote_compress} (default \code{"auto"}): whether the products of a
+remote design are computed from its distinct rows: \code{"auto"} (by the
+rule of each operation), \code{TRUE} (always) or \code{FALSE} (never); another
+value is an error. See the section Compression of remote designs of
+\link{design_methods}.
+\item \code{xtx.remote_compress_ratio} (unset by default): when set, \code{"auto"}
+compresses only when the distinct rows are also at most that fraction
+of the rows.
+\item \code{xtx.remote_compress_max} (default \code{1e6}): the most distinct rows that
+a compressed product may have.
+}
 
 The dense fill and the row-wise kernels (\code{\%*\%}, \code{\link[=quadratic_diagonal]{quadratic_diagonal()}})
 compute each row independently, so their results do not depend on the

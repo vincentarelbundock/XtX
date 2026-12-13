@@ -88,7 +88,7 @@ def test_selection_keeps_structure_and_index():
     # selecting again, and new data on a selection
     assert np.array_equal(np.asarray(S[[2, 0]]), np.asarray(D)[[1, 4]])
     new = DATA.iloc[:5]
-    assert np.array_equal(np.asarray(S.with_data(new)), np.asarray(D.with_data(new)))
+    assert np.array_equal(np.asarray(XtX.design_matrix(S, new)), np.asarray(XtX.design_matrix(D, new)))
 
 
 def test_selection_errors():

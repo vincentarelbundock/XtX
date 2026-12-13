@@ -210,7 +210,7 @@ expect_true(same(by_id(st1 + p4), two(M)))
 ## two columns each stored separately cannot be replayed: an error
 st2 <- col_compute(D %*% b2)
 expect_error(st1 + st2, "two different branches")
-expect_error(st1 + st2, "col_compute")
+expect_error(st1 + st2, "`with(D, expr, compute = TRUE)`", fixed = TRUE)
 ## (stored together, they combine)
 st12 <- col_compute(D %*% cbind(b, b2))
 expect_true(same(by_id(st12[, 1] + st12[, 2]), two(M)))

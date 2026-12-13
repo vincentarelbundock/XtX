@@ -89,7 +89,7 @@ V = np.linalg.inv(XX)
 se = np.sqrt(XtX.quadratic_diagonal(D, V))    # diag(X V X'): standard errors
 e = d.y.to_numpy() - yhat
 S = XtX.design_statistic(D, "sum", by=cl, weights=e)  # cluster sums for robust variances
-D_new = D.with_data(d.iloc[:5])               # the same columns on new data
+D_new = XtX.design_matrix(D, d.iloc[:5])      # the same columns on new data
 
 np.array_equal(np.asarray(D), X.to_numpy())   # bit for bit
 np.allclose(D.crossprod(), X.T @ X)           # up to rounding
@@ -123,7 +123,7 @@ The package needs NumPy, SciPy (whose BLAS the kernels call), pandas and formula
   columns: (auto, 1fr),
   align: (left, left),
   [*Exact*], [Model matrices pass `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)` against `model.matrix()`: same bits (signed zeros and `NA`/`NaN` payloads included), attributes in the same order, and the same warnings and errors, for any number of threads (the dense fill does not depend on it). In Python, `np.asarray(D)` has the same bits and column names as formulaic's `model_matrix()`, and `D.to_formulaic()` is the same `ModelMatrix`, with the same dtypes and model spec. The exception is deliberate: interactions of narrow integer or `float32` columns are computed in float64 (no wraparound, no `float32` rounding), and such product columns are float64 in `D.to_formulaic()`.],
-  [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction. In Python, `D.with_data()` uses the levels, contrasts and transform state (`poly()`, `center()`, `bs()`) of the training data.],
+  [*New~data*], [A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction. In Python, `XtX.design_matrix(D, data)` uses the levels, contrasts and transform state (`poly()`, `center()`, `bs()`) of the training data.],
   [*Algebra*], [Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with `NA` and `NaN` in the same places.],
   [*Sparse*], [In R, sparse model matrices hold the same non-zero values as the dense ones, bit for bit. In Python, `D.to_formulaic("sparse")` builds the sparse matrix from the rows' non-zero entries, without the dense one.],
 )

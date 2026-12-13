@@ -249,7 +249,8 @@ class GroupsT:
         return (self.groups.G, self.groups.n)
 
     def __matmul__(self, other: Any) -> Any:
-        from ._design import Design, _group_sums, threads
+        from ._design import Design, _group_sums
+        from ._options import n_threads
 
         g = self.groups
         if isinstance(other, Groups):
@@ -259,7 +260,7 @@ class GroupsT:
             import scipy.sparse
 
             (p, j, x), = _core.crosstabs(np.ascontiguousarray(codes), g.G, [np.ascontiguousarray(codes2)],
-                                         [other.G], None, threads())
+                                         [other.G], None, n_threads())
             return scipy.sparse.csr_matrix((x, j, p), shape=(g.G, other.G))
         codes = g._sum_codes()
         if isinstance(other, Design) or hasattr(other, "_group_sums"):
@@ -276,22 +277,22 @@ class GroupsT:
         y = np.asarray(other.to_numpy() if hasattr(other, "to_numpy") else other, dtype=np.float64)
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise ValueError(f"`g.T @ Y`: Y must have one row per row of the design ({g.n}).")
-        return _core.group_sum(np.ascontiguousarray(codes), g.G, np.asfortranarray(y), threads())
+        return _core.group_sum(np.ascontiguousarray(codes), g.G, np.asfortranarray(y), n_threads())
 
 
-def design_groups(D: Any, key: Any, levels: pd.DataFrame | None = None) -> Groups:
+def design_groups(x: Any, key: Any, levels: pd.DataFrame | None = None) -> Groups:
     """The groups of the rows of a design, from the values of a key.
 
     Parameters
     ----------
-    D
+    x
         A :class:`Design` (a row scale, ``s * D``, is ignored), or a
         :class:`RemoteDesign`: then ``key`` is the name of one column of its
         table and the result a :class:`RemoteGroups`, whose levels are read
         once from the database (see :class:`RemoteGroups`).
     key
         One or more variables whose combinations of values are the groups,
-        given by their values, one per row of ``D``: an array or a pandas
+        given by their values, one per row of ``x``: an array or a pandas
         (or polars) Series, a DataFrame, a dict of such columns, or a list
         of them. A design in Python keeps only its terms, not the variables
         of its formula, so variables cannot be named: pass the values (for
@@ -300,7 +301,7 @@ def design_groups(D: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
         None, or the ``levels`` of a grouping made before (a DataFrame with
         one column per key variable): the rows are then coded against those
         levels, as new data against the levels of a fit, instead of the
-        levels that occur in ``D``. Rows whose key is missing or not among
+        levels that occur in ``x``. Rows whose key is missing or not among
         ``levels`` get the code 0 (no error): such a grouping works with
         ``g @ values`` (NaN for those rows), not with sums or crosstabs.
 
@@ -351,16 +352,16 @@ def design_groups(D: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
     from ._design import Design
     from ._remote import RemoteDesign
 
-    if isinstance(D, RemoteDesign):
+    if isinstance(x, RemoteDesign):
         from ._remote_groups import remote_groups
 
-        return remote_groups(D, key, levels)
-    if not isinstance(D, Design):
-        raise TypeError("`D` must be a design made by design_matrix().")
-    n = D.n
+        return remote_groups(x, key, levels)
+    if not isinstance(x, Design):
+        raise TypeError("`x` must be a design made by design_matrix().")
+    n = x.n
     names, cols = _key_parts(key, n)
     if levels is not None:
-        return _matched(D, names, cols, levels)
+        return _matched(x, names, cols, levels)
     codes, G, first, lv = None, 0, None, []
     for nm, c in zip(names, cols):
         cj, Gj, vj = _code_variable(c, nm)
@@ -372,7 +373,7 @@ def design_groups(D: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
     # the level of each variable in each group, from the first row of the group
     rows = None if first is None else np.asarray(first, dtype=np.intp) - 1
     data = {nm: vj[np.arange(G) if rows is None else cj[rows] - 1] for nm, (cj, vj) in zip(names, lv)}
-    return Groups(np.ascontiguousarray(codes, dtype=np.int32), G, pd.DataFrame(data), D)
+    return Groups(np.ascontiguousarray(codes, dtype=np.int32), G, pd.DataFrame(data), x)
 
 
 def _match_keys(cols: list[Any]) -> tuple[Any, np.ndarray]:

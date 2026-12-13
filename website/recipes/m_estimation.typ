@@ -78,7 +78,7 @@ huber <- function(D, k = 1.345, tol = 1e-8, maxit = 50) {
         e <- with(D, y - drop(D %*% b), compute = TRUE)
         s <- median(abs(as.vector(e))) / 0.6745           # MAD scale
         w <- with(D, pmin(1, k * s / abs(e)))             # Huber weights
-        b1 <- drop(solve(crossprod(D, w * D), crossprod(D, w * y)))
+        b1 <- drop(solve(crossprod(D, weights = w), crossprod(D, w * y)))
         if (max(abs(b1 - b)) < tol) break
         b <- b1
     }

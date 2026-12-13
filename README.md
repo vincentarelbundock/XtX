@@ -71,7 +71,7 @@ S = D.to_sparse()
 # Predictions on new data, with the same coding, and their standard errors
 sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)
 V = sigma2 * np.linalg.inv(XtX_)
-D_new = D.with_data(df.head())
+D_new = XtX.design_matrix(D, df.head())
 D_new @ beta
 np.sqrt(XtX.quadratic_diagonal(D_new, V))
 
@@ -79,7 +79,7 @@ np.sqrt(XtX.quadratic_diagonal(D_new, V))
 XtX.design_statistic(D, "sum", by=df["g"])
 
 # Number of threads
-XtX.threads(4)
+XtX.options(threads=4)
 ```
 
 The [website](https://vincentarelbundock.github.io/XtX/operations.html#r-and-python) compares what the two packages do, function by function. See [`python/README.md`](python/README.md) for the Python package. To work on the code, see [`CONTRIBUTING.md`](CONTRIBUTING.md).

@@ -28,7 +28,8 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _row_positions, threads
+from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
+from ._options import n_threads
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE, _DENSE = range(7)
 # Rows per block when a column subset forms its dense matrix (about 8 MiB of its parent's).
@@ -228,8 +229,8 @@ def _check_pair(a: Design, b: Design) -> None:
     if a.p != b.p or a.columns != b.columns:
         raise ValueError("The designs must have the same columns (the same names, in the same order).")
     if (a.model_spec is None) != (b.model_spec is None) or not _same_spec(a.model_spec, b.model_spec):
-        raise ValueError("The designs must come from the same model spec (build one with `D.with_data()` of "
-                         "the other): the same formula, levels, contrasts and transform state.")
+        raise ValueError("The designs must come from the same model spec (build one with `design_matrix(D, data)` "
+                         "from the other): the same formula, levels, contrasts and transform state.")
     _check_rows(a, b)
 
 
@@ -509,8 +510,8 @@ class DesignCombination(_Algebra):
     """A combination of two designs: row i is ``s1[i] x1_i + s2[i] x2_i``.
 
     Made by ``D1 + D0``, ``D1 - D0`` or ``s1 * D1 - s0 * D0`` (``s`` a number
-    or one value per row), typically ``D1 = D.with_data(nd1)`` and
-    ``D0 = D.with_data(nd0)``, the designs of two counterfactual data sets:
+    or one value per row), typically ``D1 = design_matrix(D, nd1)`` and
+    ``D0 = design_matrix(D, nd0)``, the designs of two counterfactual data sets:
     ``J @ beta`` is then the comparison and
     ``np.sqrt(XtX.quadratic_diagonal(J, V))`` its standard error, without
     forming either matrix (R: ``D1 - D0``, ``s1 * D1 - s0 * D0``).
@@ -526,7 +527,7 @@ class DesignCombination(_Algebra):
 
     The two designs must have the same columns (names and order), the same
     model spec (formula, levels, contrasts and transform state: one design
-    and ``with_data()`` of it) and the same rows: ``n``, and, when both know
+    and ``design_matrix(D, data)`` of it) and the same rows: ``n``, and, when both know
     them, the same positions of their rows in their data (missing values can
     drop different rows of two data sets of the same length) and equal row
     indexes; an index with duplicate labels is only accepted when the
@@ -563,7 +564,7 @@ class DesignCombination(_Algebra):
     >>> import pandas as pd, numpy as np, XtX
     >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
     >>> D = XtX.design_matrix("~ x * f", d)
-    >>> J = D.with_data(d.assign(x=d.x + 1)) - D.with_data(d)
+    >>> J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
     >>> J
     <XtX.DesignCombination: 4 x 4 (D1 - D2): Intercept, x, f[T.b], x:f[T.b]>
     >>> np.asarray(J)
@@ -650,7 +651,7 @@ class DesignCombination(_Algebra):
         if same:
             t1 = [t for k, t in enumerate(t1) if k not in same]
             t2 = [t for k, t in enumerate(t2) if k not in same]
-        return _core.rows(op, self.n, self.p, t1, A, grp, G, threads(), s1, t2, s2)
+        return _core.rows(op, self.n, self.p, t1, A, grp, G, n_threads(), s1, t2, s2)
 
     def _skip(self, op: int, A: Any) -> frozenset:
         """The terms that operation `op` with operand `A` can leave out: those whose joint entries are all
@@ -779,7 +780,7 @@ def _rows_finite(x: Any) -> np.ndarray:
     if x.structured and (x._scale is None or _core.safe_scale(x._scale)):
         return np.ones(x.n, dtype=bool)
     d = x._unscaled()
-    return _core.rows(_FINITE, x.n, x.p, _terms(d), None, None, 1, threads(), x._scale).astype(bool)
+    return _core.rows(_FINITE, x.n, x.p, _terms(d), None, None, 1, n_threads(), x._scale).astype(bool)
 
 
 class DesignColumns(_Algebra):
@@ -810,7 +811,7 @@ class DesignColumns(_Algebra):
     >>> import pandas as pd, numpy as np, XtX
     >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
     >>> D = XtX.design_matrix("~ x * f", d)
-    >>> J = D.with_data(d.assign(x=d.x + 1)) - D.with_data(d)
+    >>> J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
     >>> keep = ["x", "x:f[T.b]"]
     >>> J[:, keep] @ np.array([3.0, 4.0])
     array([3., 7., 3., 7.])
@@ -1011,7 +1012,7 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         cb = np.arange(x.p, dtype=np.int32)
     wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
     grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
-    out = _core.gram_sel(x.n, a, b, wv, grp, int(G), threads(), cb)
+    out = _core.gram_sel(x.n, a, b, wv, grp, int(G), n_threads(), cb)
     return out.transpose(0, 2, 1) if grp is not None else out.T
 
 

@@ -86,7 +86,7 @@
 #'   (the same rows), [stats::na.fail()] or [stats::na.pass()] (the errors
 #'   of [stats::lm()] when a row has a missing value), or their names.
 #' * `contrasts`: as the `contrasts.arg` of [stats::model.matrix()].
-#' * `table`, `sql`, `engine`, `chunk_size`: as [design_matrix()] takes
+#' * `table`, `engine`, `chunk_size`: as [design_matrix()] takes
 #'   them for remote data (see [design_matrix()]).
 #' * other arguments: bare names of columns that are not in the model but
 #'   must not be missing on the rows used (the variables of fixed effects

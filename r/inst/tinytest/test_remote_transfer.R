@@ -112,7 +112,7 @@ d2$g[c(3, 50)] <- NA
 d2$x[7] <- NA
 DBI::dbWriteTable(con, "d2", d2)
 m2 <- DBI::dbReadTable(con, "d2")
-D2 <- design_matrix(D, newdata = con, table = "d2")
+D2 <- design_matrix(D, con, table = "d2")
 M2 <- model.matrix(fo, model.frame(fo, m2, na.action = na.pass, xlev = list(f = levels(m2$f))))
 budget(crossprod(D2, "y"), terms + 1L, 12L, 2L, crossprod(M2, m2$y), "X'y, na.pass")
 budget(colSums(D2), terms + 1L, 8L, 2L, colSums(M2), "colSums, na.pass")

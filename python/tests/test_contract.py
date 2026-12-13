@@ -78,11 +78,11 @@ def test_quad_over_the_cap_is_none(data, monkeypatch):
 def test_contracted_products_threads(data):
     D = XtX.design_matrix("y ~ g * h * x", data)
     Y = np.asfortranarray(np.random.default_rng(1).normal(size=(D.n, 2)))
-    old = XtX.threads()
+    old = XtX.options()["threads"]
     try:
-        XtX.threads(2)
+        XtX.options(threads=2)
         a = _ops.xty(D, Y)
         b = _ops.xty(D, Y)
     finally:
-        XtX.threads(old)
+        XtX.options(threads=old)
     assert np.array_equal(a.view(np.int64), b.view(np.int64))

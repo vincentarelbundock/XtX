@@ -297,7 +297,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     q <- qr(R, y = yr)
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))
     expect_true(same(qr.coef(qr(R), yr), coef(lm(y ~ x + f, d)), 1e-8))
-    expect_error(qr(R, y = "y"), "column of the design")
+    ## (the message names what a user can write, and it works: xtx#yxcr)
+    expect_error(qr(R, y = "y"), "column of the design, such as `with(x, y)`", fixed = TRUE)
+    expect_true(same(qr.coef(qr(R, y = with(R, y)), yr), coef(lm(y ~ x + f, d)), 1e-8))
     ## design_subset(): the rows, and the columns over them
     sr <- design_subset(R, xr > 0, list(y = yr, none = NULL))
     expect_identical(dim(sr$x)[1L], as.numeric(sum(keep)))
@@ -386,7 +388,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_identical(dim(fr4$x)[1L], as.numeric(sum(!is.na(d$a))))
     expect_error(design_frame(y ~ x, con, table = "d2", nosuch), "No column `nosuch` in the remote data.", fixed = TRUE)
     expect_error(design_frame(y ~ x, con, table = "d2", foo = 1), "Unknown arguments: foo", fixed = TRUE)
-    expect_error(design_frame(y ~ x, con), "exactly one")
+    expect_error(design_frame(y ~ x, con), "needs `table`", fixed = TRUE)
     ## na.action
     expect_identical(design_frame(y ~ x + a, con, table = "d2", na.action = na.exclude)$na.action, "exclude")
     expect_error(design_frame(y ~ x + a, con, table = "d2", na.action = "na.fail"), "missing values in object")
@@ -508,7 +510,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Ri <- design_matrix(~ 1, con, table = "dinf")
     Mi <- design_matrix(~ 1, data.frame(y = c(1, Inf, 2)))
     expect_true(is.nan(augmented_gram(Ri, design_column(Ri, "y"))$tss))
-    expect_true(is.nan(augmented_gram(Ri, design_column(Ri, "y"), w = design_column(Ri, "w"))$tss))
+    expect_true(is.nan(augmented_gram(Ri, design_column(Ri, "y"), weights = design_column(Ri, "w"))$tss))
     expect_true(is.nan(augmented_gram(Mi, c(1, Inf, 2))$tss))
     ## finite responses whose sum overflows: an infinite mean, tss Inf as in
     ## memory (the deviations are infinite), weighted or not
@@ -517,18 +519,18 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Mb <- design_matrix(~ 1, data.frame(y = c(1e308, 1e308)))
     expect_identical(augmented_gram(Mb, c(1e308, 1e308))$tss, Inf)
     expect_identical(augmented_gram(Rb, design_column(Rb, "y"))$tss, Inf)
-    expect_identical(augmented_gram(Rb, design_column(Rb, "y"), w = design_column(Rb, "w"))$tss,
-                     augmented_gram(Mb, c(1e308, 1e308), w = c(1, 1))$tss)
+    expect_identical(augmented_gram(Rb, design_column(Rb, "y"), weights = design_column(Rb, "w"))$tss,
+                     augmented_gram(Mb, c(1e308, 1e308), weights = c(1, 1))$tss)
     ## yty NaN by arithmetic (Inf - Inf), the mean and tss finite
     DBI::dbWriteTable(con, "dnan", data.frame(y = c(1e200, 1e200), v = c(2, -1)))
     Rn <- design_matrix(~ 1, con, table = "dnan")
-    mn <- augmented_gram(Rn, design_column(Rn, "y"), w = design_column(Rn, "v"))
+    mn <- augmented_gram(Rn, design_column(Rn, "y"), weights = design_column(Rn, "v"))
     expect_true(is.nan(mn$yty))
-    expect_identical(mn$tss, augmented_gram(design_matrix(~ 1, data.frame(y = 1:2)), c(1e200, 1e200), w = c(2, -1))$tss)
+    expect_identical(mn$tss, augmented_gram(design_matrix(~ 1, data.frame(y = 1:2)), c(1e200, 1e200), weights = c(2, -1))$tss)
     ## an exact zero factor: a zero term, not (w x) y = Inf * 0
     DBI::dbWriteTable(con, "dzero", data.frame(y = c(0, 1), x = c(1e200, 1), w = c(1e200, 1)))
     Rz0 <- design_matrix(y ~ x, con, table = "dzero")
-    mz <- augmented_gram(Rz0, design_column(Rz0, "y"), w = design_column(Rz0, "w"))
+    mz <- augmented_gram(Rz0, design_column(Rz0, "y"), weights = design_column(Rz0, "w"))
     expect_identical(as.vector(mz$xty), c(1, 1))
     test_con_done(con)
 }

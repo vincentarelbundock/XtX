@@ -83,7 +83,7 @@ all.equal(a, b, check.attributes = FALSE)
 ```python
 V = (e @ e / (D.n - D.p)) * bread                  # vcov of the coefficients
 def fast_predict_se(D, V, newdata):
-    return np.sqrt(XtX.quadratic_diagonal(D.with_data(newdata), V))
+    return np.sqrt(XtX.quadratic_diagonal(XtX.design_matrix(D, newdata), V))
 
 X = np.asarray(D)
 np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
@@ -245,7 +245,7 @@ _ = con.execute("CREATE TABLE d AS SELECT * FROM db")
   ]
 ]
 
-The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database. In R, `e * D` scales the rows of the design by that column. A remote Python design has no row scaling, so the residual, a lazy column of the design, weights the products instead. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. The hat values are a column in the database as well. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
+The coefficients come from `X'X` and `X'y`, computed in the database (see #link("least_squares.html#on-a-database")[Least squares]). The residuals `e` are then a column in the database, and their squares weight the meat. In R, `e * D` also scales the rows of the design by that column, for the scores of the clusters. A remote Python design has no row scaling, so the residual, a lazy column of the design, weights the products instead. The heteroskedasticity-consistent (HC1 and HC3) and clustered covariance matrices follow, the clustered ones by cluster (CR1, as in `sandwich::vcovCL()`) and by cluster and period. Two-way clustering adds the meats of the clusters and of the periods and subtracts that of their intersections, each with its own $G \/ (G - 1)$ correction. The hat values are a column in the database as well. In R, `design_groups()` makes the intersections from the two columns; in Python, `by` is a SQL expression that pairs them.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -257,10 +257,10 @@ e <- with(D, y - D %*% b)
 n <- nrow(D)
 k <- ncol(D)
 
-meat <- crossprod(D, e * e * D)
+meat <- crossprod(D, weights = e * e)
 V_hc1 <- n / (n - k) * bread %*% meat %*% bread
 h <- quadratic_diagonal(D, bread)                  # hat values, a column
-V_hc3 <- bread %*% crossprod(D, (e / (1 - h))^2 * D) %*% bread
+V_hc3 <- bread %*% crossprod(D, weights = (e / (1 - h))^2) %*% bread
 
 ## the meat of the scores summed within groups, with the correction G / (G - 1)
 cluster_meat <- function(by) {

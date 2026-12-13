@@ -97,7 +97,7 @@ all.equal(run(d), run(pq))
 run(pq)$coef
 ```
 
-A DuckDB table takes a connection and the name of the table (or a `sql` query) in place of the file:
+A DuckDB table or view takes a connection and its name in place of the file. For the rows of a query, make a view of it, a temporary one for instance (`DBI::dbExecute(con, "CREATE TEMP VIEW v AS SELECT ...")`), and pass `table = "v"`:
 
 ```r
 D <- design_matrix(y ~ x + g, con, table = "d")
@@ -134,7 +134,7 @@ def run(data, y):
 run(pq, "y")[2]
 ```
 
-Parquet paths are a string with globs, or a list of them. A DuckDB table takes a connection and the name of the table (or a `sql` query) in place of the file:
+Parquet paths are a string with globs, or a list of them. A DuckDB table or view takes a connection and its name in place of the file. For the rows of a query, make a view of it, a temporary one for instance (`con.execute("CREATE TEMP VIEW v AS SELECT ...")`), and pass `table="v"`:
 
 ```python
 D = XtX.design_matrix("y ~ x + g", con, table = "d")
@@ -150,7 +150,7 @@ The operations of the #link("operations.html")[Operations] page work as in memor
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-crossprod(D, "w" * D)                   # X'WX, weighted by the column w
+crossprod(D, weights = "w")             # X'WX, weighted by the column w
 design_statistic(D, "sum", by = "g")    # sums by the values of g
 D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
 ```
@@ -315,16 +315,16 @@ cat(sprintf("Run on its own, the least squares computation raised the memory of 
 ```
 ]
 
-DuckDB may use up to 80% of the RAM by default. On a small or busy machine, cap it with `memory_limit` on a connection of your own, and pass the files as a query: `design_matrix(f, con, sql = "SELECT * FROM read_parquet('big.parquet')")`. DuckDB then spills to a folder in R's temporary directory when it needs to, which needs free disk space (`temp_directory` chooses another).
+DuckDB may use up to 80% of the RAM by default. On a small or busy machine, cap it with `memory_limit` on a connection of your own, and pass the files as a view: `DBI::dbExecute(con, "CREATE TEMP VIEW big AS SELECT * FROM read_parquet('big.parquet')")`, then `design_matrix(f, con, table = "big")`. DuckDB then spills to a folder in R's temporary directory when it needs to, which needs free disk space (`temp_directory` chooses another).
 
 When the data fit comfortably in memory, a data frame is faster: an in-memory computation needs room for the data and a few times their size. Out-of-core data are for files larger than memory, or for when memory must stay bounded.
 
 = Differences
 
-- Compression decides with rules of its own on a database (R: `options(xtx.remote_compress = )`, Python: the `compress` argument of `design_matrix()`; see #link("architecture.html#compression")[Compression]); the results are the same either way.
-- A string where a column is expected: in R it is always the name of a column, and SQL is marked with `DBI::SQL()`; in Python it is a column if one has exactly that name, and SQL otherwise. Names are quoted, whatever characters they hold. Formulas, `with()` expressions, `sql =` and SQL expressions are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
-- `within()` and `with_data()`, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
-- In R, variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows unless `force = TRUE`.
+- Compression decides with rules of its own on a database (R: `options(xtx.remote_compress = )`; Python: `XtX.options(remote_compress=)`, or the `compress` argument of `design_matrix()` for one design; see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- A string where a column is expected: in R it is always the name of a column, and SQL is marked with `DBI::SQL()`; in Python it is a column if one has exactly that name, and SQL otherwise. Names are quoted, whatever characters they hold. Formulas, `with()` expressions and SQL expressions are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
+- `within()` in R and `design_matrix(D, data)` in Python, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
+- In R, variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows (the option `xtx.remote_max_rows`) unless `force = TRUE`.
 - Missing values: rows with a missing value in a variable of the formula are dropped, as in memory. In R, SQL `NULL` in a column is `NA`, and a sum returns `NA` where `sum()` does; in Python it is `nan`.
 - Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See the remote-data sections of `?design_matrix`.
 
