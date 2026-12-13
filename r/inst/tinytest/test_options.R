@@ -6,7 +6,7 @@ if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 public <- c("xtx.chunk_size", "xtx.dedup", "xtx.remote_compress", "xtx.remote_compress_max",
             "xtx.remote_compress_ratio", "xtx.remote_max_rows", "xtx.structured", "xtx.threads")
-developer <- c("xtx.fold", "xtx.qr_center", "xtx.remote_assemble_cap", "xtx.remote_center",
+developer <- c("xtx.fe_center", "xtx.fold", "xtx.qr_center", "xtx.remote_assemble_cap", "xtx.remote_center",
                "xtx.remote_debug", "xtx.sql_log")
 named <- function(x) sort(unique(unlist(regmatches(x, gregexpr("xtx\\.[a-z_]+", x)))))
 

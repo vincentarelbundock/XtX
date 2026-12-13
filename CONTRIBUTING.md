@@ -70,6 +70,7 @@ A new public option goes in that section, in `XtX.options()` when Python impleme
 Switches for the tests and for debugging, in R only. They are not in the user documentation and can change without notice.
 
 - `xtx.qr_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables in `qr()` of a badly conditioned design in memory, to compare the factor with and without it.
+- `xtx.fe_center` (default `TRUE`): `FALSE` skips the centering in the internal `design_center()` of a design in memory, which xtx.fit calls for its fits; xtx.fit reads the same option.
 - `xtx.remote_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables of a remote design, in `qr()` and in the internal `design_center()`.
 - `xtx.fold` (default `TRUE`): `FALSE` stops `within()` (the internal `design_replace()`) from folding the variables given one value for every row into the coefficients.
 - `xtx.remote_assemble_cap` (unset): the cap on the dense table of a pair of cells in the assembly of remote products (`c/src/assemble.c`); `1` forces the cell-by-cell addition.
