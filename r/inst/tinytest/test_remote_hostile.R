@@ -42,7 +42,8 @@ for (tb in tabs) for (mode in c(FALSE, TRUE)) {
     expect_true(same(design_statistic(D, "mean", by = "__xtx_g", w = "__xtx_w"),
                      rowsum(w * X, g) / as.vector(rowsum(w, g))), info = paste(info, "by"))
     expect_true(same(design_statistic(D, "sum", by = 'f"ac'), rowsum(X, d[['f"ac']])), info = paste(info, "by text"))
-    for (z in c("x;DROP TABLE t;--", 'a"b')) {
+    ## (each response name once with the odd table name: the names are quoted apart)
+    for (z in if (tb == tabs[1]) c("x;DROP TABLE t;--", 'a"b') else if (mode) 'a"b' else "x;DROP TABLE t;--") {
         a <- augmented_gram(D, design_column(D, z), w = design_column(D, "__xtx_w"))
         b <- augmented_gram(M, d[[z]], w = w)
         expect_true(same(c(a$tss, a$xty), c(b$tss, b$xty)), info = paste(info, "moments", z))

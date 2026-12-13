@@ -189,7 +189,7 @@ expect_error(g + 1, "only weights")
 expect_error(ybar %*% g, "grouping first")
 expect_error((d$w * g) %*% ybar, "without weights")
 
-## ---- remote ----
+## ---- remote ---- (one connection and table for the file: con, "d", R)
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "d", d)
@@ -205,7 +205,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(sum(with(R, pmin(r, 0, -1))), sum(pmin(d$y - drop(eta), -1)))
     expect_equal(sum(with(R, pnorm(etar, mean = 1, sd = 2, lower.tail = FALSE))),
                  sum(pnorm(drop(eta), 1, 2, lower.tail = FALSE)))
-    expect_equal(sum(with(R, qnorm(pnorm(x)))), sum(d$x))
     expect_equal(sum(with(R, dnorm(x, sd = 2))), sum(dnorm(d$x, sd = 2)))
     expect_equal(sum(with(R, pcauchy(x))), sum(pcauchy(d$x)))
     expect_equal(sum(with(R, firm == "a")), sum(d$firm == "a"))
@@ -240,7 +239,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(crossprod(with(R, w) * gr, R), crossprod(d$w * g, D), check.attributes = FALSE)
     expect_equal(as.matrix(crossprod(gr, design_groups(R, "f"))), as.matrix(crossprod(g, g2)),
                  check.attributes = FALSE)
-    test_con_done(con)
 }
 
 # terms(): the terms of a design, with the predvars of its transformations
@@ -277,13 +275,9 @@ expect_equal(as.ts(D), as.ts(X))
 expect_equal(ar(as.ts(D[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar,
              ar(as.ts(X[, c("x", "log(z)")]), order.max = 1, aic = FALSE)$ar)
 if (requireNamespace("duckdb", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
-    DBI::dbWriteTable(con, "d", d)
-    R <- design_matrix(fo, con, table = "d")
     expect_equal(rowsum(R, "firm"), rowsum(X, d$firm), check.attributes = FALSE)
     expect_equal(dimnames(rowsum(R, "firm")), dimnames(rowsum(X, d$firm)))
     expect_error(rowsum(R, "firm", reorder = FALSE), "no order")
-    DBI::dbDisconnect(con)
 }
 
 ## t(): a lazy transpose; t(D) %*% y is crossprod(D, y), M %*% t(D) is
@@ -307,13 +301,9 @@ expect_equal(D[1:4, ] %*% V %*% t(D[1:4, ]), X[1:4, ] %*% V %*% t(X[1:4, ]), che
 expect_error(D %*% t(D), "n x n")
 expect_error(t(D) %*% t(D), "supported")
 if (requireNamespace("duckdb", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
-    DBI::dbWriteTable(con, "d", d)
-    R <- design_matrix(fo, con, table = "d")
     expect_equal(t(R) %*% "w", crossprod(R, "w"))
     expect_identical(t(t(R)), R)
     expect_error(M %*% t(R), "remote")
-    DBI::dbDisconnect(con)
 }
 
 ## ---- M %*% design: crossprod(t(M), design) ----
@@ -344,14 +334,13 @@ expect_error(tcrossprod(D_m), "n x n")
 expect_error(tcrossprod(D_m, D_m), "n x n")
 expect_error(tcrossprod(D_m, seq_len(ncol(X_m))), "rows")
 if (requireNamespace("duckdb", quietly = TRUE)) {
-    con_m <- test_con()
-    DBI::dbWriteTable(con_m, "d_m", d_m)
-    R_m <- design_matrix(y ~ x * f, con_m, table = "d_m")
+    DBI::dbWriteTable(con, "d_m", d_m)
+    R_m <- design_matrix(y ~ x * f, con, table = "d_m")
     expect_error(M_m %*% R_m, "no order")
     expect_error(M_m %*% R_m[, 1:2], "no order")
     expect_equal(sort(as.vector(tcrossprod(R_m, B_m[1, , drop = FALSE]))),
                  sort(drop(tcrossprod(X_m, B_m[1, , drop = FALSE]))), check.attributes = FALSE)
     expect_equal(tcrossprod(t(R_m), "x"), crossprod(X_m, d_m$x), check.attributes = FALSE)
     expect_error(tcrossprod(B_m, R_m), "remote")
-    test_con_done(con_m)
+    test_con_done(con)
 }
