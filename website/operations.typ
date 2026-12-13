@@ -166,9 +166,9 @@ XtX.design_finite(D)                               # are all entries finite?
 
 Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/augmented_gram.html")[augmented_gram], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/bilinear_diagonal.html")[bilinear_diagonal], #link("reference/r/gram_diagonal.html")[gram_diagonal], #link("reference/r/design_finite.html")[design_finite].
 
-= Threads
+= Options
 
-The dense matrix, the products and the grouped sums can run on several threads. Results are identical for a given number of threads, whatever the machine.
+The two packages have the same settings, under the same names: the R option `xtx.threads` is `threads` in `XtX.options()`, which returns the previous values of the options it sets, as `options()` does in R.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -176,6 +176,8 @@ The dense matrix, the products and the grouped sums can run on several threads. 
 ```r
 options(xtx.threads = 4)     # an integer, 0 for all, or a fraction
                              #   of them; the default is half
+old <- options(xtx.remote_compress = FALSE)
+options(old)                 # the previous values
 ```
 ]
   ]
@@ -183,15 +185,31 @@ options(xtx.threads = 4)     # an integer, 0 for all, or a fraction
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-XtX.threads(4)               # an integer, 0 for all, or a fraction
+XtX.options(threads=4)       # an integer, 0 for all, or a fraction
                              #   of them; the default is half
-XtX.threads()                # the number in use
+XtX.options()                # every option; "threads" is the number in use
+old = XtX.options(remote_compress=False)
+XtX.options(**old)           # the previous values
 ```
 ]
   ]
 ]
 
-See #link("performance.html#threads")[Threads].
+#table(
+  columns: (auto, auto, auto, 1fr),
+  align: (left, left, left, left),
+  [*R*], [*Python*], [*Default*], [],
+  [`xtx.threads`], [`threads`], [half of the available threads], [The threads of the dense matrix, the products and the grouped sums: a count, `0` for all of them, or a fraction of them. Results are identical for a given number of threads, whatever the machine: see #link("performance.html#threads")[Threads].],
+  [`xtx.dedup`], [--], [`"auto"`], [Whether the kernels compute once per distinct row: `"auto"`, `TRUE` or `FALSE`. See #link("recipes/algebra.html#repeated-rows")[Repeated rows].],
+  [`xtx.structured`], [--], [`TRUE`], [`FALSE` turns off the kernels that use the structure of the columns: the products are then computed row by row.],
+  [`xtx.chunk_size`], [--], [`250000`], [Out of core: the rows per batch when a variable is evaluated in R.],
+  [`xtx.remote_max_rows`], [--], [`1e5`], [Out of core: the most rows that `as.matrix()` collects without `force = TRUE`.],
+  [`xtx.remote_compress`], [`remote_compress`], [`"auto"`], [Out of core: whether products are computed from the distinct rows of the design: `"auto"`, `TRUE` or `FALSE`. See #link("architecture.html#compression")[Compression]. In Python, the argument `compress` of `design_matrix()` sets it for one design.],
+  [`xtx.remote_compress_ratio`], [`remote_compress_ratio`], [unset], [With `"auto"`, compress only when the distinct rows are also at most that fraction of the rows.],
+  [`xtx.remote_compress_max`], [`remote_compress_max`], [`1e6`], [The most distinct rows that a compressed product may have.],
+)
+
+A dash means that the Python package has no such setting: its kernels do not group repeated rows, it has no switch for the structured kernels, and its remote designs neither evaluate variables in Python nor collect their rows.
 
 = Rows and scaling
 
@@ -434,10 +452,11 @@ The two packages compute products with the same C kernels, and split the work th
   [Fitted models], [`design_matrix(fit, newdata)`], [--],
   [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `quadratic_diagonal(D1 - D0, V)`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.quadratic_diagonal(D1 - D0, V)`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
+  [Options], [`options(xtx.threads = )` and seven others], [`XtX.options(threads=)` and three others, with the names of R's; see #link("#options")[Options]],
   [Out of core: tables, Parquet], [DuckDB tables (`table =`, `sql =`) and Parquet paths], [DuckDB tables (`table=`, `sql=`) and Parquet paths],
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `augmented_gram()`, `gram_diagonal()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `augmented_gram()`, `gram_diagonal()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
-  [Out of core: compression], [`compress = "auto"`, `TRUE`, `FALSE`], [`compress="auto"`, `True`, `False`],
+  [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `compress=` for one design: `"auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],
   [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],
   [Out of core: transformations], [`poly()`, splines evaluated by R], [--],

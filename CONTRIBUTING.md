@@ -56,6 +56,26 @@ Public functions, in both packages:
 - A specific mathematical quantity takes its name, bare: `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`, `augmented_gram()`.
 - The `design_` prefix is only for generic nouns and constructors: `design_matrix()`, `design_groups()`, `design_finite()`, `design_statistic()`.
 
+## Options
+
+The public options are the same in both packages, under the same names: the R option `xtx.<name>` is `<name>` in Python's `XtX.options()` (`python/src/XtX/_options.py`), with the same default, for the options that Python implements. Python checks a value when it is set; R, when an operation reads the option.
+
+- R: `xtx.threads`, `xtx.dedup`, `xtx.structured`, `xtx.chunk_size`, `xtx.remote_max_rows`, `xtx.remote_compress`, `xtx.remote_compress_ratio`, `xtx.remote_compress_max`. The section Options of `?XtX` (`r/R/xtx-package.R`) is the one place that gives the default and the meaning of each; the other help pages point to it.
+- Python: `threads`, `remote_compress`, `remote_compress_ratio`, `remote_compress_max`. The others have nothing to set there (no grouping of repeated rows in the products, no switch for the structured kernels, no variable evaluated in Python and no rows collected for a remote design).
+
+A new public option goes in that section, in `XtX.options()` when Python implements it, and in the table of the Operations page of the website. `r/inst/tinytest/test_options.R` fails when the R code reads an option that is neither in that section nor in the list below, and `python/tests/test_options.py` when a Python option is not an R option with the same default.
+
+### Developer options
+
+Switches for the tests and for debugging, in R only. They are not in the user documentation and can change without notice.
+
+- `xtx.qr_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables in `qr()` of a badly conditioned design in memory, to compare the factor with and without it.
+- `xtx.remote_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables of a remote design, in `qr()` and in the internal `design_center()`.
+- `xtx.fold` (default `TRUE`): `FALSE` stops `within()` (the internal `design_replace()`) from folding the variables given one value for every row into the coefficients.
+- `xtx.remote_assemble_cap` (unset): the cap on the dense table of a pair of cells in the assembly of remote products (`c/src/assemble.c`); `1` forces the cell-by-cell addition.
+- `xtx.remote_debug` (default `FALSE`): `TRUE` prints, as a message, each SQL statement that the package sends.
+- `xtx.sql_log` (unset): an environment (each SQL statement is appended to its `sql`) or a file name (one statement per line); the remote golden corpus is recorded with it.
+
 ## Documentation
 
 - R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.

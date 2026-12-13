@@ -70,9 +70,9 @@ In memory there are two sets of kernels:
 
 Both packages use the row kernels: in Python, a design with a value that is not finite, or so large that a product could overflow, goes through them too, and Jacobians of two designs (`D1 - D0`) are R only.
 
-*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so both packages use the same kernel; in both it is internal (Python has no `xtx.dedup` option yet). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
+*Repeated rows.* Rows with the same factor codes and the same numeric values give the same row of the design. When a design has far fewer such patterns than rows, the kernels compute once per pattern (`c/src/groups.c`, `r/R/algebra.R`, option `xtx.dedup`). The grouping of identical rows is in the core, so both packages use the same kernel; in both it is internal (Python's `XtX.options()` has no `dedup` yet). An internal function, `design_patterns()`, returns the patterns with the sufficient statistics of a response (`r/R/exports.R`).
 
-*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.threads()` in Python). The default is half of the available threads.
+*Threads.* The dense fill and the kernels can run on several threads (`options(xtx.threads = )` in R, `XtX.options(threads=)` in Python). The default is half of the available threads.
 
 The diagram follows $X' W X$ through these choices, in the order in which `crossprod()` makes them (`r/R/algebra.R`; `r/R/remote.R` for a remote design). $X' y$, $X B$ and grouped sums try the same kernels in the same order.
 
@@ -160,11 +160,11 @@ A variable that SQL cannot compute, such as a call to an R function with no tran
 
 When the data have few patterns, the scan also groups by the numeric variables of the design. It returns each cell with its number of rows and the sums of the weights and responses, and the products are computed in memory from the cells (`r/R/remote_compress.R`).
 
-With `options(xtx.remote_compress = "auto")`, the default, each operation has its own rule, because compression does not pay equally: column sums have no products to save, while `crossprod()` saves one product per pair of columns. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
+With `options(xtx.remote_compress = "auto")`, the default (`XtX.options(remote_compress="auto")` in Python), each operation has its own rule, because compression does not pay equally: column sums have no products to save, while `crossprod()` saves one product per pair of columns. Two estimates then decide whether to try, one from a sample and one from `approx_count_distinct()`, and the scan itself gives up when it finds too many cells.
 
 #site-diagram("remote-compress")
 
-A numeric column is a distinct product of numeric variables in a term. The shares of the rows are provisional: `xtx.remote_compress_ratio` caps them, and `xtx.remote_compress_max` sets the limit of one million patterns. In memory the rule is that of repeated rows above (option `xtx.dedup`).
+A numeric column is a distinct product of numeric variables in a term. The shares of the rows are provisional: the option `xtx.remote_compress_ratio` caps them, and `xtx.remote_compress_max` sets the limit of one million patterns (`remote_compress_ratio` and `remote_compress_max` in Python). In memory the rule is that of repeated rows above (option `xtx.dedup`).
 
 == Trusted input
 
