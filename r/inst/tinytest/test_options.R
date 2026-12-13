@@ -8,6 +8,9 @@ public <- c("xtx.chunk_size", "xtx.dedup", "xtx.remote_compress", "xtx.remote_co
             "xtx.remote_compress_ratio", "xtx.remote_max_rows", "xtx.structured", "xtx.threads")
 developer <- c("xtx.fe_center", "xtx.fold", "xtx.qr_center", "xtx.remote_assemble_cap", "xtx.remote_center",
                "xtx.remote_debug", "xtx.sql_log")
+## (one more developer switch, xtx.implicit_contrasts, is read in C,
+## r/src/modelmatrix.c, so the R code below does not show it;
+## test_implicit_contrasts.R sets it)
 named <- function(x) sort(unique(unlist(regmatches(x, gregexpr("xtx\\.[a-z_]+", x)))))
 
 ## the options read: getOption("xtx.*") in the functions of the namespace
