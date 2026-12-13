@@ -63,6 +63,14 @@ strip_srcref <- function(e) {
 }
 
 .onLoad <- function(libname, pkgname) {
+    ## The shared library is available now. Cache policy defaults once.
+    defaults <- .Call(C_xtx_core_defaults)
+    the$table_cap <- defaults[[1L]]
+    the$compress_max <- defaults[[2L]]
+    the$sample_ratio <- defaults[[3L]]
+    the$qr_steps <- as.integer(defaults[[4L]])
+    the$qr_refine <- defaults[[5L]]
+    the$qr_center <- defaults[[6L]]
     the$prep <- tryCatch(xtx_make_prep(), error = function(e) NULL)
     the$frame <- tryCatch(xtx_init_frame(), error = function(e) NULL)
 }

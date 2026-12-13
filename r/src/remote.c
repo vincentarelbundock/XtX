@@ -230,6 +230,43 @@ static const double *as_doubles(SEXP x)
     return z;
 }
 
+SEXP xtx_core_defaults(void)
+{
+    SEXP out = PROTECT(allocVector(REALSXP, 6));
+    REAL(out)[0] = XTX_TABLE_CAP;
+    REAL(out)[1] = XTX_COMPRESS_MAX;
+    REAL(out)[2] = XTX_SAMPLE_RATIO;
+    REAL(out)[3] = XTX_QR_STEPS;
+    REAL(out)[4] = XTX_QR_REFINE;
+    REAL(out)[5] = XTX_QR_CENTER;
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP xtx_compress_plan(SEXP op, SEXP n, SEXP ratio, SEXP max_cells)
+{
+    xtx_compression plan;
+    int ok = xtx_core_compress_plan(CHAR(asChar(op)), asReal(n), asReal(ratio), asReal(max_cells), &plan);
+    if (ok < 0) error("unknown compression operation");
+    if (!ok) return R_NilValue;
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SET_VECTOR_ELT(out, 0, ScalarInteger(plan.numeric));
+    SET_VECTOR_ELT(out, 1, ScalarReal(plan.ratio));
+    SET_VECTOR_ELT(out, 2, ScalarReal(plan.cap));
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP xtx_compress_ok(SEXP est, SEXP n, SEXP ratio, SEXP max_cells)
+{
+    return ScalarLogical(xtx_core_compress_ok(asReal(est), asReal(n), asReal(ratio), asReal(max_cells)));
+}
+
+SEXP xtx_scan_limit(SEXP n, SEXP cap)
+{
+    return ScalarReal(xtx_core_scan_limit(asReal(n), asReal(cap)));
+}
+
 /* The design of the cells of a scan: parts = list per part of list(col (1-based design columns),
    S (variables, from 1), strides, M (names of the numeric columns), C (L x ncol)); `res` the data frame of the
    cells (codes __xtx_c<j>, numeric columns by name). */

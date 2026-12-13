@@ -53,7 +53,8 @@ xtx_compress_worth <- function(D, keys, n, group = character(), ratio) {
 }
 
 xtx_compress_ok <- function(e, ratio) {
-    e[["est"]] <= ratio * e[["rows"]] && e[["est"]] <= getOption("xtx.remote_compress_max", 1e6)
+    .Call(C_xtx_compress_ok, e[["est"]], e[["rows"]], ratio,
+          getOption("xtx.remote_compress_max", the$compress_max))
 }
 
 ## c(est, rows): the estimated number of patterns (Inf for continuous keys,
@@ -64,7 +65,7 @@ xtx_compress_estimate <- function(D, keys, n, group = character()) {
         res <- xtx_query(D, xtx_sql_text(D, "est_sample", D$src$select, D$src$base_table, as.numeric(n), dbl, D$filter))
         m <- as.numeric(res$n)
         dd <- vapply(seq_along(dbl), function(j) as.numeric(res[[paste0("d", j)]]), 0)
-        if (m > 0 && any(dd > 0.5 * m)) return(c(est = Inf, rows = n))
+        if (m > 0 && any(dd > the$sample_ratio * m)) return(c(est = Inf, rows = n))
     }
     res <- xtx_query(D, xtx_sql_text(D, "est_patterns", D$src$select, D$filter, as.character(keys), as.character(group)))
     c(est = as.numeric(res$est), rows = as.numeric(res$n))
@@ -111,16 +112,13 @@ xtx_compress_keys <- function(D) {
 ##      numeric columns (the cutoff of "products") at ratio 1e-3.
 ##    These ratios are PROVISIONAL, from a noisy machine: confirm them on a
 ##    quiet one with bench/compression/run.R.
-xtx_compress_rule <- function(op) {
-    user <- getOption("xtx.remote_compress_ratio")
-    cap <- function(r) if (is.null(user)) r else min(user, r)
-    switch(op,
-           colsums = NULL,
-           products = list(numeric = 8L, ratio = cap(1e-2)),
-           glm = list(numeric = 0L, ratio = cap(0.2)),
-           lm = list(numeric = 0L, ratio = cap(1e-3)),
-           wlm = list(numeric = 8L, ratio = cap(1e-3)),
-           stop("unknown operation: ", op))
+xtx_compress_rule <- function(op, n = NULL) {
+    rule <- .Call(C_xtx_compress_plan, op, n %||% Inf, getOption("xtx.remote_compress_ratio") %||% Inf,
+                  getOption("xtx.remote_compress_max", the$compress_max))
+    if (is.null(rule)) return(NULL)
+    names(rule) <- c("numeric", "ratio", "cap")
+    if (is.null(n)) rule$cap <- NULL
+    rule
 }
 
 ## The number of distinct numeric columns of the products: the distinct
@@ -142,12 +140,12 @@ xtx_compress_cap <- function(D, mode = xtx_compress_mode(), group = character(),
     n <- D$cache$n %||% D$n
     if (n < 2) return(NULL)
     if (isTRUE(mode)) return(n)
-    rule <- xtx_compress_rule(op)
+    rule <- xtx_compress_rule(op, n)
     if (is.null(rule) || xtx_compress_numeric(D) < rule$numeric) return(NULL)
     cols <- xtx_compress_keys(D)
     if (length(c(cols, group)) && !xtx_compress_bounded(D, n, group, rule$ratio) &&
         !xtx_compress_worth(D, cols, n, group, rule$ratio)) return(NULL)
-    min(n / 2, getOption("xtx.remote_compress_max", 1e6))
+    rule$cap
 }
 
 ## Do the levels alone show that compression pays, with no query? With no

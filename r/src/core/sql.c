@@ -583,9 +583,10 @@ static int within(int na, const int *a, int nb, const int *b)
     return 1;
 }
 
-static double scan_limit(const xtx_sqlscan *sc)
+/* A trial must stay within the cap and save at least one row. */
+double xtx_core_scan_limit(double n, double cap)
 {
-    return sc->n > 1 ? (sc->limit < sc->n - 1 ? sc->limit : sc->n - 1) : sc->limit;
+    return n > 1 ? fmin(cap, n - 1) : cap;
 }
 
 /* One statement: items i[0..ni) summed within the sets (each sorted). */
@@ -661,7 +662,7 @@ static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *item
 	}
 	if (sel.bad) { sb_free(&sel); goto done; }
 	if (nkc > 0 && sc->limit >= 0) {
-	    double lim = scan_limit(sc);
+	    double lim = xtx_core_scan_limit(sc->n, sc->limit);
 	    sb_printf(&b, "WITH b AS (%s), c AS MATERIALIZED (SELECT %s FROM b%s LIMIT %.0f) SELECT * FROM c WHERE (SELECT COUNT(*) FROM c) <= %.0f",
 		      sc->base, sel.p, grp.p ? grp.p : "", lim + 1, lim);
 	} else {
@@ -752,7 +753,7 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
 	if (j == i) nue++;
     }
     /* (a trial with a limit has one set; GROUPING() is read as an integer) */
-    if (ctop * (double) nue <= (sc->nby ? 256.0 : 8388608.0) && nall <= 30 && (sc->limit < 0 || ntop == 1)) {
+    if (ctop * (double) nue <= (sc->nby ? 256.0 : XTX_TABLE_CAP) && nall <= 30 && (sc->limit < 0 || ntop == 1)) {
 	for (i = 0; i < sc->ni; i++) { items[i] = i; sc->istmt[i] = 0; }
 	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops)) goto done;
 	sc->nst = 1;

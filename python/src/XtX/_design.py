@@ -192,7 +192,7 @@ class Design:
             return False
         ok = self._cache.get("struct_ok")
         if ok is None:
-            ok = _core.struct_ok(self.n, self.p, self._core_terms(), self._structure.nvar, float(2**23))
+            ok = _core.struct_ok(self.n, self.p, self._core_terms(), self._structure.nvar, _core.TABLE_CAP)
             self._cache["struct_ok"] = ok
         return ok
 

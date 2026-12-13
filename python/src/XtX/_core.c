@@ -3195,6 +3195,35 @@ done:
 typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
 static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
 
+static PyObject *py_compress_plan(PyObject *self, PyObject *args)
+{
+    const char *op;
+    double n, ratio, max_cells;
+    xtx_compression plan;
+    if (!PyArg_ParseTuple(args, "sddd", &op, &n, &ratio, &max_cells)) return NULL;
+    int ok = xtx_core_compress_plan(op, n, ratio, max_cells, &plan);
+    if (ok < 0) {
+        PyErr_SetString(PyExc_ValueError, "unknown compression operation");
+        return NULL;
+    }
+    if (!ok) Py_RETURN_NONE;
+    return Py_BuildValue("(idd)", plan.numeric, plan.ratio, plan.cap);
+}
+
+static PyObject *py_compress_ok(PyObject *self, PyObject *args)
+{
+    double est, n, ratio, max_cells;
+    if (!PyArg_ParseTuple(args, "dddd", &est, &n, &ratio, &max_cells)) return NULL;
+    return PyBool_FromLong(xtx_core_compress_ok(est, n, ratio, max_cells));
+}
+
+static PyObject *py_scan_limit(PyObject *self, PyObject *args)
+{
+    double n, cap;
+    if (!PyArg_ParseTuple(args, "dd", &n, &cap)) return NULL;
+    return PyFloat_FromDouble(xtx_core_scan_limit(n, cap));
+}
+
 /* cell_design(G, p, parts) -> X (G x p, Fortran order): the design of G cells.  A part is
    (cols (0-based design columns), codes (int32 arrays, 1-based levels, 0: missing), strides, ms (float64 arrays,
    the numeric columns multiplied in), C (levels x len(cols), float64)). */
@@ -3391,6 +3420,9 @@ static PyMethodDef methods[] = {
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
     {"sql_estimate", py_sql_estimate, METH_VARARGS, "The statements of the estimate of compressed products."},
+    {"compress_plan", py_compress_plan, METH_VARARGS, "Automatic compression rule and cell cap."},
+    {"compress_ok", py_compress_ok, METH_VARARGS, "Does the estimated cell count justify compression?"},
+    {"scan_limit", py_scan_limit, METH_VARARGS, "Maximum cells for a compressed trial."},
     {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a compressed scan."},
     {"cell_colsums", py_cell_colsums, METH_VARARGS, "Column sums of the design of cells, by weight and group."},
     /* e711 */
@@ -3414,5 +3446,19 @@ PyMODINIT_FUNC PyInit__core(void)
 {
     import_array();
     if (load_blas() < 0) return NULL;
-    return PyModule_Create(&module);
+    PyObject *m = PyModule_Create(&module);
+    if (!m) return NULL;
+    PyObject *max_cells = PyFloat_FromDouble(XTX_COMPRESS_MAX);
+    PyObject *fraction = PyFloat_FromDouble(XTX_SAMPLE_RATIO);
+    if (!max_cells || !fraction || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
+        PyModule_AddIntConstant(m, "QR_STEPS", XTX_QR_STEPS) < 0 ||
+        PyModule_AddIntConstant(m, "QR_REFINE", XTX_QR_REFINE) < 0 ||
+        PyModule_AddIntConstant(m, "QR_CENTER", XTX_QR_CENTER) < 0 ||
+        PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0 ||
+        PyModule_AddObjectRef(m, "SAMPLE_RATIO", fraction) < 0) {
+        Py_CLEAR(m);
+    }
+    Py_XDECREF(max_cells);
+    Py_XDECREF(fraction);
+    return m;
 }

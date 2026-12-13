@@ -104,6 +104,10 @@ SEXP xtx_remote_xty(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_remote_na_gsum(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_core_defaults(void);
+SEXP xtx_compress_plan(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_compress_ok(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_scan_limit(SEXP, SEXP);
 SEXP xtx_remote_cell_design(SEXP, SEXP, SEXP);
 SEXP xtx_remote_cell_colsums(SEXP, SEXP, SEXP, SEXP);
 /* m6nd */

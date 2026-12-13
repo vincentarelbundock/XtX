@@ -711,6 +711,24 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
+/* A dense table of doubles (64 MiB). Hosts cache these defaults at load. */
+#define XTX_TABLE_CAP 8388608
+#define XTX_COMPRESS_MAX 1000000
+#define XTX_SAMPLE_RATIO 0.5
+#define XTX_QR_STEPS 3
+#define XTX_QR_REFINE 64
+#define XTX_QR_CENTER 1000000
+/* Automatic compression: -1 for unknown operation, 0 to decline, 1 to
+   compare the numeric count then estimate the number of cells. */
+typedef struct {
+    int numeric;
+    double ratio, cap;
+} xtx_compression;
+int xtx_core_compress_plan(const char *op, double rows, double user_ratio, double max_cells,
+                           xtx_compression *plan);
+int xtx_core_compress_ok(double cells, double rows, double ratio, double max_cells);
+double xtx_core_scan_limit(double n, double cap);
+
 /* ---- y0cf: the design of compressed cells and their column sums ---- */
 /* A part of a term for the cells of a compressed scan: the design columns it
    fills (col, 0-based, ncol of them), its factors' codes (code[i], per cell,

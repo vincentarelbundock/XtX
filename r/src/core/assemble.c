@@ -26,7 +26,31 @@
 #include <string.h>
 #include <limits.h>
 
-#define XTX_RCAP 8388608.0 /* 2^23 doubles, as the in-memory kernels (xtx_core_struct_ok()) */
+/* See bench/compression/ANALYSIS.md. Column sums save no products.
+   Cross-products save quadratic work in the number of numeric columns.
+   Fits (R only) have different costs: repeated IRLS passes for glm, a
+   second pass for weighted least squares. Keep the provisional product
+   cutoff and the weighted-fit cutoff together. */
+int xtx_core_compress_plan(const char *op, double rows, double user_ratio, double max_cells,
+                           xtx_compression *plan)
+{
+    if (!strcmp(op, "colsums") || rows < 2) return 0;
+    int products = !strcmp(op, "products"), weighted = !strcmp(op, "wlm");
+    double ratio;
+    if (products) ratio = 1e-2;
+    else if (!strcmp(op, "glm")) ratio = 0.2;
+    else if (weighted || !strcmp(op, "lm")) ratio = 1e-3;
+    else return -1;
+    plan->numeric = products || weighted ? 8 : 0;
+    plan->ratio = fmin(user_ratio, ratio);
+    plan->cap = fmin(rows / 2, max_cells);
+    return 1;
+}
+
+int xtx_core_compress_ok(double cells, double rows, double ratio, double max_cells)
+{
+    return cells <= ratio * rows && cells <= max_cells;
+}
 
 static inline size_t at_least_one(xtx_len n)
 {
@@ -35,7 +59,7 @@ static inline size_t at_least_one(xtx_len n)
 
 static double table_cap(const xtx_rdesign *D)
 {
-    return D->cap > 0 ? D->cap : XTX_RCAP;
+    return D->cap > 0 ? D->cap : XTX_TABLE_CAP;
 }
 
 /* Offset of numeric product u among the term's columns (as in structured.c). */

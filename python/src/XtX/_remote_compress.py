@@ -31,9 +31,6 @@ import numpy as np
 from . import _core, _options
 from . import _formulaic as F
 
-# R's rule of "auto" for each operation (xtx_compress_rule()): None, never; else (numeric, ratio).
-_RULES = {"colsums": None, "products": (8, 1e-2)}
-
 _DOUBLE = ("FLOAT", "DOUBLE", "DECIMAL", "REAL", "BIGINT", "HUGEINT", "UINTEGER", "UBIGINT", "UHUGEINT")
 
 
@@ -141,14 +138,14 @@ def _estimate(D: Any, keys: list[str], group: list[str]) -> tuple[float, float]:
         res = D._query(sample)
         m = float(res["n"].iloc[0])
         dd = [float(res[f"d{j + 1}"].iloc[0]) for j in range(len(dbl))]
-        if m > 0 and any(d > 0.5 * m for d in dd):
+        if m > 0 and any(d > _core.SAMPLE_RATIO * m for d in dd):
             return (math.inf, n)
     res = D._query(patterns)
     return (float(res["est"].iloc[0]), float(res["n"].iloc[0]))
 
 
 def _ok(e: tuple[float, float], ratio: float) -> bool:
-    return e[0] <= ratio * e[1] and e[0] <= _options.get("remote_compress_max")
+    return _core.compress_ok(*e, ratio, _options.get("remote_compress_max"))
 
 
 def _worth(D: Any, keys: list[str], group: list[str], ratio: float) -> bool:
@@ -184,20 +181,22 @@ def cap(D: Any, op: str, group: list[str] | None = None) -> float | None:
     n = float(D.n)
     if mode is True:
         return n
-    rule = _RULES[op]
-    if rule is None or _numeric(D) < rule[0]:
-        return None
     user = _options.get("remote_compress_ratio")
-    ratio = rule[1] if user is None else min(user, rule[1])
+    plan = _core.compress_plan(op, n, math.inf if user is None else user, _options.get("remote_compress_max"))
+    if plan is None:
+        return None
+    numeric, ratio, limit = plan
+    if _numeric(D) < numeric:
+        return None
     keys = _keys(D)
     if (keys or group) and not _bounded(D, group, ratio) and not _worth(D, keys, group, ratio):
         return None
-    return min(n / 2, _options.get("remote_compress_max"))
+    return limit
 
 
 def _limit(D: Any, cp: float) -> float:
     """The most cells a trial may have: at most the cap, and fewer than the rows (R: xtx_sql_limit())."""
-    return min(cp, D.n - 1) if D.n > 1 else cp
+    return _core.scan_limit(D.n, cp)
 
 
 def cell_design(D: Any, df: Any) -> np.ndarray | None:

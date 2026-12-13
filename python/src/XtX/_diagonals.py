@@ -307,7 +307,7 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
     if w is not None and not _core.in_range(w, 1e-100, 1e100):
         return None
     terms = _squared_terms(x._unscaled())
-    if not _core.struct_ok(x.n, x.p, terms, x._structure.nvar, float(2**23)):
+    if not _core.struct_ok(x.n, x.p, terms, x._structure.nvar, _core.TABLE_CAP):
         return None
     ww = None
     if s is not None or w is not None:
