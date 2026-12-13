@@ -132,14 +132,14 @@ These functions compute what estimators need most often: sums and means by group
   #calepin.elements.tab("R", active: true)[
 #calepin.chunk(eval: false)[
 ```r
-design_statistic(D, "sum", by = g)           # sums or means, by group
-design_statistic(D, "sum", by = g, w = w)    #   weighted sums
-design_statistic(D, "mean", by = g, w = w)   #   weighted means
-augmented_gram(D, y, w)                      # X'WX, X'Wy, y'Wy and tss in one pass
-quadratic_diagonal(D, V)                     # diag(X V X'), e.g. leverages
-bilinear_diagonal(D1, V, D2)                 # diag(X V Z'), two designs on the same rows
-gram_diagonal(D, w)                          # colSums(w * X^2), without X'WX
-design_finite(D)                             # are all entries finite?
+design_statistic(D, "sum", by = g)                 # sums or means, by group
+design_statistic(D, "sum", by = g, weights = w)    #   weighted sums
+design_statistic(D, "mean", by = g, weights = w)   #   weighted means
+augmented_gram(D, y, w)                            # X'WX, X'Wy, y'Wy and tss in one pass
+quadratic_diagonal(D, V)                           # diag(X V X'), e.g. leverages
+bilinear_diagonal(D1, V, D2)                       # diag(X V Z'), two designs on the same rows
+gram_diagonal(D, w)                                # colSums(w * X^2), without X'WX
+design_finite(D)                                   # are all entries finite?
 ```
 ]
   ]

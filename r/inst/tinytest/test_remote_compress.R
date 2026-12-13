@@ -234,16 +234,16 @@ for (fz in list(~ x, ~ x + f)) for (cs in cases) {
     for (mode in list(TRUE, FALSE, "auto")) for (wz in list(DBI::SQL(cs[[1]]), "w2")) {
         info <- paste(deparse(fz), cs[[1]], mode, wz)
         for (stat in c("sum", "mean")) {
-            q <- queries(design_statistic(Dz, stat, by = "g", w = wz), xtx.remote_compress = mode)
+            q <- queries(design_statistic(Dz, stat, by = "g", weights = wz), xtx.remote_compress = mode)
             r <- q$value
             ## (weighted means by group, xtx_remote_wmeans(), compress too: xtx#h82p)
             if (isTRUE(mode)) expect_true(any(vapply(q$sql, grouped_scan, NA)), info = info)
-            e <- design_statistic(Lz, stat, by = dz$g, w = wv)
+            e <- design_statistic(Lz, stat, by = dz$g, weights = wv)
             expect_equal(rownames(r), rownames(e), info = info)
             expect_true(same(r, e), info = info)
             if (stat == "sum") expect_equal(unname(apply(is.na(r), 1L, any)), rownames(r) %in% bad, info = info)
         }
-        u <- with_opts(design_statistic(Dz, "sum", w = wz), xtx.remote_compress = mode)
+        u <- with_opts(design_statistic(Dz, "sum", weights = wz), xtx.remote_compress = mode)
         expect_equal(all(is.na(u)), length(cs[[3]]) > 0, info = info)
     }
 }
@@ -276,8 +276,8 @@ DBI::dbWriteTable(con, "d6", d6, overwrite = TRUE)
 for (mode in list(FALSE, TRUE)) {
     D5 <- design_matrix(y ~ 0 + x, con, table = "d5")
     w5 <- design_column(D5, "w")
-    r <- with_opts(c(colSums(w5 * D5), design_statistic(D5, "sum", by = "g", w = w5),
-                     design_statistic(D5, "mean", by = "g", w = w5)), xtx.remote_compress = mode)
+    r <- with_opts(c(colSums(w5 * D5), design_statistic(D5, "sum", by = "g", weights = w5),
+                     design_statistic(D5, "mean", by = "g", weights = w5)), xtx.remote_compress = mode)
     expect_true(all(is.nan(r)), info = paste(mode))
     D6 <- design_matrix(y ~ 0 + x, con, table = "d6")
     w6 <- design_column(D6, "w")

@@ -59,7 +59,7 @@ check_remote <- function(Dr, M, dd, rows, info) {
     a <- suppressWarnings(design_statistic("w" * Dr, "mean", by = "g"))
     b <- suppressWarnings(rowsum(w * X, g)) / as.vector(table(g, useNA = "ifany"))
     expect_true(same(a, b), info = paste(info, "design_statistic(mean, by, weights)"))
-    a <- suppressWarnings(design_statistic(Dr, "mean", by = "g", w = "w"))
+    a <- suppressWarnings(design_statistic(Dr, "mean", by = "g", weights = "w"))
     b <- suppressWarnings(rowsum(w * X, g) / drop(rowsum(w, g)))
     expect_true(same(a, b), info = paste(info, "design_statistic(mean, by, w)"))
     beta <- rnorm(ncol(M))

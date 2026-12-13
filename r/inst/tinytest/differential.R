@@ -319,12 +319,12 @@ operations <- function(case, obj, X, A) {
             Sa <- rowsum(aw * A, by)
             tot <- drop(rowsum(w, by))
             all_true(
-                close_to(design_statistic(obj, "sum", by = by, w = w), S, Sa, tol, "design_statistic(sum, by)"),
-                close_to(design_statistic(obj, "mean", by = by, w = w), S / tot, Sa / abs(tot), 4 * tol,
+                close_to(design_statistic(obj, "sum", by = by, weights = w), S, Sa, tol, "design_statistic(sum, by)"),
+                close_to(design_statistic(obj, "mean", by = by, weights = w), S / tot, Sa / abs(tot), 4 * tol,
                          "design_statistic(mean, by)"))
         },
         moments = function() {
-            mo <- augmented_gram(obj, y, w = w)
+            mo <- augmented_gram(obj, y, weights = w)
             r <- all_true(
                 close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                 close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty"),
@@ -501,7 +501,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
             if (n) close_to(by_id(obj %*% b, rr$id, ".fitted"), X %*% b, A %*% abs(b), tol, "D %*% b") else TRUE,
             if (n) close_to(by_id(quadratic_diagonal(obj, V), rr$id, ".quad"), rowSums((X %*% V) * X),
                             rowSums((A %*% abs(V)) * A), 4 * tol, "quadratic_diagonal") else TRUE,
-            close_to(design_statistic(obj, "sum", by = "gb", w = "w"), rowsum(w * X, rr$gb), rowsum(aw * A, rr$gb),
+            close_to(design_statistic(obj, "sum", by = "gb", weights = "w"), rowsum(w * X, rr$gb), rowsum(aw * A, rr$gb),
                      tol, "design_statistic(sum, by)"),
             close_to(gram_diagonal(obj), colSums(X * X), colSums(A * A), tol, "gram_diagonal(D)"),
             close_to(gram_diagonal(obj, "w"), colSums(X * (w * X)), colSums(A * (aw * A)), tol, "gram_diagonal(D, w)"),
@@ -509,7 +509,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
                             rowSums((X %*% Vn) * (rr$z * X)), rowSums((A %*% abs(Vn)) * (rr$z * A)), 4 * tol,
                             "bilinear_diagonal(D, V, z * D)") else TRUE)
         if (mode != "scaled") {
-            mo <- augmented_gram(obj, with(obj, y), w = with(obj, w))  # (a remote design takes columns, not names)
+            mo <- augmented_gram(obj, with(obj, y), weights = with(obj, w))  # (a remote design takes columns, not names)
             r <- c(r, list(close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                            close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty")))
         }

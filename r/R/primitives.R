@@ -436,7 +436,7 @@ xtx_root_later <- function(a, b) {
     if (la < lb && identical(pa, pb[seq_len(la)])) return(b)
     if (lb < la && identical(pb, pa[seq_len(lb)])) return(a)
     stop("Columns built on two different branches of the same remote design cannot be combined: ",
-         "each reads a table stored separately from the design (col_compute()), and ",
+         "each reads a table stored separately from the design (`with(D, expr, compute = TRUE)`), and ",
          "remote rows have no key to align them. Combine the columns before storing them (store one ",
          "column made from both, or one product `D %*% cbind(b1, b2)` and then `[, 1]` and `[, 2]`), or ",
          "read them with as.data.frame(keep = ) and match them in R.",

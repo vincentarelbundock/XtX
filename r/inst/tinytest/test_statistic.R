@@ -1,4 +1,4 @@
-## design_statistic(x, stat, by, w): the one path to column sums and means, in
+## design_statistic(x, stat, by, weights): the one path to column sums and means, in
 ## memory and on DuckDB. Ungrouped (a vector, one value per column) and
 ## grouped (a G x k matrix, or a list of them), with weights, against plain R
 ## on the dense matrix: colSums(), colMeans() and rowsum().
@@ -63,13 +63,13 @@ X1 <- as.matrix(D1)
 same(design_statistic(w * D1 - D, "mean"), colMeans(w * X1 - X))
 
 ## ---- 2. ungrouped, weights ----
-same(design_statistic(D, "sum", w = w), colSums(w * X))
-same(design_statistic(D, "mean", w = w), colSums(w * X) / sum(w))
-expect_identical(names(design_statistic(D, "mean", w = w)), colnames(D))
+same(design_statistic(D, "sum", weights = w), colSums(w * X))
+same(design_statistic(D, "mean", weights = w), colSums(w * X) / sum(w))
+expect_identical(names(design_statistic(D, "mean", weights = w)), colnames(D))
 ## the weights are not the scale of the design
 same(design_statistic(w * D, "mean"), colSums(w * X) / n)
 expect_false(isTRUE(all.equal(unname(design_statistic(w * D, "mean")),
-                              unname(design_statistic(D, "mean", w = w)))))
+                              unname(design_statistic(D, "mean", weights = w)))))
 
 ## ---- 3. ungrouped, columns in memory ----
 v <- design_statistic(d$y, "sum")
@@ -94,13 +94,13 @@ expect_identical(names(design_statistic(Lc, "sum")), c("a", "one"))
 expect_equal(design_statistic(Lc, "sum"), c(a = sum(d$y), one = n))
 expect_equal(design_statistic(Lc, "mean"), c(a = mean(d$y), one = 1))
 ## with weights
-same(design_statistic(d$y, "sum", w = w), sum(w * d$y))
-same(design_statistic(d$y, "mean", w = w), sum(w * d$y) / sum(w))
-same(design_statistic(Mx, "sum", w = w), colSums(w * Mx))
-same(design_statistic(Mx, "mean", w = w), colSums(w * Mx) / sum(w))
-same(design_statistic(Fx, "sum", w = w), colSums(w * Fx))
-expect_equal(design_statistic(Lc, "sum", w = w), c(a = sum(w * d$y), one = sum(w)))
-expect_equal(design_statistic(Lc, "mean", w = w), c(a = sum(w * d$y) / sum(w), one = 1))
+same(design_statistic(d$y, "sum", weights = w), sum(w * d$y))
+same(design_statistic(d$y, "mean", weights = w), sum(w * d$y) / sum(w))
+same(design_statistic(Mx, "sum", weights = w), colSums(w * Mx))
+same(design_statistic(Mx, "mean", weights = w), colSums(w * Mx) / sum(w))
+same(design_statistic(Fx, "sum", weights = w), colSums(w * Fx))
+expect_equal(design_statistic(Lc, "sum", weights = w), c(a = sum(w * d$y), one = sum(w)))
+expect_equal(design_statistic(Lc, "mean", weights = w), c(a = sum(w * d$y) / sum(w), one = 1))
 ## no na.rm: a missing value propagates, col_ifelse() drops it
 yn <- d$y
 yn[7] <- NA
@@ -126,8 +126,8 @@ expect_identical(colnames(S12), colnames(D))
 same(colSums(S12), colSums(X))
 
 ## ---- 5. grouped, weights ----
-same(design_statistic(D, "sum", by = g, w = w), rowsum(w * X, d$a))
-Mw <- design_statistic(D, "mean", by = g, w = w)
+same(design_statistic(D, "sum", by = g, weights = w), rowsum(w * X, d$a))
+Mw <- design_statistic(D, "mean", by = g, weights = w)
 same(Mw, rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
 expect_identical(dimnames(Mw), list(rn, colnames(D)))
 ## scaling the design is not weighting the statistic
@@ -135,15 +135,15 @@ Ms <- design_statistic(w * D, "mean", by = g)
 same(Ms, rowsum(w * X, d$a) / ng)
 expect_false(isTRUE(all.equal(unname(Ms), unname(Mw))))
 ## for a sum the two are the same value
-same(design_statistic(w * D, "sum", by = g), design_statistic(D, "sum", by = g, w = w))
+same(design_statistic(w * D, "sum", by = g), design_statistic(D, "sum", by = g, weights = w))
 
 ## ---- 6. by: a plain vector, bare codes, a list of groupings ----
 same(design_statistic(D, "sum", by = d$f), rowsum(X, d$f))
 same(design_statistic(D, "mean", by = d$f), rowsum(X, d$f) / as.vector(table(d$f)))
 expect_identical(rownames(design_statistic(D, "sum", by = d$f)), levels(d$f))
 same(design_statistic(D, "sum", by = d$a), rowsum(X, d$a))
-same(design_statistic(D, "sum", by = d$f, w = w), rowsum(w * X, d$f))
-same(design_statistic(D, "mean", by = d$f, w = w), rowsum(w * X, d$f) / drop(rowsum(w, d$f)))
+same(design_statistic(D, "sum", by = d$f, weights = w), rowsum(w * X, d$f))
+same(design_statistic(D, "mean", by = d$f, weights = w), rowsum(w * X, d$f) / drop(rowsum(w, d$f)))
 same(design_statistic(d$y, "sum", by = d$f), rowsum(d$y, d$f))
 ## bare codes
 cd <- key_codes(design_key(D, "a", d))$codes
@@ -152,16 +152,16 @@ same(design_statistic(D, "sum", by = cd), rowsum(X, d$a))
 same(design_statistic(D, "mean", by = cd), rowsum(X, d$a) / ng)
 same(design_statistic(d$y, "sum", by = cd), rowsum(d$y, d$a))
 same(design_statistic(d$y, "mean", by = cd), rowsum(d$y, d$a) / ng)
-same(design_statistic(D, "sum", by = cd, w = w), rowsum(w * X, d$a))
-same(design_statistic(D, "mean", by = cd, w = w), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
+same(design_statistic(D, "sum", by = cd, weights = w), rowsum(w * X, d$a))
+same(design_statistic(D, "mean", by = cd, weights = w), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
 expect_identical(colnames(design_statistic(D, "sum", by = cd)), colnames(D))
 ## a difference of two designs, and a scaled one, by bare codes: as by a grouping
 same(design_statistic(D1 - D, "sum", by = cd), rowsum(X1 - X, d$a))
 same(design_statistic(w * D1 - D, "sum", by = cd), rowsum(w * X1 - X, d$a))
 same(design_statistic(D1 - D, "mean", by = cd), rowsum(X1 - X, d$a) / ng)
 same(design_statistic(D1 - D, "sum", by = cd), design_statistic(D1 - D, "sum", by = g))
-same(design_statistic(D1 - D, "sum", by = cd, w = w), rowsum(w * (X1 - X), d$a))
-same(design_statistic(D1 - D, "mean", by = cd, w = w), rowsum(w * (X1 - X), d$a) / drop(rowsum(w, d$a)))
+same(design_statistic(D1 - D, "sum", by = cd, weights = w), rowsum(w * (X1 - X), d$a))
+same(design_statistic(D1 - D, "mean", by = cd, weights = w), rowsum(w * (X1 - X), d$a) / drop(rowsum(w, d$a)))
 expect_identical(colnames(design_statistic(D1 - D, "sum", by = cd)), colnames(D))
 ## a list of two groupings: one matrix each, from one pass
 L <- design_statistic(D, "sum", by = list(g, g2))
@@ -172,10 +172,10 @@ same(L[[2L]], rowsum(X, d$b))
 Lm <- design_statistic(D, "mean", by = list(g, g2))
 same(Lm[[1L]], design_statistic(D, "mean", by = g))
 same(Lm[[2L]], rowsum(X, d$b) / as.vector(table(d$b)))
-Lw <- design_statistic(D, "sum", by = list(g, g2), w = w)
+Lw <- design_statistic(D, "sum", by = list(g, g2), weights = w)
 same(Lw[[1L]], rowsum(w * X, d$a))
 same(Lw[[2L]], rowsum(w * X, d$b))
-Lwm <- design_statistic(D, "mean", by = list(g, g2), w = w)
+Lwm <- design_statistic(D, "mean", by = list(g, g2), weights = w)
 same(Lwm[[2L]], rowsum(w * X, d$b) / drop(rowsum(w, d$b)))
 
 ## ---- 7. columns with a grouping ----
@@ -190,19 +190,19 @@ same(design_statistic("y", "sum", by = g), rowsum(d$y, d$a))
 same(design_statistic(c("y", "x"), "sum", by = g), rowsum(cbind(d$y, d$x), d$a))
 ## the constant 1: counts, and weight totals
 same(design_statistic(1, "sum", by = g)[, 1], ng)
-same(design_statistic(1, "sum", by = g, w = w)[, 1], drop(rowsum(w, d$a)))
+same(design_statistic(1, "sum", by = g, weights = w)[, 1], drop(rowsum(w, d$a)))
 same(design_statistic(1, "mean", by = g)[, 1], rep(1, g$G))
 ## names without a grouping need a design
-expect_error(design_statistic("y", "sum"), "need a design")
+expect_error(design_statistic("y", "sum"), "need a design: use `with(D, y)`", fixed = TRUE)
 
 ## ---- 8. zero weights, missing values ----
 w0 <- w
 w0[d$a == 3L] <- 0
-M0 <- design_statistic(D, "mean", by = g, w = w0)
+M0 <- design_statistic(D, "mean", by = g, weights = w0)
 expect_true(all(is.nan(M0["3", ])))
 expect_true(all(is.finite(M0[rn != "3", ])))
-expect_true(all(is.nan(design_statistic(d$y, "mean", by = g, w = w0)["3", ])))
-expect_true(is.nan(design_statistic(d$y, "mean", w = rep(0, n))))
+expect_true(all(is.nan(design_statistic(d$y, "mean", by = g, weights = w0)["3", ])))
+expect_true(is.nan(design_statistic(d$y, "mean", weights = rep(0, n))))
 ## a missing value reaches its group's sum only
 bad <- match(d$a[7], lv)
 Sn <- design_statistic(yn, "sum", by = g)
@@ -226,19 +226,19 @@ shape <- function(r) {
 }
 for (by in list(NULL, g, list(g, g2), d$f)) {
     for (ww in list(NULL, w)) {
-        s <- design_statistic(D, "sum", by = by, w = ww)
-        m <- design_statistic(D, "mean", by = by, w = ww)
+        s <- design_statistic(D, "sum", by = by, weights = ww)
+        m <- design_statistic(D, "mean", by = by, weights = ww)
         expect_identical(shape(s), shape(m))
         expect_identical(dim(s), dim(m))
         expect_identical(is.list(s), is.list(m))
     }
 }
 expect_identical(shape(design_statistic(D, "sum")), "vector")
-expect_identical(shape(design_statistic(D, "mean", w = w)), "vector")
+expect_identical(shape(design_statistic(D, "mean", weights = w)), "vector")
 expect_identical(shape(design_statistic(D, "sum", by = g)), "matrix")
-expect_identical(shape(design_statistic(D, "mean", by = g, w = w)), "matrix")
+expect_identical(shape(design_statistic(D, "mean", by = g, weights = w)), "matrix")
 expect_identical(shape(design_statistic(D, "sum", by = list(g, g2))), "list of matrix,matrix")
-expect_identical(shape(design_statistic(D, "mean", by = list(g, g2), w = w)), "list of matrix,matrix")
+expect_identical(shape(design_statistic(D, "mean", by = list(g, g2), weights = w)), "list of matrix,matrix")
 
 ## ---- 10. errors ----
 expect_error(design_statistic(D, "median"))
@@ -246,8 +246,11 @@ expect_error(design_statistic(D, c("sum", "mean")))
 expect_error(design_statistic(D, "su"))
 expect_error(design_statistic(D, "n"))
 expect_error(design_statistic("y", "sum"), "need a design")
-expect_error(design_statistic(D, "sum", w = cbind(w, w)), "must be one column")
-expect_error(design_statistic(D, "sum", by = g, w = cbind(w, w)), "must be one column")
+expect_error(design_statistic(D, "sum", weights = cbind(w, w)), "`weights` must be one column")
+expect_error(design_statistic(D, "sum", by = g, weights = cbind(w, w)), "`weights` must be one column")
+expect_error(design_statistic(D, "sum", weights = w[-1]), "`weights` must have one value per row")
+## (the weights are `weights`, as in Python; xtx#yxcr)
+expect_identical(names(formals(design_statistic)), c("x", "stat", "by", "weights"))
 ha <- d$f
 ha[3] <- NA
 expect_error(design_statistic(D, "sum", by = ha), "missing values")
@@ -282,9 +285,9 @@ expect_identical(names(design_statistic(R, "sum")), colnames(R))
 expect_equal(design_statistic(R, "sum"), colSums(R))
 ## ungrouped, weights as a column name and as a remote column
 for (wn in list("w", wr)) {
-    expect_equal(design_statistic(R, "sum", w = wn), colSums(w * X), check.attributes = FALSE)
-    expect_equal(design_statistic(R, "mean", w = wn), colSums(w * X) / sum(w), check.attributes = FALSE)
-    expect_identical(names(design_statistic(R, "mean", w = wn)), colnames(R))
+    expect_equal(design_statistic(R, "sum", weights = wn), colSums(w * X), check.attributes = FALSE)
+    expect_equal(design_statistic(R, "mean", weights = wn), colSums(w * X) / sum(w), check.attributes = FALSE)
+    expect_identical(names(design_statistic(R, "mean", weights = wn)), colnames(R))
 }
 expect_equal(design_statistic("w" * R, "mean"), colSums(w * X) / n, check.attributes = FALSE)
 
@@ -296,9 +299,9 @@ expect_identical(names(Lr), c("a", "b"))
 expect_equal(Lr, c(a = sum(d$y), b = sum(d$x)))
 expect_equal(design_statistic(list(a = yr, b = xr), "mean"), c(a = mean(d$y), b = mean(d$x)))
 expect_equal(design_statistic(list(a = yr, one = 1), "sum"), c(a = sum(d$y), one = n))
-expect_equal(design_statistic(yr, "sum", w = wr), sum(w * d$y), check.attributes = FALSE)
-expect_error(design_statistic(yr, "sum", w = "w"), "need a design")
-expect_equal(design_statistic(yr, "mean", w = wr), sum(w * d$y) / sum(w), check.attributes = FALSE)
+expect_equal(design_statistic(yr, "sum", weights = wr), sum(w * d$y), check.attributes = FALSE)
+expect_error(design_statistic(yr, "sum", weights = "w"), "need a design")
+expect_equal(design_statistic(yr, "mean", weights = wr), sum(w * d$y) / sum(w), check.attributes = FALSE)
 
 ## grouped, by a remote grouping
 gr <- design_groups(R, "a")
@@ -310,9 +313,9 @@ same(design_statistic(R, "sum", by = gr), rowsum(X, d$a))
 same(design_statistic(R, "mean", by = gr), rowsum(X, d$a) / ng)
 ## weights as a column name and as a remote column
 for (wn in list("w", wr)) {
-    same(design_statistic(R, "sum", by = gr, w = wn), rowsum(w * X, d$a))
-    same(design_statistic(R, "mean", by = gr, w = wn), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
-    expect_identical(dimnames(design_statistic(R, "mean", by = gr, w = wn)), list(rn, colnames(R)))
+    same(design_statistic(R, "sum", by = gr, weights = wn), rowsum(w * X, d$a))
+    same(design_statistic(R, "mean", by = gr, weights = wn), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
+    expect_identical(dimnames(design_statistic(R, "mean", by = gr, weights = wn)), list(rn, colnames(R)))
 }
 ## scaling is not weighting
 same(design_statistic("w" * R, "mean", by = gr), rowsum(w * X, d$a) / ng)
@@ -320,7 +323,7 @@ same(design_statistic("w" * R, "mean", by = gr), rowsum(w * X, d$a) / ng)
 same(design_statistic("y", "sum", by = gr), rowsum(d$y, d$a))
 same(design_statistic(yr, "mean", by = gr), rowsum(d$y, d$a) / ng)
 same(design_statistic(1, "sum", by = gr)[, 1], ng)
-same(design_statistic(1, "sum", by = gr, w = "w")[, 1], drop(rowsum(w, d$a)))
+same(design_statistic(1, "sum", by = gr, weights = "w")[, 1], drop(rowsum(w, d$a)))
 ## a list of two remote groupings
 Lr2 <- design_statistic(R, "sum", by = list(gr, gr2))
 expect_true(is.list(Lr2))
@@ -329,7 +332,7 @@ same(Lr2[[1L]], rowsum(X, d$a))
 same(Lr2[[2L]], rowsum(X, d$b))
 Lr2m <- design_statistic(R, "mean", by = list(gr, gr2))
 same(Lr2m[[2L]], rowsum(X, d$b) / as.vector(table(d$b)))
-Lr2w <- design_statistic(R, "sum", by = list(gr, gr2), w = "w")
+Lr2w <- design_statistic(R, "sum", by = list(gr, gr2), weights = "w")
 same(Lr2w[[1L]], rowsum(w * X, d$a))
 same(Lr2w[[2L]], rowsum(w * X, d$b))
 ## a column name, without weights
@@ -346,7 +349,7 @@ cdr <- key_codes(s2$cols$k)$codes
 same(design_statistic(s2$x, "sum", by = cdr), rowsum(X, d$a))
 same(design_statistic(s2$x, "mean", by = cdr), rowsum(X, d$a) / ng)
 same(design_statistic(s2$cols$y, "sum", by = cdr), rowsum(d$y, d$a))
-same(design_statistic(s2$x, "mean", by = cdr, w = "w"), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
+same(design_statistic(s2$x, "mean", by = cdr, weights = "w"), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
 
 ## a missing value (NULL) propagates in every position of a list of columns
 ym <- col_ifelse(design_column(R, "id") == 7, NA, yr)
@@ -370,14 +373,14 @@ expect_error(design_statistic(R, "median"))
 expect_error(design_statistic("y", "sum"), "need a design")
 expect_error(design_statistic(R, "sum", by = 1:3), "column name")
 expect_error(design_statistic(R, "sum", by = d$a), "column name")
-expect_error(design_statistic(R, "sum", w = cbind(w, w)))
+expect_error(design_statistic(R, "sum", weights = cbind(w, w)))
 expect_error(colSums(R, group = gr), "design_statistic")
 expect_error(rowSums(R, group = gr), "unused argument")
 
 ## ---- the weighted mean by a column name on a remote design ----
 ## (WATCH: the code may make this single case an error; adjust to the final
 ## behaviour)
-Mwr <- design_statistic(R, "mean", by = "a", w = "w")
+Mwr <- design_statistic(R, "mean", by = "a", weights = "w")
 same(Mwr, rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
 
 test_con_done(con)

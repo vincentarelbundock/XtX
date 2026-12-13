@@ -76,7 +76,7 @@ expect_equal(design_statistic(D), colSums(X))
 expect_equal(design_statistic(D, "sum", by = gr), rowsum(X, d$g))
 expect_equal(design_statistic(D, "mean", by = d$g),
              rowsum(X, d$g) / as.vector(table(d$g)), check.attributes = FALSE)
-expect_equal(design_statistic(D, "mean", by = gr, w = w),
+expect_equal(design_statistic(D, "mean", by = gr, weights = w),
              rowsum(w * X, d$g) / as.vector(rowsum(w, d$g)), check.attributes = FALSE)
 
 options(op)

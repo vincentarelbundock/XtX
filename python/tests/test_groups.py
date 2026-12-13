@@ -236,8 +236,12 @@ def test_errors(d, D):
         XtX.design_groups(D, np.arange(n - 1))
     with pytest.raises(ValueError, match="named variables"):
         XtX.design_groups(D, "f")
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="`x` must be a design"):
         XtX.design_groups(np.zeros((n, 2)), d["f"])
+    # (the design is `x`, as in the other functions and in R: `D` is no argument)
+    with pytest.raises(TypeError):
+        XtX.design_groups(D=D, key=d["f"])
+    np.testing.assert_array_equal(XtX.design_groups(x=D, key=d["f"]).codes, XtX.design_groups(D, d["f"]).codes)
     with pytest.raises(ValueError):
         XtX.design_groups(D, [])
     g = XtX.design_groups(D, d["f"])

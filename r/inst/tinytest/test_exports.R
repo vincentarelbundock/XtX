@@ -8,6 +8,18 @@ library(XtX)
 expect_true("design_statistic" %in% getNamespaceExports("XtX"))
 expect_false(any(c("design_parts", "design_patterns") %in% getNamespaceExports("XtX")))
 
+## no message names a function that is not exported, which a user cannot call (xtx#yxcr): the string constants
+## of the package against its functions without the internal prefix. (design_parts() is the generic that a
+## method is written for.)
+ns <- asNamespace("XtX")
+fns <- Filter(function(f) is.function(get(f, ns)), ls(ns))
+hidden <- setdiff(grep("^(?!xtx_)[a-z][a-z0-9_]*$", fns, value = TRUE, perl = TRUE), c(getNamespaceExports("XtX"), "design_parts"))
+pd <- utils::getParseData(parse(text = unlist(lapply(fns, function(f) deparse(get(f, ns)))), keep.source = TRUE))
+msgs <- pd$text[pd$token == "STR_CONST"]
+named <- vapply(hidden, function(h) any(grepl(paste0("\\b", h, "\\("), msgs)), NA)
+expect_true(length(hidden) > 20L && length(msgs) > 1000L)
+expect_identical(hidden[named], character())
+
 same <- function(a, b, tol = 1e-9) isTRUE(all.equal(unname(a), unname(b), tolerance = tol))
 
 ## ---- design_patterns() ----
