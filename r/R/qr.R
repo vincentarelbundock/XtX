@@ -881,29 +881,13 @@ xtx_qr_y <- function(y, rows, what = "y", scale = TRUE) {
         stop(sprintf("`%s` must have %d rows.", what, rows), call. = FALSE)
     ## (in C, without the logical vector of is.finite())
     storage.mode(Y) <- "double"
-    split <- scale && !xtx_in_range(Y, 1e-120, 1e120)
-    if ((!scale || split) && !xtx_all_finite(Y))
+    if (!scale && !xtx_all_finite(Y))
         stop(sprintf("`%s` must be finite.", what), call. = FALSE)
-    ## X'Y can overflow or underflow with finite X'X and solution.
-    ## Split each response into disjoint bands before scaling by powers
-    ## of two, so a large observation never erases a tiny one. All these
-    ## operations are linear in Y. Restore the scale in xtx_qr_out().
+    split <- if (scale) .Call(C_xtx_response_split, Y)
     bands <- NULL
-    if (split) {
-        e <- matrix(0, nrow(Y), ncol(Y))
-        e[abs(Y) > 1e120] <- 720
-        e[abs(Y) < 1e-120 & Y != 0] <- -720
-        bands <- which(rbind(colSums(e < 0) > 0,
-                             colSums(e == 0 & Y != 0) > 0 | colSums(Y != 0) == 0,
-                             colSums(e > 0) > 0), arr.ind = TRUE)
-        bands <- list(col = bands[, 2L], exponent = (bands[, 1L] - 2) * 720)
-        parts <- matrix(0, nrow(Y), length(bands$col))
-        for (j in seq_along(bands$col)) {
-            i <- bands$col[j]
-            use <- e[, i] == bands$exponent[j]
-            parts[use, j] <- Y[use, i] / 2^bands$exponent[j]
-        }
-        Y <- parts
+    if (!is.null(split)) {
+        Y <- split[[1L]]
+        bands <- split[[2L]]
     }
     list(Y = unname(Y), vec = vec, bands = bands,
          rows = if (vec) names(y) else rownames(y),
@@ -1022,15 +1006,7 @@ xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = 3L) {
 ## The result as a vector or a matrix like `y`, with row names `rows` and
 ## (for a matrix) the column names of `y`.
 xtx_qr_out <- function(out, yy, rows = yy$rows) {
-    if (!is.null(yy$bands)) {
-        bands <- yy$bands
-        ans <- matrix(0, nrow(out), max(bands$col))
-        for (j in seq_along(bands$col)) {
-            i <- bands$col[j]
-            ans[, i] <- ans[, i] + out[, j] * 2^bands$exponent[j]
-        }
-        out <- ans
-    }
+    if (!is.null(yy$bands)) out <- .Call(C_xtx_response_restore, out, yy$bands)
     if (yy$vec) {
         out <- out[, 1L]
         names(out) <- rows

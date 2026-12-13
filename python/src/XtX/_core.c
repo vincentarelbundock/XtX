@@ -2095,6 +2095,96 @@ static PyObject *py_safe_scale(PyObject *self, PyObject *arg)
     return PyBool_FromLong(ok);
 }
 
+static PyObject *py_safe_product(PyObject *self, PyObject *args)
+{
+    PyObject *arg;
+    double lo = 1., hi = 1.;
+    if (!PyArg_ParseTuple(args, "O|(dd)", &arg, &lo, &hi)) return NULL;
+    PyArrayObject *x = (PyArrayObject *) PyArray_FROM_OTF(arg, NPY_FLOAT64, NPY_ARRAY_ALIGNED);
+    if (!x) return NULL;
+    if (!PyArray_ISONESEGMENT(x)) {
+        PyArrayObject *copy = PyArray_GETCONTIGUOUS(x);
+        Py_DECREF(x);
+        if (!copy) return NULL;
+        x = copy;
+    }
+    int ok;
+    Py_BEGIN_ALLOW_THREADS
+    ok = xtx_core_safe_quad((const double *) PyArray_DATA(x), PyArray_SIZE(x), lo, hi);
+    Py_END_ALLOW_THREADS
+    Py_DECREF(x);
+    return PyBool_FromLong(ok);
+}
+
+static PyObject *py_response_split(PyObject *self, PyObject *arg)
+{
+    PyArrayObject *y = (PyArrayObject *) PyArray_FromAny(arg, PyArray_DescrFromType(NPY_DOUBLE),
+                                                        2, 2, NPY_ARRAY_IN_FARRAY, NULL);
+    if (!y) return NULL;
+    const double *v = (const double *) PyArray_DATA(y);
+    int check;
+    Py_BEGIN_ALLOW_THREADS
+    check = xtx_core_response_check(v, PyArray_SIZE(y));
+    Py_END_ALLOW_THREADS
+    if (check <= 0) {
+        Py_DECREF(y);
+        if (check < 0) return PyErr_Format(PyExc_ValueError, "`y` must be finite.");
+        Py_RETURN_NONE;
+    }
+    npy_intp n = PyArray_DIM(y, 0), k = PyArray_DIM(y, 1);
+    PyObject *mask = PyArray_EMPTY(1, &k, NPY_INT, 0);
+    if (!mask) { Py_DECREF(y); return NULL; }
+    int *m = (int *) PyArray_DATA((PyArrayObject *) mask);
+    npy_intp dims[] = {n, 0};
+    Py_BEGIN_ALLOW_THREADS
+    dims[1] = xtx_core_response_plan(v, n, k, m);
+    Py_END_ALLOW_THREADS
+    PyObject *out = PyArray_EMPTY(2, dims, NPY_DOUBLE, 1);
+    if (!out) { Py_DECREF(mask); Py_DECREF(y); return NULL; }
+    Py_BEGIN_ALLOW_THREADS
+    xtx_core_response_split(v, n, k, m, (double *) PyArray_DATA((PyArrayObject *) out));
+    Py_END_ALLOW_THREADS
+    Py_DECREF(y);
+    return Py_BuildValue("NN", out, mask);
+}
+
+static PyObject *py_response_restore(PyObject *self, PyObject *args)
+{
+    PyObject *a_o, *mask_o, *exp_o, *out = NULL;
+    PyArrayObject *mask = NULL, *exp = NULL;
+    if (!PyArg_ParseTuple(args, "OOO", &a_o, &mask_o, &exp_o)) return NULL;
+    PyArrayObject *a = (PyArrayObject *) PyArray_FromAny(a_o, PyArray_DescrFromType(NPY_DOUBLE),
+                                                        2, 2, NPY_ARRAY_IN_FARRAY, NULL);
+    if (!a) return NULL;
+    mask = (PyArrayObject *) PyArray_FromAny(mask_o, PyArray_DescrFromType(NPY_INT), 1, 1, NPY_ARRAY_IN_ARRAY, NULL);
+    if (!mask) goto done;
+    npy_intp dims[] = {PyArray_DIM(a, 0), PyArray_SIZE(mask)};
+    if (exp_o != Py_None) {
+        exp = (PyArrayObject *) PyArray_FROM_OTF(exp_o, NPY_INT, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_FORCECAST | NPY_ARRAY_ENSURECOPY);
+        if (!exp) goto done;
+        if (PyArray_SIZE(exp) != dims[0]) {
+            PyErr_SetString(PyExc_ValueError, "Invalid QR column exponents.");
+            goto done;
+        }
+    }
+    out = PyArray_EMPTY(2, dims, NPY_DOUBLE, 1);
+    if (!out) goto done;
+    int ok;
+    Py_BEGIN_ALLOW_THREADS
+    ok = xtx_core_response_restore((const double *) PyArray_DATA(a), dims[0], PyArray_DIM(a, 1),
+                                   (const int *) PyArray_DATA(mask), dims[1],
+                                   exp ? (const int *) PyArray_DATA(exp) : NULL,
+                                   (double *) PyArray_DATA((PyArrayObject *) out));
+    Py_END_ALLOW_THREADS
+    if (!ok) {
+        Py_CLEAR(out);
+        PyErr_SetString(PyExc_ValueError, "Invalid QR response bands.");
+    }
+done:
+    Py_DECREF(a); Py_XDECREF(mask); Py_XDECREF(exp);
+    return out;
+}
+
 /* Are all values finite, with non-zero absolute values within [lo, hi]?  The
    same scan as R's xtx_in_range, so both languages take the same path in
    the dispatch of diag(X V X'). */
@@ -3352,6 +3442,9 @@ static PyMethodDef methods[] = {
     {"quad", py_quad, METH_VARARGS, "diag(X S X') from tables."},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
+    {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
+    {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
+    {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
     {"in_range", py_in_range, METH_VARARGS, "Are all values finite, with non-zero absolute values within [lo, hi]?"},
     {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},

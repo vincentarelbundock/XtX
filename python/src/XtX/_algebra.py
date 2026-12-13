@@ -79,7 +79,7 @@ def _bounded(x: Any) -> bool:
         return x.structured
     ok = x._cache.get("bounded")
     if ok is None:
-        ok = _core.in_range(np.ascontiguousarray(x._dense, dtype=np.float64), 1e-100, 1e100)
+        ok = _core.safe_product(x._dense)
         if not x._shared:
             x._cache["bounded"] = ok
     return ok
@@ -642,7 +642,7 @@ class DesignCombination(_Algebra):
     def _fold(self, operand: Any = None, weights: Any = None) -> bool:
         """Can the outer scale be applied to a product of the joint rows? (The rule of a scaled Design.)"""
         return (_bounded(self) and (weights is None or _core.safe_scale(weights))
-                and (operand is None or _core.in_range(operand, 1e-100, 1e100)))
+                and (operand is None or _core.safe_product(operand)))
 
     def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
         (d1, s1), (d2, s2) = self._parts
@@ -871,13 +871,11 @@ class DesignColumns(_Algebra):
         [1e-100, 1e100], for x s V s x within 1e+-300."""
         if len(np.unique(self._cols)) == self.p:
             return False
-        if not (_core.in_range(operand, 1e-100, 1e100) and _bounded(self._parent)):
+        if not _bounded(self._parent):
             return True
-        a = np.abs(operand[operand != 0])
-        if not quad or a.size == 0:
-            return False
-        lo, hi = _scale_range(self._parent)
-        return not (hi * hi * a.max() <= 1e100 and lo * lo * a.min() >= 1e-100)
+        if quad:
+            return not _core.safe_product(operand, _scale_range(self._parent))
+        return not _core.safe_product(operand)
 
     def _pad(self, b: np.ndarray) -> np.ndarray:
         out = np.zeros((self._parent.p, b.shape[1]))

@@ -488,34 +488,15 @@ class DesignQR:
 
     def _y(self, y: Any, rows: int | None = None):
         Y, vec = _as_float_matrix(y, self.design.n if rows is None else rows, "y")
-        if _core.in_range(Y.T, 1e-120, 1e120):
+        split = _core.response_split(Y)
+        if split is None:
             return Y, vec, None
-        if not _core.all_finite(Y.T):
-            raise ValueError("`y` must be finite.")
-        # X'Y can overflow or underflow even when X'X and the answer fit.
-        # Split each response into disjoint bands before scaling by powers
-        # of two, so a large observation never erases a tiny one. Each
-        # operation is linear in Y. The scaled entries lie within [1e-120, 1e120] in magnitude.
-        parts, bands = [], []
-        for j, col in enumerate(Y.T):
-            mag = np.abs(col)
-            exp = np.where(mag > 1e120, 720, np.where((mag < 1e-120) & (mag > 0), -720, 0))
-            for e in np.unique(exp):
-                if e == 0 and np.any(exp) and not np.any((exp == 0) & (mag > 0)):
-                    continue
-                parts.append(np.ldexp(np.where(exp == e, col, 0.), -e))
-                bands.append((j, e))
-        return np.stack(parts).T, vec, bands
+        return split[0], vec, split[1]
 
     @staticmethod
     def _out(a: np.ndarray, vec: bool, bands, col_exp=None) -> np.ndarray:
-        # Combine design and response exponents before ldexp: undoing one
-        # first could overflow even when the coefficient is representable.
         if bands is not None:
-            out = np.zeros((len(a), bands[-1][0] + 1))
-            for col, (j, e) in zip(a.T, bands):
-                out[:, j] += np.ldexp(col, e if col_exp is None else e - col_exp)
-            a = out
+            a = _core.response_restore(a, bands, col_exp)
         elif col_exp is not None:
             a = np.ldexp(a, -col_exp[:, None])
         return a[:, 0] if vec else a

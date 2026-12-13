@@ -458,3 +458,17 @@ def test_mixed_response_range():
     q = XtX.qr(np.eye(4))
     for op in (q.coef, q.fitted, q.qty, q.qy):
         np.testing.assert_array_equal(op(y), y)
+
+
+def test_response_bands():
+    assert _core.response_split(np.array([[1e-120, -1e120, 0.]])) is None
+    y = np.array([[np.nextafter(0., 1.), 0.], [-np.finfo(float).max, 0.], [1., 0.]])
+    parts, mask = _core.response_split(y)
+    assert parts.shape == (3, 4)
+    assert _core.response_split(parts) is None
+    np.testing.assert_array_equal(_core.response_restore(parts, mask, None), y)
+    for invalid in (mask[:1], mask + 1, mask * 0):
+        with pytest.raises(ValueError, match="bands"):
+            _core.response_restore(parts, invalid, None)
+    with pytest.raises(ValueError, match="exponents"):
+        _core.response_restore(parts, mask, np.zeros(2, dtype=int))

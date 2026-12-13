@@ -170,7 +170,7 @@ xtx_mult <- function(x, beta) {
         if (!is.null(out)) return(out)
     }
     out <- NULL
-    if (!is.null(st <- xtx_struct_single(J)) && xtx_in_range(B, 1e-100, 1e100)) {
+    if (!is.null(st <- xtx_struct_single(J)) && xtx_safe_product(B)) {
         ## (the scale is applied after the product: within the bounds no
         ## order overflows, see xtx_in_range())
         out <- xtx_struct_mult(st$design, B)
@@ -202,7 +202,7 @@ xtx_crossprod <- function(x, w) {
     if (!is.double(W)) storage.mode(W) <- "double"
     st <- xtx_struct_single(J)
     out <- NULL
-    if (!is.null(st) && xtx_in_range(W, 1e-100, 1e100)) {
+    if (!is.null(st) && xtx_safe_product(W)) {
         ## the scale moves to the weights (safe within the bounds); a
         ## vector becomes a one-column matrix after the product with the
         ## scale (one copy, not two)
@@ -1411,6 +1411,12 @@ xtx_safe_scale <- function(s) {
 ## within xtx_safe_scale() and the other operand of a product within
 ## [1e-100, 1e100], no intermediate leaves 1e+-300, so regrouping cannot
 ## overflow or underflow.
+xtx_safe_product <- function(x, scales = NULL) {
+    if (!is.null(scales)) scales <- as.double(scales)
+    if (!is.double(x)) storage.mode(x) <- "double"
+    .Call(C_xtx_safe_product, x, scales)
+}
+
 xtx_in_range <- function(x, lo, hi) {
     if (!is.double(x)) storage.mode(x) <- "double"
     .Call(C_xtx_in_range, x, lo, hi)

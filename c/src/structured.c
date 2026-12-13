@@ -428,10 +428,93 @@ int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx)
     return range_scan(v, len, mn, mx);
 }
 
-int xtx_core_safe_product(const double *v, xtx_len len)
+/* Repeated columns may be summed before the product only if both
+   the operand and (for a quadratic form) the scaled operand fit. */
+int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi)
 {
     double mn, mx;
-    return range_scan(v, len, &mn, &mx) && mn >= 1e-100 && mx <= 1e100;
+    return range_scan(v, len, &mn, &mx) && mn >= 1e-100 && mx <= 1e100 &&
+        (mx == 0 || (lo * lo * mn >= 1e-100 && hi * hi * mx <= 1e100));
+}
+
+int xtx_core_safe_product(const double *v, xtx_len len)
+{
+    return xtx_core_safe_quad(v, len, 1., 1.);
+}
+
+/* X'Y can overflow or underflow with a finite X'X and solution. The
+   linear QR operations can process a response in separate bands. Powers
+   of two shift even the smallest subnormal and the largest double into
+   [1e-120, 1e120], without erasing smaller observations in the column. */
+#define RESPONSE_LO 1e-120
+#define RESPONSE_HI 1e120
+static const int response_exponent[] = {-720, 0, 720};
+
+int xtx_core_response_check(const double *y, xtx_len len)
+{
+    double mn, mx;
+    if (!range_scan(y, len, &mn, &mx)) return -1;
+    return mn < RESPONSE_LO || mx > RESPONSE_HI;
+}
+
+static int response_band(double x)
+{
+    double a = fabs(x);
+    return a < RESPONSE_LO ? 0 : (a > RESPONSE_HI ? 2 : 1);
+}
+
+xtx_len xtx_core_response_plan(const double *y, xtx_len n, xtx_len k, int *mask)
+{
+    xtx_len parts = 0;
+    for (xtx_len j = 0; j < k; j++) {
+        int m = 0;
+        for (xtx_len i = 0; i < n; i++) {
+            double x = y[j * n + i];
+            if (x != 0) m |= 1 << response_band(x);
+        }
+        mask[j] = m ? m : 2; /* retain one part for an all-zero column */
+        for (int b = 0; b < 3; b++) parts += (mask[j] >> b) & 1;
+    }
+    return parts;
+}
+
+void xtx_core_response_split(const double *y, xtx_len n, xtx_len k, const int *mask, double *out)
+{
+    for (xtx_len j = 0; j < k; j++) {
+        for (int b = 0; b < 3; b++) {
+            if (!(mask[j] & (1 << b))) continue;
+            double scale = ldexp(1., -response_exponent[b]);
+            for (xtx_len i = 0; i < n; i++) {
+                double x = y[j * n + i];
+                out[i] = response_band(x) == b ? x * scale : 0.;
+            }
+            out += n;
+        }
+    }
+}
+
+/* Combine design and response exponents in one ldexp. Applying either
+   one first may overflow even if the final coefficient is representable. */
+int xtx_core_response_restore(const double *a, xtx_len n, xtx_len parts, const int *mask,
+                              xtx_len k, const int *col_exp, double *out)
+{
+    if (col_exp)
+        for (xtx_len i = 0; i < n; i++)
+            if (col_exp[i] < -1074 || col_exp[i] > 1024) return 0;
+    for (xtx_len j = 0; j < k; j++) {
+        int m = mask[j];
+        if (m < 1 || m > 7) return 0;
+        for (xtx_len i = 0; i < n; i++) out[i] = 0.;
+        for (int b = 0; b < 3; b++) {
+            if (!(m & (1 << b))) continue;
+            if (parts-- == 0) return 0;
+            for (xtx_len i = 0; i < n; i++)
+                out[i] += ldexp(a[i], response_exponent[b] - (col_exp ? col_exp[i] : 0));
+            a += n;
+        }
+        out += n;
+    }
+    return parts == 0;
 }
 
 /* Scales can be folded into products with the same bounds as a numeric factor. */

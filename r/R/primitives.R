@@ -1189,7 +1189,7 @@ xtx_p_quad <- function(x, V) {
         ## Preserve the structured kernel's cancellation of skew-symmetric
         ## entries before multiplication when V is nonsymmetric.
         if (!is.null(st) && !(xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) &&
-            xtx_in_range(V, 1e-100, 1e100)) {
+            xtx_safe_product(V)) {
             q <- if (xtx_struct_ok(st$design)) xtx_struct_quad(st$design, V)
             if (!is.null(q)) {
                 if (!is.null(st$scale)) q <- st$scale^2 * q

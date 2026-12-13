@@ -272,6 +272,18 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans);
 int xtx_core_range_scan(const double *v, xtx_len len, double *mn, double *mx);
 /* Products of up to three bounded operands remain within 1e+-300. */
 int xtx_core_safe_product(const double *v, xtx_len len);
+int xtx_core_safe_quad(const double *v, xtx_len len, double lo, double hi);
+
+/* QR responses in column-major order. Check returns -1 for nonfinite
+   data, 0 for the ordinary path, 1 to split. Plan returns the number of
+   parts and writes one mask per original column. Restore validates the
+   masks against the number of parts before reading any data. */
+int xtx_core_response_check(const double *y, xtx_len len);
+xtx_len xtx_core_response_plan(const double *y, xtx_len n, xtx_len k, int *mask);
+void xtx_core_response_split(const double *y, xtx_len n, xtx_len k, const int *mask, double *out);
+int xtx_core_response_restore(const double *a, xtx_len n, xtx_len parts, const int *mask,
+                              xtx_len k, const int *col_exp, double *out);
+
 int xtx_core_safe_scale(const double *v, xtx_len len);
 /* Are all values finite? */
 int xtx_core_all_finite(const double *v, xtx_len n);

@@ -120,12 +120,9 @@ xtx_sub_blocks <- function(x, rows, f) {
 ## s x within 1e+-300.
 xtx_sub_dense_only <- function(x, operand, quad = FALSE) {
     if (!anyDuplicated(xtx_sub_cols(x))) return(FALSE)
-    if (!(xtx_in_range(operand, 1e-100, 1e100) && xtx_sub_bounded(x))) return(TRUE)
-    if (!quad) return(FALSE)
-    a <- abs(operand[operand != 0])
-    if (!length(a)) return(FALSE)
-    s <- xtx_sub_bounded(x, scales = TRUE)
-    !(s[2L]^2 * max(a) <= 1e100 && s[1L]^2 * min(a) >= 1e-100)
+    if (!xtx_sub_bounded(x)) return(TRUE)
+    scales <- if (quad) xtx_sub_bounded(x, scales = TRUE)
+    !xtx_safe_product(operand, scales)
 }
 
 ## Are the parent's entries and scales within range (above)? With `scales`,
@@ -137,7 +134,7 @@ xtx_sub_bounded <- function(x, scales = FALSE) {
         env$bounded <- all(vapply(terms, function(t) {
             d <- t$design
             xtx_safe_scale(t$scale) &&
-                (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_in_range(d$dense, 1e-100, 1e100)))
+                (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_safe_product(d$dense)))
         }, logical(1)))
         a <- unlist(lapply(terms, function(t) if (is.null(t$scale)) 1 else abs(t$scale)))
         a <- a[a != 0]
