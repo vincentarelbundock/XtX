@@ -351,12 +351,24 @@ xtx_pow_di <- function(x, n) {
 
 ## The DuckDB macros of round(x, digits) and signif(x, digits), created
 ## once per connection: R's fround() and fprec() (src/nmath), step by step
-## in double arithmetic. xtx_pow10(m) is R_pow_di(10, m) from a table of the
-## values R computes (pow() can differ in the last bit for m > 22).
+## in double arithmetic. xtx_pow10(m) is R_pow_di(10, m) for |m| < 512 (pow()
+## can differ in the last bit for m > 22): the product of the squares
+## 10^(2^b) for the bits b of |m|, in R_pow_di()'s order (a factor 1 for the
+## bits not set: exact), and its inverse for m < 0. (No table of 401 values:
+## a list literal in a macro is copied, and bound, at each call.)
 xtx_sql_round_macros <- function(fr) {
     if (isTRUE(fr$src$holder$xtx_round_macros)) return(invisible())
-    tab <- paste(xtx_sql_double(vapply(0:400, function(m) xtx_pow_di(10, m), 0)), collapse = ", ")
-    pow10 <- sprintf("CASE WHEN m >= 0 THEN ([%1$s])[CAST(m AS BIGINT) + 1] ELSE 1 / ([%1$s])[1 - CAST(m AS BIGINT)] END", tab)
+    pdi <- function(n) {
+        ## (bits 0 to 3: 10^0 to 10^15, exact products)
+        s <- sprintf("([%s])[(%s & 15) + 1]", paste(xtx_sql_double(10^(0:15)), collapse = ", "), n)
+        sq <- 1e16
+        for (b in 4:8) {
+            s <- sprintf("(%s * CASE WHEN (%s >> %d) & 1 = 1 THEN %s ELSE 1 END)", s, n, b, xtx_sql_double(sq))
+            sq <- sq * sq
+        }
+        s
+    }
+    pow10 <- sprintf("CASE WHEN m >= 0 THEN %s ELSE 1 / %s END", pdi("CAST(m AS BIGINT)"), pdi("CAST(-m AS BIGINT)"))
     ## (M_LOG10_2; a string cast, correctly rounded, where a decimal literal
     ## might not be)
     log10_2 <- "CAST('0.301029995663981195213738894724493027' AS DOUBLE)"
@@ -372,18 +384,22 @@ xtx_sql_round_macros <- function(fr) {
                          "ELSE sign(x) * (CASE WHEN (%4$s - abs(x)) < (abs(x) - %3$s)",
                          "OR (fmod(floor(%5$s), 2) = 1 AND (%4$s - abs(x)) = (abs(x) - %3$s)) THEN %4$s ELSE %3$s END) END"),
                    log10_2, g, xd, xu, x10)
-    ## fprec(): l10 = log10(|x|), e10 = dig - 1 - floor(l10)
-    la <- sprintf("log10(%s)", g)
-    e10 <- sprintf("CAST(dig - 1 - floor(%s) AS BIGINT)", la)
+    ## fprec(): l10 = log10(|x|), e10 = dig - 1 - floor(l10) and the powers
+    ## of 10 of e10 that the branches use, each bound once by a lambda (a
+    ## macro call copies its arguments, xtx_pow10() its own at 19 places)
+    e10 <- "CAST(dig - 1 - floor(xtx_l) AS BIGINT)"
     e2 <- sprintf("(dig + CASE WHEN %s > 0 THEN 22 ELSE -22 END)", e10)
+    p308 <- xtx_sql_double(xtx_pow_di(10, 308))
     sig <- sprintf(paste("CASE WHEN x IS NULL OR isnan(x) OR isinf(x) OR x = 0 THEN x",
-                         "ELSE sign(x) * (CASE WHEN abs(%1$s) < 306 THEN (CASE",
-                         "WHEN %2$s > 308 THEN (round_even((abs(x) * xtx_pow10(308)) * xtx_pow10(%2$s - 308), 0) / xtx_pow10(308)) / xtx_pow10(%2$s - 308)",
-                         "WHEN %2$s > 0 THEN round_even(abs(x) * xtx_pow10(%2$s), 0) / xtx_pow10(%2$s)",
-                         "ELSE round_even(abs(x) / xtx_pow10(-%2$s), 0) * xtx_pow10(-%2$s) END)",
-                         "ELSE floor((abs(x) * xtx_pow10(%3$s)) * xtx_pow10(%2$s - %3$s)",
-                         "+ CASE WHEN lmax - %1$s >= thr THEN CAST(0.5 AS DOUBLE) ELSE CAST(0 AS DOUBLE) END) / xtx_pow10(%3$s) / xtx_pow10(%2$s - %3$s) END) END"),
-                   la, e10, e2)
+                         "ELSE sign(x) * list_transform([log10(%1$s)], lambda xtx_l:",
+                         "list_transform([[%2$s, xtx_pow10(%2$s - 308), xtx_pow10(abs(%2$s)), xtx_pow10(%3$s), xtx_pow10(%2$s - %3$s)]], lambda xtx_w:",
+                         "CASE WHEN abs(xtx_l) < 306 THEN (CASE",
+                         "WHEN xtx_w[1] > 308 THEN (round_even((abs(x) * %4$s) * xtx_w[2], 0) / %4$s) / xtx_w[2]",
+                         "WHEN xtx_w[1] > 0 THEN round_even(abs(x) * xtx_w[3], 0) / xtx_w[3]",
+                         "ELSE round_even(abs(x) / xtx_w[3], 0) * xtx_w[3] END)",
+                         "ELSE floor((abs(x) * xtx_w[4]) * xtx_w[5]",
+                         "+ CASE WHEN lmax - xtx_l >= thr THEN CAST(0.5 AS DOUBLE) ELSE CAST(0 AS DOUBLE) END) / xtx_w[4] / xtx_w[5] END)[1])[1] END"),
+                   g, e10, e2, p308)
     xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_pow10(m) AS (%s)", pow10))
     xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_round_digits(x, dig, pw, p1) AS (%s)", rnd))
     xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_signif(x, dig, thr, lmax) AS (%s)", sig))
@@ -395,7 +411,8 @@ xtx_sql_round_macros <- function(fr) {
 xtx_sql_round <- function(fr, a, digits) {
     x <- sprintf("CAST(%s AS DOUBLE)", a)
     if (digits > 323) return(x)
-    if (digits < -308) return(sprintf("(CASE WHEN %1$s IS NULL OR isnan(%1$s) OR isinf(%1$s) OR %1$s = 0 THEN %1$s ELSE CAST(0 AS DOUBLE) END)", x))
+    if (digits < -308)
+        return(xtx_sql_once(function(v) sprintf("(CASE WHEN %1$s IS NULL OR isnan(%1$s) OR isinf(%1$s) OR %1$s = 0 THEN %1$s ELSE CAST(0 AS DOUBLE) END)", v), x))
     ## (round half to even, as nearbyint())
     if (digits == 0) return(sprintf("round_even(%s, 0)", x))
     dig <- as.integer(floor(digits + 0.5))
@@ -407,7 +424,7 @@ xtx_sql_round <- function(fr, a, digits) {
         p1 <- xtx_pow_di(10, dig - 308)
     }
     xtx_sql_round_macros(fr)
-    sprintf("xtx_round_digits(%s, %d, %s, %s)", x, dig, xtx_sql_double(pw), xtx_sql_double(p1))
+    xtx_sql_once(function(v) sprintf("xtx_round_digits(%s, %d, %s, %s)", v, dig, xtx_sql_double(pw), xtx_sql_double(p1)), x)
 }
 
 ## signif(x, digits) of a column's SQL `a` (constant digits), as R's fprec().
@@ -422,8 +439,8 @@ xtx_sql_signif <- function(fr, a, digits) {
     if (dig > 22) return(x)
     if (dig < 1L) dig <- 1L
     xtx_sql_round_macros(fr)
-    sprintf("xtx_signif(%s, %d, %s, %s)", x, dig, xtx_sql_double(xtx_pow_di(10, -dig)),
-            xtx_sql_double(log10(.Machine$double.xmax)))
+    xtx_sql_once(function(v) sprintf("xtx_signif(%s, %d, %s, %s)", v, dig, xtx_sql_double(xtx_pow_di(10, -dig)),
+                                     xtx_sql_double(log10(.Machine$double.xmax))), x)
 }
 
 ## The SQL of the Math functions that Math.xtx_column (primitives.R)
