@@ -1150,8 +1150,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         if stat == "mean":
             s = s / (x.n if wv is None else wv.sum())
         return pd.Series(s, index=x.columns)
-    from ._groups import Groups
-
+    from ._groups import Groups, _by_codes
     from ._remote_groups import RemoteGroups
 
     if isinstance(by, RemoteGroups):
@@ -1160,16 +1159,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         by._check_design(x)
         codes, G, index = by._sum_codes(), by.G, by._index()
     else:
-        if hasattr(by, "to_numpy"):
-            by = by.to_numpy()
-        by = np.asarray(by)
-        if by.shape[0] != x.n:
-            raise ValueError(f"`by` must have one value per row of the design ({x.n}).")
-        codes, uniques = pd.factorize(by, sort=True, use_na_sentinel=True)
-        if np.any(codes < 0):
-            raise ValueError("`by` has missing values.")
-        G = len(uniques)
-        codes = np.ascontiguousarray(codes.astype(np.int32) + 1)
+        codes, G, uniques = _by_codes(by, x.n)
         index = pd.Index(uniques, name="by")
     S = _group_sums(x, codes, G, wv)
     if stat == "mean":

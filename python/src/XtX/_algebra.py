@@ -1046,7 +1046,7 @@ def _sel_pays(x: Any, y: Any, na: int, nb: int, w: Any) -> bool:
 
 def _group_codes(by: Any, n: int) -> tuple:
     """(codes int32 1..G, G) of a Groups or of one label per row (the sorted labels)."""
-    from ._groups import Groups
+    from ._groups import Groups, _by_codes
     from ._remote_groups import RemoteGroups
 
     if isinstance(by, RemoteGroups):
@@ -1055,15 +1055,8 @@ def _group_codes(by: Any, n: int) -> tuple:
         if by.n != n:
             raise ValueError(f"`by` groups {by.n} rows, and the design has {n}.")
         return by._sum_codes(), by.G
-    import pandas as pd
-
-    v = by.to_numpy() if hasattr(by, "to_numpy") else np.asarray(by)
-    if v.ndim != 1 or v.shape[0] != n:
-        raise ValueError(f"`by` must have one value per row of the design ({n}).")
-    codes, uniques = pd.factorize(v, sort=True, use_na_sentinel=True)
-    if np.any(codes < 0):
-        raise ValueError("`by` has missing values.")
-    return np.ascontiguousarray(codes.astype(np.int32) + 1), len(uniques)
+    codes, G, _ = _by_codes(by, n)
+    return codes, G
 
 
 def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
@@ -1117,7 +1110,8 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
         if len(np.unique(sel)) != m:
             raise ValueError("`groups` has a group twice.")
         recode = np.zeros(G + 1, dtype=np.int32)
-        recode[sel + 1] = np.arange(1, m + 1, dtype=np.int32)
+        # Widen before adding one at the upper limit of a narrow integer dtype.
+        recode[sel.astype(np.intp, copy=False) + 1] = np.arange(1, m + 1, dtype=np.int32)
         codes = recode[codes]
     out = _gram_groups_loop(X, Y, cx, cy, w, codes, m)
     return _gram_sel(X, cx, Y, cy, w, codes, m) if out is None else out

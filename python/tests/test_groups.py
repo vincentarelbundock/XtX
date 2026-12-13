@@ -312,3 +312,31 @@ def test_dataframe_key_with_repeated_labels():
     assert np.array_equal(g.codes, ref.codes)
     assert list(g.levels.columns) == ["a", "a1"]
     assert np.array_equal(g.levels.to_numpy(), ref.levels.to_numpy())
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_group_batch_narrow_indices(dtype):
+    x = np.arange(1., 301)
+    D = XtX.design_matrix(x[:, None])
+    sel = np.array([np.iinfo(dtype).max, 0], dtype=dtype)
+    np.testing.assert_array_equal(D.crossprod(by=x, groups=sel)[:, 0, 0], x[sel] ** 2)
+
+
+@pytest.mark.parametrize("sequence", [list, tuple])
+def test_mixed_group_labels(sequence):
+    D = XtX.design_matrix([[1.], [2.], [3.]])
+    by = sequence([1, "1", 1])
+    g = XtX.design_groups(D, by)
+    assert g.levels.iloc[:, 0].tolist() == [1, "1"]
+    np.testing.assert_array_equal(g.codes, [1, 2, 1])
+    np.testing.assert_array_equal(D.crossprod(by=by)[:, 0, 0], [10., 4.])
+    sums = XtX.design_statistic(D, by=by)
+    assert sums.index.tolist() == [1, "1"]
+    np.testing.assert_array_equal(sums.iloc[:, 0], [4., 2.])
+    missing = sequence([1, np.nan, "a"])
+    with pytest.raises(ValueError, match="missing"):
+        D.crossprod(by=missing)
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_statistic(D, by=missing)
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_groups(D, missing)
