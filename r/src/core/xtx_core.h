@@ -604,6 +604,20 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
 int xtx_core_chol_pivot(int p, const double *G, const double *scale, double tol, int ties,
 			const double *lo, const double *hi, int lup, const double *dres,
 			double *R, int *pivot, int *suspects, int *nsus);
+
+/* QR of a design. Prepare the p upper limits of the suspect band and
+   initial residuals. Return 0 for a dense fallback, 1 for pivoting, 2
+   to try LAPACK first (then lower holds strict diagonal lower bounds).
+   minabs bounds nonzero entries from below when a squared norm is zero. */
+int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double minabs,
+                int remote, double *hi, double *dres, double *lower);
+/* Recheck k suspects against measured norms. Return 0 for underflow. */
+int xtx_qr_recheck(xtx_len k, const double *diag, const double *res, const double *norm,
+                   double tol, double *dres, int *taken);
+/* One refinement update on column-major p x k coefficients. Return the
+   relative correction for the next step, or zero when finished. */
+double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
+                     double last, double *out);
 /* end w0a0 */
 
 /* ------------------------------------------------------------------------

@@ -1994,6 +1994,81 @@ done:
     return res;
 }
 
+/* QR rank policy and refinement (core/chol.c). */
+static PyObject *py_qr_plan(PyObject *self, PyObject *args)
+{
+    PyObject *d, *out = NULL;
+    double n, tol, minabs;
+    if (!PyArg_ParseTuple(args, "Oddd", &d, &n, &tol, &minabs)) return NULL;
+    PyArrayObject *dg = as_array(d, NPY_FLOAT64, 0, 1);
+    if (!dg) return NULL;
+    npy_intp p = PyArray_SIZE(dg);
+    PyObject *hi = grp_new_array(1, &p, NPY_FLOAT64, 0);
+    PyObject *dr = grp_new_array(1, &p, NPY_FLOAT64, 0);
+    PyObject *lower = grp_new_array(1, &p, NPY_FLOAT64, 0);
+    if (hi && dr && lower) {
+        int mode = xtx_qr_plan(p, n, PyArray_DATA(dg), tol, minabs, 0,
+                                grp_ARR_DATA(hi), grp_ARR_DATA(dr), grp_ARR_DATA(lower));
+        out = mode ? PyTuple_Pack(3, hi, dr, mode == 2 ? lower : Py_None) : Py_NewRef(Py_None);
+    }
+    Py_XDECREF(hi); Py_XDECREF(dr); Py_XDECREF(lower); Py_DECREF(dg);
+    return out;
+}
+
+static PyObject *py_qr_recheck(PyObject *self, PyObject *args)
+{
+    PyObject *d, *r, *v, *out = NULL, *dr = NULL, *taken = NULL;
+    double tol;
+    if (!PyArg_ParseTuple(args, "OOOd", &d, &r, &v, &tol)) return NULL;
+    PyArrayObject *dg = as_array(d, NPY_FLOAT64, 0, 1);
+    PyArrayObject *res = as_array(r, NPY_FLOAT64, 0, 1);
+    PyArrayObject *norm = as_array(v, NPY_FLOAT64, 0, 1);
+    if (!dg || !res || !norm) goto done;
+    npy_intp k = PyArray_SIZE(dg);
+    if (PyArray_SIZE(res) != k || PyArray_SIZE(norm) != k) {
+        PyErr_SetString(PyExc_ValueError, "inconsistent QR norm lengths");
+        goto done;
+    }
+    dr = grp_new_array(1, &k, NPY_FLOAT64, 0);
+    taken = grp_new_array(1, &k, NPY_INT, 0);
+    if (dr && taken) {
+        int ok = xtx_qr_recheck(k, PyArray_DATA(dg), PyArray_DATA(res), PyArray_DATA(norm),
+                                tol, grp_ARR_DATA(dr), grp_ARR_DATA(taken));
+        out = ok ? PyTuple_Pack(2, dr, taken) : Py_NewRef(Py_None);
+    }
+done:
+    Py_XDECREF(dg); Py_XDECREF(res); Py_XDECREF(norm);
+    Py_XDECREF(dr); Py_XDECREF(taken);
+    return out;
+}
+
+static PyObject *py_qr_update(PyObject *self, PyObject *args)
+{
+    PyObject *b_o, *db_o, *out = NULL;
+    double last;
+    if (!PyArg_ParseTuple(args, "OOd", &b_o, &db_o, &last)) return NULL;
+    PyArrayObject *b = as_array(b_o, NPY_FLOAT64, 1, 2);
+    PyArrayObject *db = as_array(db_o, NPY_FLOAT64, 1, 2);
+    if (!b || !db) goto done;
+    if (PyArray_NDIM(b) != 2 || PyArray_NDIM(db) != 2 ||
+        PyArray_DIM(b, 0) != PyArray_DIM(db, 0) || PyArray_DIM(b, 1) != PyArray_DIM(db, 1)) {
+        PyErr_SetString(PyExc_ValueError, "inconsistent QR correction dimensions");
+        goto done;
+    }
+    PyObject *next_b = grp_new_array(2, PyArray_DIMS(b), NPY_FLOAT64, 1);
+    if (next_b) {
+        double size;
+        Py_BEGIN_ALLOW_THREADS
+        size = xtx_qr_update(PyArray_DIM(b, 0), PyArray_DIM(b, 1), PyArray_DATA(b), PyArray_DATA(db),
+                             last, grp_ARR_DATA(next_b));
+        Py_END_ALLOW_THREADS
+        out = Py_BuildValue("(Nd)", next_b, size);
+    }
+done:
+    Py_XDECREF(b); Py_XDECREF(db);
+    return out;
+}
+
 /* chol_pivot(G, scale, tol, ties, lo, hi, lup, dres): the pivoted Cholesky
    factor of G with limited pivoting (core/chol.c).  lo and hi are p values or
    None (no suspect band); dres has p values (NaN: unknown).  Returns
@@ -3380,6 +3455,9 @@ static PyMethodDef methods[] = {
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},
     {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "The minimum rows of a threaded reduction's chunk (tests)."},
     /* w0a0 */
+    {"qr_plan", py_qr_plan, METH_VARARGS, "Prepare a design QR rank decision."},
+    {"qr_recheck", py_qr_recheck, METH_VARARGS, "Recheck suspect columns using observed norms."},
+    {"qr_update", py_qr_update, METH_VARARGS, "Apply a QR coefficient correction and check convergence."},
     {"chol_pivot", py_chol_pivot, METH_VARARGS, "Pivoted Cholesky factor with limited pivoting."},
     /* (keep this line between the w0a0 and jbye entries) */
     /* jbye */
