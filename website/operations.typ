@@ -41,7 +41,6 @@ design_matrix(X)                             # a dense numeric matrix, as a desi
 ```python
 D = XtX.design_matrix("y ~ x * f", d)        # from a formula and data (pandas, polars)
 XtX.design_matrix(D, nd)                     # new rows, coded as for training
-D.with_data(nd)                              #   the same
 XtX.design_matrix(D.model_spec, nd)          # formulaic's model spec, prepared once
 XtX.design_matrix(X)                         # a dense numeric matrix, as a design
 ```
@@ -222,7 +221,7 @@ D1 - D0; s1 * D1 - s0 * D0         # arithmetic between two designs
 
 Weights are a row scale: `crossprod(D, w * D)` and `D.crossprod(weights=w)` are the same product. A selection keeps the scales of its rows. In Python, `D[i]` and `D[:, j]` always have two dimensions; `D[i, j]` selects rows then columns, and two arrays at once are an error (write `D[i][:, j]`).
 
-In Python, `D1 - D0` (a `DesignCombination`) and `D[:, j]` (a `DesignColumns`) have the products of designs: `@`, `.T @`, `crossprod(weights=)`, `sum()`, `mean()`, rows, columns, scaling, `quadratic_diagonal()`, `design_statistic()` and `design_finite()`. The rows of the two designs are added before any product, so that `quadratic_diagonal(D1 - D0, V)` has its cross terms. The two designs must have the same columns, the same model spec (one design and `with_data()` of it) and the same rows of their data: data sets of the same length whose missing values drop different rows are an error. A combination has at most two designs, in both languages.
+In Python, `D1 - D0` (a `DesignCombination`) and `D[:, j]` (a `DesignColumns`) have the products of designs: `@`, `.T @`, `crossprod(weights=)`, `sum()`, `mean()`, rows, columns, scaling, `quadratic_diagonal()`, `design_statistic()` and `design_finite()`. The rows of the two designs are added before any product, so that `quadratic_diagonal(D1 - D0, V)` has its cross terms. The two designs must have the same columns, the same model spec (one design and `design_matrix(D, data)` of it) and the same rows of their data: data sets of the same length whose missing values drop different rows are an error. A combination has at most two designs, in both languages.
 
 Reference: #link("reference/r/design_methods.html")[Base R methods].
 
@@ -360,7 +359,7 @@ D0 %*% beta                        # the predictions at x = 0
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-D0 = D.with_data(d.assign(x=0))    # new values of variables, same set-up
+D0 = XtX.design_matrix(D, d.assign(x=0))   # new values of variables, same set-up
 D0 @ beta                          # the predictions at x = 0
 ```
 ]
@@ -421,7 +420,7 @@ The two packages compute products with the same C kernels, and split the work th
   columns: (auto, 1fr, 1fr),
   align: (left, left, left),
   [], [*R*], [*Python*],
-  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`], [`XtX.design_matrix(formula, data)` (pandas, polars), `D.with_data(nd)`, `design_matrix(X)`],
+  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`], [`XtX.design_matrix(formula, data)` (pandas, polars), `design_matrix(D, nd)`, `design_matrix(X)`],
   [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
   [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `augmented_gram()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `augmented_gram()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal(weights=)`, `design_finite()`],
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
@@ -429,9 +428,9 @@ The two packages compute products with the same C kernels, and split the work th
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
   [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is values or, remotely, one column name],
   [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `sum()`, `mean()`, `min()`, `max()` and `exp`, `log`, `sqrt`, `abs`],
-  [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.with_data(d.assign(x=0))`, `D.with_data(nd)`],
+  [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`XtX.design_matrix(D, d.assign(x=0))`, `XtX.design_matrix(D, nd)`],
   [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],
-  [Fitted models], [`design_matrix(fit, newdata)`], [--],
+  [Fitted models], [`design_matrix(fit, newdata = nd)`], [--],
   [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `quadratic_diagonal(D1 - D0, V)`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.quadratic_diagonal(D1 - D0, V)`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables and views (`table=`) and Parquet paths],

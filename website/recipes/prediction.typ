@@ -72,7 +72,7 @@ Xn[, 1:6]
 ```python
 Dp = XtX.design_matrix("y ~ poly(x1, 2) + f1 + f2", d)
 nd = pd.DataFrame({"x1": [0.0, 1.0], "f1": "a01", "f2": "b"})
-Xn = Dp.with_data(nd).to_formulaic()
+Xn = XtX.design_matrix(Dp, nd).to_formulaic()
 Xn.shape
 Xn.iloc[:, :6]
 ```
@@ -114,7 +114,7 @@ all.equal(a, b, check.attributes = FALSE)
 D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
 beta = np.linalg.solve(D.crossprod(), D.T @ d.y)   # least squares
 def fast_predict(D, beta, newdata):
-    return D.with_data(newdata) @ beta
+    return XtX.design_matrix(D, newdata) @ beta
 
 np.allclose(fast_predict(D, beta, d), np.asarray(D) @ beta)
 ```
@@ -127,7 +127,7 @@ For repeated batches, prepare the specification once and reuse it:
 
 = Counterfactual predictions
 
-`within()` gives a design new values of some of its variables, with the same rows, columns and set-up. In Python, `D.with_data(d.assign(...))` does the same. An input of a transformation, such as `x1` in `splines::ns(x1, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x1` set to one value in every row are one product. The Python example uses formulaic's `cr()`, a natural cubic spline, because formulaic has no `ns()`:
+`within()` gives a design new values of some of its variables, with the same rows, columns and set-up. In Python, `XtX.design_matrix(D, d.assign(...))` does the same. An input of a transformation, such as `x1` in `splines::ns(x1, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x1` set to one value in every row are one product. The Python example uses formulaic's `cr()`, a natural cubic spline, because formulaic has no `ns()`:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -145,7 +145,7 @@ all.equal(a, b, check.attributes = FALSE)
 ```python
 D = XtX.design_matrix("y ~ cr(x1, df=3) + f1 + f2", d)
 beta = np.linalg.lstsq(np.asarray(D), d.y, rcond=None)[0]
-D0 = D.with_data(d.assign(x1=0.0))                 # the knots of the training data
+D0 = XtX.design_matrix(D, d.assign(x1=0.0))        # the knots of the training data
 (D0 @ beta)[:5]
 ```
   ]
