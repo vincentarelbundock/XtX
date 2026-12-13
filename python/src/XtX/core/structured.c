@@ -1793,6 +1793,7 @@ void xtx_core_selection_mode(const double *x, xtx_len R, int k, int levels, cons
    factors' contrast entries -- in formulaic's order: the components with
    several columns in the order they were added, times the product of the
    components with one column, also in that order. */
+#define FILL_MAPCOL 128
 static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0, int nb,
 			     double *col)
 {
@@ -1807,6 +1808,21 @@ static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0
     /* the column of each numeric variable for numeric product u */
     int remu = u, nu[SMAXC];
     for (int q = 0; q < T->nn; q++) { nu[q] = remu % T->nnc[q]; remu /= T->nnc[q]; }
+    /* each factor's column k of its matrix, or its index map (an entry
+       read off a table, as fast as the matrix's) */
+    static const double zero_one[2] = {0.0, 1.0};
+    const double *fcol[SMAXC];
+    const int *fmap[SMAXC];
+    double mcol[SMAXC][FILL_MAPCOL];
+    for (int f = 0; f < T->nf; f++) {
+	fcol[f] = T->cm[f] ? T->cm[f] + (xtx_len) T->nrc[f] * fk[f] : NULL;
+	fmap[f] = T->cmap[f];
+	if (!fcol[f] && T->nrc[f] <= FILL_MAPCOL && T->nrc[f] <= nb) {
+	    /* few levels: the map's column k, written out */
+	    for (int a = 0; a < T->nrc[f]; a++) mcol[f][a] = zero_one[fmap[f][a] == fk[f]];
+	    fcol[f] = mcol[f];
+	}
+    }
     for (int r = 0; r < nb; r++) {
 	xtx_len i = i0 + r;
 	/* vm: the components with several columns; vs: those with one */
@@ -1821,9 +1837,9 @@ static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0
 		/* (a missing or unknown level: NaN) */
 		int cd = T->code[j][i];
 		int a = cd == INT_MIN ? -1 : cd + T->adj[j] - 1;
-		e = !(a >= 0 && a < T->nrc[j]) ? NAN
-		    : T->cm[j] ? T->cm[j][a + (xtx_len) T->nrc[j] * fk[j]]
-		    : T->cmap[j][a] == fk[j] ? 1.0 : 0.0;
+		if (!(a >= 0 && a < T->nrc[j])) e = NAN;
+		else if (fcol[j]) e = fcol[j][a];
+		else e = zero_one[fmap[j][a] == fk[j]];
 	    }
 	    int width = T->ckind[c] ? T->nnc[j] : T->fnc[j];
 	    if (width == 1) {
