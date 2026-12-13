@@ -67,7 +67,7 @@ class RemoteScaled(_RemoteRows):
     ``weights`` are independent of the scale (a column or SQL expression of the table, or a column of ``D``);
     ``y``, ``weights`` and the scale are columns of ``D``, and ``column()`` makes columns of ``D``.  A missing
     scale (NULL or NaN) makes the products missing, as a missing weight does.  Arrays and lists are refused: an
-    array has no row alignment with the remote rows.  ``design_statistic(by=...)``, ``design_moments()`` and
+    array has no row alignment with the remote rows.  ``design_statistic(by=...)``, ``augmented_gram()`` and
     ``filter()`` are not available on a scaled design (filter ``D`` first, then scale).  The Gram matrix forms
     ``s**2`` in the database: a scale beyond about 1e154 in magnitude overflows there, where the in-memory scaled
     design scales the rows first.

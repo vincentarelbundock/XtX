@@ -1950,7 +1950,7 @@ void xtx_core_fill_column(const sctx *S, const int *idx, int j, double *dst)
    (see xtx_core_moments() in xtx_core.h).  The arithmetic is that of the
    R expressions it replaces, one operation per statement, in the same
    order, so that the hosts agree bit for bit.  This is the loop that
-   design_moments() in Python and xtx_fe_moments() in R both use. */
+   augmented_gram() in Python and xtx_fe_moments() in R both use. */
 void xtx_core_moments(const double *z, const double *w, xtx_len n, double *out)
 {
     long double s1 = 0.0, s2 = 0.0, s3 = 0.0, s4 = 0.0;

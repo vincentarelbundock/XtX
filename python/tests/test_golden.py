@@ -163,7 +163,7 @@ def test_golden(case):
         "gsum": XtX.design_statistic(D, "sum", by=by).to_numpy(),
     }
     for pre, wt in (("", None), ("w_", w)):
-        mo = XtX.design_moments(D, y, weights=wt)
+        mo = XtX.augmented_gram(D, y, weights=wt)
         for k in ("xtx", "xty", "yty", "tss"):
             got[f"{pre}mo_{k}"] = mo[k]
     bounds = blas_bounds(r, y, w)
@@ -184,7 +184,7 @@ def test_extreme_scales(dense):
         np.testing.assert_allclose(design.crossprod(), X.T @ X)
         np.testing.assert_allclose(design.crossprod(weights=w), X.T @ (X * w[:, None]))
         np.testing.assert_allclose(XtX.quadratic_diagonal(design, [[1.]]), X[:, 0] ** 2)
-        mom = XtX.design_moments(design, w)
+        mom = XtX.augmented_gram(design, w)
         np.testing.assert_allclose(mom["xtx"], X.T @ X)
         np.testing.assert_allclose(mom["xty"], X.T @ w)
         np.testing.assert_allclose(design @ [1e150], X @ [1e150])

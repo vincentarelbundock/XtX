@@ -1065,8 +1065,8 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     return out
 
 
-def design_moments(x: Design, z: Any, *, weights: Any = None, centered: bool = True) -> dict[str, Any]:
-    """The moments of a least squares problem in one pass over the rows.
+def augmented_gram(x: Design, z: Any, *, weights: Any = None, centered: bool = True) -> dict[str, Any]:
+    """The Gram of the augmented design ``[X z]``: the moments of a least squares problem.
 
     Returns a dict with ``xtx`` (X'WX), ``xty`` (X'Wz), ``yty`` (z'Wz) and,
     with ``centered``, ``tss`` (the weighted sum of squares of z around its
@@ -1085,8 +1085,8 @@ def design_moments(x: Design, z: Any, *, weights: Any = None, centered: bool = T
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
     >>> R = XtX.design_matrix("y ~ x", con, table="d")
-    >>> m = XtX.design_moments(R, "y", weights="w")
-    >>> m2 = XtX.design_moments(XtX.design_matrix("y ~ x", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
+    >>> m = XtX.augmented_gram(R, "y", weights="w")
+    >>> m2 = XtX.augmented_gram(XtX.design_matrix("y ~ x", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
     >>> bool(np.allclose(m["tss"], m2["tss"]) and np.allclose(m["xtx"], m2["xtx"]))
     True
     """
@@ -1094,7 +1094,7 @@ def design_moments(x: Design, z: Any, *, weights: Any = None, centered: bool = T
     from ._remote_scaled import RemoteScaled
 
     if isinstance(x, RemoteScaled):
-        raise NotImplementedError("design_moments() is not available on a scaled remote design; use crossprod(), "
+        raise NotImplementedError("augmented_gram() is not available on a scaled remote design; use crossprod(), "
                                   "`.T @` and weights= of the unscaled design.")
     if isinstance(x, RemoteDesign):
         from ._remote_source import remote_moments

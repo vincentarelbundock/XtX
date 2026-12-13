@@ -121,7 +121,7 @@ def test_scale_errors(con):
     with pytest.raises(NotImplementedError):
         XtX.design_statistic(S, "sum", by="g")
     with pytest.raises(NotImplementedError):
-        XtX.design_moments(S, "y")
+        XtX.augmented_gram(S, "y")
     with pytest.raises(NotImplementedError):
         S.filter(D.column("x") > 0)
     assert isinstance(S.column("y"), RemoteColumn) and S.column("y")._design is D
@@ -144,7 +144,7 @@ def test_filter_matches_memory(con):
     _close(F.mean(weights="w"), G.mean(weights=rk.w.to_numpy()))
     _close(_by_id(F @ b, rk), G @ b)
     _close(F.column("y").sum(), rk.y.sum())
-    _close(XtX.design_moments(F, "y")["tss"], XtX.design_moments(G, rk.y.to_numpy())["tss"])
+    _close(XtX.augmented_gram(F, "y")["tss"], XtX.augmented_gram(G, rk.y.to_numpy())["tss"])
     # filtered again, scaled
     F2 = F.filter(F.column("x") > 0)
     k2 = rk.x.to_numpy() > 0

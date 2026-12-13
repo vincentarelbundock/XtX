@@ -283,7 +283,7 @@ class RemoteDesign(_RemoteRows):
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., weights=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
-    * ``XtX.design_moments(D, z, weights=w)``: X'WX, X'Wz, z'Wz and the total sum
+    * ``XtX.augmented_gram(D, z, weights=w)``: X'WX, X'Wz, z'Wz and the total sum
       of squares of ``z`` (two scans).
     * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
       ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y`` and ``g1.T @ g2``.
@@ -494,7 +494,7 @@ class RemoteDesign(_RemoteRows):
                 naw = m.sum() > 0
             elif role == 4:
                 ymiss[a - 1] = m.sum() > 0
-            elif role == 5:  # e711: sum of the weighted first response (design_moments)
+            elif role == 5:  # e711: sum of the weighted first response (augmented_gram)
                 sumy = m.sum()
             elif role == 7:
                 gitems.append(self._item(df, sets[i], m, a - 1, b - 1))
