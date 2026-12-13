@@ -77,7 +77,7 @@ The dense matrix is `X <- model.matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)`
   [`D %*% B`], [`X %*% B`],
   [`crossprod(D)`], [`crossprod(X)`],
   [`crossprod(D, y)`], [`crossprod(X, y)`],
-  [`crossprod(D, w * D)`], [`crossprod(X, w * X)`],
+  [`crossprod(D, weights = w)`], [`crossprod(X, w * X)`],
   [`colSums(D); rowMeans(D)`], [`colSums(X); rowMeans(X)`],
   [`design_statistic(D, "sum", by = g)`], [`rowsum(X, g)`],
   [`design_statistic(w * D, "sum", by = g)`], [`rowsum(w * X, g)`],

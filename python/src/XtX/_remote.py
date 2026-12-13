@@ -521,7 +521,7 @@ class RemoteDesign(_RemoteRows):
         """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
         design): p x p.
 
-        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, w * D)`` is
+        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, weights = "w")`` is
         ``D.crossprod(weights=w)``. The cross-Gram of two remote designs (``other``) and the Gram matrices per
         group (``by``) are available for designs in memory only: they raise ``NotImplementedError``.
         """

@@ -169,14 +169,16 @@ column.}
 \item{dims}{Only the default.}
 
 \item{...}{Not used (an extra argument to \code{colSums()} and friends is an
-error), except: for \code{cbind()}, columns or numbers; for \code{qr()} on a
+error), except: for \code{crossprod()}, \code{weights}, \code{by}, \code{groups} and
+\code{max_size}, by name (see \emph{Products and sums}); for \code{cbind()}, columns
+or numbers; for \code{qr()} on a
 remote design, \code{y}, a column of the design whose products \verb{X'y} are
 computed in the scan that computes \verb{X'X}, and kept for
 \code{qr.coef(qr, y)} on that column.}
 
 \item{y}{For \code{\%*\%}, a numeric vector of length \code{ncol(x)} or a matrix with
 \code{ncol(x)} rows (the coefficients). For \code{crossprod()}, a numeric vector
-with one value per row or a matrix with \code{nrow(x)} rows (the weights),
+with one value per row or a matrix with \code{nrow(x)} rows,
 another \code{design_matrix} with the same rows, or \code{NULL} for \code{t(X) \%*\% X};
 remotely, column names. For the QR methods, the response for
 \code{qr.coef()}, \code{qr.fitted()}, \code{qr.resid()} and \code{qr.qty()} (\code{nrow(x)}
@@ -288,16 +290,28 @@ a contrast matrix. \code{w} can be a sparse matrix of the Matrix package
 (rows of the design that feed several results, with weights): the
 result is a base matrix, computed from grouped sums.
 \item \code{crossprod(x)} and \code{crossprod(x, y)} with \code{y} another \code{design_matrix}
-with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}. Weighted
-crossproducts are \code{crossprod(x, w * x)}; \code{\link[=augmented_gram]{augmented_gram()}} computes
-\verb{X'WX}, \verb{X'Wz} and \verb{z'Wz} in one pass. The result can go to \code{\link[=chol]{chol()}},
-\code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; for least squares, see
-\link[=design_methods]{qr()}. \code{y} can be a design of another formula on the
-same rows, in the same order (the same data): \code{crossprod(x, w * y)} is
-the cross-Gram \verb{X'WZ}, from the rows of the two designs, without
+with the same rows: \code{t(X) \%*\% X} and \code{t(X) \%*\% Y}. The result can go
+to \code{\link[=chol]{chol()}}, \code{\link[=chol2inv]{chol2inv()}}, \code{\link[=eigen]{eigen()}} or \code{\link[=solve]{solve()}}; for least squares,
+see \link[=design_methods]{qr()}. \code{y} can be a design of another formula on
+the same rows, in the same order (the same data): \code{crossprod(x, y)} is
+the cross-Gram \verb{X'Z}, from the rows of the two designs, without
 forming either.
-\item \code{crossprod(x[, i], w * x[, j])}: a block of \verb{X'WX}, in the order of
-\code{i} and \code{j} (repeats kept). On a wide design (the block at most a
+\item \code{crossprod(x, weights = w)} and \code{crossprod(x, y, weights = w)}: the
+weighted Gram matrices \verb{X'WX} and \verb{X'WY} of designs, \code{W = diag(w)},
+with \code{w} a numeric vector with one value per row (of any sign; a
+missing or infinite weight gives the \code{NA}, \code{NaN} and \code{Inf} of the dense
+\code{crossprod(X, w * Y)}). This is the product with the rows of \code{y}
+scaled, \code{crossprod(x, w * y)}, and it is computed as that one is;
+only for a combination of two designs, \code{J <- D1 - D0}, does
+\code{crossprod(J, weights = w)} take the symmetric product of \code{J}, where
+\code{crossprod(J, w * J)} multiplies two designs (the same values up to
+rounding). \code{weights} is given by name (\code{crossprod(x, w)} is
+\code{t(X) \%*\% w}), with a design as \code{x} and a design or \code{NULL} as \code{y}: the
+other products scale an operand instead, \code{crossprod(w * x, y)} for a
+numeric \code{y}. \code{\link[=augmented_gram]{augmented_gram()}} computes \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz} in
+one pass.
+\item \code{crossprod(x[, i], x[, j], weights = w)}: a block of \verb{X'WX}, in the
+order of \code{i} and \code{j} (repeats kept). On a wide design (the block at most a
 sixteenth of \verb{X'X}, and \verb{X'X} with more entries than \verb{4 n a}, \code{a} the
 entries of a row), or one whose full product would not take the
 structured kernels, it is computed from the entries of
@@ -305,30 +319,31 @@ the selected columns only, row by row, without the \verb{p x p} product (a
 block of a few columns of a design with a factor of 20,000 levels costs
 one pass over the rows); otherwise it is the full product at the
 columns. Remotely, always the full product (one scan) at the columns.
-\item \code{crossprod(x, y, by = g, groups = NULL, max_size = 1e8)}: the Gram
-matrices \code{t(X_g) \%*\% Y_g} of the rows of each group, from one pass over
+\item \code{crossprod(x, y, weights = NULL, by = g, groups = NULL, max_size = 1e8)}:
+the Gram matrices \code{t(X_g) \%*\% Y_g} of the rows of each group, from one pass over
 the rows (a few large groups of one structured design, averaging 2,000
 rows or more: the structured product of each group's rows), as a \code{ncol(x)} by \code{ncol(y)} by \code{G} array (the third dimension
 named by the levels of a key of one variable). \code{x} and \code{y} (\code{NULL}:
-\code{x}) are designs in memory or columns of them; weights scale \code{y},
-\code{crossprod(x, w * x, by = g)} (or are carried by the grouping,
-\code{by = w * g}). \code{g} is a grouping made by \code{\link[=design_groups]{design_groups()}} or a vector
+\code{x}) are designs in memory or columns of them; with \code{weights = w},
+the blocks are \code{t(X_g) \%*\% diag(w_g) \%*\% Y_g} (the weights that a
+grouping carries, \code{by = w * g}, multiply them). \code{g} is a grouping made
+by \code{\link[=design_groups]{design_groups()}} or a vector
 of groups with one value per row (sorted, as \code{\link[=rowsum]{rowsum()}}). Every group
 has all the columns: a group without a level of a factor has zeros in
 its rows and columns. The blocks sum to \code{crossprod(x, y)}, and
-\code{crossprod(x, w * x)} minus the block of a group is the Gram matrix of
-the other rows (leave one group out). \code{groups} (codes \verb{1..G}, no
+\code{crossprod(x, weights = w)} minus the block of a group is the Gram
+matrix of the other rows (leave one group out). \code{groups} (codes \verb{1..G}, no
 repeats) computes a batch of groups, in that order, so that memory
 follows the batch; a result of more than \code{max_size} values is an
-error that gives its size. Pass \code{by}, \code{groups} and \code{max_size} by name
-(\code{crossprod()} is a primitive: they are read from the call). Not for
-remote designs.
+error that gives its size. Pass \code{weights}, \code{by}, \code{groups} and
+\code{max_size} by name (\code{crossprod()} is a primitive: they are read from
+the call). \code{by} is not for remote designs.
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for
 the dense matrix, without \code{na.rm} or \code{dims}. Sums and means within
 groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}; the diagonal of
 \verb{X V X'} is \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}, that of \verb{X V Y'} for another design
 on the same rows \code{\link[=bilinear_diagonal]{bilinear_diagonal()}}, and the weighted sums of
-squares of the columns (the diagonal of \code{crossprod(x, w * x)})
+squares of the columns (the diagonal of \code{crossprod(x, weights = w)})
 \code{\link[=gram_diagonal]{gram_diagonal()}}.
 \item \code{rowsum(x, group)}: the column sums within groups, as \code{\link[base:rowsum]{base::rowsum()}}
 on the dense matrix: \code{design_statistic(x, "sum", by = group)}, so
@@ -358,7 +373,7 @@ The results agree with the same computation on the dense matrix up to
 floating point rounding (the order of the sums differs), with \code{NA} and
 \code{NaN} in the same places. Only \code{design \%*\% beta}, \code{M \%*\% design},
 \code{crossprod(design, w)}, \code{crossprod(w, design)} and
-\code{crossprod(design, design)} (with \verb{by =}) are supported.
+\code{crossprod(design, design)} (with \verb{weights =} and \verb{by =}) are supported.
 \code{beta} must be finite: the kernels skip structural zeros, so \code{0 * Inf}
 terms that the dense product would turn into \code{NaN} are not computed.
 Designs that the kernels cannot handle (non-formula objects, terms with
@@ -564,6 +579,11 @@ row, as \code{w * D} with a numeric vector in memory. So \code{crossprod(D, "w" 
 \code{design_statistic("w" * D, "sum", by = "g")} the weighted sums within
 groups. Only one design is involved: \code{crossprod(x, y)} needs \code{y} to be
 \code{x} with other scales.
+\item \code{crossprod(D, weights = "w")}: \verb{X'WX}, as in memory, with the weights a
+column name, a \code{DBI::SQL()} expression or a remote column of the design
+(\code{with(D, ...)}, \code{D \%*\% b}); the same scan as \code{crossprod(D, "w" * D)}.
+The values of a vector are not weights of remote rows, which have no
+order.
 \item \code{colSums(D)} and \code{colMeans(D)}; within groups, or weighted,
 \code{\link[=design_statistic]{design_statistic()}} with \code{by} a grouping or \code{"g"} (a column, or a
 \code{DBI::SQL()} expression: the groups sorted as \code{\link[base:rowsum]{base::rowsum()}} sorts
@@ -762,15 +782,16 @@ crossprod(J, rep(1, 100))
 D[1:3, c("x", "f2")]
 as(D[1:5, ], "CsparseMatrix")
 
-## blocks, cross-Grams and Gram matrices per group
+## weights, blocks, cross-Grams and Gram matrices per group
 w <- runif(100)
-crossprod(D[, c("x", "f2", "x")], w * D[, "f3"])
+all.equal(crossprod(D, weights = w), crossprod(X, w * X))
+crossprod(D[, c("x", "f2", "x")], D[, "f3"], weights = w)
 Z <- design_matrix(~ poly(x, 2), d)
-all.equal(crossprod(D, w * Z), crossprod(X, w * model.matrix(~ poly(x, 2), d)),
-          check.attributes = FALSE)
-G <- crossprod(D, w * D, by = d$f)
+all.equal(crossprod(D, Z, weights = w),
+          crossprod(X, w * model.matrix(~ poly(x, 2), d)), check.attributes = FALSE)
+G <- crossprod(D, weights = w, by = d$f)
 dim(G)
-all.equal(apply(G, 1:2, sum), crossprod(D, w * D))
+all.equal(apply(G, 1:2, sum), crossprod(D, weights = w))
 
 ## QR decomposition and least squares
 set.seed(1)

@@ -150,7 +150,7 @@ The operations of the #link("operations.html")[Operations] page work as in memor
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-crossprod(D, "w" * D)                   # X'WX, weighted by the column w
+crossprod(D, weights = "w")             # X'WX, weighted by the column w
 design_statistic(D, "sum", by = "g")    # sums by the values of g
 D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
 ```

@@ -705,8 +705,8 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 crossprod.xtx_groups <- function(x, y = NULL, ...) {
     ## (crossprod(D, by = g): the grouping arrives as `y`, see
     ## xtx_crossprod_args())
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)))
-    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size))
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
+    if (!is.null(a)) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
     if (!inherits(x, "xtx_groups"))
         stop("Only `crossprod(grouping, x)` is supported, with the grouping first.", call. = FALSE)
     if (is.null(y)) y <- x
