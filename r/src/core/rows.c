@@ -714,14 +714,44 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
     xtx_combine(acc, T, len);
 }
 
+/* x' V z for the entries of two rows (V pa x pb, column-major): for each
+   entry of z, the projection of x on its column of V in double, like the
+   matrix product X V; the final sum in long double, like rowSums().  The
+   quadratic form passes the same row twice. */
+static double bilinear_row(const int *ca, const double *va, int ma, const int *cb,
+			   const double *vb, int mb, const double *v, int pa)
+{
+    long double s = 0.0;
+    for (int t = 0; t < mb; t++) {
+	const double *vt = v + (xtx_len) cb[t] * pa;
+	double acc = 0.0;
+	for (int u = 0; u < ma; u++) acc += va[u] * vt[ca[u]];
+	s += (long double) (vb[t] * acc);
+    }
+    return (double) s;
+}
+
+static double abs_max(const double *v, xtx_len len)
+{
+    double m = 0.0;
+    for (xtx_len j = 0; j < len; j++)
+	if (fabs(v[j]) > m) m = fabs(v[j]);
+    return m;
+}
+
+static double abs_sum(const double *v, int m)
+{
+    double s = 0.0;
+    for (int a = 0; a < m; a++) s += fabs(v[a]);
+    return s;
+}
+
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
 		   int nthreads_req, double *o)
 {
     check_rows(rows, n, J->n);
     int p = J->p, nthreads = xtx_worker_count(nthreads_req, n);
-    double vmax = 0.0;
-    for (xtx_len j = 0; j < (xtx_len) p * p; j++)
-	if (fabs(v[j]) > vmax) vmax = fabs(v[j]);
+    double vmax = abs_max(v, (xtx_len) p * p);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
 #ifdef _OPENMP
@@ -731,22 +761,40 @@ void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 	scratch *St = &S[thread_id()];
 	xtx_len ri = row_at(rows, i);
 	int m = jac_entries(J, ri, 0, St);
-	double sumabs = 0.0;
-	for (int a = 0; a < m; a++) sumabs += fabs(St->vals[a]);
-	if (!(sumabs * vmax < SAFE_BOUND))
+	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
 	    m = jac_entries(J, ri, 1, St);   /* every column */
-	const int *cols = St->cols;
-	const double *vals = St->vals;
-	/* the projection J V in double, like the matrix product; the final
-	   sum in long double, like rowSums() */
-	long double s = 0.0;
-	for (int a = 0; a < m; a++) {
-	    const double *va = v + (xtx_len) cols[a] * p;
-	    double acc = 0.0;
-	    for (int b = 0; b < m; b++) acc += vals[b] * va[cols[b]];
-	    s += (long double) (vals[a] * acc);
+	o[i] = bilinear_row(St->cols, St->vals, m, St->cols, St->vals, m, v, p);
+    }
+}
+
+void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
+		       const double *v, int nthreads_req, double *o)
+{
+    if (B->n != A->n) xtx_error("non-conformable arguments");
+    check_rows(rows, n, A->n);
+    int pa = A->p, pb = B->p, nthreads = xtx_worker_count(nthreads_req, n);
+    double vmax = abs_max(v, (xtx_len) pa * pb);
+    scratch *SA = alloc_scratch(nthreads, pa, A->nd);
+    scratch *SB = alloc_scratch(nthreads, pb, B->nd);
+
+#ifdef _OPENMP
+#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
+#endif
+    for (xtx_len i = 0; i < n; i++) {
+	int t = thread_id();
+	scratch *Sa = &SA[t], *Sb = &SB[t];
+	xtx_len ri = row_at(rows, i);
+	int ma = jac_entries(A, ri, 0, Sa);
+	int mb;
+	/* a projection x V that could overflow (or is not finite) meets the
+	   zeros of both rows: every column of both */
+	if (!(abs_sum(Sa->vals, ma) * vmax < SAFE_BOUND)) {
+	    ma = jac_entries(A, ri, 1, Sa);
+	    mb = jac_entries(B, ri, 1, Sb);
+	} else {
+	    mb = jac_entries(B, ri, 0, Sb);
 	}
-	o[i] = (double) s;
+	o[i] = bilinear_row(Sa->cols, Sa->vals, ma, Sb->cols, Sb->vals, mb, v, pa);
     }
 }
 
@@ -864,6 +912,63 @@ void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, dou
         for (int u = 0; u < m; u++)
             out[S->cols[u]] += weighted_entry(w[i], S->vals[u], z[i]);
     }
+}
+
+/* Rows r0 .. r1 - 1 of the weighted squares of J, added to o (p).  Only a
+   non-finite weight meets the zero entries (0 * Inf); w x x is formed
+   without intermediate overflow or underflow when its magnitudes are
+   exceptional, as in jac_gram_rows(). */
+static void jac_gram_diag_rows(const xtx_jrows *J, const int *rows, const double *w,
+			       xtx_len r0, xtx_len r1, scratch *S, double *o)
+{
+    for (xtx_len r = r0; r < r1; r++) {
+	xtx_len i = row_at(rows, r);
+	double wi = w ? w[r] : 1.0;
+	int m = jac_entries(J, i, !isfinite(wi), S);
+	const int *c = S->cols;
+	const double *v = S->vals;
+	if (!w) {
+	    for (int u = 0; u < m; u++) o[c[u]] += v[u] * v[u];
+	    continue;
+	}
+	int wexc = fabs(wi) > 1e100 || (wi != 0 && fabs(wi) < 1e-100);
+	for (int u = 0; u < m; u++) {
+	    double x = v[u];
+	    if (wexc || fabs(x) > 1e200 || (x != 0 && fabs(x) < 1e-200))
+		o[c[u]] += weighted_entry(wi, x, x);
+	    else
+		o[c[u]] += (wi * x) * x;
+	}
+    }
+}
+
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
+			int nthreads_req, double *o)
+{
+    check_rows(rows, n, J->n);
+    int p = J->p;
+    xtx_zero(o, p);
+    int T = 1;
+    if (nthreads_req > 1 && n >= 2 * XTX_RED_MIN_ROWS) {
+	scratch *S0 = alloc_scratch(1, p, J->nd);
+	double work = (double) n * (JAC_ROW_COST + 2.0 * jac_head_entries(J, rows, n, S0));
+	T = xtx_reduce_threads(nthreads_req, n, work, (double) p);
+    }
+    scratch *S = alloc_scratch(T, p, J->nd);
+    if (T == 1) {
+	jac_gram_diag_rows(J, rows, w, 0, n, S, o);
+	return;
+    }
+    double **acc = xtx_chunk_acc(o, T, p);
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(T) schedule(static)
+#endif
+    for (int t = 0; t < T; t++) {
+	if (t > 0) xtx_zero(acc[t], p);
+	jac_gram_diag_rows(J, rows, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
+			   &S[t], acc[t]);
+    }
+    xtx_combine(acc, T, p);
 }
 
 /* Rows r0 .. r1 - 1 of t(A) %*% diag(w) %*% B, added to o (pa x pb; the

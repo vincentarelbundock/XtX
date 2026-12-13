@@ -216,6 +216,42 @@ SEXP xtx_jac_quad(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     return out;
 }
 
+/* diag(A V t(B)) for two Jacobians with the same rows, V finite (pa x
+   pb, not assumed symmetric).  As xtx_jac_quad(), a row whose projection
+   A V could overflow is computed from every column of both rows. */
+SEXP xtx_jac_bilinear(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
+		     SEXP b1, SEXP bv1, SEXP bs1, SEXP b2, SEXP bv2, SEXP bs2,
+		     SEXP V, SEXP rows_, SEXP nthreads_)
+{
+    rjac A, B;
+    build_jac(&A, a1, av1, as1, a2, av2, as2);
+    build_jac(&B, b1, bv1, bs1, b2, bv2, bs2);
+    int nprot = A.nprot + B.nprot;
+    if (B.J.n != A.J.n) error("non-conformable arguments");
+    R_xlen_t n = nrows_of(rows_, A.J.n);
+    if (nrows(V) != A.J.p || ncols(V) != B.J.p) error("'V' must be a %d x %d matrix", A.J.p, B.J.p);
+    SEXP out = PROTECT(allocVector(REALSXP, n));
+    xtx_rows_bilinear(&A.J, &B.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
+    UNPROTECT(1 + nprot);
+    return out;
+}
+
+/* diag(t(J) %*% diag(w) %*% J): the weighted sums of squares of the
+   columns, w NULL (ones) or one weight per computed row, any values. */
+SEXP xtx_jac_gram_diag(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
+		      SEXP s2, SEXP W, SEXP rows_, SEXP nthreads_)
+{
+    rjac R;
+    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    R_xlen_t n = nrows_of(rows_, R.J.n);
+    const double *w = isNull(W) ? NULL : REAL_RO(W);
+    if (w && XLENGTH(W) != n) error("internal error: one weight per row");
+    SEXP out = PROTECT(allocVector(REALSXP, R.J.p));
+    xtx_rows_gram_diag(&R.J, rows_ptr(rows_), n, w, asInteger(nthreads_), REAL(out));
+    UNPROTECT(1 + R.nprot);
+    return out;
+}
+
 /* Compressed sparse column form of J: list(p, i, x), 0-based.  Exact
    zeros (+0 and -0) are dropped, as as(<matrix>, "CsparseMatrix") does;
    NA and NaN are kept.  Values are those of the dense matrix, bit for bit. */

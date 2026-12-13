@@ -998,7 +998,8 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
    decline: the entries of each row in formulaic's order of products, a
    missing code as NaN.  One entry point, rows(op, ...): op 0 X B, 1 X' W
    (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
-   each row's entries are finite, 5 X' diag(w) z, 6 the dense matrix.  With
+   each row's entries are finite, 5 X' diag(w) z, 6 the dense matrix, 7
+   diag(X' diag(w) X) (w None for ones).  With
    a second design (terms2, scale2), X is the joint design of rows
    scale[i] x1_i + scale2[i] x2_i. */
 typedef struct {
@@ -1023,6 +1024,7 @@ static void do_rows_op(void *v)
     case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     case 5: xtx_rows_response(&J, a->A, a->A + a->S->n, (double *) a->out); break;
     case 6: xtx_rows_dense(&J, a->T, (double *) a->out); break;
+    case 7: xtx_rows_gram_diag(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -1037,7 +1039,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     int two = 0;
     if (!PyArg_ParseTuple(args, "iniOOOii|OOO", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads, &scale_o,
 			  &terms2, &scale2_o)) return NULL;
-    if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    if (op < 0 || op > 7) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (design_build(&D, n, p, terms) < 0) goto fail;
     if (terms2 != Py_None) {
 	two = 1;
@@ -1071,13 +1073,14 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	    } else G = 1;
 	    dims[0] = p; dims[1] = (npy_intp) K * G;
 	}
-    } else if (op == 2) {
+    } else if (op == 2 || op == 7) {
 	if (A_o != Py_None) {
 	    A = as_array(A_o, NPY_FLOAT64, 0, 1);
 	    if (!A) goto fail;
 	    if (PyArray_SIZE(A) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
 	}
 	dims[0] = p; dims[1] = p;
+	if (op == 7) nd = 1;
     } else if (op == 3) {
 	A = as_array(A_o, NPY_FLOAT64, 1, 2);
 	if (!A) goto fail;
@@ -1125,6 +1128,85 @@ fail:
     Py_XDECREF(out);
     design_free(&D);
     if (two) design_free(&D2);
+    return NULL;
+}
+
+/* diag(A V B') for two joint designs with the same rows (xtx_rows_bilinear()):
+   rows_bilinear(n, pa, termsA, scaleA, termsA2, scaleA2, pb, termsB, scaleB,
+   termsB2, scaleB2, V, nthreads); the second design of each side and the
+   scales are None when absent. */
+typedef struct {
+    const sctx *S[4];
+    const double *sc[4];
+    const double *V;
+    int T;
+    double *out;
+} bilinear_job;
+
+static void do_bilinear(void *v)
+{
+    bilinear_job *a = v;
+    xtx_rows *R[4];
+    for (int k = 0; k < 4; k++)
+	R[k] = a->S[k] ? xtx_rows_new(a->S[k], XTX_ROWS_FORMULAIC, NAN, NULL, NULL) : NULL;
+    xtx_jrows A, B;
+    xtx_len n = a->S[0]->n;
+    xtx_jrows_init(&A, R[0], a->sc[0], n, R[1], a->sc[1], n);
+    xtx_jrows_init(&B, R[2], a->sc[2], n, R[3], a->sc[3], n);
+    xtx_rows_bilinear(&A, &B, NULL, n, a->V, a->T, a->out);
+}
+
+static PyObject *py_rows_bilinear(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int pa, pb, nthreads;
+    PyObject *t[4], *s_o[4], *V_o, *out = NULL;
+    PyArrayObject *sc[4] = {NULL, NULL, NULL, NULL}, *V = NULL;
+    design D[4];
+    int built[4] = {0, 0, 0, 0};
+    memset(D, 0, sizeof D);
+    if (!PyArg_ParseTuple(args, "niOOOOiOOOOOi", &n, &pa, &t[0], &s_o[0], &t[1], &s_o[1], &pb, &t[2], &s_o[2],
+			  &t[3], &s_o[3], &V_o, &nthreads)) return NULL;
+    if (t[0] == Py_None || t[2] == Py_None) { PyErr_SetString(PyExc_ValueError, "each side needs a design"); return NULL; }
+    for (int k = 0; k < 4; k++) {
+	int p = k < 2 ? pa : pb;
+	if (t[k] != Py_None) {
+	    if (design_build(&D[k], n, p, t[k]) < 0) goto fail;
+	    built[k] = 1;
+	}
+	if (s_o[k] != Py_None) {
+	    sc[k] = as_array(s_o[k], NPY_FLOAT64, 0, 1);
+	    if (!sc[k]) goto fail;
+	    if (PyArray_SIZE(sc[k]) != n || !built[k]) { PyErr_SetString(PyExc_ValueError, "one scale per row, with its design"); goto fail; }
+	}
+    }
+    V = as_array(V_o, NPY_FLOAT64, 1, 2);
+    if (!V) goto fail;
+    if (PyArray_NDIM(V) != 2 || PyArray_DIM(V, 0) != pa || PyArray_DIM(V, 1) != pb) {
+	PyErr_SetString(PyExc_ValueError, "V must be pa x pb");
+	goto fail;
+    }
+    {
+	npy_intp dims[1] = {n};
+	out = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
+	if (!out) goto fail;
+	bilinear_job job;
+	for (int k = 0; k < 4; k++) {
+	    job.S[k] = built[k] ? &D[k].S : NULL;
+	    job.sc[k] = sc[k] ? (const double *) PyArray_DATA(sc[k]) : NULL;
+	}
+	job.V = (const double *) PyArray_DATA(V);
+	job.T = threads_of(nthreads);
+	job.out = (double *) PyArray_DATA((PyArrayObject *) out);
+	if (run_core(do_bilinear, &job) < 0) goto fail;
+    }
+    for (int k = 0; k < 4; k++) { Py_XDECREF(sc[k]); if (built[k]) design_free(&D[k]); }
+    Py_XDECREF(V);
+    return out;
+fail:
+    for (int k = 0; k < 4; k++) { Py_XDECREF(sc[k]); if (built[k]) design_free(&D[k]); }
+    Py_XDECREF(V);
+    Py_XDECREF(out);
     return NULL;
 }
 
@@ -3145,6 +3227,7 @@ static PyMethodDef methods[] = {
     {"selection_mode", py_selection_mode, METH_VARARGS, "A mode contracted with a selection."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
+    {"rows_bilinear", py_rows_bilinear, METH_VARARGS, "diag(A V B') for two joint designs with the same rows."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
     /* a2yq */
     {"group_sum", py_group_sum, METH_VARARGS, "Sums of the columns of a matrix within groups."},
