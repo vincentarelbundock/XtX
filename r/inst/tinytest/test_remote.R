@@ -356,6 +356,17 @@ expect_inherits(design_matrix(y ~ x * f, con, table = "ds", fallback = TRUE), "x
 D <- design_matrix(y ~ x * f, con, table = "ds")
 expect_true(same(crossprod(design_matrix(D[, 1:3], con, sql = q)), crossprod(X[, 1:3])))
 
+## a name in `...` that remote data do not take is an error, whatever the
+## specification (a fitted model gives `...` to its plan, as in memory)
+expect_error(design_matrix(y ~ x, con, tabel = "ds"), "Unknown arguments: tabel", fixed = TRUE)
+expect_error(design_matrix(y ~ x, con, table = "ds", chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
+expect_error(design_matrix(y ~ x1, pq, chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
+expect_error(design_matrix(plan, con, tabel = "ds"), "Unknown arguments: tabel", fixed = TRUE)
+expect_error(design_matrix(plan, con, table = "ds", chunksize = 64), "Unknown arguments: chunksize", fixed = TRUE)
+expect_error(design_matrix(Dk, newdata = con, table = "ds", Engine = "sql"), "Unknown arguments: Engine", fixed = TRUE)
+expect_error(design_matrix(D, con, table = "ds", foo = 1, bar = 2), "Unknown arguments: foo, bar", fixed = TRUE)
+expect_inherits(design_matrix(fit, newdata = con, table = "ds", component = "mean"), "xtx_remote")
+
 test_con_done(con)
 unlink(scratch, recursive = TRUE)
 

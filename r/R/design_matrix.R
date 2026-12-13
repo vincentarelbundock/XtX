@@ -43,7 +43,8 @@
 #'   component, such as `component = "precision"` for a beta regression.
 #'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
 #'   otherwise ignored, as in `model.matrix.default()`. For remote data,
-#'   `engine` and `chunk_size` (see [design_matrix()]).
+#'   `engine` and `chunk_size` (see [design_matrix()]); any other argument
+#'   is then an error, unless `object` is a fitted model.
 #'
 #' @return With `output = "design"`, a design matrix object; with `"plan"`, a
 #'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a

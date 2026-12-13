@@ -43,6 +43,9 @@ xtx_remote <- function(object, source, contrasts.arg, xlev, dots, na.action = st
     if (is.null(nms)) nms <- rep("", length(dots))
     ra <- dots[nms %in% xtx_remote_keys]
     rest <- dots[!nms %in% xtx_remote_keys]
+    ## (only a fitted model takes other arguments: those of design_parts())
+    if (length(rest) && inherits(object, c("formula", "xtx_formula", "xtx_plan", "xtx_matrix")))
+        stop("Unknown arguments: ", paste(names(rest), collapse = ", "), call. = FALSE)
     engine <- ra$engine %||% "auto"
     checkmate::assert_choice(engine, c("auto", "sql"), .var.name = "engine")
     chunk_size <- ra$chunk_size %||% getOption("xtx.chunk_size", 250000)
@@ -60,7 +63,6 @@ xtx_remote <- function(object, source, contrasts.arg, xlev, dots, na.action = st
         object <- object$formula
     }
     if (inherits(object, "formula")) {
-        if (length(rest)) stop("Unknown arguments: ", paste(names(rest), collapse = ", "), call. = FALSE)
         D <- xtx_remote_formula(object, src, contrasts.arg, xlev, extra, drop_unused, override)
     } else {
         if (!is.null(contrasts.arg) || !is.null(xlev))

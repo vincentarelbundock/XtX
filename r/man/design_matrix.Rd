@@ -39,7 +39,8 @@ has one row per row of \code{data}.}
 component, such as \code{component = "precision"} for a beta regression.
 Without \code{newdata}, passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} for non-formula objects;
 otherwise ignored, as in \code{model.matrix.default()}. For remote data,
-\code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}).}
+\code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}); any other argument
+is then an error, unless \code{object} is a fitted model.}
 
 \item{newdata}{A new batch of observations. For a fitted model,
 \code{design_matrix(fit, newdata = batch)} uses its training encoding.
