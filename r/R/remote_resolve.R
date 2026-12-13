@@ -7,7 +7,7 @@
 ## (arguments, and a response, as columns of an existing design).
 
 ## The arguments of remote data that design_matrix() and design_frame() take.
-xtx_remote_keys <- c("table", "sql", "engine", "chunk_size")
+xtx_remote_keys <- c("table", "engine", "chunk_size")
 
 ## The remote path of design_frame() (its arguments, documented there).
 ## `weights`, `offset` and `subset` are taken unevaluated; the other
@@ -22,7 +22,7 @@ xtx_remote_keys <- c("table", "sql", "engine", "chunk_size")
 ## columns (xtx_remote_frame()); the response over the rows used
 ## (xtx_response_result()).
 xtx_frame_remote <- function(formula, data, ..., subset, weights, na.action, offset, contrasts = NULL,
-                             table = NULL, sql = NULL, engine = NULL, chunk_size = NULL, .caller = parent.frame()) {
+                             table = NULL, engine = NULL, chunk_size = NULL, .caller = parent.frame()) {
     na <- if (missing(na.action)) "omit" else xtx_frame_na_kind(na.action)
     extra <- eval(substitute(alist(...)))
     ## (other arguments: unnamed bare names of columns that must be present;
@@ -34,7 +34,7 @@ xtx_frame_remote <- function(formula, data, ..., subset, weights, na.action, off
         stop("Unknown arguments: ", paste(nm[bad], collapse = ", "), call. = FALSE)
     }
     xtx_need_duckdb()
-    src <- xtx_source(data, table, sql)
+    src <- xtx_source(data, table)
     ## (R expressions are evaluated in the formula's environment, as
     ## model.frame() evaluates them in memory)
     env <- environment(formula) %||% .caller
@@ -48,7 +48,7 @@ xtx_frame_remote <- function(formula, data, ..., subset, weights, na.action, off
     tv <- xtx_terms_vars(tt)
     xtx_frame_arg_types(src$types, args$weights, args$offset,
                         lapply(attr(tt, "offset"), function(k) tv$exprs[[k]][[2L]]))
-    dots <- Filter(Negate(is.null), list(table = table, sql = sql, engine = engine, chunk_size = chunk_size))
+    dots <- Filter(Negate(is.null), list(table = table, engine = engine, chunk_size = chunk_size))
     f <- xtx_remote_frame(formula, src, c(spec$args, args), env, dots, contrasts, logical = "subset",
                           present = unique(c(vapply(extra, as.character, ""), spec$present)), na = na)
     D <- f$x
@@ -406,7 +406,7 @@ xtx_materialize <- function(src, exprs, env, logical = character(), chunk_size =
         chunk <- evaluate(src$proto)
         write(chunk)
     }
-    new <- xtx_source(con, out, NULL)
+    new <- xtx_source(con, out)
     new$parent <- src$holder
     new$label <- paste(src$label, "(with columns computed in R)")
     attr(new, "model") <- info

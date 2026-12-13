@@ -1,5 +1,5 @@
-## Out-of-core designs: the rows of the design live in a DuckDB table, a SQL
-## query or Parquet files, and never all at once in R.
+## Out-of-core designs: the rows of the design live in a DuckDB table or
+## view, or in Parquet files, and never all at once in R.
 ##
 ## A remote design holds the source (connection and SQL), a design_plan
 ## (terms with fixed transformations, levels, contrasts), a description of
@@ -50,7 +50,7 @@ xtx_remote <- function(object, source, contrasts.arg, xlev, dots, na.action = st
     checkmate::assert_choice(engine, c("auto", "sql"), .var.name = "engine")
     chunk_size <- ra$chunk_size %||% getOption("xtx.chunk_size", 250000)
     checkmate::assert_number(chunk_size, lower = 1, finite = TRUE, .var.name = "chunk_size")
-    src <- if (inherits(source, "xtx_src")) source else xtx_source(source, ra$table, ra$sql)
+    src <- if (inherits(source, "xtx_src")) source else xtx_source(source, ra$table)
     if (!is.null(subset)) {
         src$select <- sprintf("SELECT s.* FROM (%s) AS s WHERE %s", src$select, subset)
         src$base_table <- NULL
@@ -93,18 +93,18 @@ xtx_remote_na <- function(na.action) {
 ## (in a holder environment, so that a private connection is closed once
 ## nothing refers to it), the SELECT statement that reads the rows, and the
 ## columns with their types. `source`: a DuckDB connection (with `table`, the
-## name of a table, or `sql`, a query), or Parquet paths. Returns a list of
+## name of a table or view), or Parquet paths. Returns a list of
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
 ## `base_table` (a table that can be read in batches by rowid), `label`,
 ## `proto` (a data frame with no rows and the columns of the data) and
 ## `types` (the kind of each column: "double", "integer", "logical",
 ## "character", "factor" or "other").
-xtx_source <- function(source, table = NULL, sql = NULL) {
+xtx_source <- function(source, table = NULL) {
     holder <- new.env(parent = emptyenv())
     base_table <- NULL
     if (is.character(source)) {
-        if (!is.null(table) || !is.null(sql))
-            stop("Give `table` or `sql` only with a connection.", call. = FALSE)
+        if (!is.null(table))
+            stop("Give `table` only with a connection.", call. = FALSE)
         holder$con <- DBI::dbConnect(duckdb::duckdb())
         holder$own <- TRUE
         reg.finalizer(holder, function(e) {
@@ -120,23 +120,18 @@ xtx_source <- function(source, table = NULL, sql = NULL) {
         holder$con <- source
         holder$own <- FALSE
         con <- source
-        if (is.null(table) == is.null(sql))
-            stop("Give exactly one of `table` and `sql`.", call. = FALSE)
-        if (!is.null(table)) {
-            qt <- as.character(DBI::dbQuoteIdentifier(con, table))
-            select <- sprintf("SELECT * FROM %s", qt)
-            label <- sprintf("table %s", qt)
-            ## a base table can be read in batches by rowid, without a copy
-            ok <- tryCatch({
-                DBI::dbGetQuery(con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
-                TRUE
-            }, error = function(e) FALSE)
-            if (ok) base_table <- qt
-        } else {
-            checkmate::assert_string(sql, .var.name = "sql")
-            select <- sub(";[[:space:]]*$", "", sql)
-            label <- "SQL query"
-        }
+        if (is.null(table))
+            stop("A DuckDB connection needs `table`, the name of a table or view.", call. = FALSE)
+        qt <- as.character(DBI::dbQuoteIdentifier(con, table))
+        select <- sprintf("SELECT * FROM %s", qt)
+        label <- sprintf("table %s", qt)
+        ## a base table (not a view) can be read in batches by rowid,
+        ## without a copy
+        ok <- tryCatch({
+            DBI::dbGetQuery(con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
+            TRUE
+        }, error = function(e) FALSE)
+        if (ok) base_table <- qt
     }
     proto <- DBI::dbGetQuery(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
     types <- vapply(proto, xtx_col_type, "")

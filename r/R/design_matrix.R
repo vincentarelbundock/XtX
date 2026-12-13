@@ -12,18 +12,17 @@
 #'   it, through the dense computation, so that code can hold a design in
 #'   every case, structured when a formula allows it and dense otherwise.
 #' @param data A data frame, as in [stats::model.matrix()]. For a design or plan, the
-#'   new data to apply it to. A DuckDB connection (with `table` or `sql`)
+#'   new data to apply it to. A DuckDB connection (with `table`)
 #'   or Parquet paths give a remote design: see [design_matrix()].
 #' @param newdata A new batch of observations. For a fitted model,
 #'   `design_matrix(fit, newdata = batch)` uses its training encoding.
 #'   Omitting both data arguments for a fitted model gives the design of the
 #'   rows it was fit to, from the model frame it stores (see the section
 #'   *The design of a fitted model*).
-#' @param table,sql With a DuckDB connection as the data, the rows of the
-#'   design: `table`, the name of a table or view (a character string or a
-#'   [DBI::Id()]), or `sql`, a `SELECT` query. Give exactly one of the two,
-#'   by name. With Parquet paths, or data in memory, they are an error. See
-#'   the section *Remote data*.
+#' @param table With a DuckDB connection as the data, the rows of the
+#'   design: the name of a table or view (a character string or a
+#'   [DBI::Id()]), given by name. With Parquet paths, or data in memory, it
+#'   is an error. See the section *Remote data*.
 #' @param contrasts.arg,xlev As in [stats::model.matrix()].
 #' @param na.action Only used when reusing a design or plan: how the model frame
 #'   treats missing values. Defaults to [stats::na.pass()], so the output
@@ -112,22 +111,29 @@
 #'
 #' ```
 #' design_matrix(formula, con, table = "flights")
-#' design_matrix(formula, con, sql = "SELECT * FROM flights WHERE year > 2000")
 #' design_matrix(formula, "path/to/*.parquet")
 #' design_matrix(spec, con, table = "new_flights")   # fit in R, score in the database
 #' ```
 #'
-#' With remote data, [design_matrix()] takes `table` or `sql` (the remote
-#' rows of a connection: a table name, or a `SELECT` query; exactly one of
-#' the two, and none with Parquet paths) and, through `...`, `engine`
+#' With remote data, [design_matrix()] takes `table` (the remote rows of a
+#' connection: the name of a table or view; not with Parquet paths) and,
+#' through `...`, `engine`
 #' (`"auto"`, or `"sql"` to refuse variables that must be evaluated in R)
 #' and `chunk_size` (rows per batch when variables are evaluated in R,
 #' default `getOption("xtx.chunk_size", 250000)`).
 #'
 #' `con` must be a [DBI][DBI::dbConnect()] connection to DuckDB (packages
-#' DBI and duckdb). Give either `table`, the name of a table or view (a
-#' character string or a [DBI::Id()]), or `sql`, a `SELECT` query. A
-#' character vector of Parquet paths (globs allowed) opens a private
+#' DBI and duckdb), and `table` the name of a table or view (a character
+#' string or a [DBI::Id()]). For the rows of a query, make a view of it, a
+#' temporary one for instance (which a read-only database allows), and
+#' give its name:
+#'
+#' ```
+#' DBI::dbExecute(con, "CREATE TEMP VIEW recent AS SELECT * FROM flights WHERE year > 2000")
+#' design_matrix(formula, con, table = "recent")
+#' ```
+#'
+#' A character vector of Parquet paths (globs allowed) opens a private
 #' in-memory DuckDB connection that reads them with `read_parquet()`; it is
 #' closed when the design is garbage collected.
 #'
@@ -135,7 +141,7 @@
 #' expected (`table`, `"w" * D`, `by = "g"`, `keep`) is a name: it is quoted
 #' as an SQL identifier, whatever characters it holds, and is never read as
 #' SQL (in a formula, write such a name in backticks). SQL comes only from
-#' `sql` and from `DBI::SQL()` expressions, and runs as given. Formulas and
+#' `DBI::SQL()` expressions, and runs as given. Formulas and
 #' `with()` expressions are R code, translated to SQL or evaluated in R, as
 #' [stats::model.frame()] evaluates a formula. Pass these only from sources
 #' you trust.
@@ -228,16 +234,15 @@
 design_matrix <- function(object, data = environment(object),
                           contrasts.arg = NULL, xlev = NULL,
                           na.action = stats::na.pass, ..., newdata = NULL,
-                          table = NULL, sql = NULL,
+                          table = NULL,
                           output = c("design", "plan", "matrix"),
                           fallback = FALSE) {
     output <- match.arg(output)
     checkmate::assert_flag(fallback)
-    ## `table` and `sql` go with remote data only (xtx_source() checks them
-    ## there)
-    if ((!is.null(table) || !is.null(sql)) &&
+    ## `table` goes with remote data only (xtx_source() checks it there)
+    if (!is.null(table) &&
         !((!missing(data) && xtx_is_remote_source(data)) || xtx_is_remote_source(newdata)))
-        stop("`table` and `sql` need a DuckDB connection.", call. = FALSE)
+        stop("`table` needs a DuckDB connection.", call. = FALSE)
     if (is.matrix(object) && is.numeric(object)) {
         if (!missing(data) || !is.null(newdata) || !identical(output, "design"))
             stop("A numeric matrix is wrapped as a design as it is: no `data`, `newdata` or `output`.", call. = FALSE)
@@ -292,16 +297,16 @@ design_matrix <- function(object, data = environment(object),
             return(xtx_call_stats(object, list(), list(...), parent.frame()))
         }
         args <- list(object, contrasts.arg = contrasts.arg, xlev = xlev,
-                     na.action = na.action, newdata = newdata, table = table, sql = sql)
+                     na.action = na.action, newdata = newdata, table = table)
         if (has_data) args$data <- data
         return(as.matrix(do.call(design_matrix, c(args, list(...)))))
     }
 
     ## remote data (see remote.R)
     if (has_data && xtx_is_remote_source(data))
-        return(xtx_remote(object, data, contrasts.arg, xlev, list(table = table, sql = sql, ...), na.action))
+        return(xtx_remote(object, data, contrasts.arg, xlev, list(table = table, ...), na.action))
     if (has_new && xtx_is_remote_source(newdata))
-        return(xtx_remote(object, newdata, contrasts.arg, xlev, list(table = table, sql = sql, ...), na.action))
+        return(xtx_remote(object, newdata, contrasts.arg, xlev, list(table = table, ...), na.action))
 
     ## a fitted model alone: the design of its training rows
     if (fitted && !has_data && !has_new) return(xtx_training_design(object, ...))

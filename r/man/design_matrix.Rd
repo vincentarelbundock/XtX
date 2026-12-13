@@ -13,7 +13,6 @@ design_matrix(
   ...,
   newdata = NULL,
   table = NULL,
-  sql = NULL,
   output = c("design", "plan", "matrix"),
   fallback = FALSE
 )
@@ -26,7 +25,7 @@ it, through the dense computation, so that code can hold a design in
 every case, structured when a formula allows it and dense otherwise.}
 
 \item{data}{A data frame, as in \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
-new data to apply it to. A DuckDB connection (with \code{table} or \code{sql})
+new data to apply it to. A DuckDB connection (with \code{table})
 or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
@@ -48,11 +47,10 @@ Omitting both data arguments for a fitted model gives the design of the
 rows it was fit to, from the model frame it stores (see the section
 \emph{The design of a fitted model}).}
 
-\item{table, sql}{With a DuckDB connection as the data, the rows of the
-design: \code{table}, the name of a table or view (a character string or a
-\code{\link[DBI:Id]{DBI::Id()}}), or \code{sql}, a \code{SELECT} query. Give exactly one of the two,
-by name. With Parquet paths, or data in memory, they are an error. See
-the section \emph{Remote data}.}
+\item{table}{With a DuckDB connection as the data, the rows of the
+design: the name of a table or view (a character string or a
+\code{\link[DBI:Id]{DBI::Id()}}), given by name. With Parquet paths, or data in memory, it
+is an error. See the section \emph{Remote data}.}
 
 \item{output}{What to return: \code{"design"} (the default), a design matrix
 object; \code{"plan"}, the compiled specification that builds the designs of
@@ -146,22 +144,28 @@ database, and products with the design run there, so that data larger
 than memory can be used.
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{design_matrix(formula, con, table = "flights")
-design_matrix(formula, con, sql = "SELECT * FROM flights WHERE year > 2000")
 design_matrix(formula, "path/to/*.parquet")
 design_matrix(spec, con, table = "new_flights")   # fit in R, score in the database
 }\if{html}{\out{</div>}}
 
-With remote data, \code{\link[=design_matrix]{design_matrix()}} takes \code{table} or \code{sql} (the remote
-rows of a connection: a table name, or a \code{SELECT} query; exactly one of
-the two, and none with Parquet paths) and, through \code{...}, \code{engine}
+With remote data, \code{\link[=design_matrix]{design_matrix()}} takes \code{table} (the remote rows of a
+connection: the name of a table or view; not with Parquet paths) and,
+through \code{...}, \code{engine}
 (\code{"auto"}, or \code{"sql"} to refuse variables that must be evaluated in R)
 and \code{chunk_size} (rows per batch when variables are evaluated in R,
 default \code{getOption("xtx.chunk_size", 250000)}).
 
 \code{con} must be a \link[DBI:dbConnect]{DBI} connection to DuckDB (packages
-DBI and duckdb). Give either \code{table}, the name of a table or view (a
-character string or a \code{\link[DBI:Id]{DBI::Id()}}), or \code{sql}, a \code{SELECT} query. A
-character vector of Parquet paths (globs allowed) opens a private
+DBI and duckdb), and \code{table} the name of a table or view (a character
+string or a \code{\link[DBI:Id]{DBI::Id()}}). For the rows of a query, make a view of it, a
+temporary one for instance (which a read-only database allows), and
+give its name:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{DBI::dbExecute(con, "CREATE TEMP VIEW recent AS SELECT * FROM flights WHERE year > 2000")
+design_matrix(formula, con, table = "recent")
+}\if{html}{\out{</div>}}
+
+A character vector of Parquet paths (globs allowed) opens a private
 in-memory DuckDB connection that reads them with \code{read_parquet()}; it is
 closed when the design is garbage collected.
 
@@ -169,7 +173,7 @@ closed when the design is garbage collected.
 expected (\code{table}, \code{"w" * D}, \code{by = "g"}, \code{keep}) is a name: it is quoted
 as an SQL identifier, whatever characters it holds, and is never read as
 SQL (in a formula, write such a name in backticks). SQL comes only from
-\code{sql} and from \code{DBI::SQL()} expressions, and runs as given. Formulas and
+\code{DBI::SQL()} expressions, and runs as given. Formulas and
 \code{with()} expressions are R code, translated to SQL or evaluated in R, as
 \code{\link[stats:model.frame]{stats::model.frame()}} evaluates a formula. Pass these only from sources
 you trust.
