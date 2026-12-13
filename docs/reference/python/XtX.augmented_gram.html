@@ -8,7 +8,7 @@
     
     
     
-    <title>design_moments | XtX: fast operations on design matrices in R and Python</title>
+    <title>augmented_gram | XtX: fast operations on design matrices in R and Python</title>
     
     
     
@@ -27,8 +27,8 @@
     
     
     
-    <meta property="og:title" content="design_moments | XtX: fast operations on design matrices in R and Python">
-    <meta name="twitter:title" content="design_moments | XtX: fast operations on design matrices in R and Python">
+    <meta property="og:title" content="augmented_gram | XtX: fast operations on design matrices in R and Python">
+    <meta name="twitter:title" content="augmented_gram | XtX: fast operations on design matrices in R and Python">
     
     
     <meta property="og:type" content="website">
@@ -36,8 +36,8 @@
     <meta name="twitter:card" content="summary">
     
     
-    <link rel="canonical" href="https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_moments.html">
-    <meta property="og:url" content="https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_moments.html">
+    <link rel="canonical" href="https://vincentarelbundock.github.io/XtX/reference/python/XtX.augmented_gram.html">
+    <meta property="og:url" content="https://vincentarelbundock.github.io/XtX/reference/python/XtX.augmented_gram.html">
     
     
     <link rel="icon" href="../../.calepin/favicon.svg">
@@ -3012,7 +3012,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/design_moments.html" aria-label="design_moments">design_moments</a></li>
+<li class="calepin-website-sidebar-link"><a href="../r/augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
 
     
     
@@ -3073,7 +3073,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_moments.html" aria-label="design_moments" class="active" aria-current="page">design_moments</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.augmented_gram.html" aria-label="augmented_gram" class="active" aria-current="page">augmented_gram</a></li>
 
     
     
@@ -3104,7 +3104,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.design_moments">The moments of a least squares problem in one pass over the rows.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_moments</span>(
+            <h2 id="XtX.augmented_gram">The moments of a least squares problem in one pass over the rows.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">augmented_gram</span>(
   <span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Design<span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">z</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">w</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
@@ -3114,8 +3114,8 @@ d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
 <span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> d</span><span class="calepin-syntax-scope-4">"</span>)
 R <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
-m <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_moments</span>(R<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span>)
-m2 <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_moments</span>(XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">to_numpy</span>()<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">to_numpy</span>())
+m <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">augmented_gram</span>(R<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span>)
+m2 <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">augmented_gram</span>(XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">to_numpy</span>()<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">to_numpy</span>())
 <span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(m[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">tss</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> m2[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">tss</span><span class="calepin-syntax-scope-4">"</span>]) <span class="calepin-syntax-scope-24">and</span> np.<span class="calepin-syntax-scope-22">allclose</span>(m[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtx</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> m2[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtx</span><span class="calepin-syntax-scope-4">"</span>]))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div>
         </main>
                 
@@ -3124,7 +3124,7 @@ m2 <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-synta
             <nav aria-label="On this page">
                 <ul>
                     
-                    <li class="level-2"><a href="#XtX.design_moments">The moments of a least squares problem in one pass over the rows.</a></li>
+                    <li class="level-2"><a href="#XtX.augmented_gram">The moments of a least squares problem in one pass over the rows.</a></li>
                     
                     <li class="level-3"><a href="#description">Description</a></li>
                     
