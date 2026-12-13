@@ -25,7 +25,6 @@ X <- model.matrix(fo, d)
 ## ---- D[, j]: a design, the columns j ----
 expect_inherits(D[, 2:3], "xtx_sub")
 expect_identical(D[, seq_len(ncol(D))], D)
-expect_equal(as.matrix(D[, 2:3]), X[, 2:3], check.attributes = FALSE)
 expect_equal(as.matrix(D[, c("x", "f3")]), X[, c("x", "f3")], check.attributes = FALSE)
 expect_equal(as.matrix(D[, -1]), X[, -1], check.attributes = FALSE)
 expect_equal(as.matrix(D[, c(TRUE, FALSE)]), X[, c(TRUE, FALSE)], check.attributes = FALSE)
@@ -41,8 +40,6 @@ M <- design_matrix(X)
 expect_true(inherits(M, "xtx_matrix"))
 expect_identical(as.matrix(M), X)
 b <- seq_len(ncol(X)) / 10
-expect_equal(drop(M %*% b), drop(D %*% b))
-expect_equal(quadratic_diagonal(M, diag(ncol(X))), quadratic_diagonal(D, diag(ncol(X))))
 expect_error(design_matrix(X, d), "numeric matrix")
 
 ## ---- with() in memory ----

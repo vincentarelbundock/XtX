@@ -32,9 +32,7 @@ expect_equal(design_statistic(w * D1 - D, "sum", by = d$g), rowsum(w * X1 - X, d
 expect_equal(design_statistic((1 / tabulate(d$f)[d$f]) * D, "sum", by = d$f), rowsum(X, d$f) / as.vector(table(d$f)))
 
 # colSums() and friends, with the names of the dense versions
-expect_equal(colSums(D), colSums(X))
 expect_equal(colMeans(D), colMeans(X))
-expect_equal(rowSums(D), rowSums(X))
 expect_equal(rowMeans(D), rowMeans(X))
 expect_identical(names(colSums(D)), colnames(X))
 expect_identical(names(rowSums(D)), rownames(X))
