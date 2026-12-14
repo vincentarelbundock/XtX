@@ -146,9 +146,9 @@ bench_workflow_chart(bench_workflow(), c("Base R", "XtX"),
 ```
 ]
 
-`XtX` is faster in every case, and the gain grows with the size and with the number of factors: about 2 to 4 times faster at 10,000 rows, 4 to 12 times at 100,000, and 5 to 13 times at 1,000,000, the most on many factors.
+`XtX` is faster in every case, and the gain grows with the size and with the number of factors: about 2 to 5 times faster at 10,000 rows, 4 to 12 times at 100,000, and 6 to 15 times at 1,000,000, the most on many factors.
 
-`XtX` allocates 5 to 8 times less memory at 10,000 rows and 11 to 47 times less from 100,000 rows on. At 1,000,000 rows, it allocates 50 to 170 MB, against 1.2 to 2.6 GB for base R, which holds `X`, `X_new` and the matrix of scores, `(y - fitted) * X`; `rowsum()` on a design adds the scores straight into their clusters.
+`XtX` allocates 5 to 10 times less memory at 10,000 rows and 11 to 47 times less from 100,000 rows on. At 1,000,000 rows, it allocates 50 to 170 MB, against 1.2 to 2.6 GB for base R, which holds `X`, `X_new` and the matrix of scores, `(y - fitted) * X`; `rowsum()` on a design adds the scores straight into their clusters.
   ]
 
   #calepin.elements.tab("Python")[
@@ -167,7 +167,7 @@ py_workflow_chart()
 ```
 ]
 
-`XtX` is faster from 100,000 rows on: 1.3 to 3.9 times faster at 100,000 rows and 1.6 to 8.5 times at 1,000,000, the most on many factors. At 10,000 rows, it is 1.1 to 1.4 times slower on the data with factors, because building a design with factors has a fixed cost in Python of about 3 to 11 ms, whatever the size; on the numeric data, it is about 1.1 times faster.
+`XtX` is faster from 100,000 rows on: 1.4 to 4.3 times faster at 100,000 rows and 1.6 to 10 times at 1,000,000, the most on many factors. At 10,000 rows, it is about as fast on the data with few or many factors and 1.2 times slower on the mixed data, because building a design with factors has a fixed cost in Python, whatever the size; on the numeric data, it is about 1.1 times faster.
   ]
 ]
 
@@ -175,7 +175,7 @@ py_workflow_chart()
 
 This benchmark is in R only.
 
-When the dense matrix is needed, `as.matrix(design_matrix())` builds it, bit for bit the same as `model.matrix()`. This benchmark times it on the mixed data with 200,000 rows, with one and with four threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). On one thread, it is about 2 times faster than `model.matrix()` and allocates half the memory: the 45 MB of the matrix, with no copy of the data. Four threads are about 2.6 times faster than one. The memory column includes both the dense output and temporary allocations made while building it.
+When the dense matrix is needed, `as.matrix(design_matrix())` builds it, bit for bit the same as `model.matrix()`. This benchmark times it on the mixed data with 200,000 rows, with one and with four threads (set with `options(xtx.threads = )`: an integer, `0` for all available threads, or a fraction of them; the default is half). On one thread, it is about 2.5 times faster than `model.matrix()` and allocates half the memory: the 45 MB of the matrix, with no copy of the data. Four threads are about 2 times faster than one. The memory column includes both the dense output and temporary allocations made while building it.
 
 #bench("threads")
 

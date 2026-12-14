@@ -1,25 +1,25 @@
 dataset,p,n,package,ms
-Many factors,92,10000,formulaic + NumPy,21.8
-Many factors,92,10000,XtX,24.4
+Many factors,92,10000,formulaic + NumPy,22.6
+Many factors,92,10000,XtX,22.0
 Many factors,92,100000,formulaic + NumPy,130.0
-Many factors,92,100000,XtX,33.5
+Many factors,92,100000,XtX,30.0
 Many factors,92,1000000,formulaic + NumPy,1160.0
-Many factors,92,1000000,XtX,136.0
-Mixed,28,10000,formulaic + NumPy,9.57
-Mixed,28,10000,XtX,13.6
-Mixed,28,100000,formulaic + NumPy,47.3
-Mixed,28,100000,XtX,23.1
-Mixed,28,1000000,formulaic + NumPy,398.0
-Mixed,28,1000000,XtX,117.0
-Few factors,15,10000,formulaic + NumPy,7.58
-Few factors,15,10000,XtX,8.44
+Many factors,92,1000000,XtX,115.0
+Mixed,28,10000,formulaic + NumPy,9.5
+Mixed,28,10000,XtX,11.7
+Mixed,28,100000,formulaic + NumPy,40.8
+Mixed,28,100000,XtX,20.5
+Mixed,28,1000000,formulaic + NumPy,381.0
+Mixed,28,1000000,XtX,108.0
+Few factors,15,10000,formulaic + NumPy,7.55
+Few factors,15,10000,XtX,7.48
 Few factors,15,100000,formulaic + NumPy,25.5
-Few factors,15,100000,XtX,19.1
-Few factors,15,1000000,formulaic + NumPy,221.0
-Few factors,15,1000000,XtX,120.0
-Numeric only,28,10000,formulaic + NumPy,11.1
-Numeric only,28,10000,XtX,9.9
-Numeric only,28,100000,formulaic + NumPy,43.2
-Numeric only,28,100000,XtX,31.4
-Numeric only,28,1000000,formulaic + NumPy,380.0
-Numeric only,28,1000000,XtX,237.0
+Few factors,15,100000,XtX,17.7
+Few factors,15,1000000,formulaic + NumPy,222.0
+Few factors,15,1000000,XtX,114.0
+Numeric only,28,10000,formulaic + NumPy,11.0
+Numeric only,28,10000,XtX,9.76
+Numeric only,28,100000,formulaic + NumPy,43.7
+Numeric only,28,100000,XtX,30.4
+Numeric only,28,1000000,formulaic + NumPy,384.0
+Numeric only,28,1000000,XtX,234.0
