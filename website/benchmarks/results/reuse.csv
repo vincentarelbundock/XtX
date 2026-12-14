@@ -1,3 +1,3 @@
 "expression","min","median","mem_alloc"
-"base_model_matrix(batch)","414µs","449.1µs","38.5KB"
-"fast_model_matrix(batch)"," 90µs"," 98.7µs","23.8KB"
+"base_model_matrix(batch)","417µs","451.7µs","38.5KB"
+"fast_model_matrix(batch)"," 49µs"," 57.3µs","23.8KB"

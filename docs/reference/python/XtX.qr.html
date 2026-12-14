@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="def qr(D: Any, tol: float = 1e-7)">
-    <meta property="og:description" content="def qr(D: Any, tol: float = 1e-7)">
-    <meta name="twitter:description" content="def qr(D: Any, tol: float = 1e-7)">
+    <meta name="description" content="def qr(x: Any, tol: float = 1e-7)">
+    <meta property="og:description" content="def qr(x: Any, tol: float = 1e-7)">
+    <meta name="twitter:description" content="def qr(x: Any, tol: float = 1e-7)">
     
     
     
@@ -3113,15 +3113,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.options.html" aria-label="options">options</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.qr.html" aria-label="qr" class="active" aria-current="page">qr</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.threads.html" aria-label="threads">threads</a></li>
 
     
     
@@ -3140,7 +3140,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.qr">The QR factorization of a design, as R’s <code>qr()</code> of a design matrix.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">qr</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">tol</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">float</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1e-7</span>)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>D</code></td><td>A <code>Design</code>, or anything <code>design_matrix</code> accepts for <code>D</code> (a numeric matrix). Weights are a row scale: <code>qr(D * np.sqrt(w))</code>.</td></tr><tr><td><code>tol</code></td><td>The tolerance of the rank: a column is dropped when its residual norm after the columns before it is below <code>tol</code> times its norm (<code>lm()</code>‘s rule and default, 1e-7).</td></tr></table><h3 id="value">Value</h3><p><code>DesignQR</code>: With <code>rank</code>, <code>pivot</code> (0-based) and the methods <code>coef(y)</code>, <code>fitted(y)</code>, <code>resid(y)</code>, <code>qty(y)</code>, <code>qy(y)</code>, <code>Q()</code>, <code>R()</code> and <code>solve(b)</code>.</p><h3 id="notes">Notes</h3><p>The factor comes from X’X computed by the structured kernels, so a fit never forms X. <code>rank</code> and <code>pivot</code> are those of <code>lm()</code> (and of R’s <code>qr()</code> of the same design), and the coefficients are refined to the accuracy of a dense QR. A design whose squares overflow or underflow is factored with its columns scaled by powers of two.</p><p>Differences from R’s <code>qr()</code> of an <code>XtX</code> design:</p><p>* <code>pivot</code> is 0-based (R’s is 1-based), and <code>rank</code> columns are kept. * <code>coef()</code> gives NaN for an aliased column, where R gives NA. * A design made from a plain numeric matrix whose first column is all ones is centered: every other column is shifted by its (weighted) mean, an exact transform that keeps <code>X'X</code> accurate when the columns are far from zero (as R does for dense designs). A design made from a formula is centered as in R, by shifting the numeric variables whose mean is large against their spread, when that is an exact transform. * When the squares of the entries overflow or underflow, the columns are rescaled by powers of two, an exact scaling undone in the results. R falls back to the dense <code>qr()</code> of the matrix. * A design made from a float64 Fortran-ordered array (or a view of a data frame’s values) shares it, without a copy; <code>qr()</code> then copies it, so that later changes to the array do not reach the results. * Non-finite entries are an error, as in R. There is no complete <code>Q</code>: <code>Q()</code> is <code>n x rank</code>, <code>qty()</code> returns the first <code>rank</code> entries and <code>qy()</code> takes <code>rank</code> values. Signs of <code>R</code>, <code>Q</code> and <code>qty()</code> can differ from a Householder QR (the diagonal of <code>R</code> is positive).</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+            <h2 id="XtX.qr">The QR factorization of a design, as R’s <code>qr()</code> of a design matrix.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">qr</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">tol</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">float</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1e-7</span>)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A <code>Design</code>, or a numeric matrix (which <code>design_matrix</code> wraps as a dense design). Weights are a row scale: <code>qr(D * np.sqrt(w))</code>.</td></tr><tr><td><code>tol</code></td><td>The tolerance of the rank: a column is dropped when its residual norm after the columns before it is below <code>tol</code> times its norm (<code>lm()</code>‘s rule and default, 1e-7).</td></tr></table><h3 id="value">Value</h3><p><code>DesignQR</code>: With <code>rank</code>, <code>pivot</code> (0-based) and the methods <code>coef(y)</code>, <code>fitted(y)</code>, <code>resid(y)</code>, <code>qty(y)</code>, <code>qy(y)</code>, <code>Q()</code>, <code>R()</code> and <code>solve(b)</code>.</p><h3 id="notes">Notes</h3><p>The factor comes from X’X computed by the structured kernels, so a fit never forms X. <code>rank</code> and <code>pivot</code> are those of <code>lm()</code> (and of R’s <code>qr()</code> of the same design), and the coefficients are refined to the accuracy of a dense QR. A design whose squares overflow or underflow is factored with its columns scaled by powers of two.</p><p>Differences from R’s <code>qr()</code> of an <code>XtX</code> design:</p><p>* <code>pivot</code> is 0-based (R’s is 1-based), and <code>rank</code> columns are kept. * <code>coef()</code> gives NaN for an aliased column, where R gives NA. * A design made from a plain numeric matrix whose first column is all ones is centered: every other column is shifted by its (weighted) mean, an exact transform that keeps <code>X'X</code> accurate when the columns are far from zero (as R does for dense designs). A design made from a formula is centered as in R, by shifting the numeric variables whose mean is large against their spread, when that is an exact transform. * When the squares of the entries overflow or underflow, the columns are rescaled by powers of two, an exact scaling undone in the results. R falls back to the dense <code>qr()</code> of the matrix. * A design made from a float64 Fortran-ordered array (or a view of a data frame’s values) shares it, without a copy; <code>qr()</code> then copies it, so that later changes to the array do not reach the results. * Non-finite entries are an error, as in R. There is no complete <code>Q</code>: <code>Q()</code> is <code>n x rank</code>, <code>qty()</code> returns the first <code>rank</code> entries and <code>qy()</code> takes <code>rank</code> values. Signs of <code>R</code>, <code>Q</code> and <code>qty()</code> can differ from a Householder QR (the diagonal of <code>R</code> is positive).</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span>]})
 d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x2</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]
 q <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">qr</span>(XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x + x2</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d))
@@ -3424,6 +3424,13 @@ q.rank, q.pivot</code></pre></div><div class="cell-output cell-output-stdout"><p
     
         
         
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3434,13 +3441,6 @@ q.rank, q.pivot</code></pre></div><div class="cell-output cell-output-stdout"><p
         
             
             
-        
-        
-            
-        
-        
-    
-        
         
         
             
@@ -3459,11 +3459,11 @@ q.rank, q.pivot</code></pre></div><div class="cell-output cell-output-stdout"><p
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.gram_diagonal.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.options.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">gram_diagonal</span>
+            <span class="calepin-website-page-nav-title">options</span>
           </span>
         </a>
         

@@ -1,4 +1,4 @@
 "expression","min","median","mem_alloc"
-"every row"," 54.57ms"," 54.87ms","1.84MB"
-"grouped, first call","  4.64ms","  4.72ms","2.65MB"
-"grouped, groups cached","872.52µs","910.57µs","1.84MB"
+"every row"," 53.08ms"," 53.6ms","1.84MB"
+"grouped, first call","  4.48ms","  4.6ms","2.65MB"
+"grouped, groups cached","840.36µs","865.9µs","1.84MB"
