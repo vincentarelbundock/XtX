@@ -102,7 +102,11 @@ def test_key_forms(d, D):
         pl = None
     if pl is not None:
         gp = XtX.design_groups(D, pl.Series("firm", d["firm"].tolist()))
-        assert np.array_equal(gp.codes, g1.codes)
+        assert np.array_equal(gp.codes, g1.codes) and list(gp.levels.columns) == ["firm"]
+        # an unnamed polars Series (name ""), and polars Series in a list
+        assert list(XtX.design_groups(D, pl.Series(d["firm"].tolist())).levels.columns) == ["key"]
+        gl = XtX.design_groups(D, [pl.Series("firm", d["firm"].tolist()), pl.Series(d["i"].tolist())])
+        assert list(gl.levels.columns) == ["firm", "key2"] and np.array_equal(gl.codes, g3.codes)
 
 
 def test_group_ops_against_dense(d, D):

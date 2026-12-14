@@ -317,7 +317,8 @@ def test_polars_factors_as_pandas(data):
         D, E = XtX.design_matrix("y ~ x", ps), XtX.design_matrix("y ~ x", de)
         G, H = XtX.design_groups(D, ps[key]), XtX.design_groups(E, de[key])
         assert np.array_equal(G.codes, H.codes)
-        assert G.levels.iloc[:, 0].astype(str).tolist() == H.levels.iloc[:, 0].astype(str).tolist()
+        assert list(G.levels.columns) == list(H.levels.columns) == [key]
+        assert G.levels[key].astype(str).tolist() == H.levels[key].astype(str).tolist()
 
 
 # narrow numeric variables: XtX evaluates them as float64 before products

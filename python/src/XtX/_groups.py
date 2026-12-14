@@ -108,6 +108,17 @@ def _na_msg(name: str) -> str:
             "Select the rows with a key first (design_matrix() of those rows, or `D[mask]`).")
 
 
+def _key_name(k: Any, default: str) -> str:
+    """The name of a key variable: a pandas Series' name, or a polars (or
+    narwhals) Series' name when it has one (an unnamed polars Series has "")."""
+    if isinstance(k, pd.Series):
+        return default if k.name is None else str(k.name)
+    if isinstance(k, (np.ndarray, pd.Index, pd.Categorical, list, tuple)):
+        return default
+    name = getattr(k, "name", None)
+    return name if isinstance(name, str) and name else default
+
+
 def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
     """The names and values of the key variables."""
     if isinstance(key, pd.DataFrame):  # (by position: labels may repeat)
@@ -120,8 +131,7 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
             isinstance(k, (pd.Series, pd.Categorical, np.ndarray, list, tuple)) or hasattr(k, "to_numpy")
             for k in key) and not np.isscalar(key[0]):
         cols = [_values(k) for k in key]
-        names = [str(k.name) if isinstance(k, pd.Series) and k.name is not None else f"key{j + 1}"
-                 for j, k in enumerate(key)]
+        names = [_key_name(k, f"key{j + 1}") for j, k in enumerate(key)]
     else:
         if isinstance(key, str):
             raise ValueError("`key` must be values, one per row of the design: a design in Python keeps no "
@@ -129,7 +139,7 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
         if isinstance(key, (list, tuple)) and key and all(isinstance(k, str) for k in key) and len(key) != n:
             raise ValueError("`key` must be values, one per row of the design: a design in Python keeps no "
                              "named variables, so names cannot be looked up.")
-        names = [str(key.name) if isinstance(key, pd.Series) and key.name is not None else "key"]
+        names = [_key_name(key, "key")]
         cols = [_values(key)]
     if not cols:
         raise ValueError("`key` must hold at least one variable.")
