@@ -64,23 +64,28 @@ reductions <- function(d, w, wna, Y, Yna) {
 # intercept and single numeric variables in place (four chains per block):
 # they moved by at most 1e-14 relative. (The stored values need these 40000
 # rows; the threaded checks below run on fewer rows, with smaller chunks.)
-# Both BLAS and non-BLAS sums can differ across platforms (up to 1.6e-13
-# relative on Apple silicon). Bound each entry separately, keeping zeros
-# and missing values exact. Repeated runs below still match bit for bit.
-matches_reference <- function(value, hex) {
+# Both BLAS and non-BLAS sums can differ across platforms. Bound each
+# entry separately. Repeated runs below still match bit for bit.
+matches_reference <- function(value, hex, atol = 0) {
     x <- as.vector(value)
     hex[hex == "NA"] <- NA_character_
     expected <- as.numeric(hex)
-    finite <- is.finite(expected)
-    identical(is.finite(x), finite) &&
-        identical(x[!finite], expected[!finite]) &&
-        all(abs(x[finite] - expected[finite]) <= 1e-12 * abs(expected[finite]))
+    if (length(x) != length(expected)) return(FALSE)
+    exact <- !is.finite(expected) | expected == 0
+    target <- expected[!exact]
+    identical(x[exact], expected[exact]) &&
+        all(is.finite(x[!exact])) &&
+        all(abs(x[!exact] - target) <= pmax(atol, 1e-12 * abs(target)))
 }
 design_threads(1)
 r1 <- reductions(d, w, wna, Y, Yna)
 ref <- readRDS("threads_ref.rds")
 for (k in names(ref)) {
-    expect_true(matches_reference(r1[[k]], ref[[k]]), info = paste("1 thread, stored:", k))
+    # Grouped means can nearly cancel. For x:f1a07 in group 8 a one-ulp
+    # change to a single input can move the mean by more than 1e-12
+    # relative. Allow one machine epsilon absolute for nonzero means.
+    atol <- if (endsWith(k, "colMeans group")) .Machine$double.eps else 0
+    expect_true(matches_reference(r1[[k]], ref[[k]], atol), info = paste("1 thread, stored:", k))
 }
 
 # the threaded checks on 6500 rows: chunks of at least 64 rows
