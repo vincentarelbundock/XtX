@@ -23,13 +23,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#ifdef _OPENMP
+/* Rinternals.h defines match, which breaks LLVM's OpenMP pragmas. */
+#include <omp.h>
+#endif
 #include <R.h>
 #include <Rinternals.h>
 #include "xtx.h"
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 /* Use stats' own message catalogue so messages are identical to stats.
    macOS builds of R define ENABLE_NLS, but the SDK lacks <libintl.h> unless

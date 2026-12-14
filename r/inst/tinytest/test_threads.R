@@ -55,12 +55,8 @@ reductions <- function(d, w, wna, Y, Yna) {
     out
 }
 
-# one thread: the values of the single-threaded kernels before threading,
-# stored as hexadecimal strings by sprintf("%a"). Local runs only, not on
-# CI (the CI variable, which GitHub Actions sets): the dense parts use BLAS,
-# whose sums depend on the library and on the processor it selects its
-# kernels for (OpenBLAS's Nehalem kernels change 10 of the entries, as on
-# the Ubuntu runners). The file holds
+# One thread: the values of the single-threaded kernels before threading,
+# stored as hexadecimal strings by sprintf("%a"). The file holds
 # r1 (without %*%) as computed by the package before multithreaded
 # reductions (main at 369557e), with this file's code up to `r1 <- ...`:
 # lapply(r1, function(v) sprintf("%a", as.vector(v))). The structured X'Y,
@@ -68,15 +64,23 @@ reductions <- function(d, w, wna, Y, Yna) {
 # intercept and single numeric variables in place (four chains per block):
 # they moved by at most 1e-14 relative. (The stored values need these 40000
 # rows; the threaded checks below run on fewer rows, with smaller chunks.)
+# Both BLAS and non-BLAS sums can differ across platforms (up to 1.6e-13
+# relative on Apple silicon). Bound each entry separately, keeping zeros
+# and missing values exact. Repeated runs below still match bit for bit.
+matches_reference <- function(value, hex) {
+    x <- as.vector(value)
+    hex[hex == "NA"] <- NA_character_
+    expected <- as.numeric(hex)
+    finite <- is.finite(expected)
+    identical(is.finite(x), finite) &&
+        identical(x[!finite], expected[!finite]) &&
+        all(abs(x[finite] - expected[finite]) <= 1e-12 * abs(expected[finite]))
+}
 design_threads(1)
-ref_file <- "threads_ref.rds"
-if (at_home() && !nzchar(Sys.getenv("CI")) && file.exists(ref_file)) {
-    r1 <- reductions(d, w, wna, Y, Yna)
-    ref <- readRDS(ref_file)
-    for (k in names(ref)) {
-        v <- r1[[k]]
-        expect_true(identical(sprintf("%a", as.vector(v)), ref[[k]]), info = paste("1 thread, stored:", k))
-    }
+r1 <- reductions(d, w, wna, Y, Yna)
+ref <- readRDS("threads_ref.rds")
+for (k in names(ref)) {
+    expect_true(matches_reference(r1[[k]], ref[[k]]), info = paste("1 thread, stored:", k))
 }
 
 # the threaded checks on 6500 rows: chunks of at least 64 rows

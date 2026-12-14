@@ -53,6 +53,8 @@ OMP_NUM_THREADS=4 Rscript --vanilla tools/check-interrupts.R 4
 
 The script times matrix construction, cross-products, grouped sums and pivoted QR, then repeats each with an elapsed time limit. One cross-product starts with 64 sparse rows before switching to dense rows. R enforces the limit at interrupt checks. Each operation should stop early and leave the session able to compute a small cross-product. Timing varies across machines, so this check runs outside CI.
 
+If a baseline takes less than 0.2 seconds, the script marks that probe inconclusive and continues. Retry those probes with larger inputs or fewer threads. The summary lists how many probes passed, were inconclusive or failed. A failure to stop early gives a nonzero exit status after the summary.
+
 To check Ctrl+C (Esc in RStudio), run each `invisible()` call separately in an interactive R session and interrupt it while it runs. The zero column in the QR example forces the pivoted Cholesky path.
 
 ```r

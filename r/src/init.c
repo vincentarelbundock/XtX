@@ -1,10 +1,11 @@
+#ifdef _OPENMP
+/* Rinternals.h defines match, which breaks LLVM's OpenMP pragmas. */
+#include <omp.h>
+#endif
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
 #include "xtx.h"
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 SEXP xtx_omp_max_threads(void)
 {

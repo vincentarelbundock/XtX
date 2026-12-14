@@ -11,6 +11,7 @@ if (actual != threads) stop("Requested ", threads, " XtX threads, but only ", ac
 cat("XtX threads:", actual, "\n")
 set.seed(22)
 
+results <- character()
 probe <- function(label, expr) {
     expr <- substitute(expr)
     env <- parent.frame()
@@ -20,7 +21,9 @@ probe <- function(label, expr) {
     invisible(eval(expr, env))
     baseline <- elapsed() - start
     if (baseline < 0.2) {
-        stop(label, " finished too quickly to measure reliably. Increase the input size or use fewer threads.")
+        cat(sprintf("%-16s inconclusive (%.3fs, too fast to time reliably)\n", label, baseline))
+        results[label] <<- "inconclusive"
+        return(invisible(NULL))
     }
 
     gc()
@@ -35,10 +38,12 @@ probe <- function(label, expr) {
         TRUE
     }, finally = setTimeLimit())
     duration <- elapsed() - start
-    cat(sprintf("%-16s normal %.3fs, limit %.3fs, returned after %.3fs\n", label, baseline, limit, duration))
-    if (!timeout || duration >= baseline * 0.85) stop(label, " did not stop early")
+    status <- if (timeout && duration < baseline * 0.85) "passed" else "failed"
+    cat(sprintf("%-16s %s (normal %.3fs, limit %.3fs, returned after %.3fs)\n",
+        label, status, baseline, limit, duration))
     X <- design_matrix(~ wt * factor(cyl), mtcars)
     stopifnot(isTRUE(all.equal(crossprod(X), crossprod(as.matrix(X)))))
+    results[label] <<- status
 }
 
 D <- design_matrix(~ x * f, data.frame(x = runif(1e6), f = gl(160, 6250)))
@@ -166,3 +171,13 @@ rm(X, g)
 # The zero column forces the pivoted Cholesky path.
 Z <- design_matrix(~ 0 + f + x, data.frame(f = gl(2200, 5), x = rep(0, 11000)))
 probe("pivoted QR", qr(Z))
+
+cat(sprintf("\n%d probes: %d passed, %d inconclusive, %d failed\n",
+    length(results), sum(results == "passed"), sum(results == "inconclusive"), sum(results == "failed")))
+if (any(results == "inconclusive")) {
+    cat("Too fast to time:", paste(names(results)[results == "inconclusive"], collapse = ", "), "\n")
+    cat("Retry these probes with larger inputs or fewer threads.\n")
+}
+if (any(results == "failed")) {
+    stop("Did not stop early: ", paste(names(results)[results == "failed"], collapse = ", "))
+}
