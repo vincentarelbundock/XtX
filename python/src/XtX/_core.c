@@ -43,6 +43,9 @@
    Host hooks
    ------------------------------------------------------------------------ */
 
+/* The core runs without the GIL. */
+void (*const xtx_check_interrupt)(void) = NULL;
+
 typedef struct arena_block {
     struct arena_block *prev;
     /* (max_align_t padding: the data that follows is aligned for doubles) */

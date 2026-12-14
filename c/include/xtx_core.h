@@ -6,7 +6,7 @@
  *  and contrast matrices of its factors and the columns of its numeric
  *  variables -- and calls the xtx_core_* functions on it.  The host also
  *  provides the few services the kernels need (the "host hooks" below):
- *  scratch memory, errors, and five BLAS routines.
+ *  scratch memory, errors, interrupt handling and five BLAS routines.
  *
  *  This directory is the canonical copy.  r/src/core and python/src/XtX/core
  *  are copies made by `make sync` at the root of the repository: edit
@@ -39,6 +39,9 @@ typedef ptrdiff_t xtx_len;
    The BLAS routines take their scalars by value; the host forwards them
    to the Fortran BLAS it links (R's, or SciPy's in Python).
    ------------------------------------------------------------------------ */
+/* Optional host hook. Only the calling thread, outside parallel regions,
+   may call this function. The host can unwind the entire computation. */
+extern void (*const xtx_check_interrupt)(void);
 void *xtx_alloc(size_t n, size_t size);
 void *xtx_mark(void);
 void xtx_release(void *mark);
@@ -186,6 +189,38 @@ static inline void xtx_zero(double *x, xtx_len len)
    ------------------------------------------------------------------------ */
 #define SMAXC 32
 #define BLOCK 2048
+
+/* Only the calling thread may clear a large output this way.
+   Inside workers use xtx_zero(), which never calls the host. */
+#define XTX_OUTPUT_CHUNK 1048576
+static inline void xtx_clear_output(double *o, xtx_len len)
+{
+    while (xtx_check_interrupt && len > XTX_OUTPUT_CHUNK) {
+        xtx_zero(o, XTX_OUTPUT_CHUNK);
+        xtx_check_interrupt();
+        o += XTX_OUTPUT_CHUNK;
+        len -= XTX_OUTPUT_CHUNK;
+    }
+    xtx_zero(o, len);
+}
+
+/* Serial contraction can dominate row accumulation for dense contrasts.
+   Charge scans and nonzero products outside the innermost arithmetic. */
+static inline void xtx_contraction_work(double *work, double cost)
+{
+    *work += cost;
+    if (*work >= 8388608.0 && xtx_check_interrupt) {
+        xtx_check_interrupt();
+        *work = 0;
+    }
+}
+
+/* A reduction keeps the same contiguous chunk and accumulator for each
+   worker t. Partition into blocks of partition rows and visit a worker's
+   chunk in multiples of unit rows (unit divides partition). first and last
+   refer to that worker's chunk. work is the estimated work per row. */
+typedef void (*xtx_batch_fn)(void *ctx, int t, xtx_len start, xtx_len end, int first, int last);
+void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, xtx_batch_fn run, void *ctx);
 
 /* The per-component arrays of a term have ncap entries (its number of
    components, at most SMAXC - 1), in storage the host provides

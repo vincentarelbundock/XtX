@@ -58,12 +58,39 @@ static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w
     }
 }
 
+typedef struct {
+    const int *codes;
+    const double *w;
+    double **acc;
+    xtx_len n;
+    int G, k, column_threads;
+} group_job;
+
+static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
+{
+    const group_job *job = ctx;
+    (void) last;
+    if (job->column_threads > 1) {
+        int j;
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(job->column_threads) schedule(dynamic, 1)
+#endif
+        for (j = 0; j < job->k; j++)
+            gsum_rows(job->codes, job->n, job->G, 1, job->w + (xtx_len) j * job->n,
+                      start, end, job->acc[0] + (xtx_len) j * job->G);
+    } else {
+        if (first && t > 0) xtx_zero(job->acc[t], (xtx_len) job->G * job->k);
+        gsum_rows(job->codes, job->n, job->G, job->k, job->w, start, end, job->acc[t]);
+    }
+}
+
 void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int nt, double *o)
 {
     xtx_codes_check(codes, n, G);
     xtx_len len = (xtx_len) G * k;
     memset(o, 0, sizeof(double) * (size_t) len);
     int T = xtx_reduce_threads(nt, n, (double) n * k, (double) len);
+    if (!n || !k) return;
     /* Columns on threads (Tc of them, ceil(k / Tc) passes over the rows,
        no extra work, the sums of one thread) or chunks of rows (T, k / T
        passes, then T - 1 copies of the G x k sums to add up, each costing
@@ -71,27 +98,12 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
     int Tc = n >= XTX_RED_MIN_ROWS ? xtx_worker_count(nt, k) : 1;
     double cost_col = (double) ((k + Tc - 1) / Tc),
 	cost_row = (double) k / T + (double) (T - 1) * (double) len / (double) n;
-    if (Tc > 1 && cost_col <= cost_row) {
-	int j;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(Tc) schedule(dynamic, 1)
-#endif
-	for (j = 0; j < k; j++)
-	    gsum_rows(codes, n, G, 1, w + (xtx_len) j * n, 0, n, o + (xtx_len) j * G);
-    } else if (T == 1) {
-	gsum_rows(codes, n, G, k, w, 0, n, o);
-    } else {
-	double **acc = xtx_chunk_acc(o, T, len);
-	int t;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
-#endif
-	for (t = 0; t < T; t++) {
-	    if (t > 0) xtx_zero(acc[t], len);
-	    gsum_rows(codes, n, G, k, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1), acc[t]);
-	}
-	xtx_combine(acc, T, len);
-    }
+    if (Tc > 1 && cost_col <= cost_row) T = 1;
+    else Tc = 1;
+    double **acc = T > 1 ? xtx_chunk_acc(o, T, len) : &o;
+    group_job job = { codes, w, acc, n, G, k, Tc };
+    xtx_reduce_batches(n, T, 1, 1, Tc > 1 ? cost_col : k, group_batch, &job);
+    xtx_combine(acc, T, len);
 }
 
 /* ------------------------------------------------------------------------

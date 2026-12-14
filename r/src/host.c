@@ -18,6 +18,8 @@
 # define FCONE
 #endif
 
+void (*const xtx_check_interrupt)(void) = R_CheckUserInterrupt;
+
 void *xtx_alloc(size_t n, size_t size)
 {
     return (void *) R_alloc(n, size);

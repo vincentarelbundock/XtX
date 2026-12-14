@@ -42,6 +42,29 @@ The R and Python suites share golden fixtures, `r/inst/golden`: data and expecte
 
 Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact SQL statements and products of 15 designs on a small DuckDB table, checked by `r/inst/tinytest/test_remote_golden.R`. A change to the SQL the engine sends shows up there; regenerate with `Rscript inst/remote-golden/make.R` from `r/` when the change is intended, and review the diff of `statements.txt`.
 
+### Checking R interrupts manually
+
+Run the following against an installed package on an otherwise idle machine with several GB of free memory. The largest dense result takes about 2.6 GB. Repeat the one-thread check with an `XTX_OPENMP=no` build.
+
+```bash
+OMP_NUM_THREADS=1 Rscript --vanilla tools/check-interrupts.R 1
+OMP_NUM_THREADS=4 Rscript --vanilla tools/check-interrupts.R 4
+```
+
+The script times matrix construction, cross-products, grouped sums and pivoted QR, then repeats each with an elapsed time limit. One cross-product starts with 64 sparse rows before switching to dense rows. R enforces the limit at interrupt checks. Each operation should stop early and leave the session able to compute a small cross-product. Timing varies across machines, so this check runs outside CI.
+
+To check Ctrl+C (Esc in RStudio), run each `invisible()` call separately in an interactive R session and interrupt it while it runs. The zero column in the QR example forces the pivoted Cholesky path.
+
+```r
+library(XtX)
+D <- design_matrix(~ x * f, data.frame(x = runif(500000), f = gl(160, 3125)))
+Z <- design_matrix(~ 0 + f + x, data.frame(f = gl(2200, 5), x = rep(0, 11000)))
+invisible(as.matrix(D))
+invisible(qr(Z))
+```
+
+After each interrupt, check that the session can still compute a small result with `stopifnot(qr(design_matrix(~ wt, mtcars))$rank == 2L)`.
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows`) runs on every push and pull request:

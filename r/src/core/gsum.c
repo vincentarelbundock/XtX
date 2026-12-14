@@ -133,14 +133,26 @@ static void gsum_cols(const int *ck, const double *w, const double *const *x, in
     }
 }
 
-/* dacc: per effect k, nbc accumulators of G[k] doubles (zeroed here), in
+typedef struct {
+    const gsum_ctx *C;
+    double ***acc, ***pacc, ***dacc, **wb;
+    int ***F;
+    double ***N;
+} gsum_job;
+
+/* dacc: per effect k, nbc accumulators of G[k] doubles (zeroed before the row pass), in
    blocks of GSUM_COLS columns (see gsum_cols()), then ncount more for the
    sums of the weights.  With no term left to the row loop and no Y
    (ncount), those sums are made by column too: the row loop would visit
    a line of the Q x G matrix per row for them alone. */
-static void struct_gsum_rows(const gsum_ctx *C, xtx_len i0_, xtx_len i1, double **acc, double **pacc,
-			     int **F, double **N, double *wb, double **dacc)
+static void struct_gsum_rows(void *ctx, int worker, xtx_len i0_, xtx_len i1, int first, int last)
 {
+    const gsum_job *job = ctx;
+    const gsum_ctx *C = job->C;
+    double **acc = job->acc[worker], **pacc = job->pacc[worker], **dacc = job->dacc[worker];
+    int **F = job->F[worker];
+    double **N = job->N[worker], *wb = job->wb[worker];
+    (void) first; (void) last;
     const sctx *S = C->S;
     xtx_len n = S->n;
     int Q = C->Q, K = C->K, offY = C->offY, nbc = C->nbc, nd = nbc + C->ncount;
@@ -148,7 +160,6 @@ static void struct_gsum_rows(const gsum_ctx *C, xtx_len i0_, xtx_len i1, double 
        that its accumulator stays in cache (codes are 1..G[k]) */
     for (int k = 0; k < C->nk && nd > 0; k++) {
 	if (C->G[k] == 0) continue; /* (no group: no accumulator, and memset of a NULL pointer is undefined) */
-	memset(dacc[k], 0, sizeof(double) * (size_t) nd * C->G[k]);
 	if (C->ncount) {
 	    const int *ck = C->codes[k];
 	    double *d = dacc[k] + (size_t) C->G[k] * nbc - 1;
@@ -215,25 +226,47 @@ static void struct_gsum_rows(const gsum_ctx *C, xtx_len i0_, xtx_len i1, double 
 	    for (int r = 0; r < nb; r++) a[(size_t) (ca[r] - 1) * Gb + (cb[r] - 1)] += wb[r];
 	}
     }
-    /* the column sums to their rows of the matrices (zero until now) */
-    for (int k = 0; k < C->nk && nd > 0; k++) {
-	int Gk = C->G[k];
-	if (C->ncount) {
-	    const double *d = dacc[k] + (size_t) Gk * nbc;
-	    for (int g = 0; g < Gk; g++) acc[k][(size_t) Q * g] = d[g];
-	}
-	for (int t = 0, j = 0; t < S->nt; t++) {
-	    if (!C->bycol[t]) continue;
-	    /* column j: in the block that starts at column j0, of m columns */
-	    int j0 = j - j % GSUM_COLS, m = nbc - j0 < GSUM_COLS ? nbc - j0 : GSUM_COLS;
-	    const double *d = dacc[k] + (size_t) Gk * j0 + (j - j0);
-	    double *a = acc[k] + C->toff[t];
-	    for (int g = 0; g < Gk; g++) a[(size_t) Q * g] = d[(size_t) m * g];
-	    j++;
-	}
-    }
 }
 
+/* The strided scatter can dominate the row pass when most groups
+   contain few rows. Keep worker-local sums and join between ranges. */
+static void scatter_columns(const gsum_job *job, int T)
+{
+    const gsum_ctx *C = job->C;
+    const sctx *S = C->S;
+    int Q = C->Q, nbc = C->nbc, nd = nbc + C->ncount;
+    if (!nd) return;
+    int step = XTX_OUTPUT_CHUNK / nd;
+    if (step < 1) step = 1;
+    for (int k = 0; k < C->nk; k++) {
+        int Gk = C->G[k];
+        for (int start = 0; start < Gk;) {
+            int end = !xtx_check_interrupt || Gk - start < step ? Gk : start + step;
+            int worker;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
+#endif
+            for (worker = 0; worker < T; worker++) {
+                double **acc = job->acc[worker], **dacc = job->dacc[worker];
+                if (C->ncount) {
+                    const double *d = dacc[k] + (size_t) Gk * nbc;
+                    for (int g = start; g < end; g++) acc[k][(size_t) Q * g] = d[g];
+                }
+                for (int t = 0, j = 0; t < S->nt; t++) {
+                    if (!C->bycol[t]) continue;
+                    /* column j: in the block that starts at column j0, of m columns */
+                    int j0 = j - j % GSUM_COLS, m = nbc - j0 < GSUM_COLS ? nbc - j0 : GSUM_COLS;
+                    const double *d = dacc[k] + (size_t) Gk * j0 + (j - j0);
+                    double *a = acc[k] + C->toff[t];
+                    for (int g = start; g < end; g++) a[(size_t) Q * g] = d[(size_t) m * g];
+                    j++;
+                }
+            }
+            if (end < Gk) xtx_check_interrupt();
+            start = end;
+        }
+    }
+}
 
 /* Rows of the matrices: 1 (the weights), then each term's moments (the
    intercept is covered by row 0). */
@@ -302,8 +335,8 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     for (int k = 0; k < nk; k++) off[k + 1] = off[k] + (xtx_len) Q * G[k];
     for (int q = 0; q < np; q++) off[nk + q + 1] = off[nk + q] + (xtx_len) G[pa[q]] * G[pb[q]];
     xtx_len len = off[nk + np];
-    work = (double) n * (nk * (work + K) + np);
-    int T = xtx_reduce_threads(nthreads, n, work, (double) len);
+    work = nk * (work + K) + np;
+    int T = xtx_reduce_threads(nthreads, n, n * work, (double) len);
     /* one thread and no crosstabs: the sums go to the matrices; otherwise
        each chunk sums into a contiguous buffer (chunk 0's: buf0), and the
        buffers are added in chunk order */
@@ -311,7 +344,7 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     double *buf0 = NULL;
     if (!direct) {
 	buf0 = (double *) xtx_alloc((size_t) (len > 0 ? len : 1), sizeof(double));
-	memset(buf0, 0, sizeof(double) * (size_t) len);
+	xtx_clear_output(buf0, len);
     }
     double ***acc = (double ***) xtx_alloc(T, sizeof(double **));
     double ***pacc = (double ***) xtx_alloc(T, sizeof(double **));
@@ -346,20 +379,15 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
     }
     gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nsimple, nk, Q, K, offY, np, ncount, codes, w, Y,
                    pa, pb, G, direct_cols ? columns : NULL };
-    if (T == 1) {
-	struct_gsum_rows(&C, 0, n, acc[0], pacc[0], F[0], N[0], wb[0], dacc[0]);
-    } else {
-	int t;
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(T) schedule(static)
-#endif
-	for (t = 0; t < T; t++) {
-	    if (t > 0) xtx_zero(bufs[t], len);
-	    struct_gsum_rows(&C, xtx_chunk_start(n, T, t, BLOCK), xtx_chunk_start(n, T, t + 1, BLOCK),
-			     acc[t], pacc[t], F[t], N[t], wb[t], dacc[t]);
-	}
-	xtx_combine(bufs, T, len);
+    gsum_job job = { &C, acc, pacc, dacc, wb, F, N };
+    for (int t = 0; t < T; t++) {
+        if (t) xtx_clear_output(bufs[t], len);
+        for (int k = 0; k < nk; k++)
+            xtx_clear_output(dacc[t][k], (xtx_len) (nbc + ncount) * G[k]);
     }
+    xtx_reduce_batches(n, T, BLOCK, 1, work, struct_gsum_rows, &job);
+    scatter_columns(&job, T);
+    if (T > 1) xtx_combine(bufs, T, len);
     if (!direct) {
 	for (int k = 0; k < nk; k++) memcpy(mats[k], buf0 + off[k], sizeof(double) * (size_t) Q * G[k]);
 	for (int q = 0; q < np; q++)

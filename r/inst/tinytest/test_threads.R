@@ -125,5 +125,137 @@ if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
 }
 XtX:::xtx_min_chunk_rows(old_chunk)
 
+# Seven blocks, the last partial. Keep the same worker count while
+# lowering the interrupt budget to force a break after every block.
+batch_results <- function(chunk, threads) {
+    saved <- XtX:::xtx_min_chunk_rows(chunk)
+    op <- options(xtx.threads = threads, xtx.structured = TRUE)
+    on.exit({
+        XtX:::xtx_min_chunk_rows(saved)
+        options(op)
+    })
+    data <- d[1:13001, ]
+    X <- design_matrix(~ x * f2 + z, data)
+    Z <- design_matrix(~ x + z, data)
+    data$m <- I(cbind(data$x, data$z) %*% matrix(seq_len(16), 2))
+    A <- design_matrix(~ m, data)
+    B <- design_matrix(~ m + y, data)
+    groups <- design_groups(X, data["g"])
+    results <- list(
+        crossprod(X, weights = data$y),
+        crossprod(X, data$y),
+        crossprod(A, B),
+        design_statistic(X, "sum", by = groups),
+        design_statistic(Z, "sum", by = data$g)
+    )
+    options(xtx.structured = FALSE)
+    # Only the second worker encounters dense rows. It must resume its
+    # own chunk after the first worker has finished.
+    scale <- rep(1, nrow(data))
+    scale[7001:nrow(data)] <- Inf
+    sparse <- design_matrix(~ 0 + f1, data)
+    y <- cbind(scale, seq_len(nrow(data)))
+    xy <- crossprod(sparse, y)
+    expect_identical(as.numeric(xy[, 2]), as.numeric(rowsum(y[, 2, drop = FALSE], data$f1)))
+    c(results, list(
+        crossprod(X),
+        crossprod(X, data$y),
+        crossprod(X[, c(3L, 1L, 3L)]),
+        crossprod(scale * sparse),
+        xy,
+        design_statistic(X, "sum", by = groups)
+    ))
+}
+for (nt in unique(c(1L, min(2L, .Call(XtX:::C_xtx_omp_max_threads))))) {
+    expect_true(strict_identical(batch_results(1024, nt), batch_results(2, nt)), info = paste(nt, "threads, batches"))
+}
+
+# The 65th column and last row each start a partial tile. Use small
+# integers so dense reference products are exact on every BLAS.
+local({
+    saved <- XtX:::xtx_min_chunk_rows(128)
+    op <- options(xtx.structured = TRUE)
+    on.exit({
+        XtX:::xtx_min_chunk_rows(saved)
+        options(op)
+    })
+    n <- 4097L
+    a <- matrix(sample(-3:3, n * 65L, TRUE) * 1.0, n)
+    b <- matrix(sample(-3:3, n * 69L, TRUE) * 1.0, n)
+    w <- rep_len(c(-1, 2, 3), n)
+    x <- design_matrix(~ 0 + a)
+    z <- design_matrix(~ 0 + b)
+    # Mixed products share the packed dense block while the factor
+    # accumulators visit several row ranges within it.
+    f <- factor(seq_len(n) %% 2L)
+    mixed <- design_matrix(~ a + f:b)
+    dense <- as.matrix(mixed)
+    # In-place terms split the response columns across ranges. The
+    # one-row tail still has to include every response exactly once.
+    additive <- design_matrix(~ . - 1, as.data.frame(a))
+    response <- cbind(a, b)
+    for (nt in unique(c(1L, min(2L, .Call(XtX:::C_xtx_omp_max_threads))))) {
+        options(xtx.threads = nt)
+        expect_identical(unname(crossprod(x, z)), crossprod(a, b))
+        expect_identical(unname(crossprod(x)), crossprod(a))
+        expect_identical(unname(crossprod(x, weights = w)), crossprod(a, w * a))
+        expect_identical(unname(crossprod(x, b)), crossprod(a, b))
+        expect_identical(unname(crossprod(mixed, weights = w)), unname(crossprod(dense, w * dense)))
+        expect_identical(unname(crossprod(mixed, dense)), unname(crossprod(dense, dense)))
+        expect_identical(unname(crossprod(additive, response)), crossprod(a, response))
+    }
+})
+
+# A single row has more products than the budget, so workers must
+# resume within it. Use exact sums to detect skipped or repeated entries.
+local({
+    saved <- XtX:::xtx_min_chunk_rows(2)
+    op <- options(xtx.structured = FALSE)
+    on.exit({
+        XtX:::xtx_min_chunk_rows(saved)
+        options(op)
+    })
+    a <- matrix(rep_len(as.double(-3:3), 101L * 75L), 101L)
+    b <- a[, 1:63]
+    x <- design_matrix(~ 0 + a)
+    y <- design_matrix(~ 0 + b)
+    j <- c(60:1, 1L)
+    for (nt in unique(c(1L, min(2L, .Call(XtX:::C_xtx_omp_max_threads))))) {
+        options(xtx.threads = nt)
+        expect_identical(unname(crossprod(x)), crossprod(a))
+        expect_identical(unname(crossprod(x, y)), crossprod(a, b))
+        expect_identical(unname(crossprod(x, b)), crossprod(a, b))
+        expect_identical(unname(crossprod(x[, j])), crossprod(a[, j]))
+    }
+})
+
+# Direct grouped sums with two workers split one column by rows and two
+# columns by column. Both paths end with a partial batch at chunk = 2.
+direct_sums <- function(chunk, k) {
+    saved <- XtX:::xtx_min_chunk_rows(chunk)
+    on.exit(XtX:::xtx_min_chunk_rows(saved))
+    i <- seq_len(13001L)
+    .Call(XtX:::C_xtx_fe_gsum, d$g[i], 40L, Y[i, seq_len(k), drop = FALSE], 2L)
+}
+for (k in 1:2) {
+    ref <- direct_sums(128, k)
+    expect_true(strict_identical(direct_sums(2, k), ref))
+    i <- seq_len(13001L)
+    expect_equal(ref, unname(rowsum(Y[i, seq_len(k), drop = FALSE], d$g[i])), tolerance = 1e-12)
+}
+
+# With fewer rows than one block, only the last worker owns any rows.
+# The other workers must contribute zeros to every sum.
+if (.Call(XtX:::C_xtx_omp_max_threads) >= 3L) {
+    XtX:::xtx_min_chunk_rows(2)
+    short <- d[1:400, ]
+    X <- design_matrix(~ x * f2, short)
+    design_threads(1)
+    ref <- list(crossprod(X), colSums(X), design_statistic(X, "sum", by = short$g))
+    design_threads(3)
+    expect_true(strict_identical(list(crossprod(X), colSums(X), design_statistic(X, "sum", by = short$g)), ref))
+    XtX:::xtx_min_chunk_rows(old_chunk)
+}
+
 design_threads(old_threads)
 options(old_opts)

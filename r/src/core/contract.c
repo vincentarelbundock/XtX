@@ -47,18 +47,21 @@ void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *ou
     }
     /* A is now [ns, K, k_1, ..., k_nf]: the row of column (u, kk) of the term is u + ns kk */
     const int *cols = term_columns(T);
-    for (int k = 0; k < K; k++)
+    double work = 0;
+    for (int k = 0; k < K; k++) {
+        xtx_contraction_work(&work, (double) T->ns * T->kc);
 	for (int kk = 0; kk < T->kc; kk++)
 	    for (int u = 0; u < T->ns; u++)
 		out[cols[u + (xtx_len) T->ns * kk] + (xtx_len) p * k] =
 		    A[u + (xtx_len) T->ns * (k + (xtx_len) K * kk)];
+    }
     xtx_release(mark);
 }
 
 void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *out)
 {
     if (!Y) K = 1;
-    if (S->p > 0 && K > 0) memset(out, 0, sizeof(double) * (size_t) S->p * K);
+    xtx_clear_output(out, (xtx_len) S->p * K);
     void *mark = xtx_mark();
     double **mom = (double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
     for (int t = 0; t < S->nt; t++)
@@ -537,6 +540,7 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
     /* groups in blocks whose cells fit in a level 2 cache of 256 KB, so
        that each block of M is read from memory once while the p columns
        are written */
+    double work = 0;
     int B = 32768 / (ldm > 0 ? ldm : 1);
     if (B < 1) B = 1;
     for (int g0 = 0; g0 < G; g0 += B) {
@@ -546,6 +550,7 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
 	    const sterm *T = &S->t[t];
 	    if (T->nf + T->nn == 0) {
 		/* the intercept: the sums of the weights */
+		xtx_contraction_work(&work, nb);
 		double *oj = o + (xtx_len) G * T->off + g0;
 		for (int g = 0; g < nb; g++) oj[g] = Mb[(xtx_len) g * ldm];
 		continue;
@@ -557,6 +562,7 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
 	    if (T->nf == 0) {
 		for (int kk = 0; kk < kc; kk++)
 		    for (int u = 0; u < ns; u++) {
+			xtx_contraction_work(&work, nb);
 			double *oj = o + (xtx_len) G * tcols[u + (xtx_len) ns * kk] + g0;
 			const double *mq = Mt + u;
 			for (int g = 0; g < nb; g++) oj[g] = mq[(xtx_len) g * ldm];
@@ -568,6 +574,7 @@ void xtx_core_gsum_apply(const sctx *S, const double *plan, xtx_len nplan, const
 		for (int u = 0; u < ns; u++) {
 		    double *oj = o + (xtx_len) G * tcols[u + (xtx_len) ns * kk] + g0;
 		    const double *Mu = Mt + (xtx_len) L * u;
+		    xtx_contraction_work(&work, (double) nb * (1.0 + k1 - k0));
 		    if (k1 == k0) {
 			/* (all entries dropped: a column of zeros) */
 			for (int g = 0; g < nb; g++) oj[g] = 0.0;

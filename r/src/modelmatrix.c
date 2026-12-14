@@ -640,11 +640,11 @@ static void addvar(double *x, R_xlen_t ldx, int nr, int ncx,
     }
 }
 
-/* One column of the dense matrix into dst (n values), with the operations
+/* One row range of a dense column into dst, with the operations
    of the dense fill in the same order (including their handling of missing
    codes). Within a term the first variable's column varies fastest; start
    holds the first column of each term. converted is scratch for integer
-   numeric variables (n doubles, allocated on first use). */
+   numeric variables (allocated for the first, largest range). */
 typedef struct {
     SEXP setup, vars;
     int n, nv, nt;
@@ -671,13 +671,13 @@ static void colfill_init(colfill *F, SEXP setup, SEXP vars)
     F->converted = NULL;
 }
 
-static void colfill_column(colfill *F, int col, double *dst)
+static void colfill_column(colfill *F, int col, int r0, int rows, double *dst)
 {
     int n = F->n, nv = F->nv;
     if (col < 0 || col >= F->start[F->nt]) error("column index out of bounds");
     int t = F->assign[col] - 1;
     if (t < 0) {
-        for (int r = 0; r < n; r++) dst[r] = 1.0;
+        for (int r = 0; r < rows; r++) dst[r] = 1.0;
         return;
     }
     int rem = col - F->start[t], first = 1;
@@ -688,36 +688,41 @@ static void colfill_column(colfill *F, int col, double *dst)
         if (F->nlevs[i]) {
             SEXP cm = VECTOR_ELT(VECTOR_ELT(F->setup, f == 1 ? XTX_SETUP_CONTR1 : XTX_SETUP_CONTR2), i);
             int nr = xtx_cm_nrow(cm), nc = xtx_cm_ncol(cm), adj = isLogical(v);
-            const int *codes = adj ? LOGICAL(v) : INTEGER(v);
+            const int *codes = (adj ? LOGICAL(v) : INTEGER(v)) + r0;
             if (xtx_is_cmap(cm)) {
-                if (first) firstfactor_map(dst, n, n, 0, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
-                else addfactor_map(dst, n, n, 1, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
+                if (first) firstfactor_map(dst, n, rows, 0, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
+                else addfactor_map(dst, n, rows, 1, INTEGER_RO(cm), nr, rem % nc, 1, codes, adj);
             } else {
                 const double *c = REAL_RO(cm) + (R_xlen_t) (rem % nc) * nr;
-                if (first) firstfactor(dst, n, n, 0, c, nr, 1, codes, adj);
-                else addfactor(dst, n, n, 1, c, nr, 1, codes, adj);
+                if (first) firstfactor(dst, n, rows, 0, c, nr, 1, codes, adj);
+                else addfactor(dst, n, rows, 1, c, nr, 1, codes, adj);
             }
             rem /= nc;
         } else {
             int nc = F->width[i];
-            R_xlen_t offset = (R_xlen_t) (rem % nc) * n;
+            R_xlen_t offset = (R_xlen_t) (rem % nc) * n + r0;
             const double *c;
             if (TYPEOF(v) == INTSXP) {
-                if (!F->converted) F->converted = (double *) R_alloc(n, sizeof(double));
+                if (!F->converted) F->converted = (double *) R_alloc(rows, sizeof(double));
                 const int *iv = INTEGER(v) + offset;
-                for (int r = 0; r < n; r++)
+                for (int r = 0; r < rows; r++)
                     F->converted[r] = iv[r] == NA_INTEGER ? NA_REAL : (double) iv[r];
                 c = F->converted;
             } else {
                 c = REAL(v) + offset;
             }
-            if (first) firstvar(dst, n, n, 0, c, n, 1);
-            else addvar(dst, n, n, 1, c, n, 1);
+            if (first) firstvar(dst, n, rows, 0, c, n, 1);
+            else addvar(dst, n, rows, 1, c, n, 1);
             rem /= nc;
         }
         first = 0;
     }
 }
+
+/* Check for interrupts after about 4M output cells per worker. Tests
+   lower the chunk size to exercise batch boundaries on small matrices. */
+#define FILL_CHUNK (XTX_RED_MIN_ROWS > 1 ? XTX_RED_MIN_ROWS / 2 : 1)
+#define FILL_CELLS ((FILL_CHUNK < 4096 ? FILL_CHUNK : 4096) * 1024)
 
 /* Fill only the requested columns. */
 SEXP xtx_fill_columns(SEXP setup, SEXP vars, SEXP cols)
@@ -726,8 +731,19 @@ SEXP xtx_fill_columns(SEXP setup, SEXP vars, SEXP cols)
     colfill_init(&F, setup, vars);
     int k = LENGTH(cols);
     SEXP out = PROTECT(allocMatrix(REALSXP, F.n, k));
-    for (int j = 0; j < k; j++)
-        colfill_column(&F, INTEGER(cols)[j] - 1, REAL(out) + (R_xlen_t) j * F.n);
+    int cells = (int) FILL_CELLS;
+    int batch = (int) xtx_block_count(cells, F.n > 0 ? F.n : 1);
+    for (int j = 0; j < k; j++) {
+        int col = INTEGER(cols)[j] - 1;
+        double *dst = REAL(out) + (R_xlen_t) j * F.n;
+        int r0 = 0;
+        do {
+            int rows = F.n - r0 < cells ? F.n - r0 : cells;
+            colfill_column(&F, col, r0, rows, dst + r0);
+            r0 += rows;
+            if (r0 < F.n || (j + 1) % batch == 0) R_CheckUserInterrupt();
+        } while (r0 < F.n);
+    }
     UNPROTECT(1);
     return out;
 }
@@ -799,10 +815,6 @@ static void fill_rows(double *rx, R_xlen_t n, int r0, int nr, int intrcept,
     }
 }
 
-/* 4096 rows: half the core's minimum chunk of a reduction (lowered by the
-   tests, xtx_set_min_chunk_rows()) */
-#define FILL_CHUNK (XTX_RED_MIN_ROWS > 1 ? (int) (XTX_RED_MIN_ROWS / 2) : 1)
-
 /* .Call(C_xtx_fill, setup, vars, nthreads)
  * `vars` is the list given to R's C routine (it carries the row names). */
 SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads_)
@@ -856,32 +868,28 @@ SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads_)
 
     SEXP x = PROTECT(allocMatrix(REALSXP, n, nc));
     double *rx = REAL(x);
-    /* One thread: a single chunk, as R does. Several threads: a few chunks
-       per thread, each at least FILL_CHUNK rows. */
-    nthreads = xtx_worker_count(nthreads, n);
-    int chunk = n > 0 ? n : 1;
-    if (nthreads > 1) {
-	int target = (int) xtx_block_count(xtx_block_count(n, nthreads), 4);
-	chunk = target > FILL_CHUNK ? target : FILL_CHUNK;
-    }
-    int nchunks = (int) xtx_block_count(n, chunk);
-    nthreads = xtx_worker_count(nthreads, nchunks);
-
-    if (nthreads == 1) {
-	/* outside any parallel region, so the compiler sees R's plain loop */
-	if (n > 0)
-	    fill_rows(rx, n, 0, n, intrcept, nVar, nterms, rhs_response, fac,
-		      nlevs, columns, count, fv);
-    } else {
+    /* Each batch joins its workers before the main thread calls R.
+       Even a very wide matrix must fit at least one row per worker. */
+    nthreads = xtx_worker_count(nthreads, xtx_block_count(n, FILL_CHUNK));
+    R_xlen_t batch = xtx_block_count(FILL_CELLS, nc > 0 ? nc : 1) * nthreads;
+    for (R_xlen_t start = 0; start < n && nc > 0; start += batch) {
+	int rows = (int) (n - start < batch ? n - start : batch);
+	if (nthreads == 1) {
+	    fill_rows(rx, n, (int) start, rows, intrcept, nVar, nterms, rhs_response,
+		      fac, nlevs, columns, count, fv);
+	} else {
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(nthreads) schedule(static)
 #endif
-	for (int ch = 0; ch < nchunks; ch++) {
-	    int r0 = (int) ((R_xlen_t) ch * chunk);
-	    int nr = n - r0 < chunk ? n - r0 : chunk;
-	    fill_rows(rx, n, r0, nr, intrcept, nVar, nterms, rhs_response, fac,
-		      nlevs, columns, count, fv);
+	    for (int t = 0; t < nthreads; t++) {
+		int lo = (int) xtx_chunk_start(rows, nthreads, t, 1);
+		int hi = (int) xtx_chunk_start(rows, nthreads, t + 1, 1);
+		if (hi > lo)
+		    fill_rows(rx, n, (int) start + lo, hi - lo, intrcept, nVar, nterms,
+			      rhs_response, fac, nlevs, columns, count, fv);
+	    }
 	}
+	if (XLENGTH(x) >= FILL_CELLS) R_CheckUserInterrupt();
     }
 
     SEXP tnames = PROTECT(allocVector(VECSXP, 2));

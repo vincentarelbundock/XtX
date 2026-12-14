@@ -206,7 +206,10 @@ int xtx_core_chol_pivot(int p, const double *G, const double *scale, double tol,
     double *x = (double *) xtx_alloc(p1, sizeof(double));
     int k = 0, nrej = 0, ns = 0, nrest = 0;
 
+    /* Both triangular solves can take cubic time. Poll between columns,
+       outside the dot products. */
     for (int j = 0; j < p; j++) {
+	if (xtx_check_interrupt && j % 8 == 0) xtx_check_interrupt();
 	if (k >= lup) {
 	    rest[nrest++] = j;
 	    continue;
@@ -247,18 +250,22 @@ int xtx_core_chol_pivot(int p, const double *G, const double *scale, double tol,
 	}
     }
 
-    memset(R, 0, sizeof(double) * (size_t) p * p);
-    for (int a = 0; a < k; a++)
-	for (int b = 0; b <= a; b++)
-	    R[b + (xtx_len) a * p] = Rw[b + (size_t) a * p];
+    for (int a = 0; a < k; a++) {
+	if (xtx_check_interrupt && a % 8 == 0) xtx_check_interrupt();
+	double *col = R + (xtx_len) a * p;
+	memcpy(col, Rw + (size_t) a * p, sizeof(double) * (a + 1));
+	memset(col + a + 1, 0, sizeof(double) * (p - a - 1));
+    }
     /* columns not taken, in pivoted order (untested, then moved):
        R12 = R11^-T G[acc, j] */
     for (int a = 0; a < k; a++) pivot[a] = acc[a] + 1;
     for (int q = 0; q < nrest; q++) pivot[k + q] = rest[q] + 1;
     for (int q = 0; q < nrej; q++) pivot[k + nrest + q] = rej[q] + 1;
     for (int q = k; q < p; q++) {
+	if (xtx_check_interrupt && q % 8 == 0) xtx_check_interrupt();
 	int j = pivot[q] - 1;
 	double *col = R + (xtx_len) q * p;
+	memset(col + k, 0, sizeof(double) * (p - k));
 	for (int a = 0; a < k; a++) {
 	    double s = G[acc[a] + (xtx_len) j * p];
 	    const double *ra = Rw + (size_t) a * p;

@@ -86,6 +86,28 @@ for (fo in list(y ~ x1 * f1 + o1 + poly(z, 2), ~ 0 + f2:ch + m:lg)) {
         expect_true(strict_identical(as.matrix(design_matrix(fo, big)), ref), info = paste(deparse(fo), th))
     }
 }
+# 1024 cells per worker, 16 columns. The final batch has just one row
+# with either one or three threads. Check selected columns as well.
+XtX:::xtx_min_chunk_rows(2)
+batch_data <- data.frame(x = seq_len(193) / 7, f = factor(rep_len(1:8, 193)))
+batch_design <- design_matrix(~ x * f, batch_data)
+ref <- stats::model.matrix(~ x * f, batch_data)
+for (th in c(1L, 3L)) {
+    design_threads(th)
+    expect_true(strict_identical(as.matrix(batch_design), ref))
+    j <- c(16:1, 1L)
+    expect_true(strict_identical(design_columns(batch_design, j), ref[, j]))
+}
+# A single selected column now spans two full ranges and one last row.
+# Exercise both factor encodings, integer conversion and matrix offsets.
+i <- seq_len(2049L)
+tall <- data.frame(i = i, f = factor(i %% 3L), m = I(cbind(i / 7, -i / 5)))
+for (ca in list(NULL, list(f = contr.sum(3)))) {
+    X <- design_matrix(~ i * f * m, tall, contrasts.arg = ca)
+    ref <- stats::model.matrix(~ i * f * m, tall, contrasts.arg = ca)
+    j <- c(rev(seq_len(ncol(ref))), 2L)
+    expect_true(strict_identical(design_columns(X, j), ref[, j]))
+}
 XtX:::xtx_min_chunk_rows(old_chunk)
 design_threads(old_threads)
 

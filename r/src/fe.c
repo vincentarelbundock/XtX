@@ -195,13 +195,13 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     for (int k = 0; k < nk; k++) {
 	SEXP m = SET_VECTOR_ELT(out, k, allocMatrix(REALSXP, Q, G[k]));
 	mats[k] = REAL(m);
-	memset(mats[k], 0, sizeof(double) * (size_t) Q * G[k]);
+	xtx_clear_output(mats[k], (xtx_len) Q * G[k]);
     }
     double **cross = (double **) R_alloc(np > 0 ? np : 1, sizeof(double *));
     for (int q = 0; q < np; q++) {
 	size_t len = (size_t) G[pa[q]] * G[pb[q]];
 	cross[q] = (double *) R_alloc(len > 0 ? len : 1, sizeof(double));
-	memset(cross[q], 0, sizeof(double) * len);
+	xtx_clear_output(cross[q], (xtx_len) len);
     }
     xtx_core_struct_gsum(&S, nk, codes, G, w, Y, K, np, pa, pb, asInteger(nthreads_), mats, cross);
     /* the dense crosstabs, compressed */
