@@ -113,18 +113,12 @@ The R and Python packages have their own versions and their own releases. For th
 
 ## Releasing the Python package
 
-The Python package goes to PyPI from `wheels.yml`, which builds the sdist and the wheels with cibuildwheel (configured in `python/pyproject.toml`, `[tool.cibuildwheel]`). It publishes through PyPI's trusted publishing, so no token is stored. Once, before the first release, set up trusted publishing on PyPI and on TestPyPI for this repository: workflow `wheels.yml`, environments `pypi` and `testpypi`. Create the two environments in the repository settings; a required reviewer on `pypi` adds a manual approval before each upload.
+The Python package goes to PyPI from `wheels.yml`, which builds the sdist and the wheels with cibuildwheel (configured in `python/pyproject.toml`, `[tool.cibuildwheel]`). It publishes through PyPI's trusted publishing, so no token is stored. Once, before the first release, set up trusted publishing on PyPI and on TestPyPI for this repository: workflow `wheels.yml`, environments `pypi` and `testpypi`. The two environments exist in the repository settings: `pypi` takes only tags `py-v*` and needs a maintainer's approval before each upload; `testpypi` has no rules.
 
 1. Bring the copies of the core up to date: `make sync-check`. The README examples run as doctests in `python/tests/test_docs.py`, so a stale README fails the tests in step 2.
 2. Run the tests: `XTX_TESTS=full make py-test`. CI must pass on the commit to be released, `python.yml` and `sanitizers.yml` included.
 3. Set the version in its three places: `version` in `python/pyproject.toml`, `version` in `python/meson.build`, and `__version__` in `python/src/XtX/__init__.py`. `wheels.yml` fails when they differ, or when a tag names another version.
 4. Optionally, build locally with uv: `uv build python` makes the sdist, then a wheel from it, in `python/dist/` (ignored by git). `uvx cibuildwheel --only cp314-manylinux_x86_64 python` builds and tests one of the release wheels (needs docker). PyPI accepts only the wheels from cibuildwheel: a local `uv build` wheel is tagged `linux_x86_64`, which PyPI refuses.
-5. Try the release on TestPyPI: run `wheels.yml` by hand (Actions, Wheels, Run workflow) with `publish: testpypi`, or `gh workflow run wheels.yml -f publish=testpypi`. Then install it in a new environment:
-   ```bash
-   uv venv /tmp/xtx-release
-   uv pip install --python /tmp/xtx-release --index-url https://test.pypi.org/simple/ \
-     --extra-index-url https://pypi.org/simple/ --index-strategy unsafe-best-match "XtX==<version>"
-   ```
-   TestPyPI also accepts a version only once: to try a release again, give it a new version, such as `<version>rc2`.
-6. Tag the released commit `py-v<version>` and push the tag: `wheels.yml` builds, tests and publishes on PyPI. A version published on PyPI can never be uploaded again, not even after it is deleted.
+5. Try the release on TestPyPI: run `wheels.yml` by hand (Actions, Wheels, Run workflow) with `publish: testpypi`, or `gh workflow run wheels.yml -f publish=testpypi`. Then install it in a new environment and run the tests against it: `tools/check-pypi-release.sh <version> testpypi` (optionally followed by a Python version, 3.13 by default). Only XtX comes from TestPyPI; its dependencies come from PyPI. TestPyPI also accepts a version only once: to try a release again, give it a new version, such as `<version>rc2`.
+6. Tag the released commit `py-v<version>` and push the tag: `wheels.yml` builds and tests, then waits for a maintainer to approve the upload (the `pypi` environment), and publishes on PyPI. A version published on PyPI can never be uploaded again, not even after it is deleted. Check it with `tools/check-pypi-release.sh <version> pypi`.
 7. There is no Python changelog (`r/NEWS.md` is R's), so list the user-visible changes in a GitHub release for the tag.
