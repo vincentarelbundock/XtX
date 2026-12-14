@@ -11,12 +11,12 @@ Authors@R: c(
 Description: Perform linear algebra on model matrices without materializing
     them in memory (e.g., products, cross-products, column sums, QR
     decompositions). Designs are stored as plans and computations are run
-    directly on factor codes and numeric variables, which saves time and
-    memory. A full matrix built on request is identical, bit for bit, to
-    the output of model.matrix(); algebraic operations agree, up to
-    rounding, with the same operations on that matrix. The data used in
-    the design can come from a data frame, a 'DuckDB' database or
-    'Parquet' files.
+    directly on factor codes and numeric variables, which can save time and
+    memory. For supported formulas, a full matrix built on request is
+    designed to match the output of model.matrix() bit for bit. Algebraic
+    operations generally agree, up to rounding, with the same operations
+    on that matrix. The data used in the design can come from a data frame,
+    a 'DuckDB' database or 'Parquet' files.
 License: GPL (>= 2)
 Copyright: See the file inst/COPYRIGHTS.
 URL: https://github.com/vincentarelbundock/XtX

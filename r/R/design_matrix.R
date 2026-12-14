@@ -219,7 +219,7 @@
 #'
 #' # a remote design: the rows stay in DuckDB
 #' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
-#'     con <- DBI::dbConnect(duckdb::duckdb())
+#'     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 #'     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
 #'     DBI::dbWriteTable(con, "d", d)
 #'     D <- design_matrix(y ~ x * f, con, table = "d")

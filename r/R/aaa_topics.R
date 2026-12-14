@@ -601,7 +601,7 @@
 #' all.equal(as.matrix(D1), as.matrix(design_matrix(D, transform(d, x = 1))))
 #'
 #' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
-#'     con <- DBI::dbConnect(duckdb::duckdb())
+#'     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 #'     d$id <- seq_len(nrow(d))
 #'     DBI::dbWriteTable(con, "d", d)
 #'     R <- design_matrix(y ~ x * f, con, table = "d")

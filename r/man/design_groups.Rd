@@ -201,7 +201,7 @@ design_statistic(D, "sum", by = d$firm)
 crossprod(g, design_groups(D, d["region"]))
 
 if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb())
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(y ~ x, con, table = "d")
     gr <- design_groups(R, "firm")
