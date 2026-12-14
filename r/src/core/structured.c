@@ -2169,7 +2169,11 @@ static void fill_term_column(const sterm *T, xtx_len n, int k, int u, xtx_len i0
 void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 {
     xtx_len n = S->n, nblocks = xtx_block_count(n, BLOCK);
+#ifdef _OPENMP
     int nthreads = xtx_worker_count(nthreads_req, nblocks);
+#else
+    (void) nthreads_req;
+#endif
     int nta = S->nt > 0 ? S->nt : 1;
     int **cmap = (int **) xtx_alloc(nta, sizeof(int *));
     for (int t = 0; t < S->nt; t++) {

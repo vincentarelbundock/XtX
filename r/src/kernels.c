@@ -94,20 +94,17 @@ static const xtx_crows *crows_lookup(void *a, int var, int sel)
 }
 
 /* A Jacobian: one or two designs with per-row scales.  Build once per
-   call on the main thread; leaves `nprot` objects PROTECTed (the coerced
-   variables, which the term structures point into, and the cache of an
-   old design); the caller unprotects them. */
+   call on the main thread. Protect the list returned by build_jac()
+   while the kernels use the coerced variables and any legacy caches. */
 typedef struct {
     sctx S[2];
     xtx_rows *rows[2];
     xtx_jrows J;
-    int nprot;
 } rjac;
 
-static xtx_rows *build_rows(sctx *S, SEXP setup, SEXP vars, int *nprot)
+static xtx_rows *build_rows(sctx *S, SEXP setup, SEXP vars, SEXP keep, int slot)
 {
-    build_sctx(S, setup, vars);
-    (*nprot)++;
+    SET_VECTOR_ELT(keep, slot, build_sctx(S, setup, vars));
     int nVar = asInteger(VECTOR_ELT(setup, XTX_SETUP_NVAR));
     SEXP cache;
     if (XLENGTH(setup) > XTX_SETUP_CONTRAST_ROWS) {
@@ -115,8 +112,7 @@ static xtx_rows *build_rows(sctx *S, SEXP setup, SEXP vars, int *nprot)
     } else {
         /* Designs saved before the cache was introduced use a per-call
            index. */
-        cache = PROTECT(allocVector(VECSXP, 2 * (R_xlen_t) nVar));
-        (*nprot)++;
+        cache = SET_VECTOR_ELT(keep, slot + 1, allocVector(VECSXP, 2 * (R_xlen_t) nVar));
     }
     crows_arg *A = (crows_arg *) R_alloc(1, sizeof(crows_arg));
     A->cache = cache;
@@ -127,16 +123,19 @@ static xtx_rows *build_rows(sctx *S, SEXP setup, SEXP vars, int *nprot)
     return xtx_rows_new(S, XTX_ROWS_SEQUENTIAL, NA_REAL, crows_lookup, A);
 }
 
-static void build_jac(rjac *R, SEXP setup1, SEXP vars1, SEXP s1,
+static SEXP build_jac(rjac *R, SEXP setup1, SEXP vars1, SEXP s1,
 		      SEXP setup2, SEXP vars2, SEXP s2)
 {
-    R->nprot = 0;
-    R->rows[0] = build_rows(&R->S[0], setup1, vars1, &R->nprot);
+    /* Two slots per design for the variables and the optional cache. */
+    SEXP keep = PROTECT(allocVector(VECSXP, 4));
+    R->rows[0] = build_rows(&R->S[0], setup1, vars1, keep, 0);
     R->rows[1] = NULL;
     if (!isNull(setup2))
-	R->rows[1] = build_rows(&R->S[1], setup2, vars2, &R->nprot);
+	R->rows[1] = build_rows(&R->S[1], setup2, vars2, keep, 2);
     xtx_jrows_init(&R->J, R->rows[0], isNull(s1) ? NULL : REAL(s1), isNull(s1) ? 0 : XLENGTH(s1),
 		   R->rows[1], isNull(s2) ? NULL : REAL(s2), isNull(s2) ? 0 : XLENGTH(s2));
+    UNPROTECT(1);
+    return keep;
 }
 
 static const int *rows_ptr(SEXP rows)
@@ -154,13 +153,13 @@ SEXP xtx_jac_mult(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
 		 SEXP s2, SEXP B, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     R_xlen_t n = nrows_of(rows_, R.J.n);
     int p = R.J.p, K = ncols(B);
     if (nrows(B) != p) error("non-conformable arguments");
     SEXP out = PROTECT(allocMatrix(REALSXP, n, K));
     xtx_rows_mult(&R.J, rows_ptr(rows_), n, REAL_RO(B), K, asInteger(nthreads_), REAL(out));
-    UNPROTECT(1 + R.nprot);
+    UNPROTECT(2);
     return out;
 }
 
@@ -172,7 +171,7 @@ SEXP xtx_jac_crossprod(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2,
 		      SEXP nthreads_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     R_xlen_t n = nrows_of(rows_, R.J.n);
     int p = R.J.p, K = ncols(W), G = asInteger(G_);
     if (nrows(W) != n) error("non-conformable arguments");
@@ -181,7 +180,7 @@ SEXP xtx_jac_crossprod(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2,
     SEXP out = PROTECT(allocMatrix(REALSXP, p, (R_xlen_t) K * G));
     xtx_rows_crossprod(&R.J, rows_ptr(rows_), n, REAL_RO(W), K, grp, G,
 		       asInteger(nthreads_), REAL(out));
-    UNPROTECT(1 + R.nprot);
+    UNPROTECT(2);
     return out;
 }
 
@@ -206,13 +205,13 @@ SEXP xtx_jac_quad(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
 		 SEXP s2, SEXP V, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     R_xlen_t n = nrows_of(rows_, R.J.n);
     int p = R.J.p;
     if (nrows(V) != p || ncols(V) != p) error("'V' must be a %d x %d matrix", p, p);
     SEXP out = PROTECT(allocVector(REALSXP, n));
     xtx_rows_quad(&R.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
-    UNPROTECT(1 + R.nprot);
+    UNPROTECT(2);
     return out;
 }
 
@@ -224,15 +223,14 @@ SEXP xtx_jac_bilinear(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
 		     SEXP V, SEXP rows_, SEXP nthreads_)
 {
     rjac A, B;
-    build_jac(&A, a1, av1, as1, a2, av2, as2);
-    build_jac(&B, b1, bv1, bs1, b2, bv2, bs2);
-    int nprot = A.nprot + B.nprot;
+    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
+    PROTECT(build_jac(&B, b1, bv1, bs1, b2, bv2, bs2));
     if (B.J.n != A.J.n) error("non-conformable arguments");
     R_xlen_t n = nrows_of(rows_, A.J.n);
     if (nrows(V) != A.J.p || ncols(V) != B.J.p) error("'V' must be a %d x %d matrix", A.J.p, B.J.p);
     SEXP out = PROTECT(allocVector(REALSXP, n));
     xtx_rows_bilinear(&A.J, &B.J, rows_ptr(rows_), n, REAL_RO(V), asInteger(nthreads_), REAL(out));
-    UNPROTECT(1 + nprot);
+    UNPROTECT(3);
     return out;
 }
 
@@ -242,13 +240,13 @@ SEXP xtx_jac_gram_diag(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2
 		      SEXP s2, SEXP W, SEXP rows_, SEXP nthreads_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     R_xlen_t n = nrows_of(rows_, R.J.n);
     const double *w = isNull(W) ? NULL : REAL_RO(W);
     if (w && XLENGTH(W) != n) error("internal error: one weight per row");
     SEXP out = PROTECT(allocVector(REALSXP, R.J.p));
     xtx_rows_gram_diag(&R.J, rows_ptr(rows_), n, w, asInteger(nthreads_), REAL(out));
-    UNPROTECT(1 + R.nprot);
+    UNPROTECT(2);
     return out;
 }
 
@@ -260,7 +258,7 @@ SEXP xtx_jac_sparse(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
 		   SEXP s2, SEXP nthreads_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     int p = R.J.p;
     if (R.J.n > INT_MAX) error("the sparse matrix would have more than %d rows", INT_MAX);
     int64_t *cp64 = (int64_t *) R_alloc((size_t) p + 1, sizeof(int64_t));
@@ -281,7 +279,7 @@ SEXP xtx_jac_sparse(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     SET_VECTOR_ELT(out, 0, colp);
     SET_VECTOR_ELT(out, 1, ri);
     SET_VECTOR_ELT(out, 2, rx);
-    UNPROTECT(4 + R.nprot);
+    UNPROTECT(5);
     return out;
 }
 
@@ -292,14 +290,14 @@ SEXP xtx_jac_dense(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
 		  SEXP s2, SEXP nthreads_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     SEXP out = PROTECT(allocMatrix(REALSXP, R.J.n, R.J.p));
     int nan = xtx_rows_dense(&R.J, asInteger(nthreads_), REAL(out));
     /* Which NaN payload (NA or NaN, and its sign) survives an operation on
        two NaNs depends on the order of the operands, which the compiler
        may swap.  Flag any NaN, so that the caller can use R's arithmetic. */
     if (nan) setAttrib(out, install("xtx_nan"), ScalarLogical(1));
-    UNPROTECT(1 + R.nprot);
+    UNPROTECT(2);
     return out;
 }
 
@@ -308,9 +306,9 @@ SEXP xtx_jac_entries_mean(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2,
 			 SEXP vars2, SEXP s2, SEXP k_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     double m = xtx_rows_entries_mean(&R.J, (R_xlen_t) asInteger(k_));
-    UNPROTECT(R.nprot);
+    UNPROTECT(1);
     return ScalarReal(m);
 }
 
@@ -321,10 +319,10 @@ SEXP xtx_jac_finite(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
 		   SEXP s2, SEXP nthreads_)
 {
     rjac R;
-    build_jac(&R, setup1, vars1, s1, setup2, vars2, s2);
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
     SEXP out = PROTECT(allocVector(LGLSXP, R.J.n));
     xtx_rows_finite(&R.J, asInteger(nthreads_), LOGICAL(out));
-    UNPROTECT(1 + R.nprot);
+    UNPROTECT(2);
     return out;
 }
 
@@ -339,14 +337,10 @@ SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
 		 SEXP W, SEXP rows_, SEXP nthreads_)
 {
     rjac A, B;
-    build_jac(&A, a1, av1, as1, a2, av2, as2);
+    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
     int sym = isNull(b1);
-    int nprot = A.nprot;
-    if (!sym) {
-	build_jac(&B, b1, bv1, bs1, b2, bv2, bs2);
-	nprot += B.nprot;
-	if (B.J.n != A.J.n) error("non-conformable arguments");
-    }
+    PROTECT(sym ? R_NilValue : build_jac(&B, b1, bv1, bs1, b2, bv2, bs2));
+    if (!sym && B.J.n != A.J.n) error("non-conformable arguments");
     R_xlen_t n = nrows_of(rows_, A.J.n);
     const double *w = isNull(W) ? NULL : REAL_RO(W);
     if (w && XLENGTH(W) != n) error("internal error: one weight per row");
@@ -354,7 +348,7 @@ SEXP xtx_jac_gram(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     SEXP out = PROTECT(allocMatrix(REALSXP, pa, pb));
     xtx_rows_gram(&A.J, sym ? NULL : &B.J, rows_ptr(rows_), n, w, asInteger(nthreads_),
 		  REAL(out));
-    UNPROTECT(1 + nprot);
+    UNPROTECT(3);
     return out;
 }
 
@@ -421,10 +415,10 @@ SEXP xtx_jac_quad_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     int k = LENGTH(cols);
     if (!isMatrix(V) || nrows(V) != k || ncols(V) != k) error("non-conformable arguments");
     rjac A;
-    build_jac(&A, a1, av1, as1, a2, av2, as2);
+    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
     SEXP out = PROTECT(allocVector(REALSXP, A.J.n));
     xtx_rows_quad_sel(&A.J, selected_cols(cols), k, REAL_RO(V), NULL, asInteger(nthreads_), REAL(out));
-    UNPROTECT(1 + A.nprot);
+    UNPROTECT(2);
     return out;
 }
 
@@ -437,14 +431,10 @@ SEXP xtx_jac_gram_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
 		     SEXP ca_, SEXP cb_, SEXP W, SEXP rows_, SEXP grp_, SEXP G_, SEXP nthreads_)
 {
     rjac A, B;
-    build_jac(&A, a1, av1, as1, a2, av2, as2);
+    PROTECT(build_jac(&A, a1, av1, as1, a2, av2, as2));
     int same = isNull(b1);
-    int nprot = A.nprot;
-    if (!same) {
-	build_jac(&B, b1, bv1, bs1, b2, bv2, bs2);
-	nprot += B.nprot;
-	if (B.J.n != A.J.n) error("non-conformable arguments");
-    }
+    PROTECT(same ? R_NilValue : build_jac(&B, b1, bv1, bs1, b2, bv2, bs2));
+    if (!same && B.J.n != A.J.n) error("non-conformable arguments");
     R_xlen_t n = nrows_of(rows_, A.J.n);
     const double *w = isNull(W) ? NULL : REAL_RO(W);
     if (w && XLENGTH(W) != n) error("internal error: one weight per row");
@@ -456,18 +446,17 @@ SEXP xtx_jac_gram_sel(SEXP a1, SEXP av1, SEXP as1, SEXP a2, SEXP av2, SEXP as2,
     int nb = isNull(cb_) ? (same ? na : pb) : LENGTH(cb_);
     int *ca = isNull(ca_) ? NULL : selected_cols(ca_);
     int *cb = isNull(cb_) ? NULL : selected_cols(cb_);
+    SEXP dim = PROTECT(grp ? allocVector(INTSXP, 3) : R_NilValue);
     SEXP out;
     if (grp) {
-	SEXP dim = PROTECT(allocVector(INTSXP, 3));
 	INTEGER(dim)[0] = na; INTEGER(dim)[1] = nb; INTEGER(dim)[2] = G;
 	out = PROTECT(allocArray(REALSXP, dim));
-	nprot++;
     } else {
 	out = PROTECT(allocMatrix(REALSXP, na, nb));
     }
     xtx_rows_gram_sel(&A.J, ca, na, same ? NULL : &B.J, cb, nb, rows_ptr(rows_), n, w,
 		      grp, G, asInteger(nthreads_), REAL(out));
-    UNPROTECT(1 + nprot);
+    UNPROTECT(4);
     return out;
 }
 

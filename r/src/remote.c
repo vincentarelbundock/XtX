@@ -284,7 +284,7 @@ SEXP xtx_scan_limit(SEXP n, SEXP cap)
 SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
 {
     int G = LENGTH(res) ? LENGTH(VECTOR_ELT(res, 0)) : 0, p = asInteger(p_), np = LENGTH(parts);
-    SEXP nms = getAttrib(res, R_NamesSymbol);
+    SEXP nms = PROTECT(getAttrib(res, R_NamesSymbol));
     xtx_cellpart *q = (xtx_cellpart *) R_alloc(np > 0 ? np : 1, sizeof(xtx_cellpart));
     for (int t = 0; t < np; t++) {
 	SEXP el = VECTOR_ELT(parts, t), col = VECTOR_ELT(el, 0), S = VECTOR_ELT(el, 1), st = VECTOR_ELT(el, 2),
@@ -316,7 +316,7 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
     }
     SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
     xtx_core_cell_design(G, p, np, q, NA_REAL, REAL(out));
-    UNPROTECT(1);
+    UNPROTECT(2);
     return out;
 }
 

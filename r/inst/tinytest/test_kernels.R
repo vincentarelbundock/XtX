@@ -154,4 +154,18 @@ ref <- unname(stats::model.matrix(~ f * x, nd, contrasts.arg = list(f = "contr.s
 expect_identical(D %*% beta, ref)
 D$setup$contrast_rows <- NULL
 expect_identical(D %*% beta, ref)
+
+# Two Jacobians, each with two old setups. The coerced integer columns
+# and all four temporary contrast caches must survive the grouped product.
+E <- design_matrix(restored, d)
+E$setup$contrast_rows <- NULL
+group <- rep(1:2, 6)
+xy <- XtX:::xtx_gram_sel(2 * D - E, 2 * E - D, codes = group, G = 2L)
+X <- as.matrix(D)
+Z <- as.matrix(E)
+for (i in 1:2) {
+    rows <- group == i
+    expected <- crossprod((2 * X - Z)[rows, ], (2 * Z - X)[rows, ])
+    expect_identical(unname(xy[, , i]), unname(expected))
+}
 design_threads(old)

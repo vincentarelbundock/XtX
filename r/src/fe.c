@@ -156,9 +156,8 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
 {
     sctx S;
     int use_terms = asLogical(terms_);
-    /* (build_sctx() leaves one object protected) */
     if (use_terms) {
-	build_sctx(&S, setup, vars);
+	PROTECT(build_sctx(&S, setup, vars));
     } else {
 	PROTECT(R_NilValue);
 	S.nt = 0;

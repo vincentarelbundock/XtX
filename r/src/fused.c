@@ -78,15 +78,15 @@ SEXP xtx_unwrap_vars(SEXP vars)
 {
     if (TYPEOF(vars) != VECSXP) return vars;
     R_xlen_t nv = XLENGTH(vars);
+    PROTECT_INDEX idx;
     SEXP out = vars;
-    int nprot = 0;
+    PROTECT_WITH_INDEX(out, &idx);
     for (R_xlen_t j = 0; j < nv; j++) {
 	SEXP v = VECTOR_ELT(vars, j);
 	int t = TYPEOF(v);
 	if (!ALTREP(v) || (t != INTSXP && t != REALSXP && t != LGLSXP)) continue;
 	if (out == vars) {
-	    out = PROTECT(shallow_duplicate(vars));
-	    nprot++;
+	    REPROTECT(out = shallow_duplicate(vars), idx);
 	}
 	R_xlen_t n = XLENGTH(v);
 	SEXP c = PROTECT(allocVector(t, n));
@@ -97,7 +97,7 @@ SEXP xtx_unwrap_vars(SEXP vars)
 	SET_VECTOR_ELT(out, j, c);
 	UNPROTECT(1);
     }
-    UNPROTECT(nprot);
+    UNPROTECT(1);
     return out;
 }
 

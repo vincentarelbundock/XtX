@@ -81,8 +81,8 @@ SEXP xtx_scaled_dense_mult(SEXP X_, SEXP scale_, SEXP B_)
 }
 
 /* Terms of a plain design (the intercept is a term with no component).
-   Leaves one object PROTECTed (the coerced variables). */
-void build_sctx(sctx *S, SEXP setup, SEXP vars)
+   Protect the returned variables for as long as S is in use. */
+SEXP build_sctx(sctx *S, SEXP setup, SEXP vars)
 {
     SEXP factors = VECTOR_ELT(setup, XTX_SETUP_FACTORS),
 	contr1 = VECTOR_ELT(setup, XTX_SETUP_CONTR1),
@@ -141,13 +141,15 @@ void build_sctx(sctx *S, SEXP setup, SEXP vars)
 	}
 	xtx_core_term_end(T);
     }
+    UNPROTECT(1);
+    return variable;
 }
 
 SEXP xtx_numeric_gram(SEXP sa, SEXP va, SEXP sb, SEXP vb, SEXP threads)
 {
     sctx A, B;
-    build_sctx(&A, sa, va);
-    build_sctx(&B, sb, vb);
+    PROTECT(build_sctx(&A, sa, va));
+    PROTECT(build_sctx(&B, sb, vb));
     if (A.n != B.n) error("non-conformable arguments");
     SEXP out = PROTECT(allocMatrix(REALSXP, A.p, B.p));
     xtx_core_numeric_gram(&A, &B, asInteger(threads), REAL(out));
@@ -164,7 +166,7 @@ SEXP xtx_numeric_gram(SEXP sa, SEXP va, SEXP sb, SEXP vb, SEXP threads)
 SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_, SEXP known)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     int nVar = asInteger(VECTOR_ELT(setup, XTX_SETUP_NVAR));
     xtx_scan *scans = (xtx_scan *) R_alloc(nVar > 0 ? nVar : 1, sizeof(xtx_scan));
     memset(scans, 0, sizeof(xtx_scan) * (size_t) (nVar > 0 ? nVar : 1));
@@ -215,7 +217,7 @@ SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_, SEXP known)
 SEXP xtx_struct_info(SEXP setup, SEXP vars)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     SEXP contr1 = VECTOR_ELT(setup, XTX_SETUP_CONTR1),
 	contr2 = VECTOR_ELT(setup, XTX_SETUP_CONTR2);
     SEXP out = PROTECT(allocVector(VECSXP, S.nt));
@@ -291,7 +293,7 @@ SEXP xtx_selection_mode(SEXP X, SEXP map, SEXP k_)
 SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     int K = 0;
     const double *Y = NULL;
     if (!isNull(Y_)) {
@@ -312,7 +314,7 @@ SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
 SEXP xtx_struct_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     int K = 1;
     const double *Y = NULL;
     if (Y_ != R_NilValue) {
@@ -333,7 +335,7 @@ SEXP xtx_struct_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
 SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     int K = asInteger(K_);
     if (LENGTH(P) != S.nt) error("internal error: one table per term");
     SEXP out = PROTECT(allocMatrix(REALSXP, S.n, K));
@@ -350,7 +352,7 @@ SEXP xtx_struct_quad(SEXP setup, SEXP vars, SEXP Sdd_, SEXP A_, SEXP Mself_,
 		     SEXP pairs_, SEXP Mpair_, SEXP nthreads_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     if (LENGTH(A_) != S.nt || LENGTH(Mself_) != S.nt)
 	error("internal error: one table per term");
     int np = LENGTH(Mpair_);
@@ -382,7 +384,7 @@ SEXP xtx_struct_quad(SEXP setup, SEXP vars, SEXP Sdd_, SEXP A_, SEXP Mself_,
 SEXP xtx_min_nonzero(SEXP setup, SEXP vars)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     double out = xtx_core_min_nonzero(&S);
     UNPROTECT(1);
     return ScalarReal(out);
@@ -498,7 +500,7 @@ SEXP xtx_in_range(SEXP x, SEXP lo_, SEXP hi_)
 SEXP xtx_contract_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     int K = 1;
     const double *Y = NULL;
     if (Y_ != R_NilValue) {
@@ -516,7 +518,7 @@ SEXP xtx_contract_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
 SEXP xtx_contract_mult(SEXP setup, SEXP vars, SEXP B_, SEXP nthreads_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     if (!isReal(B_) || !isMatrix(B_) || nrows(B_) != S.p) error("non-conformable arguments");
     int K = ncols(B_);
     SEXP out = PROTECT(allocMatrix(REALSXP, S.n, K));
@@ -530,7 +532,7 @@ SEXP xtx_contract_mult(SEXP setup, SEXP vars, SEXP B_, SEXP nthreads_)
 SEXP xtx_contract_quad(SEXP setup, SEXP vars, SEXP V_, SEXP cap_, SEXP nthreads_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     if (!isReal(V_) || !isMatrix(V_) || nrows(V_) != S.p || ncols(V_) != S.p)
 	error("non-conformable arguments");
     SEXP out = PROTECT(allocVector(REALSXP, S.n));
@@ -543,7 +545,7 @@ SEXP xtx_contract_quad(SEXP setup, SEXP vars, SEXP V_, SEXP cap_, SEXP nthreads_
 SEXP xtx_contract_quad_sparse(SEXP setup, SEXP vars)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     int r = xtx_core_quad_sparse_rows(&S);
     UNPROTECT(1);
     return ScalarLogical(r);
@@ -554,7 +556,7 @@ SEXP xtx_contract_quad_sparse(SEXP setup, SEXP vars)
 SEXP xtx_contract_gsum_plan(SEXP setup, SEXP vars)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     R_xlen_t n = (R_xlen_t) (xtx_core_gsum_plan_size(&S) / sizeof(double));
     SEXP plan = PROTECT(allocVector(REALSXP, n));
     xtx_core_gsum_plan(&S, REAL(plan));
@@ -568,7 +570,7 @@ SEXP xtx_contract_gsum_plan(SEXP setup, SEXP vars)
 SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_, SEXP plan_)
 {
     sctx S;
-    build_sctx(&S, setup, vars);
+    PROTECT(build_sctx(&S, setup, vars));
     if (!isReal(M_) || !isMatrix(M_)) error("internal error: the cells must be a double matrix");
     int G = ncols(M_);
     SEXP out = PROTECT(allocMatrix(REALSXP, G, S.p));

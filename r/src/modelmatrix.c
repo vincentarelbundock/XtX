@@ -104,8 +104,9 @@ int xtx_cm_ncol(SEXP m)
     return xtx_is_cmap(m) ? asInteger(getAttrib(m, install("ncol"))) : ncols(m);
 }
 
-static SEXP cmap_new(SEXP levels, int base)
+static SEXP cmap_new(SEXP factor, int base)
 {
+    SEXP levels = PROTECT(getAttrib(factor, R_LevelsSymbol));
     int L = LENGTH(levels), k = base >= 0 ? L - 1 : L;
     SEXP m = PROTECT(allocVector(INTSXP, L)), cn = PROTECT(allocVector(STRSXP, k));
     int *mp = INTEGER(m);
@@ -118,7 +119,7 @@ static SEXP cmap_new(SEXP levels, int base)
     setAttrib(m, install("colnames"), cn);
     setAttrib(m, install("levels"), levels);
     classgets(m, mkString("xtx_cmap"));
-    UNPROTECT(2);
+    UNPROTECT(3);
     return m;
 }
 
@@ -148,7 +149,7 @@ static SEXP cmap_treatment(SEXP x, int ordered, SEXP rho)
     SEXP fn = PROTECT(eval(call, R_BaseEnv));
     SEXP ns = PROTECT(R_FindNamespace(mkString("stats")));
     SEXP tr = PROTECT(eval(install("contr.treatment"), ns));
-    SEXP out = fn == tr ? cmap_new(getAttrib(x, R_LevelsSymbol), 0) : R_NilValue;
+    SEXP out = fn == tr ? cmap_new(x, 0) : R_NilValue;
     UNPROTECT(5);
     return out;
 }
@@ -181,7 +182,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 {
     SEXP factors, vnames, assign, xnames, count, contr1, contr2, nlevs,
 	ordered, columns, variable, var_i, expr, x;
-    int fik, first, i, j, k, kk, ll, n, nc, nterms, nVar;
+    int first, i, j, k, kk, ll, n, nc, nterms, nVar;
     int intrcept, risponse, indx, rhs_response;
     double dk, dnc;
     char buf[BUFSIZE] = "\0";
@@ -306,7 +307,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	    if (k & 2) {
 		/* contrasts(x, FALSE) is .Diag(levels(x)) */
 		if (implicit && isFactor(VECTOR_ELT(variable, i)))
-		    SET_VECTOR_ELT(contr2, i, cmap_new(getAttrib(VECTOR_ELT(variable, i), R_LevelsSymbol), -1));
+		    SET_VECTOR_ELT(contr2, i, cmap_new(VECTOR_ELT(variable, i), -1));
 		else {
 		    LOGICAL(CADDR(expr))[0] = 0;
 		    SET_VECTOR_ELT(contr2, i, eval(expr, rho));

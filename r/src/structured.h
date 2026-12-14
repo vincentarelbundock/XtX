@@ -10,7 +10,7 @@
 #include <Rinternals.h>
 #include "xtx_core.h"
 
-/* Leaves one object PROTECTed (the coerced variables). */
-void build_sctx(sctx *S, SEXP setup, SEXP vars);
+/* Protect the returned variables for as long as S is in use. */
+SEXP build_sctx(sctx *S, SEXP setup, SEXP vars);
 
 #endif
