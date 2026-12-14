@@ -1,6 +1,6 @@
 # XtX: fast operations on design matrices in R and Python
 
-> Exact and fast model matrices for R and Python.
+> Fast and memory-efficient algebra on model matrices for R and Python.
 
 ## Pages
 
@@ -27,20 +27,20 @@
 - [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/python/XtX.augmented_gram.html): def augmentedgram( x: Design, z: Any,
 - [bilinear_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.bilinear_diagonal.html): def bilineardiagonal(x: Any, V: Any, y: Any)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html): def designfinite(x: Design)
-- [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html): def designgroups(D: Any, key: Any, levels: pd.DataFrame | None = None)
+- [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html): def designgroups(x: Any, key: Any, levels: pd.DataFrame | None = None)
 - [design_matrix](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_matrix.html): def designmatrix( formula: Any, data: Any = None,
 - [design_statistic](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html): def designstatistic( x: Design, stat: str = "sum", by: Any = None,
 - [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_diagonal.html): def gramdiagonal(x: Any, , weights: Any = None)
-- [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html): def qr(D: Any, tol: float = 1e-7)
+- [options](https://vincentarelbundock.github.io/XtX/reference/python/XtX.options.html): def options(kwargs: Any)
+- [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html): def qr(x: Any, tol: float = 1e-7)
 - [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html): def quadraticdiagonal(x: Any, V: Any)
-- [threads](https://vincentarelbundock.github.io/XtX/reference/python/XtX.threads.html): def threads(n: float | None = None)
 - [where](https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html): def where(condition: Any, x: Any, y: Any)
-- [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/r/augmented_gram.html): augmentedgram(x, z, w = NULL, n = NULL, centered = TRUE)
+- [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/r/augmented_gram.html): augmentedgram(x, z, weights = NULL, centered = TRUE)
 - [bilinear_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/bilinear_diagonal.html): bilineardiagonal(x, V, y)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html): designfinite(x)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html): designgroups(x, key, levels = NULL)
-- [design_matrix](https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html): designmatrix( object, data = environment(object), contrasts.arg = NULL, xlev = NULL, na.action = stats::na.pass, ..., newdata = NULL, output = c("design", "plan", "matrix"), fallback = FALSE
+- [design_matrix](https://vincentarelbundock.github.io/XtX/reference/r/design_matrix.html): designmatrix( object, data = environment(object), contrasts.arg = NULL, xlev = NULL, na.action = stats::na.pass, ..., newdata = NULL, table = NULL, output = c("design", "plan", "matrix"), fallback = FALSE
 - [Base R methods](https://vincentarelbundock.github.io/XtX/reference/r/design_methods.html): Ops(e1, e2)
-- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html): designstatistic(x, stat = "sum", by = NULL, w = NULL)
-- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html): gramdiagonal(x, w = NULL)
+- [design_statistic](https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html): designstatistic(x, stat = "sum", by = NULL, weights = NULL)
+- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html): gramdiagonal(x, weights = NULL)
 - [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html): quadraticdiagonal(x, V)
