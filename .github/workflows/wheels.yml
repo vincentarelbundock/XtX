@@ -9,7 +9,7 @@
 #
 # On a pull request that touches the package: build and test only.
 # On a tag py-v<version>: build, test and publish on PyPI.
-# By hand (workflow_dispatch): build and test, and publish on TestPyPI if asked.
+# By hand (workflow_dispatch): build and test only.
 # Publishing uses PyPI's trusted publishing: no token is stored.
 name: Wheels
 
@@ -22,12 +22,6 @@ on:
       - "python/**"
       - ".github/workflows/wheels.yml"
   workflow_dispatch:
-    inputs:
-      publish:
-        description: "Publish the build"
-        type: choice
-        options: [none, testpypi]
-        default: none
 
 permissions:
   contents: read
@@ -81,26 +75,6 @@ jobs:
         with:
           name: dist-wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
-
-  testpypi:
-    name: publish on TestPyPI
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == 'testpypi'
-    needs: [sdist, wheels]
-    runs-on: ubuntu-latest
-    environment:
-      name: testpypi
-      url: https://test.pypi.org/project/XtX/
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: dist-*
-          path: dist
-          merge-multiple: true
-      - run: ls -l dist
-      - uses: astral-sh/setup-uv@v10.4.2
-      - run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/ dist/*
 
   pypi:
     name: publish on PyPI
