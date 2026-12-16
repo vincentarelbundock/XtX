@@ -260,6 +260,56 @@ for (pkg in c("tibble", "data.table")) {
 D6 <- design_matrix(~ factor(k), data.frame(k = c(1, 2, 3, 1)))
 expect_error(within(D6, k <- c(1, 9, NA, 2)), "not a level")
 
+## a value is given its n rows only where they are read: the design is that
+## of the modified data, whether or not a variable is computed again
+d9 <- transform(dp[1:6, ], g = factor(g, levels = c("a", "b", "c")))
+d9$m <- matrix(1:12, 6)
+D9 <- design_matrix(~ x * g + z + m, d9)
+D9t <- design_matrix(~ x * g + I(cumsum(x)) + z + m + rowSums(m), d9)
+new_m <- function(v) {
+    d9$m <- matrix(v, 6, 2, byrow = TRUE)
+    d9
+}
+for (Dk in list(D9, D9t)) {
+    same_d9 <- function(Dn, nd) same_new(Dn, X = as.matrix(design_matrix(Dk, nd)))
+    expect_true(same_d9(within(Dk, g <- "b"), transform(d9, g = factor("b", levels = levels(g)))))
+    expect_true(same_d9(within(Dk, g <- rev(g)), transform(d9, g = rev(g))))
+    expect_true(same_d9(within(Dk, z <- 2), transform(d9, z = 2)))
+    expect_true(same_d9(within(Dk, x <- 2), transform(d9, x = 2)))
+    expect_true(same_d9(within(Dk, x <- rev(x)), transform(d9, x = rev(x))))
+    expect_true(same_d9(within(Dk, m <- 3), new_m(3)))
+    expect_true(same_d9(within(Dk, m <- c(3, 4)), new_m(c(3, 4))))
+    expect_true(same_d9(
+        within(Dk, {
+            x <- 2
+            g <- "c"
+            m <- c(3, 4)
+        }),
+        transform(new_m(c(3, 4)), x = 2, g = factor("c", levels = levels(g)))
+    ))
+    expect_error(within(Dk, z <- c(1, 2)))
+    expect_error(
+        within(Dk, {
+            z <- 2
+            nope <- 1
+        }),
+        "Not a variable"
+    )
+    expect_true(same_new(
+        within(Dk[2, ], g <- "b"),
+        X = as.matrix(design_matrix(Dk, transform(d9, g = factor("b", levels = levels(g)))))[2, , drop = FALSE]
+    ))
+}
+## (a variable that all.vars() does not see in a term computed again)
+D9g <- design_matrix(~ x + I(z * cumsum(get("x"))), d9)
+expect_equal(
+    unname(as.matrix(within(D9g, {
+        x <- 2
+        z <- 3
+    }))[, 3]),
+    6 * 1:6
+)
+
 ## ---- groupings as indicator matrices ----
 g <- design_groups(D, d["firm"])
 g2 <- design_groups(D, d["f"])
