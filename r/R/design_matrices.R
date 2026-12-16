@@ -1,0 +1,151 @@
+## design_matrices(): both sides of a model formula over the same rows. In
+## memory, a model frame (design_frame(), frame.R) taken apart; on remote
+## data, the remote frame (xtx_frame_remote(), remote_resolve.R) in the same
+## shape.
+
+#' Design matrix, response, weights and offset of a model
+#'
+#' `design_matrices()` returns both sides of a model formula over the same
+#' rows: the design matrix, as [design_matrix()] builds it, and the response,
+#' with the weights and offset, after `subset` and `na.action` are applied to
+#' all of them together. Use [design_matrix()] when the design matrix is all
+#' that is needed.
+#'
+#' The arguments mean what they mean in [stats::model.frame()]: `weights`,
+#' `offset` and `subset` are expressions evaluated in `data`, then in the
+#' environment of the formula. Unused factor levels are dropped. No model
+#' frame is returned, and in memory no column is copied when no row is
+#' omitted.
+#'
+#' With remote data (a DuckDB connection with `table`, or Parquet paths), the
+#' rows stay in the database: `x` is a remote design, and `y`, `weights` and
+#' `offset` are columns over its rows. `weights`, `offset` and `subset` are
+#' the name of a column, a `DBI::SQL()` expression or an R expression over the
+#' columns; expressions without a SQL translation are evaluated in R, batch
+#' by batch, into a temporary table (with a message; `engine = "sql"` refuses).
+#'
+#' @param formula A model formula.
+#' @param data A data frame, a DuckDB connection, or Parquet paths. It can be
+#'   missing, as in [stats::model.frame()].
+#' @param weights,offset,subset,na.action As in [stats::lm()]. With remote
+#'   data, `na.action` is [stats::na.omit()] (the default),
+#'   [stats::na.exclude()], [stats::na.fail()] or [stats::na.pass()].
+#' @param contrasts.arg As in [stats::model.matrix()].
+#' @param table,engine,chunk_size For remote data, as in [design_matrix()].
+#' @return A list with:
+#'   * `x`: the design matrix (a remote design for remote data).
+#'   * `y`: the response: a vector, a factor, or a matrix; `NULL` for a
+#'     one-sided formula. A character response is returned as a factor. With
+#'     remote data it is a column, two columns for `cbind()` of two
+#'     expressions, or for a factor response a column of its values as text.
+#'     A logical response is 0 and 1 remotely.
+#'   * `ylevels`: the levels of a factor response, else `NULL`.
+#'   * `weights`, `offset`: vectors (columns for remote data), or `NULL`.
+#'     `offset` is the sum of the `offset()` terms and of the `offset`
+#'     argument.
+#'   * `terms`, `contrasts`, `xlevels`: the terms of the formula, and the
+#'     contrasts and factor levels of the design.
+#'   * `na.action`: the rows omitted, as the `"na.action"` attribute of a
+#'     model frame; `NULL` if none, and for remote data.
+#' @examples
+#' d <- data.frame(y = rnorm(10), x = c(NA, rnorm(9)), w = runif(10))
+#' m <- design_matrices(y ~ x, d, weights = w)
+#' dim(m$x)
+#' length(m$y)
+#' m$na.action
+#' @export
+design_matrices <- function(formula, data, weights, offset, subset, na.action,
+                            contrasts.arg = NULL, table = NULL, engine = NULL, chunk_size = NULL) {
+    call <- match.call()
+    caller <- parent.frame()
+    ## `data` is evaluated here, once, and handed on by name; the other
+    ## expressions of the call travel unevaluated, to be evaluated as
+    ## model.frame() evaluates them
+    env <- new.env(parent = caller)
+    ## (the formula too: written in the call, it is made where the caller is)
+    env$.xtx_formula <- formula
+    call$formula <- quote(.xtx_formula)
+    remote <- FALSE
+    if (!missing(data)) {
+        env$.xtx_data <- data
+        remote <- xtx_is_remote_source(data)
+        call$data <- quote(.xtx_data)
+    }
+    mf <- call[c(1L, match(c("formula", "data", "subset", "weights", "na.action", "offset"), names(call), 0L))]
+    if (remote) {
+        env$.xtx_frame <- xtx_frame_remote
+        mf$contrasts <- contrasts.arg
+        mf$table <- table
+        mf$engine <- engine
+        mf$chunk_size <- chunk_size
+        mf$.caller <- caller
+        mf[[1L]] <- quote(.xtx_frame)
+        return(xtx_matrices_remote(eval(mf, env)))
+    }
+    if (!is.null(table) || !is.null(engine) || !is.null(chunk_size)) {
+        stop("`table`, `engine` and `chunk_size` are for remote data.", call. = FALSE)
+    }
+    mf$drop.unused.levels <- TRUE
+    env$.xtx_frame <- design_frame
+    mf[[1L]] <- quote(.xtx_frame)
+    mf <- eval(mf, env)
+    tt <- attr(mf, "terms")
+    y <- if (attr(tt, "response") > 0L) mf[[attr(tt, "response")]]
+    if (is.character(y)) {
+        y <- factor(y)
+    }
+    x <- design_matrix(tt, mf, contrasts.arg = contrasts.arg)
+    list(
+        x = x,
+        y = y,
+        ylevels = if (is.factor(y)) levels(y),
+        weights = as.vector(stats::model.weights(mf)),
+        offset = as.vector(stats::model.offset(mf)),
+        terms = tt,
+        ## (from the dense matrix of one row)
+        contrasts = if (nrow(x) > 0L) attr(as.matrix(x[1L, ]), "contrasts"),
+        xlevels = stats::.getXlevels(tt, mf),
+        na.action = attr(mf, "na.action")
+    )
+}
+
+## A remote frame (xtx_frame_remote()) in the shape of design_matrices().
+xtx_matrices_remote <- function(f) {
+    r <- f$response
+    D <- f$x
+    ## (expressions evaluated in R that gave a matrix)
+    n <- nrow(D)
+    if (f$ncol[["weights"]] > 1L) {
+        stop(sprintf("A design matrix can only be scaled by a number or a numeric vector of length %d (one value per row).", n),
+             call. = FALSE)
+    }
+    if (f$ncol[["offset"]] > 1L) {
+        stop(gettextf("number of offsets is %d, should equal %d (number of observations)",
+                      f$ncol[["offset"]] * n, n), call. = FALSE)
+    }
+    y <- switch(
+        r$kind,
+        none = NULL,
+        numeric = ,
+        logical = if (r$ncol == 1L) r$y else stop("The response must be one column, or cbind() of two.", call. = FALSE),
+        factor = r$y,
+        matrix = switch(
+            as.character(r$ncol),
+            "1" = r$cols[[1L]],
+            "2" = cbind(r$cols[[1L]], r$cols[[2L]]),
+            stop("With remote data, a matrix response has two columns at most.", call. = FALSE)
+        ),
+        stop("The response must be numeric, logical or a factor.", call. = FALSE)
+    )
+    list(
+        x = D,
+        y = y,
+        ylevels = r$levels,
+        weights = f$weights,
+        offset = f$offset,
+        terms = f$terms,
+        contrasts = f$contrasts,
+        xlevels = f$xlevels,
+        na.action = NULL
+    )
+}

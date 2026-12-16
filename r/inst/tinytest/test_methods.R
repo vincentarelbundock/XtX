@@ -16,6 +16,7 @@ expect_equal(
         "bilinear_diagonal",
         "design_finite",
         "design_groups",
+        "design_matrices",
         "design_matrix",
         "design_statistic",
         "gram_diagonal",

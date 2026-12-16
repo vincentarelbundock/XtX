@@ -7,7 +7,7 @@ if (!at_home()) {
 source("helpers.R")
 library(XtX)
 
-expect_true("design_statistic" %in% getNamespaceExports("XtX"))
+expect_true(all(c("design_matrices", "design_statistic") %in% getNamespaceExports("XtX")))
 expect_false(any(c("design_parts", "design_patterns") %in% getNamespaceExports("XtX")))
 
 ## no message names a function that is not exported, which a user cannot call (xtx#yxcr): the string constants

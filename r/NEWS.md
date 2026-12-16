@@ -1,3 +1,8 @@
+# XtX 0.0.1.1
+
+* `design_matrices()` returns the design matrix of a formula with the
+  response, weights and offset of the same rows.
+
 # XtX 0.0.1
 
 * First release.
