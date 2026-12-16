@@ -360,8 +360,15 @@ within.xtx_matrix <- function(data, expr, ...) {
     ## A matrix (a variable, or a column of the data recorded by
     ## design_matrix()) keeps its columns: a single value, or one row as a
     ## vector, is one for every row.
+    ## The values get their n rows only where `data` is read below: for a
+    ## matrix, and when a variable is computed again.
     data <- now[union(changed, intersect(names(now), names(vars)))]
+    redo <- pv[vnames %in% setdiff(names(vars), kept)]
+    redo <- any(vapply(redo, function(v) any(all.vars(v) %in% changed), NA))
     for (nm in changed) {
+        if (!redo && !is.matrix(vars[[nm]])) {
+            next
+        }
         rec <- x$data_inputs[[nm]]
         shape <- if (is.matrix(vars[[nm]])) {
             list(ncol = ncol(vars[[nm]]), colnames = colnames(vars[[nm]]))
