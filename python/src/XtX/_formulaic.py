@@ -16,12 +16,15 @@ scoped term to the C core instead of multiplying:
   matrix (treatment, sum, Helmert, polynomial or custom contrasts alike).
   Treatment and SAS contrasts (and full dummies) give an index map
   instead, the column of each level's single 1, so that a factor of L
-  levels takes O(L) memory rather than an L x (L - 1) table.
+  levels takes O(L) memory rather than an L x (L - 1) table;
+* pyfixest's i() gives integer codes of the distinct cells of its variables
+  and the encoded row of each cell, obtained by running pyfixest's encoder on
+  the cells; the slopes of i(f, x) are a second, numeric component.
 
 The dense matrix that the core fills from this description multiplies a
 term's factors in the same order as formulaic, so it is identical to
 formulaic's, bit for bit. Anything this module does not describe (a scaled
-term, a factor of an unknown kind) makes it return None, and the caller
+term, a factor of an unknown kind or encoder) makes it return None, and the caller
 uses formulaic's dense matrix instead (dense(): its numeric factors are
 converted to float64 first).
 
@@ -234,19 +237,21 @@ def _raw(values: Any) -> Any:
     return values
 
 
-def _encode_levels(mat_spec: ModelSpec, ev: EvaluatedFactor, values: Any, reduced: bool, sparse: bool = False) -> dict:
+def _encode_levels(mat_spec: ModelSpec, ev: EvaluatedFactor, values: Any, reduced: bool, sparse: bool = False,
+                   drop_rows: Any = (), n: int | None = None) -> dict:
     """formulaic's encoding of `values` for factor `ev` (a fresh materializer,
     so that nothing is taken from the caches of the real one); `sparse`: as
-    scipy sparse columns (the encoder state is the same)."""
+    scipy sparse columns (the encoder state is the same); `n`: the rows of
+    `values`, when they are not its length."""
     if sparse:
         mat_spec = mat_spec.update(output="sparse")
-    scratch = PandasMaterializer(pd.DataFrame(index=range(len(values))))
+    scratch = PandasMaterializer(pd.DataFrame(index=range(len(values) if n is None else n)))
     fake = EvaluatedFactor(
         factor=ev.factor,
         values=FactorValues(values, metadata=ev.values.__formulaic_metadata__),
         variables=ev.variables,
     )
-    return scratch._encode_evaled_factor(fake, mat_spec, [], reduced_rank=reduced)
+    return scratch._encode_evaled_factor(fake, mat_spec, list(drop_rows), reduced_rank=reduced)
 
 
 def _index_map(encoded: dict, nlev: int) -> np.ndarray | None:
@@ -354,10 +359,97 @@ def _reordered(encoded: dict, distinct: pd.Series, levels: list, state: dict) ->
     return out
 
 
+def _is_i(ev: EvaluatedFactor) -> bool:
+    """Whether a factor is a call of pyfixest's i(), from the module of its encoder."""
+    encoder = ev.metadata.encoder
+    return encoder is not None and (getattr(encoder, "__module__", None) or "").split(".")[0] == "pyfixest"
+
+
+def _is_slope(var2: Any) -> bool:
+    """Whether the second variable of i(f, var2) gives slopes: numbers or booleans, unless marked by C()."""
+    if isinstance(var2, FactorValues) and var2.__formulaic_metadata__.kind is Factor.Kind.CATEGORICAL:
+        return False
+    x = pd.Series(_raw(var2))
+    return pd.api.types.is_numeric_dtype(x) or (
+        pd.api.types.is_object_dtype(x) and pd.api.types.infer_dtype(x, skipna=True) == "boolean")
+
+
+def _cells(columns: list[pd.Series]) -> tuple[np.ndarray, np.ndarray]:
+    """The distinct rows of `columns` in order of first appearance (a missing value is a value): the cell of each
+    row (0-based) and the first row of each cell."""
+    cell = np.zeros(len(columns[0]), dtype=np.int64)
+    for x in columns:
+        if isinstance(x.dtype, pd.CategoricalDtype):
+            codes, k = x.cat.codes.to_numpy(), len(x.dtype.categories)
+        else:
+            codes, uniques = pd.factorize(x)
+            k = len(uniques)
+        cell = pd.factorize(cell * (k + 1) + codes + 1)[0]
+    ncell = int(cell.max()) + 1 if len(cell) else 0
+    first = np.empty(ncell, dtype=np.intp)
+    first[cell[::-1]] = np.arange(len(cell), dtype=np.intp)[::-1]
+    return cell, first
+
+
+def _i_components(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows: list[int],
+                  variables: dict) -> list[Component] | None:
+    """The components of pyfixest's i(f), i(f, x) or i(f, C(g)); None when its values are not laid out as expected.
+
+    A row of i()'s columns depends on the values of its variables in that row only (x multiplies it), once the levels
+    are known. i() finds the levels before the rows with missing values are dropped, so the encoder sees the
+    cells of all rows, and the cells that only dropped rows have are dropped by it."""
+    values = ev.values.__wrapped__
+    slope = None
+    if isinstance(values, dict):
+        if set(values) != {"__data__", "__var2__"}:
+            return None
+        parts = dict(values)
+        if _is_slope(parts["__var2__"]):
+            slope = pd.Series(_raw(parts.pop("__var2__")))
+    else:
+        parts = {"__data__": values}
+    columns = {k: pd.Series(_raw(v)) for k, v in parts.items()}
+    try:
+        cell, first = _cells(list(columns.values()))
+    except TypeError:  # values that cannot be hashed
+        return None
+    ncell = len(first)
+
+    distinct: dict[str, Any] = {k: x.iloc[first].reset_index(drop=True) for k, x in columns.items()}
+    if slope is not None:
+        distinct["__var2__"] = pd.Series(np.ones(ncell))
+    elif "__var2__" in distinct and isinstance(parts["__var2__"], FactorValues):  # C(g), which marks a factor
+        distinct["__var2__"] = FactorValues(distinct["__var2__"], metadata=parts["__var2__"].__formulaic_metadata__)
+    kept = _drop(cell, drop_rows)
+    used = np.zeros(ncell, dtype=bool)
+    used[kept] = True
+    encoded = _encode_levels(spec, ev, distinct if isinstance(values, dict) else distinct["__data__"], reduced,
+                             drop_rows=np.flatnonzero(~used).tolist(), n=ncell)
+    codes = np.cumsum(used)[kept].astype(np.int32)  # (1-based, among the cells of the kept rows)
+    nused = int(used.sum())
+    cmap = _index_map(encoded, nused) if IMPLICIT else None
+    table = None
+    if cmap is None:
+        table = np.zeros((nused, len(encoded)), dtype=np.float64, order="F")
+        for j, v in enumerate(encoded.values()):
+            table[:, j] = _columns(v)
+    out = [Component("f", variables.setdefault(ev.expr, len(variables)), ev.expr, list(encoded), codes=codes,
+                     contrast=table, dtypes=[_dtype(v) for v in encoded.values()], cmap=cmap)]
+    if slope is not None:
+        x = _drop(slope, drop_rows).to_numpy(dtype=np.float64)
+        # its name is part of the names of the first component
+        out.append(Component("n", variables.setdefault((ev.expr, "slope"), len(variables)), ev.expr, [""],
+                             values=np.array(x, order="F").reshape((-1, 1), order="F"),
+                             dtypes=[np.dtype(np.float64)]))
+    return out
+
+
 def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows: list[int]):
     """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
-    factor."""
+    factor; None for a custom encoder whose levels are not where formulaic's are."""
     raw = _raw(ev.values)
+    if isinstance(raw, dict):
+        return None
     data = _drop(raw, drop_rows)
     state = spec.encoder_state.get(ev.expr, (None, {}))[1]
     series = data if isinstance(data, pd.Series) else pd.Series(data)
@@ -390,6 +482,9 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
                 spec.encoder_state.pop(ev.expr, None)
                 first = _encode_levels(spec, ev, distinct, reduced)
         state = spec.encoder_state[ev.expr][1]
+        if "categories" not in state:
+            del spec.encoder_state[ev.expr]  # (formulaic encodes the whole column instead)
+            return None
     levels = list(state["categories"])
     contrasts = getattr(state.get("contrasts"), "contrasts", None)
     cmap = None
@@ -543,7 +638,7 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
         scoped = list(mat._get_scoped_terms(terms_in, ensure_full_rank=spec.ensure_full_rank))
 
     n = mat.nrows - len(drop_rows)
-    variables: dict[str, int] = {}
+    variables: dict[Any, int] = {}
     terms: list[Term] = []
     structure = []
     off = 0
@@ -559,12 +654,23 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
                 off += 1
                 continue
             comps = []
+            factor_names = []  # of the columns of each factor (i() has two components)
             for sf in st.factors:
                 ev = sf.factor
                 kind = ev.metadata.kind
+                if kind is Factor.Kind.CATEGORICAL and _is_i(ev):
+                    parts = _i_components(spec, ev, sf.reduced, drop_rows, variables)
+                    if parts is None:
+                        return None
+                    comps += parts
+                    factor_names.append(parts[0].names)
+                    continue
                 var = variables.setdefault(ev.expr, len(variables))
                 if kind is Factor.Kind.CATEGORICAL:
-                    codes, levels, table, names, dtypes, cmap = _categorical(spec, ev, sf.reduced, drop_rows)
+                    encoding = _categorical(spec, ev, sf.reduced, drop_rows)
+                    if encoding is None:
+                        return None
+                    codes, levels, table, names, dtypes, cmap = encoding
                     comps.append(Component("f", var, ev.expr, names, codes=codes, contrast=table, levels=levels,
                                            dtypes=dtypes, cmap=cmap))
                 elif kind is Factor.Kind.NUMERICAL:
@@ -582,11 +688,12 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
                                            dtypes=[_dtype(v) for v in encoded.values()]))
                 else:
                     return None
+                factor_names.append(names)
             # formulaic's column names: the product of the factors' columns,
             # the first factor varying fastest
             names = [
                 ":".join(p[::-1])
-                for p in itertools.product(*(c.names for c in reversed(comps)))
+                for p in itertools.product(*reversed(factor_names))
             ]
             if not names:
                 continue
