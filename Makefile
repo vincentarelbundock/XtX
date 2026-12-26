@@ -32,7 +32,7 @@ PYTHON ?= python/.venv/bin/python
 
 py-install: sync ## Install the Python package (editable) into python/.venv
 	test -x $(PYTHON) || uv venv python/.venv
-	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest pytest-xdist polars pyarrow "duckdb>=2"
+	uv pip install --python $(PYTHON) meson-python meson ninja numpy scipy pandas formulaic pytest pytest-xdist polars pyarrow "duckdb>=2" "pyfixest>=0.70; python_version >= '3.11'"
 	uv pip install --python $(PYTHON) --no-build-isolation -e python
 
 py-test: sync-check ## Run the Python tests in parallel workers (after checking the copies of the C core)

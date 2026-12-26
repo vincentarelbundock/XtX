@@ -4,7 +4,7 @@
 # installed package, not python/src).
 #
 # test: Linux, macOS and Windows x the supported Pythons, with the optional
-#   backends (polars, pyarrow, duckdb >= 2 where it has wheels: not 3.10) and
+#   backends (polars, pyarrow, duckdb >= 2 where it has wheels: not 3.10), pyfixest (not 3.10) and
 #   the latest formulaic.
 # deps: on Linux, pyproject's dependency floors (pinned exactly), the latest formulaic without the optional backends (their
 #   tests skip), polars without pyarrow, and a build without OpenMP (-Dopenmp=disabled).
@@ -65,8 +65,8 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then py=venv/Scripts/python; else py=venv/bin/python; fi
           echo "PY=$PWD/$py" >> "$GITHUB_ENV"
           # duckdb >= 2 (pyproject's floor) has no wheels for Python 3.10: the
-          # remote tests skip there (importorskip)
-          $py -m pip install dist/*.whl pytest pytest-xdist polars pyarrow "duckdb>=2; python_version >= '3.11'"
+          # remote tests skip there (importorskip), as do those of pyfixest's i()
+          $py -m pip install dist/*.whl pytest pytest-xdist polars pyarrow "duckdb>=2; python_version >= '3.11'" "pyfixest>=0.70; python_version >= '3.11'"
           $py -m pip list
       - name: pytest
         working-directory: python
