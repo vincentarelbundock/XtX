@@ -4,7 +4,7 @@ requires = ["meson-python>=0.16", "meson>=1.4", "numpy>=2.0"]
 
 [project]
 name = "XtX"
-version = "0.0.1"
+version = "0.0.2"
 description = "Fast and memory-efficient algebra on model matrices"
 readme = "README.md"
 license = "GPL-2.0-or-later"
@@ -25,7 +25,7 @@ Homepage = "https://vincentarelbundock.github.io/XtX"
 Source = "https://github.com/vincentarelbundock/XtX"
 
 [dependency-groups]
-test = ["pytest>=8", "pytest-xdist>=3", "polars>=1.0", "duckdb>=2.0"]
+test = ["pytest>=8", "pytest-xdist>=3", "polars>=1.0", "duckdb>=2.0", "pyfixest>=0.70; python_version >= '3.11'"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
