@@ -414,6 +414,28 @@ static int *selected_cols(SEXP cols)
     return c;
 }
 
+/* General contrasts, interactions and scaled or combined designs. */
+SEXP xtx_jac_predict(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
+                     SEXP s2, SEXP cols, SEXP b, SEXP V, SEXP nthreads_)
+{
+    rjac R;
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
+    int p = isNull(cols) ? R.J.p : LENGTH(cols);
+    if (!isReal(b) || XLENGTH(b)!=p || !isReal(V) || !isMatrix(V) || nrows(V)!=p || ncols(V)!=p)
+        error("Invalid prediction arguments");
+    const char *names[] = {"xb", "diag_xvxt", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
+    SEXP xb = SET_VECTOR_ELT(out,0,allocVector(REALSXP,R.J.n));
+    SEXP q = SET_VECTOR_ELT(out,1,allocVector(REALSXP,R.J.n));
+    if (isNull(cols))
+        xtx_rows_predict(&R.J,NULL,R.J.n,REAL_RO(V),asInteger(nthreads_),REAL(q),REAL_RO(b),REAL(xb));
+    else
+        xtx_rows_predict_sel(&R.J,selected_cols(cols),p,REAL_RO(V),NULL,asInteger(nthreads_),
+                             REAL(q),REAL_RO(b),REAL(xb));
+    UNPROTECT(2);
+    return out;
+}
+
 SEXP xtx_sub_collapse(SEXP p_, SEXP cols, SEXP B, SEXP square_)
 {
     int p = asInteger(p_), square = asLogical(square_);

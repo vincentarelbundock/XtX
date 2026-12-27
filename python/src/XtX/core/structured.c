@@ -2140,6 +2140,14 @@ void xtx_core_struct_quad(const sctx *Sp, const double *Sdd_in, const double *co
 			  const double *const *stab_in, int np, const int *pr,
 			  const double *const *ptab, int nthreads_req, double *o)
 {
+    xtx_core_struct_predict(Sp,Sdd_in,atab_in,stab_in,np,pr,ptab,nthreads_req,o,NULL,NULL);
+}
+
+void xtx_core_struct_predict(const sctx *Sp, const double *Sdd_in, const double *const *atab_in,
+			  const double *const *stab_in, int np, const int *pr,
+			  const double *const *ptab, int nthreads_req, double *o,
+                          const double *const *coef, double *xb)
+{
     const sctx S = *Sp;
     xtx_len nblocks = xtx_block_count(S.n, BLOCK);
     int nthreads = xtx_worker_count(nthreads_req, nblocks);
@@ -2191,7 +2199,26 @@ void xtx_core_struct_quad(const sctx *Sp, const double *Sdd_in, const double *co
 	double *ob = o + i0;
 	for (int r = 0; r < nb; r++) ob[r] = 0.0;
 	for (int t = 0; t < S.nt; t++) term_block(&S.t[t], S.n, i0, nb, Bt[t].F, Bt[t].N);
-	const double *zt = Zt[th];
+	/* Reuse the same numeric products and factor indices in model
+           order, including interactions, before applying the triangle. */
+        if (xb) {
+            double *pred = xb + i0;
+            for (int r = 0; r < nb; r++) pred[r] = 0;
+            for (int t = 0; t < S.nt; t++) {
+                const sterm *T = S.t+t;
+                for (int u = 0; u < T->ns; u++) {
+                    const double *val = Bt[t].N + (size_t)u*BLOCK;
+                    const double *c = coef[t] + (xtx_len)u*T->L;
+                    if (T->L == 1) {
+                        for (int r = 0; r < nb; r++) pred[r] += val[r]*c[0];
+                    } else {
+                        const int *F = Bt[t].F;
+                        for (int r = 0; r < nb; r++) pred[r] += val[r]*c[F[r]];
+                    }
+                }
+            }
+        }
+        const double *zt = Zt[th];
 	if (qd > 0) {
 	    double *w = Zt[th];
 	    for (int j = 0; j < qd; j++) {

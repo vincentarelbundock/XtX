@@ -194,6 +194,12 @@ static void matprod(int m, int n, int k, const double *A, int lda, const double 
 
 int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o)
 {
+    return xtx_core_predict(S,V,cap,nthreads,o,NULL,NULL);
+}
+
+int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
+                     const double *beta, double *xb)
+{
     int nt = S->nt, p = S->p;
     int *dcols = (int *) xtx_alloc(at_least_one(p), sizeof(int));
     int qd = xtx_core_dense_columns(S, dcols);
@@ -297,7 +303,12 @@ int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, doub
 	    }
 	    ptab[j] = M;
 	}
-    xtx_core_struct_quad(S, Sdd, atab, stab, np, pairs, ptab, nthreads, o);
+    const double **coef = NULL;
+    if (beta) {
+        coef = xtx_alloc(nta,sizeof(double *));
+        for (int t = 0; t < nt; t++) coef[t] = mult_term(&S->t[t],beta,1,p);
+    }
+    xtx_core_struct_predict(S, Sdd, atab, stab, np, pairs, ptab, nthreads, o, coef, xb);
     xtx_release(mark);
     return 1;
 }

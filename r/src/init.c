@@ -82,6 +82,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 9},
     {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 11},
     {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 9},
+    {"xtx_jac_predict", (DL_FUNC) &xtx_jac_predict, 10},
     {"xtx_jac_bilinear", (DL_FUNC) &xtx_jac_bilinear, 15},
     {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 9},
     {"xtx_jac_gram_mult", (DL_FUNC) &xtx_jac_gram_mult, 9},
@@ -123,6 +124,7 @@ static const R_CallMethodDef CallEntries[] = {
     /* 3fya */
     {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 4},
     {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 4},
+    {"xtx_contract_predict", (DL_FUNC) &xtx_contract_predict, 6},
     {"xtx_contract_quad", (DL_FUNC) &xtx_contract_quad, 5},
     {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 2},
     {"xtx_contract_gsum", (DL_FUNC) &xtx_contract_gsum, 4},

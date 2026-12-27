@@ -102,3 +102,34 @@ expect_equal(design_products(D, y = Y, w = w, outputs = c("xtwx", "ytwy", "xtwy"
              list(xtwx = crossprod(X, w*X), ytwy = crossprod(Y, w*Y), xtwy = crossprod(X, w*Y)))
 expect_equal(design_products(D, y = d$x, w = w, outputs = c("xtwy", "diag_xtwx", "xtwx"))$diag_xtwx,
              diag(crossprod(X, w*X)))
+
+# The covariance may be nonsymmetric. Reuse the same design across
+# changing coefficient vectors and check the original predictor order.
+local({
+    old <- options(xtx.threads = 2L)
+    on.exit(options(old))
+    for (A in list(D, as.matrix(D), design_matrix(~ x*f, d), design_matrix(~ f*g, d),
+                   design_matrix(~ x + g, d, contrasts.arg = list(g = "contr.sum")),
+                   design_matrix(~ x + I(x^2), d), D*w, D[, c(3, 1, 3)], D[, 1:3], design_matrix(~ x + I(x^2), d)[, 1:2], D + 2*D)) {
+        P <- design_prepare(A)
+        X <- as.matrix(A)
+        p <- ncol(X)
+        V <- matrix(rnorm(p*p), p)
+        for (z in list(A, P)) {
+            b <- rnorm(p)
+            a <- design_products(z, b, V = V, offset = off, outputs = c("diag_xvxt", "xb", "eta"))
+            expect_equal(a$xb, as.vector(X %*% b))
+            expect_equal(a$eta, as.vector(X %*% b) + off)
+            expect_equal(a$diag_xvxt, unname(rowSums((X %*% V) * X)))
+        }
+    }
+    d <- data.frame(x = c(1, 1), f = factor(c("a", "b")))
+    for (f in list(~ f*x, ~ x*f)) {
+        A <- design_matrix(f, d)
+        b <- c(1e16, -1e16, 1, 0)
+        expect_identical(design_products(A, b, V = diag(4), outputs = c("xb", "diag_xvxt"))$xb,
+                         as.vector(A %*% b))
+    }
+    bad <- design_matrix(~ x, data.frame(x = c(1, Inf)))
+    expect_error(design_products(bad, c(0, 1), V = diag(2), outputs = c("xb", "diag_xvxt")))
+})

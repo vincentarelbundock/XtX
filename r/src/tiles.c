@@ -359,7 +359,7 @@ SEXP xtx_eval_r(SEXP x, SEXP beta, SEXP offset, SEXP order, SEXP predictors, SEX
     xtx_loss loss;
     xtx_tile_fn fn = NULL;
     const void *context = NULL;
-    int workers = 1;
+    int workers = isNull(fun) ? asInteger(threads) : 1;
     if (isFunction(fun)) {
         fn = r_quad;
         context = fun;

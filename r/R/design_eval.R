@@ -91,16 +91,23 @@ design_products <- function(x, b = NULL, loss = NULL, ..., y = NULL, w = NULL,
 
     remote <- xtx_is_remote(x)
     if (remote && objective) stop("Loss callbacks require local rows. Use design_reduce() to process batches.")
-    if (!remote) {
-        plan <- design_prepare(x)
-        x <- plan$x
-    }
+    paired <- !remote && !is.null(b) && keep_q && all(outputs %in% c("xb", "eta", "diag_xvxt"))
+    # Structured prediction validates its inputs while selecting the kernel.
+    # Avoid scanning the rows and preparing unrelated solver blocks twice.
+    plan <- if (!remote && !(paired && (inherits(x, "xtx_matrix") || xtx_is_sub(x)))) design_prepare(x)
+    if (!is.null(plan)) x <- plan$x
     p <- ncol(x)
     if (!is.null(b)) b <- xtx_vector_arg(b, p)
     if (!is.null(V)) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = p, ncols = p)
         if (!all(is.finite(V))) stop("Supply a finite V.")
         if (!is.double(V)) storage.mode(V) <- "double"
+    }
+    if (paired) {
+        if (!is.null(offset)) offset <- xtx_vector_arg(offset, nrow(x))
+        ans <- xtx_joint_prediction(x, plan, b, V)
+        if ("eta" %in% outputs) ans$eta <- if (is.null(offset)) ans$xb else ans$xb + offset
+        return(ans[outputs])
     }
     # The diagonal of a requested full Gram is available without another reduction.
     need <- outputs
@@ -280,4 +287,46 @@ xtx_remote_products <- function(x, b, y, w, V, offset, need) {
         }
     }
     ans
+}
+
+# Share packed panels for numeric matrices, term blocks and contrast
+# lookups for structured designs, or active columns for general row designs.
+xtx_joint_prediction <- function(x, plan, b, V) {
+    if (is.matrix(x)) {
+        z <- .Call(C_xtx_eval_r, plan, b, NULL, 0L, TRUE, NULL, FALSE, FALSE,
+                   NULL, 0L, V, TRUE, NULL, design_threads())
+        return(list(xb = z$eta, diag_xvxt = z$quadratic))
+    }
+    if (inherits(x, "xtx_matrix") && nrow(x) && ncol(x)) {
+        st <- xtx_struct_single(as_jac(x), b)
+        if (!is.null(st) && xtx_safe_product(V) &&
+            !(xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V))) {
+            ans <- .Call(C_xtx_contract_predict, st$design$setup, st$design$vars, b, V,
+                         the$table_cap, design_threads())
+            if (!is.null(ans)) {
+                if (!is.null(st$scale)) {
+                    ans$xb <- st$scale * ans$xb
+                    ans$diag_xvxt <- st$scale^2 * ans$diag_xvxt
+                }
+                if (xtx_all_finite(ans$diag_xvxt) && xtx_all_finite(ans$xb)) return(ans)
+            }
+        }
+    }
+    cols <- NULL
+    if (xtx_is_sub(x) && nrow(x) && ncol(x)) {
+        J <- as_jac(xtx_sub_of(x))
+        # A repeated or permuted subset uses the parent's projection order.
+        # Keep its existing cancellation behavior.
+        if (!is.unsorted(xtx_sub_cols(x), strictly = TRUE) && !is.null(xtx_struct_single(J, b))) {
+            cols <- xtx_sub_cols(x)
+            args <- jac_args(J)
+        }
+    }
+    if (is.null(cols)) {
+        if (is.null(plan)) plan <- design_prepare(x)
+        args <- plan$args
+    }
+    if (!is.null(args))
+        return(do.call(.Call, c(list(C_xtx_jac_predict), args, list(cols, b, V, design_threads()))))
+    list(xb = as.vector(x %*% b), diag_xvxt = quadratic_diagonal(x, V))
 }

@@ -541,6 +541,21 @@ SEXP xtx_contract_quad(SEXP setup, SEXP vars, SEXP V_, SEXP cap_, SEXP nthreads_
     return ok ? out : R_NilValue;
 }
 
+SEXP xtx_contract_predict(SEXP setup, SEXP vars, SEXP b, SEXP V, SEXP cap, SEXP threads)
+{
+    sctx S;
+    PROTECT(build_sctx(&S,setup,vars));
+    if (!isReal(b) || XLENGTH(b)!=S.p || !isReal(V) || !isMatrix(V) ||
+        nrows(V)!=S.p || ncols(V)!=S.p) error("Invalid prediction arguments");
+    const char *names[] = {"xb", "diag_xvxt", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
+    SEXP xb = SET_VECTOR_ELT(out,0,allocVector(REALSXP,S.n));
+    SEXP q = SET_VECTOR_ELT(out,1,allocVector(REALSXP,S.n));
+    int ok = xtx_core_predict(&S,REAL_RO(V),asReal(cap),asInteger(threads),REAL(q),REAL_RO(b),REAL(xb));
+    UNPROTECT(2);
+    return ok ? out : R_NilValue;
+}
+
 /* Is the row kernel better than the tables for diag(X V X')? */
 SEXP xtx_contract_quad_sparse(SEXP setup, SEXP vars)
 {

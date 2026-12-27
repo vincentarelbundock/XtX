@@ -366,6 +366,10 @@ void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthr
 void xtx_core_struct_quad(const sctx *S, const double *Sdd, const double *const *A,
 			  const double *const *Mself, int np, const int *pairs,
 			  const double *const *Mpair, int nthreads, double *o);
+void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *const *A,
+			  const double *const *Mself, int np, const int *pairs,
+			  const double *const *Mpair, int nthreads, double *o,
+                          const double *const *coef, double *xb);
 
 /* The columns of the dense part (terms with one level), in the order the
    quadratic kernel expects Sdd: returns qd and writes their global 0-based
@@ -481,6 +485,8 @@ void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *
 /* o = diag(X V X') (n), V p x p finite.  Returns 0, leaving o untouched,
    when the tables of the factors' terms would hold more than `cap` doubles
    (the caller then uses a row kernel). */
+int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, double *o,
+                     const double *b, double *xb);
 int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, double *o);
 
 /* Is the design wide with few non-zeros per row, so that a row kernel
@@ -581,6 +587,9 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
 /* o = diag(J V J') (n) for a finite p x p V. */
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
                          int *cols, double *vals, double *out);
+/* Prediction and its quadratic form share one set of active entries. */
+void xtx_rows_predict(const xtx_jrows *, const int *rows, xtx_len n, const double *V,
+                      int nthreads, double *out, const double *b, double *xb);
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
 		   int nthreads, double *o);
 /* o = diag(A V B') (n) for two Jacobians with the same rows and a finite
@@ -624,6 +633,9 @@ void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
 /* Diagonal of J[, cols] V J[, cols]' for k selected columns only. */
 void xtx_rows_quad_sel(const xtx_jrows *J, const int *cols, int k,
                        const double *V, const double *outer, int nthreads, double *out);
+void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
+                       const double *V, const double *outer, int nthreads, double *out,
+                          const double *b, double *xb);
 /* Gram blocks of selected columns, optionally per group: o = A[, ca]'
    diag(w) B[, cb] (na x nb), from the row entries of the selected columns
    only (the dense block's NaN and Inf semantics; a column left out never
