@@ -67,12 +67,10 @@ Gaussian moments computed in batches, peak RSS reached 560 MiB with
 nanoarrow and 2,011 MiB with record batches. The automatic Gaussian SQL
 path does not use either fetch method.
 
-## Mergeable states experiment
+## Mergeable states
 
-merge.R uses a closure over the current public reducer to merge counts,
-means and centered sums of squares. With observations near 1e9, the
-variance agreed with var() within 1.3e-10 over 1, 10 and 100 batches.
-Raw sums of squares lost precision. A possible extension is an optional
-merge function with the first nonempty batch as its initial state,
-preserving additive reduction by default. Finalization belongs with the
-caller. This experiment adds no public API.
+[merge.R](merge.R) uses `design_reduce(..., merge = combine)` to merge
+counts, means and centered sums of squares. With observations near 1e9,
+the variance agreed with var() within 1.3e-10 over 1, 10 and 100 batches.
+Raw sums of squares lost precision. The first nonempty batch initializes
+the state. The caller computes the final variance from the result.

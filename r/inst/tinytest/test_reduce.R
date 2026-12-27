@@ -21,6 +21,7 @@ if (requireNamespace("arrow", quietly = TRUE) && requireNamespace("duckdb", quie
     DBI::dbWriteTable(con, "obs", d)
     R <- design_matrix(~ x * g, con, table = "obs", chunk_size = 3)
     expect_equal(design_reduce(R, mom, "y"), target)
+    expect_equal(design_reduce(R, function(D, y) range(y), "y", merge = range), range(d$y))
     expect_equal(design_reduce(R, mom, with(R, x * 2)), target)
     expect_equal(design_reduce(R, function(X) {stopifnot(nrow(X) <= 3); nrow(X)}), 12)
     expect_error(design_reduce(R, function(X) stop("callback")), "callback")
@@ -40,3 +41,27 @@ expect_error(design_matrix(~ x, function(i) d, n_chunks = 1, prototype = d, outp
 expect_error(design_reduce(D))
 expect_error(design_reduce(D, compress = list(unknown = 1)))
 expect_error(design_reduce(D, compress = list(1)))
+
+## Arbitrary states, including NULL, ordered updates and empty batches.
+parts <- list(integer(), 1:3, integer(), 4:8, 9:12)
+stream <- design_matrix(~ g, function(i) d[parts[[i]], ], n_chunks = length(parts), prototype = d)
+span <- function(X, y) range(y)
+expect_equal(design_reduce(stream, span, "y", merge = range), range(d$y))
+expect_equal(design_reduce(stream, function(X) as.character(nrow(X)), merge = paste0), "354")
+expect_identical(design_reduce(D, function(X) NULL, merge = stop), NULL)
+expect_identical(design_reduce(stream, function(X) NULL, merge = function(a, b) NULL), NULL)
+expect_equal(design_reduce(stream, function(X) NULL, merge = function(a, b) if (is.null(a)) 1L else a + 1L), 2L)
+expect_error(design_reduce(stream, nrow, merge = function(a,b) stop("boom")), "boom")
+expect_error(design_reduce(stream, compress = TRUE, merge = range), "Supply FUN")
+expect_error(design_reduce(stream, nrow, merge = 42))
+empty <- design_matrix(~ g, function(i) d[0, ], n_chunks = 1, prototype = d)
+expect_error(design_reduce(empty, nrow, merge = range), "empty source")
+for (option in list(TRUE, list(max_bytes = 1))) {
+    z <- design_reduce(stream, span, y = "y", merge = range, compress = option)
+    expect_equal(z$result, range(d$y))
+    expect_equal(z$compressed, isTRUE(option))
+}
+## A merge may capture both arguments for later use.
+chain <- design_reduce(stream, function(X) { n <- nrow(X); function() n },
+                       merge = function(a, b) function() c(a(), b()))
+expect_equal(chain(), c(3, 5, 4))

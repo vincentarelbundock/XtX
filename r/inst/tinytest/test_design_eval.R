@@ -58,3 +58,44 @@ for (f in list(~ x*g, ~ g*x)) {
     expect_equal(gram_operator(D)$mult(b), drop(crossprod(model.matrix(f, d), ref)))
     expect_equal(a$gradient, gram_operator(D)$mult(b))
 }
+
+## Mixed index-coded designs handle full curvature in tiles.
+local({
+    set.seed(431)
+    n <- 31007L
+    d <- data.frame(x = rnorm(n), z = rnorm(n), g = gl(6L, 1L, n), h = gl(5L, 9L, n))
+    d$M <- I(matrix(rnorm(3L*n), n))
+    y <- rnorm(n)
+    w <- rnorm(n)
+    off <- runif(n)
+    rhs <- cbind(y, w)
+    old <- options(xtx.threads = 2L)
+    on.exit(options(old))
+    for (f in list(~ x + g, ~ x*g + z, ~ 0 + g + h + x, ~ g + M, ~ g + x:g + z:h)) {
+        D <- design_matrix(f, d)
+        X <- model.matrix(f, d)
+        b <- rnorm(ncol(X))
+        V <- diag(ncol(X))
+        eta <- drop(X %*% b) + off
+        tiles <- 0L
+        callback <- function(e, rows, order, q) {
+            tiles <<- tiles + 1L
+            list(value = sum(q), gradient = e - y[rows], hessian = w[rows])
+        }
+        z <- design_eval(D, b, callback, offset = off, quadratic = V, by = d$h,
+                         outputs = c("value","gradient","info","scores","quadratic","curvature"))
+        expect_true(tiles > 1L)
+        expect_equal(z$value, sum(X^2))
+        expect_equal(z$quadratic, rowSums(X^2), check.attributes = FALSE)
+        expect_equal(z$curvature, w)
+        expect_equal(z$info, crossprod(X, w*X))
+        expect_equal(z$gradient, drop(crossprod(X, eta - y)))
+        expect_equal(z$scores, rowsum(X*(eta-y), d$h, reorder = FALSE), check.attributes = FALSE)
+        a <- design_eval(D, rhs = rhs, weights = w)
+        expect_equal(a$info, z$info)
+        expect_equal(a$transpose, crossprod(X, rhs))
+        obj <- design_eval(D, b, row_kernel("gaussian", y), offset = off)
+        expect_equal(obj$gradient, z$gradient)
+        expect_equal(obj$info, crossprod(X))
+    }
+})

@@ -1,4 +1,4 @@
-xtx_compress_reduce <- function(x, FUN, args, compress) {
+xtx_compress_reduce <- function(x, FUN, args, compress, merge) {
     statistics <- compress$statistics
     by <- compress$by %||% character()
     moments <- compress$moments
@@ -73,7 +73,7 @@ xtx_compress_reduce <- function(x, FUN, args, compress) {
         }
         value
     }
-    answer <- xtx_reduce(x, consume, args)
+    answer <- xtx_reduce(x, consume, args, merge)
     out <- list(compressed = FALSE, reason = reason, rows = n,
                 result = if (!is.null(FUN)) answer)
     if (!is.null(reason)) return(out)

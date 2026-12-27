@@ -29,7 +29,7 @@ struct xtx_tiles {
 typedef struct xtx_tiles plan;
 
 /* One classifier for dense panels, per-group moments and sparse
-   products. A general index-coded layout can do first derivatives
+   products. A general index-coded layout can accumulate derivatives
    without ever materializing indicator columns. */
 static int layout(plan *a, const sctx *s)
 {
@@ -91,7 +91,7 @@ static int layout(plan *a, const sctx *s)
     }
     a->group = NULL;
     a->indexed = 1;
-    return a->order < 2;
+    return 1;
 }
 
 static void size_panel(plan *a)
@@ -396,13 +396,53 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
     return 1;
 }
 
-static double indexed_tile(const plan *a, xtx_len first, int m, double *e, double *grad)
+/* The layout check guarantees one active column per factor term and
+   contiguous columns for each numeric term. Gather one row in model
+   order and update only the upper triangle of its active columns. */
+static int indexed_info(const plan *a, xtx_len first, int m, const double *g,
+                        const double *h, double *grad, double *H, double *values)
+{
+    const sctx *s = a->design;
+    int *cols = a->cols;
+    for (int i = 0; i < m; i++) {
+        xtx_len r = first + i;
+        int n = 0;
+        for (int j = 0; j < s->nt; j++) {
+            const sterm *t = s->t+j;
+            if (!t->count) continue;
+            if (t->nf) {
+                int k = group_index(t,r);
+                if (k < 0) return 0;
+                if (!k) continue;
+                cols[n] = t->off+k-1;
+                values[n++] = t->nn ? t->num[0][r] : 1;
+            } else for (int k = 0; k < t->count; k++) {
+                cols[n] = t->off+k;
+                values[n++] = t->nn ? t->num[0][r+(xtx_len)k*a->n] : 1;
+            }
+        }
+        for (int j = 0; j < n; j++) {
+            int c = cols[j];
+            if (a->beta) grad[c] += g[i]*values[j];
+            double w = h[i]*values[j];
+            double *out = H+(xtx_len)c*a->p;
+            for (int k = 0; k <= j; k++) out[cols[k]] += values[k]*w;
+        }
+    }
+    return 1;
+}
+
+static double indexed_tile(const plan *a, xtx_len first, int m, double *e,
+                           double *grad, double *H)
 {
     if (a->beta && !terms(a,first,m,e,NULL)) return NAN;
     double *g = grad ? e+m : NULL;
-    double *h = extra_h(a) ? e+(1+a->order)*m : NULL;
+    double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
     double value = evaluate(a,first,m,e,g,h,NULL);
-    if (g && isfinite(value) && !terms(a,first,m,g,grad)) return NAN;
+    if (!isfinite(value)) return value;
+    if (H) {
+        if (!indexed_info(a,first,m,g,h,grad,H,h+m)) return NAN;
+    } else if (g && !terms(a,first,m,g,grad)) return NAN;
     return value;
 }
 
@@ -419,7 +459,7 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
     const plan *a = J->a;
     worker *w = J->w+t;
     plan local;
-    if (a->sparse) {
+    if (w->cols) {
         local = *a;
         local.cols = w->cols;
         a = &local;
@@ -427,7 +467,7 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
     if (initial) w->value = 0;
     for (xtx_len i = first; i < end; i += a->rows) {
         int m = end-i < a->rows ? (int)(end-i) : a->rows;
-        w->value += a->indexed ? indexed_tile(a,i,m,w->buf,w->grad) :
+        w->value += a->indexed ? indexed_tile(a,i,m,w->buf,w->grad,w->H) :
                     a->group ? group_tile(a,i,m,w->buf,w->mom)
                         : numeric_tile(a,i,m,w->buf,w->grad,w->H);
     }
@@ -472,7 +512,8 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (!fn && beta && !a.group && a.design) a.indexed = 1;
     xtx_len p = a.p;
     xtx_len size = a.indexed ? (1+order)*(xtx_len)a.rows : a.scratch;
-    if (a.sparse) size = a.scratch + p;
+    int row_scratch = a.sparse || (a.indexed && H);
+    if (row_scratch) size = a.scratch + p;
     if (extra_h(&a)) size += a.rows;
     xtx_len ng = order ? p : 0, nh = order == 2 ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
@@ -486,7 +527,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     double *panels = a.buffer && !a.group && !a.indexed && size <= PTRDIFF_MAX/T
         ? a.buffer(a.owner,size*T) : NULL;
     for (int t = 0; t < T; t++) {
-        if (a.sparse) w[t].cols = xtx_alloc(p,sizeof(int));
+        w[t].cols = row_scratch ? xtx_alloc(p,sizeof(int)) : NULL;
         w[t].buf = panels ? panels + t*size : (double *)xtx_alloc(size,sizeof(double));
         w[t].grad = G ? G[t] : NULL;
         w[t].H = B ? B[t] : NULL;

@@ -2,9 +2,9 @@
 % Please edit documentation in R/reduce.R
 \name{design_reduce}
 \alias{design_reduce}
-\title{Reduce additive statistics over batches of a design}
+\title{Reduce statistics over batches of a design}
 \usage{
-design_reduce(x, FUN = NULL, ..., compress = FALSE)
+design_reduce(x, FUN = NULL, ..., compress = FALSE, merge = NULL)
 }
 \arguments{
 \item{x}{An in-memory design, numeric matrix, remote design or stream.}
@@ -27,18 +27,28 @@ Returns weighted group means and sums of squared deviations in
 \item \code{max_bytes} limit for retained native table arrays (default 256 MiB).
 Batches, temporary buffers and representative rows need additional memory.
 }}
+
+\item{merge}{Optional function of two states. With \code{merge = NULL},
+results are added as described above. Otherwise \code{FUN} may return any
+R object, including NULL. The first nonempty batch supplies the initial
+state. Each later batch updates it with \code{merge(state, batch_result)}
+in delivery order. A single batch returns its result unchanged.
+Use an associative operation for independence from batch boundaries
+and a commutative one if the source can reorder rows. Finalize the
+state after reduction. Requires \code{FUN}.}
 }
 \value{
-The summed callback results. With compression requested, a list with
-\code{compressed}, \code{reason}, \code{rows} and \code{result} (the usual sum, or NULL when
+The reduced callback result. With compression requested, a list with
+\code{compressed}, \code{reason}, \code{rows} and \code{result} (the reduced state, or NULL when
 \code{FUN} is omitted). Successful grouping adds the representative design
 \code{x}, \code{counts}, \code{keys}, \code{sums} and any requested \code{moments}.
 }
 \description{
 The callback sees an in-memory design as its first argument and the
 corresponding rows of each additional input. Capture fixed parameters in
-its enclosing environment. Each invocation must return a numeric vector,
-a matrix, or a named list of these with consistent dimensions and names.
+its enclosing environment. By default each invocation must return a
+numeric vector, matrix, or named list of these with consistent dimensions
+and names.
 Results are added element by element. Compute means by dividing totals
 after the reduction. An empty source is an error.
 }
@@ -76,4 +86,5 @@ s <- design_matrix(~ x, function(i) d[(2*i-1):(2*i), ], n_chunks = 3, prototype 
 moments <- function(X, y) list(xx = crossprod(X), xy = crossprod(X, y))
 design_reduce(s, moments, y = "y")
 design_reduce(design_matrix(~ x, d), moments, y = d$y)
+design_reduce(s, function(X, y) range(y), y = "y", merge = range)
 }

@@ -1,9 +1,10 @@
-#' Reduce additive statistics over batches of a design
+#' Reduce statistics over batches of a design
 #'
 #' The callback sees an in-memory design as its first argument and the
 #' corresponding rows of each additional input. Capture fixed parameters in
-#' its enclosing environment. Each invocation must return a numeric vector,
-#' a matrix, or a named list of these with consistent dimensions and names.
+#' its enclosing environment. By default each invocation must return a
+#' numeric vector, matrix, or named list of these with consistent dimensions
+#' and names.
 #' Results are added element by element. Compute means by dividing totals
 #' after the reduction. An empty source is an error.
 #'
@@ -30,6 +31,14 @@
 #' @param ... Aligned vectors or matrices in memory. For streams use column
 #'   names. For remote data use column names or columns of the same design.
 #'   A NULL argument is passed through.
+#' @param merge Optional function of two states. With `merge = NULL`,
+#'   results are added as described above. Otherwise `FUN` may return any
+#'   R object, including NULL. The first nonempty batch supplies the initial
+#'   state. Each later batch updates it with `merge(state, batch_result)`
+#'   in delivery order. A single batch returns its result unchanged.
+#'   Use an associative operation for independence from batch boundaries
+#'   and a commutative one if the source can reorder rows. Finalize the
+#'   state after reduction. Requires `FUN`.
 #' @param compress FALSE for ordinary reduction. TRUE also groups identical
 #'   design inputs across batches, summing each named numeric or logical
 #'   input in `...`. Alternatively supply a named list with any of
@@ -46,8 +55,8 @@
 #' weighted successes and trial weights for binomial regression. The callback
 #' continues on all batches if storage or `xtx.remote_compress_max` (default
 #' one million groups) is exceeded. The reader never restarts.
-#' @return The summed callback results. With compression requested, a list with
-#'   `compressed`, `reason`, `rows` and `result` (the usual sum, or NULL when
+#' @return The reduced callback result. With compression requested, a list with
+#'   `compressed`, `reason`, `rows` and `result` (the reduced state, or NULL when
 #'   `FUN` is omitted). Successful grouping adds the representative design
 #'   `x`, `counts`, `keys`, `sums` and any requested `moments`.
 #' @examples
@@ -57,27 +66,36 @@
 #' moments <- function(X, y) list(xx = crossprod(X), xy = crossprod(X, y))
 #' design_reduce(s, moments, y = "y")
 #' design_reduce(design_matrix(~ x, d), moments, y = d$y)
+#' design_reduce(s, function(X, y) range(y), y = "y", merge = range)
 #' @export
-design_reduce <- function(x, FUN = NULL, ..., compress = FALSE) {
+design_reduce <- function(x, FUN = NULL, ..., compress = FALSE, merge = NULL) {
     if (!is.null(FUN)) FUN <- match.fun(FUN)
+    if (!is.null(merge)) {
+        if (is.null(FUN)) stop("Supply FUN when using merge.")
+        merge <- match.fun(merge)
+    }
     if (isFALSE(compress)) {
         if (is.null(FUN)) stop("Supply FUN or request compression.")
-        return(xtx_reduce(x, FUN, list(...)))
+        return(xtx_reduce(x, FUN, list(...), merge))
     }
     if (isTRUE(compress)) compress <- list()
     keys <- names(compress)
     if (!is.list(compress) || length(keys) != length(compress) || anyDuplicated(keys) ||
         !all(keys %in% c("by", "statistics", "moments", "max_bytes")))
         stop("Supply a flag or named compression options.")
-    xtx_compress_reduce(x, FUN, list(...), compress)
+    xtx_compress_reduce(x, FUN, list(...), compress, merge)
 }
 
-xtx_reduce <- function(x, FUN, args) {
+xtx_reduce <- function(x, FUN, args, merge) {
+    started <- FALSE
     total <- NULL
     consume <- function(D, columns) {
         if (!identical(colnames(D), colnames(x))) stop("Design columns changed between batches.")
         part <- do.call(FUN, c(list(D), columns))
-        if (is.list(part)) {
+        if (!is.null(merge)) {
+            ## Force both arguments before replacing the state, even if merge returns a closure.
+            total <<- if (started) forceAndCall(2L, merge, total, part) else part
+        } else if (is.list(part)) {
             if (!length(part) || is.null(names(part)) || anyNA(names(part)) ||
                 any(!nzchar(names(part))) || anyDuplicated(names(part)) || is.data.frame(part))
                 stop("Return a nonempty list with unique names.")
@@ -87,6 +105,7 @@ xtx_reduce <- function(x, FUN, args) {
         } else {
             total <<- xtx_reduce_add(part, total)
         }
+        started <<- TRUE
     }
     if (inherits(x, "xtx_stream") && !is.null(x$dataset)) {
         xtx_scan_arrow(x, args, consume)
@@ -114,7 +133,7 @@ xtx_reduce <- function(x, FUN, args) {
         }
         if (nrow(x)) consume(x, args)
     }
-    if (is.null(total)) stop("Cannot reduce an empty source.")
+    if (!started) stop("Cannot reduce an empty source.")
     total
 }
 
