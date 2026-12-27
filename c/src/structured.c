@@ -1158,8 +1158,26 @@ typedef struct {
     int np;
     double scalar;
     int *nx, *Lx, **xpos, **xstr;
+    int *source;  /* pair supplying each moment, usually the pair itself */
     xtx_len *len;
 } gpairs;
+
+/* Find an earlier term with the same numeric product and no factor.
+   Match the columns in multiplication order, including matrix widths.
+   A factor alone can use the intercept as its numeric part. */
+static int numeric_base(const sctx *S, int s)
+{
+    const sterm *A = &S->t[s];
+    if (A->nf != 1 || A->L == 1) return -1;
+    for (int u = 0; u < s; u++) {
+        const sterm *D = &S->t[u];
+        if (D->nf || D->nn != A->nn) continue;
+        int j = 0;
+        while (j < A->nn && D->num[j] == A->num[j] && D->nnc[j] == A->nnc[j]) j++;
+        if (j == A->nn) return u;
+    }
+    return -1;
+}
 
 /* Reuse the unweighted term or the weighted panel already packed for
    BLAS. Only non-dense weighted terms need a scratch column. */
@@ -1225,6 +1243,7 @@ static void sgram_rows(const sctx *S, const gpairs *G, const double *w,
 	    int nt = B->ns;
 	    for (int s = 0; s <= t; s++, q++) {
 		if (P->off[s] >= 0 && P->off[t] >= 0) continue; /* dense part: BLAS */
+		if (G->source[q] != q) continue;
 		const sterm *A = &S->t[s];
 		const int *Fs = Bk[s].F;
 		const double *Ns = Bk[s].N;
@@ -1410,6 +1429,9 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
     GP.np = np;
     GP.scalar = 0;
     int npa = np > 0 ? np : 1;
+    int *base = (int *) xtx_alloc(S->nt > 0 ? S->nt : 1, sizeof(int));
+    for (int s = 0; s < S->nt; s++) base[s] = numeric_base(S, s);
+    GP.source = (int *) xtx_alloc(npa, sizeof(int));
     GP.nx = (int *) xtx_alloc(npa, sizeof(int));
     GP.Lx = (int *) xtx_alloc(npa, sizeof(int));
     GP.xpos = (int **) xtx_alloc(npa, sizeof(int *));
@@ -1421,6 +1443,14 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
     for (int t = 0; t < S->nt; t++)
 	for (int s = 0; s <= t; s++, q++) {
 	    const sterm *A = &S->t[s], *B = &S->t[t];
+	    /* (g:x, g:y) and (x, g:y) both accumulate (w*x)*y by g.
+	       Only drop g on the left: swapping x and y can change rounding.
+	       Contrasts are applied separately after reduction. */
+	    GP.source[q] = q;
+	    if (base[s] >= 0 && B->nf == 1 && A->L == B->L &&
+		A->fvar[0] == B->fvar[0] && A->code[0] == B->code[0] &&
+		A->adj[0] == B->adj[0])
+		GP.source[q] = q - s + base[s];
 	    if (s < t) {
 		GP.xpos[q] = (int *) xtx_alloc(SMAXC, sizeof(int));
 		GP.xstr[q] = (int *) xtx_alloc(SMAXC, sizeof(int));
@@ -1475,6 +1505,9 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
 		    }
 	    }
     }
+    /* Keep the original reduction sizes and chunk boundaries. Share
+       read-only moments only after all workers have been combined. */
+    for (int a = 0; a < np; a++) acc[a] = acc[GP.source[a]];
     xtx_core_gram_contract(S, (const double *const *) acc, Gout);
 }
 
