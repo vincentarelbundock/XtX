@@ -99,3 +99,28 @@ local({
         expect_equal(obj$info, crossprod(X))
     }
 })
+
+## Reusing active columns must not weight the RHS or change the order
+## of additions. Scores use only the first RHS, even with signed weights.
+local({
+    d <- data.frame(x = c(1, 1, 1, 2, 3), g = factor(c(2, 2, 2, 1, 3)),
+                    h = factor(c(1, 1, 1, 2, 2)))
+    P <- design_prepare(design_matrix(~ x*g + h, d))
+    Y <- cbind(y = c(1e16, 1, -1e16, -3, 2), z = 1:5)
+    w <- c(-1, 2, 0, 1, 3)
+    a <- design_eval(P, rhs = Y, weights = w, by = d$h)
+    b <- design_eval(P, rhs = Y, by = d$h)
+    expect_identical(a$transpose, b$transpose)
+    expect_identical(a$scores, b$scores)
+    expect_identical(a$info, design_eval(P, weights = w)$info)
+    expect_identical(a$transpose[, 1L], design_eval(P, rhs = Y[, 1L], weights = w)$transpose[, 1L])
+    expect_identical(a$scores, design_eval(P, rhs = Y, weights = w, by = d$h,
+                                         outputs = c("info", "scores"))$scores)
+    callback <- function(eta, rows, order) list(gradient = Y[rows, 1L], hessian = w[rows])
+    z <- design_eval(P, numeric(nrow(a$info)), callback, by = d$h,
+                     outputs = c("info", "scores", "gradient", "curvature"))
+    expect_identical(z$info, a$info)
+    expect_identical(z$scores, b$scores)
+    expect_identical(z$gradient, b$transpose[, 1L])
+    expect_identical(z$curvature, w)
+})

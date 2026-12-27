@@ -16,7 +16,7 @@ same_frame <- function(f, d, ...) {
 fr <- XtX:::the$frame
 # On the versions of R this was written for, both shortcuts are on. (On
 # another version they may be off: design_frame() is then model.frame().)
-if (getRversion() >= "4.5.0" && getRversion() < "4.6.0") {
+if (getRversion() >= "4.5.0" && getRversion() < "4.7.0") {
     expect_true(isTRUE(fr$na))
     expect_true(isTRUE(fr$xlev))
 }
@@ -479,8 +479,7 @@ for (na in list(na.pass, na.omit, na.exclude, "na.omit")) {
 }
 
 # Which path ----------------------------------------------------------------------
-# The wrapper of na.omit() calls the real method on the whole frame, on a
-# frame without columns (for the row names), or not at all.
+# Record calls to the real na.omit() method when a shortcut declines.
 seen <- integer()
 counting <- function(object, ...) {
     seen <<- c(seen, length(object))
@@ -495,9 +494,7 @@ frame_of <- function(d, f = y ~ x + f) {
 path <- function(d, ...) {
     seen <<- integer()
     mf <- frame_of(d, ...)
-    # the wrapper is used, and holds, only with the na.omit() it was written
-    # for (fr$na; on R 4.6 the frame of the shell comes back with its
-    # attributes in another order)
+    # Check the wrapper only on versions where the patch is enabled.
     if (isTRUE(fr$na)) {
         expect_true(strict_identical(wrap(mf), stats::na.omit(mf)))
     } else {
@@ -511,22 +508,27 @@ expect_identical(path(d[c(1, 3, 4), ]), integer()) # integers, all different
 expect_identical(path(d[c(4, 1, 3), ]), integer())
 d2 <- d
 attr(d2, "row.names") <- c(-5L, 2000000000L, 7L, 0L, -2000000000L)
-expect_identical(path(d2), 0L) # too far apart to tell quickly
+expect_identical(path(d2), integer()) # too far apart to tell quickly
 attr(d2, "row.names") <- c(3L, 1L, 3L, 2L, 5L)
-expect_identical(path(d2), 0L) # duplicated
+expect_identical(path(d2), integer()) # duplicated
 attr(d2, "row.names") <- c(3L, 1L, NA, 2L, 5L)
-expect_identical(path(d2), 0L) # NA
+expect_identical(path(d2), integer()) # NA
 rownames(d) <- letters[1:5]
 expect_identical(path(d), integer()) # character, all different
 attr(d, "row.names") <- c("a", "b", "a", "c", "d")
-expect_identical(path(d), 0L) # duplicated
+expect_identical(path(d), integer()) # duplicated
 attr(d, "row.names") <- c("a", "b", NA, "c", "d")
-expect_identical(path(d), 0L) # NA
+expect_identical(path(d), integer()) # NA
 attr(d, "row.names") <- c("a", "b", "c", lv_utf8[2], lv_latin1[2])
-expect_identical(path(d), 0L) # equal after translation
+expect_identical(path(d), integer()) # equal after translation
 d <- base_d()
 d$x[2] <- NA
-expect_identical(path(d), 3L) # a missing value
+expect_identical(path(d), integer()) # a missing value in a plain frame
+expect_identical(path(d, y ~ x + I(f)), 3L)
+d$m <- matrix(seq_len(10L), 5L)
+expect_identical(path(d, y ~ x + m), 3L)
+rownames(d) <- letters[1:5]
+expect_identical(path(d), 3L) # custom labels with an omission
 d <- base_d()
 attr(d$x, "label") <- "L"
 expect_identical(path(d), 3L)
@@ -820,4 +822,43 @@ for (it in 1:150) {
 }
 expect_true(ok, info = if (ok) "" else paste("random frame", it, deparse(f)))
 
+## Omitting one, several or every row. Check the row-name representation
+## separately because identical() compares only the expanded labels.
+for (nr in c(1L, 2L, 3L, 5L, 11L)) for (bad in list(1L, nr, seq_len(nr), seq_len(nr) %% 2L == 0L)) {
+    dd <- data.frame(y = seq_len(nr), x = seq_len(nr) * 1.0, f = factor(seq_len(nr)), o = ordered(seq_len(nr)))
+    dd$x[bad] <- NaN
+    dd$f[nr] <- NA
+    for (na in list(stats::na.omit, stats::na.exclude)) {
+        actual <- design_frame(y ~ x + f + o, dd, na.action = na)
+        expected <- stats::model.frame(y ~ x + f + o, dd, na.action = na)
+        expect_true(strict_identical(actual, expected))
+        expect_identical(.row_names_info(actual, 0L), .row_names_info(expected, 0L))
+    }
+}
+
+## Complete plain frames keep their original labels in R 4.6. Factors
+## still trigger subsetting. Compare with this installation in both cases.
+for (nr in 1:5) for (sign in c(-1L, 1L)) {
+    dd <- data.frame(x = seq_len(nr), f = gl(2L, 1L, nr))
+    attr(dd, "row.names") <- c(NA_integer_, sign * nr)
+    for (fo in list(~ x, ~ x + f)) {
+        actual <- design_frame(fo, dd)
+        expected <- stats::model.frame(fo, dd)
+        expect_true(strict_identical(actual, expected))
+        expect_identical(.row_names_info(actual, 0L), .row_names_info(expected, 0L))
+    }
+}
+
+## Frame and dense matrix must agree with stats on the same kept rows,
+## including missing responses, interactions, signed zeros and NaNs.
+dd <- data.frame(y = c(1, NA, 3, 4, 5, 6), x = c(-0, 2, 3, NaN, 5, 6),
+                 f = factor(c("a", "b", "b", "c", NA, "a")), o = ordered(rep(1:2, 3)))
+for (na in c("na.omit", "na.exclude")) {
+    options(na.action = na)
+    for (fo in list(y ~ x, y ~ x * f + o, ~ 0 + f + x, ~ x + o)) {
+        expect_true(same_frame(fo, dd))
+        expect_true(same_matrix(fo, dd))
+    }
+    expect_true(same_frame(y ~ x * f, dd, weights = c(1, 1, NA, 1, 1, 1)))
+}
 options(old_opt)

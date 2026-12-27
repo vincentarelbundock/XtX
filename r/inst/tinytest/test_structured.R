@@ -237,6 +237,20 @@ for (n in c(30, 400)) {
     }
 }
 
+# Numeric blocks use their term order directly. Mixed blocks may reuse a
+# single moment or need to reorder levels and matrix-valued columns.
+set.seed(538)
+d <- ff_data(120L)
+d$m <- I(matrix(rnorm(240L), 120L))
+Y <- cbind(d$y, d$z)
+w <- rep(c(-1, 0, 2), 40L)
+for (fo in list(~ m * x, ~ f1 * f2 + f1 * f3 + f2 * (m + x))) {
+    D <- design_matrix(fo, d)
+    A <- cbind(model.matrix(fo, d), Y)
+    expect_true(XtX:::xtx_struct_ok(D))
+    expect_true(close_to(XtX:::xtx_struct_gram(D, w, Y), crossprod(A, w * A)))
+}
+
 # ---- the range of the values of a variable (range_scan() in
 # src/structured.c: chunks of 4096 values, four chains): xtx_in_range()
 # against the test value by value, at every position of a chunk and of a

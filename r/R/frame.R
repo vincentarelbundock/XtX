@@ -253,8 +253,8 @@ xtx_na <- function(na.action, rho) {
     na.action
 }
 
-## Is column `x` of a frame of `n` rows left as it is by na.omit() when no
-## row is omitted? na.omit() subsets each column with an all-TRUE logical
+## Which attributed columns can we leave as they are when no row
+## is omitted? na.omit() subsets each column with an all-TRUE logical
 ## index, `x[i]` or `x[i, , drop = FALSE]`, and C_modelframe then copies
 ## back most of the attributes that this dropped. The result is `x` itself,
 ## attributes in the same order, for the columns listed here; any other
@@ -262,18 +262,16 @@ xtx_na <- function(na.action, rho) {
 ## any extra attribute, a factor with contrasts, an array that is not a
 ## matrix, a matrix without columns, a column longer than the frame as
 ## `subset` makes of a 3-d array) goes to the real function. A column with
-## a missing value does too.
-xtx_col_unchanged <- function(x, n) {
-    if (!is.atomic(x) || is.null(x)) {
-        return(FALSE)
-    }
-    an <- names(attributes(x))
-    if (is.null(an)) {
-        return(length(x) == n && !anyNA(x))
-    }
+## a missing value is handled separately below.
+xtx_col_standard <- function(x, n, an) {
     cl <- oldClass(x)
+    if (identical(cl, "AsIs")) {
+        methods <- baseenv()[[".__S3MethodsTable__."]]
+        if (!identical(methods[["[.AsIs"]], base::`[.AsIs`) ||
+            !is.null(methods[["is.na.AsIs"]]) || !is.null(methods[["anyNA.AsIs"]])) return(FALSE)
+    }
     d <- attr(x, "dim")
-    ok <- if (is.null(d)) {
+    if (is.null(d)) {
         length(x) == n &&
             if (identical(cl, "factor") || identical(cl, c("ordered", "factor"))) {
                 typeof(x) == "integer" && identical(an, c("levels", "class"))
@@ -289,7 +287,33 @@ xtx_col_unchanged <- function(x, n) {
             identical(an, c("dim", if (!is.null(dn)) "dimnames", if (!is.null(cl)) "class")) &&
             (is.null(dn) || all(names(attributes(dn)) %in% "names"))
     }
-    ok && !anyNA(x)
+}
+
+## For compact row names the kept indices are also the output labels.
+## Reuse one index across the plain columns and keep the omitted indices
+## for naresid() and napredict(). R handles class-specific subsetting.
+xtx_compact_frame <- function(object, cols, n, omit, method, action) {
+    if (is.null(omit)) {
+        ## Subsetting all rows makes 1:n explicit. R stores one or
+        ## two labels literally and longer sequences compactly.
+        rows <- if (n <= 2L) seq_len(n) else c(NA_integer_, n)
+    } else {
+        for (x in cols) {
+            if (!is.null(dim(x)) || identical(oldClass(x), "AsIs")) return(method(object))
+        }
+        rows <- which(!omit)
+        for (j in seq_along(cols)) cols[[j]] <- cols[[j]][rows]
+    }
+    attr(cols, "row.names") <- NULL
+    attr(cols, "row.names") <- rows
+    oldClass(cols) <- "data.frame"
+    if (!is.null(omit)) {
+        gone <- which(omit)
+        names(gone) <- gone
+        attr(gone, "class") <- action
+        attr(cols, "na.action") <- gone
+    }
+    cols
 }
 
 ## The replacement of stats::na.omit or stats::na.exclude (`generic`), whose
@@ -307,14 +331,16 @@ xtx_col_unchanged <- function(x, n) {
 ##    over them shows to be without NA or duplicates (xtx_int_unique(),
 ##    xtx_str_unique() in C, much faster than anyDuplicated()).
 ##  * Otherwise (duplicates, NA, or row names for which the pass cannot
-##    tell) the real method runs on a copy of the frame without columns,
-##    which gives the row names and the attributes as R makes them; the
-##    columns are put back. This costs the anyDuplicated() of the row
-##    names, but none of the column copies.
+##    tell) subset a copy of the frame without columns. R checks and
+##    repairs the row names without having to copy the columns.
 xtx_wrap_na <- function(method, generic) {
     force(method)
     force(generic)
     stats_ns <- asNamespace("stats")
+    ## R 4.6 leaves complete frames of attribute-free atomic columns
+    ## alone. In particular it preserves the original row names.
+    action <- if (identical(generic, stats::na.omit)) "omit" else "exclude"
+    keep_plain <- identical(body(method), xtx_frame_na_body(action, TRUE))
     function(object, ...) {
         ## (C_modelframe never does this: dispatch as it would)
         if (...length() || !identical(oldClass(object), "data.frame")) {
@@ -324,16 +350,46 @@ xtx_wrap_na <- function(method, generic) {
         if (n < 1L || !length(object)) {
             return(method(object))
         }
-        cols <- unclass(object)
-        for (x in cols) {
-            if (!xtx_col_unchanged(x, n)) return(method(object))
+        methods <- baseenv()[[".__S3MethodsTable__."]]
+        ## Check registrations at call time, before anyNA() or subsetting.
+        if (!identical(methods[["[.data.frame"]], base::`[.data.frame`) ||
+            !identical(methods[["[[.data.frame"]], base::`[[.data.frame`) ||
+            !identical(methods[["[.factor"]], base::`[.factor`) ||
+            !is.null(methods[["[.ordered"]]) ||
+            !is.null(methods[["length.factor"]]) || !is.null(methods[["length.ordered"]]) ||
+            !is.null(methods[["is.na.ordered"]]) || !is.null(methods[["is.na.factor"]]) ||
+            !is.null(methods[["anyNA.ordered"]]) || !is.null(methods[["anyNA.factor"]])) {
+            return(method(object))
         }
-        a <- attributes(object) # row names in full, as `[.data.frame` reads them
+        cols <- unclass(object)
+        omit <- NULL
+        subset <- !keep_plain
+        for (x in cols) {
+            if (!is.atomic(x) || is.null(x) || isS4(x)) return(method(object))
+            a <- attributes(x)
+            if (is.null(a)) {
+                if (length(x) != n) return(method(object))
+            } else {
+                if (!xtx_col_standard(x, n, names(a))) return(method(object))
+                subset <- TRUE
+            }
+            if (anyNA(x)) {
+                if (!is.null(dim(x)) || identical(oldClass(x), "AsIs")) return(method(object))
+                miss <- is.na(x)
+                omit <- if (is.null(omit)) miss else omit | miss
+            }
+        }
+        if (!subset && is.null(omit)) return(object)
         rn <- .row_names_info(object, 0L)
+        if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L]) && is.null(attributes(rn))) {
+            return(xtx_compact_frame(object, cols, n, omit, method, action))
+        }
+        if (!is.null(omit)) return(method(object))
+        a <- attributes(object)
         if (
             is.null(attributes(rn)) &&
                 if (is.integer(rn)) {
-                    (length(rn) == 2L && is.na(rn[1L])) || isTRUE(.Call(C_xtx_int_unique, rn))
+                    isTRUE(.Call(C_xtx_int_unique, rn))
                 } else {
                     is.character(rn) && isTRUE(.Call(C_xtx_str_unique, rn))
                 }
@@ -344,7 +400,9 @@ xtx_wrap_na <- function(method, generic) {
             shell <- list()
             a[["names"]] <- character()
             attributes(shell) <- a
-            shell <- method(shell)
+            ## Even a zero-column frame needs the row-name checks here.
+            ## na.omit() itself skips them on such a frame since R 4.6.
+            shell <- shell[rep.int(TRUE, n), , drop = FALSE]
             a <- attributes(shell)
             if (length(shell) || !identical(a[["names"]], character())) {
                 return(method(object))
@@ -465,7 +523,35 @@ xtx_frame_xlev_stmt <- xtx_unsrcref(quote(
 ## na.omit.data.frame(); na.exclude.data.frame() is the same with the class
 ## "exclude".
 # fmt: skip
-xtx_frame_na_body <- function(class) {
+xtx_frame_na_body <- function(class, keep_plain = FALSE) {
+    if (keep_plain) {
+        return(bquote({
+            n <- length(object)
+            omit <- logical(nrow(object))
+            vars <- seq_len(n)
+            update <- FALSE
+            for (j in vars) {
+                x <- object[[j]]
+                update <- update || !is.null(attributes(x))
+                if (!is.atomic(x)) {
+                    update <- TRUE
+                    next
+                }
+                x <- is.na(x)
+                d <- dim(x)
+                if (is.null(d) || length(d) != 2L) omit <- omit | x
+                else for (ii in 1L:d[2L]) omit <- omit | x[, ii]
+            }
+            if (any(omit > 0L)) {
+                xx <- object[!omit, , drop = FALSE]
+                temp <- setNames(seq(omit)[omit], attr(object, "row.names")[omit])
+                attr(temp, "class") <- .(class)
+                attr(xx, "na.action") <- temp
+                object <- xx
+            } else if (update) object <- object[!omit, , drop = FALSE]
+            object
+        }))
+    }
     bquote({
         n <- length(object)
         omit <- logical(nrow(object))
@@ -549,10 +635,12 @@ xtx_make_frame <- function(
     stmts <- as.list(b)
     has_na <- has_xlev <- FALSE
 
+    known_na <- function(keep_plain) {
+        identical(body(omit), xtx_frame_na_body("omit", keep_plain)) &&
+            identical(body(exclude), xtx_frame_na_body("exclude", keep_plain))
+    }
     if (
-        na &&
-            identical(body(omit), xtx_frame_na_body("omit")) &&
-            identical(body(exclude), xtx_frame_na_body("exclude")) &&
+        na && (known_na(FALSE) || known_na(TRUE)) &&
             all(vapply(xtx_frame_subset_stmts, function(s) xtx_count(body(subset), s) == 1L, NA))
     ) {
         count <- new.env(parent = emptyenv())
@@ -649,6 +737,8 @@ xtx_frame_selftest <- function(fun) {
             for (dd in frames) {
                 if (!same(fo, dd, na.action = na)) return(FALSE)
             }
+            if (!same(fl, d, na.action = na) || !same(fl, holes, na.action = na) ||
+                !same(fx, holes, na.action = na)) return(FALSE)
             if (!same(fx, d, na.action = na, xlev = xl)) {
                 return(FALSE)
             }

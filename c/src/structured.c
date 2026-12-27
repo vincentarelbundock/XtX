@@ -679,8 +679,11 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 {
     double total = 0.0;
     int ok = 1;
-    for (int t = 0; t < S->nt; t++)
+    size_t cap_cm = 0;
+    for (int t = 0; t < S->nt; t++) {
 	if (S->t[t].L < 0) ok = 0;
+	cap_cm += S->t[t].nf;
+    }
     for (int t = 0; t < S->nt && ok; t++) {
 	const sterm *T = &S->t[t];
 	for (int s = 0; s <= t; s++) {
@@ -692,10 +695,10 @@ int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
     }
     if (total > cap) ok = 0;
     /* the contrasts' ranges, once per matrix */
-    int ncm = 0, cap_cm = SMAXC * (S->nt > 0 ? S->nt : 1);
-    const double **cmp = (const double **) xtx_alloc(cap_cm, sizeof(double *));
-    double *cma = (double *) xtx_alloc(cap_cm, sizeof(double)),
-	*cmb = (double *) xtx_alloc(cap_cm, sizeof(double));
+    int ncm = 0;
+    const double **cmp = cap_cm ? (const double **) xtx_alloc(cap_cm, sizeof(double *)) : NULL;
+    double *cma = cap_cm ? (double *) xtx_alloc(cap_cm, sizeof(double)) : NULL,
+	*cmb = cap_cm ? (double *) xtx_alloc(cap_cm, sizeof(double)) : NULL;
     for (int t = 0; t < S->nt && ok; t++) {
 	const sterm *T = &S->t[t];
 	double clo = 1.0, chi = 1.0, nlo = 1.0, nhi = 1.0;
@@ -848,9 +851,22 @@ static int selection(const double *A, int l, int k, int *col, double *val)
 static void gram_block(const sterm *A, const sterm *B, int same, const double *M,
 		       int nx, const int *xpos, double *G, int p, double *work)
 {
-    void *vmax = xtx_mark();
     int ns = A->ns, nt = B->ns;
     xtx_contraction_work(work, 64.0 + (double) ns * nt);
+    /* Without factors the numeric columns are already in term order.
+       There are no contrasts to contract or offsets to look up. */
+    if (!A->nf && !B->nf) {
+	for (int v = 0; v < nt; v++)
+	    for (int u = 0; u < ns; u++) {
+		double x = M[u + (xtx_len) ns * v];
+		if (x == 0.0) continue;
+		xtx_len row = A->off + u, col = B->off + v;
+		G[row + p * col] += x;
+		if (!same) G[col + p * row] += x;
+	    }
+	return;
+    }
+    void *vmax = xtx_mark();
     /* modes: their contrasts, and where their columns go: the first
        contrast's to side ma (0: the rows of the block, s; 1: its columns,
        t) with stride sa, the second's (shared factors) to t with stride
@@ -914,7 +930,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
 	}
     }
     /* only selections: no product, each moment goes to G in place */
-    if (last < 0 && nm > 0) {
+    if (last < 0) {
 	int idx[2 * SMAXC + 2], dsz[2 * SMAXC + 2], nd = 0;
 	for (int m = 1; m < nm; m++) dsz[nd++] = ml[m];
 	dsz[nd++] = ns;
@@ -979,9 +995,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
     buf[1] = (double *) xtx_alloc((size_t) maxlen, sizeof(double));
     const double *X = M;
     int nb = 0;
-    int nproc = last >= 0 ? last : nm; /* modes before the fused one */
-    for (int m = 0; m < nm; m++) {
-	if (m == last) break; /* written to G below */
+    for (int m = 0; m < last; m++) {
 	int l = ml[m];
 	xtx_len R = len / l;
 	double *o = buf[nb++ % 2];
@@ -1002,7 +1016,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
     }
     /* the modes after the fused one are all selections: move each to the
        end too, so that the fused mode comes first */
-    for (int m = last + 1; last >= 0 && m < nm; m++) {
+    for (int m = last + 1; m < nm; m++) {
 	/* X is [l_last, l_{last+1}, ..., rest]: swap the second dim to the
 	   end */
 	int l0 = ml[last], l = ml[m];
@@ -1021,12 +1035,12 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
 	}
 	X = o;
     }
-    /* the order of the dims after the first (l, 1 without a fused mode):
+    /* the order of the dims after the fused mode:
        u, v, then the modes before the fused one, then those after it */
     int order[2 * SMAXC], no = 0;
-    for (int m = 0; m < nproc; m++) order[no++] = m;
-    if (last >= 0) for (int m = last + 1; m < nm; m++) order[no++] = m;
-    int l = last >= 0 ? ml[last] : 1;
+    for (int m = 0; m < last; m++) order[no++] = m;
+    for (int m = last + 1; m < nm; m++) order[no++] = m;
+    int l = ml[last];
     xtx_len R = len / l;
     /* row and column offsets of each element of the rest */
     int *nps = (int *) xtx_alloc(ns, sizeof(int)), *npt = (int *) xtx_alloc(nt, sizeof(int));
@@ -1080,15 +1094,6 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
 	    }
 	    if (d == nd) break;
 	}
-    }
-    if (last < 0) {
-	for (xtx_len r = 0; r < R; r++) {
-	    if (X[r] == 0.0) continue;
-	    G[ro[r] + p * co[r]] += X[r];
-	    if (!same) G[co[r] + p * ro[r]] += X[r];
-	}
-	xtx_release(vmax);
-	return;
     }
     /* the fused mode, into G */
     int m = last, ka = mka[m], kb = mB[m] ? mkb[m] : 1;
@@ -1230,7 +1235,7 @@ typedef struct {
 
 typedef struct {
     int np;            /* the numeric columns it multiplies (0: ones) */
-    const double *x[2 * SMAXC];
+    const double *x[SMAXC];    /* the numeric components of one term */
     int dense;         /* its column in the dense part, or -1 */
     int weighted;      /* a moment reads it times the weights */
     int buf, wbuf;     /* own scratch columns, or -1 */
@@ -1409,9 +1414,9 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted)
 
 /* The moments of the pair of terms q as gram_block() reads them,
    [A's factors, B's other factors, ns, nt]: in place for a single moment
-   in the same order, else copied to out. */
+   in the same order, else copied to scratch allocated only for that pair. */
 static const double *pair_moments(const gplan *G, const double *own, const sterm *A, const sterm *B,
-				  int same, int q, int nx, const int *xpos, double *out)
+				  int q, int nx, const int *xpos)
 {
     int nd = 0, nrc[2 * SMAXC], stride[2 * SMAXC], idx[2 * SMAXC], ordered = 1;
     const gcell *C = &G->cell[G->m[G->id[q][0]].cell];
@@ -1427,8 +1432,9 @@ static const double *pair_moments(const gplan *G, const double *own, const sterm
 	len *= nrc[nd];
 	idx[nd++] = 0;
     }
-    int ns = A->ns, nn = ns * (same ? ns : B->ns);
+    int nn = A->ns * B->ns;
     if (ordered && nn == 1) return own + G->m[G->id[q][0]].off;
+    double *out = (double *) xtx_alloc((size_t) len * nn, sizeof(double));
     for (int e = 0; e < nn; e++, out += len) {
 	const double *M = own + G->m[G->id[q][e]].off;
 	if (ordered) { memcpy(out, M, sizeof(double) * (size_t) len); continue; }
@@ -1621,7 +1627,9 @@ static void moment_reduce(const sctx *S, const gplan *pairs, const double *value
     if (!pairs)
         for (int t = 0; t < S->nt; t++)
             if (ws[0].P.off[t] < 0) scalar += (double) S->t[t].ns * K;
-    reduce_products(S->n, T, work, q, pairs ? q : K, pairs && !values, scalar,
+    /* Gram assembly only reads the upper triangle, even with weights.
+       A rectangular transpose product needs every tile. */
+    reduce_products(S->n, T, work, q, pairs ? q : K, pairs != NULL, scalar,
                     moment_batch, &job, &job.packed);
     if (T > 1) moment_combine(ws, T, nacc, len, lg);
 }
@@ -1702,18 +1710,18 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
 	    void *mark = xtx_mark();
 	    const sterm *A = &S->t[s], *B = &S->t[t];
 	    int nx = 0, xpos[SMAXC], xstr[SMAXC], ns = A->ns;
-	    xtx_len len = A->L;
-	    if (s < t) len *= extra_factors(A, B, &nx, xpos, xstr);
-	    double *buf = (double *) xtx_alloc((size_t) len * ns * B->ns, sizeof(double));
-	    const double *M = buf;
+	    if (s < t) extra_factors(A, B, &nx, xpos, xstr);
+	    const double *M;
 	    if (P0.off[s] >= 0 && P0.off[t] >= 0) {
+		double *buf = (double *) xtx_alloc((size_t) ns * B->ns, sizeof(double));
+		M = buf;
 		for (int u = 0; u < ns; u++)
 		    for (int v = 0; v < B->ns; v++) {
 			int i = P0.off[s] + u, j = P0.off[t] + v;
 			buf[u + (xtx_len) ns * v] = i <= j ? Gd[i + (size_t) qd * j] : Gd[j + (size_t) qd * i];
 		    }
 	    } else {
-		M = pair_moments(&G, own, A, B, s == t, q, nx, xpos, buf);
+		M = pair_moments(&G, own, A, B, q, nx, xpos);
 	    }
 	    gram_block(A, B, s == t, M, nx, xpos, Gout, S->p, &cwork);
 	    xtx_release(mark);

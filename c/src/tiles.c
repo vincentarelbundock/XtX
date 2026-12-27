@@ -19,6 +19,8 @@ struct xtx_tiles {
     const double *slope;
     int slope_col, groups;
     const xtx_reductions *extra;
+    int direct_info;             /* read supplied weights and RHS in place */
+    const xtx_reductions *fused; /* extra products gathered with the upper triangle */
     const double *V;
     double *quadratic;
     const xtx_rows *sparse;
@@ -149,6 +151,8 @@ static int collect(const plan *a, xtx_len first, int m, const double *X,
 {
     const xtx_reductions *z = a->extra;
     if (z->curvature) memcpy(z->curvature+first,h,m*sizeof(double));
+    /* indexed_info accumulates the scores as it gathers each row. */
+    if (a->fused) return 1;
     if (z->transpose && X)
         xtx_dgemm("T","N",a->p,z->nrhs,m,1,X,m,z->rhs+first,(int)a->n,1,z->transpose,a->p);
     if (!z->scores && !z->diagonal && (!z->transpose || X)) return 1;
@@ -421,6 +425,7 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
 static int indexed_info(const plan *a, xtx_len first, int m, const double *g,
                         const double *h, double *grad, double *H, double *values)
 {
+    const xtx_reductions *extra = a->fused;
     const sctx *s = a->design;
     int *cols = a->cols;
     for (int i = 0; i < m; i++) {
@@ -431,21 +436,39 @@ static int indexed_info(const plan *a, xtx_len first, int m, const double *g,
             if (!t->count) continue;
             if (t->nf) {
                 int k = group_index(t,r);
-                if (k < 0) return 0;
+                if (k < 0 || k > t->count) return 0;
                 if (!k) continue;
                 cols[n] = t->off+k-1;
                 values[n++] = t->nn ? t->num[0][r] : 1;
-            } else for (int k = 0; k < t->count; k++) {
-                cols[n] = t->off+k;
-                values[n++] = t->nn ? t->num[0][r+(xtx_len)k*a->n] : 1;
+            } else {
+                cols[n] = t->off;
+                values[n++] = t->nn ? t->num[0][r] : 1;
+                for (int k = 1; k < t->count; k++) {
+                    cols[n] = t->off+k;
+                    values[n++] = t->num[0][r+(xtx_len)k*a->n];
+                }
+            }
+        }
+        /* The first RHS uses the gradient accumulator. Any remaining
+           columns and grouped scores use these same active entries. */
+        if (extra) {
+            if (extra->transpose) for (int l = 1; l < extra->nrhs; l++) {
+                double *u = extra->transpose + (xtx_len)l*a->p;
+                double v = extra->rhs[(xtx_len)l*a->n+r];
+                for (int j = 0; j < n; j++) u[cols[j]] += values[j]*v;
+            }
+            if (extra->scores) {
+                double *u = extra->scores + (extra->by[r]-1);
+                for (int j = 0; j < n; j++) u[(xtx_len)cols[j]*extra->groups] += values[j]*g[i];
             }
         }
         for (int j = 0; j < n; j++) {
             int c = cols[j];
-            if (a->beta) grad[c] += g[i]*values[j];
+            if (grad) grad[c] += g[i]*values[j];
             double w = h[i]*values[j];
             double *out = H+(xtx_len)c*a->p;
-            for (int k = 0; k <= j; k++) out[cols[k]] += values[k]*w;
+            for (int k = 0; k < j; k++) out[cols[k]] += values[k]*w;
+            out[c] += values[j]*w;
         }
     }
     return 1;
@@ -454,13 +477,20 @@ static int indexed_info(const plan *a, xtx_len first, int m, const double *g,
 static double indexed_tile(const plan *a, xtx_len first, int m, double *e,
                            double *grad, double *H)
 {
+    /* Direct X'WX and X'y reuse the information and gradient updates.
+       Read the inputs in place instead of copying a panel of weights. */
+    if (a->direct_info) {
+        const xtx_reductions *z = a->extra;
+        const double *rhs = z->rhs ? z->rhs+first : NULL;
+        return indexed_info(a,first,m,rhs,z->weights+first,z->transpose,H,e) ? 0 : NAN;
+    }
     if (a->beta && !terms(a,first,m,e,NULL)) return NAN;
     double *g = grad ? e+m : NULL;
     double *h = H ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
     double value = evaluate(a,first,m,e,g,h,NULL);
     if (!isfinite(value)) return value;
     if (H) {
-        if (!indexed_info(a,first,m,g,h,grad,H,h+m)) return NAN;
+        if (!indexed_info(a,first,m,g,h,a->beta ? grad : NULL,H,h+m)) return NAN;
     } else if (g && !terms(a,first,m,g,grad)) return NAN;
     return value;
 }
@@ -529,6 +559,14 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
     if (!fn && beta && !a.group && a.design) a.indexed = 1;
+    if (a.indexed && H) {
+        if (!beta && !z->diagonal && !z->curvature) {
+            a.direct_info = 1;
+            if (z->scores || z->nrhs > 1) a.fused = z;
+        } else if (beta && z && z->scores && !z->diagonal && !z->transpose) {
+            a.fused = z;
+        }
+    }
     if (beta && a.indexed) {
         const sctx *s = a.design;
         a.level = (double **) xtx_alloc(s->nt, sizeof(double *));
@@ -544,7 +582,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     xtx_len p = a.p;
     xtx_len size = a.indexed ? (1+order)*(xtx_len)a.rows : a.scratch;
     int row_scratch = a.sparse || (a.indexed && H);
-    if (row_scratch) size = a.scratch + p;
+    if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
     xtx_len ng = order ? p : 0, nh = order == 2 ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
