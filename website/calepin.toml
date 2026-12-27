@@ -37,6 +37,9 @@ fold = true
   target = "operations.typ"
 
   [[sidebar.section.item]]
+  target = "terminology.typ"
+
+  [[sidebar.section.item]]
   target = "performance.typ"
 
   [[sidebar.section.item]]
