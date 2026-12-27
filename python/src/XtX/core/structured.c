@@ -2468,11 +2468,23 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
     (void) nthreads_req;
 #endif
     int nta = S->nt > 0 ? S->nt : 1;
-    int **cmap = (int **) xtx_alloc(nta, sizeof(int *));
+    int **cmap = (int **) xtx_alloc(nta, sizeof(int *)), **level = (int **) xtx_alloc(nta, sizeof(int *));
+    double **value = (double **) xtx_alloc(nta, sizeof(double *));
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
 	cmap[t] = (int *) xtx_alloc((size_t) T->ns * (T->kc > 0 ? T->kc : 1), sizeof(int));
 	xtx_core_colmap(T, cmap[t]);
+	level[t] = NULL;
+	value[t] = NULL;
+	if (T->nf == 1 && T->nn == 0 && !T->cm[0]) {
+	    value[t] = (double *) xtx_alloc(T->nrc[0], sizeof(double));
+	    level[t] = (int *) xtx_alloc(T->nrc[0], sizeof(int));  /* the column and entry of each level */
+	    for (int a = 0; a < T->nrc[0]; a++) {
+		int c = T->cmap[0][a];
+		level[t][a] = c < 0 || !T->kc ? 0 : cmap[t][c];
+		value[t][a] = c < 0 ? 0.0 : 1.0;
+	    }
+	}
     }
     xtx_len b;
 #ifdef _OPENMP
@@ -2484,6 +2496,21 @@ void xtx_core_fill(const sctx *S, int nthreads_req, double *X)
 	for (int t = 0; t < S->nt; t++) {
 	    const sterm *T = &S->t[t];
 	    const int *m = cmap[t];
+	    if (T->nf == 1 && T->nn == 0 && !T->cm[0] && T->kc > 0) {
+		/* indicators of one factor: zeros, then one entry per row */
+		const int *code = T->code[0] + i0;
+		const int *first = level[t];
+		const double *hit = value[t];
+		double *Xt = X + n * (xtx_len) T->off + i0;
+		for (int k = 0; k < T->kc; k++) memset(Xt + n * (xtx_len) m[k], 0, sizeof(double) * (size_t) nb);
+		for (int r = 0; r < nb; r++) {
+		    int a = code[r] == INT_MIN ? -1 : code[r] + T->adj[0] - 1;
+		    if (a < 0 || a >= T->nrc[0]) for (int k = 0; k < T->kc; k++) Xt[n * (xtx_len) m[k] + r] = NAN;
+		    /* (no branch on the level, which is unpredictable: the reference writes a zero) */
+		    else Xt[n * (xtx_len) first[a] + r] = hit[a];
+		}
+		continue;
+	    }
 	    for (int k = 0; k < T->kc; k++)
 		for (int u = 0; u < T->ns; u++)
 		    fill_term_column(T, n, k, u, i0, nb, X + n * (xtx_len) (T->off + m[u + k * T->ns]) + i0);

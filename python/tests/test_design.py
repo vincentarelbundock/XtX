@@ -113,6 +113,26 @@ def test_products_match_dense(data, formula):
     assert close(m["tss"], np.sum(w * (y - zbar) ** 2))
 
 
+@pytest.mark.parametrize("threads", [1, 4])
+def test_indicator_fill(threads):
+    """The indicators of a factor: zeros, then one entry per row. Levels in any order, some without rows."""
+    n = 20_000  # several blocks of 2048 rows for each of 4 threads
+    rng = np.random.default_rng(3)
+    f = rng.integers(0, 40, n)
+    f[f == 7] = 8
+    g = rng.integers(0, 3, n)
+    data = pd.DataFrame({"f": pd.Categorical(f, categories=range(40)), "g": pd.Categorical(g, categories=[2, 0, 1])})
+    F = (f[:, None] == np.arange(40)).astype(float)
+    G = (g[:, None] == np.array([2, 0, 1])).astype(float)
+    old = XtX.options()["threads"]
+    try:
+        XtX.options(threads=threads)
+        assert same_bits(np.asarray(XtX.design_matrix("~ f + g", data)), np.column_stack([np.ones(n), F[:, 1:], G[:, 1:]]))
+        assert same_bits(np.asarray(XtX.design_matrix("~ 0 + f + g", data)), np.column_stack([F, G[:, 1:]]))
+    finally:
+        XtX.options(threads=old)
+
+
 def test_threads_give_identical_results(data):
     D = XtX.design_matrix("y ~ g * h * x + poly(z, 2)", data)
     V = np.eye(D.p)
