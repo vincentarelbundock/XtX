@@ -2989,6 +2989,13 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="Operations">Operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
 
     
@@ -3061,10 +3068,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
 
     
@@ -3077,11 +3080,27 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3093,7 +3112,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
 </ul>
@@ -3318,7 +3345,7 @@ g.G</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>40<
 
 X <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">column_stack</span>([d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> pd.<span class="calepin-syntax-scope-22">get_dummies</span>(d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>]).<span class="calepin-syntax-scope-22">to_numpy</span>(<span class="calepin-syntax-scope-17">float</span>)])
 b_lm <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">lstsq</span>(X<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">to_numpy</span>()<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rcond</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)[<span class="calepin-syntax-scope-23">0</span>][<span class="calepin-syntax-scope-23">0</span>]   <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> one dummy column per cluster</span>
-<span class="calepin-syntax-scope-22">within_slope</span>(D<span class="calepin-syntax-scope-26">,</span> g), b_lm</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(np.float64(0.9749207770659928), np.float64(0.9749207770659952))</code></pre></div></wa-tab-panel></wa-tab-group><p><code>lm()</code> (or least squares on the dummy columns) gets the same slope from a design with one dummy column per cluster; the within transformation never forms those columns.</p>
+<span class="calepin-syntax-scope-22">within_slope</span>(D<span class="calepin-syntax-scope-26">,</span> g), b_lm</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(np.float64(0.9749207770659928), np.float64(0.974920777065996))</code></pre></div></wa-tab-panel></wa-tab-group><p><code>lm()</code> (or least squares on the dummy columns) gets the same slope from a design with one dummy column per cluster; the within transformation never forms those columns.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3405,6 +3432,20 @@ b_lm <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calep
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3415,6 +3456,41 @@ b_lm <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calep
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             

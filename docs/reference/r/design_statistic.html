@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="designstatistic(x, stat = &quot;sum&quot;, by = NULL, weights = NULL)">
-    <meta property="og:description" content="designstatistic(x, stat = &quot;sum&quot;, by = NULL, weights = NULL)">
-    <meta name="twitter:description" content="designstatistic(x, stat = &quot;sum&quot;, by = NULL, weights = NULL)">
+    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     
     
     
@@ -2925,6 +2925,13 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../../operations.html" aria-label="Operations">Operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../../terminology.html" aria-label="Terminology">Terminology</a></li>
 
     
@@ -2997,10 +3004,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
 
     
@@ -3013,11 +3016,27 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3029,7 +3048,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
 </ul>
@@ -3171,7 +3198,7 @@ z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-22">design_statistic</span>(<span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">n</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-24">!</span><span class="calepin-syntax-scope-21">is.na</span>(z)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">total</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ifelse</span>(<span class="calepin-syntax-scope-21">is.na</span>(z)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> z))))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>        n     total 
 169.00000 -40.37898</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-10">if</span> (<span class="calepin-syntax-scope-21">requireNamespace</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">DBI</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">quietly</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>) <span class="calepin-syntax-scope-24">&amp;&amp;</span> <span class="calepin-syntax-scope-21">requireNamespace</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">duckdb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">quietly</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)) {
-    con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
+    con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>(<span class="calepin-syntax-scope-28">config</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">threads</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">1</span><span class="calepin-syntax-scope-4">"</span>)))
     DBI::<span class="calepin-syntax-scope-22">dbWriteTable</span>(con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
     R <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
     gr <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(R<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>)
@@ -3335,6 +3362,41 @@ z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3345,6 +3407,20 @@ z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             
@@ -3503,11 +3579,11 @@ z <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_methods.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_reduce.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">Base R methods</span>
+            <span class="calepin-website-page-nav-title">design_reduce</span>
           </span>
         </a>
         

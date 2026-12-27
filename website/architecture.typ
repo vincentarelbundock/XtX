@@ -19,7 +19,7 @@ Three choices follow:
 
 + *A design is a description of the matrix.* The dense matrix is built only by `as.matrix()`, and then it is identical to the result of `model.matrix()`.
 + *Products are sums over rows.* $X'X$, $X'y$, column sums and grouped sums are computed from codes and numbers, without the dense matrix.
-+ *Each operation has two methods.* One runs in C on data in memory. The other writes SQL for data in DuckDB tables or Parquet files. Code written with these operations runs on both.
++ *Direct products can run where the rows live.* In memory XtX runs C kernels. For DuckDB tables and Parquet files it generates SQL. Row losses need local rows, which R's `design_reduce()` can supply in batches.
 
 = Layers
 
@@ -29,6 +29,7 @@ Three choices follow:
   [Frame and plan], [R's own model frame, and what new data must reuse: transformations, levels, contrasts], [`r/R/frame.R`, `r/R/prep.R`, `r/R/plan.R`, `r/R/parts.R`],
   [Design], [Checks, contrasts and column names as in R. The dense fill.], [`r/R/design_matrix.R`, `r/src/modelmatrix.c`],
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
+  [Fused operations in R], [Product requests, execution plans, row losses and tiled reductions], [`r/R/design_eval.R`, `r/R/design_prepare.R`, `r/R/row_kernel.R`, `r/src/tiles.c`, `c/src/tiles.c`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
   [Remote], [Designs over DuckDB tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_compress.R`, `r/R/remote_resolve.R`, `c/src/sql.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_compress.py`, `_remote_source.py`],
@@ -80,6 +81,12 @@ The diagram follows $X' W X$ through these choices, in the order in which `cross
 
 The functions are listed in #link("operations.html#products-and-sums")[Operations], and timed in #link("performance.html")[Performance].
 
+== Fused operations in R
+
+#link("fused-operations.html")[`design_products()`] selects the requested outputs before traversing the design. For example, joint prediction can share term blocks and contrast lookups between $X b$ and $"diag"(X V X')$. A loss and its derivatives can share tiles with direct products. Designs that cannot use the tiled evaluator can compute the products separately and evaluate a callback on the full predictor.
+
+The installed header `xtx_tiles.h` provides `xtx_tile_evaluator()` for native callers. Its callback receives a zero-based starting row, a tile of predictors, optional quadratic forms and buffers for the requested derivatives. The callback returns a sum over the tile. It must be safe to run on worker threads and must avoid the R API. The caller handles unsupported layouts and chooses the optimization steps.
+
 = Shared C core
 
 The kernels are plain C, shared by the R and Python packages: `c/include/xtx_core.h` and `c/src/`. They include no R or Python header. A host describes a design to them as a list of terms, each with the integer codes and contrast matrix of its factors and the columns of its numeric variables, and provides the few services they need, the "host hooks": scratch memory freed when the call returns, errors, and five BLAS routines.
@@ -87,6 +94,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
 #table(
   columns: (auto, 1fr),
   [*File*], [*Holds*],
+  [`tiles.c`], [Tiled products and reductions of row losses and their derivatives],
   [`structured.c`], [The structured kernels: sums of the numeric products within factor levels (the moments), the dense fill, and the checks that decide whether they apply. Scale folding, response moments (`xtx_core_moments()`), product range checks and QR response scaling],
   [`contract.c`], [Contraction of the moments with the contrasts, one Kronecker mode at a time: $X' Y$, $X B$, $"diag"(X V X')$ and grouped sums as finished products],
   [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; selected quadratic forms, repeated coefficient sums, Gram block selection, stable grouping of row positions, and the bilinear and Gram diagonals (`xtx_rows_bilinear()`, `xtx_rows_gram_diag()`)],
@@ -224,7 +232,7 @@ Abbreviations:
   [`bilinear_diagonal`], [R: Dn. Py: Rk (one numeric term)], [Rk on two designs; the same object: `quadratic_diagonal`], [Rk with $s$], [as plain], [the parent's, with $V$ padded by zeros; rows where the parent is not finite from dense rows], [J],
   [`gram_diagonal`], [R: Dn. Py: Rk (one numeric term)], [Rk], [Rk, the scaled entries squared], [as plain], [the parent's, then the columns], [J],
   [`design_statistic(by =)`], [R: C grouped sums. Py: Dn], [S grouped sums, else Rk with the codes], [$s$ as a weight, then S or Rk], [as plain], [the parent's, then the columns], [R: S per design, summed (one grouping only; a list of groupings is an error). Py: J],
-  [`augmented_gram`], [Dn], [S on $[X, z]$ in one pass, else Rk], [R: two products. Py: S with $s^2 w$, else Rk], [as plain], [R: the parent's, then the columns. Py: dense], [R: two products (J). Py: dense],
+  [Least squares moments], [R uses `design_products`. Python uses `augmented_gram`], [S on $[X, z]$ where supported], [R can use separate products. Python uses S with $s^2 w$ or Rk], [as plain], [R can use separate products. Python uses the dense matrix], [R can use J. Python uses the dense matrix],
   [`qr`], [Cholesky of $X'X$; centered (R and Py) when the first column is all ones, the rank is at least 2 and the estimated $kappa^2$ exceeds $10^6$], [Cholesky of $X'X$, centered when exact. Squares out of range: R a dense QR, Py columns scaled by powers of two (formed densely)], [as structured, with the scale], [as plain], [R: Cholesky, never centered. Py: dense], [R: Cholesky of the J product, never centered. Py: dense],
   [dense, sparse], [the stored matrix], [C fill; sparse from the row entries (Rk)], [R: J kernels. Py: fill times $s$], [as plain], [R: fill of the columns; sparse from the parent. Py: dense by blocks; no `to_sparse()`], [J. Py: no `to_sparse()`],
   [row subset], [rows copied], [the variables subset (a new design)], [the scale subset too], [composes], [rows of the parent], [rows of each design],
@@ -245,7 +253,7 @@ Abbreviations:
   [`bilinear_diagonal`], [a lazy column, from the SVD of $V$; both sides of one design (R: also column subsets)], [never compressed], [each side's scale], [as plain],
   [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [never compressed], [weights $s^2 w$], [as plain],
   [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. R: a vector of values is an error], [only with compression `TRUE`], [R: yes. Py: —], [as plain],
-  [`augmented_gram`], [one scan, then a second for the total sum of squares. `z` and the weights: names of columns, SQL or columns of the design], [R: never. Py: the first scan], [R: two products. Py: —], [as plain],
+  [Least squares moments], [R uses `design_products` for the requested crossproducts. Python's `augmented_gram` also scans for the centered total sum of squares], [Python can compress the first scan], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
   [`qr`], [R: $X'X$ from SQL, centered by a sample mean. Py: —], [R: compression is turned off], [R: the scale as a weight. Py: —], [R: as plain. Py: —],
   [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [], [R: scale applied after reading], [as plain],
   [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [the mode is kept], [R: keeps the scale. Py: —], [composes],

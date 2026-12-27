@@ -26,12 +26,12 @@ counts in the weights.}
 A function \code{K(eta)} accepting one finite linear predictor per
 response and returning \code{value} (the weighted sum), \code{gradient} and
 \code{hessian} (weighted vectors of first and second derivatives with
-respect to the predictors). Passed to \code{\link[=design_eval]{design_eval()}}, the kernel
+respect to the predictors). Passed to \code{\link[=design_products]{design_products()}}, the kernel
 computes coefficient-space derivatives directly in native tiles.
 }
 \description{
 Use the same kernel for standalone row derivatives and fused
-\code{\link[=design_eval]{design_eval()}} reductions. The response and weights are validated
+\code{\link[=design_products]{design_products()}} reductions. The response and weights are validated
 once and retained in the returned function. Bind one kernel per
 batch if evaluating streamed data.
 }
@@ -41,12 +41,13 @@ log likelihood up to terms independent of the predictor. Huber uses
 half squared error within the cutoff and linear tails, with zero
 curvature at and beyond the cutoff. Zero weights skip the row before
 evaluating the loss. For extreme predictors the standalone value can
-overflow. A nonfinite native loss in \code{\link[=design_eval]{design_eval()}} signals an error
+overflow. A nonfinite native loss in \code{\link[=design_products]{design_products()}} signals an error
 of class \code{xtx_invalid_trial} so optimizers can shorten the step.
 }
 \examples{
 X <- design_matrix(~ wt, mtcars)
 K <- row_kernel(binomial(), mtcars$am)
 K(numeric(nrow(X)))$value
-design_eval(design_prepare(X), c(0, 0), K, outputs = c("value", "gradient", "diagonal"))
+design_products(design_prepare(X), c(0, 0), K,
+                outputs = c("value", "gradient", "diag_hessian"))
 }

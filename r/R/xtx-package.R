@@ -33,15 +33,19 @@
 ## has an internal function for each operation xtx.fit is written with:
 ## bare group codes and keys (group_codes.R), rows with their columns
 ## (rows.R), col_math(), pivoted_chol(), and the remote path of
-## design_frame() (remote_resolve.R). Only design_matrix(), design_matrices(),
-## design_groups(), design_statistic(), augmented_gram(), design_finite() and
-## quadratic_diagonal() are exported.
+## design_frame() (remote_resolve.R). See NAMESPACE for the public API.
 
 #' XtX: Fast and Memory-Efficient Algebra on Model Matrices
 #'
 #' Builds model matrices that are identical, bit for bit, to those of
 #' [stats::model.matrix()], faster, and offers algebra on the design
 #' without forming the dense matrix.
+#'
+#' [design_matrix()] builds the design. [design_matrices()] aligns it
+#' with the response, weights and offset. [design_products()] requests
+#' several products together, including predictions and their variances,
+#' or a loss and its derivatives. For repeated calls on the same rows
+#' see [design_prepare()]. For streamed data see [design_reduce()].
 #'
 #' @section Options:
 #' The options of the package, set with [options()] as in

@@ -28,8 +28,8 @@ identical(as.matrix(D), model.matrix(~ cyl * hp + gear, dat))
 # Predictions on new data, with the model's own coding, and their standard errors
 mod <- lm(mpg ~ cyl * hp + gear, dat)
 X <- design_matrix(mod, newdata = head(dat))
-X %*% coef(mod)
-sqrt(quadratic_diagonal(X, vcov(mod)))
+pred <- design_products(X, coef(mod), V = vcov(mod), outputs = c("xb", "diag_xvxt"))
+cbind(fit = pred$xb, se = sqrt(pred$diag_xvxt))
 
 # Column means by group
 design_statistic(D, "mean", by = dat$am)
@@ -40,8 +40,21 @@ options(xtx.threads = 4)
 
 ### Building iterative estimators in R
 
-Use `design_prepare()` to reuse a design and `gram_operator()` to apply
-weighted crossproducts and a preconditioner to one or several directions.
+Use `design_prepare()` to reuse a design across iterations. At each trial
+coefficient vector, request the loss and its derivatives together.
+
+```r
+m <- design_matrices(am ~ wt + hp, dat)
+plan <- design_prepare(m$x)
+loss <- row_kernel("logit", m$y)
+b <- numeric(ncol(m$x))
+step <- design_products(plan, b, loss, outputs = c("value", "gradient", "hessian"))
+```
+
+See [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html)
+for weighted products, grouped scores and custom loss functions.
+
+Use `gram_operator()` to apply weighted crossproducts and a preconditioner to one or several directions.
 For example, the two columns below share the same design and weights.
 
 ```r

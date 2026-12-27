@@ -151,6 +151,7 @@ The operations of the #link("operations.html")[Operations] page work as in memor
   #calepin.elements.tab("R", active: true)[
 ```r
 crossprod(D, weights = "w")             # X'WX, weighted by the column w
+design_products(D, y = "y", w = "w", outputs = c("xtwx", "xtwy"))
 design_statistic(D, "sum", by = "g")    # sums by the values of g
 D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
 ```
@@ -169,6 +170,8 @@ D.filter(D.column("x") > 0)             # a remote design of the selected rows
 ```
   ]
 ]
+
+In R, `design_products()` computes direct products in SQL. For a row loss, use `design_reduce()` to process the response and design together in batches. See #link("fused-operations.html")[Fused operations].
 
 In Python, rows are selected by a comparison of columns of the design (`D.filter()`): the filtered design keeps the columns, levels and contrasts of `D`, and only its row count is read. A design is scaled by a number or a column of the same design, never by an array, which has no row order to match. See #link("operations.html#r-and-python")[R and Python].
 

@@ -93,12 +93,17 @@ data.
 }
 \description{
 \code{design_matrix()} takes the same arguments as \code{\link[stats:model.matrix]{stats::model.matrix()}} and
-returns a \code{design_matrix} object: the prepared variables plus everything
+by default returns an in-memory design (\code{xtx_matrix}) for a data frame.
+It stores the prepared variables and everything
 needed to build the matrix (column names, contrasts, term layout). The
 dense matrix is built by \code{\link[=as.matrix]{as.matrix()}}, and algebra such as
 \code{design \%*\% beta} runs directly on the variables.
 }
 \details{
+See \code{\link[=design_matrices]{design_matrices()}} to get the design, response, weights and
+offset on the same rows, and \code{\link[=design_products]{design_products()}} to compute several
+products of one design together.
+
 For a formula, \code{as.matrix(design_matrix(f, d))} is identical to
 \code{stats::model.matrix(f, d)} in the strict sense of
 \code{identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)}:

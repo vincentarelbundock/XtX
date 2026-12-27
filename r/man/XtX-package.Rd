@@ -10,6 +10,13 @@ Builds model matrices that are identical, bit for bit, to those of
 \code{\link[stats:model.matrix]{stats::model.matrix()}}, faster, and offers algebra on the design
 without forming the dense matrix.
 }
+\details{
+\code{\link[=design_matrix]{design_matrix()}} builds the design. \code{\link[=design_matrices]{design_matrices()}} aligns it
+with the response, weights and offset. \code{\link[=design_products]{design_products()}} requests
+several products together, including predictions and their variances,
+or a loss and its derivatives. For repeated calls on the same rows
+see \code{\link[=design_prepare]{design_prepare()}}. For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
+}
 \section{Options}{
 
 The options of the package, set with \code{\link[=options]{options()}} as in

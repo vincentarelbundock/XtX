@@ -82,7 +82,7 @@ GitHub Actions (`.github/workflows`) runs on every push and pull request:
 Public functions, in both packages:
 
 - A primitive that is a base-language operation on a design takes that verb: `crossprod()`, `%*%` / `@`, `colSums()` / `sum()`, and so on.
-- A specific mathematical quantity takes its name, bare: `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`, `augmented_gram()`.
+- A specific mathematical quantity takes its name, bare: `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`.
 - The `design_` prefix is only for generic nouns and constructors: `design_matrix()`, `design_groups()`, `design_finite()`, `design_statistic()`.
 
 ## Options

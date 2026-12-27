@@ -36,8 +36,8 @@
 #'   rounding). `weights` is given by name (`crossprod(x, w)` is
 #'   `t(X) %*% w`), with a design as `x` and a design or `NULL` as `y`: the
 #'   other products scale an operand instead, `crossprod(w * x, y)` for a
-#'   numeric `y`. [augmented_gram()] computes `X'WX`, `X'Wz` and `z'Wz` in
-#'   one pass.
+#'   numeric `y`. [design_products()] can compute `X'WX`, `X'Wz` and `z'Wz`
+#'   together with `outputs = c("xtwx", "xtwy", "ytwy")`.
 #' * `crossprod(x[, i], x[, j], weights = w)`: a block of `X'WX`, in the
 #'   order of `i` and `j` (repeats kept). On a wide design (the block at most a
 #'   sixteenth of `X'X`, and `X'X` with more entries than `4 n a`, `a` the
@@ -136,8 +136,7 @@
 #' every method above accepts. `as.matrix(x[, j])` is `as.matrix(x)[, j]`,
 #' formed without the other columns, and `as.vector(x[, "v"])` the values of
 #' one column. The other operations compute with `x`: results column by
-#' column (`crossprod()`, `colSums()`, [design_statistic()],
-#' [augmented_gram()]) are those of `x` at the columns `j`, and cost what
+#' column (`crossprod()`, `colSums()`, [design_statistic()]) are those of `x` at the columns `j`, and cost what
 #' they cost on `x` (except blocks of `crossprod()` of a wide design,
 #' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`,
 #' [quadratic_diagonal()]) take zeros for the other columns, and in memory a

@@ -32,6 +32,7 @@ design_matrix(D, nd)                         # new rows, coded as for training
 spec <- design_matrix(D, output = "plan")    # prepare once,
 design_matrix(spec, nd)                      #   reuse per batch
 design_matrix(X)                             # a dense numeric matrix, as a design
+m <- design_matrices(y ~ x * f, d, weights = w)  # aligned design, response and weights
 ```
 ]
   ]
@@ -75,7 +76,7 @@ D.to_formulaic("sparse")           #   model spec (pandas, polars, numpy or spar
 
 One difference from formulaic is deliberate. The Python package computes in float64, and converts numeric variables to float64 before it multiplies them in an interaction, where formulaic multiplies in the variables' own dtypes. Interactions of narrow integer (`int8`, `uint8`, `int16`) or `float32` columns can therefore differ: `int8` 100 times 100 is 10000 in `XtX`, and 16 (wrapped around) in formulaic; `float32` 100 times 1.23 is 123.00000190734863, not 123.0. `D.to_formulaic()`, `D.to_sparse()`, the products, subsets and designs of new data all use these float64 values; in `D.to_formulaic()`, a column that is a product involving a numeric variable is always float64, and a column that is one factor's own values keeps formulaic's dtype. Expressions such as `I(a * b)`, and terms scaled by a constant (`a:2`), are evaluated by formulaic in the data's dtypes.
 
-Reference: #link("reference/r/design_matrix.html")[design_matrix].
+In R, #link("reference/r/design_matrices.html")[`design_matrices()`] returns `x`, `y`, `weights` and `offset` for the same rows after applying `subset` and `na.action`. Use #link("reference/r/design_matrix.html")[`design_matrix()`] when you need only the design.
 
 = Products and sums
 
@@ -125,7 +126,7 @@ Reference: #link("reference/r/design_methods.html")[Base R methods].
 
 = Summaries
 
-These functions compute what estimators need most often: sums and means by group, the moments of a least squares problem in one pass, the variance of each prediction (and the covariance of two), the weighted sums of squares of the columns, and a check that every entry is finite.
+These functions compute what estimators need most often: sums and means by group, the moments of a least squares problem, the variance of each prediction (and the covariance of two), the weighted sums of squares of the columns, and a check that every entry is finite.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -134,7 +135,8 @@ These functions compute what estimators need most often: sums and means by group
 design_statistic(D, "sum", by = g)                 # sums or means, by group
 design_statistic(D, "sum", by = g, weights = w)    #   weighted sums
 design_statistic(D, "mean", by = g, weights = w)   #   weighted means
-augmented_gram(D, y, w)                            # X'WX, X'Wy, y'Wy and tss in one pass
+design_products(D, y = y, w = w, outputs = c("xtwx", "xtwy", "ytwy"))
+design_products(D, b, V = V, outputs = c("xb", "diag_xvxt"))
 quadratic_diagonal(D, V)                           # diag(X V X'), e.g. leverages
 bilinear_diagonal(D1, V, D2)                       # diag(X V Z'), two designs on the same rows
 gram_diagonal(D, w)                                # colSums(w * X^2), without X'WX
@@ -149,7 +151,7 @@ design_finite(D)                                   # are all entries finite?
 XtX.design_statistic(D, "sum", by=g)               # sums or means, by group
 XtX.design_statistic(D, "sum", by=g, weights=w)    #   weighted sums
 XtX.design_statistic(D, "mean", by=g, weights=w)   #   weighted means
-XtX.augmented_gram(D, y, weights=w)                # X'WX, X'Wy, y'Wy and tss in one pass
+XtX.augmented_gram(D, y, weights=w)                # X'WX, X'Wy, y'Wy and tss
 XtX.quadratic_diagonal(D, V)                       # diag(X V X'), e.g. leverages
 XtX.bilinear_diagonal(D1, V, D2)                   # diag(X V Z'), two designs on the same rows
 XtX.gram_diagonal(D, weights=w)                    # (w[:, None] * X**2).sum(0), without X'WX
@@ -163,7 +165,22 @@ XtX.design_finite(D)                               # are all entries finite?
 
 `bilinear_diagonal(D1, V, D2)` takes two designs with the same rows and any columns (`V` has `ncol(D1)` rows and `ncol(D2)` columns, and is not assumed symmetric); `quadratic_diagonal(D, V)` is its case `D2 = D1`. `gram_diagonal()` gives the diagonal of `crossprod(D, w * D)` from the entries of each row, with memory of order $p$ instead of $p^2$; weights can be negative. Both take scaled rows, combinations (`D1 - D0`: the rows are added before the product or the square), column subsets and, remotely, one scan (`gram_diagonal()`) or a lazy column (`bilinear_diagonal()`, for scaled rows of one remote design).
 
-Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/augmented_gram.html")[augmented_gram], #link("reference/r/design_methods.html")[quadratic_diagonal], #link("reference/r/bilinear_diagonal.html")[bilinear_diagonal], #link("reference/r/gram_diagonal.html")[gram_diagonal], #link("reference/r/design_finite.html")[design_finite].
+Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_products.html")[design_products], #link("reference/r/quadratic_diagonal.html")[quadratic_diagonal], #link("reference/r/bilinear_diagonal.html")[bilinear_diagonal], #link("reference/r/gram_diagonal.html")[gram_diagonal], #link("reference/r/design_finite.html")[design_finite].
+
+= Fused operations in R
+
+Use #link("fused-operations.html")[`design_products()`] to request several outputs together. For repeated evaluations, #link("reference/r/design_prepare.html")[`design_prepare()`] prepares a plan for the same rows. Here the response belongs to the loss, so no separate `y` argument is needed.
+
+```r
+library(XtX)
+m <- design_matrices(am ~ wt + hp, mtcars)
+plan <- design_prepare(m$x)
+loss <- row_kernel("logit", m$y)
+b <- numeric(ncol(m$x))
+design_products(plan, b, loss, outputs = c("value", "gradient", "hessian"))
+```
+
+Use #link("reference/r/gram_operator.html")[`gram_operator()`] to multiply by a weighted Gram without storing the full matrix. Use #link("reference/r/design_reduce.html")[`design_reduce()`] to combine results across batches.
 
 = Options
 
@@ -438,9 +455,11 @@ The two packages compute products with the same C kernels, and split the work th
   columns: (auto, 1fr, 1fr),
   align: (left, left, left),
   [], [*R*], [*Python*],
-  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`], [`XtX.design_matrix(formula, data)` (pandas, polars), `design_matrix(D, nd)`, `design_matrix(X)`],
+  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`], [`XtX.design_matrix(formula, data)` (pandas, polars), `design_matrix(D, nd)`, `design_matrix(X)`],
   [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
-  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `augmented_gram()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `augmented_gram()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal(weights=)`, `design_finite()`],
+  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_products()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `augmented_gram()`, `quadratic_diagonal()`, `bilinear_diagonal()`, `gram_diagonal(weights=)`, `design_finite()`],
+  [Losses and repeated products], [`row_kernel()`, `design_products()`, `design_prepare()`, `gram_operator()`], [--],
+  [Batches], [`design_reduce()` on local, remote, reader and Arrow data], [--],
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
   [Column selection], [`D[, j]`: numbers, names, logicals; `D[i, j]`], [`D[:, j]`: positions, names, slices, masks; `D[i, j]` with at most one array],
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
@@ -453,7 +472,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Options], [`options(xtx.threads = )` and seven others], [`XtX.options(threads=)` and three others, with the names of R's; see #link("#options")[Options]],
   [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables and views (`table=`) and Parquet paths],
-  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `augmented_gram()`, `gram_diagonal()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `augmented_gram()`, `gram_diagonal()`; weights and responses may be columns],
+  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_products()` for direct products, `gram_diagonal()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `augmented_gram()`, `gram_diagonal()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `compress=` for one design: `"auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],

@@ -1,7 +1,7 @@
 #' Bind a native row loss to a response and weights
 #'
 #' Use the same kernel for standalone row derivatives and fused
-#' [design_eval()] reductions. The response and weights are validated
+#' [design_products()] reductions. The response and weights are validated
 #' once and retained in the returned function. Bind one kernel per
 #' batch if evaluating streamed data.
 #'
@@ -10,7 +10,7 @@
 #' half squared error within the cutoff and linear tails, with zero
 #' curvature at and beyond the cutoff. Zero weights skip the row before
 #' evaluating the loss. For extreme predictors the standalone value can
-#' overflow. A nonfinite native loss in [design_eval()] signals an error
+#' overflow. A nonfinite native loss in [design_products()] signals an error
 #' of class `xtx_invalid_trial` so optimizers can shorten the step.
 #' @param kind One of `"gaussian"`, `"logit"`, `"poisson"`, `"huber"`, or
 #'   the corresponding [stats::gaussian()] (identity), [stats::binomial()]
@@ -25,13 +25,14 @@
 #' @return A function `K(eta)` accepting one finite linear predictor per
 #'   response and returning `value` (the weighted sum), `gradient` and
 #'   `hessian` (weighted vectors of first and second derivatives with
-#'   respect to the predictors). Passed to [design_eval()], the kernel
+#'   respect to the predictors). Passed to [design_products()], the kernel
 #'   computes coefficient-space derivatives directly in native tiles.
 #' @examples
 #' X <- design_matrix(~ wt, mtcars)
 #' K <- row_kernel(binomial(), mtcars$am)
 #' K(numeric(nrow(X)))$value
-#' design_eval(design_prepare(X), c(0, 0), K, outputs = c("value", "gradient", "diagonal"))
+#' design_products(design_prepare(X), c(0, 0), K,
+#'                 outputs = c("value", "gradient", "diag_hessian"))
 #' @export
 row_kernel <- function(kind, y, weights = NULL, ..., delta = 1) {
     if (...length()) stop("Unexpected row kernel parameters.")

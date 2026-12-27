@@ -319,8 +319,8 @@ only for a combination of two designs, \code{J <- D1 - D0}, does
 rounding). \code{weights} is given by name (\code{crossprod(x, w)} is
 \code{t(X) \%*\% w}), with a design as \code{x} and a design or \code{NULL} as \code{y}: the
 other products scale an operand instead, \code{crossprod(w * x, y)} for a
-numeric \code{y}. \code{\link[=augmented_gram]{augmented_gram()}} computes \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz} in
-one pass.
+numeric \code{y}. \code{\link[=design_products]{design_products()}} can compute \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz}
+together with \code{outputs = c("xtwx", "xtwy", "ytwy")}.
 \item \code{crossprod(x[, i], x[, j], weights = w)}: a block of \verb{X'WX}, in the
 order of \code{i} and \code{j} (repeats kept). On a wide design (the block at most a
 sixteenth of \verb{X'X}, and \verb{X'X} with more entries than \verb{4 n a}, \code{a} the
@@ -426,8 +426,7 @@ predicate.
 every method above accepts. \code{as.matrix(x[, j])} is \code{as.matrix(x)[, j]},
 formed without the other columns, and \code{as.vector(x[, "v"])} the values of
 one column. The other operations compute with \code{x}: results column by
-column (\code{crossprod()}, \code{colSums()}, \code{\link[=design_statistic]{design_statistic()}},
-\code{\link[=augmented_gram]{augmented_gram()}}) are those of \code{x} at the columns \code{j}, and cost what
+column (\code{crossprod()}, \code{colSums()}, \code{\link[=design_statistic]{design_statistic()}}) are those of \code{x} at the columns \code{j}, and cost what
 they cost on \code{x} (except blocks of \code{crossprod()} of a wide design,
 computed from the columns \code{j}: see \emph{Products and sums}); products that mix columns (\code{\%*\%}, \code{rowSums()},
 \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) take zeros for the other columns, and in memory a

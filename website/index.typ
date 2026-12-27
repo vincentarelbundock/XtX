@@ -64,10 +64,11 @@ X <- model.matrix(y ~ x * f1 + f2, d)         # the dense matrix, for comparison
 
 XtX <- crossprod(D)                           # X'X
 QR <- qr(D)                                   # least squares QR
-yhat <- D %*% beta                            # predictions
-se <- sqrt(quadratic_diagonal(D, V))          # diag(X V X'): standard errors
+pred <- design_products(D, beta, V = V, outputs = c("xb", "diag_xvxt"))
+yhat <- pred$xb                               # predictions
+se <- sqrt(pred$diag_xvxt)                    # standard errors of the fitted means
 S <- design_statistic(e * D, "sum", by = cl)  # cluster sums for robust variances
-D_new <- design_matrix(fit, newdata)          # a fitted model's columns on new data
+D_new <- design_matrix(fit, newdata = newdata) # a fitted model's columns on new data
 
 c(matrix = identical(as.matrix(D), X),          # bit for bit
   crossprod = all.equal(crossprod(D), crossprod(X)))  # up to rounding
@@ -97,6 +98,8 @@ np.allclose(D.crossprod(), X.T @ X)           # up to rounding
   ]
 ]
 
+See #link("fused-operations.html")[Fused operations] for joint predictions and standard errors, weighted least squares and loss derivatives in R.
+
 = Installation
 
 #calepin.elements.tabs(group: "lang")[
@@ -110,6 +113,7 @@ remotes::install_github("vincentarelbundock/XtX/r")
 
   #calepin.elements.tab("Python")[
 ```bash
+#| eval: false
 pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 ```
 

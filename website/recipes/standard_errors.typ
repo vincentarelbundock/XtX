@@ -91,7 +91,7 @@ np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
   ]
 ]
 
-For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictions and standard errors. The helper computes only the standard errors and reuses a prepared design specification.
+For this full-rank linear model, `predict(..., se.fit = TRUE)` returns predictions and standard errors. The benchmark below times a helper that computes only standard errors. To request both predictions and standard errors from XtX in R, see #link("../fused-operations.html")[Fused operations].
 
 #bench("predict_se")
 

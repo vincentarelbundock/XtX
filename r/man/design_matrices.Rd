@@ -77,4 +77,5 @@ m <- design_matrices(y ~ x, d, weights = w)
 dim(m$x)
 length(m$y)
 m$na.action
+design_products(m$x, y = m$y, w = m$weights, outputs = c("xtwx", "xtwy"))
 }

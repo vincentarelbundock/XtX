@@ -9,34 +9,9 @@
 ## a plain double vector: the kernels read it directly, without coercion
 xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 
-#' Gram of the augmented design `[X z]`
-#'
-#' `augmented_gram()` computes the blocks of the Gram of the augmented
-#' design `[X z]`, the weighted moments of a least squares problem:
-#' `X'WX`, `X'Wz` and `z'Wz`, and the total sum of squares of `z` around
-#' its weighted mean (computed in a separate pass around that mean,
-#' which keeps its accuracy when the mean is large next to the variation).
-#' In memory these are one cross-product of `[X z]` (`X'WX` and `X'Wz` in
-#' one pass over the rows, when the structured kernels apply; otherwise two
-#' products with the design) and one pass over `z`; for
-#' a remote design, one scan for the moments and one for the total sum of
-#' squares.
-#'
-#' @param x A design: a `design_matrix` or a remote design, unscaled.
-#' @param z The response: in memory a numeric vector with one value per row
-#'   of `x`; for a remote design a column of `x`, such as `with(x, y)` (see
-#'   [design_methods]), the name of a column of the remote data, or a
-#'   `DBI::SQL()` expression over them.
-#' @param weights Weights, in the same form as `z`, or `NULL`.
-#' @param centered Compute the total sum of squares around the mean
-#'   (`FALSE`: the moments only, for a remote design).
-#' @return A list with `xtx` (`X'WX`), `xty` (`X'Wz`, one column), `yty`
-#'   (`z'Wz`) and `tss`.
-#' @examples
-#' d <- data.frame(y = rnorm(50), x = rnorm(50), f = gl(5, 10))
-#' D <- design_matrix(y ~ x + f, d)
-#' m <- augmented_gram(D, with(D, y))
-#' all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
+## Internal helper for callers that also need a centered total sum of
+## squares. The public design_products() returns the requested uncentered
+## products. Compute the centered sum in a separate pass for accuracy.
 xtx_augmented_gram <- function(x, z, weights = NULL, centered = TRUE) {
     if (xtx_is_sub(x)) {
         cols <- xtx_sub_cols(x)
@@ -154,7 +129,7 @@ xtx_c_moments <- function(z, w, n) {
     wz <- if (is.null(w)) z else w * z
     sm <- xtx_c_sums(wz * z, w %||% 0, wz)
     zbar <- sm[3L] / (if (is.null(w)) n else sm[2L])
-    ## (remotely, as in augmented_gram())
+    ## (remotely, as in xtx_augmented_gram())
     if (is.na(zbar) && xtx_is_column(z)) {
         return(unname(c(sm, zbar)))
     }

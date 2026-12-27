@@ -132,14 +132,15 @@ fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 
 = Coefficients
 
-In R, `qr()` on a design is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns, and `qr.coef()` solves for the coefficients. The normal equations give the same numbers with `crossprod()`. In Python, `D.crossprod()` and `D.T @ y` give the two products.
+In R, `qr()` on a design is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns, and `qr.coef()` solves for the coefficients. The normal equations use `design_products()` to request both crossproducts together. In Python, `D.crossprod()` and `D.T @ y` give the two products.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 D <- design_matrix(fo, d)
 b_qr <- qr.coef(qr(D), d$y)
-b_ne <- drop(solve(crossprod(D), crossprod(D, d$y)))
+z <- design_products(D, y = d$y, outputs = c("xtx", "xty"))
+b_ne <- drop(solve(z$xtx, z$xty))
 fit <- lm(fo, d)
 c(qr = all.equal(b_qr, coef(fit)),
   normal_equations = all.equal(b_ne, coef(fit), check.attributes = FALSE))
@@ -159,16 +160,16 @@ np.allclose(b, np.linalg.lstsq(X, y, rcond=None)[0])
 
 = Missing values
 
-With missing values, the model frame drops the incomplete rows, as `model.matrix()` does, and the design has one row per complete row. In R, `with(D, y)` returns the response for those rows; in Python, `D.index` gives their labels.
+With missing values, the model frame drops the incomplete rows, as `model.matrix()` does, and the design has one row per complete row. In R, `design_matrices()` keeps the design and response together. In Python, `D.index` gives the row labels.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 d_na <- d
 d_na$x3[sample(n, n / 20)] <- NA                # 5% of the rows
-D <- design_matrix(fo, d_na)
-nrow(D)
-b <- qr.coef(qr(D), with(D, y))
+m <- design_matrices(fo, d_na)
+nrow(m$x)
+b <- qr.coef(qr(m$x), m$y)
 all.equal(b, coef(lm(fo, d_na)))
 ```
   ]
@@ -190,15 +191,15 @@ Without missing values, `design_matrix()` builds the model frame without the cop
 
 = Weights
 
-`augmented_gram()` returns $X^top W X$ and $X^top W y$ (and $y^top W y$) in one pass over the rows.
+The weighted equations require $X^top W X$ and $X^top W y$. In R, #link("../fused-operations.html")[`design_products()`] computes the requested products together. In Python, `XtX.augmented_gram()` also returns $y^top W y$ and the total sum of squares.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 w <- runif(n, 0.5, 2)
 D <- design_matrix(fo, d)
-m <- augmented_gram(D, d$y, w)
-b <- drop(solve(m$xtx, m$xty))
+m <- design_products(D, y = d$y, w = w, outputs = c("xtwx", "xtwy"))
+b <- drop(solve(m$xtwx, m$xtwy))
 all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 ```
   ]
@@ -285,7 +286,8 @@ db$y <- db$x + (db$f == "b") + rnorm(m)
 DBI::dbWriteTable(con, "d", db)
 
 D <- design_matrix(y ~ x + f, con, table = "d")
-b <- drop(solve(crossprod(D), crossprod(D, "y")))
+z <- design_products(D, y = "y", outputs = c("xtx", "xty"))
+b <- drop(solve(z$xtx, z$xty))
 all.equal(b, coef(lm(y ~ x + f, db)), check.attributes = FALSE)
 ```
   ]

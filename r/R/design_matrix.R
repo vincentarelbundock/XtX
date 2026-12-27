@@ -1,10 +1,15 @@
 #' Build a design without forming the model matrix
 #'
 #' `design_matrix()` takes the same arguments as [stats::model.matrix()] and
-#' returns a `design_matrix` object: the prepared variables plus everything
+#' by default returns an in-memory design (`xtx_matrix`) for a data frame.
+#' It stores the prepared variables and everything
 #' needed to build the matrix (column names, contrasts, term layout). The
 #' dense matrix is built by [as.matrix()], and algebra such as
 #' `design %*% beta` runs directly on the variables.
+#'
+#' See [design_matrices()] to get the design, response, weights and
+#' offset on the same rows, and [design_products()] to compute several
+#' products of one design together.
 #'
 #' @param object A model formula or `terms` object, a reusable design, or a fitted model.
 #'   A numeric matrix (its column names, if any, unique) is wrapped as a

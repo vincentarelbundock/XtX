@@ -1,63 +1,92 @@
-#' Evaluate an additive objective or collect design products
+#' Compute selected design products and loss derivatives
 #'
-#' Each call to `FUN(eta, rows, order)` receives the linear predictors
-#' for a tile, their one-based row numbers and the requested derivative
-#' order. Return a named list with the scalar sum `value`, and, when
-#' requested, vectors `gradient` and `hessian` of derivatives with respect
-#' to each predictor. Compute row-local quantities only. Tile boundaries
-#' may vary. R callbacks run serially. Native clients can supply a
-#' thread-safe callback through the installed header `xtx_tiles.h`.
+#' Use one call to request several products of the same design. XtX can
+#' share work across products, including predictions and their variances,
+#' the two sides of a weighted least squares system, or the loss and its
+#' derivatives at a trial coefficient vector. To reuse the same rows over
+#' several calls, pass a [design_prepare()] plan.
 #'
-#' Numeric designs and supported index-coded factors use native tiles.
-#' Other layouts call the function once and use ordinary design products.
-#' To process streamed inputs, call this function inside [design_reduce()]
-#' with the batch's own response and weights.
-#' @param x An in-memory design, numeric matrix or [design_prepare()].
-#' @param beta A finite numeric coefficient vector. Omit both `beta` and
-#'   `FUN` for direct products from supplied row data.
-#' @param FUN A [row_kernel()] or a function of the predictor,
-#'   row indices and derivative order. Native kernels bypass per-tile R
-#'   calls and can use multiple workers for value, gradient and full Gram.
-#'   Set `options(xtx.threads = n)` to control native parallelism.
-#' @param rhs Without `beta` and `FUN`, a finite vector or matrix with one
-#'   row per observation. Request `"transpose"` for the matrix of unweighted
-#'   transpose products. Grouped scores use its first column.
-#' @param weights Without an objective, finite weights for `"info"` (Gram)
-#'   and `"diagonal"`. Defaults to unit weights. Signed weights are allowed.
-#' @param offset Optional finite vector added to the linear predictor.
-#' @param outputs Optional unique names from `value`, `gradient`, `info`,
-#'   `eta`, `diagonal`, `curvature` (row second derivatives),
-#'   `scores` and `quadratic`.
-#'   The callback receives the highest
-#'   derivative order needed and may omit unused fields. Scores require
-#'   gradient, and diagonal, info or curvature require hessian.
-#' @param by For scores, one nonmissing group per row. Scores are sums
-#'   of design rows scaled by row derivatives, in first appearance order.
-#' @param quadratic Optional finite numeric matrix V with one row and
-#'   column per coefficient. If supplied, a custom function receives a
-#'   fourth positional argument with the tile's values of
-#'   \eqn{x_i^T V x_i}, excluding the offset. Request `"quadratic"` in
-#'   `outputs` to retain them. A [row_kernel()] does not use these values
-#'   and requires that output when V is supplied. Unsupported layouts
-#'   use [quadratic_diagonal()] before the callback.
-#' @return A list in the requested order. Without an objective, the default
-#'   includes `transpose` for supplied right hand sides, `info` for supplied
-#'   weights and `scores` for supplied groups. With an objective it includes
-#'   `value`, `gradient` (the design
-#'   transpose times the row derivatives), `info` (the Gram weighted
-#'   by the second derivatives), with `eta` available on request.
+#' @param x A nonempty finite in-memory design, numeric matrix, execution
+#'   plan from [design_prepare()], or remote design from [design_matrix()].
+#' @param b Finite numeric vector of coefficients in design column order.
+#'   Required for `xb`, `eta` and all loss outputs.
+#' @param loss A [row_kernel()] or a function of the linear predictor,
+#'   row numbers and derivative order. See *Row losses*.
+#' @param ... Must be empty. Name all arguments after `loss`.
+#' @param y Finite numeric response vector or matrix with one row per
+#'   observation for `xty`, `yty`, `xtwy` or `ytwy`. Logical values become
+#'   zeros and ones. See *Remote and streamed data* for remote inputs.
+#' @param w Finite numeric vector of row weights for `xtwx`, `xtwy`,
+#'   `ytwy` or `diag_xtwx`. Signed weights are allowed. These weights
+#'   affect only those four products. Supply loss weights separately
+#'   in [row_kernel()] or in the callback.
+#' @param V Finite numeric matrix with one row and column per coefficient
+#'   for `diag_xvxt` or the optional fourth callback argument.
+#' @param offset Optional finite numeric vector with one entry per row.
+#'   Added to `eta` for prediction and loss evaluation. Leaves `xb` unchanged.
+#' @param by For `scores`, a vector with one nonmissing group label per row.
+#' @param outputs Required character vector of unique output names from
+#'   the list below. Supply exactly the inputs the request uses. Missing
+#'   or unused inputs are errors.
+#' @return A named list in the requested order, even for a single output.
+#'   Write `X` for the design, `Y` for `y` as a matrix and `W = diag(w)`.
+#'   * `xb` is the vector `X b`. `eta` adds the offset, if supplied.
+#'   * `xtx`, `xty`, `yty` are the matrices `X'X`, `X'Y`, `Y'Y`.
+#'   * `xtwx`, `xtwy`, `ytwy` are the matrices `X'WX`, `X'WY`, `Y'WY`.
+#'     A vector response gives one column in `xty` and `xtwy` and a
+#'     one-by-one matrix in `yty` and `ytwy`.
+#'   * `diag_xtx`, `diag_xtwx` and `diag_xvxt` are the diagonals of
+#'     `X'X`, `X'WX` and `X V X'`. The last has one entry per observation.
+#'   * `value` is the sum of the row losses. `gradient` is the vector
+#'     `X'd1` and `hessian` is the matrix `X' diag(d2) X`.
+#'   * `curvature` gives `d2` per observation. `diag_hessian` gives the
+#'     Hessian diagonal per coefficient.
+#'   * `scores` is a matrix with one row per group in order of first
+#'     appearance. Each row sums the design rows times their `d1` in
+#'     that group. The column sums give `gradient`.
+#' @section Row losses:
+#' A custom `loss(eta, rows, order)` receives a block of predictors,
+#' their one-based row numbers and the highest derivative order needed.
+#' The order is 0 for the value alone, 1 for the gradient or scores and
+#' 2 for the Hessian, its diagonal or the row curvatures. Return a named
+#' list of finite values with the fields needed for the request.
+#' * `value` is a scalar sum over the block.
+#' * `d1` is the vector of first derivatives with respect to `eta`.
+#' * `d2` is the vector of second derivatives with respect to `eta`.
+#'
+#' When `V` is supplied and the callback declares a fourth argument,
+#' that argument receives the block's diagonal of `X V X'`. Request
+#' `diag_xvxt` to keep it in the result. A [row_kernel()] binds its
+#' own response and weights. The separate inputs `y` and `w` let one
+#' call combine direct products with a loss.
+#'
+#' Numeric matrices and supported factor designs use native tiles.
+#' Other layouts can use separate products and call the loss once on all
+#' rows. Compute row-local quantities only. Block sizes may vary.
+#' R callbacks run serially. Native kernels can use multiple threads.
+#' The installed header `xtx_tiles.h` provides a native callback interface.
+#' @section Remote and streamed data:
+#' On a remote design, use column names, columns of the design or
+#' `DBI::SQL()` expressions for `y`, `w` and `offset`. Row-wise outputs
+#' stay lazy. Weighted and unweighted products use separate aggregations.
+#' Losses require local rows. For remote or streamed data, evaluate
+#' the loss in [design_reduce()] using each batch's response and weights.
 #' @examples
-#' x <- design_matrix(~ wt, mtcars)
-#' design_eval(x, rhs = mtcars$mpg, outputs = c("transpose", "diagonal"))
-#' design_eval(x, c(1, 2), function(eta, rows, order) {
-#'     r <- eta - mtcars$mpg[rows]
-#'     list(value = sum(r^2)/2, gradient = r, hessian = rep(1, length(r)))
-#' })
-#' # Adjust a score using the diagonal of the hat matrix.
-#' V <- solve(crossprod(as.matrix(x)))
-#' design_eval(x, c(1, 2), function(eta, rows, order, q) {
-#'     list(gradient = (eta - mtcars$mpg[rows]) / (1 - q))
-#' }, outputs = "gradient", quadratic = V)
+#' m <- design_matrices(mpg ~ wt, mtcars, weights = 1 + am)
+#' z <- design_products(m$x, y = m$y, w = m$weights, outputs = c("xtwx", "xtwy"))
+#' b <- drop(solve(z$xtwx, z$xtwy))
+#' design_products(m$x, b, V = solve(z$xtwx), outputs = c("xb", "diag_xvxt"))
+#'
+#' plan <- design_prepare(m$x)
+#' K <- row_kernel("gaussian", m$y, weights = m$weights)
+#' design_products(plan, b, K, outputs = c("value", "gradient", "hessian"))
+#'
+#' squared_error <- function(eta, rows, order) {
+#'     r <- eta - m$y[rows]
+#'     list(value = sum(r^2) / 2, d1 = r, d2 = rep(1, length(r)))
+#' }
+#' design_products(plan, b, squared_error, by = mtcars$cyl,
+#'                 outputs = c("value", "scores", "diag_hessian"))
 #' @export
 design_products <- function(x, b = NULL, loss = NULL, ..., y = NULL, w = NULL,
                             V = NULL, offset = NULL, by = NULL, outputs) {

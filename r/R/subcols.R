@@ -5,7 +5,7 @@
 ## reading NULL. Every operation goes to the parent:
 ##
 ## * results that are column by column (crossprod(), colSums(), the
-##   statistics within groups, augmented_gram()) are those of the parent at
+##   statistics within groups, xtx_augmented_gram()) are those of the parent at
 ##   the selected columns: each entry depends on its own columns only, so
 ##   they are exact;
 ## * quadratic_diagonal() lists the selected row entries only, and can

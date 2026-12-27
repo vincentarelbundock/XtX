@@ -37,6 +37,9 @@ fold = true
   target = "operations.typ"
 
   [[sidebar.section.item]]
+  target = "fused-operations.typ"
+
+  [[sidebar.section.item]]
   target = "terminology.typ"
 
   [[sidebar.section.item]]

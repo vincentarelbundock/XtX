@@ -1,3 +1,16 @@
+# XtX 0.0.1.7
+
+* `design_products()` computes selected products together, including
+  predictions and their variances, weighted crossproducts, and a loss
+  and its derivatives. It replaces `augmented_gram()` and the development
+  interface `design_eval()`. Request `c("xtwx", "xtwy", "ytwy")` for the
+  weighted moments. Compute the centered total sum of squares separately.
+* `row_kernel()` supplies Gaussian, logit, Poisson and Huber losses.
+  `design_prepare()` reuses a design across evaluations and
+  `gram_operator()` applies a weighted Gram without forming it.
+* `design_reduce()` combines batch results from readers, Arrow, DuckDB
+  and Parquet.
+
 # XtX 0.0.1.1
 
 * `design_matrices()` returns the design matrix of a formula with the

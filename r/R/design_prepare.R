@@ -2,7 +2,7 @@
 #'
 #' Validates the design once, promotes integer matrices, records the
 #' indicator blocks and prepares arguments for matrix-free products.
-#' Pass the result to [design_eval()] or
+#' Pass the result to [design_products()] or
 #' [gram_operator()]. A plan holds ordinary R references and can be
 #' serialized. Treat it and its inputs as read-only. Native dense operations
 #' reuse panel storage across calls. Scratch is omitted from serialization.
@@ -17,7 +17,7 @@
 #' @return An opaque design plan. Preparing a plan again returns it unchanged.
 #' @examples
 #' plan <- design_prepare(design_matrix(~ wt * factor(cyl), mtcars))
-#' design_eval(plan, rhs = mtcars$mpg)
+#' design_products(plan, y = mtcars$mpg, outputs = c("xtx", "xty"))
 #' @export
 design_prepare <- function(x, cells = TRUE) {
     if (inherits(x, "xtx_execution")) {

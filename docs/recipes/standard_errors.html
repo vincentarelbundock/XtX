@@ -2989,6 +2989,13 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../operations.html" aria-label="Operations">Operations</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../fused-operations.html" aria-label="Fused operations">Fused operations</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../terminology.html" aria-label="Terminology">Terminology</a></li>
 
     
@@ -3061,10 +3068,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
 
     
@@ -3077,11 +3080,27 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_methods.html" aria-label="Base R methods">Base R methods</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3093,7 +3112,15 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
 </ul>
@@ -3298,7 +3325,7 @@ b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
     <span class="calepin-syntax-scope-10">return</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(XtX.<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> newdata)<span class="calepin-syntax-scope-26">,</span> V))
 
 X <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">asarray</span>(D)
-np.<span class="calepin-syntax-scope-22">allclose</span>(<span class="calepin-syntax-scope-22">fast_predict_se</span>(D<span class="calepin-syntax-scope-26">,</span> V<span class="calepin-syntax-scope-26">,</span> d)<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(np.<span class="calepin-syntax-scope-22">sum</span>((X <span class="calepin-syntax-scope-24">@</span> V) <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1</span>)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>For this full-rank linear model, <code>predict(..., se.fit = TRUE)</code> returns predictions and standard errors. The helper computes only the standard errors and reuses a prepared design specification.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> fit the model and prepare its plan before timing: bench measures memory on</span>
+np.<span class="calepin-syntax-scope-22">allclose</span>(<span class="calepin-syntax-scope-22">fast_predict_se</span>(D<span class="calepin-syntax-scope-26">,</span> V<span class="calepin-syntax-scope-26">,</span> d)<span class="calepin-syntax-scope-26">,</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(np.<span class="calepin-syntax-scope-22">sum</span>((X <span class="calepin-syntax-scope-24">@</span> V) <span class="calepin-syntax-scope-24">*</span> X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">1</span>)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>For this full-rank linear model, <code>predict(..., se.fit = TRUE)</code> returns predictions and standard errors. The benchmark below times a helper that computes only standard errors. To request both predictions and standard errors from XtX in R, see <a href="../fused-operations.html">Fused operations</a>.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> fit the model and prepare its plan before timing: bench measures memory on</span>
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> one run, which would otherwise include them</span>
 <span class="calepin-syntax-scope-21">invisible</span>(<span class="calepin-syntax-scope-8">list</span>(fit_big<span class="calepin-syntax-scope-26">,</span> spec_big))
 
@@ -3555,6 +3582,20 @@ c <span class="calepin-syntax-scope-27">=</span> (n_r <span class="calepin-synta
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3565,6 +3606,41 @@ c <span class="calepin-syntax-scope-27">=</span> (n_r <span class="calepin-synta
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             
