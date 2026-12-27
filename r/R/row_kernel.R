@@ -53,7 +53,7 @@ row_kernel <- function(kind, y, weights = NULL, ..., delta = 1) {
     y <- xtx_vector_arg(y, n)
     if (kind == "logit" && any(y < 0 | y > 1)) stop("Logit responses must be in [0, 1].")
     if (kind == "poisson" && any(y < 0)) stop("Poisson responses must be nonnegative.")
-    w <- if (is.null(weights)) rep(1, n) else xtx_vector_arg(weights, n)
+    w <- if (!is.null(weights)) xtx_vector_arg(weights, n)
     if (any(w < 0)) stop("Supply nonnegative weights.")
     xtx_bound_kernel(list(match(kind, kinds), y, w, delta))
 }

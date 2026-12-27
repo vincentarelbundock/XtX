@@ -31,6 +31,13 @@ for (k in 1:4) {
         expect_equal(row_kernel(family, z, a)(e), K(e))
         expect_equal(row_kernel(family(), z, a)(e), K(e))
     }
+    # Omitted weights and explicit unit weights use the same arithmetic.
+    one <- bind(y, rep(1, n))
+    bare <- bind(y, NULL)
+    expect_identical(bare(off), one(off))
+    want <- c("value", "gradient", "hessian")
+    expect_identical(design_products(layouts[[1L]], rep(.2, ncol(layouts[[1L]])), bare, outputs = want),
+                     design_products(layouts[[1L]], rep(.2, ncol(layouts[[1L]])), one, outputs = want))
     K <- bind(y, w)
     for (D in layouts) {
         P <- design_prepare(D)

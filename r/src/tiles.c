@@ -279,36 +279,37 @@ typedef struct {
 static double xtx_rows_loss(const xtx_loss *loss, R_xlen_t first, R_xlen_t n,
                       const double *eta, double *g, double *h)
 {
-    const double *y = loss->y + first, *w = loss->w + first;
+    const double *y = loss->y + first, *w = loss->w ? loss->w + first : NULL;
     int kind = loss->kind;
     double delta = loss->delta;
     long double value = 0.0;
     for (R_xlen_t i = 0; i < n; i++) {
-        if (w[i] == 0.0) {
+        double weight = w ? w[i] : 1.0;
+        if (weight == 0.0) {
             if (g) g[i] = 0.0;
             if (h) h[i] = 0.0;
             continue;
         }
         double e = eta[i], r = e - y[i];
         if (kind == 1) {
-            value += w[i] * (0.5 * r * r);
-            if (g) g[i] = w[i] * r;
-            if (h) h[i] = w[i];
+            value += weight * (0.5 * r * r);
+            if (g) g[i] = weight * r;
+            if (h) h[i] = weight;
         } else if (kind == 2) {
             double t = exp(-fabs(e)), inv = 1.0 / (1.0 + t);
-            value += w[i] * ((e >= 0 ? (1.0 - y[i]) * e : -y[i] * e) + log1p(t));
-            if (g) g[i] = w[i] * (e >= 0 ? (1.0 - y[i]) - t * inv : t * inv - y[i]);
-            if (h) h[i] = w[i] * t * inv * inv;
+            value += weight * ((e >= 0 ? (1.0 - y[i]) * e : -y[i] * e) + log1p(t));
+            if (g) g[i] = weight * (e >= 0 ? (1.0 - y[i]) - t * inv : t * inv - y[i]);
+            if (h) h[i] = weight * t * inv * inv;
         } else if (kind == 3) {
             double mu = exp(e);
-            value += w[i] * (mu - y[i] * e);
-            if (g) g[i] = w[i] * (mu - y[i]);
-            if (h) h[i] = w[i] * mu;
+            value += weight * (mu - y[i] * e);
+            if (g) g[i] = weight * (mu - y[i]);
+            if (h) h[i] = weight * mu;
         } else {
             double a = fabs(r), b = fmin(a, delta);
-            value += w[i] * (b * (a - 0.5 * b));
-            if (g) g[i] = w[i] * copysign(b, r);
-            if (h) h[i] = a < delta ? w[i] : 0.0;
+            value += weight * (b * (a - 0.5 * b));
+            if (g) g[i] = weight * copysign(b, r);
+            if (h) h[i] = a < delta ? weight : 0.0;
         }
     }
     return (double)value;
@@ -331,9 +332,9 @@ static xtx_loss bound_loss(SEXP spec)
     if (TYPEOF(spec) != VECSXP || XLENGTH(spec) != 4) error("Invalid row kernel");
     SEXP y = VECTOR_ELT(spec,1), w = VECTOR_ELT(spec,2);
     int kind = asInteger(VECTOR_ELT(spec,0));
-    if (!isReal(y) || !isReal(w) || XLENGTH(w)!=XLENGTH(y) || kind<1 || kind>4)
+    if (!isReal(y) || (!isNull(w) && (!isReal(w) || XLENGTH(w)!=XLENGTH(y))) || kind<1 || kind>4)
         error("Invalid row kernel arguments");
-    xtx_loss loss = {REAL_RO(y),REAL_RO(w),XLENGTH(y),kind,asReal(VECTOR_ELT(spec,3))};
+    xtx_loss loss = {REAL_RO(y),isNull(w) ? NULL : REAL_RO(w),XLENGTH(y),kind,asReal(VECTOR_ELT(spec,3))};
     return loss;
 }
 
