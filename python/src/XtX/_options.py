@@ -23,7 +23,7 @@ def _is_number(x: Any) -> bool:
 
 
 def _max_threads() -> int:
-    """The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT."""
+    """The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT; one in a forked process."""
     m = _core.max_threads()
     lim = os.environ.get("OMP_THREAD_LIMIT")
     if lim and lim.isdigit() and int(lim) > 0:
@@ -107,7 +107,8 @@ def options(**kwargs: Any) -> dict[str, Any]:
         between 0 and 1 of them (rounded up). The default is half of the
         available threads, rounded up. The available threads are those
         OpenMP reports, capped by the environment variable
-        ``OMP_THREAD_LIMIT``; without OpenMP, one. A larger count is capped.
+        ``OMP_THREAD_LIMIT``; without OpenMP, or in a process forked from
+        the one that imported XtX, one. A larger count is capped.
         ``XtX.options()["threads"]`` is the number in use. Results are the
         same for a given number of threads, whatever the machine.
     remote_compress : {"auto", True, False}

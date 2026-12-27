@@ -30,7 +30,16 @@ design_threads <- function(n = NULL) {
     invisible(n)
 }
 
-## The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT.
+## Is this process a worker forked by 'parallel' (as those of mclapply())?
+## Such a process has the namespace of 'parallel' loaded.
+xtx_in_fork <- function() {
+    isNamespaceLoaded("parallel") &&
+        tryCatch(isTRUE(get("isChild", envir = asNamespace("parallel"))()), error = function(e) FALSE)
+}
+
+## The available threads: OpenMP's maximum, capped by OMP_THREAD_LIMIT; one
+## in a process forked from the one that loaded the package, where OpenMP's
+## threads do not exist (see r/src/init.c).
 xtx_max_threads <- function() {
     lim <- suppressWarnings(as.integer(Sys.getenv("OMP_THREAD_LIMIT")))
     if (is.na(lim) || lim < 1L) {

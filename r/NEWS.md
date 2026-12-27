@@ -2,6 +2,9 @@
 
 * `design_matrices()` returns the design matrix of a formula with the
   response, weights and offset of the same rows.
+* In a forked process, such as a worker of `parallel::mclapply()`, XtX uses
+  one thread. Before, a worker could hang forever when the parent process had
+  already used several threads.
 
 # XtX 0.0.1
 

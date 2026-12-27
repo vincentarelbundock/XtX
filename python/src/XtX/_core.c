@@ -28,6 +28,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "core/xtx_core.h"
 #ifdef _OPENMP
 #include <omp.h>
@@ -1504,9 +1507,26 @@ fail:
     return NULL;
 }
 
+/* The process that loaded the module. A process forked from it (a worker of
+   multiprocessing with the start method "fork") inherits the state of GCC's
+   OpenMP runtime without its threads: a parallel region would wait for them
+   forever. */
+static long load_pid = 0;
+
+static long current_pid(void)
+{
+#ifdef _WIN32
+    return 1; /* no fork() */
+#else
+    return (long) getpid();
+#endif
+}
+
+/* Every kernel's number of threads is at most this (_options.py). */
 static PyObject *py_max_threads(PyObject *self, PyObject *args)
 {
 #ifdef _OPENMP
+    if (current_pid() != load_pid) return PyLong_FromLong(1);
     return PyLong_FromLong(omp_get_max_threads());
 #else
     return PyLong_FromLong(1);
@@ -3904,7 +3924,7 @@ static PyMethodDef methods[] = {
     {"group_code", py_group_code, METH_VARARGS, "Codes of an integer or float vector."},
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
     {"row_groups", py_row_groups, METH_VARARGS, "Groups of identical rows by integer and double key columns."},
-    {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP)."},
+    {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP, or in a forked process)."},
     {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "The minimum rows of a threaded reduction's chunk (tests)."},
     /* w0a0 */
     {"col_norms", py_col_norms, METH_O, "Scaled Euclidean column norms."},
@@ -3951,6 +3971,7 @@ static struct PyModuleDef module = {
 
 PyMODINIT_FUNC PyInit__core(void)
 {
+    load_pid = current_pid();
     import_array();
     if (load_blas() < 0) return NULL;
     PyObject *m = PyModule_Create(&module);

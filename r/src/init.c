@@ -5,11 +5,39 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "xtx.h"
 
+/* The process that loaded the package (0 when it was itself forked, see
+   .onLoad()). A process forked from it, such as a worker of
+   parallel::mclapply(), inherits the state of GCC's OpenMP runtime without
+   its threads: a parallel region would wait for them forever. */
+static long load_pid = 0;
+
+static long current_pid(void)
+{
+#ifdef _WIN32
+    return 1; /* no fork() */
+#else
+    return (long) getpid();
+#endif
+}
+
+/* Called when the package is loaded in a forked process. */
+SEXP xtx_loaded_in_fork(void)
+{
+    load_pid = 0;
+    return R_NilValue;
+}
+
+/* The threads available: every kernel's number of threads is at most this
+   (xtx_max_threads() in R/threads.R). One in a forked process. */
 SEXP xtx_omp_max_threads(void)
 {
 #ifdef _OPENMP
+    if (current_pid() != load_pid) return ScalarInteger(1);
     return ScalarInteger(omp_get_max_threads());
 #else
     return ScalarInteger(1);
@@ -103,6 +131,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 1},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
     {"xtx_omp_max_threads", (DL_FUNC) &xtx_omp_max_threads, 0},
+    {"xtx_loaded_in_fork", (DL_FUNC) &xtx_loaded_in_fork, 0},
     {"xtx_min_chunk_rows", (DL_FUNC) &xtx_min_chunk_rows, 1},
     /* 3x7y */
     {"xtx_remote_gram", (DL_FUNC) &xtx_remote_gram, 5},
@@ -140,6 +169,7 @@ static const R_CallMethodDef CallEntries[] = {
 
 void R_init_XtX(DllInfo *dll)
 {
+    load_pid = current_pid();
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
 }

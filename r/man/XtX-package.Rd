@@ -21,8 +21,9 @@ the dense fill and of the kernels: an integer, \code{0} for all available
 threads, or a number strictly between 0 and 1 for that fraction of
 them (rounded up). The available threads are those OpenMP reports,
 capped by the environment variable \code{OMP_THREAD_LIMIT}; without OpenMP,
-one. A larger number is capped, and an invalid value is an error at
-the next operation.
+or in a forked process (a worker of \code{parallel::mclapply()}), one. A
+larger number is capped, and an invalid value is an error at the next
+operation.
 \item \code{xtx.dedup} (default \code{"auto"}): whether the kernels compute once per
 group of rows whose inputs are identical: \code{"auto"} when the work saved
 certainly pays for hashing every row, \code{TRUE} always, \code{FALSE} never. See

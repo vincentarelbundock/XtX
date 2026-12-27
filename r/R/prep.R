@@ -71,6 +71,9 @@ strip_srcref <- function(e) {
 }
 
 .onLoad <- function(libname, pkgname) {
+    if (xtx_in_fork()) {
+        .Call(C_xtx_loaded_in_fork)
+    }
     ## The shared library is available now. Cache policy defaults once.
     defaults <- .Call(C_xtx_core_defaults)
     the$table_cap <- defaults[[1L]]
