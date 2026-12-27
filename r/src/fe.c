@@ -43,6 +43,102 @@ void xtx_check_codes(SEXP codes_, int G)
     xtx_codes_check(INTEGER_RO(codes_), XLENGTH(codes_), G);
 }
 
+/* Refresh only the weighted moments of a prepared sparse Gram pattern.
+   Each block stores one grouping (global, marginal or paired) and a list
+   of distinct products of basis columns. No allocation per observation. */
+SEXP xtx_pair_values(SEXP blocks, SEXP basis, SEXP weights, SEXP keys, SEXP size)
+{
+    if (TYPEOF(keys) != VECSXP || !length(keys)) error("Missing Gram factors");
+    int n = length(VECTOR_ELT(keys, 0));
+    double total = asReal(size);
+    if (TYPEOF(blocks) != VECSXP || TYPEOF(basis) != VECSXP || n <= 0 ||
+        !R_FINITE(total) || total < 1 || total > R_XLEN_T_MAX || total != floor(total))
+        error("Invalid sparse Gram plan");
+    if (!isNull(weights) && (!isReal(weights) || XLENGTH(weights) != n))
+        error("Invalid Gram weights");
+    const double *w = isNull(weights) ? NULL : REAL_RO(weights);
+    int q = 1 + length(basis);
+    const double **x = (const double **)R_alloc(q, sizeof(double *));
+    for (int j = 1; j < q; j++) {
+        SEXP col = VECTOR_ELT(basis, j - 1);
+        if (!isReal(col) || XLENGTH(col) != n) error("Invalid Gram basis");
+        x[j] = REAL_RO(col);
+    }
+    int width = 0;
+    for (int k = 0; k < length(blocks); k++) {
+        SEXP block = VECTOR_ELT(blocks, k);
+        if (TYPEOF(block) != VECSXP || length(block) != 3) error("Invalid Gram block");
+        int t = length(VECTOR_ELT(block, 2));
+        if (t > width) width = t;
+    }
+    const double **u = (const double **)R_alloc(width, sizeof(double *));
+    const double **v = (const double **)R_alloc(width, sizeof(double *));
+    x[0] = NULL;
+    R_xlen_t len = (R_xlen_t)total, pos = 0;
+    SEXP out = PROTECT(allocVector(REALSXP, len));
+    double *value = REAL(out);
+    xtx_zero(value, len);
+    for (int k = 0; k < length(blocks); k++) {
+        R_CheckUserInterrupt();
+        SEXP block = VECTOR_ELT(blocks, k);
+        SEXP map = VECTOR_ELT(block, 0), tags = VECTOR_ELT(block, 2);
+        int m = asInteger(VECTOR_ELT(block, 1)), t = length(tags);
+        if (m <= 0 || TYPEOF(tags) != INTSXP || t <= 0 || t > (len - pos) / m)
+            error("Invalid Gram block dimensions");
+        const int *terms = INTEGER_RO(tags);
+        for (int j = 0; j < t; j++) {
+            if (terms[j] <= 0 || (terms[j] - 1) / q >= q) error("Invalid Gram coordinate");
+            u[j] = x[(terms[j] - 1) % q];
+            v[j] = x[(terms[j] - 1) / q];
+        }
+        const int *ids = NULL, *a = NULL, *b = NULL;
+        int nx = 0, ny = 0;
+        if (TYPEOF(map) == VECSXP) {
+            if (length(map) != 1 && length(map) != 3) error("Invalid Gram lookup");
+            int l = asInteger(VECTOR_ELT(map, 0));
+            if (l < 1 || l > length(keys)) error("Invalid Gram factor");
+            SEXP left = VECTOR_ELT(keys, l - 1);
+            if (TYPEOF(left) != INTSXP || XLENGTH(left) != n) error("Invalid Gram codes");
+            ids = INTEGER_RO(left);
+            if (length(map) == 3) {
+                int r = asInteger(VECTOR_ELT(map, 1));
+                if (r < 1 || r > length(keys)) error("Invalid Gram factor");
+                SEXP right = VECTOR_ELT(keys, r - 1), lookup = VECTOR_ELT(map, 2);
+                nx = length(getAttrib(left, R_LevelsSymbol));
+                ny = length(getAttrib(right, R_LevelsSymbol));
+                if (TYPEOF(right) != INTSXP || TYPEOF(lookup) != INTSXP ||
+                    XLENGTH(right) != n || (double)nx * ny != length(lookup))
+                    error("Invalid Gram lookup");
+                a = ids;
+                b = INTEGER_RO(right);
+                ids = INTEGER_RO(lookup);
+            }
+        } else if (!isNull(map)) {
+            if (TYPEOF(map) != INTSXP || XLENGTH(map) != n) error("Invalid Gram map");
+            ids = INTEGER_RO(map);
+        }
+        for (int i = 0; i < n; i++) {
+            int key = i;
+            if (a) {
+                if (a[i] < 1 || a[i] > nx || b[i] < 1 || b[i] > ny) error("Invalid Gram code");
+                key = a[i] - 1 + nx * (b[i] - 1);
+            }
+            int group = ids ? ids[key] : 1;
+            if (group < 1 || group > m) error("Invalid Gram slot");
+            double weight = w ? w[i] : 1;
+            double *z = value + pos + group - 1;
+            for (int j = 0; j < t; j++) {
+                double r = v[j] ? weight * v[j][i] : weight;
+                z[(R_xlen_t)j * m] += u[j] ? r * u[j][i] : r;
+            }
+        }
+        pos += (R_xlen_t)m * t;
+    }
+    if (pos != len) error("Incomplete Gram plan");
+    UNPROTECT(1);
+    return out;
+}
+
 SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
 {
     R_xlen_t n = XLENGTH(codes_);

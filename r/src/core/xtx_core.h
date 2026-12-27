@@ -373,6 +373,45 @@ void xtx_core_struct_quad(const sctx *S, const double *Sdd, const double *const 
 int xtx_core_dense_columns(const sctx *S, int *cols);
 
 /* A' B for two designs without factors (p_A x p_B). */
+/* A tile plan borrows a term context or a column-major matrix. Callback
+   input starts at row first. Write each requested derivative (non-NULL
+   output) and return the tile sum. A NULL callback requests prediction.
+   Use one worker when calling a host language from the callback. */
+typedef struct xtx_tiles xtx_tiles;
+/* Optional tile-local quadratic forms. out may be NULL for a consumer
+   that uses the forms immediately. Callbacks receive NULL when V is absent. */
+typedef double (*xtx_tile_callback)(const void *, xtx_len, int, const double *,
+                                    const double *, double *, double *);
+void xtx_tiles_quadratic(xtx_tiles *, const double *V, double *out);
+xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order);
+/* Optional host-owned workspace. Called once on the calling thread,
+   before dispatch. Supply contiguous doubles valid until return. */
+typedef double *(*xtx_tile_buffer)(void *, xtx_len);
+void xtx_tiles_workspace(xtx_tiles *, xtx_tile_buffer, void *);
+double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *offset,
+                     int threads, xtx_tile_callback fn, const void *context,
+                     double *eta, double *gradient, double *info);
+/* Extra reductions share the packed panel. A NULL beta selects supplied
+   columns (n x nrhs) and weights instead of a projection and callback.
+   Groups are one-based. Output buffers are owned by the caller. */
+typedef struct {
+    const double *rhs, *weights;
+    const int *by;
+    int nrhs, groups;
+    double *transpose, *scores, *diagonal, *curvature, *cross;
+} xtx_reductions;
+/* A factor block with an optional matching slope. */
+int xtx_tiles_grouped(const xtx_tiles *);
+double xtx_tiles_collect(const xtx_tiles *, const double *, const double *,
+                         int, xtx_tile_callback, const void *, double *, double *,
+                         double *, const xtx_reductions *);
+double xtx_tile_weighted(const void *, xtx_len, int, const double *, const double *, double *, double *);
+/* Numeric panels only. Return zero when sparse row expansion is needed. */
+int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
+                   const double *, int, double *);
+int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
+                      int threads, double *prediction, double *product);
+void xtx_core_numeric_block(const sctx *, xtx_len, int, int, double *);
 void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *out);
 
 /* One mode of a product with a Kronecker product of contrasts: X is l x R,
@@ -524,6 +563,8 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
 void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *W, int K,
 			const int *grp, int G, int nthreads, double *o);
 /* o = diag(J V J') (n) for a finite p x p V. */
+void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
+                         int *cols, double *vals, double *out);
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
 		   int nthreads, double *o);
 /* o = diag(A V B') (n) for two Jacobians with the same rows and a finite
@@ -535,6 +576,9 @@ void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, 
    w NULL (all ones) or one weight per computed row, any values. */
 void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
 			int nthreads, double *o);
+/* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
+void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
+                        int nrhs, int nthreads, double *out);
 /* out = J' diag(w) z, with one weight and response per row. */
 void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out);
 /* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n
@@ -675,6 +719,22 @@ int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *co
    1-based first row of each pattern.  n beyond INT_MAX is an error. */
 xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *const *dc,
 		       xtx_len n, double max_ratio, int *map, int **first);
+/* One-pass bounded pattern table across batches. Keys are copied by
+   value. Add returns zero on reaching either limit with a new key; then
+   discard the table. The host must free the table even after an unwind.
+   first() writes size-old one-based batch indices. totals() writes a
+   column-major size x (ns+1) matrix of counts and sums. */
+typedef struct xtx_patterns xtx_patterns;
+xtx_patterns *xtx_patterns_new(int ni, int nd, int ns, int limit, double bytes);
+void xtx_patterns_free(xtx_patterns *a);
+/* When moments is non-NULL it names the zero-based value and weight
+   columns. ns includes two extra output columns (mean and centered SS).
+   values contains only the ns-2 input columns in that case. */
+int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic, int nd,
+                     const double *const *dc, int ns, const double *const *values, int n, const int *moments);
+int xtx_patterns_size(const xtx_patterns *a);
+void xtx_patterns_first(const xtx_patterns *a, int old, int *first);
+void xtx_patterns_totals(const xtx_patterns *a, int ns, double *out);
 /* The number of distinct rows of the ndbl double columns dc (by their bits),
    or -1 as soon as more than `limit` are seen. */
 xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double limit);

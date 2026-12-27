@@ -117,6 +117,7 @@ typedef struct {
 } rterm;
 
 struct xtx_rows {
+    sctx design;
     xtx_len n;
     int p, nterm, order;
     double scan_work;  /* term and component visits even on an all-zero row */
@@ -184,6 +185,7 @@ static const xtx_crows *build_crows_map(const int *map, int nrc)
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg)
 {
     xtx_rows *K = (xtx_rows *) xtx_alloc(1, sizeof(xtx_rows));
+    K->design = *S;
     K->n = S->n;
     K->p = S->p;
     K->order = order;
@@ -659,6 +661,8 @@ void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double 
     int nthreads = xtx_worker_count(nthreads_req, K == 1 ? n : nblocks);
     /* a non-finite coefficient meets the zeros of the dense row (0 * Inf) */
     int force = !xtx_core_all_finite(b, (xtx_len) p * K);
+    if (K == 1 && !rows && !force && J->nd == 1 && !J->s[0] &&
+        xtx_tiles_product(&J->d[0]->design,b,NULL,nthreads_req,o,NULL)) return;
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
     if (K == 1) {
@@ -882,6 +886,17 @@ static double abs_sum(const double *v, int m)
     double s = 0.0;
     for (int a = 0; a < m; a++) s += fabs(v[a]);
     return s;
+}
+
+/* The tile dispatcher supplies worker-local scratch for one sparse
+   row. Do not start a nested reduction or allocate inside a worker. */
+void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *V,
+                         int *cols, double *vals, double *out)
+{
+    for (int i = 0; i < m; i++) {
+        int k = xtx_rows_entries(K,first+i,0,cols,vals);
+        out[i] = bilinear_row(cols,vals,k,cols,vals,k,V,xtx_rows_p(K));
+    }
 }
 
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
@@ -1144,11 +1159,11 @@ void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, dou
     }
 }
 
-/* Rows r0 .. r1 - 1 of the weighted squares of J, added to o (p).  Only a
+/* Diagonal or matrix-vector reduction of the weighted Gram. Only a
    non-finite weight meets the zero entries (0 * Inf); w x x is formed
    without intermediate overflow or underflow when its magnitudes are
    exceptional, as in jac_gram_rows(). */
-static void jac_gram_diag_rows(const xtx_jrows *J, const int *rows, const double *w,
+static void jac_gram_reduce_rows(const xtx_jrows *J, const int *rows, const double *w, const double *beta, int nrhs,
 			       xtx_len r0, xtx_len r1, scratch *S, double *o)
 {
     for (xtx_len r = r0; r < r1; r++) {
@@ -1157,7 +1172,20 @@ static void jac_gram_diag_rows(const xtx_jrows *J, const int *rows, const double
 	int m = jac_entries(J, i, !isfinite(wi), S);
 	const int *c = S->cols;
 	const double *v = S->vals;
-	if (!w) {
+	if (beta) {
+            /* List the row only once, then scatter its weighted dot
+               product directly into the coefficient accumulator. */
+            for (int h = 0; h < nrhs; h++) {
+                xtx_len offset = (xtx_len)h * J->p;
+                double dot = 0.0;
+                for (int u = 0; u < m; u++) dot += v[u] * beta[offset+c[u]];
+                dot *= wi;
+                if (!isfinite(dot) && m < J->p) m = jac_entries(J, i, 1, S);
+                for (int u = 0; u < m; u++) o[offset+c[u]] += dot * v[u];
+            }
+            continue;
+        }
+        if (!w) {
 	    for (int u = 0; u < m; u++) o[c[u]] += v[u] * v[u];
 	    continue;
 	}
@@ -1172,33 +1200,53 @@ static void jac_gram_diag_rows(const xtx_jrows *J, const int *rows, const double
     }
 }
 
-void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
+static void gram_reduce(const xtx_jrows *J, const int *rows, xtx_len n, const double *w, const double *beta, int nrhs,
 			int nthreads_req, double *o)
 {
     check_rows(rows, n, J->n);
     int p = J->p;
-    xtx_zero(o, p);
+    if (beta && !rows && J->nd == 1 && !J->s[0]) {
+        const sctx *s = &J->d[0]->design;
+        if (nrhs == 1 ? xtx_tiles_product(s,beta,w,nthreads_req,NULL,o)
+                      : xtx_tiles_many(s,NULL,n,p,beta,w,nrhs,o)) return;
+    }
+    xtx_len len = (xtx_len)p * nrhs;
+    xtx_zero(o, len);
     int T = 1;
     if (xtx_worker_count(nthreads_req, n / XTX_RED_MIN_ROWS) > 1) {
 	double work = (double) n * (JAC_ROW_COST + 2.0 * jac_head_entries(J, rows, n));
-	T = xtx_reduce_threads(nthreads_req, n, work, (double) p);
+	T = xtx_reduce_threads(nthreads_req, n, work*nrhs, (double) len);
     }
     scratch *S = alloc_scratch(T, p, J->nd);
     if (T == 1) {
-	jac_gram_diag_rows(J, rows, w, 0, n, S, o);
+	jac_gram_reduce_rows(J, rows, w, beta, nrhs, 0, n, S, o);
 	return;
     }
-    double **acc = xtx_chunk_acc(o, T, p);
+    double **acc = xtx_chunk_acc(o, T, len);
     int t;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
     for (t = 0; t < T; t++) {
-	if (t > 0) xtx_zero(acc[t], p);
-	jac_gram_diag_rows(J, rows, w, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
+	if (t > 0) xtx_zero(acc[t], len);
+	jac_gram_reduce_rows(J, rows, w, beta, nrhs, xtx_chunk_start(n, T, t, 1), xtx_chunk_start(n, T, t + 1, 1),
 			   &S[t], acc[t]);
     }
-    xtx_combine(acc, T, p);
+    xtx_combine(acc, T, len);
+}
+
+
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
+                        int nthreads_req, double *o)
+{
+    gram_reduce(J, rows, n, w, NULL, 1, nthreads_req, o);
+}
+
+
+void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
+                        int nrhs, int nthreads_req, double *o)
+{
+    gram_reduce(J, NULL, J->n, w, beta, nrhs, nthreads_req, o);
 }
 
 static void mirror_gram(double *o, int p, int groups)

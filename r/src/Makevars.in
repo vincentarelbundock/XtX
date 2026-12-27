@@ -1,18 +1,18 @@
 # The shared C core is in core/ (a copy of c/ at the root of the
 # repository, made by `make sync`): its objects are listed with the
 # package's own.
-CORE_OBJECTS = core/structured.o core/gsum.o core/contract.o core/rows.o core/groups.o core/chol.o core/assemble.o core/sql.o
-OBJECTS = fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o sqlglue.o structured.o $(CORE_OBJECTS)
+CORE_OBJECTS = core/tiles.o core/structured.o core/gsum.o core/contract.o core/rows.o core/groups.o core/chol.o core/assemble.o core/sql.o
+OBJECTS = cells.o tiles.o fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o sqlglue.o structured.o $(CORE_OBJECTS)
 
 PKG_CPPFLAGS = -Icore
 # The OpenMP flags below, and -ffp-contract=off (no fused multiply-add:
 # results bit for bit those of R) where the compiler has it, are filled in
 # by ../configure
 PKG_CFLAGS = @OPENMP_CFLAGS@ @FP_CFLAGS@
-PKG_LIBS = @OPENMP_LIBS@ $(BLAS_LIBS) $(FLIBS)
+PKG_LIBS = @OPENMP_LIBS@ $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 
 # Every object depends on the headers (the core's term structure is shared):
 # an in-place build after a change to a header rebuilds them all.  (With a
 # rule here, the default target must be named first: all.)
 all: $(SHLIB)
-$(OBJECTS): xtx.h structured.h core/xtx_core.h
+$(OBJECTS): ../inst/include/xtx_tiles.h xtx.h structured.h core/xtx_core.h

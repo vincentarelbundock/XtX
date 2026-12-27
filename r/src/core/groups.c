@@ -775,3 +775,151 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
     int *mp = (int *) xtx_alloc((size_t) (n > 0 ? n : 1), sizeof(int));
     return rg_hash_rows(&K, n, limit, 0, mp);
 }
+
+/* Exact row patterns across batches. Unlike xtx_group_rows there is no
+   row map and the source rows may disappear after each call. Store keys
+   inline with counts and sums. The first index is local to the batch in
+   which the pattern was inserted. */
+struct xtx_patterns {
+    size_t width, slots, capacity;
+    int ni, nd, ns, limit, used;
+    int *slot;
+    double *cells;
+};
+
+xtx_patterns *xtx_patterns_new(int ni, int nd, int ns, int limit, double bytes)
+{
+    xtx_patterns *a = calloc(1, sizeof(*a));
+    if (!a) xtx_error("cannot allocate row pattern table");
+    a->ni = ni;
+    a->nd = nd;
+    a->ns = ns;
+    a->width = (size_t) ni + nd + ns + 2;
+    /* A power-of-two table at most half full needs at most four
+       slots per cell of capacity. Bound the retained native storage. */
+    double per = (double) a->width * sizeof(double) + 4 * sizeof(int);
+    double cap = fmin(bytes, (double) SIZE_MAX / 2) / per;
+    a->limit = cap < limit ? (int) cap : limit;
+    return a;
+}
+
+void xtx_patterns_free(xtx_patterns *a)
+{
+    if (a) {
+        free(a->slot);
+        free(a->cells);
+        free(a);
+    }
+}
+
+static uint64_t pattern_hash(const xtx_patterns *a, const double *key)
+{
+    uint64_t h = 0x1234567ULL;
+    for (int j = 0; j < a->ni; j++) h = rg_mix(h, (uint64_t)(uint32_t)(int)key[j]);
+    for (int j = 0; j < a->nd; j++) h = rg_mix(h, rg_bits(key[a->ni+j]));
+    return h;
+}
+
+static int pattern_same(const rg_keys *k, xtx_len i, const double *key)
+{
+    for (int j = 0; j < k->nint; j++)
+        if (k->ic[j][i] != key[j]) return 0;
+    for (int j = 0; j < k->ndbl; j++)
+        if (rg_bits(k->dc[j][i]) != rg_bits(key[k->nint+j])) return 0;
+    return 1;
+}
+
+static void pattern_grow(xtx_patterns *a)
+{
+    size_t cap = a->capacity ? 2*a->capacity : 64;
+    if (cap > (size_t)a->limit) cap = a->limit;
+    size_t slots = 2;
+    while (slots < 2*cap) slots *= 2;
+    double *cells = realloc(a->cells, cap*a->width*sizeof(double));
+    if (!cells) xtx_error("cannot grow row pattern table");
+    a->cells = cells;
+    int *slot = calloc(slots, sizeof(int));
+    if (!slot) xtx_error("cannot grow row pattern index");
+    for (int j = 0; j < a->used; j++) {
+        size_t s = pattern_hash(a, cells + j*a->width) & (slots-1);
+        while (slot[s]) s = (s+1) & (slots-1);
+        slot[s] = j+1;
+    }
+    free(a->slot);
+    a->slot = slot;
+    a->slots = slots;
+    a->capacity = cap;
+}
+
+int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic,
+                     int nd, const double *const *dc, int ns,
+                     const double *const *values, int n, const int *moments)
+{
+    if (ni != a->ni || nd != a->nd || ns != a->ns)
+        xtx_error("pattern columns changed between batches");
+    rg_keys keys = {ni, nd, ic, dc};
+    /* Optional weighted Welford update. Reserve two trailing cells
+       for the mean and centered sum of squares, outside ordinary sums. */
+    int sums = ns - (moments ? 2 : 0);
+    if (moments && (moments[0] < 0 || moments[0] >= sums ||
+                    moments[1] < 0 || moments[1] >= sums))
+        xtx_error("invalid moment indices");
+    if (!a->limit) return 0;
+    if (!a->capacity) pattern_grow(a);
+    for (int i = 0; i < n; i++) {
+        if (xtx_check_interrupt && i % XTX_DENSE_CHUNK == 0) xtx_check_interrupt();
+        uint64_t hash = rg_hash(&keys,i);
+        size_t s = hash & (a->slots-1);
+        while (a->slot[s] && !pattern_same(&keys,i,a->cells+(a->slot[s]-1)*a->width))
+            s = (s+1) & (a->slots-1);
+        if (!a->slot[s]) {
+            if (a->used == a->limit) return 0;
+            if ((size_t)a->used == a->capacity) {
+                pattern_grow(a);
+                s = hash & (a->slots-1);
+                while (a->slot[s]) s = (s+1) & (a->slots-1);
+            }
+            double *key = a->cells + a->used*a->width;
+            for (int j = 0; j < ni; j++) key[j] = ic[j][i];
+            for (int j = 0; j < nd; j++) key[ni+j] = dc[j][i];
+            key[ni+nd] = i+1;
+            xtx_zero(key+ni+nd+1, ns+1);
+            a->slot[s] = ++a->used;
+        }
+        double *totals = a->cells + (a->slot[s]-1)*a->width + ni+nd+1;
+        totals[0] += 1;
+        if (moments) {
+            double weight = values[moments[1]][i];
+            if (weight > 0) {
+                double old = totals[moments[1]+1], y = values[moments[0]][i];
+                double *mean = totals+sums+1, *ss = mean+1;
+                if (!old) *mean = y;
+                else {
+                    double delta = y - *mean;
+                    double ratio = weight / (old + weight);
+                    *mean += ratio * delta;
+                    *ss += (old * ratio * delta) * delta;
+                }
+            }
+        }
+        for (int j = 0; j < sums; j++) totals[j+1] += values[j][i];
+    }
+    return 1;
+}
+
+int xtx_patterns_size(const xtx_patterns *a) { return a->used; }
+
+void xtx_patterns_first(const xtx_patterns *a, int old, int *first)
+{
+    for (int j = old; j < a->used; j++)
+        first[j-old] = (int)a->cells[j*a->width+a->ni+a->nd];
+}
+
+void xtx_patterns_totals(const xtx_patterns *a, int ns, double *out)
+{
+    if (ns != a->ns) xtx_error("wrong number of pattern sums");
+    for (int i = 0; i < a->used; i++) {
+        const double *t = a->cells+i*a->width+a->ni+a->nd+1;
+        for (int j = 0; j <= ns; j++) out[i+(xtx_len)j*a->used] = t[j];
+    }
+}

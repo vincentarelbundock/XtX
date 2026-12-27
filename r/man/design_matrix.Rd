@@ -14,7 +14,9 @@ design_matrix(
   newdata = NULL,
   table = NULL,
   output = c("design", "plan", "matrix"),
-  fallback = FALSE
+  fallback = FALSE,
+  n_chunks = NULL,
+  prototype = NULL
 )
 }
 \arguments{
@@ -24,7 +26,8 @@ design backed by that dense matrix: every operation of a design works on
 it, through the dense computation, so that code can hold a design in
 every case, structured when a formula allows it and dense otherwise.}
 
-\item{data}{A data frame, as in \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
+\item{data}{A reader function (see \code{n_chunks}) or a data frame as in
+\code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
 new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
 it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
 as the model does are \code{newdata}. A DuckDB connection (with \code{table})
@@ -68,6 +71,13 @@ for the same request, wrapped as a design (as \code{design_matrix()} wraps a
 numeric matrix), instead of an error. A
 fitted model with \code{newdata} follows \code{\link[stats:predict.lm]{stats::predict.lm()}}. The error is
 raised if stats fails as well.}
+
+\item{n_chunks}{For a replayable reader supplied as \code{data}, the number of
+batches. With a one-sided formula, \code{\link[=design_reduce]{design_reduce()}} calls the reader
+with each index from 1 to \code{n_chunks} on every pass. Return the same
+data frames on each pass. The resulting stream has unknown row count.}
+
+\item{prototype}{Data frame defining the reader's schema and factor levels.}
 }
 \value{
 With \code{output = "design"}, a design matrix object; with \code{"plan"}, a

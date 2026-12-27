@@ -250,6 +250,22 @@ SEXP xtx_jac_gram_diag(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2
     return out;
 }
 
+SEXP xtx_jac_gram_mult(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
+                       SEXP s2, SEXP W, SEXP beta, SEXP nthreads_)
+{
+    rjac R;
+    PROTECT(build_jac(&R, setup1, vars1, s1, setup2, vars2, s2));
+    int nrhs = ncols(beta);
+    if (nrhs < 1 || nrows(beta) != R.J.p || (!isNull(W) && XLENGTH(W) != R.J.n))
+        error("incompatible dimensions for gram_mult");
+    SEXP out = PROTECT(isMatrix(beta) ? allocMatrix(REALSXP, R.J.p, nrhs) :
+                       allocVector(REALSXP, R.J.p));
+    const double *w = isNull(W) ? NULL : REAL_RO(W);
+    xtx_rows_gram_many(&R.J, w, REAL_RO(beta), nrhs, asInteger(nthreads_), REAL(out));
+    UNPROTECT(2);
+    return out;
+}
+
 /* Compressed sparse column form of J: list(p, i, x), 0-based.  Exact
    zeros (+0 and -0) are dropped, as as(<matrix>, "CsparseMatrix") does;
    NA and NaN are kept.  Values are those of the dense matrix, bit for bit.

@@ -222,7 +222,7 @@ void term_block(const sterm *T, xtx_len n, xtx_len i0, int nb, int *F, double *N
 /* With no factor contrasts, the numeric term products occupy consecutive
    columns in model-matrix order. Pack a pair of designs one block at a
    time and accumulate their rectangular cross-product. */
-static void numeric_block(const sctx *S, xtx_len i, int nb, int ld, double *buf)
+void xtx_core_numeric_block(const sctx *S, xtx_len i, int nb, int ld, double *buf)
 {
     for (int t = 0; t < S->nt; t++) {
         const sterm *term = &S->t[t];
@@ -328,8 +328,8 @@ static void numeric_gram_batch(void *ctx, int t, xtx_len start, xtx_len end, int
     if (first) xtx_zero(job->acc[t], job->len);
     for (xtx_len i = start; i < end; i += BLOCK) {
         int nb = (int) (end - i < BLOCK ? end - i : BLOCK);
-        numeric_block(A, i, nb, ld, a);
-        numeric_block(B, i, nb, ld, b);
+        xtx_core_numeric_block(A, i, nb, ld, a);
+        xtx_core_numeric_block(B, i, nb, ld, b);
         if (job->packed) {
             packed_product p = { a, b, job->acc[t], ld, ld, nb, 0, nb };
             job->packed[t] = p;

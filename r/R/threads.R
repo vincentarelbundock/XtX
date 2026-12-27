@@ -1,22 +1,3 @@
-#' Number of threads used by XtX
-#'
-#' Resolves the option `xtx.threads` (see the section Options of
-#' [XtX-package]) into a number of threads, or sets that option after
-#' checking the value. Users set the option directly with
-#' `options(xtx.threads = )`; this function is exported for the package
-#' 'xtx.fit', whose own kernels need the resolved number.
-#'
-#' @param n Number of threads: an integer, `0` for all available threads,
-#'   or a number strictly between 0 and 1 for that fraction of them (rounded
-#'   up). More threads than available are capped, with a warning. `NULL`
-#'   returns the current setting.
-#' @return The number of threads (invisibly when setting).
-#' @examples
-#' design_threads()
-#' old <- options(xtx.threads = 2)
-#' design_threads()
-#' options(old)
-#' @noRd
 design_threads <- function(n = NULL) {
     if (is.null(n)) {
         n <- getOption("xtx.threads")

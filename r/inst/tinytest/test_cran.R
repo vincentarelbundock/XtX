@@ -63,6 +63,9 @@ expect_equal(m$tss, sum((d$y - mean(d$y))^2))
 
 ## gram_diagonal(), quadratic_diagonal(), bilinear_diagonal()
 expect_equal(gram_diagonal(D, w), diag(crossprod(X, w * X)))
+expect_equal(gram_operator(D, w)$mult(b), drop(crossprod(X, w * drop(X %*% b))))
+batches <- design_matrix(~ x, function(i) d, n_chunks = 1L, prototype = d)
+expect_equal(design_reduce(batches, nrow), nrow(d))
 V <- crossprod(matrix(rnorm(ncol(X)^2), ncol(X)))
 expect_equal(quadratic_diagonal(D, V), rowSums((X %*% V) * X), check.attributes = FALSE)
 D2 <- design_matrix(~ x + f, d, contrasts.arg = ca)
@@ -87,4 +90,18 @@ expect_equal(
     check.attributes = FALSE
 )
 
+a <- design_eval(design_matrix(~ x, d), c(0, 1), function(e, rows, order) {
+    list(value = sum(e^2)/2, gradient = e, hessian = rep(1, length(e)))
+})
+expect_equal(a$info, crossprod(model.matrix(~ x, d)))
+
+compact <- design_reduce(matrix(c(1, 2, 1), 3), y = 1:3, compress = TRUE)
+expect_equal(compact$sums$y, c(4, 2))
+
+P <- design_prepare(D)
+expect_equal(design_eval(P, rhs = w)$transpose[, 1L], drop(crossprod(X, w)))
+expect_equal(gram_operator(P, w)$mult(rep(1, ncol(X))), drop(crossprod(X, w * rowSums(X))))
 options(op)
+
+K <- row_kernel("gaussian", d$y)
+expect_equal(K(numeric(n))$value, sum(d$y^2)/2)

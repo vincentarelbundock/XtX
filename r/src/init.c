@@ -9,6 +9,18 @@
 #include <unistd.h>
 #endif
 #include "xtx.h"
+#include "../inst/include/xtx_tiles.h"
+SEXP xtx_eval_v4(SEXP, SEXP, SEXP, int, int, int, xtx_tile_fn, const void *, int, int, SEXP, int, SEXP, int);
+SEXP xtx_eval_r(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_cell_transform(SEXP, SEXP, SEXP);
+SEXP xtx_cell_solve(SEXP, SEXP);
+SEXP xtx_cell_map(SEXP, SEXP);
+SEXP xtx_cell_moments(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_cell_mult(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_row_eval(SEXP, SEXP);
+SEXP xtx_row_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 
 /* The process that loaded the package (0 when it was itself forked, see
    .onLoad()). A process forked from it, such as a worker of
@@ -54,6 +66,16 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"xtx_eval_r", (DL_FUNC) &xtx_eval_r, 12},
+    {"xtx_cell_transform", (DL_FUNC) &xtx_cell_transform, 3},
+    {"xtx_cell_solve", (DL_FUNC) &xtx_cell_solve, 2},
+    {"xtx_cell_map", (DL_FUNC) &xtx_cell_map, 2},
+    {"xtx_cell_moments", (DL_FUNC) &xtx_cell_moments, 6},
+    {"xtx_cell_mult", (DL_FUNC) &xtx_cell_mult, 4},
+    {"xtx_products", (DL_FUNC) &xtx_products, 7},
+    {"xtx_row_eval", (DL_FUNC) &xtx_row_eval, 2},
+    {"xtx_row_tiles", (DL_FUNC) &xtx_row_tiles, 12},
+    {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
     {"xtx_fill_columns", (DL_FUNC) &xtx_fill_columns, 3},
@@ -64,9 +86,14 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 9},
     {"xtx_jac_bilinear", (DL_FUNC) &xtx_jac_bilinear, 15},
     {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 9},
+    {"xtx_jac_gram_mult", (DL_FUNC) &xtx_jac_gram_mult, 9},
     {"xtx_symmetric", (DL_FUNC) &xtx_symmetric, 1},
     {"xtx_jac_sparse", (DL_FUNC) &xtx_jac_sparse, 7},
     {"xtx_jac_dense", (DL_FUNC) &xtx_jac_dense, 7},
+    {"xtx_c_patterns_new", (DL_FUNC) &xtx_c_patterns_new, 0},
+    {"xtx_c_patterns_add", (DL_FUNC) &xtx_c_patterns_add, 8},
+    {"xtx_c_patterns_totals", (DL_FUNC) &xtx_c_patterns_totals, 2},
+    {"xtx_c_patterns_free", (DL_FUNC) &xtx_c_patterns_free, 1},
     {"xtx_row_groups", (DL_FUNC) &xtx_row_groups, 8},
     {"xtx_distinct_rows", (DL_FUNC) &xtx_distinct_rows, 2},
     {"xtx_jac_entries_mean", (DL_FUNC) &xtx_jac_entries_mean, 7},
@@ -115,6 +142,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_codes_ok", (DL_FUNC) &xtx_codes_ok, 2},
     {"xtx_int_unique", (DL_FUNC) &xtx_int_unique, 1},
     {"xtx_str_unique", (DL_FUNC) &xtx_str_unique, 1},
+    {"xtx_pair_values", (DL_FUNC) &xtx_pair_values, 5},
     {"xtx_fe_gsum", (DL_FUNC) &xtx_fe_gsum, 4},
     {"xtx_fe_crosstabs", (DL_FUNC) &xtx_fe_crosstabs, 6},
     {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 9},
@@ -170,6 +198,7 @@ static const R_CallMethodDef CallEntries[] = {
 void R_init_XtX(DllInfo *dll)
 {
     load_pid = current_pid();
+    R_RegisterCCallable("XtX", "xtx_eval_v4", (DL_FUNC) &xtx_eval_v4);
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
 }

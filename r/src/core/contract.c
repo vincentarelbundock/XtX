@@ -129,6 +129,12 @@ static double *mult_term(const sterm *T, const double *B, int K, int p)
 void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *o)
 {
     void *mark = xtx_mark();
+    /* A single prediction must add terms in design order, just as
+       derivatives and the row fallback do, including under cancellation. */
+    if (K == 1 && xtx_tiles_product(S,B,NULL,nthreads,o,NULL)) {
+        xtx_release(mark);
+        return;
+    }
     const double **P = (const double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
     for (int t = 0; t < S->nt; t++) P[t] = mult_term(&S->t[t], B, K, S->p);
     xtx_core_struct_mult(S, P, K, nthreads, o);

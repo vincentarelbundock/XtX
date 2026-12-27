@@ -152,7 +152,15 @@
 
 \method{with}{xtx_matrix}(data, expr, compute = FALSE, overwrite = FALSE, ...)
 
-\method{with}{xtx_remote}(data, expr, compute = FALSE, overwrite = FALSE, nm = NULL, ...)
+\method{with}{xtx_remote}(
+  data,
+  expr,
+  compute = FALSE,
+  overwrite = FALSE,
+  nm = NULL,
+  ...,
+  project = FALSE
+)
 
 \method{within}{xtx_matrix}(data, expr, ...)
 }
@@ -247,6 +255,9 @@ permanent table to store it in (see \emph{Storing a column}).}
 
 \item{overwrite}{With \code{compute} a table name: replace a table of that
 name if it exists.}
+
+\item{project}{For a remote design with \code{compute = FALSE}, name the
+expression in a lazy SQL projection.}
 }
 \value{
 \code{\%*\%} and \code{crossprod()}: base R matrices. \code{colSums()} and
@@ -701,6 +712,12 @@ cost little more than the products with them.
 }
 
 \section{Storing a column}{
+
+\code{with(D, expr, project = TRUE)} assigns the expression a name inside a
+nested SQL query. Further expressions can reuse that name without
+repeating its SQL. Each query reads the source again. The projection
+creates no table or view. This is useful for intermediate values of
+iterative algorithms on large data.
 
 \code{with(D, expr, compute = TRUE)} computes a remote column once into a
 temporary table and returns a column that reads it: later queries scan

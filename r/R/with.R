@@ -9,8 +9,13 @@ with.xtx_matrix <- function(data, expr, compute = FALSE, overwrite = FALSE, ...)
 
 #' @rdname design_methods
 #' @export
-with.xtx_remote <- function(data, expr, compute = FALSE, overwrite = FALSE, nm = NULL, ...) {
+with.xtx_remote <- function(data, expr, compute = FALSE, overwrite = FALSE, nm = NULL, ..., project = FALSE) {
+    checkmate::assert_flag(project)
+    if (project && !isFALSE(compute)) {
+        stop("Choose either project or compute.", call. = FALSE)
+    }
     out <- xtx_with(data, substitute(expr), parent.frame())
+    if (project) return(xtx_c_freeze(out, barrier = TRUE))
     if (isFALSE(compute) || !xtx_is_column(out)) {
         return(out)
     }

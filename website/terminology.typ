@@ -98,7 +98,7 @@ See #link("operations.html")[Operations] for R and Python syntax and #link("reci
   [Eigendecomposition], [$V=Q Lambda Q^top$ for symmetric $V$, with eigenvalues on the diagonal of $Lambda$.], [Express a quadratic form as a weighted sum of squares.],
   [Singular value decomposition (SVD)], [$A=U Sigma V^top$ with orthonormal singular vectors and nonnegative singular values.], [Factor a rectangular matrix for a bilinear diagonal.],
   [Schur complement], [Eliminating block $A$ from a symmetric system with upper-right block $B$ leaves $D-B^top A^(-1)B$.], [Solve for shared coefficients after eliminating group-specific slopes.],
-  [Matrix-free operator], [A function applying $v mapsto G v$ without storing the full $G$.], [`gram_mult()` computes $X^top W (X v)$ on a wide design.],
+  [Matrix-free operator], [A function applying $v mapsto G v$ without storing the full $G$.], [`gram_operator(X, w)$mult(v)` computes $X^top W (X v)$ on a wide design.],
   [Preconditioner], [An inexpensive approximation to a system or its inverse.], [Divide by the Gram diagonal to balance column scales.],
   [Conjugate gradients (CG)], [An iterative solve for a symmetric positive definite system using matrix products.], [Use preconditioned CG (PCG) with `gram_operator()` for ridge regression.],
 )
@@ -136,7 +136,7 @@ See #link("operations.html")[Operations] for R and Python syntax and #link("reci
   [Execution plan], [`design_prepare()` caches layout information for fixed rows.], [Reuse the same plan as IRLS weights change.],
   [Tile, panel], [A small block of rows or columns processed together.], [Multiply a dense panel by several coefficient vectors at once.],
   [Fusion], [Combine operations in one traversal.], [`design_eval()` can compute predictions, loss and derivatives together.],
-  [Batch, stream, pass], [A batch is a chunk of rows, a stream supplies batches, and a pass reads all batches once.], [Replay a `design_stream()` for the next optimizer step.],
+  [Batch, stream, pass], [A batch is a chunk of rows, a stream supplies batches, and a pass reads all batches once.], [Replay a `design_matrix()` reader for the next optimizer step.],
   [Reduction], [Combine partial results into one summary.], [`design_reduce()` can sum batch Gram matrices to get the full Gram.],
   [Remote, out of core], [A remote design refers to an external source, such as a DuckDB table or Parquet file. Out-of-core work keeps only part of the data in memory.], [Fit a model from crossproducts computed in the database.],
   [Lazy column, pushdown], [A lazy column records an expression. Pushdown evaluates it in the data source.], [Ask DuckDB to sum squared residuals before returning the result.],

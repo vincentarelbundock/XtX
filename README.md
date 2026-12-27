@@ -38,6 +38,24 @@ design_statistic(D, "mean", by = dat$am)
 options(xtx.threads = 4)
 ```
 
+### Building iterative estimators in R
+
+Use `design_prepare()` to reuse a design and `gram_operator()` to apply
+weighted crossproducts and a preconditioner to one or several directions.
+For example, the two columns below share the same design and weights.
+
+```r
+plan <- design_prepare(D)
+Y <- cbind(mpg = dat$mpg, time = dat$qsec)
+w <- 1 + dat$am
+A <- gram_operator(plan, weights = w, ridge = 0.5, rhs = w * Y)
+direction <- A$precondition(A$transpose)
+product <- A$mult(direction)
+```
+
+See the [multi-response ridge example and benchmarks](notes/gram-many/README.md)
+for a complete solver using only the public R API.
+
 ## Python
 
 ```bash

@@ -2425,7 +2425,7 @@ xtx_c_count <- function(cond, negate = FALSE) {
 ## and responses of a GLM with fixed effects) with the columns of the
 ## source and the values (xtx_store()); its rows keep the filter of the
 ## design.
-xtx_c_freeze <- function(col, table = FALSE) {
+xtx_c_freeze <- function(col, table = FALSE, barrier = FALSE) {
     if (!xtx_is_column(col)) {
         return(col)
     }
@@ -2437,9 +2437,14 @@ xtx_c_freeze <- function(col, table = FALSE) {
         fr <- xtx_store(u$frame, stats::setNames(sql, nm))
     } else {
         fr <- xtx_column_frame1(col)
+        # DuckDB may inline nested projections into every use of a GLM
+        # working column. OFFSET 0 keeps this projection separate without
+        # retaining a table. Apply the design filter before the barrier.
+        suffix <- if (barrier) sprintf(" WHERE %s OFFSET 0", fr$filter) else ""
         fr <- xtx_frame_add(
             fr,
-            xtx_node("proj", stem, nm, xtx_frame_nodes(fr), sprintf("%s AS %s", sql, xtx_qi(fr, nm)))
+            xtx_node("proj", stem, nm, xtx_frame_nodes(fr), sprintf("%s AS %s", sql, xtx_qi(fr, nm)),
+                     join = suffix)
         )
     }
     xtx_column(

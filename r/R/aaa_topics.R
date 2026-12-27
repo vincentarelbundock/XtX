@@ -406,6 +406,12 @@
 #' cost little more than the products with them.
 #'
 #' @section Storing a column:
+#' `with(D, expr, project = TRUE)` assigns the expression a name inside a
+#' nested SQL query. Further expressions can reuse that name without
+#' repeating its SQL. Each query reads the source again. The projection
+#' creates no table or view. This is useful for intermediate values of
+#' iterative algorithms on large data.
+#'
 #' `with(D, expr, compute = TRUE)` computes a remote column once into a
 #' temporary table and returns a column that reads it: later queries scan
 #' the table instead of recomputing the expression and the products under
@@ -505,6 +511,8 @@
 #' @param compute For a remote design: `FALSE` (default), a lazy column;
 #'   `TRUE`, the column stored in a temporary table; a string, the name of a
 #'   permanent table to store it in (see *Storing a column*).
+#' @param project For a remote design with `compute = FALSE`, name the
+#'   expression in a lazy SQL projection.
 #' @param overwrite With `compute` a table name: replace a table of that
 #'   name if it exists.
 #' @param mode As in [as.vector()].

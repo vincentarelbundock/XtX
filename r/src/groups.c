@@ -127,3 +127,93 @@ SEXP xtx_distinct_rows(SEXP x, SEXP limit_)
     UNPROTECT(1);
     return ScalarReal((double) U);
 }
+
+/* The pointer is private to a single design_reduce() call. Release
+   storage immediately on fallback, completion or an error in a callback. */
+static void patterns_finalize(SEXP ptr)
+{
+    xtx_patterns_free(R_ExternalPtrAddr(ptr));
+    R_ClearExternalPtr(ptr);
+}
+
+static xtx_patterns *patterns_ptr(SEXP ptr)
+{
+    if (TYPEOF(ptr) != EXTPTRSXP || R_ExternalPtrTag(ptr) != install("xtx_patterns"))
+        error("invalid pattern table");
+    return R_ExternalPtrAddr(ptr);
+}
+
+SEXP xtx_c_patterns_new(void)
+{
+    SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, install("xtx_patterns"), R_NilValue));
+    R_RegisterCFinalizerEx(ptr, patterns_finalize, TRUE);
+    UNPROTECT(1);
+    return ptr;
+}
+
+SEXP xtx_c_patterns_free(SEXP ptr)
+{
+    if (patterns_ptr(ptr)) patterns_finalize(ptr);
+    return R_NilValue;
+}
+
+SEXP xtx_c_patterns_add(SEXP ptr, SEXP setup, SEXP vars, SEXP keys, SEXP sums,
+                        SEXP limit, SEXP bytes, SEXP moments)
+{
+    xtx_patterns *a = patterns_ptr(ptr);
+    int dense = isNull(setup);
+    SEXP v = PROTECT(dense ? vars : xtx_vars(setup, vars));
+    int n = dense ? nrows(v) : nrows(VECTOR_ELT(vars, 0));
+    int width = dense ? ncols(v) : design_nkeys(setup, v);
+    int nk = length(keys), ns = length(sums);
+    if (width >= INT_MAX - nk || ns >= INT_MAX - nk - width)
+        error("too many pattern columns");
+    keycols K = {0, 0, (const int **)R_alloc(width+1, sizeof(int *)),
+                        (const double **)R_alloc(width+nk+1, sizeof(double *))};
+    if (dense) {
+        const double *X = REAL_RO(v);
+        for (int j = 0; j < width; j++) add_dbl(&K, X+(R_xlen_t)j*n);
+    } else design_keys(&K, setup, v, n);
+    const double **values = (const double **) R_alloc(ns+1, sizeof(double *));
+    for (int j = 0; j < nk+ns; j++) {
+        SEXP col = j < nk ? VECTOR_ELT(keys,j) : VECTOR_ELT(sums,j-nk);
+        if (XLENGTH(col) != n) error("invalid pattern column length");
+        if (j < nk) add_dbl(&K, REAL_RO(col));
+        else values[j-nk] = REAL_RO(col);
+    }
+    const int *indices = NULL;
+    if (!isNull(moments)) {
+        if (XLENGTH(moments)!=2 || ns >= INT_MAX - nk - width - 2)
+            error("invalid moments");
+        indices = INTEGER_RO(moments);
+        ns += 2;
+    }
+    if (!a) {
+        double budget = isNull(bytes) ? XTX_RED_MAX_BYTES : asReal(bytes);
+        int cap = asInteger(limit);
+        if (!(budget > 0) || cap < 0) error("invalid pattern limits");
+        a = xtx_patterns_new(K.nint,K.ndbl,ns,cap,budget);
+        R_SetExternalPtrAddr(ptr,a);
+    }
+    int old = xtx_patterns_size(a);
+    if (!xtx_patterns_add(a,K.nint,K.ic,K.ndbl,K.dc,ns,values,n,indices)) {
+        patterns_finalize(ptr);
+        UNPROTECT(1);
+        return R_NilValue;
+    }
+    SEXP first = PROTECT(allocVector(INTSXP,xtx_patterns_size(a)-old));
+    xtx_patterns_first(a,old,INTEGER(first));
+    UNPROTECT(2);
+    return first;
+}
+
+SEXP xtx_c_patterns_totals(SEXP ptr, SEXP ns_)
+{
+    xtx_patterns *a = patterns_ptr(ptr);
+    int ns = asInteger(ns_);
+    if (!a || ns < 0 || ns == INT_MAX) error("invalid pattern totals");
+    SEXP out = PROTECT(allocMatrix(REALSXP,xtx_patterns_size(a),ns+1));
+    xtx_patterns_totals(a,ns,REAL(out));
+    UNPROTECT(1);
+    return out;
+}

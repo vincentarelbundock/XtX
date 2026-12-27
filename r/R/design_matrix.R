@@ -11,7 +11,13 @@
 #'   design backed by that dense matrix: every operation of a design works on
 #'   it, through the dense computation, so that code can hold a design in
 #'   every case, structured when a formula allows it and dense otherwise.
-#' @param data A data frame, as in [stats::model.matrix()]. For a design or plan, the
+#' @param n_chunks For a replayable reader supplied as `data`, the number of
+#'   batches. With a one-sided formula, [design_reduce()] calls the reader
+#'   with each index from 1 to `n_chunks` on every pass. Return the same
+#'   data frames on each pass. The resulting stream has unknown row count.
+#' @param prototype Data frame defining the reader's schema and factor levels.
+#' @param data A reader function (see `n_chunks`) or a data frame as in
+#'   [stats::model.matrix()]. For a design or plan, the
 #'   new data to apply it to: `design_matrix(D, data)`. For a fitted model
 #'   it is passed to [stats::model.matrix()] unchanged: new rows to encode
 #'   as the model does are `newdata`. A DuckDB connection (with `table`)
@@ -244,9 +250,17 @@ design_matrix <- function(
     newdata = NULL,
     table = NULL,
     output = c("design", "plan", "matrix"),
-    fallback = FALSE
+    fallback = FALSE,
+    n_chunks = NULL,
+    prototype = NULL
 ) {
     output <- match.arg(output)
+    if (!is.null(n_chunks) || !is.null(prototype) || (!missing(data) && is.function(data))) {
+        if (missing(data) || !is.null(newdata) || !is.null(table) || !is.null(xlev) ||
+            !missing(na.action) || output != "design" || fallback || ...length())
+            stop("Use a formula, reader, n_chunks, prototype and optional contrasts.arg.")
+        return(xtx_stream(object, data, n_chunks, prototype, contrasts.arg))
+    }
     checkmate::assert_flag(fallback)
     ## `table` goes with remote data only (xtx_source() checks it there)
     if (
