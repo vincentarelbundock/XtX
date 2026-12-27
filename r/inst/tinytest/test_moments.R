@@ -60,5 +60,20 @@ for (form in forms) {
     }
 }
 
+## Several responses: the sums of a cell side by side, in tiles of 64 rows
+for (form in forms) {
+    X <- design_matrix(form, d)
+    M <- as.matrix(X)
+    for (k in c(1L, 2L, 3L, 9L)) {
+        Y <- matrix(as.double(sample(-5:5, n * k, TRUE)), n)
+        for (th in c(1L, 3L)) {
+            design_threads(th)
+            expect_identical(crossprod(X, Y), crossprod(M, Y), info = paste(deparse(form), k))
+        }
+    }
+}
+j <- 1:3 # fewer rows than a tile
+expect_identical(crossprod(X[j, ], Y[j, ]), crossprod(M[j, ], Y[j, ]))
+
 design_threads(old_threads)
 XtX:::xtx_min_chunk_rows(old)

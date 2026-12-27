@@ -1140,7 +1140,7 @@ typedef struct {
     dpart P;
     tblock *Bk;
     double **acc;
-    double *Gd, *WB, *wN;
+    double *Gd, *WB, *wN, *yt;
     const double **x, **wx;  /* the columns of a block, and times the weights */
     int *Fx;
 } mws;
@@ -1150,7 +1150,7 @@ static void alloc_mws(mws *ws, const sctx *S, int nacc, const int *skip)
     ws->P = dense_part(S, skip);
     ws->Bk = alloc_blocks(S, &ws->P);
     ws->acc = (double **) xtx_alloc(nacc > 0 ? nacc : 1, sizeof(double *));
-    ws->Gd = ws->WB = ws->wN = NULL;
+    ws->Gd = ws->WB = ws->wN = ws->yt = NULL;
     ws->x = ws->wx = NULL;
     ws->Fx = NULL;
 }
@@ -1769,6 +1769,31 @@ static double inplace_dot(const double *x, const double *y, int nb)
    terms that are not summed in place. */
 static double ones_block[BLOCK];
 
+/* A single factor, alone or times one numeric column: its codes and values
+   are in the input (as simple_factor() in gsum.c). */
+static inline int simple_term(const sterm *t)
+{
+    return t->nf == 1 && t->ns == 1 && (t->nn == 0 || (t->nn == 1 && t->nnc[0] == 1));
+}
+
+/* m[k] += x y[k] (x NULL: 1), k < K */
+#define XTY_ROWS 64
+static inline void add_scaled(double *m, const double *y, const double *x, int K)
+{
+    int k = 0;
+#ifdef __SSE2__
+    if (x) {
+	__m128d v = _mm_set1_pd(*x);
+	for (; k + 2 <= K; k += 2)
+	    _mm_storeu_pd(m + k, _mm_add_pd(_mm_loadu_pd(m + k), _mm_mul_pd(v, _mm_loadu_pd(y + k))));
+    } else {
+	for (; k + 2 <= K; k += 2)
+	    _mm_storeu_pd(m + k, _mm_add_pd(_mm_loadu_pd(m + k), _mm_loadu_pd(y + k)));
+    }
+#endif
+    for (; k < K; k++) m[k] += x ? *x * y[k] : y[k];
+}
+
 /* Rows i0 .. i1 - 1 (i0 a multiple of BLOCK) of the moments of X'Y, added
    to ws->acc and ws->Gd (the dense part, qd x K).  Y NULL: one column of
    ones (column sums), and the terms read in place are summed without
@@ -1814,7 +1839,7 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 	int nb = (int) (i1 - i0 < BLOCK ? i1 - i0 : BLOCK);
 	int hi = packed && packed->to < nb ? packed->to : nb;
         if (!lo) for (int t = 0; t < S->nt; t++)
-	    if (P->off[t] != -2) term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
+	    if (P->off[t] >= 0 || (P->off[t] == -1 && !simple_term(&S->t[t]))) term_block(&S->t[t], S->n, i0, nb, Bk[t].F, Bk[t].N);
 	if (!lo && qd > 0) {
 	    double one = 1.0;
 	    int ldy = Y ? (int) S->n : BLOCK, ld = BLOCK;
@@ -1826,12 +1851,40 @@ static void sxty_rows(const sctx *S, const double *Y, int K, xtx_len i0s,
 		xtx_dgemm("T", "N", qd, K, nb, one, P->buf, ld, y, ldy, one, ws->Gd, qd);
 	    }
 	}
+	int packed_y = 0;
 	for (int t = 0; t < S->nt; t++) {
 	    if (P->off[t] != -1) continue; /* dense part: BLAS; in place: above */
 	    const sterm *T = &S->t[t];
-	    const int *F = Bk[t].F;
-	    const double *N = Bk[t].N;
-	    int ns = T->ns, L = T->L;
+	    int ns = T->ns, L = T->L, simple = simple_term(T), shift = simple ? T->adj[0] - 1 : 0;
+	    const int *F = simple ? T->code[0] + i0 : Bk[t].F;
+	    const double *N = simple ? (T->nn ? T->num[0] + i0 : NULL) : Bk[t].N;
+	    if (K == 1 && L > 1 && simple) {
+		const double *y = Y ? Y + i0 : ones_block;
+		double *M = ws->acc[t] + shift;
+		if (N) for (int r = lo; r < hi; r++) M[F[r]] += N[r] * y[r];
+		else for (int r = lo; r < hi; r++) M[F[r]] += y[r];
+		continue;
+	    }
+	    if (K > 1) {
+		/* ws->acc[t] is [K, L, ns]: a row updates the K sums of its cell together */
+		for (int r0 = lo; r0 < hi; r0 += XTY_ROWS) {
+		    int m = hi - r0 < XTY_ROWS ? hi - r0 : XTY_ROWS;
+		    double *z = ws->yt + (size_t) (r0 - lo) * K;
+		    if (!packed_y) {
+			for (int k = 0; k < K; k++) {
+			    const double *y = Y + i0 + r0 + (xtx_len) k * S->n;
+			    for (int r = 0; r < m; r++) z[(size_t) r * K + k] = y[r];
+			}
+		    }
+		    for (int u = 0; u < ns; u++) {
+			double *M = ws->acc[t] + (xtx_len) K * L * u;
+			const double *x = T->nn ? N + (size_t) u * BLOCK + r0 : NULL;
+			for (int r = 0; r < m; r++) add_scaled(M + (xtx_len) K * (F[r0 + r] + shift), z + (size_t) r * K, x ? x + r : NULL, K);
+		    }
+		}
+		packed_y = 1;
+		continue;
+	    }
 	    for (int k = 0; k < K; k++) {
 		const double *y = Y ? Y + i0 + (xtx_len) k * S->n : ones_block;
 		for (int u = 0; u < ns; u++) {
@@ -1877,7 +1930,17 @@ void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, do
 			      (double) moment_total(S->nt, len, lg));
     mws *ws = (mws *) xtx_alloc(T, sizeof(mws));
     for (int t = 0; t < T; t++) alloc_mws(&ws[t], S, S->nt, inplace);
-    for (int a = 0; a < S->nt; a++) ws[0].acc[a] = acc0[a];
+    int flip = 0;  /* several responses: the K sums of a cell side by side, [K, L, ns] */
+    for (int a = 0; a < S->nt; a++) {
+	ws[0].acc[a] = acc0[a];
+	if (K > 1 && ws[0].P.off[a] == -1) {
+	    ws[0].acc[a] = (double *) xtx_alloc((size_t) len[a], sizeof(double));
+	    xtx_clear_output(ws[0].acc[a], len[a]);
+	    flip = 1;
+	}
+    }
+    size_t rows = S->n < BLOCK ? (size_t) S->n : BLOCK;
+    for (int t = 0; t < T && flip; t++) ws[t].yt = (double *) xtx_alloc(rows * K, sizeof(double));
     if (qd > 0) {
 	ws[0].Gd = (double *) xtx_alloc((size_t) lg, sizeof(double));
 	memset(ws[0].Gd, 0, sizeof(double) * (size_t) lg);
@@ -1885,6 +1948,12 @@ void xtx_core_struct_xty(const sctx *S, const double *Y, int K, int nthreads, do
     moment_reduce(S, NULL, Y, K, ws, T, work, S->nt, len, lg);
     double **acc = ws[0].acc, *Rd = ws[0].Gd;
     const dpart *P = &ws[0].P;
+    for (int a = 0; a < S->nt && flip; a++) {
+	if (acc[a] == acc0[a]) continue;
+	xtx_len cells = (xtx_len) S->t[a].L * S->t[a].ns;
+	for (xtx_len c = 0; c < cells; c++)
+	    for (int k = 0; k < K; k++) acc0[a][c + cells * k] = acc[a][k + (xtx_len) K * c];
+    }
     if (qd > 0) {
 	for (int t = 0; t < S->nt; t++) {
 	    if (P->off[t] < 0) continue;
