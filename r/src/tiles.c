@@ -44,12 +44,51 @@ static double *panel_buffer(void *owner, xtx_len n)
     return REAL(buf);
 }
 
+/* Allocate only the requested algebraic blocks. These live alongside
+   the existing loss outputs and are filled by the same tile traversal. */
+static SEXP product_buffers(SEXP request, int n, int p, int projected, xtx_tile_products *u)
+{
+    SEXP y = field(request,"y"), w = field(request,"w"), names = field(request,"outputs");
+    if (!isNull(y)) {
+        if (!isReal(y) || !isMatrix(y) || nrows(y)!=n || ncols(y)<1) error("Invalid y");
+        u->k = ncols(y);
+        u->y = REAL_RO(y);
+    }
+    if (!isNull(w)) {
+        if (!isReal(w) || XLENGTH(w)!=n) error("Invalid w");
+        u->w = REAL_RO(w);
+    }
+    if (!isString(names)) error("Invalid product names");
+    SEXP ans = PROTECT(allocVector(VECSXP,length(names)));
+    setAttrib(ans,R_NamesSymbol,names);
+    for (int i = 0; i < length(names); i++) {
+        const char *name = CHAR(STRING_ELT(names,i));
+        int weighted = strchr(name,'w') != NULL;
+        if (weighted && !u->w) error("Missing w");
+        xtx_moments_block *b = weighted ? &u->weighted : &u->plain;
+        double **ptr;
+        int nr = p, nc = 0;
+        if (!strcmp(name,"xb") && projected) { ptr = &u->xb; nr = n; }
+        else if (!strcmp(name,"xtx") || !strcmp(name,"xtwx")) { ptr = &b->gram; nc = p; }
+        else if (!strcmp(name,"diag_xtx") || !strcmp(name,"diag_xtwx")) ptr = &b->diag;
+        else if (u->y && (!strcmp(name,"xty") || !strcmp(name,"xtwy"))) { ptr = &b->xy; nc = u->k; }
+        else if (u->y && (!strcmp(name,"yty") || !strcmp(name,"ytwy"))) { ptr = &b->yy; nr = nc = u->k; }
+        else error("Invalid product request");
+        SEXP buf = nc ? allocMatrix(REALSXP,nr,nc) : allocVector(REALSXP,nr);
+        SET_VECTOR_ELT(ans,i,buf);
+        *ptr = REAL(buf);
+        if (ptr != &u->xb) xtx_zero(*ptr,XLENGTH(buf));
+    }
+    UNPROTECT(1);
+    return ans;
+}
+
 static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                       int threads, xtx_tile_fn fn, const void *context,
                       int diagonal, int curvature, SEXP by, int groups,
-                      SEXP rhs, SEXP weights, SEXP V, int keep_q)
+                      SEXP rhs, SEXP weights, SEXP V, int keep_q, SEXP request)
 {
-    int objective = fn != NULL;
+    int objective = !isNull(beta);
     struct { int n, p; const double *matrix; } a = {0};
     const sctx *design = NULL;
     sctx s;
@@ -90,7 +129,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (!tiles) { UNPROTECT(np); return R_NilValue; }
 
     if ((keep_q || !isNull(V)) &&
-        (!objective || !isReal(V) || !isMatrix(V) || nrows(V)!=a.p || ncols(V)!=a.p))
+        (!isReal(V) || !isMatrix(V) || nrows(V)!=a.p || ncols(V)!=a.p))
         error("Invalid quadratic form");
     xtx_reductions z = {0};
     if (!isNull(by)) {
@@ -119,7 +158,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order);
     }
     R_xlen_t ng = order ? a.p : 0, nh = order == 2 ? (R_xlen_t)a.p*a.p : 0;
-    const char *labels[10] = {"value"};
+    const char *labels[12] = {"value"};
     int next = 1;
     if (ng) labels[next++] = "gradient";
     if (nh) labels[next++] = "info";
@@ -130,6 +169,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (z.rhs) labels[next++] = "transpose";
     if (compact) labels[next++] = "cross";
     if (keep_q) labels[next++] = "quadratic";
+    if (!isNull(request)) labels[next++] = "products";
     labels[next] = "";
     SEXP out = PROTECT(Rf_mkNamed(VECSXP,labels)); np++;
     next = 1;
@@ -146,10 +186,15 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         double *q = keep_q ? REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n))) : NULL;
         xtx_tiles_quadratic(tiles,REAL_RO(V),q);
     }
+    xtx_tile_products u = {0};
+    if (!isNull(request)) {
+        SET_VECTOR_ELT(out,next++,product_buffers(request,a.n,a.p,objective,&u));
+        z.products = &u;
+    }
     if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
     double value = xtx_tiles_collect(tiles,objective ? REAL_RO(beta) : NULL,
         isNull(offset) ? NULL : REAL_RO(offset),threads,fn,context,eta,g,H,
-        diagonal || curvature || z.by || !objective ? &z : NULL);
+        diagonal || curvature || z.by || z.products || !objective ? &z : NULL);
     SET_VECTOR_ELT(out,0,ScalarReal(value));
     UNPROTECT(np);
     return out;
@@ -168,14 +213,14 @@ SEXP xtx_eval_v4(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
         UNPROTECT(3);
     }
     return tile_call(x,beta,offset,order,predictors,threads,fn,context,
-                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q);
+                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,R_NilValue);
 }
 
 SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal,
                   SEXP by, SEXP groups)
 {
     return tile_call(x,R_NilValue,R_NilValue,asLogical(info) ? 2 : 0,0,1,NULL,NULL,
-                     asLogical(diagonal),0,by,asInteger(groups),rhs,weights,R_NilValue,0);
+                     asLogical(diagonal),0,by,asInteger(groups),rhs,weights,R_NilValue,0,R_NilValue);
 }
 
 /* R callbacks always run serially. Validation and coercion are shared
@@ -199,13 +244,6 @@ static double r_quad(const void *context, R_xlen_t first, int m, const double *e
     if (h) memcpy(h,REAL_RO(VECTOR_ELT(ans,2)),m*sizeof(double));
     UNPROTECT(5);
     return value;
-}
-
-SEXP xtx_eval_r(SEXP x, SEXP beta, SEXP offset, SEXP order, SEXP predictors, SEXP fun,
-                SEXP diagonal, SEXP curvature, SEXP by, SEXP groups, SEXP V, SEXP keep_q)
-{
-    return xtx_eval_v4(x,beta,offset,asInteger(order),asLogical(predictors),1,r_quad,fun,
-                           asLogical(diagonal),asLogical(curvature),by,asInteger(groups),V,asLogical(keep_q));
 }
 
 SEXP xtx_eval_mult(SEXP x, SEXP v, SEXP w, SEXP threads)
@@ -314,12 +352,25 @@ SEXP xtx_row_eval(SEXP spec, SEXP eta)
     return out;
 }
 
-SEXP xtx_row_tiles(SEXP x, SEXP beta, SEXP offset, SEXP order, SEXP predictors, SEXP spec,
-                   SEXP diagonal, SEXP curvature, SEXP by, SEXP groups, SEXP threads, SEXP V)
+SEXP xtx_eval_r(SEXP x, SEXP beta, SEXP offset, SEXP order, SEXP predictors, SEXP fun,
+                SEXP diagonal, SEXP curvature, SEXP by, SEXP groups, SEXP V, SEXP keep_q,
+                SEXP request, SEXP threads)
 {
-    xtx_loss loss = bound_loss(spec);
-    return tile_call(x,beta,offset,asInteger(order),asLogical(predictors),
-                     asInteger(threads),xtx_tile_loss,&loss,asLogical(diagonal),
-                     asLogical(curvature),by,asInteger(groups),R_NilValue,R_NilValue,
-                     V,!isNull(V));
+    xtx_loss loss;
+    xtx_tile_fn fn = NULL;
+    const void *context = NULL;
+    int workers = 1;
+    if (isFunction(fun)) {
+        fn = r_quad;
+        context = fun;
+    } else if (!isNull(fun)) {
+        loss = bound_loss(fun);
+        fn = xtx_tile_loss;
+        context = &loss;
+        workers = asInteger(threads);
+    }
+    if (fn && isNull(beta)) error("Missing coefficients");
+    return tile_call(x,beta,offset,asInteger(order),asLogical(predictors),workers,fn,context,
+                     asLogical(diagonal),asLogical(curvature),by,asInteger(groups),
+                     R_NilValue,R_NilValue,V,asLogical(keep_q),request);
 }

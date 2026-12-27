@@ -12,10 +12,9 @@ library(XtX)
 expect_equal(
     sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
     sort(c(
-        "augmented_gram",
         "bilinear_diagonal",
         "design_finite",
-        "design_eval",
+        "design_products",
         "design_prepare",
         "gram_operator",
         "design_groups",

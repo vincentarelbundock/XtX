@@ -473,7 +473,9 @@ xtx_sql_moments <- function(
     sql_only = FALSE,
     wy = NULL,
     cap = NULL,
-    sum_y = FALSE
+    sum_y = FALSE,
+    transpose = TRUE,
+    response_gram = is.null(wy)
 ) {
     st <- D$sql_terms
     p <- D$p
@@ -505,7 +507,7 @@ xtx_sql_moments <- function(
         sy <- sc$add(u0, yprod(character(), yc$exprs[[1L]]))
     }
     gid <- list()
-    hid <- matrix(0L, length(st), K)
+    if (transpose) hid <- matrix(0L, length(st), K)
     if (!is.null(cap)) {
         ## the cells' sums of the weighted responses
         cy <- vapply(yc$exprs, function(e) sc$add(u0, yprod(character(), e)), 1L)
@@ -527,14 +529,14 @@ xtx_sql_moments <- function(
                 }
             }
         }
-        for (t in live) {
+        if (transpose) for (t in live) {
             for (k in seq_len(K)) {
                 hid[t, k] <- sc$add(st[[t]]$S, yprod(st[[t]]$M, yc$exprs[k]))
             }
         }
     }
-    yid <- matrix(0L, K, K)
-    if (is.null(wy)) {
+    if (response_gram) {
+        yid <- matrix(0L, K, K)
         for (k in seq_len(K)) {
             for (l in seq_len(k)) {
                 yid[k, l] <- yid[l, k] <- sc$add(u0, xtx_sql_prod(character(), wn, yc$exprs[c(l, k)]))
@@ -566,7 +568,7 @@ xtx_sql_moments <- function(
         if (gram) {
             xtx <- crossprod(X, swc * X)
         }
-        if (K) {
+        if (transpose && K) {
             xty <- crossprod(X, cym)
         }
         D$cache$n <- sc$total(id$n)
@@ -576,7 +578,7 @@ xtx_sql_moments <- function(
         U <- xtx_sql_units(D)
         xtx <- xtx_assemble_gram(D, lapply(gid, function(pr) xtx_sql_item(U, pr[1L], pr[2L], sc$get(pr[3L]))))
     }
-    if (K && is.null(cap)) {
+    if (transpose && K && is.null(cap)) {
         U <- xtx_sql_units(D)
         items <- list()
         for (t in live) {
@@ -592,9 +594,9 @@ xtx_sql_moments <- function(
     sumw <- sc$total(id$sw)
     miss <- logical(K)
     if (K) {
-        dimnames(xty) <- list(D$colnames, NULL)
+        if (transpose) dimnames(xty) <- list(D$colnames, NULL)
         miss <- vapply(id$nay, sc$total, 0) > 0
-        if (is.null(wy)) yty <- matrix(vapply(yid, sc$total, 0), K, K)
+        if (response_gram) yty <- matrix(vapply(yid, sc$total, 0), K, K)
     }
     ## missing values: the columns of terms with one, the responses with
     ## one, and a missing weight (every sum is missing, as in the dense

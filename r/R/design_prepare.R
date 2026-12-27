@@ -36,16 +36,16 @@ design_prepare <- function(x, cells = TRUE) {
               class = "xtx_execution")
 }
 
-xtx_vector_arg <- function(v, n) {
-    checkmate::assert_numeric(v, len = n, finite = TRUE, any.missing = FALSE)
+xtx_vector_arg <- function(v, n, finite = TRUE) {
+    checkmate::assert_numeric(v, len = n, finite = finite, any.missing = !finite)
     if (!is.null(dim(v))) stop("Expected a vector.")
     as.double(v)
 }
 
-xtx_rhs_arg <- function(v, n) {
-    if (is.null(dim(v))) return(xtx_vector_arg(v, n))
+xtx_rhs_arg <- function(v, n, finite = TRUE) {
+    if (is.null(dim(v))) return(xtx_vector_arg(v, n, finite))
     checkmate::assert_matrix(v, nrows = n, min.cols = 1L)
-    checkmate::assert_numeric(v, finite = TRUE, any.missing = FALSE)
+    checkmate::assert_numeric(v, finite = finite, any.missing = !finite)
     if (!is.double(v)) storage.mode(v) <- "double"
     v
 }
@@ -67,47 +67,6 @@ xtx_score_groups <- function(by, n) {
         stop("Supply one nonmissing group per row.")
     labels <- unique(by)
     list(code = match(by, labels), n = length(labels), labels = as.character(labels))
-}
-
-xtx_label_products <- function(out, x, groups, rhs = NULL) {
-    cn <- colnames(x)
-    if (!is.null(out$gradient)) names(out$gradient) <- cn
-    if (!is.null(out$diagonal)) names(out$diagonal) <- cn
-    if (!is.null(out$info)) dimnames(out$info) <- list(cn, cn)
-    if (!is.null(out$scores)) dimnames(out$scores) <- list(groups$labels, cn)
-    if (!is.null(out$transpose)) dimnames(out$transpose) <- list(cn, colnames(rhs))
-    out
-}
-
-xtx_products <- function(plan, rhs, weights, outputs, groups) {
-    x <- plan$x
-    n <- nrow(x)
-    gram <- "info" %in% outputs
-    diagonal <- "diagonal" %in% outputs
-    if (is.null(rhs) && any(c("transpose", "scores") %in% outputs)) stop("Supply right hand sides.")
-    if (!is.null(rhs)) {
-        rhs <- xtx_rhs_arg(rhs, n)
-        if (!is.matrix(rhs)) rhs <- matrix(rhs, n)
-        if (!"transpose" %in% outputs) {
-            rhs <- if (groups$n) rhs[, 1L, drop = FALSE]
-        }
-    }
-    if (!is.null(weights)) weights <- xtx_vector_arg(weights, n)
-    else if (gram || diagonal) weights <- rep(1, n)
-    need_diag <- diagonal && !gram
-    out <- .Call(C_xtx_products, plan, rhs, weights, gram, need_diag, groups$code, groups$n)
-    if (is.null(out)) {
-        out <- list()
-        if (!is.null(rhs)) out$transpose <- crossprod(x, rhs)
-        if (gram) out$info <- if (is.matrix(x)) crossprod(x, weights * x) else crossprod(x, weights = weights)
-        if (need_diag) out$diagonal <- gram_diagonal(x, weights)
-        if (groups$n) out$scores <- xtx_score_sum(x, rhs[, 1L], groups)
-    } else {
-        if (!is.finite(out$value)) stop("Invalid design rows.")
-        out$value <- out$gradient <- NULL
-    }
-    if (gram && diagonal) out$diagonal <- diag(out$info)
-    xtx_label_products(out[outputs], x, groups, rhs)
 }
 
 xtx_score_sum <- function(x, g, groups) {

@@ -11,7 +11,7 @@
 #include "xtx.h"
 #include "../inst/include/xtx_tiles.h"
 SEXP xtx_eval_v4(SEXP, SEXP, SEXP, int, int, int, xtx_tile_fn, const void *, int, int, SEXP, int, SEXP, int);
-SEXP xtx_eval_r(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_eval_r(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_cell_transform(SEXP, SEXP, SEXP);
 SEXP xtx_cell_solve(SEXP, SEXP);
 SEXP xtx_cell_map(SEXP, SEXP);
@@ -19,7 +19,6 @@ SEXP xtx_cell_moments(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_cell_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_row_eval(SEXP, SEXP);
-SEXP xtx_row_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 
 /* The process that loaded the package (0 when it was itself forked, see
@@ -66,7 +65,7 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"xtx_eval_r", (DL_FUNC) &xtx_eval_r, 12},
+    {"xtx_eval_r", (DL_FUNC) &xtx_eval_r, 14},
     {"xtx_cell_transform", (DL_FUNC) &xtx_cell_transform, 3},
     {"xtx_cell_solve", (DL_FUNC) &xtx_cell_solve, 2},
     {"xtx_cell_map", (DL_FUNC) &xtx_cell_map, 2},
@@ -74,7 +73,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_cell_mult", (DL_FUNC) &xtx_cell_mult, 4},
     {"xtx_products", (DL_FUNC) &xtx_products, 7},
     {"xtx_row_eval", (DL_FUNC) &xtx_row_eval, 2},
-    {"xtx_row_tiles", (DL_FUNC) &xtx_row_tiles, 12},
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},

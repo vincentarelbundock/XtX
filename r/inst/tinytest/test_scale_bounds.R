@@ -9,7 +9,7 @@ for (i in c(Inf, -Inf, 2^31, -2^31)) {
     expect_error(D[i, ], "integer range")
 }
 z <- seq_len(nrow(d))
-mo <- augmented_gram(D, z)
+mo <- design_products(D, y = z, outputs = c("xtx", "xty"))
 expect_equal(as.numeric(mo$xtx), sum(d$expected^2))
 expect_equal(as.numeric(mo$xty), sum(d$expected * z))
 

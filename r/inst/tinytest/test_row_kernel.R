@@ -40,14 +40,14 @@ for (k in 1:4) {
         state <- K(eta)
         ref <- list(value = state$value,
                     gradient = drop(crossprod(X, state$gradient)),
-                    info = crossprod(X, X * state$hessian), eta = eta)
-        expect_equal(design_eval(D, b, K, offset = off, outputs = c("value", "gradient", "info", "eta")), ref)
-        expect_equal(design_eval(P, b, K, outputs = "value", offset = off), ref["value"])
-        expect_equal(design_eval(P, b, K, outputs = c("value", "gradient"), offset = off), ref[c("value","gradient")])
-        expect_equal(design_eval(P, b, K, offset = off, outputs = "diagonal"),
-                     list(diagonal = diag(ref$info)))
+                    hessian = crossprod(X, X * state$hessian), eta = eta)
+        expect_equal(design_products(D, b, K, offset = off, outputs = c("value", "gradient", "hessian", "eta")), ref)
+        expect_equal(design_products(P, b, K, outputs = "value", offset = off), ref["value"])
+        expect_equal(design_products(P, b, K, outputs = c("value", "gradient"), offset = off), ref[c("value","gradient")])
+        expect_equal(design_products(P, b, K, offset = off, outputs = "diag_hessian"),
+                     list(diag_hessian = diag(ref$hessian)))
         scores <- rowsum(state$gradient*X, cluster, reorder = FALSE)
-        expect_equal(design_eval(P, b, K, offset = off,
+        expect_equal(design_products(P, b, K, offset = off,
                                  outputs = c("scores","curvature","eta"), by = cluster),
                      list(scores = scores, curvature = state$hessian, eta = eta))
     }
@@ -64,7 +64,7 @@ expect_error(row_kernel("gaussian", 1, -1))
 expect_error(row_kernel("gaussian", 1:2, 1))
 expect_error(row_kernel("gaussian", 1)(1:2))
 expect_error(row_kernel("gaussian", 1)(NaN))
-expect_error(design_eval(matrix(1,2), 1, row_kernel("gaussian", 1)))
-expect_true(inherits(tryCatch(design_eval(matrix(1), 1000, row_kernel("poisson", 1)),
+expect_error(design_products(matrix(1,2), 1, row_kernel("gaussian", 1), outputs = "value"))
+expect_true(inherits(tryCatch(design_products(matrix(1), 1000, row_kernel("poisson", 1), outputs = "value"),
                              error = identity), "xtx_invalid_trial"))
-expect_equal(design_eval(matrix(1), 1000, row_kernel("poisson", 1, 0))$value, 0)
+expect_equal(design_products(matrix(1), 1000, row_kernel("poisson", 1, 0), outputs = "value")$value, 0)

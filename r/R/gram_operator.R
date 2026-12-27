@@ -141,7 +141,7 @@ xtx_gram_build <- function(plan, weights, ridge, blocks, rhs) {
         list(value = 0, diagonal = stats[[2L]], transpose = stats[[3L]])
     } else if (!is.null(H)) {
         list(value = 0, diagonal = Matrix::diag(H),
-             transpose = if (!is.null(rhs)) design_eval(plan, rhs = rhs)$transpose)
+             transpose = if (!is.null(rhs)) design_products(plan, y = rhs, outputs = "xty")$xty)
     } else if (is.matrix(x) || !is.null(rhs)) {
         .Call(C_xtx_products, x, rhs,
               if (is.null(weights)) rep(1, nrow(x)) else weights, FALSE, TRUE, NULL, 0L)

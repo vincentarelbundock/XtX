@@ -37,11 +37,10 @@ xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 #' D <- design_matrix(y ~ x + f, d)
 #' m <- augmented_gram(D, with(D, y))
 #' all.equal(unname(solve(m$xtx, m$xty)[, 1]), unname(coef(lm(y ~ x + f, d))))
-#' @export
-augmented_gram <- function(x, z, weights = NULL, centered = TRUE) {
+xtx_augmented_gram <- function(x, z, weights = NULL, centered = TRUE) {
     if (xtx_is_sub(x)) {
         cols <- xtx_sub_cols(x)
-        mo <- augmented_gram(xtx_sub_of(x), z, weights, centered)
+        mo <- xtx_augmented_gram(xtx_sub_of(x), z, weights, centered)
         mo$xtx <- mo$xtx[cols, cols, drop = FALSE]
         mo$xty <- if (is.matrix(mo$xty)) mo$xty[cols, , drop = FALSE] else mo$xty[cols]
         return(mo)

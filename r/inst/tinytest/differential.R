@@ -543,7 +543,7 @@ operations <- function(case, obj, X, A) {
             )
         },
         moments = function() {
-            mo <- augmented_gram(obj, y, weights = w)
+            mo <- XtX:::xtx_augmented_gram(obj, y, weights = w)
             r <- all_true(
                 close_to(mo$xtx, crossprod(X, w * X), crossprod(A, aw * A), tol, "moments xtx"),
                 close_to(mo$xty, crossprod(X, w * y), crossprod(A, abs(w * y)), tol, "moments xty"),
@@ -790,7 +790,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
             }
         )
         if (mode != "scaled") {
-            mo <- augmented_gram(obj, with(obj, y), weights = with(obj, w)) # (a remote design takes columns, not names)
+            mo <- XtX:::xtx_augmented_gram(obj, with(obj, y), weights = with(obj, w)) # (a remote design takes columns, not names)
             r <- c(
                 r,
                 list(

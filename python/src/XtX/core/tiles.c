@@ -228,11 +228,113 @@ static double *quadratic_tile(const plan *a, xtx_len first, int m, double *e,
     return q;
 }
 
+static int indexed_row(const plan *a, xtx_len r, double *values)
+{
+    const sctx *s = a->design;
+    int *cols = a->cols;
+    int n = 0;
+    for (int j = 0; j < s->nt; j++) {
+        const sterm *t = s->t+j;
+        if (!t->count) continue;
+        if (t->nf) {
+            int k = group_index(t,r);
+            if (k < 0 || k > t->count) return -1;
+            if (!k) continue;
+            cols[n] = t->off+k-1;
+            values[n++] = t->nn ? t->num[0][r] : 1;
+        } else {
+            cols[n] = t->off;
+            values[n++] = t->nn ? t->num[0][r] : 1;
+            for (int k = 1; k < t->count; k++) {
+                cols[n] = t->off+k;
+                values[n++] = t->num[0][r+(xtx_len)k*a->n];
+            }
+        }
+    }
+    return n;
+}
+
+/* Reuse the active entries already gathered for the Hessian. No dense
+   indicator columns or weighted copies of the response are needed. */
+static void row_products(const plan *a, xtx_len r, int n, const double *v)
+{
+    const xtx_tile_products *u = a->extra->products;
+    const int *cols = a->cols;
+    for (int b = 0; b <= (u->w != NULL); b++) {
+        const xtx_moments_block *t = b ? &u->weighted : &u->plain;
+        double w = b ? u->w[r] : 1;
+        if (t->xy) for (int l = 0; l < u->k; l++) {
+            double y = w*u->y[(xtx_len)l*a->n+r];
+            double *out = t->xy + (xtx_len)l*a->p;
+            for (int j = 0; j < n; j++) out[cols[j]] += v[j]*y;
+        }
+        if (t->gram || t->diag) for (int j = 0; j < n; j++) {
+            int c = cols[j];
+            double z = w*v[j];
+            if (t->diag) t->diag[c] += v[j]*z;
+            if (t->gram) {
+                double *out = t->gram + (xtx_len)c*a->p;
+                for (int k = 0; k <= j; k++) out[cols[k]] += v[k]*z;
+            }
+        }
+    }
+}
+
+/* Dense panels stay unmodified until the objective has used them.
+   One scratch column suffices even with signed weights and multiple Y. */
+static int panel_products(const plan *a, xtx_len first, int m, const double *X,
+                          double *e)
+{
+    const xtx_tile_products *u = a->extra->products;
+    int p = a->p;
+    if (u->xb) memcpy(u->xb+first,e,m*sizeof(double));
+    double *tmp = e + a->scratch + extra_h(a)*a->rows;
+    for (int b = 0; b <= (u->w != NULL); b++) {
+        const xtx_moments_block *t = b ? &u->weighted : &u->plain;
+        const double *w = b ? u->w+first : NULL;
+        if (t->yy || (X && t->xy)) for (int l = 0; l < u->k; l++) {
+            const double *col = u->y+first+(xtx_len)l*a->n;
+            if (w) {
+                for (int i = 0; i < m; i++) tmp[i] = w[i]*col[i];
+                col = tmp;
+            }
+            if (X && t->xy) xtx_dgemv("T",m,p,1,X,m,col,1,1,t->xy+(xtx_len)l*p,1);
+            if (t->yy) xtx_dgemv("T",m,l+1,1,u->y+first,(int)a->n,col,1,1,t->yy+(xtx_len)l*u->k,1);
+        }
+        if (!X) continue;
+        if (t->gram && !w) xtx_dsyrk("U","T",p,m,1,X,m,1,t->gram,p);
+        if (t->diag || (t->gram && w)) for (int j = 0; j < p; j++) {
+            const double *col = X+(xtx_len)j*m;
+            if (t->diag) {
+                double sum = 0;
+                for (int i = 0; i < m; i++) sum += col[i]*(w ? w[i]*col[i] : col[i]);
+                t->diag[j] += sum;
+            } else {
+                for (int i = 0; i < m; i++) tmp[i] = w[i]*col[i];
+                xtx_dgemv("T",m,j+1,1,X,m,tmp,1,1,t->gram+(xtx_len)j*p,1);
+            }
+        }
+    }
+    /* indexed_info will consume these rows when computing a Hessian. */
+    if (!X && !(a->indexed && a->order == 2) &&
+        (u->plain.gram || u->plain.xy || u->plain.diag ||
+         u->weighted.gram || u->weighted.xy || u->weighted.diag)) {
+        for (int i = 0; i < m; i++) {
+            int n = indexed_row(a,first+i,tmp);
+            if (n < 0) return 0;
+            row_products(a,first+i,n,tmp);
+        }
+    }
+    return 1;
+}
+
 static double evaluate(const plan *a, xtx_len first, int m, double *e, double *g,
                        double *h, const double *X)
 {
     const xtx_reductions *z = a->extra;
+    if (z && z->products && !panel_products(a,first,m,X,e)) return NAN;
     if (!a->beta) {
+        if (a->V) quadratic_tile(a,first,m,e,X);
         const double *w = z->weights ? z->weights+first : NULL;
         if (h) memcpy(h,w,m*sizeof(double));
         return collect(a,first,m,X,z->rhs ? z->rhs+first : NULL,w) ? 0 : NAN;
@@ -426,29 +528,13 @@ static int indexed_info(const plan *a, xtx_len first, int m, const double *g,
                         const double *h, double *grad, double *H, double *values)
 {
     const xtx_reductions *extra = a->fused;
-    const sctx *s = a->design;
     int *cols = a->cols;
     for (int i = 0; i < m; i++) {
         xtx_len r = first + i;
-        int n = 0;
-        for (int j = 0; j < s->nt; j++) {
-            const sterm *t = s->t+j;
-            if (!t->count) continue;
-            if (t->nf) {
-                int k = group_index(t,r);
-                if (k < 0 || k > t->count) return 0;
-                if (!k) continue;
-                cols[n] = t->off+k-1;
-                values[n++] = t->nn ? t->num[0][r] : 1;
-            } else {
-                cols[n] = t->off;
-                values[n++] = t->nn ? t->num[0][r] : 1;
-                for (int k = 1; k < t->count; k++) {
-                    cols[n] = t->off+k;
-                    values[n++] = t->num[0][r+(xtx_len)k*a->n];
-                }
-            }
-        }
+        int n = indexed_row(a,r,values);
+        if (n < 0) return 0;
+        if (a->extra && a->extra->products)
+            row_products(a,r,n,values);
         /* The first RHS uses the gradient accumulator. Any remaining
            columns and grouped scores use these same active entries. */
         if (extra) {
@@ -529,6 +615,12 @@ double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *o
     return xtx_tiles_collect(tiles,beta,offset,threads,fn,context,eta,g,H,NULL);
 }
 
+static void mirror_upper(double *A, xtx_len p)
+{
+    if (A) for (xtx_len j = 0; j < p; j++)
+        for (xtx_len i = 0; i < j; i++) A[i*p+j] = A[j*p+i];
+}
+
 double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const double *offset,
                          int threads, xtx_tile_callback fn, const void *context,
                          double *eta, double *g, double *H, const xtx_reductions *z)
@@ -558,7 +650,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     int order = a.order;
     if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
-    if (!fn && beta && !a.group && a.design) a.indexed = 1;
+    if (!fn && !z && !a.V && beta && !a.group && a.design) a.indexed = 1;
     if (a.indexed && H) {
         if (!beta && !z->diagonal && !z->curvature) {
             a.direct_info = 1;
@@ -584,6 +676,12 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     int row_scratch = a.sparse || (a.indexed && H);
     if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
+    const xtx_tile_products *products = z ? z->products : NULL;
+    if (products) {
+        if (!row_scratch && (a.indexed || a.group)) { row_scratch = 1; size += p; }
+        if (products->w && size < a.scratch + (1+extra_h(&a))*a.rows)
+            size = a.scratch + (1+extra_h(&a))*a.rows;
+    }
     xtx_len ng = order ? p : 0, nh = order == 2 ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
     double work = (double)a.n * ((a.group || a.indexed) ? 32 : p + ng + nh);
@@ -609,8 +707,13 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     xtx_reduce_batches(a.n,T,a.rows,a.rows,work/a.n,run,&J);
     if (G) xtx_combine(G,T,ng);
     if (B) xtx_combine(B,T,nh);
-    if (B) for (xtx_len j = 0; j < p; j++)
-        for (xtx_len i = 0; i < j; i++) H[i*p+j] = H[j*p+i];
+    if (B) mirror_upper(H,p);
+    if (products) {
+        mirror_upper(products->plain.gram,p);
+        mirror_upper(products->weighted.gram,p);
+        mirror_upper(products->plain.yy,products->k);
+        mirror_upper(products->weighted.yy,products->k);
+    }
     if (M) {
         xtx_combine(M,T,nm);
         expand(&a,M[0],g,H);

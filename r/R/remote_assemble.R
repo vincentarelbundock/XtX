@@ -121,7 +121,7 @@ xtx_assemble_gsum <- function(D, items, G) {
 ## columns with a missing value, `ymiss` a logical per response, `naw` a
 ## missing weight. Any of xtx, xty, yty may be NULL.
 xtx_assemble_na <- function(D, xtx, xty, yty, cols, ymiss, naw) {
-    K <- if (is.null(xty)) 0L else ncol(xty)
+    K <- if (!is.null(xty)) ncol(xty) else if (!is.null(yty)) ncol(yty) else 0L
     if (!length(cols) && !any(ymiss) && !isTRUE(naw)) {
         return(list(xtx = xtx, xty = xty, yty = yty))
     }

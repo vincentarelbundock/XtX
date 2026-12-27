@@ -54,12 +54,10 @@ expect_equal(qr.fitted(q, d$y), unname(fitted(fit)))
 expect_equal(qr.resid(q, d$y), unname(resid(fit)))
 expect_equal(solve(q, d$y), coef(fit))
 
-## augmented_gram(): X'X, X'y, y'y and the total sum of squares
-m <- augmented_gram(D, with(D, y))
+m <- design_products(D, y = with(D, y), outputs = c("xtx", "xty", "yty"))
 expect_equal(m$xtx, crossprod(X))
 expect_equal(m$xty[, 1], crossprod(X, d$y)[, 1])
-expect_equal(m$yty, sum(d$y^2))
-expect_equal(m$tss, sum((d$y - mean(d$y))^2))
+expect_equal(as.numeric(m$yty), sum(d$y^2))
 
 ## gram_diagonal(), quadratic_diagonal(), bilinear_diagonal()
 expect_equal(gram_diagonal(D, w), diag(crossprod(X, w * X)))
@@ -90,16 +88,16 @@ expect_equal(
     check.attributes = FALSE
 )
 
-a <- design_eval(design_matrix(~ x, d), c(0, 1), function(e, rows, order) {
-    list(value = sum(e^2)/2, gradient = e, hessian = rep(1, length(e)))
-})
-expect_equal(a$info, crossprod(model.matrix(~ x, d)))
+a <- design_products(design_matrix(~ x, d), c(0, 1), function(e, rows, order) {
+    list(value = sum(e^2)/2, d1 = e, d2 = rep(1, length(e)))
+}, outputs = "hessian")
+expect_equal(a$hessian, crossprod(model.matrix(~ x, d)))
 
 compact <- design_reduce(matrix(c(1, 2, 1), 3), y = 1:3, compress = TRUE)
 expect_equal(compact$sums$y, c(4, 2))
 
 P <- design_prepare(D)
-expect_equal(design_eval(P, rhs = w)$transpose[, 1L], drop(crossprod(X, w)))
+expect_equal(design_products(P, y = w, outputs = "xty")$xty[, 1L], drop(crossprod(X, w)))
 expect_equal(gram_operator(P, w)$mult(rep(1, ncol(X))), drop(crossprod(X, w * rowSums(X))))
 options(op)
 

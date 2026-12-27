@@ -391,6 +391,18 @@ void xtx_tiles_workspace(xtx_tiles *, xtx_tile_buffer, void *);
 double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *offset,
                      int threads, xtx_tile_callback fn, const void *context,
                      double *eta, double *gradient, double *info);
+/* A mixed request can use two independent sets of products on the same
+   panel. A NULL output pointer means the corresponding sum is skipped. */
+typedef struct {
+    double *gram, *xy, *yy, *diag;
+} xtx_moments_block;
+typedef struct {
+    const double *y, *w;
+    int k;
+    double *xb;
+    xtx_moments_block plain, weighted;
+} xtx_tile_products;
+
 /* Extra reductions share the packed panel. A NULL beta selects supplied
    columns (n x nrhs) and weights instead of a projection and callback.
    Groups are one-based. Output buffers are owned by the caller. */
@@ -399,6 +411,7 @@ typedef struct {
     const int *by;
     int nrhs, groups;
     double *transpose, *scores, *diagonal, *curvature, *cross;
+    const xtx_tile_products *products;
 } xtx_reductions;
 /* A factor block with an optional matching slope. */
 int xtx_tiles_grouped(const xtx_tiles *);

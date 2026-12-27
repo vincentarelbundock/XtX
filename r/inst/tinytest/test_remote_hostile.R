@@ -69,8 +69,8 @@ for (tb in tabs) {
         } else {
             "x;DROP TABLE t;--"
         }) {
-            a <- augmented_gram(D, design_column(D, z), weights = design_column(D, "__xtx_w"))
-            b <- augmented_gram(M, d[[z]], weights = w)
+            a <- XtX:::xtx_augmented_gram(D, design_column(D, z), weights = design_column(D, "__xtx_w"))
+            b <- XtX:::xtx_augmented_gram(M, d[[z]], weights = w)
             expect_true(same(c(a$tss, a$xty), c(b$tss, b$xty)), info = paste(info, "moments", z))
         }
         r <- with(D, `my col` - `a"b`)

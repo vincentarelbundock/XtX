@@ -1704,30 +1704,41 @@ xtx_response_gram <- function(x, z, w = NULL) {
         !xtx_is_comb(x) &&
             xtx_struct_ok(x) &&
             is.double(z) &&
-            length(z) == n &&
+            (if (is.matrix(z)) nrow(z) == n else length(z) == n) &&
             (is.null(w) || (is.numeric(w) && length(w) == n)) &&
             xtx_can_fold(z, w)
     ) {
         wd <- if (is.null(w) || (is.double(w) && is.null(attributes(w)))) w else as.double(w)
-        return(xtx_struct_gram(x, wd, if (is.null(attributes(z))) z else as.vector(z)))
+        return(xtx_struct_gram(x, wd, if (is.matrix(z) || is.null(attributes(z))) z else as.vector(z)))
     }
     NULL
 }
 
-## X'WX and X'Wz as list(xtx, xty), with xty one column.
-xtx_gram_xty <- function(x, z, w = NULL) {
+## Extract requested blocks of the symmetric product of [X Y].
+xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE, require_finite = FALSE) {
     G <- xtx_response_gram(x, z, w)
     if (!is.null(G)) {
-        p <- ncol(x)
+        ix <- seq_len(ncol(x))
+        iy <- ncol(x) + seq_len(NCOL(z))
         cn <- colnames(x)
-        xtx <- G[seq_len(p), seq_len(p), drop = FALSE]
-        dimnames(xtx) <- list(cn, cn)
-        return(list(xtx = xtx, xty = matrix(G[seq_len(p), p + 1L], p, 1L, dimnames = list(cn, NULL))))
+        yn <- colnames(z)
+        out <- list(xtx = G[ix, ix, drop = FALSE], xty = G[ix, iy, drop = FALSE])
+        dimnames(out$xtx) <- list(cn, cn)
+        dimnames(out$xty) <- list(cn, yn)
+        if (response_gram) out$yty <- G[iy, iy, drop = FALSE]
+        return(out)
     }
-    list(
+    # The structured range check also certifies finiteness. Check it
+    # explicitly only when that kernel declined the inputs.
+    if (require_finite && (!all(is.finite(z)) || !all(is.finite(w))))
+        stop("Supply finite y and w.")
+    wz <- if (is.null(w)) z else w * z
+    out <- list(
         xtx = if (is.null(w)) xtx_p_crossprod(x) else xtx_p_crossprod(x, xtx_p_scale(x, w)),
-        xty = xtx_p_crossprod(x, if (is.null(w)) z else w * z)
+        xty = xtx_p_crossprod(x, wz)
     )
+    if (response_gram) out$yty <- crossprod(z, wz)
+    out
 }
 
 ## A plain design with row scales that the structured kernels can handle

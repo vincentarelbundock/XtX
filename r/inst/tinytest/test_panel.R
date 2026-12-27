@@ -21,27 +21,27 @@ old <- options(xtx.threads = 1L)
 for (x in list(D, M)) {
     P <- design_prepare(x)
     before <- length(serialize(P, NULL))
-    first <- design_eval(P, b, K, offset = off, outputs = c("value", "gradient", "info", "eta"))
-    expect_equal(unname(first$info), unname(G))
-    expect_identical(first$info, t(first$info))
+    first <- design_products(P, b, K, offset = off, outputs = c("value", "gradient", "hessian", "eta"))
+    expect_equal(unname(first$hessian), unname(G))
+    expect_identical(first$hessian, t(first$hessian))
     expect_equal(as.vector(first$eta), as.vector(eta))
     expect_equal(as.vector(first$gradient), as.vector(crossprod(M, w * (eta - y))))
     expect_true(length(serialize(P, NULL)) < before + length(b) * n)
     saved <- unserialize(serialize(P, NULL))
     for (threads in c(1L, 2L, 1L)) {
         options(xtx.threads = threads)
-        expect_equal(unname(design_eval(saved, weights = signed)$info), unname(H))
-        expect_equal(unname(design_eval(saved, -b, K)$info), unname(G))
-        expect_equal(unname(design_eval(saved, weights = w)$info), unname(G))
+        expect_equal(unname(design_products(saved, w = signed, outputs = "xtwx")$xtwx), unname(H))
+        expect_equal(unname(design_products(saved, -b, K, outputs = "hessian")$hessian), unname(G))
+        expect_equal(unname(design_products(saved, w = w, outputs = "xtwx")$xtwx), unname(G))
     }
     # A callback may evaluate the same plan while the outer panel is live.
     callback <- function(e, rows, order) {
-        invisible(design_eval(P, -b, K))
-        list(value = sum(e^2), gradient = e, hessian = signed[rows])
+        invisible(design_products(P, -b, K, outputs = "hessian"))
+        list(value = sum(e^2), d1 = e, d2 = signed[rows])
     }
-    z <- design_eval(P, b, callback)
-    expect_equal(unname(z$info), unname(H))
+    z <- design_products(P, b, callback, outputs = c("gradient", "hessian"))
+    expect_equal(unname(z$hessian), unname(H))
     expect_equal(as.vector(z$gradient), as.vector(crossprod(M, M %*% b)))
-    expect_equal(unname(first$info), unname(G))
+    expect_equal(unname(first$hessian), unname(G))
 }
 options(old)
