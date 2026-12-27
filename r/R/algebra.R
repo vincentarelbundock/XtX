@@ -259,11 +259,11 @@ xtx_crossprod <- function(x, w) {
     st <- xtx_struct_single(J, W)
     out <- NULL
     if (!is.null(st)) {
-        ## the scale moves to the weights (safe within the bounds); a
-        ## vector becomes a one-column matrix after the product with the
-        ## scale (one copy, not two)
+        ## The scale moves to the weights within the existing bounds.
+        ## C accepts a vector directly. Preserve reshaping for classed
+        ## inputs and arrays with non-matrix dimensions.
         sW <- if (is.null(st$scale)) W else st$scale * W
-        if (!is.matrix(sW)) {
+        if (!is.matrix(sW) && (is.object(sW) || !is.null(dim(sW)))) {
             dim(sW) <- c(n, 1L)
         }
         out <- xtx_struct_xty(st$design, sW)
@@ -1860,7 +1860,8 @@ design_finite <- function(x) {
             xtx_struct_ok(x) &&
             !(is.environment(x$cache) && exists("finite_bound", envir = x$cache, inherits = FALSE))
     ) {
-        return(xtx_all_finite_exact(x))
+        ## The structured column sums use an implicit column of ones.
+        return(is.finite(sum(xtx_struct_xty(x, NULL))))
     }
     ## the bound over all terms, scales included; NULL if none can be given
     bound <- 0
