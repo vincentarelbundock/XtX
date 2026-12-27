@@ -3,7 +3,9 @@ library(XtX)
 set.seed(921)
 n <- 12013L
 d <- as.data.frame(matrix(rnorm(n * 11L), n))
-D <- design_matrix(reformulate(names(d)), d)
+# A formula keeps its environment. Exclude the test runner and its
+# growing set of results from the serialized size of the plan.
+D <- design_matrix(reformulate(names(d), env = baseenv()), d)
 M <- as.matrix(D)
 b <- rnorm(ncol(M))
 y <- rnorm(n)
