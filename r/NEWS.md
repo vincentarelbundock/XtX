@@ -5,6 +5,9 @@
 * In a forked process, such as a worker of `parallel::mclapply()`, XtX uses
   one thread. Before, a worker could hang forever when the parent process had
   already used several threads.
+* Faster `crossprod()`, products `X %*% b` and `gram_diagonal()` for designs
+  with factors. `gram_diagonal()` and some weighted cross-products can differ
+  from those of earlier versions in the last digits.
 
 # XtX 0.0.1
 

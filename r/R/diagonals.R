@@ -252,43 +252,16 @@ gram_diagonal <- function(x, weights = NULL) {
 }
 
 ## A plain design with a safe row scale (xtx_struct_single()) and weights
-## within range: the column sums of its "squared" design, weighted by s^2 w,
-## through the structured kernels (sums by cell, then the squared
-## contrasts). Each column of a design is one product of its components'
-## values, so the column of the squared design (numeric variables and
-## contrasts squared entry by entry; an index map is its own square) is the
-## square of the column. NULL when the squared variables are out of the
-## bounds of the structured kernels, or a sum is not finite.
+## within range: the sums of s^2 w N^2 by cell, N the numeric product of a
+## term, then the squared contrasts. Each column of a design is one product
+## of its components' values, so its square is the product of their squares.
+## NULL when a sum is not finite.
 xtx_struct_gram_diag <- function(st, w) {
-    d <- st$design
-    sq <- function(m) if (is.null(m) || inherits(m, "xtx_cmap")) m else m * m
-    s <- d$setup
-    s$contr1 <- lapply(s$contr1, sq)
-    s$contr2 <- lapply(s$contr2, sq)
-    if (!is.null(s$contrast_rows)) {
-        s$contrast_rows <- vector("list", length(s$contrast_rows))
-    }
-    attr(s, "xtx_shared") <- NULL
-    v <- d$vars
-    for (j in seq_along(v)) {
-        if (is.numeric(v[[j]]) && !is.factor(v[[j]])) {
-            y <- v[[j]]
-            storage.mode(y) <- "double"
-            v[[j]] <- y * y
-        }
-    }
-    d2 <- d
-    d2$setup <- s
-    d2$vars <- v
-    d2$cache <- new.env(parent = emptyenv())
-    if (!xtx_struct_ok(d2)) {
-        return(NULL)
-    }
     ww <- if (!is.null(st$scale)) xtx_scale_product(st$scale, st$scale, w) else w
     if (!is.null(ww)) {
-        ww <- matrix(rep_len(as.double(ww), nrow(d)), ncol = 1L)
+        ww <- rep_len(as.double(ww), nrow(st$design))
     }
-    out <- xtx_struct_xty(d2, ww)
+    out <- .Call(C_xtx_struct_gram_diag, st$design$setup, st$design$vars, ww, design_threads())
     if (xtx_all_finite(out)) out else NULL
 }
 

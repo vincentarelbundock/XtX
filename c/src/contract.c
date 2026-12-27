@@ -617,3 +617,87 @@ void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, doub
     xtx_core_gsum_apply(S, plan, (xtx_len) (xtx_core_gsum_plan_size(S) / sizeof(double)), M, ldm, G, o);
     xtx_release(mark);
 }
+
+/* ------------------------------------------------------------------------
+   diag(X'WX): the sums of w N^2 by level, with the squared contrasts.
+   Each column of a term is one product of its components' values, so its
+   square is the product of their squares.
+   ------------------------------------------------------------------------ */
+typedef struct { const sctx *S; const double *w; double **acc; int **F; double **N; const xtx_len *at; xtx_len len; } gdiag_job;
+
+static double sum_wxx(const double *w, const double *x, int nb)
+{
+    double s[4] = {0, 0, 0, 0};
+    int r = 0;
+    for (; r + 4 <= nb; r += 4)
+	for (int c = 0; c < 4; c++) s[c] += (w ? w[r + c] : 1.0) * (x[r + c] * x[r + c]);
+    for (; r < nb; r++) s[0] += (w ? w[r] : 1.0) * (x[r] * x[r]);
+    return (s[0] + s[1]) + (s[2] + s[3]);
+}
+
+static void gdiag_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
+{
+    const gdiag_job *J = ctx;
+    const sctx *S = J->S;
+    double *acc = J->acc[t], *N = J->N[t];
+    int *F = J->F[t];
+    (void) last;
+    if (first) xtx_zero(acc, J->len);
+    for (xtx_len i0 = start; i0 < end; i0 += BLOCK) {
+	int nb = (int) (end - i0 < BLOCK ? end - i0 : BLOCK);
+	const double *w = J->w ? J->w + i0 : NULL;
+	for (int j = 0; j < S->nt; j++) {
+	    const sterm *T = &S->t[j];
+	    double *M = acc + J->at[j];
+	    int one = T->nn == 1 && T->L == 1;    /* the columns of one variable: in place */
+	    if (!one) term_block(T, S->n, i0, nb, F, N);
+	    for (int u = 0; u < T->ns; u++) {
+		const double *x = one ? T->num[0] + i0 + (xtx_len) u * S->n : N + (size_t) u * BLOCK;
+		double *Mu = M + (xtx_len) T->L * u;
+		if (T->L == 1) Mu[0] += sum_wxx(w, x, nb);
+		else if (T->nn) for (int r = 0; r < nb; r++) Mu[F[r]] += (w ? w[r] : 1.0) * (x[r] * x[r]);
+		else for (int r = 0; r < nb; r++) Mu[F[r]] += w ? w[r] : 1.0;
+	    }
+	}
+    }
+}
+
+void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out)
+{
+    void *mark = xtx_mark();
+    xtx_len *at = (xtx_len *) xtx_alloc(at_least_one(S->nt), sizeof(xtx_len)), len = 0;
+    double work = 1.0;
+    int ns = 1;
+    for (int t = 0; t < S->nt; t++) {
+	at[t] = len;
+	len += (xtx_len) S->t[t].L * S->t[t].ns;
+	work += 2.0 * S->t[t].ns + S->t[t].nf + S->t[t].nn;
+	if (S->t[t].ns > ns) ns = S->t[t].ns;
+    }
+    int T = xtx_reduce_threads(nthreads, S->n, (double) S->n * work, (double) len);
+    double *buf = (double *) xtx_alloc(at_least_one(len), sizeof(double));
+    gdiag_job J = { S, w, xtx_chunk_acc(buf, T, len), (int **) xtx_alloc(T, sizeof(int *)), (double **) xtx_alloc(T, sizeof(double *)), at, len };
+    for (int t = 0; t < T; t++) {
+	J.F[t] = (int *) xtx_alloc(BLOCK, sizeof(int));
+	J.N[t] = (double *) xtx_alloc((size_t) BLOCK * ns, sizeof(double));
+    }
+    xtx_zero(buf, len);
+    xtx_reduce_batches(S->n, T, BLOCK, BLOCK, work, gdiag_rows, &J);
+    xtx_combine(J.acc, T, len);
+    xtx_zero(out, S->p);
+    for (int t = 0; t < S->nt; t++) {
+	sterm Q = S->t[t];
+	const double **cm = (const double **) xtx_alloc(at_least_one(Q.nf), sizeof(double *));
+	for (int f = 0; f < Q.nf; f++) {
+	    cm[f] = Q.cm[f];
+	    if (!cm[f]) continue;
+	    xtx_len m = (xtx_len) Q.nrc[f] * Q.fnc[f];
+	    double *sq = (double *) xtx_alloc(at_least_one(m), sizeof(double));
+	    for (xtx_len e = 0; e < m; e++) sq[e] = Q.cm[f][e] * Q.cm[f][e];
+	    cm[f] = sq;
+	}
+	Q.cm = cm;
+	xtx_core_xty_term(&Q, buf + at[t], 1, S->p, out);
+    }
+    xtx_release(mark);
+}

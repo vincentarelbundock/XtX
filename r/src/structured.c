@@ -583,3 +583,14 @@ SEXP xtx_contract_gsum(SEXP setup, SEXP vars, SEXP M_, SEXP plan_)
     UNPROTECT(2);
     return out;
 }
+
+SEXP xtx_struct_gram_diag(SEXP setup, SEXP vars, SEXP w_, SEXP nthreads_)
+{
+    sctx S;
+    PROTECT(build_sctx(&S, setup, vars));
+    if (w_ != R_NilValue && (!isReal(w_) || XLENGTH(w_) != S.n)) error("non-conformable arguments");
+    SEXP out = PROTECT(allocVector(REALSXP, S.p));
+    xtx_core_gram_diag(&S, w_ == R_NilValue ? NULL : REAL_RO(w_), asInteger(nthreads_), REAL(out));
+    UNPROTECT(2);
+    return out;
+}

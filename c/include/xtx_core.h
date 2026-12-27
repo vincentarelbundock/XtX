@@ -475,6 +475,9 @@ int xtx_core_quad(const sctx *S, const double *V, double cap, int nthreads, doub
    the answer is the same on a subset of rows. */
 int xtx_core_quad_sparse_rows(const sctx *S);
 
+/* diag(X'WX) (w NULL: 1), in out (p). */
+void xtx_core_gram_diag(const sctx *S, const double *w, int nthreads, double *out);
+
 /* o = the G x p sums of the design's columns within groups, from the
    Q x G cells of xtx_core_struct_gsum() (M, leading dimension ldm >= Q;
    the rows after those of the terms, the sums of Y, are ignored). */

@@ -86,5 +86,18 @@ for (form in list(~ x + f + g + h, ~ 0 + g + x:f + z, ~ x * f + z:h)) {
     }
 }
 
+## The squares of the columns by level: also integer and logical variables
+d$l <- d$x > 0
+for (form in c(forms, ~ l * f + i:g, ~ i:l:h + x)) {
+    X <- design_matrix(form, d, contrasts.arg = sums[intersect(names(sums), all.vars(form))])
+    M <- as.matrix(X)
+    for (th in c(1L, 3L)) {
+        design_threads(th)
+        for (v in list(NULL, w)) {
+            expect_identical(gram_diagonal(X, v), colSums(M * (if (is.null(v)) M else v * M)), info = deparse(form))
+        }
+    }
+}
+
 design_threads(old_threads)
 XtX:::xtx_min_chunk_rows(old)

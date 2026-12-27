@@ -76,6 +76,7 @@ SEXP xtx_struct_info(SEXP, SEXP);
 SEXP xtx_contrast_selection(SEXP);
 SEXP xtx_selection_mode(SEXP, SEXP, SEXP);
 SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_struct_gram_diag(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_xty(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_mult(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_quad(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);

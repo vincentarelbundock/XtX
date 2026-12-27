@@ -118,6 +118,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_contrast_selection", (DL_FUNC) &xtx_contrast_selection, 1},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 2},
     {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 5},
+    {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 4},
     {"xtx_struct_xty", (DL_FUNC) &xtx_struct_xty, 4},
     {"xtx_struct_mult", (DL_FUNC) &xtx_struct_mult, 5},
     {"xtx_struct_quad", (DL_FUNC) &xtx_struct_quad, 8},
