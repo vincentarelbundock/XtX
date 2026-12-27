@@ -23,6 +23,7 @@ struct xtx_tiles {
     double *quadratic;
     const xtx_rows *sparse;
     int *cols;
+    double **level;  /* per term with a factor: its coefficient at each level (0 at the reference) */
     xtx_tile_callback fn;
     const void *context;
 };
@@ -382,6 +383,24 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
             }
         } else {
             const double *x = t->nn ? t->num[0]+first : NULL;
+            if (!grad && a->level) {
+                const double *v = a->level[j];
+                const int *code = t->code[0]+first;
+                unsigned lo = (unsigned) (1 - t->adj[0]), top = (unsigned) t->nrc[0], bad = 0;
+                double odd = 0;
+                if (x) for (int r = 0; r < m; r++) {
+                    unsigned l = (unsigned) code[r] - lo, out = l >= top;
+                    bad |= out;
+                    odd += x[r]*0.0;
+                    e[r] += x[r]*v[out ? 0 : l];
+                } else for (int r = 0; r < m; r++) {
+                    unsigned l = (unsigned) code[r] - lo, out = l >= top;
+                    bad |= out;
+                    e[r] += v[out ? 0 : l];
+                }
+                if (bad || odd != 0) return 0;
+                continue;
+            }
             for (int r = 0; r < m; r++) {
                 int k = group_index(t,first+r);
                 if (k < 0 || (x && !isfinite(x[r]))) return 0;
@@ -510,6 +529,18 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
     if (!fn && beta && !a.group && a.design) a.indexed = 1;
+    if (beta && a.indexed) {
+        const sctx *s = a.design;
+        a.level = (double **) xtx_alloc(s->nt, sizeof(double *));
+        for (int j = 0; j < s->nt; j++) {
+            const sterm *t = s->t+j;
+            a.level[j] = NULL;
+            if (!t->nf || !t->count) continue;
+            a.level[j] = (double *) xtx_alloc(t->nrc[0], sizeof(double));
+            for (int l = 0; l < t->nrc[0]; l++)
+                a.level[j][l] = t->cmap[0][l] < 0 ? 0 : beta[t->off + t->cmap[0][l]];
+        }
+    }
     xtx_len p = a.p;
     xtx_len size = a.indexed ? (1+order)*(xtx_len)a.rows : a.scratch;
     int row_scratch = a.sparse || (a.indexed && H);

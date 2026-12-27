@@ -75,5 +75,16 @@ for (form in forms) {
 j <- 1:3 # fewer rows than a tile
 expect_identical(crossprod(X[j, ], Y[j, ]), crossprod(M[j, ], Y[j, ]))
 
+## X b reads the coefficient of a level from a table, zero at the reference
+for (form in list(~ x + f + g + h, ~ 0 + g + x:f + z, ~ x * f + z:h)) {
+    X <- design_matrix(form, d)
+    M <- as.matrix(X)
+    b <- as.double(sample(-9:9, ncol(M), TRUE))
+    for (th in c(1L, 3L)) {
+        design_threads(th)
+        expect_identical(as.vector(X %*% b), as.vector(M %*% b), info = deparse(form))
+    }
+}
+
 design_threads(old_threads)
 XtX:::xtx_min_chunk_rows(old)
