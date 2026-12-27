@@ -882,7 +882,6 @@ void xtx_core_remote_na_gsum(int G, int p, const int *nacol, int nna, const int 
 			     double na, double *out);
 
 /* Pieces of the kernels above that the assembly reuses. */
-void xtx_core_gram_contract(const sctx *S, const double *const *acc, double *G);
 void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double *M,
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
