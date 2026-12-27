@@ -43,12 +43,19 @@ Results are added element by element. Compute means by dividing totals
 after the reduction. An empty source is an error.
 }
 \details{
-In memory the callback runs once. On a remote design, DuckDB projects
-inputs together with the model variables and the filter in one query.
-The optional arrow package reads batches of at most the design's
-\code{chunk_size} rows. The callback should not issue queries on the same
-connection. Remote row order is unspecified. Use row-local formula
-transformations and a stable source for repeated passes.
+In memory the callback runs once. An Arrow Table, RecordBatch or Dataset
+supplied to \code{\link[=design_matrix]{design_matrix()}} with a prototype is scanned afresh on every
+pass. Arrow projects the required columns and yields at most \code{chunk_size}
+rows per batch. Use column names in \code{...}. Reader and Arrow streams
+retain missing values for the callback.
+
+For DuckDB and Parquet, DuckDB projects and filters all required columns
+together in one query per pass. With DuckDB 1.5.6 or newer and nanoarrow
+installed, XtX consumes its Arrow stream in batches of at most
+\code{chunk_size} rows. Otherwise the arrow package is required and DuckDB
+can buffer results before delivering batches. Avoid queries
+on the same connection inside the callback. Remote row order is
+unspecified. Use row-local transformations and a stable source.
 
 \code{\link[=design_matrix]{design_matrix()}} with a reader describes a replayable source of data frames. The
 prototype fixes the terms, factor levels and contrasts across batches.

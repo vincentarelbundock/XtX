@@ -15,8 +15,12 @@
 #'   batches. With a one-sided formula, [design_reduce()] calls the reader
 #'   with each index from 1 to `n_chunks` on every pass. Return the same
 #'   data frames on each pass. The resulting stream has unknown row count.
-#' @param prototype Data frame defining the reader's schema and factor levels.
-#' @param data A reader function (see `n_chunks`) or a data frame as in
+#' @param prototype Data frame defining the schema, contrasts and factor levels
+#'   for a reader or an Arrow stream. Supply representative training rows
+#'   if the formula learns transformations from the prototype.
+#' @param data An Arrow Table, RecordBatch or Dataset with `prototype` for
+#'   [design_reduce()] (optionally set `chunk_size` in `...`), a replayable
+#'   reader function (see `n_chunks`), or a data frame as in
 #'   [stats::model.matrix()]. For a design or plan, the
 #'   new data to apply it to: `design_matrix(D, data)`. For a fitted model
 #'   it is passed to [stats::model.matrix()] unchanged: new rows to encode
@@ -55,7 +59,8 @@
 #'   `engine` and `chunk_size` (see [design_matrix()]); any other argument
 #'   is then an error, unless `object` is a fitted model.
 #'
-#' @return With `output = "design"`, a design matrix object; with `"plan"`, a
+#' @return With a reader or Arrow input, a replayable stream for [design_reduce()].
+#'   With `output = "design"` for other inputs, a design matrix object; with `"plan"`, a
 #'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
 #'   design gives its terms, with the `predvars` attribute that fixes the
 #'   parameters of transformations such as [stats::poly()] to the training
@@ -129,7 +134,11 @@
 #' through `...`, `engine`
 #' (`"auto"`, or `"sql"` to refuse variables that must be evaluated in R)
 #' and `chunk_size` (rows per batch when variables are evaluated in R,
-#' default `getOption("xtx.chunk_size", 250000)`).
+#' default `getOption("xtx.chunk_size", 250000)`). The private DuckDB
+#' connection for local Parquet files uses XtX's resolved thread count
+#' and disables file caching and Parquet prefetching when supported to
+#' limit memory during planning. Supplied connections keep their settings.
+#' See [design_reduce()] for direct Arrow reads.
 #'
 #' `con` must be a [DBI][DBI::dbConnect()] connection to DuckDB (packages
 #' DBI and duckdb), and `table` the name of a table or view (a character
@@ -255,11 +264,14 @@ design_matrix <- function(
     prototype = NULL
 ) {
     output <- match.arg(output)
-    if (!is.null(n_chunks) || !is.null(prototype) || (!missing(data) && is.function(data))) {
+    if (!is.null(n_chunks) || !is.null(prototype) ||
+        (!missing(data) && (is.function(data) || inherits(data, c("Dataset", "ArrowTabular"))))) {
+        dots <- list(...)
         if (missing(data) || !is.null(newdata) || !is.null(table) || !is.null(xlev) ||
-            !missing(na.action) || output != "design" || fallback || ...length())
+            !missing(na.action) || output != "design" || fallback ||
+            (length(dots) && !identical(names(dots), "chunk_size")))
             stop("Use a formula, reader, n_chunks, prototype and optional contrasts.arg.")
-        return(xtx_stream(object, data, n_chunks, prototype, contrasts.arg))
+        return(xtx_stream(object, data, n_chunks, prototype, contrasts.arg, dots$chunk_size))
     }
     checkmate::assert_flag(fallback)
     ## `table` goes with remote data only (xtx_source() checks it there)

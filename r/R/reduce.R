@@ -7,12 +7,19 @@
 #' Results are added element by element. Compute means by dividing totals
 #' after the reduction. An empty source is an error.
 #'
-#' In memory the callback runs once. On a remote design, DuckDB projects
-#' inputs together with the model variables and the filter in one query.
-#' The optional arrow package reads batches of at most the design's
-#' `chunk_size` rows. The callback should not issue queries on the same
-#' connection. Remote row order is unspecified. Use row-local formula
-#' transformations and a stable source for repeated passes.
+#' In memory the callback runs once. An Arrow Table, RecordBatch or Dataset
+#' supplied to [design_matrix()] with a prototype is scanned afresh on every
+#' pass. Arrow projects the required columns and yields at most `chunk_size`
+#' rows per batch. Use column names in `...`. Reader and Arrow streams
+#' retain missing values for the callback.
+#'
+#' For DuckDB and Parquet, DuckDB projects and filters all required columns
+#' together in one query per pass. With DuckDB 1.5.6 or newer and nanoarrow
+#' installed, XtX consumes its Arrow stream in batches of at most
+#' `chunk_size` rows. Otherwise the arrow package is required and DuckDB
+#' can buffer results before delivering batches. Avoid queries
+#' on the same connection inside the callback. Remote row order is
+#' unspecified. Use row-local transformations and a stable source.
 #'
 #' [design_matrix()] with a reader describes a replayable source of data frames. The
 #' prototype fixes the terms, factor levels and contrasts across batches.
@@ -81,7 +88,9 @@ xtx_reduce <- function(x, FUN, args) {
             total <<- xtx_reduce_add(part, total)
         }
     }
-    if (inherits(x, "xtx_stream")) {
+    if (inherits(x, "xtx_stream") && !is.null(x$dataset)) {
+        xtx_scan_arrow(x, args, consume)
+    } else if (inherits(x, "xtx_stream")) {
         for (k in seq_len(x$n_chunks)) {
             batch <- x$read(k)
             checkmate::assert_data_frame(batch)
@@ -120,14 +129,27 @@ xtx_reduce_add <- function(a, b = NULL) {
     a + b
 }
 
-xtx_stream <- function(formula, read, n_chunks, prototype, contrasts.arg = NULL) {
-    checkmate::assert_function(read)
-    checkmate::assert_int(n_chunks, lower = 1)
+xtx_stream <- function(formula, read, n_chunks, prototype, contrasts.arg = NULL, chunk_size = NULL) {
+    if (inherits(read, c("Dataset", "ArrowTabular"))) {
+        if (!is.null(n_chunks)) stop("An Arrow source determines the number of batches.")
+        if (!requireNamespace("arrow", quietly = TRUE) || !arrow::arrow_with_dataset())
+            stop("Arrow streams require the arrow package with dataset support.")
+    } else {
+        checkmate::assert_function(read)
+        checkmate::assert_int(n_chunks, lower = 1)
+    }
     checkmate::assert_data_frame(prototype)
     if (!inherits(formula, "formula") || length(formula) != 2L)
         stop("Supply a one-sided formula.")
     plan <- design_matrix(formula, prototype, contrasts.arg = contrasts.arg, output = "plan")
     D <- design_matrix(plan, prototype)
+    if (!is.function(read)) {
+        size <- chunk_size %||% getOption("xtx.chunk_size", 250000L)
+        checkmate::assert_int(size, lower = 1, upper = .Machine$integer.max)
+        return(structure(list(plan = plan, dataset = read, columns = colnames(D),
+                              chunk_size = as.integer(size)), class = "xtx_stream"))
+    }
+    if (!is.null(chunk_size)) stop("A reader determines its own batch size.")
     structure(list(plan = plan, read = read, n_chunks = n_chunks,
                    columns = colnames(D)), class = "xtx_stream")
 }
@@ -138,9 +160,14 @@ dim.xtx_stream <- function(x) c(NA_integer_, length(x$columns))
 #' @export
 dimnames.xtx_stream <- function(x) list(NULL, x$columns)
 
+xtx_has_nanoarrow <- function() {
+    utils::packageVersion("duckdb") >= "1.5.6" && requireNamespace("nanoarrow", quietly = TRUE)
+}
+
 xtx_reduce_remote <- function(x, args, consume) {
-    if (!requireNamespace("arrow", quietly = TRUE))
-        stop("Reducing remote designs requires the arrow package.")
+    nano <- xtx_has_nanoarrow()
+    if (!nano && !requireNamespace("arrow", quietly = TRUE))
+        stop("Remote reduction requires nanoarrow with DuckDB >= 1.5.6 or the arrow package.")
     if (!is.null(x$evaluated))
         stop("Use a design_matrix() reader for variables evaluated in R before remote fitting.")
     ## Fetch every input in the same SELECT. Separate queries cannot
@@ -162,11 +189,21 @@ xtx_reduce_remote <- function(x, args, consume) {
     select <- paste(sprintf("(%s) AS v%d", expr, seq_along(expr)), collapse = ", ")
     sql <- sprintf("SELECT %s FROM (%s) AS s WHERE %s", select, x$src$select, x$filter)
     xtx_log_sql(sql)
-    result <- DBI::dbSendQuery(xtx_con(x), sql, arrow = TRUE)
-    on.exit(DBI::dbClearResult(result))
-    reader <- duckdb::duckdb_fetch_record_batch(result, chunk_size = x$chunk_size)
+    if (nano) {
+        result <- DBI::dbSendQueryArrow(xtx_con(x), sql)
+        on.exit(DBI::dbClearResult(result))
+        stream <- DBI::dbFetchArrow(result, chunk_size = x$chunk_size)
+        on.exit(stream$release(), add = TRUE, after = FALSE)
+        schema <- stream$get_schema()
+        read <- function() stream$get_next(schema)
+    } else {
+        result <- DBI::dbSendQuery(xtx_con(x), sql, arrow = TRUE)
+        on.exit(DBI::dbClearResult(result))
+        reader <- duckdb::duckdb_fetch_record_batch(result, chunk_size = x$chunk_size)
+        read <- function() reader$read_next_batch()
+    }
     repeat {
-        batch <- reader$read_next_batch()
+        batch <- read()
         if (is.null(batch)) break
         d <- as.data.frame(batch)
         if (!nrow(d)) next

@@ -142,6 +142,9 @@ xtx_source <- function(source, table = NULL) {
         paths <- paste(DBI::dbQuoteString(con, source), collapse = ", ")
         select <- sprintf("SELECT * FROM read_parquet([%s])", paths)
         label <- sprintf("parquet %s", paste(source, collapse = ", "))
+        if (all(file.exists(source)) && !any(dir.exists(source))) {
+            holder$parquet <- TRUE
+        }
     } else {
         if (!inherits(source, "duckdb_connection")) {
             stop("Remote designs support DuckDB connections only.", call. = FALSE)
@@ -167,6 +170,16 @@ xtx_source <- function(source, table = NULL) {
         if (ok) base_table <- qt
     }
     proto <- DBI::dbGetQuery(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
+    if (!is.null(holder$parquet)) {
+        ## Only our private connection. Planning can otherwise cache most
+        ## of a local file during the complete-case count before a reduction.
+        DBI::dbExecute(con, sprintf("SET threads = %d", design_threads()))
+        settings <- DBI::dbGetQuery(con, "SELECT name FROM duckdb_settings()")$name
+        if ("disable_parquet_prefetching" %in% settings)
+            DBI::dbExecute(con, "SET disable_parquet_prefetching = true")
+        if ("enable_external_file_cache" %in% settings)
+            DBI::dbExecute(con, "SET enable_external_file_cache = false")
+    }
     types <- vapply(proto, xtx_col_type, "")
     structure(
         list(holder = holder, select = select, base_table = base_table, label = label, proto = proto, types = types),

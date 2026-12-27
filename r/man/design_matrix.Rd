@@ -26,7 +26,9 @@ design backed by that dense matrix: every operation of a design works on
 it, through the dense computation, so that code can hold a design in
 every case, structured when a formula allows it and dense otherwise.}
 
-\item{data}{A reader function (see \code{n_chunks}) or a data frame as in
+\item{data}{An Arrow Table, RecordBatch or Dataset with \code{prototype} for
+\code{\link[=design_reduce]{design_reduce()}} (optionally set \code{chunk_size} in \code{...}), a replayable
+reader function (see \code{n_chunks}), or a data frame as in
 \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
 new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
 it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
@@ -77,10 +79,13 @@ batches. With a one-sided formula, \code{\link[=design_reduce]{design_reduce()}}
 with each index from 1 to \code{n_chunks} on every pass. Return the same
 data frames on each pass. The resulting stream has unknown row count.}
 
-\item{prototype}{Data frame defining the reader's schema and factor levels.}
+\item{prototype}{Data frame defining the schema, contrasts and factor levels
+for a reader or an Arrow stream. Supply representative training rows
+if the formula learns transformations from the prototype.}
 }
 \value{
-With \code{output = "design"}, a design matrix object; with \code{"plan"}, a
+With a reader or Arrow input, a replayable stream for \code{\link[=design_reduce]{design_reduce()}}.
+With \code{output = "design"} for other inputs, a design matrix object; with \code{"plan"}, a
 reusable specification; with \code{"matrix"}, a base R matrix. \code{terms()} of a
 design gives its terms, with the \code{predvars} attribute that fixes the
 parameters of transformations such as \code{\link[stats:poly]{stats::poly()}} to the training
@@ -164,7 +169,11 @@ connection: the name of a table or view; not with Parquet paths) and,
 through \code{...}, \code{engine}
 (\code{"auto"}, or \code{"sql"} to refuse variables that must be evaluated in R)
 and \code{chunk_size} (rows per batch when variables are evaluated in R,
-default \code{getOption("xtx.chunk_size", 250000)}).
+default \code{getOption("xtx.chunk_size", 250000)}). The private DuckDB
+connection for local Parquet files uses XtX's resolved thread count
+and disables file caching and Parquet prefetching when supported to
+limit memory during planning. Supplied connections keep their settings.
+See \code{\link[=design_reduce]{design_reduce()}} for direct Arrow reads.
 
 \code{con} must be a \link[DBI:dbConnect]{DBI} connection to DuckDB (packages
 DBI and duckdb), and \code{table} the name of a table or view (a character
