@@ -71,11 +71,25 @@ xtx_score_groups <- function(by, n) {
     if (is.null(by)) return(list(n = 0L))
     if (!is.atomic(by) || !is.null(dim(by)) || length(by) != n || anyNA(by))
         stop("Supply one nonmissing group per row.")
+    # One pass for the codes of the sorted groups, then their order of
+    # appearance, which the first rows usually give.
+    if (is.factor(by) || (is.null(attributes(by)) && (is.numeric(by) || is.character(by)))) {
+        g <- xtx_fe_code(by)
+        first <- unique(g$codes[seq_len(min(n, 32 * g$G))])
+        if (length(first) < g$G) first <- unique(g$codes)
+        rank <- integer(g$G)
+        rank[first] <- seq_len(g$G)
+        return(list(code = .Call(C_xtx_fe_recode, g$codes, rank), n = g$G, labels = as.character(g$levels[first])))
+    }
     labels <- unique(by)
     list(code = match(by, labels), n = length(labels), labels = as.character(labels))
 }
 
 xtx_score_sum <- function(x, g, groups) {
     if (is.matrix(x)) return(rowsum(x * g, groups$code))
+    # The kernel of design_statistic() on the codes, without its checks and
+    # names: on few rows they took longer than the pass over the rows.
+    if (inherits(x, "xtx_matrix") && is.null(xtx_fold_of(x)) && xtx_colsums_struct_ok(x, groups$n))
+        return(xtx_gsums_memory(x, g, list(list(G = groups$n, codes = groups$code)))$gs[[1L]]$S)
     design_statistic(x, by = groups$code, weights = g)
 }

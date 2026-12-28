@@ -83,12 +83,25 @@ static SEXP product_buffers(SEXP request, int n, int p, int projected, xtx_tile_
     return ans;
 }
 
+/* fun() of the package's namespace, or fun(x). */
+static int namespace_int(const char *fun, SEXP x)
+{
+    SEXP name = PROTECT(mkString("XtX"));
+    SEXP ns = PROTECT(R_FindNamespace(name));
+    SEXP call = PROTECT(x ? lang2(install(fun),x) : lang1(install(fun)));
+    int ans = asInteger(eval(call, ns));
+    UNPROTECT(3);
+    return ans;
+}
+
+static double r_quad(const void *, R_xlen_t, int, const double *, const double *, double *, double *);
+
 static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                       int threads, xtx_tile_fn fn, const void *context,
-                      int diagonal, int curvature, SEXP by, int groups,
+                      int diagonal, int slope, int curvature, SEXP by, int groups,
                       SEXP rhs, SEXP weights, SEXP V, int keep_q, SEXP request)
 {
-    int objective = !isNull(beta);
+    int objective = !isNull(beta), structured = 0;
     struct { int n, p; const double *matrix; } a = {0};
     const sctx *design = NULL;
     sctx s;
@@ -105,10 +118,13 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     } else if (isNewList(x) && inherits(x,"xtx_matrix") && isNull(field(x,"design"))) {
         SEXP setup = field(x,"setup"), vars = field(x,"vars");
         if (isNull(setup) || !length(vars)) return R_NilValue;
+        /* An R function keeps the layouts below, whose blocks of rows are
+           larger, hence fewer calls. */
+        structured = fn && fn != r_quad && namespace_int("xtx_struct_ok",x) == 1;
         /* Skip general interactions before constructing the term context.
            They may exceed the component limit of the structured kernels. */
         SEXP factors = VECTOR_ELT(setup,XTX_SETUP_FACTORS);
-        if (isMatrix(factors)) {
+        if (!structured && isMatrix(factors)) {
             const int *codes = INTEGER_RO(factors);
             int nv = nrows(factors);
             for (int j = 0; j < ncols(factors); j++) {
@@ -125,8 +141,12 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (order < 0 || order > 2 || (objective && (!isReal(beta) || XLENGTH(beta)!=a.p)) ||
         (!isNull(offset) && (!isReal(offset) || XLENGTH(offset)!=a.n)))
         error("Invalid tile arguments");
-    xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order);
-    if (!tiles) { UNPROTECT(np); return R_NilValue; }
+    xtx_tiles *tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured);
+    if (!tiles || (xtx_tiles_general(tiles) &&
+                   (diagonal || !isNull(by) || !isNull(rhs) || !isNull(V) || !isNull(request)))) {
+        UNPROTECT(np);
+        return R_NilValue;
+    }
 
     if ((keep_q || !isNull(V)) &&
         (!isReal(V) || !isMatrix(V) || nrows(V)!=a.p || ncols(V)!=a.p))
@@ -155,15 +175,16 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     int compact = !objective && !order && diagonal && !z.by && z.nrhs <= 1 && xtx_tiles_grouped(tiles);
     if (compact) {
         order = 1;
-        tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order);
+        tiles = xtx_tiles_new(design,a.matrix,a.n,a.p,order,structured);
     }
     R_xlen_t ng = order ? a.p : 0, nh = order == 2 ? (R_xlen_t)a.p*a.p : 0;
-    const char *labels[12] = {"value"};
+    const char *labels[13] = {"value"};
     int next = 1;
     if (ng) labels[next++] = "gradient";
     if (nh) labels[next++] = "info";
     if (predictors) labels[next++] = "eta";
     if (diagonal) labels[next++] = "diagonal";
+    if (slope) labels[next++] = "slope";
     if (curvature) labels[next++] = "curvature";
     if (z.by) labels[next++] = "scores";
     if (z.rhs) labels[next++] = "transpose";
@@ -178,6 +199,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     double *eta = NULL;
     if (predictors) eta = REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n)));
     if (diagonal) z.diagonal = REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.p)));
+    if (slope) z.slope = REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n)));
     if (curvature) z.curvature = REAL(SET_VECTOR_ELT(out,next++,allocVector(REALSXP,a.n)));
     if (z.by) z.scores = REAL(SET_VECTOR_ELT(out,next++,allocMatrix(REALSXP,groups,a.p)));
     if (z.rhs) z.transpose = REAL(SET_VECTOR_ELT(out,next++,allocMatrix(REALSXP,a.p,z.nrhs)));
@@ -194,7 +216,7 @@ static SEXP tile_call(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
     if (isEnvironment(cache.env)) xtx_tiles_workspace(tiles,panel_buffer,&cache);
     double value = xtx_tiles_collect(tiles,objective ? REAL_RO(beta) : NULL,
         isNull(offset) ? NULL : REAL_RO(offset),threads,fn,context,eta,g,H,
-        diagonal || curvature || z.by || z.products || !objective ? &z : NULL);
+        diagonal || slope || curvature || z.by || z.products || !objective ? &z : NULL);
     SET_VECTOR_ELT(out,0,ScalarReal(value));
     UNPROTECT(np);
     return out;
@@ -205,22 +227,16 @@ SEXP xtx_eval_v4(SEXP x, SEXP beta, SEXP offset, int order, int predictors,
                  int diagonal, int curvature, SEXP by, int groups, SEXP V, int keep_q)
 {
     if (!fn) error("Missing tile callback");
-    if (!threads) {
-        SEXP name = PROTECT(mkString("XtX"));
-        SEXP ns = PROTECT(R_FindNamespace(name));
-        SEXP call = PROTECT(lang1(install("design_threads")));
-        threads = asInteger(eval(call, ns));
-        UNPROTECT(3);
-    }
+    if (!threads) threads = namespace_int("design_threads",NULL);
     return tile_call(x,beta,offset,order,predictors,threads,fn,context,
-                     diagonal,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,R_NilValue);
+                     diagonal,0,curvature,by,groups,R_NilValue,R_NilValue,V,keep_q,R_NilValue);
 }
 
 SEXP xtx_products(SEXP x, SEXP rhs, SEXP weights, SEXP info, SEXP diagonal,
                   SEXP by, SEXP groups)
 {
     return tile_call(x,R_NilValue,R_NilValue,asLogical(info) ? 2 : 0,0,1,NULL,NULL,
-                     asLogical(diagonal),0,by,asInteger(groups),rhs,weights,R_NilValue,0,R_NilValue);
+                     asLogical(diagonal),0,0,by,asInteger(groups),rhs,weights,R_NilValue,0,R_NilValue);
 }
 
 /* R callbacks always run serially. Validation and coercion are shared
@@ -294,7 +310,7 @@ SEXP xtx_row_eval(SEXP spec, SEXP eta)
 }
 
 SEXP xtx_eval_r(SEXP x, SEXP beta, SEXP offset, SEXP order, SEXP predictors, SEXP fun,
-                SEXP diagonal, SEXP curvature, SEXP by, SEXP groups, SEXP V, SEXP keep_q,
+                SEXP diagonal, SEXP slope, SEXP curvature, SEXP by, SEXP groups, SEXP V, SEXP keep_q,
                 SEXP request, SEXP threads)
 {
     xtx_loss loss;
@@ -312,6 +328,6 @@ SEXP xtx_eval_r(SEXP x, SEXP beta, SEXP offset, SEXP order, SEXP predictors, SEX
     }
     if (fn && isNull(beta)) error("Missing coefficients");
     return tile_call(x,beta,offset,asInteger(order),asLogical(predictors),workers,fn,context,
-                     asLogical(diagonal),asLogical(curvature),by,asInteger(groups),
+                     asLogical(diagonal),asLogical(slope),asLogical(curvature),by,asInteger(groups),
                      R_NilValue,R_NilValue,V,asLogical(keep_q),request);
 }

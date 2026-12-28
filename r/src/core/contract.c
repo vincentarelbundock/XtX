@@ -80,7 +80,7 @@ void xtx_core_xty(const sctx *S, const double *Y, int K, int nthreads, double *o
    each factor's mode is expanded to its levels (by a lookup when every
    level has at most one non-zero contrast entry), then the levels are
    moved first. */
-static double *mult_term(const sterm *T, const double *B, int K, int p)
+double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p)
 {
     int ns = T->ns, kc = T->kc;
     xtx_len len = (xtx_len) ns * kc * K;
@@ -136,7 +136,7 @@ void xtx_core_mult(const sctx *S, const double *B, int K, int nthreads, double *
         return;
     }
     const double **P = (const double **) xtx_alloc(at_least_one(S->nt), sizeof(double *));
-    for (int t = 0; t < S->nt; t++) P[t] = mult_term(&S->t[t], B, K, S->p);
+    for (int t = 0; t < S->nt; t++) P[t] = xtx_core_mult_term(&S->t[t], B, K, S->p);
     xtx_core_struct_mult(S, P, K, nthreads, o);
     xtx_release(mark);
 }
@@ -306,7 +306,7 @@ int xtx_core_predict(const sctx *S, const double *V, double cap, int nthreads, d
     const double **coef = NULL;
     if (beta) {
         coef = xtx_alloc(nta,sizeof(double *));
-        for (int t = 0; t < nt; t++) coef[t] = mult_term(&S->t[t],beta,1,p);
+        for (int t = 0; t < nt; t++) coef[t] = xtx_core_mult_term(&S->t[t],beta,1,p);
     }
     xtx_core_struct_predict(S, Sdd, atab, stab, np, pairs, ptab, nthreads, o, coef, xb);
     xtx_release(mark);

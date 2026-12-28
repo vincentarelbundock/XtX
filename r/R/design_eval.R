@@ -240,25 +240,46 @@ xtx_local_products <- function(plan, b, loss, native, y, w, V, offset, groups, n
         if (length(spec[[2L]]) != nrow(x)) stop("Expected one response per design row.")
     }
     invalid <- function() stop(errorCondition("Nonfinite row loss", class = "xtx_invalid_trial"))
-    request <- if (length(raw)) list(outputs = raw, y = y, w = w)
-    ans <- .Call(C_xtx_eval_r, if (native || is.null(loss)) plan else x, b, offset,
-                 if (full) 2L else as.integer(need_g), "eta" %in% need,
-                 if (native) spec else if (!is.null(loss)) tile,
-                 diagonal, curvature, groups$code, groups$n, V, keep_q, request, design_threads())
+    # A native loss of a structured design: one pass over blocks of rows for
+    # the value, the gradient, the Hessian and the derivatives by row, from
+    # which the kernels of design_statistic(), gram_diagonal() and crossprod()
+    # then make the other outputs (in the pass, they would keep it on one
+    # thread, and go row by row; so would x_i' V x_i with factors). Scores
+    # without a gradient or Hessian leave nothing to share: no pass, below.
+    # design_products() of Python has the same rule (_loss_products()).
+    split <- native && inherits(x, "xtx_matrix") && xtx_struct_ok(x)
+    split_q <- split && keep_q && any(x$setup$nlevs > 0L)
+    request <- if (length(raw) && !split) list(outputs = raw, y = y, w = w)
+    pass <- !split || full || "gradient" %in% need || !groups$n
+    ans <- if (pass)
+        .Call(C_xtx_eval_r, if (native || is.null(loss)) plan else x, b, offset,
+              if (full) 2L else as.integer(need_g), "eta" %in% need || (split && "xb" %in% need),
+              if (native) spec else if (!is.null(loss)) tile,
+              diagonal && !split, split && groups$n > 0L, curvature || (split && diagonal),
+              if (!split) groups$code, if (split) 0L else groups$n, if (!split_q) V, keep_q && !split_q,
+              request, design_threads())
     if (!is.null(ans)) {
         if (!is.finite(ans$value)) invalid()
+        if (split) {
+            if (length(raw)) ans <- c(ans, xtx_separate_products(x, NULL, y, w, NULL, NULL, raw))
+            if ("xb" %in% need) ans$xb <- if (is.null(offset)) ans$eta else as.vector(x %*% b)
+            if (groups$n) ans$scores <- xtx_score_sum(x, ans$slope, groups)
+            if (diagonal) ans$diagonal <- gram_diagonal(x, ans$curvature)
+            if (split_q) ans$quadratic <- quadratic_diagonal(x, V)
+        }
         ans$hessian <- ans$info
         ans$diag_hessian <- ans$diagonal
         ans$diag_xvxt <- ans$quadratic
         return(c(ans, ans$products))
     }
 
-    # General contrasts, combinations and column subsets use the existing
-    # algebra. Run a custom callback exactly once on the full predictor.
+    # What the pass does not have (combinations and column subsets, or a
+    # function on general contrasts) uses the existing algebra. Run a custom
+    # callback exactly once on the full predictor.
     ans <- xtx_separate_products(x, b, y, w, V, offset, need)
     if (is.null(loss)) return(ans)
     if (native) {
-        if (any(!is.finite(ans$eta))) invalid()
+        if (!xtx_all_finite(ans$eta)) invalid()
         z <- loss(ans$eta)
         if (!is.finite(z$value)) invalid()
     } else z <- tile(ans$eta, 1L, ans$diag_xvxt)
@@ -278,7 +299,8 @@ xtx_weighted_gram <- function(x, w) {
 xtx_separate_products <- function(x, b, y, w, V, offset, need) {
     ans <- list()
     if (!is.null(b)) {
-        ans$xb <- as.vector(x %*% b)
+        ans$xb <- x %*% b
+        dim(ans$xb) <- NULL
         ans$eta <- if (is.null(offset)) ans$xb else ans$xb + offset
     }
     if (!is.null(V)) ans$diag_xvxt <- quadratic_diagonal(x, V)
@@ -342,7 +364,7 @@ xtx_remote_products <- function(x, b, y, w, V, offset, need) {
 # lookups for structured designs, or active columns for general row designs.
 xtx_joint_prediction <- function(x, plan, b, V) {
     if (is.matrix(x) && !is.null(plan)) {
-        z <- .Call(C_xtx_eval_r, plan, b, NULL, 0L, TRUE, NULL, FALSE, FALSE,
+        z <- .Call(C_xtx_eval_r, plan, b, NULL, 0L, TRUE, NULL, FALSE, FALSE, FALSE,
                    NULL, 0L, V, TRUE, NULL, design_threads())
         return(list(xb = z$eta, diag_xvxt = z$quadratic))
     }

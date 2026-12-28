@@ -3998,36 +3998,42 @@ typedef struct {
     int order, threads, ok;
     const xtx_loss *loss;
     double *eta, *g, *H, value;
+    xtx_reductions rows;
 } tiles_job;
 
 static void do_tiles(void *v)
 {
     tiles_job *a = v;
-    xtx_tiles *t = xtx_tiles_new(a->S, NULL, a->S->n, a->S->p, a->order);
+    xtx_tiles *t = xtx_tiles_new(a->S, NULL, a->S->n, a->S->p, a->order, 1);
     if (!t) return;
-    a->value = xtx_tiles_run(t, a->b, a->offset, a->threads, xtx_tile_loss, a->loss, a->eta, a->g, a->H);
+    a->value = xtx_tiles_collect(t, a->b, a->offset, a->threads, xtx_tile_loss, a->loss, a->eta, a->g, a->H,
+				 a->rows.slope || a->rows.curvature ? &a->rows : NULL);
     a->ok = 1;
 }
 
-/* tiles(n, p, terms, b, offset, order, eta, loss, threads): a row loss at X b + offset in one pass over blocks
-   of rows, in a dictionary with its value and, up to `order`, its gradient and Hessian with respect to b (and
-   the predictor with eta), or None for a layout the tiles do not have. */
+/* tiles(n, p, terms, b, offset, order, rows, loss, threads): a row loss at X b + offset in one pass over blocks
+   of rows, in a dictionary with its value and, up to `order`, its gradient and Hessian with respect to b, or None
+   for a layout the tiles do not have.  `rows` adds vectors by row: 1 for the predictor (eta), 2 (order 1 or 2)
+   and 4 for the first and second derivatives with respect to it (d1, d2).  The design is within the bounds of
+   struct_ok(). */
 static PyObject *py_tiles(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
-    int p, eta, nthreads;
+    int p, rows, nthreads;
     PyObject *terms, *b, *offset, *loss_o, *value = NULL, *out = NULL;
     design D = {0};
     held h = {0};
     tiles_job job = {0};
     xtx_loss loss;
     (void) self;
-    if (!PyArg_ParseTuple(args, "niOOOipO!i", &n, &p, &terms, &b, &offset, &job.order, &eta, &PyTuple_Type, &loss_o,
+    if (!PyArg_ParseTuple(args, "niOOOiiO!i", &n, &p, &terms, &b, &offset, &job.order, &rows, &PyTuple_Type, &loss_o,
 			  &nthreads)) return NULL;
     if (row_design_build(&D, n, p, terms) < 0 || doubles(&h, b, p, NULL, "b", &job.b) < 0 ||
 	doubles(&h, offset, n, NULL, "offset", &job.offset) < 0 || loss_build(&h, loss_o, n, &loss) < 0) goto done;
     if (!job.b || job.order < 0 || job.order > 2) { PyErr_SetString(PyExc_ValueError, "invalid tile arguments"); goto done; }
-    if (!(out = PyDict_New()) || (eta && !(job.eta = output(out, "eta", n, -1))) ||
+    if (!(out = PyDict_New()) || (rows & 1 && !(job.eta = output(out, "eta", n, -1))) ||
+	(rows & 2 && !(job.rows.slope = output(out, "d1", n, -1))) ||
+	(rows & 4 && !(job.rows.curvature = output(out, "d2", n, -1))) ||
 	(job.order && !(job.g = output(out, "gradient", p, -1))) ||
 	(job.order == 2 && !(job.H = output(out, "hessian", p, p)))) goto done;
     job.S = &D.S;

@@ -1825,7 +1825,7 @@ design_finite <- function(x) {
         if (xtx_is_remote(x)) {
             return(design_finite(xtx_sub_of(x)))
         }
-        return(all(xtx_sub_finite_rows(x)))
+        return(xtx_design_bounded(xtx_sub_of(x)) || all(xtx_sub_finite_rows(x)))
     }
     if (inherits(x, "xtx_remote")) {
         stop(
@@ -1840,16 +1840,8 @@ design_finite <- function(x) {
     if (nrow(x) == 0L || ncol(x) == 0L) {
         return(TRUE)
     }
-    ## a plain design with no bound cached yet: the structured product is
-    ## cheaper than the scan of the variables (and caches nothing)
-    if (
-        !xtx_is_comb(x) &&
-            !identical(x$path, "dense") &&
-            xtx_struct_ok(x) &&
-            !(is.environment(x$cache) && exists("finite_bound", envir = x$cache, inherits = FALSE))
-    ) {
-        ## The structured column sums use an implicit column of ones.
-        return(is.finite(sum(xtx_struct_xty(x, NULL))))
+    if (xtx_design_bounded(x)) {
+        return(TRUE)
     }
     ## the bound over all terms, scales included; NULL if none can be given
     bound <- 0
@@ -1870,6 +1862,13 @@ design_finite <- function(x) {
         return(TRUE)
     }
     xtx_all_finite_exact(x)
+}
+
+## Are the variables and the row scales of a design within the bounds of the
+## structured kernels? Its entries are then finite. (The check of the
+## variables is cached.)
+xtx_design_bounded <- function(x) {
+    all(vapply(xtx_terms(x), function(t) xtx_struct_ok(t$design) && xtx_safe_scale(t$scale), NA))
 }
 
 ## The largest absolute value any entry of a plain design can take, from the

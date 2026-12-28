@@ -1153,7 +1153,10 @@ def design_finite(x: Design) -> bool:
     if x.structured:
         return True
     if x._structure is not None:
-        return bool(np.all(_rows.finite(x)))
+        ok = x._cache.get("finite")
+        if ok is None:
+            ok = x._cache["finite"] = bool(np.all(_rows.finite(x)))
+        return ok
     for _, _, X in _ops.dense_chunks(x):
         if not np.all(np.isfinite(X)):
             return False

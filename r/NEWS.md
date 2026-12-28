@@ -7,6 +7,11 @@
   `s1 * D1 - s0 * D0` includes the covariance of the two predictions.
   Predictions and these diagonals accept designs without rows or with
   entries that are not finite.
+* `design_products()` with a `row_kernel()` is faster for designs with
+  factors, including their interactions and other contrasts: it sums the
+  Hessian by cell of the factor levels, as `crossprod()` does, instead of
+  row by row. Scores, `diag_hessian` and `diag_xvxt` no longer keep the pass
+  over the rows on one thread for these designs.
 
 # XtX 0.0.1.7
 

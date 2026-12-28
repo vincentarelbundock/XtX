@@ -353,6 +353,8 @@ int xtx_core_response_restore(const double *a, xtx_len n, xtx_len parts, const i
                               xtx_len k, const int *col_exp, double *out);
 
 int xtx_core_safe_scale(const double *v, xtx_len len);
+/* The sum of x[r] y[r] over r < nb (x NULL: of y[r]). */
+double xtx_core_dot(const double *x, const double *y, int nb);
 /* Are all values finite? */
 int xtx_core_all_finite(const double *v, xtx_len n);
 /* A lower bound on the absolute value of every non-zero entry of X. */
@@ -367,6 +369,30 @@ double xtx_core_min_nonzero(const sctx *S);
    (n x K) may be NULL (K = 0). */
 void xtx_core_struct_gram(const sctx *S, const double *w, const double *Y, int K,
 			  int nthreads, double *G);
+/* G = X' diag(w) X (p x p) from blocks of rows that the caller visits, with
+   weights computed on the way: one block or more per call, w[0] the weight of
+   row `from`, a multiple of BLOCK. work() gives the multiply-adds per row and
+   the doubles of one accumulator, for xtx_reduce_threads(). begin() and end()
+   run on the calling thread, rows() on worker t < T, whose first call says so
+   (also with no rows). */
+typedef struct xtx_gram_sum xtx_gram_sum;
+xtx_gram_sum *xtx_gram_sum_new(const sctx *S);
+double xtx_gram_sum_work(const xtx_gram_sum *q, double *acc);
+void xtx_gram_sum_begin(xtx_gram_sum *q, int T);
+void xtx_gram_sum_rows(xtx_gram_sum *q, int t, xtx_len from, xtx_len to, const double *w, int first);
+void xtx_gram_sum_end(xtx_gram_sum *q, double *G);
+
+/* X b and X'g from blocks of rows that the caller visits, as above: m <= BLOCK
+   rows from `from`, a multiple of BLOCK. mult() writes X b to e, then xty() adds
+   the same rows of X'g. clear() comes first on each worker, on that worker. */
+typedef struct xtx_row_pass xtx_row_pass;
+xtx_row_pass *xtx_row_pass_new(const sctx *S, const double *b);
+double xtx_row_pass_work(const xtx_row_pass *q, double *acc);
+void xtx_row_pass_begin(xtx_row_pass *q, int T);
+void xtx_row_pass_clear(xtx_row_pass *q, int t);
+void xtx_row_pass_mult(xtx_row_pass *q, int t, xtx_len from, int m, double *e);
+void xtx_row_pass_xty(xtx_row_pass *q, int t, xtx_len from, int m, const double *g);
+void xtx_row_pass_end(xtx_row_pass *q, double *g);
 
 /* Moments of X'Y (Y n x K; NULL: a column of ones, K = 1): mom[t] holds
    L_t * ns_t * K doubles, [L, ns, K], the sums of N[u] Y[, k] by level. */
@@ -403,7 +429,12 @@ typedef struct xtx_tiles xtx_tiles;
 typedef double (*xtx_tile_callback)(const void *, xtx_len, int, const double *,
                                     const double *, double *, double *);
 void xtx_tiles_quadratic(xtx_tiles *, const double *V, double *out);
-xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order);
+/* structured: the design passes xtx_core_struct_ok(), so that its products can be
+   regrouped. NULL for a layout that the tiles do not have. */
+xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured);
+/* A structured design that only the pass over blocks of rows takes: the value, the
+   derivatives and the outputs by row of a loss (not V, nor the other reductions). */
+int xtx_tiles_general(const xtx_tiles *);
 /* Optional host-owned workspace. Called once on the calling thread,
    before dispatch. Supply contiguous doubles valid until return. */
 typedef double *(*xtx_tile_buffer)(void *, xtx_len);
@@ -425,12 +456,14 @@ typedef struct {
 
 /* Extra reductions share the packed panel. A NULL beta selects supplied
    columns (n x nrhs) and weights instead of a projection and callback.
-   Groups are one-based. Output buffers are owned by the caller. */
+   Groups are one-based. Output buffers are owned by the caller. The
+   derivatives of the loss by row, slope (order 1 or 2) and curvature, are
+   the only extra outputs that keep several threads. */
 typedef struct {
     const double *rhs, *weights;
     const int *by;
     int nrhs, groups;
-    double *transpose, *scores, *diagonal, *curvature, *cross;
+    double *transpose, *scores, *diagonal, *slope, *curvature, *cross;
     const xtx_tile_products *products;
 } xtx_reductions;
 /* A factor block with an optional matching slope. */
@@ -977,6 +1010,8 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p);
 int xtx_core_extra_factors(const sterm *A, const sterm *B, int *nx, int *pos, int *stride);
 void xtx_core_xty_term(const sterm *T, const double *M, int K, int p, double *out);
+/* The rows of B (p x K) of term T by level: its table for xtx_core_struct_mult(). */
+double *xtx_core_mult_term(const sterm *T, const double *B, int K, int p);
 /* Temporary dense blocks, in doubles. Allow one row even when it
    alone exceeds the target. A subset repair can need several buffers
    concurrently; a BLAS panel must fit in cache. */

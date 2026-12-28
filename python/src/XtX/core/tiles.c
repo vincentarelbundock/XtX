@@ -26,6 +26,11 @@ struct xtx_tiles {
     const xtx_rows *sparse;
     int *cols;
     double **level;  /* per term with a factor: its coefficient at each level (0 at the reference) */
+    int structured;       /* the products can be regrouped (xtx_core_struct_ok()) */
+    int general;          /* structured, with terms that none of the layouts above has */
+    xtx_row_pass *pass;   /* structured_tile(): X b and X'g of its blocks of rows */
+    xtx_gram_sum *gram;   /* and X'diag(h)X, for a Hessian */
+    int worker;
     xtx_tile_callback fn;
     const void *context;
 };
@@ -101,8 +106,9 @@ static void size_panel(plan *a)
 {
     xtx_len width = 1+a->order;
     if (a->V) width++;
-    if (!a->group && !a->indexed) width += (xtx_len)a->p * (a->V ? 2 : 1);
+    if (!a->group && !a->indexed && !a->pass) width += (xtx_len)a->p * (a->V ? 2 : 1);
     a->rows = xtx_block_rows(width,XTX_BLAS_PANEL);
+    if (a->pass) a->rows = BLOCK; /* that of its kernels */
     if (a->rows > a->n) a->rows = (int)a->n;
     a->scratch = width * a->rows;
 }
@@ -116,7 +122,7 @@ void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
     size_panel(a);
 }
 
-xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order)
+xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, int order, int structured)
 {
     if (n <= 0 || p <= 0 || order < 0 || order > 2 || (!S && !matrix)) return NULL;
     plan init = {0};
@@ -124,11 +130,21 @@ xtx_tiles *xtx_tiles_new(const sctx *S, const double *matrix, xtx_len n, int p, 
     init.p = p;
     init.order = order;
     init.matrix = matrix;
-    if (S && !layout(&init,S)) return NULL;
+    init.structured = S && structured;
+    if (S && !layout(&init,S)) {
+        if (!structured) return NULL;
+        init.design = S;
+        init.general = 1;
+    }
     size_panel(&init);
     plan *a = xtx_alloc(1,sizeof(plan));
     *a = init;
     return a;
+}
+
+int xtx_tiles_general(const xtx_tiles *a)
+{
+    return a->general;
 }
 
 void xtx_tiles_workspace(xtx_tiles *a, xtx_tile_buffer buffer, void *owner)
@@ -150,6 +166,7 @@ static int collect(const plan *a, xtx_len first, int m, const double *X,
                    const double *g, const double *h)
 {
     const xtx_reductions *z = a->extra;
+    if (z->slope) memcpy(z->slope+first,g,m*sizeof(double));
     if (z->curvature) memcpy(z->curvature+first,h,m*sizeof(double));
     /* indexed_info accumulates the scores as it gathers each row. */
     if (a->fused) return 1;
@@ -581,6 +598,25 @@ static double indexed_tile(const plan *a, xtx_len first, int m, double *e,
     return value;
 }
 
+/* A structured design and a loss, for the outputs that need no other pass
+   over the entries of a row: the kernels of X b, X'g and X'diag(h)X of the
+   separate products, on blocks of rows whose predictor, derivatives and
+   variables stay in cache from one to the next. As in crossprod(), a row
+   updates a cell of factor levels for each pair of terms or fewer, a column
+   at a time, and the matrix is assembled once; indexed_info() gathers the
+   row and updates the matrix at every pair of its entries. */
+static double structured_tile(const plan *a, xtx_len first, int m, double *e)
+{
+    double *g = a->order ? e+m : NULL;
+    double *h = a->gram ? g+m : extra_h(a) ? e+(1+a->order)*m : NULL;
+    xtx_row_pass_mult(a->pass,a->worker,first,m,e);
+    double value = evaluate(a,first,m,e,g,h,NULL);
+    if (!isfinite(value)) return value;
+    if (a->gram) xtx_gram_sum_rows(a->gram,a->worker,first,first+m,h,0);
+    if (g) xtx_row_pass_xty(a->pass,a->worker,first,m,g);
+    return value;
+}
+
 typedef struct {
     long double value;
     double *buf, *grad, *H, *mom;
@@ -594,15 +630,19 @@ static void run(void *ctx, int t, xtx_len first, xtx_len end, int initial, int l
     const plan *a = J->a;
     worker *w = J->w+t;
     plan local;
-    if (w->cols) {
+    if (w->cols || a->pass) {
         local = *a;
         local.cols = w->cols;
+        local.worker = t;
         a = &local;
     }
     if (initial) w->value = 0;
+    if (initial && a->pass) xtx_row_pass_clear(a->pass,t);
+    if (initial && a->gram) xtx_gram_sum_rows(a->gram,t,first,first,NULL,1);
     for (xtx_len i = first; i < end; i += a->rows) {
         int m = end-i < a->rows ? (int)(end-i) : a->rows;
-        w->value += a->indexed ? indexed_tile(a,i,m,w->buf,w->grad,w->H) :
+        w->value += a->pass ? structured_tile(a,i,m,w->buf) :
+                    a->indexed ? indexed_tile(a,i,m,w->buf,w->grad,w->H) :
                     a->group ? group_tile(a,i,m,w->buf,w->mom)
                         : numeric_tile(a,i,m,w->buf,w->grad,w->H);
     }
@@ -625,10 +665,12 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
                          int threads, xtx_tile_callback fn, const void *context,
                          double *eta, double *g, double *H, const xtx_reductions *z)
 {
+    int by_row = !z || !(z->transpose || z->scores || z->diagonal || z->cross || z->products);
     if (z) {
         /* Extra accumulators are shared. Do not replicate potentially
            large groups x columns matrices per worker. */
-        threads = 1;
+        if (!by_row) threads = 1;
+        if (z->slope && !tiles->order) xtx_error("the derivative needs an order");
         if (z->cross) {
             if (beta || !tiles->group || tiles->order != 1 || !z->diagonal ||
                 !z->weights || z->nrhs > 1 || z->scores) xtx_error("invalid block moments");
@@ -651,6 +693,16 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if ((order && ((!fn && beta) || !g)) || (order == 2 && !H) || (order != 2 && H) || (!order && g))
         xtx_error("inconsistent tile outputs");
     if (!fn && !z && !a.V && beta && !a.group && a.design) a.indexed = 1;
+    /* Without factors, the Hessian is the product of a dense matrix with
+       itself: numeric_tile() computes one half of it, with dsyrk(). */
+    if (a.structured && beta && fn && !a.V && by_row &&
+        (a.general || a.group || a.indexed || order < 2)) {
+        a.group = NULL;
+        a.indexed = 0;
+        a.pass = xtx_row_pass_new(a.design,beta);
+        if (H) a.gram = xtx_gram_sum_new(a.design);
+        size_panel(&a);
+    } else if (a.general) xtx_error("invalid outputs for these tiles");
     if (a.indexed && H) {
         if (!beta && !z->diagonal && !z->curvature) {
             a.direct_info = 1;
@@ -672,7 +724,7 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
         }
     }
     xtx_len p = a.p;
-    xtx_len size = a.indexed ? (1+order)*(xtx_len)a.rows : a.scratch;
+    xtx_len size = a.indexed || a.pass ? (1+order)*(xtx_len)a.rows : a.scratch;
     int row_scratch = a.sparse || (a.indexed && H);
     if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
@@ -682,10 +734,13 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
         if (products->w && size < a.scratch + (1+extra_h(&a))*a.rows)
             size = a.scratch + (1+extra_h(&a))*a.rows;
     }
-    xtx_len ng = order ? p : 0, nh = order == 2 ? p*p : 0;
+    xtx_len ng = order && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
-    double work = (double)a.n * ((a.group || a.indexed) ? 32 : p + ng + nh);
-    int T = xtx_reduce_threads(threads,a.n,work,(double)(a.group ? nm : ng+nh));
+    double work = a.group || a.indexed || a.pass ? 32 : p + ng + nh, acc = (double)(a.group ? nm : ng+nh), more = 0;
+    if (a.pass) work += xtx_row_pass_work(a.pass,&acc);
+    if (a.gram) work += xtx_gram_sum_work(a.gram,&more);
+    work *= a.n;
+    int T = xtx_reduce_threads(threads,a.n,work,acc+more);
     T = xtx_worker_count(T,xtx_block_count(a.n,a.rows));
     double **G = !a.group && ng ? xtx_chunk_acc(g,T,ng) : NULL;
     double **B = !a.group && nh ? xtx_chunk_acc(H,T,nh) : NULL;
@@ -703,11 +758,15 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
         if (B) xtx_zero(B[t],nh);
         if (M) xtx_zero(M[t],nm);
     }
+    if (a.pass) xtx_row_pass_begin(a.pass,T);
+    if (a.gram) xtx_gram_sum_begin(a.gram,T);
     job J = {&a,w};
     xtx_reduce_batches(a.n,T,a.rows,a.rows,work/a.n,run,&J);
     if (G) xtx_combine(G,T,ng);
     if (B) xtx_combine(B,T,nh);
     if (B) mirror_upper(H,p);
+    if (a.pass && g) xtx_row_pass_end(a.pass,g);
+    if (a.gram) xtx_gram_sum_end(a.gram,H);
     if (products) {
         mirror_upper(products->plain.gram,p);
         mirror_upper(products->weighted.gram,p);
@@ -738,7 +797,7 @@ double xtx_tile_weighted(const void *ctx, xtx_len first, int m, const double *et
 int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
                       int threads, double *prediction, double *product)
 {
-    xtx_tiles *a = xtx_tiles_new(S,NULL,S->n,S->p,product != NULL);
+    xtx_tiles *a = xtx_tiles_new(S,NULL,S->n,S->p,product != NULL,0);
     if (!a) return 0;
     double v = xtx_tiles_run(a,beta,NULL,threads,product ? xtx_tile_weighted : NULL,
                              w,prediction,product,NULL);
@@ -752,7 +811,7 @@ int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
 int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
                    const double *beta, const double *w, int nrhs, double *out)
 {
-    plan *a = xtx_tiles_new(S,matrix,n,p,1);
+    plan *a = xtx_tiles_new(S,matrix,n,p,1,0);
     if (!a || a->group || a->indexed) return 0;
     xtx_len width = (xtx_len)p + nrhs;
     int rows = xtx_block_rows(width,XTX_BLAS_PANEL);
@@ -773,43 +832,58 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
     return 1;
 }
 
-/* Zero-weight rows are skipped before evaluating the link (in particular
-   exp on a large offset). */
+/* LOSS_ROWS rows at a time, a loop for each step: next to a call of exp()
+   nothing stays in registers, and the sum in long double would go through
+   memory at every row. The link of a zero-weight row is not evaluated (in
+   particular exp on a large offset), and the row adds nothing. */
+#define LOSS_ROWS 256
 double xtx_rows_loss(const xtx_loss *loss, xtx_len first, xtx_len n,
                       const double *eta, double *g, double *h)
 {
-    const double *y = loss->y + first, *w = loss->w ? loss->w + first : NULL;
     int kind = loss->kind;
-    double delta = loss->delta;
+    double delta = loss->delta, t[LOSS_ROWS], v[LOSS_ROWS], d1[LOSS_ROWS], d2[LOSS_ROWS];
     long double value = 0.0;
-    for (xtx_len i = 0; i < n; i++) {
-        double weight = w ? w[i] : 1.0;
-        if (weight == 0.0) {
-            if (g) g[i] = 0.0;
-            if (h) h[i] = 0.0;
-            continue;
+    for (xtx_len start = 0; start < n; start += LOSS_ROWS) {
+        int m = n-start < LOSS_ROWS ? (int)(n-start) : LOSS_ROWS;
+        const double *y = loss->y+first+start, *w = loss->w ? loss->w+first+start : NULL;
+        const double *e = eta+start;
+        if (kind == XTX_POISSON)
+            for (int i = 0; i < m; i++) t[i] = w && w[i] == 0.0 ? 1.0 : exp(e[i]);
+        if (kind == XTX_LOGIT) {
+            for (int i = 0; i < m; i++) t[i] = w && w[i] == 0.0 ? 1.0 : exp(-fabs(e[i]));
+            for (int i = 0; i < m; i++) v[i] = log1p(t[i]);
         }
-        double e = eta[i], r = e - y[i];
-        if (kind == XTX_GAUSSIAN) {
-            value += weight * (0.5 * r * r);
-            if (g) g[i] = weight * r;
-            if (h) h[i] = weight;
-        } else if (kind == XTX_LOGIT) {
-            double t = exp(-fabs(e)), inv = 1.0 / (1.0 + t);
-            value += weight * ((e >= 0 ? (1.0 - y[i]) * e : -y[i] * e) + log1p(t));
-            if (g) g[i] = weight * (e >= 0 ? (1.0 - y[i]) - t * inv : t * inv - y[i]);
-            if (h) h[i] = weight * t * inv * inv;
-        } else if (kind == XTX_POISSON) {
-            double mu = exp(e);
-            value += weight * (mu - y[i] * e);
-            if (g) g[i] = weight * (mu - y[i]);
-            if (h) h[i] = weight * mu;
-        } else {
-            double a = fabs(r), b = fmin(a, delta);
-            value += weight * (b * (a - 0.5 * b));
-            if (g) g[i] = weight * copysign(b, r);
-            if (h) h[i] = a < delta ? weight : 0.0;
+        if (kind == XTX_GAUSSIAN) for (int i = 0; i < m; i++) {
+            double r = e[i]-y[i];
+            v[i] = 0.5*r*r;
+            d1[i] = r;
+            d2[i] = 1.0;
+        } else if (kind == XTX_LOGIT) for (int i = 0; i < m; i++) {
+            double inv = 1.0/(1.0+t[i]), p = t[i]*inv;
+            v[i] += e[i] >= 0 ? (1.0-y[i])*e[i] : -y[i]*e[i];
+            d1[i] = e[i] >= 0 ? (1.0-y[i])-p : p-y[i];
+            d2[i] = p*inv;
+        } else if (kind == XTX_POISSON) for (int i = 0; i < m; i++) {
+            v[i] = t[i]-y[i]*e[i];
+            d1[i] = t[i]-y[i];
+            d2[i] = t[i];
+        } else for (int i = 0; i < m; i++) {
+            double r = e[i]-y[i], a = fabs(r), b = a < delta ? a : delta;
+            v[i] = b*(a-0.5*b);
+            d1[i] = copysign(b,r);
+            d2[i] = a < delta ? 1.0 : 0.0;
         }
+        if (w) for (int i = 0; i < m; i++) {
+            int skip = w[i] == 0.0;
+            v[i] = skip ? 0.0 : w[i]*v[i];
+            d1[i] = skip ? 0.0 : w[i]*d1[i];
+            d2[i] = skip ? 0.0 : w[i]*d2[i];
+        }
+        /* (two rows per addition to the sum) */
+        for (int i = 0; i+1 < m; i += 2) value += (long double)v[i]+v[i+1];
+        if (m & 1) value += v[m-1];
+        if (g) memcpy(g+start,d1,m*sizeof(double));
+        if (h) memcpy(h+start,d2,m*sizeof(double));
     }
     return (double)value;
 }
@@ -819,6 +893,6 @@ double xtx_tile_loss(const void *context, xtx_len first, int n,
 {
     const xtx_loss *loss = context;
     if (first+n > loss->n) return NAN;
-    for (int i = 0; i < n; i++) if (!isfinite(eta[i])) return NAN;
+    if (!xtx_core_all_finite(eta,n)) return NAN;
     return xtx_rows_loss(loss,first,n,eta,g,h);
 }

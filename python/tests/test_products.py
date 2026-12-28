@@ -121,6 +121,87 @@ def test_loss_matches_dense(data, kind):
                     assert list(out["scores"].columns) == list(getattr(D, "columns", [f"x{j}" for j in range(X.shape[1])]))
 
 
+@pytest.mark.parametrize("kind", ["gaussian", "logit", "poisson", "huber"])
+@pytest.mark.parametrize("nthreads", [1, 4])
+def test_loss_matches_separate_products(kind, nthreads):
+    """The pass over blocks of rows and one call per product give the same numbers, whatever the layout: few
+    numeric columns, more of them, one factor, several, slopes, interactions, products of variables, scaled rows and
+    column subsets. (More rows than two blocks, a part of a block left over.)"""
+    rng = np.random.default_rng(11)
+    n = 5003
+    d = pd.DataFrame(rng.normal(size=(n, 24)) / 4, columns=[f"x{j}" for j in range(24)])
+    d["f"], d["g"], d["h"] = (pd.Categorical(rng.integers(0, k, n)) for k in (3, 12, 60))
+    many = "+".join(f"x{j}" for j in range(24))
+    y = rng.integers(0, 2, n).astype(float)
+    w, off, s = rng.uniform(size=n), rng.normal(size=n) / 4, rng.uniform(.5, 2, n)
+    w[rng.integers(0, n, 50)] = 0
+    by, V1 = rng.permutation(np.arange(n) % 40), rng.normal(size=n)
+    outputs = ["value", "gradient", "hessian", "scores", "curvature", "diag_hessian", "eta", "xtwx", "xty"]
+    designs = {f: XtX.design_matrix(f, d) for f in (
+        "~ x0", "~ x0 + x1 + x2", f"~ {many}", "~ f", "~ x0 + g", "~ x0 * g", "~ 0 + g", "~ x0 + f + g + h",
+        f"~ {many} + f + g", "~ (x0 + x1) * g", "~ x0 * (f + g)", "~ x0:f + x1:g", "~ x1 + f * g",
+        "~ x0 + C(f, contr.sum)", "~ C(f, contr.poly) * x0 + g", "~ x0 * x1 * f", "~ x0 * x1 + x2", f"~ {many} + f * g",
+        "~ x0 + f:g + x0:x1:g", "~ poly(x0, 3) + g")}
+    D = designs["~ x0 + f + g + h"]
+    designs |= {"scaled": D * s, "columns": D[:, [0, 2, 5, 20]], "difference": D * s - D,
+                "dense": XtX.design_matrix(np.asarray(D)), "dense, by row": XtX.design_matrix(np.asarray(D).copy("C")),
+                "dense, few columns": XtX.design_matrix(np.asarray(designs["~ x0 + x1 + x2"]))}
+    old, old_chunk = XtX.options()["threads"], XtX._core.min_chunk_rows(64)
+    try:
+        XtX.options(threads=nthreads)
+        for name, D in designs.items():
+            b = rng.normal(size=D.shape[1]) / 10
+            for weights, offset in ((None, None), (w, off)):
+                K = row_kernel(kind, y, weights=weights)
+                eta = D @ b if offset is None else D @ b + offset
+                z = K(eta)
+                sums = XtX.design_statistic(D, by=by, weights=z["gradient"]).loc[pd.unique(by)]
+                ref = {"value": z["value"], "gradient": D.T @ z["gradient"],
+                       "hessian": D.crossprod(weights=z["hessian"]), "scores": sums, "curvature": z["hessian"],
+                       "diag_hessian": np.diag(D.crossprod(weights=z["hessian"])), "eta": eta,
+                       "xtwx": D.crossprod(weights=V1), "xty": D.T @ y}
+                for keys in (outputs, outputs[:3], outputs[:2], ["value"], ["hessian"], ["hessian", "scores"],
+                             ["gradient", "curvature"], ["scores"]):
+                    out = design_products(D, b, K, offset=offset, by=by if "scores" in keys else None,
+                                          w=V1 if "xtwx" in keys else None, y=y if "xty" in keys else None,
+                                          outputs=keys)
+                    for k in keys:
+                        np.testing.assert_allclose(out[k], ref[k], rtol=1e-11, atol=1e-11 * np.abs(ref[k]).max().max()
+                                                   if k == "scores" else 1e-11 * np.abs(ref[k]).max(),
+                                                   err_msg=f"{name}: {k} in {keys}")
+                    if "scores" in keys:
+                        assert list(out["scores"].index) == list(pd.unique(by))
+    finally:
+        XtX._core.min_chunk_rows(old_chunk)
+        XtX.options(threads=old)
+
+
+def test_loss_outside_the_bounds_of_the_structured_kernels():
+    """Values too large to regroup products, and values that are not finite, take the other routes."""
+    rng = np.random.default_rng(12)
+    d = pd.DataFrame({"x": rng.normal(size=300), "z": rng.normal(size=300) * 1e60, "f": rng.choice(list("abc"), 300)})
+    y, b = rng.normal(size=300), np.array([.1, .2, .3e-60, .4, .5])
+    K = row_kernel("gaussian", y)
+    D = XtX.design_matrix("~ x + z + f", d)
+    X = np.asarray(D)
+    out = design_products(D, b, K, outputs=["value", "gradient", "hessian"])
+    np.testing.assert_allclose(out["gradient"], X.T @ (X @ b - y), rtol=1e-9)
+    np.testing.assert_allclose(out["hessian"], X.T @ X, rtol=1e-9)
+    for bad in (np.nan, np.inf):
+        d.loc[7, "x"] = bad
+        E = XtX.design_matrix("~ x + f", d, na_action="ignore")
+        for x in (E, E * 2.0, E[:, [0, 1]], XtX.design_matrix(np.asarray(E))):
+            with pytest.raises(ValueError, match="finite design"):
+                design_products(x, np.ones(x.shape[1]), K, outputs="value")
+            with pytest.raises(ValueError, match="finite design"):
+                design_products(x, np.zeros(x.shape[1]), K, outputs=["value", "gradient"])
+        # (the column left out is the one with the bad entry)
+        assert np.isfinite(design_products(E[:, [0, 2]], np.ones(2), K, outputs="value")["value"])
+    # a finite matrix whose loss overflows
+    with pytest.raises(FloatingPointError):
+        design_products(np.ones((300, 1)), [1e4], row_kernel("poisson", np.ones(300)), outputs="value")
+
+
 def test_loss_and_products_together(data):
     D = XtX.design_matrix("~ x + f", data)
     X, y = np.asarray(D), data["y"].to_numpy()

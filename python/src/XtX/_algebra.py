@@ -71,6 +71,8 @@ def _bounded(x: Any) -> bool:
     kernels' bounds) or a dense one with non-zero magnitudes in [1e-100, 1e100], with safe scales."""
     if isinstance(x, DesignCombination):
         return x._fold()
+    if isinstance(x, DesignColumns):
+        return _bounded(x._parent)
     if x._scale is not None and not _core.safe_scale(x._scale):
         return False
     if x._structure is not None:

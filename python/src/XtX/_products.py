@@ -10,9 +10,9 @@ import numpy as np
 import pandas as pd
 
 from . import _core, _ops, _rows
-from ._algebra import DesignColumns, DesignCombination, _Algebra, _bounded, _jspec, _terms
-from ._design import (Design, _as_float_matrix, _dense_gram, _is_symmetric, design_finite, design_matrix,
-                      design_statistic, quadratic_diagonal)
+from ._algebra import DesignColumns, DesignCombination, _Algebra, _bounded, _jspec, _shared_storage, _terms
+from ._design import (Design, _as_float_matrix, _dense_gram, _group_sums, _is_symmetric, design_finite,
+                      design_matrix, quadratic_diagonal)
 from ._diagonals import gram_diagonal
 from ._options import n_threads
 from ._pandas import to_pandas
@@ -38,6 +38,8 @@ def _vector(v: Any, n: int, what: str) -> np.ndarray:
 def _in_memory(x: Any) -> Any:
     """A design in memory, or a numeric matrix as a design."""
     return x if isinstance(x, (Design, _Algebra)) else design_matrix(x)
+
+_NOT_FINITE = "These `outputs` need a finite design with rows and columns."
 
 
 class RowKernel:
@@ -227,10 +229,16 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
         out = _remote_products(x, b, y, w, V, offset, need)
     else:
         x = _in_memory(x)
-        if not want <= _DIRECT and not (x.n and x.p and design_finite(x)):
-            raise ValueError("These `outputs` need a finite design with rows and columns.")
         if b is not None:
             b = _vector(b, x.p, "b")
+        # A matrix that the caller can change is read again at each call. For a value or a gradient, X b tells: it is
+        # not finite in a row that has such an entry, when no coefficient is zero (see the end of this function).
+        shown = isinstance(x, Design) and _shared_storage(x) and x._scale is None and x.n > 0 and (
+            isinstance(loss, RowKernel) and want <= {"value", "gradient", "eta"} and bool(np.all(b)))
+        # (within the bounds of the structured kernels, a design is finite)
+        bounded = shown or not want <= _DIRECT and x.n > 0 and x.p > 0 and _bounded(x)
+        if not (bounded or want <= _DIRECT or x.n and x.p and design_finite(x)):
+            raise ValueError(_NOT_FINITE)
         if V is not None:
             V = np.asarray(V, dtype=np.float64)
             if V.shape != (x.p, x.p) or not np.all(np.isfinite(V)):
@@ -242,7 +250,12 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
         out = _local_products(x, b, y, w, V, offset, need) if not objective else {}
         if objective:
             out.update(_local_products(x, None, y, w, None, None, need - {"xb", "eta", "diag_xvxt"}))
-            out.update(_loss_products(x, b, loss, V, offset, by, need, pass_q))
+            try:
+                out.update(_loss_products(x, b, loss, V, offset, by, need, pass_q, bounded))
+            except FloatingPointError:
+                if shown and not design_finite(x):
+                    raise ValueError(_NOT_FINITE) from None
+                raise
     for k in want - need:
         out[k] = np.diagonal(out[k[5:]]).copy()
     return {k: out[k] for k in names}
@@ -345,20 +358,24 @@ def _predict(x: Any, b: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarr
 
 
 def _loss_products(x: Any, b: np.ndarray, loss: Any, V: Any, offset: Any, by: Any, need: set,
-                   pass_q: bool) -> dict[str, Any]:
+                   pass_q: bool, bounded: bool) -> dict[str, Any]:
     order = 2 if need & {"hessian", "diag_hessian", "curvature"} else 1 if need & {"gradient", "scores"} else 0
     kernel = isinstance(loss, RowKernel)
     if kernel and loss.n != x.n:
         raise ValueError(f"The row kernel has {loss.n} rows and the design {x.n}.")
-    wanted = need & (set(_LOSS) | {"eta", "xb", "diag_xvxt"})
-    if kernel and wanted <= {"value", "gradient", "hessian", "eta"} and isinstance(x, Design) and _bounded(x) and (
-            x._scale is None):
-        out = _core.tiles(x.n, x.p, _terms(x), b, offset, 2 if "hessian" in need else min(order, 1), "eta" in need,
-                          loss._loss, n_threads())
-        if out is not None:
+    out: dict[str, Any] = {}
+    if kernel and bounded and isinstance(x, Design) and x._scale is None and not need & {"xb", "diag_xvxt"} and (
+            need & {"gradient", "hessian"} or "scores" not in need):
+        # One pass over blocks of rows for the value, the gradient, the Hessian and the derivatives by row, from which
+        # the kernels of design_statistic() and gram_diagonal() then make the scores and the diagonal. Scores without
+        # a gradient or Hessian leave nothing to share: no pass. R's design_products() has the same rule
+        # (xtx_local_products()).
+        out = _core.tiles(x.n, x.p, _terms(x), b, offset, 2 if "hessian" in need else min(order, 1),
+                          ("eta" in need) + 2 * ("scores" in need) + 4 * bool(need & {"diag_hessian", "curvature"}),
+                          loss._loss, n_threads()) or {}
+        if out:
             _finite_loss(out["value"])
-            return out
-    out = {}
+            return _reduce_rows(x, out, out.get("d1"), out.get("d2"), by, need - set(out))
     if "diag_xvxt" in need or pass_q:
         out["xb"], out["diag_xvxt"] = _predict(x, b, V)
     else:
@@ -383,6 +400,11 @@ def _loss_products(x: Any, b: np.ndarray, loss: Any, V: Any, offset: Any, by: An
             d1 = _field(z, "d1", (x.n,))
         if order == 2:
             d2 = _field(z, "d2", (x.n,))
+    return _reduce_rows(x, out, d1, d2, by, need)
+
+
+def _reduce_rows(x: Any, out: dict, d1: Any, d2: Any, by: Any, need: set) -> dict[str, Any]:
+    """The outputs that are sums over the rows of the derivatives of their losses."""
     if "gradient" in need:
         out["gradient"] = x.T @ d1
     if "hessian" in need:
@@ -421,9 +443,8 @@ def _scores(x: Any, d1: np.ndarray, by: Any) -> pd.DataFrame:
     codes, labels = pd.factorize(v)  # (in order of first appearance)
     if (codes < 0).any():
         raise ValueError("`by` has missing values.")
-    S = design_statistic(x, by=codes, weights=d1)
-    S.index = pd.Index(labels, name="by")
-    return S
+    S = _group_sums(x, codes.astype(np.int32) + 1, len(labels), d1)
+    return pd.DataFrame(S, columns=x.columns, index=pd.Index(labels, name="by"))
 
 
 # ----------------------------------------------------------------------
