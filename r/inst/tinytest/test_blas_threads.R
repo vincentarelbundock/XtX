@@ -1,11 +1,16 @@
-# An OpenBLAS with threads of its own runs on one of them while the threads
-# of XtX split the rows, and is given back its threads after.
+# An OpenBLAS with threads of its own, or Apple's Accelerate since macOS 15,
+# runs on one thread while the threads of XtX split the rows, and is given
+# back its threads after.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
 library(XtX)
 state <- function() .Call(XtX:::C_xtx_blas_state)
 if (grepl("openblas-pthread", extSoftVersion()[["BLAS"]], fixed = TRUE)) {
+    expect_false(is.null(state()))
+}
+if (grepl("vecLib", extSoftVersion()[["BLAS"]], fixed = TRUE) &&
+    numeric_version(Sys.info()[["release"]], strict = FALSE) >= "24") {  # (Darwin 24: macOS 15)
     expect_false(is.null(state()))
 }
 if (is.null(state())) {

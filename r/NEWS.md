@@ -13,7 +13,8 @@
 * Products of designs with numeric columns are much faster with OpenBLAS. It
   now runs on one thread while the threads of XtX split the rows. Before,
   every one of them could start the threads of OpenBLAS for each block of
-  rows, as with the `libopenblas0-pthread` of Debian and Ubuntu.
+  rows, as with the `libopenblas0-pthread` of Debian and Ubuntu. Apple's
+  Accelerate is also kept to one thread there, since macOS 15.
 * `quadratic_diagonal()` and predictions with their variances also keep
   OpenBLAS to one thread with `options(xtx.threads = 1)`. They are much
   faster, except for designs with hundreds of numeric columns, which can be

@@ -15,4 +15,4 @@ PKG_LIBS = @OPENMP_LIBS@ $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 # an in-place build after a change to a header rebuilds them all.  (With a
 # rule here, the default target must be named first: all.)
 all: $(SHLIB)
-$(OBJECTS): ../inst/include/xtx_tiles.h xtx.h structured.h core/xtx_core.h
+$(OBJECTS): ../inst/include/xtx_tiles.h xtx.h structured.h core/xtx_core.h core/xtx_accelerate.h

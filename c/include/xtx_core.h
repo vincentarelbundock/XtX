@@ -45,7 +45,9 @@ extern void (*const xtx_check_interrupt)(void);
 /* Optional host hook: keep the BLAS to one thread (one = 1), then give it
    back its threads (one = 0), for a BLAS which starts threads of its own
    even when it is called from a parallel region of OpenMP. Any number of
-   host threads may be between the two calls at the same time. */
+   host threads may be between the two calls at the same time. A setting
+   that belongs to each thread is changed by the host's BLAS functions
+   below, which the workers call (xtx_accelerate.h). */
 extern void (*const xtx_blas_threads)(int one);
 void *xtx_alloc(size_t n, size_t size);
 void *xtx_mark(void);

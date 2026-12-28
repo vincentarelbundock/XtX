@@ -60,9 +60,9 @@
 #'   or in a forked process (a worker of `parallel::mclapply()`), one. A
 #'   larger number is capped, and an invalid value is an error at the next
 #'   operation. This is not the number of threads of the BLAS. While
-#'   several threads of XtX split the rows, OpenBLAS is kept to one
-#'   thread, then given back its threads (not on Windows for a build
-#'   without OpenMP). With one thread of XtX, it still uses its own
+#'   several threads of XtX split the rows, OpenBLAS and Apple's
+#'   Accelerate (since macOS 15) are kept to one thread, then given back
+#'   their threads. With one thread of XtX, they still use their own
 #'   threads for the numeric columns in products such as `crossprod()` and
 #'   in `qr()`, which helps wide designs, but not in
 #'   [quadratic_diagonal()]. To run everything on one thread, also set the

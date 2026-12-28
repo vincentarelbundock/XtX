@@ -113,13 +113,14 @@ def options(**kwargs: Any) -> dict[str, Any]:
         same for a given number of threads, whatever the machine.
 
         This is not the number of threads of SciPy's BLAS. While several
-        threads of XtX split the rows, the OpenBLAS of SciPy's wheels is
-        kept to one thread, then given back its threads. With one thread
-        of XtX, it still uses its own threads for the numeric columns in
-        products such as ``D.crossprod()`` and in :func:`qr`, which helps
+        threads of XtX split the rows, the BLAS of SciPy's wheels
+        (OpenBLAS, or Apple's Accelerate since macOS 15) is kept to one
+        thread, then given back its threads. With one thread of XtX, it
+        still uses its own threads for the numeric columns in products
+        such as ``D.crossprod()`` and in :func:`qr`, which helps
         wide designs, but not in :func:`quadratic_diagonal`. To run
-        everything on one thread, also set the environment variable
-        ``OPENBLAS_NUM_THREADS=1``.
+        everything on one thread with OpenBLAS, also set the environment
+        variable ``OPENBLAS_NUM_THREADS=1``.
     remote_compress : {"auto", True, False}
         Whether the products of remote designs are computed from the
         distinct rows of the design: ``"auto"`` (the default), ``True``

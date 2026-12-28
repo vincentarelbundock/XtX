@@ -38,6 +38,7 @@
 #include <unistd.h>
 #endif
 #include "core/xtx_core.h"
+#include "core/xtx_accelerate.h"
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -126,33 +127,44 @@ void xtx_dgemm(const char *transa, const char *transb, int m, int n, int k,
 	       double alpha, const double *A, int lda, const double *B, int ldb,
 	       double beta, double *C, int ldc)
 {
+    int threads = accelerate_begin();
     blas_dgemm((char *) transa, (char *) transb, &m, &n, &k, &alpha, (double *) A, &lda,
 	       (double *) B, &ldb, &beta, C, &ldc);
+    accelerate_end(threads);
 }
 
 void xtx_dgemv(const char *trans, int m, int n, double alpha, const double *A,
 	       int lda, const double *x, int incx, double beta, double *y, int incy)
 {
+    int threads = accelerate_begin();
     blas_dgemv((char *) trans, &m, &n, &alpha, (double *) A, &lda, (double *) x, &incx,
 	       &beta, y, &incy);
+    accelerate_end(threads);
 }
 
 void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
 	       const double *A, int lda, double beta, double *C, int ldc)
 {
+    int threads = accelerate_begin();
     blas_dsyrk((char *) uplo, (char *) trans, &n, &k, &alpha, (double *) A, &lda, &beta, C, &ldc);
+    accelerate_end(threads);
 }
 
 double xtx_ddot(int n, const double *x, int incx, const double *y, int incy)
 {
-    return blas_ddot(&n, (double *) x, &incx, (double *) y, &incy);
+    int threads = accelerate_begin();
+    double out = blas_ddot(&n, (double *) x, &incx, (double *) y, &incy);
+    accelerate_end(threads);
+    return out;
 }
 
 void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
 	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
 {
+    int threads = accelerate_begin();
     blas_dtrmm((char *) side, (char *) uplo, (char *) transa, (char *) diag, &m, &n, &alpha,
 	       (double *) A, &lda, B, &ldb);
+    accelerate_end(threads);
 }
 
 static void *blas_pointer(PyObject *capi, const char *name)
@@ -170,8 +182,9 @@ static void *blas_pointer(PyObject *capi, const char *name)
    every worker would start them for each block of rows. Its setting is one
    for the process, so it changes once around a region, not in the workers,
    and it is restored when the last Python thread in such a region leaves
-   it. Without these functions (Accelerate, MKL, or an OpenBLAS built with
-   OpenMP, which knows), nothing is done. */
+   it. Accelerate, in SciPy's wheels for macOS 14 and later, is in
+   xtx_accelerate.h. Without the functions of either (MKL, or an OpenBLAS
+   built with OpenMP, which knows), nothing is done. */
 typedef void (*blas_set_t)(int);
 typedef int (*blas_get_t)(void);
 static blas_set_t blas_set_threads;
@@ -181,6 +194,7 @@ static int blas_regions, blas_saved;
 
 static void blas_one_thread(int one)
 {
+    accelerate_region(one);
     if (!blas_set_threads) return;
     PyThread_acquire_lock(blas_lock, WAIT_LOCK);
     if (one) {
@@ -249,6 +263,9 @@ static void find_blas_threads(PyObject *mod)
 	}
 	return;
     }
+#ifdef __APPLE__
+    accelerate_find(lib);
+#endif
 }
 
 /* For the tests: the number of threads of SciPy's BLAS, set to n unless it
@@ -262,6 +279,20 @@ static PyObject *py_blas_threads(PyObject *self, PyObject *args)
     int old = blas_get_threads();
     if (n > 0) blas_set_threads(n);
     return PyLong_FromLong(old);
+}
+
+/* For the tests: whether this thread's Accelerate is on one thread, and
+   whether a kernel has kept a BLAS call to one thread since the last call;
+   None when the package does not control Accelerate. */
+static PyObject *py_accelerate_state(PyObject *self, PyObject *noargs)
+{
+    (void) self; (void) noargs;
+#ifdef __APPLE__
+    if (accelerate_set)
+	return Py_BuildValue("(NN)", PyBool_FromLong(accelerate_get() == ACCELERATE_ONE_THREAD),
+			     PyBool_FromLong(atomic_exchange(&accelerate_used, 0)));
+#endif
+    Py_RETURN_NONE;
 }
 
 static int load_blas(void)
@@ -4031,6 +4062,7 @@ static PyMethodDef methods[] = {
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
     {"row_groups", py_row_groups, METH_VARARGS, "Groups of identical rows by integer and double key columns."},
     {"blas_threads", py_blas_threads, METH_VARARGS, "The number of threads of SciPy's BLAS (None: not controlled), set to n if it is given."},
+    {"accelerate_state", py_accelerate_state, METH_NOARGS, "Whether Accelerate is on one thread here, and whether a kernel has kept it to one since the last call (None: not controlled)."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP, or in a forked process)."},
     {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "The minimum rows of a threaded reduction's chunk (tests)."},
     /* w0a0 */

@@ -1,32 +1,40 @@
 """The threads of SciPy's BLAS while XtX runs its own: one per block of rows, and the setting restored after."""
 
+import platform
 import threading
 import time
 
 import numpy as np
 import pandas as pd
 import pytest
+import scipy
 
 import XtX
 from XtX import _core
 
 N = 40_000
 
-pytestmark = [
-    pytest.mark.skipif(_core.blas_threads() is None, reason="XtX does not control the threads of this BLAS"),
-    pytest.mark.skipif(_core.max_threads() < 2, reason="one thread"),
-]
+several_threads = pytest.mark.skipif(_core.max_threads() < 2, reason="one thread")
+openblas = pytest.mark.skipif(_core.blas_threads() is None, reason="XtX does not control the threads of this BLAS")
+accelerate = pytest.mark.skipif(_core.accelerate_state() is None, reason="not Accelerate, or before macOS 15")
+
+
+NAMES = ["quadratic_diagonal", "crossprod", "weighted", "transpose", "product", "qr"]
+
+
+def numeric_design():
+    rng = np.random.default_rng(7)
+    data = pd.DataFrame(rng.normal(size=(N, 20)), columns=[f"v{i}" for i in range(20)])
+    return XtX.design_matrix("+".join(data.columns), data)
 
 
 @pytest.fixture
 def design():
-    rng = np.random.default_rng(7)
-    data = pd.DataFrame(rng.normal(size=(N, 20)), columns=[f"v{i}" for i in range(20)])
     old, blas = XtX.options(threads=2), _core.blas_threads(2)
     if _core.blas_threads() < 2:
         XtX.options(**old)
         pytest.skip("the BLAS has one thread")
-    yield XtX.design_matrix("+".join(data.columns), data)
+    yield numeric_design()
     XtX.options(**old)
     _core.blas_threads(blas)
 
@@ -46,7 +54,9 @@ def operations(D):
     }
 
 
-@pytest.mark.parametrize("name", ["quadratic_diagonal", "crossprod", "weighted", "transpose", "product", "qr"])
+@several_threads
+@openblas
+@pytest.mark.parametrize("name", NAMES)
 def test_one_blas_thread_in_regions(design, name):
     run = operations(design)[name]
     done = threading.Event()
@@ -70,6 +80,8 @@ def test_one_blas_thread_in_regions(design, name):
     assert _core.blas_threads() == 2
 
 
+@several_threads
+@openblas
 def test_concurrent_calls_restore_the_setting(design):
     ops = list(operations(design).values())
     errors = []
@@ -90,9 +102,41 @@ def test_concurrent_calls_restore_the_setting(design):
     assert _core.blas_threads() == 2
 
 
+@several_threads
+@openblas
 def test_one_thread_is_several_bit_for_bit(design):
     run = operations(design)["quadratic_diagonal"]
     several = run()
     XtX.options(threads=1)
     np.testing.assert_array_equal(run(), several)
     assert _core.blas_threads() == 2
+
+
+def test_accelerate_is_found():
+    blas = scipy.show_config(mode="dicts")["Build Dependencies"]["blas"]["name"]
+    if "accelerate" not in blas.lower() or int(platform.mac_ver()[0].split(".")[0]) < 15:
+        pytest.skip("not Accelerate, or before macOS 15")
+    assert _core.accelerate_state() is not None
+
+
+@several_threads
+@accelerate
+def test_accelerate_on_one_thread_in_regions():
+    D = numeric_design()
+    old = XtX.options(threads=2)
+    try:
+        ops = operations(D)
+        _core.accelerate_state()
+        for name in NAMES:
+            ops[name]()
+            # (kept to one thread in the kernel; this thread's setting is given back)
+            assert _core.accelerate_state() == (False, True), name
+        several = ops["quadratic_diagonal"]()
+        XtX.options(threads=1)
+        _core.accelerate_state()
+        np.testing.assert_array_equal(ops["quadratic_diagonal"](), several)
+        assert _core.accelerate_state() == (False, True)
+        ops["crossprod"]()
+        assert _core.accelerate_state() == (False, False)
+    finally:
+        XtX.options(**old)
