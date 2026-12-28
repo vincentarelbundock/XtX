@@ -1,0 +1,136 @@
+"""Construct a design from compact blocks supplied by a formula frontend."""
+
+from __future__ import annotations
+
+from itertools import groupby
+from operator import index as integer
+
+import numpy as np
+import pandas as pd
+
+from ._design import Design
+from ._structure import Builder
+
+
+def _runs(positions, width):
+    # A term in the core is rectangular. Split only when the selected
+    # numeric columns change between levels, preserving the column order.
+    groups = groupby(positions, key=lambda p: p // width)
+    rows = ((code, tuple(p % width for p in ps)) for code, ps in groups)
+    for indices, run in groupby(rows, key=lambda row: row[1]):
+        yield tuple(code for code, _ in run), indices
+
+
+def _factor(raw, levels):
+    # Positions can be sparse (a selection from a much wider design).
+    # Avoid allocating a table up to an arbitrary caller-supplied code.
+    if levels[-1] > 4 * len(levels) + 256:
+        ids = pd.Index(levels).get_indexer(raw).astype(np.int32)
+        ids[ids < 0] = len(levels)
+        ids += 1
+        cmap = np.arange(len(levels) + 1, dtype=np.int32)
+        cmap[-1] = -1
+    else:
+        stop = levels[-1] + 1
+        cmap = np.full(stop + 1, -1, dtype=np.int32)
+        cmap[list(levels)] = np.arange(len(levels), dtype=np.int32)
+        # Collapse omitted levels beyond the last selected one. The core
+        # uses one-based codes and -1 in the map for an all-zero row.
+        if raw.size and raw.max() > stop:
+            raw = np.minimum(raw, stop)
+        ids = np.add(raw, 1, dtype=np.int32, casting="unsafe", order="C")
+    return ids, cmap
+
+
+def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
+    """Build a design from compact blocks without parsing a formula or expanding indicators.
+
+    Supply the input row count ``n`` or a boolean vector ``valid`` selecting rows.
+    The design's index records the retained zero-based positions. Each block is
+    a mapping with ``names`` in output order and these optional entries:
+
+    * ``values``: a sequence of numeric vectors, one per numeric column.
+    * ``codes``: one nonnegative integer per row identifying its level.
+    * ``positions``: increasing zero-based column positions to keep. By
+      default these are 0 through len(names) - 1. With k numeric columns,
+      position j selects numeric column j % k for level j // k, zero elsewhere.
+
+    Without codes, positions select numeric columns directly. Without values,
+    use a single implicit column of ones, giving indicators or an intercept.
+    Unselected levels produce zeros. Reuse arrays across blocks to share
+    storage. Contiguous float64 vectors can be borrowed, so do not mutate
+    them while the design is in use. There is no formula or source data.
+
+    >>> import XtX, numpy as np
+    >>> x, g = np.array([2., 3., 4.]), np.array([0, 1, 2])
+    >>> D = XtX.from_blocks([
+    ...     dict(names=["1"]),
+    ...     dict(names=["x"], values=[x]),
+    ...     dict(names=["x:b", "x:c"], positions=[1, 2], codes=g, values=[x]),
+    ... ], n=3)
+    >>> np.asarray(D).tolist()
+    [[1.0, 2.0, 0.0, 0.0], [1.0, 3.0, 3.0, 0.0], [1.0, 4.0, 0.0, 4.0]]
+    """
+    if valid is not None:
+        valid = np.asarray(valid)
+        if valid.ndim != 1 or valid.dtype.kind != "b" or (n is not None and len(valid) != n):
+            raise ValueError("Supply a boolean validity mask with one entry per row.")
+        n = len(valid)
+    if n is None or not 0 <= integer(n) <= np.iinfo(np.int32).max:
+        raise ValueError("Supply a valid row count or validity mask.")
+    index = pd.RangeIndex(n) if valid is None or valid.all() else np.flatnonzero(valid)
+    builder = Builder(len(index))
+    buffers = {}
+
+    def register(vector, kinds):
+        a = np.asarray(vector)
+        if a.ndim != 1 or len(a) != n or a.dtype.kind not in kinds:
+            raise ValueError("Expected one integer code or real numeric value per input row.")
+        # Different array wrappers can refer to the same input. Hold a
+        # reference until construction finishes so addresses cannot be reused.
+        key = (a.__array_interface__["data"][0], a.dtype, a.strides)
+        buffers[key] = a
+        return key
+
+    def kept(key):
+        a = buffers[key]
+        return a if len(index) == n else a[index]
+
+    for block in blocks:
+        labels = block["names"]
+        if isinstance(labels, str) or not all(isinstance(s, str) for s in labels):
+            raise TypeError("Supply a sequence of column names.")
+        positions = tuple(map(integer, block.get("positions", range(len(labels)))))
+        if len(positions) != len(labels) or any(i < 0 or i >= j for i, j in zip(positions, positions[1:])):
+            raise ValueError("Supply one increasing nonnegative position per name.")
+        if not positions:
+            continue
+        values = [register(v, "biuf") for v in block.get("values", ())]
+        codes = block.get("codes")
+        code_key = register(codes, "iu") if codes is not None else None
+        width = len(values) or 1
+        if positions[0] < 0 or (codes is None and positions[-1] >= width):
+            raise ValueError("Invalid block column position.")
+        start = 0
+        for levels, indices in _runs(positions, width):
+            parts = []
+            if values:
+                key = ("n", tuple(values[i] for i in indices))
+                component = builder.get(key)
+                if component is None:
+                    component = builder.numeric(key, [kept(k) for k in key[1]])
+                parts.append(component)
+            if codes is not None:
+                key = ("f", code_key, levels)
+                component = builder.get(key)
+                if component is None:
+                    raw = kept(code_key)
+                    if raw.dtype.kind == "i" and raw.size and raw.min() < 0:
+                        raise ValueError("Codes must be nonnegative.")
+                    ids, cmap = _factor(raw, levels)
+                    component = builder.factor(key, ids, [""] * len(levels), cmap=cmap)
+                parts.append(component)
+            end = start + len(levels) * len(indices)
+            builder.add(list(labels[start:end]), parts)
+            start = end
+    return Design(structure=builder.finish(index=index))

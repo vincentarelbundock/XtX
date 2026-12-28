@@ -12,6 +12,7 @@ from . import _core, _ops, _rows
 from . import _formulaic as F
 from ._options import n_threads
 from ._pandas import to_pandas
+from ._structure import Structure
 
 
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
@@ -120,7 +121,7 @@ class Design:
     # numpy defers `x * D` (x a numpy scalar or array) to D.__rmul__
     __array_ufunc__ = None
 
-    def __init__(self, structure: F.Structure | None = None, dense: np.ndarray | None = None,
+    def __init__(self, structure: Structure | None = None, dense: np.ndarray | None = None,
                  names: list[str] | None = None, spec: Any = None, index: Any = None,
                  dtypes: list[np.dtype] | None = None, backend: Any = None):
         self._structure = structure
@@ -965,11 +966,7 @@ def _design_in_memory(formula: Any, data: Any, context: dict | None, **spec_over
     """The design of a formula or a model spec on a data frame."""
     S = F.build(formula, data, context=context, **spec_overrides)
     if S is not None:
-        D = Design(structure=S)
-        # scan the variables now, as the R package does: the kernels the
-        # products use are known when the design is built
-        D.structured
-        return D
+        return Design(structure=S)
     # a term the structure does not describe: formulaic's dense matrix
     mm = F.dense(formula, data, context=context, **spec_overrides)
     if hasattr(mm, "rhs"):

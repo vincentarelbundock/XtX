@@ -1,0 +1,97 @@
+import numpy as np
+import pytest
+
+import XtX
+
+
+def test_shared_blocks():
+    x = np.arange(5, dtype=float)
+    x.flags.writeable = False
+    codes = np.array([0, 1, 2, 1, 0], dtype=np.uint32)
+    D = XtX.from_blocks([
+        dict(names=["1"]), dict(names=["x"], values=[x]),
+        dict(names=["b", "c"], codes=codes, positions=[1, 2]),
+        dict(names=["xb", "xc"], codes=codes.view(), positions=[1, 2], values=[x.view()]),
+    ], n=5)
+    _, main, factor, interaction = D._structure.terms
+    assert np.shares_memory(main.components[0].values, x)
+    assert main.components[0] is interaction.components[0]
+    assert factor.components[0] is interaction.components[1]
+    b, c = codes == 1, codes == 2
+    X = np.column_stack([np.ones(5), x, b, c, x*b, x*c])
+    assert D.structured
+    np.testing.assert_array_equal(np.asarray(D), X)
+    np.testing.assert_array_equal(D.to_sparse().toarray(), X)
+    np.testing.assert_array_equal(D.crossprod(), X.T @ X)
+    np.testing.assert_array_equal(D @ np.arange(6), X @ np.arange(6))
+    np.testing.assert_array_equal(D.T @ x, X.T @ x)
+    np.testing.assert_array_equal(np.asarray(D[[2, 0]]), X[[2, 0]])
+
+
+def test_partial_products_and_invalid_rows():
+    block = dict(names=["a", "b", "c"], positions=[0, 2, 3], codes=[0, -1, 1, 2],
+                 values=[[1, 2, 3, 4], [5, 6, 7, 8]])
+    D = XtX.from_blocks([block], valid=[True, False, True, True])
+    X = np.array([[1, 0, 0], [0, 3, 7], [0, 0, 0]])
+    np.testing.assert_array_equal(D.index, [0, 2, 3])
+    np.testing.assert_array_equal(np.asarray(D), X)
+    np.testing.assert_array_equal(D.crossprod(), X.T @ X)
+
+
+def test_sparse_level_ids():
+    D = XtX.from_blocks([dict(names=["b"], codes=[3, 10**9, 1], positions=[10**9])], n=3)
+    np.testing.assert_array_equal(np.asarray(D), [[0], [1], [0]])
+
+
+@pytest.mark.parametrize("block", [
+    dict(codes=[-1, 0]), dict(codes=[0., 1.]), dict(codes=[1]),
+    dict(positions=[-1]), dict(positions=[1]), dict(positions=[]),
+    dict(values=[[1, 2, 3]]), dict(values=[["a", "b"]]), dict(values=[[[1], [2]]]),
+    dict(codes=[0, 1], names=["a", "b"], positions=[1, 0]),
+])
+def test_invalid_block(block):
+    with pytest.raises(ValueError):
+        XtX.from_blocks([{"names": ["a"], **block}], n=2)
+
+
+@pytest.mark.parametrize("kwargs", [{}, dict(n=-1), dict(valid=[1, 0]), dict(n=2, valid=[True])])
+def test_invalid_rows(kwargs):
+    with pytest.raises(ValueError):
+        XtX.from_blocks([], **kwargs)
+
+
+def test_formulaic_and_blocks_share_component_behavior():
+    import pandas as pd
+
+    x = np.arange(6, dtype=float)
+    g = np.array([0, 1, 2, 1, 0, 2])
+    data = pd.DataFrame({"x": x, "g": pd.Categorical.from_codes(g, list("abc"))})
+    formula = XtX.design_matrix("x*g", data)
+    blocks = XtX.from_blocks([
+        dict(names=["Intercept"]), dict(names=["x"], values=[x]),
+        dict(names=formula.columns[2:4], codes=g, positions=[1, 2]),
+        dict(names=formula.columns[4:], codes=g, positions=[1, 2], values=[x]),
+    ], n=len(x))
+    for design in (formula, blocks):
+        intercept, numeric, factor, product = design._structure.terms
+        assert [t.off for t in (intercept, numeric, factor, product)] == [0, 1, 2, 4]
+        assert product.components[0] is numeric.components[0]
+        assert product.components[1] is factor.components[0]
+        assert design._structure.nvar == 2
+    np.testing.assert_array_equal(np.asarray(blocks), np.asarray(formula))
+    np.testing.assert_array_equal(blocks.crossprod(), formula.crossprod())
+    np.testing.assert_array_equal(np.asarray(XtX.design_matrix(formula, data.head(2))), np.asarray(blocks[:2]))
+
+
+def test_full_and_reduced_encodings_stay_distinct():
+    import pandas as pd
+    from formulaic import model_matrix
+
+    data = pd.DataFrame({"g": list("abcabc"), "h": list("uvuvuv")})
+    formula = "0 + g + h + g:h"
+    design = XtX.design_matrix(formula, data)
+    full, other, product = design._structure.terms
+    assert full.components[0].var == product.components[0].var
+    assert full.components[0] is not product.components[0]
+    assert other.components[0] is product.components[1]
+    np.testing.assert_array_equal(np.asarray(design), np.asarray(model_matrix(formula, data)))

@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from . import _core
-from . import _formulaic as F
+from ._structure import kron_contrasts
 from ._remote import _quote, _sql_double, _sql_rlog
 
 _counter = itertools.count(1)
@@ -105,7 +105,7 @@ def _parts(D: Any):
             cols.append(None)
             continue
         fac = [c for c in t.components if c.kind == "f"]
-        C = F.kron_contrasts(fac)  # (an index map and its columns, or the table)
+        C = kron_contrasts(fac)  # (an index map and its columns, or the table)
         if (C[1] if isinstance(C, tuple) else C.shape[1]) != t.count:
             raise NotImplementedError("a term of this design has columns that remote predictions do not describe.")
         Ls.append([int(c.nrc) for c in fac])

@@ -49,6 +49,7 @@ from . import _core
 from . import _formulaic as F
 from . import _remote_compress
 from ._design import _reduction_axis
+from ._structure import Structure
 
 _INT_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
                 "UBIGINT", "UHUGEINT")
@@ -312,7 +313,7 @@ class RemoteDesign(_RemoteRows):
         The column names, those of formulaic's matrix.
     """
 
-    def __init__(self, con: Any, source: str, types: dict[str, str], structure: F.Structure, variables: list[_Var],
+    def __init__(self, con: Any, source: str, types: dict[str, str], structure: Structure, variables: list[_Var],
                  filt: str, n: int, kw: list | None, log: list | None, ids: dict[int, int]):
         self._ids = ids
         self._extra: tuple = ()

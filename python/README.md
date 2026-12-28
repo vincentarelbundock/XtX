@@ -51,6 +51,35 @@ keep = ["x", "group[T.b]"]
 J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
 ```
 
+## Building a design from compact blocks
+
+Formula frontends can pass their encoded columns directly to `XtX.from_blocks`.
+It uses the same design builder as the Formulaic interface. Both reuse
+components across terms and check kernel eligibility on first use.
+For example, the following design has an intercept, a slope and two
+level-specific slope adjustments. Level zero is the reference.
+
+```python
+import numpy as np
+import XtX
+
+slope = np.array([1., 2., 3., 4.])
+codes = np.array([0, 1, 2, 1])
+design = XtX.from_blocks([
+    {"names": ["1"]},
+    {"names": ["x"], "values": [slope]},
+    {"names": ["b:x", "c:x"], "positions": [1, 2], "codes": codes, "values": [slope]},
+], n=4)
+design.crossprod()
+```
+
+Positions and codes are zero-based. For multiple numeric vectors the numeric
+column varies fastest within each level. Supply a boolean `valid` mask instead
+of `n` to select rows. The design's index records their original positions.
+Repeated blocks can share input buffers. Leave the input arrays unchanged
+while the design is in use. For prediction, apply the frontend's fitted
+transformations to new data and pass the resulting blocks again.
+
 ## Documentation
 
 - [Operations](https://vincentarelbundock.github.io/XtX/operations.html): products, sums, rows, QR, groupings, columns and out-of-core designs, in R and Python.

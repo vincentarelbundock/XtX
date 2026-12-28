@@ -38,7 +38,6 @@ from __future__ import annotations
 import functools
 import itertools
 import warnings
-from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -53,6 +52,8 @@ from formulaic.parser.types import Factor
 from formulaic.transforms.contrasts import ContrastsState, SASContrasts, TreatmentContrasts
 
 from ._pandas import to_pandas
+from ._structure import Builder, Component, Structure
+from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
 try:  # formulaic >= 1.1
     from formulaic.materializers.types.scoped_term import ScopedTerm  # noqa: F401
@@ -63,122 +64,6 @@ except ImportError:  # pragma: no cover
 IMPLICIT = True
 # formulaic encodes a table of levels densely up to this many cells (256 levels), sparsely beyond
 _DENSE_CELLS = 256 * 256
-
-
-@dataclass
-class Component:
-    """One component of a term: a categorical factor or a numeric factor."""
-
-    kind: str  # "f" or "n"
-    var: int  # index of the factor among the design's variables
-    expr: str
-    names: list[str]
-    codes: np.ndarray | None = None  # int32, 1-based (0: missing or unseen)
-    contrast: np.ndarray | None = None  # levels x columns, float64, Fortran (None with cmap)
-    levels: list[Any] | None = None
-    values: np.ndarray | None = None  # n x columns, float64, Fortran
-    dtypes: list[np.dtype] = field(default_factory=list)  # of formulaic's encoded columns
-    cmap: np.ndarray | None = None  # int32: the column of each level's single 1 (-1: none), for contrast
-
-    @property
-    def nrc(self) -> int:
-        """The rows of the contrast table (the levels, and a row for unseen values)."""
-        return len(self.cmap) if self.cmap is not None else self.contrast.shape[0]
-
-    def dense_contrast(self) -> np.ndarray:
-        """The contrast table (built from the index map, when there is one)."""
-        if self.cmap is None:
-            return self.contrast
-        table = np.zeros((len(self.cmap), len(self.names)), dtype=np.float64, order="F")
-        rows = np.flatnonzero(self.cmap >= 0)
-        table[rows, self.cmap[rows]] = 1.0
-        return table
-
-    def core_contrast(self) -> Any:
-        """The contrasts as the core takes them: the table, or (index map, columns)."""
-        return self.contrast if self.cmap is None else (self.cmap, len(self.names))
-
-    def column_dtypes(self, output: str) -> list[np.dtype]:
-        """The dtypes of formulaic's encoded columns for an output: a
-        categorical factor's dummies are floats in a sparse matrix."""
-        if output == "sparse" and self.kind == "f":
-            return [np.dtype(np.float64)] * len(self.names)
-        return self.dtypes
-
-
-def kron_contrasts(fac: list[Component]) -> Any:
-    """The Kronecker product of the contrasts of the factors `fac` (the first varying fastest): (index map, columns)
-    when every factor has an index map, else the dense table."""
-    if len(fac) == 1 and fac[0].cmap is not None:
-        return fac[0].cmap, len(fac[0].names)  # (not a copy)
-    if fac and all(c.cmap is not None for c in fac):
-        m, k = np.zeros(1, dtype=np.int64), 1
-        for c in fac:  # (kron(C2, C1): row a2 L1 + a1, column j2 k1 + j1)
-            a = c.cmap.astype(np.int64)
-            m = np.where((a[:, None] >= 0) & (m[None, :] >= 0), a[:, None] * k + m[None, :], -1).ravel()
-            k *= len(c.names)
-        return m.astype(np.int32), k
-    C = np.ones((1, 1))
-    for c in fac:
-        C = np.kron(np.asarray(c.dense_contrast(), dtype=np.float64), C)
-    return np.asfortranarray(C)
-
-
-@dataclass
-class Term:
-    """One scoped term: its first column, its columns and its components."""
-
-    off: int
-    names: list[str]
-    components: list[Component] = field(default_factory=list)
-
-    @property
-    def count(self) -> int:
-        return len(self.names)
-
-    def column_dtypes(self, output: str) -> list[np.dtype]:
-        """formulaic's dtypes of the columns: the type of the product of
-        the factors' columns, in the order of the names."""
-        if not self.components:
-            # the intercept: ones, integer in a sparse matrix
-            return [np.dtype(np.int64 if output == "sparse" else np.float64)]
-        if len(self.components) > 1 and any(c.kind == "n" for c in self.components):
-            # XtX multiplies numeric variables in float64 (no wraparound or
-            # float32 rounding of narrow dtypes, unlike formulaic)
-            return [np.dtype(np.float64)] * self.count
-        # formulaic multiplies the product by the scale (1): booleans become
-        # integers
-        return [
-            np.result_type(np.result_type(*p[::-1]), np.int64) if np.result_type(*p) == np.bool_
-            else np.result_type(*p[::-1])
-            for p in itertools.product(*(c.column_dtypes(output) for c in reversed(self.components)))
-        ]
-
-    def core(self) -> tuple:
-        comps = []
-        for c in self.components:
-            if c.kind == "f":
-                comps.append(("f", c.var, c.codes, False, c.core_contrast()))
-            else:
-                comps.append(("n", c.var, c.values))
-        return (self.off, self.count, comps)
-
-
-@dataclass
-class Structure:
-    terms: list[Term]
-    names: list[str]
-    n: int
-    nvar: int
-    spec: ModelSpec
-    index: Any
-    backend: Any = None  # narwhals' implementation of the data, if narwhals encoded it
-    data: Any = None  # the data the design was built from (by reference: D.column() reads it)
-    kept: Any = None  # positions in `data` of the rows the design kept (after na_action dropped rows)
-    context: Any = None  # the extra names of the formula, which D.column() expressions see
-
-    def column_dtypes(self, output: str) -> list[np.dtype]:
-        return [dt for t in self.terms for dt in t.column_dtypes(output)]
 
 
 def rhs_formula(formula: Any) -> Any:
@@ -392,12 +277,16 @@ def _cells(columns: list[pd.Series]) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _i_components(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows: list[int],
-                  variables: dict) -> list[Component] | None:
+                  builder: Builder) -> list[Component] | None:
     """The components of pyfixest's i(f), i(f, x) or i(f, C(g)); None when its values are not laid out as expected.
 
     A row of i()'s columns depends on the values of its variables in that row only (x multiplies it), once the levels
     are known. i() finds the levels before the rows with missing values are dropped, so the encoder sees the
     cells of all rows, and the cells that only dropped rows have are dropped by it."""
+    cached = builder.get(ev.expr, reduced)
+    if cached is not None:
+        slope_component = builder.get((ev.expr, "slope"))
+        return [cached] if slope_component is None else [cached, slope_component]
     values = ev.values.__wrapped__
     slope = None
     if isinstance(values, dict):
@@ -433,14 +322,12 @@ def _i_components(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows
         table = np.zeros((nused, len(encoded)), dtype=np.float64, order="F")
         for j, v in enumerate(encoded.values()):
             table[:, j] = _columns(v)
-    out = [Component("f", variables.setdefault(ev.expr, len(variables)), ev.expr, list(encoded), codes=codes,
-                     contrast=table, dtypes=[_dtype(v) for v in encoded.values()], cmap=cmap)]
+    out = [builder.factor(ev.expr, codes, list(encoded), variant=reduced, expr=ev.expr,
+                          contrast=table, dtypes=[_dtype(v) for v in encoded.values()], cmap=cmap)]
     if slope is not None:
         x = _drop(slope, drop_rows).to_numpy(dtype=np.float64)
-        # its name is part of the names of the first component
-        out.append(Component("n", variables.setdefault((ev.expr, "slope"), len(variables)), ev.expr, [""],
-                             values=np.array(x, order="F").reshape((-1, 1), order="F"),
-                             dtypes=[np.dtype(np.float64)]))
+        # Its name is part of the names of the first component.
+        out.append(builder.numeric((ev.expr, "slope"), [x], names=[""], expr=ev.expr, copy=True))
     return out
 
 
@@ -650,20 +537,16 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
         scoped = list(mat._get_scoped_terms(terms_in, ensure_full_rank=spec.ensure_full_rank))
 
     n = mat.nrows - len(drop_rows)
-    variables: dict[Any, int] = {}
-    terms: list[Term] = []
+    builder = Builder(n)
     structure = []
-    off = 0
     for term, scoped_terms in scoped:
         term_names: list[str] = []
         for st in scoped_terms:
             if st.scale != 1:
                 return None
             if not st.factors:
-                t = Term(off=off, names=["Intercept"])
-                terms.append(t)
-                term_names += t.names
-                off += 1
+                builder.add(["Intercept"], [])
+                term_names.append("Intercept")
                 continue
             comps = []
             factor_names = []  # of the columns of each factor (i() has two components)
@@ -671,36 +554,38 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
                 ev = sf.factor
                 kind = ev.metadata.kind
                 if kind is Factor.Kind.CATEGORICAL and _is_i(ev):
-                    parts = _i_components(spec, ev, sf.reduced, drop_rows, variables)
+                    parts = _i_components(spec, ev, sf.reduced, drop_rows, builder)
                     if parts is None:
                         return None
                     comps += parts
                     factor_names.append(parts[0].names)
                     continue
-                var = variables.setdefault(ev.expr, len(variables))
                 if kind is Factor.Kind.CATEGORICAL:
-                    encoding = _categorical(spec, ev, sf.reduced, drop_rows)
-                    if encoding is None:
-                        return None
-                    codes, levels, table, names, dtypes, cmap = encoding
-                    comps.append(Component("f", var, ev.expr, names, codes=codes, contrast=table, levels=levels,
-                                           dtypes=dtypes, cmap=cmap))
+                    component = builder.get(ev.expr, sf.reduced)
+                    if component is None:
+                        encoding = _categorical(spec, ev, sf.reduced, drop_rows)
+                        if encoding is None:
+                            return None
+                        codes, levels, table, names, dtypes, cmap = encoding
+                        component = builder.factor(ev.expr, codes, names, variant=sf.reduced, expr=ev.expr,
+                                                   contrast=table, levels=levels, dtypes=dtypes, cmap=cmap)
                 elif kind is Factor.Kind.NUMERICAL:
                     encoded = mat._encode_evaled_factor(ev, spec, drop_rows, reduced_rank=sf.reduced)
-                    names = list(encoded)
-                    if not names:
+                    if not encoded:
                         return None
-                    vals = np.empty((n, len(names)), dtype=np.float64, order="F")
-                    for j, v in enumerate(encoded.values()):
-                        col = _columns(v)
-                        if col.shape[0] != n:
+                    names = list(encoded)
+                    component = builder.get(ev.expr, tuple(names))
+                    if component is None:
+                        columns = [_columns(v) for v in encoded.values()]
+                        if any(len(col) != n for col in columns):
                             return None
-                        vals[:, j] = col
-                    comps.append(Component("n", var, ev.expr, names, values=vals,
-                                           dtypes=[_dtype(v) for v in encoded.values()]))
+                        component = builder.numeric(ev.expr, columns, variant=tuple(names), names=names,
+                                                    expr=ev.expr, dtypes=[_dtype(v) for v in encoded.values()],
+                                                    copy=True)
                 else:
                     return None
-                factor_names.append(names)
+                comps.append(component)
+                factor_names.append(component.names)
             # formulaic's column names: the product of the factors' columns,
             # the first factor varying fastest
             names = [
@@ -709,10 +594,8 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
             ]
             if not names:
                 continue
-            t = Term(off=off, names=names, components=comps)
-            terms.append(t)
+            builder.add(names, comps)
             term_names += names
-            off += len(names)
         structure.append((term, scoped_terms, term_names))
 
     if spec.structure:
@@ -732,10 +615,8 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
     index = None
     if isinstance(data, pd.DataFrame):
         index = data.index.delete(drop_rows) if drop_rows else data.index
-    names = [nm for t in terms for nm in t.names]
-    kept = _kept_positions(mat.nrows, drop_rows)
-    return Structure(terms=terms, names=names, n=n, nvar=len(variables), spec=spec, index=index,
-                     backend=narwhals_backend(data), data=data, kept=kept, context=context)
+    return builder.finish(spec=spec, index=index, backend=narwhals_backend(data), data=data,
+                          kept=_kept_positions(mat.nrows, drop_rows), context=context)
 
 
 def narwhals_backend(data: Any) -> Any:

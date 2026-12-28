@@ -12,6 +12,7 @@ the dense matrix, by the same C kernels as the R package XtX. The settings
 """
 
 from ._algebra import DesignColumns, DesignCombination
+from ._blocks import from_blocks
 from ._design import Design, design_finite, design_matrix, design_statistic
 from ._gram_operator import gram_operator
 from ._groups import Groups, design_groups
@@ -38,6 +39,7 @@ __all__ = [
     "design_finite",
     "design_groups",
     "design_matrix",
+    "from_blocks",
     "design_matrices",
     "design_products",
     "design_reduce",
@@ -49,4 +51,4 @@ __all__ = [
     "where",
 ]
 
-__version__ = "0.0.3"
+__version__ = "0.0.4"

@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 
 from . import _core, _options
-from . import _formulaic as F
+from ._structure import kron_contrasts
 
 _DOUBLE = ("FLOAT", "DOUBLE", "DECIMAL", "REAL", "BIGINT", "HUGEINT", "UINTEGER", "UBIGINT", "UHUGEINT")
 
@@ -89,7 +89,7 @@ def _parts(D: Any) -> list[tuple]:
         if len(fac) == 1 and fac[0].cmap is None:
             C = np.asfortranarray(fac[0].contrast, dtype=np.float64)  # (its contrast itself, not a copy)
         else:
-            C = F.kron_contrasts(fac)
+            C = kron_contrasts(fac)
         out.append((list(range(t.off, t.off + t.count)), list(Sv_[k]), [float(s) for s in st_[k]],
                     sorted(Mv_[k]), C))
     D._cparts = out
