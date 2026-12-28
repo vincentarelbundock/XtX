@@ -121,6 +121,8 @@ SEXP xtx_fe_moments(SEXP, SEXP);
 SEXP xtx_unwrap_vars(SEXP);
 SEXP xtx_levels_unused(SEXP, SEXP);
 SEXP xtx_omp_max_threads(void);
+void xtx_find_blas_threads(void);
+SEXP xtx_blas_state(void);
 /* error unless the integer vector codes is in 1..G (no NA), fe.c */
 void xtx_check_codes(SEXP codes, int G);
 /* 3x7y */

@@ -7,7 +7,13 @@
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 
+#ifndef _GNU_SOURCE
+# define _GNU_SOURCE  /* RTLD_DEFAULT */
+#endif
 #define USE_FC_LEN_T
+#ifndef _WIN32
+# include <dlfcn.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <R.h>
@@ -20,9 +26,58 @@
 
 void (*const xtx_check_interrupt)(void) = R_CheckUserInterrupt;
 
-/* R's BLAS has no portable way to set its own threads: only a BLAS with
-   OpenMP threads is kept to one, by the core. */
-void (*const xtx_blas_threads)(int one) = NULL;
+/* The threads of R's BLAS. OpenBLAS has builds with threads of their own
+   (libopenblas0-pthread on Debian and Ubuntu): it does not know that it is
+   called from a parallel region of OpenMP, and every worker would start
+   them for each block of rows. Without its functions, or with a build with
+   OpenMP threads, which the core keeps to one, nothing is done. R calls the
+   core from one thread, and the regions are not nested. */
+static void (*blas_set_threads)(int);
+static int (*blas_get_threads)(void);
+
+/* Called when the package is loaded: R's BLAS is loaded with R. */
+void xtx_find_blas_threads(void)
+{
+#ifndef _WIN32
+    int (*kind)(void);
+    /* (through object pointers: ISO C has no cast to a function pointer) */
+    *(void **) &kind = dlsym(RTLD_DEFAULT, "openblas_get_parallel");
+    *(void **) &blas_get_threads = dlsym(RTLD_DEFAULT, "openblas_get_num_threads");
+    *(void **) &blas_set_threads = dlsym(RTLD_DEFAULT, "openblas_set_num_threads");
+    /* 0: sequential, 1: its own threads, 2: OpenMP */
+    if (!kind || !blas_get_threads || !blas_set_threads || kind() != 1) blas_set_threads = NULL;
+#endif
+}
+
+static int blas_saved, blas_limited;
+
+static void blas_one_thread(int one)
+{
+    if (!blas_set_threads) return;
+    if (one) {
+	blas_saved = blas_get_threads();
+	if (blas_saved > 1) {
+	    blas_set_threads(1);
+	    blas_limited++;
+	}
+    } else if (blas_saved > 1) {
+	blas_set_threads(blas_saved);
+    }
+}
+
+void (*const xtx_blas_threads)(int one) = blas_one_thread;
+
+/* For the tests: the threads of the BLAS and how many times a kernel has
+   kept it to one since the last call, or NULL if it is not controlled. */
+SEXP xtx_blas_state(void)
+{
+    if (!blas_set_threads) return R_NilValue;
+    SEXP out = allocVector(INTSXP, 2);
+    INTEGER(out)[0] = blas_get_threads();
+    INTEGER(out)[1] = blas_limited;
+    blas_limited = 0;
+    return out;
+}
 
 void *xtx_alloc(size_t n, size_t size)
 {

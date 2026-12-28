@@ -160,6 +160,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 1},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
     {"xtx_omp_max_threads", (DL_FUNC) &xtx_omp_max_threads, 0},
+    {"xtx_blas_state", (DL_FUNC) &xtx_blas_state, 0},
     {"xtx_loaded_in_fork", (DL_FUNC) &xtx_loaded_in_fork, 0},
     {"xtx_min_chunk_rows", (DL_FUNC) &xtx_min_chunk_rows, 1},
     /* 3x7y */
@@ -199,6 +200,7 @@ static const R_CallMethodDef CallEntries[] = {
 void R_init_XtX(DllInfo *dll)
 {
     load_pid = current_pid();
+    xtx_find_blas_threads();
     R_RegisterCCallable("XtX", "xtx_eval_v4", (DL_FUNC) &xtx_eval_v4);
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
