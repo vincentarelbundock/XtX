@@ -118,7 +118,7 @@ def options(**kwargs: Any) -> dict[str, Any]:
         thread, then given back its threads. With one thread of XtX, it
         still uses its own threads for the numeric columns in products
         such as ``D.crossprod()`` and in :func:`qr`, which helps
-        wide designs, but not in :func:`quadratic_diagonal`. To run
+        wide designs. To run
         everything on one thread with OpenBLAS, also set the environment
         variable ``OPENBLAS_NUM_THREADS=1``.
     remote_compress : {"auto", True, False}

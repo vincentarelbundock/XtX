@@ -22,6 +22,8 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
+from _frames import moments
+from XtX._design import quadratic_diagonal
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden"
 FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv", "selected.csv")
@@ -158,13 +160,13 @@ def test_golden(case):
         "wxtx": D.crossprod(weights=w),
         "xty": D.T @ y,
         "xb": D @ r["b"][:, 0],
-        "quad": XtX.quadratic_diagonal(D, r["V"]),
+        "quad": quadratic_diagonal(D, r["V"]),
         "colsums": D.sum(),
         "gsum": XtX.design_statistic(D, "sum", by=by).to_numpy(),
     }
     for pre, wt in (("", None), ("w_", w)):
-        mo = XtX.augmented_gram(D, y, weights=wt)
-        for k in ("xtx", "xty", "yty", "tss"):
+        mo = moments(D, y, weights=wt)
+        for k in ("xtx", "xty", "yty"):
             got[f"{pre}mo_{k}"] = mo[k]
     bounds = blas_bounds(r, y, w)
     problems = []
@@ -183,8 +185,8 @@ def test_extreme_scales(dense):
     with np.errstate(over="raise", invalid="raise"):
         np.testing.assert_allclose(design.crossprod(), X.T @ X)
         np.testing.assert_allclose(design.crossprod(weights=w), X.T @ (X * w[:, None]))
-        np.testing.assert_allclose(XtX.quadratic_diagonal(design, [[1.]]), X[:, 0] ** 2)
-        mom = XtX.augmented_gram(design, w)
+        np.testing.assert_allclose(quadratic_diagonal(design, [[1.]]), X[:, 0] ** 2)
+        mom = moments(design, w)
         np.testing.assert_allclose(mom["xtx"], X.T @ X)
         np.testing.assert_allclose(mom["xty"], X.T @ w)
         np.testing.assert_allclose(design @ [1e150], X @ [1e150])
@@ -215,4 +217,4 @@ def test_centered_and_repeated_columns():
     np.testing.assert_allclose(q.coef(3 * d.x - 2), [-2., 3.], atol=1e-7, rtol=0)
     J = D * d.s.to_numpy() - D * d.t.to_numpy()
     V = np.array([[1e16, 1.], [-1e16, 1.]])
-    np.testing.assert_array_equal(XtX.quadratic_diagonal(J[:, [0, 0]], V), d.quad)
+    np.testing.assert_array_equal(quadratic_diagonal(J[:, [0, 0]], V), d.quad)

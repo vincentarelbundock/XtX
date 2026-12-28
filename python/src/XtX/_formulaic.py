@@ -529,10 +529,12 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     return codes, levels, table, names, dtypes, None
 
 
-def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), **spec_overrides: Any):
+def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), omit: Any = (),
+              **spec_overrides: Any):
     """formulaic's materializer for `data`, the model spec and the positions of the rows that `na_action` drops
     (None when the formula is not a single spec). The factors whose expressions are in `numeric` are not
-    evaluated: they are numeric columns of ones (a remote design, whose SQL computes them)."""
+    evaluated: they are numeric columns of ones (a remote design, whose SQL computes them). `omit`: positions of
+    rows to drop in any case (design_matrices())."""
     mat_cls = FormulaMaterializer.for_data(data)
     mat = mat_cls(data, context=context or {})
     spec = ModelSpec.from_spec(rhs_formula(formula), context=mat.layered_context, **spec_overrides)
@@ -544,7 +546,7 @@ def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), 
         output=spec.output if spec.output in mat.REGISTER_OUTPUTS else mat.REGISTER_OUTPUTS[0],
     )
     factors, fe_spec = mat._prepare_factor_evaluation_model_spec(ModelSpecs(spec))
-    drop_set: set[int] = set()
+    drop_set: set[int] = {int(i) for i in omit}
     for factor in factors:
         if factor.expr in numeric:
             mat.factor_cache[factor.expr] = EvaluatedFactor(
@@ -564,6 +566,14 @@ def _kept_positions(nrows: int, drop_rows: Any) -> np.ndarray:
     keep = np.ones(nrows, dtype=bool)
     keep[np.asarray(list(drop_rows), dtype=np.intp)] = False
     return np.flatnonzero(keep).astype(np.intp, copy=False)
+
+
+def missing_rows(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> list[int]:
+    """The positions in `data` of the rows with a missing value in a variable of the formula."""
+    ev = _evaluate(formula, data, context, **spec_overrides)
+    if ev is None:
+        raise NotImplementedError("formulas of several parts are not supported.")
+    return ev[3]
 
 
 def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> np.ndarray | None:
@@ -608,6 +618,8 @@ def dense(formula: Any, data: Any, context: dict | None = None, **spec_overrides
     (int8 a:2 is 200, not -56). Categorical factors (C(a) of an integer a) keep their values and level names."""
     ev = _evaluate(formula, data, context, **spec_overrides)
     if ev is None:
+        if len(spec_overrides.pop("omit", ())):
+            raise NotImplementedError("formulas of several parts are not supported.")
         from formulaic import model_matrix
 
         return model_matrix(rhs_formula(formula), data, context=context, **spec_overrides)

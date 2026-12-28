@@ -6,10 +6,28 @@
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
 
+#calepin.chunk(echo: false, results: "hide")[
+```python
+import numpy as np
+import pandas as pd
+import XtX
+
+mtcars = pd.DataFrame({
+    "mpg": [21, 21, 22.8, 21.4, 18.7, 18.1, 14.3, 24.4, 22.8, 19.2, 17.8, 16.4, 17.3, 15.2, 10.4, 10.4, 14.7, 32.4, 30.4, 33.9, 21.5, 15.5, 15.2, 13.3, 19.2, 27.3, 26, 30.4, 15.8, 19.7, 15, 21.4],
+    "cyl": [6, 6, 4, 6, 8, 6, 8, 4, 4, 6, 6, 8, 8, 8, 8, 8, 8, 4, 4, 4, 4, 8, 8, 8, 8, 4, 4, 4, 8, 6, 8, 4],
+    "hp": [110, 110, 93, 110, 175, 105, 245, 62, 95, 123, 123, 180, 180, 180, 205, 215, 230, 66, 52, 65, 97, 150, 150, 245, 175, 66, 91, 113, 264, 175, 335, 109],
+    "wt": [2.62, 2.875, 2.32, 3.215, 3.44, 3.46, 3.57, 3.19, 3.15, 3.44, 3.44, 4.07, 3.73, 3.78, 5.25, 5.424, 5.345, 2.2, 1.615, 1.835, 2.465, 3.52, 3.435, 3.84, 3.845, 1.935, 2.14, 1.513, 3.17, 2.77, 3.57, 2.78],
+    "am": [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1],
+}).astype({"mpg": float})
+```
+]
+
 #title()
 
-A prediction and its standard error both use the same design row. In R, ask #link("reference/r/design_products.html")[`design_products()`] for both quantities together. XtX can reuse the work of finding the active columns and computing interaction terms.
+A prediction and its standard error both use the same design row. Ask #link("reference/r/design_products.html")[`design_products()`] for both quantities together. The two packages have the same arguments and output names, and #link("#differences-in-python")[the last section] lists the differences. XtX can reuse the work of finding the active columns and computing interaction terms.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
 fit <- lm(mpg ~ wt * factor(cyl), mtcars)
@@ -20,25 +38,56 @@ pred <- design_products(X, coef(fit), V = vcov(fit),
                         outputs = c("xb", "diag_xvxt"))
 cbind(fit = pred$xb, se = sqrt(pred$diag_xvxt))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+D = XtX.design_matrix("mpg ~ wt * C(cyl)", mtcars)
+y = mtcars["mpg"].to_numpy()
+XX = D.crossprod()
+beta = np.linalg.solve(XX, D.T @ y)
+V = np.linalg.inv(XX) * np.sum((y - D @ beta) ** 2) / (D.n - D.p)
+X = XtX.design_matrix(D, mtcars[:3])
+
+pred = XtX.design_products(X, beta, V=V, outputs=["xb", "diag_xvxt"])
+pd.DataFrame({"fit": pred["xb"], "se": np.sqrt(pred["diag_xvxt"])})
+```
+  ]
+]
 
 Here `xb` gives $X b$. With coefficient covariance $V$, `diag_xvxt` gives the variance of the fitted mean at each row, $x_i^top V x_i$. XtX computes the diagonal directly, avoiding an $n times n$ matrix. Check both results against `predict()`.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 ref <- predict(fit, cars, se.fit = TRUE)
 all.equal(pred$xb, as.vector(ref$fit))
 all.equal(sqrt(pred$diag_xvxt), as.vector(ref$se.fit))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+dense = np.asarray(X)
+np.allclose(pred["xb"], dense @ beta)
+np.allclose(pred["diag_xvxt"], np.diag(dense @ V @ dense.T))
+```
+  ]
+]
 
 The same rules apply to every request.
 
-- Supply `outputs` as a character vector of unique names. The result is a named list in that order, even for one output.
+- Supply `outputs` as a character vector of unique names (in Python, a list of strings). The result is a named list (a dict) in that order, even for one output.
 - Name all arguments after `loss` and supply only the inputs the outputs use. XtX checks for missing and unused inputs.
 - Request `eta` for $X b$ plus an optional `offset`. The offset leaves `xb` unchanged.
+- Supply a design with rows and finite entries. A request for only `xb`, `eta`, `diag_xtx`, `diag_xtwx` and `diag_xvxt` accepts any design.
 
 = Weighted least squares
 
 Use #link("reference/r/design_matrices.html")[`design_matrices()`] to keep the design, response and weights aligned through subsetting and missing-value removal. For a full-rank weighted least squares fit we need two products, $X^top W X$ and $X^top W y$, where $W = "diag"(w)$. We can skip the response sum of squares.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 m <- design_matrices(mpg ~ wt + factor(cyl), mtcars, weights = 1 + am)
 z <- design_products(m$x, y = m$y, w = m$weights,
@@ -47,6 +96,17 @@ b <- drop(solve(z$xtwx, z$xtwy))
 ref <- lm(mpg ~ wt + factor(cyl), mtcars, weights = 1 + am)
 all.equal(b, coef(ref))
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+m = XtX.design_matrices("mpg ~ wt + C(cyl)", mtcars, weights="1 + am")
+z = XtX.design_products(m.x, y=m.y, w=m.weights, outputs=["xtwx", "xtwy"])
+b = np.linalg.solve(z["xtwx"], z["xtwy"]).ravel()
+dict(zip(m.x.columns, b.round(4).tolist()))
+```
+  ]
+]
 
 For a matrix of responses $Y$, each column shares the same design and weights. The response products stay matrices, even for a single response.
 
@@ -65,6 +125,8 @@ You can mix both columns in one call. The argument `w` affects only the weighted
 
 At each trial coefficient vector, an optimizer may need the loss, its gradient and its Hessian. Prepare the design once with #link("reference/r/design_prepare.html")[`design_prepare()`] and bind the response to a native #link("reference/r/row_kernel.html")[`row_kernel()`]. The following code takes one Newton step, then requests only the loss to evaluate the proposed coefficients.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 m <- design_matrices(am ~ wt + hp, mtcars)
 plan <- design_prepare(m$x)
@@ -77,22 +139,51 @@ trial <- b - solve(step$hessian, step$gradient)
 check <- design_products(plan, trial, loss, outputs = "value")
 c(before = step$value, after = check$value)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+m = XtX.design_matrices("am ~ wt + hp", mtcars)
+loss = XtX.row_kernel("logit", m.y)
+b = np.zeros(m.x.p)
+
+step = XtX.design_products(m.x, b, loss, outputs=["value", "gradient", "hessian"])
+trial = b - np.linalg.solve(step["hessian"], step["gradient"])
+check = XtX.design_products(m.x, trial, loss, outputs="value")
+{"before": round(step["value"], 5), "after": round(check["value"], 5)}
+```
+  ]
+]
 
 XtX computes the quantities at the supplied coefficients. The caller chooses each step and decides when to stop. The built-in losses are `"gaussian"`, `"logit"`, `"poisson"` and `"huber"`. To weight the loss, use `row_kernel(..., weights = w)`. The separate `y` and `w` arguments of `design_products()` apply to direct products, so a single call can combine loss derivatives and other products.
 
 For example, request the gradient contribution of each group alongside the unweighted design crossproduct. The rows of `scores` follow the first appearance of each group. Their column sums recover the gradient. Here `loss` is the negative log likelihood, so each group contributes the negative of its conventional log-likelihood score.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 g <- design_products(plan, b, loss, by = mtcars$cyl,
                      outputs = c("scores", "xtx"))
 g$scores
 all.equal(colSums(g$scores), step$gradient)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+g = XtX.design_products(m.x, b, loss, by=mtcars["cyl"], outputs=["scores", "xtx"])
+g["scores"]
+np.allclose(g["scores"].sum(axis=0), step["gradient"])
+```
+  ]
+]
 
 = Your own row loss
 
 A custom function receives a block of linear predictors `eta`, their one-based row indices `rows`, and the highest requested derivative order. Compute the loss and its derivatives with respect to each predictor. Use the row indices to select the matching observations. This example implements half squared error.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 squared_error <- function(eta, rows, order) {
     e <- eta - m$y[rows]
@@ -107,6 +198,26 @@ custom <- design_products(plan, b, squared_error, outputs = want)
 native <- design_products(plan, b, row_kernel("gaussian", m$y), outputs = want)
 all.equal(custom, native)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+def squared_error(eta, rows, order):
+    e = eta - m.y[rows]
+    out = {"value": np.sum(e**2) / 2}
+    if order >= 1:
+        out["d1"] = e
+    if order >= 2:
+        out["d2"] = np.ones(len(e))
+    return out
+
+want = ["value", "gradient", "diag_hessian", "curvature"]
+custom = XtX.design_products(m.x, b, squared_error, outputs=want)
+native = XtX.design_products(m.x, b, XtX.row_kernel("gaussian", m.y), outputs=want)
+all(np.allclose(custom[k], native[k]) for k in want)
+```
+  ]
+]
 
 The callback can omit fields that the request does not use.
 
@@ -122,6 +233,8 @@ On supported designs XtX processes blocks of rows, called tiles, and can accumul
 
 On #link("out-of-core.html")[DuckDB or Parquet data], direct products run in SQL. Weighted and unweighted requests use separate aggregations. Row-wise predictions and quadratic forms stay lazy. Loss functions need local rows. Use #link("reference/r/design_reduce.html")[`design_reduce()`] to supply each batch with its own response and add the partial results. The same pattern works with a replayable reader.
 
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
 ```r
 read_batch <- function(i) mtcars[(8 * i - 7):(8 * i), ]
 stream <- design_matrix(~ wt + hp, read_batch,
@@ -132,5 +245,33 @@ evaluate <- function(X, y) {
 }
 all.equal(design_reduce(stream, evaluate, y = "am"), step)
 ```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+def read_batch(i):                       # i = 0, 1, 2, 3
+    return mtcars[8 * i:8 * (i + 1)]
+
+stream = XtX.design_matrix("~ wt + hp", read_batch, n_chunks=4, prototype=mtcars)
+
+def evaluate(X, y):
+    return XtX.design_products(X, b, XtX.row_kernel("logit", y), outputs=["value", "gradient", "hessian"])
+
+total = XtX.design_reduce(stream, evaluate, "am")
+all(np.allclose(total[k], step[k]) for k in step)
+```
+  ]
+]
 
 For repeated products with a very wide design, #link("reference/r/gram_operator.html")[`gram_operator()`] can apply the weighted Gram to a vector without storing a full $p times p$ matrix.
+
+= Differences in Python
+
+- `design_products()` returns a dict, and `outputs` is a string or a list of strings.
+- There is no `design_prepare()`: a design keeps what it prepares for the next call.
+- A loss of your own is called once, with all the rows: `rows` is a slice, and `eta[0]` is the predictor of row 0.
+- `design_reduce()` numbers the batches from 0. Its inputs can also go by keyword, as `design_reduce(stream, evaluate, y="am")`, which its argument `compress` needs.
+- With DuckDB or Parquet data, the response of `design_matrices()` must be numeric.
+- The tiles serve the derivatives of the native losses. Other requests use separate products, which are as fast there.
+
+Reference: #link("reference/python/XtX.design_products.html")[design_products], #link("reference/python/XtX.row_kernel.html")[row_kernel], #link("reference/python/XtX.design_matrices.html")[design_matrices], #link("reference/python/XtX.design_reduce.html")[design_reduce], #link("reference/python/XtX.gram_operator.html")[gram_operator].

@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from XtX._design import quadratic_diagonal
 from test_remote import FORMULAS, _frame, _load, _same
 
 duckdb = pytest.importorskip("duckdb")
@@ -58,9 +59,9 @@ def test_rows_and_quad(con, formula):
     rng = np.random.default_rng(5)
     A = rng.normal(size=(D.p, D.p))
     for V in (A @ A.T, A, A @ A.T - 3 * np.eye(D.p), np.zeros((D.p, D.p))):
-        q = XtX.quadratic_diagonal(D, V)
+        q = quadratic_diagonal(D, V)
         assert isinstance(q, RemoteColumn)
-        _same(_by_id(q, df, E), XtX.quadratic_diagonal(E, V), rtol=1e-10)
+        _same(_by_id(q, df, E), quadratic_diagonal(E, V), rtol=1e-10)
 
 
 def test_reduction_axes_match_memory(con):
@@ -169,7 +170,7 @@ def test_lazy_and_errors(con):
     with pytest.raises(ValueError):
         D @ np.array([np.nan] * D.p)
     with pytest.raises(ValueError):
-        XtX.quadratic_diagonal(D, np.eye(D.p + 1))
+        quadratic_diagonal(D, np.eye(D.p + 1))
     D2 = XtX.design_matrix("y ~ f + x", con, table="d")
     with pytest.raises(ValueError):
         c + D2 @ np.ones(D2.p)
@@ -229,7 +230,7 @@ def test_statement_is_rs(con):
 def test_remote_quadratic_extreme_diagonal(con):
     con.execute("CREATE TABLE tiny AS SELECT 0.1::DOUBLE AS x, 0.1::DOUBLE AS y")
     D = XtX.design_matrix("0 + x + y", con, table="tiny")
-    q = XtX.quadratic_diagonal(D, np.diag([1e308, -1e308]))
+    q = quadratic_diagonal(D, np.diag([1e308, -1e308]))
     np.testing.assert_array_equal(np.asarray(q), [0.])
-    q = XtX.quadratic_diagonal(D, 1e308 * np.array([[1., -1.], [-1., 1.]]))
+    q = quadratic_diagonal(D, 1e308 * np.array([[1., -1.], [-1., 1.]]))
     np.testing.assert_allclose(np.asarray(q), [0.], atol=1e-12)

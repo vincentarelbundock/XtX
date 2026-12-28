@@ -6,6 +6,8 @@ import pandas as pd
 import pytest
 
 import XtX
+from _frames import moments
+from XtX._design import quadratic_diagonal
 from test_remote import _frame, _load, _same
 
 duckdb = pytest.importorskip("duckdb")
@@ -72,12 +74,12 @@ def test_scaled_products(con, which):
     _close(XtX.design_statistic(S, "mean", weights="w"), XtX.design_statistic(Es, "mean", weights=w))
     # row-wise: predictions, row sums, quadratic forms are lazy columns
     n = len(D._log)
-    cols = [S @ b, S.sum(axis=1), S.mean(axis=1), XtX.quadratic_diagonal(S, np.eye(D.p) + 0.1)]
+    cols = [S @ b, S.sum(axis=1), S.mean(axis=1), quadratic_diagonal(S, np.eye(D.p) + 0.1)]
     assert all(isinstance(c, RemoteColumn) for c in cols) and len(D._log) == n
     _close(_by_id(cols[0], r), Es @ b)
     _close(_by_id(cols[1], r), Es.sum(axis=1))
     _close(_by_id(cols[2], r), Es.mean(axis=1))
-    _close(_by_id(cols[3], r), XtX.quadratic_diagonal(Es, np.eye(D.p) + 0.1))
+    _close(_by_id(cols[3], r), quadratic_diagonal(Es, np.eye(D.p) + 0.1))
     assert cols[0].to_frame().columns[0] == ".fitted"
     # scales multiply
     S2 = -(2 * S / D.column("w"))
@@ -121,8 +123,6 @@ def test_scale_errors(con):
     with pytest.raises(NotImplementedError):
         XtX.design_statistic(S, "sum", by="g")
     with pytest.raises(NotImplementedError):
-        XtX.augmented_gram(S, "y")
-    with pytest.raises(NotImplementedError):
         S.filter(D.column("x") > 0)
     assert isinstance(S.column("y"), RemoteColumn) and S.column("y")._design is D
 
@@ -144,7 +144,7 @@ def test_filter_matches_memory(con):
     _close(F.mean(weights="w"), G.mean(weights=rk.w.to_numpy()))
     _close(_by_id(F @ b, rk), G @ b)
     _close(F.column("y").sum(), rk.y.sum())
-    _close(XtX.augmented_gram(F, "y")["tss"], XtX.augmented_gram(G, rk.y.to_numpy())["tss"])
+    _close(moments(F, "y")["yty"], moments(G, rk.y.to_numpy())["yty"])
     # filtered again, scaled
     F2 = F.filter(F.column("x") > 0)
     k2 = rk.x.to_numpy() > 0
@@ -211,11 +211,11 @@ def test_scaled_weights_conditions_and_extreme_scales(con):
     _load(con, d, name="tiny")
     T = XtX.design_matrix("y ~ 0 + x", con, table="tiny")
     Et = 1e160 * XtX.design_matrix("y ~ 0 + x", d)
-    q = XtX.quadratic_diagonal(1e160 * T, np.eye(1))
-    _close(_by_id(q, d), XtX.quadratic_diagonal(Et, np.eye(1)))
+    q = quadratic_diagonal(1e160 * T, np.eye(1))
+    _close(_by_id(q, d), quadratic_diagonal(Et, np.eye(1)))
     _close((1e160 * T).T @ "y", Et.T @ d.y.to_numpy())
     # a missing scale stays missing with V = 0
-    Z = XtX.quadratic_diagonal(float("nan") * T, np.zeros((1, 1)))
+    Z = quadratic_diagonal(float("nan") * T, np.zeros((1, 1)))
     assert np.all(np.isnan(Z.to_numpy()))
 
 
@@ -233,5 +233,5 @@ def test_scaled_by_and_weighted_by_sql_predicates(con):
             _close(S.sum(weights=wt), Es.sum(weights=wv))
             _close(S.mean(weights=wt), Es.mean(weights=wv))
         _close(S.T @ "y", Es.T @ r.y.to_numpy())
-        _close(_by_id(XtX.quadratic_diagonal(S, V), r), XtX.quadratic_diagonal(Es, V))
+        _close(_by_id(quadratic_diagonal(S, V), r), quadratic_diagonal(Es, V))
         _close(_by_id(S @ b, r), Es @ b)

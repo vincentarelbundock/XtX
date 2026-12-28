@@ -24,7 +24,7 @@ run <- function() {
         crossprod(D),
         crossprod(D, d$x),
         colSums(D),
-        quadratic_diagonal(D, diag(ncol(D))),
+        XtX:::quadratic_diagonal(D, diag(ncol(D))),
         design_statistic(D, "mean", by = d$g)
     )
 }

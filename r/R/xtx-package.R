@@ -64,8 +64,8 @@
 #'   Accelerate (since macOS 15) are kept to one thread, then given back
 #'   their threads. With one thread of XtX, they still use their own
 #'   threads for the numeric columns in products such as `crossprod()` and
-#'   in `qr()`, which helps wide designs, but not in
-#'   [quadratic_diagonal()]. To run everything on one thread, also set the
+#'   in `qr()`, which helps wide designs, but not in the variances of
+#'   predictions (`diag_xvxt` in [design_products()]). To run everything on one thread, also set the
 #'   environment variable `OMP_NUM_THREADS=1` or `OPENBLAS_NUM_THREADS=1`.
 #' * `xtx.dedup` (default `"auto"`): whether the kernels compute once per
 #'   group of rows whose inputs are identical: `"auto"` when the work saved
@@ -91,10 +91,10 @@
 #' * `xtx.remote_compress_max` (default `1e6`): the most distinct rows that
 #'   a compressed product may have.
 #'
-#' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()])
-#' compute each row independently, so their results do not depend on the
-#' number of threads. One exception: the dense columns of
-#' [quadratic_diagonal()] go through the BLAS, and a BLAS that runs on
+#' The dense fill and the row-wise kernels (`%*%`, `diag_xvxt` in
+#' [design_products()]) compute each row independently, so their results do
+#' not depend on the number of threads. One exception: the dense columns of
+#' `diag_xvxt` go through the BLAS, and a BLAS that runs on
 #' several threads of its own (OpenBLAS built with OpenMP, for example) can
 #' change the last digits between one thread and several. Sums over rows
 #' (`crossprod()`, `colSums()` and `colMeans()`, with or without groups)

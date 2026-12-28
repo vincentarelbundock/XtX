@@ -68,11 +68,9 @@
 #'   the call). `by` is not for remote designs.
 #' * `colSums(x)`, `colMeans(x)`, `rowSums(x)` and `rowMeans(x)`: as for
 #'   the dense matrix, without `na.rm` or `dims`. Sums and means within
-#'   groups of rows, or weighted, are [design_statistic()]; the diagonal of
-#'   `X V X'` is [quadratic_diagonal()], that of `X V Y'` for another design
-#'   on the same rows [bilinear_diagonal()], and the weighted sums of
-#'   squares of the columns (the diagonal of `crossprod(x, weights = w)`)
-#'   [gram_diagonal()].
+#'   groups of rows, or weighted, are [design_statistic()]. The diagonals of
+#'   `X V X'` and of `crossprod(x, weights = w)` are the outputs `diag_xvxt`
+#'   and `diag_xtwx` of [design_products()].
 #' * `rowsum(x, group)`: the column sums within groups, as [base::rowsum()]
 #'   on the dense matrix: `design_statistic(x, "sum", by = group)`, so
 #'   `group` can also be a grouping made by [design_groups()] or, remotely,
@@ -139,7 +137,7 @@
 #' column (`crossprod()`, `colSums()`, [design_statistic()]) are those of `x` at the columns `j`, and cost what
 #' they cost on `x` (except blocks of `crossprod()` of a wide design,
 #' computed from the columns `j`: see *Products and sums*); products that mix columns (`%*%`, `rowSums()`,
-#' [quadratic_diagonal()]) take zeros for the other columns, and in memory a
+#' `diag_xvxt` in [design_products()]) take zeros for the other columns, and in memory a
 #' row where another column is not finite comes from its dense row, so
 #' that `NA`, `NaN` and `Inf` are where `as.matrix(x)[, j]` puts them. So
 #' the columns of a fit that are not aliased, `D[, !is.na(coef(fit))]`, stay
@@ -297,9 +295,10 @@
 #' * `colSums(D)` and `colMeans(D)`; within groups, or weighted,
 #'   [design_statistic()] with `by` a grouping or `"g"` (a column, or a
 #'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
-#'   them); the weighted sums of squares of the columns, [gram_diagonal()].
-#' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)`,
-#'   `quadratic_diagonal(D, V)` and `bilinear_diagonal(D, V, s * D)`: a remote column (see [design_methods]),
+#'   them); the weighted sums of squares of the columns, `diag_xtwx` in
+#'   [design_products()].
+#' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and the outputs `xb`, `eta`
+#'   and `diag_xvxt` of [design_products()]: a remote column (see [design_methods]),
 #'   a lazy SQL expression over the rows of the design, where a design in
 #'   memory returns a vector. Arithmetic on it builds another column;
 #'   `as.vector(p)` reads its values into R, `as.data.frame(p, keep = "id")`

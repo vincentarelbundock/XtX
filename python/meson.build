@@ -1,6 +1,6 @@
 project('XtX', 'c',
   meson_version: '>=1.4',
-  version: '0.0.2',
+  version: '0.0.3',
   default_options: ['c_std=c99', 'buildtype=release', 'b_ndebug=if-release'])
 
 py = import('python').find_installation(pure: false)
@@ -15,7 +15,7 @@ add_project_arguments(meson.get_compiler('c').get_supported_arguments('-ffp-cont
 # The shared C core: src/XtX/core is a copy of c/ at the root of the
 # repository (`make sync` there), so that the sdist builds on its own.
 py.extension_module('_core',
-  ['src/XtX/_core.c', 'src/XtX/core/tiles.c', 'src/XtX/core/structured.c', 'src/XtX/core/gsum.c',
+  ['src/XtX/_core.c', 'src/XtX/core/tiles.c', 'src/XtX/core/cells.c', 'src/XtX/core/structured.c', 'src/XtX/core/gsum.c',
    'src/XtX/core/contract.c', 'src/XtX/core/rows.c', 'src/XtX/core/groups.c', 'src/XtX/core/chol.c',
    'src/XtX/core/assemble.c', 'src/XtX/core/sql.c'],
   include_directories: include_directories('src/XtX'),
@@ -24,5 +24,5 @@ py.extension_module('_core',
   subdir: 'XtX')
 
 py.install_sources(
-  ['src/XtX/__init__.py', 'src/XtX/_algebra.py', 'src/XtX/_design.py', 'src/XtX/_diagonals.py', 'src/XtX/_formulaic.py', 'src/XtX/_groups.py', 'src/XtX/_ops.py', 'src/XtX/_options.py', 'src/XtX/_pandas.py', 'src/XtX/_qr.py', 'src/XtX/_remote.py', 'src/XtX/_remote_columns.py', 'src/XtX/_remote_compress.py', 'src/XtX/_remote_groups.py', 'src/XtX/_remote_scaled.py', 'src/XtX/_remote_source.py', 'src/XtX/_rowgroups.py', 'src/XtX/_rows.py'],
+  ['src/XtX/__init__.py', 'src/XtX/_algebra.py', 'src/XtX/_design.py', 'src/XtX/_diagonals.py', 'src/XtX/_formulaic.py', 'src/XtX/_gram_operator.py', 'src/XtX/_matrices.py', 'src/XtX/_groups.py', 'src/XtX/_ops.py', 'src/XtX/_options.py', 'src/XtX/_pandas.py', 'src/XtX/_products.py', 'src/XtX/_qr.py', 'src/XtX/_reduce.py', 'src/XtX/_remote.py', 'src/XtX/_remote_columns.py', 'src/XtX/_remote_compress.py', 'src/XtX/_remote_groups.py', 'src/XtX/_remote_scaled.py', 'src/XtX/_remote_source.py', 'src/XtX/_rowgroups.py', 'src/XtX/_rows.py'],
   subdir: 'XtX')

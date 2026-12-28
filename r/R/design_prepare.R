@@ -25,9 +25,15 @@ design_prepare <- function(x, cells = TRUE) {
         return(x)
     }
     checkmate::assert_flag(cells)
+    xtx_execution_plan(x, cells) %||% stop("Supply a nonempty finite design.")
+}
+
+## The plan of a design, or NULL when it is empty or not finite.
+xtx_execution_plan <- function(x, cells = TRUE) {
+    if (inherits(x, "xtx_execution")) return(x)
     if (xtx_is_remote(x) || !(inherits(x, "xtx_matrix") || xtx_is_sub(x) ||
                               is.matrix(x) && is.numeric(x))) stop("Supply an in-memory design.")
-    if (!nrow(x) || !ncol(x) || !design_finite(x)) stop("Supply a nonempty finite design.")
+    if (!nrow(x) || !ncol(x) || !design_finite(x)) return(NULL)
     if (is.matrix(x) && !is.double(x)) storage.mode(x) <- "double"
     blocks <- design_blocks(x)
     args <- if (inherits(x, "xtx_matrix") && jac_kernel_ok(J <- as_jac(x))) jac_args(J)

@@ -20,7 +20,7 @@ workflow <- function(data, w = NULL) {        # w: weights per row (counts) or N
   J <- dlogis(e1) * X1 - dlogis(e0) * X0
   jbar <- drop(crossprod(J, ww))
   se <- sqrt(drop(t(jbar) %*% V %*% jbar))
-  unit_se <- sqrt(quadratic_diagonal(J, V))
+  unit_se <- sqrt(design_products(J, V = V, outputs = "diag_xvxt")$diag_xvxt)
   list(est = est, se = se, unit_se = unit_se)
 }
 options(xtx.dedup = FALSE); A <- el(function() workflow(d))

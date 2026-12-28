@@ -7,7 +7,7 @@ base_predict_se <- function(fit, newdata) {
 }
 fast_predict_se <- function(fit, newdata, spec) {
     D <- design_matrix(spec, newdata)
-    sqrt(quadratic_diagonal(D, vcov(fit)))
+    sqrt(design_products(D, V = vcov(fit), outputs = "diag_xvxt")$diag_xvxt)
 }
 
 bench::mark(

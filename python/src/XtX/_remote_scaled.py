@@ -60,14 +60,14 @@ class RemoteScaled(_RemoteRows):
     * ``T @ y``: X' diag(s) y (the transposed product uses the scale once);
     * ``sum(weights=w)``: X' (s w); ``mean(weights=w)``: that over n (or the sum of ``w``); ``sum(axis=1)``,
       ``mean(axis=1)``: lazy columns, ``s`` times those of ``D``;
-    * ``@ b``: the column ``s * (D @ b)``; ``quadratic_diagonal()``: diag(S X V X' S), from the products
-      ``s * (X u)``, scaled before they are squared;
+    * ``@ b``: the column ``s * (D @ b)``; ``diag_xvxt`` of :func:`design_products`: diag(S X V X' S), from the
+      products ``s * (X u)``, scaled before they are squared;
     * ``design_statistic(stat)`` without ``by``.
 
     ``weights`` are independent of the scale (a column or SQL expression of the table, or a column of ``D``);
     ``y``, ``weights`` and the scale are columns of ``D``, and ``column()`` makes columns of ``D``.  A missing
     scale (NULL or NaN) makes the products missing, as a missing weight does.  Arrays and lists are refused: an
-    array has no row alignment with the remote rows.  ``design_statistic(by=...)``, ``augmented_gram()`` and
+    array has no row alignment with the remote rows.  ``design_statistic(by=...)`` and
     ``filter()`` are not available on a scaled design (filter ``D`` first, then scale).  The Gram matrix forms
     ``s**2`` in the database: a scale beyond about 1e154 in magnitude overflows there, where the in-memory scaled
     design scales the rows first.

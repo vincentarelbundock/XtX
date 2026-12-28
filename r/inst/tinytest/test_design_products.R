@@ -130,6 +130,61 @@ local({
         expect_identical(design_products(A, b, V = diag(4), outputs = c("xb", "diag_xvxt"))$xb,
                          as.vector(A %*% b))
     }
-    bad <- design_matrix(~ x, data.frame(x = c(1, Inf)))
-    expect_error(design_products(bad, c(0, 1), V = diag(2), outputs = c("xb", "diag_xvxt")))
+})
+
+# Predictions and diagonals accept rows that are not finite, and no rows:
+# the values of the dense computation, one output at a time or together.
+local({
+    old <- options(na.action = "na.pass")
+    on.exit(options(old))
+    d <- data.frame(x = c(1, Inf, NaN, NA, 2, -3), z = c(0.5, 1, 2, -1, 0, 3), f = factor(c("a", "b", "a", "b", "b", "a")))
+    good <- c(1, 5, 6)
+    D <- design_matrix(~ x * f + z, d)
+    D0 <- design_matrix(~ x * f + z, transform(d, z = z - 1, x = 2 * x))
+    w <- c(1, -2, 0, 3, 0.5, 1)
+    off <- c(1, 2, 3, 4, 5, 6) / 7
+    keys <- c("xb", "eta", "diag_xvxt", "diag_xtx", "diag_xtwx")
+    request <- function(x, b, V, w, off, keys) {
+        need <- function(value, key) if (any(key %in% keys)) value
+        design_products(x, need(b, c("xb", "eta")), w = need(w, "diag_xtwx"), V = need(V, "diag_xvxt"),
+                        offset = need(off, "eta"), outputs = keys)
+    }
+    for (x in list(D, as.matrix(D), 2 * D - D0, w * D, D[, 1:3], D[, c(2, 1, 2)], design_matrix(~ x, d),
+                   design_matrix(~ x + f, d, contrasts.arg = list(f = "contr.sum")))) {
+        p <- ncol(x)
+        b <- seq_len(p) / p
+        V <- matrix(rnorm(p * p), p)
+        X <- unname(as.matrix(x))
+        ref <- list(xb = as.vector(x %*% b), eta = as.vector(x %*% b) + off, diag_xvxt = XtX:::quadratic_diagonal(x, V),
+                    diag_xtx = XtX:::gram_diagonal(x), diag_xtwx = XtX:::gram_diagonal(x, w))
+        ans <- request(x, b, V, w, off, keys)
+        expect_equal(ans, ref)
+        for (k in list("xb", "eta", "diag_xvxt", "diag_xtx", "diag_xtwx", c("xb", "diag_xvxt"), c("diag_xtx", "xb")))
+            expect_equal(request(x, b, V, w, off, k), ref[k])
+        # the bad rows do not change the others
+        expect_equal(ans$xb[good], drop(X[good, ] %*% b))
+        expect_equal(ans$diag_xvxt[good], rowSums((X[good, ] %*% V) * X[good, ]))
+        expect_identical(is.finite(ans$diag_xvxt), seq_len(6L) %in% good)
+        # no rows
+        zero <- x[0L, , drop = FALSE]
+        empty <- list(xb = numeric(), eta = numeric(), diag_xvxt = numeric(),
+                      diag_xtx = 0 * XtX:::gram_diagonal(x[good, , drop = FALSE]))
+        empty$diag_xtwx <- empty$diag_xtx
+        expect_equal(request(zero, b, V, w[0L], off[0L], keys), empty)
+        for (k in list("xb", "diag_xvxt", "diag_xtwx", c("xb", "diag_xvxt")))
+            expect_equal(request(zero, b, V, w[0L], off[0L], k), empty[k])
+        # every other product needs finite rows, and the inputs are finite
+        for (bad in list(x, zero)) {
+            m <- nrow(bad)
+            expect_error(design_products(bad, outputs = "xtx"), "finite design")
+            expect_error(design_products(bad, y = numeric(m), outputs = c("diag_xtx", "xty")), "finite design")
+            expect_error(design_products(bad, b, row_kernel("gaussian", numeric(m)), outputs = "value"), "finite design")
+        }
+        expect_error(design_products(x, replace(b, 1L, NA), outputs = "xb"))
+        expect_error(design_products(x, w = replace(w, 1L, Inf), outputs = "diag_xtwx"))
+        expect_error(design_products(x, V = replace(V, 1L, Inf), outputs = "diag_xvxt"))
+        expect_error(design_products(x, b, V = V, offset = replace(off, 1L, NaN), outputs = c("eta", "diag_xvxt")))
+    }
+    expect_error(design_products(data.frame(x = 1), outputs = "diag_xtx"), "in-memory design")
+    expect_error(design_prepare(D), "finite design")
 })

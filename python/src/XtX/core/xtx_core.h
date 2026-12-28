@@ -439,6 +439,19 @@ double xtx_tiles_collect(const xtx_tiles *, const double *, const double *,
                          int, xtx_tile_callback, const void *, double *, double *,
                          double *, const xtx_reductions *);
 double xtx_tile_weighted(const void *, xtx_len, int, const double *, const double *, double *, double *);
+/* The losses of rows first .. first + n - 1, summed, with their first and
+   second derivatives in g and h (n each, or NULL). w may be NULL (ones);
+   a row of zero weight is skipped before its loss is evaluated. */
+enum { XTX_GAUSSIAN = 1, XTX_LOGIT, XTX_POISSON, XTX_HUBER };
+typedef struct {
+    const double *y, *w;
+    xtx_len n;
+    int kind;
+    double delta; /* the cutoff of XTX_HUBER */
+} xtx_loss;
+double xtx_rows_loss(const xtx_loss *, xtx_len first, xtx_len n, const double *eta, double *g, double *h);
+/* The same as a tile callback on an xtx_loss: NaN when a predictor is not finite. */
+double xtx_tile_loss(const void *, xtx_len, int, const double *, const double *, double *, double *);
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
                    const double *, int, double *);
@@ -608,11 +621,6 @@ void xtx_rows_predict(const xtx_jrows *, const int *rows, xtx_len n, const doubl
                       int nthreads, double *out, const double *b, double *xb);
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *V,
 		   int nthreads, double *o);
-/* o = diag(A V B') (n) for two Jacobians with the same rows and a finite
-   pa x pb V (not assumed symmetric); xtx_rows_quad() is the case B = A,
-   with the same arithmetic. */
-void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
-		       const double *V, int nthreads, double *o);
 /* o = diag(J' diag(w) J) (p): the weighted sums of squares of the columns,
    w NULL (all ones) or one weight per computed row, any values. */
 void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
@@ -779,6 +787,45 @@ int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic, int nd,
 int xtx_patterns_size(const xtx_patterns *a);
 void xtx_patterns_first(const xtx_patterns *a, int old, int *first);
 void xtx_patterns_totals(const xtx_patterns *a, int ns, double *out);
+/* Weighted moments by observed combination of factor levels (cells.c).
+   Cell a (0 .. m - 1) has k entries: index[a k + j] is a one-based
+   coefficient (0: a reference level) and tag[j] its one-based coordinate
+   in a basis of q columns, the first of which is 1 (basis[0] is unused). */
+typedef struct {
+    int q, k, m, p;
+    const int *index, *tag;
+} xtx_cells;
+/* The one-based cell of each row and *first (scratch), the one-based first
+   row of each cell. Codes are 1 .. levels[j]. Returns the number of cells,
+   or -1 when there are more than cap < n. */
+xtx_len xtx_core_cell_map(int k, const int *const *codes, const int *levels, int n,
+                          int cap, int *map, int **first);
+/* mom: the q x q moments of each cell; diag (p): diag(X'WX); prod (p x
+   nrhs): X' rhs, not weighted. */
+void xtx_core_cell_moments(const xtx_cells *, int n, const int *map, const double *const *basis,
+                           const double *w, int nrhs, const double *rhs,
+                           double *mom, double *diag, double *prod);
+/* z = (X'WX + diag(ridge)) x from the moments. */
+void xtx_core_cell_mult(const xtx_cells *, const double *mom, const double *ridge,
+                        int nrhs, const double *x, double *z);
+/* Lower Cholesky factors of m blocks of size q, in place: 0 when one is not
+   safely positive definite. solve(): x (m q x nrhs) in place. */
+int xtx_core_cell_factor(int m, int q, double *blocks);
+void xtx_core_cell_solve(int m, int q, const double *factors, int nrhs, double *x);
+/* z = M x or M' x (p x nrhs), row i of M having +-1 in the one-based signed
+   columns map[i k + ...] (0: none). */
+void xtx_core_cell_transform(int p, int k, const int *map, int nrhs, const double *x,
+                             int transpose, double *z);
+/* Weighted sums of products of basis columns over one grouping of the rows
+   (m groups). Product j is that of columns c % q and c / q, with c =
+   coordinates[j] - 1. The group of row i is 1 (ids NULL), ids[i], or, with
+   a and b, ids[a[i] - 1 + na (b[i] - 1)]. out: m x terms, block by block. */
+typedef struct {
+    int m, terms, na, nb;
+    const int *coordinates, *ids, *a, *b;
+} xtx_pair_block;
+void xtx_core_pair_moments(int n, int q, const double *const *basis, const double *w,
+                           int nblocks, const xtx_pair_block *blocks, double *out);
 /* The number of distinct rows of the ndbl double columns dc (by their bits),
    or -1 as soon as more than `limit` are seen. */
 xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double limit);

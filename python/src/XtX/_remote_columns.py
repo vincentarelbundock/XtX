@@ -1,4 +1,4 @@
-"""Lazy columns of remote designs: D @ b, row sums and means, quadratic_diagonal(D, V), and their arithmetic, as SQL expressions over the rows (a port of R's column.R).
+"""Lazy columns of remote designs: D @ b, row sums and means, diag(X V X'), and their arithmetic, as SQL expressions over the rows (a port of R's column.R).
 
 Kata 6099.
 
@@ -7,7 +7,7 @@ expression over the rows (the table of the design and the nodes below).
 Nothing is read until its values are asked for: ``np.asarray(col)``,
 ``col.to_numpy()`` and ``col.to_frame()`` run one query over the rows of the
 design.  The statements are those of the R package (``D %*% b`` is the core's
-``xtx_sqlpred_*()``, as in R's ``xtx_p_mult()``; ``quadratic_diagonal()`` is
+``xtx_sqlpred_*()``, as in R's ``xtx_p_mult()``; diag(X V X') is
 R's ``xtx_p_quad()``).
 """
 
@@ -179,7 +179,7 @@ class RemoteColumn:
     column).
 
     Made by ``D @ b`` (and ``D @ B`` for a p x K matrix: K columns), ``D.sum(axis=1)``, ``D.mean(axis=1)``,
-    :func:`quadratic_diagonal` and ``D.column("y")``.  Arithmetic builds new columns
+    ``diag_xvxt`` of :func:`design_products` and ``D.column("y")``.  Arithmetic builds new columns
     (``+ - * / **`` with numbers and with columns of the same design, unary ``-``), and so do numpy's ``exp``,
     ``log`` (R's at zero and below), ``sqrt`` and ``abs``; nothing is read until the values are asked for:
 
@@ -205,7 +205,7 @@ class RemoteColumn:
 
     A one-column ``RemoteColumn`` of a design is also accepted where that design takes weights or a response:
     ``D.crossprod(weights=w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
-    ``design_statistic(D, stat, by=, weights=)`` and ``augmented_gram(D, z, weights=)``.  A column of another
+    ``design_statistic(D, stat, by=, weights=)`` and ``design_products(D, y=, w=, outputs=)``.  A column of another
     design raises an error.  The database evaluates the column inside the scan, so the residuals of a fit, and
     weights computed from them, are never read.
 
@@ -762,22 +762,29 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     text, as SQL computes it (there ``log()`` is DuckDB's, base 10), cast to DOUBLE: a SQL comparison such as
     ``"x > 0"`` is 0 or 1 (NULL where an operand is), a numeric column like any other, not a Boolean one.  As a
     grouping key (``by``) the text keeps its own type (strings, exact integers)."""
-    from ._remote import _no_nul, _Translator
+    from ._remote import _no_nul
 
     if not isinstance(column, str):
         raise TypeError("`column` must be a column of the table, or an expression of its columns (a string).")
     _no_nul(column, "column")
-    if column in D._types:
-        if D._types[column].split("(")[0] not in _NUMERIC:
-            raise ValueError(f"column `{column}` is not numeric ({D._types[column]}).")
-        return RemoteColumn(D, ["CAST(s.%s AS DOUBLE)" % _quote(D._kw, [column])[0]], (), vec=True, label=[column])
+    sql, label, key = column_sql(column, D._types, D._kw)
+    out = RemoteColumn(D, [sql], (), vec=True, label=label)
+    out._key = key
+    return out
+
+
+def column_sql(column: str, types: dict, kw: list | None) -> tuple[str, list | None, str | None]:
+    """The SQL of a column or of an expression, as a double; its label; and SQL text as is, to group by."""
+    from ._remote import _Translator
+
+    if column in types:
+        if types[column].split("(")[0] not in _NUMERIC:
+            raise ValueError(f"column `{column}` is not numeric ({types[column]}).")
+        return "CAST(s.%s AS DOUBLE)" % _quote(kw, [column])[0], [column], None
     try:
-        sql = _Translator(D._types, D._kw)(column)
+        return _Translator(types, kw)(column), None, None
     except NotImplementedError:  # (includes _Untranslatable: no translation, so SQL text)
-        out = RemoteColumn(D, ["CAST((%s) AS DOUBLE)" % column], (), vec=True)
-        out._key = "(%s)" % column
-        return out
-    return RemoteColumn(D, [sql], (), vec=True)
+        return "CAST((%s) AS DOUBLE)" % column, None, "(%s)" % column
 
 
 def row_sums(D: Any, mean: bool = False) -> RemoteColumn:

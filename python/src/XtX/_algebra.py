@@ -510,8 +510,8 @@ class DesignCombination(_Algebra):
     Made by ``D1 + D0``, ``D1 - D0`` or ``s1 * D1 - s0 * D0`` (``s`` a number
     or one value per row), typically ``D1 = design_matrix(D, nd1)`` and
     ``D0 = design_matrix(D, nd0)``, the designs of two counterfactual data sets:
-    ``J @ beta`` is then the comparison and
-    ``np.sqrt(XtX.quadratic_diagonal(J, V))`` its standard error, without
+    ``J @ beta`` is then the comparison and the square root of the output
+    ``diag_xvxt`` of :func:`design_products` its standard error, without
     forming either matrix (R: ``D1 - D0``, ``s1 * D1 - s0 * D0``).
 
     The products are those of the dense matrix
@@ -545,7 +545,7 @@ class DesignCombination(_Algebra):
     Supported: ``J @ B``, ``A @ J``, ``J.T @ Y``, ``J.crossprod(weights=)``,
     ``J.sum()``, ``J.mean()``, ``np.asarray(J)``, rows ``J[i]``, columns
     ``J[:, j]`` (a :class:`DesignColumns`), ``s * J``, ``-J``,
-    :func:`quadratic_diagonal`, :func:`design_statistic` and
+    :func:`design_products`, :func:`design_statistic` and
     :func:`design_finite`. Remote designs cannot be combined.
 
     Attributes
@@ -572,7 +572,7 @@ class DesignCombination(_Algebra):
            [0., 1., 0., 1.]])
     >>> J @ np.array([1.0, 2.0, 3.0, 4.0])
     array([2., 6., 2., 6.])
-    >>> XtX.quadratic_diagonal(J, np.eye(4))
+    >>> XtX.design_products(J, V=np.eye(4), outputs="diag_xvxt")["diag_xvxt"]
     array([1., 2., 1., 2.])
     """
 
@@ -826,7 +826,7 @@ class DesignColumns(_Algebra):
         self.columns = [parent.columns[c] for c in self._cols]
         self.index = parent.index
         self.model_spec = parent.model_spec
-        self._bad_rows: list = [None, None]  # (products, quadratic diagonal)
+        self._bad_rows: np.ndarray | None = None
 
     def __repr__(self) -> str:
         cols = ", ".join(self.columns[:6]) + (", ..." if self.p > 6 else "")
@@ -840,26 +840,21 @@ class DesignColumns(_Algebra):
             r = rows[k:k + step]
             yield r, np.asarray(self._parent[r])
 
-    def _bad(self, quad: bool = False) -> np.ndarray:
+    def _bad(self) -> np.ndarray:
         """The rows where a column of the parent that is not selected is not finite (their products are
-        computed from their dense rows); for the bilinear diagonal (``quad``), every row of the parent that
-        is not finite, as the zeros padding V meet its non-finite entries in either kind of column. Found
-        once, unless the parent reads storage the caller can change."""
-        if self._bad_rows[quad] is not None:
-            return self._bad_rows[quad]
+        computed from their dense rows). Found once, unless the parent reads storage the caller can change."""
+        if self._bad_rows is not None:
+            return self._bad_rows
         P = self._parent
         other = np.setdiff1d(np.arange(P.p), self._cols)
         rows = [np.zeros(0, dtype=np.intp)]
         if other.size and self.n:
             cand = np.flatnonzero(~_rows_finite(P))
-            if quad:
-                rows.append(cand)
-            else:
-                for r, Xc in self._blocks(cand):
-                    rows.append(r[~np.isfinite(Xc)[:, other].all(axis=1)])
+            for r, Xc in self._blocks(cand):
+                rows.append(r[~np.isfinite(Xc)[:, other].all(axis=1)])
         out = np.concatenate(rows)
         if not _shared_storage(P):
-            self._bad_rows[quad] = out
+            self._bad_rows = out
         return out
 
     def _dense_only(self, operand: np.ndarray, quad: bool = False) -> bool:

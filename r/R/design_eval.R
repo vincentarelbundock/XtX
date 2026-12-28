@@ -6,8 +6,9 @@
 #' derivatives at a trial coefficient vector. To reuse the same rows over
 #' several calls, pass a [design_prepare()] plan.
 #'
-#' @param x A nonempty finite in-memory design, numeric matrix, execution
-#'   plan from [design_prepare()], or remote design from [design_matrix()].
+#' @param x An in-memory design, numeric matrix, execution plan from
+#'   [design_prepare()], or remote design from [design_matrix()]. It must
+#'   have rows and finite entries, except as described in *Value*.
 #' @param b Finite numeric vector of coefficients in design column order.
 #'   Required for `xb`, `eta` and all loss outputs.
 #' @param loss A [row_kernel()] or a function of the linear predictor,
@@ -44,6 +45,16 @@
 #'   * `scores` is a matrix with one row per group in order of first
 #'     appearance. Each row sums the design rows times their `d1` in
 #'     that group. The column sums give `gradient`.
+#'
+#'   A request for `xb`, `eta`, `diag_xtx`, `diag_xtwx` and `diag_xvxt`
+#'   alone also accepts a design without rows or with entries that are not
+#'   finite. The results then have the `NA`, `NaN` and `Inf` of the dense
+#'   computation, so a bad row does not change the predictions and
+#'   variances of the other rows.
+#'
+#'   The rows of `D1 - D0` or `s1 * D1 - s0 * D0` are combined before the
+#'   products. For a difference or a ratio of two predictions, `diag_xvxt`
+#'   of the combination gives the variance with its covariance term.
 #' @section Row losses:
 #' A custom `loss(eta, rows, order)` receives a block of predictors,
 #' their one-based row numbers and the highest derivative order needed.
@@ -76,6 +87,10 @@
 #' z <- design_products(m$x, y = m$y, w = m$weights, outputs = c("xtwx", "xtwy"))
 #' b <- drop(solve(z$xtwx, z$xtwy))
 #' design_products(m$x, b, V = solve(z$xtwx), outputs = c("xb", "diag_xvxt"))
+#'
+#' # variances of the differences between two predictions of each row
+#' D1 <- design_matrix(m$x, transform(mtcars, wt = wt + 1))
+#' design_products(D1 - m$x, V = solve(z$xtwx), outputs = "diag_xvxt")
 #'
 #' plan <- design_prepare(m$x)
 #' K <- row_kernel("gaussian", m$y, weights = m$weights)
@@ -121,9 +136,13 @@ design_products <- function(x, b = NULL, loss = NULL, ..., y = NULL, w = NULL,
     remote <- xtx_is_remote(x)
     if (remote && objective) stop("Loss callbacks require local rows. Use design_reduce() to process batches.")
     paired <- !remote && !is.null(b) && keep_q && all(outputs %in% c("xb", "eta", "diag_xvxt"))
-    # Structured prediction validates its inputs while selecting the kernel.
-    # Avoid scanning the rows and preparing unrelated solver blocks twice.
-    plan <- if (!remote && !(paired && (inherits(x, "xtx_matrix") || xtx_is_sub(x)))) design_prepare(x)
+    # Predictions and diagonals have IEEE values on any rows, also none.
+    open <- !remote && all(outputs %in% c("xb", "eta", "diag_xtx", "diag_xtwx", "diag_xvxt"))
+    # Structured prediction and a single diagonal validate their inputs while
+    # selecting the kernel. Avoid scanning the rows and preparing unrelated
+    # solver blocks twice.
+    direct <- (paired || (open && length(outputs) == 1L)) && (inherits(x, "xtx_matrix") || xtx_is_sub(x))
+    plan <- if (!remote && !direct) if (open) xtx_execution_plan(x) else design_prepare(x)
     if (!is.null(plan)) x <- plan$x
     p <- ncol(x)
     if (!is.null(b)) b <- xtx_vector_arg(b, p)
@@ -164,8 +183,9 @@ design_products <- function(x, b = NULL, loss = NULL, ..., y = NULL, w = NULL,
             groups <- xtx_score_groups(by, n)
             if (!is.null(offset)) offset <- xtx_vector_arg(offset, n)
             if (!is.null(y) && !is.matrix(y)) y <- matrix(y, n)
-            ans <- xtx_local_products(plan, b, loss, native, y, w, V, offset, groups, need,
-                                      intersect(need, algebra), pass_q)
+            ans <- if (is.null(plan)) xtx_separate_products(x, b, y, w, V, offset, need)
+                   else xtx_local_products(plan, b, loss, native, y, w, V, offset, groups, need,
+                                           intersect(need, algebra), pass_q)
         }
     }
     cn <- colnames(x)
@@ -321,7 +341,7 @@ xtx_remote_products <- function(x, b, y, w, V, offset, need) {
 # Share packed panels for numeric matrices, term blocks and contrast
 # lookups for structured designs, or active columns for general row designs.
 xtx_joint_prediction <- function(x, plan, b, V) {
-    if (is.matrix(x)) {
+    if (is.matrix(x) && !is.null(plan)) {
         z <- .Call(C_xtx_eval_r, plan, b, NULL, 0L, TRUE, NULL, FALSE, FALSE,
                    NULL, 0L, V, TRUE, NULL, design_threads())
         return(list(xb = z$eta, diag_xvxt = z$quadratic))
@@ -341,7 +361,7 @@ xtx_joint_prediction <- function(x, plan, b, V) {
             }
         }
     }
-    cols <- NULL
+    args <- cols <- NULL
     if (xtx_is_sub(x) && nrow(x) && ncol(x)) {
         J <- as_jac(xtx_sub_of(x))
         # A repeated or permuted subset uses the parent's projection order.
@@ -352,7 +372,7 @@ xtx_joint_prediction <- function(x, plan, b, V) {
         }
     }
     if (is.null(cols)) {
-        if (is.null(plan)) plan <- design_prepare(x)
+        if (is.null(plan)) plan <- xtx_execution_plan(x)
         args <- plan$args
     }
     if (!is.null(args))

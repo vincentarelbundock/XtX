@@ -85,9 +85,10 @@ X = model_matrix("y ~ x * f1 + f2", d).rhs    # the dense matrix, for comparison
 
 XX = D.crossprod()                            # X'X
 beta = np.linalg.solve(XX, D.T @ d.y)         # least squares
-yhat = D @ beta                               # predictions
 V = np.linalg.inv(XX)
-se = np.sqrt(XtX.quadratic_diagonal(D, V))    # diag(X V X'): standard errors
+pred = XtX.design_products(D, beta, V=V, outputs=["xb", "diag_xvxt"])
+yhat = pred["xb"]                             # predictions
+se = np.sqrt(pred["diag_xvxt"])               # diag(X V X'): standard errors
 e = d.y.to_numpy() - yhat
 S = XtX.design_statistic(D, "sum", by=cl, weights=e)  # cluster sums for robust variances
 D_new = XtX.design_matrix(D, d.iloc[:5])      # the same columns on new data
@@ -98,7 +99,7 @@ np.allclose(D.crossprod(), X.T @ X)           # up to rounding
   ]
 ]
 
-See #link("fused-operations.html")[Fused operations] for joint predictions and standard errors, weighted least squares and loss derivatives in R.
+See #link("fused-operations.html")[Fused operations] for joint predictions and standard errors, weighted least squares and loss derivatives.
 
 = Installation
 

@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 import XtX
+from XtX._design import quadratic_diagonal
 from XtX import _ops, _rows
 
 
@@ -17,7 +18,7 @@ def test_scaled_sparse_quad(monkeypatch):
         raise AssertionError("a sparse quadratic form should use the row kernel")
 
     monkeypatch.setattr(_ops, "dense_chunks", no_dense)
-    np.testing.assert_array_equal(XtX.quadratic_diagonal(design, np.eye(base.p)), scale**2)
+    np.testing.assert_array_equal(quadratic_diagonal(design, np.eye(base.p)), scale**2)
 
 
 def test_row_kernels_apply_scales():

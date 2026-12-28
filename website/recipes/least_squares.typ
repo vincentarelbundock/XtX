@@ -160,7 +160,7 @@ np.allclose(b, np.linalg.lstsq(X, y, rcond=None)[0])
 
 = Missing values
 
-With missing values, the model frame drops the incomplete rows, as `model.matrix()` does, and the design has one row per complete row. In R, `design_matrices()` keeps the design and response together. In Python, `D.index` gives the row labels.
+With missing values, the model frame drops the incomplete rows, as `model.matrix()` does, and the design has one row per complete row. `design_matrices()` keeps the design and response together. In Python, `D.index` also gives the row labels.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -191,7 +191,7 @@ Without missing values, `design_matrix()` builds the model frame without the cop
 
 = Weights
 
-The weighted equations require $X^top W X$ and $X^top W y$. In R, #link("../fused-operations.html")[`design_products()`] computes the requested products together. In Python, `XtX.augmented_gram()` also returns $y^top W y$ and the total sum of squares.
+The weighted equations require $X^top W X$ and $X^top W y$. #link("../fused-operations.html")[`design_products()`] computes the requested products together.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -209,8 +209,8 @@ all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 w = rng.uniform(0.5, 2, n)
 D = XtX.design_matrix(fo, d)
 y = d["y"].to_numpy()
-m = XtX.augmented_gram(D, y, weights=w)
-b = np.linalg.solve(m["xtx"], m["xty"]).ravel()
+m = XtX.design_products(D, y=y, w=w, outputs=["xtwx", "xtwy"])
+b = np.linalg.solve(m["xtwx"], m["xtwy"]).ravel()
 X = np.asarray(D)
 np.allclose(b, np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)[0])
 ```

@@ -70,31 +70,22 @@ xtx_sub_pad <- function(x, B) {
 }
 
 ## In memory: the rows where a column of the parent that is not selected is
-## not finite (see the top of the file); for the bilinear diagonal
-## (`quad`), every row of the parent that is not finite, as the zeros
-## padding V meet its non-finite entries in either kind of column. Found
-## once, kept with the subset.
-xtx_sub_bad <- function(x, quad = FALSE) {
+## not finite (see the top of the file). Found once, kept with the subset.
+xtx_sub_bad <- function(x) {
     env <- .subset2(x, "sub_env")
-    key <- if (quad) "bad_quad" else "bad"
-    if (!is.null(env[[key]])) {
-        return(env[[key]])
+    if (!is.null(env$bad)) {
+        return(env$bad)
     }
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     other <- setdiff(seq_len(ncol(P)), cols)
     cand <- if (length(other)) which(!finite_rows(P)) else integer()
-    rows <- if (quad) {
-        cand
-    } else {
-        hit <- logical(length(cand))
-        xtx_sub_blocks(x, cand, function(r, Xc, pos) {
-            hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
-        })
-        cand[hit]
-    }
-    env[[key]] <- rows
-    rows
+    hit <- logical(length(cand))
+    xtx_sub_blocks(x, cand, function(r, Xc, pos) {
+        hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
+    })
+    env$bad <- cand[hit]
+    env$bad
 }
 
 ## f(r, Xc, pos) for the rows `rows` of the parent of x, about 2 MiB at a

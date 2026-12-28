@@ -43,8 +43,8 @@ D1 = XtX.design_matrix(D, d.assign(x=d.x + 1))
 D0 = XtX.design_matrix(D, d)
 J = D1 - D0                      # rows of D1 minus rows of D0
 V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
-estimate = J @ beta
-se = np.sqrt(XtX.quadratic_diagonal(J, V))
+z = XtX.design_products(J, beta, V=V, outputs=["xb", "diag_xvxt"])
+estimate, se = z["xb"], np.sqrt(z["diag_xvxt"])
 J.mean() @ beta                  # the average comparison
 
 keep = ["x", "group[T.b]"]

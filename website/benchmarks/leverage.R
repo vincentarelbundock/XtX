@@ -3,7 +3,7 @@ base_leverage <- function(X, XtXi) {
     rowSums((X %*% XtXi) * X)
 }
 fast_leverage <- function(D, XtXi) {
-    quadratic_diagonal(D, XtXi)
+    design_products(D, V = XtXi, outputs = "diag_xvxt")$diag_xvxt
 }
 
 res <- bench::mark(

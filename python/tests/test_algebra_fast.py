@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from XtX._design import quadratic_diagonal
 from XtX import _algebra, _core
 from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _RESPONSE, _terms
 
@@ -49,7 +50,7 @@ def products(J, rng):
     V = A @ A.T / p
     g = XtX.design_groups(J._parts[0][0], np.arange(n) % 4)
     out = [J @ b, J @ B, J.T @ y, J.T @ Y, J.sum(), J.sum(weights=w), J.sum(axis=1),
-           J.crossprod(), J.crossprod(weights=w), XtX.quadratic_diagonal(J, V), np.asarray(J),
+           J.crossprod(), J.crossprod(weights=w), quadratic_diagonal(J, V), np.asarray(J),
            g.T @ J, XtX.design_statistic(J, "mean", weights=w).to_numpy(),
            np.array([XtX.design_finite(J)], dtype=float)]
     # non-finite operands: the zero entries of every column meet them
@@ -135,7 +136,7 @@ def test_identical_terms_column_subsets(monkeypatch):
         V = A @ A.T
         w = rng.uniform(size=D.n)
         def run():
-            return [Jc @ b, XtX.quadratic_diagonal(Jc, V), Jc.crossprod(weights=w), Jc.sum(), np.asarray(Jc)]
+            return [Jc @ b, quadratic_diagonal(Jc, V), Jc.crossprod(weights=w), Jc.sum(), np.asarray(Jc)]
         for a, r in zip(run(), without_skip(monkeypatch, run)):
             same_bits(a, r)
 
@@ -153,7 +154,7 @@ def test_cancellation_unchanged():
     r = J @ b
     assert np.all(r[1::2] == 0)
     np.testing.assert_allclose(r, X @ b, rtol=1e-15, atol=0)
-    q = XtX.quadratic_diagonal(J, np.eye(D.p))
+    q = quadratic_diagonal(J, np.eye(D.p))
     assert np.all(q[1::2] == 0)
     np.testing.assert_allclose(q, np.sum(X * X, axis=1), rtol=1e-15, atol=0)
 

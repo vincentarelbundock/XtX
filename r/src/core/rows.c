@@ -881,19 +881,17 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const do
     jac_reduce(n, T, len, o, jac_crossprod_rows, &job);
 }
 
-/* x' V z for the entries of two rows (V pa x pb, column-major): for each
-   entry of z, the projection of x on its column of V in double, like the
-   matrix product X V; the final sum in long double, like rowSums().  The
-   quadratic form passes the same row twice. */
-static double bilinear_row(const int *ca, const double *va, int ma, const int *cb,
-			   const double *vb, int mb, const double *v, int pa)
+/* x V x' for the entries (columns c, values x) of a row: each entry of z,
+   the projection of x on its column of V in double, like the matrix product
+   X V; the final sum in long double, like rowSums(). */
+static double quad_row(const int *c, const double *x, int m, const double *v, int p)
 {
     long double s = 0.0;
-    for (int t = 0; t < mb; t++) {
-	const double *vt = v + (xtx_len) cb[t] * pa;
+    for (int t = 0; t < m; t++) {
+	const double *vt = v + (xtx_len) c[t] * p;
 	double acc = 0.0;
-	for (int u = 0; u < ma; u++) acc += va[u] * vt[ca[u]];
-	s += (long double) (vb[t] * acc);
+	for (int u = 0; u < m; u++) acc += x[u] * vt[c[u]];
+	s += (long double) (x[t] * acc);
     }
     return (double) s;
 }
@@ -920,7 +918,7 @@ void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *
 {
     for (int i = 0; i < m; i++) {
         int k = xtx_rows_entries(K,first+i,0,cols,vals);
-        out[i] = bilinear_row(cols,vals,k,cols,vals,k,V,xtx_rows_p(K));
+        out[i] = quad_row(cols,vals,k,V,xtx_rows_p(K));
     }
 }
 
@@ -930,7 +928,7 @@ static double entries_predict(const int *cols, const double *vals, int n, const 
     double sum = 0;
     for (int j = 0; j < n; j++) sum += vals[j]*b[cols[j]];
     *xb = sum;
-    return bilinear_row(cols,vals,n,cols,vals,n,V,p);
+    return quad_row(cols,vals,n,V,p);
 }
 
 void xtx_rows_quad(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
@@ -958,39 +956,7 @@ void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const doub
 	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
 	    m = jac_entries(J, ri, 1, St);   /* every column */
 	o[i] = b ? entries_predict(St->cols,St->vals,m,b,v,p,xb+i)
-                 : bilinear_row(St->cols, St->vals, m, St->cols, St->vals, m, v, p);
-    }
-}
-
-void xtx_rows_bilinear(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,
-		       const double *v, int nthreads_req, double *o)
-{
-    if (B->n != A->n) xtx_error("non-conformable arguments");
-    check_rows(rows, n, A->n);
-    int pa = A->p, pb = B->p, nthreads = xtx_worker_count(nthreads_req, n);
-    double vmax = abs_max(v, (xtx_len) pa * pb);
-    scratch *SA = alloc_scratch(nthreads, pa, A->nd);
-    scratch *SB = alloc_scratch(nthreads, pb, B->nd);
-
-    xtx_len i;
-#ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
-#endif
-    for (i = 0; i < n; i++) {
-	int t = thread_id();
-	scratch *Sa = &SA[t], *Sb = &SB[t];
-	xtx_len ri = row_at(rows, i);
-	int ma = jac_entries(A, ri, 0, Sa);
-	int mb;
-	/* a projection x V that could overflow (or is not finite) meets the
-	   zeros of both rows: every column of both */
-	if (!(abs_sum(Sa->vals, ma) * vmax < SAFE_BOUND)) {
-	    ma = jac_entries(A, ri, 1, Sa);
-	    mb = jac_entries(B, ri, 1, Sb);
-	} else {
-	    mb = jac_entries(B, ri, 0, Sb);
-	}
-	o[i] = bilinear_row(Sa->cols, Sa->vals, ma, Sb->cols, Sb->vals, mb, v, pa);
+                 : quad_row(St->cols, St->vals, m, v, p);
     }
 }
 
@@ -1594,7 +1560,7 @@ void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
             for (int j = 0; j < k; j++) c[j] = j;
             a = k;
         }
-        out[i] = b ? entries_predict(c,x,a,b,V,k,xb+i) : bilinear_row(c, x, a, c, x, a, V, k);
+        out[i] = b ? entries_predict(c,x,a,b,V,k,xb+i) : quad_row(c, x, a, V, k);
     }
 }
 

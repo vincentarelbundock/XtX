@@ -772,3 +772,53 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
     }
     return 1;
 }
+
+/* Zero-weight rows are skipped before evaluating the link (in particular
+   exp on a large offset). */
+double xtx_rows_loss(const xtx_loss *loss, xtx_len first, xtx_len n,
+                      const double *eta, double *g, double *h)
+{
+    const double *y = loss->y + first, *w = loss->w ? loss->w + first : NULL;
+    int kind = loss->kind;
+    double delta = loss->delta;
+    long double value = 0.0;
+    for (xtx_len i = 0; i < n; i++) {
+        double weight = w ? w[i] : 1.0;
+        if (weight == 0.0) {
+            if (g) g[i] = 0.0;
+            if (h) h[i] = 0.0;
+            continue;
+        }
+        double e = eta[i], r = e - y[i];
+        if (kind == XTX_GAUSSIAN) {
+            value += weight * (0.5 * r * r);
+            if (g) g[i] = weight * r;
+            if (h) h[i] = weight;
+        } else if (kind == XTX_LOGIT) {
+            double t = exp(-fabs(e)), inv = 1.0 / (1.0 + t);
+            value += weight * ((e >= 0 ? (1.0 - y[i]) * e : -y[i] * e) + log1p(t));
+            if (g) g[i] = weight * (e >= 0 ? (1.0 - y[i]) - t * inv : t * inv - y[i]);
+            if (h) h[i] = weight * t * inv * inv;
+        } else if (kind == XTX_POISSON) {
+            double mu = exp(e);
+            value += weight * (mu - y[i] * e);
+            if (g) g[i] = weight * (mu - y[i]);
+            if (h) h[i] = weight * mu;
+        } else {
+            double a = fabs(r), b = fmin(a, delta);
+            value += weight * (b * (a - 0.5 * b));
+            if (g) g[i] = weight * copysign(b, r);
+            if (h) h[i] = a < delta ? weight : 0.0;
+        }
+    }
+    return (double)value;
+}
+
+double xtx_tile_loss(const void *context, xtx_len first, int n,
+                           const double *eta, const double *q, double *g, double *h)
+{
+    const xtx_loss *loss = context;
+    if (first+n > loss->n) return NAN;
+    for (int i = 0; i < n; i++) if (!isfinite(eta[i])) return NAN;
+    return xtx_rows_loss(loss,first,n,eta,g,h);
+}

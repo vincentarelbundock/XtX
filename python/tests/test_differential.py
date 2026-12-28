@@ -25,6 +25,9 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
+from _frames import moments
+from XtX._design import quadratic_diagonal
+from XtX._diagonals import gram_diagonal
 
 FULL = os.environ.get("XTX_TESTS", "") == "full"
 FAST_SEEDS = list(range(25))
@@ -251,13 +254,9 @@ def operations(case, obj, X, A):
     V = V @ V.T / max(p, 1)
     by = rng.integers(0, 3, n)
     G = 3
-    r2 = np.random.default_rng([case.seed, 2002])  # (gram_diagonal(), bilinear_diagonal())
+    r2 = np.random.default_rng([case.seed, 2002])
     sw = np.round(r2.normal(size=n), 3)
-    s2 = np.round(r2.normal(size=n), 2)
-    s2[r2.random(n) < 0.1] = 0.0
     Vn = np.round(r2.normal(size=(p, p)) / max(p, 1), 3)  # (not symmetric)
-    Vr = np.round(r2.normal(size=(p, 2)), 3)
-    Z = np.round(r2.normal(size=(n, 2)), 3)
 
     def matmul():
         close(obj @ b, mm(X, b), mm(A, np.abs(b)), tol, "D @ b")
@@ -324,25 +323,17 @@ def operations(case, obj, X, A):
         with np.errstate(all="ignore"):
             ref = (mm(X, V) * X).sum(1)
             ref_abs = (mm(A, np.abs(V)) * A).sum(1)
-            close(XtX.quadratic_diagonal(obj, V), ref, ref_abs, tol * 4, "quadratic_diagonal")
+            close(quadratic_diagonal(obj, V), ref, ref_abs, tol * 4, "quadratic_diagonal")
+            close(quadratic_diagonal(obj, Vn), (mm(X, Vn) * X).sum(1), (mm(A, np.abs(Vn)) * A).sum(1), tol * 4,
+                  "quadratic_diagonal (not symmetric)")
 
     def gram_diag():
         with np.errstate(all="ignore"):
-            close(XtX.gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
-            close(XtX.gram_diagonal(obj, weights=w), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0),
+            close(gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
+            close(gram_diagonal(obj, weights=w), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0),
                   tol, "gram_diagonal(weights=)")
-            close(XtX.gram_diagonal(obj, weights=sw), (X * (sw[:, None] * X)).sum(0),
+            close(gram_diagonal(obj, weights=sw), (X * (sw[:, None] * X)).sum(0),
                   (A * (np.abs(sw)[:, None] * A)).sum(0), tol, "gram_diagonal(signed weights)")
-
-    def bilinear():
-        with np.errstate(all="ignore"):
-            Xs, As = s2[:, None] * X, np.abs(s2)[:, None] * A
-            close(XtX.bilinear_diagonal(obj, Vn, s2 * obj), (mm(X, Vn) * Xs).sum(1), (mm(A, np.abs(Vn)) * As).sum(1),
-                  tol * 4, "bilinear_diagonal(D, V, s * D)")
-            close(XtX.bilinear_diagonal(obj, Vr, Z), (mm(X, Vr) * Z).sum(1), (mm(A, np.abs(Vr)) * np.abs(Z)).sum(1),
-                  tol * 4, "bilinear_diagonal(D, V, Z)")
-            close(XtX.bilinear_diagonal(Z, Vr.T, obj), (mm(Z, Vr.T) * X).sum(1),
-                  (mm(np.abs(Z), np.abs(Vr.T)) * A).sum(1), tol * 4, "bilinear_diagonal(Z, V, D)")
 
     def statistic():
         with np.errstate(all="ignore"):
@@ -356,15 +347,14 @@ def operations(case, obj, X, A):
             close(got.to_numpy(), S[present] / tot[:, None], Sa[present] / np.abs(tot[:, None]), tol * 4,
                   "design_statistic(mean, by)")
 
-    def moments():
+    def moments_():
+        if not (n and p and np.all(np.isfinite(X)) and np.all(np.isfinite(w))):  # (an error)
+            return
         with np.errstate(all="ignore"):
-            m = XtX.augmented_gram(obj, y, weights=w)
+            m = moments(obj, y, weights=w)
             close(m["xtx"], mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol, "moments xtx")
             close(m["xty"], mm(X.T, w * y), mm(A.T, np.abs(w * y)), tol, "moments xty")
             close(m["yty"], np.sum(w * y * y), np.sum(aw * y * y), tol, "moments yty")
-            if np.all(np.isfinite(w)) and w.sum() > 0:
-                yb = np.sum(w * y) / w.sum()
-                close(m["tss"], np.sum(w * (y - yb) ** 2), np.sum(aw * y * y), tol * 4, "moments tss")
 
     def finite():
         with np.errstate(all="ignore"):
@@ -399,8 +389,7 @@ def operations(case, obj, X, A):
         assert err <= bound, f"qr fitted: error {err:.3g} > {bound:.3g} (kappa {kappa:.3g})"
 
     return [("matmul", matmul), ("tmatmul", tmatmul), ("crossprod", crossprod), ("gram_blocks", gram_blocks),
-            ("sums", sums), ("quad", quad), ("gram_diag", gram_diag), ("bilinear", bilinear),
-            ("statistic", statistic), ("moments", moments), ("finite", finite), ("dense", dense), ("qr", lstsq)]
+            ("sums", sums), ("quad", quad), ("gram_diag", gram_diag), ("statistic", statistic), ("moments", moments_), ("finite", finite), ("dense", dense), ("qr", lstsq)]
 
 
 def run_one(case, data, rep, op):
@@ -467,7 +456,7 @@ def test_quad_column_subset_infinite_entry():
     X = np.asarray(D)[:, [1]]
     with np.errstate(all="ignore"):
         ref = np.sum((X @ np.eye(1)) * X, axis=1)  # [inf, 1]
-        got = XtX.quadratic_diagonal(D[:, [1]], np.eye(1))  # (was [nan, 1]: V padded with zeros)
+        got = quadratic_diagonal(D[:, [1]], np.eye(1))  # (was [nan, 1]: V padded with zeros)
     np.testing.assert_array_equal(got, ref)
 
 
@@ -558,16 +547,13 @@ def remote_ops(case, mode, obj, X, rr):
         if n:
             close(by_id(obj @ b, rr)[:, 0], mm(X, b), mm(A, np.abs(b)), tol, "D @ b")
             V = np.eye(p) * 0.5 + 0.1
-            close(by_id(XtX.quadratic_diagonal(obj, V), rr)[:, 0], (mm(X, V) * X).sum(1),
+            close(by_id(quadratic_diagonal(obj, V), rr)[:, 0], (mm(X, V) * X).sum(1),
                   (mm(A, np.abs(V)) * A).sum(1), tol * 4, "quadratic_diagonal")
             Vn = V + 0.05 * np.subtract.outer(np.arange(p), np.arange(p))  # (not symmetric)
-            z = rr["z"].to_numpy(dtype=float)
-            close(by_id(XtX.bilinear_diagonal(obj, Vn, obj.column("z") * obj if mode != "scaled" else obj), rr)[:, 0],
-                  (mm(X, Vn) * (z[:, None] * X if mode != "scaled" else X)).sum(1),
-                  (mm(A, np.abs(Vn)) * (z[:, None] * A if mode != "scaled" else A)).sum(1), tol * 4,
-                  "bilinear_diagonal(D, V, z * D)")
-        close(XtX.gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
-        close(XtX.gram_diagonal(obj, weights="w"), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0), tol,
+            close(by_id(quadratic_diagonal(obj, Vn), rr)[:, 0], (mm(X, Vn) * X).sum(1),
+                  (mm(A, np.abs(Vn)) * A).sum(1), tol * 4, "quadratic_diagonal (not symmetric)")
+        close(gram_diagonal(obj), (X * X).sum(0), (A * A).sum(0), tol, "gram_diagonal()")
+        close(gram_diagonal(obj, weights="w"), (X * (w[:, None] * X)).sum(0), (A * (aw[:, None] * A)).sum(0), tol,
               "gram_diagonal(weights=)")
         if mode != "scaled":  # (not available on a scaled remote design: NotImplementedError)
             g = rr["gb"]
@@ -579,7 +565,7 @@ def remote_ops(case, mode, obj, X, rr):
             got = XtX.design_statistic(obj, "sum", by="gb", weights="w")
             assert list(got.index) == levels, f"design_statistic groups {list(got.index)} != {levels}"
             close(got.to_numpy(), S, Sa, tol, "design_statistic(sum, by)")
-            m = XtX.augmented_gram(obj, "y", weights="w")
+            m = moments(obj, "y", weights="w")
             close(m["xtx"], mm(X.T, X * w[:, None]), mm(A.T, A * aw[:, None]), tol, "moments xtx")
             close(m["xty"], mm(X.T, w * y), mm(A.T, np.abs(w * y)), tol, "moments xty")
 

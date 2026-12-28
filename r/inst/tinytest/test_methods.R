@@ -12,7 +12,6 @@ library(XtX)
 expect_equal(
     sort(grep("^[a-z]", getNamespaceExports("XtX"), value = TRUE)),
     sort(c(
-        "bilinear_diagonal",
         "design_finite",
         "design_products",
         "design_prepare",
@@ -22,8 +21,6 @@ expect_equal(
         "design_matrix",
         "design_statistic",
         "design_reduce",
-        "gram_diagonal",
-        "quadratic_diagonal",
         "row_kernel",
         "colSums",
         "colMeans",

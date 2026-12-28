@@ -9,7 +9,8 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
-from _frames import to_polars
+from XtX._design import quadratic_diagonal
+from _frames import moments, to_polars
 
 FORMULAS = [
     "y ~ x + z",
@@ -102,15 +103,13 @@ def test_products_match_dense(data, formula):
     assert close(D.mean(), X.mean(axis=0))
     assert close(D.sum(axis=1), X.sum(axis=1))
     assert close(y @ D, y @ X)
-    assert close(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
+    assert close(quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
     groups = pd.DataFrame(X).groupby(data.h.to_numpy()).sum()
     assert close(XtX.design_statistic(D, by=data.h).to_numpy(), groups.to_numpy())
-    m = XtX.augmented_gram(D, y, weights=w)
+    m = moments(D, y, weights=w)
     assert close(m["xtx"], X.T @ (X * w[:, None]))
     assert close(m["xty"], X.T @ (w * y))
     assert close(m["yty"], np.sum(w * y * y))
-    zbar = np.sum(w * y) / np.sum(w)
-    assert close(m["tss"], np.sum(w * (y - zbar) ** 2))
 
 
 @pytest.mark.parametrize("threads", [1, 4])
@@ -139,9 +138,9 @@ def test_threads_give_identical_results(data):
     old = XtX.options()["threads"]
     try:
         XtX.options(threads=1)
-        a = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
+        a = (D.crossprod(), D.T @ data.y.to_numpy(), quadratic_diagonal(D, V))
         XtX.options(threads=4)
-        b = (D.crossprod(), D.T @ data.y.to_numpy(), XtX.quadratic_diagonal(D, V))
+        b = (D.crossprod(), D.T @ data.y.to_numpy(), quadratic_diagonal(D, V))
     finally:
         XtX.options(threads=old)
     for u, v in zip(a, b):
@@ -239,8 +238,8 @@ def test_dense_input():
     assert not D.structured
     assert close(D.crossprod(), X.T @ X)
     assert close(D @ np.ones(4), X.sum(axis=1))
-    assert close(XtX.quadratic_diagonal(D, np.eye(4)), np.sum(X * X, axis=1))
-    assert close(XtX.quadratic_diagonal(X, np.eye(4)), np.sum(X * X, axis=1))
+    assert close(quadratic_diagonal(D, np.eye(4)), np.sum(X * X, axis=1))
+    assert close(quadratic_diagonal(X, np.eye(4)), np.sum(X * X, axis=1))
 
 
 def test_polars(data):
@@ -741,7 +740,7 @@ def test_errors(data):
     with pytest.raises(ValueError):
         D.T @ np.ones(D.n + 1)
     with pytest.raises(ValueError):
-        XtX.quadratic_diagonal(D, np.eye(D.p + 1))
+        quadratic_diagonal(D, np.eye(D.p + 1))
     with pytest.raises(ValueError):
         XtX.options(threads=-1)
 
@@ -751,26 +750,3 @@ def test_core_errors_raise():
 
     with pytest.raises(RuntimeError, match="invalid selected coefficient"):
         _core.selection_mode(np.ones(4), 2, np.array([5, 0], dtype=np.int32), np.ones(2))
-
-
-def test_augmented_gram_zero_and_tiny_weights():
-    # the centered sum of squares: a finite response of zero weight adds nothing (its squared deviation may
-    # overflow), a tiny weight its representable weighted square, also where the square underflows
-    D = XtX.design_matrix(np.ones((3, 1)))
-    m = XtX.augmented_gram(D, [1., 3., 1e200], weights=[1., 1., 0.])
-    assert (m["yty"], m["tss"]) == (10.0, 2.0)
-    m2 = XtX.augmented_gram(XtX.design_matrix(np.ones((2, 1))), [1., 3.], weights=[1., 1.])
-    for k in m:
-        assert np.array_equal(m[k], m2[k])
-    assert np.isclose(XtX.augmented_gram(D, [1., 3., 1e200], weights=[1., 1., 1e-300])["tss"], 1e100, rtol=1e-14, atol=0)
-    D2 = XtX.design_matrix(np.ones((2, 1)))
-    assert np.isclose(XtX.augmented_gram(D2, [-1e-200, 1e-200], weights=[1e300, 1e300])["tss"], 2e-100, rtol=1e-14, atol=0)
-    # a deviation z - zbar that overflows: 0 at zero weight, and with a tiny weight 4 (w h) h, h = z/2 - zbar/2
-    assert XtX.augmented_gram(D2, [1e308, -1e308], weights=[1., 0.])["tss"] == 0.0
-    t = 2.0**-1070
-    assert np.isclose(XtX.augmented_gram(D2, [1e308, -1e308], weights=[1., t])["tss"], 4 * ((t * 1e308) * 1e308),
-                      rtol=1e-14, atol=0)
-    # non-finite or missing responses, and a zero total weight, stay NaN
-    assert np.isnan(XtX.augmented_gram(D, [1., 3., np.inf], weights=[1., 1., 0.])["tss"])
-    assert np.isnan(XtX.augmented_gram(D, [1., 3., np.nan], weights=[1., 1., 0.])["tss"])
-    assert np.isnan(XtX.augmented_gram(D, [1., 3., 5.], weights=[0., 0., 0.])["tss"])

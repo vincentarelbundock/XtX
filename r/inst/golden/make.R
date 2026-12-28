@@ -75,7 +75,7 @@ for (nm in names(cases)) {
     put(nm, "xtx", crossprod(D))
     put(nm, "xty", crossprod(D, d$y))
     put(nm, "xb", D %*% b)
-    put(nm, "quad", quadratic_diagonal(D, V))
+    put(nm, "quad", XtX:::quadratic_diagonal(D, V))
     put(nm, "colsums", colSums(D))
     put(nm, "gsum", design_statistic(D, "sum", by = d$by))
     for (wn in c("", "w_")) {

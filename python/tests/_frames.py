@@ -1,11 +1,13 @@
-"""Test data as polars data frames, without pyarrow: pl.from_pandas() needs
-pyarrow for pandas' string columns, which polars itself does not require."""
+"""Helpers of the tests."""
 
 import numpy as np
 import pandas as pd
 
+import XtX
+
 
 def to_polars(df: pd.DataFrame):
+    """The data as a polars data frame, without pyarrow: pl.from_pandas() needs it for pandas' string columns."""
     import polars as pl
 
     cols = []
@@ -17,3 +19,10 @@ def to_polars(df: pd.DataFrame):
         else:  # strings
             cols.append(pl.Series(name, s.astype(object).where(s.notna(), None).tolist()))
     return pl.DataFrame(cols)
+
+
+def moments(D, y, *, weights=None):
+    """X'WX, X'Wy and y'Wy from design_products()."""
+    names = ["xtx", "xty", "yty"] if weights is None else ["xtwx", "xtwy", "ytwy"]
+    out = XtX.design_products(D, y=y, w=weights, outputs=names)
+    return dict(zip(("xtx", "xty", "yty"), out.values()))

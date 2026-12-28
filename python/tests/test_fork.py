@@ -22,7 +22,8 @@ n = 6500
 D = XtX.design_matrix("x * f", pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdef"), n)}))
 
 def run():
-    return [np.asarray(D), D.crossprod(), D.T @ np.ones(n), XtX.quadratic_diagonal(D, np.eye(D.p))]
+    return [np.asarray(D), D.crossprod(), D.T @ np.ones(n), 
+            XtX.design_products(D, V=np.eye(D.p), outputs="diag_xvxt")["diag_xvxt"]]
 
 def child(q):
     q.put((XtX.options()["threads"], [np.asarray(v).copy() for v in run()]))
