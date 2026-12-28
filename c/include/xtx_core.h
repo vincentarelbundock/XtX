@@ -42,6 +42,11 @@ typedef ptrdiff_t xtx_len;
 /* Optional host hook. Only the calling thread, outside parallel regions,
    may call this function. The host can unwind the entire computation. */
 extern void (*const xtx_check_interrupt)(void);
+/* Optional host hook: keep the BLAS to one thread (one = 1), then give it
+   back its threads (one = 0), for a BLAS which starts threads of its own
+   even when it is called from a parallel region of OpenMP. Any number of
+   host threads may be between the two calls at the same time. */
+extern void (*const xtx_blas_threads)(int one);
 void *xtx_alloc(size_t n, size_t size);
 void *xtx_mark(void);
 void xtx_release(void *mark);
@@ -66,6 +71,14 @@ void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const cha
    that a result depends only on the problem's dimensions and the number of
    threads requested, never on the host.
    ------------------------------------------------------------------------ */
+
+/* Where a kernel splits the rows among its threads, the BLAS calls on each
+   block run on one: nested threads cost far more than a block's product.
+   Call xtx_blas_begin() and xtx_blas_end() from the calling thread, right
+   around the parallel region: nothing in between can exit early (an error,
+   an interrupt), which would leave the BLAS on one thread. */
+int xtx_blas_begin(void);
+void xtx_blas_end(int threads);
 
 /* Ceiling division for nonnegative row counts and positive block sizes. */
 static inline xtx_len xtx_block_count(xtx_len rows, xtx_len size)

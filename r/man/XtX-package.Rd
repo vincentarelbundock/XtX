@@ -30,7 +30,13 @@ them (rounded up). The available threads are those OpenMP reports,
 capped by the environment variable \code{OMP_THREAD_LIMIT}; without OpenMP,
 or in a forked process (a worker of \code{parallel::mclapply()}), one. A
 larger number is capped, and an invalid value is an error at the next
-operation.
+operation. This is not the number of threads of the BLAS. With one
+thread of XtX, a multithreaded BLAS still uses its own threads for
+the numeric columns in products such as \code{crossprod()} and in \code{qr()},
+which helps wide designs. \code{\link[=quadratic_diagonal]{quadratic_diagonal()}} keeps a BLAS with
+OpenMP threads to one. To run everything on one thread, also limit
+the BLAS, for example with the environment variable
+\code{OMP_NUM_THREADS=1} or \code{OPENBLAS_NUM_THREADS=1}.
 \item \code{xtx.dedup} (default \code{"auto"}): whether the kernels compute once per
 group of rows whose inputs are identical: \code{"auto"} when the work saved
 certainly pays for hashing every row, \code{TRUE} always, \code{FALSE} never. See

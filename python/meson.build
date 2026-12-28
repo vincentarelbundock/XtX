@@ -6,6 +6,8 @@ project('XtX', 'c',
 py = import('python').find_installation(pure: false)
 numpy = dependency('numpy')
 openmp = dependency('openmp', required: get_option('openmp'))
+# dlopen() and dlsym(): in a library of their own before glibc 2.34
+dl = dependency('dl', required: false)
 # No fused multiply-add contraction: the core's results are R's bit for bit
 # (MSVC does not contract by default and has no such flag).
 add_project_arguments(meson.get_compiler('c').get_supported_arguments('-ffp-contract=off'), language: 'c')
@@ -17,7 +19,7 @@ py.extension_module('_core',
    'src/XtX/core/contract.c', 'src/XtX/core/rows.c', 'src/XtX/core/groups.c', 'src/XtX/core/chol.c',
    'src/XtX/core/assemble.c', 'src/XtX/core/sql.c'],
   include_directories: include_directories('src/XtX'),
-  dependencies: [py.dependency(), numpy, openmp],
+  dependencies: [py.dependency(), numpy, openmp, dl],
   install: true,
   subdir: 'XtX')
 

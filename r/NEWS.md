@@ -10,6 +10,10 @@
   `gram_operator()` applies a weighted Gram without forming it.
 * `design_reduce()` combines batch results from readers, Arrow, DuckDB
   and Parquet.
+* `quadratic_diagonal()` and predictions with their variances are much faster
+  with `options(xtx.threads = 1)` when R uses a BLAS with OpenMP threads.
+  They now keep that BLAS to one thread, so designs with hundreds of numeric
+  columns can be slower. `?XtX` describes the threads of the BLAS.
 
 # XtX 0.0.1.1
 

@@ -28,7 +28,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define PSAPI_VERSION 2  /* (EnumProcessModules() from kernel32) */
+#include <psapi.h>
+#else
+#include <dlfcn.h>
 #include <unistd.h>
 #endif
 #include "core/xtx_core.h"
@@ -159,11 +165,111 @@ static void *blas_pointer(PyObject *capi, const char *name)
     return PyCapsule_GetPointer(cap, PyCapsule_GetName(cap));
 }
 
+/* The threads of the BLAS. OpenBLAS as SciPy ships it has threads of its own:
+   it does not know that it is called from a parallel region of OpenMP, and
+   every worker would start them for each block of rows. Its setting is one
+   for the process, so it changes once around a region, not in the workers,
+   and it is restored when the last Python thread in such a region leaves
+   it. Without these functions (Accelerate, MKL, or an OpenBLAS built with
+   OpenMP, which knows), nothing is done. */
+typedef void (*blas_set_t)(int);
+typedef int (*blas_get_t)(void);
+static blas_set_t blas_set_threads;
+static blas_get_t blas_get_threads;
+static PyThread_type_lock blas_lock;
+static int blas_regions, blas_saved;
+
+static void blas_one_thread(int one)
+{
+    if (!blas_set_threads) return;
+    PyThread_acquire_lock(blas_lock, WAIT_LOCK);
+    if (one) {
+	if (blas_regions++ == 0) {
+	    blas_saved = blas_get_threads();
+	    if (blas_saved > 1) blas_set_threads(1);
+	}
+    } else if (--blas_regions == 0 && blas_saved > 1) {
+	blas_set_threads(blas_saved);
+    }
+    PyThread_release_lock(blas_lock);
+}
+
+void (*const xtx_blas_threads)(int one) = blas_one_thread;
+
+/* A function of the library of SciPy's BLAS: a dependency of the module
+   cython_blas, already loaded (on Windows, one of the loaded libraries). */
+static void *blas_symbol(void *lib, const char *name)
+{
+#ifdef _WIN32
+    HMODULE mods[1024];
+    DWORD size;
+    (void) lib;
+    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &size)) return NULL;
+    size_t n = size / sizeof(HMODULE);
+    if (n > 1024) n = 1024;
+    for (size_t i = 0; i < n; i++) {
+	void *f = (void *) GetProcAddress(mods[i], name);
+	if (f) return f;
+    }
+    return NULL;
+#else
+    return dlsym(lib, name);
+#endif
+}
+
+static void find_blas_threads(PyObject *mod)
+{
+    static const char *const prefix[] = { "scipy_openblas", "openblas" };
+    void *lib = NULL;
+#ifdef _WIN32
+    (void) mod;
+#else
+    PyObject *file = PyModule_GetFilenameObject(mod);
+    PyObject *path = NULL;
+    if (file && PyUnicode_FSConverter(file, &path))
+	lib = dlopen(PyBytes_AS_STRING(path), RTLD_LAZY | RTLD_NOLOAD);
+    Py_XDECREF(path);
+    Py_XDECREF(file);
+    PyErr_Clear();
+    if (!lib) return;
+#endif
+    for (int i = 0; i < 2; i++) {
+	char name[64];
+	snprintf(name, sizeof name, "%s_get_parallel", prefix[i]);
+	blas_get_t kind = (blas_get_t) blas_symbol(lib, name);
+	snprintf(name, sizeof name, "%s_get_num_threads", prefix[i]);
+	blas_get_t get = (blas_get_t) blas_symbol(lib, name);
+	snprintf(name, sizeof name, "%s_set_num_threads", prefix[i]);
+	blas_set_t set = (blas_set_t) blas_symbol(lib, name);
+	if (!kind || !get || !set) continue;
+	/* 0: sequential, 1: its own threads, 2: OpenMP */
+	if (kind() == 1 && (blas_lock = PyThread_allocate_lock())) {
+	    blas_get_threads = get;
+	    blas_set_threads = set;
+	}
+	return;
+    }
+}
+
+/* For the tests: the number of threads of SciPy's BLAS, set to n unless it
+   is 0; None when the package does not control them. */
+static PyObject *py_blas_threads(PyObject *self, PyObject *args)
+{
+    int n = 0;
+    (void) self;
+    if (!PyArg_ParseTuple(args, "|i", &n)) return NULL;
+    if (!blas_set_threads) Py_RETURN_NONE;
+    int old = blas_get_threads();
+    if (n > 0) blas_set_threads(n);
+    return PyLong_FromLong(old);
+}
+
 static int load_blas(void)
 {
     PyObject *mod = PyImport_ImportModule("scipy.linalg.cython_blas");
     if (!mod) return -1;
     PyObject *capi = PyObject_GetAttrString(mod, "__pyx_capi__");
+    if (capi && !blas_lock) find_blas_threads(mod);
     Py_DECREF(mod);
     if (!capi) return -1;
     blas_dgemm = (dgemm_t) blas_pointer(capi, "dgemm");
@@ -3924,6 +4030,7 @@ static PyMethodDef methods[] = {
     {"group_code", py_group_code, METH_VARARGS, "Codes of an integer or float vector."},
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
     {"row_groups", py_row_groups, METH_VARARGS, "Groups of identical rows by integer and double key columns."},
+    {"blas_threads", py_blas_threads, METH_VARARGS, "The number of threads of SciPy's BLAS (None: not controlled), set to n if it is given."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP, or in a forked process)."},
     {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "The minimum rows of a threaded reduction's chunk (tests)."},
     /* w0a0 */

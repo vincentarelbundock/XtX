@@ -297,11 +297,13 @@ static void reduce_products(xtx_len rows, int T, double work, int m, int n, int 
             int nj = n - j < tile ? n - j : tile;
             for (int i = 0; i < m && (!upper || i <= j);) {
                 int mi = m - i < tile ? m - i : tile;
+                int blas = T > 1 ? xtx_blas_begin() : 0;
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
                 for (t = 0; t < T; t++)
                     if (p[t].k) product_tile(&p[t], m, i, j, mi, nj);
+                if (T > 1) xtx_blas_end(blas);
                 xtx_check_interrupt();
                 i += mi;
             }
@@ -2065,6 +2067,7 @@ void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int 
 	}
     }
     xtx_len b;
+    int blas = nthreads > 1 ? xtx_blas_begin() : 0;
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
@@ -2105,6 +2108,7 @@ void xtx_core_struct_mult(const sctx *Sp, const double *const *ptab, int K, int 
 	    }
 	}
     }
+    if (nthreads > 1) xtx_blas_end(blas);
 }
 
 /* `len` doubles at an address that is a multiple of 64 bytes.  A BLAS
@@ -2184,6 +2188,7 @@ void xtx_core_struct_predict(const sctx *Sp, const double *Sdd_in, const double 
 	stab[t] = fac ? stab_in[t] : NULL;
     }
     xtx_len b;
+    int blas = xtx_blas_begin();
 #ifdef _OPENMP
 #pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
 #endif
@@ -2228,13 +2233,9 @@ void xtx_core_struct_predict(const sctx *Sp, const double *Sdd_in, const double 
 	    /* z' S_dd z for the rows of the block: W' = U' Z', then for each
 	       row r the dot product of column r of Z' and of W'. Every call
 	       has the same shape, a full block (the last one padded with
-	       zeros): a multithreaded BLAS, which splits a product according
-	       to its shape and to whether it is called from a parallel region,
-	       then gives the same result for any number of threads of xtx
-	       above one. On one thread the loop is not a parallel region, and
-	       an OpenMP BLAS splits each product among its own threads: a
-	       row's last bits can then differ from those on several threads
-	       (with a sequential BLAS they are the same). */
+	       zeros), and the BLAS is asked for one thread: a multithreaded
+	       BLAS splits a product according to its shape. The result is
+	       then the same for any number of threads of xtx. */
 	    double *W = Wt[th];
 	    memcpy(W, w, sizeof(double) * (size_t) qd * nb);
 	    if (nb < BLOCK) memset(W + (size_t) qd * nb, 0, sizeof(double) * (size_t) qd * (BLOCK - nb));
@@ -2297,6 +2298,7 @@ void xtx_core_struct_predict(const sctx *Sp, const double *Sdd_in, const double 
 	    }
 	}
     }
+    xtx_blas_end(blas);
 }
 
 int xtx_core_dense_columns(const sctx *S, int *cols)

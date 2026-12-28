@@ -52,6 +52,30 @@ xtx_len xtx_set_min_chunk_rows(xtx_len rows)
 
 #define REDUCTION_BUDGET (1024.0 * XTX_RED_MIN_ROWS)
 
+/* The host's hook covers a BLAS with threads of its own. A BLAS with OpenMP
+   threads stays on one inside a parallel region, but not in a loop that
+   runs on the calling thread alone: set OpenMP's own count for it. */
+int xtx_blas_begin(void)
+{
+    int threads = 1;
+    if (xtx_blas_threads) xtx_blas_threads(1);
+#ifdef _OPENMP
+    if (!omp_in_parallel()) threads = omp_get_max_threads();
+    if (threads > 1) omp_set_num_threads(1);
+#endif
+    return threads;
+}
+
+void xtx_blas_end(int threads)
+{
+#ifdef _OPENMP
+    if (threads > 1) omp_set_num_threads(threads);
+#else
+    (void) threads;
+#endif
+    if (xtx_blas_threads) xtx_blas_threads(0);
+}
+
 /* Preserve the reduction order: subdivide each original chunk, never
    repartition the rows among workers. Only poll after all workers join.
    With no host hook each worker visits its chunk in one call. */
@@ -80,7 +104,7 @@ void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, 
             xtx_len end = b + step >= blocks ? n : (b + step) * unit;
             run(ctx, 0, b * unit, end, b == 0, end == n);
         } else {
-            int t;
+            int t, blas = xtx_blas_begin();
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(T) schedule(static)
 #endif
@@ -93,6 +117,7 @@ void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, 
                 if (b == 0 || start < limit)
                     run(ctx, t, start, end < limit ? end : limit, b == 0, end >= limit);
             }
+            xtx_blas_end(blas);
         }
         if (step < blocks) xtx_check_interrupt();
     }

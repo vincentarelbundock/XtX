@@ -117,3 +117,22 @@ Vn <- diag(ncol(Xn))
 expect_identical(is.nan(quadratic_diagonal(Dn, Vn)), unname(is.nan(rowSums((Xn %*% Vn) * Xn))))
 expect_equal(design_statistic(Dn, "sum", by = g), rowsum(Xn, g), check.attributes = FALSE)
 options(op)
+
+## one thread: the dense part never uses the threads of the BLAS, so the
+## result is that of several threads bit for bit, and the number of OpenMP
+## threads available to other code is unchanged
+op <- options(xtx.threads = 1)
+nb <- 6500
+db <- data.frame(x = rnorm(nb), z = rnorm(nb), f = factor(sample(letters[1:5], nb, TRUE)))
+threads <- XtX:::xtx_max_threads()
+for (f in list(~ x + z, ~ poly(x, 6) * poly(z, 5) + x:f, ~ poly(x, 12) * poly(z, 12))) {
+    Db <- design_matrix(f, db)
+    Vb <- crossprod(matrix(rnorm(ncol(Db)^2), ncol(Db)))
+    options(xtx.threads = 1)
+    one <- quadratic_diagonal(Db, Vb)
+    options(xtx.threads = 4)
+    expect_identical(one, quadratic_diagonal(Db, Vb))
+    expect_equal(one, rowSums((as.matrix(Db) %*% Vb) * as.matrix(Db)), check.attributes = FALSE)
+}
+expect_identical(XtX:::xtx_max_threads(), threads)
+options(op)

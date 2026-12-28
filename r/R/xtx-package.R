@@ -59,7 +59,13 @@
 #'   capped by the environment variable `OMP_THREAD_LIMIT`; without OpenMP,
 #'   or in a forked process (a worker of `parallel::mclapply()`), one. A
 #'   larger number is capped, and an invalid value is an error at the next
-#'   operation.
+#'   operation. This is not the number of threads of the BLAS. With one
+#'   thread of XtX, a multithreaded BLAS still uses its own threads for
+#'   the numeric columns in products such as `crossprod()` and in `qr()`,
+#'   which helps wide designs. [quadratic_diagonal()] keeps a BLAS with
+#'   OpenMP threads to one. To run everything on one thread, also limit
+#'   the BLAS, for example with the environment variable
+#'   `OMP_NUM_THREADS=1` or `OPENBLAS_NUM_THREADS=1`.
 #' * `xtx.dedup` (default `"auto"`): whether the kernels compute once per
 #'   group of rows whose inputs are identical: `"auto"` when the work saved
 #'   certainly pays for hashing every row, `TRUE` always, `FALSE` never. See

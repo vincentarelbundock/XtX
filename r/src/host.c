@@ -20,6 +20,10 @@
 
 void (*const xtx_check_interrupt)(void) = R_CheckUserInterrupt;
 
+/* R's BLAS has no portable way to set its own threads: only a BLAS with
+   OpenMP threads is kept to one, by the core. */
+void (*const xtx_blas_threads)(int one) = NULL;
+
 void *xtx_alloc(size_t n, size_t size)
 {
     return (void *) R_alloc(n, size);
