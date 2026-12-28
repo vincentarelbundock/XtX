@@ -3004,10 +3004,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3044,15 +3040,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3113,14 +3101,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3129,7 +3109,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3137,7 +3129,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
     
@@ -3149,7 +3141,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
     
@@ -3189,21 +3181,21 @@ design_matrix(formula, con, table = "recent")</code></pre></div><p><code>&lt;/di
 X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">as.matrix</span>(<span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d))
 <span class="calepin-syntax-scope-21">identical</span>(X<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">model.matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">*</span> f<span class="calepin-syntax-scope-26">,</span> d)
-D <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>             [,1]
- [1,] -0.09746079
- [2,]  1.81684470
- [3,]  4.18987405
- [4,]  3.60771647
- [5,]  0.79921144
- [6,]  1.87963356
- [7,]  5.14570645
- [8,] -7.44470114
- [9,] -5.97308458
-[10,] 13.92466152</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> ])
+D <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>              [,1]
+ [1,]  -0.56214793
+ [2,]   1.74864251
+ [3,]  -1.45143213
+ [4,]   5.21736465
+ [5,]   0.09955498
+ [6,]  15.35588926
+ [7,]   8.90540974
+ [8,] -13.52625554
+ [9,]   7.58425312
+[10,]  -9.17431274</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-6">:</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> ])
 <span class="calepin-syntax-scope-21">as.matrix</span>(D_new)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  (Intercept)          x f2 x:f2
-1           1 -0.5487304  0    0
-2           1  0.4084223  0    0
-3           1  1.5949370  0    0
+1           1 -0.7810740  0    0
+2           1  0.3743213  0    0
+3           1 -1.2257161  0    0
 attr(,"assign")
 [1] 0 1 2 3
 attr(,"contrasts")
@@ -3211,17 +3203,17 @@ attr(,"contrasts")$f
 [1] "contr.treatment"</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a dense matrix, as a design</span>
 M <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(X)
-M <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>             [,1]
- [1,] -0.09746079
- [2,]  1.81684470
- [3,]  4.18987405
- [4,]  3.60771647
- [5,]  0.79921144
- [6,]  1.87963356
- [7,]  5.14570645
- [8,] -7.44470114
- [9,] -5.97308458
-[10,] 13.92466152</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
+M <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>              [,1]
+ [1,]  -0.56214793
+ [2,]   1.74864251
+ [3,]  -1.45143213
+ [4,]   5.21736465
+ [5,]   0.09955498
+ [6,]  15.35588926
+ [7,]   8.90540974
+ [8,] -13.52625554
+ [9,]   7.58425312
+[10,]  -9.17431274</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">
 <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a remote design: the rows stay in DuckDB</span>
 <span class="calepin-syntax-scope-10">if</span> (<span class="calepin-syntax-scope-21">requireNamespace</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">DBI</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">quietly</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>) <span class="calepin-syntax-scope-24">&amp;&amp;</span> <span class="calepin-syntax-scope-21">requireNamespace</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">duckdb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">quietly</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>)) {
     con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>(<span class="calepin-syntax-scope-28">config</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-8">list</span>(<span class="calepin-syntax-scope-28">threads</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">1</span><span class="calepin-syntax-scope-4">"</span>)))
@@ -3389,13 +3381,6 @@ M <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-s
     
         
         
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3406,13 +3391,6 @@ M <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-s
         
             
             
-        
-        
-            
-        
-        
-    
-        
         
         
             
