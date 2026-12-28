@@ -28,7 +28,8 @@ typedef ptrdiff_t xtx_len;
    Host hooks: defined once by each host (r/src/host.c, python/src/XtX/_core.c).
 
    xtx_alloc(): scratch memory that the host frees when the call into the
-   core returns (R_alloc() in R); never returns NULL.  xtx_mark() and
+   core returns (R_alloc() in R), aligned for elements of any type; never
+   returns NULL.  xtx_mark() and
    xtx_release() bracket scratch that can be freed early (vmaxget() and
    vmaxset() in R; a host may make them no-ops).  xtx_alloc() is never
    called inside a parallel region.

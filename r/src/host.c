@@ -18,6 +18,7 @@
 # include <dlfcn.h>
 #endif
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <R.h>
@@ -112,9 +113,14 @@ SEXP xtx_blas_state(void)
     return out;
 }
 
+/* R_alloc() aligns for doubles only. An element with a long double needs 16
+   bytes on most platforms, and its size is then a multiple of 16: allocate
+   one more element and start at the first aligned address. */
 void *xtx_alloc(size_t n, size_t size)
 {
-    return (void *) R_alloc(n, size);
+    if (size == 0 || size % 16) return (void *) R_alloc(n, size);
+    char *p = R_alloc(n + 1, size);
+    return (void *) (p + (16 - (uintptr_t) p % 16) % 16);
 }
 
 void *xtx_mark(void)
