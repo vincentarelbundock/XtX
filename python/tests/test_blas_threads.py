@@ -25,7 +25,8 @@ NAMES = ["quadratic_diagonal", "crossprod", "weighted", "transpose", "product", 
 def numeric_design():
     rng = np.random.default_rng(7)
     data = pd.DataFrame(rng.normal(size=(N, 20)), columns=[f"v{i}" for i in range(20)])
-    return XtX.design_matrix("+".join(data.columns), data)
+    # (with interactions: D.T @ Y and D @ B do not use the BLAS for plain columns)
+    return XtX.design_matrix("+".join([*data.columns, *(f"v0:{v}" for v in data.columns[1:])]), data)
 
 
 @pytest.fixture

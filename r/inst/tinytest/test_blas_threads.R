@@ -25,7 +25,9 @@ old <- options(xtx.threads = 2, xtx.dedup = FALSE)
 set.seed(1)
 n <- 40000
 d <- as.data.frame(matrix(rnorm(n * 20), n))
-D <- design_matrix(~., d)
+# (with interactions: crossprod(D, Y) and D %*% B do not use the BLAS for
+# plain columns)
+D <- design_matrix(reformulate(c(names(d), paste0("V1:", names(d)[-1]))), d)
 p <- ncol(D)
 V <- crossprod(matrix(rnorm(p * p), p))
 B <- matrix(rnorm(p * 5), p)
