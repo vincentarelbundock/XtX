@@ -3004,10 +3004,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3044,15 +3040,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3113,14 +3101,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3129,7 +3109,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3137,7 +3129,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
     
@@ -3149,7 +3141,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
     
@@ -3168,7 +3160,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.Design">A model matrix, described by its terms instead of stored.</h2><h3 id="description">Description</h3><p>Built by <code>design_matrix</code>. The matrix is identical, bit for bit, to formulaic’s <code>model_matrix()</code> (<code>np.asarray(D)</code> forms it). Products with it -- <code>D @ B</code>, <code>D.T @ Y</code>, <code>D.crossprod()</code>, <code>D.sum()</code>, <code>quadratic_diagonal</code>, <code>design_statistic</code> -- are computed from the factor codes and numeric columns without forming it; they agree with the products of the dense matrix up to rounding.</p><p>Rows can be selected, <code>D[i]</code>, and scaled, <code>s * D</code>, without forming the matrix (see <code>__getitem__</code> and <code>__mul__</code>); so can columns, <code>D[:, j]</code> (a <code>DesignColumns</code>), and two designs can be combined, <code>D1 - D0</code> (a <code>DesignCombination</code>). <code>qr</code> gives its QR factorization and <code>design_groups</code> groups its rows.</p><h3 id="attributes">Attributes</h3><p><code>n, p</code></p><p><code>columns</code></p><p><code>model_spec</code></p><p><code>index</code></p><p><code>structured</code></p><h2 id="XtX.Design.__add__"><code>D1 + D0</code> and <code>D1 - D0</code>: a <code>DesignCombination</code> of two designs (scaled or not) with the same columns, model spec and rows, whose products are computed without forming either matrix. Adding a number or an array is not supported.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__add__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">other</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.Design.column">An expression of the variables of the data, one value per row of the design (R’s <code>with(D, expr)</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">column</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">expr</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">str</span>)</code></pre></div><h3 id="description-2">Description</h3><p><code>expr</code> is any Python expression whose names are the columns of the data the design was built from (numpy arrays of the rows the design kept, after <code>na_action</code> dropped rows), <code>np</code>, the names of the design’s <code>context</code>, and <code>log</code> (natural), <code>exp</code>, <code>sqrt</code> and <code>I</code> as in a formula, so that an expression means the same on a remote design. The result is a float64 vector that lines up with the rows of <code>np.asarray(D)</code> (and of <code>D[i]</code>: the expression is evaluated over the rows <code>i</code>, as R’s <code>with(D[i, ], expr)</code>, so an aggregate such as <code>x.mean()</code> is over those rows), as in <code>y - D @ b</code>. A bare column name gives that column. A row scale (<code>s * D</code>) is ignored, as R’s <code>with()</code> reads the variables, not the matrix.</p><p>The design keeps a reference to its data (no copy), so the data is not freed while the design lives. A design made from a numeric matrix has no data and raises an error.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np
+            <h2 id="XtX.Design">A model matrix, described by its terms instead of stored.</h2><h3 id="description">Description</h3><p>Built by <code>design_matrix</code>. The matrix is identical, bit for bit, to formulaic’s <code>model_matrix()</code> (<code>np.asarray(D)</code> forms it). Products with it -- <code>D @ B</code>, <code>D.T @ Y</code>, <code>D.crossprod()</code>, <code>D.sum()</code>, <code>design_products</code>, <code>design_statistic</code> -- are computed from the factor codes and numeric columns without forming it; they agree with the products of the dense matrix up to rounding.</p><p>Rows can be selected, <code>D[i]</code>, and scaled, <code>s * D</code>, without forming the matrix (see <code>__getitem__</code> and <code>__mul__</code>); so can columns, <code>D[:, j]</code> (a <code>DesignColumns</code>), and two designs can be combined, <code>D1 - D0</code> (a <code>DesignCombination</code>). <code>qr</code> gives its QR factorization and <code>design_groups</code> groups its rows.</p><h3 id="attributes">Attributes</h3><p><code>n, p</code></p><p><code>columns</code></p><p><code>model_spec</code></p><p><code>index</code></p><p><code>structured</code></p><h2 id="XtX.Design.__add__"><code>D1 + D0</code> and <code>D1 - D0</code>: a <code>DesignCombination</code> of two designs (scaled or not) with the same columns, model spec and rows, whose products are computed without forming either matrix. Adding a number or an array is not supported.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-21">__add__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">other</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.Design.column">An expression of the variables of the data, one value per row of the design (R’s <code>with(D, expr)</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">column</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">expr</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">str</span>)</code></pre></div><h3 id="description-2">Description</h3><p><code>expr</code> is any Python expression whose names are the columns of the data the design was built from (numpy arrays of the rows the design kept, after <code>na_action</code> dropped rows), <code>np</code>, the names of the design’s <code>context</code>, and <code>log</code> (natural), <code>exp</code>, <code>sqrt</code> and <code>I</code> as in a formula, so that an expression means the same on a remote design. The result is a float64 vector that lines up with the rows of <code>np.asarray(D)</code> (and of <code>D[i]</code>: the expression is evaluated over the rows <code>i</code>, as R’s <code>with(D[i, ], expr)</code>, so an aggregate such as <code>x.mean()</code> is over those rows), as in <code>y - D @ b</code>. A bare column name gives that column. A row scale (<code>s * D</code>) is ignored, as R’s <code>with()</code> reads the variables, not the matrix.</p><p>The design keeps a reference to its data (no copy), so the data is not freed while the design lives. A design made from a numeric matrix has no data and raises an error.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np
 <span class="calepin-syntax-scope-10">import</span> XtX
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> np.nan<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]})
 D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
@@ -3442,27 +3434,6 @@ S.format, S.shape, S.nnz</code></pre></div><div class="cell-output cell-output-s
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3473,6 +3444,13 @@ S.format, S.shape, S.nnz</code></pre></div><div class="cell-output cell-output-s
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

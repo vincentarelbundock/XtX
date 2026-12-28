@@ -3004,10 +3004,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3044,15 +3040,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3113,14 +3101,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3129,7 +3109,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3137,7 +3129,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
     
@@ -3149,7 +3141,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
     
@@ -3168,7 +3160,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.RemoteScaled">A remote design with scaled rows: <code>s * D</code>, <code>D * s</code>, <code>D / s</code> or <code>-D</code> for a <code>RemoteDesign</code> <code>D</code>, with <code>s</code> a number or a one-column <code>RemoteColumn</code> of <code>D</code> (one factor per row: <code>1 / sd</code>, <code>(D.column("y") > 0)</code>, a function of <code>D @ b</code>).</h2><h3 id="description">Description</h3><p>Nothing is read when the design is scaled. Its products are those of the matrix with row i multiplied by <code>s[i]</code>, from one scan each, as for <code>D</code>:</p><p>* <code>crossprod(weights=w)</code>: X’ diag(s^2 w) X (the Gram matrix uses the squared scale); * <code>T @ y</code>: X’ diag(s) y (the transposed product uses the scale once); * <code>sum(weights=w)</code>: X’ (s w); <code>mean(weights=w)</code>: that over n (or the sum of <code>w</code>); <code>sum(axis=1)</code>, <code>mean(axis=1)</code>: lazy columns, <code>s</code> times those of <code>D</code>; * <code>@ b</code>: the column <code>s * (D @ b)</code>; <code>quadratic_diagonal()</code>: diag(S X V X’ S), from the products <code>s * (X u)</code>, scaled before they are squared; * <code>design_statistic(stat)</code> without <code>by</code>.</p><p><code>weights</code> are independent of the scale (a column or SQL expression of the table, or a column of <code>D</code>); <code>y</code>, <code>weights</code> and the scale are columns of <code>D</code>, and <code>column()</code> makes columns of <code>D</code>. A missing scale (NULL or NaN) makes the products missing, as a missing weight does. Arrays and lists are refused: an array has no row alignment with the remote rows. <code>design_statistic(by=...)</code>, <code>augmented_gram()</code> and <code>filter()</code> are not available on a scaled design (filter <code>D</code> first, then scale). The Gram matrix forms <code>s**2</code> in the database: a scale beyond about 1e154 in magnitude overflows there, where the in-memory scaled design scales the rows first.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
+            <h2 id="XtX.RemoteScaled">A remote design with scaled rows: <code>s * D</code>, <code>D * s</code>, <code>D / s</code> or <code>-D</code> for a <code>RemoteDesign</code> <code>D</code>, with <code>s</code> a number or a one-column <code>RemoteColumn</code> of <code>D</code> (one factor per row: <code>1 / sd</code>, <code>(D.column("y") > 0)</code>, a function of <code>D @ b</code>).</h2><h3 id="description">Description</h3><p>Nothing is read when the design is scaled. Its products are those of the matrix with row i multiplied by <code>s[i]</code>, from one scan each, as for <code>D</code>:</p><p>* <code>crossprod(weights=w)</code>: X’ diag(s^2 w) X (the Gram matrix uses the squared scale); * <code>T @ y</code>: X’ diag(s) y (the transposed product uses the scale once); * <code>sum(weights=w)</code>: X’ (s w); <code>mean(weights=w)</code>: that over n (or the sum of <code>w</code>); <code>sum(axis=1)</code>, <code>mean(axis=1)</code>: lazy columns, <code>s</code> times those of <code>D</code>; * <code>@ b</code>: the column <code>s * (D @ b)</code>; <code>diag_xvxt</code> of <code>design_products</code>: diag(S X V X’ S), from the products <code>s * (X u)</code>, scaled before they are squared; * <code>design_statistic(stat)</code> without <code>by</code>.</p><p><code>weights</code> are independent of the scale (a column or SQL expression of the table, or a column of <code>D</code>); <code>y</code>, <code>weights</code> and the scale are columns of <code>D</code>, and <code>column()</code> makes columns of <code>D</code>. A missing scale (NULL or NaN) makes the products missing, as a missing weight does. Arrays and lists are refused: an array has no row alignment with the remote rows. <code>design_statistic(by=...)</code> and <code>filter()</code> are not available on a scaled design (filter <code>D</code> first, then scale). The Gram matrix forms <code>s**2</code> in the database: a scale beyond about 1e154 in magnitude overflows there, where the in-memory scaled design scales the rows first.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
 <span class="calepin-syntax-scope-10">import</span> XtX
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span>]})
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
@@ -3442,27 +3434,6 @@ E <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax
     
         
         
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
             
             
         
@@ -3473,6 +3444,13 @@ E <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             
@@ -3564,10 +3542,10 @@ E <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.augmented_gram.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.design_finite.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">augmented_gram</span>
+            <span class="calepin-website-page-nav-title">design_finite</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

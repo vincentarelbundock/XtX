@@ -5,7 +5,7 @@
 ## Pages
 
 - [Architecture](https://vincentarelbundock.github.io/XtX/architecture.html): This page describes how XtX is built, for readers who want to know where a result comes from or where to look in the source. File names refer to the repository: the R package is in r/, the Python package in python/, and the C kernels they share in c/.
-- [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html): A prediction and its standard error both use the same design row. In R, ask design_products() for both quantities together. XtX can reuse the work of finding the active columns and computing interaction terms.
+- [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html): A prediction and its standard error both use the same design row. Ask design_products() for both quantities together. The two packages have the same arguments and output names, and the last section lists the differences. XtX can reuse the work of finding the active columns and…
 - [Introduction](https://vincentarelbundock.github.io/XtX/): Many statistical and machine learning tasks require users to build a "model matrix" $X$, with one column per term of a formula. For example, least squares coefficients need $X^top X$ and $X^top y$, predictions need $X beta$, their standard errors need the diagonal of $X V X^top$…
 - [Operations](https://vincentarelbundock.github.io/XtX/operations.html): This page lists what works on a design matrix D, in R and in Python code in tabs. The last section compares the two packages in one table: what each has, and what only one of them has.
 - [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): When the data do not fit in memory, they can stay in Parquet files or in a DuckDB table. Here d is a data frame and "d.parquet" a file with the same rows. The code does not change: only the data argument does. The rows stay in the database: products with the design run there, and…
@@ -25,18 +25,18 @@
 - [RemoteDesign](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html)
 - [RemoteGroups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html)
 - [RemoteScaled](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html)
-- [augmented_gram](https://vincentarelbundock.github.io/XtX/reference/python/XtX.augmented_gram.html)
-- [bilinear_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.bilinear_diagonal.html)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html)
+- [design_matrices](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_matrices.html)
 - [design_matrix](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_matrix.html)
+- [design_products](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_products.html)
+- [design_reduce](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_reduce.html)
 - [design_statistic](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html)
-- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_diagonal.html)
+- [gram_operator](https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_operator.html)
 - [options](https://vincentarelbundock.github.io/XtX/reference/python/XtX.options.html)
 - [qr](https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html)
-- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html)
+- [row_kernel](https://vincentarelbundock.github.io/XtX/reference/python/XtX.row_kernel.html)
 - [where](https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html)
-- [bilinear_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/bilinear_diagonal.html)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html)
 - [design_matrices](https://vincentarelbundock.github.io/XtX/reference/r/design_matrices.html)
@@ -46,8 +46,6 @@
 - [design_products](https://vincentarelbundock.github.io/XtX/reference/r/design_products.html)
 - [design_reduce](https://vincentarelbundock.github.io/XtX/reference/r/design_reduce.html)
 - [design_statistic](https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html)
-- [gram_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html)
 - [gram_operator](https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html)
-- [quadratic_diagonal](https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html)
 - [row_kernel](https://vincentarelbundock.github.io/XtX/reference/r/row_kernel.html)
 - [Terminology](https://vincentarelbundock.github.io/XtX/terminology.html): This page explains the notation and terms used in XtX, from formula coding to matrix operations and estimation.

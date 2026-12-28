@@ -21,18 +21,18 @@
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.augmented_gram.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.bilinear_diagonal.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_matrices.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_matrix.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_products.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_reduce.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_statistic.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_diagonal.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.gram_operator.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.options.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.qr.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.quadratic_diagonal.html</loc></url>
+  <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.row_kernel.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/python/XtX.where.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/bilinear_diagonal.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_finite.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_groups.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_matrices.html</loc></url>
@@ -42,9 +42,7 @@
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_products.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_reduce.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/design_statistic.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/gram_diagonal.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/gram_operator.html</loc></url>
-  <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/quadratic_diagonal.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/reference/r/row_kernel.html</loc></url>
   <url><loc>https://vincentarelbundock.github.io/XtX/terminology.html</loc></url>
 </urlset>

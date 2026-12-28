@@ -3004,10 +3004,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3044,15 +3040,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="gram_operator.html" aria-label="gram_operator" class="active" aria-current="page">gram_operator</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3113,14 +3101,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3129,7 +3109,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3137,7 +3129,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
     
@@ -3149,7 +3141,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
     
@@ -3189,13 +3181,13 @@ B<span class="calepin-syntax-scope-6">$</span>cells</code></pre></div><div class
     4729360.611        9527.884       44294.970      377242.380     2361986.130</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">Y <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">mpg</span> <span class="calepin-syntax-scope-27">=</span> mtcars<span class="calepin-syntax-scope-6">$</span>mpg<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">wt</span> <span class="calepin-syntax-scope-27">=</span> mtcars<span class="calepin-syntax-scope-6">$</span>wt)
 op <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">gram_operator</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rhs</span> <span class="calepin-syntax-scope-27">=</span> Y)
 B <span class="calepin-syntax-scope-27">&lt;-</span> op<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">precondition</span>(op<span class="calepin-syntax-scope-6">$</span>transpose)
-op<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(B) <span class="calepin-syntax-scope-24">-</span> op<span class="calepin-syntax-scope-6">$</span>transpose</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                          mpg           wt
-(Intercept)      6.821210e-13 5.684342e-14
-wt               6.821210e-13 1.705303e-13
-factor(cyl)6     0.000000e+00 0.000000e+00
-factor(cyl)8    -5.684342e-14 0.000000e+00
-wt:factor(cyl)6 -1.136868e-13 0.000000e+00
-wt:factor(cyl)8 -1.136868e-13 0.000000e+00</code></pre></div>
+op<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(B) <span class="calepin-syntax-scope-24">-</span> op<span class="calepin-syntax-scope-6">$</span>transpose</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                          mpg            wt
+(Intercept)      2.273737e-13 -4.263256e-14
+wt               2.273737e-13  0.000000e+00
+factor(cyl)6     0.000000e+00  0.000000e+00
+factor(cyl)8    -2.842171e-14  0.000000e+00
+wt:factor(cyl)6 -1.136868e-13  0.000000e+00
+wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3222,20 +3214,6 @@ wt:factor(cyl)8 -1.136868e-13 0.000000e+00</code></pre></div>
     </div>
     
     
-    
-        
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
     
         
         
@@ -3561,20 +3539,20 @@ wt:factor(cyl)8 -1.136868e-13 0.000000e+00</code></pre></div>
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="gram_diagonal.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_statistic.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">gram_diagonal</span>
+            <span class="calepin-website-page-nav-title">design_statistic</span>
           </span>
         </a>
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="quadratic_diagonal.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="row_kernel.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">quadratic_diagonal</span>
+            <span class="calepin-website-page-nav-title">row_kernel</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

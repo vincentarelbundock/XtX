@@ -2994,10 +2994,6 @@ html:not([data-theme]) {
 <ul>
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3034,15 +3030,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3103,14 +3091,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.augmented_gram.html" aria-label="augmented_gram">augmented_gram</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.bilinear_diagonal.html" aria-label="bilinear_diagonal">bilinear_diagonal</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3119,7 +3099,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
@@ -3127,7 +3119,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
     
@@ -3139,7 +3131,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
 
     
     
@@ -3294,7 +3286,7 @@ b <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 <span class="calepin-syntax-scope-21">all.equal</span>(a<span class="calepin-syntax-scope-26">,</span> b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">check.attributes</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">FALSE</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] TRUE</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-8" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-8"><div class="sourceCode" data-lang="python"><pre><code data-lang="python">D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ cr(x1, df=3) + f1 + f2</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
 beta <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">lstsq</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(D)<span class="calepin-syntax-scope-26">,</span> d.y<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rcond</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">None</span>)[<span class="calepin-syntax-scope-23">0</span>]
 D0 <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d.<span class="calepin-syntax-scope-22">assign</span>(<span class="calepin-syntax-scope-28">x1</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>))        <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> the knots of the training data</span>
-(D0 <span class="calepin-syntax-scope-24">@</span> beta)[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">5</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([0.00144471, 0.01277147, 0.01277147, 0.00972816, 0.00689515])</code></pre></div></wa-tab-panel></wa-tab-group><p>In R, the other variables are shared with <code>D</code>, not copied, so designs at many values of <code>x1</code> cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: <code>quadratic_diagonal(within(D, x1 &lt;- 1) - D0, vcov(fit))</code>. Python designs have no arithmetic (see <a href="../operations.html#r-and-python">R and Python</a>).</p>
+(D0 <span class="calepin-syntax-scope-24">@</span> beta)[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">5</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([0.00144471, 0.01277147, 0.01277147, 0.00972816, 0.00689515])</code></pre></div></wa-tab-panel></wa-tab-group><p>In R, the other variables are shared with <code>D</code>, not copied, so designs at many values of <code>x1</code> cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: <code>design_products(within(D, x1 &lt;- 1) - D0, V = vcov(fit), outputs = "diag_xvxt")</code>. In Python, the difference of two designs works the same way.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3384,20 +3376,6 @@ D0 <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-synta
         
             
             
-        
-        
-            
-        
-        
-    
-        
-        
-        
-            
-        
-        
-    
-        
         
         
             
