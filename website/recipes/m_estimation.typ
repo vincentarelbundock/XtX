@@ -16,7 +16,7 @@ options(width = 200)
 
 An M-estimator, such as Huber's robust regression, is fitted by iteratively reweighted least squares: each step computes the residuals, turns them into weights, and solves a weighted least squares problem. Every step is a product, a column or a weighted crossproduct of the design, so the whole estimator is written once with the #link("../operations.html#columns")[columns] of `XtX` and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages in R, and duckdb in Python. The Python code is the same on both, because a remote column and a NumPy vector are used in the same expressions; the one difference is that Python has no `pmin()` of columns, so the Huber weight `min(1, c / |e|)` is written `c / max(c, |e|)` with `max(a, b) = (a + b + |a - b|) / 2`.
 
-For an in-memory objective with a fixed Huber cutoff, R also offers `row_kernel("huber", y, delta = cutoff)`. See #link("../fused-operations.html")[Fused operations] for evaluating a loss and its derivatives in one call.
+For an in-memory objective with a fixed Huber cutoff, there is also `row_kernel("huber", y, delta = cutoff)`. See #link("../fused-operations.html")[Fused operations] for evaluating a loss and its derivatives in one call.
 
 = Data
 

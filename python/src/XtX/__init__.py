@@ -4,8 +4,7 @@ Build a design matrix from a formula and data with :func:`design_matrix`.
 Its matrix is identical, bit for bit, to formulaic's ``model_matrix()``;
 its QR factorization is :func:`qr`;
 products with it (``D @ B``, ``D.T @ Y``, ``D.crossprod()``, column sums,
-:func:`quadratic_diagonal`, :func:`bilinear_diagonal`,
-:func:`gram_diagonal`, :func:`augmented_gram`, :func:`design_statistic`)
+:func:`design_products`, :func:`design_statistic`, :func:`gram_operator`)
 are computed from the factor codes and numeric columns, without forming
 the dense matrix, by the same C kernels as the R package XtX. The settings
 (the number of threads, the compression of remote designs) are those of
@@ -13,18 +12,14 @@ the dense matrix, by the same C kernels as the R package XtX. The settings
 """
 
 from ._algebra import DesignColumns, DesignCombination
-from ._diagonals import bilinear_diagonal, gram_diagonal
-from ._design import (
-    Design,
-    augmented_gram,
-    design_finite,
-    design_matrix,
-    design_statistic,
-    quadratic_diagonal,
-)
+from ._design import Design, design_finite, design_matrix, design_statistic
+from ._gram_operator import gram_operator
 from ._groups import Groups, design_groups
 from ._options import options
+from ._matrices import design_matrices
+from ._products import design_products, row_kernel
 from ._qr import DesignQR, qr
+from ._reduce import design_reduce
 from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn, where
 from ._remote_groups import RemoteGroups
@@ -43,14 +38,15 @@ __all__ = [
     "design_finite",
     "design_groups",
     "design_matrix",
+    "design_matrices",
+    "design_products",
+    "design_reduce",
     "design_statistic",
-    "augmented_gram",
-    "bilinear_diagonal",
-    "gram_diagonal",
+    "gram_operator",
     "options",
     "qr",
-    "quadratic_diagonal",
+    "row_kernel",
     "where",
 ]
 
-__version__ = "0.0.2"
+__version__ = "0.0.3"

@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from XtX._design import quadratic_diagonal
 from XtX import _formulaic as F
 from XtX import _remote_columns as RCOL
 
@@ -73,7 +74,7 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
     _same(A.crossprod(weights=w), B.crossprod(weights=w))
     _same(A.T @ Y, B.T @ Y)
     _same(A @ b, B @ b)
-    _same(XtX.quadratic_diagonal(A, V), XtX.quadratic_diagonal(B, V))
+    _same(quadratic_diagonal(A, V), quadratic_diagonal(B, V))
     sa, sb = A.to_sparse(), B.to_sparse()
     _same(sa.indptr, sb.indptr)
     _same(sa.indices, sb.indices)
@@ -81,15 +82,15 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
     _same(A.sum(), B.sum())
     rows = rng.integers(0, len(d), 50)
     _same(A[rows] @ b, B[rows] @ b)
-    _same(XtX.quadratic_diagonal(A[rows], V), XtX.quadratic_diagonal(B[rows], V))
+    _same(quadratic_diagonal(A[rows], V), quadratic_diagonal(B[rows], V))
     _same((w * A).crossprod(), (w * B).crossprod())
     ga, gb = XtX.design_groups(A, d["id"].to_numpy()), XtX.design_groups(B, d["id"].to_numpy())
     _same(ga.T @ A, gb.T @ B)
     # joint rows and new data with a level the design has not seen (a row of zeros)
     nd = d.assign(x=d["x"] + 1)
     _same((XtX.design_matrix(A, nd) - A) @ b, (XtX.design_matrix(B, nd) - B) @ b)
-    _same(XtX.quadratic_diagonal(XtX.design_matrix(A, nd) - A, V),
-          XtX.quadratic_diagonal(XtX.design_matrix(B, nd) - B, V))
+    _same(quadratic_diagonal(XtX.design_matrix(A, nd) - A, V),
+          quadratic_diagonal(XtX.design_matrix(B, nd) - B, V))
     new = d.head(20).assign(f=["zz"] + list(d["f"].iloc[1:20]))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -97,7 +98,7 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
     _same(An.to_numpy(), Bn.to_numpy())
     _same(An @ b, Bn @ b)
     _same(An.crossprod(), Bn.crossprod())
-    _same(XtX.quadratic_diagonal(An, V), XtX.quadratic_diagonal(Bn, V))
+    _same(quadratic_diagonal(An, V), quadratic_diagonal(Bn, V))
 
 
 @pytest.mark.filterwarnings("ignore")

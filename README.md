@@ -103,8 +103,8 @@ S = D.to_sparse()
 sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)
 V = sigma2 * np.linalg.inv(XtX_)
 D_new = XtX.design_matrix(D, df.head())
-D_new @ beta
-np.sqrt(XtX.quadratic_diagonal(D_new, V))
+pred = XtX.design_products(D_new, beta, V=V, outputs=["xb", "diag_xvxt"])
+pred["xb"], np.sqrt(pred["diag_xvxt"])
 
 # Column sums by group
 XtX.design_statistic(D, "sum", by=df["g"])

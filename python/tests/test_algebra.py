@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from XtX._design import quadratic_diagonal
 from _frames import to_polars
 
 
@@ -77,14 +78,14 @@ def test_quadratic_diagonal_cross_terms(setup):
     X = X1 - X0
     A = rng.normal(size=(p, p))
     for V in (A @ A.T, A):  # symmetric, and not symmetric
-        q = XtX.quadratic_diagonal(J, V)
+        q = quadratic_diagonal(J, V)
         close(q, np.sum((X @ V) * X, axis=1), rtol=1e-10, atol=1e-10)
         diff = np.sum((X1 @ V) * X1, axis=1) - np.sum((X0 @ V) * X0, axis=1)
         assert not np.allclose(q, diff)
     with pytest.raises(ValueError, match="finite"):
-        XtX.quadratic_diagonal(J, np.full((p, p), np.nan))
+        quadratic_diagonal(J, np.full((p, p), np.nan))
     with pytest.raises(ValueError):
-        XtX.quadratic_diagonal(J, np.eye(p + 1))
+        quadratic_diagonal(J, np.eye(p + 1))
 
 
 def test_scaled_combinations(setup):
@@ -114,7 +115,7 @@ def test_scaled_combinations(setup):
         close(J @ b, X @ b)
         close(J.T @ s0, X.T @ s0)
         close(J.crossprod(), X.T @ X)
-        close(XtX.quadratic_diagonal(J, V), np.sum((X @ V) * X, axis=1), rtol=1e-10, atol=1e-10)
+        close(quadratic_diagonal(J, V), np.sum((X @ V) * X, axis=1), rtol=1e-10, atol=1e-10)
     with pytest.raises(ValueError, match="scaled"):
         (D1 - D0) * np.ones(n + 1)
 
@@ -126,13 +127,13 @@ def test_cancellation():
     D = XtX.design_matrix("~ x * f", d)
     Z = D - D
     b = np.array([1.0, 1e3, -2.0, 3.0, 5.0, 7.0])
-    assert np.all(Z @ b == 0) and np.all(XtX.quadratic_diagonal(Z, np.eye(6)) == 0)
+    assert np.all(Z @ b == 0) and np.all(quadratic_diagonal(Z, np.eye(6)) == 0)
     assert np.all(Z.crossprod() == 0)
     D1 = XtX.design_matrix(D, d.assign(x=d.x + 1e-3))
     J = D1 - D
     X = np.asarray(D1) - np.asarray(D)
     close(J @ b, X @ b, rtol=1e-15, atol=0)
-    close(XtX.quadratic_diagonal(J, np.eye(6)), np.sum(X * X, axis=1), rtol=1e-15, atol=0)
+    close(quadratic_diagonal(J, np.eye(6)), np.sum(X * X, axis=1), rtol=1e-15, atol=0)
 
 
 def test_rows_of_combinations(setup):
@@ -150,7 +151,7 @@ def test_rows_of_combinations(setup):
         assert isinstance(Ji, XtX.DesignCombination)
         same(np.asarray(Ji), ref)
         close(Ji @ b, ref @ b)
-        close(XtX.quadratic_diagonal(Ji, V), np.sum((ref @ V) * ref, axis=1))
+        close(quadratic_diagonal(Ji, V), np.sum((ref @ V) * ref, axis=1))
     same(np.asarray(J[...]), X)
     # repeated rows: each contributes
     Jr = J[[1, 1, 1, 2]]
@@ -187,7 +188,7 @@ def test_nonfinite_inputs():
         b = np.array([1.0, 2.0, 0.0, 1.0])
         same(J @ b, X @ b)
         same(J.T @ np.ones(6), X.T @ np.ones(6))
-        same(XtX.quadratic_diagonal(J, np.eye(4)), np.sum(X * X, axis=1))
+        same(quadratic_diagonal(J, np.eye(4)), np.sum(X * X, axis=1))
         assert not XtX.design_finite(J)
 
 
@@ -199,7 +200,7 @@ def test_dense_designs():
     same(np.asarray(J), X)
     close(J @ np.ones(4), X.sum(1))
     V = rng.normal(size=(4, 4))
-    close(XtX.quadratic_diagonal(J, V), np.sum((X @ V) * X, axis=1))
+    close(quadratic_diagonal(J, V), np.sum((X @ V) * X, axis=1))
     close(J.crossprod(weights=np.arange(20.0)), X.T @ (np.arange(20.0)[:, None] * X))
 
 
@@ -360,7 +361,7 @@ def test_column_products(setup):
             close(S.mean(weights=w), w @ X / w.sum())
             close(S.mean(axis=1) if len(k) else np.zeros(n), X.mean(1) if len(k) else np.zeros(n))
             A = rng.normal(size=(len(k), len(k)))
-            close(XtX.quadratic_diagonal(S, A), np.sum((X @ A) * X, axis=1), rtol=1e-10, atol=1e-10)
+            close(quadratic_diagonal(S, A), np.sum((X @ A) * X, axis=1), rtol=1e-10, atol=1e-10)
             if k:
                 close(XtX.design_statistic(S, "sum", by=d.f).to_numpy(), np.vstack([X[(d.f == lv).to_numpy()].sum(0) for lv in "abc"]))
 
@@ -378,7 +379,7 @@ def test_combination_columns_and_covariance(setup):
     X = (np.asarray(D1) - np.asarray(D0))[:, k]
     close(S @ beta[k], X @ beta[k])
     Vk = V[np.ix_(k, k)]
-    close(XtX.quadratic_diagonal(S, Vk), np.sum((X @ Vk) * X, axis=1), rtol=1e-10, atol=1e-10)
+    close(quadratic_diagonal(S, Vk), np.sum((X @ Vk) * X, axis=1), rtol=1e-10, atol=1e-10)
     # subsets combine as the combination of their parents
     S2 = D1[:, keep] - D0[:, keep]
     assert isinstance(S2, XtX.DesignColumns)
@@ -401,7 +402,7 @@ def test_columns_nonfinite_elsewhere():
     S = D[:, ["z", "f[T.b]"]]
     Xs = X[:, [2, 3]]
     same(S @ np.array([1.0, 2.0]), Xs @ np.array([1.0, 2.0]))
-    same(XtX.quadratic_diagonal(S, np.eye(2)), np.sum(Xs * Xs, axis=1))
+    same(quadratic_diagonal(S, np.eye(2)), np.sum(Xs * Xs, axis=1))
     same(S.sum(axis=1), Xs.sum(1))
     same(S.crossprod(), Xs.T @ Xs)
     assert XtX.design_finite(S) and not XtX.design_finite(D[:, ["x"]])
@@ -442,9 +443,9 @@ def test_memory_no_dense_matrix():
     keep = [k for k, c in enumerate(D.columns) if c.startswith("x")]
     tracemalloc.start()
     try:
-        for f in (lambda: J @ beta, lambda: XtX.quadratic_diagonal(J, V), lambda: J.crossprod(),
+        for f in (lambda: J @ beta, lambda: quadratic_diagonal(J, V), lambda: J.crossprod(),
                   lambda: J[:, keep] @ beta[keep],
-                  lambda: XtX.quadratic_diagonal(J[:, keep], V[np.ix_(keep, keep)])):
+                  lambda: quadratic_diagonal(J[:, keep], V[np.ix_(keep, keep)])):
             tracemalloc.reset_peak()
             base = tracemalloc.get_traced_memory()[0]
             f()
@@ -480,7 +481,7 @@ def test_outer_scale_after_the_difference():
         same(J.sum(), X.sum(0))
         same(J.crossprod(), X.T @ X)
         same(J.crossprod(weights=np.array([2.0, 1.0, 1.0])), X.T @ (np.array([2.0, 1.0, 1.0])[:, None] * X))
-        same(XtX.quadratic_diagonal(J, np.eye(2)), np.sum(X * X, axis=1))
+        same(quadratic_diagonal(J, np.eye(2)), np.sum(X * X, axis=1))
         same(XtX.design_statistic(J, by=[0, 0, 1]).to_numpy(), np.vstack([X[:2].sum(0), X[2:]]))
         same(np.asarray(J[[0, 0]]), X[[0, 0]])
         same(J[:, [0]] @ np.array([1.0]), X[:, 0])
@@ -507,7 +508,7 @@ def test_columns_follow_shared_storage():
     X[0, 0] = 7.0
     X[1, 1] = np.inf
     same(S @ np.array([1.0]), [7.0, 2.0, 4.0])
-    same(XtX.quadratic_diagonal(S, np.eye(1)), [49.0, 4.0, 16.0])
+    same(quadratic_diagonal(S, np.eye(1)), [49.0, 4.0, 16.0])
     J = XtX.design_matrix(X) - XtX.design_matrix(np.zeros((3, 2)))
     SJ = J[:, [0]]
     same(SJ @ np.array([1.0]), [7.0, 2.0, 4.0])
@@ -600,7 +601,7 @@ def test_repeated_columns_nonfinite_and_large():
     for b in (np.array([1.0, 0.0, 1.0]), np.array([1e10, -1e10, 1.0])):
         same(S @ b, Xs @ b)
     V = np.array([[1.0, -1.0, 0.0], [-1.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
-    same(XtX.quadratic_diagonal(S, V), np.sum((Xs @ V) * Xs, axis=1))
+    same(quadratic_diagonal(S, V), np.sum((Xs @ V) * Xs, axis=1))
     # within range, the sums of coefficients are kept (up to rounding)
     E = XtX.design_matrix(np.array([[1.0, 2.0], [3.0, 4.0]]))[:, [1, 1]]
     close(E @ np.array([1.0, 2.0]), [6.0, 12.0])
@@ -615,7 +616,7 @@ def test_repeated_columns_scaled_quadratic_overflow():
     V = np.diag([1e80, -1e80])
     for E in (s * D, s * D - D, s * (D - 0.5 * D)):
         X = np.asarray(E)[:, [0, 0]]
-        same(XtX.quadratic_diagonal(E[:, [0, 0]], V), np.sum((X @ V) * X, axis=1))
+        same(quadratic_diagonal(E[:, [0, 0]], V), np.sum((X @ V) * X, axis=1))
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
@@ -630,7 +631,7 @@ def test_columns_nonfinite_rows_no_copy_of_selection():
     try:
         base = tracemalloc.get_traced_memory()[0]
         out = S @ np.ones(P - 1)
-        q = XtX.quadratic_diagonal(S, np.eye(P - 1))
+        q = quadratic_diagonal(S, np.eye(P - 1))
         peak = tracemalloc.get_traced_memory()[1] - base
     finally:
         tracemalloc.stop()
@@ -643,18 +644,18 @@ def test_columns_nonfinite_rows_no_copy_of_selection():
 def test_selected_quadratic_cancellation():
     D = XtX.design_matrix(np.ones((2, 2)))
     V = np.array([[1e16, 1.], [-1e16, 1.]])
-    same(XtX.quadratic_diagonal(D[:, [0, 0]], V), [2., 2.])
+    same(quadratic_diagonal(D[:, [0, 0]], V), [2., 2.])
     # An intermediate sum over two copies of column zero would overflow.
     V = np.zeros((3, 3))
     V[:, 0] = [1e308, -1e308, 1e308]
-    same(XtX.quadratic_diagonal(D[:, [0, 1, 0]], V), [1e308, 1e308])
+    same(quadratic_diagonal(D[:, [0, 1, 0]], V), [1e308, 1e308])
 
 
 def test_narrow_quadratic_memory():
     D = XtX.design_matrix(np.ones((2, 4000)))
     tracemalloc.start()
     try:
-        q = XtX.quadratic_diagonal(D[:, [0, 1, 0]], np.eye(3))
+        q = quadratic_diagonal(D[:, [0, 1, 0]], np.eye(3))
         assert tracemalloc.get_traced_memory()[1] < 4 * 2**20
     finally:
         tracemalloc.stop()
@@ -671,14 +672,14 @@ def test_wide_selected_quadratic_panels():
         X[-1, cols[0]] = last
         D = XtX.design_matrix(X)
         A = X[:, cols]
-        np.testing.assert_allclose(XtX.quadratic_diagonal(D[:, cols], V), ((A @ V) * A).sum(axis=1), atol=1e-12)
+        np.testing.assert_allclose(quadratic_diagonal(D[:, cols], V), ((A @ V) * A).sum(axis=1), atol=1e-12)
 
 
 def test_selected_final_product_overflow():
     D = XtX.design_matrix(np.full((2, 2), 1e180))
     V = np.zeros((3, 3))
     V[:, 0] = [1., -1., 1e-18]
-    same(XtX.quadratic_diagonal(D[:, [0, 1, 0]], V), [np.inf, np.inf])
+    same(quadratic_diagonal(D[:, [0, 1, 0]], V), [np.inf, np.inf])
 
 
 @pytest.mark.parametrize("second", [False, True])
@@ -697,7 +698,7 @@ def test_selected_finite_cancellation(large):
     D = XtX.design_matrix(np.ones((2, 2)))
     V = np.zeros((3, 3))
     V[:, 0] = [large, -large, 1.]
-    same(XtX.quadratic_diagonal(D[:, [0, 1, 0]], V), [1., 1.])
+    same(quadratic_diagonal(D[:, [0, 1, 0]], V), [1., 1.])
 
 
 @pytest.mark.parametrize("second", [False, True])
@@ -713,25 +714,13 @@ def test_selected_permuted_cancellation():
     D = XtX.design_matrix(np.array([[1., 1., 1., np.inf]]))
     V = np.zeros((3, 3))
     V[:, 0] = [1e110, -1e110, 1.]
-    same(XtX.quadratic_diagonal(D[:, [0, 2, 1]], V), [1.])
+    same(quadratic_diagonal(D[:, [0, 2, 1]], V), [1.])
 
 
-def test_repeated_repair_blocks(monkeypatch):
-    from XtX import _diagonals
+def test_repeated_repair_blocks():
     D = XtX.design_matrix(np.ones((513, 1)))
     B = D[:, np.zeros(1024, dtype=np.int32)]
     assert [len(r) for r, _ in B._blocks(np.arange(513))] == [256, 256, 1]
-    sizes = []
-    dense = _diagonals._dense_rows
-
-    def record(x, rows):
-        if x is B:
-            sizes.append(len(rows))
-        return dense(x, rows)
-
-    monkeypatch.setattr(_diagonals, "_dense_rows", record)
-    XtX.bilinear_diagonal(B, np.full((1024, 1), 1e110), D)
-    assert sizes == [256, 256, 1]
     narrow = D[:, [0, 0]]
     assert [len(r) for r, _ in narrow._blocks(np.arange(513), 1024)] == [256, 256, 1]
     np.testing.assert_allclose(narrow @ np.full((2, 1024), 1e110), 2e110)

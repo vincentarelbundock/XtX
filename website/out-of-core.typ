@@ -164,14 +164,14 @@ XtX.design_statistic(D, "sum", by = "g")  # sums by the values of g
 g = XtX.design_groups(D, "g")           # a grouping by g, its levels read once
 XtX.design_statistic(D, "mean", by=g, weights="w")  # reused: weighted means by g
 D.sum(weights="w")                      # weighted column sums
-XtX.augmented_gram(D, "y")["tss"]       # X'X, X'y, y'y and the total sum of squares, in two scans
+XtX.design_products(D, y="y", w="w", outputs=["xtwx", "xtwy"])
 D.filter(D.column("x") > 0)             # a remote design of the selected rows
 (D.column("w") * D).crossprod()         # scaled rows: X'S^2 X, with S.T @ y = X'S y
 ```
   ]
 ]
 
-In R, `design_products()` computes direct products in SQL. For a row loss, use `design_reduce()` to process the response and design together in batches. See #link("fused-operations.html")[Fused operations].
+`design_products()` computes direct products in SQL. For a row loss, use `design_reduce()` to process the response and design together in batches. See #link("fused-operations.html")[Fused operations].
 
 In Python, rows are selected by a comparison of columns of the design (`D.filter()`): the filtered design keeps the columns, levels and contrasts of `D`, and only its row count is read. A design is scaled by a number or a column of the same design, never by an array, which has no row order to match. See #link("operations.html#r-and-python")[R and Python].
 

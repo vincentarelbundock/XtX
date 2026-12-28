@@ -238,13 +238,13 @@ def _row_overflow(X: np.ndarray, mw: np.ndarray | None, mcy: list, gram: bool = 
         return any(m is not None and np.isinf(m * mx).any() for m in mcy)
 
 
-def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = False) -> dict | None:
+def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
     """X'WX, X'WY, Y'WY, the rows and the sum of the weights from the cells, or None when compression does not
     apply (or the scan gave up): the caller then does the ordinary scan (R: xtx_sql_moments(), `cap`)."""
     cp = cap(D, "products")
     if cp is None:
         return None
-    r = _scan(D, "moments", (ys, w, None, gram, sum_y, cp), cp)
+    r = _scan(D, "moments", (ys, w, None, gram, False, cp), cp)
     if r is None:
         return None
     _, roles, get, X, res = r
@@ -255,7 +255,6 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
     yty = np.zeros((K, K))
     ymiss = [False] * K
     naw = False
-    sumy = 0.0
     mw, mcy = None, [None] * K
     for i, (role, a, b) in enumerate(roles):
         _, m = get(i)
@@ -267,8 +266,6 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
             naw = m.sum() > 0
         elif role == 4:
             ymiss[a - 1] = m.sum() > 0
-        elif role == 5:
-            sumy = m.sum()
         elif role == 6:
             cy[a - 1] = m
         elif role == 9:
@@ -294,8 +291,6 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool, sum_y: bool = Fals
     xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), D.p, K)
     out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw,
                "ymiss": ymiss}
-    if sum_y:
-        out["sumy"] = sumy
     return out
 
 

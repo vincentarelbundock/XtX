@@ -9,6 +9,8 @@ import pandas as pd
 import pytest
 
 import XtX
+from _frames import moments
+from XtX._design import quadratic_diagonal
 
 
 def make(n=400, seed=3):
@@ -98,7 +100,7 @@ def test_quad_and_finite(design):
     D, X = design
     V = np.cov(np.random.default_rng(2).normal(size=(D.p, 3 * D.p)))
     with np.errstate(all="ignore"):
-        same(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1), rtol=1e-8)
+        same(quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1), rtol=1e-8)
     assert XtX.design_finite(D) == bool(np.all(np.isfinite(X)))
 
 
@@ -108,7 +110,12 @@ def test_moments_and_statistics(design):
     z = rng.normal(size=D.n)
     w = rng.uniform(0.5, 2, D.n)
     with np.errstate(all="ignore"):
-        m = XtX.augmented_gram(D, z, weights=w)
+        if np.all(np.isfinite(X)):
+            m = moments(D, z, weights=w)
+        else:
+            with pytest.raises(ValueError, match="finite design"):
+                moments(D, z, weights=w)
+            m = {"xtx": D.crossprod(weights=w), "xty": D.T @ (w * z), "yty": np.sum(w * z * z)}
         same(m["xtx"], X.T @ (X * w[:, None]))
         same(m["xty"], X.T @ (w * z))
         assert np.isclose(m["yty"], np.sum(w * z * z))
@@ -167,7 +174,7 @@ def test_extreme_weight_symmetry(dense, weight):
     base = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0 + x + y", data)
     D = base * 1e150
     expected = np.sign(weight) * np.array([[0., 1e-200], [1e-200, 1.]])
-    for gram in (D.crossprod(weights=[weight]), XtX.augmented_gram(D, [1.], weights=[weight])["xtx"]):
+    for gram in (D.crossprod(weights=[weight]), moments(D, [1.], weights=[weight])["xtx"]):
         np.testing.assert_allclose(gram, expected, atol=0)
         np.testing.assert_array_equal(gram, gram.T)
 
@@ -179,7 +186,7 @@ def test_extreme_scale_structured_base():
     X = D.to_numpy()
     with np.errstate(over="raise"):
         np.testing.assert_allclose(D.crossprod(), X.T @ X)
-        np.testing.assert_allclose(XtX.quadratic_diagonal(D, [[1.]]), X[:, 0] ** 2)
+        np.testing.assert_allclose(quadratic_diagonal(D, [[1.]]), X[:, 0] ** 2)
 
 
 @pytest.mark.parametrize("dense", [False, True])
@@ -191,5 +198,5 @@ def test_weighted_exponent_range(dense):
     np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
     data = pd.DataFrame({"x": [1e40]})
     D = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0+x", data)
-    mo = XtX.augmented_gram(D * 1e100, [1e-180], weights=[1e-180])
+    mo = moments(D * 1e100, [1e-180], weights=[1e-180])
     np.testing.assert_allclose(mo["xty"], [1e-220], atol=0)

@@ -658,7 +658,7 @@ xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", r
 #' X <- model.matrix(~ x, data.frame(x = 1:4))
 #' D <- as_design(X)
 #' D %*% c(1, 2)
-#' quadratic_diagonal(c(1, 1, 2, 2) * D, diag(2))
+#' crossprod(c(1, 1, 2, 2) * D)
 #' @noRd
 as_design <- function(x) {
     if (inherits(x, "xtx_matrix")) {

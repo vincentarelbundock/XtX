@@ -18,8 +18,9 @@ design_products(
 )
 }
 \arguments{
-\item{x}{A nonempty finite in-memory design, numeric matrix, execution
-plan from \code{\link[=design_prepare]{design_prepare()}}, or remote design from \code{\link[=design_matrix]{design_matrix()}}.}
+\item{x}{An in-memory design, numeric matrix, execution plan from
+\code{\link[=design_prepare]{design_prepare()}}, or remote design from \code{\link[=design_matrix]{design_matrix()}}. It must
+have rows and finite entries, except as described in \emph{Value}.}
 
 \item{b}{Finite numeric vector of coefficients in design column order.
 Required for \code{xb}, \code{eta} and all loss outputs.}
@@ -69,6 +70,16 @@ Hessian diagonal per coefficient.
 appearance. Each row sums the design rows times their \code{d1} in
 that group. The column sums give \code{gradient}.
 }
+
+A request for \code{xb}, \code{eta}, \code{diag_xtx}, \code{diag_xtwx} and \code{diag_xvxt}
+alone also accepts a design without rows or with entries that are not
+finite. The results then have the \code{NA}, \code{NaN} and \code{Inf} of the dense
+computation, so a bad row does not change the predictions and
+variances of the other rows.
+
+The rows of \code{D1 - D0} or \code{s1 * D1 - s0 * D0} are combined before the
+products. For a difference or a ratio of two predictions, \code{diag_xvxt}
+of the combination gives the variance with its covariance term.
 }
 \description{
 Use one call to request several products of the same design. XtX can
@@ -117,6 +128,10 @@ m <- design_matrices(mpg ~ wt, mtcars, weights = 1 + am)
 z <- design_products(m$x, y = m$y, w = m$weights, outputs = c("xtwx", "xtwy"))
 b <- drop(solve(z$xtwx, z$xtwy))
 design_products(m$x, b, V = solve(z$xtwx), outputs = c("xb", "diag_xvxt"))
+
+# variances of the differences between two predictions of each row
+D1 <- design_matrix(m$x, transform(mtcars, wt = wt + 1))
+design_products(D1 - m$x, V = solve(z$xtwx), outputs = "diag_xvxt")
 
 plan <- design_prepare(m$x)
 K <- row_kernel("gaussian", m$y, weights = m$weights)

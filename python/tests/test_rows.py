@@ -5,6 +5,8 @@ import pandas as pd
 import pytest
 
 import XtX
+from _frames import moments
+from XtX._design import quadratic_diagonal
 
 RNG = np.random.default_rng(7)
 N = 60
@@ -45,14 +47,13 @@ def check_products(D, X, rng):
     if n:
         np.testing.assert_allclose(D.mean(), X.mean(0), atol=1e-10)
         np.testing.assert_allclose(D.mean(weights=w), (w @ X) / w.sum(), atol=1e-10)
-    np.testing.assert_allclose(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1), atol=1e-9)
+    np.testing.assert_allclose(quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1), atol=1e-9)
     z = rng.normal(size=n)
-    m = XtX.augmented_gram(D, z, weights=w)
-    np.testing.assert_allclose(m["xtx"], X.T @ (X * w[:, None]), atol=1e-10)
-    np.testing.assert_allclose(m["xty"], X.T @ (w * z), atol=1e-10)
-    np.testing.assert_allclose(m["yty"], np.sum(w * z * z), atol=1e-10)
     if n:
-        np.testing.assert_allclose(m["tss"], np.sum(w * (z - (w @ z) / w.sum()) ** 2), atol=1e-10)
+        m = moments(D, z, weights=w)
+        np.testing.assert_allclose(m["xtx"], X.T @ (X * w[:, None]), atol=1e-10)
+        np.testing.assert_allclose(m["xty"], X.T @ (w * z), atol=1e-10)
+        np.testing.assert_allclose(m["yty"], np.sum(w * z * z), atol=1e-10)
         by = rng.choice(list("pqr"), n)
         for stat in ("sum", "mean"):
             for ww in (None, w):

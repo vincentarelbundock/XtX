@@ -316,10 +316,7 @@ record_queries <- function(expr) {
 # to XtX; users reach plans through design_matrix(, output = "plan")).
 plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 
-# Functions that are internal since the export surface was cut to six
-# functions (design_matrix, design_groups, design_statistic, augmented_gram,
-# design_finite, quadratic_diagonal) and base R methods. The tests keep
-# exercising them directly.
+# Functions that are internal, and that the tests exercise directly.
 for (.xtx_nm in c(
     "as_design",
     "col_compute",
@@ -341,10 +338,12 @@ for (.xtx_nm in c(
     "design_resolve",
     "design_subset",
     "design_threads",
+    "gram_diagonal",
     "group_crosstab",
     "group_lookup",
     "group_nested",
     "pivoted_chol",
+    "quadratic_diagonal",
     "design_parts"
 )) {
     assign(.xtx_nm, getFromNamespace(.xtx_nm, "XtX"))

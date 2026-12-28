@@ -151,4 +151,4 @@ D0 = XtX.design_matrix(D, d.assign(x1=0.0))        # the knots of the training d
   ]
 ]
 
-In R, the other variables are shared with `D`, not copied, so designs at many values of `x1` cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: `quadratic_diagonal(within(D, x1 <- 1) - D0, vcov(fit))`. Python designs have no arithmetic (see #link("../operations.html#r-and-python")[R and Python]).
+In R, the other variables are shared with `D`, not copied, so designs at many values of `x1` cost little more than the products with them. Their difference gives the Jacobian of a comparison, for its standard errors: `design_products(within(D, x1 <- 1) - D0, V = vcov(fit), outputs = "diag_xvxt")`. In Python, the difference of two designs works the same way.

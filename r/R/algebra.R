@@ -522,36 +522,13 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_row_sums(x) / ncol(x)
 })
 
-#' The diagonal of a quadratic form of a design
-#'
-#' `quadratic_diagonal(x, V)` is `rowSums((X %*% V) * X)`, the diagonal of
-#' `X V X'`, without forming `X` or the `n` by `n` matrix. For a Jacobian
-#' and a coefficient covariance matrix, these are the variances of
-#' unit-level estimates: predictions, their contrasts, leverage.
-#'
-#' The dense columns of the design go through a triangular matrix product
-#' by blocks of rows (half the work of `X %*% V`), and the factors through
-#' tables of their levels. The result agrees with the dense computation up
-#' to floating point rounding, with `NA` and `NaN` in the same places; a
-#' row's last bits can depend on its place in a block of rows. They do not
-#' depend on the number of threads, unless the BLAS runs on several threads
-#' of its own: then one thread and several can differ in the last bits (see
-#' the options in [XtX-package]). `V` must be finite. A plain numeric
-#' matrix `x` is accepted too, so that code which sometimes holds a design
-#' and sometimes a dense matrix needs one path.
-#'
-#' @param x A `design_matrix`, a remote design or a numeric matrix.
-#' @param V A square numeric matrix with `ncol(x)` rows.
-#' @return A vector with one value per row (for a remote design, a column:
-#'   see [design_methods]).
-#' @examples
-#' d <- data.frame(x = rnorm(100), f = gl(4, 25))
-#' D <- design_matrix(~ x * f, d)
-#' X <- model.matrix(~ x * f, d)
-#' V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
-#' all.equal(quadratic_diagonal(D, V), rowSums((X %*% V) * X),
-#'           check.attributes = FALSE)
-#' @export
+## rowSums((X %*% V) * X), the diagonal of X V X', without forming X, for
+## design_products(). V is finite, and not assumed symmetric. The dense
+## columns go through a triangular matrix product by blocks of rows, and the
+## factors through tables of their levels: the dense computation up to
+## rounding, with NA and NaN in the same places. A row's last bits can
+## depend on its place in a block, and on the threads of the BLAS. For a
+## remote design, a lazy column.
 quadratic_diagonal <- function(x, V) {
     if (xtx_is_sub(x)) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)

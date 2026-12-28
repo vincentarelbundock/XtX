@@ -34,7 +34,7 @@ B <- matrix(rnorm(p * 5), p)
 Y <- matrix(rnorm(n * 5), n)
 w <- runif(n)
 operations <- list(
-    quadratic_diagonal = function() quadratic_diagonal(D, V),
+    quadratic_diagonal = function() XtX:::quadratic_diagonal(D, V),
     crossprod = function() crossprod(D),
     weighted = function() crossprod(D, weights = w),
     transpose = function() crossprod(D, Y),

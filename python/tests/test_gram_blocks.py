@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from XtX._design import quadratic_diagonal
 from XtX._algebra import _gram_sel, _sel_pays
 
 
@@ -349,7 +350,7 @@ def test_direct_numeric_selection():
     for cols in ([80, 0, 2], [2, 0, 2]):
         b, z = d[:, cols], x[:, cols]
         v = rng.normal(size=(3, 3))
-        near(XtX.quadratic_diagonal(b, v), ((z @ v) * z).sum(1))
+        near(quadratic_diagonal(b, v), ((z @ v) * z).sum(1))
         near(b.crossprod(), z.T @ z)
         near(b.crossprod(weights=w), z.T @ (z * w[:, None]))
         near(b.crossprod(by=g, weights=w, groups=[2, 0]),

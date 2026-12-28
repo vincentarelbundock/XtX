@@ -91,7 +91,7 @@ class Design:
     Built by :func:`design_matrix`. The matrix is identical, bit for bit, to
     formulaic's ``model_matrix()`` (``np.asarray(D)`` forms it). Products
     with it -- ``D @ B``, ``D.T @ Y``, ``D.crossprod()``, ``D.sum()``,
-    :func:`quadratic_diagonal`, :func:`design_statistic` -- are computed from
+    :func:`design_products`, :func:`design_statistic` -- are computed from
     the factor codes and numeric columns without forming it; they agree
     with the products of the dense matrix up to rounding.
 
@@ -824,7 +824,8 @@ def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | Non
 
 def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
                   na_action: str = "drop", ensure_full_rank: bool = True,
-                  table: str | None = None, compress: Any = None) -> Design:
+                  table: str | None = None, compress: Any = None, n_chunks: int | None = None,
+                  prototype: Any = None) -> Design:
     """Build a design matrix without forming it.
 
     Parameters
@@ -844,6 +845,9 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         in-memory DuckDB connection that reads the files with
         ``read_parquet()``; it is closed when the design is garbage
         collected (`table` is then refused).
+        Or, with `prototype`, the data in batches, for :func:`design_reduce`: a
+        function of the number of a batch, from 0, that returns a data
+        frame (with `n_chunks`), or a pyarrow Table, RecordBatch or Dataset.
     context
         Extra names for the formula's expressions.
     na_action, ensure_full_rank
@@ -872,6 +876,13 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         it is smaller, and at most the option ``remote_compress_max``); column sums are not compressed.
         ``True`` (``"always"``) compresses unless every row is distinct, ``False`` (``"never"``) never.  The
         products are the same either way, up to rounding.  The argument is also the attribute ``D.compress``.
+    n_chunks
+        When `data` is a function: the number of batches that it reads. Each pass over the data calls it with
+        0, 1, ..., ``n_chunks - 1``, and must get the same rows.
+    prototype
+        For data in batches: a data frame, such as a few rows of the data, with the variables and every level of
+        the factors. It gives the columns of the design, the levels, and the state of transformations such as
+        ``poly()``. Batches keep their rows with missing values.
 
     Returns
     -------
@@ -912,6 +923,12 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
     from ._remote import is_connection
     from ._remote_source import is_parquet_source
 
+    if n_chunks is not None or prototype is not None or callable(data):
+        from ._reduce import DesignBatches
+
+        if na_action != "drop" or table is not None or compress is not None:
+            raise ValueError("`na_action`, `table` and `compress` are not used with data in batches.")
+        return DesignBatches(formula, data, n_chunks, prototype, context, ensure_full_rank)
     if is_parquet_source(data):
         from ._remote_source import parquet_design
 
@@ -941,6 +958,11 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         formula = formula.model_spec
     else:
         spec_overrides = {"na_action": na_action, "ensure_full_rank": ensure_full_rank}
+    return _design_in_memory(formula, data, context, **spec_overrides)
+
+
+def _design_in_memory(formula: Any, data: Any, context: dict | None, **spec_overrides: Any) -> Design:
+    """The design of a formula or a model spec on a data frame."""
     S = F.build(formula, data, context=context, **spec_overrides)
     if S is not None:
         D = Design(structure=S)
@@ -985,8 +1007,7 @@ def _is_symmetric(V: np.ndarray) -> bool:
 def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     """diag(X V X'), the quadratic form of each row: ``((X @ V) * X).sum(1)``.
 
-    For the variance of predictions, ``V`` the covariance of the
-    coefficients. Computed from the factor codes and numeric columns, with
+    Internal: :func:`XtX.design_products` gives it as ``diag_xvxt``. Computed from the factor codes and numeric columns, with
     small tables of V and the contrasts, without forming X.
     """
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
@@ -1023,82 +1044,6 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     out = np.empty(x.n)
     for i0, i1, X in _ops.dense_chunks(x):
         out[i0:i1] = np.sum((X @ V) * X, axis=1)
-    return out
-
-
-def augmented_gram(x: Design, z: Any, *, weights: Any = None, centered: bool = True) -> dict[str, Any]:
-    """The Gram of the augmented design ``[X z]``: the moments of a least squares problem.
-
-    Returns a dict with ``xtx`` (X'WX), ``xty`` (X'Wz), ``yty`` (z'Wz) and,
-    with ``centered``, ``tss`` (the weighted sum of squares of z around its
-    weighted mean, computed in a second pass around that mean).
-
-    On a remote design (see :func:`design_matrix`) the database computes them:
-    ``z`` and ``weights`` are a column or a SQL expression of the table (a string),
-    one scan gives the moments and a second the total sum of squares.  The
-    dict also has ``n`` (the rows used), ``sumw`` and, with ``centered``,
-    ``sumy``, as in R.
-
-    Examples
-    --------
-    >>> import duckdb, pandas as pd, numpy as np, XtX
-    >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "w": [1.0, 2.0, 1.0, 2.0]})
-    >>> con = duckdb.connect()
-    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> R = XtX.design_matrix("y ~ x", con, table="d")
-    >>> m = XtX.augmented_gram(R, "y", weights="w")
-    >>> m2 = XtX.augmented_gram(XtX.design_matrix("y ~ x", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
-    >>> bool(np.allclose(m["tss"], m2["tss"]) and np.allclose(m["xtx"], m2["xtx"]))
-    True
-    """
-    from ._remote import RemoteDesign
-    from ._remote_scaled import RemoteScaled
-
-    if isinstance(x, RemoteScaled):
-        raise NotImplementedError("augmented_gram() is not available on a scaled remote design; use crossprod(), "
-                                  "`.T @` and weights= of the unscaled design.")
-    if isinstance(x, RemoteDesign):
-        from ._remote_source import remote_moments
-
-        return remote_moments(x, z, weights, centered)
-    if not isinstance(x, Design):
-        x = design_matrix(x)
-    zc, _ = _as_float_matrix(z, x.n, "z")
-    if zc.shape[1] != 1:
-        raise ValueError("`z` must be one column.")
-    w = _as_weights(weights, x.n)
-    # yty and tss come from the core's loop, which R runs too (bitwise equal)
-    mom = _core.moments(zc[:, 0], w)
-    if x._scale is not None and x._can_fold_scale(zc, weights=w):
-        # X'WX and X'Wz of the scaled matrix: weights s^2 w, and z scaled by 1/s
-        # is avoided (s may be 0) by using X'(s w z) directly
-        sw = _core.scale_product(x._scale, x._scale, w)
-        wz = zc[:, 0]
-        swz = _core.scale_product(x._scale, wz) if w is None else _core.scale_product(x._scale, w, wz)
-        out = {"xtx": x._unscaled().crossprod(weights=sw),
-               "xty": x._unscaled().T @ swz,
-               "yty": mom[0]}
-        if centered:
-            out["tss"] = mom[3]
-        return out
-    if x._scale is None and x.structured and _core.all_finite(zc) and (w is None or _core.all_finite(w)):
-        G = _ops.gram(x, w, zc)
-    elif x._structure is not None:
-        z = zc[:, 0]
-        xty = _rows.crossprod(x, zc)[:, 0] if w is None else _rows.response(x, w, z)
-        G = np.empty((x.p + 1, x.p + 1))
-        G[:x.p, :x.p] = _rows.gram(x, w)
-        G[:x.p, x.p] = G[x.p, :x.p] = xty
-        G[x.p, x.p] = mom[0]
-    else:
-        G = np.zeros((x.p + 1, x.p + 1))
-        for i0, i1, X in _ops.dense_chunks(x):
-            A = np.column_stack([X, zc[i0:i1]])
-            G += _dense_gram(A, None if w is None else w[i0:i1])
-    p = x.p
-    out = {"xtx": G[:p, :p], "xty": G[:p, p], "yty": mom[0]}
-    if centered:
-        out["tss"] = mom[3]
     return out
 
 

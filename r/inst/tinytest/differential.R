@@ -301,13 +301,9 @@ operations <- function(case, obj, X, A) {
     }
     aw <- abs(w)
     by <- sample(0:2, n, TRUE)
-    stream(case, 2002) # (gram_diagonal(), bilinear_diagonal())
+    stream(case, 2002) # (gram_diagonal(), design_products())
     sw <- round(rnorm(n), 3)
-    s2 <- round(rnorm(n), 2)
-    s2[runif(n) < 0.1] <- 0
     Vn <- matrix(round(rnorm(p * p) / max(p, 1), 3), p, p) # (not symmetric)
-    Vr <- matrix(round(rnorm(2 * p), 3), p, 2)
-    Z <- matrix(round(rnorm(2 * n), 3), n, 2)
     all_true <- function(...) {
         for (r in list(...)) {
             if (!isTRUE(r)) return(r)
@@ -502,30 +498,22 @@ operations <- function(case, obj, X, A) {
                 )
             )
         },
-        bilinear = function() {
-            all_true(
-                close_to(
-                    bilinear_diagonal(obj, Vn, s2 * obj),
-                    rowSums((X %*% Vn) * (s2 * X)),
-                    rowSums((A %*% abs(Vn)) * (abs(s2) * A)),
-                    4 * tol,
-                    "bilinear_diagonal(D, V, s * D)"
-                ),
-                close_to(
-                    bilinear_diagonal(obj, Vr, Z),
-                    rowSums((X %*% Vr) * Z),
-                    rowSums((A %*% abs(Vr)) * abs(Z)),
-                    4 * tol,
-                    "bilinear_diagonal(D, V, Z)"
-                ),
-                close_to(
-                    bilinear_diagonal(Z, t(Vr), obj),
-                    rowSums((Z %*% t(Vr)) * X),
-                    rowSums((abs(Z) %*% t(abs(Vr))) * A),
-                    4 * tol,
-                    "bilinear_diagonal(Z, V, D)"
-                )
+        ## predictions and diagonals of any rows, also none or not finite: one output at a time, then together
+        products = function() {
+            ref <- list(
+                xb = list(X %*% b, A %*% abs(b), tol),
+                diag_xtx = list(colSums(X * X), colSums(A * A), tol),
+                diag_xtwx = list(colSums(X * (sw * X)), colSums(A * (abs(sw) * A)), tol),
+                diag_xvxt = list(rowSums((X %*% Vn) * X), rowSums((A %*% abs(Vn)) * A), 4 * tol)
             )
+            check <- function(outputs) {
+                use <- function(value, key) if (key %in% outputs) value
+                got <- design_products(obj, use(b, "xb"), w = use(sw, "diag_xtwx"), V = use(Vn, "diag_xvxt"), outputs = outputs)
+                do.call(all_true, lapply(outputs, function(k) {
+                    close_to(got[[k]], ref[[k]][[1L]], ref[[k]][[2L]], ref[[k]][[3L]], paste("design_products", k))
+                }))
+            }
+            do.call(all_true, lapply(c(names(ref), list(c("xb", "diag_xvxt"), names(ref))), check))
         },
         statistic = function() {
             S <- rowsum(w * X, by)
@@ -734,7 +722,6 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
         aw <- abs(w)
         b <- seq(-1, 1, length.out = p)
         V <- diag(0.5, p) + 0.1
-        Vn <- V + outer(seq_len(p), seq_len(p), function(i, j) 0.05 * (i - j)) # (not symmetric)
         r <- list(
             close_to(crossprod(obj), crossprod(X), crossprod(A), tol, "crossprod(D)"),
             close_to(crossprod(obj, "w" * obj), crossprod(X, w * X), crossprod(A, aw * A), tol, "crossprod(D, w * D)"),
@@ -776,18 +763,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
                 "design_statistic(sum, by)"
             ),
             close_to(gram_diagonal(obj), colSums(X * X), colSums(A * A), tol, "gram_diagonal(D)"),
-            close_to(gram_diagonal(obj, "w"), colSums(X * (w * X)), colSums(A * (aw * A)), tol, "gram_diagonal(D, w)"),
-            if (n) {
-                close_to(
-                    by_id(bilinear_diagonal(obj, Vn, "z" * obj), rr$id, ".bilinear"),
-                    rowSums((X %*% Vn) * (rr$z * X)),
-                    rowSums((A %*% abs(Vn)) * (rr$z * A)),
-                    4 * tol,
-                    "bilinear_diagonal(D, V, z * D)"
-                )
-            } else {
-                TRUE
-            }
+            close_to(gram_diagonal(obj, "w"), colSums(X * (w * X)), colSums(A * (aw * A)), tol, "gram_diagonal(D, w)")
         )
         if (mode != "scaled") {
             mo <- XtX:::xtx_augmented_gram(obj, with(obj, y), weights = with(obj, w)) # (a remote design takes columns, not names)

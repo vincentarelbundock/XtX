@@ -11,6 +11,7 @@ import pytest
 from formulaic.materializers.types import FactorValues
 
 import XtX
+from XtX._design import quadratic_diagonal
 
 
 def make(n=600, seed=1):
@@ -87,7 +88,7 @@ def check(D, M):
     np.testing.assert_allclose(D @ b, X @ b, atol=1e-10)
     np.testing.assert_allclose(D.T @ y, X.T @ y, atol=1e-10)
     np.testing.assert_allclose(D.crossprod(weights=w), X.T @ (w[:, None] * X), atol=1e-10)
-    np.testing.assert_allclose(XtX.quadratic_diagonal(D, np.eye(D.p)), (X * X).sum(axis=1), atol=1e-10)
+    np.testing.assert_allclose(quadratic_diagonal(D, np.eye(D.p)), (X * X).sum(axis=1), atol=1e-10)
     np.testing.assert_allclose(XtX.design_statistic(D, by=by).to_numpy(),
                                pd.DataFrame(X).groupby(by).sum().to_numpy(), atol=1e-10)
     np.testing.assert_array_equal(np.asarray(D[10:50]), X[10:50])

@@ -1,3 +1,13 @@
+# XtX 0.0.1.8
+
+* `quadratic_diagonal()`, `gram_diagonal()` and `bilinear_diagonal()` are
+  removed. Use `design_products()` with `outputs = "diag_xvxt"` for the
+  first, and `"diag_xtx"` or `"diag_xtwx"` for the second. For the third,
+  combine the two designs: `diag_xvxt` of `D1 - D0` or
+  `s1 * D1 - s0 * D0` includes the covariance of the two predictions.
+  Predictions and these diagonals accept designs without rows or with
+  entries that are not finite.
+
 # XtX 0.0.1.7
 
 * `design_products()` computes selected products together, including
@@ -15,7 +25,7 @@
   every one of them could start the threads of OpenBLAS for each block of
   rows, as with the `libopenblas0-pthread` of Debian and Ubuntu. Apple's
   Accelerate is also kept to one thread there, since macOS 15.
-* `quadratic_diagonal()` and predictions with their variances also keep
+* Predictions with their variances, and the variances alone, also keep
   OpenBLAS to one thread with `options(xtx.threads = 1)`. They are much
   faster, except for designs with hundreds of numeric columns, which can be
   slower. `?XtX` describes the threads of the BLAS.

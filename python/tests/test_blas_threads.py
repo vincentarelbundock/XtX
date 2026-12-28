@@ -10,6 +10,7 @@ import pytest
 import scipy
 
 import XtX
+from XtX._design import quadratic_diagonal
 from XtX import _core
 
 N = 40_000
@@ -46,7 +47,7 @@ def operations(D):
     A = rng.normal(size=(D.p, D.p))
     V = A.T @ A
     return {
-        "quadratic_diagonal": lambda: XtX.quadratic_diagonal(D, V),
+        "quadratic_diagonal": lambda: quadratic_diagonal(D, V),
         "crossprod": D.crossprod,
         "weighted": lambda: D.crossprod(weights=w),
         "transpose": lambda: D.T @ Y,

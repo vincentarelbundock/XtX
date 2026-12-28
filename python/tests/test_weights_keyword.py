@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 import XtX
+from _frames import moments
 
 
 def _data(n=7):
@@ -22,7 +23,8 @@ def test_positional_and_old_name_weights_raise():
     D = XtX.design_matrix("y ~ x + g", d)
     w, y = d["w"].to_numpy(), d["y"].to_numpy()
     calls = [lambda: D.crossprod(w), lambda: D.crossprod(w=w),
-             lambda: XtX.augmented_gram(D, y, w), lambda: XtX.augmented_gram(D, y, w=w),
+             lambda: XtX.design_products(D, None, None, y, outputs="xty"),
+             lambda: XtX.design_products(D, y=y, weights=w, outputs="xtwy"),
              lambda: XtX.design_statistic(D, "sum", None, w), lambda: XtX.design_statistic(D, "sum", w=w),
              lambda: D.sum(0, w), lambda: D.mean(0, w)]
     for call in calls:
@@ -40,7 +42,7 @@ def test_crossprod_weights_is_weighted_gram(formula):
         G = D.crossprod(weights=w)
         assert G.shape == (D.p, D.p)
         np.testing.assert_allclose(G, _wgram(X, w), atol=1e-12)
-        np.testing.assert_allclose(XtX.augmented_gram(D, d["y"], weights=w)["xtx"], G, atol=1e-12)
+        np.testing.assert_allclose(moments(D, d["y"], weights=w)["xtx"], G, atol=1e-12)
     np.testing.assert_allclose(D.crossprod(), X.T @ X, atol=1e-12)
     # the transposed product of R's crossprod(D, w)
     np.testing.assert_allclose(D.T @ d["w"].to_numpy(), X.T @ d["w"].to_numpy(), atol=1e-12)
@@ -65,8 +67,7 @@ def test_weights_keyword_sums_and_statistics():
     np.testing.assert_allclose(D.sum(weights=w), X.T @ w, atol=1e-12)
     np.testing.assert_allclose(D.mean(weights=w), X.T @ w / w.sum(), atol=1e-12)
     np.testing.assert_allclose(XtX.design_statistic(D, "mean", weights=w).to_numpy(), X.T @ w / w.sum(), atol=1e-12)
-    m = XtX.augmented_gram(D, d["y"], weights=w, centered=False)
-    assert "tss" not in m
+    m = moments(D, d["y"], weights=w)
     np.testing.assert_allclose(m["xty"], X.T @ (w * d["y"].to_numpy()), atol=1e-12)
 
 
@@ -87,9 +88,10 @@ def test_remote_crossprod_weights():
             lazy = R.column("w") * R.column("x")  # a lazy column of the design, signed
             np.testing.assert_allclose(R.crossprod(weights=lazy), _wgram(X, w * d["x"].to_numpy()), atol=1e-12)
             np.testing.assert_allclose(R.crossprod(weights="0 * w"), np.zeros((R.p, R.p)), atol=1e-12)
-            np.testing.assert_allclose(XtX.augmented_gram(R, "y", weights="w")["xtx"], G, atol=1e-12)
+            np.testing.assert_allclose(moments(R, "y", weights="w")["xtx"], G, atol=1e-12)
             for call in (lambda: R.crossprod("w"), lambda: R.crossprod(w="w"),
-                         lambda: XtX.augmented_gram(R, "y", "w"), lambda: XtX.augmented_gram(R, "y", w="w"),
+                         lambda: XtX.design_products(R, None, None, "y", outputs="xty"),
+                         lambda: XtX.design_products(R, y="y", weights="w", outputs="xtwy"),
                          lambda: XtX.design_statistic(R, "sum", w="w"), lambda: R.sum(0, "w")):
                 with pytest.raises(TypeError):
                     call()

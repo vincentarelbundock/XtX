@@ -83,7 +83,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 11},
     {"xtx_jac_quad", (DL_FUNC) &xtx_jac_quad, 9},
     {"xtx_jac_predict", (DL_FUNC) &xtx_jac_predict, 10},
-    {"xtx_jac_bilinear", (DL_FUNC) &xtx_jac_bilinear, 15},
     {"xtx_jac_gram_diag", (DL_FUNC) &xtx_jac_gram_diag, 9},
     {"xtx_jac_gram_mult", (DL_FUNC) &xtx_jac_gram_mult, 9},
     {"xtx_symmetric", (DL_FUNC) &xtx_symmetric, 1},
