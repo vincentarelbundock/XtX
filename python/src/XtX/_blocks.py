@@ -80,10 +80,20 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     """
     # Polars' __array__ also checks for strings. We only need numeric
     # vectors and masks. Keep Polars optional and let NumPy handle other inputs.
-    series = getattr(sys.modules.get("polars"), "Series", ())
+    pl = sys.modules.get("polars")
+    series = getattr(pl, "Series", ())
 
     def array(v):
-        return v.to_numpy() if isinstance(v, series) else np.asarray(v)
+        if not isinstance(v, series):
+            return np.asarray(v)
+        try:
+            return v.to_numpy()
+        except pl.exceptions.InvalidOperationError:
+            # NumPy has no 128-bit integer dtype. Convert numeric values
+            # to the design's float64 representation before crossing over.
+            if v.dtype not in (getattr(pl, "Int128", None), getattr(pl, "UInt128", None)):
+                raise
+            return v.cast(pl.Float64).to_numpy()
 
     if valid is not None:
         valid = array(valid)

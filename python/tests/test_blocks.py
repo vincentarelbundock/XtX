@@ -114,3 +114,16 @@ def test_polars_blocks_with_mask_and_shared_inputs():
 def test_numeric_block_selected_columns():
     D = XtX.from_blocks([dict(names=["a", "c"], values=[[1, 2], [3, 4], [5, 6]], positions=[0, 2])], n=2)
     np.testing.assert_array_equal(np.asarray(D), [[1, 5], [2, 6]])
+
+
+@pytest.mark.parametrize("name", ["Int128", "UInt128"])
+def test_polars_wide_integers(name):
+    pl = pytest.importorskip("polars")
+    if not hasattr(pl, name):
+        pytest.skip(f"Polars does not have {name}")
+    x = pl.Series([-2 if name == "Int128" else 2, None, 2**80], dtype=getattr(pl, name))
+    D = XtX.from_blocks([dict(names=["x"], values=[x])], valid=x.is_not_null())
+    X = x.drop_nulls().cast(pl.Float64).to_numpy()[:, None]
+    np.testing.assert_array_equal(D.index, [0, 2])
+    np.testing.assert_array_equal(np.asarray(D), X)
+    np.testing.assert_allclose(D.crossprod(), X.T @ X)
