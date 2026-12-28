@@ -45,15 +45,20 @@ def test_same_rows(data):
     assert not any("only" in c for c in m.x.columns)
 
 
-def test_arrays_expressions_and_frames(data):
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_arrays_expressions_and_frames(data, backend):
+    if backend == "polars":
+        pytest.importorskip("polars")
     a = XtX.design_matrices("np.exp(y) ~ x + f", data, weights="2 * w", offset="o", subset="k > 1")
-    for frame in (data, to_polars(data)):
-        for b in (XtX.design_matrices("np.exp(y) ~ x + f", frame, weights=2 * data.w, offset=data.o.to_numpy(),
-                                      subset=data.k > 1),
-                  XtX.design_matrices("np.exp(y) ~ x + f", frame, weights="2 * w", offset="o", subset="k > 1")):
-            for k in ("x", "y", "weights", "offset", "na_action"):
-                np.testing.assert_array_equal(np.asarray(getattr(a, k)), np.asarray(getattr(b, k)))
-    # nothing to drop, and no response
+    frame = data if backend == "pandas" else to_polars(data)
+    for b in (XtX.design_matrices("np.exp(y) ~ x + f", frame, weights=2 * data.w, offset=data.o.to_numpy(),
+                                  subset=data.k > 1),
+              XtX.design_matrices("np.exp(y) ~ x + f", frame, weights="2 * w", offset="o", subset="k > 1")):
+        for k in ("x", "y", "weights", "offset", "na_action"):
+            np.testing.assert_array_equal(np.asarray(getattr(a, k)), np.asarray(getattr(b, k)))
+
+
+def test_nothing_to_drop_and_no_response(data):
     d = data.dropna()
     m = XtX.design_matrices("~ x", d, context={})
     assert m.y is m.weights is m.offset is m.na_action is None and m.x.n == len(d)
