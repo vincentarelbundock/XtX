@@ -1598,6 +1598,17 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
     x <- xw$x
     y <- xw$y
     w <- xw$w
+    ## With only numeric terms BLAS multiplies the actual columns. Check the
+    ## result for overflow or missing data instead of scanning X.
+    if (is.null(y) && is.null(w) && !xtx_is_comb(x) && is.null(x$cache$struct_ok) &&
+        isTRUE(getOption("xtx.structured", TRUE)) && kernel_ok(x) && !any(x$setup$nlevs > 0L) &&
+        ncol(x) * (ncol(x) + 1) <= the$table_cap) {
+        out <- xtx_struct_gram(x)
+        if (all(is.finite(out))) {
+            dimnames(out) <- nm
+            return(out)
+        }
+    }
     ## (w: a product of scales within xtx_safe_scale(), hence finite. With
     ## the bounds of xtx_struct_ok() every term of the structured sums is
     ## within 1e+-300, see xtx_safe_product(): the sums are finite unless 1.8e8

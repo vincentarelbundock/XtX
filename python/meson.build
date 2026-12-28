@@ -1,6 +1,6 @@
 project('XtX', 'c',
   meson_version: '>=1.4',
-  version: '0.0.4',
+  version: '0.0.5',
   default_options: ['c_std=c99', 'buildtype=release', 'b_ndebug=if-release'])
 
 py = import('python').find_installation(pure: false)

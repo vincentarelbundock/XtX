@@ -16,10 +16,12 @@ from ._design import (Design, _as_float_matrix, _dense_gram, _group_sums, _is_sy
 from ._diagonals import gram_diagonal
 from ._options import n_threads
 from ._pandas import to_pandas
+from ._remote import _RemoteRows
 
 _ALGEBRA = ("xb", "xtx", "xty", "yty", "xtwx", "xtwy", "ytwy", "diag_xtx", "diag_xtwx")
 _LOSS = ("value", "gradient", "hessian", "scores", "curvature", "diag_hessian")
 _OUTPUTS = _ALGEBRA + ("eta", "diag_xvxt") + _LOSS
+_OUTPUT_SET = frozenset(_OUTPUTS)
 # one value per row or per column: a row that is not finite does not spoil the others
 _DIRECT = {"xb", "eta", "diag_xtx", "diag_xtwx", "diag_xvxt"}
 
@@ -195,10 +197,10 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
     True
     """
     names = [outputs] if isinstance(outputs, str) else list(outputs)
-    if not names or len(set(names)) < len(names) or not set(names) <= set(_OUTPUTS):
-        raise ValueError(f"`outputs` must be different names among {', '.join(_OUTPUTS)}.")
     want = set(names)
-    objective = bool(want & set(_LOSS))
+    if not names or len(want) < len(names) or not want <= _OUTPUT_SET:
+        raise ValueError(f"`outputs` must be different names among {', '.join(_OUTPUTS)}.")
+    objective = not want.isdisjoint(_LOSS)
     eta = objective or "eta" in want
     if objective and loss is not None and not callable(loss):
         raise TypeError("`loss` must be a row_kernel() or a function.")
@@ -213,15 +215,13 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
     check(loss, "loss", objective)
     check(b, "b", eta or "xb" in want)
     check(by, "by", "scores" in want)
-    check(y, "y", bool(want & {"xty", "yty", "xtwy", "ytwy"}))
-    check(w, "w", bool(want & {"xtwx", "xtwy", "ytwy", "diag_xtwx"}))
+    check(y, "y", not want.isdisjoint({"xty", "yty", "xtwy", "ytwy"}))
+    check(w, "w", not want.isdisjoint({"xtwx", "xtwy", "ytwy", "diag_xtwx"}))
     check(V, "V", "diag_xvxt" in want or pass_q)
     if not eta:
         check(offset, "offset", False)
     # the diagonal of a matrix that is requested too is read from it
     need = {k for k in want if not (k.startswith("diag_") and k[5:] in want)}
-
-    from ._remote import _RemoteRows
 
     if isinstance(x, _RemoteRows):
         if objective:
@@ -233,8 +233,8 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
             b = _vector(b, x.p, "b")
         # A matrix that the caller can change is read again at each call. For a value or a gradient, X b tells: it is
         # not finite in a row that has such an entry, when no coefficient is zero (see the end of this function).
-        shown = isinstance(x, Design) and _shared_storage(x) and x._scale is None and x.n > 0 and (
-            isinstance(loss, RowKernel) and want <= {"value", "gradient", "eta"} and bool(np.all(b)))
+        shown = isinstance(loss, RowKernel) and want <= {"value", "gradient", "eta"} and (
+            isinstance(x, Design) and _shared_storage(x) and x._scale is None and x.n > 0 and bool(np.all(b)))
         # (within the bounds of the structured kernels, a design is finite)
         bounded = shown or not want <= _DIRECT and x.n > 0 and x.p > 0 and _bounded(x)
         if not (bounded or want <= _DIRECT or x.n and x.p and design_finite(x)):
@@ -292,7 +292,7 @@ def _local_products(x: Any, b: Any, y: Any, w: Any, V: Any, offset: Any, need: s
         raise ValueError("`y` must be finite.")
     for gram, xy, yy, diag, weights in (("xtx", "xty", "yty", "diag_xtx", None),
                                         ("xtwx", "xtwy", "ytwy", "diag_xtwx", w)):
-        if {gram, xy} <= need:
+        if gram in need and xy in need:
             out[gram], out[xy] = _normal_equations(x, Y, weights)
         elif gram in need:
             out[gram] = x.crossprod(weights=weights)

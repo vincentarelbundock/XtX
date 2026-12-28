@@ -95,3 +95,22 @@ def test_full_and_reduced_encodings_stay_distinct():
     assert full.components[0] is not product.components[0]
     assert other.components[0] is product.components[1]
     np.testing.assert_array_equal(np.asarray(design), np.asarray(model_matrix(formula, data)))
+
+
+def test_polars_blocks_with_mask_and_shared_inputs():
+    pl = pytest.importorskip("polars")
+    x = pl.Series("x", [1., 2., 3., 4.])
+    g = pl.Series("g", [0, 1, 2, 1], dtype=pl.UInt32)
+    D = XtX.from_blocks([
+        dict(names=["a", "c"], codes=g, positions=[0, 2]),
+        dict(names=["xa", "xc"], codes=g.clone(), values=[x], positions=[0, 2]),
+    ], valid=pl.Series([True, False, True, True]))
+    np.testing.assert_array_equal(D.index, [0, 2, 3])
+    np.testing.assert_array_equal(np.asarray(D), [[1, 0, 1, 0], [0, 1, 0, 3], [0, 0, 0, 0]])
+    main, interaction = D._structure.terms
+    assert main.components[0] is interaction.components[1]
+
+
+def test_numeric_block_selected_columns():
+    D = XtX.from_blocks([dict(names=["a", "c"], values=[[1, 2], [3, 4], [5, 6]], positions=[0, 2])], n=2)
+    np.testing.assert_array_equal(np.asarray(D), [[1, 5], [2, 6]])

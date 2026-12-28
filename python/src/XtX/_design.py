@@ -481,6 +481,13 @@ class Design:
         w = _as_weights(weights, self.n)
         if self._scale is not None and self._can_fold_scale(weights=w):
             return self._unscaled().crossprod(weights=_core.scale_product(self._scale, self._scale, w))
+        # Numeric Gram products multiply the actual columns. Check
+        # the result for overflow or missing data instead of scanning X.
+        if (w is None and self._scale is None and self._structure is not None
+                and "struct_ok" not in self._cache and self.p * (self.p + 1) <= _core.TABLE_CAP
+                and all(c.kind == "n" for t in self._structure.terms for c in t.components)):
+            G = _ops.gram(self)
+            return G if _core.all_finite(G.T) else _rows.gram(self, None)
         if self._scale is None and self.structured and (w is None or _core.all_finite(w)):
             return _ops.gram(self, w)
         if self._structure is not None:

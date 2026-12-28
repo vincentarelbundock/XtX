@@ -305,3 +305,15 @@ local({
         near(crossprod(B, by = g, weights = w, groups = c(3L, 1L)), simplify2array(ref))
     }
 })
+
+## Numeric interactions and a short last block on either side of the dot-product cutoff.
+d <- data.frame(x = rnorm(4099), z = rnorm(4099))
+for (k in c(4L, 5L)) {
+    d$m <- I(matrix(rnorm(k * nrow(d)), ncol = k))
+    D <- design_matrix(~ x * z + m, d)
+    expect_equal(crossprod(D), crossprod(as.matrix(D)), tolerance = 1e-10)
+}
+d$x[4099] <- Inf
+d$z[4099] <- 0
+D <- design_matrix(~ x * z, d)
+same_na(crossprod(D), crossprod(as.matrix(D)))

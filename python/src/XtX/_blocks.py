@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from itertools import groupby
 from operator import index as integer
 
@@ -15,6 +16,12 @@ from ._structure import Builder
 def _runs(positions, width):
     # A term in the core is rectangular. Split only when the selected
     # numeric columns change between levels, preserving the column order.
+    if width == 1:
+        yield positions, (0,)
+        return
+    if positions[-1] < width:
+        yield (0,), positions
+        return
     groups = groupby(positions, key=lambda p: p // width)
     rows = ((code, tuple(p % width for p in ps)) for code, ps in groups)
     for indices, run in groupby(rows, key=lambda row: row[1]):
@@ -71,8 +78,15 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     >>> np.asarray(D).tolist()
     [[1.0, 2.0, 0.0, 0.0], [1.0, 3.0, 3.0, 0.0], [1.0, 4.0, 0.0, 4.0]]
     """
+    # Polars' __array__ also checks for strings. We only need numeric
+    # vectors and masks. Keep Polars optional and let NumPy handle other inputs.
+    series = getattr(sys.modules.get("polars"), "Series", ())
+
+    def array(v):
+        return v.to_numpy() if isinstance(v, series) else np.asarray(v)
+
     if valid is not None:
-        valid = np.asarray(valid)
+        valid = array(valid)
         if valid.ndim != 1 or valid.dtype.kind != "b" or (n is not None and len(valid) != n):
             raise ValueError("Supply a boolean validity mask with one entry per row.")
         n = len(valid)
@@ -83,7 +97,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     buffers = {}
 
     def register(vector, kinds):
-        a = np.asarray(vector)
+        a = array(vector)
         if a.ndim != 1 or len(a) != n or a.dtype.kind not in kinds:
             raise ValueError("Expected one integer code or real numeric value per input row.")
         # Different array wrappers can refer to the same input. Hold a

@@ -355,3 +355,20 @@ def test_direct_numeric_selection():
         near(b.crossprod(weights=w), z.T @ (z * w[:, None]))
         near(b.crossprod(by=g, weights=w, groups=[2, 0]),
              np.stack([z[g == i].T @ (z[g == i] * w[g == i, None]) for i in (2, 0)]))
+
+
+@pytest.mark.parametrize("formula", ["~ x * z", "~ 0 + x + z", "~ x * z + u + v",
+                                     "~ x * z * u", "~ x * z * u + v"])
+def test_numeric_gram_without_scan(formula):
+    d = pd.DataFrame(np.random.default_rng(7).normal(size=(4099, 4)), columns=list("xzuv"))
+    D = XtX.design_matrix(formula, d)
+    G = D.crossprod()
+    assert "struct_ok" not in D._cache
+    X = np.asarray(D)
+    near(G, X.T @ X)
+    np.testing.assert_array_equal(G, G.T)
+    d.loc[4098, ["x", "z"]] = [np.inf, 0.0]
+    D = XtX.design_matrix(formula, d, na_action="ignore")
+    X = np.asarray(D)
+    same_na(D.crossprod(), mm(X.T, X))
+    assert not D.structured

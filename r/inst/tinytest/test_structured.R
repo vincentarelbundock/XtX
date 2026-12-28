@@ -371,4 +371,6 @@ expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200))
 D <- design_matrix(~x, data.frame(x = c(numeric(19), -3e-200)))
 expect_true(is.null(D$cache$struct_scan))
 invisible(crossprod(D))
+expect_true(is.null(D$cache$struct_scan)) # numeric Gram needs no range scan
+invisible(XtX:::xtx_struct_ok(D))
 expect_identical(D$cache$struct_scan[[2L]][[1L]], c(3e-200, 3e-200))

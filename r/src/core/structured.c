@@ -320,6 +320,64 @@ typedef struct {
     double *buf, **acc;
 } numeric_gram_job;
 
+/* With few columns, dotting the original vectors in cache-sized blocks
+   beats copying them for syrk. Eight keeps well below the measured
+   crossover (32 to 64 columns on the single-threaded OpenBLAS benchmark). */
+enum { DOT_GRAM_MAX = 8 };
+
+static void dot_gram_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
+{
+    const numeric_gram_job *job = ctx;
+    const sctx *S = job->A;
+    double *G = job->acc[t];
+    int p = S->p, ld = job->ld;
+    (void) last;
+    if (first) xtx_zero(G, job->len);
+    for (xtx_len i = start; i < end; i += BLOCK) {
+        int nb = (int) (end - i < BLOCK ? end - i : BLOCK);
+        const double *col[DOT_GRAM_MAX];
+        double *next = job->buf ? job->buf + t * job->bufsize : NULL;
+        for (int j = 0; j < S->nt; j++) {
+            const sterm *term = &S->t[j];
+            if (!term->count) continue;
+            if (term->nn == 1) {
+                for (int k = 0; k < term->ns; k++)
+                    col[term->off + k] = term->num[0] + S->n * k + i;
+            } else {
+                /* Only the intercept and numeric interactions need scratch. */
+                numeric_products(term, S->n, i, nb, ld, next);
+                for (int k = 0; k < term->ns; k++) col[term->off + k] = next + ld * k;
+                next += ld * term->ns;
+            }
+        }
+        for (int j = 0; j < p; j++)
+            for (int k = 0; k <= j; k++)
+                G[k + p * j] += xtx_ddot(nb, col[k], 1, col[j], 1);
+    }
+}
+
+static int dot_gram(const sctx *S, int nthreads, double *out)
+{
+    int p = S->p, scratch = 0;
+    if (!S->n || !p || p > DOT_GRAM_MAX) return 0;
+    for (int t = 0; t < S->nt; t++) {
+        const sterm *term = &S->t[t];
+        if (term->nf || term->ns != term->count) return 0;
+        if (term->nn != 1) scratch += term->ns;
+    }
+    int ld = S->n < BLOCK ? (int) S->n : BLOCK;
+    int len = p * p, bufsize = ld * scratch;
+    int T = xtx_reduce_threads(nthreads, S->n, (double) S->n * len, len + bufsize);
+    double **acc = xtx_chunk_acc(out, T, len);
+    double *buf = bufsize ? (double *) xtx_alloc((size_t) T * bufsize, sizeof(double)) : NULL;
+    numeric_gram_job job = { S, NULL, NULL, ld, len, bufsize, buf, acc };
+    xtx_reduce_batches(S->n, T, BLOCK, BLOCK, len, dot_gram_batch, &job);
+    xtx_combine(acc, T, len);
+    for (int j = 0; j < p; j++)
+        for (int k = 0; k < j; k++) out[j + p * k] = out[k + p * j];
+    return 1;
+}
+
 static void numeric_gram_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
 {
     const numeric_gram_job *job = ctx;
@@ -1767,6 +1825,7 @@ static void gram_sum_assemble(const xtx_gram_sum *q, double *Gout)
 void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int K,
 			  int nthreads, double *Gout)
 {
+    if (!w && !Y && dot_gram(S0, nthreads, Gout)) return;
     sctx S = *S0;
     if (Y && K > 0) add_columns(&S, Y, K);
     xtx_gram_sum q;
