@@ -51,6 +51,24 @@ keep = ["x", "group[T.b]"]
 J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
 ```
 
+## Using a design in NumPy and SciPy code
+
+A design is a matrix for linear algebra. `@`, `np.dot()`, `np.sum()` and
+`np.mean()` use the factor codes, as does SciPy when it takes a design as a
+linear operator (`scipy.sparse.linalg.lsqr(D, y)`). Other NumPy functions
+that take a matrix, such as `np.linalg.svd(D)`, form the dense one.
+
+It is not an array. Use `np.asarray(D)` for elementwise work (`np.exp()`,
+comparisons), and note these differences:
+
+- `D.sum()` and `D.mean()` give one value per column. `np.sum(D)` is the
+  sum of all entries.
+- Selections keep two dimensions: `D[0]` is `1 x p` and `D[:, 1]` is `n x 1`.
+- `D * w` and `w * D` scale the rows, with `w` a vector or an `n x 1` column.
+  With a pandas Series, write `D * w`: pandas handles `w * D` itself, and
+  does not scale the design.
+- `np.matmul(D, b)` is an error. Write `D @ b`.
+
 ## Building a design from compact blocks
 
 Formula frontends can pass their encoded columns directly to `XtX.from_blocks`.

@@ -10,6 +10,7 @@ import pandas as pd
 
 from . import _core, _ops, _rows
 from . import _formulaic as F
+from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale
 from ._options import n_threads
 from ._pandas import to_pandas
 from ._structure import Structure
@@ -86,7 +87,7 @@ def _row_positions(i: Any, n: int) -> np.ndarray:
     return np.ascontiguousarray(np.atleast_1d(rows), dtype=np.intp)
 
 
-class Design:
+class Design(MatrixProtocol):
     """A model matrix, described by its terms instead of stored.
 
     Built by :func:`design_matrix`. The matrix is identical, bit for bit, to
@@ -660,7 +661,7 @@ class Design:
     def _scaled(self, s: Any) -> "Design":
         if isinstance(s, Design) or hasattr(s, "_quad"):
             raise ValueError("`*` and `/` between two designs are not supported.")
-        a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s)
+        a = as_row_scale(s, self.n)
         if a.dtype.kind not in "biuf" or a.ndim > 1 or a.size not in (1, self.n):
             raise ValueError(f"A design can only be scaled by a number or a numeric vector of length {self.n} "
                              "(one value per row).")
@@ -684,8 +685,7 @@ class Design:
         """``D / s``: scale row i by ``1 / s[i]``."""
         if isinstance(s, Design) or hasattr(s, "_quad"):
             raise ValueError("`*` and `/` between two designs are not supported.")
-        a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s, dtype=np.float64)
-        return self._scaled(1.0 / a)
+        return self._scaled(1.0 / as_row_scale(s, self.n).astype(np.float64))
 
     def __neg__(self) -> "Design":
         return self._scaled(-1.0)
@@ -727,21 +727,13 @@ class Design:
         return _subset(self, cols)
 
 
-class Transposed:
+class Transposed(TransposedMatrix):
     """X' of a design: ``D.T @ Y``."""
 
     __array_priority__ = 100
 
     def __init__(self, design: Design):
         self.design = design
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        return (self.design.p, self.design.n)
-
-    @property
-    def T(self) -> Design:
-        return self.design
 
     def __matmul__(self, Y: Any) -> np.ndarray:
         D = self.design
@@ -764,9 +756,6 @@ class Transposed:
             for i0, i1, X in _ops.dense_chunks(D):
                 out += X.T @ y[i0:i1]
         return out[:, 0] if vec else out
-
-    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
-        return self.design.__array__(dtype=dtype, copy=copy).T
 
 
 # ----------------------------------------------------------------------

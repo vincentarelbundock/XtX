@@ -30,6 +30,7 @@ import numpy as np
 
 from . import _core
 from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
+from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale
 from ._options import n_threads
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE, _DENSE = range(7)
@@ -273,7 +274,7 @@ def _negate(parts: list) -> list:
 def _scale_vector(s: Any, n: int) -> np.ndarray:
     if isinstance(s, (Design, _Algebra)):
         raise ValueError("`*` and `/` between two designs are not supported.")
-    a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s)
+    a = as_row_scale(s, n)
     if a.dtype.kind not in "biuf" or a.ndim > 1 or a.size not in (1, n):
         raise ValueError(f"A design can only be scaled by a number or a numeric vector of length {n} "
                          "(one value per row).")
@@ -367,7 +368,7 @@ def _subset(parent: Any, cols: np.ndarray) -> Any:
 # ----------------------------------------------------------------------
 
 
-class TransposedAlgebra:
+class TransposedAlgebra(TransposedMatrix):
     """X' of a combination or a column subset: ``J.T @ Y``."""
 
     __array_priority__ = 100
@@ -376,14 +377,6 @@ class TransposedAlgebra:
     def __init__(self, x: Any):
         self.design = x
 
-    @property
-    def shape(self) -> tuple[int, int]:
-        return (self.design.p, self.design.n)
-
-    @property
-    def T(self) -> Any:
-        return self.design
-
     def __matmul__(self, Y: Any) -> np.ndarray:
         if Y is self.design:
             return self.design.crossprod()
@@ -391,16 +384,13 @@ class TransposedAlgebra:
             return crossprod(self.design, Y)
         return self.design._tmatmul(Y)
 
-    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
-        return self.design.__array__(dtype=dtype, copy=copy).T
-
 
 # ----------------------------------------------------------------------
 # What combinations and subsets share
 # ----------------------------------------------------------------------
 
 
-class _Algebra:
+class _Algebra(MatrixProtocol):
     __array_priority__ = 100
     __array_ufunc__ = None
 
@@ -491,8 +481,7 @@ class _Algebra:
         """``x / s``: scale row i by ``1 / s[i]``."""
         if isinstance(s, (Design, _Algebra)):
             raise ValueError("`*` and `/` between two designs are not supported.")
-        a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s, dtype=np.float64)
-        return self._scaled(1.0 / a)
+        return self._scaled(1.0 / as_row_scale(s, self.n).astype(np.float64))
 
     def __neg__(self) -> Any:
         return self._scaled(-1.0)

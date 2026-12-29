@@ -144,7 +144,7 @@ def test_scale_errors():
     with pytest.raises(ValueError):
         D * np.ones(N - 1)
     with pytest.raises(ValueError):
-        D * np.ones((N, 1))
+        D * np.ones((N, 2))
     with pytest.raises(ValueError):
         D * "a"
     with pytest.raises(ValueError):
