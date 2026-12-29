@@ -48,9 +48,18 @@ void xtx_codes_check(const int *c, xtx_len n, int G)
 /* G x k matrix of sums of the columns of W (n x k) within codes 1..G.  On
    several threads: fixed row chunks with their own sums, added in chunk
    order (xtx_reduce_threads()); one thread is the single-threaded pass. */
-static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w,
+static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w, int stride,
 		      xtx_len i0, xtx_len i1, double *o)
 {
+    /* Contiguous row-major inputs can be read in place. When columns
+       are split across workers k is one but the original stride remains. */
+    if (stride) {
+        for (xtx_len i = i0; i < i1; i++) {
+            double *row = o + (codes[i] - 1);
+            for (int j = 0; j < k; j++) row[(xtx_len) j * G] += w[i * stride + j];
+        }
+        return;
+    }
     for (int j = 0; j < k; j++) {
 	const double *wj = w + (xtx_len) j * n;
 	double *oj = o + (xtx_len) j * G;
@@ -63,7 +72,7 @@ typedef struct {
     const double *w;
     double **acc;
     xtx_len n;
-    int G, k, column_threads;
+    int G, k, column_threads, stride;
 } group_job;
 
 static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
@@ -76,15 +85,15 @@ static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first,
 #pragma omp parallel for num_threads(job->column_threads) schedule(dynamic, 1)
 #endif
         for (j = 0; j < job->k; j++)
-            gsum_rows(job->codes, job->n, job->G, 1, job->w + (xtx_len) j * job->n,
-                      start, end, job->acc[0] + (xtx_len) j * job->G);
+            gsum_rows(job->codes, job->n, job->G, 1, job->w + (xtx_len) j * (job->stride ? 1 : job->n),
+                      job->stride, start, end, job->acc[0] + (xtx_len) j * job->G);
     } else {
         if (first && t > 0) xtx_zero(job->acc[t], (xtx_len) job->G * job->k);
-        gsum_rows(job->codes, job->n, job->G, job->k, job->w, start, end, job->acc[t]);
+        gsum_rows(job->codes, job->n, job->G, job->k, job->w, job->stride, start, end, job->acc[t]);
     }
 }
 
-void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int nt, double *o)
+void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int row_major, int nt, double *o)
 {
     xtx_codes_check(codes, n, G);
     xtx_len len = (xtx_len) G * k;
@@ -101,7 +110,7 @@ void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, i
     if (Tc > 1 && cost_col <= cost_row) T = 1;
     else Tc = 1;
     double **acc = T > 1 ? xtx_chunk_acc(o, T, len) : &o;
-    group_job job = { codes, w, acc, n, G, k, Tc };
+    group_job job = { codes, w, acc, n, G, k, Tc, row_major ? k : 0 };
     xtx_reduce_batches(n, T, 1, 1, Tc > 1 ? cost_col : k, group_batch, &job);
     xtx_combine(acc, T, len);
 }

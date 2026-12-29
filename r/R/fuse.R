@@ -1,6 +1,13 @@
 #' Compute several operations with fewer scans
 #'
-#' Give any operations of the package as named arguments. On a remote
+#' Pass a block in braces or name the operations individually. A block
+#' returns its last expression, often a list. While the block runs, XtX
+#' records operations on designs, groupings, remote columns and their
+#' results, including calls inside ordinary helper functions. Only the
+#' operations required for the returned values run. Assignments are local
+#' to the block. Operations on plain R values run as usual.
+#'
+#' In the named form, give operations as named arguments. On a remote
 #' design, those that sum over the same rows are computed by one query, in
 #' which each sum appears once. The results are those of the operations
 #' called one by one.
@@ -20,7 +27,27 @@
 #' * sums by a grouping (`by`) share a query with other sums by the same
 #'   grouping and the same factors. The others are separate queries.
 #'
-#' With data in memory, the operations are computed one after the other.
+#' @section Blocks:
+#' In a block, products, grouped means and sums, arithmetic, solves,
+#' transposes, common reductions and indexing can all be deferred.
+#' Use `design_compute(x)` to evaluate and cache a result before using it
+#' in control flow or a function that needs ordinary values. Printing,
+#' coercion and requests for unknown dimensions can also force evaluation.
+#' `design_explain(x)` reports the operations needed for `x` without running
+#' them. A negative stage is unused, an odd stage contains reductions
+#' that can share work, and an even stage contains the intervening algebra.
+#'
+#' Keep inputs and database tables unchanged until the block finishes.
+#' Use one block per iteration when later iterations depend on the values
+#' of earlier ones. Blocks cannot be nested. In memory a block can share
+#' a Gram and a response product and form the cross-product of demeaned
+#' rows in bounded blocks. On remote designs, grouped statistics can
+#' remain in SQL even when the grouping was made before the block.
+#' Repeated demeaning can use common table expressions in one statement.
+#' A single statement can still scan the source more than once.
+#'
+#' @section Named arguments:
+#' With data in memory, named operations run one after the other.
 #' @section Results that use other results:
 #' An expression can use the results of earlier arguments by their names. In
 #' `design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty),
@@ -35,14 +62,21 @@
 #' A step inside of an expression is not seen. `sum((y - mean(y))^2)` needs two
 #' queries and runs the second alone. Write `m = mean(y), tss = sum((y - m)^2)`
 #' to share both. Operations that write a temporary table do so alone.
-#' @param ... Named expressions, which can use the results of those before
+#' @param ... A single block in braces, or named expressions, which can use the results of those before
 #'   them. An expression without sums, such as a column of a remote design,
 #'   stays as it is.
-#' @return A named list with the value of each argument, in order. If some
+#' @return The last value of a block, or a named list with the value of each
+#'   argument, in order. `design_compute()` returns the requested value and
+#'   `design_explain()` returns a data frame. If some named expressions
 #'   fail, the error of the first.
 #' @seealso [design_products()] for products and losses in memory, whose work is shared by blocks of rows.
 #' @examples
 #' D <- design_matrix(~ wt + factor(cyl), mtcars)
+#' coefficients <- function(D, y) solve(crossprod(D), crossprod(D, y))
+#' design_fuse({
+#'     b <- coefficients(D, mtcars$mpg)
+#'     list(beta = b, rss = sum((mtcars$mpg - D %*% b)^2))
+#' })
 #' z <- design_fuse(
 #'     xtx = crossprod(D),
 #'     xty = crossprod(D, mtcars$mpg),
@@ -71,6 +105,12 @@
 design_fuse <- function(...) {
     n <- ...length()
     nms <- names(substitute(list(...)))[-1L]
+    if (n == 1L && !length(nms)) {
+        block <- substitute(list(...))[[2L]]
+        if (is.call(block) && identical(block[[1L]], quote(`{`))) {
+            return(xtx_graph_block(block, parent.frame()))
+        }
+    }
     if (length(nms) != n || !all(nzchar(nms))) {
         stop("Name each argument of design_fuse().")
     }

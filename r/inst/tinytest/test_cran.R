@@ -100,3 +100,6 @@ options(op)
 
 K <- row_kernel("gaussian", d$y)
 expect_equal(K(numeric(n))$value, sum(d$y^2)/2)
+
+expect_equal(design_fuse({A <- crossprod(D); design_compute(A)}), crossprod(D))
+expect_true(is.data.frame(design_fuse({design_explain(crossprod(D))})))

@@ -36,6 +36,8 @@ duckdb is an optional dependency (``pip install XtX[remote]``).
 
 from __future__ import annotations
 
+from ._graph import record
+
 import ast
 import contextlib
 import itertools
@@ -145,12 +147,14 @@ class _RemoteRows:
         X = design_columns(self)
         return X._binary(op, other, X) if reflected else X._binary(op, X, other)
 
+    @record
     def __add__(self, other: Any) -> Any:
         return self._arithmetic("+", other)
 
     def __radd__(self, other: Any) -> Any:
         return self._arithmetic("+", other, True)
 
+    @record
     def __sub__(self, other: Any) -> Any:
         return self._arithmetic("-", other)
 
@@ -416,11 +420,9 @@ class RemoteDesign(_RemoteRows):
         """The description with the source extended by the nodes of the lazy columns in use that `sql` names."""
         if not self._extra:
             return self._desc
-        from ._remote_columns import _nodes_used
+        from ._remote_columns import _nodes_used, _render_nodes
 
-        src = self._source
-        for nd in _nodes_used(self._extra, sql):
-            src = "SELECT s.*, %s FROM (%s) AS s%s" % (nd.items, src, nd.join)
+        src = _render_nodes(self._source, _nodes_used(self._extra, sql))
         return (src,) + tuple(self._desc[1:])
 
     def _expr(self, x: Any, what: str) -> str:
@@ -543,6 +545,7 @@ class RemoteDesign(_RemoteRows):
                "ymiss": ymiss}
         return out
 
+    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
         design): p x p.
@@ -633,6 +636,7 @@ class RemoteDesign(_RemoteRows):
         out[ug.get_indexer(df["__xtx_g"])] = df["t"].to_numpy(dtype=float)
         return out
 
+    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0), weighted by `weights` (a column or SQL expression of the table), or row sums
         (axis=1, unweighted): a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
@@ -642,6 +646,7 @@ class RemoteDesign(_RemoteRows):
             return row_sums(self)
         return self._colsums(None, weights, False)
 
+    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0), weighted by `weights` (sum(w x) / sum(w)), or row means (axis=1, unweighted):
         a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
@@ -654,6 +659,7 @@ class RemoteDesign(_RemoteRows):
     # -- scaled rows (xtx#8hpj) ---------------------------------------------------
     __array_ufunc__ = None  # (`arr * D` raises: an array has no row alignment with the remote rows)
 
+    @record
     def __mul__(self, s: Any):
         """``D * s`` (and ``s * D``): the design with row i scaled by ``s[i]``, ``s`` a number or a one-column
         :class:`~XtX._remote_columns.RemoteColumn` of this design: a :class:`~XtX._remote_scaled.RemoteScaled`,
@@ -664,6 +670,7 @@ class RemoteDesign(_RemoteRows):
 
     __rmul__ = __mul__
 
+    @record
     def __truediv__(self, s: Any):
         """``D / s``: rows scaled by ``1 / s``."""
         from ._remote_scaled import scaled
@@ -708,7 +715,7 @@ class RemoteDesign(_RemoteRows):
         >>> bool(np.allclose(F.crossprod(), model_matrix("~ g + x", d, materializer=XtX.FormulaicMaterializer)[1:].crossprod()))
         True
         """
-        from ._remote_columns import RemoteColumn, _nodes_used
+        from ._remote_columns import RemoteColumn, _nodes_used, _render_nodes
 
         if not (isinstance(predicate, RemoteColumn) and predicate._lgl):
             raise TypeError("`predicate` must be a Boolean remote column of the design (a comparison such as "
@@ -720,9 +727,7 @@ class RemoteDesign(_RemoteRows):
         cond = predicate._sql[0]
         # (the nodes the predicate reads, products and computed columns, are part of the rows of the new design)
         nodes = _nodes_used(predicate._nodes, cond)
-        src = self._source
-        for nd in nodes:
-            src = "SELECT s.*, %s FROM (%s) AS s%s" % (nd.items, src, nd.join)
+        src = _render_nodes(self._source, nodes)
         filt = "(%s) AND (%s <> 0)" % (self._filter, cond)
         n = int(self._query(f"SELECT COUNT(*) AS n FROM ({src}) AS s WHERE {filt}")["n"].iloc[0])
         out = RemoteDesign(self._con, src, self._types, self._structure, self._vars, filt, n, self._kw, self._log,
@@ -731,6 +736,7 @@ class RemoteDesign(_RemoteRows):
         _remote_compress.attach(out, None if nodes else getattr(self, "_table", None), getattr(self, "compress", None))
         return out
 
+    @record
     def __matmul__(self, B: Any):
         """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K
         matrix for K columns)."""
@@ -818,6 +824,7 @@ class RemoteTransposed:
     def shape(self) -> tuple[int, int]:
         return (self.design.p, self.design.n)
 
+    @record
     def __matmul__(self, y: Any) -> np.ndarray:
         D = self.design
         if unwrap(y) is D:

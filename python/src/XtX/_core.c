@@ -1830,8 +1830,8 @@ static PyObject *grp_new_array(int nd, npy_intp *dims, int type, int fortran)
 }
 #define grp_ARR_DATA(o) PyArray_DATA((PyArrayObject *) (o))
 
-typedef struct { const int *codes; npy_intp n; int G, k, nt; const double *W; double *out; } grp_gsum_job;
-static void grp_do_gsum(void *v) { grp_gsum_job *a = v; xtx_group_sum(a->codes, a->n, a->G, a->k, a->W, a->nt, a->out); }
+typedef struct { const int *codes; npy_intp n; int G, k, nt, row_major; const double *W; double *out; } grp_gsum_job;
+static void grp_do_gsum(void *v) { grp_gsum_job *a = v; xtx_group_sum(a->codes, a->n, a->G, a->k, a->W, a->row_major, a->nt, a->out); }
 
 /* group_sum(codes, G, W, nthreads): G x k sums of the columns of W (a
    vector gives a vector of length G). */
@@ -1840,7 +1840,8 @@ static PyObject *py_group_sum(PyObject *self, PyObject *args)
     PyObject *c_o, *W_o, *out = NULL;
     int G, nt = 1;
     if (!PyArg_ParseTuple(args, "OiO|i", &c_o, &G, &W_o, &nt)) return NULL;
-    PyArrayObject *c = as_array(c_o, NPY_INT32, 0, 1), *W = as_array(W_o, NPY_FLOAT64, 1, 1);
+    int row_major = PyArray_Check(W_o) && PyArray_IS_C_CONTIGUOUS((PyArrayObject *) W_o);
+    PyArrayObject *c = as_array(c_o, NPY_INT32, 0, 1), *W = as_array(W_o, NPY_FLOAT64, !row_major, 2);
     if (!c || !W) goto fail;
     if (PyArray_NDIM(c) != 1 || PyArray_DIM(W, 0) != PyArray_DIM(c, 0)) {
 	PyErr_SetString(PyExc_ValueError, "non-conformable arguments");
@@ -1851,7 +1852,7 @@ static PyObject *py_group_sum(PyObject *self, PyObject *args)
 	npy_intp dims[2] = {G, k};
 	out = grp_new_array(vec ? 1 : 2, dims, NPY_FLOAT64, 1);
 	if (!out) goto fail;
-	grp_gsum_job job = {(const int *) PyArray_DATA(c), PyArray_DIM(c, 0), G, k, nt,
+	grp_gsum_job job = {(const int *) PyArray_DATA(c), PyArray_DIM(c, 0), G, k, nt, row_major,
 			(const double *) PyArray_DATA(W), (double *) grp_ARR_DATA(out)};
 	if (run_core(grp_do_gsum, &job) < 0) goto fail;
     }
@@ -3847,6 +3848,25 @@ done:
 typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
 static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
 
+static PyObject *py_graph_stages(PyObject *self, PyObject *args)
+{
+    int n;
+    PyArrayObject *graph, *out;
+    npy_intp size;
+    if (!PyArg_ParseTuple(args, "iO!", &n, &PyArray_Type, &graph)) return NULL;
+    if (PyArray_TYPE(graph) != NPY_INT || !PyArray_ISCARRAY_RO(graph) ||
+        !PyArray_ISNOTSWAPPED(graph) || PyArray_SIZE(graph) > INT_MAX || n < 0 || n > PyArray_SIZE(graph) / 2)
+        return PyErr_Format(PyExc_ValueError, "Invalid graph");
+    size = n;
+    out = (PyArrayObject *) PyArray_SimpleNew(1, &size, NPY_INT);
+    if (!out) return NULL;
+    if (!xtx_graph_schedule(n, (int) PyArray_SIZE(graph), PyArray_DATA(graph), PyArray_DATA(out))) {
+        Py_DECREF(out);
+        return PyErr_Format(PyExc_ValueError, "Invalid graph");
+    }
+    return (PyObject *) out;
+}
+
 static PyObject *py_block_rows(PyObject *self, PyObject *args)
 {
     Py_ssize_t width;
@@ -4750,6 +4770,7 @@ static PyMethodDef methods[] = {
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
     {"sql_estimate", py_sql_estimate, METH_VARARGS, "The statements of the estimate of compressed products."},
+    {"graph_stages", py_graph_stages, METH_VARARGS, "Schedule a scoped graph."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},
     {"compress_plan", py_compress_plan, METH_VARARGS, "Automatic compression rule and cell cap."},

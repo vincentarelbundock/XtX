@@ -85,6 +85,10 @@ xtx_cbind <- function(..., deparse.level = 1) {
         sym <- vapply(ex, is.symbol, NA)
         if (length(ex) == length(args)) nm[sym & nm == ""] <- vapply(ex[sym & nm == ""], as.character, "")
     }
+    if (!is.null(xtx_graph_context$current) && any(vapply(args, xtx_graph_node, NA))) {
+        names(args) <- nm
+        return(xtx_defer("cbind", c(args, list(deparse.level = 0L))))
+    }
     keep <- !vapply(args, is.null, NA)
     args <- args[keep]
     nm <- nm[keep]
@@ -186,6 +190,9 @@ xtx_column_products <- function(x, y = NULL) {
 #' @method crossprod xtx_column
 #' @export
 crossprod.xtx_column <- function(x, y = NULL, ...) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
+    }
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
         if (!is.null(a$weights) || !is.null(a$by)) {
@@ -210,6 +217,9 @@ crossprod.xtx_column <- function(x, y = NULL, ...) {
 #' @rdname design_methods
 #' @export
 `%*%.xtx_column` <- function(x, y) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("%*%", list(x, y)))
+    }
     if (!xtx_is_column(x) || !is.numeric(y) || is.object(y)) {
         stop(
             "Only `x %*% b`, `b` a numeric vector or matrix, and `crossprod(x, y)` multiply remote columns.",
@@ -263,6 +273,7 @@ methods::setOldClass("xtx_column")
 #' @rdname design_methods
 #' @export
 setMethod("colSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colSums", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_stat_columns(x, "sum")
@@ -271,6 +282,7 @@ setMethod("colSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
 #' @rdname design_methods
 #' @export
 setMethod("colMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colMeans", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_stat_columns(x, "mean")

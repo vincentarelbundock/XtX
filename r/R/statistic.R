@@ -62,7 +62,7 @@
 #'   shape depends on `by` only, never on `stat` or `weights`.
 #'   With a remote grouping made by [design_groups()] with `lazy = TRUE`,
 #'   the matrix can be a lazy `xtx_group_stat`. Use `as.matrix()` to read it.
-#'   A second demeaning sweep reads its means to avoid duplicating the previous join.
+#'   Later sweeps can share the preceding rows through common table expressions.
 #'   Weighted means outside DuckDB return an ordinary matrix.
 #' @seealso [design_groups()] for groupings, and the section *Rows, designs
 #'   and backends* there for the columns and groups of each backend.
@@ -97,6 +97,9 @@
 #' }
 #' @export
 design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("design_statistic", list(x, stat, by, weights), TRUE))
+    }
     checkmate::assert_choice(stat, c("sum", "mean"))
     if (inherits(by, "xtx_groups") && !is.null(by$lazy_key)) {
         result <- xtx_lazy_stat(x, stat, by, weights)

@@ -116,7 +116,7 @@ S.T @ S
   ]
 ]
 
-Keep the table unchanged while using a lazy grouping. Creating the grouping still reads the levels. Printing or indexing the sums or means reads their values, as do `as.matrix()` and `np.asarray()`. If you demean the result again, XtX reads the new means to keep the SQL from doubling in size at each sweep.
+Keep the table unchanged while using a lazy grouping. Creating the grouping still reads the levels. Printing or indexing the sums or means reads their values, as do `as.matrix()` and `np.asarray()`. When you demean the result again, XtX can name the previous rows in a common table expression and reuse them in the same statement. SQL Server can fall back to reading the means.
 
 = The within transformation
 
@@ -208,7 +208,7 @@ two_way(columns(D_db), g_db, XtX.design_groups(D_db, "f"))
   ]
 ]
 
-Each sweep in the database is one query per grouping, and nothing but the group means comes back. A remote `Z` is computed again by each query that reads it, so the queries grow with the number of sweeps.
+With ordinary eager groupings outside a block, each sweep in the database is one query per grouping, and nothing but the group means comes back. A remote `Z` is computed again by each query that reads it, so the queries grow with the number of sweeps.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r

@@ -55,7 +55,7 @@ _state = _State()
 def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
     """Compute several operations with fewer scans.
 
-    Give any operations of the package as functions, by keyword. On a remote design, those that sum
+    Use a context manager or give operations as functions by keyword. On a remote design, operations that sum
     over the same rows are computed by one query, in which each sum appears once. The results are those of the
     operations called one by one.
 
@@ -69,11 +69,27 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
     Returns
     -------
     dict
-        The value of each function, in order. If some fail, the error of the first is raised.
+        With keywords, the value of each function, in order. If some fail, the error of the first is raised.
+        Without arguments, a dictionary that is also a context manager. Request results with
+        ``out.output(name=value, ...)`` inside ``with design_fuse() as out:`` and read them from ``out`` afterwards.
 
     Notes
     -----
-    Each function runs until it first needs a sum from the database. When all of them have, the sums are computed
+    Inside the context, operations on XtX designs, groupings, remote columns and their results build a graph,
+    including calls through ordinary helper functions. Only dependencies of requested outputs run.
+    Use ``out.input(array)`` to include an ordinary array before its first operation. Other operations on
+    ordinary arrays run as usual. Keep the inputs unchanged until the block finishes. Use ``out.compute(x)``
+    to evaluate and cache a value for control flow or a function that requires concrete values. Printing
+    or converting to an array also evaluates a result. A deferred variable belongs to its block only.
+    Use a separate block per iteration and do not nest contexts.
+
+    ``out.explain(x)`` returns triples of node number, operation and stage. A negative stage is unused, odd
+    stages are independent reductions and even stages contain the intervening algebra. A local block
+    can share a Gram and response product or compute a demeaned Gram in bounded blocks. Grouped statistics
+    can stay in SQL. Repeated demeaning can share rows through common table expressions.
+    One statement can still scan the source more than once.
+
+    With keyword arguments, each function runs until it first needs a sum from the database. When all of them have, the sums are computed
     together:
 
     - operations on the same rows (the same table and the same filter, which leaves out the rows with missing values
@@ -100,6 +116,13 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1, 2), (2, 3), (3, 7)) t(x, y)")
     >>> D = model_matrix("~ x", con.table("d"), materializer=XtX.FormulaicMaterializer)
     >>> y = D.column("y")
+    >>> def coefficients(D, y):
+    ...     return np.linalg.solve(D.T @ D, D.T @ y)
+    >>> with XtX.design_fuse() as out:
+    ...     b = coefficients(D, y)
+    ...     out.output(beta=b, rss=((y - D @ b) ** 2).sum())
+    >>> out["beta"].round(4)
+    array([-1. ,  2.5])
     >>> z = XtX.design_fuse(  # two queries
     ...     xtx=lambda: D.crossprod(),
     ...     xty=lambda: D.T @ y,
@@ -109,6 +132,10 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
     >>> z["b"].round(4), round(float(z["rss"]), 4)
     (array([-1. ,  2.5]), 1.5)
     """
+    if not expressions:
+        from ._graph import Scope
+
+        return Scope()
     for name, f in expressions.items():
         if not callable(f):
             raise TypeError(f"`{name}` must be a function, such as `{name}=lambda: D.crossprod()`.")

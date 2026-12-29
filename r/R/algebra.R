@@ -9,6 +9,9 @@ setOldClass("xtx_matrix")
 #'   for `*` and `/`.
 #' @export
 Ops.xtx_matrix <- function(e1, e2) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
+    }
     op <- .Generic
     if (nargs() == 1L) {
         if (op == "+") {
@@ -508,6 +511,7 @@ xtx_no_extra_args <- function(fun, ...) {
 #' @importFrom methods setMethod
 #' @export
 setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colSums", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_col_sums(x)
@@ -516,6 +520,7 @@ setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
 #' @rdname design_methods
 #' @export
 setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colMeans", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_col_sums(x) / nrow(x)
@@ -887,6 +892,9 @@ xtx_row_cost <- function(J) {
 #' @rdname design_methods
 #' @export
 `%*%.xtx_matrix` <- function(x, y) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("%*%", list(x, y)))
+    }
     if (!inherits(x, "xtx_matrix")) {
         return(xtx_left_mult(x, y))
     }
@@ -917,6 +925,9 @@ xtx_left_mult <- function(M, x) {
 #' @method crossprod xtx_matrix
 #' @export
 crossprod.xtx_matrix <- function(x, y = NULL, ...) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
+    }
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
         return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
@@ -1258,6 +1269,9 @@ print.xtx_t <- function(x, ...) {
 
 #' @export
 `%*%.xtx_t` <- function(x, y) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("%*%", list(x, y)))
+    }
     tx <- inherits(x, "xtx_t")
     ty <- inherits(y, "xtx_t")
     if (tx && !ty && !inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column"))) {

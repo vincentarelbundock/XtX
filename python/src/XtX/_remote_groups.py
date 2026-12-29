@@ -7,6 +7,8 @@ those levels.  No row-level key comes to Python, and nothing depends on the orde
 
 from __future__ import annotations
 
+from ._graph import record, executing
+
 import datetime
 from typing import Any
 
@@ -88,14 +90,16 @@ class RemoteGroups:
     def T(self) -> "RemoteGroupsT":
         return RemoteGroupsT(self)
 
+    @record
     def __matmul__(self, values: Any):
         """The value of each row's group (``values`` has one value, or row, per group, in the order of ``levels``):
         a lazy column of the design, from a join on the key.  ``Z - g @ ((g.T @ Z) / g.counts[:, None])`` takes
         the group means out of the columns ``Z``."""
         if isinstance(values, GroupStatistics):
             values = values.values
-        if isinstance(values, _Grouped) and values.g is self and not values.nested:
-            return values.lookup()
+        if isinstance(values, _Grouped) and values.g is self:
+            if not values.nested or getattr(self.design._con, "dialect", None) != "sqlserver":
+                return values.lookup()
         values = unwrap(values)
         if isinstance(values, (RemoteGroups, RemoteGroupsT)) or not hasattr(values, "__len__"):
             raise TypeError("`g @ values`: values must be an array with one value (row) per group.")
@@ -132,7 +136,7 @@ class RemoteGroups:
     def _statistic(self, D: Any, stat: str, weights: Any) -> np.ndarray | _Grouped:
         """Sums or means (G x p) of the columns of D, through the statements of design_statistic(by=key)."""
         self._check_design(D)
-        if self.lazy and D.p:
+        if (self.lazy or executing.get() is not None) and D.p:
             from ._remote_columns import design_columns
 
             z = design_columns(D)
@@ -166,13 +170,18 @@ class RemoteGroupsT:
     def shape(self) -> tuple[int, int]:
         return (self.groups.G, self.groups.n)
 
+    @record
     def __matmul__(self, other: Any) -> Any:
         from ._groups import Groups
         from ._remote import RemoteDesign
+        from ._remote_scaled import RemoteScaled
         from ._remote_columns import RemoteColumn
 
         g, other = self.groups, unwrap(other)
         D = g.design
+        if isinstance(other, RemoteScaled) and executing.get() is not None:
+            g._check_design(other._base)
+            return g._statistic(other._base, "sum", other._s)
         if isinstance(other, RemoteDesign):
             return g._statistic(other, "sum", None)
         if isinstance(other, RemoteGroups):
@@ -189,7 +198,7 @@ class RemoteGroupsT:
         else:
             raise TypeError("`g.T @ y`: y must be a remote design, a grouping of it, a column or SQL expression of "
                             "the table (a string), a column of the design, or a list of them.")
-        if g.lazy:
+        if g.lazy or executing.get() is not None:
             lazy = _grouped(g, ys, vec, "sum", None)
             if lazy is not None:
                 return lazy
@@ -310,15 +319,14 @@ def _grouped(g, ys, vec, stat, weights):
     if weights is not None and stat == "mean" and isinstance(D._con, DialectConnection):
         return None  # division by zero differs across engines
     with D._using(*ys, weights):
-        # Avoid copying a previous sweep into both sides of another join.
-        nested = any(nd.id.startswith("__xtx_grp") for nd in D._extra)
+        from ._remote_columns import _nodes_used
         exprs = [D._expr(y, "y") for y in ys]
         den = "COUNT(*)"
         if weights is not None:
             w = D._expr(weights, "weights")
             exprs = [f"CAST(({e}) AS DOUBLE) * CAST(({w}) AS DOUBLE)" for e in exprs]
             den = f"SUM(CAST(({w}) AS DOUBLE))"
-        src = D._desc_for(" ".join(exprs))[0]
+        nodes = _nodes_used(D._extra, " ".join(exprs))
     key, _ = g._sql_key()
     items = [f"{key} AS __xtx_g"]
     for j, e in enumerate(exprs):
@@ -328,18 +336,27 @@ def _grouped(g, ys, vec, stat, weights):
         items.append(f"CASE WHEN COUNT(({e})) = COUNT(*) THEN {value} END AS v{j}")
     if stat == "sum":
         items.append("COUNT(*) AS __xtx_n")
-    sql = f"SELECT {', '.join(items)} FROM ({src}) AS s WHERE {D._filter} GROUP BY {key}"
-    return _Grouped(g, sql, len(exprs), vec, stat, nested)
+    def query(source):
+        return f"SELECT {', '.join(items)} FROM {source} AS s WHERE {D._filter} GROUP BY {key}"
+
+    return _Grouped(g, query, len(exprs), vec, stat, nodes)
 
 
 class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
     """One vector or matrix of aggregates, in the grouping's level order."""
 
-    def __init__(self, g, sql, k, vec, stat, nested):
-        self.nested = nested
-        self.g, self.sql, self.k, self.vec, self.stat = g, sql, k, vec, stat
+    def __init__(self, g, query, k, vec, stat, nodes):
+        self.nodes = nodes
+        self.nested = any(nd.id.startswith("__xtx_grp") for nd in nodes)
+        self.g, self.query, self.k, self.vec, self.stat = g, query, k, vec, stat
         self.shape = (g.G,) if vec else (g.G, k)
         self.ndim = len(self.shape)
+
+    @property
+    def sql(self):
+        from ._remote_columns import _render_nodes
+
+        return self.query(f"({_render_nodes(self.g.design._source, self.nodes)})")
 
     def __len__(self):
         return self.g.G
@@ -370,8 +387,10 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         counts = self.g.counts if self.vec else self.g.counts[:, None]
         if self.stat == "sum" and np.array_equal(other, counts):
             items = ", ".join(f"v{j} / __xtx_n AS v{j}" for j in range(self.k))
-            sql = f"SELECT __xtx_g, {items} FROM ({self.sql}) AS s"
-            return _Grouped(self.g, sql, self.k, self.vec, "mean", self.nested)
+            def query(source):
+                return f"SELECT __xtx_g, {items} FROM ({self.query(source)}) AS s"
+
+            return _Grouped(self.g, query, self.k, self.vec, "mean", self.nodes)
         return np.asarray(self) / other
 
     def lookup(self):
@@ -381,8 +400,12 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         stem = _stem("grp", D._types)
         names = [f"{stem}_{j}" for j in range(self.k)]
         items = ", ".join(f"l.v{j} AS {name}" for j, name in enumerate(names))
-        join = f" LEFT JOIN ({self.sql}) AS l ON {self.g._sql_key()[0]} = l.__xtx_g"
-        return RemoteColumn(D, [f"s.{name}" for name in names], (_Node(stem, items, join),), vec=self.vec)
+        cte = f"{stem}_rows" if self.nested else None
+        nodes = self.nodes if self.nested else ()
+        sql = self.query(cte) if cte else self.sql
+        join = f" LEFT JOIN ({sql}) AS l ON {self.g._sql_key()[0]} = l.__xtx_g"
+        nd = _Node(stem, items, join, tuple(n.id for n in nodes), cte)
+        return RemoteColumn(D, [f"s.{name}" for name in names], nodes + (nd,), vec=self.vec)
 
     @property
     def T(self):
@@ -396,6 +419,7 @@ class _GroupedTranspose:
     def __array__(self, dtype=None, copy=None):
         return np.asarray(self.x, dtype=dtype).T
 
+    @record
     def __matmul__(self, other):
         x = self.x
         if other is not x:

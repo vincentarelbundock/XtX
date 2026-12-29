@@ -325,7 +325,77 @@ The operations may use several designs, columns and groupings. What they share d
 - Sums by the factors of the designs share a query when their levels have at most 10,000 combinations. XtX adds the cells up again for each operation.
 - Sums by a grouping, `by = g`, share a query with other sums by `g` over the same factors, such as weighted and unweighted sums of one design, or sums of several sets of columns.
 
-A step inside of an expression is not seen: `sum((y - mean(y))^2)` needs two queries and runs the second alone. Write `m = mean(y), tss = sum((y - m)^2)` to share both. In memory, the operations are computed one after the other, and `design_products()` is what shares their work.
+In the named form, a step inside of an expression is not seen: `sum((y - mean(y))^2)` needs two queries and runs the second alone. Write `m = mean(y), tss = sum((y - m)^2)` to share both. In memory the named operations run one after the other.
+
+= Writing the regression as a block
+
+A block lets you reuse a helper function unchanged. XtX records the operations on its objects while the helper runs. It follows dependencies from the requested results, skips unused operations and combines independent reductions. The regression below uses one query for the normal equations and another for the residual sums of squares and the middle matrix of the robust covariance estimator.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+robust <- function(D, y) {
+    A <- crossprod(D)
+    b <- solve(A, crossprod(D, y))
+    e <- y - D %*% b
+    meat <- crossprod(D, weights = e^2)
+    V <- solve(A) %*% meat %*% solve(A)
+    list(beta = b, se = sqrt(diag(V)), rss = sum(e^2))
+}
+out <- design_fuse({ robust(D, mpg) })
+cbind(beta = drop(out$beta), se = out$se)
+```
+  ]
+  #calepin.elements.tab("Python")[
+```python
+def robust(D, y):
+    A = D.T @ D
+    b = np.linalg.solve(A, D.T @ y)
+    e = y - D @ b
+    meat = D.crossprod(weights=e ** 2)
+    V = np.linalg.inv(A) @ meat @ np.linalg.inv(A)
+    return b, np.sqrt(np.diag(V)), (e ** 2).sum()
+
+with XtX.design_fuse() as out:
+    beta, se, rss = robust(R, mpg)
+    out.output(beta=beta, se=se, rss=rss)
+pd.DataFrame({"beta": out["beta"], "se": out["se"]}, index=R.columns)
+```
+  ]
+]
+
+R returns the last expression of the block. Python collects the values you name in `out.output()` when the context closes. Use the returned values outside the block. Keep the source data unchanged until evaluation finishes. Plain R or NumPy operations on ordinary inputs execute immediately. In Python, `out.input(x)` brings an array into the graph.
+
+Inside a block, `design_explain(x)` in R or `out.explain(x)` in Python shows the plan for `x`. Negative stages mark unused nodes. Odd stages group independent reductions and even stages run the algebra between them. Use `design_compute(x)` or `out.compute(x)` when a condition or an external function needs a concrete value. Printing or coercion can also trigger evaluation.
+
+For a #link("recipes/demeaning.html")[within transformation], the block can compute the local cross-product in blocks of rows without storing a full matrix of demeaned values. With a database, XtX can join grouped means directly and reuse rows in later sweeps through common table expressions.
+
+For example, suppose `g` and `h` are two groupings of a remote design `Z`. After the groupings have been created, this block sends one statement on DuckDB. Only the final cross-product comes back.
+
+```r
+Z <- D
+g <- design_groups(Z, "cyl")
+h <- design_groups(Z, "am")
+design_fuse({
+    M <- design_statistic(Z, "mean", by = g)
+    W <- Z - g %*% M
+    S <- design_statistic(W, "sum", by = h)
+    crossprod(S)
+})
+```
+
+```python
+Z = R
+g = XtX.design_groups(Z, "cyl")
+h = XtX.design_groups(Z, "am")
+with XtX.design_fuse() as out:
+    M = (g.T @ Z) / g.counts[:, None]
+    W = Z - g @ M
+    S = h.T @ W
+    out.output(gram=S.T @ S)
+```
+
+One statement can still read the same table several times. The database decides whether to store or recompute the rows of a common table expression. A local solve between two database operations requires separate statements.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r

@@ -9,6 +9,8 @@ forming the ``n x G`` indicator matrix.
 
 from __future__ import annotations
 
+from ._graph import record
+
 from typing import Any
 
 import numpy as np
@@ -333,6 +335,7 @@ class Groups:
 
     # --- g @ values ---------------------------------------------------
 
+    @record
     def __matmul__(self, values: Any) -> np.ndarray:
         """The value of each row's group: ``values[codes - 1]``, for a
         vector or a ``G x k`` matrix of values (NaN for a row without a
@@ -362,6 +365,7 @@ class GroupsT:
     def shape(self) -> tuple[int, int]:
         return (self.groups.G, self.groups.n)
 
+    @record
     def __matmul__(self, other: Any) -> Any:
         from ._design import Design, _group_sums
         from ._options import n_threads
@@ -391,7 +395,7 @@ class GroupsT:
         y = np.asarray(other.to_numpy() if hasattr(other, "to_numpy") else other, dtype=np.float64)
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise ValueError(f"`g.T @ Y`: Y must have one row per row of the design ({g.n}).")
-        return _core.group_sum(np.ascontiguousarray(codes), g.G, np.asfortranarray(y), n_threads())
+        return _core.group_sum(np.ascontiguousarray(codes), g.G, y, n_threads())
 
 
 def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool = False) -> Groups:

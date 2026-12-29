@@ -195,7 +195,7 @@ design_groups <- function(x, key, levels = NULL, lazy = FALSE) {
         }
         codes <- cd$codes$codes
         g <- list(codes = codes, G = as.integer(cd$codes$G), levels = lv, n = xtx_nrows(x), design = x)
-        if (lazy) g$lazy_key <- kc
+        if (lazy) g$lazy_key <- kc else attr(g, "xtx_key") <- kc
         return(structure(g, class = "xtx_groups"))
     }
     kd <- xtx_groups_key_memory(x, parts, nms)
@@ -408,9 +408,10 @@ group_lookup <- function(values, g) {
     }
     xtx_groups_check(g, "g", na_ok = TRUE)
     if (inherits(values, "xtx_group_stat")) {
-        ## Joining again would copy the previous sweep into both sides
-        ## of the join. Cross-products can still use the grouped SQL.
-        if (!values$nested && identical(g, values$group)) return(xtx_group_join(values))
+        if (identical(g, values$group)) {
+            con <- xtx_con(g$design)
+            if (!values$nested || !xtx_is_db(con) || con$dialect != "sqlserver") return(xtx_group_join(values))
+        }
         values <- as.matrix(values)
     }
     if (is.data.frame(values)) {
@@ -902,6 +903,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #' @rdname design_groups
 #' @export
 `%*%.xtx_groups` <- function(x, y) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("%*%", list(x, y)))
+    }
     if (!inherits(x, "xtx_groups") || inherits(y, "xtx_groups")) {
         stop("Only `grouping %*% values` is supported, with the grouping first.", call. = FALSE)
     }
@@ -915,6 +919,9 @@ xtx_groups_matched <- function(x, parts, nms, levels, remote) {
 #' @method crossprod xtx_groups
 #' @export
 crossprod.xtx_groups <- function(x, y = NULL, ...) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
+    }
     ## (crossprod(D, by = g): the grouping arrives as `y`, see
     ## xtx_crossprod_args())
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
@@ -944,6 +951,9 @@ crossprod.xtx_groups <- function(x, y = NULL, ...) {
 #' @rdname design_groups
 #' @export
 Ops.xtx_groups <- function(e1, e2) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
+    }
     if (.Generic != "*" || nargs() != 2L) {
         stop("A grouping takes only weights: `w * g`.", call. = FALSE)
     }

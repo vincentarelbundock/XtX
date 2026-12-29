@@ -741,9 +741,9 @@ int xtx_codes_in_range(const int *codes, xtx_len n, int G, int na_ok);
 /* xtx_error() unless every code is in 1..G (no NA). */
 void xtx_codes_check(const int *codes, xtx_len n, int G);
 
-/* Sums of the columns of W (n x k, column-major) within groups: out is
+/* Sums of the columns of W (n x k, column-major unless row_major) within groups: out is
    G x k, column-major, filled here. */
-void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int nthreads, double *out);
+void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int row_major, int nthreads, double *out);
 
 /* Weighted crosstabs of the codes a (1..Ga) with each of K code vectors
    b[k] (1..Gb[k]), as compressed sparse rows (by a) of the Ga x Gb[k]
@@ -1121,6 +1121,10 @@ int xtx_sql_tokenize(const char *sql, xtx_sql_token **tokens, int *n);
 enum { XTX_FUSE_KEY, XTX_FUSE_SUM, XTX_FUSE_SUM0, XTX_FUSE_VALUE, XTX_FUSE_MASK, XTX_FUSE_MIN, XTX_FUSE_MAX };
 typedef struct xtx_sql_fusion xtx_sql_fusion;
 int xtx_sql_fusible(const char *sql);
+/* n records in m ints: flags (1 reduction, 2 requested), arity, zero-based
+   earlier dependencies. stage[n]: -1 dead, even algebra, odd parallel sums.
+   Returns 0 on malformed input. */
+int xtx_graph_schedule(int n, int m, const int *graph, int *stage);
 xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev);
 void xtx_sql_fusion_free(xtx_sql_fusion *f);
 int xtx_sql_fusion_statements(const xtx_sql_fusion *f);

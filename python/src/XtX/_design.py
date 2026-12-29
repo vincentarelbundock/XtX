@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._graph import record
+
 from dataclasses import replace
 from typing import Any
 
@@ -390,6 +392,7 @@ class Design(MatrixProtocol):
         """Only regroup products when all factors are in the core's safe range."""
         return self.structured and _core.can_fold(self._scale, None, None, weights, operand)
 
+    @record
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b = np.asarray(B, dtype=np.float64)
@@ -422,6 +425,7 @@ class Design(MatrixProtocol):
         """The transposed design: ``D.T @ Y`` is X'Y without forming X."""
         return Transposed(self)
 
+    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
                   max_size: float = float(_core.GROUP_MAX)) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` (one per row): p x p.
@@ -500,6 +504,7 @@ class Design(MatrixProtocol):
             G += _dense_gram(X, None if w is None else w[i0:i1])
         return G
 
+    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0, weighted by `weights`) or row sums (axis=1)."""
         if _reduction_axis(axis, weights) == 1:
@@ -518,6 +523,7 @@ class Design(MatrixProtocol):
             return out
         return self.T @ w
 
+    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0, weighted by `weights`) or row means (axis=1)."""
         if _reduction_axis(axis, weights) == 1:
@@ -676,6 +682,7 @@ class Design(MatrixProtocol):
         out._scale = np.ascontiguousarray(a if self._scale is None else self._scale * a)
         return out
 
+    @record
     def __mul__(self, s: Any) -> "Design":
         """``D * s`` (and ``s * D``): scale row i by ``s[i]``, ``s`` a number
         or one value per row. Every product (``D @ B``, ``D.T @ Y``,
@@ -685,6 +692,7 @@ class Design(MatrixProtocol):
 
     __rmul__ = __mul__
 
+    @record
     def __truediv__(self, s: Any) -> "Design":
         """``D / s``: scale row i by ``1 / s[i]``."""
         if isinstance(s, Design) or hasattr(s, "_quad"):
@@ -701,6 +709,7 @@ class Design(MatrixProtocol):
     # Combinations and columns (R: `D1 - D0`, `D[, j]`)
     # ------------------------------------------------------------------
 
+    @record
     def __add__(self, other: Any) -> Any:
         """``D1 + D0`` and ``D1 - D0``: a :class:`DesignCombination` of two
         designs (scaled or not) with the same columns, model spec and rows,
@@ -715,6 +724,7 @@ class Design(MatrixProtocol):
 
         return add(other, self, 1)
 
+    @record
     def __sub__(self, other: Any) -> Any:
         from ._algebra import add
 
@@ -739,6 +749,7 @@ class Transposed(TransposedMatrix):
     def __init__(self, design: Design):
         self.design = design
 
+    @record
     def __matmul__(self, Y: Any) -> np.ndarray:
         D = self.design
         Y = unwrap(Y)
@@ -918,6 +929,7 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     return out
 
 
+@record
 def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: Any = None) -> Any:
     """The sum or mean of each column, over all rows or within groups.
 
@@ -943,7 +955,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
     :class:`GroupStatistics` with one row per group. With a remote grouping
     made with ``lazy=True``, its ``.values`` can be lazy. Use ``g @ result``
     or ``s = result.values; s.T @ s`` to stay in SQL, or ``result.to_numpy()``
-    to read the matrix. Repeated sweeps and weighted means outside DuckDB
+    to read the matrix. Repeated sweeps on SQL Server and weighted means outside DuckDB
     can use the ordinary array path.
     """
     x = unwrap(x)

@@ -247,6 +247,9 @@ NULL
 #' @rdname design_methods
 #' @export
 Summary.xtx_column <- function(..., na.rm = FALSE) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer(.Generic, list(..., na.rm = na.rm), TRUE))
+    }
     gen <- .Generic
     args <- list(...)
     finite <- FALSE
@@ -323,6 +326,9 @@ Summary.xtx_column <- function(..., na.rm = FALSE) {
 #' @rdname design_methods
 #' @export
 mean.xtx_column <- function(x, trim = 0, na.rm = FALSE, ...) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("mean", list(x, trim = trim, na.rm = na.rm, ...), TRUE))
+    }
     if (!identical(trim, 0) && !identical(trim, 0L)) {
         stop("mean() of a remote column: only `trim = 0` is supported.", call. = FALSE)
     }

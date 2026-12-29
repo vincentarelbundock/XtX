@@ -15,6 +15,8 @@ expect_equal(
         "design_finite",
         "design_products",
         "design_fuse",
+        "design_compute",
+        "design_explain",
         "design_prepare",
         "gram_operator",
         "design_groups",

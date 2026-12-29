@@ -883,6 +883,9 @@ as.data.frame.xtx_remote_table <- function(x, ...) {
 
 #' @export
 `%*%.xtx_remote` <- function(x, y) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("%*%", list(x, y)))
+    }
     if (!inherits(x, "xtx_remote")) {
         return(xtx_left_mult(x, y))
     }
@@ -948,6 +951,9 @@ xtx_remote_weighted <- function(D, weights) {
 
 #' @export
 Ops.xtx_remote <- function(e1, e2) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
+    }
     op <- .Generic
     if (nargs() == 1L) {
         if (op == "+") {
@@ -1008,6 +1014,9 @@ as.matrix.xtx_remote <- function(x, force = FALSE, ...) as.matrix(xtx_remote_col
 #' @method crossprod xtx_remote
 #' @export
 crossprod.xtx_remote <- function(x, y = NULL, ...) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
+    }
     ## crossprod() is a primitive: its dispatch drops argument names, so
     ## that `crossprod(D, weights = "w")` arrives as `y = "w"`: they are
     ## read from the call (`by` is refused there for a remote design)
@@ -1072,6 +1081,7 @@ setOldClass("xtx_remote")
 #' @rdname design_methods
 #' @export
 setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colSums", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_remote_colsums(x, NULL, TRUE, mean = FALSE)
@@ -1080,6 +1090,7 @@ setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
 #' @rdname design_methods
 #' @export
 setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colMeans", ...)
     xtx_defaults_only(na.rm, dims)
     xtx_remote_colsums(x, NULL, TRUE, mean = TRUE)

@@ -7,6 +7,8 @@ s, the column sums X's w weights s w, and S X b, diag(S X V X'S) are s (X b) and
 
 from __future__ import annotations
 
+from ._graph import record
+
 from typing import Any
 
 import numpy as np
@@ -106,11 +108,13 @@ class RemoteScaled(_RemoteRows):
         return f"<RemoteScaled {self.n} x {self.p}: rows of {self._base!r} scaled by {self._s._sql[0]}>"
 
     # -- scales ------------------------------------------------------------
+    @record
     def __mul__(self, s: Any) -> "RemoteScaled":
         return scaled(self, s, "*")
 
     __rmul__ = __mul__
 
+    @record
     def __truediv__(self, s: Any) -> "RemoteScaled":
         return scaled(self, s, "/")
 
@@ -138,6 +142,7 @@ class RemoteScaled(_RemoteRows):
         w = self._weights(w)
         return s if w is None else s * w
 
+    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
         """X' diag(s^2 weights) X: p x p (``other`` and ``by``: as :meth:`RemoteDesign.crossprod`)."""
         from ._remote import _remote_gram_args
@@ -150,12 +155,14 @@ class RemoteScaled(_RemoteRows):
         """The transposed design: ``S.T @ y`` is X' diag(s) y."""
         return RemoteScaledTransposed(self)
 
+    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> Any:
         """Column sums X' (s weights) (axis=0), or row sums (axis=1, unweighted): the lazy column ``s * D.sum(axis=1)``."""
         if _reduction_axis(axis, weights) == 1:
             return self._label(self._s * self._base.sum(axis=1), ".rowsum")
         return self._base._colsums(None, self._times(weights, 1), False)
 
+    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> Any:
         """Column means: X' (s weights) over n, or over the sum of the weights (as for a scaled design in memory); row
         means (axis=1): a lazy column."""
@@ -172,6 +179,7 @@ class RemoteScaled(_RemoteRows):
         col._label = [label] * col.k
         return col
 
+    @record
     def __matmul__(self, B: Any) -> RemoteColumn:
         """``S @ b``: the lazy column ``s * (D @ b)``."""
         return self._label(self._s * (self._base @ B), ".fitted")
@@ -211,6 +219,7 @@ class RemoteScaledTransposed:
     def shape(self) -> tuple[int, int]:
         return (self.design.p, self.design.n)
 
+    @record
     def __matmul__(self, y: Any) -> np.ndarray:
         S = self.design
         if y is S:

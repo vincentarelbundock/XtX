@@ -116,6 +116,12 @@ for (db in names(cons)) {
         Z <- cbind(Z, col("w"))
         list(crossprod(Z), crossprod(Z, col("w") * Z), crossprod(D, Z), colSums(Z %*% diag(3)))
     }
+    twice <- function(Z, g, h) {
+        for (k in list(g, h)) Z <- Z - k %*% design_statistic(Z, "mean", by = k)
+        crossprod(Z)
+    }
+    hr <- design_groups(R, "i")
+    expect_equal(design_fuse({twice(R, gr, hr)}), twice(R, gr, hr), info = db)
     for (key in c("g", "i", "f")) {
         lazy <- design_groups(R, key, lazy = TRUE)
         expect_equal(within(R, function(v) design_column(R, v), lazy),

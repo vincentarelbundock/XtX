@@ -106,6 +106,13 @@
 #' @export
 design_products <- function(x, b = NULL, loss = NULL, ..., y = NULL, w = NULL,
                             V = NULL, offset = NULL, by = NULL, outputs) {
+    if (!is.null(xtx_graph_context$current) && !missing(outputs)) {
+        result <- xtx_defer("design_products", list(x, b, loss, ..., y = y, w = w, V = V, offset = offset,
+                                                    by = by, outputs = outputs), TRUE)
+        ## Preserve list access in callers (including $ and [[).
+        if (!is.character(outputs) || !length(outputs)) stop("Specify outputs.")
+        return(stats::setNames(lapply(outputs, function(key) xtx_defer("[[", list(result, key))), outputs))
+    }
     if (...length()) stop("Use named arguments after loss. Unexpected argument in ...")
     if (missing(outputs)) stop("Specify outputs.")
     algebra <- c("xb", "xtx", "xty", "yty", "xtwx", "xtwy", "ytwy", "diag_xtx", "diag_xtwx")

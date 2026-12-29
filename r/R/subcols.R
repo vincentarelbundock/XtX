@@ -275,6 +275,9 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 
 #' @export
 `%*%.xtx_sub` <- function(x, y) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer("%*%", list(x, y)))
+    }
     if (!xtx_is_sub(x)) {
         return(xtx_left_mult(x, y))
     }
@@ -296,6 +299,9 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 #' @method crossprod xtx_sub
 #' @export
 crossprod.xtx_sub <- function(x, y = NULL, ...) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
+    }
     a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
     if (!is.null(a)) {
         return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
@@ -360,6 +366,9 @@ chooseOpsMethod.xtx_sub <- function(x, y, mx, my, cl, reverse) TRUE
 ## Arithmetic: scales and combinations of the parents, the same columns.
 #' @export
 Ops.xtx_sub <- function(e1, e2) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
+    }
     op <- .Generic
     f <- get(op, envir = baseenv())
     if (nargs() == 1L) {
@@ -446,12 +455,14 @@ qr.xtx_sub <- function(x, tol = 1e-07, ...) {
 }
 
 setMethod("colSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colSums", ...)
     xtx_defaults_only(na.rm, dims)
     colSums(xtx_sub_of(x))[xtx_sub_cols(x)]
 })
 
 setMethod("colMeans", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colMeans", ...)
     xtx_defaults_only(na.rm, dims)
     colMeans(xtx_sub_of(x))[xtx_sub_cols(x)]

@@ -202,6 +202,17 @@ def test_matrix_algebra_of_columns(con, key):
     lazy = XtX.design_groups(R, key, lazy=True)
     for a, b in zip(within(R, R.column, lazy), got):
         np.testing.assert_allclose(a, b, atol=1e-7)
+    if key == "g":
+        groups = [XtX.design_groups(R, k) for k in ("g", "i")]
+
+        def twice(z):
+            for group in groups:
+                z = z - group @ ((group.T @ z) / group.counts[:, None])
+            return z.T @ z
+
+        with XtX.design_fuse() as out:
+            out.output(gram=twice(R))
+        np.testing.assert_allclose(out["gram"], twice(R), atol=1e-7)
     s = lazy.T @ R
     np.testing.assert_allclose(s.T @ s, np.asarray(s).T @ np.asarray(s), atol=1e-7)
     for a, b in zip(got, within(D, lambda v: d[v].to_numpy(float), XtX.design_groups(D, d[key]))):

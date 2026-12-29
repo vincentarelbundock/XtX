@@ -329,3 +329,14 @@ SEXP xtx_remote_cell_colsums(SEXP X, SEXP w, SEXP ng_, SEXP grp)
     UNPROTECT(1);
     return out;
 }
+
+SEXP xtx_graph_stages(SEXP size, SEXP graph)
+{
+    int n = asInteger(size);
+    SEXP out;
+    if (TYPEOF(graph) != INTSXP || n < 0 || n > LENGTH(graph) / 2) error("Invalid graph");
+    out = PROTECT(allocVector(INTSXP, n));
+    if (!xtx_graph_schedule(n, LENGTH(graph), INTEGER(graph), INTEGER(out))) error("Invalid graph");
+    UNPROTECT(1);
+    return out;
+}

@@ -24,6 +24,8 @@ Quadratic forms use the selected entries directly.
 
 from __future__ import annotations
 
+from ._graph import record
+
 from typing import Any
 
 import numpy as np
@@ -387,6 +389,7 @@ class TransposedAlgebra(TransposedMatrix):
     def __init__(self, x: Any):
         self.design = x
 
+    @record
     def __matmul__(self, Y: Any) -> np.ndarray:
         Y = unwrap(Y)
         if Y is self.design:
@@ -432,6 +435,7 @@ class _Algebra(MatrixProtocol):
             raise ValueError(f"matmul: the design has {self.p} columns, the operand {b.shape[0]} rows.")
         return np.asfortranarray(b), vec
 
+    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0, weighted by `weights`) or row sums (axis=1)."""
         if _reduction_axis(axis, weights) == 1:
@@ -439,6 +443,7 @@ class _Algebra(MatrixProtocol):
         w = _as_weights(weights, self.n)
         return self.T @ (np.ones(self.n) if w is None else w)
 
+    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0, weighted by `weights`) or row means (axis=1)."""
         if _reduction_axis(axis, weights) == 1:
@@ -470,24 +475,28 @@ class _Algebra(MatrixProtocol):
     def _columns(self, cols: np.ndarray) -> Any:
         return _subset(self, cols)
 
+    @record
     def __add__(self, other: Any) -> Any:
         return add(self, other, 1)
 
     def __radd__(self, other: Any) -> Any:
         return add(other, self, 1)
 
+    @record
     def __sub__(self, other: Any) -> Any:
         return add(self, other, -1)
 
     def __rsub__(self, other: Any) -> Any:
         return add(other, self, -1)
 
+    @record
     def __mul__(self, s: Any) -> Any:
         """``x * s`` (and ``s * x``): scale row i by ``s[i]``, a number or one value per row."""
         return self._scaled(s)
 
     __rmul__ = __mul__
 
+    @record
     def __truediv__(self, s: Any) -> Any:
         """``x / s``: scale row i by ``1 / s[i]``."""
         if isinstance(s, (Design, _Algebra)):
@@ -678,6 +687,7 @@ class DesignCombination(_Algebra):
             return frozenset()
         return same
 
+    @record
     def __matmul__(self, B: Any) -> np.ndarray:
         """J B: B a vector of p coefficients (gives n values) or a p x K matrix."""
         b, vec = self._coef(B)
@@ -703,6 +713,7 @@ class DesignCombination(_Algebra):
             out = self._distributed()._call(_CROSSPROD, y)
         return out[:, 0] if vec else out
 
+    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
                   max_size: float = _MAX_SIZE) -> np.ndarray:
         """J'J, or J' diag(weights) J with ``weights`` (one per row): p x p,
@@ -878,6 +889,7 @@ class DesignColumns(_Algebra):
     def _pad(self, b: np.ndarray) -> np.ndarray:
         return _core.collapse(self._parent.p, self._cols.astype(np.int32, copy=False), b, False)
 
+    @record
     def __matmul__(self, B: Any) -> np.ndarray:
         """X[:, j] B: B a vector of p coefficients (one per selected column) or a p x K matrix."""
         b, vec = self._coef(B)
@@ -896,6 +908,7 @@ class DesignColumns(_Algebra):
         out = (self._parent.T @ y)[self._cols]
         return out[:, 0] if vec else out
 
+    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None, groups: Any = None,
                   max_size: float = _MAX_SIZE) -> np.ndarray:
         """X[:, j]' X[:, j], or with ``weights`` X[:, j]' diag(weights) X[:, j]; with ``other`` (columns of the

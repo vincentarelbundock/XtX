@@ -420,9 +420,17 @@ xtx_root_render <- function(root, nodes) {
         return(root)
     }
     sel <- root$select
+    bindings <- character()
     for (nd in nodes) {
-        sel <- sprintf("SELECT s.*, %s FROM (%s) AS s%s", nd$items, sel, nd$join)
+        if (!is.null(nd$cte)) {
+            bindings <- c(bindings, sprintf("%s AS (%s)", nd$cte, sel))
+            from <- nd$cte
+        } else {
+            from <- sprintf("(%s)", sel)
+        }
+        sel <- sprintf("SELECT s.*, %s FROM %s AS s%s", nd$items, from, nd$join)
     }
+    if (length(bindings)) sel <- paste("WITH", paste(bindings, collapse = ", "), sel)
     root$select <- sel
     ## (not a table that batches read by rowid)
     root$base_table <- NULL
@@ -612,6 +620,9 @@ xtx_column_operand <- function(x) {
 
 #' @export
 Ops.xtx_column <- function(e1, e2) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
+    }
     op <- .Generic
     if (nargs() == 1L) {
         u <- unclass(e1)
@@ -810,6 +821,9 @@ is.infinite.xtx_column <- function(x) {
 
 #' @export
 Math.xtx_column <- function(x, ...) {
+    if (!is.null(xtx_graph_context$current)) {
+        return(xtx_defer(.Generic, list(x, ...)))
+    }
     if (.Generic == "log") {
         return(xtx_column_log(x, ...))
     }

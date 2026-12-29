@@ -19,6 +19,7 @@
  */
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1297,4 +1298,48 @@ const char *xtx_sql_fusion_column(const xtx_sql_fusion *f, int i, int j, int *co
     *col = r->key[j] ? r->col[j] : r->col[j] < 0 ? -1 : f->g[r->group].nkey + r->col[j];
     *null = r->null[j] < 0 ? -1 : f->g[r->group].nkey + r->null[j];
     return f->names[at];
+}
+
+/* Nodes arrive in construction order. Mark just the ancestors of requested
+   outputs, then place each reduction in the earliest round where its inputs
+   are available. Even stages are ordinary algebra between rounds, in input
+   order. Odd stages are independent operations the hosts can fuse. */
+int xtx_graph_schedule(int n, int m, const int *graph, int *stage)
+{
+    int i, j, pos = 0;
+    if (n < 0 || n > INT_MAX / 2 || m < 0) return 0;
+    for (i = 0; i < n; i++) {
+        int count;
+        if (m - pos < 2 || graph[pos] < 0 || graph[pos] > 3) return 0;
+        count = graph[pos + 1];
+        if (count < 0 || count > m - pos - 2) return 0;
+        stage[i] = pos; /* temporary offset, complemented when live */
+        if (graph[pos] & 2) stage[i] = -pos - 1;
+        pos += 2;
+        for (j = 0; j < count; j++, pos++)
+            if (graph[pos] < 0 || graph[pos] >= i) return 0;
+    }
+    if (pos != m) return 0;
+    for (i = n - 1; i >= 0; i--) {
+        if (stage[i] >= 0) {
+            stage[i] = -1;
+            continue;
+        }
+        pos = stage[i] = -1 - stage[i];
+        for (j = 0; j < graph[pos + 1]; j++) {
+            int k = graph[pos + 2 + j];
+            if (stage[k] >= 0) stage[k] = -1 - stage[k];
+        }
+    }
+    for (i = 0; i < n; i++) {
+        int ready = 0;
+        pos = stage[i];
+        if (pos < 0) continue;
+        for (j = 0; j < graph[pos + 1]; j++) {
+            int t = stage[graph[pos + 2 + j]];
+            if (t > ready) ready = t;
+        }
+        stage[i] = ready + (ready & 1) + (graph[pos] & 1);
+    }
+    return 1;
 }

@@ -13,6 +13,8 @@ R's ``xtx_p_quad()``).
 
 from __future__ import annotations
 
+from ._graph import record
+
 import itertools
 import math
 from dataclasses import dataclass
@@ -55,6 +57,20 @@ class _Node:
     items: str  # "expr AS name, ..."
     join: str  # " LEFT JOIN ..." or ""
     deps: tuple = ()
+    cte: str | None = None
+
+
+def _render_nodes(source, nodes):
+    """Bind a shared input once for each join that would duplicate it."""
+    bindings = []
+    for nd in nodes:
+        if nd.cte:
+            bindings.append(f"{nd.cte} AS ({source})")
+            table = nd.cte
+        else:
+            table = f"({source})"
+        source = f"SELECT s.*, {nd.items} FROM {table} AS s{nd.join}"
+    return f"WITH {', '.join(bindings)} {source}" if bindings else source
 
 
 def _nodes_used(nodes: tuple, sql: str) -> tuple:
@@ -295,10 +311,7 @@ class RemoteColumn:
         """The source of the design with the nodes that `sql` (and the filter) name on top, one projection or join
         each, in order."""
         D = self._design
-        sel = D._source
-        for nd in _nodes_used(self._nodes, sql + " " + D._filter):
-            sel = "SELECT s.*, %s FROM (%s) AS s%s" % (nd.items, sel, nd.join)
-        return sel
+        return _render_nodes(D._source, _nodes_used(self._nodes, sql + " " + D._filter))
 
     def _names(self, nm: Any) -> list:
         k = self.k
@@ -412,6 +425,7 @@ class RemoteColumn:
             v = v != 0
         return v if per else v[0]
 
+    @record
     def sum(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The sum of the values (``np.sum(col)`` calls it): ``axis=None``, of all of them (a number); ``axis=0``,
         of each column (a number for a column made from a vector, k numbers for a matrix column); ``axis=1``, of
@@ -442,16 +456,19 @@ class RemoteColumn:
         """
         return self._summary("sum", axis, dtype, out)
 
+    @record
     def mean(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The mean of the values (``np.mean(col)`` calls it): the sum (see :meth:`sum`, the same rules and one
         query) over the number of values.  No row gives NaN, with numpy's ``RuntimeWarning``."""
         return self._summary("mean", axis, dtype, out)
 
+    @record
     def min(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The smallest value (``np.min(col)`` calls it), with the axes and the single query of :meth:`sum`: NaN if
         a value is NULL or NaN (as ``np.min``); no row raises ``ValueError``, as numpy does."""
         return self._summary("min", axis, dtype, out)
 
+    @record
     def max(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The largest value (``np.max(col)`` calls it), with the rules of :meth:`min`."""
         return self._summary("max", axis, dtype, out)
@@ -539,6 +556,7 @@ class RemoteColumn:
     def _unary(self, f: Any) -> "RemoteColumn":
         return RemoteColumn(self._design, [f(s) for s in self._sql], self._nodes, vec=self._vec)
 
+    @record
     def __add__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):  # (`col + D`: the design gives its columns)
             return NotImplemented
@@ -547,6 +565,7 @@ class RemoteColumn:
     def __radd__(self, o: Any) -> "RemoteColumn":
         return self._binary("+", o, self)
 
+    @record
     def __sub__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):  # (`col - D`: the design gives its columns)
             return NotImplemented
@@ -555,6 +574,7 @@ class RemoteColumn:
     def __rsub__(self, o: Any) -> "RemoteColumn":
         return self._binary("-", o, self)
 
+    @record
     def __mul__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):  # (`col * D`: the design scales its rows)
             return NotImplemented
@@ -563,6 +583,7 @@ class RemoteColumn:
     def __rmul__(self, o: Any) -> "RemoteColumn":
         return self._binary("*", o, self)
 
+    @record
     def __truediv__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):
             return NotImplemented
@@ -571,6 +592,7 @@ class RemoteColumn:
     def __rtruediv__(self, o: Any) -> "RemoteColumn":
         return self._binary("/", o, self)
 
+    @record
     def __pow__(self, o: Any) -> "RemoteColumn":
         return self._binary("**", self, o)
 
@@ -591,6 +613,7 @@ class RemoteColumn:
         if o._design is not self._design:
             self._operand(o)  # (the error)
 
+    @record
     def __matmul__(self, o: Any) -> Any:
         """The products of the n x k matrix of the values, as numpy computes them: ``Z @ b`` (b a vector of k
         numbers, or a k x m matrix) is a lazy column; ``y @ x`` and ``y @ Z``, y a vector, are y'x and y'Z, one
@@ -774,6 +797,7 @@ class RemoteColumnT:
     def __repr__(self) -> str:
         return "Transpose of " + repr(self._column)
 
+    @record
     def __matmul__(self, o: Any) -> np.ndarray:
         """Z'X, k x m (Z'y, k values), in one query: ``o`` columns of the same design, or the design (scaled or
         not).  A missing value in a column makes its products NaN, as in numpy."""
@@ -813,6 +837,7 @@ def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     return out
 
 
+@record
 def column_stack(tup: Any) -> Any:
     """Columns side by side: :func:`numpy.column_stack` for remote columns.
 

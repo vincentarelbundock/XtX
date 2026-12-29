@@ -31,13 +31,15 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
         sprintf("%s AS k%d", keys, seq_along(keys)),
         sprintf("CASE WHEN COUNT((%s)) = COUNT(*) THEN %s END AS v%d", v, sums, seq_along(v))
     )
-    sql <- sprintf("SELECT %s FROM (%s) AS s WHERE %s GROUP BY %s",
-                   paste(items, collapse = ", "), fr$src$select, fr$filter, paste(keys, collapse = ", "))
+    prefix <- sprintf("SELECT %s FROM ", paste(items, collapse = ", "))
+    suffix <- sprintf(" AS s WHERE %s GROUP BY %s", fr$filter, paste(keys, collapse = ", "))
+    sql <- paste0(prefix, "(", fr$src$select, ")", suffix)
     if (length(cn) != length(v)) cn <- NULL
     eager <- g
     eager$lazy_key <- NULL
     structure(
         list(group = g, sql = sql, k = length(v), cn = cn, nested = nested,
+             prefix = prefix, suffix = suffix, frame = fr,
              args = list(x, stat, eager, weights)),
         class = "xtx_group_stat"
     )
@@ -50,9 +52,19 @@ xtx_group_join <- function(x) {
     stem <- xtx_node_stem("grp", fr)
     cols <- paste0(stem, "_", seq_len(x$k))
     on <- paste(sprintf("%s = l.k%d", keys, seq_along(keys)), collapse = " AND ")
+    ## A later sweep reads the previous rows twice. Bind them once
+    ## when rendering the frame, after combining all input nodes.
+    cte <- NULL
+    sql <- x$sql
+    if (x$nested) {
+        fr <- x$frame
+        cte <- paste0(stem, "_rows")
+        sql <- paste0(x$prefix, cte, x$suffix)
+    }
     nd <- xtx_node("group", stem, cols, xtx_frame_nodes(fr),
                    sprintf("l.v%d AS %s", seq_len(x$k), cols),
-                   sprintf(" LEFT JOIN (%s) AS l ON %s", x$sql, on))
+                   sprintf(" LEFT JOIN (%s) AS l ON %s", sql, on))
+    nd$cte <- cte
     xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols))
 }
 

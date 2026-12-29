@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._graph import record
+
 import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -119,6 +121,7 @@ def row_kernel(kind: str, y: Any, *, weights: Any = None, delta: float = 1.0) ->
     return RowKernel(kind, y, weights, float(delta))
 
 
+@record
 def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: Any = None, w: Any = None,
                     V: Any = None, offset: Any = None, by: Any = None, outputs: Any) -> dict[str, Any]:
     """Compute the products of a design that `outputs` names.
