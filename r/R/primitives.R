@@ -962,6 +962,11 @@ xtx_sql_log1p <- function(v) {
 ## NaN. A power that is a nonzero integer (as y^2) needs none of this.
 xtx_sql_pow <- function(a, b, e2) {
     if (!xtx_is_column(e2) && is.numeric(e2) && length(e2) == 1L && is.finite(e2) && e2 != 0 && e2 == round(e2)) {
+        ## Multiplication is safe for a double column reference. Never
+        ## duplicate arbitrary SQL expressions (they may be volatile).
+        if (e2 == 2 && all(grepl("^CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)]$", a))) {
+            return(sprintf("(%s * %s)", a, a))
+        }
         return(sprintf("pow(%s, %s)", a, b))
     }
     sprintf(

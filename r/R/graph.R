@@ -96,6 +96,7 @@ t.xtx_graph_node <- function(x) xtx_defer("t", list(x))
 ## axes of common matrix products so those questions need no database I/O.
 xtx_graph_axes <- function(x) {
     if (xtx_graph_node(x)) return(x$axes)
+    if (inherits(x, "xtx_deferred_groups")) return(NULL)
     if (inherits(x, "xtx_groups")) return(list(n = c(x$n, x$G), dn = list(NULL, NULL)))
     if (!(xtx_is_any_design(x) || is.matrix(x))) return(NULL)
     list(n = dim(x), dn = dimnames(x) %||% list(NULL, NULL))
@@ -166,7 +167,7 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
             x <- z$args[[1L]]
             rhs <- z$args[[2L]]
             if (xtx_graph_node(rhs) && rhs$op == "%*%" && inherits(rhs$args[[1L]], "xtx_groups") &&
-                !xtx_is_column(rhs$args[[1L]]$codes) &&
+                !inherits(rhs$args[[1L]]$design, "xtx_remote") &&
                 (inherits(x, "xtx_matrix") || (!is.object(x) && is.matrix(x) && is.numeric(x)))) {
                 args <- c(list(x), rhs$args)
                 op <- "within_gram"
@@ -223,7 +224,14 @@ xtx_graph_call <- function(node) {
         }
     }
     tryCatch({
-        value <- do.call(node$fun, args, quote = TRUE)
+        ## Keep lazy objects out of literal calls. Rlang inspects their
+        ## dimensions when building a traceback, which can issue a query
+        ## while the driver is still reporting an error on the same connection.
+        call_args <- args
+        for (i in seq_along(args)) {
+            if (!identical(args[[i]], quote(expr = ))) call_args[[i]] <- substitute(args[[k]], list(k = i))
+        }
+        value <- do.call(node$fun, call_args)
         ## Refer to demeaned columns by name in subsequent sweeps.
         if (node$op == "-" && length(args) == 2L && xtx_is_column(value) &&
             xtx_graph_node(node$args[[2L]]) && node$args[[2L]]$op == "%*%" &&
@@ -254,7 +262,17 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                           stage = stages, output = seq_along(nodes) %in% roots))
     }
     live <- which(stages >= 0L & !vapply(nodes, function(x) x$done, NA))
-    uses <- tabulate(c(roots, unlist(lapply(nodes[live], function(x) x$deps))), length(nodes))
+    deps <- unlist(lapply(nodes[live], function(x) x$deps))
+    uses <- tabulate(c(roots, deps), length(nodes))
+    ## A requested group count can travel with a grouped reduction. Resolve
+    ## terminal counts last, after the SQL results have populated the cache.
+    counts <- live[vapply(nodes[live], function(x) x$op == "group_count" && !x$id %in% deps, NA)]
+    if (length(counts)) {
+        previous_counts <- xtx_graph_context$counts
+        on.exit(xtx_graph_context$counts <- previous_counts, add = TRUE)
+        xtx_graph_context$counts <- lapply(nodes[counts], function(x) attr(x$args[[1L]], "group_cache"))
+        live <- setdiff(live, counts)
+    }
     release <- function(x) {
         for (j in x$deps) {
             uses[j] <<- uses[j] - 1L
@@ -290,8 +308,12 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             }
         }
     }
-    for (x in nodes[roots]) {
+    for (x in nodes[setdiff(roots, counts)]) {
         if (inherits(x$value, "xtx_group_stat")) x$value <- as.matrix(x$value)
+        x$done <- TRUE
+    }
+    for (x in nodes[counts]) {
+        x$value <- xtx_graph_call(x)
         x$done <- TRUE
     }
     xtx_graph_value(result)

@@ -506,6 +506,7 @@ xtx_remote_formula <- function(
     }
     D$plan <- xtx_plan_formula(tt, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL)
     D$terms_full <- tt
+    D$prototype_rows <- sample
     resp <- attr(tt, "response")
     D$response <- if (resp > 0L) tv$names[[resp]] else NULL
     D
@@ -633,6 +634,10 @@ xtx_remote_evaluate <- function(D, engine) {
 
 ## Levels, columns, term structures.
 xtx_remote_finish <- function(D, engine) {
+    sample <- D$prototype_rows
+    D$prototype_rows <- NULL
+    source <- D$src$select
+    filter <- D$filter
     D <- xtx_remote_evaluate(D, engine)
     plan <- D$plan
     xl <- plan$xlevels
@@ -665,12 +670,15 @@ xtx_remote_finish <- function(D, engine) {
             )
         }
     }
-    sample <- xtx_remote_sample(D)
+    if (is.null(sample) || !identical(source, D$src$select) || !identical(filter, D$filter)) {
+        sample <- xtx_remote_sample(D)
+    }
     proto <- xtx_chunk_design(D, sample)$design
     D$assign <- if (is.null(proto$setup)) attr(proto$dense, "assign") else proto$setup$assign
     D$colnames <- colnames(proto)
     D$p <- length(D$colnames)
-    D$n <- as.numeric(xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
+    D$n <- if (nrow(sample) < XTX_SAMPLE_LIMIT) as.numeric(nrow(sample)) else
+        as.numeric(xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
     D$cache <- new.env(parent = emptyenv())
     ## identifies the design through copies with scaled rows
     D$id <- xtx_tmp_name("xtx")
@@ -691,7 +699,8 @@ xtx_remote_inputs <- function(D) {
     unique(unlist(lapply(D$vars, function(v) v$inputs)))
 }
 
-xtx_remote_sample <- function(D, n = 2000L) {
+XTX_SAMPLE_LIMIT <- 2000L
+xtx_remote_sample <- function(D, n = XTX_SAMPLE_LIMIT) {
     cols <- xtx_remote_inputs(D)
     sel <- if (length(cols)) paste0("s.", xtx_qi(D, cols), collapse = ", ") else "1 AS xtx_one"
     xtx_query(D, sprintf("SELECT %s FROM (%s) AS s WHERE %s LIMIT %d", sel, D$src$select, D$filter, n))

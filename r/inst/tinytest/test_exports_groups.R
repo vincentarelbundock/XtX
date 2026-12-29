@@ -365,9 +365,9 @@ dn$xk <- dn$x
 dn$xk[4] <- NaN
 DBI::dbWriteTable(con, "dn", dn)
 Rn <- design_matrix(fo, con, table = "dn")
-expect_error(design_groups(Rn, "firm"), "missing values")
-expect_error(design_groups(Rn, list("region", "firm")), "variable `firm`")
-expect_error(design_groups(Rn, DBI::SQL("CAST(xk AS DOUBLE)")), "missing values")
+expect_error(design_groups(Rn, "firm", lazy = FALSE), "missing values")
+expect_error(design_groups(Rn, list("region", "firm"), lazy = FALSE), "variable `firm`")
+expect_error(design_groups(Rn, DBI::SQL("CAST(xk AS DOUBLE)"), lazy = FALSE), "missing values")
 Rk <- Rn[DBI::SQL("firm IS NOT NULL"), ]
 gk <- design_groups(Rk, "firm")
 expect_identical(gk$G, 5L)

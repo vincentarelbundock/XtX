@@ -9,7 +9,7 @@
 \alias{Ops.xtx_groups}
 \title{Groupings of the rows of a design}
 \usage{
-design_groups(x, key, levels = NULL, lazy = FALSE)
+design_groups(x, key, levels = NULL, lazy = NULL)
 
 \method{format}{xtx_groups}(x, ...)
 
@@ -51,8 +51,9 @@ grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
 designs in the database until needed. For example, with
 \code{g <- design_groups(D, "firm", lazy = TRUE)}, both
 \code{g \%*\% design_statistic(Z, "mean", by = g)} and
-\code{crossprod(crossprod(g, Z))} use a grouped subquery. Group levels and
-codes are still prepared at construction. Keep the source unchanged.
+\code{crossprod(crossprod(g, Z))} use a grouped subquery. The default
+(\code{NULL}) defers level discovery and returns ordinary statistics outside
+a block. Use \code{FALSE} to read and validate levels immediately.
 Printing, indexing and arithmetic read the matrix. Use \code{as.matrix()}
 for other matrix functions. In memory the result stays a matrix.}
 
@@ -148,10 +149,10 @@ and its columns by the columns of the design (or of a matrix, or the
 names of a list of columns). Both backends give the same values, up to
 rounding of the sums.
 
-A remote grouping is valid while its connection is open:
-\code{design_groups()} reads the levels (one \verb{SELECT DISTINCT}) and writes them
-to a temporary table, and each use joins that table to the rows, in the
-query that reads them.
+Keep the remote source unchanged and its connection open. By default,
+construction records the key. The first request for levels, codes or
+the group count reads and caches them. DuckDB can check for missing
+keys in the grouped query itself. Other backends may read levels first.
 }
 
 \section{Algebra with groupings}{

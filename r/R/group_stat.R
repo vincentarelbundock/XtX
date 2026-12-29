@@ -1,7 +1,8 @@
 ## Keep the original key for the join. Its codes would require a second
 ## lookup, and converting a floating point key to text can lose precision.
 xtx_lazy_stat <- function(x, stat, g, weights) {
-    xtx_groups_check(g, "by")
+    deferred <- inherits(g, "xtx_deferred_groups") && !xtx_is_db(xtx_con(g$design))
+    if (!deferred) xtx_groups_check(g, "by")
     key <- g$lazy_key
     if (xtx_is_any_design(x)) {
         xtx_groups_design(xtx_unsub(x), g)
@@ -22,6 +23,12 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
         den <- sprintf("SUM(CAST((%s) AS DOUBLE))", unclass(w)$sql)
     }
     keys <- unclass(key)$sql
+    if (deferred) {
+        ## Validate only the rows of the design, as part of the grouped query.
+        keys <- sprintf(paste0("CASE WHEN (%s) IS NULL OR (typeof(%s) IN ('FLOAT','DOUBLE') ",
+                               "AND isnan(TRY_CAST((%s) AS DOUBLE))) THEN error('group key has missing values') ",
+                               "ELSE (%s) END"), keys, keys, keys, keys)
+    }
     v <- unclass(z)$sql
     fr <- xtx_frame_ready(xtx_column_frame(key, z), c(keys, v))
     nested <- any(vapply(xtx_frame_nodes(fr), function(nd) nd$kind == "group", NA))
@@ -35,14 +42,23 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
     suffix <- sprintf(" AS s WHERE %s GROUP BY %s", fr$filter, paste(keys, collapse = ", "))
     sql <- paste0(prefix, "(", fr$src$select, ")", suffix)
     if (length(cn) != length(v)) cn <- NULL
-    eager <- g
-    eager$lazy_key <- NULL
     structure(
         list(group = g, sql = sql, k = length(v), cn = cn, nested = nested,
-             prefix = prefix, suffix = suffix, frame = fr,
-             args = list(x, stat, eager, weights)),
+             prefix = prefix, suffix = suffix, frame = fr, nkeys = length(keys)),
         class = "xtx_group_stat"
     )
+}
+
+## When no grouped reduction supplied the count, request one scalar.
+## Use the same key validation and missing-row filter as grouped sums.
+xtx_group_count <- function(g) {
+    cache <- attr(g, "group_cache")
+    if (!is.null(cache$G)) return(cache$G)
+    if (xtx_is_db(xtx_con(g$design))) return(g$G)
+    grouped <- xtx_lazy_stat(1, "sum", g, NULL)
+    sql <- sprintf("SELECT COUNT(*) AS ng FROM (%s) AS grouped_rows", grouped$sql)
+    cache$G <- as.integer(xtx_query(g$design, sql)$ng)
+    cache$G
 }
 
 xtx_group_join <- function(x) {
@@ -61,9 +77,19 @@ xtx_group_join <- function(x) {
         cte <- paste0(stem, "_rows")
         sql <- paste0(x$prefix, cte, x$suffix)
     }
+    items <- sprintf("l.v%d AS %s", seq_len(x$k), cols)
+    cache <- attr(x$group, "group_cache")
+    requested <- !is.null(cache) && is.null(cache$G) && !xtx_is_db(xtx_con(x$group$design)) &&
+        any(vapply(xtx_graph_context$counts, identical, NA, cache))
+    if (requested) {
+        ## Count the grouped rows before the join expands them again.
+        sql <- sprintf("SELECT *, COUNT(*) OVER () AS ng FROM (%s) AS grouped_rows", sql)
+        items <- c(items, sprintf("l.ng AS %s_ng", stem))
+    }
     nd <- xtx_node("group", stem, cols, xtx_frame_nodes(fr),
-                   sprintf("l.v%d AS %s", seq_len(x$k), cols),
+                   items,
                    sprintf(" LEFT JOIN (%s) AS l ON %s", sql, on))
+    if (requested) nd$count_cache <- cache
     nd$cte <- cte
     xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols))
 }
@@ -78,12 +104,14 @@ crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
     }
     ij <- which(upper.tri(matrix(FALSE, x$k, x$k), diag = TRUE), arr.ind = TRUE)
     products <- sprintf("v%d * v%d", ij[, 1L], ij[, 2L])
-    items <- sprintf("CASE WHEN COUNT(%s) = COUNT(*) THEN SUM(%s) END AS p%d",
+    items <- sprintf("CASE WHEN COUNT(%s) = COUNT(*) THEN COALESCE(SUM(%s), 0) END AS p%d",
                      products, products, seq_along(products))
-    sql <- sprintf("SELECT %s FROM (%s) AS s", paste(items, collapse = ", "), x$sql)
+    sql <- sprintf("SELECT %s, COUNT(*) AS ng FROM (%s) AS s", paste(items, collapse = ", "), x$sql)
     row <- xtx_query(x$group$design, sql)
     out <- matrix(0, x$k, x$k, dimnames = if (!is.null(x$cn)) list(x$cn, x$cn))
-    if (x$group$G) out[ij] <- out[ij[, 2:1, drop = FALSE]] <- as.numeric(row[1L, ])
+    cache <- attr(x$group, "group_cache")
+    if (!is.null(cache)) cache$G <- as.integer(row$ng)
+    out[ij] <- out[ij[, 2:1, drop = FALSE]] <- as.numeric(row[1L, seq_along(items)])
     out
 }
 
@@ -97,7 +125,31 @@ dimnames.xtx_group_stat <- function(x) {
 }
 
 #' @export
-as.matrix.xtx_group_stat <- function(x, ...) do.call(design_statistic, x$args)
+as.matrix.xtx_group_stat <- function(x, ...) {
+    ## Read the grouped relation directly. Its rows are already unique,
+    ## so ordering the keys also gives the permutation of the values.
+    g <- x$group
+    res <- xtx_query(g$design, x$sql)
+    keys <- res[seq_len(x$nkeys)]
+    for (j in seq_along(keys)) {
+        if (is.factor(keys[[j]])) keys[[j]] <- as.character(keys[[j]])
+        if (is.logical(keys[[j]])) keys[[j]] <- as.integer(keys[[j]])
+    }
+    ord <- do.call(order, c(unname(as.list(keys)), method = "radix"))
+    cache <- attr(g, "group_cache")
+    if (!is.null(cache)) {
+        cache$G <- nrow(keys)
+        if (is.null(cache$levels)) {
+            names(keys) <- cache$names
+            levels <- keys[ord, , drop = FALSE]
+            rownames(levels) <- NULL
+            cache$levels <- levels
+        }
+    }
+    out <- as.matrix(res[x$nkeys + seq_len(x$k)])
+    storage.mode(out) <- "double"
+    xtx_groups_dimnames(out[ord, , drop = FALSE], g, x$cn)
+}
 
 #' @export
 print.xtx_group_stat <- function(x, ...) {

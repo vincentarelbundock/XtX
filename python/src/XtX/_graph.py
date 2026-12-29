@@ -11,6 +11,7 @@ import numpy as np
 from . import _core
 
 _active = ContextVar("xtx_graph", default=None)
+requested_counts = ContextVar("xtx_requested_counts", default=())
 executing = ContextVar("xtx_executing", default=None)
 _missing = object()
 
@@ -46,9 +47,9 @@ def _map(x, visit):
 
 def _result(x):
     from ._groups import GroupStatistics
-    from ._remote_groups import _Grouped
+    from ._remote_groups import _Grouped, _Counts
 
-    if isinstance(x, _Grouped):
+    if isinstance(x, (_Grouped, _Counts)):
         return np.asarray(x)
     if isinstance(x, GroupStatistics) and isinstance(x.values, _Grouped):
         return GroupStatistics(x.to_numpy(), x.columns, x.levels)
@@ -371,6 +372,13 @@ class Scope(dict):
                     uses[dep] += 1
             elif n.value is not _missing:
                 roots.add(n.index)
+        # Terminal counts can be supplied by a grouped Gram or a join.
+        counts = [n for batch in batches.values() for n in batch
+                  if n.name == "group_count" and not uses[n.index]]
+        if counts:
+            for stage, batch in batches.items():
+                batches[stage] = [n for n in batch if n.name != "group_count" or uses[n.index]]
+        requested = requested_counts.set(tuple(n.args[0] for n in counts))
         token = _active.set(None)
         running = executing.set(True)
         try:
@@ -387,11 +395,20 @@ class Scope(dict):
                         uses[dep] -= 1
                         if not uses[dep] and dep not in roots:
                             self.nodes[dep].value = _missing
+            if counts:
+                for i in roots:
+                    n = self.nodes[i]
+                    if n.value is not _missing:
+                        n.value = _result(n.value)
+                for n in counts:
+                    n.run()
+
             def collect(n):
                 n.value = _result(n.value)
                 return n.value
 
             return _map(value, collect)
         finally:
+            requested_counts.reset(requested)
             executing.reset(running)
             _active.reset(token)

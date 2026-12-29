@@ -91,7 +91,7 @@ for (db in names(cons)) {
     ## several operations as one statement
     y <- design_column(R, "y")
     w <- design_column(R, "w")
-    gr <- design_groups(R, "g")
+    gr <- design_groups(R, "g", lazy = FALSE)
     ops <- expression(
         xtx = crossprod(R),
         xty = crossprod(R, y),

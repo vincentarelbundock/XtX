@@ -17,6 +17,7 @@ from ._graph import record
 
 import itertools
 import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,6 +59,7 @@ class _Node:
     join: str  # " LEFT JOIN ..." or ""
     deps: tuple = ()
     cte: str | None = None
+    count_group: Any = None
 
 
 def _render_nodes(source, nodes):
@@ -767,6 +769,9 @@ def _sql_pow(a: str, b: str, e2: Any) -> str:
     integer, gives NaN.  A power that is a nonzero integer needs none of this."""
     if (e2 is not None and _is_number(e2) and math.isfinite(float(e2)) and float(e2) != 0
             and float(e2) == round(float(e2))):
+        # Only duplicate a double column reference, never arbitrary SQL.
+        if float(e2) == 2 and re.fullmatch(r"CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)]", a):
+            return f"({a} * {a})"
         return "pow(%s, %s)" % (a, b)
     return ("(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) "
             "WHEN {a} < 0 AND (isinf(CAST({b} AS DOUBLE)) OR (isinf(CAST({a} AS DOUBLE)) AND {b} <> floor({b}))) "
@@ -824,9 +829,13 @@ def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     ij = [(i, j) for j in range(m) for i in range(k) if y is not None or i <= j]
     items = ["COALESCE(SUM(%s * %s), 0) AS p%d" % (v[i], v[j + off], q) for q, (i, j) in enumerate(ij)]
     items += ["COUNT(*) - COUNT(%s) AS n%d" % (e, j) for j, e in enumerate(v)]
+    counts = [nd for nd in z._nodes if nd.count_group is not None]
+    items.extend(f"COALESCE(MAX(s.{nd.id}_ng), 0) AS {nd.id}_ng" for nd in counts)
     res = D._query("SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), z._relation(" ".join(v)),
                                                           D._filter)).iloc[0]
 
+    for nd in counts:
+        nd.count_group._size = int(res[f"{nd.id}_ng"])
     miss = [res["n%d" % j] > 0 for j in range(len(v))]
     out = np.zeros((k, m))
     for q, (i, j) in enumerate(ij):

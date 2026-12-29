@@ -116,7 +116,7 @@ S.T @ S
   ]
 ]
 
-Keep the table unchanged while using a lazy grouping. Creating the grouping still reads the levels. Printing or indexing the sums or means reads their values, as do `as.matrix()` and `np.asarray()`. When you demean the result again, XtX can name the previous rows in a common table expression and reuse them in the same statement. SQL Server can fall back to reading the means.
+Keep the table unchanged while using a lazy grouping. By default, XtX records the key and reads levels only when needed. Inside a `design_fuse()` block the grouped operations stay lazy automatically. Use `lazy = FALSE` in R or `lazy=False` in Python to validate the key and read levels immediately. Printing or indexing the sums or means reads their values, as do `as.matrix()` and `np.asarray()`. When you demean the result again, XtX can name the previous rows in a common table expression and reuse them in the same statement. SQL Server can fall back to reading the means.
 
 = The within transformation
 

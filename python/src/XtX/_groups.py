@@ -398,7 +398,7 @@ class GroupsT:
         return _core.group_sum(np.ascontiguousarray(codes), g.G, y, n_threads())
 
 
-def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool = False) -> Groups:
+def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = None) -> Groups:
     """The groups of the rows of a design, from the values of a key.
 
     Parameters
@@ -407,7 +407,7 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool = False) -
         A :class:`Design` (a row scale, ``s * D``, is ignored), or a
         :class:`RemoteDesign`: then ``key`` is the name of one column of its
         table and the result a :class:`RemoteGroups`, whose levels are read
-        once from the database (see :class:`RemoteGroups`).
+        once on first use. Missing keys raise an error when used.
     key
         One or more variables whose combinations of values are the groups,
         given by their values, one per row of ``x``: an array or a pandas
@@ -416,7 +416,8 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool = False) -
         of its formula, so variables cannot be named: pass the values (for
         instance ``df["firm"]``).
     lazy
-        With True, keep sums and means on a remote grouping in SQL. For
+        By default, defer reading levels and counts until needed. False reads
+        and validates them immediately. With True, keep sums and means on a remote grouping in SQL. For
         example, use ``g = XtX.design_groups(D, "firm", lazy=True)``, then
         ``s = g.T @ Z``. Both ``s.T @ s`` and ``g @ (s / g.counts[:, None])``
         use grouped subqueries. Indexing or ``np.asarray(s)`` reads the values.
@@ -584,10 +585,14 @@ class GroupStatistics:
         The group of each row: its label, or the tuple of its labels for several key variables.
     """
 
-    def __init__(self, values: np.ndarray, columns: list[str], levels: dict[str, np.ndarray]):
+    def __init__(self, values: np.ndarray, columns: list[str], levels: dict[str, np.ndarray] | None):
         self.values = values
         self.columns = list(columns)
-        self.levels = levels
+        self._levels = levels
+
+    @property
+    def levels(self):
+        return self.values.g.levels if self._levels is None else self._levels
 
     @property
     def index(self) -> Any:

@@ -970,7 +970,9 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         from ._remote_groups import RemoteGroups
 
         if isinstance(by, RemoteGroups) and isinstance(x, RemoteDesign):
-            return GroupStatistics(by._statistic(x, stat, weights), x.columns, by.levels)
+            from ._remote_groups import _Grouped
+            values = by._statistic(x, stat, weights)
+            return GroupStatistics(values, x.columns, None if isinstance(values, _Grouped) else by.levels)
         if isinstance(by, RemoteGroups):  # (a scaled design: its own error, groups of it are not supported)
             return x._statistic(stat, by, weights)
         if by is not None and not isinstance(by, (str, RemoteColumn)):

@@ -53,7 +53,7 @@ def test_levels_counts_and_one_query(con):
     D = design_matrix("y ~ f + x", con, table="d")
     n0 = len(D._log)
     g = XtX.design_groups(D, "s")
-    assert len(D._log) == n0 + 1  # one GROUP BY, at construction
+    assert len(D._log) == n0
     assert isinstance(g, XtX.RemoteGroups) and g.design is D.__wrapped__ and g.key == "s"
     keep = df["x"].notna()
     L = design_matrix("y ~ f + x", df)
@@ -63,6 +63,7 @@ def test_levels_counts_and_one_query(con):
     assert g.G == 4 and g.n == D.n and g.shape == (D.n, 4) and len(g) == D.n
     assert g.counts.tolist() == np.bincount(lg.codes - 1).tolist()
     assert "RemoteGroups" in repr(g)
+    assert len(D._log) == n0 + 1  # one GROUP BY on first use
     # operations do not read the levels again: the same statements as the one-shot by=
     for _ in range(2):
         before = len(D._log)
@@ -169,7 +170,7 @@ def test_missing_keys(con):
     con.execute("UPDATE d SET gf = 'NaN'::DOUBLE WHERE gf IS NULL")  # a NaN, not a NULL
     D = design_matrix("y ~ f + x", con, table="d")
     with pytest.raises(ValueError, match="missing values"):
-        XtX.design_groups(D, "gf")
+        XtX.design_groups(D, "gf", lazy=False)
     g = XtX.design_groups(D, "gs")
     assert g.G == 4
 
@@ -178,7 +179,7 @@ def test_changed_table(con):
     d = _frame()
     _load(con, d)
     D = design_matrix("y ~ f + x", con, table="d")
-    g = XtX.design_groups(D, "g")
+    g = XtX.design_groups(D, "g", lazy=False)
     con.execute("UPDATE d SET g = 9 WHERE g = 0")  # a level disappears, an unseen one appears
     with pytest.raises(ValueError, match="not levels of the grouping"):
         XtX.design_statistic(D, "sum", by=g)
@@ -237,7 +238,7 @@ def test_wide_integer_key_missing(con):
     con.execute("CREATE TABLE d AS SELECT y, CAST(k AS HUGEINT) AS k FROM (VALUES (1.0, 1), (2.0, NULL)) t(y, k)")
     D = design_matrix("y ~ 1", con, table="d")
     with pytest.raises(ValueError, match="missing values"):
-        XtX.design_groups(D, "k")
+        XtX.design_groups(D, "k", lazy=False)
     with pytest.raises(ValueError, match="missing values"):
         XtX.design_statistic(D, "sum", by="k")
 
@@ -291,3 +292,79 @@ def test_lazy_missing_values_and_second_sweep(con):
     np.testing.assert_allclose(t.T @ t, 0.0, atol=1e-16)
     assert len(D._log) == start + 1
     np.testing.assert_allclose((z - g @ (t / g.counts)).sum(), 0.0, atol=1e-10)
+
+
+def test_automatic_groups_in_helper(con):
+    _load(con, _frame())
+    D = design_matrix("y ~ f + x", con, table="d")
+
+    def centered(z):
+        g = XtX.design_groups(z, "g")
+        w = z - g @ ((g.T @ z) / g.counts[:, None])
+        return w.T @ w
+
+    expected = centered(D)
+    start = len(D._log)
+    with XtX.design_fuse() as out:
+        out.output(gram=centered(D))
+        assert len(D._log) == start
+    assert len(D._log) == start + 1
+    np.testing.assert_allclose(out["gram"], expected, atol=1e-9)
+    g = XtX.design_groups(D, "g")
+    with XtX.design_fuse() as out:
+        means = XtX.design_statistic(D, "mean", by=g)
+        w = D - g @ means
+        out.output(gram=w.T @ w)
+    assert len(D._log) == start + 2
+    np.testing.assert_allclose(out["gram"], expected, atol=1e-9)
+    with XtX.design_fuse() as out:
+        out.output(counts=g.counts)
+    assert isinstance(out["counts"], np.ndarray)
+    np.testing.assert_array_equal(out["counts"], g.counts)
+    assert len(D._log) == start + 3
+
+
+def test_deferred_key_validation(con):
+    d = _frame()
+    d.loc[:, "bad"] = np.nan
+    _load(con, d)
+    D = design_matrix("y ~ f + x", con, table="d")
+    g = XtX.design_groups(D, "bad")
+    with pytest.raises(ValueError, match="missing values"):
+        _ = g.levels
+    with pytest.raises(Exception, match="missing values"):
+        with XtX.design_fuse() as out:
+            s = g.T @ D
+            out.output(gram=s.T @ s)
+
+
+@pytest.mark.parametrize("mode", ["scores", "gram", "within"])
+def test_group_count_in_result(con, mode):
+    _load(con, _frame())
+    D = design_matrix("y ~ f + x", con, table="d")
+    g = XtX.design_groups(D, "g")
+    start = len(D._log)
+    with XtX.design_fuse() as out:
+        k = g.G
+        s = g.T @ D
+        if mode == "within":
+            s = D - g @ (s / g.counts[:, None])
+        out.output(k=k, a=s if mode == "scores" else s.T @ s)
+    assert out["k"] == g.G == 5
+    if mode == "scores":
+        assert g.counts.sum() == D.n
+        assert list(g.levels["g"]) == list(range(5))
+    assert len(D._log) == start + 1
+    if mode == "scores":
+        _same(out["a"], g.T @ D)
+
+
+def test_count_only(con):
+    _load(con, _frame())
+    D = design_matrix("y ~ f + x", con, table="d")
+    start = len(D._log)
+    with XtX.design_fuse() as out:
+        out.output(k=XtX.design_groups(D, "g").G)
+    assert out["k"] == 5
+    assert len(D._log) == start + 1
+    assert D._log[-1].startswith("SELECT COUNT(*) AS ng")

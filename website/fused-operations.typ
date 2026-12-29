@@ -370,7 +370,7 @@ Inside a block, `design_explain(x)` in R or `out.explain(x)` in Python shows the
 
 For a #link("recipes/demeaning.html")[within transformation], the block can compute the local cross-product in blocks of rows without storing a full matrix of demeaned values. With a database, XtX can join grouped means directly and reuse rows in later sweeps through common table expressions.
 
-For example, suppose `g` and `h` are two groupings of a remote design `Z`. After the groupings have been created, this block sends one statement on DuckDB. Only the final cross-product comes back.
+For example, suppose `g` and `h` are two groupings of a remote design `Z`. On DuckDB, creating these groupings and running the block together take one statement. The same holds when a helper creates the groupings inside the block. Only the final cross-product comes back.
 
 ```r
 Z <- D
@@ -394,6 +394,8 @@ with XtX.design_fuse() as out:
     S = h.T @ W
     out.output(gram=S.T @ S)
 ```
+
+If you also need the number of groups, return `list(gram = crossprod(S), groups = h$G)` in R or request `out.output(gram=S.T @ S, groups=h.G)` in Python. The database can count the grouped rows in the same statement. Returning the grouped sums themselves reads the keys and sums together, then orders them locally.
 
 One statement can still read the same table several times. The database decides whether to store or recompute the rows of a common table expression. A local solve between two database operations requires separate statements.
 

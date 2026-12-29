@@ -160,12 +160,19 @@ xtx_column_products <- function(x, y = NULL) {
     fr <- xtx_frame_ready(unclass(z)$frame, sql)
     items <- c(
         sprintf("SUM(%s * %s) AS p%d", sql[ij$i], sql[ij$j + off], seq_len(nrow(ij))),
-        sprintf("SUM(CASE WHEN %s IS NULL THEN 1 ELSE 0 END) AS n%d", sql, seq_along(sql))[!nn]
+        sprintf("COUNT(*) - COUNT(%s) AS n%d", sql, seq_along(sql))[!nn]
     )
+    counts <- Filter(function(nd) !is.null(nd$count_cache), xtx_frame_nodes(fr))
+    for (nd in counts) {
+        items <- c(items, sprintf("COALESCE(MAX(s.%s_ng), 0) AS %s_ng", nd$id, nd$id))
+    }
     res <- xtx_query(
         fr,
         sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
     )
+    for (nd in counts) {
+        nd$count_cache$G <- as.integer(res[[paste0(nd$id, "_ng")]])
+    }
     v <- vapply(seq_len(nrow(ij)), function(p) as.double(res[[paste0("p", p)]]), 0)
     ## (NULL, the sum of no value, is 0)
     v[is.na(v) & !is.nan(v)] <- 0
