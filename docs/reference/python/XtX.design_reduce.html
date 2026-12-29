@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def designreduce( x: Any, FUN: Callable | None = None,">
+    <meta property="og:description" content="def designreduce( x: Any, FUN: Callable | None = None,">
+    <meta name="twitter:description" content="def designreduce( x: Any, FUN: Callable | None = None,">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3167,9 +3204,11 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">compress</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">False</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">merge</span><span class="calepin-syntax-scope-26">:</span> Callable <span class="calepin-syntax-scope-24">|</span> <span class="calepin-syntax-scope-11">None</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-24">**</span><span class="calepin-syntax-scope-28">kwargs</span><span class="calepin-syntax-scope-26">:</span> Any
-)</code></pre></div><h3 id="description">Description</h3><p>The rows of a remote design, or of a design described by batches (see <code>design_matrix</code>), are read a batch at a time, so that they never need to be in memory together. On a design in memory, the function is called once: the same code then serves both.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design (in memory, remote or described by batches) or a numeric matrix.</td></tr><tr><td><code>FUN</code></td><td>A function of a design in memory and of the values of <code>args</code> and <code>kwargs</code> on the same rows. It returns an array, a number, or a dictionary of these, with the same shapes for every batch.</td></tr><tr><td><code>*args, **kwargs</code></td><td>The other inputs of <code>FUN</code>. In memory, arrays with one value (or one row) per row of <code>x</code>. For batches, names of columns of the data. For a remote design, names of columns, SQL expressions or columns of the design; a list gives a matrix. None is passed on.</td></tr><tr><td><code>compress</code></td><td><p>True to also group the rows that have the same values of all the variables of the design, and to sum the inputs, given by keyword, within the groups. Or a dictionary of options for that:</p><p>* <code>by</code>: the names of inputs that define the groups with the design (an offset for instance), instead of being summed; * <code>statistics</code>: a function of the inputs that returns a dictionary of vectors to sum in their place; * <code>moments</code>: the names, among these, of a variable and of its weights, for its weighted mean and sum of squared deviations in each group; * <code>max_bytes</code>: the memory for the groups (by default 256 MiB). Their number is limited by the option <code>remote_compress_max</code> of <code>options</code>.</p></td></tr><tr><td><code>merge</code></td><td>A function <code>merge(total, result)</code> that replaces the sum. <code>FUN</code> can then return any object. Without an order of the rows, as in a remote design, it must not depend on the order of the batches.</td></tr></table><h3 id="value">Value</h3><p><code>The sum of the results, as arrays of floats (numbers are floats), or what `merge` returns.</code></p><p>With <code>compress</code>, a dictionary: <code>compressed</code> (whether the rows were grouped), <code>reason</code> (why not), <code>rows</code> (their number) and <code>result</code> (the sum, None without <code>FUN</code>). If <code>compressed</code>, also <code>x</code> (the design of the groups), <code>counts</code> (their numbers of rows), <code>sums</code> and <code>keys</code> (by name), and with <code>moments</code> a dictionary of <code>mean</code> and <code>ss</code>.</p><h3 id="notes">Notes</h3><p>Batches keep the rows with missing values, so that <code>FUN</code> can treat them with the other inputs. A remote design leaves out the rows with a missing variable, as always, and sends its rows in an unspecified order with one query: <code>FUN</code> must not use the same connection.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+)</code></pre></div><h3 id="description">Description</h3><p>The rows of a remote design, or of a design described by batches (see <code>from_batches</code>), are read a batch at a time, so that they never need to be in memory together. On a design in memory, the function is called once: the same code then serves both.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design (in memory, remote or described by batches) or a numeric matrix.</td></tr><tr><td><code>FUN</code></td><td>A function of a design in memory and of the values of <code>args</code> and <code>kwargs</code> on the same rows. It returns an array, a number, or a dictionary of these, with the same shapes for every batch.</td></tr><tr><td><code>*args, **kwargs</code></td><td>The other inputs of <code>FUN</code>. In memory, arrays with one value (or one row) per row of <code>x</code>. For batches, names of columns of the data. For a remote design, names of columns, SQL expressions or columns of the design; a list gives a matrix. None is passed on.</td></tr><tr><td><code>compress</code></td><td><p>True to also group the rows that have the same values of all the variables of the design, and to sum the inputs, given by keyword, within the groups. Or a dictionary of options for that:</p><p>* <code>by</code>: the names of inputs that define the groups with the design (an offset for instance), instead of being summed; * <code>statistics</code>: a function of the inputs that returns a dictionary of vectors to sum in their place; * <code>moments</code>: the names, among these, of a variable and of its weights, for its weighted mean and sum of squared deviations in each group; * <code>max_bytes</code>: the memory for the groups (by default 256 MiB). Their number is limited by the option <code>remote_compress_max</code> of <code>options</code>.</p></td></tr><tr><td><code>merge</code></td><td>A function <code>merge(total, result)</code> that replaces the sum. <code>FUN</code> can then return any object. Without an order of the rows, as in a remote design, it must not depend on the order of the batches.</td></tr></table><h3 id="value">Value</h3><p><code>The sum of the results, as arrays of floats (numbers are floats), or what `merge` returns.</code></p><p>With <code>compress</code>, a dictionary: <code>compressed</code> (whether the rows were grouped), <code>reason</code> (why not), <code>rows</code> (their number) and <code>result</code> (the sum, None without <code>FUN</code>). If <code>compressed</code>, also <code>x</code> (the design of the groups), <code>counts</code> (their numbers of rows), <code>sums</code> and <code>keys</code> (by name), and with <code>moments</code> a dictionary of <code>mean</code> and <code>ss</code>.</p><h3 id="notes">Notes</h3><p>Batches keep the rows with missing values, so that <code>FUN</code> can treat them with the other inputs. A remote design leaves out the rows with a missing variable, as always, and sends its rows in an unspecified order with one query: <code>FUN</code> must not use the same connection.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> np.<span class="calepin-syntax-scope-22">arange</span>(<span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">6</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]})
-s <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">lambda</span> <span class="calepin-syntax-scope-28">i</span>: d[<span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> i<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> i <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">2</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n_chunks</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">prototype</span><span class="calepin-syntax-scope-27">=</span>d)
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">2</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
+s <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">from_batches</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">lambda</span> <span class="calepin-syntax-scope-28">i</span>: d[<span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> i<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">2</span> <span class="calepin-syntax-scope-24">*</span> i <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">2</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">n_chunks</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">3</span>)
 z <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_reduce</span>(s<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-6">lambda</span> <span class="calepin-syntax-scope-28">X</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span>: {<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtx</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> X.<span class="calepin-syntax-scope-22">crossprod</span>()<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xty</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> X.T <span class="calepin-syntax-scope-24">@</span> y}<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
 np.linalg.<span class="calepin-syntax-scope-22">solve</span>(z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtx</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xty</span><span class="calepin-syntax-scope-4">"</span>]).<span class="calepin-syntax-scope-22">round</span>(<span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1.4286, 0.8286])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">z <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_reduce</span>(np.<span class="calepin-syntax-scope-22">array</span>([[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> [<span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]])<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">compress</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-11">True</span>)
 np.<span class="calepin-syntax-scope-22">asarray</span>(z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]).<span class="calepin-syntax-scope-22">ravel</span>(), z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">counts</span><span class="calepin-syntax-scope-4">"</span>], z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sums</span><span class="calepin-syntax-scope-4">"</span>][<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(array([1., 2.]), array([2., 1.]), array([4., 2.]))</code></pre></div>
@@ -3468,6 +3507,20 @@ np.<span class="calepin-syntax-scope-22">asarray</span>(z[<span class="calepin-s
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3478,6 +3531,27 @@ np.<span class="calepin-syntax-scope-22">asarray</span>(z[<span class="calepin-s
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             

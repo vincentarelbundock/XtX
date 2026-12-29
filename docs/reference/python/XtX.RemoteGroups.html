@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3160,7 +3197,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.RemoteGroups">The groups of the rows of a remote design, made by <code>design_groups</code> with a column name.</h2><h3 id="description">Description</h3><p>The counterpart of <code>Groups</code> for a <code>RemoteDesign</code>: the groups are the values of one column of the design’s table, among the rows of the design, sorted (numbers in increasing order, strings by code point, as <code>design_groups</code> and <code>design_statistic(D, by="column")</code> order them). The levels are read once, when the grouping is made; every operation then groups in the database and returns its results in the order of <code>levels</code>:</p><p>* <code>design_statistic(D, "sum" | "mean", by=g, weights=...)</code>: sums or means of the columns of the design within each group, a data frame indexed by the levels (the statements of <code>by="column"</code>); * <code>g.T @ D</code>: the sums of the columns of <code>D</code> within each group, a <code>G x p</code> array; * <code>g.T @ y</code>: the sums of <code>y</code> within each group, with <code>y</code> a column or SQL expression of the table, a column of the design (a <code>RemoteColumn</code>), or a list of them (<code>G</code> or <code>G x K</code>); a missing <code>y</code> makes the sum of its group NaN; * <code>g1.T @ g2</code>: the number of rows in each pair of groups, a SciPy sparse <code>G1 x G2</code> matrix (CSR).</p><p>A grouping belongs to its design: using it with another design (even one made again from the same table) raises an error. A key value that is not among the levels (the table changed since the grouping was made) is an error; a level that no longer has rows gets a sum of 0 (a mean of NaN).</p><h3 id="attributes">Attributes</h3><p><code>design</code></p><p><code>key</code></p><p><code>G</code></p><p><code>levels</code></p><p><code>counts</code></p><p><code>n</code></p>
+            <h2 id="XtX.RemoteGroups">The groups of the rows of a remote design, made by <code>design_groups</code> with a column name.</h2><h3 id="description">Description</h3><p>The counterpart of <code>Groups</code> for a <code>RemoteDesign</code>: the groups are the values of one column of the design’s table, among the rows of the design, sorted (numbers in increasing order, strings by code point, as <code>design_groups</code> and <code>design_statistic(D, by="column")</code> order them). The levels are read once, when the grouping is made; every operation then groups in the database and returns its results in the order of <code>levels</code>:</p><p>* <code>design_statistic(D, "sum" | "mean", by=g, weights=...)</code>: sums or means of the columns of the design within each group, an array in the order of the levels (the statements of <code>by="column"</code>); * <code>g.T @ D</code>: the sums of the columns of <code>D</code> within each group, a <code>G x p</code> array; * <code>g.T @ y</code>: the sums of <code>y</code> within each group, with <code>y</code> a column or SQL expression of the table, a column of the design (a <code>RemoteColumn</code>), or a list of them (<code>G</code> or <code>G x K</code>); a missing <code>y</code> makes the sum of its group NaN; * <code>g1.T @ g2</code>: the number of rows in each pair of groups, a SciPy sparse <code>G1 x G2</code> matrix (CSR).</p><p>A grouping belongs to its design: using it with another design (even one made again from the same table) raises an error. A key value that is not among the levels (the table changed since the grouping was made) is an error; a level that no longer has rows gets a sum of 0 (a mean of NaN).</p><h3 id="attributes">Attributes</h3><p><code>design</code></p><p><code>key</code></p><p><code>G</code></p><p><code>levels</code></p><p><code>counts</code></p><p><code>n</code></p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3401,6 +3438,34 @@ html:not([data-theme]) {
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3411,6 +3476,13 @@ html:not([data-theme]) {
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

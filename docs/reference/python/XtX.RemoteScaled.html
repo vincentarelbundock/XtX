@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def T(self)">
+    <meta property="og:description" content="def T(self)">
+    <meta name="twitter:description" content="def T(self)">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3162,19 +3199,21 @@ html:not([data-theme]) {
         <main class="calepin-website-main calepin-content" data-pagefind-body>
             <h2 id="XtX.RemoteScaled">A remote design with scaled rows: <code>s * D</code>, <code>D * s</code>, <code>D / s</code> or <code>-D</code> for a <code>RemoteDesign</code> <code>D</code>, with <code>s</code> a number or a one-column <code>RemoteColumn</code> of <code>D</code> (one factor per row: <code>1 / sd</code>, <code>(D.column("y") > 0)</code>, a function of <code>D @ b</code>).</h2><h3 id="description">Description</h3><p>Nothing is read when the design is scaled. Its products are those of the matrix with row i multiplied by <code>s[i]</code>, from one scan each, as for <code>D</code>:</p><p>* <code>crossprod(weights=w)</code>: X’ diag(s^2 w) X (the Gram matrix uses the squared scale); * <code>T @ y</code>: X’ diag(s) y (the transposed product uses the scale once); * <code>sum(weights=w)</code>: X’ (s w); <code>mean(weights=w)</code>: that over n (or the sum of <code>w</code>); <code>sum(axis=1)</code>, <code>mean(axis=1)</code>: lazy columns, <code>s</code> times those of <code>D</code>; * <code>@ b</code>: the column <code>s * (D @ b)</code>; <code>diag_xvxt</code> of <code>design_products</code>: diag(S X V X’ S), from the products <code>s * (X u)</code>, scaled before they are squared; * <code>design_statistic(stat)</code> without <code>by</code>.</p><p><code>weights</code> are independent of the scale (a column or SQL expression of the table, or a column of <code>D</code>); <code>y</code>, <code>weights</code> and the scale are columns of <code>D</code>, and <code>column()</code> makes columns of <code>D</code>. A missing scale (NULL or NaN) makes the products missing, as a missing weight does. Arrays and lists are refused: an array has no row alignment with the remote rows. <code>design_statistic(by=...)</code> and <code>filter()</code> are not available on a scaled design (filter <code>D</code> first, then scale). The Gram matrix forms <code>s**2</code> in the database: a scale beyond about 1e154 in magnitude overflows there, where the in-memory scaled design scales the rows first.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
 <span class="calepin-syntax-scope-10">import</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">5</span>]})
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
 <span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> d</span><span class="calepin-syntax-scope-4">"</span>)
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer<span class="calepin-syntax-scope-26">,</span>
+                <span class="calepin-syntax-scope-28">materializer_params</span><span class="calepin-syntax-scope-27">=</span>{<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">table</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>})
 S <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">*</span> D
-E <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
-<span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(S.<span class="calepin-syntax-scope-22">crossprod</span>()<span class="calepin-syntax-scope-26">,</span> (d.w.<span class="calepin-syntax-scope-22">to_numpy</span>() <span class="calepin-syntax-scope-24">*</span> E).<span class="calepin-syntax-scope-22">crossprod</span>()))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(S.T <span class="calepin-syntax-scope-24">@</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> (d.w.<span class="calepin-syntax-scope-22">to_numpy</span>() <span class="calepin-syntax-scope-24">*</span> E).T <span class="calepin-syntax-scope-24">@</span> d.y.<span class="calepin-syntax-scope-22">to_numpy</span>()))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><h2 id="XtX.RemoteScaled.column">A column of the remote data, or an expression of its columns (see <code>RemoteDesign.column</code>): a column of the unscaled design, whose rows are the same.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">column</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">column</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">str</span>)</code></pre></div><h2 id="XtX.RemoteScaled.crossprod">X’ diag(s^2 weights) X: p x p (<code>other</code> and <code>by</code>: as <code>RemoteDesign.crossprod</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">crossprod</span>(
+E <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
+<span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(S.<span class="calepin-syntax-scope-22">crossprod</span>()<span class="calepin-syntax-scope-26">,</span> (d.w.<span class="calepin-syntax-scope-22">to_numpy</span>() <span class="calepin-syntax-scope-24">*</span> E).<span class="calepin-syntax-scope-22">crossprod</span>()))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-17">bool</span>(np.<span class="calepin-syntax-scope-22">allclose</span>(S.T <span class="calepin-syntax-scope-24">@</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> (d.w.<span class="calepin-syntax-scope-22">to_numpy</span>() <span class="calepin-syntax-scope-24">*</span> E).T <span class="calepin-syntax-scope-24">@</span> d.y.<span class="calepin-syntax-scope-22">to_numpy</span>()))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><h2 id="XtX.RemoteScaled.T">The transposed design: <code>S.T @ y</code> is X’ diag(s) y.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">T</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.RemoteScaled.__matmul__"><code>S @ b</code>: the lazy column <code>s * (D @ b)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">B</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteScaled.column">A column of the remote data, or an expression of its columns (see <code>RemoteDesign.column</code>): a column of the unscaled design, whose rows are the same.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">column</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">column</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">str</span>)</code></pre></div><h2 id="XtX.RemoteScaled.crossprod">X’ diag(s^2 weights) X: p x p (<code>other</code> and <code>by</code>: as <code>RemoteDesign.crossprod</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">crossprod</span>(
   <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">other</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h2 id="XtX.RemoteScaled.__matmul__"><code>S @ b</code>: the lazy column <code>s * (D @ b)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">B</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.RemoteScaled.mean">Column means: X’ (s weights) over n, or over the sum of the weights (as for a scaled design in memory); row means (axis=1): a lazy column.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">mean</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">int</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h2 id="XtX.RemoteScaled.sum">Column sums X’ (s weights) (axis=0), or row sums (axis=1, unweighted): the lazy column <code>s * D.sum(axis=1)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">sum</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">int</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h2 id="XtX.RemoteScaled.T">The transposed design: <code>S.T @ y</code> is X’ diag(s) y.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">T</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
+)</code></pre></div><h2 id="XtX.RemoteScaled.mean">Column means: X’ (s weights) over n, or over the sum of the weights (as for a scaled design in memory); row means (axis=1): a lazy column.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">mean</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">int</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h2 id="XtX.RemoteScaled.sum">Column sums X’ (s weights) (axis=0), or row sums (axis=1, unweighted): the lazy column <code>s * D.sum(axis=1)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">sum</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">axis</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">int</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3188,17 +3227,17 @@ E <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax
                     
                     <li class="level-3"><a href="#examples">Examples</a></li>
                     
+                    <li class="level-2"><a href="#XtX.RemoteScaled.T">The transposed design: S.T @ y is X’ diag(s) y.</a></li>
+                    
+                    <li class="level-2"><a href="#XtX.RemoteScaled.__matmul__">S @ b: the lazy column s * (D @ b).</a></li>
+                    
                     <li class="level-2"><a href="#XtX.RemoteScaled.column">A column of the remote data, or an expression of its columns (see RemoteDesign.column): a column of the unscaled design, whose rows are the same.</a></li>
                     
                     <li class="level-2"><a href="#XtX.RemoteScaled.crossprod">X’ diag(s^2 weights) X: p x p (other and by: as RemoteDesign.crossprod).</a></li>
                     
-                    <li class="level-2"><a href="#XtX.RemoteScaled.__matmul__">S @ b: the lazy column s * (D @ b).</a></li>
-                    
                     <li class="level-2"><a href="#XtX.RemoteScaled.mean">Column means: X’ (s weights) over n, or over the sum of the weights (as for a scaled design in memory); row means (axis=1): a lazy column.</a></li>
                     
                     <li class="level-2"><a href="#XtX.RemoteScaled.sum">Column sums X’ (s weights) (axis=0), or row sums (axis=1, unweighted): the lazy column s * D.sum(axis=1).</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.RemoteScaled.T">The transposed design: S.T @ y is X’ diag(s) y.</a></li>
                     
                 </ul>
             </nav>
@@ -3434,6 +3473,34 @@ E <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3444,6 +3511,13 @@ E <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

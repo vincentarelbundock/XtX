@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="designmatrices( formula, data, weights, offset, subset, na.action, contrasts.arg = NULL, table = NULL, engine = NULL, chunksize = NULL">
+    <meta property="og:description" content="designmatrices( formula, data, weights, offset, subset, na.action, contrasts.arg = NULL, table = NULL, engine = NULL, chunksize = NULL">
+    <meta name="twitter:description" content="designmatrices( formula, data, weights, offset, subset, na.action, contrasts.arg = NULL, table = NULL, engine = NULL, chunksize = NULL">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3178,13 +3215,13 @@ m <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 attr(,"class")
 [1] "omit"</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">design_products</span>(m<span class="calepin-syntax-scope-6">$</span>x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span> <span class="calepin-syntax-scope-27">=</span> m<span class="calepin-syntax-scope-6">$</span>y<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span> <span class="calepin-syntax-scope-27">=</span> m<span class="calepin-syntax-scope-6">$</span>weights<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwx</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwy</span><span class="calepin-syntax-scope-4">"</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>$xtwx
             (Intercept)         x
-(Intercept)   5.0531793 0.9854673
-x             0.9854673 6.2937445
+(Intercept)    4.750056 -1.597479
+x             -1.597479  5.371113
 
 $xtwy
-                 [,1]
-(Intercept) -3.367570
-x           -1.896964</code></pre></div>
+                  [,1]
+(Intercept) -0.4822299
+x           -1.2993394</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3319,6 +3356,13 @@ x           -1.896964</code></pre></div>
     
         
         
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3329,6 +3373,34 @@ x           -1.896964</code></pre></div>
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             

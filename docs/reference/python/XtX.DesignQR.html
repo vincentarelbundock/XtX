@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def Q(self)">
+    <meta property="og:description" content="def Q(self)">
+    <meta name="twitter:description" content="def Q(self)">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR" class="active" aria-current="page">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3160,7 +3197,7 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.DesignQR">The QR factorization of a design, made by <code>qr</code>.</h2><h3 id="description">Description</h3><p><code>rank</code> and <code>pivot</code> (0-based; the first <code>rank</code> entries are the columns kept, in increasing order) are those of <code>lm()</code>. The methods take responses <code>y</code> of one or several columns; the design is never formed for the products.</p><h2 id="XtX.DesignQR.coef">Least squares coefficients of <code>y</code>; NaN for the columns not kept (R: <code>qr.coef()</code>, NA).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">coef</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.fitted">The fitted values (the projection of <code>y</code> on the kept columns).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">fitted</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.Q">The n x rank matrix Q (R’s <code>qr.Q()</code>; not the complete Q).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">Q</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.DesignQR.qty">The first <code>rank</code> entries of Q’y.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">qty</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.qy">Q y for <code>y</code> with <code>rank</code> rows (n values: Q is n x rank).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">qy</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.resid">The residuals <code>y - fitted(y)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">resid</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.R">The p x p upper triangular factor, columns in pivoted order (R’s <code>qr.R()</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">R</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.DesignQR.solve">The solution of X z = b (a square or full-rank design; R’s <code>solve()</code>); with no <code>b</code>, the inverse of a square design. Coefficients outside the basis are zero.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">solve</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div>
+            <h2 id="XtX.DesignQR">The QR factorization of a design, made by <code>qr</code>.</h2><h3 id="description">Description</h3><p><code>rank</code> and <code>pivot</code> (0-based; the first <code>rank</code> entries are the columns kept, in increasing order) are those of <code>lm()</code>. The methods take responses <code>y</code> of one or several columns; the design is never formed for the products.</p><h2 id="XtX.DesignQR.Q">The n x rank matrix Q (R’s <code>qr.Q()</code>; not the complete Q).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">Q</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.DesignQR.R">The p x p upper triangular factor, columns in pivoted order (R’s <code>qr.R()</code>).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">R</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div><h2 id="XtX.DesignQR.coef">Least squares coefficients of <code>y</code>; NaN for the columns not kept (R: <code>qr.coef()</code>, NA).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">coef</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.fitted">The fitted values (the projection of <code>y</code> on the kept columns).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">fitted</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.qty">The first <code>rank</code> entries of Q’y.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">qty</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.qy">Q y for <code>y</code> with <code>rank</code> rows (n values: Q is n x rank).</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">qy</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.resid">The residuals <code>y - fitted(y)</code>.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">resid</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignQR.solve">The solution of X z = b (a square or full-rank design; R’s <code>solve()</code>); with no <code>b</code>, the inverse of a square design. Coefficients outside the basis are zero.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">solve</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">b</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3172,19 +3209,19 @@ html:not([data-theme]) {
                     
                     <li class="level-3"><a href="#description">Description</a></li>
                     
+                    <li class="level-2"><a href="#XtX.DesignQR.Q">The n x rank matrix Q (R’s qr.Q(); not the complete Q).</a></li>
+                    
+                    <li class="level-2"><a href="#XtX.DesignQR.R">The p x p upper triangular factor, columns in pivoted order (R’s qr.R()).</a></li>
+                    
                     <li class="level-2"><a href="#XtX.DesignQR.coef">Least squares coefficients of y; NaN for the columns not kept (R: qr.coef(), NA).</a></li>
                     
                     <li class="level-2"><a href="#XtX.DesignQR.fitted">The fitted values (the projection of y on the kept columns).</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.DesignQR.Q">The n x rank matrix Q (R’s qr.Q(); not the complete Q).</a></li>
                     
                     <li class="level-2"><a href="#XtX.DesignQR.qty">The first rank entries of Q’y.</a></li>
                     
                     <li class="level-2"><a href="#XtX.DesignQR.qy">Q y for y with rank rows (n values: Q is n x rank).</a></li>
                     
                     <li class="level-2"><a href="#XtX.DesignQR.resid">The residuals y - fitted(y).</a></li>
-                    
-                    <li class="level-2"><a href="#XtX.DesignQR.R">The p x p upper triangular factor, columns in pivoted order (R’s qr.R()).</a></li>
                     
                     <li class="level-2"><a href="#XtX.DesignQR.solve">The solution of X z = b (a square or full-rank design; R’s solve()); with no b, the inverse of a square design. Coefficients outside the basis are zero.</a></li>
                     
@@ -3387,6 +3424,20 @@ html:not([data-theme]) {
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3397,6 +3448,27 @@ html:not([data-theme]) {
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             
@@ -3530,10 +3602,10 @@ html:not([data-theme]) {
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.Groups.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.FormulaicMaterializer.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">Groups</span>
+            <span class="calepin-website-page-nav-title">FormulaicMaterializer</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>
