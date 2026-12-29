@@ -41,7 +41,9 @@ from __future__ import annotations
 
 import functools
 import itertools
+import re
 import warnings
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import formulaic
@@ -52,7 +54,7 @@ from ._optional import check_formulaic
 
 check_formulaic(formulaic.__version__)  # (before the imports of its parts, which another version may not have)
 
-from formulaic import ModelMatrices, ModelMatrix, ModelSpec
+from formulaic import ModelMatrices, ModelMatrix, ModelSpec, ModelSpecs
 from formulaic.errors import DataMismatchWarning, FormulaMaterializationError
 from formulaic.materializers import FormulaMaterializer, NAAction
 from formulaic.materializers.pandas import PandasMaterializer
@@ -65,7 +67,7 @@ from interface_meta import override
 from ._design import Design
 from ._pandas import to_pandas
 from ._remote import is_connection, remote_design
-from ._remote_source import is_parquet_source, parquet_design
+from ._remote_source import column_names, is_parquet_source, is_relation, parquet_design, relation_design
 from ._structure import Builder, Structure
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
@@ -306,12 +308,18 @@ class FormulaicMaterializer(FormulaMaterializer):
 
     The kind of design depends on the data.
 
-    With a pandas or polars data frame, or anything else that formulaic accepts, formulaic evaluates the formula, and
-    the result is a :class:`Design`.
+    With a data frame of pandas, polars or pyarrow, or anything else that formulaic accepts, formulaic evaluates the
+    formula, and the result is a :class:`Design`.
 
-    With a DuckDB connection, and the name of a table or view in ``materializer_params={"table": name}``, or with paths
-    of Parquet files (a string, globs allowed, or a list of them), the rows stay in the database, which evaluates the
-    formula, and the result is a :class:`RemoteDesign`. ``materializer_params={"compress": ...}`` sets for this design
+    With a ``LazyFrame`` of polars or a data frame of dask, the columns of the formula are loaded in memory, and the
+    result is a :class:`Design`. ``materializer_params={"columns": ["w"]}`` loads others, for :meth:`Design.column`.
+    The other lazy frames that narwhals knows (PySpark, Ibis, SQLFrame, ...) can be larger than memory: they are
+    loaded in the same way with ``materializer_params={"collect": True}``, and are an error without it.
+
+    With a DuckDB relation, such as ``con.table("d")`` or ``con.sql("SELECT ...")``, with a DuckDB connection and the
+    name of a table or view in ``materializer_params={"table": name}``, or with paths of Parquet files (a string, globs
+    allowed, or a list of them), the rows stay in the database, which evaluates the formula, and the result is a
+    :class:`RemoteDesign`. ``materializer_params={"compress": ...}`` sets for this design
     the option ``remote_compress`` of :func:`options`.
 
     The result is formulaic's ``ModelMatrix`` around the design, or one for each part of the formula (``m.lhs``,
@@ -334,8 +342,7 @@ class FormulaicMaterializer(FormulaMaterializer):
     ['Intercept', 'x', 'f[T.b]']
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> r = model_matrix("y ~ x + f", con, materializer=XtX.FormulaicMaterializer,
-    ...                  materializer_params={"table": "d"})
+    >>> r = model_matrix("y ~ x + f", con.table("d"), materializer=XtX.FormulaicMaterializer)
     >>> np.allclose(r.rhs.T @ r.lhs, m.rhs.T @ m.lhs)
     True
     """
@@ -347,8 +354,11 @@ class FormulaicMaterializer(FormulaMaterializer):
 
     def __new__(cls, data: Any, *args: Any, **kwargs: Any) -> FormulaicMaterializer:
         if cls is FormulaicMaterializer:
-            if is_connection(data) or is_parquet_source(data):
+            data = _native(data)
+            if is_connection(data) or is_parquet_source(data) or is_relation(data):
                 cls = _RemoteMaterializer
+            elif _is_lazy(data):
+                cls = _LazyMaterializer
             else:
                 cls = _materializer_class(FormulaMaterializer.for_data(data))
         return object.__new__(cls)
@@ -356,8 +366,8 @@ class FormulaicMaterializer(FormulaMaterializer):
     @override
     def _init(self) -> None:
         if self.params:
-            raise ValueError("`materializer_params` are for data in DuckDB or Parquet files.")
-        self.source = self.data  # (formulaic converts some data)
+            raise ValueError("`materializer_params` are for lazy frames, and for data in DuckDB or Parquet files.")
+        self.data = self.source = _native(self.data)  # (formulaic converts some data)
         super()._init()
 
     def backend(self) -> Any:
@@ -416,17 +426,97 @@ def _materializer_class(native: type[FormulaMaterializer]) -> type[FormulaicMate
     return type(f"XtX{native.__name__}", (FormulaicMaterializer, native), {"NATIVE": native})
 
 
+def _native(data: Any) -> Any:
+    """The frame inside a frame of narwhals, or the data."""
+    if type(data).__module__.partition(".")[0] != "narwhals":
+        return data
+    import narwhals as nw
+
+    return nw.to_native(data, pass_through=True)
+
+
+def _is_lazy(data: Any) -> bool:
+    """Is `data` a frame whose rows narwhals has to load? (DuckDB relations have a materializer of their own.)"""
+    import narwhals as nw
+
+    return isinstance(nw.from_native(data, pass_through=True), nw.LazyFrame)
+
+
+def used_columns(spec: ModelSpec | ModelSpecs, names: list[str], others: Any = ()) -> list[str]:
+    """The columns `names` of the data that a spec can read, and `others`: every one whose name is in the text of a
+    factor (formulaic's `required_variables` misses some, such as x in poly(x, 2)). The first one if there is none,
+    for the number of rows."""
+    exprs: list[str] = []
+    ModelSpecs(spec)._map(lambda s: exprs.extend(f.expr for t in s.formula for f in t.factors))
+    text = "\n".join(exprs)
+    return [c for c in names if c in others or re.search(rf"(?<!\w){re.escape(c)}(?!\w)", text)] or names[:1]
+
+
+class _LazyMaterializer(FormulaicMaterializer, PandasMaterializer):
+    """The materializer of lazy frames: it loads the columns of the formula, and gives them to the materializer of
+    the data frame that they make."""
+
+    @override
+    def _init(self) -> None:
+        import narwhals as nw
+
+        unknown = set(self.params) - {"columns", "collect"}
+        if unknown:
+            raise ValueError(f"The `materializer_params` of a lazy frame are 'columns' and 'collect', not {unknown}.")
+        self.frame = nw.from_native(_native(self.data))
+        self.names = self.frame.collect_schema().names()
+        if not (self.frame.implementation.is_polars() or self.frame.implementation.is_dask()
+                or self.params.get("collect") is True):
+            raise ValueError(f"The rows of this {type(self.frame.to_native()).__name__} are not in memory. To load the "
+                             'columns of the formula, use `materializer_params={"collect": True}`.')
+        columns = self.params.get("columns", ())
+        self.columns = [columns] if isinstance(columns, str) else list(columns)
+        missing = [c for c in self.columns if c not in self.names]
+        if missing:
+            raise ValueError(f"The lazy frame has no column {', '.join(map(repr, missing))}.")
+
+    @override
+    @property
+    def data_context(self) -> Any:
+        return dict.fromkeys(self.names)  # (formulaic reads the names, for `.` in a formula)
+
+    @override
+    def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
+        specs = ModelSpec.from_spec(spec, context=self.layered_context, **spec_overrides)
+        columns = used_columns(specs, self.names, self.columns)
+        data = self.frame.select(columns).collect().to_native()
+        if isinstance(data, pd.DataFrame):  # (dask: formulaic takes text in pyarrow's dtype for numbers)
+            data = data.astype({c: object for c in columns if pd.api.types.is_string_dtype(data[c].dtype)})
+        return FormulaicMaterializer(data, self.context).get_model_matrix(specs, drop_rows=drop_rows)
+
+
+class _RemoteNames(Mapping):
+    """The names of the columns in a database, which formulaic reads for `.` in a formula, and only then."""
+
+    def __init__(self, data: Any, table: str | None):
+        self.data, self.table = data, table
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(column_names(self.data, self.table))
+
+    def __len__(self) -> int:
+        return len(column_names(self.data, self.table))
+
+    def __getitem__(self, name: str) -> Any:
+        raise KeyError(name)
+
+
 class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
     """The materializer of rows in DuckDB. SQL evaluates the formula, not formulaic: see _remote.py."""
 
     @override
     def _init(self) -> None:
-        pass
+        self.data = _native(self.data)
 
     @override
     @property
     def data_context(self) -> Any:
-        return {}
+        return _RemoteNames(self.data, self.params.get("table"))
 
     @override
     def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
@@ -446,7 +536,8 @@ class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
         if drop_rows:
             raise NotImplementedError("The rows of a remote design have no order: `drop_rows` needs a data frame.")
         lhs, rhs = parts.get("lhs"), parts["rhs"]
-        make = parquet_design if is_parquet_source(self.data) else remote_design
+        make = (parquet_design if is_parquet_source(self.data) else relation_design if is_relation(self.data)
+                else remote_design)
         D, y = make(rhs, self.data, response=None if lhs is None else lhs.formula, **self.params)
         x = DesignMatrix(D, spec=D.model_spec)
         if lhs is None:

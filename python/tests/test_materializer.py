@@ -190,7 +190,7 @@ def test_remote_errors(remote):
                 XtX.FormulaicMaterializer(src, **kw.get("materializer_params", {})).get_model_matrix(formula, **more)
             else:
                 xtx(formula, src, **more, **kw)
-    with pytest.raises(ValueError, match="`materializer_params` are for data in DuckDB"):
+    with pytest.raises(ValueError, match="`materializer_params` are for lazy frames"):
         xtx("x", d, materializer_params={"table": "d"})
 
 
@@ -274,3 +274,131 @@ def test_versions_of_formulaic_are_those_of_the_extras():
     low, high = (".".join(map(str, v)) for v in FORMULAIC)
     found = re.findall(r'"formulaic([^"]*)"', path.read_text())
     assert found and set(found) == {f">={low},<{high}"}
+
+
+# ---- frames that narwhals knows ----
+
+def _frame():
+    rng = np.random.default_rng(3)
+    n = 300
+    d = pd.DataFrame({"y": rng.normal(size=n), "x": rng.normal(size=n), "f": rng.choice(list("abc"), n),
+                      "w": rng.uniform(1, 2, n), "my col": rng.normal(size=n)})
+    d.loc[:3, "x"] = np.nan
+    d.loc[5, "f"] = None
+    return d
+
+
+def _sources(d):
+    nw = pytest.importorskip("narwhals")
+    pl = pytest.importorskip("polars")
+    import narwhals.stable.v1 as v1
+
+    p = pl.DataFrame({c: [None if pd.isna(v) else v for v in d[c]] for c in d})
+    out = {"narwhals": nw.from_native(d), "stable": v1.from_native(p), "lazy": p.lazy()}
+    out["narwhals lazy"] = nw.from_native(out["lazy"])
+    return out
+
+
+@pytest.mark.parametrize("source", ["narwhals", "stable", "lazy", "narwhals lazy", "dask"])
+@pytest.mark.parametrize("formula", ["y ~ x * f", "y ~ `my col` + poly(w, 2)", "y ~ C(f, contr.sum) + np.log(w)",
+                                     "y ~ .", "y ~ 1"])
+def test_frames_of_narwhals(source, formula):
+    d = _frame()
+    if source == "dask":
+        data = pytest.importorskip("dask.dataframe").from_pandas(d, npartitions=3)
+    else:
+        data = _sources(d)[source]
+    m, r = (model_matrix(formula, x, materializer=XtX.FormulaicMaterializer) for x in (data, d))
+    assert m.rhs.columns == r.rhs.columns and m.rhs.structured == r.rhs.structured
+    np.testing.assert_array_equal(np.asarray(m.rhs), np.asarray(r.rhs))
+    np.testing.assert_array_equal(np.asarray(m.lhs), np.asarray(r.lhs))
+    for spec, new in ((m.rhs.model_spec, d[10:20]), (r.rhs.model_spec, data)):
+        np.testing.assert_array_equal(np.asarray(spec.get_model_matrix(new)),
+                                      np.asarray(r.rhs.model_spec.get_model_matrix(d[10:20] if new is not data else d)))
+
+
+def test_columns_of_a_lazy_frame():
+    lf = _sources(_frame())["lazy"]
+    M = XtX.FormulaicMaterializer
+    D = model_matrix("~ x", lf, materializer=M)
+    with pytest.raises(ValueError, match="name 'w' is not defined"):
+        D.column("w")
+    for columns in ("w", ["w"]):
+        D = model_matrix("~ x", lf, materializer=M, materializer_params={"columns": columns})
+        np.testing.assert_array_equal(D.column("w"), _frame()["w"][4:])
+    with pytest.raises(ValueError, match="no column 'nope'"):
+        model_matrix("~ x", lf, materializer=M, materializer_params={"columns": ["nope"]})
+    with pytest.raises(ValueError, match="'columns' and 'collect'"):
+        model_matrix("~ x", lf, materializer=M, materializer_params={"table": "d"})
+
+
+def test_lazy_frames_of_databases_are_collected_on_request():
+    session = pytest.importorskip("sqlframe.duckdb").DuckDBSession()
+    d = _frame()[["y", "x", "f"]].dropna()
+    data = session.createDataFrame(d)
+    M = XtX.FormulaicMaterializer
+    with pytest.raises(ValueError, match='"collect": True'):
+        model_matrix("y ~ x + f", data, materializer=M)
+    m = model_matrix("y ~ x + f", data, materializer=M, materializer_params={"collect": True})
+    r = model_matrix("y ~ x + f", d, materializer=M)
+    np.testing.assert_allclose(m.rhs.T @ m.lhs, r.rhs.T @ r.lhs)
+
+
+def test_duckdb_relations():
+    duckdb = pytest.importorskip("duckdb")
+    import narwhals as nw
+
+    d = _frame()
+    con = duckdb.connect()
+    con.register("frame", d)
+    con.execute("CREATE TABLE d AS SELECT * FROM frame")
+    M = XtX.FormulaicMaterializer
+    f = "y ~ x * f + np.log(w)"
+    views = con.execute("SELECT view_name FROM duckdb_views()").fetchall()
+    for data, ref in ((con.table("d"), d), (con.sql("SELECT * FROM d WHERE w > 1.5"), d[d.w > 1.5]),
+                      (con.table("d").filter("x > 0"), d[d.x > 0]), (nw.from_native(con.table("d")), d)):
+        m, r = model_matrix(f, data, materializer=M), model_matrix(f, ref, materializer=M)
+        assert isinstance(m.rhs, XtX.RemoteDesign) and m.rhs.n == r.rhs.n and m.rhs.columns == r.rhs.columns
+        np.testing.assert_allclose(m.rhs.crossprod(weights="w"), r.rhs.crossprod(weights=r.rhs.column("w")))
+        np.testing.assert_allclose(m.rhs.T @ m.lhs, r.rhs.T @ r.lhs)
+        b = np.arange(m.rhs.p) / 10
+        np.testing.assert_allclose(((m.rhs @ b) * m.rhs.column("w")).sum(), np.sum((r.rhs @ b) * r.rhs.column("w")))
+        g, h = XtX.design_statistic(m.rhs, "mean", by="f"), XtX.design_statistic(r.rhs, "mean", by=ref.dropna()["f"])
+        np.testing.assert_allclose(g.values[np.argsort(g.index)], h.values[np.argsort(h.index)])
+        pos = m.rhs.filter(m.rhs.column("w") > 1.7)
+        assert pos.n == np.sum(r.rhs.column("w") > 1.7)
+    assert con.execute("SELECT view_name FROM duckdb_views()").fetchall() == views  # nothing left in the database
+    with pytest.raises(ValueError, match="only with a connection"):
+        model_matrix(f, con.table("d"), materializer=M, materializer_params={"table": "d"})
+
+
+def test_batches_of_a_duckdb_relation():
+    duckdb = pytest.importorskip("duckdb")
+    pytest.importorskip("pyarrow")
+    d = _frame()
+    con = duckdb.connect()
+    con.register("d", d)
+    m = model_matrix("y ~ x + f", con.table("d"), materializer=XtX.FormulaicMaterializer)
+    got = XtX.design_reduce(m.rhs, lambda X, y: X.T @ y, "y")
+    np.testing.assert_allclose(np.ravel(got), np.ravel(m.rhs.T @ m.lhs))
+
+
+def test_dot_in_a_formula_of_a_database(tmp_path):
+    duckdb = pytest.importorskip("duckdb")
+    d = _frame()
+    con = duckdb.connect()
+    con.register("frame", d)
+    con.execute('CREATE TABLE "a ""d""" AS SELECT * FROM frame')
+    con.execute(f"COPY frame TO '{tmp_path / 'd.parquet'}' (FORMAT PARQUET)")
+    M = XtX.FormulaicMaterializer
+    ref = model_matrix("y ~ .", d, materializer=M).rhs
+    for data, params in ((con, {"table": 'a "d"'}), (con.table("frame"), {}), (tmp_path / "d.parquet", {})):
+        D = model_matrix("y ~ .", data, materializer=M, materializer_params=params).rhs
+        assert D.columns == ref.columns
+        np.testing.assert_allclose(D.crossprod(), ref.crossprod())
+
+
+def test_column_reads_functions_on_polars_data():
+    pl = pytest.importorskip("polars")
+    D = model_matrix("~ x", pl.DataFrame({"x": [1.0, 2.0], "w": [3.0, 4.0]}), materializer=XtX.FormulaicMaterializer)
+    np.testing.assert_array_equal(D.column("log(w) + np.sqrt(x)"), np.log([3.0, 4.0]) + np.sqrt([1.0, 2.0]))

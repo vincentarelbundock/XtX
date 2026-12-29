@@ -135,10 +135,10 @@ def run(data, y):
 run(pq, "y")[2]
 ```
 
-Parquet paths are a string with globs, or a list of them. A DuckDB table or view takes a connection and its name in place of the file. For the rows of a query, make a view of it, a temporary one for instance (`con.execute("CREATE TEMP VIEW v AS SELECT ...")`), and pass `{"table": "v"}`:
+Parquet paths are a string with globs, or a list of them. For the rows of a DuckDB table, view or query, pass `con.table("d")` or `con.sql("SELECT ...")` in place of the file:
 
 ```python
-D = model_matrix("~ x + g", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
+D = model_matrix("~ x + g", con.table("d"), materializer=XtX.FormulaicMaterializer)
 np.allclose(np.linalg.solve(D.crossprod(), D.T @ "y"), run(d, d.y)[2])
 ```
   ]

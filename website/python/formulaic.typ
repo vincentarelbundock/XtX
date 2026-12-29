@@ -89,7 +89,7 @@ If the formula calls functions of your own, pass them again: `D.model_spec.get_m
 
 = DuckDB and Parquet
 
-The materializer looks at the data to decide where the rows stay. A data frame of pandas or polars gives a design in memory. A DuckDB connection, or the path of Parquet files, gives a remote design: the rows stay in the database, which computes the products.
+The materializer looks at the data to decide where the rows stay. A data frame gives a design in memory. A DuckDB table or query, or the path of Parquet files, gives a remote design: the rows stay in the database, which computes the products.
 
 ```python
 import os, tempfile
@@ -102,12 +102,12 @@ path = os.path.join(tempfile.mkdtemp(), "d.parquet")
 _ = con.execute(f"COPY d TO '{path}' (FORMAT PARQUET)")
 
 M = XtX.FormulaicMaterializer
-table = model_matrix("y ~ x * f", con, materializer=M, materializer_params={"table": "d"})
+table = model_matrix("y ~ x * f", con.table("d"), materializer=M)
 files = model_matrix("y ~ x * f", path, materializer=M)
 [np.allclose(np.linalg.solve(r.rhs.crossprod(), r.rhs.T @ r.lhs), beta) for r in (table, files)]
 ```
 
-With a connection, `materializer_params` names the table or view. A path can have wildcards, as in `"data/*.parquet"`, and a list of paths works too.
+A query works in the same way as a table: `con.sql("SELECT * FROM d WHERE x > 0")`. You can also pass the connection itself, with the name of the table in `materializer_params={"table": "d"}`. A path can have wildcards, as in `"data/*.parquet"`, and a list of paths works too.
 
 Remote designs differ from those in memory:
 
@@ -123,6 +123,32 @@ np.allclose(table.rhs.model_spec.get_model_matrix(new) @ beta[:, 0], D_new @ bet
 ```
 
 See #link("../out-of-core.html")[Out-of-core data] for what remote designs can do.
+
+= Other data frames
+
+#link("https://narwhals-dev.github.io/narwhals/")[Narwhals], which formulaic uses, gives access to many kinds of data frames. This is what the materializer does with each:
+
+#table(
+  columns: (1fr, 1fr),
+  align: (left, left),
+  [*Data*], [*Where the rows go*],
+  [pandas, polars, pyarrow, Modin], [In memory, as they are],
+  [A `LazyFrame` of polars, dask], [In memory, with only the columns of the formula],
+  [DuckDB tables and queries, Parquet files], [They stay in DuckDB],
+  [Other lazy frames: PySpark, Ibis, SQLFrame], [In memory, with only the columns of the formula, if you pass `materializer_params={"collect": True}`],
+)
+
+A frame wrapped by Narwhals is treated as the frame inside it. The last row of the table needs an argument because these data can be larger than memory.
+
+To use other columns with `D.column()`, name them when you build the design from a lazy frame:
+
+```python
+import polars as pl
+
+lazy = pl.DataFrame({k: d[k].to_numpy() for k in ("x", "w")}).lazy()
+D_lazy = model_matrix("~ x", lazy, materializer=M, materializer_params={"columns": ["w"]})
+D_lazy.crossprod(weights=D_lazy.column("w")).round(2)
+```
 
 = What is stored densely
 

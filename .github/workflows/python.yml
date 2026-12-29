@@ -67,7 +67,7 @@ jobs:
           echo "PY=$PWD/$py" >> "$GITHUB_ENV"
           # duckdb >= 2 (pyproject's floor) has no wheels for Python 3.10: the
           # remote tests skip there (importorskip)
-          $py -m pip install dist/*.whl "pandas>=2.2.2" "formulaic>=1.2.1,<2" pytest pytest-xdist polars pyarrow "duckdb>=2; python_version >= '3.11'"
+          $py -m pip install dist/*.whl "pandas>=2.2.2" "formulaic>=1.2.1,<2" pytest pytest-xdist polars pyarrow "dask[dataframe]" sqlframe "duckdb>=2; python_version >= '3.11'"
           $py -m pip list
       - name: pytest
         working-directory: python
