@@ -26,6 +26,7 @@ static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mys
 
 #define BIT(d) (1u << (d))
 #define MYSQLS (BIT(MYSQL) | BIT(MARIADB))
+#define TEXT_COLLATION (MYSQLS | BIT(SQLSERVER) | BIT(SQLITE))
 #define NO_NAN (BIT(SQLITE) | MYSQLS | BIT(SQLSERVER))
 #define NO_INF (MYSQLS | BIT(SQLSERVER))
 #define BACKTICK (MYSQLS | BIT(SPARK) | BIT(BIGQUERY))
@@ -167,8 +168,8 @@ static void quoted(trans *x, const char *s, int len)	/* a raw name */
     add(x, &q, 1);
 }
 
-/* A name token as the database quotes it.  In the FROM clause, the parts of "schema.table" are names. */
-static void put_name(trans *x, int i, int table)
+/* A token is one identifier. Hosts quote qualified names component by component. */
+static void put_name(trans *x, int i)
 {
     const char *s = x->sql + x->t[i].s;
     int len = x->t[i].e - x->t[i].s, k, n = 0;
@@ -180,9 +181,7 @@ static void put_name(trans *x, int i, int table)
 	raw[n++] = s[k];
 	if (s[k] == '"') k++;
     }
-    for (k = 0, s = raw; table && k < n; k++)
-	if (raw[k] == '.') { quoted(x, s, (int) (raw + k - s)); put(x, "."); s = raw + k + 1; }
-    quoted(x, s, (int) (raw + n - s));
+    quoted(x, raw, n);
     free(raw);
 }
 
@@ -517,9 +516,9 @@ static void put_items(trans *x, int lo, int hi, int slo, int shi)
 	    wrap(x, "", a, as, ") THEN 0 END ");
 	    emit(x, as, b);
 	} else emit(x, a, b);
-	if (b == a + 3 && x->t[a + 1].k == '.' && in(x, MYSQLS | BIT(SQLSERVER)) && column_kind(x, a + 2) == 't') {
+	if (b == a + 3 && is(x, a, "s") && x->t[a + 1].k == '.' && in(x, TEXT_COLLATION) && column_kind(x, a + 2) == 't') {
 	    put(x, " AS ");				/* (the name that the cast hides) */
-	    put_name(x, a + 2, 0);
+	    put_name(x, a + 2);
 	}
     }
 }
@@ -610,7 +609,7 @@ static int primary(const trans *x, int i)
 
 static void emit(trans *x, int lo, int hi)
 {
-    int i = lo, table = 0;				/* table: the next name is that of a table */
+    int i = lo;
     while (i < hi && !x->b.bad) {
 	token *t = &x->t[i];
 	int next = primary(x, i);
@@ -621,16 +620,16 @@ static void emit(trans *x, int lo, int hi)
 	    i = next + 2;
 	    continue;
 	}
-	if (in(x, MYSQLS | BIT(SQLSERVER)) && is(x, i, "s") && i + 2 < hi && x->t[i + 1].k == '.' &&
+	if (in(x, TEXT_COLLATION) && is(x, i, "s") && i + 2 < hi && x->t[i + 1].k == '.' &&
 	    column_kind(x, i + 2) == 't' && !x->raw) {	/* (a text column of the source) */
 	    x->raw = 1;
-	    put_text(x, i, i + 3);
+	    if (x->d == SQLITE) wrap(x, "(", i, i + 3, " COLLATE BINARY)");
+	    else put_text(x, i, i + 3);
 	    x->raw = 0;
 	    i += 3;
 	    continue;
 	}
 	if (t->k == 'i') {
-	    table = is(x, i, "from") || is(x, i, "join");
 	    if (i + 1 < hi && x->t[i + 1].k == '(' && put_function(x, i, i + 2, x->t[i + 1].m)) {
 		i = x->t[i + 1].m + 1;
 		continue;
@@ -646,16 +645,15 @@ static void emit(trans *x, int lo, int hi)
 		i++;
 		continue;
 	    }
-	    if (i > 0 && x->t[i - 1].k == '.') put_name(x, i, 0);
+	    if (i > 0 && x->t[i - 1].k == '.') put_name(x, i);
 	    else add(x, x->sql + t->s, (size_t) (t->e - t->s));
 	    i++;
 	    continue;
 	}
-	if (t->k == 'q') { put_name(x, i, table); table = 0; i++; continue; }
+	if (t->k == 'q') { put_name(x, i); i++; continue; }
 	if (t->k == 's') { put_string(x, i); i++; continue; }
 	if (t->k == '(' || t->k == '[') {
 	    int j = is(x, i + 1, "values") ? put_values(x, i) : i;
-	    table = 0;
 	    if (j != i) { i = j; continue; }
 	    add(x, x->sql + t->s, 1);
 	    emit(x, i + 1, t->m);

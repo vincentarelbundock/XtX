@@ -119,7 +119,7 @@ class _Cells:
         keys = []
         for v in variables:
             if v.kind == "factor":
-                keys.append("s." + _quote(d._kw, [v.col])[0])
+                keys.append(d._group_key(v.col)[0])
             elif layout:
                 # The adapter guarantees direct numeric references. Preserve
                 # integer keys for grouping, cast only after downloading cells.

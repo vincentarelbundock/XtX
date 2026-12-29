@@ -69,9 +69,8 @@ class RemoteScaled(_RemoteRows):
     ``y``, ``weights`` and the scale are columns of ``D``, and ``column()`` makes columns of ``D``.  A missing
     scale (NULL or NaN) makes the products missing, as a missing weight does.  Arrays and lists are refused: an
     array has no row alignment with the remote rows.  ``design_statistic(by=...)`` and
-    ``filter()`` are not available on a scaled design (filter ``D`` first, then scale).  The Gram matrix forms
-    ``s**2`` in the database: a scale beyond about 1e154 in magnitude overflows there, where the in-memory scaled
-    design scales the rows first.
+    ``filter()`` are not available on a scaled design (filter ``D`` first, then scale).  The Gram matrix can
+    apply the scale to each design column separately when squaring it would overflow or underflow.
 
     Examples
     --------
@@ -140,19 +139,13 @@ class RemoteScaled(_RemoteRows):
         # (as DOUBLE: a SQL condition or a BOOLEAN column is 0 or 1, and multiplies the scale)
         return RemoteColumn(self._base, ["CAST((%s) AS DOUBLE)" % self._base._expr(w, "weights")], (), vec=True)
 
-    def _times(self, w: Any, power: int) -> RemoteColumn:
-        """s^power w as a column of the design."""
-        s = self._s * self._s if power == 2 else self._s
-        w = self._weights(w)
-        return s if w is None else s * w
-
     @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
         """X' diag(s^2 weights) X: p x p (``other`` and ``by``: as :meth:`RemoteDesign.crossprod`)."""
         from ._remote import _remote_gram_args
 
         _remote_gram_args(self, other, by)
-        return self._base.crossprod(weights=self._times(weights, 2))
+        return self._base._moments([], self._weights(weights), True, scale=self._s)["xtx"]
 
     @property
     def T(self) -> "RemoteScaledTransposed":
@@ -164,7 +157,8 @@ class RemoteScaled(_RemoteRows):
         """Column sums X' (s weights) (axis=0), or row sums (axis=1, unweighted): the lazy column ``s * D.sum(axis=1)``."""
         if _reduction_axis(axis, weights) == 1:
             return self._label(self._s * self._base.sum(axis=1), ".rowsum")
-        return self._base._colsums(None, self._times(weights, 1), False)
+        w = self._weights(weights)
+        return self._base._colsums(None, self._s if w is None else self._s * w, False)
 
     @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> Any:
@@ -236,5 +230,5 @@ class RemoteScaledTransposed:
             ys = [y] if vec else list(y)
         if not ys:
             raise ValueError("`y` must name at least one column or SQL expression.")
-        out = S._base._moments(ys, S._s, False)["xty"]
+        out = S._base._moments(ys, S._s, False, response_gram=False)["xty"]
         return out[:, 0] if vec else out

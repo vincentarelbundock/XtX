@@ -1,5 +1,7 @@
 # XtX optimization experiments
 
+The [SQL generation review](sql-review/README.md) includes failure cases for both hosts, the shared planner changes and query benchmarks.
+
 See the [product and preparation audit](architecture/README.md) for the graph migration and measurements.
 
 See [stable logistic derivatives](tiles/stable.md) for the comparison with the previous built-in loss.

@@ -1,5 +1,13 @@
 # XtX 0.0.1.8
 
+* Remote `crossprod(D, Y)` skips the unused response crossproducts. Wide
+  queries respect database column limits and `design_fuse()` checks the
+  combined group size before merging scans.
+* Remote products preserve interaction order and handle extreme row scales
+  and weights more accurately. With `na.pass`, a missing value in one column
+  of a matrix transform leaves the other columns usable.
+* DuckDB and SQLite now distinguish text factor levels and named group keys
+  by value even when the source column has case-insensitive collation.
 * `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once. An expression can use the results of earlier ones by name, such as `b = solve(xtx, xty)`.
 * `design_statistic(x, "mean", by = g)` of remote columns is one query instead of two, 10 to 20% faster on 10 million rows.
 * `design_matrix(formula, con, table = )` accepts DBI connections to

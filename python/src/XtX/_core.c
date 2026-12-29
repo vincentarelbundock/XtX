@@ -2585,13 +2585,13 @@ static PyObject *py_sql_repeatable(PyObject *self, PyObject *args)
     return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
 }
 
-/* sql_fusible(sql): whether a statement can be put with others (fuse.c). */
+/* sql_fusible(sql, base_only=False): can we schedule this with other scans? */
 static PyObject *py_sql_fusible(PyObject *self, PyObject *args)
 {
     const char *sql;
-    int ok;
-    if (!PyArg_ParseTuple(args, "s", &sql)) return NULL;
-    ok = xtx_sql_fusible(sql);
+    int ok, base_only = 0;
+    if (!PyArg_ParseTuple(args, "s|p", &sql, &base_only)) return NULL;
+    ok = xtx_sql_fusible(sql, base_only);
     return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
 }
 
@@ -2606,9 +2606,10 @@ static PyObject *py_sql_fuse(PyObject *self, PyObject *args)
     Py_ssize_t n;
     const char *const *sql;
     int *nlev = NULL, **lev = NULL, i, j;
+    const char *dialect = NULL;
     xtx_sql_fusion *f = NULL;
     if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OO!", &sql_o, &PyList_Type, &lev_o)) goto done;
+    if (!PyArg_ParseTuple(args, "OO!|z", &sql_o, &PyList_Type, &lev_o, &dialect)) goto done;
     sql = strings_of(&P, keepl, sql_o, &n);
     if (!sql) goto done;
     if (PyList_GET_SIZE(lev_o) != n) { PyErr_SetString(PyExc_ValueError, "one list of levels per statement"); goto done; }
@@ -2626,7 +2627,7 @@ static PyObject *py_sql_fuse(PyObject *self, PyObject *args)
 	    if (PyErr_Occurred()) goto done;
 	}
     }
-    f = xtx_sql_fuse((int) n, sql, nlev, (const int *const *) lev);
+    f = xtx_sql_fuse((int) n, sql, nlev, (const int *const *) lev, dialect);
     if (!f) { PyErr_NoMemory(); goto done; }
     S = PyList_New(0);
     R = PyList_New(0);
@@ -2864,7 +2865,8 @@ static xtx_sql *sqldesc_make(const sqldesc *d, const xtx_sql_kw *kw)
 typedef struct {
     const sqldesc *d;
     kwset *K;
-    int moments;
+    int moments, independent;
+    const char *dialect;
     xtx_sql_moments_req q;
     const char *group, *w;
     double cap;
@@ -2882,6 +2884,7 @@ static void do_sql_request(void *v)
     if (!a->g) return;
     a->sc = a->moments ? xtx_sql_moments_scan(a->g, &a->q) : xtx_sql_colsums_scan(a->g, a->group, a->w, a->cap);
     if (!a->sc) return;
+    xtx_sqlscan_configure(a->sc, a->dialect, a->independent);
     a->nst = xtx_sqlscan_plan(a->sc);
     a->ok = a->nst >= 0;
 }
@@ -2939,7 +2942,7 @@ done:
 
 /* sql_request(keywords, description, op, request): the plan of the scan of
    a request of the generator.  op "moments": request (ys, w, wy, gram,
-   sum_y, cap); "colsums": (group, w, cap).  w, wy and group may be None;
+   sum_y, cap[, response_gram, scale, diagonal]); "colsums": (group, w, cap).  w, wy and group may be None;
    cap None: not compressed.  See scan_plan() for the result. */
 static PyObject *py_sql_request(PyObject *self, PyObject *args)
 {
@@ -2950,7 +2953,7 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
     sqldesc d = {0};
     sql_job job = {0};
     if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OOsO", &kw_o, &desc_o, &op, &req_o)) goto done;
+    if (!PyArg_ParseTuple(args, "OOsO|sp", &kw_o, &desc_o, &op, &req_o, &job.dialect, &job.independent)) goto done;
     if (kwset_parse(&K, &P, keepl, kw_o) < 0 || sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
     job.d = &d;
     job.K = &K;
@@ -2964,7 +2967,8 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
 	    PyObject *w = NULL, *wy = NULL, *cap = NULL;
 	    int gram, sum_y;
 	    PyObject *ys;
-	    if (PySequence_Fast_GET_SIZE(r) != 6) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
+	    Py_ssize_t nr = PySequence_Fast_GET_SIZE(r);
+	    if (nr < 6 || nr > 9) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
 	    ys = PySequence_Fast_GET_ITEM(r, 0);
 	    w = PySequence_Fast_GET_ITEM(r, 1);
 	    wy = PySequence_Fast_GET_ITEM(r, 2);
@@ -2980,6 +2984,15 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
 	    if ((w != Py_None && !job.q.w) || (wy != Py_None && !job.q.wy)) goto done;
 	    job.q.gram = gram;
 	    job.q.sum_y = sum_y;
+	    job.q.transpose = 1;
+	    job.q.response_gram = nr >= 7 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 6)) : wy == Py_None;
+	    if (job.q.response_gram < 0) goto done;
+            if (nr >= 8 && PySequence_Fast_GET_ITEM(r, 7) != Py_None) {
+                job.q.left = job.q.right = str_of(PySequence_Fast_GET_ITEM(r, 7));
+                if (!job.q.left) goto done;
+            }
+            job.q.diagonal = nr == 9 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 8)) : 0;
+            if (job.q.diagonal < 0) goto done;
 	    job.q.cap = -1.0;
 	    if (cap != Py_None) {
 		job.q.cap = PyFloat_AsDouble(cap);

@@ -1,7 +1,7 @@
 ## The neutral description of a remote design (Kata xfhj, step 2 of
 ## notes/remote-shared-sql.md; not "spec": xtx_remote_spec() builds a design
 ## for scoring): everything the SQL generators of the engine
-## (xtx_sql_base(), xtx_sql_scan(), xtx_sql_moments(), xtx_sql_colsums()) read
+## (xtx_sql_base(), xtx_sql_request(), xtx_sql_moments(), xtx_sql_colsums()) read
 ## from a design, as plain data (lists, strings, numbers) that a program in
 ## another language can use to produce the same statements. Internal, and
 ## nothing in the package uses it yet.

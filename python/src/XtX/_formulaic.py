@@ -42,7 +42,9 @@ from __future__ import annotations
 import functools
 import itertools
 import re
+import threading
 import warnings
+import weakref
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -67,8 +69,8 @@ from interface_meta import override
 from ._design import Design
 from ._pandas import to_pandas
 from ._remote import is_connection, remote_design
-from ._remote_dialects import is_database
-from ._remote_source import column_names, database_design, is_parquet_source, is_relation, parquet_design, relation_design
+from ._remote_dialects import DialectConnection, is_database
+from ._remote_source import column_names, is_parquet_source, is_relation, parquet_design, relation_design
 from ._structure import Builder, Structure
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
@@ -503,12 +505,16 @@ class _LazyMaterializer(FormulaicMaterializer, PandasMaterializer):
 class _RemoteNames(Mapping):
     """The names of the columns in a database, which formulaic reads for `.` in a formula, and only then."""
 
-    def __init__(self, data: Any, table: str | None):
-        self.data, self.table = data, table
+    def __init__(self, data: Any, table: str | None, dialect: str | None):
+        self.data, self.table, self.dialect = data, table, dialect
+
+    @functools.cached_property
+    def source(self) -> Any:
+        return DialectConnection(self.data, self.dialect) if is_database(self.data) else self.data
 
     @functools.cached_property
     def _names(self) -> list[str]:
-        return column_names(self.data, self.table)
+        return column_names(self.source, self.table)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._names)
@@ -523,17 +529,33 @@ class _RemoteNames(Mapping):
 class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
     """The materializer of rows in DuckDB. SQL evaluates the formula, not formulaic: see _remote.py."""
 
+    # formulaic.model_matrix makes one materializer to parse and another to evaluate.
+    # Always start parsing with fresh names, even when an earlier parse failed and
+    # its traceback is still alive. Only evaluation can reuse the previous names.
+    _pending: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+
     @override
     def _init(self) -> None:
         self.data = _native(self.data)
+        dialect = self.params.pop("dialect", None) if is_database(self.data) else None
+        self._columns = _RemoteNames(self.data, self.params.get("table"), dialect)
+        if is_database(self.data):
+            # Formulaic replaces an empty context with a new dict in each materializer.
+            context = id(self.context) if self.context else None
+            self._source_key = (threading.get_ident(), context, id(self.data), self._columns.table, dialect)
+            self._parser = self._pending.get(self._source_key)
+            self._pending[self._source_key] = self._columns
 
     @override
     @property
     def data_context(self) -> Any:
-        return _RemoteNames(self.data, self.params.get("table"))
+        return self._columns
 
     @override
     def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
+        if is_database(self.data):
+            self._pending.pop(self._source_key, None)
+            self.data = (self._parser if self._parser is not None else self._columns).source
         specs = ModelSpec.from_spec(spec, context=self.layered_context, **spec_overrides)
         parts = {"rhs": specs} if isinstance(specs, ModelSpec) else {
             k: getattr(specs, k) for k in ("lhs", "rhs") if hasattr(specs, k)}
@@ -551,7 +573,7 @@ class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
             raise NotImplementedError("The rows of a remote design have no order: `drop_rows` needs a data frame.")
         lhs, rhs = parts.get("lhs"), parts["rhs"]
         make = (parquet_design if is_parquet_source(self.data) else relation_design if is_relation(self.data)
-                else database_design if is_database(self.data) else remote_design)
+                else remote_design)
         D, y = make(rhs, self.data, response=None if lhs is None else lhs.formula, **self.params)
         x = _RemoteDesignMatrix(D)
         if lhs is None:

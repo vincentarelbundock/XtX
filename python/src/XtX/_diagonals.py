@@ -66,7 +66,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
 
     x = unwrap(x)
     if isinstance(x, RemoteScaled):
-        return _remote_gram_diag(x._base, x._times(weights, 2))
+        return _remote_gram_diag(x._base, x._weights(weights), x._s)
     if isinstance(x, RemoteDesign):
         return _remote_gram_diag(x, weights)
     if isinstance(x, DesignColumns):
@@ -134,25 +134,28 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
     return out if _core.all_finite(out) else None
 
 
-def _remote_gram_diag(D: Any, w: Any) -> np.ndarray:
+def _remote_gram_diag(D: Any, w: Any, scale: Any = None) -> np.ndarray:
     """The column sums (not compressed) of the "squared" design, whose parts have their numeric products squared
     and their contrasts squared entry by entry. Two parts of a term never share a column (each writes the columns of
     its own numeric product), so the square of a column is the square of its one part: no cross terms."""
     from ._remote_columns import RemoteColumn
 
-    terms, desc = D._terms, D._desc
+    terms = D._terms
     sq = [t[:6] + ([c if c is None or isinstance(c, tuple) else np.asfortranarray(c * c) for c in t[6]]
                    if t[6] is not None else None,) + t[7:] for t in terms]
-    d = list(desc)
-    d[9] = [list(m) + list(m) for m in d[9]]
-    # Fused queries can suspend here while another product uses D. Keep
-    # squared columns private so a second diagonal never squares them again.
+    # Square just the contrasts. The Gram generator forms each scaled
+    # numeric square in SQL, preserving its weight as a separate operand.
     squared = copy(D)
-    squared._terms, squared._desc, squared.compress = sq, tuple(d), False
+    squared._terms = sq
     if isinstance(w, RemoteColumn) and w._design is D:
         w = copy(w)
         w._design = squared
-    out = np.asarray(squared._colsums(None, w, False), dtype=np.float64)
+    if scale is not None:
+        scale = copy(scale)
+        scale._design = squared
+    with squared._using(w, scale):
+        s = None if scale is None else squared._expr(scale, "scale")
+        out = np.asarray(squared._colsums_by(None, w, False, diagonal=True, scale=s), dtype=np.float64)
     if squared._n is not None:
         D._remember_n(squared._n)
     return out

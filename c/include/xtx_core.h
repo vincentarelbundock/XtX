@@ -1130,12 +1130,16 @@ enum { XTX_FUSE_KEY, XTX_FUSE_SUM, XTX_FUSE_SUM0, XTX_FUSE_VALUE, XTX_FUSE_MASK,
 typedef struct xtx_sql_fusion xtx_sql_fusion;
 /* Can identical column expressions share a projection? -1 on allocation failure. */
 int xtx_sql_repeatable(const char *sql);
-int xtx_sql_fusible(const char *sql);
+/* For ordinary generated scans, preflight the shared base just once.
+   xtx_sql_fuse still validates each complete statement before merging. */
+int xtx_sql_fusible(const char *sql, int base_only);
 /* n records in m ints: flags (1 reduction, 2 requested), arity, zero-based
    earlier dependencies. stage[n]: -1 dead, even algebra, odd parallel sums.
    Returns 0 on malformed input. */
 int xtx_graph_schedule(int n, int m, const int *graph, int *stage);
-xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev);
+int xtx_sql_column_limit(const char *dialect);
+xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev,
+                             const char *dialect);
 void xtx_sql_fusion_free(xtx_sql_fusion *f);
 int xtx_sql_fusion_statements(const xtx_sql_fusion *f);
 const char *xtx_sql_fusion_sql(const xtx_sql_fusion *f, int k);
@@ -1160,7 +1164,8 @@ char *xtx_sql_quote(const xtx_sql_kw *kw, const char *name);
 /* Kinds of variable and types of their source column. */
 enum { XTX_SQL_FACTOR = 1, XTX_SQL_LOGICAL = 2, XTX_SQL_NUMERIC = 3 };
 enum { XTX_SQL_COL_OTHER = 0, XTX_SQL_COL_LOGICAL = 1, XTX_SQL_COL_TEXT = 2 /* character or ENUM */,
-       XTX_SQL_COL_BOUNDED = 3 /* numeric, zero or 1e-100 <= abs(x) <= 1e100 */ };
+       XTX_SQL_COL_BOUNDED = 3 /* numeric, zero or 1e-100 <= abs(x) <= 1e100 */,
+       XTX_SQL_COL_BINARY = 4 /* DuckDB VARCHAR, compare by bytes regardless of the source collation */ };
 
 /* The description.  `kw` is borrowed (NULL: compiled in); `n`: the number of
    rows used (for the trial of compressed products; 0 if unknown). */
@@ -1193,7 +1198,7 @@ char *xtx_sql_key(const xtx_sql *g, int j);
    source (doubles, except those with asis[i] != 0). */
 char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
 		   const char *const *exprs, const int *asis);
-/* SUM operand: the product of the columns M (sorted by bytes), the
+/* SUM operand: the product of the columns M (pairs sorted by bytes), the
    responses y and the weights __xtx_w; CAST(1 AS DOUBLE) when empty. */
 char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, int w);
 /* The same with the weights in column w (NULL: none), as the sums of the
@@ -1224,6 +1229,9 @@ typedef struct xtx_sqlscan xtx_sqlscan;
 xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int nby,
 			     const char *const *by, double limit, double n);
 void xtx_sqlscan_free(xtx_sqlscan *sc);
+/* Set the backend output budget and whether independent DuckDB scans can
+   prune unused grouping-set aggregates. Call before planning. */
+void xtx_sqlscan_configure(xtx_sqlscan *sc, const char *dialect, int independent);
 /* Add an item: the sum of `expr` (agg != 0; 0 over no rows) or the aggregate
    `expr`, within the cells of the variables U.  Returns its id, 0 on failure. */
 int xtx_sqlscan_add(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int agg);
@@ -1266,6 +1274,9 @@ typedef struct {
     const char *w, *wy;       /* weights, response weights (NULL: none) */
     int gram, sum_y;
     double cap;               /* compressed products: cap on the cells (< 0: not) */
+    int transpose, response_gram; /* request X'Y and Y'Y independently */
+    const char *left, *right; /* optional pair of row scales for the Gram product */
+    int diagonal;             /* emit only each part's square as a TERM item */
 } xtx_sql_moments_req;
 xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q);
 /* Column sums within the values of `group` (SQL over the source; NULL: none),
@@ -1334,9 +1345,9 @@ char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
-/* The distinct values of columns of the rows used (`alias`, for one column: AS alias; NULL: none). */
+/* Distinct values (`binary`: DuckDB VARCHAR flags or NULL, `alias`: one-column alias or NULL). */
 char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
-		       int ncols, const char *const *cols, const char *alias);
+		       int ncols, const char *const *cols, const int *binary, const char *alias);
 /* The scalar key of several key expressions (the `tuple` column of xtx_sql_levels() with raw), as SQL. */
 char *xtx_sql_tuple(int nf, const char *const *fields);
 /* The levels of a grouping key given as SQL expressions `fields` (columns k1, k2, ...): their distinct values, or

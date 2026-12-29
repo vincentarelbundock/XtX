@@ -94,8 +94,7 @@ xtx_remote_gram_diag <- function(x, w) {
         x <- wc$D
         wsql <- wc$sql
     }
-    wsql <- xtx_sql_times(x$scale, x$scale, wsql)
-    out <- xtx_sql_colsums(xtx_remote_squared(xtx_remote_unscaled(x)), NULL, wsql, FALSE)
+    out <- xtx_sql_colsums(xtx_remote_squared(x), NULL, wsql, FALSE, diagonal = TRUE)
     names(out) <- x$colnames
     out
 }
@@ -103,7 +102,8 @@ xtx_remote_gram_diag <- function(x, w) {
 xtx_remote_squared <- function(D) {
     sq <- function(m) if (is.null(m) || inherits(m, "xtx_cmap")) m else m * m
     D$sql_terms <- lapply(D$sql_terms, function(t) {
-        t$M <- c(t$M, t$M)
+        ## The Gram generator squares the scaled numeric product once
+        ## per part, before the squared contrasts are applied.
         t$C <- t$C * t$C
         t
     })

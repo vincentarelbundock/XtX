@@ -67,9 +67,9 @@ SEXP xtx_c_sql_repeatable(SEXP sql)
 }
 
 /* Can the statement be put with others (fuse.c)? */
-SEXP xtx_c_sql_fusible(SEXP sql)
+SEXP xtx_c_sql_fusible(SEXP sql, SEXP base_only)
 {
-    int ok = xtx_sql_fusible(cstr(sql, 0));
+    int ok = xtx_sql_fusible(cstr(sql, 0), asLogical(base_only));
     if (ok < 0) Rf_error("out of memory");
     return ScalarLogical(ok);
 }
@@ -84,7 +84,7 @@ static void fusion_finalize(SEXP p)
    the statements to run (NA: not used), and for each of the statements NULL (it is run alone), or the number of the
    one that has its result, whether its rows are summed, and the names, columns, kinds and NULL columns of its own,
    then the values of GROUPING() of its grouping sets, and which columns each has. */
-SEXP xtx_c_sql_fuse(SEXP sql, SEXP levels)
+SEXP xtx_c_sql_fuse(SEXP sql, SEXP levels, SEXP dialect)
 {
     int n = LENGTH(sql), i, j, k;
     const char **q = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
@@ -97,7 +97,7 @@ SEXP xtx_c_sql_fuse(SEXP sql, SEXP levels)
 	nlev[i] = LENGTH(VECTOR_ELT(levels, i));
 	lev[i] = INTEGER(VECTOR_ELT(levels, i));
     }
-    f = xtx_sql_fuse(n, q, nlev, lev);
+    f = xtx_sql_fuse(n, q, nlev, lev, isNull(dialect) ? NULL : cstr(dialect, 0));
     if (!f) Rf_error("out of memory");
     p = PROTECT(R_MakeExternalPtr(f, R_NilValue, R_NilValue));
     R_RegisterCFinalizerEx(p, fusion_finalize, TRUE);
@@ -149,35 +149,12 @@ SEXP xtx_c_sql_quote(SEXP kwp, SEXP x)
     return out;
 }
 
-SEXP xtx_c_sql_key1(SEXP kwp, SEXP kind, SEXP col, SEXP coltype)
-{
-    xtx_sql *g = xtx_sql_new(get_kw(kwp), "", "", 0);
-    char *k = NULL;
-    if (g && xtx_sql_add_var(g, asInteger(kind), cstr(col, 0), asInteger(coltype), 0, 0, NULL)) k = xtx_sql_key(g, 1);
-    xtx_sql_free(g);
-    if (!k) Rf_error("out of memory");
-    return ScalarString(mkChar(k));
-}
-
 SEXP xtx_c_sql_vnames(SEXP j, SEXP k, SEXP u)
 {
     int n = LENGTH(j), i;
     SEXP out = PROTECT(allocVector(STRSXP, n));
     for (i = 0; i < n; i++) {
 	char *s = xtx_sql_vname(INTEGER(j)[i], INTEGER(k)[i], INTEGER(u)[i]);
-	if (!s) Rf_error("out of memory");
-	SET_STRING_ELT(out, i, mkChar(s));
-    }
-    UNPROTECT(1);
-    return out;
-}
-
-SEXP xtx_c_sql_missing(SEXP e)
-{
-    int n = LENGTH(e), i;
-    SEXP out = PROTECT(allocVector(STRSXP, n));
-    for (i = 0; i < n; i++) {
-	char *s = xtx_sql_missing(cstr(e, i));
 	if (!s) Rf_error("out of memory");
 	SET_STRING_ELT(out, i, mkChar(s));
     }
@@ -248,11 +225,14 @@ SEXP xtx_c_sql_base(SEXP a, SEXP kwp, SEXP names, SEXP exprs, SEXP asis)
 }
 
 /* The plan of a scan as R objects, then the scan freed: list(sql, masks, items (stmt, col, owner),
-   roles (role, a, b), sets).  `base`: NULL or the base statement to return. */
-static SEXP scan_result(xtx_sqlscan *sc, const char *base)
+   roles (role, a, b), sets). A plain scan has no design description. */
+static SEXP scan_result(xtx_sqlscan *sc, SEXP a)
 {
+    const char *base;
     int nst, ni, k, i;
     SEXP out, sql, masks, items, roles, sets, nm;
+    if (LENGTH(a) >= 14)
+        xtx_sqlscan_configure(sc, cstr(VECTOR_ELT(a, 12), 0), asLogical(VECTOR_ELT(a, 13)) == TRUE);
     nst = xtx_sqlscan_plan(sc);
     if (nst < 0) { xtx_sqlscan_free(sc); Rf_error("out of memory"); }
     ni = xtx_sqlscan_nitems(sc);
@@ -344,10 +324,11 @@ SEXP xtx_c_sql_scan(SEXP base, SEXP cells, SEXP by, SEXP limit, SEXP n, SEXP U, 
 	    xtx_sqlscan_free(sc);
 	    Rf_error("out of memory");
 	}
-    return scan_result(sc, NULL);
+    return scan_result(sc, R_NilValue);
 }
 
-/* A request of the generator.  op "moments": req = list(ys, w, wy, gram, sum_y, cap); "colsums": list(group, w, cap).
+/* A request of the generator.  op "moments": req = list(ys, w, wy, gram, sum_y, cap, bad, transpose, response_gram, scales, diagonal);
+   "colsums": list(group, w, cap).
    cap NA: not compressed. */
 SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
 {
@@ -366,10 +347,17 @@ SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
 	q.gram = asLogical(VECTOR_ELT(req, 3)) == TRUE;
 	q.sum_y = asLogical(VECTOR_ELT(req, 4)) == TRUE;
 	q.cap = ISNAN(asReal(VECTOR_ELT(req, 5))) ? -1.0 : asReal(VECTOR_ELT(req, 5));
-	if (LENGTH(req) > 6 && VECTOR_ELT(req, 6) != R_NilValue) {
+	q.transpose = asLogical(VECTOR_ELT(req, 7)) == TRUE;
+	q.response_gram = asLogical(VECTOR_ELT(req, 8)) == TRUE;
+        SEXP scales = VECTOR_ELT(req, 9);
+        q.left = LENGTH(scales) == 2 ? cstr(scales, 0) : NULL;
+        q.right = LENGTH(scales) == 2 ? cstr(scales, 1) : NULL;
+        q.diagonal = asLogical(VECTOR_ELT(req, 10)) == TRUE;
+	if (VECTOR_ELT(req, 6) != R_NilValue) {
 	    /* na.pass: the parts with a missing value (logical, one per part) */
 	    SEXP bad = VECTOR_ELT(req, 6);
 	    int np = LENGTH(bad), t;
+	    if (np != xtx_sql_nparts(g)) { xtx_sql_free(g); Rf_error("invalid number of missing-value flags"); }
 	    int *b = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
 	    for (t = 0; t < np; t++) b[t] = LOGICAL(bad)[t] == TRUE;
 	    sc = xtx_sql_moments_scan_na(g, &q, b);
@@ -383,7 +371,7 @@ SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
     }
     xtx_sql_free(g);
     if (!sc) Rf_error("out of memory");
-    return scan_result(sc, NULL);
+    return scan_result(sc, a);
 }
 
 /* ---- h7xr: predictions ---- */
@@ -507,7 +495,11 @@ SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
 	s = xtx_sql_count_missing(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
     } else if (strcmp(o, "distinct") == 0) {
 	const char **c = cstrs(VECTOR_ELT(a, 2), &n1);
-	s = xtx_sql_distinct(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, c, cstr0(VECTOR_ELT(a, 3)));
+	SEXP binary = LENGTH(a) > 4 ? VECTOR_ELT(a, 4) : R_NilValue;
+	if (binary != R_NilValue && LENGTH(binary) != n1) Rf_error("Expected one collation flag per column.");
+	s = xtx_sql_distinct(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, c,
+			     binary == R_NilValue ? NULL : LOGICAL(binary),
+			     cstr0(VECTOR_ELT(a, 3)));
     } else if (strcmp(o, "tuple") == 0) {
 	const char **f = cstrs(VECTOR_ELT(a, 0), &n1);
 	s = xtx_sql_tuple(n1, f);
@@ -556,7 +548,7 @@ SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP kwp, SEXP req)
     sc = xtx_sql_colsums_scan_ex(g, &q);
     xtx_sql_free(g);
     if (!sc) Rf_error("out of memory");
-    return scan_result(sc, NULL);
+    return scan_result(sc, a);
 }
 
 /* Compressed patterns: z, w (NULL: none), keys (SQL), cap. */
@@ -572,7 +564,7 @@ SEXP xtx_c_sql_patterns(SEXP a, SEXP kwp, SEXP z, SEXP w, SEXP keys, SEXP cap)
 			       ISNAN(asReal(cap)) ? -1.0 : asReal(cap));
     xtx_sql_free(g);
     if (!sc) Rf_error("out of memory");
-    return scan_result(sc, NULL);
+    return scan_result(sc, a);
 }
 
 SEXP xtx_c_sql_patterns_pass(SEXP a, SEXP kwp, SEXP base, SEXP nkeys)

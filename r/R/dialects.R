@@ -100,6 +100,28 @@ xtx_db_quote <- function(con, x) {
     DBI::SQL(paste0("\"", gsub("\"", "\"\"", enc2utf8(as.character(x)), fixed = TRUE), "\""))
 }
 
+## Keep literal dots inside the components of DBI::Id(). For a plain
+## string, schema.table is shorthand on translated connections.
+xtx_db_table <- function(con, table) {
+    if (!xtx_is_db(con)) return(as.character(xtx_db_quote(con, table)))
+    parts <- if (inherits(table, "Id")) unname(table@name) else strsplit(table, ".", fixed = TRUE)[[1L]]
+    if (con$dialect == "sqlite" && length(parts) == 1L) {
+        ## Even a quoted table name can be shadowed by a CTE. Follow
+        ## SQLite's search order: temp, main, then attached databases.
+        sql <- sprintf(
+            paste(
+                "SELECT d.name AS db FROM pragma_database_list AS d",
+                "WHERE EXISTS (SELECT 1 FROM pragma_table_info(%s, d.name))",
+                "ORDER BY d.seq = 1 DESC, d.seq LIMIT 1"
+            ),
+            xtx_db_string(con, parts)
+        )
+        schema <- xtx_db_get(con, sql)$db
+        if (length(schema)) parts <- c(schema, parts)
+    }
+    paste(xtx_db_quote(con, parts), collapse = ".")
+}
+
 xtx_db_string <- function(con, x) {
     if (!xtx_is_db(con)) {
         return(DBI::dbQuoteString(con, x))

@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from ._remote_dialects import DialectConnection, is_database
+from ._remote_dialects import DialectConnection
 
 
 def is_parquet_source(data: Any) -> bool:
@@ -79,12 +79,6 @@ class RelationConnection:
     def execute(self, sql: str) -> Any:
         return self._relation.query(self.NAME, sql)
 
-    def write(self, name: str, frame: Any) -> None:
-        """A data frame as the temporary table `name`: a relation registers no frame, and duckdb reads the local
-        variable that the statement names (not mangled: one underscore)."""
-        _xtx_values = frame  # noqa: F841
-        self._relation.query(self.NAME, f'CREATE TEMPORARY TABLE "{name}" AS SELECT * FROM _xtx_values')
-
 
 def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw: Any):
     """remote_design() on the rows of a DuckDB relation."""
@@ -93,13 +87,6 @@ def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw:
     if table is not None:
         raise ValueError("Give `table` only with a connection.")
     return remote_design(spec, RelationConnection(relation), _select=f"SELECT * FROM {RelationConnection.NAME}", **kw)
-
-
-def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: str | None = None, **kw: Any):
-    """remote_design() on a table of another database (see _remote_dialects.py)."""
-    from ._remote import remote_design
-
-    return remote_design(spec, DialectConnection(con, dialect), table, **kw)
 
 
 def column_names(data: Any, table: str | None) -> list[str]:
@@ -113,6 +100,6 @@ def column_names(data: Any, table: str | None) -> list[str]:
             return list(con.sql(_parquet_select(data)).columns)
     if table is None:
         return []  # (an error of remote_design())
-    if is_database(data):
-        return list(DialectConnection(data).types(table))
+    if isinstance(data, DialectConnection):
+        return list(data.source(table)[1])
     return list(data.table('"%s"' % table.replace('"', '""')).columns)

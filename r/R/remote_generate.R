@@ -47,10 +47,18 @@ xtx_sql_coltype <- function(type) {
     }
 }
 
+## A database collation can merge distinct factor levels or group keys.
+## DuckDB supports COLLATE on VARCHAR only. Other backends use dialect.c.
+xtx_binary_keys <- function(D, cols) {
+    if (xtx_is_db(xtx_con(D)) || is.null(D$src$types)) return(rep(FALSE, length(cols)))
+    D$src$types[cols] %in% "character"
+}
+
 ## Certify only a direct cast of a DuckDB integer. The R prototype cannot
 ## distinguish a DECIMAL or BIGINT returned as double from an arbitrary DOUBLE.
 xtx_sql_var_type <- function(D, v) {
     types <- D$src$types
+    if (identical(v$kind, "factor") && xtx_binary_keys(D, v$col)) return(4L) # XTX_SQL_COL_BINARY
     if (identical(v$kind, "numeric") && is.name(v$expr)) {
         nm <- as.character(v$expr)
         if (isTRUE(types[nm] == "integer") && !xtx_is_db(xtx_con(D)) &&
@@ -80,7 +88,9 @@ xtx_sql_args <- function(D, parts = TRUE) {
         lapply(st, function(t) as.integer(t$S)),
         lapply(st, function(t) as.character(t$M)),
         lapply(st, function(t) as.numeric(t$strides)),
-        vapply(st, function(t) length(t$cols), 1L, USE.NAMES = FALSE)
+        vapply(st, function(t) length(t$cols), 1L, USE.NAMES = FALSE),
+        if (xtx_is_db(xtx_con(D))) xtx_con(D)$dialect else "duckdb",
+        is.null(xtx_fusing$todo) && is.null(xtx_graph_context$inspect)
     )
 }
 
@@ -104,132 +114,33 @@ xtx_sql_base <- function(D, extra = character(), asis = character()) {
     .Call(C_xtx_c_sql_base, xtx_sql_args(D, parts = FALSE), xtx_sql_kw(D), nm, as.character(extra), nm %in% asis)
 }
 
-## The key of a factor or logical variable, as SQL over the source `s`: the
-## column itself, when R reads its values as the strings that match the
-## levels (text, ENUM) or as logicals; else its text, which is what the
-## levels match.
-xtx_sql_key <- function(D, v) {
-    .Call(C_xtx_c_sql_key1, xtx_sql_kw(D), xtx_sql_kind(v$kind), v$col, xtx_sql_coltype(D$src$types[[v$col]]))
-}
-
 ## Product of numeric columns, responses y and the weights in column w (NULL:
 ## none), as SQL over the base query (xtx_sql_wprod() of the core: zero
-## weights and extreme products as the moments in memory); the columns in
-## byte order (not the locale's), so that every host writes the same
-## statement. The first n1 columns M are the factors of one column of the
+## weights and extreme products as the moments in memory); pairs in byte order,
+## longer products in term order to preserve intermediate rounding. The first n1 columns M are the factors of one column of the
 ## design, the others those of another.
 xtx_sql_prod <- function(M, w = NULL, y = NULL, n1 = length(M)) {
     .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), w, as.integer(n1))
 }
 
-## 1 where a (double) expression of the base query is missing, to sum.
-xtx_sql_missing <- function(e) .Call(C_xtx_c_sql_missing, as.character(e))
-
-## One scan of the rows used for many sums at once. Each item is a SQL
-## expression over the base query `b`, summed within the combined levels of
-## a set U of factors: add(U, e) returns its id, run() executes, and
-## get(id) gives list(res, m): the cells (their code columns __xtx_c<j>, at
-## least those of U) and the sums.
-##
-## The items are grouped by the factors of their own terms, so that what
-## comes back is bounded by the cells of the terms involved and not by
-## those of all the factors of the design together: the scan groups by the
-## largest sets U (a set within another is summed within the larger one,
-## and summed again by the caller: xtx_sql_fold(), or a sparse matrix, which
-## adds duplicates), all in one statement and one read of the data, with
-## GROUP BY GROUPING SETS; the rows of each set are told apart by
-## GROUPING(). One set, of all the factors, when that has no more cells
-## than those sets together (and always with a single largest set: a plain
-## GROUP BY). When even that would return too many values, each item is
-## grouped by its own U, one query per set. (The plan is the core's:
-## xtx_sqlscan_plan() in core/sql.c; here the statements are run and their
-## rows split by set.)
-##
-## `by`: columns of the base query that split every sum (the groups of
-## colSums(), or the numeric variables of compressed products:
-## xtx_sql_cells()); their number is unknown, so one statement is then
-## used only for few cells. `limit`: for the trial of compressed products
-## (one set of cells): when the scan has more cells than that, or as many
-## as rows (xtx_sql_limit()), it returns none; they are counted in the
-## database, and nothing of a trial that fails comes back.
-## add(u, expr, agg = TRUE): `expr` is summed, or with agg = FALSE it is
-## an aggregate expression itself.
-xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
-    U <- list()
-    e <- character()
-    aggs <- logical()
-    out <- NULL
-    planned <- NULL
-    plan <- function() {
-        if (is.null(planned)) {
-            planned <<- .Call(
-                C_xtx_c_sql_scan,
-                base,
-                as.integer(pmax(1L, levels)),
-                as.character(by),
-                as.numeric(limit %||% NA_real_),
-                as.numeric(D$cache$n %||% D$n %||% 0),
-                U,
-                e,
-                aggs
-            )
-        }
-        planned
-    }
-    list(
-        add = function(u, expr, agg = TRUE) {
-            U[[length(U) + 1L]] <<- as.integer(u)
-            e <<- c(e, expr)
-            aggs <<- c(aggs, isTRUE(agg))
-            planned <<- NULL
-            length(e)
-        },
-        sql = function() plan()$sql,
-        run = function() {
-            p <- plan()
-            out <<- vector("list", length(e))
-            results <- xtx_queries(D, p$sql)
-            for (k in seq_along(p$sql)) {
-                res <- xtx_sql_decode(D, results[[k]])
-                ## the rows of each set
-                masks <- p$masks[[k]]
-                parts <- if (!length(masks)) {
-                    list(res)
-                } else {
-                    lapply(masks, function(m) res[res$`__xtx_gs` == m, , drop = FALSE])
-                }
-                for (i in which(p$items[, 1L] == k - 1L)) {
-                    r <- parts[[p$items[i, 3L]]]
-                    m <- as.double(r[[paste0("__xtx_m", p$items[i, 2L])]])
-                    ## (a sum of no values is NULL, 0; a NaN sum stays)
-                    m[is.na(m) & !is.nan(m)] <- 0
-                    out[[i]] <<- list(res = r, m = m)
-                }
-            }
-            invisible()
-        },
-        get = function(id) out[[id]],
-        total = function(id) sum(out[[id]]$m)
-    )
-}
-
-## The scan statements of a request from the generator itself (op "moments":
-## xtx_sql_moments()'s ys, w, wy, gram, sum_y, cap; op "colsums": group, w,
-## cap, bad: the parts left out with na.pass), with the item of each sum (statement, column, owner set: `items`)
-## and what it is (`roles`: XTX_SQL_ROLE_* of core/xtx_core.h, with two
-## indices). The client of Python reads results this way; here it is checked
-## against the statements the closures above send.
+## The core plans the aggregates for both hosts, combining factor sets
+## when they fit in one query. Each item has an address (statement, column,
+## owner set) and a role (which product and its part or response indices).
 xtx_sql_request <- function(D, op, req) {
     cap <- if (is.null(req$cap)) NA_real_ else as.numeric(req$cap)
     r <- if (op == "moments") {
         list(
             as.character(req$ys %||% character()),
-            req$w,
+            req[["w"]],
             req$wy,
             isTRUE(req$gram %||% TRUE),
             isTRUE(req$sum_y),
             cap,
-            if (!is.null(req$bad)) as.logical(req$bad)
+            if (!is.null(req$bad)) as.logical(req$bad),
+            isTRUE(req$transpose %||% TRUE),
+            isTRUE(req$response_gram %||% is.null(req$wy)),
+            req$scales,
+            isTRUE(req$diagonal)
         )
     } else {
         list(req$group, req$w, cap)
@@ -308,7 +219,7 @@ xtx_sql_count_missing <- function(D, select, e) xtx_sql_text(D, "count_missing",
 
 ## SELECT DISTINCT of columns (raw names) in the rows used; `alias` for one.
 xtx_sql_distinct <- function(D, select, filter, cols, alias = NULL) {
-    xtx_sql_text(D, "distinct", select, filter, as.character(cols), alias)
+    xtx_sql_text(D, "distinct", select, filter, as.character(cols), alias, xtx_binary_keys(D, cols))
 }
 
 ## The query of the levels of a key (SQL expressions `fields`).
@@ -322,8 +233,15 @@ xtx_sql_roles <- c(
     N = 1L,
     SW = 2L,
     NAW = 3L,
+    NAY = 4L,
+    SY = 5L,
+    CY = 6L,
+    GRAM = 7L,
+    XTY = 8L,
+    YTY = 9L,
     TERM = 10L,
     MAXW = 11L,
+    MAXCY = 12L,
     TOTAL = 20L,
     TOTALNULL = 21L,
     BAD = 22L,
@@ -336,12 +254,11 @@ xtx_sql_roles <- c(
 ## The item (row of the plan) with role `role` and first index `a`, or integer(0).
 xtx_sql_item_of <- function(p, role, a = 0L) which(p$roles[, 1L] == xtx_sql_roles[[role]] & p$roles[, 2L] == a)
 
-## Run the statements of a plan from the generator (xtx_c_sql_colsums_ex() and the like):
-## list(get(id) = list(res, m), total(id)), as the closures of xtx_sql_scan(). The rows of
-## the sets of a statement are told apart by __xtx_gs, as there.
-xtx_sql_run <- function(D, p) {
+## Run the statements and split their rows by grouping set (__xtx_gs).
+## get(id) gives the cells and sums of an item and total(id) sums its cells.
+xtx_sql_run <- function(D, p, cap = NULL) {
     out <- vector("list", nrow(p$items))
-    results <- xtx_queries(D, p$sql)
+    results <- xtx_queries(D, p$sql, if (is.null(cap)) p$base)
     for (k in seq_along(p$sql)) {
         res <- xtx_sql_decode(D, results[[k]])
         masks <- p$masks[[k]]
@@ -364,7 +281,7 @@ xtx_sql_run <- function(D, p) {
 ## (numbers) with missing values and the SQL that is true where all of each is present,
 ## which parts to sum (a logical per part), the cell cap (NULL: not compressed).
 xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use, cap) {
-    ok <- vapply(bad, function(k) xtx_sql_term_ok(D, k), "")
+    ok <- vapply(bad, function(k) xtx_sql_part_ok(D, k), "")
     .Call(
         C_xtx_c_sql_colsums_ex,
         xtx_sql_args(D),

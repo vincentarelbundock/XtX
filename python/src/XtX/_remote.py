@@ -228,7 +228,15 @@ class _Translator:
             if op:
                 return "(%s %s %s)" % (self.tr(e.left), op, self.tr(e.right))
             if isinstance(e.op, ast.Pow):
-                return "pow(%s, %s)" % (self.tr(e.left), self.tr(e.right))
+                a, b = self.tr(e.left), self.tr(e.right)
+                # NumPy defines both identities even for missing values.
+                # Validate both operands before folding a constant.
+                if ((isinstance(e.right, ast.Constant) and e.right.value == 0)
+                        or (isinstance(e.left, ast.Constant) and e.left.value == 1)):
+                    return "CAST(1 AS DOUBLE)"
+                if isinstance(e.right, ast.Constant):
+                    return f"pow({a}, {b})"
+                return f"(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) ELSE pow({a}, {b}) END)"
             raise _Untranslatable("an operator that has no translation")
         if isinstance(e, ast.Call):
             fn = e.func
@@ -240,7 +248,11 @@ class _Translator:
             if name == "I" and isinstance(fn, ast.Name):
                 return "(%s)" % self.tr(e.args[0])
             if name == "log":
-                return _sql_rlog(self.tr(e.args[0]))
+                arg = self.tr(e.args[0])
+                if self.kw is not None and "CASE WHEN" in arg:
+                    # Keep nested domain guards linear in DuckDB.
+                    return f"list_transform([{arg}], lambda xtx_arg: {_sql_rlog('xtx_arg')})[1]"
+                return _sql_rlog(arg)
             if name in _UNARY:
                 return "%s(%s)" % (_UNARY[name], self.tr(e.args[0]))
             raise _Untranslatable(f"{name}() has no translation")
@@ -262,6 +274,11 @@ class _Var:
     levels: list = field(default_factory=list)
     texts: list = field(default_factory=list)  # the key of each level, as the database prints it
     inputs: list = field(default_factory=list)  # the columns a numeric variable reads (as translated)
+
+
+def _binary_key(kw: list | None, ty: str) -> bool:
+    """Only DuckDB VARCHAR takes COLLATE. SQLite and other dialects handle text in dialect.c."""
+    return kw is not None and ty == "VARCHAR"
 
 
 def _exact_key(ty: str):
@@ -395,6 +412,8 @@ class RemoteDesign(_RemoteRows):
         # DuckDB fixed-point values have at most 38 digits. Only a direct
         # cast carries this range guarantee through to a pairwise product.
         from ._remote_source import RelationConnection
+        if v.kind == "factor" and _binary_key(self._kw, self._types[v.col]):
+            return 4  # XTX_SQL_COL_BINARY
         if (v.kind == "numeric" and len(v.inputs) == 1 and
                 (is_connection(self._con) or isinstance(self._con, RelationConnection))):
             name = v.inputs[0]
@@ -533,7 +552,10 @@ class RemoteDesign(_RemoteRows):
         """The SQL of a group key and the conversion of its values (see _exact_key): a column whose type a frame
         cannot hold exactly is grouped by its text, converted back to exact values in Python."""
         sql = self._expr(x, "by")
-        conv = _exact_key(self._types[x]) if isinstance(x, str) and x in self._types else None
+        ty = self._types.get(x, "") if isinstance(x, str) else ""
+        if _binary_key(self._kw, ty):
+            return f'{sql} COLLATE "binary"', None
+        conv = _exact_key(ty)
         return (sql, None) if conv is None else (f"CAST({sql} AS VARCHAR)", conv)
 
     def _keys_exact(self, df: pd.DataFrame, col: str = "__xtx_g") -> pd.DataFrame:
@@ -543,10 +565,15 @@ class RemoteDesign(_RemoteRows):
             df[col] = pd.Series([conv(v) for v in df[col]], index=df.index, dtype=object)
         return df
 
-    def _scan(self, op: str, req: tuple):
+    def _scan(self, op: str, req: tuple, *, compressed: bool = False):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
-        base, sqls, masks, items, roles, sets = _core.sql_request(self._kw, self._desc_for(repr(req)), op, req)
-        results = [self._keys_exact(df) for df in _fuse.queries(self, sqls)]
+        independent = _fuse._state.todo is None and not _explain.previewing.get()
+        base, sqls, masks, items, roles, sets = _core.sql_request(
+            self._kw, self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), independent)
+        if compressed and len(sqls) != 1:
+            # Different result frames have no guaranteed common row order.
+            return None
+        results = [self._keys_exact(df) for df in _fuse.queries(self, sqls, None if compressed else base)]
         for df in results:
             for nm in df.columns:
                 if nm.startswith("__xtx_m"):
@@ -582,21 +609,22 @@ class RemoteDesign(_RemoteRows):
         return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, np.ascontiguousarray(m))
 
     # -- products ---------------------------------------------------------------
-    def _moments(self, ys: list, w: Any, gram: bool):
-        with self._using(*ys, w):
-            return self._moments_in(ys, w, gram)
+    def _moments(self, ys: list, w: Any, gram: bool, *, response_gram: bool = True, scale: Any = None):
+        with self._using(*ys, w, scale):
+            return self._moments_in(ys, w, gram, response_gram, scale)
 
-    def _moments_in(self, ys: list, w: Any, gram: bool):
+    def _moments_in(self, ys: list, w: Any, gram: bool, response_gram: bool, scale: Any):
         ys = [self._expr(y, "y") for y in ys]
         w = None if w is None else self._expr(w, "w")
+        scale = None if scale is None else self._expr(scale, "scale")
         K = len(ys)
-        out = _remote_compress.moments(self, ys, w, gram)  # compressed products, when R would
+        out = _remote_compress.moments(self, ys, w, gram, response_gram, scale)
         if out is not None:
             return out
-        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, None))
-        gitems, xitems, total = [], [], {}
+        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, None, response_gram, scale))
+        gitems, xitems = [], []
         n = sw = 0.0
-        yty = np.zeros((K, K))
+        yty = np.zeros((K, K)) if response_gram and K else None
         ymiss = [False] * K
         naw = False
         for i, (role, a, b) in enumerate(roles):
@@ -624,7 +652,7 @@ class RemoteDesign(_RemoteRows):
         if K:
             xty, nd, ni = _core.remote_xty(self._terms, xitems, self.p, len(self._vars), K, _CELL_CAP)
             self._paths = (self._paths[0] + nd, self._paths[1] + ni)
-        xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), self.p, K)
+        xtx, xty, yty = _core.remote_na(xtx, xty, yty, [], [int(v) for v in ymiss], bool(naw), self.p, K)
         out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw,
                "ymiss": ymiss}
         return out
@@ -659,13 +687,16 @@ class RemoteDesign(_RemoteRows):
         finally:
             self._gconv = old
 
-    def _colsums_by(self, g: str | None, w: Any, mean: bool):
+    def _colsums_by(self, g: str | None, w: Any, mean: bool, *, diagonal: bool = False, scale: str | None = None):
         grouped = g is not None
         w = None if w is None else self._expr(w, "w")
-        out = _remote_compress.colsums(self, g, w, mean)  # compressed column sums, when R would
-        if out is not None:
-            return out
-        base, roles, sets, get = self._scan("colsums", (g, w, None))
+        if diagonal:
+            base, roles, sets, get = self._scan("moments", ([], w, None, True, False, None, False, scale, True))
+        else:
+            out = _remote_compress.colsums(self, g, w, mean)
+            if out is not None:
+                return out
+            base, roles, sets, get = self._scan("colsums", (g, w, None))
         titems, wna, nrows, ntot = [], None, None, None
         for i, (role, a, b) in enumerate(roles):
             if role == 1:
@@ -924,7 +955,7 @@ class RemoteTransposed:
             ys = [y] if vec else list(y)
         if not ys:
             raise ValueError("`y` must name at least one column or SQL expression.")
-        out = D._moments(ys, None, False)["xty"]
+        out = D._moments(ys, None, False, response_gram=False)["xty"]
         return out[:, 0] if vec else out
 
 
@@ -1036,15 +1067,16 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     if not database and _duckdb_keywords is None:
         _duckdb_keywords = [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
     kw = None if database else _duckdb_keywords
-    select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else _select
     from ._remote_source import RelationConnection
 
     if database:
-        types = con.types(table)
-    elif isinstance(con, RelationConnection):
-        types = con.types()
+        select, types = con.source(table)
     else:
-        types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
+        select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else _select
+        if isinstance(con, RelationConnection):
+            types = con.types()
+        else:
+            types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
     variables = [_classify(e, types, kw, lk) for e, lk in _factors(spec.formula)]
     ys = [] if response is None else _response(response, types, kw)
@@ -1095,7 +1127,8 @@ def _layout(spec, variables, ys, _lhs, types, kw, select, filt, run):
             proto[v.col] = pd.Categorical(cats, categories=cats)
             texts[v.col] = (cats, cats)
             continue
-        cols = f"s.{q}, CAST(s.{q} AS VARCHAR)"
+        key = f's.{q} COLLATE "binary"' if _binary_key(kw, types[v.col]) else f"s.{q}"
+        cols = f"{key}, CAST({key} AS VARCHAR)"
         if n is None:
             # The first level scan can also give us the number of complete rows.
             rows = run(f"SELECT {cols}, COUNT(*) FROM ({select}) AS s WHERE {filt} GROUP BY {cols}").fetchall()

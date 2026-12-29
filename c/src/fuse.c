@@ -1024,17 +1024,23 @@ static double key_cells(fusion *f, const request *r, int i, int nlev, const int 
     return out;
 }
 
-/* The cells of group g with the keys of r too, or -1 when that is not known. */
-static double joint_cells(const group *g, const request *r)
+/* The whole source group moves, including keys acquired by earlier merges.
+   Count shared expressions only once. Unknown cardinality precludes a merge. */
+static double joint_cells(const group *g, const group *other)
 {
     double c = 1;
     int i, k;
-    for (k = 0; k < g->nkey; k++) { if (g->cell[k] < 0) return -1; c *= g->cell[k]; }
-    for (i = 0; i < r->nitem; i++) if (r->key[i]) {
-	for (k = 0; k < g->nkey && g->key[k] != r->id[i]; k++) { }
+    for (k = 0; k < g->nkey; k++) {
+	if (g->cell[k] < 0) return -1;
+	c *= g->cell[k];
+	if (c > CELLS_MAX) return -1;
+    }
+    for (i = 0; i < other->nkey; i++) {
+	if (other->cell[i] < 0) return -1;
+	for (k = 0; k < g->nkey && g->key[k] != other->key[i]; k++) { }
 	if (k < g->nkey) continue;
-	if (r->cells[i] < 0) return -1;
-	c *= r->cells[i];
+	c *= other->cell[i];
+	if (c > CELLS_MAX) return -1;
     }
     return c;
 }
@@ -1207,6 +1213,7 @@ int xtx_sql_repeatable(const char *sql)
     for (i = 0; ok && i < q.n; i++) {
 	if (is(&q, i, "s") && is(&q, i + 1, ".") && is_name(&q, i + 2) && !is(&q, i + 3, "(")) {
 	    i += 2;
+	    if (is(&q, i + 1, "collate") && is(&q, i + 2, "\"binary\"")) i += 2;
 	} else if (!strchr("ns()+-*/", q.t[i].k) && !is(&q, i, "cast") && !is(&q, i, "as") &&
 	           !is(&q, i, "double")) ok = 0;
     }
@@ -1214,11 +1221,20 @@ int xtx_sql_repeatable(const char *sql)
     return ok;
 }
 
-int xtx_sql_fusible(const char *sql)
+int xtx_sql_fusible(const char *sql, int base_only)
 {
     fusion f;
     request r;
     int ok;
+    /* In a generated scan only the base contains caller expressions.
+       Check it for volatility without re-reading every aggregate. */
+    if (base_only) {
+	source q = {sql, NULL, 0};
+	int rc = xtx_sql_tokenize(sql, &q.t, &q.n);
+	ok = rc > 0 && q.n > 0 && plain(&q);
+	free(q.t);
+	return rc == 0 ? -1 : ok;
+    }
     memset(&f, 0, sizeof f);
     memset(&r, 0, sizeof r);
     ok = read_request(&f, &r, sql);
@@ -1226,10 +1242,11 @@ int xtx_sql_fusible(const char *sql)
     return f.bad ? -1 : ok;
 }
 
-xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev)
+xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev,
+                             const char *dialect)
 {
     fusion *f = (fusion *) calloc(1, sizeof(fusion));
-    int i, j, k, pass;
+    int i, j, k, pass, width = xtx_sql_column_limit(dialect);
     if (!f) return NULL;
     f->r = (request *) calloc((size_t) (n > 0 ? n : 1), sizeof(request));
     if (!f->r) { free(f); return NULL; }
@@ -1260,15 +1277,13 @@ xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, con
 	    join_group(f, &f->g[k], r);
 	    r->group = k;
 	} else {
-	    double best = 0, c;
+	    double best = 0;
 	    int to = -1;
 	    if (r->group < 0 || f->g[r->group].fixed) continue;
-	    c = joint_cells(&f->g[r->group], r);
-	    if (c < 0 || c > CELLS_MAX) continue;
 	    for (k = 0; k < f->ng; k++) if (k != r->group && f->g[k].members && !f->g[k].fixed &&
 							f->g[k].rows == r->rows) {
-		double u = joint_cells(&f->g[k], r);
-		if (u >= 0 && u <= CELLS_MAX && (to < 0 || u < best)) { best = u; to = k; }
+		double u = joint_cells(&f->g[k], &f->g[r->group]);
+		if (u >= 0 && (to < 0 || u < best)) { best = u; to = k; }
 	    }
 	    if (to < 0) continue;
 	    {					/* the whole group moves */
@@ -1308,7 +1323,17 @@ xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, con
 	    }
 	}
     }
-    for (k = 0; k < f->ng && !f->bad; k++) if (f->g[k].members > 1) write_group(f, &f->g[k]);
+    for (k = 0; k < f->ng && !f->bad; k++) if (f->g[k].members > 1) {
+	group *g = &f->g[k];
+	/* A fused projection can undo a width split by the scan planner.
+	   Let the hosts execute the original statements in that case. */
+	if (g->nagg <= width - g->nkey) write_group(f, g);
+	if (!g->sql || g->npool > width) {
+	    free(g->sql);
+	    g->sql = NULL;
+	    for (i = 0; i < n; i++) if (f->r[i].group == k) f->r[i].group = -1;
+	}
+    }
     /* the names of the columns, and the numbers of the statements without those that nobody uses */
     for (i = 0; i < n && !f->bad; i++) for (j = 0; f->r[i].group >= 0 && j < f->r[i].nitem && !f->bad; j++)
 	PUSH(f, f->names, f->nnames, name_of(f, &f->r[i].q, f->r[i].items[j].name));

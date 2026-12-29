@@ -53,7 +53,7 @@ xtx_frame_remote <- function(
     tt <- stats::terms(formula, data = src$proto)
     resp <- attr(tt, "response")
     spec <- if (resp > 0L) {
-        xtx_response_spec(attr(tt, "variables")[[resp + 1L]], src$types, src$holder$con)
+        xtx_response_spec(attr(tt, "variables")[[resp + 1L]], src$types, src$holder$con, env)
     } else {
         list(kind = "none", ncol = 0L, args = list(), present = character())
     }
@@ -150,14 +150,14 @@ xtx_frame_na_kind <- function(na.action) {
 ##     as a one-column matrix is its column in memory (but cbind() of a
 ##     factor gives its codes there: it stays a matrix of one column, the
 ##     call itself resolved as `a`, which R evaluates).
-xtx_response_spec <- function(lhs, types, con) {
+xtx_response_spec <- function(lhs, types, con, env = NULL) {
     col <- function(e) if (is.name(e) && as.character(e) %in% names(types)) as.character(e)
     ty <- function(e) if (is.null(col(e))) "" else types[[col(e)]]
-    if (is.call(lhs) && identical(lhs[[1L]], as.name("cbind"))) {
+    if (is.call(lhs) && identical(lhs[[1L]], as.name("cbind")) && xtx_base_call("cbind", env)) {
         es <- unname(as.list(lhs)[-1L])
         k <- length(es)
         if (k == 1L && ty(es[[1L]]) != "factor") {
-            return(xtx_response_spec(es[[1L]], types, con))
+            return(xtx_response_spec(es[[1L]], types, con, env))
         }
         if (k == 1L) {
             return(list(kind = "matrix", ncol = 1L, args = list(a = lhs), present = col(es[[1L]])))
@@ -171,7 +171,7 @@ xtx_response_spec <- function(lhs, types, con) {
     }
     ## (factor(x), as.factor(x), as.character(x) of a text, ENUM or integer
     ## column: the factor of the column, xtx_factor_call())
-    fc <- xtx_factor_call(lhs, types)
+    fc <- xtx_factor_call(lhs, types, env)
     if (!is.null(fc)) {
         return(list(kind = "factor", ncol = 1L, args = list(), present = fc$col, text = fc$text))
     }
@@ -498,15 +498,28 @@ xtx_materialize <- function(
     con <- src$holder$con
     xtx_db_only(con, sprintf("`%s`, which R evaluates,", deparse2(exprs[[1L]])))
     q <- function(x) as.character(xtx_db_quote(con, x))
-    from <- xtx_remote_base_table(src)
+    ## A user column named rowid shadows DuckDB's physical row number,
+    ## including in a copy of the source. Give such a copy its own dense
+    ## ordinal and keep it out of the data passed to R.
+    cols <- names(src$types)
+    shadowed <- xtx_starts_ci(cols[nchar(cols) == 5L], "rowid")
+    key <- "rowid"
+    projection <- "*"
+    from <- if (!shadowed) xtx_remote_base_table(src)
     raw <- NULL
     if (is.null(from)) {
         raw <- q(xtx_tmp_name("xtx_raw"))
-        xtx_db_execute(con, sprintf("CREATE TEMPORARY TABLE %s AS %s", raw, src$select))
+        select <- src$select
+        if (shadowed) {
+            key <- xtx_free_prefix(src, "__xtx_row")
+            select <- sprintf("SELECT *, row_number() OVER () AS %s FROM (%s) AS s", key, select)
+            projection <- sprintf("* EXCLUDE (%s)", key)
+        }
+        xtx_db_execute(con, sprintf("CREATE TEMPORARY TABLE %s AS %s", raw, select))
         on.exit(xtx_db_execute(con, sprintf("DROP TABLE IF EXISTS %s", raw)), add = TRUE)
         from <- raw
     }
-    r <- xtx_db_get(con, sprintf("SELECT MIN(rowid) AS lo, MAX(rowid) AS hi FROM %s", from))
+    r <- xtx_db_get(con, sprintf("SELECT MIN(%s) AS lo, MAX(%s) AS hi FROM %s", key, key, from))
     out <- xtx_tmp_name("xtx_eval")
     created <- FALSE
     write <- function(df) {
@@ -565,7 +578,8 @@ xtx_materialize <- function(
         while (a <= hi) {
             chunk <- xtx_db_get(
                 con,
-                sprintf("SELECT * FROM %s WHERE rowid >= %.0f AND rowid < %.0f", from, a, a + chunk_size)
+                sprintf("SELECT %s FROM %s WHERE %s >= %.0f AND %s < %.0f",
+                        projection, from, key, a, key, a + chunk_size)
             )
             ## (evaluated before the write, so that its errors are not
             ## reported as errors of dbWriteTable())
@@ -658,20 +672,6 @@ xtx_eval_model <- function(expr, chunk, env, m, nm, prev = NULL) {
     list(cols = stats::setNames(cols, info$cols), info = info)
 }
 
-## Resolve an argument (xtx_resolve_arg()), or, when its R expression has no
-## SQL translation, return it for evaluation in R: list(sql, inputs) or
-## list(expr, reason).
-xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE) {
-    if (is.null(x)) {
-        return(NULL)
-    }
-    if (is.call(x) && !deparse2(x[[1L]]) %in% c("SQL", "DBI::SQL")) {
-        tr <- if (bool) xtx_sql_bool(x, types, con) else xtx_sql_num(x, types, con)
-        if (is.null(tr$sql)) return(list(expr = x, reason = tr$reason))
-    }
-    xtx_resolve_arg(x, env, types, con, what, bool)
-}
-
 ## The expressions of a fit that SQL cannot compute, as one message:
 ## "weights `myfun(x)` cannot be translated to SQL (myfun() has no SQL
 ## translation)".
@@ -739,7 +739,7 @@ design_resolve <- function(x, exprs, env = parent.frame(), logical = character()
     if (!inherits(x, "xtx_remote")) {
         stop("`response` applies only to a remote design.", call. = FALSE)
     }
-    spec <- xtx_response_spec(response, x$src$types, xtx_con(x))
+    spec <- xtx_response_spec(response, x$src$types, xtx_con(x), env)
     if (any(names(spec$args) %in% names(exprs))) {
         stop("With `response`, `exprs` cannot be named `y`, `a` or `b`.", call. = FALSE)
     }

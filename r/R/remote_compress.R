@@ -4,7 +4,7 @@
 ## Rows with the same factor codes and the same values of the numeric
 ## variables give the same design row. When the remote data has few such
 ## cells (a design of factors and discrete numeric variables), the one scan
-## (xtx_sql_scan()) groups by every factor of the design and every numeric
+## (xtx_sql_request()) groups by every factor of the design and every numeric
 ## variable, and sums, per cell, the rows, the weights and the (weighted)
 ## responses; the design of the cells is X[c, cols_t] = N_t(c) C_t[F_t(c), ]
 ## with the engine's own C_t (xtx_sql_cell_design()), and
@@ -23,7 +23,7 @@
 ## min(n / 2, getOption("xtx.remote_compress_max", 1e6)) cells;
 ## TRUE always compresses (unless every row is distinct); FALSE never.
 ## A scan that gives up returns no cell: they are counted in the database
-## (xtx_sql_scan(), `limit`), and the ordinary scan follows.
+## (xtx_sql_request(), `cap`), and the ordinary scan follows.
 
 xtx_compress_mode <- function(mode = getOption("xtx.remote_compress", FALSE)) {
     if (!(isTRUE(mode) || isFALSE(mode) || identical(mode, "auto"))) {
@@ -45,7 +45,7 @@ xtx_compress_mode <- function(mode = getOption("xtx.remote_compress", FALSE)) {
 ##     the number of rows and at most
 ##     getOption("xtx.remote_compress_max", 1e6).
 ## The real GROUP BY gives up as well when it has more patterns than
-## that (xtx_sql_scan(), `limit`; xtx_sql_cell_design()). The estimate is asked once for the rows of
+## that (xtx_sql_request(), `cap`; xtx_sql_cell_design()). The estimate is asked once for the rows of
 ## a design and a set of keys; the operations differ only in `ratio`.
 xtx_compress_worth <- function(D, keys, n, group = character(), ratio) {
     ck <- paste(c(D$filter, keys, group), collapse = "\r")
@@ -222,7 +222,7 @@ xtx_sql_cells <- function(D, cap) {
 
 ## The design of the cells (the rows of `res`, a result of the scan), or
 ## NULL when the trial failed: the scan found more cells than `cap`, or as
-## many as the rows, and returned none of them (xtx_sql_scan(), `limit`).
+## many as the rows, and returned none of them (xtx_sql_request(), `cap`).
 xtx_sql_cell_design <- function(D, res, cap) {
     G <- nrow(res)
     if (G == 0L || (!is.null(cap) && G > xtx_sql_limit(D, cap))) {
@@ -266,7 +266,8 @@ xtx_sql_patterns <- function(D, z, w = NULL, keys = NULL, mode = xtx_compress_mo
     ck <- xtx_sql_cells(D, cap)
     gn <- if (length(keys)) paste0("__xtx_g", seq_along(keys)) else character()
     p <- xtx_sql_patterns_plan(D, z, w, keys, cap)
-    sc <- xtx_sql_run(D, p)
+    if (length(p$sql) != 1L) return(NULL)
+    sc <- xtx_sql_run(D, p, cap)
     id <- list(
         n = xtx_sql_item_of(p, "PAT_N"),
         sw = xtx_sql_item_of(p, "PAT_SW"),

@@ -80,11 +80,11 @@ class _Result:
 
 
 def _column(values: tuple) -> Any:
-    """A column of a result: float64 for numbers with a NULL (NaN) or decimals, else what pandas makes of it."""
+    """Keep exact Decimal keys. Numeric reductions cast their own result columns to float64."""
     kinds = {type(v) for v in values}
-    if kinds and kinds <= {int, float, Decimal, type(None)} and kinds != {int} and kinds != {type(None)}:
+    if kinds and kinds <= {int, float, type(None)} and kinds != {int} and kinds != {type(None)}:
         return np.array([np.nan if v is None else float(v) for v in values], dtype=np.float64)
-    return pd.Series(list(values), dtype=object if str in kinds else None)
+    return pd.Series(list(values), dtype=object if str in kinds or Decimal in kinds else None)
 
 
 def _type(name: str) -> str:
@@ -115,6 +115,10 @@ def _text(s: str) -> str:
     return "'%s'" % s.replace("'", "''")
 
 
+def _identifier(s: str) -> str:
+    return '"%s"' % s.replace('"', '""')
+
+
 class DialectConnection:
     """A connection to a database, for the statements of remote designs.  ``dialect``: the name of its SQL."""
 
@@ -122,6 +126,7 @@ class DialectConnection:
         self._con, self._kind = con, _driver(con) or "dbapi"
         self._names: list[str] = []  # the Boolean and text columns, and "b" or "t" for each
         self._kinds = ""
+        self._source: tuple[str, str, dict[str, str]] | None = None
         if self._kind == "alchemy" and not hasattr(con, "exec_driver_sql"):  # an engine
             self._con = con.connect()
         self.dialect = dialect or self._find()
@@ -183,26 +188,33 @@ class DialectConnection:
     def execute(self, sql: str) -> _Result:
         return self._run(self.translate(sql))
 
-    def types(self, table: str) -> dict[str, str]:
-        """The columns of a table or view (``"table"``, ``"schema.table"``), with their types in DuckDB's names."""
-        out = {c: _type(t) for c, t in self._columns(table)}
+    def source(self, table: str) -> tuple[str, dict[str, str]]:
+        """Resolve a table once per materializer, including when formulaic asks for its columns first."""
+        if self._source is not None and self._source[0] == table:
+            return self._source[1], self._source[2]
+        if "\0" in table:
+            raise ValueError("`table` has an embedded null character.")
+        parts = table.split(".")
+        if self.dialect == "sqlite":
+            ref, columns = self._sqlite_columns(parts)
+        else:
+            ref = ".".join(map(_identifier, parts))
+            columns = self._columns(ref, parts[-1])
+        out = {c: _type(t) for c, t in columns}
         if not out:
             raise ValueError(f"The database has no table or view `{table}`.")
         kinds = {"BOOLEAN": "b", "VARCHAR": "t"}
         self._names = [c for c, t in out.items() if t in kinds]
         self._kinds = "".join(kinds[out[c]] for c in self._names)
-        return out
+        select = "SELECT * FROM " + ref
+        self._source = table, select, out
+        return select, out
 
-    def _columns(self, table: str) -> list[tuple[str, str]]:
-        quoted = self.translate('SELECT * FROM "%s"' % table.replace('"', '""'))[len("SELECT * FROM "):]
+    def _columns(self, ref: str, name: str) -> list[tuple[str, str]]:
+        quoted = self.translate("SELECT * FROM " + ref)[len("SELECT * FROM "):]
         if self.dialect == "postgres":  # (temporary tables and the search path too)
             sql = ("SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = "
                    f"CAST({_text(quoted)} AS regclass) AND attnum > 0 AND NOT attisdropped ORDER BY attnum")
-        elif self.dialect == "sqlite":
-            schema, _, name = table.rpartition(".")
-            rows = self._run(f"SELECT name, type FROM pragma_table_info({_text(name)}"
-                             + (f", {_text(schema)}" if schema else "") + ")").fetchall()
-            return [(c, t or self._sqlite_type(c, quoted)) for c, t in rows]
         elif self.dialect in ("mysql", "mariadb"):
             sql = f"SHOW COLUMNS FROM {quoted}"
         elif self.dialect == "spark":
@@ -213,9 +225,9 @@ class DialectConnection:
             sql = ("SELECT c.name, t.name FROM sys.columns c JOIN sys.types t ON c.user_type_id = t.user_type_id "
                    f"WHERE c.object_id = OBJECT_ID({_text(quoted)}) ORDER BY c.column_id")
         else:
-            schema, _, name = table.rpartition(".")
-            sql = (f"SELECT column_name, data_type FROM `{schema}`.INFORMATION_SCHEMA.COLUMNS "
-                   f"WHERE table_name = {_text(name)} ORDER BY ordinal_position")
+            schema = ref[:-len(_identifier(name))]
+            sql = self.translate(f"SELECT column_name, data_type FROM {schema}INFORMATION_SCHEMA.COLUMNS "
+                                 f"WHERE table_name = {_text(name)} ORDER BY ordinal_position")
         out = []
         for row in self._run(sql).fetchall():
             name, ty = (x.decode() if isinstance(x, bytes) else x for x in row[:2])
@@ -224,8 +236,24 @@ class DialectConnection:
             out.append((name, ty))
         return out
 
+    def _sqlite_columns(self, parts: list[str]) -> tuple[str, list[tuple[str, str]]]:
+        # A CTE can shadow a table even when its name is quoted. Resolve the actual schema
+        # with the columns, in SQLite's search order (temp, main, then attached databases).
+        if len(parts) > 2:
+            raise ValueError("SQLite expects a table name or schema.table.")
+        name = parts[-1]
+        where = f" WHERE d.name = {_text(parts[0])} COLLATE NOCASE" if len(parts) == 2 else ""
+        rows = self._run("SELECT d.name, p.name, p.type FROM pragma_database_list AS d "
+                         f"CROSS JOIN pragma_table_info({_text(name)}, d.name) AS p{where} "
+                         "ORDER BY d.seq = 1 DESC, d.seq, p.cid").fetchall()
+        if not rows:
+            return "", []
+        schema = rows[0][0]
+        ref = f"{_identifier(schema)}.{_identifier(name)}"
+        return ref, [(c, t or self._sqlite_type(c, ref)) for db, c, t in rows if db == schema]
+
     def _sqlite_type(self, column: str, table: str) -> str:
         """The type of a column without one (an expression of a view): that of its first value."""
-        q = '"%s"' % column.replace('"', '""')
+        q = _identifier(column)
         rows = self._run(f"SELECT typeof({q}) FROM {table} WHERE {q} IS NOT NULL LIMIT 1").fetchall()
         return rows[0][0] if rows else "real"

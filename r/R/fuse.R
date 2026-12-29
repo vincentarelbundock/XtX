@@ -318,13 +318,17 @@ xtx_fuse_next <- function() {
 }
 
 ## The results of queries of a design that do not depend on each other.
-xtx_queries <- function(D, sql) {
+xtx_queries <- function(D, sql, base = NULL) {
     if (!is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, sql)
     F <- xtx_fusing
     if (is.null(F$todo)) {
         return(lapply(sql, function(q) xtx_query_now(D, q)))
     }
-    share <- vapply(sql, function(q) .Call(C_xtx_c_sql_fusible, enc2utf8(q)), NA, USE.NAMES = FALSE)
+    share <- if (is.null(base)) {
+        vapply(sql, function(q) .Call(C_xtx_c_sql_fusible, enc2utf8(q), FALSE), NA, USE.NAMES = FALSE)
+    } else {
+        rep(.Call(C_xtx_c_sql_fusible, enc2utf8(base), TRUE), length(sql))
+    }
     cells <- lapply(sql, function(q) xtx_fuse_cell(D = D, sql = q))
     F$pending <- c(F$pending, cells[share])
     for (cell in cells[!share]) {
@@ -365,7 +369,8 @@ xtx_fuse_send <- function(cells) {
             vapply(cell$D$vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE)
         })
         sql <- enc2utf8(vapply(cells, function(cell) cell$sql, ""))
-        plan <- .Call(C_xtx_c_sql_fuse, sql, lapply(levels, as.integer))
+        con <- xtx_con(cells[[1L]]$D)
+        plan <- .Call(C_xtx_c_sql_fuse, sql, lapply(levels, as.integer), if (xtx_is_db(con)) con$dialect)
         for (k in which(!is.na(plan[[1L]]))) {
             own <- which(vapply(plan[[2L]], function(r) !is.null(r) && r[[1L]] == k, NA))
             ## (if the shared statement fails, each runs alone and reports its own error)

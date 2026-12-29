@@ -121,6 +121,11 @@ for (db in names(cons)) {
         crossprod(Z)
     }
     hr <- design_groups(R, "i")
+    ## In each branch of a translated GROUPING SETS, only the active
+    ## group code can be present. Test both the values and their order.
+    both <- design_statistic(y, "sum", by = list(gr, hr))
+    expect_equal(both, list(design_statistic(y, "sum", by = gr),
+                            design_statistic(y, "sum", by = hr)), info = paste(db, "two groupings"))
     expect_equal(design_fuse({twice(R, gr, hr)}), twice(R, gr, hr), info = db)
     for (key in c("g", "i", "f")) {
         lazy <- design_groups(R, key, lazy = TRUE)

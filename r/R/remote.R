@@ -154,7 +154,7 @@ xtx_source <- function(source, table = NULL) {
         if (is.null(table)) {
             stop("A connection needs `table`, the name of a table or view.", call. = FALSE)
         }
-        qt <- as.character(xtx_db_quote(con, table))
+        qt <- xtx_db_table(con, table)
         select <- sprintf("SELECT * FROM %s", qt)
         label <- sprintf("table %s", qt)
         ## A DuckDB table may support rowid. Probe only for batch reads.
@@ -293,14 +293,14 @@ xtx_tmp_name <- function(prefix) {
 ##         "other" (evaluated in R).
 ## factor(x), as.factor(x) or as.character(x) of a column x that is text,
 ## an ENUM or an integer: a factor variable on that column, which the
-## database groups by its text (xtx_sql_key()). Its levels are those R
+## database groups by its text (xtx_sql_base()). Its levels are those R
 ## gives: of factor(x), the values in their order (of an integer column,
 ## numeric; of an ENUM, that of its type); of as.character(x), a character
 ## variable, which a model frame makes a factor with levels sorted as text
 ## (`text`). Other columns (a double has no text that is R's as.character()
 ## for every value; a logical has other labels) and other calls (with
 ## `levels` or `labels`) are evaluated in R. list(col, text), or NULL.
-xtx_factor_call <- function(e, types) {
+xtx_factor_call <- function(e, types, env = NULL) {
     if (!is.call(e) || length(e) != 2L || !is.name(e[[1L]]) || !is.name(e[[2L]])) {
         return(NULL)
     }
@@ -310,7 +310,7 @@ xtx_factor_call <- function(e, types) {
     fn <- as.character(e[[1L]])
     col <- as.character(e[[2L]])
     if (
-        !fn %in% c("factor", "as.factor", "as.character") ||
+        !fn %in% c("factor", "as.factor", "as.character") || !xtx_base_call(fn, env) ||
             !isTRUE(types[col] %in% c("character", "factor", "integer"))
     ) {
         return(NULL)
@@ -318,7 +318,7 @@ xtx_factor_call <- function(e, types) {
     list(col = col, text = fn == "as.character")
 }
 
-xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case) {
+xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case, env) {
     v <- list(
         name = name,
         expr = expr,
@@ -354,7 +354,7 @@ xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case) {
     }
     ## factor(x), as.factor(x), as.character(x) of a text, ENUM or integer
     ## column: the factor of the column
-    fc <- xtx_factor_call(expr, types)
+    fc <- xtx_factor_call(expr, types, env)
     if (!is.null(fc) && (formula_case || in_xlev)) {
         v$kind <- "factor"
         v$col <- fc$col
@@ -367,7 +367,7 @@ xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case) {
     }
     ## offset(e): a numeric variable in no term
     e <- if (is.call(expr) && identical(expr[[1L]], as.name("offset")) && length(expr) == 2L) expr[[2L]] else expr
-    tr <- xtx_sql_num(e, types, xtx_con(D))
+    tr <- xtx_sql_num(e, types, xtx_con(D), env)
     if (is.null(tr$sql)) {
         v$reason <- tr$reason
     } else {
@@ -429,7 +429,7 @@ xtx_remote_formula <- function(
     tt <- stats::terms(formula, data = src$proto)
     tv <- xtx_terms_vars(tt)
     types <- src$types
-    D$vars <- Map(function(nm, e) xtx_remote_var(nm, e, types, D, NULL, TRUE), tv$names, tv$exprs)
+    D$vars <- Map(function(nm, e) xtx_remote_var(nm, e, types, D, NULL, TRUE, environment(tt)), tv$names, tv$exprs)
     names(D$vars) <- tv$names
     ## variables computed in R into columns of the source
     for (nm in names(override)) {
@@ -634,7 +634,8 @@ xtx_remote_spec <- function(plan, src, na = "pass") {
     tv <- xtx_terms_vars(plan$terms)
     xl <- plan$xlevels
     xtx_remote_check_classes(plan, src, tv, xl)
-    D$vars <- Map(function(nm, e) xtx_remote_var(nm, e, src$types, D, xl, FALSE), tv$names, tv$exprs)
+    env <- environment(plan$terms)
+    D$vars <- Map(function(nm, e) xtx_remote_var(nm, e, src$types, D, xl, FALSE, env), tv$names, tv$exprs)
     names(D$vars) <- tv$names
     D$filter <- xtx_remote_filter(D)
     D
@@ -969,7 +970,12 @@ xtx_remote_cols <- function(D, x, what, several = FALSE, numeric = TRUE) {
     if (numeric) {
         xtx_numeric_cols(D, x)
     }
-    list(D = D, sql = sprintf("s.%s", xtx_qi(D, x)), names = x)
+    sql <- sprintf("s.%s", xtx_qi(D, x))
+    if (what %in% c("key", "group")) {
+        binary <- xtx_binary_keys(D, x)
+        sql[binary] <- sprintf('%s COLLATE "binary"', sql[binary])
+    }
+    list(D = D, sql = sql, names = x)
 }
 
 ## The design over the same rows, with extra columns `exprs` (named SQL
@@ -997,11 +1003,13 @@ xtx_remote_extend <- function(D, exprs, what = "expression") {
 ## *Compression*; not with `wy`, or with compress = FALSE), else one scan.
 ## `ys`, `w`, `wy`: SQL expressions over the source (xtx_remote_cols(),
 ## xtx_sql_moments()).
-xtx_remote_moments <- function(x, ys = character(), w = NULL, gram = TRUE, wy = NULL, compress = TRUE) {
+xtx_remote_moments <- function(
+    x, ys = character(), w = NULL, gram = TRUE, wy = NULL, compress = TRUE, response_gram = is.null(wy), scales = NULL
+) {
     cap <- if (compress && is.null(wy)) xtx_compress_cap(x, op = "products")
-    out <- if (!is.null(cap)) xtx_sql_moments(x, ys, w, gram, cap = cap)
+    out <- if (!is.null(cap)) xtx_sql_moments(x, ys, w, gram, cap = cap, response_gram = response_gram, scales = scales)
     if (is.null(out)) {
-        out <- xtx_sql_moments(x, ys, w, gram, wy = wy)
+        out <- xtx_sql_moments(x, ys, w, gram, wy = wy, response_gram = response_gram, scales = scales)
     }
     out
 }
@@ -1021,10 +1029,9 @@ xtx_remote_gram_xty <- function(x, Y = NULL) {
     }
     yc <- xtx_remote_cols(x, Y, "y")
     sc <- yc$D$scale
-    xtx_remote_moments(xtx_remote_unscaled(yc$D), yc$sql, xtx_sql_times(sc, sc), wy = sc, compress = FALSE)[c(
-        "xtx",
-        "xty"
-    )]
+    xtx_remote_moments(
+        xtx_remote_unscaled(yc$D), yc$sql, wy = sc, compress = FALSE, response_gram = FALSE, scales = c(sc, sc)
+    )[c("xtx", "xty")]
 }
 
 #' @export
@@ -1083,6 +1090,9 @@ xtx_remote_scale_sql <- function(D, s, op, what = "scale") {
     out <- if (is.null(D$scale)) e else sprintf("%s * %s", D$scale, e)
     ## check the expression now
     xtx_remote_extend(D, c(`__xtx_scale` = out), what)
+    ## Keep the last multiplication available for crossprod(x, w * y).
+    ## The product of the weight and y's scale may be out of range.
+    if (!is.null(D$scale) && op == "*") attr(out, "operands") <- c(D$scale, e)
     out
 }
 
@@ -1204,8 +1214,23 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
         if (!is.null(y)) {
             x <- xtx_design_with(x, y, short = FALSE)
         }
-        w <- xtx_sql_times(x$scale, if (is.null(y)) x$scale else y$scale)
-        return(xtx_remote_moments(xtx_remote_unscaled(x), w = w)$xtx)
+        right <- if (is.null(y)) x$scale else y$scale
+        left <- x$scale
+        if (is.null(attr(right, "operands")) && !is.null(attr(left, "operands"))) {
+            right <- left
+            left <- y$scale
+        }
+        operands <- attr(right, "operands")
+        if (!is.null(left) && !is.null(operands) && !identical(left, right)) {
+            return(xtx_remote_moments(
+                xtx_remote_unscaled(x), w = operands[2L], scales = c(left, operands[1L])
+            )$xtx)
+        }
+        scales <- c(left, right)
+        ## One scale is an ordinary weight. With two, scale each column
+        ## separately so their product need not be representable.
+        if (length(scales) == 2L) return(xtx_remote_moments(xtx_remote_unscaled(x), scales = scales)$xtx)
+        return(xtx_remote_moments(xtx_remote_unscaled(x), w = xtx_sql_times(scales))$xtx)
     }
     ## X' diag(s_x) Y for columns: names, a DBI::SQL() expression, or the
     ## remote columns of the fitting core (primitives.R)
@@ -1216,7 +1241,7 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
         )
     }
     yc <- xtx_remote_cols(x, y, "y", several = TRUE)
-    out <- xtx_remote_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale, gram = FALSE)$xty
+    out <- xtx_remote_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale, gram = FALSE, response_gram = FALSE)$xty
     colnames(out) <- yc$names %||% colnames(y)
     out
 }

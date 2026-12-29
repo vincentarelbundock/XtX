@@ -249,7 +249,7 @@ def test_infinity_is_never_a_missing_value(con):
 @pytest.mark.parametrize("dialect", ["postgres", "sqlite", "mysql", "mariadb", "sqlserver", "spark", "trino",
                                      "bigquery"])
 def test_strings_and_names_are_quoted(dialect):
-    sql = _core.sql_translate(dialect, """SELECT s."a""b`" AS k FROM "sch.Tab" AS s WHERE s.f = 'it''s \\'""", [], "")
+    sql = _core.sql_translate(dialect, """SELECT s."a""b`" AS k FROM "sch"."Tab" AS s WHERE s.f = 'it''s \\'""", [], "")
     back = dialect in ("mysql", "mariadb", "spark", "bigquery")
     assert ("`sch`.`Tab`" if back else '"sch"."Tab"') in sql
     assert {"bigquery": '`a"b\\``'}.get(dialect, '`a"b```' if back else '"a""b`"') in sql

@@ -1,6 +1,6 @@
 ## Assembly of remote products in the C core (core/assemble.c, src/remote.c).
 ##
-## The scan of the database (xtx_sql_scan()) returns, for each pair of terms
+## The scan of the database (xtx_sql_run()) returns, for each pair of terms
 ## (and for each term, with the responses), the sums of the products of the
 ## terms' numeric columns by cell of the combined levels of their factors:
 ## the cells as codes (keys decoded by xtx_sql_decode()) and the sums, the

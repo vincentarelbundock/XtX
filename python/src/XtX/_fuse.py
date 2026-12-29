@@ -289,14 +289,14 @@ def _values(cells: list[_Cell]) -> list[Any]:
     return [c.value for c in cells]
 
 
-def queries(D: RemoteDesign, sql: list[str]) -> list[pd.DataFrame]:
+def queries(D: RemoteDesign, sql: list[str], base: str | None = None) -> list[pd.DataFrame]:
     """The results of statements that do not depend on each other."""
     if _explain.previewing.get():
         raise _explain.Captured(D, sql)
     if _state.todo is None:
         return [D._query_now(q) for q in sql]
     cells = [_Cell(design=D, sql=q) for q in sql]
-    share = [_core.sql_fusible(q) for q in sql]
+    share = [_core.sql_fusible(q) for q in sql] if base is None else [_core.sql_fusible(base, True)] * len(sql)
     _state.pending += [c for c, s in zip(cells, share) if s]
     for c, s in zip(cells, share):
         if not s:
@@ -338,7 +338,8 @@ def _by_connection(cells):
 
 def _shared(cells: list[_Cell]):
     if len(cells) > 1:
-        sql, parts = _core.sql_fuse([c.sql for c in cells], [[len(v.levels) for v in c.design._vars] for c in cells])
+        sql, parts = _core.sql_fuse([c.sql for c in cells], [[len(v.levels) for v in c.design._vars] for c in cells],
+                                    getattr(cells[0].design._con, "dialect", None))
         for k, statement in enumerate(sql):
             if statement is None:
                 continue

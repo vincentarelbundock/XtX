@@ -46,10 +46,10 @@ expect_identical(XtX:::xtx_qi(D0, x), as.character(DBI::dbQuoteIdentifier(con, x
 q0 <- .Call(XtX:::C_xtx_c_sql_quote, NULL, enc2utf8(x))
 expect_identical(q0, as.character(DBI::dbQuoteIdentifier(con, x)))
 
-## products: columns in byte order, whatever the locale; responses and weights after them
+## products: keep the order of long interactions; responses and weights after them
 expect_identical(
     XtX:::xtx_sql_prod(c("__xtx_v3_1", "__xtx_v21", "__xtx_v2_1", "__xtx_v3"), NULL, "__xtx_y1"),
-    "__xtx_v21 * __xtx_v2_1 * __xtx_v3 * __xtx_v3_1 * __xtx_y1"
+    "__xtx_v3_1 * __xtx_v21 * __xtx_v2_1 * __xtx_v3 * __xtx_y1"
 )
 expect_identical(XtX:::xtx_sql_prod(character()), "CAST(1 AS DOUBLE)")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_w"), "__xtx_w")
@@ -227,16 +227,13 @@ expect_true(grepl("^CAST\\(\\(enum_code\\(.*\\) \\+ 1\\) = [0-9]+ AS DOUBLE\\)$"
 expect_identical(one$joins, "")
 dense <- XtX:::xtx_sql_predict(D1, matrix(rnorm(ncol(D1)), ncol = 1L))
 expect_true(grepl("list_extract([", dense$preds, fixed = TRUE)) # a list of the values by the code
-expect_true(grepl("(s.h) AS VARCHAR) = xtx_p1.k1", dense$joins, fixed = TRUE)) # h is text: joined
+expect_true(grepl('CAST((s.h COLLATE "binary") AS VARCHAR) = xtx_p1.k1', dense$joins, fixed = TRUE))
 Dt <- design_matrix(~tf, con, table = "pd")
 pt <- XtX:::xtx_sql_predict(Dt, matrix(rnorm(ncol(Dt)), ncol = 1L))
 expect_true(grepl("^ LEFT JOIN \\(VALUES \\(", pt$joins)) # text: a joined table of the values
 expect_true(grepl("'it''s'", pt$joins, fixed = TRUE)) # quoted as the driver does
 expect_true(grepl("xtx_p1.v1", pt$preds, fixed = TRUE))
-expect_true(
-    grepl("CAST((s.tf) AS VARCHAR) = xtx_p1.k1", pt$joins, fixed = TRUE) ||
-        grepl("(s.tf) = xtx_p1.k1", pt$joins, fixed = TRUE)
-)
+expect_true(grepl('CAST((s.tf COLLATE "binary") AS VARCHAR) = xtx_p1.k1', pt$joins, fixed = TRUE))
 ## a column of zeros, and the selection of no term
 expect_identical(XtX:::xtx_sql_predict(D1, matrix(0, ncol(D1), 2L))$preds[1L] != "", TRUE)
 

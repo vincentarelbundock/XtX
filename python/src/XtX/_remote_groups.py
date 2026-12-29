@@ -11,6 +11,7 @@ from ._graph import record, executing, _active, requested_counts
 from functools import cached_property
 
 import datetime
+from decimal import Decimal
 from typing import Any
 
 import numpy as np
@@ -286,6 +287,8 @@ def _literal(v: Any) -> str:
         return "TRUE" if v else "FALSE"
     if isinstance(v, (int, np.integer)):
         return str(int(v))
+    if isinstance(v, Decimal) and v.is_finite():
+        return format(v, "f")
     if isinstance(v, (float, np.floating)):
         return _sql_double(float(v))
     text = "'%s'" % str(v).replace("'", "''")
@@ -295,9 +298,8 @@ def _literal(v: Any) -> str:
 
 
 def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
-    """The rows of `v` (G x k) of each row's group, as a column: a join to the values by level.  In DuckDB they are
-    in a temporary table, which lives as long as the connection (R's xtx_c_lookup()); elsewhere in the statement, so
-    that no right to create tables is needed."""
+    """Join the values by level. Only a DuckDB connection can register a frame explicitly.
+    A relation's implicit Python variable lookup can silently read a table with the same name."""
     from ._remote import _sql_double
     from ._remote_columns import RemoteColumn, _Node, _stem
     from ._remote_dialects import DialectConnection
@@ -305,23 +307,20 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
 
     D = g.design
     key, conv = g._sql_key()
-    levels = [str(x) for x in g._index] if conv is not None else list(g._index)
+    levels = [format(x, "f") if isinstance(x, Decimal) else str(x) for x in g._index] if conv else list(g._index)
     names = ["v%d" % (j + 1) for j in range(v.shape[1])]
     stem = _stem("lk", D._types)
-    if isinstance(D._con, DialectConnection):
+    if isinstance(D._con, (DialectConnection, RelationConnection)):
         rows = ", ".join("(%s, %s)" % (_literal(lv), ", ".join(_sql_double(float(x)) for x in r))
                          for lv, r in zip(levels, v))
         table = "(VALUES %s) AS l(k, %s)" % (rows, ", ".join(names))
     else:
         frame = pd.DataFrame({"k": levels if conv is not None else g._index, **dict(zip(names, v.T))})
-        if isinstance(D._con, RelationConnection):
-            D._con.write(stem, frame)
-        else:
-            D._con.register(stem + "_r", frame)
-            try:
-                D._con.execute(f'CREATE TEMPORARY TABLE "{stem}" AS SELECT * FROM "{stem}_r"')
-            finally:
-                D._con.unregister(stem + "_r")
+        D._con.register(stem + "_r", frame)
+        try:
+            D._con.execute(f'CREATE TEMPORARY TABLE "{stem}" AS SELECT * FROM "{stem}_r"')
+        finally:
+            D._con.unregister(stem + "_r")
         table = f'"{stem}" AS l'
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
     node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {key} = l.k",
@@ -381,6 +380,8 @@ def _metadata_from_rows(df, key, conv):
                          f"the rows with a key first (for instance a view with `WHERE {key} IS NOT NULL`, as `table`).")
     # the order of design_statistic(D, by=key): sorted() of the values the database returns
     lv = pd.Index(df["__xtx_g"].unique()).sort_values()
+    if len(lv) != len(df):
+        raise ValueError(f"Distinct database keys for `{key}` became indistinguishable in Python.")
     counts = np.zeros(len(lv), dtype=np.int64)
     counts[lv.get_indexer(df["__xtx_g"])] = df["__xtx_n"].to_numpy(dtype=np.int64)
     return lv.rename(key), counts

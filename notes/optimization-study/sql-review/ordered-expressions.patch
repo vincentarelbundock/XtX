@@ -1,0 +1,114 @@
+--- a/c/src/sql.c
++++ b/c/src/sql.c
+@@ -589,9 +589,35 @@
+     return n > 1 ? fmin(cap, n - 1) : cap;
+ }
+ 
++typedef struct { const char *s; int i; } strpos;
++static int cmp_strpos(const void *a, const void *b)
++{
++    const strpos *x = (const strpos *) a, *y = (const strpos *) b;
++    int c = strcmp(x->s, y->s);
++    return c ? c : (x->i > y->i) - (x->i < y->i);
++}
++
++/* A first-use expression number for each item. */
++static int scan_exprs(xtx_sqlscan *sc, int *indices)
++{
++    strpos *order = malloc((size_t)sc->ni * sizeof(*order));
++    int i, first = 0, n = 0;
++    if (!order) return -1;
++    for (i = 0; i < sc->ni; i++) { order[i].s = sc->e[i]; order[i].i = i; }
++    qsort(order, (size_t)sc->ni, sizeof(*order), cmp_strpos);
++    for (i = 0; i < sc->ni; i++) {
++        if (!i || strcmp(order[i].s, order[i-1].s) != 0) first = order[i].i;
++        indices[order[i].i] = first;
++    }
++    free(order);
++    for (i = 0; i < sc->ni; i++)
++        indices[i] = indices[i] == i ? ++n : indices[indices[i]];
++    return n;
++}
++
+ /* One statement: items i[0..ni) summed within the sets (each sorted). */
+ static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *items,
+-			  int nsets, const int *const *sets, const int *nset)
++			  int nsets, const int *const *sets, const int *nset, const int *idx, int *local)
+ {
+     sbuf b, grp;
+     int a, k, s, nge = 0, nkeys = 0, nkc;
+@@ -616,10 +642,11 @@
+     if (!ge || !ge_of || !keys) goto done;
+     /* the distinct expressions, in order of first use */
+     for (a = 0; a < ni; a++) {
+-	for (k = 0; k < nge && strcmp(ge[k], sc->e[items[a]]) != 0; k++) ;
+-	if (k == nge) ge[nge++] = sc->e[items[a]];
+-	ge_of[a] = k + 1;
++	k = idx[items[a]];
++        if (!local[k]) { ge[nge++] = sc->e[items[a]]; local[k] = nge; }
++        ge_of[a] = local[k];
+     }
++    for (a = 0; a < ni; a++) local[idx[items[a]]] = 0;
+     nkc = sc->nby + nkeys;
+     /* the select list: the split columns, the keys, GROUPING(), the sums */
+     {
+@@ -702,6 +729,7 @@
+     int **sets = NULL, *nset = NULL, *top = NULL, *all = NULL, *items = NULL, *taken = NULL;
+     int **tops = NULL, *ntops = NULL;
+     double ctop = 0;
++    int *idx = NULL, *local = NULL;
+     if (sc->planned) return sc->nst;
+     scan_clear_plan(sc);
+     if (sc->ni == 0) { sc->planned = 1; return 0; }
+@@ -748,14 +776,14 @@
+     if (ntop > 1 && cells_of(sc, nall, all) <= ctop) {
+ 	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = cells_of(sc, nall, all);
+     }
+-    for (i = 0; i < sc->ni; i++) {
+-	for (j = 0; j < i && strcmp(sc->e[j], sc->e[i]) != 0; j++) ;
+-	if (j == i) nue++;
+-    }
++    idx = malloc((size_t) sc->ni * sizeof(int));
++    if (!idx || (nue = scan_exprs(sc, idx)) < 0) goto done;
++    local = calloc((size_t) nue + 1, sizeof(int));
++    if (!local) goto done;
+     /* (a trial with a limit has one set; GROUPING() is read as an integer) */
+     if (ctop * (double) nue <= (sc->nby ? 256.0 : XTX_TABLE_CAP) && nall <= 30 && (sc->limit < 0 || ntop == 1)) {
+ 	for (i = 0; i < sc->ni; i++) { items[i] = i; sc->istmt[i] = 0; }
+-	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops)) goto done;
++	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops, idx, local)) goto done;
+ 	sc->nst = 1;
+     } else {
+ 	/* each distinct set by itself, one statement each */
+@@ -769,14 +797,14 @@
+ 	    {
+ 		const int *one = sc->U[i];
+ 		int none = sc->nU[i];
+-		if (!make_statement(sc, &sc->st[sc->nst], m, items, 1, &one, &none)) goto done;
++		if (!make_statement(sc, &sc->st[sc->nst], m, items, 1, &one, &none, idx, local)) goto done;
+ 	    }
+ 	    sc->nst++;
+ 	}
+     }
+     ok = 1;
+ done:
+-    free(sets); free(nset); free(top); free(items); free(taken); free(tops); free(ntops); free(all);
++    free(idx); free(local); free(sets); free(nset); free(top); free(items); free(taken); free(tops); free(ntops); free(all);
+     if (!ok) { scan_clear_plan(sc); return -1; }
+     sc->planned = 1;
+     return sc->nst;
+@@ -1248,14 +1276,6 @@
+     return c->key[j - 1];
+ }
+ 
+-typedef struct { const char *s; int i; } strpos;
+-static int cmp_strpos(const void *a, const void *b)
+-{
+-    const strpos *x = (const strpos *) a, *y = (const strpos *) b;
+-    int c = strcmp(x->s, y->s);
+-    return c ? c : (x->i > y->i) - (x->i < y->i);
+-}
+-
+ /* Do the dictionary of the ENUM column and the levels of the variable agree, value for value? */
+ static int pred_same_levels(const predvar *pv)
+ {

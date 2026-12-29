@@ -991,11 +991,11 @@ xtx_sql_log1p <- function(v) {
 ## (NA and NaN included; pow(NULL, 0) is NULL), and a negative base with
 ## an infinite power, or -Inf with a power that is not an integer, gives
 ## NaN. A power that is a nonzero integer (as y^2) needs none of this.
-xtx_sql_pow <- function(a, b, e2) {
+xtx_sql_pow <- function(a, b, e2, square = TRUE) {
     if (!xtx_is_column(e2) && is.numeric(e2) && length(e2) == 1L && is.finite(e2) && e2 != 0 && e2 == round(e2)) {
         ## Multiplication is safe for a double column reference. Never
         ## duplicate arbitrary SQL expressions (they may be volatile).
-        if (e2 == 2 && all(grepl("^[(]*CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)][)]*$", a))) {
+        if (square && e2 == 2 && all(grepl("^[(]*CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)][)]*$", a))) {
             return(sprintf("(%s * %s)", a, a))
         }
         return(sprintf("pow(%s, %s)", a, b))
@@ -2117,18 +2117,29 @@ xtx_c_groupsums <- function(col, groups, total = NULL) {
     ts <- if (!is.null(total)) unclass(total)$sql else character()
     fr <- xtx_frame_ready(do.call(xtx_column_frame, c(list(col, total), lapply(groups, `[[`, "codes"))), c(gs, vs, ts))
     k <- length(vs)
+    ## Dialects without grouping sets use one SELECT per set. Project
+    ## the expressions once so the translator can replace absent keys
+    ## by NULL using their names, even for a lookup or a computed key.
+    keys <- sprintf("g%d", seq_along(gs))
+    fields <- c(
+        sprintf("%s AS %s", gs, keys),
+        sprintf("CAST(%s AS DOUBLE) AS v%d", vs, seq_along(vs)),
+        sprintf("CAST(%s AS DOUBLE) AS t%d", ts, seq_along(ts))
+    )
     sums <- function(e, p) {
+        i <- seq_along(e)
         c(
-            sprintf("SUM(CAST(%s AS DOUBLE)) AS %s%d", e, p, seq_along(e)),
-            sprintf("SUM(CASE WHEN (%s) IS NULL THEN 1 ELSE 0 END) AS %sn%d", e, p, seq_along(e))
+            sprintf("SUM(%s%d) AS %s%d", p, i, p, i),
+            sprintf("SUM(CASE WHEN %s%d IS NULL THEN 1 ELSE 0 END) AS %sn%d", p, i, p, i)
         )
     }
-    sets <- c(sprintf("(%s)", gs), if (length(ts)) "()")
+    sets <- c(sprintf("(%s)", keys), if (length(ts)) "()")
     res <- xtx_query(
         fr,
         sprintf(
-            "SELECT %s FROM (%s) AS s WHERE %s GROUP BY GROUPING SETS (%s)",
-            paste(c(sprintf("%s AS g%d", gs, seq_along(gs)), sums(vs, "v"), sums(ts, "t")), collapse = ", "),
+            "SELECT %s FROM (SELECT %s FROM (%s) AS s WHERE %s) AS b GROUP BY GROUPING SETS (%s)",
+            paste(c(keys, sums(vs, "v"), sums(ts, "t")), collapse = ", "),
+            paste(fields, collapse = ", "),
             fr$src$select,
             fr$filter,
             paste(sets, collapse = ", ")

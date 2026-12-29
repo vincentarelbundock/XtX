@@ -224,7 +224,10 @@ def cell_design(D: Any, df: Any) -> np.ndarray | None:
 
 def _scan(D: Any, op: str, req: tuple, cp: float):
     """Run the compressed scan; returns (base, roles, get, X, res) with the design of the cells, or None."""
-    base, roles, sets, get = D._scan(op, req)
+    result = D._scan(op, req, compressed=True)
+    if result is None:
+        return None
+    base, roles, sets, get = result
     res = next(get(i)[0] for i, r in enumerate(roles) if r[0] == 1)
     if len(res) > _limit(D, cp):
         return None
@@ -248,13 +251,14 @@ def _row_overflow(X: np.ndarray, mw: np.ndarray | None, mcy: list, gram: bool = 
         return any(m is not None and np.isinf(m * mx).any() for m in mcy)
 
 
-def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
+def moments(D: Any, ys: list[str], w: str | None, gram: bool, response_gram: bool,
+            scale: str | None = None) -> dict | None:
     """X'WX, X'WY, Y'WY, the rows and the sum of the weights from the cells, or None when compression does not
     apply (or the scan gave up): the caller then does the ordinary scan (R: xtx_sql_moments(), `cap`)."""
     cp = cap(D, "products")
     if cp is None:
         return None
-    r = _scan(D, "moments", (ys, w, None, gram, False, cp), cp)
+    r = _scan(D, "moments", (ys, w, None, gram, False, cp, response_gram, scale), cp)
     if r is None:
         return None
     _, roles, get, X, res = r
@@ -262,7 +266,7 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
     n = sw = 0.0
     sw_cells = None
     cy = [None] * K
-    yty = np.zeros((K, K))
+    yty = np.zeros((K, K)) if response_gram and K else None
     ymiss = [False] * K
     naw = False
     mw, mcy = None, [None] * K
@@ -293,12 +297,19 @@ def moments(D: Any, ys: list[str], w: str | None, gram: bool) -> dict | None:
         return None
     xtx = xty = None
     if gram:
-        A = X.T @ (sw_cells[:, None] * X)
+        # A tiny or overflowing intermediate can still contribute to a
+        # finite product. The ordinary scan scales such products safely.
+        with np.errstate(under="ignore", over="ignore", invalid="ignore"):
+            WX = sw_cells[:, None] * X
+        if mw is not None and (np.isinf(WX).any() or np.any(
+                (np.abs(WX) < np.finfo(float).tiny) & (sw_cells[:, None] != 0) & (X != 0))):
+            return None
+        A = X.T @ WX
         xtx = np.triu(A) + np.triu(A, 1).T  # (crossprod of R is exactly symmetric)
     if K:
         xty = X.T @ np.column_stack(cy)
     D._paths = (0, 0)
-    xtx, xty, yty = _core.remote_na(xtx, xty, yty if K else None, [], [int(v) for v in ymiss], bool(naw), D.p, K)
+    xtx, xty, yty = _core.remote_na(xtx, xty, yty, [], [int(v) for v in ymiss], bool(naw), D.p, K)
     out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw,
                "ymiss": ymiss}
     return out

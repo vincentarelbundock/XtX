@@ -24,17 +24,35 @@ xtx_sql_double <- function(x) {
     sprintf("CAST('%s' AS DOUBLE)", s)
 }
 
+## A formula may redefine a familiar function, including an operator.
+## Translate only the implementation whose semantics the SQL reproduces.
+xtx_base_call <- function(fn, env) {
+    is.null(env) || identical(
+        get0(fn, envir = env, mode = "function", inherits = TRUE),
+        get0(fn, envir = baseenv(), mode = "function", inherits = FALSE)
+    )
+}
+
 ## Translate a numeric R expression into SQL over the columns of `s`.
 ## Returns list(sql = ) or list(reason = ).
-xtx_sql_num <- function(expr, types, con) {
+xtx_sql_num <- function(expr, types, con, env = NULL) {
     fail <- function(msg) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }
     unary <- c(exp = "exp", sqrt = "sqrt", abs = "abs")
+    ## The domain guards of log and the correction in log1p reuse their
+    ## operand. Bind nested guarded expressions once in DuckDB. Each lambda
+    ## has only one argument, and its body reads no columns of the source.
+    log_sql <- function(v, f, ...) {
+        if (!xtx_is_db(con) && grepl("CASE WHEN", v, fixed = TRUE)) {
+            return(sprintf("list_transform([%s], lambda xtx_arg: %s)[1]", v, f("xtx_arg", ...)))
+        }
+        f(v, ...)
+    }
     ## a constant base of log(): a number, its negation, Inf or NaN (where no
     ## column has that name, as model.frame() finds them), NA
     const <- function(e) {
-        if (is.call(e) && identical(e[[1L]], as.name("-")) && length(e) == 2L) {
+        if (is.call(e) && identical(e[[1L]], as.name("-")) && length(e) == 2L && xtx_base_call("-", env)) {
             v <- const(e[[2L]])
             return(if (is.null(v)) NULL else -v)
         }
@@ -71,6 +89,9 @@ xtx_sql_num <- function(expr, types, con) {
             fail("an unsupported expression")
         }
         fn <- as.character(e[[1L]])
+        if (!xtx_base_call(fn, env)) {
+            fail(sprintf("%s() has no SQL translation", fn))
+        }
         args <- as.list(e)[-1L]
         an <- names(args)
         nargs <- length(args)
@@ -95,20 +116,22 @@ xtx_sql_num <- function(expr, types, con) {
             if (is.na(ib) && nargs == 2L) {
                 ib <- pos[1L]
             }
+            if (is.na(ix) || (nargs == 2L && is.na(ib))) fail("log() with unsupported arguments")
             x <- args[[ix]]
             ## as R, also at 0, below, and for any base (xtx_sql_log())
             if (nargs == 1L) {
-                return(xtx_sql_rlog(tr(x)))
+                return(log_sql(tr(x), xtx_sql_rlog))
             }
             b <- const(args[[ib]])
             if (is.null(b)) {
                 fail("log() with a base that is not a number")
             }
-            return(xtx_sql_log(tr(x), b))
+            return(log_sql(tr(x), xtx_sql_log, b))
         }
         if (fn %in% c("log2", "log10", "log1p") && nargs == 1L && is.null(an)) {
             v <- tr(args[[1L]])
-            return(switch(fn, log2 = xtx_sql_log(v, 2), log10 = xtx_sql_log(v, 10), log1p = xtx_sql_log1p(v)))
+            if (fn == "log1p") return(log_sql(v, xtx_sql_log1p))
+            return(log_sql(v, xtx_sql_log, if (fn == "log2") 2 else 10))
         }
         if (!is.null(an) && any(an != "")) {
             fail(sprintf("%s() with named arguments", fn))
@@ -126,7 +149,9 @@ xtx_sql_num <- function(expr, types, con) {
             return(sprintf("(%s %s %s)", tr(args[[1L]]), fn, tr(args[[2L]])))
         }
         if (fn == "^" && nargs == 2L) {
-            return(sprintf("pow(%s, %s)", tr(args[[1L]]), tr(args[[2L]])))
+            a <- tr(args[[1L]])
+            b <- tr(args[[2L]])
+            return(xtx_sql_pow(a, b, const(args[[2L]]), square = FALSE))
         }
         fail(sprintf("%s() has no SQL translation", fn))
     }
@@ -189,8 +214,15 @@ xtx_sql_prepare <- function(D, setup = NULL) {
     }
     D$sql_terms <- Map(
         function(part, Ct) {
+            if (identical(D$na, "pass") && any(nk[part$Mv] > 1L)) {
+                ## A matrix variable may be missing in just one of its columns.
+                ## Keep the input indices and the columns written by this part.
+                part$na_cols <- attr(Ct, "part_cols") %||% part$cols[colSums(Ct != 0) > 0]
+                attr(Ct, "part_cols") <- NULL
+            } else {
+                part$Mv <- part$u <- NULL
+            }
             part$C <- Ct
-            part$Mv <- part$u <- NULL
             part
         },
         out,
@@ -309,6 +341,7 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
         } else {
             Ct <- matrix(0, part$Lt, count)
             Ct[, col + 1] <- K
+            if (identical(D$na, "pass")) attr(Ct, "part_cols") <- part$cols[col + 1]
         }
         out[[r]] <- Ct
     }
@@ -405,40 +438,41 @@ xtx_sql_fold <- function(a, x, L) {
     out
 }
 
-## With na.pass, rows with a missing variable are kept: the columns of a
-## term with a missing value in some row are NA in every product, as in the
-## dense computation. SQL condition "no variable of term k is missing".
-xtx_sql_term_ok <- function(D, k) {
-    vars <- D$terms[[k]]$vars
+## With na.pass only the columns that use a missing value are missing.
+## Each part reads a single column of each of its matrix variables.
+xtx_sql_part_ok <- function(D, k) {
+    part <- D$sql_terms[[k]]
+    vars <- D$terms[[part$term]]$vars
     if (!length(vars)) {
         return("TRUE")
     }
-    xtx_sql_text(D, "all_ok", vapply(D$vars[vars], function(v) xtx_remote_var_ok(D, v), "", USE.NAMES = FALSE))
+    xtx_sql_text(D, "all_ok", vapply(vars, function(j) {
+        v <- D$vars[[j]]
+        if (length(v$sql) > 1L) v$sql <- v$sql[part$u[match(j, part$Mv)]]
+        xtx_remote_var_ok(D, v)
+    }, "", USE.NAMES = FALSE))
 }
 
-## Which terms have a missing value in a row used? (Cached.)
-xtx_sql_na_terms <- function(D) {
-    nt <- length(D$terms)
+## Which parts have a missing value in a row used? (Cached.)
+xtx_sql_na_parts <- function(D) {
+    nt <- length(D$sql_terms)
     if (!identical(D$na, "pass") || !nt) {
         return(rep(FALSE, nt))
     }
-    if (!is.null(D$cache$na_terms)) {
-        return(D$cache$na_terms)
+    if (!is.null(D$cache$na_parts)) {
+        return(D$cache$na_parts)
     }
     res <- xtx_query(
         D,
-        xtx_sql_text(D, "na_terms", D$src$select, vapply(seq_len(nt), function(k) xtx_sql_term_ok(D, k), ""))
+        xtx_sql_text(D, "na_terms", D$src$select, vapply(seq_len(nt), function(k) xtx_sql_part_ok(D, k), ""))
     )
     out <- vapply(seq_len(nt), function(k) isTRUE(as.numeric(res[[k]]) > 0), NA)
-    D$cache$na_terms <- out
+    D$cache$na_parts <- out
     out
 }
 
-## The same for each part of D$sql_terms.
-xtx_sql_na_parts <- function(D) xtx_sql_na_terms(D)[vapply(D$sql_terms, function(t) t$term, 1L)]
-
 xtx_sql_na_cols <- function(D) {
-    unique(unlist(lapply(D$sql_terms[xtx_sql_na_parts(D)], function(t) t$cols)))
+    unique(unlist(lapply(D$sql_terms[xtx_sql_na_parts(D)], function(t) t$na_cols %||% t$cols)))
 }
 
 ## Can a row's product overflow where its cell's sum does not (opposite
@@ -459,7 +493,7 @@ xtx_sql_row_overflow <- function(X, mw, mcy, gram = TRUE) {
 }
 
 ## X'WX, X'WY, Y'WY, the number of rows and the sum of the weights, in one
-## scan (xtx_sql_scan()). Columns are SQL expressions over the source `s`
+## scan (xtx_sql_request()). Columns are SQL expressions over the source `s`
 ## (see xtx_remote_cols()): `ys` the columns Y (a sum with a missing value is
 ## NA), `w` the weights, `wy` other weights for the sums with Y (X'[wy]Y;
 ## Y'Y is then not computed). With sql_only, the queries instead. With
@@ -475,96 +509,34 @@ xtx_sql_moments <- function(
     cap = NULL,
     sum_y = FALSE,
     transpose = TRUE,
-    response_gram = is.null(wy)
+    response_gram = is.null(wy),
+    scales = NULL
 ) {
-    st <- D$sql_terms
-    p <- D$p
     K <- length(ys)
-    yc <- list(exprs = if (K) paste0("__xtx_y", seq_len(K)) else character())
-    hasw <- !is.null(w)
-    wf <- if (hasw) " * __xtx_w" else ""
-    bad <- xtx_sql_na_parts(D)
-    live <- which(!bad & vapply(st, function(t) length(t$cols) > 0L, NA))
-    ck <- xtx_sql_cells(D, cap)
-    sc <- xtx_sql_scan(
-        D,
-        xtx_sql_base(D, c(stats::setNames(ys, yc$exprs), `__xtx_w` = w, `__xtx_wy` = wy)),
-        vapply(D$vars, function(v) max(1L, length(v$levels)), 1L),
-        by = ck$by,
-        limit = cap
-    )
-    wn <- if (hasw) "__xtx_w"
-    yprod <- function(M, y) xtx_sql_prod(M, if (is.null(wy)) wn else "__xtx_wy", y)
-    ## (compressed, every sum is within the cells)
-    u0 <- ck$S
-    id <- list(
-        n = sc$add(u0, "1"),
-        sw = sc$add(u0, paste0("CAST(1 AS DOUBLE)", wf)),
-        naw = if (hasw) sc$add(u0, xtx_sql_missing("__xtx_w")),
-        nay = vapply(yc$exprs, function(e) sc$add(u0, xtx_sql_missing(e)), 1L)
-    )
-    if (sum_y) {
-        sy <- sc$add(u0, yprod(character(), yc$exprs[[1L]]))
-    }
-    gid <- list()
-    if (transpose) hid <- matrix(0L, length(st), K)
-    if (!is.null(cap)) {
-        ## the cells' sums of the weighted responses
-        cy <- vapply(yc$exprs, function(e) sc$add(u0, yprod(character(), e)), 1L)
-        ## (the largest |w| and |weighted response| of each cell: xtx_sql_row_overflow())
-        mwid <- if (hasw) sc$add(u0, "MAX(abs(__xtx_w))", agg = FALSE)
-        mcy <- vapply(yc$exprs, function(e) sc$add(u0, sprintf("MAX(abs(%s))", yprod(character(), e)), agg = FALSE), 1L)
-    } else {
-        if (gram) {
-            ## As in gram_product() in the core, two bounded variables may
-            ## be multiplied as one column before applying the weight.
-            bounded <- if (hasw) {
-                ids <- which(vapply(D$vars, function(v) xtx_sql_var_type(D, v) == 3L, NA))
-                if (length(ids)) paste0("__xtx_v", ids)
-            }
-            for (t in live) {
-                for (s in live[live <= t]) {
-                    M <- c(st[[s]]$M, st[[t]]$M)
-                    n1 <- length(st[[s]]$M)
-                    if (hasw && n1 == 1L && length(M) == 2L && all(M %in% bounded)) n1 <- 2L
-                    gid[[length(gid) + 1L]] <- c(
-                        s,
-                        t,
-                        sc$add(
-                            c(st[[s]]$S, st[[t]]$S),
-                            xtx_sql_prod(M, wn, n1 = n1)
-                        )
-                    )
-                }
-            }
-        }
-        if (transpose) for (t in live) {
-            for (k in seq_len(K)) {
-                hid[t, k] <- sc$add(st[[t]]$S, yprod(st[[t]]$M, yc$exprs[k]))
-            }
-        }
-    }
-    if (response_gram) {
-        yid <- matrix(0L, K, K)
-        for (k in seq_len(K)) {
-            for (l in seq_len(k)) {
-                yid[k, l] <- yid[l, k] <- sc$add(u0, xtx_sql_prod(character(), wn, yc$exprs[c(l, k)]))
-            }
-        }
-    }
+    hasw <- !is.null(w) || !is.null(scales)
+    plan <- xtx_sql_request(D, "moments", list(
+        ys = ys, w = w, wy = wy, gram = gram, sum_y = sum_y, cap = cap,
+        bad = xtx_sql_na_parts(D), transpose = transpose, response_gram = response_gram, scales = scales
+    ))
     if (sql_only) {
-        return(sc$sql())
+        return(plan$sql)
     }
-    sc$run()
-
+    ## Compressed products share the cell order of one result.
+    if (!is.null(cap) && length(plan$sql) != 1L) return(NULL)
+    sc <- xtx_sql_run(D, plan, cap)
+    roles <- plan$roles
+    ## Group item ids once. Per-response roles are emitted in response order.
+    id <- split(seq_len(nrow(roles)), factor(roles[, 1L], levels = xtx_sql_roles, labels = names(xtx_sql_roles)))
     xtx <- xty <- yty <- NULL
     if (!is.null(cap)) {
-        X <- xtx_sql_cell_design(D, sc$get(id$n)$res, cap)
+        X <- xtx_sql_cell_design(D, sc$get(id$N)$res, cap)
         if (is.null(X)) {
             return(NULL)
         }
-        swc <- sc$get(id$sw)$m
-        cym <- if (K) matrix(vapply(cy, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K)
+        swc <- sc$get(id$SW)$m
+        mwid <- id$MAXW
+        mcy <- id$MAXCY
+        cym <- if (K) matrix(vapply(id$CY, function(i) sc$get(i)$m, numeric(nrow(X))), nrow(X), K)
         ## (a cell's sum of weights, or of weighted responses, that overflows
         ## where the rows' products need not: the ordinary scan)
         if ((gram && any(is.infinite(swc))) || any(is.infinite(cym))) {
@@ -575,41 +547,46 @@ xtx_sql_moments <- function(
             return(NULL)
         }
         if (gram) {
-            xtx <- crossprod(X, swc * X)
+            ## A tiny weighted entry can still contribute to its product
+            ## with a large column. Let the ordinary scan handle these.
+            WX <- swc * X
+            if (hasw && (any(is.infinite(WX)) || any(abs(WX) < .Machine$double.xmin & swc != 0 & X != 0, na.rm = TRUE))) {
+                return(NULL)
+            }
+            xtx <- crossprod(X, WX)
+            xtx[lower.tri(xtx)] <- t(xtx)[lower.tri(xtx)]
         }
         if (transpose && K) {
             xty <- crossprod(X, cym)
         }
     }
-    ## (not compressed: the sums by cell of the factors, assembled in the core)
-    if (gram && is.null(cap)) {
+    ## The role indices identify a pair of parts, or a part and response.
+    if (is.null(cap)) {
         U <- xtx_sql_units(D)
-        xtx <- xtx_assemble_gram(D, lapply(gid, function(pr) xtx_sql_item(U, pr[1L], pr[2L], sc$get(pr[3L]))))
-    }
-    if (transpose && K && is.null(cap)) {
-        U <- xtx_sql_units(D)
-        items <- list()
-        for (t in live) {
-            for (k in seq_len(K)) {
-                items[[length(items) + 1L]] <- xtx_sql_item(U, t, NA, sc$get(hid[t, k]), k - 1L)
-            }
+        if (gram) {
+            items <- lapply(id$GRAM, function(i) xtx_sql_item(U, roles[i, 2L], roles[i, 3L], sc$get(i)))
+            xtx <- xtx_assemble_gram(D, items)
         }
-        xty <- xtx_assemble_xty(D, items, K)
+        if (transpose && K) {
+            items <- lapply(id$XTY, function(i) xtx_sql_item(U, roles[i, 2L], NA, sc$get(i), roles[i, 3L] - 1L))
+            xty <- xtx_assemble_xty(D, items, K)
+        }
     }
     if (gram) {
         dimnames(xtx) <- list(D$colnames, D$colnames)
     }
-    sumw <- sc$total(id$sw)
-    miss <- logical(K)
-    if (K) {
-        if (transpose) dimnames(xty) <- list(D$colnames, NULL)
-        miss <- vapply(id$nay, sc$total, 0) > 0
-        if (response_gram) yty <- matrix(vapply(yid, sc$total, 0), K, K)
+    if (transpose && K) dimnames(xty) <- list(D$colnames, NULL)
+    sumw <- sc$total(id$SW)
+    miss <- vapply(id$NAY, sc$total, 0) > 0
+    if (response_gram && K) {
+        ij <- roles[id$YTY, 2:3, drop = FALSE]
+        yty <- matrix(0, K, K)
+        yty[ij] <- yty[ij[, 2:1, drop = FALSE]] <- vapply(id$YTY, sc$total, 0)
     }
     ## missing values: the columns of terms with one, the responses with
     ## one, and a missing weight (every sum is missing, as in the dense
     ## computation)
-    naw <- hasw && sc$total(id$naw) > 0
+    naw <- hasw && sc$total(id$NAW) > 0
     r <- xtx_assemble_na(D, xtx, xty, yty, xtx_sql_na_cols(D), miss, naw)
     xtx <- r$xtx
     xty <- r$xty
@@ -617,34 +594,39 @@ xtx_sql_moments <- function(
     if (naw) {
         sumw <- NA_real_
     }
-    out <- list(xtx = xtx, xty = xty, yty = yty, n = sc$total(id$n), sumw = sumw)
+    out <- list(xtx = xtx, xty = xty, yty = yty, n = sc$total(id$N), sumw = sumw)
     xtx_remote_set_n(D, out$n)
     if (sum_y) {
-        out$sumy <- sc$total(sy)
+        out$sumy <- sc$total(id$SY)
     }
     out
 }
 
 ## Column sums (or means) of the design, within the values of `group` if
 ## given, with the weights `w` (SQL expressions over the source `s`): one
-## scan (xtx_sql_scan()). With `cap`, compressed (xtx_sql_cells()): NULL
+## scan (xtx_sql_colsums_plan()). With `cap`, compressed (xtx_sql_cells()): NULL
 ## when there are more cells than that.
-xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) {
+xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL, diagonal = FALSE) {
     st <- D$sql_terms
-    hasw <- !is.null(w)
+    hasw <- !is.null(w) || (diagonal && !is.null(D$scale))
     grouped <- !is.null(group)
-    bad <- xtx_sql_na_terms(D)
     pbad <- xtx_sql_na_parts(D)
+    bad <- if (grouped) which(pbad) else integer()
     ntot <- length(group_totals)
     ## (within groups, a term with missing values is summed where it has none)
-    p <- xtx_sql_colsums_plan(D, group, w, group_totals, if (grouped) which(bad) else integer(), grouped | !pbad, cap)
-    r <- xtx_sql_run(D, p)
+    p <- if (diagonal) {
+        xtx_sql_request(D, "moments", list(diagonal = TRUE, w = w, bad = pbad, scales = c(D$scale, D$scale)))
+    } else {
+        xtx_sql_colsums_plan(D, group, w, group_totals, bad, grouped | !pbad, cap)
+    }
+    if (!is.null(cap) && length(p$sql) != 1L) return(NULL)
+    r <- xtx_sql_run(D, p, cap)
     item <- function(role, a = 0L) xtx_sql_item_of(p, role, a)
     total_ids <- vapply(seq_len(ntot), function(j) item("TOTAL", j), 1L)
     null_ids <- vapply(seq_len(ntot), function(j) item("TOTALNULL", j), 1L)
     idn <- item("N")
     idw <- if (hasw) item("NAW")
-    idb <- if (grouped) vapply(which(bad), function(k) item("BAD", k), 1L)
+    idb <- vapply(bad, function(k) item("BAD", k), 1L)
     use <- which(vapply(st, function(t) length(t$cols) > 0L, NA) & (grouped | !pbad))
     idt <- integer(length(st))
     if (is.null(cap)) {
@@ -723,7 +705,8 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
     }
     nadim <- dimnames(out)
     for (j in seq_along(idb)) {
-        out <- xtx_assemble_na_gsum(out, which(D$assign == D$terms[[which(bad)[j]]]$index), by_group(idb[j]) > 0, FALSE)
+        part <- st[[bad[j]]]
+        out <- xtx_assemble_na_gsum(out, part$na_cols %||% part$cols, by_group(idb[j]) > 0, FALSE)
     }
     ## (a missing weight makes the sums of its group missing)
     if (hasw) {
@@ -757,11 +740,13 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
 ## with NA is SQL's with NULL, and rows where the condition is NULL are
 ## dropped, as subset() drops rows where it is NA. Returns list(sql = ) or
 ## list(reason = ).
-xtx_sql_bool <- function(expr, types, con) {
+xtx_sql_bool <- function(expr, types, con, env = NULL) {
     fail <- function(msg) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }
     col <- function(nm) sprintf("s.%s", xtx_db_quote(con, nm))
+    text <- function(e) is.character(e) ||
+        (is.name(e) && types[as.character(e)] %in% c("character", "factor"))
     ## an operand of a comparison: a string, a text column, or a number
     operand <- function(e) {
         if (is.character(e) && length(e) == 1L && !is.na(e)) {
@@ -770,9 +755,13 @@ xtx_sql_bool <- function(expr, types, con) {
         if (is.name(e) && isTRUE(types[as.character(e)] %in% c("character", "factor"))) {
             return(sprintf("CAST(%s AS VARCHAR)", col(as.character(e))))
         }
-        tr <- xtx_sql_num(e, types, con)
+        tr <- xtx_sql_num(e, types, con, env)
         if (is.null(tr$sql)) {
             fail(tr$reason)
+        }
+        ## As for comparisons of lazy columns, NaN must compare as NULL.
+        if (is.call(e) || (is.name(e) && types[[as.character(e)]] == "double")) {
+            return(sprintf("NULLIF(%s, CAST('NaN' AS DOUBLE))", tr$sql))
         }
         tr$sql
     }
@@ -791,6 +780,7 @@ xtx_sql_bool <- function(expr, types, con) {
             fail("an unsupported expression")
         }
         fn <- as.character(e[[1L]])
+        if (!xtx_base_call(fn, env)) fail(sprintf("%s() has no SQL translation", fn))
         args <- as.list(e)[-1L]
         if (fn == "(" && length(args) == 1L) {
             return(sprintf("(%s)", tr(args[[1L]])))
@@ -798,24 +788,26 @@ xtx_sql_bool <- function(expr, types, con) {
         if (fn == "!" && length(args) == 1L) {
             return(sprintf("(NOT %s)", tr(args[[1L]])))
         }
-        if (fn %in% c("&", "&&") && length(args) == 2L) {
+        if (fn == "&" && length(args) == 2L) {
             return(sprintf("(%s AND %s)", tr(args[[1L]]), tr(args[[2L]])))
         }
-        if (fn %in% c("|", "||") && length(args) == 2L) {
+        if (fn == "|" && length(args) == 2L) {
             return(sprintf("(%s OR %s)", tr(args[[1L]]), tr(args[[2L]])))
         }
         ops <- c("==" = "=", "!=" = "<>", "<" = "<", ">" = ">", "<=" = "<=", ">=" = ">=")
         if (fn %in% names(ops) && length(args) == 2L) {
+            if (text(args[[1L]]) != text(args[[2L]])) fail("mixed text and numeric comparison")
             return(sprintf("(%s %s %s)", operand(args[[1L]]), ops[[fn]], operand(args[[2L]])))
         }
         if (fn == "%in%" && length(args) == 2L) {
             v <- args[[2L]]
-            if (is.call(v) && identical(v[[1L]], as.name("c"))) {
+            if (is.call(v) && identical(v[[1L]], as.name("c")) && xtx_base_call("c", env)) {
                 v <- unlist(as.list(v)[-1L])
             }
             if (!(is.numeric(v) || is.character(v)) || anyNA(v) || !length(v)) {
                 fail("%in% needs a vector of constants")
             }
+            if (text(args[[1L]]) != is.character(v)) fail("mixed text and numeric membership")
             vals <- if (is.character(v)) xtx_db_string(con, v) else xtx_sql_double(v)
             return(sprintf("COALESCE(%s IN (%s), FALSE)", operand(args[[1L]]), paste(vals, collapse = ", ")))
         }
@@ -824,8 +816,7 @@ xtx_sql_bool <- function(expr, types, con) {
             if (is.name(a) && isTRUE(types[as.character(a)] %in% c("character", "factor", "logical", "integer"))) {
                 return(sprintf("(%s IS NULL)", col(as.character(a))))
             }
-            x <- operand(a)
-            return(sprintf("(%s IS NULL OR isnan(%s))", x, x))
+            return(sprintf("(%s IS NULL)", operand(a)))
         }
         fail(sprintf("%s() has no SQL translation", fn))
     }
@@ -838,8 +829,8 @@ xtx_sql_bool <- function(expr, types, con) {
 ## expression with a SQL translation (xtx_sql_num(), or xtx_sql_bool() for
 ## `subset`). A bare name that is not a column is evaluated in `env`, and
 ## its value resolved in turn (a string, DBI::SQL()). Returns NULL or
-## list(sql, inputs).
-xtx_resolve_arg <- function(x, env, types, con, what, bool = FALSE) {
+## list(sql, inputs), or list(expr, reason) for a call evaluated in R.
+xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE) {
     if (is.null(x)) {
         return(NULL)
     }
@@ -866,7 +857,7 @@ xtx_resolve_arg <- function(x, env, types, con, what, bool = FALSE) {
     if (is.name(x) && !as.character(x) %in% names(types)) {
         val <- tryCatch(eval(x, env), error = function(e) NULL)
         if (inherits(val, "SQL") || is.character(val)) {
-            return(xtx_resolve_arg(val, env, types, con, what, bool))
+            return(xtx_resolve_or_eval(val, env, types, con, what, bool))
         }
         stop(
             sprintf(
@@ -877,7 +868,7 @@ xtx_resolve_arg <- function(x, env, types, con, what, bool = FALSE) {
         )
     }
     if (is.call(x) && deparse2(x[[1L]]) %in% c("SQL", "DBI::SQL")) {
-        return(xtx_resolve_arg(eval(x, env), env, types, con, what, bool))
+        return(xtx_resolve_or_eval(eval(x, env), env, types, con, what, bool))
     }
     if (!is.language(x)) {
         stop(
@@ -888,8 +879,9 @@ xtx_resolve_arg <- function(x, env, types, con, what, bool = FALSE) {
             call. = FALSE
         )
     }
-    tr <- if (bool) xtx_sql_bool(x, types, con) else xtx_sql_num(x, types, con)
+    tr <- if (bool) xtx_sql_bool(x, types, con, env) else xtx_sql_num(x, types, con, env)
     if (is.null(tr$sql)) {
+        if (is.call(x)) return(list(expr = x, reason = tr$reason))
         stop(sprintf("`%s` has no SQL translation: %s.", what, tr$reason), call. = FALSE)
     }
     list(sql = tr$sql, inputs = intersect(all.vars(x), names(types)))

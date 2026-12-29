@@ -191,7 +191,9 @@ D2 <- design_matrix(~ x + factor(yr) + f, con2, table = "d", na.action = na.omit
 expect_equal(design_fuse(a = crossprod(D), b = crossprod(D2)), list(a = alone$xtx, b = crossprod(D2)))
 
 ## the plan (C): what is not one of the two forms is left alone
-fusible <- function(q) .Call(XtX:::C_xtx_c_sql_fusible, q)
+fusible <- function(q, base = FALSE) .Call(XtX:::C_xtx_c_sql_fusible, q, base)
+expect_true(fusible("SELECT s.x AS x FROM (SELECT * FROM d) AS s WHERE TRUE", TRUE))
+expect_false(fusible("SELECT random() AS x FROM (SELECT * FROM d) AS s WHERE TRUE", TRUE))
 from <- "FROM (SELECT * FROM d) AS s WHERE TRUE"
 expect_true(fusible(paste("SELECT SUM(s.x) AS a", from)))
 expect_true(fusible(paste("SELECT s.f AS g, COUNT(*) - COUNT(s.x) AS a", from, "GROUP BY ALL")))
@@ -215,12 +217,12 @@ for (q in c(
 )) {
     expect_false(fusible(q), info = q)
 }
-plan <- function(...) .Call(XtX:::C_xtx_c_sql_fuse, c(...), rep(list(integer()), ...length()))
+plan <- function(...) .Call(XtX:::C_xtx_c_sql_fuse, c(...), rep(list(integer()), ...length()), NULL)
 ## text is not numbers: its smallest value is not taken again by the host, whose order may differ
 q <- c(paste("SELECT MIN(s.f) AS a", from), paste("SELECT s.yr AS __xtx_c1, SUM(s.x) AS a", from, "GROUP BY ALL"))
-expect_true(all(is.na(.Call(XtX:::C_xtx_c_sql_fuse, q, rep(list(5L), 2))[[1L]])))
+expect_true(all(is.na(.Call(XtX:::C_xtx_c_sql_fuse, q, rep(list(5L), 2), NULL)[[1L]])))
 q[1L] <- paste("SELECT MIN(CAST(s.x AS DOUBLE)) AS a", from)
-expect_identical(sum(!is.na(.Call(XtX:::C_xtx_c_sql_fuse, q, rep(list(5L), 2))[[1L]])), 1L)
+expect_identical(sum(!is.na(.Call(XtX:::C_xtx_c_sql_fuse, q, rep(list(5L), 2), NULL)[[1L]])), 1L)
 ## a lookup table is joined only where it is used
 join <- "FROM (SELECT s.*, l.v AS __xtx_lk FROM (SELECT * FROM d) AS s LEFT JOIN t AS l ON (s.id) = l.k) AS s"
 join <- paste(join, "WHERE TRUE")

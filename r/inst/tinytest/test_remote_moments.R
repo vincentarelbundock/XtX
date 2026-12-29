@@ -78,4 +78,33 @@ M <- design_matrix(spec, dd)
 expect_true(same(crossprod(Dp), crossprod(M)))
 expect_identical(is.na(crossprod(Dp)), is.na(crossprod(M)))
 
+## X'Y needs no quadratic set of Y'Y sums. Check both scans, including
+## the retry after an unsuccessful compression trial.
+D <- design_matrix(~ 0 + xd, con, table = "d")
+for (mode in c(FALSE, TRUE)) {
+    log <- new.env()
+    op <- options(xtx.sql_log = log, xtx.remote_compress = mode)
+    xy <- crossprod(D, c("w", "id"))
+    options(op)
+    expect_equal(unname(xy), unname(crossprod(d$xd, as.matrix(d[c("w", "id")]))))
+    sql <- grep("^WITH b AS", log$sql, value = TRUE)
+    expect_equal(length(sql), 1L)
+    expect_identical(grepl("AS MATERIALIZED", sql, fixed = TRUE), mode)
+    expect_false(grepl("__xtx_y[0-9]+ \\* __xtx_y", sql))
+}
+ys <- c("s.w", "s.id")
+for (cap in list(NULL, n)) {
+    yy <- XtX:::xtx_sql_moments(D, ys, gram = FALSE, transpose = FALSE, cap = cap)
+    expect_null(yy$xty)
+    expect_equal(yy$yty, unname(crossprod(as.matrix(d[c("w", "id")]))))
+}
+log <- new.env()
+op <- options(xtx.sql_log = log, xtx.remote_compress = TRUE)
+xy <- crossprod(design_matrix(~ 0 + id, con, table = "d"), c("w", "xd"))
+options(op)
+expect_equal(unname(xy), unname(crossprod(d$id, as.matrix(d[c("w", "xd")]))))
+sql <- grep("^WITH b AS", log$sql, value = TRUE)
+expect_equal(length(sql), 2L)
+expect_false(any(grepl("__xtx_y[0-9]+ \\* __xtx_y", sql)))
+
 test_con_done(con)
