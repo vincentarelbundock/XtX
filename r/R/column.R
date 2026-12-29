@@ -2,7 +2,7 @@
 ## of the fitting core (primitives.R, class design_column, made by
 ## xtx_column()) is also what users get from a remote design:
 ## design_column(D, "y"), the products D %*% b, rowSums(D), rowMeans(D) and
-## diag_xvxt of design_products() return it, arithmetic composes it lazily, and
+## quadratic_diagonal() return it, arithmetic composes it lazily, and
 ## the base generics as.vector(), as.matrix() and as.data.frame() evaluate
 ## it; col_compute() stores it in a table (temporary, or permanent with a
 ## name). In memory a column is a plain numeric vector (or matrix), base R
@@ -42,7 +42,7 @@
 #'   its data, so any other name is an error: use the vector itself. A
 #'   `DBI::SQL()` expression is an error in memory (there is no database to
 #'   evaluate it).
-#' * `D %*% b`, `rowSums(D)`, `rowMeans(D)` and `diag_xvxt` of [design_products()]
+#' * `D %*% b`, `rowSums(D)`, `rowMeans(D)` and [quadratic_diagonal()]
 #'   of a remote design return a column (`b` with `k` columns gives a column
 #'   with `k` columns).
 #' * Arithmetic: `+`, `-`, `*`, `/`, `^` with numbers and other columns of
@@ -125,7 +125,7 @@
 #' `as.data.frame()` instead), or read them with `as.data.frame()` and
 #' write them where they belong. Columns of one design combine with each other,
 #' including the results of separate products (`D %*% b1 + D %*% b2`, or
-#' `z$xb / sqrt(z$diag_xvxt)` from [design_products()]): a product is a SQL
+#' `(D %*% b) / sqrt(quadratic_diagonal(D, V))`): a product is a SQL
 #' expression over the rows of the design, which each query that reads it
 #' computes with the other columns of that query, over the same rows.
 #' Reading a column (with `as.vector()`, `as.data.frame()`, a sum, ...)

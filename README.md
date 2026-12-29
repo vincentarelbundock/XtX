@@ -28,8 +28,9 @@ identical(as.matrix(D), model.matrix(~ cyl * hp + gear, dat))
 # Predictions on new data, with the model's own coding, and their standard errors
 mod <- lm(mpg ~ cyl * hp + gear, dat)
 X <- design_matrix(mod, newdata = head(dat))
-pred <- design_products(X, coef(mod), V = vcov(mod), outputs = c("xb", "diag_xvxt"))
-cbind(fit = pred$xb, se = sqrt(pred$diag_xvxt))
+yhat <- drop(X %*% coef(mod))
+se <- sqrt(quadratic_diagonal(X, vcov(mod)))
+cbind(fit = yhat, se = se)
 
 # Column means by group
 design_statistic(D, "mean", by = dat$am)
@@ -40,15 +41,21 @@ options(xtx.threads = 4)
 
 ### Building iterative estimators in R
 
-Use `design_prepare()` to reuse a design across iterations. At each trial
-coefficient vector, request the loss and its derivatives together.
+For one Newton step in logistic regression, compute the gradient and
+Hessian together. On supported designs, `design_fuse()` evaluates the
+row expressions in blocks and returns only the two small products.
 
 ```r
 m <- design_matrices(am ~ wt + hp, dat)
-plan <- design_prepare(m$x)
-loss <- row_kernel("logit", m$y)
-b <- numeric(ncol(m$x))
-step <- design_products(plan, b, loss, outputs = c("value", "gradient", "hessian"))
+X <- m$x
+b <- numeric(ncol(X))
+step <- design_fuse({
+    p <- plogis(X %*% b)
+    w <- p * (1 - p)
+    list(gradient = crossprod(X, p - m$y),
+         hessian = crossprod(X, w * X))
+})
+trial <- b - drop(solve(step$hessian, step$gradient))
 ```
 
 See [Fused operations](https://vincentarelbundock.github.io/XtX/fused-operations.html)
@@ -58,10 +65,9 @@ Use `gram_operator()` to apply weighted crossproducts and a preconditioner to on
 For example, the two columns below share the same design and weights.
 
 ```r
-plan <- design_prepare(D)
 Y <- cbind(mpg = dat$mpg, time = dat$qsec)
 w <- 1 + dat$am
-A <- gram_operator(plan, weights = w, ridge = 0.5, rhs = w * Y)
+A <- gram_operator(D, weights = w, ridge = 0.5, rhs = w * Y)
 direction <- A$precondition(A$transpose)
 product <- A$mult(direction)
 ```
@@ -104,8 +110,8 @@ S = D.to_sparse()
 sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)
 V = sigma2 * np.linalg.inv(XtX_)
 D_new = D.model_spec.get_model_matrix(df.head())
-pred = XtX.design_products(D_new, beta, V=V, outputs=["xb", "diag_xvxt"])
-pred["xb"], np.sqrt(pred["diag_xvxt"])
+yhat = D_new @ beta
+se = np.sqrt(XtX.quadratic_diagonal(D_new, V))
 
 # Column sums by group
 XtX.design_statistic(D, "sum", by=df["g"])

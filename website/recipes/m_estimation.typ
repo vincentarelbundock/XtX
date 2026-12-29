@@ -16,7 +16,7 @@ options(width = 200)
 
 An M-estimator, such as Huber's robust regression, is fitted by iteratively reweighted least squares: each step computes the residuals, turns them into weights, and solves a weighted least squares problem. Every step is a product, a column or a weighted crossproduct of the design, so the whole estimator is written once with the #link("../operations.html#columns")[columns] of `XtX` and runs on a data frame and on a database table. The remote examples need the DBI and duckdb packages in R, and duckdb in Python. The Python code is the same on both, because a remote column and a NumPy vector are used in the same expressions; the one difference is that Python has no `pmin()` of columns, so the Huber weight `min(1, c / |e|)` is written `c / max(c, |e|)` with `max(a, b) = (a + b + |a - b|) / 2`.
 
-For an in-memory objective with a fixed Huber cutoff, there is also `row_kernel("huber", y, delta = cutoff)`. See #link("../fused-operations.html")[Fused operations] for evaluating a loss and its derivatives in one call.
+For an example of combining a loss and its derivatives, see #link("../fused-operations.html#a-logistic-regression-step")[A logistic regression step].
 
 = Data
 
@@ -77,13 +77,13 @@ The loop starts from least squares. Each step scales the residuals by their medi
 ```r
 huber <- function(D, k = 1.345, tol = 1e-8, maxit = 50) {
     y <- with(D, y)
-    z <- design_products(D, y = y, outputs = c("xtx", "xty"))
+    z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, y)) })
     b <- drop(solve(z$xtx, z$xty))                        # least squares start
     for (it in seq_len(maxit)) {
         e <- with(D, y - drop(D %*% b), compute = TRUE)
         s <- median(abs(as.vector(e))) / 0.6745           # MAD scale
         w <- with(D, pmin(1, k * s / abs(e)))             # Huber weights
-        z <- design_products(D, y = y, w = w, outputs = c("xtwx", "xtwy"))
+        z <- design_fuse({ list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, y)) })
         b1 <- drop(solve(z$xtwx, z$xtwy))
         if (max(abs(b1 - b)) < tol) break
         b <- b1

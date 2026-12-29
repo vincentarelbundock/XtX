@@ -19,6 +19,7 @@ public <- c(
 developer <- c(
     "xtx.fe_center",
     "xtx.fold",
+    "xtx.graph_tiles",
     "xtx.qr_center",
     "xtx.remote_assemble_cap",
     "xtx.remote_center",

@@ -60,7 +60,11 @@
 #' dim(m$x)
 #' length(m$y)
 #' m$na.action
-#' design_products(m$x, y = m$y, w = m$weights, outputs = c("xtwx", "xtwy"))
+#' design_fuse({
+#'     X <- m$x
+#'     w <- m$weights
+#'     list(A = crossprod(X, w * X), b = crossprod(w * X, m$y))
+#' })
 #' d$firm <- rep(1:2, 5)
 #' m <- design_matrices(y ~ x, d, weights = w, include = ~ firm)
 #' g <- design_groups(m$x, m$include$firm)

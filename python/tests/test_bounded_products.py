@@ -31,3 +31,14 @@ def test_unbounded_products(x, w):
         D = design_matrix("~ 0 + x", con, table="d")
         np.testing.assert_allclose(D.crossprod(weights="w"), [[x]], atol=0)
         assert "isfinite(" in D._log[-1]
+
+
+@pytest.mark.parametrize("a,b,w", [(-1074, 51, 51), (51, -1074, 1023), (1, 1023, -1074), (-512, -512, -50)])
+def test_weighted_pair_fixed_shifts(a, b, w):
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE d(a DOUBLE, b DOUBLE, w DOUBLE)")
+        con.execute("INSERT INTO d VALUES (?, ?, ?)", [2.**a, 2.**b, -2.**w])
+        d = design_matrix("~ 0 + a + b", con, table="d")
+        result = d.crossprod(weights="w")
+        assert result[0, 1] == result[1, 0] == -(2.**(a + b + w))
+        assert "log2(" not in d._log[-1]

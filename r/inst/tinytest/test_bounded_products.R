@@ -28,3 +28,21 @@ for (x in c(1e200, 1e-200)) {
 }
 options(opts)
 DBI::dbDisconnect(con)
+
+## Single-row extreme products, including cases where both a*b and
+## w*a are outside the normal range. Powers of two give exact answers.
+con <- DBI::dbConnect(duckdb::duckdb())
+exponents <- rbind(
+    c(-1074, 51, 51), c(51, -1074, 1023), c(-1074, 51, 1023),
+    c(1, 1023, -1074), c(1023, 1, -1074), c(700, 700, -1000),
+    c(-700, -700, 1000), c(-512, -512, -50), c(-900, -900, 726)
+)
+rows <- data.frame(a = 2^exponents[,1], b = 2^exponents[,2], w = -2^exponents[,3])
+DBI::dbWriteTable(con, "d", rows)
+for (v in c("a", "b")) {
+    p <- XtX:::xtx_sql_prod("a", "w", v)
+    res <- DBI::dbGetQuery(con, paste("SELECT", p, "AS value FROM d"))$value
+    power <- exponents[,1] + exponents[,if (v == "a") 1 else 2] + exponents[,3]
+    expect_identical(res, -2^power)
+}
+DBI::dbDisconnect(con)

@@ -108,9 +108,11 @@ def test_other_design_and_shapes(con):
     D2 = design_matrix("y ~ x", con, table="d")
     other = D2.column("w")
     for call in (lambda: D.crossprod(weights=other), lambda: D.T @ other, lambda: D.sum(weights=other),
-                 lambda: moments(D, "y", weights=other), lambda: XtX.design_statistic(D, "sum", by=other)):
+                 lambda: XtX.design_statistic(D, "sum", by=other)):
         with pytest.raises(ValueError, match="another remote design"):
             call()
+    with pytest.raises(ValueError, match="different remote designs"):
+        moments(D, "y", weights=other)
     with pytest.raises(ValueError, match="one column"):
         D.crossprod(weights=D @ np.ones((D.p, 2)))
     with pytest.raises(TypeError):

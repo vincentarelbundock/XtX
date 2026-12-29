@@ -54,37 +54,17 @@ expect_identical(
 expect_identical(XtX:::xtx_sql_prod(character()), "CAST(1 AS DOUBLE)")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_w"), "__xtx_w")
 expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_wy", "y"), "y * __xtx_wy")
-## weighted, two factors or more: a b w, unless a b overflows or underflows on finite nonzero factors: then 0
-## for a zero weight, (w a) b for one that is not finite, otherwise w a b in range, each scaled by a power of 2
-## near 1 (as in memory)
-h <- function(v) sprintf("round(log2(abs(%s)) / 2)", v)
-sc <- function(v) sprintf("(%s * pow(2, -%s) * pow(2, -%s))", v, h(v), h(v))
-H <- paste(h("__xtx_w"), "+", h("b"), "+", h("a"))
-expect_identical(
-    XtX:::xtx_sql_prod("b", "__xtx_w", "a"),
-    paste(
-        "CASE WHEN isfinite(b * a) AND abs(b * a) >= CAST('2.2250738585072014e-308' AS DOUBLE) THEN b * a * __xtx_w",
-        "WHEN NOT (isfinite(b) AND isfinite(a)) THEN b * a * __xtx_w",
-        "WHEN b = 0 OR a = 0 THEN b * a * __xtx_w WHEN __xtx_w = 0 THEN CAST(0 AS DOUBLE)",
-        "WHEN NOT isfinite(__xtx_w) THEN (__xtx_w * b) * a ELSE",
-        sc("__xtx_w"),
-        "*",
-        sc("b"),
-        "*",
-        sc("a"),
-        sprintf("* pow(2, %s) * pow(2, %s) END", H, H)
-    )
-)
-## the operands are the columns of the design (the first n1 columns, then the others): a column of two factors
-## or more is their product, as in memory, so that a column that is not finite, or rounded to 0, stays so
-expect_true(startsWith(
-    XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L),
-    paste(
-        "CASE WHEN isfinite((u * x) * (u * x)) AND abs((u * x) * (u * x)) >= CAST('2.2250738585072014e-308' AS DOUBLE)",
-        "THEN (u * x) * (u * x) * __xtx_w WHEN NOT (isfinite((u * x))) THEN (u * x) * (u * x) * __xtx_w",
-        "WHEN (u * x) = 0 THEN"
-    )
-))
+## Weighted pairs keep normal products in the original order. Fixed
+## binary shifts protect the two exceptional ranges without per-row logs.
+pair <- XtX:::xtx_sql_prod("b", "__xtx_w", "a")
+expect_true(startsWith(pair,
+    "CASE WHEN isfinite(b * a) AND abs(b * a) >= CAST('2.2250738585072014e-308' AS DOUBLE) THEN b * a * __xtx_w"))
+expect_false(grepl("log2", pair, fixed = TRUE))
+## An interaction remains a single operand even if it rounds to zero.
+square <- XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L)
+expect_true(startsWith(square,
+    "CASE WHEN isfinite((u * x) * (u * x)) AND abs((u * x) * (u * x)) >= CAST('2.2250738585072014e-308' AS DOUBLE)"))
+expect_true(grepl("ELSE (__xtx_w * (u * x)) * (u * x) END", square, fixed = TRUE))
 expect_true(startsWith(
     XtX:::xtx_sql_prod(c("v", "u", "x"), "__xtx_w", "y", n1 = 1L),
     "CASE WHEN isfinite((u * x) * v * y) AND"

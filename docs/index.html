@@ -3113,14 +3113,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="reference/r/design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="reference/r/design_products.html" aria-label="design_products">design_products</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3129,11 +3121,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/r/design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="reference/r/row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
+<li class="calepin-website-sidebar-link"><a href="reference/r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
 </ul>
@@ -3218,15 +3218,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
     
     
@@ -3242,6 +3242,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
@@ -3254,7 +3258,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3333,9 +3337,8 @@ X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax
 
 XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">crossprod</span>(D)                           <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> X'X</span>
 QR <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">qr</span>(D)                                   <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> least squares QR</span>
-pred <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_products</span>(D<span class="calepin-syntax-scope-26">,</span> beta<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">V</span> <span class="calepin-syntax-scope-27">=</span> V<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-21">c</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">diag_xvxt</span><span class="calepin-syntax-scope-4">"</span>))
-yhat <span class="calepin-syntax-scope-27">&lt;-</span> pred<span class="calepin-syntax-scope-6">$</span>xb                               <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> predictions</span>
-se <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">sqrt</span>(pred<span class="calepin-syntax-scope-6">$</span>diag_xvxt)                    <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> standard errors of the fitted means</span>
+yhat <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">drop</span>(D <span class="calepin-syntax-scope-24">%*%</span> beta)
+se <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">sqrt</span>(<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> V))
 S <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_statistic</span>(e <span class="calepin-syntax-scope-24">*</span> D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> cl)  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> cluster sums for robust variances</span>
 D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(fit<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">newdata</span> <span class="calepin-syntax-scope-27">=</span> newdata) <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a fitted model's columns on new data</span>
 
@@ -3351,9 +3354,8 @@ X <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-sco
 XX <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">crossprod</span>()                            <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> X'X</span>
 beta <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">solve</span>(XX<span class="calepin-syntax-scope-26">,</span> D.T <span class="calepin-syntax-scope-24">@</span> d.y)         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> least squares</span>
 V <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">inv</span>(XX)
-pred <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_products</span>(D<span class="calepin-syntax-scope-26">,</span> beta<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">V</span><span class="calepin-syntax-scope-27">=</span>V<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">diag_xvxt</span><span class="calepin-syntax-scope-4">"</span>])
-yhat <span class="calepin-syntax-scope-27">=</span> pred[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xb</span><span class="calepin-syntax-scope-4">"</span>]                             <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> predictions</span>
-se <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(pred[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">diag_xvxt</span><span class="calepin-syntax-scope-4">"</span>])               <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> diag(X V X'): standard errors</span>
+yhat <span class="calepin-syntax-scope-27">=</span> D <span class="calepin-syntax-scope-24">@</span> beta
+se <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(XtX.<span class="calepin-syntax-scope-22">quadratic_diagonal</span>(D<span class="calepin-syntax-scope-26">,</span> V))
 e <span class="calepin-syntax-scope-27">=</span> d.y.<span class="calepin-syntax-scope-22">to_numpy</span>() <span class="calepin-syntax-scope-24">-</span> yhat
 S <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>cl<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>e)  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> cluster sums for robust variances</span>
 D_new <span class="calepin-syntax-scope-27">=</span> D.model_spec.<span class="calepin-syntax-scope-22">get_model_matrix</span>(d[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">5</span>])  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> the same columns on new data</span>
@@ -3391,6 +3393,13 @@ remotes::<span class="calepin-syntax-scope-22">install_github</span>(<span class
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

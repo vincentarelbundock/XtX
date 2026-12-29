@@ -1,5 +1,4 @@
-## The diagonal of X'WX without forming it (one value per column), for
-## design_products() and gram_operator().
+## The diagonal of X'WX without forming it (one value per column).
 ##
 ## In memory it goes through the row kernels of the core (core/rows.c):
 ## the entries of each row of the design, or of the joint row of a
@@ -14,7 +13,20 @@
 ## column. A row scale multiplies the weights by s^2. w x^2 is formed
 ## without an intermediate overflow or underflow where it is representable,
 ## with the NA, NaN and Inf of the dense computation.
+#' Diagonal of a Gram matrix
+#'
+#' Compute the weighted or unweighted sum of squares for each column
+#' without allocating the full Gram matrix.
+#' @param x A design or numeric matrix.
+#' @param weights Optional row weights. For remote data use a column,
+#'   column name or SQL expression.
+#' @return A numeric vector with one entry per column.
+#' @examples
+#' X <- design_matrix(~ wt, mtcars)
+#' gram_diagonal(X)
+#' @export
 gram_diagonal <- function(x, weights = NULL) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("gram_diagonal", list(x, weights), TRUE))
     if (xtx_is_sub(x)) {
         out <- gram_diagonal(xtx_sub_of(x), weights)[xtx_sub_cols(x)]
         names(out) <- colnames(x)

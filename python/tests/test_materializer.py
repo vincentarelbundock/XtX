@@ -80,11 +80,10 @@ def test_response_and_operations():
     np.testing.assert_allclose(m.rhs.T @ y, X.T @ y, atol=1e-10)
     np.testing.assert_allclose(m.rhs @ np.ones(X.shape[1]), X.sum(1), atol=1e-10)
     np.testing.assert_allclose(XtX.design_statistic(m.rhs), X.sum(0), atol=1e-10)
-    xb = XtX.design_products(m.rhs, np.ones(X.shape[1]), outputs="xb")["xb"]
+    xb = m.rhs @ np.ones(X.shape[1])
     np.testing.assert_allclose(xb, X.sum(1), atol=1e-10)
     assert XtX.qr(m.rhs).rank == X.shape[1]
-    a, b = (XtX.row_kernel("gaussian", v)(np.zeros(len(y))) for v in (m.lhs, y))
-    np.testing.assert_array_equal(a["gradient"], b["gradient"])
+    np.testing.assert_allclose(np.asarray(m.lhs).reshape(-1), y)
     same(xtx(m.rhs.model_spec, d), ref.rhs)
     same(m.model_spec.get_model_matrix(d).rhs, ref.rhs)
 
@@ -145,7 +144,7 @@ def test_remote(remote):
     np.testing.assert_allclose(r.rhs.crossprod(), m.rhs.crossprod())
     np.testing.assert_allclose(r.rhs.T @ r.lhs, m.rhs.T @ m.lhs)
     w = r.rhs.column("abs(z)")
-    z = XtX.design_products(r.rhs, y=r.lhs, w=w, outputs=["xtwy"])["xtwy"]
+    z = r.rhs.T @ (w * r.lhs)
     np.testing.assert_allclose(z, m.rhs.T @ (m.rhs.column("abs(z)")[:, None] * np.asarray(m.lhs)))
     assert isinstance(np.exp(r.lhs), XtX.RemoteColumn)
     np.testing.assert_allclose(np.sort(np.asarray(np.exp(r.lhs))[:, 0]), np.sort(np.exp(np.asarray(m.lhs)[:, 0])))

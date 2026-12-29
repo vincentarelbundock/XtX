@@ -17,10 +17,9 @@ import scipy.sparse
 from ._numpy import unwrap
 from . import _core
 from ._algebra import DesignCombination, _bounded, _jspec
-from ._design import Design, design_finite
+from ._design import Design, design_finite, _in_memory, _vector
 from ._diagonals import gram_diagonal
 from ._options import n_threads
-from ._products import _in_memory, _vector
 
 _TOL = np.sqrt(np.finfo(np.float64).eps)
 
@@ -130,7 +129,7 @@ class GramOperator:
             if rhs is not None:
                 self.transpose = product[:, 0] if rhs.ndim == 1 else product
         else:
-            d = self._pairs[1] if self._pairs is not None else gram_diagonal(x, weights=weights)
+            d = self._pairs[1] if self._pairs is not None else gram_diagonal.__wrapped__(x, weights=weights)
             if rhs is not None:
                 self.transpose = x.T @ rhs
         self.compact = self._cells is not None or self._pairs is not None

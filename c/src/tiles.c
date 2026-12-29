@@ -2,6 +2,11 @@
    inputs and outputs. Scratch is allocated before starting workers. */
 #include "xtx_core.h"
 #include <math.h>
+#include <limits.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#include <float.h>
+#endif
 #include <string.h>
 
 struct xtx_tiles {
@@ -166,7 +171,6 @@ static int collect(const plan *a, xtx_len first, int m, const double *X,
                    const double *g, const double *h)
 {
     const xtx_reductions *z = a->extra;
-    if (z->slope) memcpy(z->slope+first,g,m*sizeof(double));
     if (z->curvature) memcpy(z->curvature+first,h,m*sizeof(double));
     /* indexed_info accumulates the scores as it gathers each row. */
     if (a->fused) return 1;
@@ -271,85 +275,10 @@ static int indexed_row(const plan *a, xtx_len r, double *values)
     return n;
 }
 
-/* Reuse the active entries already gathered for the Hessian. No dense
-   indicator columns or weighted copies of the response are needed. */
-static void row_products(const plan *a, xtx_len r, int n, const double *v)
-{
-    const xtx_tile_products *u = a->extra->products;
-    const int *cols = a->cols;
-    for (int b = 0; b <= (u->w != NULL); b++) {
-        const xtx_moments_block *t = b ? &u->weighted : &u->plain;
-        double w = b ? u->w[r] : 1;
-        if (t->xy) for (int l = 0; l < u->k; l++) {
-            double y = w*u->y[(xtx_len)l*a->n+r];
-            double *out = t->xy + (xtx_len)l*a->p;
-            for (int j = 0; j < n; j++) out[cols[j]] += v[j]*y;
-        }
-        if (t->gram || t->diag) for (int j = 0; j < n; j++) {
-            int c = cols[j];
-            double z = w*v[j];
-            if (t->diag) t->diag[c] += v[j]*z;
-            if (t->gram) {
-                double *out = t->gram + (xtx_len)c*a->p;
-                for (int k = 0; k <= j; k++) out[cols[k]] += v[k]*z;
-            }
-        }
-    }
-}
-
-/* Dense panels stay unmodified until the objective has used them.
-   One scratch column suffices even with signed weights and multiple Y. */
-static int panel_products(const plan *a, xtx_len first, int m, const double *X,
-                          double *e)
-{
-    const xtx_tile_products *u = a->extra->products;
-    int p = a->p;
-    if (u->xb) memcpy(u->xb+first,e,m*sizeof(double));
-    double *tmp = e + a->scratch + extra_h(a)*a->rows;
-    for (int b = 0; b <= (u->w != NULL); b++) {
-        const xtx_moments_block *t = b ? &u->weighted : &u->plain;
-        const double *w = b ? u->w+first : NULL;
-        if (t->yy || (X && t->xy)) for (int l = 0; l < u->k; l++) {
-            const double *col = u->y+first+(xtx_len)l*a->n;
-            if (w) {
-                for (int i = 0; i < m; i++) tmp[i] = w[i]*col[i];
-                col = tmp;
-            }
-            if (X && t->xy) xtx_dgemv("T",m,p,1,X,m,col,1,1,t->xy+(xtx_len)l*p,1);
-            if (t->yy) xtx_dgemv("T",m,l+1,1,u->y+first,(int)a->n,col,1,1,t->yy+(xtx_len)l*u->k,1);
-        }
-        if (!X) continue;
-        if (t->gram && !w) xtx_dsyrk("U","T",p,m,1,X,m,1,t->gram,p);
-        if (t->diag || (t->gram && w)) for (int j = 0; j < p; j++) {
-            const double *col = X+(xtx_len)j*m;
-            if (t->diag) {
-                double sum = 0;
-                for (int i = 0; i < m; i++) sum += col[i]*(w ? w[i]*col[i] : col[i]);
-                t->diag[j] += sum;
-            } else {
-                for (int i = 0; i < m; i++) tmp[i] = w[i]*col[i];
-                xtx_dgemv("T",m,j+1,1,X,m,tmp,1,1,t->gram+(xtx_len)j*p,1);
-            }
-        }
-    }
-    /* indexed_info will consume these rows when computing a Hessian. */
-    if (!X && !(a->indexed && a->order == 2) &&
-        (u->plain.gram || u->plain.xy || u->plain.diag ||
-         u->weighted.gram || u->weighted.xy || u->weighted.diag)) {
-        for (int i = 0; i < m; i++) {
-            int n = indexed_row(a,first+i,tmp);
-            if (n < 0) return 0;
-            row_products(a,first+i,n,tmp);
-        }
-    }
-    return 1;
-}
-
 static double evaluate(const plan *a, xtx_len first, int m, double *e, double *g,
                        double *h, const double *X)
 {
     const xtx_reductions *z = a->extra;
-    if (z && z->products && !panel_products(a,first,m,X,e)) return NAN;
     if (!a->beta) {
         if (a->V) quadratic_tile(a,first,m,e,X);
         const double *w = z->weights ? z->weights+first : NULL;
@@ -550,8 +479,6 @@ static int indexed_info(const plan *a, xtx_len first, int m, const double *g,
         xtx_len r = first + i;
         int n = indexed_row(a,r,values);
         if (n < 0) return 0;
-        if (a->extra && a->extra->products)
-            row_products(a,r,n,values);
         /* The first RHS uses the gradient accumulator. Any remaining
            columns and grouped scores use these same active entries. */
         if (extra) {
@@ -665,12 +592,11 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
                          int threads, xtx_tile_callback fn, const void *context,
                          double *eta, double *g, double *H, const xtx_reductions *z)
 {
-    int by_row = !z || !(z->transpose || z->scores || z->diagonal || z->cross || z->products);
+    int by_row = !z || !(z->transpose || z->scores || z->diagonal || z->cross);
     if (z) {
         /* Extra accumulators are shared. Do not replicate potentially
            large groups x columns matrices per worker. */
         if (!by_row) threads = 1;
-        if (z->slope && !tiles->order) xtx_error("the derivative needs an order");
         if (z->cross) {
             if (beta || !tiles->group || tiles->order != 1 || !z->diagonal ||
                 !z->weights || z->nrhs > 1 || z->scores) xtx_error("invalid block moments");
@@ -728,12 +654,6 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     int row_scratch = a.sparse || (a.indexed && H);
     if (row_scratch) size = (a.direct_info ? 0 : a.scratch) + p;
     if (extra_h(&a)) size += a.rows;
-    const xtx_tile_products *products = z ? z->products : NULL;
-    if (products) {
-        if (!row_scratch && (a.indexed || a.group)) { row_scratch = 1; size += p; }
-        if (products->w && size < a.scratch + (1+extra_h(&a))*a.rows)
-            size = a.scratch + (1+extra_h(&a))*a.rows;
-    }
     xtx_len ng = order && !a.pass ? p : 0, nh = order == 2 && !a.pass ? p*p : 0;
     xtx_len nm = a.group && order ? (xtx_len)5*a.groups : 0;
     double work = a.group || a.indexed || a.pass ? 32 : p + ng + nh, acc = (double)(a.group ? nm : ng+nh), more = 0;
@@ -767,12 +687,6 @@ double xtx_tiles_collect(const xtx_tiles *tiles, const double *beta, const doubl
     if (B) mirror_upper(H,p);
     if (a.pass && g) xtx_row_pass_end(a.pass,g);
     if (a.gram) xtx_gram_sum_end(a.gram,H);
-    if (products) {
-        mirror_upper(products->plain.gram,p);
-        mirror_upper(products->weighted.gram,p);
-        mirror_upper(products->plain.yy,products->k);
-        mirror_upper(products->weighted.yy,products->k);
-    }
     if (M) {
         xtx_combine(M,T,nm);
         expand(&a,M[0],g,H);
@@ -832,67 +746,176 @@ int xtx_tiles_many(const sctx *S, const double *matrix, xtx_len n, int p,
     return 1;
 }
 
-/* LOSS_ROWS rows at a time, a loop for each step: next to a call of exp()
-   nothing stays in registers, and the sum in long double would go through
-   memory at every row. The link of a zero-weight row is not evaluated (in
-   particular exp on a large offset), and the row adds nothing. */
-#define LOSS_ROWS 256
-double xtx_rows_loss(const xtx_loss *loss, xtx_len first, xtx_len n,
-                      const double *eta, double *g, double *h)
+/* Row expression programs are immutable after validation. Instructions
+   borrow their input vectors. A zero stride in a broadcasts one scalar. */
+int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
+                  int inputs, const double *const *values, const xtx_len *lengths,
+                  int g, int h, int sum)
 {
-    int kind = loss->kind;
-    double delta = loss->delta, t[LOSS_ROWS], v[LOSS_ROWS], d1[LOSS_ROWS], d2[LOSS_ROWS];
-    long double value = 0.0;
-    for (xtx_len start = 0; start < n; start += LOSS_ROWS) {
-        int m = n-start < LOSS_ROWS ? (int)(n-start) : LOSS_ROWS;
-        const double *y = loss->y+first+start, *w = loss->w ? loss->w+first+start : NULL;
-        const double *e = eta+start;
-        if (kind == XTX_POISSON)
-            for (int i = 0; i < m; i++) t[i] = w && w[i] == 0.0 ? 1.0 : exp(e[i]);
-        if (kind == XTX_LOGIT) {
-            for (int i = 0; i < m; i++) t[i] = w && w[i] == 0.0 ? 1.0 : exp(-fabs(e[i]));
-            for (int i = 0; i < m; i++) v[i] = log1p(t[i]);
-        }
-        if (kind == XTX_GAUSSIAN) for (int i = 0; i < m; i++) {
-            double r = e[i]-y[i];
-            v[i] = 0.5*r*r;
-            d1[i] = r;
-            d2[i] = 1.0;
-        } else if (kind == XTX_LOGIT) for (int i = 0; i < m; i++) {
-            double inv = 1.0/(1.0+t[i]), p = t[i]*inv;
-            v[i] += e[i] >= 0 ? (1.0-y[i])*e[i] : -y[i]*e[i];
-            d1[i] = e[i] >= 0 ? (1.0-y[i])-p : p-y[i];
-            d2[i] = p*inv;
-        } else if (kind == XTX_POISSON) for (int i = 0; i < m; i++) {
-            v[i] = t[i]-y[i]*e[i];
-            d1[i] = t[i]-y[i];
-            d2[i] = t[i];
-        } else for (int i = 0; i < m; i++) {
-            double r = e[i]-y[i], a = fabs(r), b = a < delta ? a : delta;
-            v[i] = b*(a-0.5*b);
-            d1[i] = copysign(b,r);
-            d2[i] = a < delta ? 1.0 : 0.0;
-        }
-        if (w) for (int i = 0; i < m; i++) {
-            int skip = w[i] == 0.0;
-            v[i] = skip ? 0.0 : w[i]*v[i];
-            d1[i] = skip ? 0.0 : w[i]*d1[i];
-            d2[i] = skip ? 0.0 : w[i]*d2[i];
-        }
-        /* (two rows per addition to the sum) */
-        for (int i = 0; i+1 < m; i += 2) value += (long double)v[i]+v[i+1];
-        if (m & 1) value += v[m-1];
-        if (g) memcpy(g+start,d1,m*sizeof(double));
-        if (h) memcpy(h+start,d2,m*sizeof(double));
-    }
-    return (double)value;
+    return xtx_expr_init_mixed(p,n,nodes,ops,inputs,values,NULL,lengths,g,h,sum);
 }
 
-double xtx_tile_loss(const void *context, xtx_len first, int n,
-                           const double *eta, const double *q, double *g, double *h)
+int xtx_expr_init_mixed(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
+                        int inputs, const double *const *values, const int *const *integers,
+                        const xtx_len *lengths, int g, int h, int sum)
 {
-    const xtx_loss *loss = context;
-    if (first+n > loss->n) return NAN;
-    if (!xtx_core_all_finite(eta,n)) return NAN;
-    return xtx_rows_loss(loss,first,n,eta,g,h);
+    if (!p) return 0;
+    p->nodes = 0;
+    if (n < 0 || n > PTRDIFF_MAX / (xtx_len)sizeof(double) ||
+        !ops || nodes < 1 || nodes > XTX_EXPR_MAX ||
+        inputs < 0 || inputs > XTX_EXPR_MAX || (inputs && (!values || !lengths)) ||
+        g < -1 || g >= nodes || h < -1 || h >= nodes || sum < -1 || sum >= nodes)
+        return 0;
+    for (int j = 0; j < inputs; j++) {
+        int integer = integers && integers[j];
+        if ((lengths[j] != 1 && lengths[j] != n) ||
+            (integer ? values[j] != NULL : lengths[j] && !values[j])) return 0;
+    }
+    p->uses_eta = 0;
+    for (int j = 0; j < nodes; j++) {
+        int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+        const double *input = NULL;
+        const int *integer = NULL;
+        if (op == XTX_EXPR_ETA) {
+            if (a != -1 || b != -1) return 0;
+            p->uses_eta = 1;
+        } else if (op == XTX_EXPR_INPUT) {
+            if (a < 0 || a >= inputs || b != -1) return 0;
+            input = values[a];
+            if (integers) integer = integers[a];
+            a = lengths[a] != 1;
+        } else {
+            if (op < XTX_EXPR_ADD || op > XTX_EXPR_LT || a < 0 || a >= j) return 0;
+            if ((op <= XTX_EXPR_POW || op == XTX_EXPR_LT) ? (b < 0 || b >= j) : b != -1) return 0;
+        }
+        /* A nonfinite operand necessarily makes these results nonfinite.
+           A check on any such path covers the input, even if another
+           consumer masks it. Keep checks at every leaf of the execution
+           graph and before operations that can turn infinity into zero
+           (e.g. the denominator of a division). Always range-check the
+           final product multipliers separately. */
+        if (op == XTX_EXPR_ADD || op == XTX_EXPR_SUB || op == XTX_EXPR_MUL) {
+            p->steps[a].check = 0;
+            p->steps[b].check = 0;
+        } else if (op == XTX_EXPR_NEG || op == XTX_EXPR_ABS || op == XTX_EXPR_DIV ||
+                   op == XTX_EXPR_LOG || op == XTX_EXPR_LOG1P || op == XTX_EXPR_SQRT) {
+            p->steps[a].check = 0;
+        }
+        p->steps[j].check = 1;
+        p->steps[j].op = op;
+        p->steps[j].a = a;
+        p->steps[j].b = b;
+        p->steps[j].input = input;
+        p->steps[j].integer = integer;
+    }
+    p->n = n;
+    p->g = g;
+    p->h = h;
+    p->sum = sum;
+    p->nodes = nodes;
+    return 1;
 }
+
+/* A finite check on each intermediate must also catch a NaN that
+   a later comparison could hide. Reduce unordered or too-large lanes. */
+static int expr_finite(const double *x, int n)
+{
+#ifdef __SSE2__
+    const __m128d hi = _mm_set1_pd(DBL_MAX), sign = _mm_set1_pd(-0.0);
+    __m128d bad = _mm_setzero_pd();
+    for (int i = 0; i + 1 < n; i += 2) {
+        __m128d v = _mm_andnot_pd(sign, _mm_loadu_pd(x+i));
+        bad = _mm_or_pd(bad, _mm_cmpnle_pd(v, hi));
+    }
+    return !_mm_movemask_pd(bad) && (!(n & 1) || isfinite(x[n-1]));
+#else
+    return xtx_core_all_finite(x,n);
+#endif
+}
+
+/* Dispatch once per short vector, keeping a typical program in L1. At
+   most 64 KiB of double scratch per worker, even for a very large tile.
+   The caller discards all partial reductions on a nonfinite return. */
+#define EXPR_ROWS 64
+double xtx_tile_expr(const void *context, xtx_len first, int n,
+                     const double *eta, const double *q, double *g, double *h)
+{
+    const xtx_expr_program *p = context;
+    if (!p || !p->nodes || first < 0 || n < 0 || first > p->n - n ||
+        (n && p->uses_eta && !eta)) return NAN;
+    (void)q;
+    const double *v[XTX_EXPR_MAX];
+    double tmp[XTX_EXPR_MAX][EXPR_ROWS];
+    long double total = 0;
+    for (int off = 0; off < n; ) {
+        int m = n-off < EXPR_ROWS ? n-off : EXPR_ROWS;
+        for (int j = 0; j < p->nodes; j++) {
+            const xtx_expr_step *s = p->steps + j;
+            double *z = tmp[j];
+            v[j] = z;
+            if (s->op == XTX_EXPR_ETA) v[j] = eta + off;
+            else if (s->op == XTX_EXPR_INPUT) {
+                if (s->integer) {
+                    const int *src = s->integer + (s->a ? first+off : 0);
+                    for (int i = 0; i < m; i++) {
+                        int t = src[i*s->a];
+                        if (t == INT_MIN) return NAN;
+                        z[i] = (double)t;
+                    }
+                    continue;
+                }
+                if (s->a) v[j] = s->input + first + off;
+                else if (!off) {
+                    double scalar = *s->input;
+                    for (int i = 0; i < m; i++) z[i] = scalar;
+                }
+            } else {
+                const double *x = v[s->a], *y = s->b < 0 ? NULL : v[s->b];
+#define EXPR_OP(code, expr) case XTX_EXPR_##code: for (int i = 0; i < m; i++) z[i] = (expr); break
+                switch (s->op) {
+                EXPR_OP(ADD, x[i] + y[i]);
+                EXPR_OP(SUB, x[i] - y[i]);
+                EXPR_OP(MUL, x[i] * y[i]);
+                EXPR_OP(DIV, x[i] / y[i]);
+                case XTX_EXPR_POW:
+                    if (p->steps[s->b].op == XTX_EXPR_INPUT && !p->steps[s->b].a && y[0] == 2.0)
+                        for (int i = 0; i < m; i++) z[i] = x[i] * x[i];
+                    else for (int i = 0; i < m; i++) z[i] = pow(x[i], y[i]);
+                    break;
+                EXPR_OP(NEG, -x[i]);
+                EXPR_OP(EXP, exp(x[i]));
+                EXPR_OP(LOG, log(x[i]));
+                EXPR_OP(LOG1P, log1p(x[i]));
+                EXPR_OP(EXPM1, expm1(x[i]));
+                EXPR_OP(SQRT, sqrt(x[i]));
+                EXPR_OP(ABS, fabs(x[i]));
+                EXPR_OP(PLOGIS, 1.0 / (1.0 + exp(-x[i])));
+                EXPR_OP(SIGN, (x[i] > 0) - (x[i] < 0));
+                EXPR_OP(LT, x[i] < y[i]);
+                default: return NAN;
+                }
+#undef EXPR_OP
+            }
+            /* Reject invalid intermediates even if a later operation
+               masks the error, e.g. sqrt(-1) raised to the power zero. */
+            if (j == p->g || j == p->h) {
+                if (!xtx_core_safe_product(v[j], m)) return NAN;
+            } else if (s->check && !expr_finite(v[j], m)) return NAN;
+        }
+        if (g) {
+            if (p->g < 0) memset(g+off, 0, m*sizeof(double));
+            else memcpy(g+off, v[p->g], m*sizeof(double));
+        }
+        if (h) {
+            if (p->h < 0) memset(h+off, 0, m*sizeof(double));
+            else memcpy(h+off, v[p->h], m*sizeof(double));
+        }
+        if (p->sum >= 0) {
+            const double *z = v[p->sum];
+            for (int i = 0; i < m; i++) total += z[i];
+        }
+        off += m;
+    }
+    return (double)total;
+}
+#undef EXPR_ROWS

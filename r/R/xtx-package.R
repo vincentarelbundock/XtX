@@ -42,10 +42,10 @@
 #' without forming the dense matrix.
 #'
 #' [design_matrix()] builds the design. [design_matrices()] aligns it
-#' with the response, weights and offset. [design_products()] requests
-#' several products together, including predictions and their variances,
-#' or a loss and its derivatives. For repeated calls on the same rows
-#' see [design_prepare()]. For streamed data see [design_reduce()].
+#' with the response, weights and offset. [design_fuse()] shares work
+#' across products, predictions and reductions. Reusing a design with
+#' [gram_operator()] reuses its layout when weights change.
+#' For streamed data see [design_reduce()].
 #'
 #' @section Options:
 #' The options of the package, set with [options()] as in
@@ -65,7 +65,7 @@
 #'   their threads. With one thread of XtX, they still use their own
 #'   threads for the numeric columns in products such as `crossprod()` and
 #'   in `qr()`, which helps wide designs, but not in the variances of
-#'   predictions (`diag_xvxt` in [design_products()]). To run everything on one thread, also set the
+#'   predictions ([quadratic_diagonal()]). To run everything on one thread, also set the
 #'   environment variable `OMP_NUM_THREADS=1` or `OPENBLAS_NUM_THREADS=1`.
 #' * `xtx.dedup` (default `"auto"`): whether the kernels compute once per
 #'   group of rows whose inputs are identical: `"auto"` when the work saved
@@ -80,7 +80,7 @@
 #' * `xtx.remote_max_rows` (default `1e5`): the most rows of a remote design
 #'   that `as.matrix()` and the conversion to a sparse matrix collect in
 #'   memory without `force = TRUE`.
-#' * `xtx.remote_compress` (default `"auto"`): whether the products of a
+#' * `xtx.remote_compress` (default `FALSE`): whether the products of a
 #'   remote design are computed from its distinct rows: `"auto"` (by the
 #'   rule of each operation), `TRUE` (always) or `FALSE` (never); another
 #'   value is an error. See the section Compression of remote designs of
@@ -91,10 +91,9 @@
 #' * `xtx.remote_compress_max` (default `1e6`): the most distinct rows that
 #'   a compressed product may have.
 #'
-#' The dense fill and the row-wise kernels (`%*%`, `diag_xvxt` in
-#' [design_products()]) compute each row independently, so their results do
+#' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()]) compute each row independently, so their results do
 #' not depend on the number of threads. One exception: the dense columns of
-#' `diag_xvxt` go through the BLAS, and a BLAS that runs on
+#' [quadratic_diagonal()] go through the BLAS, and a BLAS that runs on
 #' several threads of its own (OpenBLAS built with OpenMP, for example) can
 #' change the last digits between one thread and several. Sums over rows
 #' (`crossprod()`, `colSums()` and `colMeans()`, with or without groups)

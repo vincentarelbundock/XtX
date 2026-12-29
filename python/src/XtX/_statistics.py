@@ -137,10 +137,18 @@ def _query(stat, exprs, key, w, source, where, duckdb, constant=False):
     for c in cols:
         present = f"{c} IS NOT NULL AND NOT isnan({c})"
         if w is not None:
-            present = f"wt = 0 OR ({present})"
+            present = (f"wt = 0 OR ({present})" if variance else
+                       f"wt IS NOT NULL AND NOT isnan(wt) AND {present}")
         count = f"COUNT(*) FILTER (WHERE {present})" if duckdb else f"COUNT(CASE WHEN {present} THEN 1 END)"
         if stat == "nobs":
             results.append(count)
+            continue
+        if stat in ("sum", "mean"):
+            # Weighted means divide after collection on engines whose SQL
+            # division by zero would not preserve NumPy's infinities and NaN.
+            total = f"SUM({c})" if w is None else f"SUM({c} * wt)"
+            value = f"AVG({c})" if stat == "mean" and w is None else f"COALESCE({total}, 0)"
+            results.append(f"CASE WHEN {count} = COUNT(*) THEN {value} END")
             continue
         if stat == "varying":
             value = "0" if constant else f"CASE WHEN MIN({c}) <> MAX({c}) THEN 1 ELSE 0 END"
@@ -167,7 +175,9 @@ def _query(stat, exprs, key, w, source, where, duckdb, constant=False):
         results.append(f"CASE WHEN {count} = COUNT(*) AND COUNT(*) > 0 THEN {value} END")
     items += [f"{v} AS v{j}" for j, v in enumerate(means + results)]
     items.append("COUNT(*) AS __xtx_n")
-    if w is not None:
+    if w is not None and stat == "mean":
+        items.append("SUM(wt) AS __xtx_weights")
+    if w is not None and variance:
         items.append("COUNT(*) - COUNT(CASE WHEN isfinite(wt) AND wt >= 0 AND wt = FLOOR(wt) "
                      "THEN 1 END) AS __xtx_invalid")
     if stat == "varying" and key is not None:
@@ -196,10 +206,19 @@ def _remote(x, stat, by, weights, constant):
         z = design_columns(x)
         columns = x.columns
     D = z._design
+    if stat in ("sum", "mean") and by is None and weights is None:
+        return np.atleast_1d(getattr(z, stat)(axis=0))
     duckdb = not isinstance(D._con, DialectConnection)
     group = by if isinstance(by, RemoteGroups) else None
     if group is not None:
         group._check_design(D)
+        if stat in ("sum", "mean") and (group.lazy or executing.get() is not None):
+            # Use the same SQL grouping and shared lookup nodes as g.T @ z.
+            from ._remote_groups import _grouped
+
+            values = _grouped(group, [z[:, j] for j in range(z.k)], False, stat, weights)
+            if values is not None:
+                return GroupStatistics(values, columns, None)
         key, conv = group._sql_key()
     else:
         key, conv = (None, None) if by is None else D._group_key(by)
@@ -227,10 +246,13 @@ def _remote(x, stat, by, weights, constant):
 
     source = _render_nodes(D._source, nodes, query("") if duckdb else None)
     df = D._query(query(f"({source})"))
-    if weights is not None and df["__xtx_invalid"].sum():
+    if "__xtx_invalid" in df and df["__xtx_invalid"].sum():
         raise ValueError(_FREQUENCY_ERROR)
     D._remember_n(df["__xtx_n"].sum())
     values = df[[f"v{j}" for j in range(z.k)]].to_numpy(dtype=float, na_value=np.nan)
+    if "__xtx_weights" in df:
+        with np.errstate(invalid="ignore", divide="ignore"):
+            values = values / df["__xtx_weights"].to_numpy(dtype=float, na_value=np.nan)[:, None]
     if stat == "varying":
         if key is not None and df["__xtx_missing"].sum():
             raise ValueError("`by` has missing values.")

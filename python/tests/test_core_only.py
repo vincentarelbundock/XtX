@@ -43,7 +43,7 @@ same = np.testing.assert_allclose
 same(D.crossprod(weights=w), X.T @ (w[:, None] * X))
 same(D[[1, 5]] @ np.ones(4), X[[1, 5]].sum(1))
 J = design(x + 1) - D
-same(XtX.design_products(J, V=np.eye(4), outputs="diag_xvxt")["diag_xvxt"], np.ones(8))
+same(XtX.quadratic_diagonal(J, np.eye(4)), np.ones(8))
 valid = x > 2
 same(design(x + 1, valid=valid) - design(x, valid=valid), np.asarray(J)[valid])
 s = XtX.design_statistic(D, "sum", by=labels)
@@ -54,9 +54,11 @@ groups = XtX.design_groups(D, {"k": labels, "g": g})
 same(XtX.design_statistic(D, by=groups), groups.T @ D)
 assert np.array_equal(XtX.design_groups(D, {"k": labels, "g": g}, levels=groups.levels).codes, groups.codes)
 assert "k" in repr(groups)
-K = XtX.row_kernel("gaussian", w)
-scores = XtX.design_products(D, np.zeros(4), K, by=labels, outputs="scores")["scores"]
-same(scores.values.sum(0), D.T @ K(np.zeros(8))["gradient"])
+with XtX.design_fuse() as out:
+    d1 = D @ np.zeros(4) - w
+    out.output(scores=XtX.design_statistic(D, "sum", by=labels, weights=d1))
+scores = out["scores"]
+same(scores.values.sum(0), D.T @ (-w))
 assert XtX.design_groups(D, labels).G == 3 and D.crossprod(by=labels).shape == (3, 4, 4)
 XtX.qr(D), XtX.gram_operator(D), D.to_sparse(), sla.lsqr(D, w), pickle.loads(pickle.dumps(D))
 same(XtX.from_array(X).crossprod(), X.T @ X)

@@ -6,7 +6,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix, moments
-from XtX._diagonals import gram_diagonal
+from XtX import gram_diagonal
 from XtX import _remote_compress as RC
 
 duckdb = pytest.importorskip("duckdb")
@@ -135,7 +135,7 @@ def test_auto_takes_compression_on_few_distinct_rows_and_declines_on_many(con):
     con.register("__t2", d2)
     con.execute("CREATE TABLE d2 AS SELECT * FROM __t2")
     few = "y ~ " + " + ".join(f"x{i}" for i in range(1, 9)) + " + f"
-    D = design_matrix(few, con, table="d2")
+    D = design_matrix(few, con, table="d2", compress="auto")
     assert D.p > 0  # resolve factor levels before measuring scans
     D._log.clear()
     b = D.crossprod()
@@ -144,13 +144,13 @@ def test_auto_takes_compression_on_few_distinct_rows_and_declines_on_many(con):
     _close(b, design_matrix(few, con, table="d2", compress=False).crossprod())
     # many distinct rows: a continuous column among the numeric ones; the sample says no, with no GROUP BY
     many = "y ~ " + " + ".join(f"x{i}" for i in range(1, 8)) + " + cont + f"
-    M = design_matrix(many, con, table="d")
+    M = design_matrix(many, con, table="d", compress="auto")
     M._log.clear()
     M.crossprod()
     assert not _compressed(M._log)
     assert any("TABLESAMPLE" in q for q in M._log)
     # fewer than 8 numeric columns: no decision query at all
-    N = design_matrix("y ~ x1 + f", con, table="d")
+    N = design_matrix("y ~ x1 + f", con, table="d", compress="auto")
     N._log.clear()
     N.crossprod()
     assert not _compressed(N._log) and not any("approx_count_distinct" in q for q in N._log)
@@ -171,6 +171,7 @@ def test_ratio_and_max_options(con):
     D = design_matrix(few, con, table="d2")
     old = XtX.options()
     try:
+        XtX.options(remote_compress="auto")
         D._log.clear()
         D.crossprod()
         assert _compressed(D._log)
@@ -300,5 +301,85 @@ def test_row_products_that_overflow_take_the_rows():
                   XtX.design_statistic(D, "mean", by="g", weights="w")):
             assert np.isnan(np.asarray(r, dtype=float)).all(), compress
         D = design_matrix("y ~ 0 + x", c, table="d6", compress=compress)
-        assert moments(D, "y", weights="w")["xty"][0] == 0.0, compress
+        with XtX.design_fuse() as out:
+            out.output(xty=(D * D.column("w")).T @ D.column("y"))
+        assert out["xty"][0] == 0.0, compress
     c.close()
+
+
+def test_compressed_block(con):
+    D = design_matrix("y ~ k * f", con, table="d")
+    y, w, z = [D.column(name) for name in ("y", "w", "y2")]
+    group = XtX.design_groups(D, "g")
+    frame = _frame()
+    x = np.asarray(design_matrix("y ~ k * f", frame))
+    assert D.p == x.shape[1]
+    D._log.clear()
+    with XtX.design_fuse(compress=True) as out:
+        A = D.crossprod(weights=w)
+        beta = np.linalg.solve(A, D.T @ (w * y))
+        e = y - D @ beta
+        scores = group.T @ ((w * e) * D)
+        out.output(beta=beta, plain=D.crossprod(), rss=(e**2).sum(), n=D.n,
+                   rhs=D.T @ XtX.column_stack([y, z]), yz=y @ z,
+                   meat=D.crossprod(weights=(w * e)**2), cluster=scores.T @ scores,
+                   other=D.T @ z, mixed=((e + z)**3 * w).sum())
+    assert len(D._log) == 1 and "GROUP BY" in D._log[0]
+    y, w, z = [frame[name].to_numpy() for name in ("y", "w", "y2")]
+    beta = np.linalg.solve(x.T @ (w[:, None] * x), x.T @ (w * y))
+    e = y - x @ beta
+    scores = np.zeros((3, x.shape[1]))
+    np.add.at(scores, frame.g, (w * e)[:, None] * x)
+    _close(out["beta"], beta)
+    assert out["n"] == len(x)
+    _close(out["rhs"], x.T @ np.column_stack([y, z]))
+    _close(out["yz"], y @ z)
+    _close(out["plain"], x.T @ x)
+    _close(out["rss"], e @ e)
+    _close(out["meat"], x.T @ ((w * e)[:, None]**2 * x))
+    _close(out["cluster"], scores.T @ scores)
+    _close(out["other"], x.T @ z)
+    _close(out["mixed"], np.sum((e + z)**3 * w))
+
+
+def test_compressed_block_errors(con):
+    D = design_matrix("y ~ k", con, table="d")
+    y = D.column("y")
+    with pytest.raises(NotImplementedError, match="individual row"), XtX.design_fuse(compress=True) as out:
+        out.output(rows=y**2)
+    with pytest.raises(NotImplementedError, match="power"), XtX.design_fuse(compress=True) as out:
+        out.output(norm=(y**0.5).sum())
+    old = XtX.options()
+    try:
+        XtX.options(remote_compress_max=1)
+        with pytest.raises(ValueError, match="Too many cells"), XtX.design_fuse(compress=True) as out:
+            out.output(A=D.crossprod())
+    finally:
+        XtX.options(**old)
+
+
+def test_compressed_missing_and_inspection(con):
+    con.execute("UPDATE d SET y = NULL WHERE rowid = 0")
+    D = design_matrix("~ k", con, table="d")
+    with pytest.raises(NotImplementedError, match="missing"), XtX.design_fuse(compress=True) as out:
+        out.output(b=D.T @ D.column("y"))
+    with XtX.design_fuse(compress=True) as out:
+        gram = D.crossprod()
+        report = out.explain(gram, details=True, analyze=True)
+        out.output(gram=gram)
+    assert len(report["statements"]) == 1
+    assert "block compression" in report["optimizations"]
+    _close(out["gram"], D.crossprod())
+
+
+def test_compressed_cholesky(con):
+    D = design_matrix("y ~ k + m", con, table="d")
+    y = D.column("y")
+    with XtX.design_fuse(compress=True) as out:
+        L = np.linalg.cholesky(D.crossprod())
+        beta = np.linalg.solve(L.T, np.linalg.solve(L, D.T @ y))
+        out.output(beta=beta, rss=((y - D @ beta)**2).sum())
+    x = np.asarray(design_matrix("y ~ k + m", _frame()))
+    target = _frame().y.to_numpy()
+    _close(out["beta"], np.linalg.solve(x.T @ x, x.T @ target))
+    _close(out["rss"], np.sum((target - x @ out["beta"])**2))

@@ -1,0 +1,12 @@
+# Run from repository root. Isolate the type of join on complete, immutable rows.
+src <- readLines("notes/optimization-study/explicit/profile.R")
+eval(parse(text=src[seq_len(grep("^time_cases\\(list",src)[1]-1)]))
+log <- new.env()
+options(xtx.sql_log=log)
+fit <- xtx_fit(con,"within")
+q <- tail(log$sql,1)
+stopifnot(grepl(" LEFT JOIN ",q,fixed=TRUE))
+alt <- sub(" LEFT JOIN ", " INNER JOIN ", q, fixed=TRUE)
+run <- function(sql) as.numeric(DBI::dbGetQuery(con,sql))
+time_cases(list(left=function()run(q),inner=function()run(alt)))
+DBI::dbDisconnect(con)

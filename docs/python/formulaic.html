@@ -3039,14 +3039,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/r/design_products.html" aria-label="design_products">design_products</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3055,11 +3047,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/r/design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/r/gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/r/gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/r/row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/r/quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
 </ul>
@@ -3144,15 +3144,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
     
     
@@ -3168,6 +3168,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
@@ -3180,7 +3184,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3222,13 +3226,15 @@ f[T.c]       0.094
 x:f[T.b]     0.041
 x:f[T.c]     0.128
 dtype: float64</code></pre></div><p>The matrix is the one that formulaic builds, bit for bit:</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python">X <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x * f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d).rhs
-np.<span class="calepin-syntax-scope-22">array_equal</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(D)<span class="calepin-syntax-scope-26">,</span> X.<span class="calepin-syntax-scope-22">to_numpy</span>())</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><p>There is one deliberate exception. <code>XtX</code> converts numeric variables to float64 before it multiplies them in an interaction, and formulaic multiplies them in their own types. Interactions of narrow integers or <code>float32</code> columns can therefore differ.</p><h2 id="response-weights-and-offsets">Response, weights and offsets</h2><p><code>m.lhs</code> is a matrix with one column, on the same rows as the design. <code>XtX.design_products()</code> and <code>XtX.row_kernel()</code> take it as it is, and <code>np.ravel(m.lhs)</code> is a vector.</p><p>formulaic drops the rows where a variable of the formula is missing. For a variable that is not in the formula, <code>D.column()</code> gives the values on the rows that remain. Its argument is the name of a column, or an expression:</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python">gaps <span class="calepin-syntax-scope-27">=</span> d.<span class="calepin-syntax-scope-22">copy</span>()
+np.<span class="calepin-syntax-scope-22">array_equal</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(D)<span class="calepin-syntax-scope-26">,</span> X.<span class="calepin-syntax-scope-22">to_numpy</span>())</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><p>There is one deliberate exception. <code>XtX</code> converts numeric variables to float64 before it multiplies them in an interaction, and formulaic multiplies them in their own types. Interactions of narrow integers or <code>float32</code> columns can therefore differ.</p><h2 id="response-weights-and-offsets">Response, weights and offsets</h2><p><code>m.lhs</code> is a matrix with one column, on the same rows as the design. For row arithmetic in <code>XtX.design_fuse()</code>, use <code>np.ravel(m.lhs)</code> to match the vector shape of <code>D @ b</code> when <code>b</code> is one-dimensional.</p><p>formulaic drops the rows where a variable of the formula is missing. For a variable that is not in the formula, <code>D.column()</code> gives the values on the rows that remain. Its argument is the name of a column, or an expression:</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python">gaps <span class="calepin-syntax-scope-27">=</span> d.<span class="calepin-syntax-scope-22">copy</span>()
 gaps.loc[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">4</span>, <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-27">=</span> np.nan
 gaps.loc[<span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">9</span>, <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-27">=</span> np.nan
 
 m <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> gaps<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
 w <span class="calepin-syntax-scope-27">=</span> m.rhs.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span>)
-z <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_products</span>(m.rhs<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-27">=</span>m.lhs<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span><span class="calepin-syntax-scope-27">=</span>w<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwx</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwy</span><span class="calepin-syntax-scope-4">"</span>])
+Dw, yw <span class="calepin-syntax-scope-27">=</span> m.rhs, np.<span class="calepin-syntax-scope-22">ravel</span>(m.lhs)
+<span class="calepin-syntax-scope-10">with</span> XtX.<span class="calepin-syntax-scope-22">design_fuse</span>() <span class="calepin-syntax-scope-10">as</span> z:
+    z.<span class="calepin-syntax-scope-22">output</span>(<span class="calepin-syntax-scope-28">xtwx</span><span class="calepin-syntax-scope-27">=</span>Dw.<span class="calepin-syntax-scope-22">crossprod</span>(<span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>w)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">xtwy</span><span class="calepin-syntax-scope-27">=</span>Dw.T <span class="calepin-syntax-scope-24">@</span> (w <span class="calepin-syntax-scope-24">*</span> yw))
 <span class="calepin-syntax-scope-21">len</span>(gaps), m.rhs.n, <span class="calepin-syntax-scope-21">len</span>(w)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>(1000, 990, 990)</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">np.linalg.<span class="calepin-syntax-scope-22">solve</span>(z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwx</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwy</span><span class="calepin-syntax-scope-4">"</span>]).<span class="calepin-syntax-scope-22">ravel</span>().<span class="calepin-syntax-scope-22">round</span>(<span class="calepin-syntax-scope-23">3</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1.021, 1.034, 0.996, 0.088])</code></pre></div><p>A missing weight stays missing in the result of <code>D.column()</code>. To use some of the rows only, select them in the data frame first.</p><h2 id="new-data">New data</h2><p>The <code>model_spec</code> of a design keeps its columns, factor levels, contrasts, and the parameters of transformations such as <code>poly()</code> and <code>bs()</code>. It codes new data in the same way, even when they lack some of the levels:</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python">new <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">c</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">c</span><span class="calepin-syntax-scope-4">"</span>]})
 D_new <span class="calepin-syntax-scope-27">=</span> D.model_spec.<span class="calepin-syntax-scope-22">get_model_matrix</span>(new)
 D_new.columns</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>['Intercept', 'x', 'f[T.b]', 'f[T.c]', 'x:f[T.b]', 'x:f[T.c]']</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">D_new <span class="calepin-syntax-scope-24">@</span> beta[<span class="calepin-syntax-scope-26">:</span>, <span class="calepin-syntax-scope-23">0</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1.1127125 , 2.21721699])</code></pre></div><p>If the formula calls functions of your own, pass them again: <code>D.model_spec.get_model_matrix(new, context={"my_function": my_function})</code>.</p><h2 id="duckdb-and-parquet">DuckDB and Parquet</h2><p>The materializer looks at the data to decide where the rows stay. A data frame gives a design in memory. A DuckDB table or query, or the path of Parquet files, gives a remote design: the rows stay in the database, which computes the products.</p><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> os<span class="calepin-syntax-scope-26">,</span> tempfile
@@ -3346,6 +3352,13 @@ XtX.<span class="calepin-syntax-scope-22">from_blocks</span>([
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

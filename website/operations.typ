@@ -141,12 +141,12 @@ These functions compute what estimators need most often: sums and means by group
 design_statistic(D, "sum", by = g)                 # sums or means, by group
 design_statistic(D, "sum", by = g, weights = w)    #   weighted sums
 design_statistic(D, "mean", by = g, weights = w)   #   weighted means
-design_products(D, y = y, w = w, outputs = c("xtwx", "xtwy", "ytwy"))
-design_products(D, b, V = V, outputs = c("xb", "diag_xvxt"))
-design_products(D, V = V, outputs = "diag_xvxt")   # diag(X V X'), e.g. leverages
-design_products(D1 - D0, V = V, outputs = "diag_xvxt")  # variances of differences
-design_fuse(a = crossprod(D), b = sum(y^2))        # any operations, in fewer queries
-design_products(D, w = w, outputs = "diag_xtwx")   # colSums(w * X^2), without X'WX
+design_fuse({
+    list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, y), ytwy = sum(w * y^2))
+})
+quadratic_diagonal(D, V)                          # diag(X V X')
+quadratic_diagonal(D1 - D0, V)                    # variances of differences
+gram_diagonal(D, weights = w)                     # colSums(w * X^2)
 design_finite(D)                                   # are all entries finite?
 ```
 ]
@@ -158,12 +158,11 @@ design_finite(D)                                   # are all entries finite?
 XtX.design_statistic(D, "sum", by=g)               # sums or means, by group
 XtX.design_statistic(D, "sum", by=g, weights=w)    #   weighted sums
 XtX.design_statistic(D, "mean", by=g, weights=w)   #   weighted means
-XtX.design_products(D, y=y, w=w, outputs=["xtwx", "xtwy", "ytwy"])
-XtX.design_products(D, b, V=V, outputs=["xb", "diag_xvxt"])
-XtX.design_products(D, V=V, outputs="diag_xvxt")   # diag(X V X'), e.g. leverages
-XtX.design_products(D1 - D0, V=V, outputs="diag_xvxt")  # variances of differences
-XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: (y * y).sum())  # any operations, in fewer queries
-XtX.design_products(D, w=w, outputs="diag_xtwx")   # (w[:, None] * X**2).sum(0), without X'WX
+with XtX.design_fuse() as out:
+    out.output(xtwx=D.crossprod(weights=w), xtwy=D.T @ (w * y), ytwy=(w * y**2).sum())
+XtX.quadratic_diagonal(D, V)                       # diag(X V X')
+XtX.quadratic_diagonal(D1 - D0, V)                 # variances of differences
+XtX.gram_diagonal(D, weights=w)                    # (w[:, None] * X**2).sum(0)
 XtX.design_finite(D)                               # are all entries finite?
 ```
 ]
@@ -172,23 +171,28 @@ XtX.design_finite(D)                               # are all entries finite?
 
 `design_statistic()` takes one group label per row and gives one row per group, in sorted order, as `rowsum()` does. The weights `w` apply to sums and means alike. The groups can also be a grouping (see #link("#groupings")[Groupings]) or, remotely, a column name.
 
-`design_products()` returns the requested outputs by name, a list in R and a dict in Python. `diag_xvxt` does not assume that `V` is symmetric. `diag_xtwx` gives the diagonal of `crossprod(D, weights = w)` from the entries of each row, with memory of order $p$ instead of $p^2$, and the weights can be negative. Both take scaled rows, combinations (`D1 - D0`: the rows are added before the product or the square), column subsets and, remotely, one scan (`diag_xtwx`) or a lazy column (`diag_xvxt`). The variance of a difference or a ratio of two predictions is `diag_xvxt` of `D1 - D0` or `s1 * D1 - s0 * D0`, which includes their covariance.
+`quadratic_diagonal(D, V)` computes the diagonal of $X V X^top$ for any square `V` of the right size. For the variance of a difference between predictions, pass `D1 - D0` to include their covariance. On remote designs, the result is a lazy column.
 
-Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/design_products.html")[design_products], #link("reference/r/design_finite.html")[design_finite].
+`gram_diagonal(D, weights = w)` computes the diagonal of $X^top W X$ using memory of order $p$. It accepts negative weights. Omit the weights for the column sums of squares. Both functions accept scaled rows, combinations and column subsets.
+
+Reference: #link("reference/r/design_statistic.html")[design_statistic], #link("reference/r/gram_diagonal.html")[gram_diagonal], #link("reference/r/quadratic_diagonal.html")[quadratic_diagonal], #link("reference/r/design_finite.html")[design_finite].
 
 = Fused operations
 
-Use #link("fused-operations.html")[`design_products()`] to request several outputs together. For repeated evaluations in R, #link("reference/r/design_prepare.html")[`design_prepare()`] prepares a plan for the same rows. A Python design keeps what it prepares. Here the response belongs to the loss, so no separate `y` argument is needed.
+Use #link("fused-operations.html")[`design_fuse()`] to combine ordinary expressions, such as the gradient and Hessian of a logistic regression. For repeated products, reuse the design and rebuild the Gram operator when the weights change.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 #calepin.chunk(eval: false)[
 ```r
 m <- design_matrices(y ~ x * f, d)
-plan <- design_prepare(m$x)                  # optional: for repeated evaluations
-loss <- row_kernel("logit", m$y)             # also "gaussian", "poisson" and "huber"
-design_products(plan, b, loss, outputs = c("value", "gradient", "hessian"))
-A <- gram_operator(plan, weights = w, ridge = 1)  # X'WX + ridge, never stored in full
+X <- m$x
+step <- design_fuse({
+    p <- plogis(X %*% b)
+    curvature <- p * (1 - p)
+    list(gradient = crossprod(X, p - m$y), hessian = crossprod(X, curvature * X))
+})
+A <- gram_operator(X, weights = w, ridge = 1)  # X'WX + ridge, never stored in full
 A$mult(v)                                    #   its product with v
 s <- design_matrix(~ x * f, read, n_chunks = 10, prototype = d)  # rows from read(1), ...
 design_reduce(s, function(X, y) crossprod(X, y), "y")  # a sum over the batches
@@ -200,8 +204,11 @@ design_reduce(s, function(X, y) crossprod(X, y), "y")  # a sum over the batches
 #calepin.chunk(eval: false)[
 ```python
 m = model_matrix("y ~ x * f", d, materializer=XtX.FormulaicMaterializer)
-loss = XtX.row_kernel("logit", m.lhs)        # also "gaussian", "poisson" and "huber"
-XtX.design_products(m.rhs, b, loss, outputs=["value", "gradient", "hessian"])
+from scipy.special import expit
+X, y = m.rhs, np.ravel(m.lhs)
+with XtX.design_fuse() as step:
+    p = expit(X @ b)
+    step.output(gradient=X.T @ (p - y), hessian=X.crossprod(weights=p * (1 - p)))
 A = XtX.gram_operator(m.rhs, weights=w, ridge=1)  # X'WX + ridge, never stored in full
 A.mult(v)                                    #   its product with v
 s = XtX.from_batches(m.rhs, read, n_chunks=10)  # rows from read(0), ..., coded as those of m.rhs
@@ -285,9 +292,9 @@ D1 - D0; s1 * D1 - s0 * D0         # arithmetic between two designs
   ]
 ]
 
-Weights are a row scale: `crossprod(D, weights = w)`, `crossprod(D, w * D)` and `D.crossprod(weights=w)` are the same product. In both languages `weights` goes by name, with designs on both sides: the weighted `X'Wy` of a vector is `crossprod(D, w * y)` in R and `D.T @ (w * y)` in Python. A selection keeps the scales of its rows. In Python, `D[i]` and `D[:, j]` always have two dimensions; `D[i, j]` selects rows then columns, and two arrays at once are an error (write `D[i][:, j]`).
+Weights are a row scale: `crossprod(D, weights = w)`, `crossprod(D, w * D)` and `D.crossprod(weights=w)` are the same product. In both languages `weights` goes by name, with designs on both sides: the weighted `X'Wy` of a vector is `crossprod(w * D, y)` in R and `D.T @ (w * y)` in Python. A selection keeps the scales of its rows. In Python, `D[i]` and `D[:, j]` always have two dimensions; `D[i, j]` selects rows then columns, and two arrays at once are an error (write `D[i][:, j]`).
 
-In Python, `D1 - D0` (a `DesignCombination`) and `D[:, j]` (a `DesignColumns`) have the products of designs: `@`, `.T @`, `crossprod(weights=)`, `sum()`, `mean()`, rows, columns, scaling, `design_products()`, `design_statistic()` and `design_finite()`. The rows of the two designs are added before any product, so that `diag_xvxt` of `D1 - D0` has its cross terms. The two designs must have the same columns, the same model spec (one design and `design_matrix(D, data)` of it) and the same rows of their data: data sets of the same length whose missing values drop different rows are an error. A combination has at most two designs, in both languages.
+In Python, `D1 - D0` (a `DesignCombination`) and `D[:, j]` (a `DesignColumns`) have the products of designs: `@`, `.T @`, `crossprod(weights=)`, `sum()`, `mean()`, rows, columns, scaling, `gram_diagonal()`, `quadratic_diagonal()`, `design_statistic()` and `design_finite()`. The rows of the two designs are added before any product, so that `quadratic_diagonal` of `D1 - D0` has its cross terms. The two designs must have the same columns, the same model spec (one design and `design_matrix(D, data)` of it) and the same rows of their data: data sets of the same length whose missing values drop different rows are an error. A combination has at most two designs, in both languages.
 
 Reference: #link("reference/r/design_methods.html")[Base R methods].
 
@@ -365,7 +372,7 @@ A column holds one value per row: a numeric vector in memory, and remotely a laz
 #calepin.chunk(eval: false)[
 ```r
 D %*% beta; rowSums(D)              # columns of predictions and row sums
-design_products(D, V = V, outputs = "diag_xvxt")$diag_xvxt  # diag(X V X'), a column
+quadratic_diagonal(D, V)  # diag(X V X'), a column
 with(D, y)                          # a variable of the data, as a column
 with(D, ifelse(y > 0, log(y), NA))  # any R expression, SQL remotely,
 with(D, pmin(r, 0) + pnorm(eta))    #   ifelse(), pmin(), pnorm() included
@@ -388,7 +395,7 @@ with(D, x, compute = "t")           #   or in a permanent one
 #calepin.chunk(eval: false)[
 ```python
 D @ b; D.sum(axis=1)                # columns of predictions and row sums
-XtX.design_products(D, V=V, outputs="diag_xvxt")["diag_xvxt"]  # diag(X V X'), a column
+XtX.quadratic_diagonal(D, V)  # diag(X V X'), a column
 D.column("y")                       # a variable of the data, as a column
 D.column("y - 2 * x")               # an expression of the variables (numpy
                                     #   functions, I(), the design's context)
@@ -497,8 +504,8 @@ The two packages compute products with the same C kernels, and split the work th
   [], [*R*], [*Python*],
   [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`], [`model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)` (data frames that Narwhals knows), `XtX.from_array(X)`, `XtX.from_blocks()`],
   [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
-  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_products()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_products()`, `design_finite()`],
-  [Losses and repeated products], [`row_kernel()`, `design_products()`, `design_prepare()`, `gram_operator()`], [`row_kernel()`, `design_products()`, `gram_operator()`; a design keeps what it prepares],
+  [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `gram_diagonal()`, `quadratic_diagonal()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `gram_diagonal()`, `quadratic_diagonal()`, `design_finite()`],
+  [Losses and repeated products], [`design_fuse()`, `gram_operator()`], [`design_fuse()`, `gram_operator()`],
   [Batches], [`design_reduce()` on local, remote, reader and Arrow data], [`design_reduce()`; `XtX.from_batches(D, read, n_chunks=)`: a reader receives a 0-based batch number],
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
   [Column selection], [`D[, j]`: numbers, names, logicals; `D[i, j]`], [`D[:, j]`: positions, names, slices, masks; `D[i, j]` with at most one array],
@@ -508,11 +515,11 @@ The two packages compute products with the same C kernels, and split the work th
   [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.model_spec.get_model_matrix(d.assign(x=0))`, `D.model_spec.get_model_matrix(nd)`],
   [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],
   [Fitted models], [`design_matrix(fit, newdata = nd)`], [--],
-  [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `design_products(D1 - D0, V = V, outputs = "diag_xvxt")`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.design_products(D1 - D0, V=V, outputs="diag_xvxt")`; rows checked to correspond],
+  [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `quadratic_diagonal(D1 - D0, V)`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.quadratic_diagonal(D1 - D0, V)`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Options], [`options(xtx.threads = )` and seven others], [`XtX.options(threads=)` and three others, with the names of R's; see #link("#options")[Options]],
   [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables, views and queries (`con.table(name)`, `con.sql(query)`) and Parquet paths],
-  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_products()` for direct products], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_products()` for direct products; weights and responses may be columns],
+  [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_fuse()`], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_fuse()`; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, `cbind()`, `crossprod()`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, `XtX.column_stack()`, `@`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design: `"auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],

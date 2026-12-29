@@ -28,7 +28,7 @@ def test_defaults_and_names():
     m = _options._max_threads()
     cur = XtX.options()
     assert list(cur) == NAMES
-    assert cur == {"threads": max(1, math.ceil(m / 2)), "remote_compress": "auto", "remote_compress_max": 1e6,
+    assert cur == {"threads": max(1, math.ceil(m / 2)), "remote_compress": False, "remote_compress_max": 1e6,
                    "remote_compress_ratio": None}
     assert type(cur["threads"]) is int
     cur["threads"] = 0  # (a copy: the options do not change)
@@ -110,7 +110,7 @@ def test_names_and_defaults_are_those_of_r():
     listed = re.findall(r"^#' \* `xtx\.([a-z_]+)` \(", (ROOT / "r" / "R" / "xtx-package.R").read_text(), re.M)
     assert set(NAMES) <= set(listed) and len(listed) == len(set(listed))
     code = "\n".join(re.sub(r"^\s*#.*$", "", p.read_text(), flags=re.M) for p in sorted((ROOT / "r" / "R").glob("*.R")))
-    as_r = {None: None, "auto": '"auto"', 1e6: "the$compress_max"}
+    as_r = {None: None, False: "FALSE", "auto": '"auto"', 1e6: "the$compress_max"}
     for name in NAMES:
         found = set(re.findall(r'getOption\("xtx\.%s"(?:,\s*([^()]+))?\)' % name, code))
         assert found == {as_r[_options._DEFAULTS[name]] or ""}, name

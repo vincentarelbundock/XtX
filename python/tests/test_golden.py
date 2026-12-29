@@ -23,7 +23,7 @@ from formulaic import model_matrix
 
 import XtX
 from _frames import design_matrix, moments
-from XtX._design import quadratic_diagonal
+from XtX import quadratic_diagonal
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden"
 FILES = ("data.txt", "cases.txt", "results.txt", "scales.csv", "qr.csv", "gram.csv", "selected.csv")
@@ -86,7 +86,7 @@ def blas_bounds(r, y, w):
         "colsums": (X.sum(axis=0), n),
         "xb": (X @ b, p),
         "quad": (np.sum((X @ V) * X, axis=1), p * p),
-        # design_products computes both response products with NumPy @,
+        # The response products use NumPy @,
         # whose BLAS summation order can differ from the R fixtures.
         "mo_yty": (np.sum(ay * ay), n),
         "w_mo_yty": (np.sum(aw * ay * ay), n),

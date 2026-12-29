@@ -57,8 +57,8 @@ xtx_preview <- function(graph, ops, trace) {
     })
     ready <- vapply(nodes, function(node) node$done, NA)
     pending <- integer()
-    allowed <- c("group_standardize", "crossprod", "cbind", "sum", "mean", "colMeans", "colSums", "design_sweep",
-                 "design_statistic", "design_products", "+", "-", "*", "^", "/")
+    allowed <- c("cell_gram", "cell_sum", "group_standardize", "crossprod", "cbind", "sum", "mean", "colMeans", "colSums", "design_sweep",
+                 "design_statistic", "gram_diagonal", "quadratic_diagonal", "+", "-", "*", "^", "/")
     for (stage in sort(unique(ops$stage[ops$stage >= 0]))) {
         for (i in which(ops$stage == stage & !ready)) {
             node <- nodes[[i]]
@@ -68,8 +68,13 @@ xtx_preview <- function(graph, ops, trace) {
             }
             args <- lapply(xtx_graph_value(node$args), xtx_unsub)
             before <- length(trace$cells)
-            if (node$op %in% c("design_statistic", "group_standardize")) {
+            if (node$op %in% c("design_statistic", "group_standardize") ||
+                (node$op == "crossprod" && length(args) == 2L && inherits(args[[1L]], "xtx_groups") &&
+                 !inherits(args[[2L]], "xtx_groups"))) {
                 args <- lapply(args, function(a) if (inherits(a, "xtx_groups")) a$design else a)
+            }
+            if (node$op %in% c("cell_gram", "cell_sum") && inherits(args[[1L]], "xtx_group_stat")) {
+                args[[1L]] <- args[[1L]]$group$design
             }
             remote <- vapply(args, function(a) inherits(a, c("xtx_remote", "xtx_column")), NA)
             safe <- vapply(args, function(a) {
@@ -98,13 +103,22 @@ xtx_inspect <- function(graph, result, ops, analyze) {
     if (analyze) {
         xtx_graph_run(graph, result)
         pending <- integer()
-    } else pending <- xtx_preview(graph, ops, trace)
+    } else if (isTRUE(graph$compress)) {
+        pending <- ops$id[ops$stage >= 0L]
+    } else {
+        trace$tiled <- length(xtx_tile_candidates(graph$nodes, ops$stage, ops$id[ops$output])) > 0L
+        pending <- xtx_preview(graph, ops, trace)
+    }
     statements <- if (length(trace$rows)) do.call(rbind, trace$rows) else
         data.frame(sql = character(), source_references = integer(), ctes = integer(),
                    host_rows = integer(), host_bytes = numeric())
     optimizations <- c(character(),
+        if (isTRUE(graph$compress)) "block compression",
+        if (isTRUE(trace$tiled)) "tiled row expressions",
         if (any(vapply(graph$nodes[ops$stage >= 0], function(n) identical(n$fun, xtx_constant_varying), NA)))
             "within-group constancy",
+        if (any(ops$operation == "sparse_product" & ops$stage >= 0)) "sparse grouped product",
+        if (any(ops$operation == "cell_gram" & ops$stage >= 0)) "compressed Gram",
         if (any(ops$operation == "group_standardize" & ops$stage >= 0)) "grouped standardization",
         if (isTRUE(trace$fused)) "query fusion",
         if (any(statements$ctes > 0L)) "common table expressions",

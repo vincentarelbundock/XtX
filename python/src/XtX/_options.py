@@ -13,7 +13,7 @@ from typing import Any
 from . import _core
 
 # (None: no value set, the default applies)
-_DEFAULTS: dict[str, Any] = {"threads": None, "remote_compress": "auto", "remote_compress_max": _core.COMPRESS_MAX,
+_DEFAULTS: dict[str, Any] = {"threads": None, "remote_compress": False, "remote_compress_max": _core.COMPRESS_MAX,
                              "remote_compress_ratio": None}
 _STATE = dict(_DEFAULTS)
 
@@ -123,8 +123,8 @@ def options(**kwargs: Any) -> dict[str, Any]:
         variable ``OPENBLAS_NUM_THREADS=1``.
     remote_compress : {"auto", True, False}
         Whether the products of remote designs are computed from the
-        distinct rows of the design: ``"auto"`` (the default), ``True``
-        (or ``"always"``), ``False`` (or ``"never"``). See the argument
+        distinct rows of the design: ``"auto"``, ``True``
+        (or ``"always"``), ``False`` (default, or ``"never"``). See the argument
         `compress` in ``materializer_params``, which sets it for one design (see
         :data:`FormulaicMaterializer`).
     remote_compress_max : float

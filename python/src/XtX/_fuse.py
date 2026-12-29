@@ -6,6 +6,7 @@ import contextlib
 import inspect
 import threading
 from collections.abc import Callable, Iterator
+from contextvars import copy_context
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -25,15 +26,18 @@ class _Cell:
 
     def __init__(self, run: Callable[..., Any] | None = None, design: Any = None, sql: str = ""):
         self.run, self.design, self.sql = run, design, sql
+        # A query can resume an outer keyword callback while a nested
+        # graph is executing. Keep its grouping and count policy local.
+        self.context = copy_context() if run is not None else None
         self.done, self.value, self.error = False, None, None
         self.needs: dict[str, _Cell] = {}  # the functions whose values are the arguments of `run`
 
     def evaluate(self) -> None:
-        assert self.run is not None
+        assert self.run is not None and self.context is not None
         self.error = next((c.error for c in self.needs.values() if c.error is not None), None)
         if self.error is None:
             try:
-                self.value = self.run(**{name: c.value for name, c in self.needs.items()})
+                self.value = self.context.run(self.run, **{name: c.value for name, c in self.needs.items()})
             except Exception as e:
                 self.error = e
         self.done = True
@@ -52,7 +56,7 @@ class _State(threading.local):
 _state = _State()
 
 
-def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
+def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) -> dict[str, Any]:
     """Compute several operations with fewer scans.
 
     Use a context manager or give operations as functions by keyword. On a remote design, operations that sum
@@ -61,6 +65,10 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
 
     Parameters
     ----------
+    compress : bool
+        Explicitly group repeated DuckDB design rows for the whole context.
+        Only polynomial reductions over one design are supported.
+        Unsupported row operations raise an error. Default False.
     **expressions
         Functions such as ``xtx=lambda: D.crossprod()``. The arguments of a function are the results of those before
         it with these names: ``b=lambda xtx, xty: np.linalg.solve(xtx, xty)``. An argument with a default value keeps
@@ -93,17 +101,84 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
     data frames, including their indexes. Unavailable measurements are ``None``. Preview covers
     independent reductions on known layouts. Operations needing data or further planning stay pending.
 
+    Use ``out.input(w)`` to make a local weight vector visible to the graph.
+    For several responses, keep the column dimension in the multiplication::
+
+        with XtX.design_fuse() as out:
+            weights = out.input(w)
+            out.output(gram=D.crossprod(weights=weights),
+                       rhs=D.T @ (weights[:, None] * Y))
+
+    For a single vector response use ``D.T @ (weights * y)``. On eligible
+    designs the products share an augmented Gram matrix. Likewise, requesting
+    ``D @ b`` together with ``XtX.quadratic_diagonal(D, V)`` lets prediction
+    and its variance share the work of looking up each row's entries.
+
+    Local weighted products can share a predictor and evaluate row expressions
+    in bounded blocks. For example, one logistic regression update uses::
+
+        from scipy.special import expit
+
+        with XtX.design_fuse() as out:
+            eta = D @ beta
+            mu = expit(eta)
+            w = mu * (1 - mu)
+            out.output(gram=D.crossprod(weights=w), rhs=D.T @ (w * eta + (y - mu)))
+
+    The same optimization accepts ``D.T @ (w * D)`` and a related scalar sum.
+    A gradient such as ``D.T @ (mu - y)`` can also share a pass with the sum
+    of a loss without building a Gram matrix. Supported operations on contiguous
+    float64 vectors or single columns include ``np.log1p``, ``np.expm1``,
+    ``np.sign`` and comparisons such as ``1.0 - 2.0 * (eta < 0)``.
+    Asking for an intermediate such as ``mu``
+    also returns its full array and uses ordinary evaluation. Look for
+    ``tiled row expressions`` in the analyzed report to confirm execution.
+
     Grouped statistics can stay in SQL. Repeated demeaning can share rows through common table expressions.
     One statement can still scan the source more than once. A product can also supply a remote design's
     row count. Inside a context, use ``out.compute(d.n)`` when control flow needs the count immediately.
     If both grouped scores and their Gram matrix are outputs, the Gram matrix can be computed locally
     from the returned scores. Requesting only the Gram matrix keeps the grouped reduction in SQL.
 
+    When every row of D is identical within each group g and D starts with
+    an intercept, you can explicitly compress the regression into grouped
+    sums. The first column of S gives cell counts. Keep a column axis when
+    dividing, so each row is scaled by its own square root of the count::
+
+        with XtX.design_fuse() as out:
+            S = g.T @ XtX.column_stack([D, y, y * y])
+            A = S[:, :-1] / np.sqrt(S[:, :1])
+            out.output(gram=A.T @ A, n=S[:, 0].sum(), yy=S[:, -1].sum())
+        out["gram"][-1, -1] = out["yy"]
+
+    The final assignment restores the sum of squared responses because y
+    may vary within groups. On a remote design the normalized Gram and
+    totals can share one SQL query. A nonpositive or nonfinite denominator
+    falls back to array division. XtX does not check that D is constant
+    within groups or choose groups for you.
+
     For unweighted group means M and sample standard deviations S of the same design X,
     ``(X - g @ M) / (g @ S)`` can share one grouped subquery and join. Choose columns with
     positive group standard deviations before dividing. Omit the intercept. A lookup
     ``g @ M`` stays constant within g through scalar arithmetic, allowing a subsequent
     ``design_statistic(..., "varying", by=g)`` to skip regrouping while checking for missing values.
+
+    On DuckDB, use the same weight column w for a weighted sparse crosstab,
+    its row totals and the weighted sums of X. Use an explicit column axis
+    for the divisor so that division scales rows::
+
+        with XtX.design_fuse() as out:
+            N = g.T @ (w * h)
+            d = g.T @ w
+            b = g.T @ (w * X)
+            out.output(S=N.T @ (N / d[:, None]), B=N.T @ (b / d[:, None]))
+
+    These products can share one query when g and h group X. Only occupied
+    pairs of h levels and the rows of B need to come back. S is a SciPy
+    sparse matrix. Group weight totals must be finite and nonzero. Pairing
+    the h levels within a g level can be expensive for large groups. To
+    multiply locally instead, request N, d and b as outputs and perform
+    the products after the block. Other databases use local sparse products.
 
     With keyword arguments, each function runs until it first needs a sum from the database. When all of them have, the sums are computed
     together:
@@ -122,7 +197,8 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
 
     See Also
     --------
-    design_products : products and losses of one design.
+    gram_diagonal : weighted sums of squared columns.
+    quadratic_diagonal : quadratic forms of rows, including prediction variances.
 
     Examples
     --------
@@ -148,10 +224,14 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
     >>> z["b"].round(4), round(float(z["rss"]), 4)
     (array([-1. ,  2.5]), 1.5)
     """
+    if type(compress) is not bool:
+        raise TypeError("compress must be a boolean")
+    if compress and expressions:
+        raise ValueError("Use a with block for compressed design_fuse().")
     if not expressions:
         from ._graph import Scope
 
-        return Scope()
+        return Scope(compress)
     for name, f in expressions.items():
         if not callable(f):
             raise TypeError(f"`{name}` must be a function, such as `{name}=lambda: D.crossprod()`.")

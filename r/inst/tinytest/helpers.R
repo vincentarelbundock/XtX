@@ -338,12 +338,10 @@ for (.xtx_nm in c(
     "design_resolve",
     "design_subset",
     "design_threads",
-    "gram_diagonal",
     "group_crosstab",
     "group_lookup",
     "group_nested",
     "pivoted_chol",
-    "quadratic_diagonal",
     "design_parts"
 )) {
     assign(.xtx_nm, getFromNamespace(.xtx_nm, "XtX"))

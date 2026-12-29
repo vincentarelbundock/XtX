@@ -179,7 +179,7 @@ def test_columns_filters_and_batches(con):
         else:
             np.testing.assert_allclose([got.sum(), got.mean()], [u.sum(), u.mean()])
     V = np.linalg.inv(D.crossprod())
-    q = XtX.design_products(R, V=V, outputs="diag_xvxt")["diag_xvxt"]
+    q = XtX.quadratic_diagonal(R, V)
     np.testing.assert_allclose(q.sum(), D.shape[1])
     np.testing.assert_allclose(XtX.design_reduce(R, lambda Z: Z.crossprod()), D.crossprod())
 

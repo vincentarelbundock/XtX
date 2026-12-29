@@ -27,7 +27,7 @@ bread <- solve(crossprod(X))
 V <- bread %*% crossprod(X, drop(e^2) * X) %*% bread
 ref <- list(beta = b, V = V, se = sqrt(diag(V)), rss = sum(e^2))
 expect_equal(design_fuse({fit(D, y)}), ref)
-expect_equal(design_fuse({m <- design_products(D, y = y, outputs = c("xtx", "xty")); solve(m$xtx, m$xty)}), b)
+expect_equal(design_fuse({solve(crossprod(D), crossprod(D, y))}), b)
 expect_equal(design_fuse({A <- crossprod(D); cbind(a = A[, 1], b = A[, 2])}),
              cbind(a = crossprod(D)[, 1], b = crossprod(D)[, 2]))
 expect_equal(design_fuse({A <- crossprod(D); A[, 1]}), crossprod(D)[, 1])

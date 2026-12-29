@@ -301,7 +301,7 @@ operations <- function(case, obj, X, A) {
     }
     aw <- abs(w)
     by <- sample(0:2, n, TRUE)
-    stream(case, 2002) # (gram_diagonal(), design_products())
+    stream(case, 2002) # (gram_diagonal(), fused products)
     sw <- round(rnorm(n), 3)
     Vn <- matrix(round(rnorm(p * p) / max(p, 1), 3), p, p) # (not symmetric)
     all_true <- function(...) {
@@ -507,10 +507,12 @@ operations <- function(case, obj, X, A) {
                 diag_xvxt = list(rowSums((X %*% Vn) * X), rowSums((A %*% abs(Vn)) * A), 4 * tol)
             )
             check <- function(outputs) {
-                use <- function(value, key) if (key %in% outputs) value
-                got <- design_products(obj, use(b, "xb"), w = use(sw, "diag_xtwx"), V = use(Vn, "diag_xvxt"), outputs = outputs)
+                got <- design_fuse({
+                    list(xb = obj %*% b, diag_xtx = gram_diagonal(obj),
+                         diag_xtwx = gram_diagonal(obj, sw), diag_xvxt = quadratic_diagonal(obj, Vn))[outputs]
+                })
                 do.call(all_true, lapply(outputs, function(k) {
-                    close_to(got[[k]], ref[[k]][[1L]], ref[[k]][[2L]], ref[[k]][[3L]], paste("design_products", k))
+                    close_to(got[[k]], ref[[k]][[1L]], ref[[k]][[2L]], ref[[k]][[3L]], paste("fused", k))
                 }))
             }
             do.call(all_true, lapply(c(names(ref), list(c("xb", "diag_xvxt"), names(ref))), check))

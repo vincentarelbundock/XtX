@@ -126,7 +126,26 @@ xtx_group_join <- function(x) {
                                     join = lookup_join(paste0(x$prefix, name, x$suffix)))
         }
     }
-    if (requested) nd$count_cache <- cache
+    if (requested) {
+        nd$count_cache <- cache
+        ## Only a terminal product can bind a grouped query in the same
+        ## scope as both the join and the scalar count. Keep the ordinary
+        ## node for other consumers, nested inputs and arbitrary SQL.
+        name <- paste0(stem, "_groups")
+        if (!length(producers) && length(x$expressions) && !is.null(x$frame$src$base_table) &&
+            !grepl(name, x$sql, ignore.case = TRUE) &&
+            all(vapply(c(keys, x$expressions), function(e) .Call(C_xtx_c_sql_repeatable, e), NA))) {
+            alt <- nd
+            alt$count_cte <- name
+            alt$count_sql <- sql
+            alt$join <- sprintf(" LEFT JOIN %s AS l ON %s", name, on)
+            ## A key participating in an equality match cannot be NULL.
+            ## Carry only a hit flag to preserve zero on an unmatched join.
+            items[length(items)] <- sprintf("l.k1 IS NOT NULL AS %s_ng", stem)
+            alt$items <- paste(items, collapse = ", ")
+            nd$scalar_count <- alt
+        }
+    }
     nd$cte <- cte
     xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols))
 }

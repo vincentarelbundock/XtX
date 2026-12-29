@@ -737,23 +737,30 @@ static void var_scan(const sterm *T, int c, int factor, xtx_len n, xtx_scan *r)
 
 int xtx_core_struct_ok(const sctx *S, double cap, xtx_scan *scans)
 {
-    double total = 0.0;
+    double total = 0.0, previous = 0.0;
     int ok = 1;
     size_t cap_cm = 0;
     for (int t = 0; t < S->nt; t++) {
-	if (S->t[t].L < 0) ok = 0;
-	cap_cm += S->t[t].nf;
+        const sterm *T = &S->t[t];
+        if (T->L < 0) return 0;
+        cap_cm += T->nf;
+        /* Off-diagonal blocks have size (L*ns) times each preceding
+           width. The diagonal shares one factor index. These integer
+           sums are exact through 2^53; preserve the original addition
+           order for larger finite caps. */
+        double width = (double) T->L * T->ns;
+        if (cap >= 9007199254740992.0 && isfinite(cap)) {
+            for (int s = 0; s < t; s++) {
+                const sterm *U = &S->t[s];
+                total += (double) T->L * U->L * T->ns * U->ns;
+            }
+        } else total += width * previous;
+        total += width * T->ns;
+        total += (double) T->L * T->kc;
+        previous += width;
+        if (total > cap) return 0;
     }
-    for (int t = 0; t < S->nt && ok; t++) {
-	const sterm *T = &S->t[t];
-	for (int s = 0; s <= t; s++) {
-	    const sterm *U = &S->t[s];
-	    total += (s == t) ? (double) T->L * T->ns * T->ns
-		: (double) T->L * U->L * T->ns * U->ns;
-	}
-	total += (double) T->L * T->kc;
-    }
-    if (total > cap) ok = 0;
+    if (total > cap) return 0; /* empty design and negative cap */
     /* the contrasts' ranges, once per matrix */
     int ncm = 0;
     const double **cmp = cap_cm ? (const double **) xtx_alloc(cap_cm, sizeof(double *)) : NULL;

@@ -13,7 +13,7 @@ Vd <- diag(ncol(D1))
 quad <- function(mode, J = D1 - D0) {
     op <- options(xtx.dedup = mode)
     on.exit(options(op))
-    design_products(J, V = Vd, outputs = "diag_xvxt")$diag_xvxt
+    quadratic_diagonal(J, Vd)
 }
 J_cached <- D1 - D0
 invisible(quad("auto", J_cached))

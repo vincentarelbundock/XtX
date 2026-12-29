@@ -8,6 +8,42 @@ d <- data.frame(a = gl(5, 10, n), b = gl(3, 50, n), g = gl(4, 150, n), x = rnorm
 w <- runif(n)
 w[seq(1, n, 7)] <- 0
 y <- rnorm(n)
+# Joint cell mappings belong to the design. Reweighting reuses the mapping,
+# while disabling joint cells leaves both the existing mapping and the
+# previously computed operator unchanged.
+local({
+    D <- design_matrix(~ a + b + x, d)
+    M <- as.matrix(D)
+    v <- seq_len(ncol(D))
+    first <- gram_operator(D, w, rhs = y)
+    expect_true(first$compact)
+    expect_equal(first$cells, 15)
+    cache <- XtX:::xtx_execution_plan(D)$cells
+    expect_true(cache$ready)
+    rows <- gram_operator(D, w, rhs = y, cells = FALSE)
+    expect_false(rows$compact)
+    expect_null(rows$cells)
+    expect_equal(rows$mult(v), first$mult(v))
+    expect_equal(rows$transpose, first$transpose)
+    second <- gram_operator(D, 1 - w, rhs = y)
+    expect_true(second$compact)
+    expect_identical(XtX:::xtx_execution_plan(D)$cells, cache)
+    expect_equal(second$mult(v), drop(crossprod(M, (1 - w) * (M %*% v))))
+    expect_equal(first$mult(v), drop(crossprod(M, w * (M %*% v))))
+    # Subsets, row scales and data replacements have different layouts.
+    for (Z in list(D[1:100, ], D[, 1:3], w * D, within(D, x <- x + 1))) {
+        mapping <- XtX:::xtx_execution_plan(Z)$cells
+        expect_false(identical(mapping, cache))
+        expect_identical(XtX:::xtx_execution_plan(Z)$cells, mapping)
+        expect_equal(gram_operator(Z)$diagonal, diag(crossprod(as.matrix(Z))))
+    }
+    # An opt-out on the first call must not block later joint summaries.
+    fresh <- design_matrix(~ a + b, d)
+    expect_false(gram_operator(fresh, cells = FALSE)$compact)
+    expect_true(gram_operator(fresh)$compact)
+    expect_true(gram_operator(design_matrix(~ a, d), cells = FALSE)$compact)
+})
+
 for (formula in list(
     ~ a + b,
     ~ a + b + g,
@@ -24,17 +60,16 @@ for (formula in list(
     D <- design_matrix(formula, d)
     M <- as.matrix(D)
     p <- ncol(M)
-    plan <- design_prepare(D)
     v <- rnorm(p)
     for (ridge in list(rep(0, p), runif(p, .1, .5))) {
-        A <- gram_operator(plan, w, ridge, rhs = y)
+        A <- gram_operator(D, w, ridge, rhs = y)
         G <- crossprod(M, w * M) + diag(ridge, p)
         expect_true(A$compact && A$cells %in% c(15, 60))
         expect_equal(A$diagonal, diag(G))
         expect_equal(A$transpose, drop(crossprod(M, y)))
         expect_equal(A$mult(v), drop(G %*% v))
-        expect_equal(A$mult(v), gram_operator(design_prepare(D, cells = FALSE), w, ridge)$mult(v))
-        expect_equal(gram_operator(plan, w, ridge, FALSE)$precondition(v), v / diag(G))
+        expect_equal(A$mult(v), gram_operator(D, w, ridge, cells = FALSE)$mult(v))
+        expect_equal(gram_operator(D, w, ridge, FALSE)$precondition(v), v / diag(G))
         # A CG preconditioner must be symmetric positive definite.
         z <- rnorm(p)
         expect_equal(sum(z * A$precondition(v)), sum(v * A$precondition(z)))
@@ -43,9 +78,9 @@ for (formula in list(
             expect_equal(A$precondition(v), solve(G, v), tolerance = 1e-8)
         }
     }
-    P <- unserialize(serialize(plan, NULL))
-    expect_equal(gram_operator(P)$mult(v), drop(crossprod(M, M %*% v)))
-    expect_equal(gram_operator(plan, 2 * w)$mult(v), drop(crossprod(M, 2 * w * drop(M %*% v))))
+    P <- unserialize(serialize(gram_operator(D), NULL))
+    expect_equal(P$mult(v), drop(crossprod(M, M %*% v)))
+    expect_equal(gram_operator(D, 2 * w)$mult(v), drop(crossprod(M, 2 * w * drop(M %*% v))))
 }
 
 # Missing combinations, zero weights and singular slopes cannot use
@@ -54,7 +89,7 @@ for (data in list(subset(d, a != 1 | b != 1), transform(d, x = 1), d)) {
     D <- design_matrix(~ x * a * b, data)
     v <- rnorm(ncol(D))
     w0 <- as.numeric(data$b != 3)
-    A <- gram_operator(design_prepare(D), w0, .1)
+    A <- gram_operator(D, w0, .1)
     expect_true(all(is.finite(gram_operator(D, w0)$precondition(v))))
     expect_equal(A$mult(v), gram_operator(D, w0)$mult(v) + .1 * v)
 }
@@ -63,8 +98,8 @@ expect_false(gram_operator(design_matrix(~ a + b, d, contrasts.arg = list(a = "c
 expect_true(gram_operator(design_matrix(~ a + b + x + I(x^2), d))$compact)
 D <- design_matrix(~ a + b, expand.grid(a = factor(1:20), b = factor(1:30)))
 expect_false(gram_operator(D)$compact)
-expect_error(design_prepare(D, cells = 1))
-expect_error(design_prepare(design_prepare(D), cells = FALSE))
+expect_error(gram_operator(D, cells = 1))
+expect_error(gram_operator(D, cells = NA))
 
 # The same local solve covers scalar and matrix-valued terms, reordered
 # interactions, shared covariates and non-default reference levels.
@@ -108,7 +143,7 @@ for (f in list(~ a * b * x + a * z + s, ~ a * b * (x + z) + s, ~ (a + b) * (x + 
         D <- design_matrix(f, bad)
         v <- rnorm(ncol(D))
         weight <- if (identical(bad, d)) w * (d$a != 2) else w
-        A <- gram_operator(design_prepare(D), weight)
+        A <- gram_operator(D, weight, cells = FALSE)
         expect_equal(A$mult(v), gram_operator(D, weight)$mult(v))
         expect_true(all(is.finite(A$precondition(v))))
         expect_true(sum(v * A$precondition(v)) > 0)

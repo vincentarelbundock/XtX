@@ -49,8 +49,9 @@ D1 = D.model_spec.get_model_matrix(d.assign(x=d.x + 1))
 D0 = D.model_spec.get_model_matrix(d)
 J = D1 - D0                      # rows of D1 minus rows of D0
 V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
-z = XtX.design_products(J, beta, V=V, outputs=["xb", "diag_xvxt"])
-estimate, se = z["xb"], np.sqrt(z["diag_xvxt"])
+with XtX.design_fuse() as z:
+    z.output(estimate=J @ beta, se=np.sqrt(XtX.quadratic_diagonal(J, V)))
+estimate, se = z["estimate"], z["se"]
 J.mean() @ beta                  # the average comparison
 
 keep = ["x", "group[T.b]"]

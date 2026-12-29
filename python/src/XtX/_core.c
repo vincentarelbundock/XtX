@@ -391,25 +391,6 @@ static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->
 typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G; } gram_job;
 static void do_gram(void *v) { gram_job *a = v; xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G); }
 
-typedef struct { const sctx *S; const double *Y; int K, T; double **acc; } xty_job;
-static void do_xty(void *v) { xty_job *a = v; xtx_core_struct_xty(a->S, a->Y, a->K, a->T, a->acc); }
-
-typedef struct { const sctx *S; const double *const *P; int K, T; double *o; } mult_job;
-static void do_mult(void *v) { mult_job *a = v; xtx_core_struct_mult(a->S, a->P, a->K, a->T, a->o); }
-
-typedef struct {
-    const sctx *S; const double *Sdd; const double *const *A, *const *M, *const *Mp;
-    int np; const int *pairs; int T; double *o;
-} quad_job;
-static void do_quad(void *v)
-{
-    quad_job *a = v;
-    xtx_core_struct_quad(a->S, a->Sdd, a->A, a->M, a->np, a->pairs, a->Mp, a->T, a->o);
-}
-
-typedef struct { const sctx *S; int *cols; int q; } dense_job;
-static void do_dense(void *v) { dense_job *a = v; a->q = xtx_core_dense_columns(a->S, a->cols); }
-
 typedef struct { const sctx *S; int Q; } rows_job;
 static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_rows(a->S); }
 
@@ -422,12 +403,6 @@ static void do_gsum(void *v)
     gsum_job *a = v;
     xtx_core_struct_gsum(a->S, a->nk, a->codes, a->G, a->w, a->Y, a->K, 0, NULL, NULL, a->T, a->mats, NULL);
 }
-
-typedef struct { const double *X; xtx_len R; int l; const double *A; int ka; const double *B; int kb; double *o; } kron_job;
-static void do_kron(void *v) { kron_job *a = v; xtx_core_kron_mode(a->X, a->R, a->l, a->A, a->ka, a->B, a->kb, a->o); }
-
-typedef struct { const double *X; xtx_len R; int k, levels; const int *col; const double *val; double *o; } sel_job;
-static void do_sel(void *v) { sel_job *a = v; xtx_core_selection_mode(a->X, a->R, a->k, a->levels, a->col, a->val, a->o); }
 
 /* ------------------------------------------------------------------------
    The design: Python terms to an sctx.  The term structs are allocated
@@ -780,174 +755,6 @@ fail:
     return NULL;
 }
 
-static PyObject *py_xty(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int p, nthreads, K;
-    PyObject *terms, *Y_o, *out = NULL;
-    PyArrayObject *Y = NULL;
-    design D = {0};
-    double **acc = NULL;
-    if (!PyArg_ParseTuple(args, "niOOi", &n, &p, &terms, &Y_o, &nthreads)) return NULL;
-    if (design_build(&D, n, p, terms) < 0) goto fail;
-    if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
-    if (!Y) K = 1;
-    out = PyList_New(D.S.nt);
-    if (!out) goto fail;
-    acc = (double **) PyMem_Calloc(D.S.nt > 0 ? D.S.nt : 1, sizeof(double *));
-    if (!acc) { PyErr_NoMemory(); goto fail; }
-    for (int t = 0; t < D.S.nt; t++) {
-	npy_intp len = (npy_intp) D.S.t[t].L * D.S.t[t].ns * K;
-	PyObject *m = PyArray_ZEROS(1, &len, NPY_FLOAT64, 0);
-	if (!m) goto fail;
-	acc[t] = (double *) PyArray_DATA((PyArrayObject *) m);
-	PyList_SET_ITEM(out, t, m);
-    }
-    {
-	const double *Yp = Y ? (const double *) PyArray_DATA(Y) : NULL;
-	xty_job job = {&D.S, Yp, K, threads_of(nthreads), acc};
-	if (run_core(do_xty, &job) < 0) goto fail;
-    }
-    PyMem_Free(acc);
-    Py_XDECREF(Y);
-    design_free(&D);
-    return out;
-fail:
-    PyMem_Free(acc);
-    Py_XDECREF(Y);
-    Py_XDECREF(out);
-    design_free(&D);
-    return NULL;
-}
-
-/* A list of float64 arrays (C order: the core reads them flat, in the
-   layout the caller built); None entries give NULL. */
-static int table_list(PyObject *lst, Py_ssize_t len, PyObject *keepl, const double ***out)
-{
-    if (!PyList_Check(lst) || PyList_GET_SIZE(lst) != len) {
-	PyErr_SetString(PyExc_ValueError, "internal error: wrong number of tables");
-	return -1;
-    }
-    const double **t = (const double **) PyMem_Calloc(len > 0 ? len : 1, sizeof(double *));
-    if (!t) { PyErr_NoMemory(); return -1; }
-    for (Py_ssize_t i = 0; i < len; i++) {
-	PyObject *o = PyList_GET_ITEM(lst, i);
-	if (o == Py_None) continue;
-	PyArrayObject *a = (PyArrayObject *) PyArray_FromAny(o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
-							     NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
-	if (!a) { PyMem_Free(t); return -1; }
-	t[i] = (const double *) PyArray_DATA(a);
-	PyList_Append(keepl, (PyObject *) a);
-	Py_DECREF(a);
-    }
-    *out = t;
-    return 0;
-}
-
-static PyObject *py_mult(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int p, K, nthreads;
-    PyObject *terms, *P_o, *out = NULL;
-    design D = {0};
-    const double **P = NULL;
-    if (!PyArg_ParseTuple(args, "niOOii", &n, &p, &terms, &P_o, &K, &nthreads)) return NULL;
-    if (design_build(&D, n, p, terms) < 0) goto fail;
-    if (table_list(P_o, D.S.nt, D.keep, &P) < 0) goto fail;
-    npy_intp dims[2] = {n, K};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    {
-	double *o = (double *) PyArray_DATA((PyArrayObject *) out);
-	mult_job job = {&D.S, P, K, threads_of(nthreads), o};
-	if (run_core(do_mult, &job) < 0) goto fail;
-    }
-    PyMem_Free(P);
-    design_free(&D);
-    return out;
-fail:
-    PyMem_Free(P);
-    Py_XDECREF(out);
-    design_free(&D);
-    return NULL;
-}
-
-static PyObject *py_quad(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int p, nthreads;
-    PyObject *terms, *Sdd_o, *A_o, *M_o, *pairs_o, *Mp_o, *out = NULL;
-    design D = {0};
-    const double **A = NULL, **M = NULL, **Mp = NULL;
-    PyArrayObject *Sdd = NULL, *pairs = NULL;
-    if (!PyArg_ParseTuple(args, "niOOOOOOi", &n, &p, &terms, &Sdd_o, &A_o, &M_o, &pairs_o, &Mp_o,
-			  &nthreads)) return NULL;
-    if (design_build(&D, n, p, terms) < 0) goto fail;
-    int qd = xtx_core_dense_columns(&D.S, NULL);
-    if (qd > 0) {
-	Sdd = (PyArrayObject *) PyArray_FromAny(Sdd_o, PyArray_DescrFromType(NPY_FLOAT64), 2, 2,
-						NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
-	if (!Sdd) goto fail;
-	if (PyArray_DIM(Sdd, 0) != qd || PyArray_DIM(Sdd, 1) != qd) {
-	    PyErr_Format(PyExc_ValueError, "internal error: the dense block of S must be %d x %d", qd, qd);
-	    goto fail;
-	}
-    }
-    pairs = (PyArrayObject *) PyArray_FromAny(pairs_o, PyArray_DescrFromType(NPY_INT32), 1, 2,
-					      NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
-    if (!pairs) goto fail;
-    Py_ssize_t np_ = PyArray_SIZE(pairs) / 2;
-    if (table_list(A_o, D.S.nt, D.keep, &A) < 0) goto fail;
-    if (table_list(M_o, D.S.nt, D.keep, &M) < 0) goto fail;
-    if (table_list(Mp_o, np_, D.keep, &Mp) < 0) goto fail;
-    out = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0);
-    if (!out) goto fail;
-    {
-	const double *Sp = Sdd ? (const double *) PyArray_DATA(Sdd) : NULL;
-	const int *pr = (const int *) PyArray_DATA(pairs);
-	double *o = (double *) PyArray_DATA((PyArrayObject *) out);
-	quad_job job = {&D.S, Sp, A, M, Mp, (int) np_, pr, threads_of(nthreads), o};
-	if (run_core(do_quad, &job) < 0) goto fail;
-    }
-    PyMem_Free(A); PyMem_Free(M); PyMem_Free(Mp);
-    Py_XDECREF(Sdd); Py_XDECREF(pairs);
-    design_free(&D);
-    return out;
-fail:
-    PyMem_Free(A); PyMem_Free(M); PyMem_Free(Mp);
-    Py_XDECREF(Sdd); Py_XDECREF(pairs);
-    Py_XDECREF(out);
-    design_free(&D);
-    return NULL;
-}
-
-static PyObject *py_dense_columns(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int p;
-    PyObject *terms, *out = NULL;
-    design D = {0};
-    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
-    if (design_build(&D, n, p, terms) < 0) goto fail;
-    {
-	npy_intp q = p;
-	out = PyArray_ZEROS(1, &q, NPY_INT32, 0);
-	if (!out) goto fail;
-	int *cols = (int *) PyArray_DATA((PyArrayObject *) out);
-	dense_job job = {&D.S, cols, 0};
-	if (run_core(do_dense, &job) < 0) goto fail;
-	PyObject *sl = PySequence_GetSlice(out, 0, job.q);
-	Py_DECREF(out);
-	out = sl;
-    }
-    design_free(&D);
-    return out;
-fail:
-    Py_XDECREF(out);
-    design_free(&D);
-    return NULL;
-}
-
 static PyObject *py_gsum(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
@@ -1018,93 +825,6 @@ fail:
     Py_XDECREF(w); Py_XDECREF(Y);
     Py_XDECREF(out);
     design_free(&D);
-    return NULL;
-}
-
-static PyObject *py_kron_mode(PyObject *self, PyObject *args)
-{
-    PyObject *X_o, *A_o, *B_o, *out = NULL;
-    PyArrayObject *X = NULL, *A = NULL, *B = NULL;
-    if (!PyArg_ParseTuple(args, "OOO", &X_o, &A_o, &B_o)) return NULL;
-    X = (PyArrayObject *) PyArray_FromAny(X_o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
-					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
-    A = as_array(A_o, NPY_FLOAT64, 1, 2);
-    if (!X || !A) goto fail;
-    if (B_o != Py_None) { B = as_array(B_o, NPY_FLOAT64, 1, 2); if (!B) goto fail; }
-    {
-	int l = (int) PyArray_DIM(A, 0), ka = (int) PyArray_DIM(A, 1), kb = B ? (int) PyArray_DIM(B, 1) : 1;
-	npy_intp len = PyArray_SIZE(X);
-	if (l == 0 || len % l) { PyErr_SetString(PyExc_ValueError, "moments do not match the contrasts"); goto fail; }
-	if (B && PyArray_DIM(B, 0) != l) { PyErr_SetString(PyExc_ValueError, "contrasts of different levels"); goto fail; }
-	npy_intp R = len / l;
-	npy_intp dims[2] = {R, (npy_intp) ka * kb};
-	out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-	if (!out) goto fail;
-	const double *Xp = (const double *) PyArray_DATA(X), *Ap = (const double *) PyArray_DATA(A),
-	    *Bp = B ? (const double *) PyArray_DATA(B) : NULL;
-	double *o = (double *) PyArray_DATA((PyArrayObject *) out);
-	kron_job job = {Xp, R, l, Ap, ka, Bp, kb, o};
-	if (run_core(do_kron, &job) < 0) goto fail;
-    }
-    Py_XDECREF(X); Py_XDECREF(A); Py_XDECREF(B);
-    return out;
-fail:
-    Py_XDECREF(X); Py_XDECREF(A); Py_XDECREF(B);
-    Py_XDECREF(out);
-    return NULL;
-}
-
-static PyObject *py_selection(PyObject *self, PyObject *args)
-{
-    PyObject *A_o;
-    if (!PyArg_ParseTuple(args, "O", &A_o)) return NULL;
-    PyArrayObject *A = as_array(A_o, NPY_FLOAT64, 1, 2);
-    if (!A) return NULL;
-    npy_intp l = PyArray_DIM(A, 0);
-    int k = (int) PyArray_DIM(A, 1);
-    PyObject *col = PyArray_EMPTY(1, &l, NPY_INT32, 0), *val = PyArray_EMPTY(1, &l, NPY_FLOAT64, 0);
-    if (!col || !val) { Py_DECREF(A); Py_XDECREF(col); Py_XDECREF(val); return NULL; }
-    int ok = xtx_core_selection((const double *) PyArray_DATA(A), (int) l, k,
-				(int *) PyArray_DATA((PyArrayObject *) col),
-				(double *) PyArray_DATA((PyArrayObject *) val));
-    Py_DECREF(A);
-    if (!ok) { Py_DECREF(col); Py_DECREF(val); Py_RETURN_NONE; }
-    return Py_BuildValue("(NN)", col, val);
-}
-
-static PyObject *py_selection_mode(PyObject *self, PyObject *args)
-{
-    PyObject *X_o, *col_o, *val_o, *out = NULL;
-    int k;
-    PyArrayObject *X = NULL, *col = NULL, *val = NULL;
-    if (!PyArg_ParseTuple(args, "OiOO", &X_o, &k, &col_o, &val_o)) return NULL;
-    X = (PyArrayObject *) PyArray_FromAny(X_o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
-					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
-    col = as_array(col_o, NPY_INT32, 0, 1);
-    val = as_array(val_o, NPY_FLOAT64, 0, 1);
-    if (!X || !col || !val) goto fail;
-    {
-	int levels = (int) PyArray_SIZE(col);
-	npy_intp len = PyArray_SIZE(X);
-	if (k <= 0 || len % k || PyArray_SIZE(val) != levels) {
-	    PyErr_SetString(PyExc_ValueError, "invalid contrast selection dimensions");
-	    goto fail;
-	}
-	npy_intp R = len / k;
-	npy_intp dims[2] = {R, levels};
-	out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-	if (!out) goto fail;
-	const double *Xp = (const double *) PyArray_DATA(X), *vp = (const double *) PyArray_DATA(val);
-	const int *cp = (const int *) PyArray_DATA(col);
-	double *o = (double *) PyArray_DATA((PyArrayObject *) out);
-	sel_job job = {Xp, R, k, levels, cp, vp, o};
-	if (run_core(do_sel, &job) < 0) goto fail;
-    }
-    Py_XDECREF(X); Py_XDECREF(col); Py_XDECREF(val);
-    return out;
-fail:
-    Py_XDECREF(X); Py_XDECREF(col); Py_XDECREF(val);
-    Py_XDECREF(out);
     return NULL;
 }
 
@@ -4089,7 +3809,7 @@ done:
 }
 
 /* ------------------------------------------------------------------------
-   Fused products, row losses and compact Gram operators
+   Fused products, row expressions and compact Gram operators
    (core/tiles.c and core/cells.c)
    ------------------------------------------------------------------------ */
 
@@ -4147,120 +3867,96 @@ static int integers(held *h, PyObject *o, npy_intp len, const char *what, const 
     return 0;
 }
 
-/* A new array in the dictionary `out` (nc < 0: a vector). */
-static double *output(PyObject *out, const char *name, npy_intp nr, npy_intp nc)
-{
-    npy_intp dims[2] = {nr, nc};
-    PyObject *a = PyArray_EMPTY(nc < 0 ? 1 : 2, dims, NPY_FLOAT64, 1);
-    if (!a) return NULL;
-    int r = PyDict_SetItemString(out, name, a);
-    Py_DECREF(a);
-    return r < 0 ? NULL : (double *) PyArray_DATA((PyArrayObject *) a);
-}
-
-/* (kind, y, weights, delta), as row_kernel() keeps them. */
-static int loss_build(held *h, PyObject *o, xtx_len n, xtx_loss *loss)
-{
-    PyObject *y, *w;
-    if (!PyArg_ParseTuple(o, "iOOd", &loss->kind, &y, &w, &loss->delta)) return -1;
-    if (loss->kind < XTX_GAUSSIAN || loss->kind > XTX_HUBER || y == Py_None) {
-	PyErr_SetString(PyExc_ValueError, "invalid row kernel");
-	return -1;
-    }
-    loss->n = n;
-    return doubles(h, y, n, NULL, "y", &loss->y) < 0 || doubles(h, w, n, NULL, "weights", &loss->w) < 0 ? -1 : 0;
-}
-
+/* A compiled row expression borrows only buffers pinned by the caller.
+   No Python operation occurs on the worker threads. */
 typedef struct {
     const sctx *S;
-    const double *b, *offset;
-    int order, threads, ok;
-    const xtx_loss *loss;
-    double *eta, *g, *H, value;
-    xtx_reductions rows;
-} tiles_job;
+    const double *matrix, *b;
+    xtx_len n;
+    int p, order, threads, ok;
+    xtx_expr_program program;
+    double *gram, *rhs, value;
+} expr_job;
 
-static void do_tiles(void *v)
+static void do_expr(void *v)
 {
-    tiles_job *a = v;
-    xtx_tiles *t = xtx_tiles_new(a->S, NULL, a->S->n, a->S->p, a->order, 1);
-    if (!t) return;
-    a->value = xtx_tiles_collect(t, a->b, a->offset, a->threads, xtx_tile_loss, a->loss, a->eta, a->g, a->H,
-				 a->rows.slope || a->rows.curvature ? &a->rows : NULL);
-    a->ok = 1;
+    expr_job *a = v;
+    if ((a->matrix && !xtx_core_safe_product(a->matrix, a->n * a->p)) ||
+        (a->b && !xtx_core_safe_product(a->b, a->p))) return;
+    xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order, a->S != NULL);
+    if (!tiles) return;
+    /* A non-null beta selects the callback path, even without an ETA instruction. */
+    const double *beta = a->b;
+    if (!beta) {
+        double *zero = xtx_alloc(a->p, sizeof(double));
+        xtx_zero(zero, a->p);
+        beta = zero;
+    }
+    a->value = xtx_tiles_run(tiles, beta, NULL, a->threads, xtx_tile_expr, &a->program,
+                             NULL, a->rhs, a->gram);
+    a->ok = isfinite(a->value) && (!a->rhs || xtx_core_all_finite(a->rhs, a->p)) &&
+        (!a->gram || xtx_core_all_finite(a->gram, (xtx_len) a->p * a->p));
 }
 
-/* tiles(n, p, terms, b, offset, order, rows, loss, threads): a row loss at X b + offset in one pass over blocks
-   of rows, in a dictionary with its value and, up to `order`, its gradient and Hessian with respect to b, or None
-   for a layout the tiles do not have.  `rows` adds vectors by row: 1 for the predictor (eta), 2 (order 1 or 2)
-   and 4 for the first and second derivatives with respect to it (d1, d2).  The design is within the bounds of
-   struct_ok(). */
-static PyObject *py_tiles(PyObject *self, PyObject *args)
+static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
-    int p, rows, nthreads;
-    PyObject *terms, *b, *offset, *loss_o, *value = NULL, *out = NULL;
+    int p, g, h, sum, threads, width;
+    PyObject *terms, *matrix, *b, *inputs, *out = NULL, *gram = NULL, *rhs = NULL;
+    PyArrayObject *ops;
+    const double *values[XTX_EXPR_MAX];
+    xtx_len lengths[XTX_EXPR_MAX];
     design D = {0};
-    held h = {0};
-    tiles_job job = {0};
-    xtx_loss loss;
+    held refs = {0};
+    expr_job job = {0};
     (void) self;
-    if (!PyArg_ParseTuple(args, "niOOOiiO!i", &n, &p, &terms, &b, &offset, &job.order, &rows, &PyTuple_Type, &loss_o,
-			  &nthreads)) return NULL;
-    if (row_design_build(&D, n, p, terms) < 0 || doubles(&h, b, p, NULL, "b", &job.b) < 0 ||
-	doubles(&h, offset, n, NULL, "offset", &job.offset) < 0 || loss_build(&h, loss_o, n, &loss) < 0) goto done;
-    if (!job.b || job.order < 0 || job.order > 2) { PyErr_SetString(PyExc_ValueError, "invalid tile arguments"); goto done; }
-    if (!(out = PyDict_New()) || (rows & 1 && !(job.eta = output(out, "eta", n, -1))) ||
-	(rows & 2 && !(job.rows.slope = output(out, "d1", n, -1))) ||
-	(rows & 4 && !(job.rows.curvature = output(out, "d2", n, -1))) ||
-	(job.order && !(job.g = output(out, "gradient", p, -1))) ||
-	(job.order == 2 && !(job.H = output(out, "hessian", p, p)))) goto done;
-    job.S = &D.S;
-    job.loss = &loss;
-    job.threads = threads_of(nthreads);
-    if (run_core(do_tiles, &job) < 0) goto done;
-    if (job.ok) {
-	if ((value = PyFloat_FromDouble(job.value))) PyDict_SetItemString(out, "value", value);
-	Py_XDECREF(value);
+    if (!PyArg_ParseTuple(args, "niOOOO!O!iiii", &n, &p, &terms, &matrix, &b, &PyArray_Type, &ops,
+                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads)) return NULL;
+    Py_ssize_t count = PyTuple_GET_SIZE(inputs);
+    if (n <= 0 || p <= 0 || (terms == Py_None) == (matrix == Py_None) ||
+        count > XTX_EXPR_MAX || PyArray_TYPE(ops) != NPY_INT || !PyArray_ISCARRAY_RO(ops) ||
+        PyArray_NDIM(ops) != 2 || PyArray_DIM(ops, 1) != 3 || PyArray_DIM(ops, 0) > XTX_EXPR_MAX)
+        Py_RETURN_NONE;
+    for (int i = 0; i < count; i++) {
+        PyArrayObject *a = as_array(PyTuple_GET_ITEM(inputs, i), NPY_FLOAT64, 0, 1);
+        if (!a || hold(&refs, a) < 0) goto done;
+        if (PyArray_NDIM(a) > 1) goto done;
+        values[i] = (const double *) PyArray_DATA(a);
+        lengths[i] = PyArray_SIZE(a);
     }
+    if (!xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
+                       (int) count, values, lengths, g, h, sum) ||
+        (job.program.uses_eta && b == Py_None)) goto done;
+    if (matrix != Py_None) {
+        if (doubles(&refs, matrix, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
+    } else {
+        if (row_design_build(&D, n, p, terms) < 0) goto done;
+        job.S = &D.S;
+    }
+    if (doubles(&refs, b, p, NULL, "beta", &job.b) < 0) goto done;
+    job.n = n;
+    job.p = p;
+    job.order = h >= 0 ? 2 : g >= 0;
+    job.threads = threads_of(threads);
+    npy_intp dims[] = {p, p};
+    if (job.order) {
+        rhs = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
+        if (!rhs) goto done;
+        job.rhs = (double *) PyArray_DATA((PyArrayObject *) rhs);
+    }
+    if (h >= 0) {
+        gram = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+        if (!gram) goto done;
+        job.gram = (double *) PyArray_DATA((PyArrayObject *) gram);
+    }
+    if (run_core(do_expr, &job) == 0 && job.ok)
+        out = Py_BuildValue("OOd", gram ? gram : Py_None, g >= 0 ? rhs : Py_None, job.value);
 done:
-    release(&h);
+    Py_XDECREF(gram);
+    Py_XDECREF(rhs);
+    release(&refs);
     design_free(&D);
-    if (PyErr_Occurred()) Py_CLEAR(out);
-    else if (!job.ok) {
-	Py_XDECREF(out);
-	out = Py_NewRef(Py_None);
-    }
-    return out;
-}
-
-/* row_loss(loss, eta): the summed loss and its derivatives with respect to eta. */
-typedef struct { const xtx_loss *loss; const double *eta; double *g, *h, value; } loss_job;
-static void do_loss(void *v)
-{
-    loss_job *a = v;
-    a->value = xtx_rows_loss(a->loss, 0, a->loss->n, a->eta, a->g, a->h);
-}
-
-static PyObject *py_row_loss(PyObject *self, PyObject *args)
-{
-    PyObject *loss_o, *eta_o, *out = NULL;
-    xtx_loss loss;
-    held h = {0};
-    (void) self;
-    if (!PyArg_ParseTuple(args, "O!O", &PyTuple_Type, &loss_o, &eta_o)) return NULL;
-    PyArrayObject *eta = as_array(eta_o, NPY_FLOAT64, 0, 1);
-    if (!eta || hold(&h, eta) < 0) goto done;
-    npy_intp n = PyArray_SIZE(eta);
-    if (loss_build(&h, loss_o, n, &loss) < 0 || !(out = PyDict_New())) goto done;
-    loss_job job = {&loss, (const double *) PyArray_DATA(eta), NULL, NULL, 0};
-    if (!(job.g = output(out, "gradient", n, -1)) || !(job.h = output(out, "hessian", n, -1)) ||
-	run_core(do_loss, &job) < 0) { Py_CLEAR(out); goto done; }
-    PyObject *value = PyFloat_FromDouble(job.value);
-    if (!value || PyDict_SetItemString(out, "value", value) < 0) Py_CLEAR(out);
-    Py_XDECREF(value);
-done:
-    release(&h);
+    if (!out && !PyErr_Occurred()) Py_RETURN_NONE;
     return out;
 }
 
@@ -4725,9 +4421,6 @@ static PyMethodDef methods[] = {
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
     {"colmaps", py_colmaps, METH_VARARGS, "The column map of each term."},
     {"gram", py_gram, METH_VARARGS, "[X Y]' diag(w) [X Y]."},
-    {"xty", py_xty, METH_VARARGS, "Moments of X'Y by term."},
-    {"mult", py_mult, METH_VARARGS, "X B from per-term tables."},
-    {"quad", py_quad, METH_VARARGS, "diag(X S X') from tables."},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
     {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},
@@ -4742,11 +4435,7 @@ static PyMethodDef methods[] = {
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_gsum_plan", py_contract_gsum_plan, METH_VARARGS, "The design-only part of contract_gsum, to cache."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
-    {"dense_columns", py_dense_columns, METH_VARARGS, "Columns of the dense part."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group."},
-    {"kron_mode", py_kron_mode, METH_VARARGS, "One mode of a Kronecker product."},
-    {"selection", py_selection, METH_VARARGS, "A contrast as a selection, or None."},
-    {"selection_mode", py_selection_mode, METH_VARARGS, "A mode contracted with a selection."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
     {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Select a Gram kernel, or request the row cost."},
@@ -4756,8 +4445,7 @@ static PyMethodDef methods[] = {
     {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
     {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
-    {"tiles", py_tiles, METH_VARARGS, "A row loss with its gradient and Hessian in one pass over blocks of rows, or None."},
-    {"row_loss", py_row_loss, METH_VARARGS, "A row loss and its derivatives with respect to the predictor."},
+    {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
     {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},
     {"gram_many", py_gram_many, METH_VARARGS, "X' diag(w) X B, a row at a time."},

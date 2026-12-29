@@ -103,7 +103,7 @@ ops <- expression(
     s3 = design_statistic(D, "sum", by = h),
     s4 = design_statistic(cbind(y, w), "sum", by = g),
     s5 = design_statistic(cbind(y, z), "mean", by = g),
-    p = design_products(D, y = y, w = w, outputs = c("xtx", "yty", "xtwy", "ytwy")),
+    ytwy = sum(w * y^2),
     small = crossprod(D0),
     small2 = crossprod(D0, with(D0, y)),
     empty = crossprod(none),
@@ -132,8 +132,8 @@ sums <- strsplit(sub(" FROM b.*", "", sub(".*\\) SELECT (__xtx_r[0-9]+, )*", "",
 expect_identical(anyDuplicated(sums), 0L)
 expect_identical(sum(sums == "count(*)"), 1L)
 one(c("r", "m", "ss", "zz", "nas"))
-one("p")
-one(c("p", "xtx", "xty"))
+one(c("xtx", "ss", "xtwy", "ytwy"))
+one(c("ytwy", "xtx", "xty"))
 ## a regression with robust and clustered errors: a query for each round
 fit <- function() {
     design_fuse(

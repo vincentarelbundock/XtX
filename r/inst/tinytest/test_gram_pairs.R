@@ -14,7 +14,7 @@ d <- data.frame(
 d$b <- relevel(d$b, "7")
 for (form in list(~ a + b + h, ~ a * x + b + h + z, ~ (a + b + h) * (x + z), ~ poly(x, 2) * (b + a + h))) {
     X <- design_matrix(form, d)
-    plan <- design_prepare(X)
+    plan <- XtX:::xtx_execution_plan(X)
     M <- as.matrix(X)
     p <- ncol(M)
     Y <- cbind(x = d$x, z = d$z)
@@ -33,7 +33,7 @@ for (form in list(~ a + b + h, ~ a * x + b + h + z, ~ (a + b + h) * (x + z), ~ p
 # A zero-weight first evaluation must preserve every structural entry.
 # Subsequent updates must leave the earlier operator and its penalty intact.
 D <- design_matrix(~ (a + b + h) * x + z, d)
-P <- design_prepare(D)
+P <- XtX:::xtx_execution_plan(D)
 M <- as.matrix(D)
 V <- matrix(rnorm(ncol(M) * 3L), ncol(M))
 A <- gram_operator(P, numeric(n), ridge = 1)

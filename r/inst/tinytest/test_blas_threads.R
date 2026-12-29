@@ -39,7 +39,7 @@ operations <- list(
     weighted = function() crossprod(D, weights = w),
     transpose = function() crossprod(D, Y),
     product = function() D %*% B,
-    products = function() design_products(D, y = Y, w = w, outputs = c("xtwx", "xtwy")),
+    products = function() design_fuse({list(crossprod(D, w * D), crossprod(D, w * Y))}),
     qr = function() qr(design_matrix(~., d))$qr
 )
 invisible(state())

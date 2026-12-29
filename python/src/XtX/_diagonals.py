@@ -3,11 +3,12 @@
 In memory it goes through the row kernels of the C core (core/rows.c, shared with R): the entries of each row of a
 design, or of the joint row of a combination (the two rows added before any product), are listed and multiplied, so
 that nothing of size n x p or p x p is formed. A plain numeric matrix takes the dense computation; a column subset
-that of its parent, at its columns. Internal: :func:`XtX.design_products` gives it as ``diag_xtx`` and ``diag_xtwx``.
+that of its parent, at its columns.
 """
 
 from __future__ import annotations
 
+from copy import copy
 from typing import Any
 
 import numpy as np
@@ -16,6 +17,8 @@ from . import _core
 from ._algebra import DesignColumns, DesignCombination, _Algebra, _terms
 from ._design import Design, _as_weights
 from ._options import n_threads
+from ._graph import record
+from ._numpy import unwrap
 
 _GRAM_DIAG = 7
 
@@ -36,6 +39,7 @@ def _side(x: Any) -> tuple:
     return _terms(x._unscaled()), s, None, None
 
 
+@record
 def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     """diag(X' diag(weights) X): the weighted sums of squares of the columns, ``(w[:, None] * X**2).sum(0)``.
 
@@ -60,6 +64,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
 
+    x = unwrap(x)
     if isinstance(x, RemoteScaled):
         return _remote_gram_diag(x._base, x._times(weights, 2))
     if isinstance(x, RemoteDesign):
@@ -133,15 +138,21 @@ def _remote_gram_diag(D: Any, w: Any) -> np.ndarray:
     """The column sums (not compressed) of the "squared" design, whose parts have their numeric products squared
     and their contrasts squared entry by entry. Two parts of a term never share a column (each writes the columns of
     its own numeric product), so the square of a column is the square of its one part: no cross terms."""
-    terms, desc, mode = D._terms, D._desc, D.__dict__.get("compress", None)  # (None: the option)
+    from ._remote_columns import RemoteColumn
+
+    terms, desc = D._terms, D._desc
     sq = [t[:6] + ([c if c is None or isinstance(c, tuple) else np.asfortranarray(c * c) for c in t[6]]
                    if t[6] is not None else None,) + t[7:] for t in terms]
     d = list(desc)
     d[9] = [list(m) + list(m) for m in d[9]]
-    # (in place, so that the columns of D are still its own; never compressed: the cells give X, not its squares)
-    D._terms, D._desc, D.compress = sq, tuple(d), False
-    try:
-        return np.asarray(D._colsums(None, w, False), dtype=np.float64)
-    finally:
-        D._terms, D._desc = terms, desc
-        D.compress = mode
+    # Fused queries can suspend here while another product uses D. Keep
+    # squared columns private so a second diagonal never squares them again.
+    squared = copy(D)
+    squared._terms, squared._desc, squared.compress = sq, tuple(d), False
+    if isinstance(w, RemoteColumn) and w._design is D:
+        w = copy(w)
+        w._design = squared
+    out = np.asarray(squared._colsums(None, w, False), dtype=np.float64)
+    if squared._n is not None:
+        D._remember_n(squared._n)
+    return out

@@ -86,7 +86,7 @@ GitHub Actions (`.github/workflows`) runs on every push and pull request:
 Public functions, in both packages:
 
 - A primitive that is a base-language operation on a design takes that verb: `crossprod()`, `%*%` / `@`, `colSums()` / `sum()`, and so on.
-- A mathematical quantity of a design is an output of `design_products()`, named by its formula: `xtwx`, `xb`, `diag_xvxt`.
+- Give specialized quantities descriptive names such as `gram_diagonal()` and `quadratic_diagonal()`. Combine ordinary operations in `design_fuse()`.
 - The `design_` prefix is only for generic nouns and constructors: `design_groups()`, `design_finite()`, `design_statistic()`.
 - The packages differ in how a design is built. R has `design_matrix()`. Python has `FormulaicMaterializer`, an extension of formulaic, and `from_array()`, `from_blocks()` and `from_batches()`, which need no formula.
 
@@ -108,6 +108,7 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - `xtx.fe_center` (default `TRUE`): `FALSE` skips the centering in the internal `design_center()` of a design in memory, which xtx.fit calls for its fits; xtx.fit reads the same option.
 - `xtx.remote_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables of a remote design, in `qr()` and in the internal `design_center()`.
 - `xtx.fold` (default `TRUE`): `FALSE` stops `within()` (the internal `design_replace()`) from folding the variables given one value for every row into the coefficients.
+- `xtx.graph_tiles` defaults to `TRUE`. Set it to `FALSE` to benchmark local `design_fuse()` blocks without tiling row expressions and weighted products together.
 - `xtx.remote_assemble_cap` (unset): the cap on the dense table of a pair of cells in the assembly of remote products (`c/src/assemble.c`); `1` forces the cell-by-cell addition.
 - `xtx.remote_debug` (default `FALSE`): `TRUE` prints, as a message, each SQL statement that the package sends.
 - `xtx.sql_log` (unset): an environment (each SQL statement is appended to its `sql`) or a file name (one statement per line); the remote golden corpus is recorded with it.

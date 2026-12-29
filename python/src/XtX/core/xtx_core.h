@@ -442,29 +442,15 @@ void xtx_tiles_workspace(xtx_tiles *, xtx_tile_buffer, void *);
 double xtx_tiles_run(const xtx_tiles *tiles, const double *beta, const double *offset,
                      int threads, xtx_tile_callback fn, const void *context,
                      double *eta, double *gradient, double *info);
-/* A mixed request can use two independent sets of products on the same
-   panel. A NULL output pointer means the corresponding sum is skipped. */
-typedef struct {
-    double *gram, *xy, *yy, *diag;
-} xtx_moments_block;
-typedef struct {
-    const double *y, *w;
-    int k;
-    double *xb;
-    xtx_moments_block plain, weighted;
-} xtx_tile_products;
-
 /* Extra reductions share the packed panel. A NULL beta selects supplied
    columns (n x nrhs) and weights instead of a projection and callback.
-   Groups are one-based. Output buffers are owned by the caller. The
-   derivatives of the loss by row, slope (order 1 or 2) and curvature, are
-   the only extra outputs that keep several threads. */
+   Groups are one-based. Output buffers are owned by the caller.
+   Only row curvatures can be collected on multiple threads. */
 typedef struct {
     const double *rhs, *weights;
     const int *by;
     int nrhs, groups;
-    double *transpose, *scores, *diagonal, *slope, *curvature, *cross;
-    const xtx_tile_products *products;
+    double *transpose, *scores, *diagonal, *curvature, *cross;
 } xtx_reductions;
 /* A factor block with an optional matching slope. */
 int xtx_tiles_grouped(const xtx_tiles *);
@@ -472,19 +458,41 @@ double xtx_tiles_collect(const xtx_tiles *, const double *, const double *,
                          int, xtx_tile_callback, const void *, double *, double *,
                          double *, const xtx_reductions *);
 double xtx_tile_weighted(const void *, xtx_len, int, const double *, const double *, double *, double *);
-/* The losses of rows first .. first + n - 1, summed, with their first and
-   second derivatives in g and h (n each, or NULL). w may be NULL (ones);
-   a row of zero weight is skipped before its loss is evaluated. */
-enum { XTX_GAUSSIAN = 1, XTX_LOGIT, XTX_POISSON, XTX_HUBER };
+/* Row expressions. Each instruction is a triple (opcode, a, b). INPUT
+   uses a zero-based index into values; all other operands are zero-based
+   indices of earlier instructions. Unused operands are -1. The g, h and
+   sum roots name instructions, or -1 for zero. The resulting program
+   borrows only the data vectors, each of length n or one. */
+#define XTX_EXPR_MAX 128
+enum {
+    XTX_EXPR_ETA = 1, XTX_EXPR_INPUT, XTX_EXPR_ADD, XTX_EXPR_SUB,
+    XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_POW, XTX_EXPR_NEG, XTX_EXPR_EXP,
+    XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
+    XTX_EXPR_ABS, XTX_EXPR_PLOGIS, XTX_EXPR_SIGN, XTX_EXPR_LT
+};
 typedef struct {
-    const double *y, *w;
+    int op, a, b, check;
+    const double *input;
+    const int *integer;
+} xtx_expr_step;
+typedef struct {
     xtx_len n;
-    int kind;
-    double delta; /* the cutoff of XTX_HUBER */
-} xtx_loss;
-double xtx_rows_loss(const xtx_loss *, xtx_len first, xtx_len n, const double *eta, double *g, double *h);
-/* The same as a tile callback on an xtx_loss: NaN when a predictor is not finite. */
-double xtx_tile_loss(const void *, xtx_len, int, const double *, const double *, double *, double *);
+    int nodes, uses_eta, g, h, sum;
+    xtx_expr_step steps[XTX_EXPR_MAX];
+} xtx_expr_program;
+/* One on success, zero for malformed instructions or invalid dimensions.
+   The callback returns NaN on a domain error, a nonfinite value, or a
+   multiplier outside the core product bounds. Recompute on the host. */
+int xtx_expr_init(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
+                  int inputs, const double *const *values, const xtx_len *lengths,
+                  int g, int h, int sum);
+/* Pass parallel arrays with one non-NULL pointer per input. Integer
+   inputs convert in the worker's tile. INT_MIN denotes missing data. */
+int xtx_expr_init_mixed(xtx_expr_program *p, xtx_len n, int nodes, const int *ops,
+                        int inputs, const double *const *values, const int *const *integers,
+                        const xtx_len *lengths, int g, int h, int sum);
+double xtx_tile_expr(const void *, xtx_len, int, const double *, const double *, double *, double *);
+
 /* Numeric panels only. Return zero when sparse row expansion is needed. */
 int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
                    const double *, int, double *);

@@ -11,7 +11,7 @@ exactly, up to rounding.  The statements (the scan with its trial, the estimate)
 
 The mode is the option ``remote_compress`` of :func:`XtX.options` (R's ``xtx.remote_compress``), read when an
 operation runs, unless the design has its own: ``compress`` in the ``materializer_params``, kept as
-the attribute ``D.compress`` (None: the option).  ``"auto"`` (the default) compresses by the rule of the
+the attribute ``D.compress`` (None: the option).  ``False`` is the default. Explicit ``"auto"`` compresses by the rule of the
 operation (see :func:`cap`) and gives up when the scan has more than ``min(n / 2, remote_compress_max)`` cells;
 ``True`` or ``"always"`` always compresses (unless every row is distinct); ``False`` or ``"never"`` never does.
 A scan that gives up returns no cell: the cells are counted in the database (the core's trial), and the

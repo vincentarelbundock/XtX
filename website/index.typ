@@ -64,9 +64,8 @@ X <- model.matrix(y ~ x * f1 + f2, d)         # the dense matrix, for comparison
 
 XtX <- crossprod(D)                           # X'X
 QR <- qr(D)                                   # least squares QR
-pred <- design_products(D, beta, V = V, outputs = c("xb", "diag_xvxt"))
-yhat <- pred$xb                               # predictions
-se <- sqrt(pred$diag_xvxt)                    # standard errors of the fitted means
+yhat <- drop(D %*% beta)
+se <- sqrt(quadratic_diagonal(D, V))
 S <- design_statistic(e * D, "sum", by = cl)  # cluster sums for robust variances
 D_new <- design_matrix(fit, newdata = newdata) # a fitted model's columns on new data
 
@@ -87,9 +86,8 @@ X = model_matrix(fo, d).rhs                   # the dense matrix, for comparison
 XX = D.crossprod()                            # X'X
 beta = np.linalg.solve(XX, D.T @ d.y)         # least squares
 V = np.linalg.inv(XX)
-pred = XtX.design_products(D, beta, V=V, outputs=["xb", "diag_xvxt"])
-yhat = pred["xb"]                             # predictions
-se = np.sqrt(pred["diag_xvxt"])               # diag(X V X'): standard errors
+yhat = D @ beta
+se = np.sqrt(XtX.quadratic_diagonal(D, V))
 e = d.y.to_numpy() - yhat
 S = XtX.design_statistic(D, "sum", by=cl, weights=e)  # cluster sums for robust variances
 D_new = D.model_spec.get_model_matrix(d[:5])  # the same columns on new data

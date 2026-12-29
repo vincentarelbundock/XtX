@@ -522,7 +522,7 @@ class DesignCombination(_Algebra):
     or one value per row), typically ``D1 = D.model_spec.get_model_matrix(nd1)`` and
     ``D0 = D.model_spec.get_model_matrix(nd0)``, the designs of two counterfactual data sets:
     ``J @ beta`` is then the comparison and the square root of the output
-    ``diag_xvxt`` of :func:`design_products` its standard error, without
+    ``XtX.quadratic_diagonal(J, V)`` its standard error, without
     forming either matrix (R: ``D1 - D0``, ``s1 * D1 - s0 * D0``).
 
     The products are those of the dense matrix
@@ -556,7 +556,7 @@ class DesignCombination(_Algebra):
     Supported: ``J @ B``, ``A @ J``, ``J.T @ Y``, ``J.crossprod(weights=)``,
     ``J.sum()``, ``J.mean()``, ``np.asarray(J)``, rows ``J[i]``, columns
     ``J[:, j]`` (a :class:`DesignColumns`), ``s * J``, ``-J``,
-    :func:`design_products`, :func:`design_statistic` and
+    :func:`quadratic_diagonal`, :func:`design_statistic` and
     :func:`design_finite`. Remote designs cannot be combined.
 
     Attributes
@@ -584,7 +584,7 @@ class DesignCombination(_Algebra):
            [0., 1., 0., 1.]])
     >>> J @ np.array([1.0, 2.0, 3.0, 4.0])
     array([2., 6., 2., 6.])
-    >>> XtX.design_products(J, V=np.eye(4), outputs="diag_xvxt")["diag_xvxt"]
+    >>> XtX.quadratic_diagonal(J, np.eye(4))
     array([1., 2., 1., 2.])
     """
 

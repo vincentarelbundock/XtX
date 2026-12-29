@@ -6,7 +6,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX._design import quadratic_diagonal
+from XtX import quadratic_diagonal
 from test_remote import FORMULAS, _frame, _load, _same
 
 duckdb = pytest.importorskip("duckdb")

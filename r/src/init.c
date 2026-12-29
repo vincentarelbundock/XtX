@@ -11,15 +11,15 @@
 #include "xtx.h"
 #include "../inst/include/xtx_tiles.h"
 SEXP xtx_eval_v4(SEXP, SEXP, SEXP, int, int, int, xtx_tile_fn, const void *, int, int, SEXP, int, SEXP, int);
-SEXP xtx_eval_r(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_dense_predict(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_cell_transform(SEXP, SEXP, SEXP);
 SEXP xtx_cell_solve(SEXP, SEXP);
 SEXP xtx_cell_map(SEXP, SEXP);
 SEXP xtx_cell_moments(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_cell_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_row_eval(SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP);
 
 /* The process that loaded the package (0 when it was itself forked, see
@@ -67,15 +67,15 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 
 static const R_CallMethodDef CallEntries[] = {
     {"xtx_group_stat", (DL_FUNC) &xtx_group_stat, 5},
-    {"xtx_eval_r", (DL_FUNC) &xtx_eval_r, 15},
+    {"xtx_dense_predict", (DL_FUNC) &xtx_dense_predict, 4},
     {"xtx_cell_transform", (DL_FUNC) &xtx_cell_transform, 3},
     {"xtx_cell_solve", (DL_FUNC) &xtx_cell_solve, 2},
     {"xtx_cell_map", (DL_FUNC) &xtx_cell_map, 2},
     {"xtx_cell_moments", (DL_FUNC) &xtx_cell_moments, 6},
     {"xtx_cell_mult", (DL_FUNC) &xtx_cell_mult, 4},
     {"xtx_products", (DL_FUNC) &xtx_products, 7},
-    {"xtx_row_eval", (DL_FUNC) &xtx_row_eval, 2},
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
+    {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 7},
     {"xtx_setup", (DL_FUNC) &xtx_setup, 3},
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
     {"xtx_fill_columns", (DL_FUNC) &xtx_fill_columns, 3},
@@ -114,14 +114,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_chol_pivot", (DL_FUNC) &xtx_chol_pivot, 8},
     /* xrtg */
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 4},
-    {"xtx_selection_mode", (DL_FUNC) &xtx_selection_mode, 3},
-    {"xtx_contrast_selection", (DL_FUNC) &xtx_contrast_selection, 1},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 2},
     {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 5},
     {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 4},
-    {"xtx_struct_xty", (DL_FUNC) &xtx_struct_xty, 4},
-    {"xtx_struct_mult", (DL_FUNC) &xtx_struct_mult, 5},
-    {"xtx_struct_quad", (DL_FUNC) &xtx_struct_quad, 8},
     /* 3fya */
     {"xtx_contract_xty", (DL_FUNC) &xtx_contract_xty, 4},
     {"xtx_contract_mult", (DL_FUNC) &xtx_contract_mult, 4},
@@ -130,7 +125,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_contract_quad_sparse", (DL_FUNC) &xtx_contract_quad_sparse, 2},
     {"xtx_contract_gsum", (DL_FUNC) &xtx_contract_gsum, 4},
     {"xtx_contract_gsum_plan", (DL_FUNC) &xtx_contract_gsum_plan, 2},
-    {"xtx_kron_mode", (DL_FUNC) &xtx_kron_mode, 3},
     {"xtx_min_nonzero", (DL_FUNC) &xtx_min_nonzero, 2},
     {"xtx_all_finite", (DL_FUNC) &xtx_all_finite, 1},
     {"xtx_col_norms", (DL_FUNC) &xtx_col_norms, 1},

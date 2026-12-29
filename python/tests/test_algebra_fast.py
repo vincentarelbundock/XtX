@@ -9,7 +9,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX._design import quadratic_diagonal
+from XtX import quadratic_diagonal
 from XtX import _algebra, _core
 from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _RESPONSE, _terms
 

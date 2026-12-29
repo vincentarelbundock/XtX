@@ -340,8 +340,7 @@ only for a combination of two designs, \code{J <- D1 - D0}, does
 rounding). \code{weights} is given by name (\code{crossprod(x, w)} is
 \code{t(X) \%*\% w}), with a design as \code{x} and a design or \code{NULL} as \code{y}: the
 other products scale an operand instead, \code{crossprod(w * x, y)} for a
-numeric \code{y}. \code{\link[=design_products]{design_products()}} can compute \verb{X'WX}, \verb{X'Wz} and \verb{z'Wz}
-together with \code{outputs = c("xtwx", "xtwy", "ytwy")}.
+numeric \code{y}. Use \code{\link[=design_fuse]{design_fuse()}} to compute several products together.
 \item \code{crossprod(x[, i], x[, j], weights = w)}: a block of \verb{X'WX}, in the
 order of \code{i} and \code{j} (repeats kept). On a wide design (the block at most a
 sixteenth of \verb{X'X}, and \verb{X'X} with more entries than \verb{4 n a}, \code{a} the
@@ -373,8 +372,8 @@ the call). \code{by} is not for remote designs.
 \item \code{colSums(x)}, \code{colMeans(x)}, \code{rowSums(x)} and \code{rowMeans(x)}: as for
 the dense matrix, without \code{na.rm} or \code{dims}. Sums and means within
 groups of rows, or weighted, are \code{\link[=design_statistic]{design_statistic()}}. The diagonals of
-\verb{X V X'} and of \code{crossprod(x, weights = w)} are the outputs \code{diag_xvxt}
-and \code{diag_xtwx} of \code{\link[=design_products]{design_products()}}.
+\verb{X V X'} and of \code{crossprod(x, weights = w)} are \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}
+and \code{\link[=gram_diagonal]{gram_diagonal()}}.
 \item \code{rowsum(x, group)}: the column sums within groups, as \code{\link[base:rowsum]{base::rowsum()}}
 on the dense matrix: \code{design_statistic(x, "sum", by = group)}, so
 \code{group} can also be a grouping made by \code{\link[=design_groups]{design_groups()}} or, remotely,
@@ -448,7 +447,7 @@ one column. The other operations compute with \code{x}: results column by
 column (\code{crossprod()}, \code{colSums()}, \code{\link[=design_statistic]{design_statistic()}}) are those of \code{x} at the columns \code{j}, and cost what
 they cost on \code{x} (except blocks of \code{crossprod()} of a wide design,
 computed from the columns \code{j}: see \emph{Products and sums}); products that mix columns (\code{\%*\%}, \code{rowSums()},
-\code{diag_xvxt} in \code{\link[=design_products]{design_products()}}) take zeros for the other columns, and in memory a
+\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) take zeros for the other columns, and in memory a
 row where another column is not finite comes from its dense row, so
 that \code{NA}, \code{NaN} and \code{Inf} are where \code{as.matrix(x)[, j]} puts them. So
 the columns of a fit that are not aliased, \code{D[, !is.na(coef(fit))]}, stay
@@ -616,10 +615,8 @@ order.
 \item \code{colSums(D)} and \code{colMeans(D)}; within groups, or weighted,
 \code{\link[=design_statistic]{design_statistic()}} with \code{by} a grouping or \code{"g"} (a column, or a
 \code{DBI::SQL()} expression: the groups sorted as \code{\link[base:rowsum]{base::rowsum()}} sorts
-them); the weighted sums of squares of the columns, \code{diag_xtwx} in
-\code{\link[=design_products]{design_products()}}.
-\item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and the outputs \code{xb}, \code{eta}
-and \code{diag_xvxt} of \code{\link[=design_products]{design_products()}}: a remote column (see \link{design_methods}),
+them); the weighted sums of squares of the columns, \code{\link[=gram_diagonal]{gram_diagonal()}}.
+\item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}: a remote column (see \link{design_methods}),
 a lazy SQL expression over the rows of the design, where a design in
 memory returns a vector. Arithmetic on it builds another column;
 \code{as.vector(p)} reads its values into R, \code{as.data.frame(p, keep = "id")}

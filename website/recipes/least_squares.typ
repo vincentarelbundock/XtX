@@ -133,14 +133,14 @@ fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 
 = Coefficients
 
-In R, `qr()` on a design is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns, and `qr.coef()` solves for the coefficients. The normal equations use `design_products()` to request both crossproducts together. In Python, `D.crossprod()` and `D.T @ y` give the two products.
+In R, `qr()` on a design is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns, and `qr.coef()` solves for the coefficients. The normal equations use `design_fuse()` to request both crossproducts together. In Python, `D.crossprod()` and `D.T @ y` give the two products.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 D <- design_matrix(fo, d)
 b_qr <- qr.coef(qr(D), d$y)
-z <- design_products(D, y = d$y, outputs = c("xtx", "xty"))
+z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, d$y)) })
 b_ne <- drop(solve(z$xtx, z$xty))
 fit <- lm(fo, d)
 c(qr = all.equal(b_qr, coef(fit)),
@@ -192,14 +192,14 @@ Without missing values, `design_matrix()` builds the model frame without the cop
 
 = Weights
 
-The weighted equations require $X^top W X$ and $X^top W y$. #link("../fused-operations.html")[`design_products()`] computes the requested products together.
+The weighted equations require $X^top W X$ and $X^top W y$. #link("../fused-operations.html")[`design_fuse()`] computes the requested products together.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 w <- runif(n, 0.5, 2)
 D <- design_matrix(fo, d)
-m <- design_products(D, y = d$y, w = w, outputs = c("xtwx", "xtwy"))
+m <- design_fuse({ list(xtwx = crossprod(D, w * D), xtwy = crossprod(w * D, d$y)) })
 b <- drop(solve(m$xtwx, m$xtwy))
 all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 ```
@@ -210,7 +210,8 @@ all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
 w = rng.uniform(0.5, 2, n)
 D = model_matrix(fo, d, materializer=XtX.FormulaicMaterializer).rhs
 y = d["y"].to_numpy()
-m = XtX.design_products(D, y=y, w=w, outputs=["xtwx", "xtwy"])
+with XtX.design_fuse() as m:
+    m.output(xtwx=D.crossprod(weights=w), xtwy=D.T @ (w * y))
 b = np.linalg.solve(m["xtwx"], m["xtwy"]).ravel()
 X = np.asarray(D)
 np.allclose(b, np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)[0])
@@ -287,7 +288,7 @@ db$y <- db$x + (db$f == "b") + rnorm(m)
 DBI::dbWriteTable(con, "d", db)
 
 D <- design_matrix(y ~ x + f, con, table = "d")
-z <- design_products(D, y = "y", outputs = c("xtx", "xty"))
+z <- design_fuse({ list(xtx = crossprod(D), xty = crossprod(D, with(D, y))) })
 b <- drop(solve(z$xtx, z$xty))
 all.equal(b, coef(lm(y ~ x + f, db)), check.attributes = FALSE)
 ```

@@ -12,10 +12,10 @@ without forming the dense matrix.
 }
 \details{
 \code{\link[=design_matrix]{design_matrix()}} builds the design. \code{\link[=design_matrices]{design_matrices()}} aligns it
-with the response, weights and offset. \code{\link[=design_products]{design_products()}} requests
-several products together, including predictions and their variances,
-or a loss and its derivatives. For repeated calls on the same rows
-see \code{\link[=design_prepare]{design_prepare()}}. For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
+with the response, weights and offset. \code{\link[=design_fuse]{design_fuse()}} shares work
+across products, predictions and reductions. Reusing a design with
+\code{\link[=gram_operator]{gram_operator()}} reuses its layout when weights change.
+For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
 }
 \section{Options}{
 
@@ -36,7 +36,7 @@ Accelerate (since macOS 15) are kept to one thread, then given back
 their threads. With one thread of XtX, they still use their own
 threads for the numeric columns in products such as \code{crossprod()} and
 in \code{qr()}, which helps wide designs, but not in the variances of
-predictions (\code{diag_xvxt} in \code{\link[=design_products]{design_products()}}). To run everything on one thread, also set the
+predictions (\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}). To run everything on one thread, also set the
 environment variable \code{OMP_NUM_THREADS=1} or \code{OPENBLAS_NUM_THREADS=1}.
 \item \code{xtx.dedup} (default \code{"auto"}): whether the kernels compute once per
 group of rows whose inputs are identical: \code{"auto"} when the work saved
@@ -51,7 +51,7 @@ of a remote design are evaluated in R; the default of the argument
 \item \code{xtx.remote_max_rows} (default \code{1e5}): the most rows of a remote design
 that \code{as.matrix()} and the conversion to a sparse matrix collect in
 memory without \code{force = TRUE}.
-\item \code{xtx.remote_compress} (default \code{"auto"}): whether the products of a
+\item \code{xtx.remote_compress} (default \code{FALSE}): whether the products of a
 remote design are computed from its distinct rows: \code{"auto"} (by the
 rule of each operation), \code{TRUE} (always) or \code{FALSE} (never); another
 value is an error. See the section Compression of remote designs of
@@ -63,10 +63,9 @@ of the rows.
 a compressed product may have.
 }
 
-The dense fill and the row-wise kernels (\code{\%*\%}, \code{diag_xvxt} in
-\code{\link[=design_products]{design_products()}}) compute each row independently, so their results do
+The dense fill and the row-wise kernels (\code{\%*\%}, \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) compute each row independently, so their results do
 not depend on the number of threads. One exception: the dense columns of
-\code{diag_xvxt} go through the BLAS, and a BLAS that runs on
+\code{\link[=quadratic_diagonal]{quadratic_diagonal()}} go through the BLAS, and a BLAS that runs on
 several threads of its own (OpenBLAS built with OpenMP, for example) can
 change the last digits between one thread and several. Sums over rows
 (\code{crossprod()}, \code{colSums()} and \code{colMeans()}, with or without groups)

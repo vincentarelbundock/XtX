@@ -10,10 +10,9 @@ D <- design_matrix(~ g*h*x + z, d)
 inputs <- list(D, design_matrix(~ x + z, d), design_matrix(~ x*(g+h), d),
                design_matrix(~ x*g, d), design_matrix(~ 1, d), as.matrix(D),
                design_matrix(~ x*g, d, contrasts.arg = list(g = "contr.sum")),
-               w * D, D[, c(1, 2, 7)], design_prepare(D, cells = FALSE))
+               w * D, D[, c(1, 2, 7)])
 for (X in inputs) {
-    plan <- design_prepare(X)
-    M <- as.matrix(plan$x)
+    M <- as.matrix(X)
     p <- ncol(M)
     V <- matrix(rnorm(p*3), p, dimnames = list(NULL, colnames(Y)))
     ridge <- runif(p)
@@ -21,17 +20,17 @@ for (X in inputs) {
     for (j in list(1L, 1:3)) {
         v <- V[, j, drop = FALSE]
         y <- Y[, j, drop = FALSE]
-        A <- gram_operator(plan, w, ridge, rhs = y)
+        A <- gram_operator(X, w, ridge, rhs = y)
         expect_equal(A$transpose, crossprod(M, y))
         expect_equal(A$mult(v), G %*% v + ridge*v)
         expect_equal(A$precondition(v), do.call(cbind, lapply(as.data.frame(v), A$precondition)))
-        expect_equal(gram_operator(plan$x, w)$mult(v), G %*% v)
-        expect_equal(gram_operator(plan, w, ridge, blocks = FALSE)$precondition(v),
+        expect_equal(gram_operator(X, w, cells = FALSE)$mult(v), G %*% v)
+        expect_equal(gram_operator(X, w, ridge, blocks = FALSE)$precondition(v),
                      structure(v/(diag(G)+ridge), dimnames = list(colnames(M), colnames(v))))
         expect_identical(dimnames(A$mult(v)), list(colnames(M), colnames(v)))
     }
-    expect_equal(gram_operator(plan$x)$mult(V), crossprod(M, M %*% V))
-    expect_equal(gram_operator(plan, rhs = Y)$transpose, crossprod(M, Y))
+    expect_equal(gram_operator(X)$mult(V), crossprod(M, M %*% V))
+    expect_equal(gram_operator(X, rhs = Y)$transpose, crossprod(M, Y))
 }
 # Solve several weighted regressions using just the public operator.
 X <- as.matrix(D)

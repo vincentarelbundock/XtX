@@ -107,10 +107,17 @@ def test_rows_of_batches(source, data):
 def test_loss_over_batches(source, data):
     D, b = design_matrix(FORMULA, data), np.linspace(-0.1, 0.1, 6)
     y, w = _inputs(source, data, ["y", "w"])
-    names = ["value", "gradient", "hessian"]
-
     def step(X, y, w):
-        return XtX.design_products(X, b, XtX.row_kernel("logit", y, weights=w), outputs=names)
+        from scipy.special import expit
+
+        y, w = np.asarray(y), np.asarray(w)
+        with XtX.design_fuse() as out:
+            eta = X @ b
+            mu = expit(eta)
+            out.output(value=(w * (np.log1p(np.exp(eta)) - y * eta)).sum(),
+                       gradient=X.T @ (w * (mu - y)),
+                       hessian=X.crossprod(weights=w * mu * (1 - mu)))
+        return dict(out)
 
     same(XtX.design_reduce(source, step, y, w), step(D, data["y"], data["w"]))
 

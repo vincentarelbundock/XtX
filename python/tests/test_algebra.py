@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 import XtX
-from XtX._design import quadratic_diagonal
+from XtX import quadratic_diagonal
 from _frames import design_matrix, to_polars
 
 

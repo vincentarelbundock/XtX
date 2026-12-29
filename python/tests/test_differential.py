@@ -26,8 +26,8 @@ from formulaic import model_matrix
 
 import XtX
 from _frames import design_matrix, moments
-from XtX._design import quadratic_diagonal
-from XtX._diagonals import gram_diagonal
+from XtX import quadratic_diagonal
+from XtX import gram_diagonal
 
 FULL = os.environ.get("XTX_TESTS", "") == "full"
 FAST_SEEDS = list(range(25))

@@ -542,14 +542,25 @@ setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_row_sums(x) / ncol(x)
 })
 
-## rowSums((X %*% V) * X), the diagonal of X V X', without forming X, for
-## design_products(). V is finite, and not assumed symmetric. The dense
+## V is finite and need not be symmetric. The dense
 ## columns go through a triangular matrix product by blocks of rows, and the
 ## factors through tables of their levels: the dense computation up to
 ## rounding, with NA and NaN in the same places. A row's last bits can
 ## depend on its place in a block, and on the threads of the BLAS. For a
 ## remote design, a lazy column.
+#' Diagonal of a row-wise quadratic form
+#'
+#' Compute the diagonal of X V X' without constructing the square result.
+#' Use this with `x %*% b` inside [design_fuse()] to share prediction work.
+#' @param x A design or numeric matrix.
+#' @param V A finite square numeric matrix with one row per column of `x`.
+#' @return A numeric vector, or a lazy column for a remote design.
+#' @examples
+#' X <- design_matrix(~ wt, mtcars)
+#' quadratic_diagonal(X, diag(2))
+#' @export
 quadratic_diagonal <- function(x, V) {
+    if (!is.null(xtx_graph_context$current)) return(xtx_defer("quadratic_diagonal", list(x, V)))
     if (xtx_is_sub(x)) {
         checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)
         checkmate::assert_true(all(is.finite(V)))
@@ -1396,7 +1407,7 @@ xtx_crossprod_sparse <- function(W, X) {
         per_row <- sum(vapply(
             tx,
             function(t) {
-                if (xtx_struct_ok(t$design)) 1 + sum(vapply(xtx_struct_info(t$design), function(u) u$ns, 1)) else p
+                if (xtx_struct_ok(t$design)) 1 + xtx_struct_info(t$design)$width else p
             },
             1
         ))
@@ -1732,7 +1743,7 @@ xtx_response_gram <- function(x, z, w = NULL) {
 }
 
 ## Extract requested blocks of the symmetric product of [X Y].
-xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE, require_finite = FALSE) {
+xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE, decline = FALSE) {
     G <- xtx_response_gram(x, z, w)
     if (!is.null(G)) {
         ix <- seq_len(ncol(x))
@@ -1745,10 +1756,9 @@ xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE, require_finite =
         if (response_gram) out$yty <- G[iy, iy, drop = FALSE]
         return(out)
     }
-    # The structured range check also certifies finiteness. Check it
-    # explicitly only when that kernel declined the inputs.
-    if (require_finite && (!all(is.finite(z)) || !all(is.finite(w))))
-        stop("Supply finite y and w.")
+    # A graph can fall back to the original expressions in their original
+    # order. (w * X)'Y and X'(w * Y) can overflow differently.
+    if (decline) return(NULL)
     wz <- if (is.null(w)) z else w * z
     out <- list(
         xtx = if (is.null(w)) xtx_p_crossprod(x) else xtx_p_crossprod(x, xtx_p_scale(x, w)),

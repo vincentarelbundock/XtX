@@ -44,7 +44,7 @@ for (A in list(D, as.matrix(D), design_matrix(~ x, d), D[, c(1, 3, 4)])) {
     expect_equal(before$mult(B), H %*% B)
     expect_equal(before$diagonal, diag(H))
     expect_error(op$precondition(B))
-    prepared <- gram_operator(design_prepare(A), s, pen, rhs = w)
+    prepared <- gram_operator(A, s, pen, rhs = w)
     expect_equal(prepared$mult(B), H %*% B)
     expect_equal(prepared$transpose, drop(crossprod(M, w)))
     expect_equal(prepared$diagonal, diag(H))

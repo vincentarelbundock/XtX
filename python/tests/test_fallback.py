@@ -10,7 +10,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix, moments
-from XtX._design import quadratic_diagonal
+from XtX import quadratic_diagonal
 
 
 def make(n=400, seed=3):
@@ -110,12 +110,7 @@ def test_moments_and_statistics(design):
     z = rng.normal(size=D.n)
     w = rng.uniform(0.5, 2, D.n)
     with np.errstate(all="ignore"):
-        if np.all(np.isfinite(X)):
-            m = moments(D, z, weights=w)
-        else:
-            with pytest.raises(ValueError, match="finite design"):
-                moments(D, z, weights=w)
-            m = {"xtx": D.crossprod(weights=w), "xty": D.T @ (w * z), "yty": np.sum(w * z * z)}
+        m = moments(D, z, weights=w)
         same(m["xtx"], X.T @ (X * w[:, None]))
         same(m["xty"], X.T @ (w * z))
         assert np.isclose(m["yty"], np.sum(w * z * z))
@@ -198,5 +193,8 @@ def test_weighted_exponent_range(dense):
     np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
     data = pd.DataFrame({"x": [1e40]})
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x", data)
-    mo = moments(D * 1e100, [1e-180], weights=[1e-180])
-    np.testing.assert_allclose(mo["xty"], [1e-220], atol=0)
+    w = y = np.array([1e-180])
+    with XtX.design_fuse() as out:
+        # Apply the weights to the design first to avoid underflow in w * y.
+        out.output(xty=((D * 1e100) * w).T @ y)
+    np.testing.assert_allclose(out["xty"], [1e-220], atol=0)

@@ -12,7 +12,7 @@
 #' which each sum appears once. The results are those of the operations
 #' called one by one.
 #'
-#' `design_fuse()` generalizes [design_products()]: the operations are
+#' Operations inside `design_fuse()` are
 #' written as they would be alone, and may use several designs, columns and
 #' groupings of the same data.
 #'
@@ -63,6 +63,65 @@
 #' When both grouped scores and their cross-product are outputs, the block
 #' can compute the cross-product from the scores already returned to R.
 #'
+#' @section In-memory weighted products:
+#' A block can evaluate a linear prediction, row arithmetic, a weighted
+#' Gram matrix and a one-column response product in small batches. A sum
+#' that shares the row arithmetic can run in the same pass. A sum and
+#' response product alone can also share a pass. This lets a first-order
+#' optimizer compute its loss and gradient without forming a Gram. Return only
+#' the reductions to avoid allocating full-length intermediate vectors.
+#' Returning a shared prediction or using unsupported operations keeps
+#' ordinary evaluation. Use `design_explain(result, analyze = TRUE)` inside
+#' the block to check for `tiled row expressions`.
+#'
+#' Supported expressions include arithmetic, `exp()`, `log()`, `expm1()`,
+#' `log1p()`, `sqrt()`, `abs()`, `sign()`, `<` and the default inverse logit.
+#' Since
+#' `stats::plogis()` does not dispatch on its input, use `plogis(eta)`
+#' directly in the block. For a helper defined outside the block, pass
+#' `plogis` as a function argument or use `stats::plogis(design_compute(eta))`
+#' to evaluate the prediction first.
+#'
+#' @param compress Use one grouped scan for polynomial reductions over a
+#'   single DuckDB design in a braced block. Defaults to `FALSE`.
+#' @section Explicit compression:
+#' With `compress = TRUE`, XtX groups by predictor values and any requested
+#' cluster keys. It deduplicates sums of products of row operands across
+#' the block, then evaluates predictions and dependent reductions locally.
+#' For example, `sum((y - D %*% b)^2)` needs counts and the sums of `y` and
+#' `y^2` in each cell. The compressed design must fit in memory and the
+#' number of cells cannot exceed `xtx.remote_compress_max`. When a new DuckDB
+#' design uses SQL predictors, the grouped scan can also supply the factor
+#' levels. Requesting column names or width first can trigger separate
+#' level queries. Explicit evaluation starts a new batch.
+#' Unsupported operations, including returning individual residuals, fail.
+#' Raw moments can lose precision for nearly perfect fits or large offsets.
+#' Use the default in those cases.
+#'
+#' Alternatively, specify grouped sums directly.
+#'
+#' When many rows of a design are identical, group by all predictors and
+#' sum the columns in each cell. For a table of cell totals `S`, a block
+#' can compute `crossprod(S[, cols, drop = FALSE] / sqrt(S[, 1]))` and
+#' `sum(S[, j])` in SQL. Use positive integer column positions and put
+#' cell counts in the divisor column. Nonpositive or missing divisors
+#' fall back to ordinary R arithmetic. Compression is always explicit.
+#' Some backends, including SQLite, may first read the distinct group
+#' keys once to validate them.
+#'
+#' For example, with `D` containing an intercept, `x` and `z`, and `y`
+#' a response column on the same rows, compute the augmented Gram matrix
+#' as follows. The last diagonal needs the sum of individual squares
+#' because responses may differ within a cell.
+#' ```r
+#' g <- design_groups(D, c("x", "z"))
+#' fit <- design_fuse({
+#'     S <- crossprod(g, cbind(1, D, y, y * y))
+#'     list(gram = crossprod(S[, 2:5, drop = FALSE] / sqrt(S[, 1])),
+#'          yy = sum(S[, 6]), n = sum(S[, 1]))
+#' })
+#' fit$gram[4, 4] <- fit$yy
+#' ```
 #' @section Named arguments:
 #' With data in memory, named operations run one after the other.
 #' @section Results that use other results:
@@ -88,13 +147,22 @@
 #'   `analyze` it returns a list of operations, database statements, selected
 #'   optimizations and pending operation identifiers. If some named expressions
 #'   fail, the error of the first.
-#' @seealso [design_products()] for products and losses in memory, whose work is shared by blocks of rows.
+#' @seealso [quadratic_diagonal()], [gram_diagonal()], [design_reduce()]
 #' @examples
 #' D <- design_matrix(~ wt + factor(cyl), mtcars)
 #' coefficients <- function(D, y) solve(crossprod(D), crossprod(D, y))
 #' design_fuse({
 #'     b <- coefficients(D, mtcars$mpg)
 #'     list(beta = b, rss = sum((mtcars$mpg - D %*% b)^2))
+#' })
+#' # One logistic update with the weighted response written without division
+#' beta <- rep(0.1, ncol(D))
+#' design_fuse({
+#'     eta <- D %*% beta
+#'     mu <- plogis(eta)
+#'     w <- mu * (1 - mu)
+#'     list(A = crossprod(D, w * D),
+#'          b = crossprod(D, w * eta + (mtcars$am - mu)))
 #' })
 #' z <- design_fuse(
 #'     xtx = crossprod(D),
@@ -121,15 +189,17 @@
 #'     DBI::dbDisconnect(con, shutdown = TRUE)
 #' }
 #' @export
-design_fuse <- function(...) {
+design_fuse <- function(..., compress = FALSE) {
+    checkmate::assert_flag(compress)
     n <- ...length()
     nms <- names(substitute(list(...)))[-1L]
     if (n == 1L && !length(nms)) {
         block <- substitute(list(...))[[2L]]
         if (is.call(block) && identical(block[[1L]], quote(`{`))) {
-            return(xtx_graph_block(block, parent.frame()))
+            return(xtx_graph_block(block, parent.frame(), compress))
         }
     }
+    if (compress) stop("Use a braced block for compressed design_fuse().", call. = FALSE)
     if (length(nms) != n || !all(nzchar(nms))) {
         stop("Name each argument of design_fuse().")
     }

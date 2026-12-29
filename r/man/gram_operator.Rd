@@ -4,10 +4,17 @@
 \alias{gram_operator}
 \title{Multiply a weighted Gram matrix or prepare it for repeated use}
 \usage{
-gram_operator(x, weights = NULL, ridge = 0, blocks = TRUE, rhs = NULL)
+gram_operator(
+  x,
+  weights = NULL,
+  ridge = 0,
+  blocks = TRUE,
+  rhs = NULL,
+  cells = TRUE
+)
 }
 \arguments{
-\item{x}{An in-memory design, numeric matrix or \code{\link[=design_prepare]{design_prepare()}}.}
+\item{x}{An in-memory design or numeric matrix.}
 
 \item{weights}{Optional finite weights, one per row. Signed weights
 are supported for products and diagonals. With negative weights
@@ -23,6 +30,8 @@ use unit scaling for preconditioning only.}
 \item{rhs}{Optional finite vector or matrix with one row per observation.
 Returns \code{transpose}, the unweighted design transpose times \code{rhs}.
 Supply \code{weights * Y} explicitly for weighted response products.}
+
+\item{cells}{Allow caching of cross-factor summaries for repeated products.}
 }
 \value{
 An environment with \code{diagonal}, functions \code{mult(v)} and \code{precondition(v)}
@@ -40,8 +49,8 @@ is constructed. For a single product use \code{gram_operator(X, w)$mult(v)}.
 With a raw design and no \code{rhs}, products use the row kernel directly.
 Requesting the diagonal, preconditioner or layout
 information builds the full state once. Later products reuse that state.
-For repeated products, pass \code{\link[=design_prepare]{design_prepare()}} to build the state
-immediately. Supplying \code{rhs} also builds it immediately.
+Supplying \code{rhs} builds the state immediately. Reusing the design
+across calls reuses its layout, even when weights change.
 }
 \details{
 For treatment-coded factors with an intercept and main
@@ -62,8 +71,7 @@ The planner compares the number of terms touched by rows and
 grouped products. If joint grouping does not save work, additive
 designs can use a sparse triangle of pairwise crossproducts when
 the number of possible pairs is small enough to reduce term visits.
-Otherwise products use the original rows. Set \code{cells = FALSE} in
-\code{\link[=design_prepare]{design_prepare()}} to disable cross-factor summaries.
+Otherwise products use the original rows. Set \code{cells = FALSE} to disable cross-factor summaries.
 
 For a full factorial with the same varying basis for every group,
 local Cholesky solves and a Schur complement for shared coefficients
@@ -77,9 +85,9 @@ always includes all terms and the original diagonal penalty.
 D <- design_matrix(~ wt * factor(cyl), mtcars)
 v <- rep(1, ncol(D))
 gram_operator(D)$mult(cbind(left = v, right = -v))
-A <- gram_operator(design_prepare(D), ridge = 1)
+A <- gram_operator(D, ridge = 1)
 A$mult(rep(1, ncol(D)))
-P <- design_prepare(design_matrix(~ factor(cyl) + factor(gear), mtcars))
+P <- design_matrix(~ factor(cyl) + factor(gear), mtcars)
 B <- gram_operator(P, ridge = 1)
 B$cells
 X <- design_matrix(~ factor(cyl) * (wt + hp) + disp, mtcars)

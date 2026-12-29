@@ -1,7 +1,6 @@
 # XtX 0.0.1.8
 
 * `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once. An expression can use the results of earlier ones by name, such as `b = solve(xtx, xty)`.
-* `design_products()` computes weighted and unweighted products of a remote design in one scan.
 * `design_statistic(x, "mean", by = g)` of remote columns is one query instead of two, 10 to 20% faster on 10 million rows.
 * `design_matrix(formula, con, table = )` accepts DBI connections to
   PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena and
@@ -15,18 +14,18 @@
   a remote result. It used to return a meaningless list for a design in
   memory. `cbind()` of a grouping is now an error.
 * `D - Z` and `D + Z` accept columns, such as `D - g %*% means`.
-* `quadratic_diagonal()`, `gram_diagonal()` and `bilinear_diagonal()` are
-  removed. Use `design_products()` with `outputs = "diag_xvxt"` for the
-  first, and `"diag_xtx"` or `"diag_xtwx"` for the second. For the third,
-  combine the two designs: `diag_xvxt` of `D1 - D0` or
-  `s1 * D1 - s0 * D0` includes the covariance of the two predictions.
-  Predictions and these diagonals accept designs without rows or with
-  entries that are not finite.
-* `design_products()` with a `row_kernel()` is faster for designs with
-  factors, including their interactions and other contrasts: it sums the
-  Hessian by cell of the factor levels, as `crossprod()` does, instead of
-  row by row. Scores, `diag_hessian` and `diag_xvxt` no longer keep the pass
-  over the rows on one thread for these designs.
+* Write related operations inside `design_fuse()`. It shares weighted
+  crossproducts, multiple responses and paired predictions with
+  `quadratic_diagonal()`. Use `gram_diagonal()` for column sums of squares.
+  These operations replace `design_products()`.
+* `gram_operator()` caches the layout of a local design across weight
+  changes. Set `cells = FALSE` on the operator to disable cross-factor
+  summaries. The separate `design_prepare()` step has been removed.
+* Write loss and derivative expressions inside `design_fuse()` for tiled
+  evaluation. For custom batch functions, use `design_reduce()`. The
+  `row_kernel()` and product loss callback interfaces have been removed.
+* For differences of predictions, use `quadratic_diagonal(D1 - D0, V)`
+  in place of `bilinear_diagonal()`.
 
 # XtX 0.0.1.7
 

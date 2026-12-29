@@ -10,8 +10,7 @@
 xtx_plain <- function(x) is.double(x) && is.null(attributes(x))
 
 ## Internal helper for callers that also need a centered total sum of
-## squares. The public design_products() returns the requested uncentered
-## products. Compute the centered sum in a separate pass for accuracy.
+## squares. Compute the centered sum in a separate pass for accuracy.
 xtx_augmented_gram <- function(x, z, weights = NULL, centered = TRUE) {
     if (xtx_is_sub(x)) {
         cols <- xtx_sub_cols(x)

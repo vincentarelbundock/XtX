@@ -260,7 +260,8 @@ xtx_with_remote <- function(x, e, env) {
     used <- intersect(all.vars(e), names(types))
     ## (the variables of a design that drops the rows with missing values
     ## are never NULL: its filter keeps only the rows where they are present)
-    present <- if (identical(D$na, "omit") || identical(D$na, "exclude")) names(D$vars) else character()
+    schema <- xtx_pending_schema(D) %||% D
+    present <- if (identical(D$na, "omit") || identical(D$na, "exclude")) names(schema$vars) else character()
     cols <- lapply(used, function(nm) {
         if (!types[[nm]] %in% c("double", "integer", "logical")) {
             return(xtx_column_label(xtx_c_key(D, nm, NULL), nm))

@@ -33,11 +33,10 @@ J <- within(D1, x <- x + 1) - D1
 XJ <- unname(as.matrix(J))
 
 ## ---------------------------------------------------------------------------
-## design_products(): the variances of a ratio and of a difference of two
+## The variances of a ratio and of a difference of two
 ## predictions, from one combination of the two designs
 ## ---------------------------------------------------------------------------
 
-variance <- function(x, V) design_products(x, V = V, outputs = "diag_xvxt")$diag_xvxt
 X0 <- unname(as.matrix(D0))
 XX <- unname(X1)
 S <- crossprod(matrix(rnorm(ncol(D1)^2), ncol(D1)))
@@ -47,10 +46,10 @@ cv <- rowSums((XX %*% S) * X0)
 b <- rnorm(ncol(D1))
 e1 <- 20 + as.vector(D1 %*% b)
 e0 <- 20 + as.vector(D0 %*% b)
-expect_equal(variance((1 / e0) * D1 - (e1 / e0^2) * D0, S), v1 / e0^2 - 2 * e1 / e0^3 * cv + e1^2 / e0^4 * v0)
-expect_equal(variance(D1 - D0, S), v1 + v0 - 2 * cv)
+expect_equal(quadratic_diagonal((1 / e0) * D1 - (e1 / e0^2) * D0, S), v1 / e0^2 - 2 * e1 / e0^3 * cv + e1^2 / e0^4 * v0)
+expect_equal(quadratic_diagonal(D1 - D0, S), v1 + v0 - 2 * cv)
 ## the covariance itself (V symmetric)
-expect_equal((variance(D1 + D0, S) - variance(D1 - D0, S)) / 4, cv)
+expect_equal((quadratic_diagonal(D1 + D0, S) - quadratic_diagonal(D1 - D0, S)) / 4, cv)
 
 ## ---------------------------------------------------------------------------
 ## gram_diagonal()

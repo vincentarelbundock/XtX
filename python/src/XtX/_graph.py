@@ -34,7 +34,7 @@ def record(fun):
                 and isinstance(args[1], _Node) and args[1].name == "lookup"):
             return graph.divide(*args)
         return graph.add(name, fun, args, kw, scan=name in
-                         ("crossprod", "design_statistic", "design_products", "mean", "sum", "min", "max"))
+                         ("crossprod", "design_statistic", "gram_diagonal", "mean", "sum", "min", "max"))
     return call
 
 
@@ -83,31 +83,6 @@ def _within(x, g, means):
         z[codes == 0] = np.nan
         out += z.T @ z
     return out
-
-
-def _normal_pairs(nodes):
-    """Use the augmented Gram kernel for independent X'X and X'y requests."""
-    from ._design import Design, Transposed
-    from ._numpy import unwrap
-    from ._products import _normal_equations
-
-    grams, responses = {}, {}
-    for node in nodes:
-        if node.kw:
-            continue
-        if node.name == "crossprod" and len(node.args) == 1 and isinstance(node.args[0], Design):
-            grams[id(node.args[0])] = node
-        elif node.name == "matmul" and isinstance(node.args[0], Transposed):
-            d, y = node.args[0].design, unwrap(node.args[1])
-            if y is d:
-                grams[id(d)] = node
-            elif (type(y) is np.ndarray and y.dtype == np.float64 and y.shape == (d.n,)
-                  and d.structured and d._scale is None and d._can_fold_scale(y)):
-                responses[id(d)] = (node, d, y)
-    for key in grams.keys() & responses.keys():
-        rhs, d, y = responses[key]
-        grams[key].value, b = _normal_equations(d, np.asfortranarray(y[:, None]), None)
-        rhs.value = b[:, 0]
 
 
 def _shared_solves(nodes):
@@ -304,7 +279,8 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 class Scope(dict):
     """An empty design_fuse() is also a result dictionary and context manager."""
 
-    def __init__(self):
+    def __init__(self, compress=False):
+        self.compress = compress
         super().__init__()
         self.nodes = []
         self.outputs = {}
@@ -354,6 +330,12 @@ class Scope(dict):
     def add(self, name, fun, args, kw, scan=False):
         if self.closed:
             raise RuntimeError("Use the named outputs of a finished design_fuse() block.")
+        if name == "sum" and not kw and len(args) == 1 and isinstance(args[0], _Node):
+            from ._cell_gram import total
+
+            result = total(self, args[0])
+            if result is not None:
+                return result
         # Repeated pure expressions with node inputs and scalar constants.
         # Do not hash, compare or copy mutable data arrays.
         key = None
@@ -373,6 +355,14 @@ class Scope(dict):
         return node
 
     def divide(self, x, y):
+        if isinstance(x, _Node) and x.fun is operator.matmul and x.args and isinstance(y, _Node) and y.name == "getitem":
+            from ._groups import GroupsT
+            from ._remote_groups import RemoteGroupsT
+
+            if isinstance(x.args[0], (GroupsT, RemoteGroupsT)):
+                from ._sparse import divide
+
+                return self.add("divide", divide, (x, y), {})
         if isinstance(y, _Node) and y.name == "lookup" and y.graph is self and not self.closed:
             from ._group_transform import transform
 
@@ -390,6 +380,14 @@ class Scope(dict):
         from ._remote_groups import RemoteGroups
         from ._remote_scaled import RemoteScaledTransposed
 
+        if (isinstance(a, _Node) and a.name == "transpose" and isinstance(b, _Node)
+                and b.name == "divide" and a.graph is b.graph is self and not self.closed):
+            from ._sparse import product
+            from ._cell_gram import gram
+
+            result = gram(self, b) if a.args[0] is b else product(self, a.args[0], b)
+            if result is not None:
+                return result
         if isinstance(a, _Node) and a.name == "transpose" and a.args[0] is b and b.name == "subtract":
             x, lookup = b.args
             if isinstance(lookup, _Node) and lookup.name == "lookup":
@@ -436,6 +434,26 @@ class Scope(dict):
             raise RuntimeError("Use the named outputs of a finished design_fuse() block.")
         roots = set(self.refs(value))
         stages = self._plan(roots)
+        if self.compress:
+            from ._compressed_graph import compute
+            token = _active.set(None)
+            try:
+                return compute(self, value, stages, roots)
+            finally:
+                _active.reset(token)
+        tiled_products = ()
+        if len(self.nodes) > 1:
+            from ._tile_plan import fuse_tiles
+
+            if fuse_tiles(self.nodes, stages, roots):
+                from ._explain import tiled
+
+                tiled()
+                # Only the reductions just executed are safe to reuse. Earlier
+                # compute() results may have been modified by their caller.
+                tiled_products = tuple(n for n, stage in zip(self.nodes, stages)
+                                       if stage > 0 and stage % 2 and n.value is not _missing)
+                stages = self._plan(roots)
         batches = {}
         uses = [0] * len(self.nodes)
         for n, stage in zip(self.nodes, stages):
@@ -460,7 +478,13 @@ class Scope(dict):
         try:
             for stage, nodes in sorted(batches.items()):
                 if stage % 2:
-                    _normal_pairs(nodes)
+                    from ._paired import finish_grams, normal_pairs
+
+                    copies = normal_pairs(nodes, tiled_products)
+                    if any(n.name == "sparse_product" for n in nodes):
+                        from ._sparse import paired_products
+
+                        paired_products(nodes)
                     if scores:
                         for n in nodes:
                             if n.fun is not operator.matmul:
@@ -471,9 +495,14 @@ class Scope(dict):
                                 s = _result(b.value, scores)
                                 n.value = s.T @ s
                     # Run dependent row counts after their sibling reductions have supplied n.
-                    fuse([n.run for n in nodes if n.value is _missing and n.name != "row_count"])
+                    fuse([n.run for n in nodes
+                          if n.value is _missing and n.name != "row_count" and n.index not in copies])
+                    finish_grams(copies)
                 else:
+                    from ._paired import prediction_pairs
+
                     _shared_solves(nodes)
+                    prediction_pairs(nodes)
                 for n in nodes:
                     if n.value is _missing:
                         n.run()

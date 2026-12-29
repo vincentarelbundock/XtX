@@ -101,7 +101,7 @@ dense matrix is built by \code{\link[=as.matrix]{as.matrix()}}, and algebra such
 }
 \details{
 See \code{\link[=design_matrices]{design_matrices()}} to get the design, response, weights and
-offset on the same rows, and \code{\link[=design_products]{design_products()}} to compute several
+offset on the same rows, and \code{\link[=design_fuse]{design_fuse()}} to compute several
 products of one design together.
 
 For a formula, \code{as.matrix(design_matrix(f, d))} is identical to

@@ -311,8 +311,8 @@ class RemoteDesign(_RemoteRows):
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., weights=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
-    * ``XtX.design_products(D, y=y, w=w, outputs=["xtwx", "xtwy", "ytwy"])``: X'WX, X'Wy and y'Wy in one scan,
-      and the variances of predictions.
+    * :func:`XtX.design_fuse` can combine ``D.crossprod(weights=w)``, ``D.T @ (w * y)`` and
+      ``(w * y * y).sum()`` in one scan when w and y are remote columns.
     * ``XtX.design_reduce(D, FUN, ...)``: a function of the design and columns in memory, a batch of rows at a time.
     * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
       ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y``, ``g @ values`` and ``g1.T @ g2``.

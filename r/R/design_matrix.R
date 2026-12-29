@@ -8,7 +8,7 @@
 #' `design %*% beta` runs directly on the variables.
 #'
 #' See [design_matrices()] to get the design, response, weights and
-#' offset on the same rows, and [design_products()] to compute several
+#' offset on the same rows, and [design_fuse()] to compute several
 #' products of one design together.
 #'
 #' @param object A model formula or `terms` object, a reusable design, or a fitted model.
@@ -707,7 +707,8 @@ as_design <- function(x) {
 }
 
 xtx_dense_design <- function(X) {
-    out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"), n = nrow(X), dense = X, path = "dense")
+    out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"), n = nrow(X), dense = X, path = "dense",
+                cache = new.env(parent = emptyenv()))
     out["dense"] <- list(X) # keep the element even when X is NULL
     class(out) <- "xtx_matrix"
     out

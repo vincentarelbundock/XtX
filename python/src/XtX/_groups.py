@@ -269,6 +269,7 @@ class Groups:
       the rows of ``D`` or ``Y`` within each group, a ``G x k`` array;
     * ``g1.T @ g2``: the number of rows in each pair of groups, a SciPy
       sparse ``G1 x G2`` matrix (CSR);
+    * ``g1.T @ (w * g2)``: the corresponding sparse sums of row weights;
     * ``design_statistic(D, "sum", by=g)``: sums or means (optionally
       weighted) of the columns of a design, as a data frame.
 
@@ -333,6 +334,15 @@ class Groups:
                              "it works with `g @ values` only, not with sums or crosstabs.")
         return self.codes
 
+    def __rmul__(self, weights):
+        """Weight each row of this indicator for a sparse crosstab."""
+        from ._sparse import WeightedGroups
+
+        w = np.asarray(weights, dtype=float)
+        if w.shape not in ((self.n,), (self.n, 1)):
+            raise ValueError("Supply one weight per row of the grouping.")
+        return WeightedGroups(self, np.ascontiguousarray(w.reshape(-1)))
+
     # --- g @ values ---------------------------------------------------
 
     @record
@@ -369,8 +379,12 @@ class GroupsT:
     def __matmul__(self, other: Any) -> Any:
         from ._design import Design, _group_sums
         from ._options import n_threads
+        from ._sparse import WeightedGroups
 
         g, other = self.groups, unwrap(other)
+        weights = None
+        if isinstance(other, WeightedGroups):
+            other, weights = other.group, other.weights
         if isinstance(other, Groups):
             codes, codes2 = g._sum_codes(), other._sum_codes()
             if other.n != g.n:
@@ -378,7 +392,7 @@ class GroupsT:
             import scipy.sparse
 
             (p, j, x), = _core.crosstabs(np.ascontiguousarray(codes), g.G, [np.ascontiguousarray(codes2)],
-                                         [other.G], None, n_threads())
+                                         [other.G], weights, n_threads())
             return scipy.sparse.csr_matrix((x, j, p), shape=(g.G, other.G))
         codes = g._sum_codes()
         if isinstance(other, Design) or hasattr(other, "_group_sums"):
@@ -567,8 +581,7 @@ def _table(levels: dict[str, np.ndarray], G: int, columns: Any = (), values: Any
 
 
 class GroupStatistics:
-    """One row of values per group, from :func:`design_statistic` with ``by=`` and the ``scores`` of
-    :func:`design_products`.
+    """One row of values per group, from :func:`design_statistic` with ``by=``.
 
     ``np.asarray(s)`` is the ``G x p`` matrix of values, and ``s[column]`` one of its columns.
     ``pandas.DataFrame(s.values, columns=s.columns, index=s.index)`` is a labeled table.

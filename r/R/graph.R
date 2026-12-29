@@ -3,10 +3,11 @@
 xtx_graph_context <- new.env(parent = emptyenv())
 xtx_graph_context$current <- NULL
 
-xtx_graph_block <- function(block, parent) {
+xtx_graph_block <- function(block, parent, compress = FALSE) {
     if (!is.null(xtx_graph_context$current)) stop("Cannot nest design_fuse() blocks.", call. = FALSE)
     graph <- new.env(parent = emptyenv())
     graph$nodes <- list()
+    graph$compress <- compress
     xtx_graph_context$current <- graph
     on.exit({
         xtx_graph_context$current <- NULL
@@ -15,8 +16,26 @@ xtx_graph_block <- function(block, parent) {
         }
         graph$nodes <- NULL
     })
-    result <- eval(block, new.env(parent = parent))
+    scope <- new.env(parent = parent)
+    ## stats::plogis is a .Call wrapper with no object dispatch. Only
+    ## intercept a reference to that exact function inside the block.
+    ## Delay lookup to leave unused arguments and user bindings alone.
+    delayedAssign("plogis", {
+        f <- get("plogis", envir = parent, inherits = TRUE)
+        if (identical(f, stats::plogis)) xtx_graph_plogis else f
+    }, assign.env = scope)
+    result <- eval(block, scope)
     xtx_graph_run(graph, result)
+}
+
+xtx_graph_plogis <- function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {
+    args <- list(q, location, scale, lower.tail, log.p)
+    graph <- xtx_graph_context$current
+    if (is.null(graph) || !any(vapply(args, xtx_graph_node, NA))) {
+        return(stats::plogis(q, location, scale, lower.tail, log.p))
+    }
+    if (identical(args[-1L], list(0, 1, TRUE, FALSE))) args <- args[1L]
+    xtx_graph_add(graph, "plogis", stats::plogis, args)
 }
 
 #' @rdname design_fuse
@@ -177,6 +196,22 @@ xtx_graph_value <- function(x) {
 }
 
 xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
+    if (op == "crossprod" && length(args) == 2L) {
+        sparse <- xtx_sparse_args(args[[1L]], args[[2L]])
+        if (!is.null(sparse)) {
+            op <- "sparse_product"
+            fun <- xtx_sparse_product
+            args <- sparse
+        }
+    }
+    if (op %in% c("sum", "crossprod") && length(args) && xtx_graph_node(args[[1L]])) {
+        cell <- xtx_cell_reduction(op, args)
+        if (!is.null(cell)) {
+            op <- if (op == "sum") "cell_sum" else "cell_gram"
+            fun <- xtx_cell_reduce
+            args <- cell
+        }
+    }
     if (op == "/" && length(args) == 2L) {
         pair <- xtx_standardize_args(args[[1L]], args[[2L]])
         if (!is.null(pair)) {
@@ -260,6 +295,12 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
 
 xtx_graph_call <- function(node) {
     args <- xtx_graph_value(node$args)
+    if (node$op == "/" && length(args) == 2L && xtx_graph_node(node$args[[2L]]) &&
+        node$args[[2L]]$op == "crossprod" && inherits(node$args[[2L]]$args[[1L]], "xtx_groups") &&
+        (inherits(args[[1L]], "dgCMatrix") || inherits(args[[1L]], "xtx_group_stat") ||
+         (is.matrix(args[[1L]]) && ncol(args[[1L]]) > 1L))) {
+        return(xtx_sparse_divide(args[[1L]], args[[2L]]))
+    }
     ## Division by a grouped matrix is column-wise. A single column
     ## remains a row scale, preserving the structured design.
     if (node$op == "/" && xtx_is_any_design(args[[1L]]) && xtx_graph_node(node$args[[2L]]) &&
@@ -314,6 +355,11 @@ xtx_graph_call <- function(node) {
     })
 }
 
+xtx_tile_candidates <- function(nodes, stages, roots) {
+    if (!isTRUE(getOption("xtx.graph_tiles", TRUE))) return(list())
+    xtx_graph_tile_plans(nodes, stages, roots)
+}
+
 xtx_graph_run <- function(graph, result, explain = FALSE) {
     previous <- xtx_graph_context$current
     xtx_graph_context$current <- NULL
@@ -332,6 +378,21 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                           stage = stages, output = seq_along(nodes) %in% roots))
     }
     live <- which(stages >= 0L & !vapply(nodes, function(x) x$done, NA))
+    if (isTRUE(graph$compress)) return(xtx_compressed_graph(nodes, live, roots, result))
+    ## A tile plan has no pending external inputs. Run it before its row
+    ## nodes would allocate vectors. Keep the original graph intact for
+    ## later requests, and run it normally if the kernel declines a plan.
+    for (plan in xtx_tile_candidates(nodes, stages, roots)) {
+        ans <- plan$run()
+        if (is.null(ans)) next
+        for (name in names(plan$outputs)) {
+            node <- nodes[[plan$outputs[[name]]]]
+            node$value <- ans[[name]]
+        }
+        live <- setdiff(live, c(plan$internal, plan$outputs))
+        trace <- xtx_graph_context$inspect
+        if (!is.null(trace)) trace$tiled <- TRUE
+    }
     deps <- unlist(lapply(nodes[live], function(x) x$deps))
     uses <- tabulate(c(roots, deps), length(nodes))
     ## A requested group count can travel with a grouped reduction. Resolve
@@ -361,6 +422,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             ## A local Gram and response can use the existing augmented
             ## structured Gram kernel, including its range checks.
             paired <- xtx_graph_pairs(batch)
+            paired <- xtx_sparse_pairs(batch, paired)
             for (i in which(!paired)) {
                 x <- batch[[i]]
                 if (x$op != "crossprod" || !length(x$args)) next
@@ -375,7 +437,8 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             ## A Gram or a column sum in this stage supplies the row count.
             ## Read dimensions afterwards, before any dependent computation.
             dimensions <- vapply(batch, function(x) x$op == "remote_dim", NA)
-            other <- which(!paired & !dimensions)
+            projections <- xtx_graph_projections(batch, paired)
+            other <- which(!paired & !dimensions & !projections)
             values <- xtx_fuse(lapply(batch[other], function(x) {
                 force(x)
                 function() xtx_graph_call(x)
@@ -384,11 +447,17 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                 x <- batch[[other[i]]]
                 x$value <- values[[i]]
             }
+            for (i in which(projections > 0L)) {
+                node <- batch[[i]]
+                G <- batch[[projections[i]]]$value
+                node$value <- if (node$op == "gram_diagonal") diag(G) else G
+            }
             for (x in batch[dimensions]) x$value <- xtx_graph_call(x)
             for (x in batch) release(x)
             values <- NULL
         } else {
             shared <- xtx_graph_solves(batch, stages)
+            shared <- xtx_graph_predictions(batch, shared)
             for (i in seq_along(batch)) {
                 x <- batch[[i]]
                 if (!shared[i]) x$value <- xtx_graph_call(x)
@@ -447,23 +516,120 @@ xtx_graph_solves <- function(batch, stages) {
     shared
 }
 
+## Normalize X'X, X'(w * X) and (w * X)'Y after row scaling has
+## resolved. Keep explicit weights on design Grams only, as required by
+## crossprod(). Do not look through sums of designs or grouped products.
+xtx_graph_moment <- function(node) {
+    if (node$op != "crossprod") return(NULL)
+    args <- node$args
+    if (length(args) > 3L || (!is.null(names(args)) &&
+        !all(names(args) %in% c("x", "y", "weights")))) return(NULL)
+    if (is.null(names(args))) names(args) <- c("x", "y")[seq_along(args)]
+    x <- xtx_graph_value(args$x)
+    if (!inherits(x, "xtx_matrix")) return(NULL)
+    y <- xtx_graph_value(args$y)
+    w <- xtx_graph_value(args$weights)
+    if (inherits(y, "xtx_matrix")) {
+        if (xtx_is_comb(x) && !xtx_is_comb(y)) {
+            tmp <- x
+            x <- y
+            y <- tmp
+        }
+        if (xtx_is_comb(y)) {
+            if (!is.null(w) || !is.null(y$design2)) return(NULL)
+            w <- y$scale
+            y <- y$design
+        }
+        if (!xtx_same_design(x, y)) return(NULL)
+        y <- NULL
+    } else if (!is.null(y)) {
+        if (!is.null(w) || is.object(y) || !is.numeric(y) || NROW(y) != nrow(x) ||
+            (!is.null(dim(y)) && !is.matrix(y)) || !NCOL(y)) return(NULL)
+        if (xtx_is_comb(x)) {
+            if (!is.null(x$design2)) return(NULL)
+            w <- x$scale
+            x <- x$design
+        }
+    }
+    if (xtx_is_comb(x) || !nrow(x) || !ncol(x)) return(NULL)
+    if (!is.null(w)) {
+        if (is.object(w) || !(is.numeric(w) || is.logical(w)) || length(w) != nrow(x) ||
+            NCOL(w) != 1L || length(dim(w)) > 2L) return(NULL)
+        w <- as.double(w)
+    }
+    list(x = x, w = w, y = y)
+}
+
+## A response computed in the graph can also have its own Gram. Plain
+## R vectors and matrices outside the graph dispatch directly to base R.
+xtx_graph_response_gram <- function(node, y, w) {
+    if (node$op != "crossprod" || !is.null(names(node$args)) ||
+        !identical(node$args[[1L]], y)) return(FALSE)
+    if (length(node$args) == 1L) return(is.null(w))
+    z <- node$args[[2L]]
+    if (is.null(w)) return(identical(z, y))
+    if (!xtx_graph_node(z) || z$op != "*" || length(z$args) != 2L) return(FALSE)
+    side <- which(vapply(z$args, identical, NA, y))
+    if (length(side) != 1L) return(FALSE)
+    weight <- xtx_graph_value(z$args[[3L - side]])
+    is.double(weight) && identical(weight, w)
+}
+
 xtx_graph_pairs <- function(batch) {
     paired <- rep(FALSE, length(batch))
-    eligible <- vapply(batch, function(x) x$op == "crossprod" && is.null(names(x$args)) &&
-        length(x$args) %in% 1:2 && inherits(x$args[[1L]], "xtx_matrix"), NA)
-    counts <- vapply(batch, function(x) length(x$args), 0L)
-    for (i in which(eligible & counts == 1L)) {
-        a <- batch[[i]]
-        D <- a$args[[1L]]
-        for (j in which(eligible & counts == 2L & !paired)) {
-            b <- batch[[j]]
-            y <- xtx_graph_value(b$args[[2L]])
-            if (!identical(b$args[[1L]], D) || is.object(y) || !is.double(y) ||
-                NROW(y) != nrow(D) || length(dim(y)) > 2L || NCOL(y) != 1L) next
-            pair <- xtx_gram_xty(D, y)
-            a$value <- pair$xtx
-            b$value <- pair$xty
-            paired[c(i, j)] <- TRUE
+    if (length(batch) < 2L) return(paired)
+    terms <- lapply(batch, xtx_graph_moment)
+    grams <- which(vapply(terms, function(a) !is.null(a) && is.null(a$y), NA))
+    rhs <- which(vapply(terms, function(a) !is.null(a$y), NA))
+    if (!length(grams) || !length(rhs)) return(paired)
+    ## Prefer the augmented Gram. If R already formed w * Y, its weights
+    ## are no longer visible, but X'WY can still share the weighted Gram's
+    ## traversal as an independent right hand side.
+    for (joint in c(TRUE, FALSE)) for (i in grams) {
+        a <- terms[[i]]
+        if (paired[i] || (!joint && is.null(a$w))) next
+        D <- a$x
+        for (j in rhs[!paired[rhs]]) {
+            b <- terms[[j]]
+            if (!xtx_same_design(D, b$x)) next
+            if (joint && !identical(a$w, b$w) || !joint && !is.null(b$w)) next
+            y <- b$y
+            yy <- NULL
+            if (joint) {
+                source <- batch[[j]]$args[[2L]]
+                if (xtx_graph_node(source) && is.double(y))
+                    yy <- which(!paired & vapply(batch, xtx_graph_response_gram, NA, source, a$w))
+                ## Avoid a quadratic temporary for wide responses unless
+                ## the result also needs the Y'WY block.
+                if (!length(yy) && NCOL(y) > max(8L, ncol(D))) next
+            }
+            if (!is.double(y)) storage.mode(y) <- "double"
+            if (joint) {
+                pair <- xtx_gram_xty(D, y, a$w, response_gram = length(yy) > 0L, decline = TRUE)
+                if (is.null(pair)) next
+            } else {
+                if (!xtx_struct_ok(D) || !xtx_can_fold(a$w, operand = y)) next
+                z <- .Call(C_xtx_products, D, y, a$w, TRUE, FALSE, NULL, 0L)
+                if (is.null(z) || !is.finite(z$value)) next
+                dimnames(z$info) <- list(colnames(D), colnames(D))
+                dimnames(z$transpose) <- list(colnames(D), colnames(y))
+                pair <- list(xtx = z$info, xty = z$transpose)
+            }
+            for (k in c(grams, rhs)) {
+                t <- terms[[k]]
+                if (paired[k] || !xtx_same_design(t$x, D)) next
+                node <- batch[[k]]
+                if (is.null(t$y) && identical(t$w, a$w)) node$value <- pair$xtx
+                else if (identical(t$w, b$w) && identical(t$y, b$y)) node$value <- pair$xty
+                else next
+                paired[k] <- TRUE
+            }
+            if (length(yy)) {
+                C <- pair$yty
+                if (!is.null(colnames(y))) dimnames(C) <- list(colnames(y), colnames(y))
+                for (node in batch[yy]) node$value <- C
+                paired[yy] <- TRUE
+            }
             break
         }
     }

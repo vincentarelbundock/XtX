@@ -59,42 +59,15 @@ xtx_contr_rows <- function(m, i) {
 }
 xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
 
-## Term descriptions: off, colmap (0-based), fvar (the variable of each
-## factor), fcm (their contrast matrices; C_t is their Kronecker product, the
-## first factor varying fastest), cols (1-based global columns, ns x kc) and
-## L (the combined levels); and, for the products, ns, nf, kf (the columns
-## of each contrast) and modes (the contrasts as the `mats` of
-## xtx_kron_modes(); references to the set-up's matrices). They depend on the set-up only (the
-## widths of numeric matrix variables are in it), so they are cached in the
-## environment the designs of one set-up share (see xtx_new_design()), or
-## in the design's own cache for a set-up made before that environment.
+## Both cost estimates depend only on the setup, including the widths
+## of numeric matrix variables. Keep a distinct key from older serialized
+## designs that cached full contrast matrices and column maps.
 xtx_struct_info <- function(d) {
-    cache <- attr(d$setup, "xtx_shared")
-    if (is.null(cache)) {
-        cache <- d$cache
-    }
-    if (!is.null(cache) && !is.null(cache$struct_info)) {
-        return(cache$struct_info)
-    }
-    info <- lapply(.Call(C_xtx_struct_info, d$setup, d$vars), function(t) {
-        names(t) <- c("off", "colmap", "fvar", "fcm")
-        t$cols <- t$off + t$colmap + 1L
-        t$L <- prod(vapply(t$fcm, xtx_contr_nrow, 1L))
-        t$ns <- nrow(t$cols)
-        t$nf <- length(t$fcm)
-        t$kf <- vapply(t$fcm, xtx_contr_ncol, 1L)
-        t$modes <- lapply(t$fcm, list)
-        t
-    })
-    attr(info, "Q") <- 2 + sum(vapply(info, function(Tt) Tt$L * Tt$ns, 0))
-    ## the terms with no factor (their moments are their columns' values)
-    ## and their columns, for one assignment in xtx_struct_xty()
-    plain <- which(vapply(info, function(Tt) Tt$nf == 0L, NA))
-    attr(info, "plain") <- plain
-    attr(info, "plain_cols") <- unlist(lapply(info[plain], function(Tt) Tt$cols))
-    if (!is.null(cache)) {
-        cache$struct_info <- info
-    }
+    cache <- attr(d$setup, "xtx_shared") %||% d$cache
+    if (!is.null(cache$struct_cost)) return(cache$struct_cost)
+    size <- .Call(C_xtx_struct_info, d$setup, d$vars)
+    info <- list(width = size[1L], rows = size[2L])
+    if (!is.null(cache)) cache$struct_cost <- info
     info
 }
 

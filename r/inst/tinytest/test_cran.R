@@ -54,19 +54,19 @@ expect_equal(qr.fitted(q, d$y), unname(fitted(fit)))
 expect_equal(qr.resid(q, d$y), unname(resid(fit)))
 expect_equal(solve(q, d$y), coef(fit))
 
-m <- design_products(D, y = with(D, y), outputs = c("xtx", "xty", "yty"))
+m <- design_fuse({list(xtx = crossprod(D), xty = crossprod(D, d$y), yty = crossprod(d$y))})
 expect_equal(m$xtx, crossprod(X))
 expect_equal(m$xty[, 1], crossprod(X, d$y)[, 1])
 expect_equal(as.numeric(m$yty), sum(d$y^2))
 
 ## the diagonals of X'WX and X V X'
-expect_equal(design_products(D, w = w, outputs = "diag_xtwx"), list(diag_xtwx = diag(crossprod(X, w * X))))
+expect_equal(gram_diagonal(D, w), diag(crossprod(X, w * X)))
 expect_equal(design_fuse(a = crossprod(D), b = sum(d$y)), list(a = crossprod(D), b = sum(d$y)))
 expect_equal(gram_operator(D, w)$mult(b), drop(crossprod(X, w * drop(X %*% b))))
 batches <- design_matrix(~ x, function(i) d, n_chunks = 1L, prototype = d)
 expect_equal(design_reduce(batches, nrow), nrow(d))
 V <- crossprod(matrix(rnorm(ncol(X)^2), ncol(X)))
-expect_equal(design_products(D, V = V, outputs = "diag_xvxt"), list(diag_xvxt = unname(rowSums((X %*% V) * X))))
+expect_equal(quadratic_diagonal(D, V), unname(rowSums((X %*% V) * X)))
 
 ## design_finite()
 expect_true(design_finite(D))
@@ -85,21 +85,19 @@ expect_equal(
     check.attributes = FALSE
 )
 
-a <- design_products(design_matrix(~ x, d), c(0, 1), function(e, rows, order) {
-    list(value = sum(e^2)/2, d1 = e, d2 = rep(1, length(e)))
-}, outputs = "hessian")
-expect_equal(a$hessian, crossprod(model.matrix(~ x, d)))
+a <- design_fuse({
+    e <- D %*% numeric(ncol(D)) - d$y
+    list(value = sum(e^2) / 2, gradient = crossprod(D, e))
+})
+expect_equal(a$value, sum(d$y^2) / 2)
+expect_equal(a$gradient, crossprod(X, -d$y))
 
 compact <- design_reduce(matrix(c(1, 2, 1), 3), y = 1:3, compress = TRUE)
 expect_equal(compact$sums$y, c(4, 2))
 
-P <- design_prepare(D)
-expect_equal(design_products(P, y = w, outputs = "xty")$xty[, 1L], drop(crossprod(X, w)))
-expect_equal(gram_operator(P, w)$mult(rep(1, ncol(X))), drop(crossprod(X, w * rowSums(X))))
+expect_equal(gram_operator(D, rhs = w)$transpose, drop(crossprod(X, w)))
+expect_equal(gram_operator(D, w)$mult(rep(1, ncol(X))), drop(crossprod(X, w * rowSums(X))))
 options(op)
-
-K <- row_kernel("gaussian", d$y)
-expect_equal(K(numeric(n))$value, sum(d$y^2)/2)
 
 expect_equal(design_fuse({A <- crossprod(D); design_compute(A)}), crossprod(D))
 expect_true(is.data.frame(design_fuse({design_explain(crossprod(D))})))

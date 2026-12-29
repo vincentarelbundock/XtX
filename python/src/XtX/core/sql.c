@@ -864,6 +864,37 @@ static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
 	if (!(me_ = sb_take(&mb_)) || !add_role(sc, nU, U, me_, 0, role, a, b)) goto fail;	\
     } while (0)
 
+/* For two operands we know enough about the exceptional cases to use
+   fixed binary shifts instead of computing three exponents per product.
+   The caller has already handled normal a*b. Keep the w,a,b order of
+   the general fallback and round once at the final subnormal boundary. */
+static void weighted_pair_tail(sbuf *s, const char *a, const char *b, const char *w)
+{
+    if (!strcmp(a, b)) {
+        /* Tiny square: |a| <= 2^-511, so w*a cannot overflow. If w*a
+           underflows the final product is already below half a subnormal.
+           Huge square: |a| >= 2^512, so w*a cannot underflow. */
+        sb_printf(s, " WHEN abs(%s) < 1 THEN (%s * %s) * (%s * pow(2, 128)) * pow(2, -128)"
+                     " ELSE (%s * %s) * %s END", a, w, a, a, w, a, a);
+        return;
+    }
+    sb_printf(s, " WHEN %s = 0 OR %s = 0 OR NOT (isfinite(%s) AND isfinite(%s)) THEN %s * %s * %s",
+              a, b, a, b, a, b, w);
+    /* Tiny a*b: nonzero binary64 inputs have magnitude >= 2^-1074,
+       so neither exceeds 2^52. Scale the result up by 2^128 until the
+       last multiply. For large weights shift some of w into b to avoid
+       overflowing w*a. Otherwise even the smallest w*a relevant to a
+       nonzero result becomes normal (2^(-1075-52+128) > DBL_MIN). */
+    sb_printf(s, " WHEN isfinite(%s * %s) THEN CASE WHEN abs(%s) > pow(2, 256)"
+                 " THEN (%s * pow(2, -128) * %s) * (%s * pow(2, 256)) * pow(2, -128)"
+                 " ELSE (%s * pow(2, 128) * %s) * %s * pow(2, -128) END",
+              a, b, w, w, a, b, w, a, b);
+    /* Overflow of a*b implies both magnitudes exceed one. Only tiny
+       weights can underflow w*a. Shift 128 bits from b to w there. */
+    sb_printf(s, " WHEN abs(%s) < pow(2, -128) THEN (%s * pow(2, 128) * %s) * (%s * pow(2, -128))"
+                 " ELSE (%s * %s) * %s END", w, w, a, b, w, a, b);
+}
+
 /* As the core's moments (xtx_core_moments()), over the operands: the columns of the design, the first nM1 columns M
    the numeric factors of one and the others those of another (a column of two factors or more is their product, as
    in memory, in parentheses), sorted, then each y.  With o1 o2 ... their product: o1 o2 ... w where it is normal, an
@@ -904,8 +935,13 @@ char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *c
     for (i = 0; i < nf; i++) sb_printf(&b, "%s%s", i ? " * " : "", f[i]);
     if (!(p = sb_take(&b))) return NULL;
     /* (the usual case first: a normal product, times w) */
-    sb_printf(&b, "CASE WHEN isfinite(%s) AND abs(%s) >= CAST('%.17g' AS DOUBLE) THEN %s * %s WHEN NOT (",
+    sb_printf(&b, "CASE WHEN isfinite(%s) AND abs(%s) >= CAST('%.17g' AS DOUBLE) THEN %s * %s",
 	      p, p, DBL_MIN, p, w);
+    if (nf == 2) {
+        weighted_pair_tail(&b, f[0], f[1], w);
+        return sb_take(&b);
+    }
+    sb_puts(&b, " WHEN NOT (");
     for (i = 0; i < nf; i++) {
 	int j;
 	for (j = 0; j < i && strcmp(f[j], f[i]); j++) ;

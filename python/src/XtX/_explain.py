@@ -43,6 +43,12 @@ def fused():
         report["optimizations"].append("query fusion")
 
 
+def tiled():
+    report = _analysis.get()
+    if report is not None and "tiled row expressions" not in report["optimizations"]:
+        report["optimizations"].append("tiled row expressions")
+
+
 def _ready(node):
     """Only intrinsic, independent reductions. Never run arbitrary graph callbacks."""
     from ._remote import RemoteDesign, RemoteTransposed
@@ -117,12 +123,26 @@ def explain(scope, value, operations, analyze):
     from ._graph import _active, _constant_varying
 
     report = {"operations": operations, "statements": [], "optimizations": [], "pending": []}
+    if scope.compress:
+        report["optimizations"].append("block compression")
+        if not analyze:
+            report["pending"] = [i for i, _, stage in operations if stage >= 0]
+            return report
+    if not analyze:
+        from ._tile_plan import fuse_tiles
+
+        if fuse_tiles(scope.nodes, [stage for _, _, stage in operations], set(scope.refs(value)), preview=True):
+            report["optimizations"].append("tiled row expressions")
     if any(scope.nodes[i].fun is _constant_varying for i, _, stage in operations if stage >= 0):
         report["optimizations"].append("within-group constancy")
     if any(name in ("standardize", "grouped_scale") and stage >= 0 for _, name, stage in operations):
         report["optimizations"].append("grouped standardization")
     if any(name == "within_gram" and stage >= 0 for _, name, stage in operations):
         report["optimizations"].append("within-group Gram")
+    if any(name == "sparse_product" and stage >= 0 for _, name, stage in operations):
+        report["optimizations"].append("sparse grouped product")
+    if any(name == "cell_gram" and stage >= 0 for _, name, stage in operations):
+        report["optimizations"].append("compressed Gram")
     if analyze:
         token = _analysis.set(report)
         try:

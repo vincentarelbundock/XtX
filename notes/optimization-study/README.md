@@ -1,5 +1,13 @@
 # XtX optimization experiments
 
+See the [product and preparation audit](architecture/README.md) for the graph migration and measurements.
+
+See [stable logistic derivatives](tiles/stable.md) for the comparison with the previous built-in loss.
+
+See [tiled graph measurements](tiles/results.md) for local weighted products and memory use.
+
+See [explicit compression, sparse products and SQL generation](explicit/README.md) for the latest measurements and the fastglm assessment.
+
 See [grouped statistics and transformations](groups/README.md) for the five grouping improvements and their benchmarks.
 
 See [estimator operations and execution plans](estimators.md) for the follow-up implementation and measurements.

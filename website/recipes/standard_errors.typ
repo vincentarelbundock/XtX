@@ -61,7 +61,7 @@ e = y - D @ beta                                   # residuals
 
 = Predictions
 
-The standard errors of the predictions are the square roots of the diagonal of `X V X'`, where `V` is the variance-covariance matrix of the coefficients. The output `diag_xvxt` of `design_products()` is that diagonal, computed without forming the $n times n$ matrix.
+The standard errors of the predictions are the square roots of the diagonal of `X V X'`, where `V` is the variance-covariance matrix of the coefficients. `quadratic_diagonal()` computes that diagonal without forming the $n times n$ matrix.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -71,7 +71,7 @@ base_predict_se <- function(fit, newdata) {
 }
 fast_predict_se <- function(fit, newdata) {
     D <- design_matrix(fit, newdata = newdata)
-    sqrt(design_products(D, V = vcov(fit), outputs = "diag_xvxt")$diag_xvxt)
+    sqrt(quadratic_diagonal(D, vcov(fit)))
 }
 
 a <- base_predict_se(fit, d)
@@ -85,7 +85,7 @@ all.equal(a, b, check.attributes = FALSE)
 V = (e @ e / (D.n - D.p)) * bread                  # vcov of the coefficients
 def fast_predict_se(D, V, newdata):
     D_new = D.model_spec.get_model_matrix(newdata)
-    return np.sqrt(XtX.design_products(D_new, V=V, outputs="diag_xvxt")["diag_xvxt"])
+    return np.sqrt(XtX.quadratic_diagonal(D_new, V))
 
 X = np.asarray(D)
 np.allclose(fast_predict_se(D, V, d), np.sqrt(np.sum((X @ V) * X, axis=1)))
@@ -106,7 +106,7 @@ The leverage of an observation, its hat value, measures how much it pulls its ow
 ```r
 D <- design_matrix(fit, newdata = d)
 a <- hatvalues(fit)
-b <- design_products(D, V = vcov(fit) / sigma(fit)^2, outputs = "diag_xvxt")$diag_xvxt
+b <- quadratic_diagonal(D, vcov(fit) / sigma(fit)^2)
 all.equal(a, b, check.attributes = FALSE)
 ```
   ]
@@ -115,7 +115,7 @@ all.equal(a, b, check.attributes = FALSE)
 ```python
 X = np.asarray(D)
 a = np.sum((X @ np.linalg.inv(X.T @ X)) * X, axis=1)   # the diagonal of X (X'X)^-1 X'
-b = XtX.design_products(D, V=bread, outputs="diag_xvxt")["diag_xvxt"]
+b = XtX.quadratic_diagonal(D, bread)
 np.allclose(a, b)
 ```
   ]
@@ -140,7 +140,7 @@ hc_vcov <- function(X, omega, bread) {
 D <- design_matrix(fit, newdata = d)
 bread <- vcov(fit) / sigma(fit)^2
 e <- residuals(fit)
-h <- design_products(D, V = bread, outputs = "diag_xvxt")$diag_xvxt   # hat values
+h <- quadratic_diagonal(D, bread)   # hat values
 X <- model.matrix(fit)
 c(HC0 = all.equal(hc_vcov(D, e^2, bread), hc_vcov(X, e^2, bread), check.attributes = FALSE),
   HC2 = all.equal(hc_vcov(D, e^2 / (1 - h), bread), hc_vcov(X, e^2 / (1 - hatvalues(fit)), bread), check.attributes = FALSE),
@@ -154,7 +154,7 @@ def fast_hc_vcov(D, omega, bread):
     return bread @ D.crossprod(weights=omega) @ bread           # X' diag(omega) X
 def numpy_hc_vcov(X, omega, bread):
     return bread @ (X.T @ (omega[:, None] * X)) @ bread
-h = XtX.design_products(D, V=bread, outputs="diag_xvxt")["diag_xvxt"]   # hat values
+h = XtX.quadratic_diagonal(D, bread)   # hat values
 X = np.asarray(D)
 h_np = np.sum((X @ bread) * X, axis=1)
 [np.allclose(fast_hc_vcov(D, e ** 2, bread), numpy_hc_vcov(X, e ** 2, bread)),
@@ -261,7 +261,7 @@ k <- ncol(D)
 
 meat <- crossprod(D, weights = e * e)
 V_hc1 <- n / (n - k) * bread %*% meat %*% bread
-h <- design_products(D, V = bread, outputs = "diag_xvxt")$diag_xvxt   # hat values, a column
+h <- quadratic_diagonal(D, bread)   # hat values, a column
 V_hc3 <- bread %*% crossprod(D, weights = (e / (1 - h))^2) %*% bread
 
 ## the meat of the scores summed within groups, with the correction G / (G - 1)
@@ -287,7 +287,7 @@ e_r = Dr.column("y") - Dr @ b_r                        # a lazy column: nothing 
 
 meat = Dr.crossprod(weights=e_r ** 2)
 V_hc1 = n_r / (n_r - k_r) * bread_r @ meat @ bread_r
-h_r = XtX.design_products(Dr, V=bread_r, outputs="diag_xvxt")["diag_xvxt"]   # hat values, a lazy column
+h_r = XtX.quadratic_diagonal(Dr, bread_r)   # hat values, a lazy column
 V_hc3 = bread_r @ Dr.crossprod(weights=(e_r / (1 - h_r)) ** 2) @ bread_r
 
 def cluster_meat(by):                                   # with the correction G / (G - 1)

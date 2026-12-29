@@ -21,10 +21,9 @@ def _wgram(X, w):
 def test_positional_and_old_name_weights_raise():
     d = _data()
     D = design_matrix("y ~ x + g", d)
-    w, y = d["w"].to_numpy(), d["y"].to_numpy()
+    w = d["w"].to_numpy()
     calls = [lambda: D.crossprod(w), lambda: D.crossprod(w=w),
-             lambda: XtX.design_products(D, None, None, y, outputs="xty"),
-             lambda: XtX.design_products(D, y=y, weights=w, outputs="xtwy"),
+             lambda: XtX.gram_diagonal(D, w), lambda: XtX.gram_diagonal(D, w=w),
              lambda: XtX.design_statistic(D, "sum", None, w), lambda: XtX.design_statistic(D, "sum", w=w),
              lambda: D.sum(0, w), lambda: D.mean(0, w)]
     for call in calls:
@@ -90,8 +89,7 @@ def test_remote_crossprod_weights():
             np.testing.assert_allclose(R.crossprod(weights="0 * w"), np.zeros((R.p, R.p)), atol=1e-12)
             np.testing.assert_allclose(moments(R, "y", weights="w")["xtx"], G, atol=1e-12)
             for call in (lambda: R.crossprod("w"), lambda: R.crossprod(w="w"),
-                         lambda: XtX.design_products(R, None, None, "y", outputs="xty"),
-                         lambda: XtX.design_products(R, y="y", weights="w", outputs="xtwy"),
+                         lambda: XtX.gram_diagonal(R, "w"), lambda: XtX.gram_diagonal(R, w="w"),
                          lambda: XtX.design_statistic(R, "sum", w="w"), lambda: R.sum(0, "w")):
                 with pytest.raises(TypeError):
                     call()

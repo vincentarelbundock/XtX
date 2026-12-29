@@ -58,26 +58,32 @@ for (X in list(D, 2 * D, D[, 1:2], Df)) {
     expect_error(design_finite(X), "not available for a remote design")
 }
 
-# Explicit product names apply the weights only to their own SQL sums.
-keys <- c("xtx", "xty", "yty", "xtwx", "xtwy", "ytwy", "diag_xtx", "diag_xtwx",
-          "xb", "eta", "diag_xvxt")
+# Row scales act twice on the Gram, once on X'Y, and never on Y'Y.
+Y <- cbind(with(D, y), with(D, x))
+w <- with(D, w)
+off <- with(D, x)
+M <- as.matrix(d[c("y", "x")])
 for (A in list(D, 2 * D, D[, 2:3], (2 * D)[, 2:3])) {
     b <- seq_len(ncol(A))
     V <- diag(ncol(A))
-    ref <- design_products(as.matrix(A), b, y = as.matrix(d[c("y", "x")]), w = d$w,
-                           V = V, offset = d$x, outputs = keys)
-    z <- design_products(A, b, y = c("y", "x"), w = "w", V = V, offset = "x", outputs = keys)
-    expect_identical(names(z), keys)
-    for (key in keys) expect_true(same(as.vector(z[[key]]), ref[[key]]), info = key)
-    expect_true(same(design_products(A, w = "w", outputs = "diag_xtwx")$diag_xtwx, ref$diag_xtwx))
-    expect_true(same(design_products(A, y = DBI::SQL("2*y"), w = with(D, w),
-                                     outputs = "xtwy")$xtwy, 2 * ref$xtwy[, 1L]))
+    X <- as.matrix(A)
+    ref <- list(xtx = crossprod(X), xty = crossprod(X, M), yty = crossprod(M),
+                xtwx = crossprod(X, d$w * X), xtwy = crossprod(X, d$w * M), ytwy = crossprod(M, d$w * M),
+                diag_xtx = colSums(X^2), diag_xtwx = colSums(d$w * X^2),
+                xb = X %*% b, eta = X %*% b + d$x, diag_xvxt = rowSums(X^2))
+    z <- design_fuse({
+        pred <- A %*% b
+        list(xtx = crossprod(A), xty = crossprod(A, Y), yty = crossprod(Y),
+             xtwx = crossprod(A, w * A), xtwy = crossprod(A, w * Y), ytwy = crossprod(Y, w * Y),
+             diag_xtx = gram_diagonal(A), diag_xtwx = gram_diagonal(A, w),
+             xb = pred, eta = pred + off, diag_xvxt = quadratic_diagonal(A, V))
+    })
+    expect_identical(names(z), names(ref))
+    for (key in names(ref)) expect_true(same(as.vector(z[[key]]), ref[[key]]), info = key)
+    expect_true(same(gram_diagonal(A, "w"), ref$diag_xtwx))
+    expect_true(same(crossprod(w * A, DBI::SQL("2*y")), 2 * ref$xtwy[, 1L]))
 }
-expect_error(design_products(D, numeric(ncol(D)), row_kernel("gaussian", d$y), outputs = "value"),
-             "design_reduce")
-expect_error(design_products(D, y = "nope", outputs = "xty"), "no column")
-expect_error(design_products(D, w = c("w", "y"), outputs = "xtwx"))
-expect_true(same(design_products(D, y = c("y", "x"), outputs = "yty")$yty, crossprod(as.matrix(d[c("y", "x")]))))
-expect_true(same(design_products(D, y = "y", w = "w", outputs = "ytwy")$ytwy, sum(d$w * d$y^2)))
-miss <- design_products(D, y = DBI::SQL("CASE WHEN x > 0 THEN NULL ELSE y END"), outputs = "yty")
-expect_true(is.na(miss$yty[1L, 1L]))
+expect_error(crossprod(D, "nope"), "no column")
+expect_error(gram_diagonal(D, c("w", "y")))
+miss <- design_column(D, DBI::SQL("CASE WHEN x > 0 THEN NULL ELSE y END"))
+expect_true(is.na(design_fuse({sum(miss^2)})))

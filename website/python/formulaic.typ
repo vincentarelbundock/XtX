@@ -56,7 +56,7 @@ There is one deliberate exception. `XtX` converts numeric variables to float64 b
 
 = Response, weights and offsets
 
-`m.lhs` is a matrix with one column, on the same rows as the design. `XtX.design_products()` and `XtX.row_kernel()` take it as it is, and `np.ravel(m.lhs)` is a vector.
+`m.lhs` is a matrix with one column, on the same rows as the design. For row arithmetic in `XtX.design_fuse()`, use `np.ravel(m.lhs)` to match the vector shape of `D @ b` when `b` is one-dimensional.
 
 formulaic drops the rows where a variable of the formula is missing. For a variable that is not in the formula, `D.column()` gives the values on the rows that remain. Its argument is the name of a column, or an expression:
 
@@ -67,7 +67,9 @@ gaps.loc[5:9, "y"] = np.nan
 
 m = model_matrix("y ~ x + f", gaps, materializer=XtX.FormulaicMaterializer)
 w = m.rhs.column("w")
-z = XtX.design_products(m.rhs, y=m.lhs, w=w, outputs=["xtwx", "xtwy"])
+Dw, yw = m.rhs, np.ravel(m.lhs)
+with XtX.design_fuse() as z:
+    z.output(xtwx=Dw.crossprod(weights=w), xtwy=Dw.T @ (w * yw))
 len(gaps), m.rhs.n, len(w)
 np.linalg.solve(z["xtwx"], z["xtwy"]).ravel().round(3)
 ```

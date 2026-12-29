@@ -230,7 +230,7 @@ class RemoteColumn:
     column).
 
     Made by ``D @ b`` (and ``D @ B`` for a p x K matrix: K columns), ``D.sum(axis=1)``, ``D.mean(axis=1)``,
-    ``diag_xvxt`` of :func:`design_products` and ``D.column("y")``.  Arithmetic builds new columns
+    :func:`quadratic_diagonal` and ``D.column("y")``.  Arithmetic builds new columns
     (``+ - * / **`` with numbers and with columns of the same design, unary ``-``), and so do numpy's ``exp``,
     ``log`` (R's at zero and below), ``sqrt`` and ``abs``; nothing is read until the values are asked for:
 
@@ -259,7 +259,7 @@ class RemoteColumn:
 
     A one-column ``RemoteColumn`` of a design is also accepted where that design takes weights or a response:
     ``D.crossprod(weights=w)``, ``D.T @ y``, ``D.sum(weights=w)``, ``D.mean(weights=w)``,
-    ``design_statistic(D, stat, by=, weights=)`` and ``design_products(D, y=, w=, outputs=)``.  A column of another
+    ``design_statistic(D, stat, by=, weights=)`` and ``gram_diagonal(D, weights=w)``.  A column of another
     design raises an error.  The database evaluates the column inside the scan, so the residuals of a fit, and
     weights computed from them, are never read.
 
@@ -613,7 +613,9 @@ class RemoteColumn:
 
     @record
     def __mul__(self, o: Any) -> "RemoteColumn":
-        if _is_design(o):  # (`col * D`: the design scales its rows)
+        from ._remote_groups import RemoteGroups
+
+        if _is_design(o) or isinstance(o, RemoteGroups):  # the right operand scales its rows
             return NotImplemented
         return self._binary("*", self, o)
 

@@ -1,0 +1,53 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
+library(XtX)
+run <- XtX:::xtx_graph_tile_eval
+
+## eta, mu, y, 1, 1 - mu, mu * (1 - mu), y - mu
+ops <- matrix(c(1L,0L,0L, 15L,1L,0L, 2L,1L,0L, 2L,2L,0L,
+                4L,4L,2L, 5L,2L,5L, 4L,3L,2L), ncol = 3L, byrow = TRUE)
+roots <- c(6L, 7L, 2L)
+y <- mtcars$am
+for (X in list(design_matrix(~ wt, mtcars), design_matrix(~ wt + factor(cyl), mtcars))) {
+    D <- as.matrix(X)
+    b <- seq_len(ncol(X)) / 5
+    mu <- drop(plogis(D %*% b))
+    ref <- list(gram = unname(crossprod(D, mu * (1 - mu) * D)),
+                rhs = unname(crossprod(D, y - mu)), value = sum(mu))
+    for (x in list(D, X, XtX:::xtx_execution_plan(X), XtX:::xtx_execution_plan(D))) {
+        expect_equal(run(x, b, ops, list(y, 1), roots), ref)
+        expect_equal(run(x, b, ops, list(y, 1), c(0L, 7L, 2L)),
+                     list(gram = NULL, rhs = ref$rhs, value = ref$value))
+    }
+}
+
+## Signed weights and no predictor or scalar reduction.
+direct <- matrix(c(2L,1L,0L, 2L,2L,0L), ncol = 3L, byrow = TRUE)
+w <- mtcars$gear - 4
+pair <- function(x, w, y) run(x, NULL, direct, list(w, y), c(1L, 2L, 0L))
+expect_equal(pair(X, w, y), list(gram = unname(crossprod(D, w * D)),
+                                  rhs = unname(crossprod(D, y)), value = NULL))
+expect_null(pair(X, w[-1L], y))
+expect_null(pair(X, w, replace(y, 1, NA_real_)))
+expect_null(pair(X, w, y * 1e150))
+expect_null(pair(2 * X, w, y))
+expect_null(pair(D * Inf, w, y))
+expect_null(run(X, NULL, ops, list(y, 1), roots))
+expect_null(run(X, b[-1L], ops, list(y, 1), roots))
+expect_null(run(X, b * 1e180, ops, list(y, 1), roots))
+expect_null(run(X, b, ops, list(y, 1), c(6L, 8L, 2L)))
+expect_null(run(X, b, ops, list(y, 1), c(6L, NA_integer_, 2L)))
+expect_null(run(X, b, ops[-1L, ], list(y, 1), roots))
+
+## The tile reads integer and logical leaves directly, including scalar
+## literals, and rejects missing values before they enter arithmetic.
+n <- 65539L
+D <- cbind(1, seq(-1, 1, length.out = n))
+wi <- rep_len(-1:2, n)
+yi <- wi > 0L
+expect_equal(pair(D, wi, yi), list(gram = unname(crossprod(D, wi * D)),
+                                    rhs = unname(crossprod(D, yi)), value = NULL))
+expect_equal(pair(D, wi, y = 2L), pair(D, wi, rep(2, n)))
+expect_equal(pair(D, TRUE, wi), pair(D, rep(1, n), wi))
+expect_null(pair(D, wi, replace(yi, n, NA)))
+expect_null(pair(D, replace(wi, n, NA_integer_), yi))
+expect_null(pair(D, wi, factor(wi)))

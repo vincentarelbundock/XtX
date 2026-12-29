@@ -89,3 +89,49 @@ def test_weights_and_missing_keys():
         assert np.isnan(stat(D, "sd", weights="0")).all()
         with pytest.raises(ValueError, match="missing values"):
             stat(D, "varying", by=XtX.design_groups(D, "k"))
+
+
+@pytest.mark.parametrize("engine", ["duckdb", "sqlite"])
+def test_repeated_column_means(engine):
+    con = sqlite3.connect(":memory:") if engine == "sqlite" else pytest.importorskip("duckdb").connect()
+    try:
+        i = np.arange(75)
+        x = np.column_stack([np.sin(i), np.cos(i)])
+        keys = [i % 7, i % 4]
+        con.execute("CREATE TABLE d(x DOUBLE, z DOUBLE, g INTEGER, h INTEGER)")
+        con.executemany("INSERT INTO d VALUES (?, ?, ?, ?)", np.column_stack([x, *keys]).tolist())
+        d = design_matrix("~ 0 + x + z", con, table="d")
+        groups = [XtX.design_groups(d, name) for name in ("g", "h")]
+        if engine == "sqlite":
+            for g in groups:
+                assert g.G > 0
+        start = len(d._log)
+        with XtX.design_fuse() as out:
+            z = d
+            for g in groups * 2:
+                z = z - g @ stat(z, "mean", by=g)
+            out.output(gram=z.T @ z)
+        assert len(d._log) == start + 1
+        for k in keys * 2:
+            for level in np.unique(k):
+                x[k == level] -= x[k == level].mean(axis=0)
+        np.testing.assert_allclose(out["gram"], x.T @ x, atol=1e-11)
+
+        z = d.column("x") + 2 * d.column("z")
+        g = XtX.design_groups(d, "g", lazy=True)
+        if engine == "sqlite":
+            assert g.G == 7  # Non-DuckDB lookups validate keys before composing SQL.
+        start = len(d._log)
+        s = stat(z, "sum", by=g)
+        assert len(d._log) == start
+        expected = np.bincount(keys[0], weights=np.sin(i) + 2 * np.cos(i))
+        np.testing.assert_allclose(s.values.T @ s.values, [[expected @ expected]])
+        assert len(d._log) == start + 1
+
+        np.testing.assert_allclose(stat(z, "sum", by="g").values[:, 0], expected)
+        np.testing.assert_allclose(stat(z, "mean"), [(np.sin(i) + 2 * np.cos(i)).mean()])
+        np.testing.assert_allclose(stat(z, "mean", by=groups[0], weights="h").values[:, 0],
+                                   np.bincount(keys[0], weights=(np.sin(i) + 2 * np.cos(i)) * keys[1])
+                                   / np.bincount(keys[0], weights=keys[1]))
+    finally:
+        con.close()

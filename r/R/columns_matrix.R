@@ -204,7 +204,11 @@ xtx_column_products <- function(x, y = NULL) {
         ij <- ij[ij$i <= ij$j, ]
     }
     off <- if (is.null(y)) 0L else k
-    fr <- xtx_frame_ready(unclass(z)$frame, sql, prune = TRUE)
+    fr <- unclass(z)$frame
+    if (length(xtx_graph_context$counts) && !length(xtx_frame_root(fr)$carried)) {
+        fr$nodes <- lapply(xtx_frame_nodes(fr), function(nd) nd$scalar_count %||% nd)
+    }
+    fr <- xtx_frame_ready(fr, sql, prune = TRUE)
     a <- ij$i
     b <- ij$j + off
     products <- sprintf("SUM(%s * %s)", sql[a], sql[b])
@@ -221,13 +225,22 @@ xtx_column_products <- function(x, y = NULL) {
     count_slot <- match(TRUE, unit[a] & unit[b])
     if (count_rows && is.na(count_slot)) items <- c(items, "COUNT(*) AS xtx_rows")
     counts <- Filter(function(nd) !is.null(nd$count_cache), xtx_frame_nodes(fr))
+    bindings <- character()
     for (nd in counts) {
-        items <- c(items, sprintf("COALESCE(MAX(s.%s_ng), 0) AS %s_ng", nd$id, nd$id))
+        if (is.null(nd$count_cte)) {
+            item <- sprintf("COALESCE(MAX(s.%s_ng), 0)", nd$id)
+        } else {
+            ## DuckDB reads the same materialized groups for the join and
+            ## the count, even when a view underneath them is volatile.
+            bindings <- c(bindings, sprintf("%s AS MATERIALIZED (%s)", nd$count_cte, nd$count_sql))
+            item <- sprintf("CASE WHEN BOOL_OR(s.%s_ng) THEN (SELECT COUNT(*) FROM %s) ELSE 0 END",
+                            nd$id, nd$count_cte)
+        }
+        items <- c(items, sprintf("%s AS %s_ng", item, nd$id))
     }
-    res <- xtx_query(
-        fr,
-        sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
-    )
+    query <- sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
+    if (length(bindings)) query <- paste("WITH", paste(bindings, collapse = ", "), query)
+    res <- xtx_query(fr, query)
     if (count_rows) xtx_remote_set_n(fr, if (is.na(count_slot)) res$xtx_rows else res[[count_slot]])
     for (nd in counts) {
         nd$count_cache$G <- as.integer(res[[paste0(nd$id, "_ng")]])

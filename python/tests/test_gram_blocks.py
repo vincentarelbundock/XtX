@@ -7,7 +7,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX._design import quadratic_diagonal
+from XtX import quadratic_diagonal
 from XtX._algebra import _gram_sel, _sel_pays
 
 

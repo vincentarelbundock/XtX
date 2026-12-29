@@ -1,4 +1,4 @@
-"""gram_diagonal() (xtx#aj6q), which design_products() uses: dense oracles, the edge cases of
+"""gram_diagonal() (xtx#aj6q): dense oracles, the edge cases of
 TODO-improvements (signed weights, scaled and combined designs, duplicated rows, empty levels, zero columns,
 overflow, non-finite values), remote designs. The random representations are in test_differential.py."""
 
@@ -8,7 +8,7 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX._diagonals import gram_diagonal
+from XtX import gram_diagonal
 
 
 def mm(A, B):

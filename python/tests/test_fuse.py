@@ -49,6 +49,12 @@ def ops(request, data):
         s = XtX.design_statistic(*a, **k)
         return pd.DataFrame(s.values, index=s.index if hasattr(s, "index") else None).to_numpy()
 
+    def products():
+        with XtX.design_fuse() as z:
+            wy = w * y
+            z.output(xtx=D.crossprod(), yty=y @ y, xtwy=D.T @ wy, ytwy=y @ wy)
+        return z
+
     out = {
         "xtx": lambda: D.crossprod(),
         "xty": lambda: D.T @ y,
@@ -66,7 +72,7 @@ def ops(request, data):
         "s1": lambda: by(D, "sum", by=g),
         "s2": lambda: by(D, "mean", by=g, weights=w),
         "s3": lambda: by(D, "sum", by=h),
-        "p": lambda: XtX.design_products(D, y=y, w=w, outputs=["xtx", "yty", "xtwy", "ytwy"]),
+        "p": products,
         "small": lambda: D0.crossprod(),
         "small2": lambda: D0.T @ D0.column("y"),
         "empty": lambda: none.crossprod(),

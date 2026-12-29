@@ -3049,14 +3049,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="design_prepare.html" aria-label="design_prepare">design_prepare</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="design_products.html" aria-label="design_products">design_products</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
@@ -3065,11 +3057,19 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="gram_operator.html" aria-label="gram_operator" class="active" aria-current="page">gram_operator</a></li>
 
     
     
-<li class="calepin-website-sidebar-link"><a href="row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
+<li class="calepin-website-sidebar-link"><a href="quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
 </ul>
@@ -3154,15 +3154,15 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_reduce.html" aria-label="design_reduce">design_reduce</a></li>
 
     
     
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.design_sweep.html" aria-label="design_sweep">design_sweep</a></li>
 
     
     
@@ -3178,6 +3178,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_diagonal.html" aria-label="gram_diagonal">gram_diagonal</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../python/XtX.gram_operator.html" aria-label="gram_operator">gram_operator</a></li>
 
     
@@ -3190,7 +3194,7 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../python/XtX.row_kernel.html" aria-label="row_kernel">row_kernel</a></li>
+<li class="calepin-website-sidebar-link"><a href="../python/XtX.quadratic_diagonal.html" aria-label="quadratic_diagonal">quadratic_diagonal</a></li>
 
     
     
@@ -3209,7 +3213,14 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="gram_operator">Multiply a weighted Gram matrix or prepare it for repeated use</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">gram_operator</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">ridge</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">blocks</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rhs</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span>)</code></pre></div><h3 id="description">Description</h3><p>The operator represents X’WX plus a diagonal penalty. No dense Gram is constructed. For a single product use <code>gram_operator(X, w)$mult(v)</code>. With a raw design and no <code>rhs</code>, products use the row kernel directly. Requesting the diagonal, preconditioner or layout information builds the full state once. Later products reuse that state. For repeated products, pass <code>design_prepare()</code> to build the state immediately. Supplying <code>rhs</code> also builds it immediately.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>An in-memory design, numeric matrix or <code>design_prepare()</code>.</td></tr><tr><td><code>weights</code></td><td>Optional finite weights, one per row. Signed weights are supported for products and diagonals. With negative weights <code>precondition()</code> raises an error.</td></tr><tr><td><code>ridge</code></td><td>Nonnegative scalar or vector of diagonal additions.</td></tr><tr><td><code>blocks</code></td><td>Use indicator blocks to improve the diagonal preconditioner by eliminating the base column of each indicator block. Degenerate blocks revert to diagonal scaling. Zero diagonal entries use unit scaling for preconditioning only.</td></tr><tr><td><code>rhs</code></td><td>Optional finite vector or matrix with one row per observation. Returns <code>transpose</code>, the unweighted design transpose times <code>rhs</code>. Supply <code>weights * Y</code> explicitly for weighted response products.</td></tr></table><h3 id="details">Details</h3><p>For treatment-coded factors with an intercept and main effects, the plan groups observations by their factor levels. Each numeric term needs a main effect. Numeric predictors, products and matrix-valued terms such as polynomial or spline bases can vary by group or be shared. Rebuild the operator when weights change. The prepared plan reuses the row map and basis across weight updates. For a pairwise Gram the plan also caches the sparse pattern and the group map for each pair, using the smaller of one integer per possible pair of levels and one per row. Only weighted sums are recomputed. Earlier operators retain their own numerical values. With q basis columns including the intercept and m observed groups, the operator stores m weighted q by q moment matrices. Subsequent products use these matrices and the term map without reading rows. The planner compares the number of terms touched by rows and grouped products. If joint grouping does not save work, additive designs can use a sparse triangle of pairwise crossproducts when the number of possible pairs is small enough to reduce term visits. Otherwise products use the original rows. Set <code>cells = FALSE</code> in <code>design_prepare()</code> to disable cross-factor summaries. For a full factorial with the same varying basis for every group, local Cholesky solves and a Schur complement for shared coefficients give an exact preconditioner when the blocks are well conditioned. Additive factors use separate marginal corrections. Empty groups, rank loss, partial interactions or penalties that couple transformed coefficients can require simpler preconditioning. The Gram product always includes all terms and the original diagonal penalty.</p><h3 id="value">Value</h3><p>An environment with <code>diagonal</code>, functions <code>mult(v)</code> and <code>precondition(v)</code> for finite vectors or matrices with one row per design column. Matrix inputs retain their shape and column names, including a single column. <code>compact</code> indicates whether products use only stored moments or pair tables. <code>cells</code> gives the number of observed combinations in the moment table or NULL otherwise. Preconditioning approximates an inverse and is not a general linear solve.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> wt <span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-21">factor</span>(cyl)<span class="calepin-syntax-scope-26">,</span> mtcars)
+            <h2 id="gram_operator">Multiply a weighted Gram matrix or prepare it for repeated use</h2><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-22">gram_operator</span>(
+  x<span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">weights</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">ridge</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">blocks</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">rhs</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">NULL</span><span class="calepin-syntax-scope-26">,</span>
+  <span class="calepin-syntax-scope-28">cells</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">TRUE</span>
+)</code></pre></div><h3 id="description">Description</h3><p>The operator represents X’WX plus a diagonal penalty. No dense Gram is constructed. For a single product use <code>gram_operator(X, w)$mult(v)</code>. With a raw design and no <code>rhs</code>, products use the row kernel directly. Requesting the diagonal, preconditioner or layout information builds the full state once. Later products reuse that state. Supplying <code>rhs</code> builds the state immediately. Reusing the design across calls reuses its layout, even when weights change.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>An in-memory design or numeric matrix.</td></tr><tr><td><code>weights</code></td><td>Optional finite weights, one per row. Signed weights are supported for products and diagonals. With negative weights <code>precondition()</code> raises an error.</td></tr><tr><td><code>ridge</code></td><td>Nonnegative scalar or vector of diagonal additions.</td></tr><tr><td><code>blocks</code></td><td>Use indicator blocks to improve the diagonal preconditioner by eliminating the base column of each indicator block. Degenerate blocks revert to diagonal scaling. Zero diagonal entries use unit scaling for preconditioning only.</td></tr><tr><td><code>rhs</code></td><td>Optional finite vector or matrix with one row per observation. Returns <code>transpose</code>, the unweighted design transpose times <code>rhs</code>. Supply <code>weights * Y</code> explicitly for weighted response products.</td></tr><tr><td><code>cells</code></td><td>Allow caching of cross-factor summaries for repeated products.</td></tr></table><h3 id="details">Details</h3><p>For treatment-coded factors with an intercept and main effects, the plan groups observations by their factor levels. Each numeric term needs a main effect. Numeric predictors, products and matrix-valued terms such as polynomial or spline bases can vary by group or be shared. Rebuild the operator when weights change. The prepared plan reuses the row map and basis across weight updates. For a pairwise Gram the plan also caches the sparse pattern and the group map for each pair, using the smaller of one integer per possible pair of levels and one per row. Only weighted sums are recomputed. Earlier operators retain their own numerical values. With q basis columns including the intercept and m observed groups, the operator stores m weighted q by q moment matrices. Subsequent products use these matrices and the term map without reading rows. The planner compares the number of terms touched by rows and grouped products. If joint grouping does not save work, additive designs can use a sparse triangle of pairwise crossproducts when the number of possible pairs is small enough to reduce term visits. Otherwise products use the original rows. Set <code>cells = FALSE</code> to disable cross-factor summaries. For a full factorial with the same varying basis for every group, local Cholesky solves and a Schur complement for shared coefficients give an exact preconditioner when the blocks are well conditioned. Additive factors use separate marginal corrections. Empty groups, rank loss, partial interactions or penalties that couple transformed coefficients can require simpler preconditioning. The Gram product always includes all terms and the original diagonal penalty.</p><h3 id="value">Value</h3><p>An environment with <code>diagonal</code>, functions <code>mult(v)</code> and <code>precondition(v)</code> for finite vectors or matrices with one row per design column. Matrix inputs retain their shape and column names, including a single column. <code>compact</code> indicates whether products use only stored moments or pair tables. <code>cells</code> gives the number of observed combinations in the moment table or NULL otherwise. Preconditioning approximates an inverse and is not a general linear solve.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="R"><pre><code data-lang="r">D <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> wt <span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-21">factor</span>(cyl)<span class="calepin-syntax-scope-26">,</span> mtcars)
 v <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(D))
 <span class="calepin-syntax-scope-22">gram_operator</span>(D)<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">cbind</span>(<span class="calepin-syntax-scope-28">left</span> <span class="calepin-syntax-scope-27">=</span> v<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">right</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-24">-</span>v))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>                    left     right
 (Intercept)     233.7610 -233.7610
@@ -3217,11 +3228,11 @@ wt              841.8491 -841.8491
 factor(cyl)6     57.6400  -57.6400
 factor(cyl)8    139.9780 -139.9780
 wt:factor(cyl)6 181.1959 -181.1959
-wt:factor(cyl)8 574.7961 -574.7961</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">A <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">gram_operator</span>(<span class="calepin-syntax-scope-22">design_prepare</span>(D)<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">ridge</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span>)
+wt:factor(cyl)8 574.7961 -574.7961</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">A <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">gram_operator</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">ridge</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span>)
 A<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(D)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>    (Intercept)              wt    factor(cyl)6    factor(cyl)8 wt:factor(cyl)6 
        234.7610        842.8491         58.6400        140.9780        182.1959 
 wt:factor(cyl)8 
-       575.7961</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">P <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_prepare</span>(<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">factor</span>(gear)<span class="calepin-syntax-scope-26">,</span> mtcars))
+       575.7961</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">P <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-21">factor</span>(gear)<span class="calepin-syntax-scope-26">,</span> mtcars)
 B <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">gram_operator</span>(P<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">ridge</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span>)
 B<span class="calepin-syntax-scope-6">$</span>cells</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 8</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r">X <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-6">~</span> <span class="calepin-syntax-scope-21">factor</span>(cyl) <span class="calepin-syntax-scope-24">*</span> (wt <span class="calepin-syntax-scope-24">+</span> hp) <span class="calepin-syntax-scope-24">+</span> disp<span class="calepin-syntax-scope-26">,</span> mtcars)
 <span class="calepin-syntax-scope-22">gram_operator</span>(X)<span class="calepin-syntax-scope-6">$</span><span class="calepin-syntax-scope-22">mult</span>(<span class="calepin-syntax-scope-21">rep</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">ncol</span>(X)))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>    (Intercept)    factor(cyl)6    factor(cyl)8              wt              hp 
@@ -3639,25 +3650,32 @@ wt:factor(cyl)8  0.000000e+00  0.000000e+00</code></pre></div>
         
         
     
+        
+        
+        
+            
+        
+        
+    
 
     
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="design_statistic.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="gram_diagonal.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">design_statistic</span>
+            <span class="calepin-website-page-nav-title">gram_diagonal</span>
           </span>
         </a>
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="row_kernel.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="quadratic_diagonal.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">row_kernel</span>
+            <span class="calepin-website-page-nav-title">quadratic_diagonal</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

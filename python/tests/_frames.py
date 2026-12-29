@@ -23,10 +23,19 @@ def to_polars(df: pd.DataFrame):
 
 
 def moments(D, y, *, weights=None):
-    """X'WX, X'Wy and y'Wy from design_products()."""
-    names = ["xtx", "xty", "yty"] if weights is None else ["xtwx", "xtwy", "ytwy"]
-    out = XtX.design_products(D, y=y, w=weights, outputs=names)
-    return dict(zip(("xtx", "xty", "yty"), out.values()))
+    """Compute X'WX, X'Wy and y'Wy together for a single response."""
+    with XtX.design_fuse() as out:
+        if isinstance(y, str):
+            y = D.column(y)
+        elif not isinstance(y, XtX.RemoteColumn):
+            y = np.asarray(y)
+        if isinstance(weights, str):
+            weights = D.column(weights)
+        elif weights is not None and not isinstance(weights, XtX.RemoteColumn):
+            weights = out.input(np.asarray(weights))
+        wy = y if weights is None else weights * y
+        out.output(xtx=D.crossprod(weights=weights), xty=D.T @ wy, yty=y.T @ wy)
+    return out
 
 
 def design_matrix(formula, data, *, context=None, table=None, compress=None, **kw):

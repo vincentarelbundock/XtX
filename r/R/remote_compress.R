@@ -17,7 +17,7 @@
 ## Only designs with na.omit are compressed (with na.pass, rows with
 ## missing values put NA where the dense computation does).
 ##
-## Option xtx.remote_compress: "auto" (default) compresses by the
+## Option xtx.remote_compress (default FALSE): "auto" compresses by the
 ## rule of the operation (xtx_compress_rule()) and xtx_compress_worth(), and
 ## gives up when the scan has more than
 ## min(n / 2, getOption("xtx.remote_compress_max", 1e6)) cells;
@@ -25,7 +25,7 @@
 ## A scan that gives up returns no cell: they are counted in the database
 ## (xtx_sql_scan(), `limit`), and the ordinary scan follows.
 
-xtx_compress_mode <- function(mode = getOption("xtx.remote_compress", "auto")) {
+xtx_compress_mode <- function(mode = getOption("xtx.remote_compress", FALSE)) {
     if (!(isTRUE(mode) || isFALSE(mode) || identical(mode, "auto"))) {
         stop("Option `xtx.remote_compress` must be \"auto\", TRUE or FALSE.", call. = FALSE)
     }
@@ -225,7 +225,7 @@ xtx_sql_cells <- function(D, cap) {
 ## many as the rows, and returned none of them (xtx_sql_scan(), `limit`).
 xtx_sql_cell_design <- function(D, res, cap) {
     G <- nrow(res)
-    if (G == 0L || G > xtx_sql_limit(D, cap)) {
+    if (G == 0L || (!is.null(cap) && G > xtx_sql_limit(D, cap))) {
         return(NULL)
     }
     ## (each part's contrasts; the numeric columns multiplied in the locale's order, as ever)

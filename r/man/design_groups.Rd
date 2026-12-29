@@ -183,6 +183,32 @@ the sums of the weights in each pair of groups.
 }
 }
 
+\section{Sparse row scaling}{
+
+Inside a \code{\link[=design_fuse]{design_fuse()}} block, the single column \code{d <- crossprod(g, w)}
+can divide each row of \code{N <- crossprod(g, w * h)} or a grouped matrix
+\code{b <- crossprod(g, w * X)} by its group total. Sparse row divisors must
+be finite and nonzero. Signed weights are allowed.
+
+With single-key groupings on DuckDB and a weight column, the following
+expressions can share a query that returns the occupied triangle of the
+product and the right-hand side. The cross-tab stays in the database.
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{design_fuse(\{
+    N <- crossprod(g, w * h)
+    d <- crossprod(g, w)
+    b <- crossprod(g, w * X)
+    list(S = crossprod(N, N / d), B = crossprod(N, b / d))
+\})
+}\if{html}{\out{</div>}}
+
+The self-join for \code{S} pairs all levels of \code{h} within each group of \code{g}.
+Its work can grow quadratically in the number of levels per group.
+To compute locally, collect \code{design_compute(list(N = N, d = d, b = b))}
+inside the block and use \code{\link[Matrix:Diagonal]{Matrix::Diagonal()}} with the reciprocals of
+the collected group totals.
+}
+
 \examples{
 set.seed(1)
 d <- data.frame(y = rnorm(200), x = rnorm(200),

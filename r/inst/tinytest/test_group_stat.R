@@ -12,6 +12,9 @@ for (key in list("cyl", "mpg", c("cyl", "am"))) {
     g <- design_groups(D, key, lazy = TRUE)
     h <- design_groups(D, key)
     for (x in list(Z, D, with(D, hp))) {
+        ## Column lookup no longer learns unrelated factor levels. Resolve
+        ## the design width before measuring the grouped reductions on D.
+        if (inherits(x, "xtx_remote")) expect_equal(ncol(x), 3L)
         for (w in list(NULL, with(D, disp))) {
             log <- new.env()
             op <- options(xtx.sql_log = log)

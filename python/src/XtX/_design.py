@@ -16,6 +16,25 @@ from ._options import n_threads
 from ._structure import Structure
 
 
+def _vector(v: Any, n: int, what: str) -> np.ndarray:
+    """v as n finite doubles."""
+    a = np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v)
+    if a.dtype.kind not in "biuf" or a.shape != (n,):
+        raise ValueError(f"`{what}` must be a numeric vector of length {n}.")
+    a = np.ascontiguousarray(a, dtype=np.float64)
+    if not _core.all_finite(a):
+        raise ValueError(f"`{what}` must be finite.")
+    return a
+
+
+def _in_memory(x: Any) -> Any:
+    """A design in memory, or a numeric matrix as a design."""
+    from ._algebra import _Algebra
+
+    x = unwrap(x)
+    return x if isinstance(x, (Design, _Algebra)) else from_array(x)
+
+
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
     """y as an n x K float64 Fortran matrix, and whether it was a vector."""
     if hasattr(y, "to_numpy"):
@@ -95,7 +114,7 @@ class Design(MatrixProtocol):
     :func:`from_array`. The matrix of a formula is identical, bit for bit, to
     formulaic's (``np.asarray(D)`` forms it). Products
     with it -- ``D @ B``, ``D.T @ Y``, ``D.crossprod()``, ``D.sum()``,
-    :func:`design_products`, :func:`design_statistic` -- are computed from
+    :func:`design_statistic` -- are computed from
     the factor codes and numeric columns without forming it; they agree
     with the products of the dense matrix up to rounding.
 
@@ -885,11 +904,14 @@ def _is_symmetric(V: np.ndarray) -> bool:
     return bool(np.array_equal(V, V.T))
 
 
-def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
+@record
+def quadratic_diagonal(x: Any, V: Any) -> Any:
     """diag(X V X'), the quadratic form of each row: ``((X @ V) * X).sum(1)``.
 
-    Internal: :func:`XtX.design_products` gives it as ``diag_xvxt``. Computed from the factor codes and numeric columns, with
-    small tables of V and the contrasts, without forming X.
+    Pass a finite square matrix V with one row per column of the design.
+    With a coefficient covariance matrix this gives the prediction variances.
+    Remote designs return a lazy column. Use :func:`design_fuse` to share work
+    with ``x @ b`` on eligible local designs.
     """
     x = unwrap(x)
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
@@ -903,6 +925,10 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
         return x._quad(V)
     if not isinstance(x, Design):
         X = np.asarray(x, dtype=np.float64)
+        if X.ndim != 2:
+            raise ValueError("`x` must be a design or a matrix.")
+        if V.shape != (X.shape[1], X.shape[1]) or not np.all(np.isfinite(V)):
+            raise ValueError(f"`V` must be a finite {X.shape[1]} x {X.shape[1]} matrix.")
         return np.sum((X @ V) * X, axis=1)
     if V.shape != (x.p, x.p):
         raise ValueError(f"`V` must be {x.p} x {x.p}.")
@@ -936,7 +962,9 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     Parameters
     ----------
     x
-        A design or array of columns, or a grouping made by :func:`design_groups`.
+        A design, array of columns, remote column expression or grouping made by
+        :func:`design_groups`. Remote expressions can be reused in successive
+        grouped reductions without collecting their rows.
     stat
         For columns use ``"sum"``, ``"mean"``, ``"var"``, ``"sd"``, ``"min"``, ``"max"``, ``"nobs"`` or
         ``"varying"``. Variance and standard deviation use the sample denominator n - 1
@@ -1000,10 +1028,13 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         raise ValueError('`stat` must be "sum", "mean", "var", "sd", "min", "max", "nobs" or "varying".')
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
+    from ._remote_columns import RemoteColumn
 
+    if isinstance(x, RemoteColumn):
+        from ._statistics import _remote
+
+        return _remote(x, stat, by, weights, False)
     if isinstance(x, (RemoteDesign, RemoteScaled)):
-        from ._remote_columns import RemoteColumn
-
         if isinstance(by, RemoteGroups) and isinstance(x, RemoteDesign):
             from ._remote_groups import _Grouped
             values = by._statistic(x, stat, weights)

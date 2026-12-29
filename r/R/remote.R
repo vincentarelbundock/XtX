@@ -473,7 +473,18 @@ xtx_remote_formula <- function(
         if (length(other)) D$notice <- xtx_remote_notice(D, tt, engine)
         force(contrasts.arg)
         force(engine)
-        return(xtx_pending_remote(xtx_remote_learn(D, tt, tv, contrasts.arg, xlev, drop_unused, engine)))
+        ## Plain SQL designs can expose their rows before learning contrasts.
+        ## A compressed scan can then supply the levels from its own keys.
+        schema <- NULL
+        if (D$schema_only && !xtx_is_db(xtx_con(D))) {
+            D$id <- xtx_tmp_name("xtx")
+            D$cache <- new.env(parent = emptyenv())
+            D["n"] <- list(NULL)
+            schema <- D
+        }
+        return(xtx_pending_remote(
+            xtx_remote_learn(D, tt, tv, contrasts.arg, xlev, drop_unused, engine), schema
+        ))
     }
     xtx_remote_learn(D, tt, tv, contrasts.arg, xlev, drop_unused, engine)
 }
@@ -498,10 +509,12 @@ xtx_defer_transform <- function(v, env) {
 
 ## An R promise memoizes the layout across copies. A modification unwraps
 ## the design first, so ordinary list copy-on-write still isolates changes.
-xtx_pending_remote <- function(value) {
+xtx_pending_remote <- function(value, schema = NULL) {
     contrasts <- getOption("contrasts")
     ready <- FALSE
-    resolve <- function() {
+    force(schema)
+    resolve <- function(schema_only = FALSE) {
+        if (schema_only) return(if (!ready) schema)
         if (!ready) {
             old <- options(contrasts = contrasts)
             on.exit(options(old))
@@ -513,8 +526,18 @@ xtx_pending_remote <- function(value) {
     structure(list(resolve), class = c("xtx_pending_remote", "xtx_remote"))
 }
 
+xtx_pending_schema <- function(x) {
+    if (inherits(x, "xtx_pending_remote")) unclass(x)[[1L]](schema_only = TRUE)
+}
+
 #' @export
-`$.xtx_pending_remote` <- function(x, name) unclass(x)[[1L]]()[[name]]
+`$.xtx_pending_remote` <- function(x, name) {
+    if (name %in% c("src", "na", "id", "scale", "base", "nodes", "cache", "n", "filter")) {
+        schema <- xtx_pending_schema(x)
+        if (!is.null(schema)) return(schema[[name]])
+    }
+    unclass(x)[[1L]]()[[name]]
+}
 
 #' @export
 `$<-.xtx_pending_remote` <- function(x, name, value) {
@@ -547,6 +570,8 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
             ## values that occur, sorted as text)
             x <- if (types[[v$col]] == "factor" && !drop_unused && !isTRUE(v$text)) {
                 src$proto[[v$col]]
+            } else if (!is.null(D$cache$cell_levels[[j]])) {
+                D$cache$cell_levels[[j]]
             } else {
                 xtx_remote_distinct(D, v$col)[[1L]]
             }
@@ -777,7 +802,7 @@ xtx_remote_finish <- function(D, engine) {
     D$assign <- if (is.null(proto$setup)) attr(proto$dense, "assign") else proto$setup$assign
     D$colnames <- colnames(proto)
     D$p <- length(D$colnames)
-    D$cache <- new.env(parent = emptyenv())
+    D$cache <- D$cache %||% new.env(parent = emptyenv())
     if (isTRUE(D$schema_only)) {
         D["n"] <- list(NULL) # keep $n from partially matching $na
     } else {
@@ -786,7 +811,7 @@ xtx_remote_finish <- function(D, engine) {
     }
     D$schema_only <- NULL
     ## identifies the design through copies with scaled rows
-    D$id <- xtx_tmp_name("xtx")
+    D$id <- D$id %||% xtx_tmp_name("xtx")
     D$terms <- xtx_remote_terms(D)
     D$engine <- "sql"
     D <- xtx_sql_prepare(D, proto$setup)
@@ -797,7 +822,8 @@ xtx_remote_finish <- function(D, engine) {
 ## All copies on the same rows share the count, including derived columns.
 xtx_remote_set_n <- function(D, n) {
     n <- as.numeric(n)
-    if (is.environment(D$cache)) D$cache$n <- n
+    cache <- D$cache
+    if (is.environment(cache)) cache$n <- n
     n
 }
 
@@ -1136,6 +1162,7 @@ chooseOpsMethod.xtx_remote <- function(x, y, mx, my, cl, reverse) inherits(y, "x
 
 ## The design without its row scale.
 xtx_remote_unscaled <- function(D) {
+    if (!is.null(xtx_pending_schema(D))) return(D)
     D$scale <- NULL
     D
 }

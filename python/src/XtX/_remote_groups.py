@@ -38,6 +38,8 @@ class RemoteGroups:
     * ``g @ values``: the value of its group in each row (``values`` has one value, or row, per group), a lazy
       column of the design;
     * ``g1.T @ g2``: the number of rows in each pair of groups, a SciPy sparse ``G1 x G2`` matrix (CSR).
+      Use ``g1.T @ (w * g2)`` to sum the remote weight column w in each pair.
+      See :func:`design_fuse` for products that stay in DuckDB.
 
     A grouping belongs to its design: using it with another design (even one made again from the same
     table) raises an error.  A key value that is not among the levels (the table changed since the grouping
@@ -133,6 +135,16 @@ class RemoteGroups:
     def T(self) -> "RemoteGroupsT":
         return RemoteGroupsT(self)
 
+    def __rmul__(self, weights):
+        """Weight each row of this indicator for a sparse crosstab."""
+        from ._remote_columns import RemoteColumn
+        from ._sparse import WeightedGroups
+
+        if not isinstance(weights, RemoteColumn):
+            raise TypeError("A remote grouping requires a remote weight column.")
+        self.design._expr(weights, "weights")
+        return WeightedGroups(self, weights)
+
     @record
     def __matmul__(self, values: Any):
         """The value of each row's group (``values`` has one value, or row, per group, in the order of ``levels``):
@@ -219,9 +231,14 @@ class RemoteGroupsT:
         from ._remote import RemoteDesign
         from ._remote_scaled import RemoteScaled
         from ._remote_columns import RemoteColumn
+        from ._sparse import WeightedGroups
 
         g, other = self.groups, unwrap(other)
         D = g.design
+        if isinstance(other, WeightedGroups):
+            if not isinstance(other.group, RemoteGroups):
+                raise TypeError("Use two groupings of the same remote design.")
+            return _crosstab(g, other.group, other.weights)
         if isinstance(other, RemoteScaled) and executing.get() is not None:
             g._check_design(other._base)
             return g._statistic(other._base, "sum", other._s)
@@ -312,18 +329,23 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     return RemoteColumn(D, ["s.%s" % c for c in out], (node,), vec=vec)
 
 
-def _crosstab(g1: RemoteGroups, g2: RemoteGroups):
+def _crosstab(g1: RemoteGroups, g2: RemoteGroups, weights=None):
     import scipy.sparse
 
     D = g1.design
     if g2.design is not D:
         raise ValueError("The groupings were made on different remote designs.")
     (k1, c1), (k2, c2) = g1._sql_key(), g2._sql_key()
-    df = D._query(f"SELECT {k1} AS __xtx_a, {k2} AS __xtx_b, COUNT(*) AS __xtx_n "
-                  f"FROM ({D._source}) AS s WHERE {D._filter} GROUP BY 1, 2")
+    value, source = "COUNT(*)", D._source
+    if weights is not None:
+        w = D._expr(weights, "weights")
+        source = weights._relation(w)
+        value = f"CASE WHEN COUNT({w}) = COUNT(*) THEN SUM(CAST(({w}) AS DOUBLE)) END"
+    df = D._query(f"SELECT {k1} AS __xtx_a, {k2} AS __xtx_b, {value} AS __xtx_n "
+                  f"FROM ({source}) AS s WHERE {D._filter} GROUP BY 1, 2")
     i = g1._positions(df["__xtx_a"].to_numpy(), c1)
     j = g2._positions(df["__xtx_b"].to_numpy(), c2)
-    x = df["__xtx_n"].to_numpy(dtype=np.float64)
+    x = df["__xtx_n"].to_numpy(dtype=np.float64, na_value=np.nan)
     return scipy.sparse.csr_matrix((x, (i, j)), shape=(g1.G, g2.G))
 
 
@@ -364,6 +386,13 @@ def _metadata_from_rows(df, key, conv):
     return lv.rename(key), counts
 
 
+def _checked_key(key):
+    """Validate keys on the retained DuckDB rows in the same statement."""
+    return (f"CASE WHEN ({key}) IS NULL OR (typeof({key}) IN ('FLOAT','DOUBLE') "
+            f"AND isnan(TRY_CAST(({key}) AS DOUBLE))) THEN error('group key has missing values') "
+            f"ELSE ({key}) END")
+
+
 def _grouped(g, ys, vec, stat, weights):
     """Group over the filtered source, retaining the key in its database type."""
     from ._remote_dialects import DialectConnection
@@ -385,9 +414,7 @@ def _grouped(g, ys, vec, stat, weights):
         # Portable fallback where SQL cannot raise an error for a missing key.
         g._metadata
     else:
-        key = (f"CASE WHEN ({key}) IS NULL OR (typeof({key}) IN ('FLOAT','DOUBLE') "
-               f"AND isnan(TRY_CAST(({key}) AS DOUBLE))) THEN error('group key has missing values') "
-               f"ELSE ({key}) END")
+        key = _checked_key(key)
     items = [f"{key} AS __xtx_g"]
     for j, e in enumerate(exprs):
         value = f"SUM(CAST(({e}) AS DOUBLE))"

@@ -180,7 +180,9 @@ The operations of the #link("operations.html")[Operations] page work as in memor
   #calepin.elements.tab("R", active: true)[
 ```r
 crossprod(D, weights = "w")             # X'WX, weighted by the column w
-design_products(D, y = "y", w = "w", outputs = c("xtwx", "xtwy"))
+w <- with(D, w)
+y <- with(D, y)
+design_fuse({ list(xtwx = crossprod(D, w * D), xtwy = crossprod(D, w * y)) })
 design_statistic(D, "sum", by = "g")    # sums by the values of g
 D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
 ```
@@ -192,14 +194,16 @@ XtX.design_statistic(D, "sum", by = "g")  # sums by the values of g
 g = XtX.design_groups(D, "g")           # a grouping by g, its levels read once
 XtX.design_statistic(D, "mean", by=g, weights="w")  # reused: weighted means by g
 D.sum(weights="w")                      # weighted column sums
-XtX.design_products(D, y="y", w="w", outputs=["xtwx", "xtwy"])
+w, y = D.column("w"), D.column("y")
+with XtX.design_fuse() as out:
+    out.output(xtwx=D.crossprod(weights=w), xtwy=D.T @ (w * y))
 D.filter(D.column("x") > 0)             # a remote design of the selected rows
 (D.column("w") * D).crossprod()         # scaled rows: X'S^2 X, with S.T @ y = X'S y
 ```
   ]
 ]
 
-`design_products()` computes direct products in SQL. For a row loss, use `design_reduce()` to process the response and design together in batches. To compute any operations with fewer scans, name them in one call of `design_fuse()`. See #link("fused-operations.html")[Fused operations].
+XtX computes direct products in SQL. For a row loss, use `design_reduce()` to process the response and design together in batches. To compute any operations with fewer scans, name them in one call of `design_fuse()`. See #link("fused-operations.html")[Fused operations].
 
 In Python, rows are selected by a comparison of columns of the design (`D.filter()`): the filtered design keeps the columns, levels and contrasts of `D`, and only its row count is read. A design is scaled by a number or a column of the same design, never by an array, which has no row order to match. See #link("operations.html#r-and-python")[R and Python].
 
@@ -354,7 +358,7 @@ When the data fit comfortably in memory, a data frame is faster: an in-memory co
 
 = Differences
 
-- Compression decides with rules of its own on a database (R: `options(xtx.remote_compress = )`; Python: `XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design; see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- Remote compression is off by default. Request it for a block with `compress = TRUE` in R or `compress=True` in Python, or set the standalone policy (R: `options(xtx.remote_compress = )`; Python: `XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design; see #link("architecture.html#compression")[Compression]); the results are the same either way.
 - A string where a column is expected: in R it is always the name of a column, and SQL is marked with `DBI::SQL()`; in Python it is a column if one has exactly that name, and SQL otherwise. Names are quoted, whatever characters they hold. Formulas, `with()` expressions and SQL expressions are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
 - `within()` in R and `D.model_spec.get_model_matrix(data)` in Python, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
 - In R, variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows (the option `xtx.remote_max_rows`) unless `force = TRUE`.

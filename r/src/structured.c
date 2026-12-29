@@ -3,9 +3,8 @@
  *
  *  The kernels are those of the shared C core (core/structured.c, see
  *  core/xtx_core.h): this file builds their term structure from R's
- *  set-up list (build_sctx()) and wraps them for .Call().  The products
- *  with the contrasts that follow the moments are done in R
- *  (R/structured.R).
+ *  set-up list (build_sctx()) and wraps them for .Call().  The shared
+ *  contractions in core/contract.c apply the contrasts.
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
@@ -208,84 +207,21 @@ SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_, SEXP known)
     return out;
 }
 
-/* Term descriptions: list per term of list(off, colmap, fvar, fcm), where
-   colmap is the ns x kc matrix of 0-based column indices within the term,
-   fvar the 0-based variable index of each factor (first fastest in the
-   combined level) and fcm the list of their contrast matrices: the term's
-   combined contrast matrix C_t is the Kronecker product of the fcm, the
-   first factor varying fastest. */
+/* The two size estimates used for sparse crossproducts and grouped sums.
+   Structured eligibility has already checked the term dimensions. */
 SEXP xtx_struct_info(SEXP setup, SEXP vars)
 {
     sctx S;
     PROTECT(build_sctx(&S, setup, vars));
-    SEXP contr1 = VECTOR_ELT(setup, XTX_SETUP_CONTR1),
-	contr2 = VECTOR_ELT(setup, XTX_SETUP_CONTR2);
-    SEXP out = PROTECT(allocVector(VECSXP, S.nt));
+    SEXP out = PROTECT(allocVector(REALSXP, 2));
+    double width = 0, rows = 2;
     for (int t = 0; t < S.nt; t++) {
-	const sterm *T = &S.t[t];
-	SEXP el = SET_VECTOR_ELT(out, t, allocVector(VECSXP, 4));
-	SET_VECTOR_ELT(el, 0, ScalarInteger(T->off));
-	SEXP M = SET_VECTOR_ELT(el, 1, allocMatrix(INTSXP, T->ns, T->kc));
-	SEXP fv = SET_VECTOR_ELT(el, 2, allocVector(INTSXP, T->nf));
-	SEXP fc = SET_VECTOR_ELT(el, 3, allocVector(VECSXP, T->nf));
-	for (int f = 0; f < T->nf; f++) {
-	    INTEGER(fv)[f] = T->fvar[f];
-	    SET_VECTOR_ELT(fc, f, VECTOR_ELT(T->fsel[f] == 1 ? contr1 : contr2, T->fvar[f]));
-	}
-	xtx_core_colmap(T, INTEGER(M));
+        width += S.t[t].ns;
+        rows += (double) S.t[t].L * S.t[t].ns;
     }
+    REAL(out)[0] = width;
+    REAL(out)[1] = rows;
     UNPROTECT(2);
-    return out;
-}
-
-/* kron_mode() from R: X an array with l = nrow(A) rows first, A, B (or
-   NULL) contrast matrices; an R x (ka kb) matrix. */
-SEXP xtx_kron_mode(SEXP X_, SEXP A_, SEXP B_)
-{
-    int l = nrows(A_), ka = ncols(A_), kb = isNull(B_) ? 1 : ncols(B_);
-    if (!isNull(B_) && nrows(B_) != l) error("internal error: contrasts of different levels");
-    R_xlen_t len = XLENGTH(X_);
-    if (l == 0 || len % l) error("internal error: moments do not match the contrasts");
-    R_xlen_t R = len / l;
-    if (R > INT_MAX) error("internal error: too many moments");
-    SEXP out = PROTECT(allocMatrix(REALSXP, (int) R, ka * kb));
-    xtx_core_kron_mode(REAL(X_), R, l, REAL(A_), ka, isNull(B_) ? NULL : REAL(B_), kb, REAL(out));
-    UNPROTECT(1);
-    return out;
-}
-
-/* Compact prediction map, using a zero weight for empty contrast rows. */
-SEXP xtx_contrast_selection(SEXP cm)
-{
-    int l = xtx_cm_nrow(cm);
-    SEXP map = PROTECT(allocVector(VECSXP, 2));
-    int *col = INTEGER(SET_VECTOR_ELT(map, 0, allocVector(INTSXP, l)));
-    double *val = REAL(SET_VECTOR_ELT(map, 1, allocVector(REALSXP, l)));
-    int ok = 1;
-    if (xtx_is_cmap(cm)) {
-	/* an index map is a selection of ones */
-	for (int a = 0; a < l; a++) {
-	    col[a] = INTEGER(cm)[a] >= 0 ? INTEGER(cm)[a] : -1;
-	    val[a] = INTEGER(cm)[a] >= 0 ? 1.0 : 0.0;
-	}
-    } else ok = xtx_core_selection(REAL_RO(cm), l, ncols(cm), col, val);
-    UNPROTECT(1);
-    return ok ? map : R_NilValue;
-}
-
-/* X holds k x R coefficients. Contract the first mode with the selected
-   entry of each contrast row, returning R x levels like kron_mode(). */
-SEXP xtx_selection_mode(SEXP X, SEXP map, SEXP k_)
-{
-    int k = asInteger(k_), levels = LENGTH(VECTOR_ELT(map, 0));
-    if (k <= 0 || XLENGTH(X) % k || XLENGTH(VECTOR_ELT(map, 1)) != levels)
-        error("internal error: invalid contrast selection dimensions");
-    R_xlen_t R = XLENGTH(X) / k;
-    if (R > INT_MAX) error("internal error: too many coefficients");
-    SEXP out = PROTECT(allocMatrix(REALSXP, (int) R, levels));
-    xtx_core_selection_mode(REAL_RO(X), R, k, levels, INTEGER_RO(VECTOR_ELT(map, 0)),
-			    REAL_RO(VECTOR_ELT(map, 1)), REAL(out));
-    UNPROTECT(1);
     return out;
 }
 
@@ -307,76 +243,6 @@ SEXP xtx_struct_gram(SEXP setup, SEXP vars, SEXP w_, SEXP Y_, SEXP nthreads_)
     xtx_core_struct_gram(&S, w, Y, K, asInteger(nthreads_), REAL(G));
     UNPROTECT(2);
     return G;
-}
-
-/* Moments for X'Y (Y n x K): list per term of [L, ns, K] sums of
-   N[u] Y[, k] by level; Y NULL: a column of ones (column sums). */
-SEXP xtx_struct_xty(SEXP setup, SEXP vars, SEXP Y_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
-    int K = 1;
-    const double *Y = NULL;
-    if (Y_ != R_NilValue) {
-	if (nrows(Y_) != S.n) error("non-conformable arguments");
-	K = ncols(Y_);
-	Y = REAL_RO(Y_);
-    }
-    SEXP out = PROTECT(allocVector(VECSXP, S.nt));
-    double **acc = (double **) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(double *));
-    for (int t = 0; t < S.nt; t++)
-	acc[t] = REAL(SET_VECTOR_ELT(out, t, allocVector(REALSXP, (R_xlen_t) S.t[t].L * S.t[t].ns * K)));
-    xtx_core_struct_xty(&S, Y, K, asInteger(nthreads_), acc);
-    UNPROTECT(2);
-    return out;
-}
-
-/* X B from per-term tables P_t [L, ns, K] (P_t = C_t B_t, built in R). */
-SEXP xtx_struct_mult(SEXP setup, SEXP vars, SEXP P, SEXP K_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
-    int K = asInteger(K_);
-    if (LENGTH(P) != S.nt) error("internal error: one table per term");
-    SEXP out = PROTECT(allocMatrix(REALSXP, S.n, K));
-    const double **ptab = (const double **) R_alloc(S.nt > 0 ? S.nt : 1, sizeof(double *));
-    for (int t = 0; t < S.nt; t++) ptab[t] = REAL(VECTOR_ELT(P, t));
-    xtx_core_struct_mult(&S, ptab, K, asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
-}
-
-/* diag(X S X'), S symmetric, from the tables built in R (see
-   xtx_core_struct_quad()): Sdd, A, Mself, pairs and Mpair. */
-SEXP xtx_struct_quad(SEXP setup, SEXP vars, SEXP Sdd_, SEXP A_, SEXP Mself_,
-		     SEXP pairs_, SEXP Mpair_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
-    if (LENGTH(A_) != S.nt || LENGTH(Mself_) != S.nt)
-	error("internal error: one table per term");
-    int np = LENGTH(Mpair_);
-    if (np > 0 && (nrows(pairs_) != 2 || ncols(pairs_) != np))
-	error("internal error: one table per pair of terms");
-    const int *pr = np > 0 ? INTEGER(pairs_) : NULL;
-    int qd = xtx_core_dense_columns(&S, NULL);
-    if (qd > 0 && (nrows(Sdd_) != qd || ncols(Sdd_) != qd))
-	error("internal error: the dense block of 'S' must be %d x %d", qd, qd);
-    int nta = S.nt > 0 ? S.nt : 1;
-    const double **atab = (const double **) R_alloc(nta, sizeof(double *));
-    const double **stab = (const double **) R_alloc(nta, sizeof(double *));
-    for (int t = 0; t < S.nt; t++) {
-	int fac = S.t[t].L != 1;
-	atab[t] = fac && qd > 0 ? REAL(VECTOR_ELT(A_, t)) : NULL;
-	stab[t] = fac ? REAL(VECTOR_ELT(Mself_, t)) : NULL;
-    }
-    const double **ptab = (const double **) R_alloc(np > 0 ? np : 1, sizeof(double *));
-    for (int j = 0; j < np; j++) ptab[j] = REAL(VECTOR_ELT(Mpair_, j));
-    SEXP out = PROTECT(allocVector(REALSXP, S.n));
-    xtx_core_struct_quad(&S, qd > 0 ? REAL(Sdd_) : NULL, atab, stab, np, pr, ptab,
-			 asInteger(nthreads_), REAL(out));
-    UNPROTECT(2);
-    return out;
 }
 
 /* A lower bound on the absolute value of every non-zero entry of the
