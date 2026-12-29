@@ -25,7 +25,7 @@ def blocks(x):
 D = blocks(X1)
 OBJECTS = {
     "design": D,
-    "dense": XtX.design_matrix(np.asarray(D)),
+    "dense": XtX.from_array(np.asarray(D)),
     "scaled": np.arange(1.0, N + 1) * D,
     "columns": D[:, [3, 1, 1]],
     "combination": D - blocks(X2),
@@ -163,7 +163,7 @@ def test_transpose(name):
 
 def test_transpose_scale_of_a_square_design():
     # (a column of p values scales the rows of the transpose: not a scale of the design's rows)
-    sq = XtX.design_matrix(np.eye(3))
+    sq = XtX.from_array(np.eye(3))
     with pytest.raises(ValueError, match="scaled"):
         sq.T * np.ones((3, 1))
     same(sq.T * np.arange(3.0), np.eye(3) * np.arange(3.0))

@@ -6,6 +6,7 @@ joint-row kernel."""
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX._design import quadratic_diagonal
@@ -76,8 +77,8 @@ def check_skip_bits(monkeypatch, J, seed=0):
 def test_identical_terms_left_out(monkeypatch):
     rng = np.random.default_rng(1)
     d = data(rng)
-    D = XtX.design_matrix(FORMULA, d)
-    D1, D0 = XtX.design_matrix(D, d.assign(x=d.x + 1)), XtX.design_matrix(D, d)
+    D = design_matrix(FORMULA, d)
+    D1, D0 = design_matrix(D, d.assign(x=d.x + 1)), design_matrix(D, d)
     J = D1 - D0
     names = [t.name if hasattr(t, "name") else None for t in D._structure.terms]
     same = J._skip(_MULT, np.ones(D.p))
@@ -108,16 +109,16 @@ def test_identical_terms_nonfinite_and_large(monkeypatch):
     # NaN, Inf and missing codes in terms that are the same in both designs: those terms stay, and the
     # zeros of the others meet their NaN in the Gram matrix and the quadratic diagonal
     d = data(rng, nan=True)
-    D = XtX.design_matrix(FORMULA, d, na_action="ignore")
-    J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
+    D = design_matrix(FORMULA, d, na_action="ignore")
+    J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
     same = J._skip(_MULT, np.ones(D.p))
     assert same and not J._skip(_GRAM, None) and not J._skip(_QUAD, np.eye(D.p))
     check_skip_bits(monkeypatch, J)
     assert np.isnan(J.crossprod()).any()
     # entries too large for the products to be regrouped safely: not left out
     d = data(rng, big=True)
-    D = XtX.design_matrix(FORMULA, d)
-    J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
+    D = design_matrix(FORMULA, d)
+    J = design_matrix(D, d.assign(x=d.x + 1)) - design_matrix(D, d)
     check_skip_bits(monkeypatch, J)
     assert not J._skip(_QUAD, np.eye(D.p))
 
@@ -125,8 +126,8 @@ def test_identical_terms_nonfinite_and_large(monkeypatch):
 def test_identical_terms_column_subsets(monkeypatch):
     rng = np.random.default_rng(3)
     d = data(rng)
-    D = XtX.design_matrix(FORMULA, d)
-    J = XtX.design_matrix(D, d.assign(x=d.x + 1, f="b")) - XtX.design_matrix(D, d)
+    D = design_matrix(FORMULA, d)
+    J = design_matrix(D, d.assign(x=d.x + 1, f="b")) - design_matrix(D, d)
     p = D.p
     for j in ([1, 2, 3], [0, 5, 5, 1], list(range(p - 1, -1, -2))):
         Jc = J[:, j]
@@ -144,10 +145,10 @@ def test_identical_terms_column_subsets(monkeypatch):
 def test_cancellation_unchanged():
     # identical entries still cancel exactly within a term that changes
     d = pd.DataFrame({"x": np.linspace(1e8, 1e8 + 10, 11), "f": list("abcabcabcab"), "z": np.arange(11.0)})
-    D = XtX.design_matrix("~ x * f + z", d)
+    D = design_matrix("~ x * f + z", d)
     x1 = d.x.to_numpy().copy()
     x1[::2] += 1e-3  # half of the rows change
-    D1 = XtX.design_matrix(D, d.assign(x=x1))
+    D1 = design_matrix(D, d.assign(x=x1))
     J = D1 - D
     X = np.asarray(D1) - np.asarray(D)
     b = np.array([1.0, 1e3, -2.0, 3.0, 5.0, 7.0, 1.0])
@@ -182,13 +183,13 @@ def test_aligned_joint_rows_bits(seed):
     rng = np.random.default_rng(seed)
     n = 300
     d = data(rng, n=n, nan=seed % 2 == 1, big=seed % 3 == 2)
-    D = XtX.design_matrix(FORMULA + " + x:z", d, na_action="ignore")
+    D = design_matrix(FORMULA + " + x:z", d, na_action="ignore")
     d1 = d.assign(x=np.where(rng.uniform(size=n) < 0.5, d.x + 1, d.x),
                   f=np.where(rng.uniform(size=n) < 0.3, "c", d.f), z=d.z * 2)
     if seed % 2:
         d1.loc[[4, 20], "x"] = np.nan
         d1.loc[[6], "f"] = None
-    D1, D0 = XtX.design_matrix(D, d1), XtX.design_matrix(D, d)
+    D1, D0 = design_matrix(D, d1), design_matrix(D, d)
     p = D.p
     t1, t0 = _terms(D1), _terms(D0)
     b, B = rng.normal(size=(p, 1)), rng.normal(size=(p, 3))

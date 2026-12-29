@@ -4,6 +4,7 @@ against pandas and numpy on the dense matrix."""
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 import scipy.sparse
 
 import XtX
@@ -30,7 +31,7 @@ def d():
 
 @pytest.fixture(scope="module")
 def D(d):
-    return XtX.design_matrix("y ~ x + f", d)
+    return design_matrix("y ~ x + f", d)
 
 
 def _only(g):
@@ -51,7 +52,7 @@ def _ref_levels(frame):
 def test_codes_and_levels(d, D, cols):
     g = XtX.design_groups(D, d[cols])
     u, codes = _ref_levels(d[cols].assign(**{c: d[c].astype(int) for c in cols if d[c].dtype == bool}))
-    assert g.codes.dtype == np.int32 and g.n == len(d) and g.design is D
+    assert g.codes.dtype == np.int32 and g.n == len(d) and g.design is D.__wrapped__
     assert np.array_equal(g.codes, codes)
     assert g.G == len(u)
     assert list(g.levels) == cols
@@ -61,7 +62,7 @@ def test_codes_and_levels(d, D, cols):
 
 def test_level_order_cases():
     d = pd.DataFrame({"y": np.arange(8.0)})
-    D = XtX.design_matrix("y ~ 1", d)
+    D = design_matrix("y ~ 1", d)
     s = pd.Series(["b", "B", "a", "A", "_", "b", "é", "Z"])
     assert _only(XtX.design_groups(D, s)).tolist() == ["A", "B", "Z", "_", "a", "b", "é"]
     neg = np.array([3, -1, -10, 0, 3, -1, 7, -10])
@@ -206,7 +207,7 @@ def test_row_selection_makes_a_new_design(d, D):
 def test_levels_argument(d, D):
     g = XtX.design_groups(D, d[["f", "i"]])
     new = d.iloc[:60].copy()
-    D2 = XtX.design_matrix("y ~ x", new)
+    D2 = design_matrix("y ~ x", new)
     sub = pd.DataFrame(g.levels).iloc[::2].reset_index(drop=True)
     g2 = XtX.design_groups(D2, new[["f", "i"]], levels=sub)
     assert g2.G == len(sub) and g2.n == 60
@@ -276,7 +277,7 @@ def test_int32_min_is_a_value_not_missing():
     # INT_MIN is the core's missing integer, but a valid int32 key (xtx#e2yy)
     lo = np.iinfo(np.int32).min
     k32 = np.array([1, lo, 7, lo, 1, 2**31 - 1], dtype=np.int32)
-    D = XtX.design_matrix(np.ones((6, 1)))
+    D = XtX.from_array(np.ones((6, 1)))
     g32, g64 = XtX.design_groups(D, k32), XtX.design_groups(D, k32.astype(np.int64))
     np.testing.assert_array_equal(g32.codes, g64.codes)
     np.testing.assert_array_equal(g32.codes, [2, 1, 3, 1, 2, 4])
@@ -299,7 +300,7 @@ def test_int32_min_is_a_value_not_missing():
 
 def test_composite_key_names_do_not_collide():
     # generated names avoid every given name; one levels column per input (xtx#e2yy)
-    D = XtX.design_matrix(np.ones((3, 1)))
+    D = XtX.from_array(np.ones((3, 1)))
     keys = [pd.Series([1, 1, 1], name="a"), pd.Series([2, 3, 2], name="a"),
             pd.Series([4, 4, 5], name="a1"), pd.Series([6, 6, 6], name="a"),
             pd.Series([7, 7, 7], name="a2"), pd.Series([8, 9, 9], name="a1"),
@@ -316,7 +317,7 @@ def test_composite_key_names_do_not_collide():
 
 def test_dataframe_key_with_repeated_labels():
     # columns read by position: a repeated label is one variable each (Roborev 1315)
-    D = XtX.design_matrix(np.ones((4, 1)))
+    D = XtX.from_array(np.ones((4, 1)))
     k = pd.DataFrame([[1, 2], [1, 3], [2, 2], [1, 2]], columns=["a", "a"])
     g = XtX.design_groups(D, k)
     ref = XtX.design_groups(D, pd.DataFrame({"a": k.iloc[:, 0], "b": k.iloc[:, 1]}))
@@ -328,14 +329,14 @@ def test_dataframe_key_with_repeated_labels():
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8])
 def test_group_batch_narrow_indices(dtype):
     x = np.arange(1., 301)
-    D = XtX.design_matrix(x[:, None])
+    D = XtX.from_array(x[:, None])
     sel = np.array([np.iinfo(dtype).max, 0], dtype=dtype)
     np.testing.assert_array_equal(D.crossprod(by=x, groups=sel)[:, 0, 0], x[sel] ** 2)
 
 
 @pytest.mark.parametrize("sequence", [list, tuple])
 def test_mixed_group_labels(sequence):
-    D = XtX.design_matrix([[1.], [2.], [3.]])
+    D = XtX.from_array([[1.], [2.], [3.]])
     by = sequence([1, "1", 1])
     g = XtX.design_groups(D, by)
     assert _only(g).tolist() == [1, "1"]

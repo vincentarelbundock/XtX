@@ -31,6 +31,10 @@ formulaic asks a materializer to define, which is why the dependency is
 pinned to formulaic 1.x; the tests compare every design with formulaic's own
 matrix. The class claims no type of data (SUPPORTS_INPUT), so formulaic only
 uses it when asked, and is unchanged for its other users.
+
+Rows in DuckDB are the exception: SQL evaluates the formula, so the class
+for them replaces the whole of get_model_matrix(), and formulaic only sees
+the levels of the factors (_remote.py).
 """
 
 from __future__ import annotations
@@ -42,19 +46,20 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from formulaic import Formula, ModelMatrix, ModelSpec
-from formulaic.errors import DataMismatchWarning
-from formulaic.materializers import FormulaMaterializer
+from formulaic import ModelMatrices, ModelMatrix, ModelSpec
+from formulaic.errors import DataMismatchWarning, FormulaMaterializationError
+from formulaic.materializers import FormulaMaterializer, NAAction
 from formulaic.materializers.pandas import PandasMaterializer
 from formulaic.materializers.types import EvaluatedFactor, FactorValues
 from formulaic.materializers.base import EncodedTermStructure
-from formulaic.model_spec import ModelSpecs
 from formulaic.parser.types import Factor
 from formulaic.transforms.contrasts import ContrastsState, SASContrasts, TreatmentContrasts
 from interface_meta import override
 
 from ._design import Design
 from ._pandas import to_pandas
+from ._remote import is_connection, remote_design
+from ._remote_source import is_parquet_source, parquet_design
 from ._structure import Builder, Structure
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
@@ -65,12 +70,6 @@ except ImportError:  # pragma: no cover
 
 # Treatment and SAS contrasts as index maps (False: dense tables, for tests)
 IMPLICIT = True
-
-
-def rhs_formula(formula: Any) -> Any:
-    """The right-hand side of a formula (a model matrix has no response)."""
-    f = formula if isinstance(formula, (ModelSpec, ModelSpecs)) else Formula(formula)
-    return f.rhs if not isinstance(f, ModelSpec) and hasattr(f, "rhs") else f
 
 
 def _columns(values: Any) -> np.ndarray:
@@ -290,28 +289,66 @@ def _structure(mat: XtXMaterializer, spec: ModelSpec, drop_rows: list[int]) -> S
             ]
         )
 
-    return builder.finish(spec=spec, index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
+    return builder.finish(spec=mat._own(spec), index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
                           kept=_kept_positions(mat.nrows, drop_rows), context=mat.kept_context())
 
 
 class XtXMaterializer(FormulaMaterializer):
-    """formulaic's materializer of XtX designs: ``model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)``
-    evaluates the formula as formulaic does for the data (pandas, polars, ...) and returns a :class:`Design`, in
-    formulaic's ``ModelMatrix``. Its ``model_spec`` makes designs of new data."""
+    """formulaic's materializer of XtX designs, chosen with ``materializer=XtX.FormulaicMaterializer`` in
+    ``model_matrix()`` and formulaic's other functions.
+
+    The kind of design depends on the data:
+
+    * a pandas or polars data frame, or anything else that formulaic accepts: formulaic evaluates the formula, and
+      the result is a :class:`Design`;
+    * a DuckDB connection, with the name of a table or view in ``materializer_params={"table": name}``, or paths of
+      Parquet files (a string, globs allowed, or a list of them): the rows stay in the database, which evaluates the
+      formula, and the result is a :class:`RemoteDesign`. ``materializer_params={"compress": ...}`` sets for this
+      design the option ``remote_compress`` of :func:`options`.
+
+    The result is formulaic's ``ModelMatrix`` around the design, or one for each part of the formula (``m.lhs``,
+    ``m.rhs``). Its ``model_spec`` makes the same design of new data in a data frame, with the levels, contrasts and
+    transform state of the first data: ``m.model_spec.get_model_matrix(new)``.
+
+    The matrix is formulaic's, bit for bit, but for one deliberate difference: XtX converts numeric variables to
+    float64 before it multiplies them in an interaction (``a:b``), where formulaic multiplies in their own dtypes:
+    ``int8`` 100 times 100 is 10000 here, and 16 in formulaic.
+
+    Formulas are Python code, which formulaic evaluates for data in memory: pass them only from sources you trust.
+
+    Examples
+    --------
+    >>> import duckdb, numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
+    >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "f": list("abab")})
+    >>> m = model_matrix("y ~ x + f", d, materializer=XtX.FormulaicMaterializer)
+    >>> m.rhs.columns
+    ['Intercept', 'x', 'f[T.b]']
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> r = model_matrix("y ~ x + f", con, materializer=XtX.FormulaicMaterializer,
+    ...                  materializer_params={"table": "d"})
+    >>> np.allclose(r.rhs.T @ r.lhs, m.rhs.T @ m.lhs)
+    True
+    """
 
     REGISTER_NAME = "XtX"  # (a ModelSpec keeps the name of its materializer, not the class)
     REGISTER_OUTPUTS = ("XtX",)
 
     NATIVE: type[FormulaMaterializer]  # formulaic's own class for the data
-    native_output: str | None = None  # the output that the spec of the design asks for
 
     def __new__(cls, data: Any, *args: Any, **kwargs: Any) -> XtXMaterializer:
         if cls is XtXMaterializer:
-            cls = _materializer_class(FormulaMaterializer.for_data(data))
+            if is_connection(data) or is_parquet_source(data):
+                cls = _RemoteMaterializer
+            else:
+                cls = _materializer_class(FormulaMaterializer.for_data(data))
         return object.__new__(cls)
 
     @override
     def _init(self) -> None:
+        if self.params:
+            raise ValueError("`materializer_params` are for data in DuckDB or Parquet files.")
         self.source = self.data  # (formulaic converts some data)
         super()._init()
 
@@ -330,7 +367,7 @@ class XtXMaterializer(FormulaMaterializer):
         return self.source.index.delete(drop_rows) if drop_rows else self.source.index
 
     def kept_context(self) -> dict | None:
-        """The context that the design keeps, for D.column(): the dictionary given to design_matrix(), or, of all
+        """The context that the design keeps, for D.column(): the dictionary given to formulaic, or, of all
         the variables where model_matrix() was called, those of the formula."""
         if isinstance(self.context, dict):
             return self.context or None
@@ -339,11 +376,14 @@ class XtXMaterializer(FormulaMaterializer):
 
     @override
     def _build_model_matrix(self, spec: ModelSpec, drop_rows: Any) -> ModelMatrix:
-        native = spec.update(materializer=self.NATIVE.REGISTER_NAME,
-                             output=self.native_output or self.NATIVE.REGISTER_OUTPUTS[0])
+        native = spec.update(materializer=self.NATIVE.REGISTER_NAME, output=self.NATIVE.REGISTER_OUTPUTS[0])
         S = _structure(self, native, drop_rows)
         D = self._dense(native, drop_rows) if S is None else Design(structure=S)
-        return ModelMatrix(D, spec=D.model_spec.update(materializer=self.REGISTER_NAME, output="XtX"))
+        return DesignMatrix(D, spec=D.model_spec)
+
+    def _own(self, spec: ModelSpec) -> ModelSpec:
+        """The spec of a design: it makes designs, of data in a data frame."""
+        return spec.update(materializer=self.REGISTER_NAME, materializer_params={}, output="XtX")
 
     def _dense(self, spec: ModelSpec, drop_rows: Any) -> Design:
         """The design of formulaic's matrix, for a formula that is not described by a structure. Its numeric factors
@@ -354,9 +394,9 @@ class XtXMaterializer(FormulaMaterializer):
             if e.metadata.kind is Factor.Kind.NUMERICAL:
                 self.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),
                                                           variables=e.variables)
-        mm = super()._build_model_matrix(spec.update(output=self.NATIVE.REGISTER_OUTPUTS[0]), drop_rows)
+        mm = super()._build_model_matrix(spec, drop_rows)
         D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),
-                   spec=mm.model_spec.update(output=spec.output), index=self.kept_index(drop_rows),
+                   spec=self._own(mm.model_spec), index=self.kept_index(drop_rows),
                    dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
         D._shared = False  # (formulaic's matrix, built from the data)
         D._src = (self.source, _kept_positions(self.nrows, drop_rows), None, self.kept_context())
@@ -368,19 +408,80 @@ def _materializer_class(native: type[FormulaMaterializer]) -> type[XtXMaterializ
     return type(f"XtX{native.__name__}", (XtXMaterializer, native), {"NATIVE": native})
 
 
-def design(formula: Any, data: Any, context: dict | None = None, numeric: Any = (), omit: Any = (),
-           **spec_overrides: Any) -> Design:
-    """The design of a formula, or of the model spec of an earlier design, on a data frame. `numeric`: factors that are
-    not evaluated, but columns of ones (a remote design: its SQL computes them). `omit`: positions of rows to drop in
-    any case (design_matrices())."""
+class _RemoteMaterializer(XtXMaterializer, PandasMaterializer):
+    """The materializer of rows in DuckDB. SQL evaluates the formula, not formulaic: see _remote.py."""
+
+    @override
+    def _init(self) -> None:
+        pass
+
+    @override
+    @property
+    def data_context(self) -> Any:
+        return {}
+
+    @override
+    def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
+        specs = ModelSpec.from_spec(spec, context=self.layered_context, **spec_overrides)
+        parts = {"rhs": specs} if isinstance(specs, ModelSpec) else {
+            k: getattr(specs, k) for k in ("lhs", "rhs") if hasattr(specs, k)}
+        if "rhs" not in parts or not all(isinstance(s, ModelSpec) for s in parts.values()):
+            raise NotImplementedError("Remote designs do not support formulas of several parts.")
+        for s in parts.values():
+            if s.structure is not None:
+                raise NotImplementedError("A design cannot be applied to new data in DuckDB or Parquet files: read "
+                                          "these data into a data frame.")
+            if s.output not in (None, "XtX"):
+                raise FormulaMaterializationError(f"XtX has no output {s.output!r}, only 'XtX'.")
+            if s.na_action is not NAAction.DROP:
+                raise NotImplementedError('remote designs drop the rows with a missing value (na_action = "drop").')
+        if drop_rows:
+            raise NotImplementedError("The rows of a remote design have no order: `drop_rows` needs a data frame.")
+        lhs, rhs = parts.get("lhs"), parts["rhs"]
+        make = parquet_design if is_parquet_source(self.data) else remote_design
+        D, y = make(rhs, self.data, response=None if lhs is None else lhs.formula, **self.params)
+        x = DesignMatrix(D, spec=D.model_spec)
+        if lhs is None:
+            return x
+        names = {f.expr for t in lhs.formula for f in t.factors}
+        lhs = design(lhs, pd.DataFrame(index=range(1)), numeric=names).model_spec
+        return ModelMatrices(lhs=_ResponseMatrix(y, spec=lhs), rhs=x)
+
+
+class DesignMatrix(ModelMatrix):
+    """formulaic's ``ModelMatrix`` around a design: numpy's functions and operators see the design."""
+
+    __array_ufunc__ = None  # (`array * m` and `array @ m` are the operators of the design)
+
+    def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
+        return func(*_unwrapped(args), **_unwrapped(kwargs))
+
+    def __reduce_ex__(self, protocol: Any) -> Any:
+        return type(self), (self.__wrapped__, self.model_spec)
+
+
+class _ResponseMatrix(DesignMatrix):
+    """The same around the response of a remote design, a RemoteColumn, which has numpy's ``exp()``, ``log()``, ..."""
+
+    def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
+        return getattr(ufunc, method)(*_unwrapped(inputs), **_unwrapped(kwargs))
+
+
+def _unwrapped(x: Any) -> Any:
+    if isinstance(x, DesignMatrix):
+        return x.__wrapped__
+    if type(x) in (list, tuple):
+        return type(x)(map(_unwrapped, x))
+    if type(x) is dict:
+        return {k: _unwrapped(v) for k, v in x.items()}
+    return x
+
+
+def design(spec: ModelSpec, data: Any, context: dict | None = None, numeric: Any = ()) -> Design:
+    """The design of a model spec on a data frame. `numeric`: factors that are not evaluated, but columns of ones (a
+    remote design: its SQL computes them)."""
     mat = XtXMaterializer(data, context=context or {})
-    spec = ModelSpec.from_spec(rhs_formula(formula), context=mat.layered_context, **spec_overrides)
-    if not isinstance(spec, ModelSpec):
-        raise NotImplementedError("formulas of several parts are not supported.")
     for factor in {f for term in spec.formula for f in term.factors if f.expr in numeric}:
         ones = FactorValues(np.ones(mat.nrows), kind=Factor.Kind.NUMERICAL, spans_intercept=False)
         mat.factor_cache[factor.expr] = EvaluatedFactor(factor=factor, values=ones, variables=set())
-    if spec.output in mat.NATIVE.REGISTER_OUTPUTS:
-        mat.native_output = spec.output
-    spec = spec.update(output=None)
-    return mat.get_model_matrix(spec, drop_rows={int(i) for i in omit}).__wrapped__
+    return mat.get_model_matrix(spec.update(output=None, materializer_params=None)).__wrapped__

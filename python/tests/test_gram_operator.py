@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX._gram_operator import _blocks
@@ -43,7 +44,7 @@ def _is_inner_product(A, rng):
 @pytest.mark.parametrize("formula", CELLS)
 def test_cells(data, formula):
     rng = np.random.default_rng(0)
-    D, w, y = XtX.design_matrix(formula, data), data["w"].to_numpy(), data["y"].to_numpy()
+    D, w, y = design_matrix(formula, data), data["w"].to_numpy(), data["y"].to_numpy()
     v = rng.normal(size=(D.p, 2))
     for ridge in (0.0, rng.uniform(0.1, 0.5, D.p)):
         H = _dense(D, w, ridge)
@@ -63,7 +64,7 @@ def test_cells(data, formula):
 @pytest.mark.parametrize("formula", EXACT)
 def test_exact_preconditioner(data, formula):
     rng = np.random.default_rng(1)
-    D, w, y = XtX.design_matrix(formula, data), data["w"].to_numpy(), data[["y", "t"]].to_numpy()
+    D, w, y = design_matrix(formula, data), data["w"].to_numpy(), data[["y", "t"]].to_numpy()
     v = rng.normal(size=D.p)
     H = _dense(D, w)
     A = XtX.gram_operator(D, weights=w, rhs=y)
@@ -87,7 +88,7 @@ def test_degenerate_designs(data, formula, change):
     d = {"missing cell": data[(data.a != "p") | (data.b != "u")], "constant": data.assign(x=1.0),
          "collinear": data.assign(z=data.x), "no information": data, "none": data}[change]
     w = np.where(d.b == "w", 0.0, d.w) if change == "no information" else d.w.to_numpy()
-    D = XtX.design_matrix(formula, d)
+    D = design_matrix(formula, d)
     A = XtX.gram_operator(D, weights=w)
     v = rng.normal(size=D.p)
     np.testing.assert_allclose(A.mult(v), _dense(D, w) @ v, rtol=1e-8, atol=1e-7)
@@ -98,12 +99,12 @@ def test_rows(data):
     """Designs without a compact form, and signed weights."""
     rng = np.random.default_rng(3)
     d = data[:400]
-    D = XtX.design_matrix("~ x*a + b", d)
+    D = design_matrix("~ x*a + b", d)
     s = d["s"].to_numpy()
-    S = XtX.design_matrix("~ C(a, contr.sum)*x + b", d)
+    S = design_matrix("~ C(a, contr.sum)*x + b", d)
     X = np.asarray(D)
-    dense = [s * D, D - s * D, (D - s * D) * s, D[:, [0, 2, 6]], X, XtX.design_matrix(X), XtX.design_matrix("~ x + z", d), S,
-             XtX.design_matrix("~ 0 + a", d), XtX.design_matrix("~ x:a", d)]
+    dense = [s * D, D - s * D, (D - s * D) * s, D[:, [0, 2, 6]], X, XtX.from_array(X), design_matrix("~ x + z", d), S,
+             design_matrix("~ 0 + a", d), design_matrix("~ x:a", d)]
     for x in dense:
         for w in (None, s, s - 0.6):
             M = np.asarray(x)
@@ -122,7 +123,7 @@ def test_rows(data):
 
 
 def test_weights_keep_the_layout(data):
-    D, w = XtX.design_matrix("~ a*b*x", data), data["w"].to_numpy()
+    D, w = design_matrix("~ a*b*x", data), data["w"].to_numpy()
     A = XtX.gram_operator(D, weights=w)
     v = np.arange(float(D.p))
     before = A.mult(v)
@@ -154,7 +155,7 @@ def test_pairs(formula, na, nb):
     # (four factors: more cells than the rows allow, but few pairs)
     d["e"] = rng.integers(0, 30, len(d)).astype(str)
     d["h"] = rng.integers(0, 30, len(d)).astype(str)
-    D = XtX.design_matrix(formula + " + e + h", d)
+    D = design_matrix(formula + " + e + h", d)
     y = rng.normal(size=len(d))
     for w in (None, rng.uniform(size=len(d)), rng.normal(size=len(d))):
         A = XtX.gram_operator(D, weights=w, ridge=0.5, rhs=y)
@@ -173,20 +174,20 @@ def test_many_potential_cells():
     rng = np.random.default_rng(6)
     i = np.arange(200).repeat(20)
     d = pd.DataFrame({"a": pd.Categorical(i), "b": pd.Categorical(i), "x": rng.normal(size=4000)})
-    D = XtX.design_matrix("~ a + b + x", d)
+    D = design_matrix("~ a + b + x", d)
     v = rng.normal(size=D.p)
     A = XtX.gram_operator(D)
     assert A.cells == 200
     np.testing.assert_allclose(A.mult(v), _dense(D, np.ones(4000)) @ v, rtol=1e-8, atol=1e-8)
     # as many combinations as rows: the rows
     grid = pd.MultiIndex.from_product([range(20), range(30)], names=["a", "b"]).to_frame(index=False).astype("category")
-    assert not XtX.gram_operator(XtX.design_matrix("~ a + b", grid)).compact
+    assert not XtX.gram_operator(design_matrix("~ a + b", grid)).compact
 
 
 def test_conjugate_gradients(data):
     from scipy.sparse.linalg import LinearOperator, cg
 
-    D, w, y = XtX.design_matrix("~ a*x + b + g + z", data), data["w"].to_numpy(), data["y"].to_numpy()
+    D, w, y = design_matrix("~ a*x + b + g + z", data), data["w"].to_numpy(), data["y"].to_numpy()
     A = XtX.gram_operator(D, weights=w, rhs=w * y)
     op, pc = LinearOperator(A.shape, matvec=A.mult), LinearOperator(A.shape, matvec=A.precondition)
     steps = []
@@ -196,17 +197,17 @@ def test_conjugate_gradients(data):
 
 
 def test_blocks(data):
-    D = XtX.design_matrix("~ x*a + b", data)
+    D = design_matrix("~ x*a + b", data)
     out = {base: list(cols) for base, cols in _blocks(D[:0]) if base != 0}
     names = D.columns
     x = names.index("x")
     assert out == {x: [j for j, nm in enumerate(names) if nm.startswith("x:a[")]}
-    assert _blocks(XtX.design_matrix("~ C(a, contr.sum)", data)) == []
-    assert _blocks(XtX.design_matrix("~ 0 + a", data)) == []
+    assert _blocks(design_matrix("~ C(a, contr.sum)", data)) == []
+    assert _blocks(design_matrix("~ 0 + a", data)) == []
 
 
 def test_arguments(data):
-    D = XtX.design_matrix("~ x + a", data[:50])
+    D = design_matrix("~ x + a", data[:50])
     A = XtX.gram_operator(D)
     for bad in (np.zeros(3), np.full(D.p, np.inf), "a", np.zeros((D.p, 1, 1))):
         with pytest.raises(ValueError):

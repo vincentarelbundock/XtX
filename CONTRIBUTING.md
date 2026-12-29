@@ -83,7 +83,8 @@ Public functions, in both packages:
 
 - A primitive that is a base-language operation on a design takes that verb: `crossprod()`, `%*%` / `@`, `colSums()` / `sum()`, and so on.
 - A mathematical quantity of a design is an output of `design_products()`, named by its formula: `xtwx`, `xb`, `diag_xvxt`.
-- The `design_` prefix is only for generic nouns and constructors: `design_matrix()`, `design_groups()`, `design_finite()`, `design_statistic()`.
+- The `design_` prefix is only for generic nouns and constructors: `design_groups()`, `design_finite()`, `design_statistic()`.
+- The packages differ in how a design is built. R has `design_matrix()`. Python has `FormulaicMaterializer`, an extension of formulaic, and `from_array()`, `from_blocks()` and `from_batches()`, which need no formula.
 
 ## Options
 

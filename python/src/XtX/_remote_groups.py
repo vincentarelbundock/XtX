@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from ._numpy import unwrap
 from ._groups import _table
 from ._optional import pd
 
@@ -147,7 +148,7 @@ class RemoteGroupsT:
         from ._remote import RemoteDesign
         from ._remote_columns import RemoteColumn
 
-        g = self.groups
+        g, other = self.groups, unwrap(other)
         D = g.design
         if isinstance(other, RemoteDesign):
             return g._statistic(other, "sum", None)

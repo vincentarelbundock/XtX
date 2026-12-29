@@ -25,7 +25,7 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from XtX._design import quadratic_diagonal
 from XtX._diagonals import gram_diagonal
 
@@ -161,7 +161,7 @@ class Case:
 
 def reference(formula, data, na, full_rank):
     """formulaic's matrix, of the data with narrow numeric dtypes widened to float64 (XtX multiplies the
-    variables of an interaction in float64, deliberately; see design_matrix())."""
+    variables of an interaction in float64, deliberately; see XtX.FormulaicMaterializer)."""
     d = data.copy()
     if d["k"].dtype != bool:
         d["k"] = d["k"].astype(np.float64)
@@ -182,13 +182,13 @@ def representations(case, data):
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        D = XtX.design_matrix(case.formula, data, na_action=case.na, ensure_full_rank=case.full_rank)
+        D = design_matrix(case.formula, data, na_action=case.na, ensure_full_rank=case.full_rank)
     R = reference(case.formula, data, case.na, case.full_rank)
     X = np.asarray(R.to_numpy(), dtype=float)
     assert D.columns == list(R.columns)
     n, p = X.shape
     out = {"structured": (D, X, np.abs(X)),
-           "dense": (XtX.design_matrix(np.asfortranarray(X.copy())), X, np.abs(X))}
+           "dense": (XtX.from_array(np.asfortranarray(X.copy())), X, np.abs(X))}
     r = rng(1)
     s = np.round(r.normal(size=n), 2)
     s[r.random(n) < 0.1] = 0.0
@@ -210,7 +210,7 @@ def representations(case, data):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            J = XtX.design_matrix(D, d1) - XtX.design_matrix(D, d0)
+            J = design_matrix(D, d1) - design_matrix(D, d0)
             X1 = np.asarray(R.model_spec.get_model_matrix(widen(d1)).to_numpy(), float)
             X0 = np.asarray(R.model_spec.get_model_matrix(widen(d0)).to_numpy(), float)
     except ValueError:
@@ -219,7 +219,7 @@ def representations(case, data):
         with np.errstate(all="ignore"):
             out["combination"] = (J, X1 - X0, np.abs(X1) + np.abs(X0))
             s1 = np.round(rng(4).uniform(0.5, 2, n), 2)
-            out["combination_scaled"] = (s1 * XtX.design_matrix(D, d1) - XtX.design_matrix(D, d0),
+            out["combination_scaled"] = (s1 * design_matrix(D, d1) - design_matrix(D, d0),
                                          s1[:, None] * X1 - X0, np.abs(s1[:, None] * X1) + np.abs(X0))
     return out
 
@@ -452,7 +452,7 @@ def known(rep, op, X):
 
 def test_quad_column_subset_infinite_entry():
     d = pd.DataFrame({"x": [np.inf, 1.0]})
-    D = XtX.design_matrix("~ x", d, na_action="ignore")
+    D = design_matrix("~ x", d, na_action="ignore")
     X = np.asarray(D)[:, [1]]
     with np.errstate(all="ignore"):
         ref = np.sum((X @ np.eye(1)) * X, axis=1)  # [inf, 1]
@@ -489,13 +489,13 @@ def remote_check(seed):
             df = con.execute("SELECT * FROM d").df()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            E = XtX.design_matrix(case.formula, df, ensure_full_rank=case.full_rank)
+            E = design_matrix(case.formula, df, ensure_full_rank=case.full_rank)
         Rf = reference(case.formula, df, "drop", case.full_rank)
         Xfull = np.asarray(Rf.to_numpy(), float)
         r = df.loc[E.index].reset_index(drop=True)
         failures = []
         for mode in ("plain", "compressed", "scaled", "filtered"):
-            D = XtX.design_matrix(case.formula, con, table="d", ensure_full_rank=case.full_rank,
+            D = design_matrix(case.formula, con, table="d", ensure_full_rank=case.full_rank,
                                   compress=(mode == "compressed"))
             assert D.columns == list(Rf.columns)
             X, rr = Xfull, r

@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 
@@ -49,13 +50,13 @@ def _same(a, b, rtol=1e-12):
 
 def test_levels_counts_and_one_query(con):
     df = _load(con, _frame())
-    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    D = design_matrix("y ~ f + x", con, table="d")
     n0 = len(D._log)
     g = XtX.design_groups(D, "s")
     assert len(D._log) == n0 + 1  # one GROUP BY, at construction
-    assert isinstance(g, XtX.RemoteGroups) and g.design is D and g.key == "s"
+    assert isinstance(g, XtX.RemoteGroups) and g.design is D.__wrapped__ and g.key == "s"
     keep = df["x"].notna()
-    L = XtX.design_matrix("y ~ f + x", df)
+    L = design_matrix("y ~ f + x", df)
     lg = XtX.design_groups(L, df.loc[keep, "s"])
     # sorted by code point, as the local grouping (upper case first)
     assert g.levels["s"].tolist() == lg.levels["s"].tolist() == ["Bob", "Zed", "alpha", "beta"]
@@ -78,8 +79,8 @@ def test_one_shot_and_local_agree(con, formula, compress):
     d = _frame()
     d.loc[[3, 40, 41], "w"] = np.nan  # (C2: a missing weight makes its group missing)
     df = _load(con, d)
-    D = XtX.design_matrix(formula, con, table="d", compress=compress)
-    L = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d", compress=compress)
+    L = design_matrix(formula, df)
     keep = np.ones(len(df), dtype=bool) if "x" not in formula else df["x"].notna().to_numpy()
     for key in ("g", "s", "k"):
         g = XtX.design_groups(D, key)
@@ -104,9 +105,9 @@ def test_sums_of_columns_and_crosstab(con):
     d = _frame()
     d.loc[[5, 9], "y"] = np.nan
     df = _load(con, d)
-    D = XtX.design_matrix("w ~ f + x", con, table="d")
+    D = design_matrix("w ~ f + x", con, table="d")
     keep = df["x"].notna().to_numpy()
-    L = XtX.design_matrix("w ~ f + x", df)
+    L = design_matrix("w ~ f + x", df)
     g, h = XtX.design_groups(D, "g"), XtX.design_groups(D, "s")
     lg, lh = XtX.design_groups(L, df.loc[keep, "g"]), XtX.design_groups(L, df.loc[keep, "s"])
     sub = df.loc[keep]
@@ -125,8 +126,8 @@ def test_sums_of_columns_and_crosstab(con):
 def test_errors(con):
     d = _frame()
     df = _load(con, d)
-    D = XtX.design_matrix("y ~ f + x", con, table="d")
-    E = XtX.design_matrix("y ~ f + x", con, table="d")  # the same data, another design
+    D = design_matrix("y ~ f + x", con, table="d")
+    E = design_matrix("y ~ f + x", con, table="d")  # the same data, another design
     g = XtX.design_groups(D, "g")
     with pytest.raises(ValueError, match="another remote design"):
         XtX.design_statistic(E, "sum", by=g)
@@ -145,7 +146,7 @@ def test_errors(con):
     with pytest.raises(NotImplementedError, match="per row"):
         g @ np.ones(g.G)
     # local and remote groupings do not mix
-    L = XtX.design_matrix("y ~ f + x", df)
+    L = design_matrix("y ~ f + x", df)
     lg = XtX.design_groups(L, df.loc[df["x"].notna(), "g"])
     with pytest.raises(TypeError):
         XtX.design_statistic(L, "sum", by=g)
@@ -166,7 +167,7 @@ def test_missing_keys(con):
     d.loc[8, "x"] = np.nan  # a missing key on a row the design leaves out is not missing
     _load(con, d)
     con.execute("UPDATE d SET gf = 'NaN'::DOUBLE WHERE gf IS NULL")  # a NaN, not a NULL
-    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    D = design_matrix("y ~ f + x", con, table="d")
     with pytest.raises(ValueError, match="missing values"):
         XtX.design_groups(D, "gf")
     g = XtX.design_groups(D, "gs")
@@ -176,7 +177,7 @@ def test_missing_keys(con):
 def test_changed_table(con):
     d = _frame()
     _load(con, d)
-    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    D = design_matrix("y ~ f + x", con, table="d")
     g = XtX.design_groups(D, "g")
     con.execute("UPDATE d SET g = 9 WHERE g = 0")  # a level disappears, an unseen one appears
     with pytest.raises(ValueError, match="not levels of the grouping"):
@@ -195,7 +196,7 @@ def test_grouping_with_scaled_or_filtered_design():
     con = duckdb.connect()
     d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "g": ["a", "b", "a", "b"]})
     con.execute("CREATE TABLE d AS SELECT * FROM d")
-    D = XtX.design_matrix("~x", con, table="d")
+    D = design_matrix("~x", con, table="d")
     g = XtX.design_groups(D, "g")
     with pytest.raises(NotImplementedError, match="scaled remote design"):
         XtX.design_statistic(2 * D, "sum", by=g)
@@ -211,7 +212,7 @@ def test_wide_integer_keys_stay_distinct(con, ty, compress):
     con.execute(f"""CREATE TABLE d AS SELECT y, w, f, CAST(k AS {ty}) AS k FROM (VALUES
         (1.0, 1.0, 'a', 9007199254740992), (2.0, 2.0, 'b', 9007199254740993), (4.0, 1.0, 'a', 9007199254740993),
         (8.0, 3.0, 'b', 3)) t(y, w, f, k)""")
-    D = XtX.design_matrix("y ~ f", con, table="d", compress=compress)
+    D = design_matrix("y ~ f", con, table="d", compress=compress)
     g = XtX.design_groups(D, "k")
     assert g.G == 3 and g.counts.tolist() == [1, 1, 2]
     assert [int(v) for v in g.levels["k"]] == [3, 2**53, 2**53 + 1]
@@ -227,14 +228,14 @@ def test_wide_integer_keys_stay_distinct(con, ty, compress):
 
 def test_narrow_decimal_keys_unchanged(con):
     con.execute("CREATE TABLE d AS SELECT y, CAST(k AS DECIMAL(10,2)) AS k FROM (VALUES (1.0, 1.5), (2.0, 2.25)) t(y, k)")
-    D = XtX.design_matrix("y ~ 1", con, table="d")
+    D = design_matrix("y ~ 1", con, table="d")
     assert XtX.design_statistic(D, "sum", by="k").index.tolist() == [1.5, 2.25]
     assert XtX.design_groups(D, "k").levels["k"].tolist() == [1.5, 2.25]
 
 
 def test_wide_integer_key_missing(con):
     con.execute("CREATE TABLE d AS SELECT y, CAST(k AS HUGEINT) AS k FROM (VALUES (1.0, 1), (2.0, NULL)) t(y, k)")
-    D = XtX.design_matrix("y ~ 1", con, table="d")
+    D = design_matrix("y ~ 1", con, table="d")
     with pytest.raises(ValueError, match="missing values"):
         XtX.design_groups(D, "k")
     with pytest.raises(ValueError, match="missing values"):

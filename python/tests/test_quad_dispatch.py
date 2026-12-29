@@ -2,6 +2,7 @@
 wide sparse design with a symmetric V, the tables otherwise."""
 
 import numpy as np
+from _frames import design_matrix
 import pandas as pd
 
 import XtX
@@ -28,32 +29,32 @@ def _V(p, sym=True, seed=3):
 
 def test_the_predicate_follows_the_width():
     d = _data()
-    assert _ops.quad_sparse_rows(XtX.design_matrix("y ~ f * g + x", d))
-    assert not _ops.quad_sparse_rows(XtX.design_matrix("y ~ f * x", d))  # p < 128
+    assert _ops.quad_sparse_rows(design_matrix("y ~ f * g + x", d))
+    assert not _ops.quad_sparse_rows(design_matrix("y ~ f * x", d))  # p < 128
 
 
 def test_wide_symmetric_takes_the_row_kernel_bitwise():
-    D = XtX.design_matrix("y ~ f * g + x", _data())
+    D = design_matrix("y ~ f * g + x", _data())
     V = _V(D.p)
     assert np.array_equal(quadratic_diagonal(D, V), _rows.quad(D, V))
     assert not np.array_equal(_ops.quad(D, V), _rows.quad(D, V))
 
 
 def test_wide_nonsymmetric_takes_the_tables_bitwise():
-    D = XtX.design_matrix("y ~ f * g + x", _data())
+    D = design_matrix("y ~ f * g + x", _data())
     V = _V(D.p, sym=False)
     assert np.array_equal(quadratic_diagonal(D, V), _ops.quad(D, V))
 
 
 def test_narrow_takes_the_tables_bitwise():
-    D = XtX.design_matrix("y ~ f * x", _data())
+    D = design_matrix("y ~ f * x", _data())
     V = _V(D.p)
     assert np.array_equal(quadratic_diagonal(D, V), _ops.quad(D, V))
 
 
 def test_extreme_V_takes_the_row_kernel_bitwise():
     # R's range guard: entries outside [1e-100, 1e100] skip the tables.
-    D = XtX.design_matrix("y ~ f * x", _data())
+    D = design_matrix("y ~ f * x", _data())
     for sym in (True, False):
         for k in (1e-120, 1e120):
             V = _V(D.p, sym=sym)
@@ -75,12 +76,12 @@ def test_in_range_matches_the_core_scan():
 def test_overflowing_tables_fall_back_to_the_row_kernel(monkeypatch):
     d = _data()
     d["x"] = d["x"] * 1e160  # x^2 V overflows in the tables
-    D = XtX.design_matrix("y ~ f * x", d)
+    D = design_matrix("y ~ f * x", d)
     V = _V(D.p)
     assert not np.all(np.isfinite(_ops.quad(D, V)))
     assert np.array_equal(quadratic_diagonal(D, V), _rows.quad(D, V), equal_nan=True)
     # and the fallback is what returns, whatever the tables gave
-    D2 = XtX.design_matrix("y ~ f * x", _data())
+    D2 = design_matrix("y ~ f * x", _data())
     V2 = _V(D2.p)
     monkeypatch.setattr(_ops, "quad", lambda x, V: np.full(x.n, np.inf))
     assert quadratic_diagonal(D2, V2).tobytes() == _rows.quad(D2, V2).tobytes()

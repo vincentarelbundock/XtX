@@ -12,6 +12,11 @@ from typing import Any
 import numpy as np
 
 
+def unwrap(x: Any) -> Any:
+    """The design in formulaic's ``ModelMatrix`` (a proxy), or `x`."""
+    return getattr(x, "__wrapped__", x) if hasattr(x, "model_spec") else x
+
+
 def as_row_scale(s: Any, n: int) -> np.ndarray:
     """`s` as an array, with one value per row given as a column (n x 1) made a vector."""
     a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s)

@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX._design import quadratic_diagonal
@@ -23,8 +24,8 @@ def _setup(con, formula, na=False):
     d = _frame(na=na)
     d["id"] = np.arange(len(d))
     df = _load(con, d)
-    D = XtX.design_matrix(formula, con, table="d")
-    E = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d")
+    E = design_matrix(formula, df)
     return df, D, E
 
 
@@ -171,7 +172,7 @@ def test_lazy_and_errors(con):
         D @ np.array([np.nan] * D.p)
     with pytest.raises(ValueError):
         quadratic_diagonal(D, np.eye(D.p + 1))
-    D2 = XtX.design_matrix("y ~ f + x", con, table="d")
+    D2 = design_matrix("y ~ f + x", con, table="d")
     with pytest.raises(ValueError):
         c + D2 @ np.ones(D2.p)
 
@@ -203,8 +204,8 @@ def test_enum_and_text_levels(con):
     con.register("__t", d)
     con.execute("CREATE TYPE lv AS ENUM ('a','b','c','d')")
     con.execute("CREATE TABLE e AS SELECT * REPLACE (CAST(f AS lv) AS f) FROM __t")
-    D = XtX.design_matrix("y ~ f * x", con, table="e")
-    E = XtX.design_matrix("y ~ f * x", con.execute("SELECT * FROM e").df())
+    D = design_matrix("y ~ f * x", con, table="e")
+    E = design_matrix("y ~ f * x", con.execute("SELECT * FROM e").df())
     b = np.arange(D.p) / 5
     _same(np.sort(np.asarray(D @ b)), np.sort(E @ b))
 
@@ -219,7 +220,7 @@ R_MULT = ("SELECT CAST((s.__xtx_pNODE_1) AS DOUBLE) AS c1 FROM (SELECT s.*, CAST
 
 def test_statement_is_rs(con):
     _load(con, _frame())
-    D = XtX.design_matrix("~ x + z", con, table="d")
+    D = design_matrix("~ x + z", con, table="d")
     sql = (D @ np.array([0.1, 0.2, 0.3])).sql
     import re
 
@@ -229,7 +230,7 @@ def test_statement_is_rs(con):
 
 def test_remote_quadratic_extreme_diagonal(con):
     con.execute("CREATE TABLE tiny AS SELECT 0.1::DOUBLE AS x, 0.1::DOUBLE AS y")
-    D = XtX.design_matrix("0 + x + y", con, table="tiny")
+    D = design_matrix("0 + x + y", con, table="tiny")
     q = quadratic_diagonal(D, np.diag([1e308, -1e308]))
     np.testing.assert_array_equal(np.asarray(q), [0.])
     q = quadratic_diagonal(D, 1e308 * np.array([[1., -1.], [-1., 1.]]))

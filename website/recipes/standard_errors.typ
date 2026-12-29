@@ -41,6 +41,7 @@ fit <- lm(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
@@ -49,7 +50,7 @@ d = pd.DataFrame({
     "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 11)], n)),  # 10 levels
     "f2": pd.Categorical(rng.choice(list("abcde"), n)),                          # 5 levels
     "cl": rng.integers(1, 1001, n)})
-D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
+D = model_matrix("~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d, materializer=XtX.FormulaicMaterializer)
 y = d["y"].to_numpy()
 bread = np.linalg.inv(D.crossprod())               # (X'X)^-1
 beta = bread @ (D.T @ y)                           # least squares
@@ -83,7 +84,7 @@ all.equal(a, b, check.attributes = FALSE)
 ```python
 V = (e @ e / (D.n - D.p)) * bread                  # vcov of the coefficients
 def fast_predict_se(D, V, newdata):
-    D_new = XtX.design_matrix(D, newdata)
+    D_new = D.model_spec.get_model_matrix(newdata)
     return np.sqrt(XtX.design_products(D_new, V=V, outputs="diag_xvxt")["diag_xvxt"])
 
 X = np.asarray(D)
@@ -277,7 +278,8 @@ sqrt(cbind(HC1 = diag(V_hc1), HC3 = diag(V_hc3), CR1 = diag(V_cl), CR1_2way = di
 
   #calepin.elements.tab("Python")[
 ```python
-Dr = XtX.design_matrix("y ~ x + f", con, table="d")
+Dr = model_matrix("~ x + f", con, materializer=XtX.FormulaicMaterializer,
+                 materializer_params={"table": "d"})
 bread_r = np.linalg.inv(Dr.crossprod())
 b_r = bread_r @ (Dr.T @ "y")
 n_r, k_r = Dr.n, Dr.p
@@ -315,7 +317,7 @@ c(HC1 = all.equal(V_hc1, sandwich::vcovHC(l, type = "HC1"), check.attributes = F
 
   #calepin.elements.tab("Python")[
 ```python
-X = np.asarray(XtX.design_matrix("y ~ x + f", db))
+X = np.asarray(model_matrix("~ x + f", db, materializer=XtX.FormulaicMaterializer))
 y_db = db["y"].to_numpy()
 e_db = y_db - X @ np.linalg.lstsq(X, y_db, rcond=None)[0]
 B = np.linalg.inv(X.T @ X)

@@ -49,6 +49,7 @@ import numpy as np
 import pandas as pd
 import duckdb
 import XtX
+from formulaic import model_matrix
 rng = np.random.default_rng(48)
 n = 5000
 d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(["a", "b", "c"], n)})
@@ -60,8 +61,9 @@ con = duckdb.connect()
 con.register("d_df", d)
 con.execute("CREATE TABLE d AS SELECT * FROM d_df")
 
-D_mem = XtX.design_matrix("y ~ x + f", d)
-D_db = XtX.design_matrix("y ~ x + f", con, table="d")
+D_mem = model_matrix("~ x + f", d, materializer=XtX.FormulaicMaterializer)
+D_db = model_matrix("~ x + f", con, materializer=XtX.FormulaicMaterializer,
+                 materializer_params={"table": "d"})
 ```
   ]
 ]
@@ -140,7 +142,7 @@ rbind(least_squares = coef(lm(y ~ x + f, d)),
   #calepin.elements.tab("Python")[
 ```python
 def coefs(data):
-    D = XtX.design_matrix("y ~ x + f", data)
+    D = model_matrix("~ x + f", data, materializer=XtX.FormulaicMaterializer)
     return np.linalg.solve(D.crossprod(), D.T @ D.column("y"))
 
 pd.DataFrame({"least_squares": coefs(d), "huber": h_db["coef"],

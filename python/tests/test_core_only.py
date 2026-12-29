@@ -59,17 +59,15 @@ scores = XtX.design_products(D, np.zeros(4), K, by=labels, outputs="scores")["sc
 same(scores.values.sum(0), D.T @ K(np.zeros(8))["gradient"])
 assert XtX.design_groups(D, labels).G == 3 and D.crossprod(by=labels).shape == (3, 4, 4)
 XtX.qr(D), XtX.gram_operator(D), D.to_sparse(), sla.lsqr(D, w), pickle.loads(pickle.dumps(D))
-same(XtX.design_matrix(X).crossprod(), X.T @ X)
+same(XtX.from_array(X).crossprod(), X.T @ X)
 assert XtX.design_reduce(D, lambda x: x.sum()).shape == (4,)
 assert XtX.design_finite(D)
-for formula in ("~ x", "y ~ x"):
-    for f in (XtX.design_matrix, XtX.design_matrices):
-        try:
-            f(formula, {"x": x, "y": x})
-        except ImportError as e:
-            assert "xtx[formula]" in str(e), e
-        else:
-            raise AssertionError("a formula worked without formulaic")
+try:
+    XtX.FormulaicMaterializer
+except ImportError as e:
+    assert "xtx[formula]" in str(e), e
+else:
+    raise AssertionError("formulas worked without formulaic")
 assert not OPTIONAL & {m.split(".")[0] for m in sys.modules}
 """
 
@@ -101,14 +99,14 @@ def test_factorize_against_pandas(values, sort):
                                     np.array([1, float("nan")], dtype=object),
                                     np.array(["2020-01-01", "NaT"], dtype="datetime64[D]")])
 def test_missing_labels(values):
-    D = XtX.design_matrix(np.ones((2, 1)))
+    D = XtX.from_array(np.ones((2, 1)))
     for f in (lambda: XtX.design_statistic(D, by=values), lambda: XtX.design_groups(D, values)):
         with pytest.raises(ValueError, match="missing"):
             f()
 
 
 def test_levels_of_other_types():
-    D = XtX.design_matrix(np.ones((5, 1)))
+    D = XtX.from_array(np.ones((5, 1)))
     # integers against float levels, exactly; absent and missing keys give code 0
     g = XtX.design_groups(D, np.array([1, 3, 2, 7, 1]), levels={"k": np.array([3.0, 1.0, 2.5])})
     np.testing.assert_array_equal(g.codes, [2, 1, 0, 0, 2])
@@ -152,7 +150,7 @@ def test_categorical_labels(make):
         if make == "narwhals":
             key = pytest.importorskip("narwhals").from_native(key, series_only=True)
     order = {"pandas": "zma", "Enum": "zma", "Categorical": "mza", "dictionary": "mza"}.get(make, "amz")
-    D = XtX.design_matrix(np.arange(4.0)[:, None])
+    D = XtX.from_array(np.arange(4.0)[:, None])
     g = XtX.design_groups(D, key)
     (levels,) = g.levels.values()
     assert "".join(levels) == order

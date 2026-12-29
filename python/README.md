@@ -13,8 +13,8 @@ pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdir
 pip install "duckdb>=2"   # optional: designs of rows that stay in a DuckDB table
 ```
 
-The core needs only NumPy and SciPy: designs from `XtX.from_blocks()` or a
-numeric matrix, and all their operations. The `formula` extra adds formulaic
+The core needs only NumPy and SciPy: designs from `XtX.from_blocks()` or
+`XtX.from_array()`, and all their operations. The `formula` extra adds formulaic
 and pandas, which formulas, data frames and DuckDB designs need. Without
 formulas, leave out `[formula]`.
 
@@ -27,12 +27,12 @@ import XtX
 from formulaic import model_matrix
 
 d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
-D = XtX.design_matrix("~ x + group", d)
+D = model_matrix("~ x + group", d, materializer=XtX.FormulaicMaterializer)
 beta = np.array([10.0, 2.0, -1.0])
 D @ beta
 
 new = pd.DataFrame({"x": [4.0, 5.0], "group": "a"})
-XtX.design_matrix(D, new) @ beta
+D.model_spec.get_model_matrix(new) @ beta
 
 np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 
@@ -44,8 +44,8 @@ A comparison and its standard error, without forming either design:
 quadratic form has its cross terms, and `J[:, keep]` selects columns.
 
 ```python
-D1 = XtX.design_matrix(D, d.assign(x=d.x + 1))
-D0 = XtX.design_matrix(D, d)
+D1 = D.model_spec.get_model_matrix(d.assign(x=d.x + 1))
+D0 = D.model_spec.get_model_matrix(d)
 J = D1 - D0                      # rows of D1 minus rows of D0
 V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
 z = XtX.design_products(J, beta, V=V, outputs=["xb", "diag_xvxt"])
@@ -56,15 +56,43 @@ keep = ["x", "group[T.b]"]
 J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
 ```
 
-## Using formulaic's functions
+## Building a design
 
-formulaic's own `model_matrix()` returns XtX designs with XtX's materializer:
+| You have | Use | Needs formulaic |
+|---|---|---|
+| A formula, and a data frame, a DuckDB table or Parquet files | `XtX.FormulaicMaterializer` | yes |
+| A numeric matrix | `XtX.from_array(X)`, stored densely | no |
+| Factor codes and numeric columns | `XtX.from_blocks(...)` | no |
+| A design, and its data in batches | `XtX.from_batches(D, read, n_chunks=...)` | yes |
+
+Formulas go through formulaic's own functions, with its options. The
+materializer looks at the data to choose where the rows stay:
 
 ```python
-m = model_matrix("x ~ group", d, materializer=XtX.FormulaicMaterializer)
-m.lhs, m.rhs                           # designs, in formulaic's ModelMatrix
-m.rhs.model_spec.get_model_matrix(d)   # a design of new data
+import duckdb
+
+M = XtX.FormulaicMaterializer
+m = model_matrix("x ~ group", d, materializer=M)       # in memory: pandas, polars
+m.lhs, m.rhs                                           # the response and the design
+m.rhs.column("2 * x")                                  # other variables on the same rows: weights, offsets
+m.rhs.model_spec.get_model_matrix(d)                   # the same design of new data
+
+con = duckdb.connect()
+con.execute("CREATE TABLE t AS SELECT * FROM d")
+r = model_matrix("x ~ group", con, materializer=M, materializer_params={"table": "t"})  # in DuckDB
+r.rhs.T @ r.lhs                                        # computed by the database
 ```
+
+Paths of Parquet files, such as `"data/*.parquet"`, take the place of `con`.
+Designs of rows in a database (`XtX.RemoteDesign`) have fewer operations, and
+their formulas only what SQL can compute. They can be applied to new data in
+a data frame, and no design to new data in a database.
+
+Until version 0.0.5, `XtX.design_matrix()` and `XtX.design_matrices()` built
+designs. Replace `design_matrix(formula, data)` by `model_matrix()` as above,
+`design_matrix(D, new)` by `D.model_spec.get_model_matrix(new)` and
+`design_matrix(X)` by `from_array(X)`. A formula with a response now drops the
+rows where the response is missing, as formulaic does.
 
 ## What is stored densely
 

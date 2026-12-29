@@ -14,12 +14,14 @@ import multiprocessing as mp
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 
 XtX.options(threads=2)
 XtX._core.min_chunk_rows(64)
 rng = np.random.default_rng(1)
 n = 6500
-D = XtX.design_matrix("x * f", pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdef"), n)}))
+d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdef"), n)})
+D = model_matrix("x * f", d, materializer=XtX.FormulaicMaterializer)
 
 def run():
     return [np.asarray(D), D.crossprod(), D.T @ np.ones(n), 

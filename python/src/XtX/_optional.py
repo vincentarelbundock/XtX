@@ -21,7 +21,7 @@ class _Lazy:
         except ModuleNotFoundError as e:
             if e.name is not None and e.name.split(".")[0] in ("formulaic", "pandas"):
                 raise ImportError("Formulas need the packages formulaic and pandas: pip install \"xtx[formula]\". "
-                                  "XtX.from_blocks() and design_matrix() of a numeric matrix do not.") from e
+                                  "XtX.from_array() and XtX.from_blocks() do not.") from e
             raise
         return getattr(module, attribute)
 

@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 import scipy.linalg
 
 import XtX
@@ -72,7 +73,7 @@ FULL = ["y ~ x1 + x2", "y ~ f * g + x1", "y ~ x1 * f + x2", "y ~ 0 + f + g:x1", 
 
 @pytest.mark.parametrize("formula", FULL)
 def test_full_rank_against_lstsq(d, formula):
-    D = XtX.design_matrix(formula, d)
+    D = design_matrix(formula, d)
     X = np.asarray(D)
     q = XtX.qr(D)
     assert q.rank == X.shape[1]
@@ -93,7 +94,7 @@ def test_full_rank_against_lstsq(d, formula):
 
 
 def test_matrix_response(d):
-    D = XtX.design_matrix("y ~ x1 + f", d)
+    D = design_matrix("y ~ x1 + f", d)
     X = np.asarray(D)
     Y = np.column_stack([d.y, d.x2, d.x1**2])
     q = XtX.qr(D)
@@ -110,7 +111,7 @@ RANK_DEFICIENT = ["y ~ x1 + x2 + x3", "y ~ x1 + x3 + x2 + x4", "y ~ f + x1 + x1:
 @pytest.mark.parametrize("formula", RANK_DEFICIENT)
 @pytest.mark.parametrize("tol", [1e-7, 1e-3])
 def test_rank_deficient(d, formula, tol):
-    D = XtX.design_matrix(formula, d, ensure_full_rank=False)
+    D = design_matrix(formula, d, ensure_full_rank=False)
     X = np.asarray(D)
     keep = _independent(X, tol)
     q = XtX.qr(D, tol=tol)
@@ -153,7 +154,7 @@ def test_dense_matrix_and_ties():
 
 
 def test_weights(d):
-    D = XtX.design_matrix("y ~ x1 + f", d)
+    D = design_matrix("y ~ x1 + f", d)
     X = np.asarray(D)
     y = d.y.to_numpy()
     w = d.w.to_numpy()
@@ -168,11 +169,11 @@ def test_weights(d):
 def _shifted_reference(formula, d):
     """The design of d, its design with xb - 1e7 (an exact shift of integers), and the
     integer matrix T with X(shifted) = X T, as it must be (entries 0, 1, -1e7)."""
-    D = XtX.design_matrix(formula, d)
+    D = design_matrix(formula, d)
     d2 = d.copy()
     d2["xb"] = d.xb - 1e7
     X = np.asarray(D)
-    Xt = np.asarray(XtX.design_matrix(formula, d2))
+    Xt = np.asarray(design_matrix(formula, d2))
     Tinv = np.round(np.linalg.lstsq(Xt, X, rcond=None)[0])
     return D, X, Xt, np.round(np.linalg.inv(Tinv))
 
@@ -214,7 +215,7 @@ def test_ill_conditioned_weighted(d):
 
 def test_ill_conditioned_dense_matrix(d):
     # a matrix has no variables: its columns are shifted by their means
-    X = np.asarray(XtX.design_matrix("y ~ xb + x1 + x2", d))
+    X = np.asarray(design_matrix("y ~ xb + x1 + x2", d))
     y = d.y.to_numpy()
     q = XtX.qr(X)
     assert q._centered is not None
@@ -230,11 +231,11 @@ def test_ill_conditioned_dense_matrix(d):
 
 
 def test_well_conditioned_not_centered(d):
-    assert XtX.qr(XtX.design_matrix("y ~ x1 + f", d))._centered is None
+    assert XtX.qr(design_matrix("y ~ x1 + f", d))._centered is None
 
 
 def test_centering_does_not_change_pivot(d):
-    D = XtX.design_matrix("y ~ xb + x1 + x3 + x4", d, ensure_full_rank=False)
+    D = design_matrix("y ~ xb + x1 + x3 + x4", d, ensure_full_rank=False)
     q = XtX.qr(D)
     X = np.asarray(D)
     assert q.rank == len(_independent(X)) == 4
@@ -296,15 +297,15 @@ def test_extreme_mixed_columns():
 def _sources():
     rng = np.random.default_rng(3)
     big = np.asfortranarray(rng.normal(size=(8, 5)))
-    yield "fortran", np.asfortranarray(rng.normal(size=(6, 3))), lambda A: XtX.design_matrix(A)
-    yield "c", rng.normal(size=(6, 3)), lambda A: XtX.design_matrix(A)
-    yield "view", big[:, 1:4], lambda A: XtX.design_matrix(A)
+    yield "fortran", np.asfortranarray(rng.normal(size=(6, 3))), lambda A: XtX.from_array(A)
+    yield "c", rng.normal(size=(6, 3)), lambda A: XtX.from_array(A)
+    yield "view", big[:, 1:4], lambda A: XtX.from_array(A)
     yield "scaled", np.asfortranarray(rng.normal(size=(6, 3))), \
-        lambda A: np.arange(1.0, 7.0) * XtX.design_matrix(A)
+        lambda A: np.arange(1.0, 7.0) * XtX.from_array(A)
     yield "extreme", np.asfortranarray(rng.normal(size=(6, 3)) * [1, 1e-310, 1e200]), \
-        lambda A: XtX.design_matrix(A)
+        lambda A: XtX.from_array(A)
     yield "centered", np.asfortranarray(np.column_stack([np.ones(6), 1e6 + rng.normal(size=(6, 2))])), \
-        lambda A: XtX.design_matrix(A)
+        lambda A: XtX.from_array(A)
 
 
 @pytest.mark.parametrize("name,A,make", list(_sources()), ids=[s[0] for s in _sources()])
@@ -326,11 +327,11 @@ def test_factor_reads_a_snapshot(name, A, make):
 
 def test_snapshot_only_when_shared():
     A = np.asfortranarray(np.arange(1.0, 7.0).reshape(3, 2))
-    D = XtX.design_matrix(A)
+    D = XtX.from_array(A)
     assert XtX.qr(D)._x._dense is not D._dense
     assert D.__array__(copy=False).flags.writeable
     # a C-contiguous array is copied when the design is made: no other copy
-    D = XtX.design_matrix(np.ascontiguousarray(A))
+    D = XtX.from_array(np.ascontiguousarray(A))
     assert XtX.qr(D)._x._dense is D._dense
     assert not D.__array__(copy=False).flags.writeable
     assert XtX.qr(D[[0, 1, 2]])._x._dense is not D._dense
@@ -426,9 +427,9 @@ def test_centered_coef_refined_far_response(dense):
     E = rng.integers(-20, 21, (n, 9))
     d = pd.DataFrame(dict(x=1e5 + xc, y=1e9 + 3 * xc + E[:, 0]))
     Y = 1e9 + 3 * xc[:, None] + E
-    D = XtX.design_matrix("y ~ x", d)
+    D = design_matrix("y ~ x", d)
     if dense:
-        D = XtX.design_matrix(np.asfortranarray(np.asarray(D, dtype=float)))
+        D = XtX.from_array(np.asfortranarray(np.asarray(D, dtype=float)))
     q = XtX.qr(D)
     assert q._centered is not None
     assert _qr._kappa2(q._centered["Rt"]) <= 64
@@ -451,9 +452,9 @@ def test_refine_overflow_keeps_finite(dense):
     # the last finite coefficients, for that response only: the centered
     # solve is finite (mean(y), 0) where y - X b overflows in the middle row
     d = pd.DataFrame(dict(x=1e5 + np.array([-1.0, 0.0, 1.0]), y=[1.4e308, -1.4e308, 1.4e308]))
-    D = XtX.design_matrix("y ~ x", d)
+    D = design_matrix("y ~ x", d)
     if dense:
-        D = XtX.design_matrix(np.asfortranarray(np.asarray(D, dtype=float)))
+        D = XtX.from_array(np.asfortranarray(np.asarray(D, dtype=float)))
     q = XtX.qr(D)
     assert q._centered is not None
     Y = np.c_[d.y, [1.0, 2.0, 4.0]]

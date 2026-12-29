@@ -4,6 +4,7 @@ rules on the values that to_numpy() reads (NULL read as NaN)."""
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from test_remote import _frame, _load, _same
@@ -34,7 +35,7 @@ def odd(con):
     con.execute("UPDATE t SET b = 'NaN'::DOUBLE WHERE id = 5")
     assert con.execute("SELECT COUNT(*) FROM t WHERE a IS NULL").fetchone()[0] == 2
     assert con.execute("SELECT COUNT(*) FROM t WHERE isnan(a)").fetchone()[0] == 1
-    D = XtX.design_matrix("y ~ 1", con, table="t")
+    D = design_matrix("y ~ 1", con, table="t")
     return D, np.array(a, dtype=float), np.array(b, dtype=float)
 
 
@@ -109,8 +110,8 @@ def test_comparisons_of_products(con):
     d = _frame()
     d["id"] = np.arange(len(d))
     df = _load(con, d)
-    D = XtX.design_matrix("y ~ f * x", con, table="d")
-    E = XtX.design_matrix("y ~ f * x", df)
+    D = design_matrix("y ~ f * x", con, table="d")
+    E = design_matrix("y ~ f * x", df)
     b1 = np.linspace(-1, 1, D.p)
     b2 = b1[::-1]
     c = (D @ b1 > D @ b2) & (D.column("x") >= 0)
@@ -123,7 +124,7 @@ def test_comparisons_of_products(con):
     # matrix columns compare column by column
     M = D @ np.column_stack([b1, b2])
     assert np.array_equal(np.sort(np.asarray(M > 0).sum(axis=0)), np.sort(((E @ np.column_stack([b1, b2])) > 0).sum(axis=0)))
-    D2 = XtX.design_matrix("y ~ f * x", con, table="d")
+    D2 = design_matrix("y ~ f * x", con, table="d")
     with pytest.raises(ValueError, match="different remote designs"):
         D @ b1 > D2 @ b1
     with pytest.raises(ValueError, match="different remote designs"):
@@ -174,7 +175,7 @@ def test_where(odd):
         XtX.where(np.ones(D.n, dtype=bool), A, 0.0)
     with pytest.raises(TypeError):
         XtX.where(A > 0, np.zeros(D.n), A)
-    D2 = XtX.design_matrix("y ~ 1", D._con, table="t")
+    D2 = design_matrix("y ~ 1", D._con, table="t")
     with pytest.raises(ValueError, match="different remote designs"):
         XtX.where(A > 0, D2.column("a"), 0.0)
     assert XtX.where([True, False], [1, 2], [3, 4]).tolist() == [1, 4]
@@ -214,8 +215,8 @@ def test_summaries_of_booleans_and_matrix_columns(con):
     d = _frame()
     d["id"] = np.arange(len(d))
     df = _load(con, d)
-    D = XtX.design_matrix("y ~ f * x", con, table="d")
-    E = XtX.design_matrix("y ~ f * x", df)
+    D = design_matrix("y ~ f * x", con, table="d")
+    E = design_matrix("y ~ f * x", df)
     rng = np.random.default_rng(9)
     b1, b2 = rng.normal(size=D.p), rng.normal(size=D.p)
     # same-design expressions assembled from separate products
@@ -252,7 +253,7 @@ def test_summaries_of_booleans_and_matrix_columns(con):
         r.sum(dtype=np.float32)
     with pytest.raises(TypeError):
         np.sum(r, keepdims=True)
-    D2 = XtX.design_matrix("y ~ f * x", con, table="d")
+    D2 = design_matrix("y ~ f * x", con, table="d")
     with pytest.raises(ValueError, match="different remote designs"):
         (r - D2 @ b1).sum()
 
@@ -261,7 +262,7 @@ def test_summary_reads_no_rows(con):
     """A summary sends one aggregate: the statement returns one row, not the values."""
     d = _frame(n=2000)
     _load(con, d)
-    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    D = design_matrix("y ~ f + x", con, table="d")
     r = (D.column("y") - D @ np.ones(D.p)) ** 2
     r.sum()
     sql = D._log[-1]
@@ -273,7 +274,7 @@ def test_rowwise_min_max_sql_is_linear(con):
     """Roborev 1318: the row-wise min and max of a matrix column name each column a fixed number of times."""
     d = _frame()
     _load(con, d)
-    D = XtX.design_matrix("y ~ x", con, table="d")
+    D = design_matrix("y ~ x", con, table="d")
     lens = {}
     for k in (10, 40):
         B = np.vstack([np.linspace(-1, 1, k), np.linspace(1, 2, k)])

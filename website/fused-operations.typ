@@ -42,12 +42,14 @@ cbind(fit = pred$xb, se = sqrt(pred$diag_xvxt))
 
   #calepin.elements.tab("Python")[
 ```python
-D = XtX.design_matrix("mpg ~ wt * C(cyl)", mtcars)
+from formulaic import model_matrix
+
+D = model_matrix("~ wt * C(cyl)", mtcars, materializer=XtX.FormulaicMaterializer)
 y = mtcars["mpg"].to_numpy()
 XX = D.crossprod()
 beta = np.linalg.solve(XX, D.T @ y)
 V = np.linalg.inv(XX) * np.sum((y - D @ beta) ** 2) / (D.n - D.p)
-X = XtX.design_matrix(D, mtcars[:3])
+X = D.model_spec.get_model_matrix(mtcars[:3])
 
 pred = XtX.design_products(X, beta, V=V, outputs=["xb", "diag_xvxt"])
 pd.DataFrame({"fit": pred["xb"], "se": np.sqrt(pred["diag_xvxt"])})
@@ -100,10 +102,11 @@ all.equal(b, coef(ref))
 
   #calepin.elements.tab("Python")[
 ```python
-m = XtX.design_matrices("mpg ~ wt + C(cyl)", mtcars, weights="1 + am")
-z = XtX.design_products(m.x, y=m.y, w=m.weights, outputs=["xtwx", "xtwy"])
+m = model_matrix("mpg ~ wt + C(cyl)", mtcars, materializer=XtX.FormulaicMaterializer)
+D = m.rhs
+z = XtX.design_products(D, y=m.lhs, w=D.column("1 + am"), outputs=["xtwx", "xtwy"])
 b = np.linalg.solve(z["xtwx"], z["xtwy"]).ravel()
-dict(zip(m.x.columns, b.round(4).tolist()))
+dict(zip(D.columns, b.round(4).tolist()))
 ```
   ]
 ]
@@ -143,13 +146,14 @@ c(before = step$value, after = check$value)
 
   #calepin.elements.tab("Python")[
 ```python
-m = XtX.design_matrices("am ~ wt + hp", mtcars)
-loss = XtX.row_kernel("logit", m.y)
-b = np.zeros(m.x.p)
+m = model_matrix("am ~ wt + hp", mtcars, materializer=XtX.FormulaicMaterializer)
+D = m.rhs
+loss = XtX.row_kernel("logit", m.lhs)
+b = np.zeros(D.p)
 
-step = XtX.design_products(m.x, b, loss, outputs=["value", "gradient", "hessian"])
+step = XtX.design_products(D, b, loss, outputs=["value", "gradient", "hessian"])
 trial = b - np.linalg.solve(step["hessian"], step["gradient"])
-check = XtX.design_products(m.x, trial, loss, outputs="value")
+check = XtX.design_products(D, trial, loss, outputs="value")
 {"before": round(step["value"], 5), "after": round(check["value"], 5)}
 ```
   ]
@@ -171,7 +175,7 @@ all.equal(colSums(g$scores), step$gradient)
 
   #calepin.elements.tab("Python")[
 ```python
-g = XtX.design_products(m.x, b, loss, by=mtcars["cyl"], outputs=["scores", "xtx"])
+g = XtX.design_products(D, b, loss, by=mtcars["cyl"], outputs=["scores", "xtx"])
 g["scores"]
 np.allclose(g["scores"].values.sum(axis=0), step["gradient"])
 ```
@@ -203,7 +207,7 @@ all.equal(custom, native)
   #calepin.elements.tab("Python")[
 ```python
 def squared_error(eta, rows, order):
-    e = eta - m.y[rows]
+    e = eta - np.ravel(m.lhs)[rows]
     out = {"value": np.sum(e**2) / 2}
     if order >= 1:
         out["d1"] = e
@@ -212,8 +216,8 @@ def squared_error(eta, rows, order):
     return out
 
 want = ["value", "gradient", "diag_hessian", "curvature"]
-custom = XtX.design_products(m.x, b, squared_error, outputs=want)
-native = XtX.design_products(m.x, b, XtX.row_kernel("gaussian", m.y), outputs=want)
+custom = XtX.design_products(D, b, squared_error, outputs=want)
+native = XtX.design_products(D, b, XtX.row_kernel("gaussian", np.ravel(m.lhs)), outputs=want)
 all(np.allclose(custom[k], native[k]) for k in want)
 ```
   ]
@@ -252,7 +256,7 @@ all.equal(design_reduce(stream, evaluate, y = "am"), step)
 def read_batch(i):                       # i = 0, 1, 2, 3
     return mtcars[8 * i:8 * (i + 1)]
 
-stream = XtX.design_matrix("~ wt + hp", read_batch, n_chunks=4, prototype=mtcars)
+stream = XtX.from_batches(D, read_batch, n_chunks=4)
 
 def evaluate(X, y):
     return XtX.design_products(X, b, XtX.row_kernel("logit", y), outputs=["value", "gradient", "hessian"])
@@ -271,7 +275,7 @@ For repeated products with a very wide design, #link("reference/r/gram_operator.
 - There is no `design_prepare()`: a design keeps what it prepares for the next call.
 - A loss of your own is called once, with all the rows: `rows` is a slice, and `eta[0]` is the predictor of row 0.
 - `design_reduce()` numbers the batches from 0. Its inputs can also go by keyword, as `design_reduce(stream, evaluate, y="am")`, which its argument `compress` needs.
-- With DuckDB or Parquet data, the response of `design_matrices()` must be numeric.
+- With DuckDB or Parquet data, the response of the formula must be numeric.
 - The tiles serve the derivatives of the native losses. Other requests use separate products, which are as fast there.
 
-Reference: #link("reference/python/XtX.design_products.html")[design_products], #link("reference/python/XtX.row_kernel.html")[row_kernel], #link("reference/python/XtX.design_matrices.html")[design_matrices], #link("reference/python/XtX.design_reduce.html")[design_reduce], #link("reference/python/XtX.gram_operator.html")[gram_operator].
+Reference: #link("reference/python/XtX.design_products.html")[design_products], #link("reference/python/XtX.row_kernel.html")[row_kernel], #link("reference/python/XtX.from_batches.html")[from_batches], #link("reference/python/XtX.design_reduce.html")[design_reduce], #link("reference/python/XtX.gram_operator.html")[gram_operator].

@@ -79,6 +79,7 @@ pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdir
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 
 df = pd.DataFrame({
     "y": np.random.normal(size=1000),
@@ -86,7 +87,7 @@ df = pd.DataFrame({
     "f": np.random.choice(["a", "b", "c"], size=1000),
     "g": np.random.choice(["u", "v"], size=1000),
 })
-D = XtX.design_matrix("x * f + g", df)
+D = model_matrix("x * f + g", df, materializer=XtX.FormulaicMaterializer)
 
 # Products and sums without forming the dense matrix
 y = df["y"].to_numpy()
@@ -102,7 +103,7 @@ S = D.to_sparse()
 # Predictions on new data, with the same coding, and their standard errors
 sigma2 = np.sum((y - D @ beta) ** 2) / (D.n - D.p)
 V = sigma2 * np.linalg.inv(XtX_)
-D_new = XtX.design_matrix(D, df.head())
+D_new = D.model_spec.get_model_matrix(df.head())
 pred = XtX.design_products(D_new, beta, V=V, outputs=["xb", "diag_xvxt"])
 pred["xb"], np.sqrt(pred["diag_xvxt"])
 

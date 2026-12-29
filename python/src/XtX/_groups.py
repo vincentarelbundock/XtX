@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from ._numpy import unwrap
 from . import _core
 
 # Integer keys whose range is at most this many values are coded by direct
@@ -203,7 +204,7 @@ def _by_codes(by: Any, n: int, sort: bool = True) -> tuple[np.ndarray, int, np.n
 
 def _na_msg(name: str) -> str:
     return (f"`key` has missing values (variable `{name}`): every row of the design needs a group. "
-            "Select the rows with a key first (design_matrix() of those rows, or `D[mask]`).")
+            "Select the rows with a key first (a design of those rows, or `D[mask]`).")
 
 
 def _key_name(k: Any, default: str) -> str:
@@ -359,7 +360,7 @@ class GroupsT:
         from ._design import Design, _group_sums
         from ._options import n_threads
 
-        g = self.groups
+        g, other = self.groups, unwrap(other)
         if isinstance(other, Groups):
             codes, codes2 = g._sum_codes(), other._sum_codes()
             if other.n != g.n:
@@ -430,8 +431,9 @@ def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
     Examples
     --------
     >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, 2, 3, 4], "firm": ["b", "a", "b", "a"]})
-    >>> D = XtX.design_matrix("y ~ 1", d)
+    >>> D = model_matrix("~ 1", d, materializer=XtX.FormulaicMaterializer)
     >>> g = XtX.design_groups(D, d["firm"])
     >>> g.codes
     array([2, 1, 2, 1], dtype=int32)
@@ -444,7 +446,8 @@ def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
     >>> import duckdb
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> R = XtX.design_matrix("y ~ 1", con, table="d")
+    >>> R = model_matrix("~ 1", con, materializer=XtX.FormulaicMaterializer,
+    ...                 materializer_params={"table": "d"})
     >>> gr = XtX.design_groups(R, "firm")
     >>> gr.levels["firm"].tolist()
     ['a', 'b']
@@ -454,6 +457,7 @@ def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
     array([[1.],
            [1.]])
     """
+    x = unwrap(x)
     from ._design import Design
     from ._remote import RemoteDesign
 
@@ -462,7 +466,7 @@ def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
 
         return remote_groups(x, key, levels)
     if not isinstance(x, Design):
-        raise TypeError("`x` must be a design made by design_matrix().")
+        raise TypeError("`x` must be a design.")
     n = x.n
     names, cols = _key_parts(key, n)
     if levels is not None:

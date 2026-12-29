@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from XtX._design import quadratic_diagonal
 from test_remote import _frame, _load, _same
 
@@ -26,8 +26,8 @@ def _setup(con, formula="y ~ f * x + h", na=False, **kw):
     d = _frame(na=na)
     d["id"] = np.arange(len(d))
     df = _load(con, d)
-    D = XtX.design_matrix(formula, con, table="d", **kw)
-    E = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d", **kw)
+    E = design_matrix(formula, df)
     return df.loc[E.index], D, E
 
 
@@ -106,7 +106,7 @@ def test_missing_scales(con):
 
 def test_scale_errors(con):
     r, D, E = _setup(con, formula="y ~ f + x")
-    D2 = XtX.design_matrix("y ~ f + x", con, table="d")
+    D2 = design_matrix("y ~ f + x", con, table="d")
     for bad in (lambda: np.ones(D.n) * D, lambda: D * np.ones(D.n), lambda: D * [1.0] * D.n,
                 lambda: D / pd.Series(np.ones(D.n)), lambda: D * "w", lambda: D.column("x") / D, lambda: D * D):
         with pytest.raises(TypeError):
@@ -124,7 +124,7 @@ def test_scale_errors(con):
         XtX.design_statistic(S, "sum", by="g")
     with pytest.raises(NotImplementedError):
         S.filter(D.column("x") > 0)
-    assert isinstance(S.column("y"), RemoteColumn) and S.column("y")._design is D
+    assert isinstance(S.column("y"), RemoteColumn) and S.column("y")._design is D.__wrapped__
 
 
 def test_filter_matches_memory(con):
@@ -209,8 +209,8 @@ def test_scaled_weights_conditions_and_extreme_scales(con):
     _close(S.mean(weights="lg"), Es.mean(weights=r.lg.to_numpy().astype(float)))
     d = pd.DataFrame({"id": [0, 1, 2], "y": [1.0, 2.0, 3.0], "x": [1e-160, 2e-160, 1e-160]})
     _load(con, d, name="tiny")
-    T = XtX.design_matrix("y ~ 0 + x", con, table="tiny")
-    Et = 1e160 * XtX.design_matrix("y ~ 0 + x", d)
+    T = design_matrix("y ~ 0 + x", con, table="tiny")
+    Et = 1e160 * design_matrix("y ~ 0 + x", d)
     q = quadratic_diagonal(1e160 * T, np.eye(1))
     _close(_by_id(q, d), quadratic_diagonal(Et, np.eye(1)))
     _close((1e160 * T).T @ "y", Et.T @ d.y.to_numpy())

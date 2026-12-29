@@ -57,13 +57,14 @@ def test_model_matrix(formula, kind):
         data = with_missing(data)
     m, ref = xtx(formula, data), model_matrix(formula, data)
     same(m, ref)
-    D = XtX.design_matrix(formula, data)
-    assert D.columns == m.columns and np.array_equal(np.asarray(D), np.asarray(m))
-    # the spec of the result gives designs, that of the design formulaic's own matrices
+    # the spec gives designs of new data, also from the rows of a design, and formulaic's own spec can
     new = data[:7]
-    same(m.model_spec.get_model_matrix(new), ref.model_spec.get_model_matrix(new))
-    assert type(D.model_spec.get_model_matrix(new)).__name__ == "ModelMatrix"
-    assert not isinstance(D.model_spec.get_model_matrix(new), XtX.Design)
+    for spec in (m.model_spec, m[:3].model_spec, ref.model_spec.update(materializer="XtX", output="XtX")):
+        same(spec.get_model_matrix(new), ref.model_spec.get_model_matrix(new))
+    # and to_formulaic() formulaic's matrix, with a spec for more of them
+    f = m.to_formulaic()
+    assert type(f.__wrapped__) is type(ref.__wrapped__) and f.model_spec.materializer == ref.model_spec.materializer
+    assert type(f.model_spec.get_model_matrix(new).__wrapped__) is type(ref.__wrapped__)
 
 
 def test_response_and_operations():
@@ -80,8 +81,131 @@ def test_response_and_operations():
     xb = XtX.design_products(m.rhs, np.ones(X.shape[1]), outputs="xb")["xb"]
     np.testing.assert_allclose(xb, X.sum(1), atol=1e-10)
     assert XtX.qr(m.rhs).rank == X.shape[1]
+    a, b = (XtX.row_kernel("gaussian", v)(np.zeros(len(y))) for v in (m.lhs, y))
+    np.testing.assert_array_equal(a["gradient"], b["gradient"])
     same(xtx(m.rhs.model_spec, d), ref.rhs)
-    np.testing.assert_array_equal(np.asarray(XtX.design_matrix(m.model_spec, d)), X)
+    same(m.model_spec.get_model_matrix(d).rhs, ref.rhs)
+
+
+def test_operators_do_not_form_the_matrix(monkeypatch):
+    """The wrapper of formulaic gives numpy's functions and operators the design, not its dense matrix."""
+    m = xtx("x * f", make())
+    X, w = np.asarray(m), make().z.to_numpy()
+
+    def dense(self, *args, **kwargs):
+        raise AssertionError("dense")
+
+    b = np.arange(X.shape[1])
+    monkeypatch.setattr(XtX.Design, "to_numpy", dense)
+    monkeypatch.setattr(XtX.Design, "__array__", dense)
+    new = m.model_spec.get_model_matrix(make())
+    g = XtX.design_groups(m, make().f)
+    assert isinstance(w * m, XtX.Design) and isinstance(m - new, XtX.DesignCombination)
+    for got, want in ((w @ m, w @ X), (np.dot(m, b), X @ b), (np.sum(m, axis=0), X.sum(0)), (np.mean(m), X.mean()),
+                      ((w * m) @ b, w * (X @ b)), (m.T @ m, X.T @ X), (m.T @ new, X.T @ X), (new.crossprod(m), X.T @ X),
+                      (g.T @ m, XtX.design_statistic(m, by=make().f).values), ((m - new) @ b, 0 * X[:, 0])):
+        np.testing.assert_allclose(np.asarray(got), want, atol=1e-10)
+
+
+def test_columns_on_the_rows_of_the_design():
+    """Weights and offsets: D.column() has the rows that the formula keeps."""
+    d = with_missing(make())
+    d.loc[d.index[20], "y"] = np.nan
+    m = xtx("y ~ x", d)
+    keep = d.dropna().index
+    assert m.rhs.index.equals(keep) and len(keep) == 197
+    np.testing.assert_array_equal(m.rhs.column("z"), d.z[keep])
+    np.testing.assert_array_equal(m.rhs.column("2 * z"), 2 * d.z[keep])
+
+
+@pytest.fixture(scope="module", params=["table", "parquet", "path", "paths"])
+def remote(request, tmp_path_factory):
+    duckdb = pytest.importorskip("duckdb")
+    d = with_missing(make())
+    d.loc[d.index[20], "y"] = np.nan
+    con = duckdb.connect()
+    con.register("frame", d)
+    con.execute("CREATE TABLE d AS SELECT * FROM frame")
+    if request.param == "table":
+        return d, con, {"materializer_params": {"table": "d"}}
+    path = tmp_path_factory.mktemp("p") / "d.parquet"
+    con.execute(f"COPY d TO '{path}' (FORMAT PARQUET)")
+    return d, {"parquet": str(path), "path": path, "paths": [str(path)]}[request.param], {}
+
+
+def test_remote(remote):
+    d, src, kw = remote
+    formula = "y ~ 0 + x * f + np.exp(z)"
+    m, r = xtx(formula, d), xtx(formula, src, **kw)
+    assert isinstance(r.rhs, XtX.RemoteDesign) and isinstance(r.lhs, XtX.RemoteColumn)
+    assert r.rhs.shape == m.rhs.shape and r.lhs.shape == m.lhs.shape and r.rhs.columns == m.rhs.columns
+    assert list(r.lhs.model_spec.column_names) == list(m.lhs.columns)
+    np.testing.assert_allclose(r.rhs.crossprod(), m.rhs.crossprod())
+    np.testing.assert_allclose(r.rhs.T @ r.lhs, m.rhs.T @ m.lhs)
+    w = r.rhs.column("abs(z)")
+    z = XtX.design_products(r.rhs, y=r.lhs, w=w, outputs=["xtwy"])["xtwy"]
+    np.testing.assert_allclose(z, m.rhs.T @ (m.rhs.column("abs(z)")[:, None] * np.asarray(m.lhs)))
+    assert isinstance(np.exp(r.lhs), XtX.RemoteColumn)
+    np.testing.assert_allclose(np.sort(np.asarray(np.exp(r.lhs))[:, 0]), np.sort(np.exp(np.asarray(m.lhs)[:, 0])))
+    g = XtX.design_groups(r.rhs, "g")
+    np.testing.assert_allclose(g.T @ r.rhs, XtX.design_statistic(m.rhs, by=d.g[m.rhs.index]).values)
+    # one-sided: the response is not read
+    assert xtx("~ x", src, **kw).shape == (198, 2) == xtx("~ x", d).shape
+    two = xtx("y + I(2 * y) ~ 1", src, **kw).lhs
+    np.testing.assert_allclose(np.asarray(two)[:, 1], 2 * np.asarray(two)[:, 0])
+
+
+def test_new_data_of_a_remote_design(remote):
+    """To a data frame: the matrix of the design of the same rows in memory. To a database: an error, not a design
+    with other columns."""
+    d, src, kw = remote
+    formula = "y ~ x * f + C(g) + np.exp(z)"
+    m, r = xtx(formula, d), xtx(formula, src, **kw)
+    new = make()[:9].assign(f="b", g="v")
+    want = np.asarray(m.rhs.model_spec.get_model_matrix(new))
+    assert want.shape == (9, len(m.rhs.columns))
+    for spec in (r.rhs.model_spec, r.rhs.__wrapped__.model_spec, r.rhs.filter(r.rhs.column("x") > 0).model_spec):
+        got = spec.get_model_matrix(new)
+        assert isinstance(got, XtX.Design) and got.columns == m.rhs.columns
+        np.testing.assert_array_equal(np.asarray(got), want)
+    np.testing.assert_array_equal(np.asarray(r.model_spec.get_model_matrix(new).lhs)[:, 0], new.y)
+    for spec in (m.rhs.model_spec, r.rhs.model_spec, m.model_spec, r.model_spec):
+        with pytest.raises(NotImplementedError, match="cannot be applied to new data in DuckDB"):
+            xtx(spec, src, **kw)
+
+
+def test_remote_errors(remote):
+    d, src, kw = remote
+    for formula, more, error, message in (
+            ("f ~ x", {}, NotImplementedError, "must be numeric"),
+            ("y ~ x | z", {}, NotImplementedError, "several parts"),
+            ("~ poly(x, 2)", {}, NotImplementedError, "no SQL translation"),
+            ("~ x", {"na_action": "ignore"}, NotImplementedError, "na_action"),
+            ("~ x", {"drop_rows": {1}}, NotImplementedError, "drop_rows"),
+            ("~ x", {"output": "numpy"}, FormulaMaterializationError, "output")):
+        with pytest.raises(error, match=message):
+            if "drop_rows" in more:
+                XtX.FormulaicMaterializer(src, **kw.get("materializer_params", {})).get_model_matrix(formula, **more)
+            else:
+                xtx(formula, src, **more, **kw)
+    with pytest.raises(ValueError, match="`materializer_params` are for data in DuckDB"):
+        xtx("x", d, materializer_params={"table": "d"})
+
+
+def test_from_array():
+    X = np.arange(6.0).reshape(3, 2, order="F")
+    assert XtX.from_array(X).columns == ["x0", "x1"]
+    assert XtX.from_array(pd.DataFrame(X, columns=["a", "b"])).columns == ["a", "b"]
+    D = XtX.from_array(X, names=["u", "v"])
+    np.testing.assert_array_equal(D[:, "v"] @ [1.0], X[:, 1])
+    np.testing.assert_array_equal(np.asarray(XtX.from_array([[1, 2], [3, 4]])), [[1, 2], [3, 4]])
+    for bad, error, message in ((lambda: XtX.from_array("~ x"), TypeError, "FormulaicMaterializer"),
+                                (lambda: XtX.from_array(X[:, 0]), ValueError, "two dimensions"),
+                                (lambda: XtX.from_array(X, names=["u"]), ValueError, "one name per column"),
+                                (lambda: XtX.design_matrix(X), AttributeError, "XtX.from_array"),
+                                (lambda: XtX.design_matrices("y ~ x", X), AttributeError, "FormulaicMaterializer")):
+        with pytest.raises(error, match=message):
+            bad()
 
 
 def test_other_ways_to_ask():
@@ -90,8 +214,6 @@ def test_other_ways_to_ask():
     assert type(model_matrix("x", d).__wrapped__) is pd.DataFrame  # the default is unchanged
     with pytest.raises(FormulaMaterializationError):
         xtx("x", d, output="numpy")
-    with pytest.raises(NotImplementedError, match="several parts"):
-        XtX.design_matrix("y ~ x | z", d)
     with pytest.raises(AttributeError):
         XtX.nothing
 

@@ -8,8 +8,8 @@ from typing import Any
 import numpy as np
 
 from . import _core, _ops, _rows
-from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale
-from ._optional import F, pd
+from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, unwrap
+from ._optional import pd
 from ._options import n_threads
 from ._structure import Structure
 
@@ -88,8 +88,10 @@ def _row_positions(i: Any, n: int) -> np.ndarray:
 class Design(MatrixProtocol):
     """A model matrix, described by its terms instead of stored.
 
-    Built by :func:`design_matrix`. The matrix is identical, bit for bit, to
-    formulaic's ``model_matrix()`` (``np.asarray(D)`` forms it). Products
+    Built from a formula by formulaic's functions with
+    ``materializer=XtX.FormulaicMaterializer``, or by :func:`from_blocks` or
+    :func:`from_array`. The matrix of a formula is identical, bit for bit, to
+    formulaic's (``np.asarray(D)`` forms it). Products
     with it -- ``D @ B``, ``D.T @ Y``, ``D.crossprod()``, ``D.sum()``,
     :func:`design_products`, :func:`design_statistic` -- are computed from
     the factor codes and numeric columns without forming it; they agree
@@ -108,8 +110,8 @@ class Design(MatrixProtocol):
     columns : list of str
         The column names, those of formulaic's matrix.
     model_spec : formulaic.ModelSpec or None
-        What ``design_matrix(D, data)`` applies to new data (None for a
-        design made from a numeric matrix).
+        What describes the design to formulaic: ``D.model_spec.get_model_matrix(data)`` is
+        the same design on new data (None for a design without a formula).
     index :
         The row index of the data (pandas), or None.
     structured : bool
@@ -247,7 +249,7 @@ class Design(MatrixProtocol):
         same values, column names, dtypes, index and ``model_spec``.
 
         The values are always those of the design's float64 matrix,
-        ``np.asarray(D)`` (see :func:`design_matrix`: interactions of narrow
+        ``np.asarray(D)`` (interactions of narrow
         integer or ``float32`` variables are computed in float64, where
         formulaic computes them in the narrow dtype). So a column that is a
         product involving a numeric variable (``a:b``, ``f:a``) is always
@@ -259,8 +261,8 @@ class Design(MatrixProtocol):
 
         ``output`` is ``"pandas"`` (a data frame), ``"numpy"``, ``"sparse"``
         (a SciPy CSC matrix) or ``"narwhals"`` (a data frame of the type of
-        the data, such as polars); by default, the output of the design's
-        model spec, as formulaic chooses it for the data.
+        the data, such as polars); by default, the one that formulaic chooses for the
+        data.
         """
         from formulaic import ModelMatrix
 
@@ -268,7 +270,7 @@ class Design(MatrixProtocol):
             raise ValueError("a scaled design is not a formulaic model matrix; use `np.asarray(D)`.")
         spec = self.model_spec
         if output is None:
-            output = spec.output if spec is not None and spec.output in _OUTPUTS else "pandas"
+            output = "pandas" if self._backend is None else "narwhals"
         if output not in _OUTPUTS:
             raise ValueError(f"`output` must be one of {', '.join(map(repr, _OUTPUTS))}.")
         if output == "narwhals" and self._backend is None:
@@ -297,8 +299,8 @@ class Design(MatrixProtocol):
                 m = np.ascontiguousarray(X, dtype=dt)
             else:
                 m = self._to_csc(dt)
-        if spec is not None and spec.output != output:
-            spec = spec.update(output=output)
+        if spec is not None:
+            spec = spec.update(materializer="pandas" if self._backend is None else "narwhals", output=output)
         return ModelMatrix(m, spec=spec)
 
     def to_sparse(self, format: str = "csc") -> Any:
@@ -337,8 +339,9 @@ class Design(MatrixProtocol):
         --------
         >>> import pandas as pd, numpy as np
         >>> import XtX
+        >>> from formulaic import model_matrix
         >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "f": ["a", "b", "c"]})
-        >>> D = XtX.design_matrix("~ x + f", d)
+        >>> D = model_matrix("~ x + f", d, materializer=XtX.FormulaicMaterializer)
         >>> S = D.to_sparse()
         >>> S.format, S.shape, S.nnz
         ('csc', (3, 4), 8)
@@ -464,9 +467,10 @@ class Design(MatrixProtocol):
         Examples
         --------
         >>> import numpy as np, pandas as pd, XtX
+        >>> from formulaic import model_matrix
         >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
-        >>> D = XtX.design_matrix("~ x", d)
-        >>> D.crossprod(XtX.design_matrix("~ 0 + f", d))
+        >>> D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
+        >>> D.crossprod(model_matrix("~ 0 + f", d, materializer=XtX.FormulaicMaterializer))
         array([[2., 2.],
                [4., 6.]])
         >>> D.crossprod(by=d.f)[1]
@@ -541,8 +545,9 @@ class Design(MatrixProtocol):
         --------
         >>> import pandas as pd, numpy as np
         >>> import XtX
+        >>> from formulaic import model_matrix
         >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, np.nan, 3.0, 5.0]})
-        >>> D = XtX.design_matrix("y ~ x", d)
+        >>> D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
         >>> D.column("y - 2 * x")
         array([-1., -2., -7.])
         """
@@ -594,8 +599,9 @@ class Design(MatrixProtocol):
         Examples
         --------
         >>> import pandas as pd, numpy as np, XtX
+        >>> from formulaic import model_matrix
         >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "f": ["a", "b", "c"]})
-        >>> D = XtX.design_matrix("~ x + f", d)
+        >>> D = model_matrix("~ x + f", d, materializer=XtX.FormulaicMaterializer)
         >>> D[:, ["x", "Intercept"]].columns
         ['x', 'Intercept']
         >>> np.asarray(D[1:, 1])
@@ -735,6 +741,7 @@ class Transposed(TransposedMatrix):
 
     def __matmul__(self, Y: Any) -> np.ndarray:
         D = self.design
+        Y = unwrap(Y)
         if Y is D:
             return D.crossprod()
         from ._algebra import _in_memory
@@ -817,143 +824,47 @@ def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | Non
     return res.astype(np.float64)
 
 
-def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None,
-                  na_action: str = "drop", ensure_full_rank: bool = True,
-                  table: str | None = None, compress: Any = None, n_chunks: int | None = None,
-                  prototype: Any = None) -> Design:
-    """Build a design matrix without forming it.
+def from_array(X: Any, *, names: Any = None) -> Design:
+    """A numeric matrix as a design, with the operations of designs.
+
+    It stays dense: the savings in time and memory come from factors, which a formula
+    (:data:`FormulaicMaterializer`) or :func:`from_blocks` describes.
 
     Parameters
     ----------
-    formula
-        A formula, as accepted by formulaic (``"y ~ x * g"``: the response,
-        if any, is ignored), a ``formulaic.ModelSpec``, or an earlier
-        :class:`Design`, to build the same design on new data (levels,
-        contrasts and transform state are then those of the first data).
-        A 2-d numeric array is wrapped as a dense design.
-    data
-        A pandas or polars data frame, or anything formulaic accepts.
-        Or a DuckDB connection (with `table`), or the path of
-        Parquet files (a string, globs allowed, or a list of them, as in R):
-        the rows then stay in the database and the result is a
-        :class:`RemoteDesign`; see below.  Parquet paths open a private
-        in-memory DuckDB connection that reads the files with
-        ``read_parquet()``; it is closed when the design is garbage
-        collected (`table` is then refused).
-        Or, with `prototype`, the data in batches, for :func:`design_reduce`: a
-        function of the number of a batch, from 0, that returns a data
-        frame (with `n_chunks`), or a pyarrow Table, RecordBatch or Dataset.
-    context
-        Extra names for the formula's expressions.
-    na_action, ensure_full_rank
-        As in ``formulaic.model_matrix()``.
-
-    table
-        With a DuckDB connection as `data`: the name of the table or view
-        that holds the rows, quoted as one identifier.  For the rows of a
-        query, make a view of it, a temporary one for instance (which a
-        read-only database allows), and give its name:
-        ``con.execute("CREATE TEMP VIEW v AS SELECT ...")``, then
-        ``design_matrix(formula, con, table="v")``.  Trusted
-        input: formulas are Python code (formulaic evaluates them in memory;
-        remotely they are translated to SQL, never evaluated), and the SQL
-        expressions that remote designs take are run with the rights
-        of the connection; pass them only from sources you trust.  Column
-        names are always quoted, whatever characters they hold (backticks in
-        a formula: ``"y ~ `my col`"``).
-    compress
-        For a remote design: whether its products are computed from the distinct rows of the design (cells of
-        the factors' levels and the values of the numeric variables) instead of the rows.  ``None`` (the
-        default) is the option ``remote_compress`` of :func:`options`, read when a product runs; another value
-        sets the mode of this design, whatever the option.  ``"auto"`` (the default of the option) compresses
-        ``crossprod()`` and ``D.T @ y`` when the design has at least 8 numeric columns and an estimate says
-        that there are few distinct rows (at most 1% of the rows, or the option ``remote_compress_ratio`` if
-        it is smaller, and at most the option ``remote_compress_max``); column sums are not compressed.
-        ``True`` (``"always"``) compresses unless every row is distinct, ``False`` (``"never"``) never.  The
-        products are the same either way, up to rounding.  The argument is also the attribute ``D.compress``.
-    n_chunks
-        When `data` is a function: the number of batches that it reads. Each pass over the data calls it with
-        0, 1, ..., ``n_chunks - 1``, and must get the same rows.
-    prototype
-        For data in batches: a data frame, such as a few rows of the data, with the variables and every level of
-        the factors. It gives the columns of the design, the levels, and the state of transformations such as
-        ``poly()``. Batches keep their rows with missing values.
-
-    Returns
-    -------
-    Design
-        Its matrix, ``np.asarray(D)``, is identical bit for bit to
-        ``formulaic.model_matrix(formula, data).rhs``, with the same column
-        names (``D.columns``), except in one deliberate way: XtX computes in
-        float64, and converts numeric variables to float64 before it
-        multiplies them in an interaction (``a:b``).  formulaic multiplies in
-        the variables' own dtypes, so interactions of narrow integer
-        (``int8``, ``uint8``, ``int16``, ...) or ``float32`` columns can
-        differ: ``int8`` 100 times 100 is 10000 here (formulaic wraps around
-        to 16), and ``float32`` 100 times 1.23 is 123.00000190734863 here
-        (123.0 in formulaic).  Products, conversions (:meth:`Design.to_formulaic`,
-        :meth:`Design.to_sparse`), subsets and designs of new data all use
-        this float64 matrix.  Expressions in the formula (``I(a * b)``,
-        transforms) are evaluated by formulaic, in the data's dtypes.  A
-        design with a term scaled by a constant (``a:2``) is formulaic's own
-        matrix, built from the numeric variables converted to float64 (so its
-        columns are float64).  With a DuckDB connection, a
-        :class:`~XtX._remote.RemoteDesign`: ``crossprod()``, ``D.T @ y`` and
-        column sums, computed by the database (see its documentation for
-        what is supported).
+    X
+        A 2-d numeric array, or a data frame of numeric columns. A float64 array is not copied: leave it unchanged
+        while the design is in use.
+    names
+        The names of the columns. By default those of a data frame, or ``x0``, ``x1``, ...
 
     Examples
     --------
-    >>> import duckdb, pandas as pd, numpy as np
-    >>> import XtX
-    >>> con = duckdb.connect()
-    >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "f": list("abab")})
-    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> D = XtX.design_matrix("y ~ x + f", con, table="d")
-    >>> D.columns
-    ['Intercept', 'x', 'f[T.b]']
-    >>> np.allclose(D.crossprod(), XtX.design_matrix("y ~ x + f", d).crossprod())
-    True
+    >>> import numpy as np, XtX
+    >>> D = XtX.from_array(np.array([[1.0, 2.0], [1.0, 3.0]]), names=["one", "x"])
+    >>> D.crossprod()
+    array([[ 2.,  5.],
+           [ 5., 13.]])
+    >>> D[:, "x"].sum()
+    array([5.])
     """
-    from ._remote import is_connection
-    from ._remote_source import is_parquet_source
-
-    if n_chunks is not None or prototype is not None or callable(data):
-        from ._reduce import DesignBatches
-
-        if na_action != "drop" or table is not None or compress is not None:
-            raise ValueError("`na_action`, `table` and `compress` are not used with data in batches.")
-        return DesignBatches(formula, data, n_chunks, prototype, context, ensure_full_rank)
-    if is_parquet_source(data):
-        from ._remote_source import parquet_design
-
-        return parquet_design(formula, data, table=table, na_action=na_action,
-                              ensure_full_rank=ensure_full_rank, compress=compress)
-    if is_connection(data):
-        from ._remote import remote_design
-
-        return remote_design(formula, data, table=table, na_action=na_action,
-                             ensure_full_rank=ensure_full_rank, compress=compress)
-    if table is not None:
-        raise ValueError("`table` needs a DuckDB connection as `data`.")
-    if data is None:
-        X = np.asarray(formula, dtype=np.float64)
-        if X.ndim != 2:
-            raise ValueError("`formula` must be a formula, a design, or a numeric matrix.")
-        names = list(formula.columns) if hasattr(formula, "columns") else None
-        D = Design(dense=np.asfortranarray(X), names=names)
-        # no copy was made: the caller's array, or a view of its data
-        D._shared = D._dense is X and not isinstance(formula, (list, tuple)) and (
-            not isinstance(formula, np.ndarray) or np.may_share_memory(X, formula))
-        return D
-    spec_overrides: dict[str, Any] = {}
-    if isinstance(formula, Design):
-        if formula.model_spec is None:
-            raise ValueError("this design has no formula to apply to new data.")
-        formula = formula.model_spec
-    else:
-        spec_overrides = {"na_action": na_action, "ensure_full_rank": ensure_full_rank}
-    return F.design(formula, data, context, **spec_overrides)
+    if isinstance(X, str):
+        raise TypeError("`X` must be a numeric matrix. For a formula, use formulaic's functions with "
+                        "`materializer=XtX.FormulaicMaterializer`.")
+    A = np.asarray(X, dtype=np.float64)
+    if A.ndim != 2:
+        raise ValueError("`X` must be a matrix, with two dimensions.")
+    if names is None and hasattr(X, "columns"):
+        names = X.columns
+    if names is not None:
+        names = [str(nm) for nm in names]
+        if len(names) != A.shape[1]:
+            raise ValueError(f"`names` must have one name per column: {A.shape[1]}, not {len(names)}.")
+    D = Design(dense=np.asfortranarray(A), names=names)
+    # no copy was made: the caller's array, or a view of its data
+    D._shared = D._dense is A and not isinstance(X, (list, tuple)) and (
+        not isinstance(X, np.ndarray) or np.may_share_memory(A, X))
+    return D
 
 
 def _is_symmetric(V: np.ndarray) -> bool:
@@ -966,6 +877,7 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
     Internal: :func:`XtX.design_products` gives it as ``diag_xvxt``. Computed from the factor codes and numeric columns, with
     small tables of V and the contrasts, without forming X.
     """
+    x = unwrap(x)
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
         return x._remote_quad(V)
     V = np.asarray(V, dtype=np.float64)
@@ -1027,6 +939,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
     An array with one value per column of the design (``by=None``), or a
     :class:`GroupStatistics` with one row per group.
     """
+    x = unwrap(x)
     if stat not in ("sum", "mean"):
         raise ValueError('`stat` must be "sum" or "mean".')
     from ._groups import Groups, GroupStatistics, _by_codes
@@ -1046,7 +959,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
                             "column of the design.")
         return x._statistic(stat, by, weights)
     if not isinstance(x, Design) and not hasattr(x, "_group_sums"):
-        x = design_matrix(x)
+        x = from_array(x)
     wv = _as_weights(weights, x.n)
     if by is None:
         s = x.sum(weights=wv)
@@ -1095,6 +1008,7 @@ def design_finite(x: Design) -> bool:
     """Are all entries of the design finite? Checked from the variables
     (without forming the matrix) when they are finite and far from
     overflow; exactly otherwise."""
+    x = unwrap(x)
     from ._remote import _RemoteRows
 
     if isinstance(x, _RemoteRows):

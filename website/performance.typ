@@ -94,6 +94,11 @@ def ols_Base(f, d, d_new):
                crossprod_dense, gsum_dense)
 
 
+def design(f, d):
+    m = model_matrix(f, d, materializer=XtX.FormulaicMaterializer)
+    return m.rhs if hasattr(m, "rhs") else m
+
+
 def crossprod_XtX(D):
     return D.crossprod()
 
@@ -103,7 +108,7 @@ def rowsum_XtX(D, cl, w):                       # weighted sums of the rows by c
 
 
 def ols_XtX(f, d, d_new):
-    return ols(XtX.design_matrix(f, d), XtX.design_matrix(rhs(f), d_new), d.y.to_numpy(), d.cl.to_numpy(),
+    return ols(design(f, d), design(rhs(f), d_new), d.y.to_numpy(), d.cl.to_numpy(),
                crossprod_XtX, rowsum_XtX)
 
 ols_Base(f, d, d_new)    # formulaic + NumPy

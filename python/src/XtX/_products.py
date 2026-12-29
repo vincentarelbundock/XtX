@@ -8,10 +8,11 @@ from typing import Any
 
 import numpy as np
 
+from ._numpy import as_row_scale, unwrap
 from . import _core, _ops, _rows
 from ._algebra import DesignColumns, DesignCombination, _Algebra, _bounded, _jspec, _shared_storage, _terms
 from ._design import (Design, _as_float_matrix, _dense_gram, _group_sums, _is_symmetric, design_finite,
-                      design_matrix, quadratic_diagonal)
+                      from_array, quadratic_diagonal)
 from ._diagonals import gram_diagonal
 from ._options import n_threads
 from ._groups import GroupStatistics, _by_codes
@@ -38,7 +39,8 @@ def _vector(v: Any, n: int, what: str) -> np.ndarray:
 
 def _in_memory(x: Any) -> Any:
     """A design in memory, or a numeric matrix as a design."""
-    return x if isinstance(x, (Design, _Algebra)) else design_matrix(x)
+    x = unwrap(x)
+    return x if isinstance(x, (Design, _Algebra)) else from_array(x)
 
 _NOT_FINITE = "These `outputs` need a finite design with rows and columns."
 
@@ -76,7 +78,8 @@ def row_kernel(kind: str, y: Any, *, weights: Any = None, delta: float = 1.0) ->
         Half the squared error; the negative log likelihood of a logit or (log link) Poisson model, up to terms
         that do not depend on the predictor; or half the squared error within `delta` and linear tails.
     y
-        The response, one finite value per row: in [0, 1] for ``"logit"`` (for grouped data, the proportions,
+        The response, one finite value per row (a vector, or one column such as ``m.lhs``): in
+        [0, 1] for ``"logit"`` (for grouped data, the proportions,
         with the numbers of trials in `weights`), non-negative for ``"poisson"``.
     weights
         Optional non-negative weights. A row of zero weight is skipped.
@@ -103,7 +106,7 @@ def row_kernel(kind: str, y: Any, *, weights: Any = None, delta: float = 1.0) ->
     if not (np.isscalar(delta) and np.isfinite(delta) and delta > 0):
         raise ValueError("`delta` must be a positive number.")
     # (copies: the kernel keeps the values it has checked)
-    y = np.array(_vector(y, np.size(y), "y"))
+    y = np.array(_vector(as_row_scale(y, len(y)), len(y), "y"))
     if kind == "logit" and np.any((y < 0) | (y > 1)):
         raise ValueError("`y` must be in [0, 1] for a logit.")
     if kind == "poisson" and np.any(y < 0):
@@ -182,8 +185,9 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
     Examples
     --------
     >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "w": [1.0, 2.0, 1.0, 2.0]})
-    >>> D = XtX.design_matrix("y ~ x", d)
+    >>> D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
     >>> z = XtX.design_products(D, y=d.y, w=d.w, outputs=["xtwx", "xtwy"])
     >>> b = np.linalg.solve(z["xtwx"], z["xtwy"])
     >>> b.round(4)
@@ -195,6 +199,7 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
     >>> bool(np.allclose(XtX.design_products(D, b, K, outputs="gradient")["gradient"], 0))
     True
     """
+    x = unwrap(x)
     names = [outputs] if isinstance(outputs, str) else list(outputs)
     want = set(names)
     if not names or len(want) < len(names) or not want <= _OUTPUT_SET:

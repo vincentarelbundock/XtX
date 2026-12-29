@@ -39,7 +39,13 @@ fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 # Prebuilt matrices: formulaic's dense matrix (as a NumPy array) and the
 # design matrix
 X = model_matrix(fo, big).rhs.to_numpy(dtype=np.float64)
-DX = XtX.design_matrix(fo, big)
+
+
+def design():
+    return model_matrix(fo, big, materializer=XtX.FormulaicMaterializer).rhs
+
+
+DX = design()
 
 
 def _once(f):
@@ -55,7 +61,7 @@ def median_time(f, iterations=10):
     return statistics.median(_once(f) for _ in range(iters(iterations)))
 
 
-def first_call(op, make=lambda: XtX.design_matrix(fo, big), iterations=10):
+def first_call(op, make=design, iterations=10):
     """The first call of op(D) on a fresh design (built by make(), outside
     the timer), and a repeated call on the same design: the median times in
     seconds, as first_call() in setup.R."""

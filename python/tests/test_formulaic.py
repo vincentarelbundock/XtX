@@ -5,6 +5,7 @@ import formulaic
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 from formulaic.materializers.types import FactorValues
 
 import XtX
@@ -27,7 +28,7 @@ def make(n=300):
 @pytest.mark.parametrize("formula", COMPACT + DENSE)
 def test_syntax_of_formulaic(formula):
     d = make()
-    D, M = XtX.design_matrix(formula, d), formulaic.model_matrix(formula, d)
+    D, M = design_matrix(formula, d), formulaic.model_matrix(formula, d)
     np.testing.assert_array_equal(np.asarray(D), M.to_numpy(dtype=np.float64))
     assert list(D.columns) == list(M.columns)
     assert (D._structure is not None) == (formula in COMPACT)
@@ -36,13 +37,15 @@ def test_syntax_of_formulaic(formula):
 @pytest.mark.parametrize("formula", ["x + once(z)", "x + 2:once(z)"])  # (compact, dense)
 def test_factors_are_evaluated_once(formula):
     calls = []
-    XtX.design_matrix(formula, make(), context={"once": lambda v: calls.append(1) or v})
+    design_matrix(formula, make(), context={"once": lambda v: calls.append(1) or v})
     assert calls == [1]
 
 
 def test_several_parts():
-    with pytest.raises(NotImplementedError, match="several parts"):
-        XtX.design_matrix("x ~ z | f", make())
+    d = make()
+    m, ref = (formulaic.model_matrix("x ~ z | f", d, **kw) for kw in ({"materializer": XtX.FormulaicMaterializer}, {}))
+    for D, M in ((m.lhs, ref.lhs), (m.rhs[0], ref.rhs[0]), (m.rhs[1], ref.rhs[1])):
+        np.testing.assert_array_equal(np.asarray(D), M.to_numpy(dtype=np.float64))
 
 
 @pytest.mark.parametrize("two", [False, True])
@@ -60,7 +63,7 @@ def test_unknown_encoder_is_dense(two):
     d = make()
     formula = "x + custom(f, z)" if two else "x + custom(f)"
     M = formulaic.model_matrix(formula, d, context={"custom": custom})
-    D = XtX.design_matrix(formula, d, context={"custom": custom})
+    D = design_matrix(formula, d, context={"custom": custom})
     np.testing.assert_array_equal(np.asarray(D), M.to_numpy(dtype=float))
     assert list(D.columns) == list(M.columns)
     assert D.model_spec.encoder_state["custom(f, z)" if two else "custom(f)"][1] == {"seen": len(d)}

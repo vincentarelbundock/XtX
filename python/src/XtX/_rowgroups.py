@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._numpy import unwrap
 from . import _core
 
 
@@ -88,7 +89,7 @@ def design_row_groups(D) -> RowGroups:
     Parameters
     ----------
     D : Design
-        A design from :func:`design_matrix`.
+        A design in memory.
 
     Returns
     -------
@@ -100,14 +101,16 @@ def design_row_groups(D) -> RowGroups:
     Examples
     --------
     >>> import pandas as pd, XtX
+    >>> from formulaic import model_matrix
     >>> from XtX._rowgroups import design_row_groups
     >>> d = pd.DataFrame({"x": [1.0, 2, 3] * 4, "f": ["a"] * 6 + ["b"] * 6})
-    >>> g = design_row_groups(XtX.design_matrix("~ x * f", d))
+    >>> g = design_row_groups(model_matrix("~ x * f", d, materializer=XtX.FormulaicMaterializer))
     >>> g.codes
     array([0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 4, 5], dtype=int32)
     >>> g.counts
     array([2, 2, 2, 2, 2, 2])
     """
+    D = unwrap(D)
     ints, dbls = _key_columns(D)
     codes, first = _core.row_groups(ints, dbls, D.n, 1.0)
     codes -= 1

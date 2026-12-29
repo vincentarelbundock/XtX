@@ -30,7 +30,7 @@ import numpy as np
 
 from . import _core
 from ._design import Design, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
-from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale
+from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, unwrap
 from ._options import n_threads
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE, _DENSE = range(7)
@@ -230,7 +230,8 @@ def _check_pair(a: Design, b: Design) -> None:
     if a.p != b.p or a.columns != b.columns:
         raise ValueError("The designs must have the same columns (the same names, in the same order).")
     if (a.model_spec is None) != (b.model_spec is None) or not _same_spec(a.model_spec, b.model_spec):
-        raise ValueError("The designs must come from the same model spec (build one with `design_matrix(D, data)` "
+        raise ValueError("The designs must come from the same model spec (build one with "
+                         "`D.model_spec.get_model_matrix(data)` "
                          "from the other): the same formula, levels, contrasts and transform state.")
     _check_rows(a, b)
 
@@ -378,6 +379,7 @@ class TransposedAlgebra(TransposedMatrix):
         self.design = x
 
     def __matmul__(self, Y: Any) -> np.ndarray:
+        Y = unwrap(Y)
         if Y is self.design:
             return self.design.crossprod()
         if _in_memory(Y):  # (X'Y of two designs: without forming Y)
@@ -499,8 +501,8 @@ class DesignCombination(_Algebra):
     """A combination of two designs: row i is ``s1[i] x1_i + s2[i] x2_i``.
 
     Made by ``D1 + D0``, ``D1 - D0`` or ``s1 * D1 - s0 * D0`` (``s`` a number
-    or one value per row), typically ``D1 = design_matrix(D, nd1)`` and
-    ``D0 = design_matrix(D, nd0)``, the designs of two counterfactual data sets:
+    or one value per row), typically ``D1 = D.model_spec.get_model_matrix(nd1)`` and
+    ``D0 = D.model_spec.get_model_matrix(nd0)``, the designs of two counterfactual data sets:
     ``J @ beta`` is then the comparison and the square root of the output
     ``diag_xvxt`` of :func:`design_products` its standard error, without
     forming either matrix (R: ``D1 - D0``, ``s1 * D1 - s0 * D0``).
@@ -516,7 +518,7 @@ class DesignCombination(_Algebra):
 
     The two designs must have the same columns (names and order), the same
     model spec (formula, levels, contrasts and transform state: one design
-    and ``design_matrix(D, data)`` of it) and the same rows: ``n``, and, when both know
+    and ``D.model_spec.get_model_matrix(data)``) and the same rows: ``n``, and, when both know
     them, the same positions of their rows in their data (missing values can
     drop different rows of two data sets of the same length) and equal row
     indexes; an index with duplicate labels is only accepted when the
@@ -551,9 +553,10 @@ class DesignCombination(_Algebra):
     Examples
     --------
     >>> import pandas as pd, numpy as np, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
-    >>> D = XtX.design_matrix("~ x * f", d)
-    >>> J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
+    >>> D = model_matrix("~ x * f", d, materializer=XtX.FormulaicMaterializer)
+    >>> J = D.model_spec.get_model_matrix(d.assign(x=d.x + 1)) - D.model_spec.get_model_matrix(d)
     >>> J
     <XtX.DesignCombination: 4 x 4 (D1 - D2): Intercept, x, f[T.b], x:f[T.b]>
     >>> np.asarray(J)
@@ -799,9 +802,10 @@ class DesignColumns(_Algebra):
     Examples
     --------
     >>> import pandas as pd, numpy as np, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "f": ["a", "b", "a", "b"]})
-    >>> D = XtX.design_matrix("~ x * f", d)
-    >>> J = XtX.design_matrix(D, d.assign(x=d.x + 1)) - XtX.design_matrix(D, d)
+    >>> D = model_matrix("~ x * f", d, materializer=XtX.FormulaicMaterializer)
+    >>> J = D.model_spec.get_model_matrix(d.assign(x=d.x + 1)) - D.model_spec.get_model_matrix(d)
     >>> keep = ["x", "x:f[T.b]"]
     >>> J[:, keep] @ np.array([3.0, 4.0])
     array([3., 7., 3., 7.])
@@ -949,6 +953,7 @@ class DesignColumns(_Algebra):
 
 def _unsub(x: Any) -> tuple:
     """A design, a combination or a column subset as (parent, columns or None)."""
+    x = unwrap(x)
     if isinstance(x, DesignColumns):
         return x._parent, x._cols
     return x, None
