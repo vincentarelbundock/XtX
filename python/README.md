@@ -56,6 +56,23 @@ keep = ["x", "group[T.b]"]
 J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
 ```
 
+## Using formulaic's functions
+
+formulaic's own `model_matrix()` returns XtX designs with XtX's materializer:
+
+```python
+m = model_matrix("x ~ group", d, materializer=XtX.FormulaicMaterializer)
+m.lhs, m.rhs                           # designs, in formulaic's ModelMatrix
+m.rhs.model_spec.get_model_matrix(d)   # a design of new data
+```
+
+## What is stored densely
+
+All of formulaic's syntax gives formulaic's matrix. Three things are stored
+densely, without the memory and speed of a design: terms multiplied by a
+constant (`2:x`), `hashed()`, and factors with an encoder of their own.
+`D.structured` is then false.
+
 ## Using a design in NumPy and SciPy code
 
 A design is a matrix for linear algebra. `@`, `np.dot()`, `np.sum()` and

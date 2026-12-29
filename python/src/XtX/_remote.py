@@ -906,7 +906,7 @@ def remote_design(formula: Any, con: Any, table: str | None = None, *,
     filt = _filter(variables, kw)
 
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);
-    # the numeric variables are not evaluated (their SQL is): F.build() gives them columns of ones
+    # the numeric variables are not evaluated (their SQL is): F.design() gives them columns of ones
     proto: dict[str, Any] = {}
     texts: dict[str, tuple[list, list]] = {}
     for v in variables:
@@ -934,7 +934,7 @@ def remote_design(formula: Any, con: Any, table: str | None = None, *,
         frame[c] = x
     data = pd.DataFrame(frame, index=range(n_rows))
     numeric = {v.expr for v in variables if v.kind == "numeric"}
-    S = F.build(F.rhs_formula(formula), data, numeric=numeric, na_action="drop", ensure_full_rank=ensure_full_rank)
+    S = F.design(formula, data, numeric=numeric, na_action="drop", ensure_full_rank=ensure_full_rank)._structure
     if S is None:
         raise NotImplementedError("this formula has a term that remote designs do not support.")
     if S.n != n_rows:  # a dropped prototype row could take a level with it

@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from ._design import Design, _design_in_memory, _evaluate_column
+from ._design import Design, _evaluate_column
 from ._optional import F, pd
 
 
@@ -113,13 +113,13 @@ def _local_matrices(formula: Any, data: Any, weights: Any, offset: Any, subset: 
                 if na_action == "raise" and np.isnan(v).any():
                     raise ValueError(f"`{k}` has missing values.")
         if lhs is not None:
-            missing[F.missing_rows(lhs, data, context, **options)] = True
+            present = np.zeros(len(rows), dtype=bool)
+            present[F.design(lhs, data, context, **options)._src[1]] = True
+            missing |= ~present
         omit = np.flatnonzero(missing)
-    x = _design_in_memory(formula, data, context, omit=omit, **options)
+    x = F.design(formula, data, context, omit=omit, **options)
     kept = np.arange(len(rows))
     if na_action != "ignore":
-        if x._src is None:
-            raise NotImplementedError("The rows that formulaic kept for this formula could not be found.")
         kept = x._src[1]
     dropped = np.setdiff1d(np.arange(len(rows)), kept, assume_unique=True)
     y = ylevels = None
@@ -162,7 +162,7 @@ def _row_values(what: str, v: Any, data: Any, n: int, context: dict | None, logi
 
 
 def _response(lhs: Any, data: Any, context: dict | None, omit: np.ndarray, ensure_full_rank: bool) -> Any:
-    D = _design_in_memory(lhs, data, context, omit=omit, na_action="ignore", ensure_full_rank=ensure_full_rank)
+    D = F.design(lhs, data, context, omit=omit, na_action="ignore", ensure_full_rank=ensure_full_rank)
     S = D._structure
     if S is not None and len(S.terms) == 1 and len(S.terms[0].components) == 1 and S.terms[0].components[0].kind == "f":
         c = S.terms[0].components[0]

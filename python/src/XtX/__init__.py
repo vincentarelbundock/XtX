@@ -52,4 +52,13 @@ __all__ = [
     "where",
 ]
 
+
+def __getattr__(name: str):
+    if name == "FormulaicMaterializer":  # (on first use: it imports formulaic)
+        from ._optional import F
+
+        return F.XtXMaterializer
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __version__ = "0.0.5"

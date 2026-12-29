@@ -11,47 +11,51 @@ scoped term to the C core instead of multiplying:
 
 * a numeric factor gives its encoded columns (an n x k matrix);
 * a categorical factor gives integer codes and a small table: the encoded
-  row of each level, obtained by running formulaic's encoder on the levels
-  themselves, so that the entries are those formulaic would put in the
+  row of each level, given by formulaic's contrast object, so that the
+  entries are those formulaic would put in the
   matrix (treatment, sum, Helmert, polynomial or custom contrasts alike).
   Treatment and SAS contrasts (and full dummies) give an index map
   instead, the column of each level's single 1, so that a factor of L
-  levels takes O(L) memory rather than an L x (L - 1) table;
-* pyfixest's i() gives integer codes of the distinct cells of its variables
-  and the encoded row of each cell, obtained by running pyfixest's encoder on
-  the cells; the slopes of i(f, x) are a second, numeric component.
+  levels takes O(L) memory rather than an L x (L - 1) table.
 
 The dense matrix that the core fills from this description multiplies a
 term's factors in the same order as formulaic, so it is identical to
 formulaic's, bit for bit. Anything this module does not describe (a scaled
-term, a factor of an unknown kind or encoder) makes it return None, and the caller
-uses formulaic's dense matrix instead (dense(): its numeric factors are
-converted to float64 first).
+term, a factor with an encoder of its own) gives formulaic's dense matrix
+instead, its numeric factors converted to float64 first.
 
-This relies on private methods of formulaic's materializers, which is why
-the dependency is pinned to formulaic 1.x; the tests compare every design
-with formulaic's own matrix.
+All this is a materializer, formulaic's way to add an output: a subclass of
+its own class for the data (pandas or narwhals), whose last step builds a
+design. That step, _build_model_matrix(), is not one of the methods that
+formulaic asks a materializer to define, which is why the dependency is
+pinned to formulaic 1.x; the tests compare every design with formulaic's own
+matrix. The class claims no type of data (SUPPORTS_INPUT), so formulaic only
+uses it when asked, and is unchanged for its other users.
 """
 
 from __future__ import annotations
 
+import functools
 import itertools
 import warnings
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from formulaic import Formula, ModelSpec
+from formulaic import Formula, ModelMatrix, ModelSpec
 from formulaic.errors import DataMismatchWarning
 from formulaic.materializers import FormulaMaterializer
 from formulaic.materializers.pandas import PandasMaterializer
 from formulaic.materializers.types import EvaluatedFactor, FactorValues
+from formulaic.materializers.base import EncodedTermStructure
 from formulaic.model_spec import ModelSpecs
 from formulaic.parser.types import Factor
 from formulaic.transforms.contrasts import ContrastsState, SASContrasts, TreatmentContrasts
+from interface_meta import override
 
+from ._design import Design
 from ._pandas import to_pandas
-from ._structure import Builder, Component, Structure
+from ._structure import Builder, Structure
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
 try:  # formulaic >= 1.1
@@ -65,12 +69,8 @@ IMPLICIT = True
 
 def rhs_formula(formula: Any) -> Any:
     """The right-hand side of a formula (a model matrix has no response)."""
-    if isinstance(formula, (ModelSpec, ModelSpecs)):
-        return formula
-    f = Formula(formula)
-    if hasattr(f, "rhs"):
-        return f.rhs
-    return f
+    f = formula if isinstance(formula, (ModelSpec, ModelSpecs)) else Formula(formula)
+    return f.rhs if not isinstance(f, ModelSpec) and hasattr(f, "rhs") else f
 
 
 def _columns(values: Any) -> np.ndarray:
@@ -119,117 +119,12 @@ def _raw(values: Any) -> Any:
     return values
 
 
-def _encode_levels(mat_spec: ModelSpec, ev: EvaluatedFactor, values: Any, reduced: bool, n: int,
-                   drop_rows: Any = ()) -> dict:
-    """formulaic's encoding of `values` (of `n` rows) for factor `ev`, by a fresh materializer, so that nothing is
-    taken from the caches of the real one."""
-    scratch = PandasMaterializer(pd.DataFrame(index=range(n)))
-    fake = EvaluatedFactor(
-        factor=ev.factor,
-        values=FactorValues(values, metadata=ev.values.__formulaic_metadata__),
-        variables=ev.variables,
-    )
-    return scratch._encode_evaled_factor(fake, mat_spec, list(drop_rows), reduced_rank=reduced)
-
-
-def _index_map(table: np.ndarray) -> np.ndarray | None:
-    """The column of the single 1 of each row of a table (int32, -1 for a row of zeros), or None when a row has
-    another value or several."""
-    ones = table == 1.0
-    if np.any(table[~ones]) or np.any(ones.sum(axis=1) > 1):
-        return None
-    return np.where(ones.any(axis=1), ones.argmax(axis=1) if table.shape[1] else -1, -1).astype(np.int32)
-
-
-def _is_i(ev: EvaluatedFactor) -> bool:
-    """Whether a factor is a call of pyfixest's i(), from the module of its encoder."""
-    encoder = ev.metadata.encoder
-    return encoder is not None and (getattr(encoder, "__module__", None) or "").split(".")[0] == "pyfixest"
-
-
-def _is_slope(var2: Any) -> bool:
-    """Whether the second variable of i(f, var2) gives slopes: numbers or booleans, unless marked by C()."""
-    if isinstance(var2, FactorValues) and var2.__formulaic_metadata__.kind is Factor.Kind.CATEGORICAL:
-        return False
-    x = pd.Series(_raw(var2))
-    return pd.api.types.is_numeric_dtype(x) or (
-        pd.api.types.is_object_dtype(x) and pd.api.types.infer_dtype(x, skipna=True) == "boolean")
-
-
-def _cells(columns: list[pd.Series]) -> tuple[np.ndarray, np.ndarray]:
-    """The distinct rows of `columns` in order of first appearance (a missing value is a value): the cell of each
-    row (0-based) and the first row of each cell."""
-    cell = np.zeros(len(columns[0]), dtype=np.int64)
-    for x in columns:
-        if isinstance(x.dtype, pd.CategoricalDtype):
-            codes, k = x.cat.codes.to_numpy(), len(x.dtype.categories)
-        else:
-            codes, uniques = pd.factorize(x)
-            k = len(uniques)
-        cell = pd.factorize(cell * (k + 1) + codes + 1)[0]
-    ncell = int(cell.max()) + 1 if len(cell) else 0
-    first = np.empty(ncell, dtype=np.intp)
-    first[cell[::-1]] = np.arange(len(cell), dtype=np.intp)[::-1]
-    return cell, first
-
-
-def _i_components(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows: list[int],
-                  builder: Builder) -> list[Component] | None:
-    """The components of pyfixest's i(f), i(f, x) or i(f, C(g)); None when its values are not laid out as expected.
-
-    A row of i()'s columns depends on the values of its variables in that row only (x multiplies it), once the levels
-    are known. i() finds the levels before the rows with missing values are dropped, so the encoder sees the
-    cells of all rows, and the cells that only dropped rows have are dropped by it."""
-    cached = builder.get(ev.expr, reduced)
-    if cached is not None:
-        slope_component = builder.get((ev.expr, "slope"))
-        return [cached] if slope_component is None else [cached, slope_component]
-    values = ev.values.__wrapped__
-    slope = None
-    if isinstance(values, dict):
-        if set(values) != {"__data__", "__var2__"}:
-            return None
-        parts = dict(values)
-        if _is_slope(parts["__var2__"]):
-            slope = pd.Series(_raw(parts.pop("__var2__")))
-    else:
-        parts = {"__data__": values}
-    columns = {k: pd.Series(_raw(v)) for k, v in parts.items()}
-    try:
-        cell, first = _cells(list(columns.values()))
-    except TypeError:  # values that cannot be hashed
-        return None
-    ncell = len(first)
-
-    distinct: dict[str, Any] = {k: x.iloc[first].reset_index(drop=True) for k, x in columns.items()}
-    if slope is not None:
-        distinct["__var2__"] = pd.Series(np.ones(ncell))
-    elif "__var2__" in distinct and isinstance(parts["__var2__"], FactorValues):  # C(g), which marks a factor
-        distinct["__var2__"] = FactorValues(distinct["__var2__"], metadata=parts["__var2__"].__formulaic_metadata__)
-    kept = _drop(cell, drop_rows)
-    used = np.zeros(ncell, dtype=bool)
-    used[kept] = True
-    encoded = _encode_levels(spec, ev, distinct if isinstance(values, dict) else distinct["__data__"], reduced,
-                             n=ncell, drop_rows=np.flatnonzero(~used).tolist())
-    codes = np.cumsum(used)[kept].astype(np.int32)  # (1-based, among the cells of the kept rows)
-    table = np.zeros((int(used.sum()), len(encoded)), dtype=np.float64, order="F")
-    for j, v in enumerate(encoded.values()):
-        table[:, j] = _columns(v)
-    cmap = _index_map(table) if IMPLICIT else None
-    if cmap is not None:
-        table = None
-    out = [builder.factor(ev.expr, codes, list(encoded), variant=reduced, expr=ev.expr,
-                          contrast=table, dtypes=[_dtype(v) for v in encoded.values()], cmap=cmap)]
-    if slope is not None:
-        x = _drop(slope, drop_rows).to_numpy(dtype=np.float64)
-        # Its name is part of the names of the first component.
-        out.append(builder.numeric((ev.expr, "slope"), [x], names=[""], expr=ev.expr, copy=True))
-    return out
-
-
 def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows: list[int]):
     """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
     factor; None for an encoder other than formulaic's contrasts."""
+    encoder = ev.metadata.encoder
+    if encoder is not None and (getattr(encoder, "__module__", None) or "").split(".")[0] != "formulaic":
+        return None
     raw = _raw(ev.values)
     if isinstance(raw, dict):
         return None
@@ -240,9 +135,12 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     else:
         codes, values = pd.factorize(data)
         levels = pd.Series(values).astype("category").cat.categories
-    # formulaic's encoder on no rows of a categorical: it finds the levels, records its state and names the columns
+    # formulaic's encoder on no rows of a categorical, in a fresh materializer (nothing is taken from the caches of
+    # the real one): it finds the levels, records its state and names the columns
     levels = spec.encoder_state.get(ev.expr, (None, {}))[1].get("categories", levels)
-    encoded = _encode_levels(spec, ev, pd.Series(pd.Categorical([], categories=levels)), reduced, n=0)
+    empty = FactorValues(pd.Series(pd.Categorical([], categories=levels)), metadata=ev.metadata)
+    encoded = PandasMaterializer(pd.DataFrame(index=range(0)))._encode_evaled_factor(
+        EvaluatedFactor(factor=ev.factor, values=empty, variables=ev.variables), spec, [], reduced_rank=reduced)
     state = spec.encoder_state[ev.expr][1]
     if not isinstance(state.get("contrasts"), ContrastsState):
         del spec.encoder_state[ev.expr]  # (formulaic encodes the whole column instead)
@@ -269,45 +167,15 @@ def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, drop_rows:
     if IMPLICIT and type(contrasts) in (TreatmentContrasts, SASContrasts):
         # each level has its own column, but for the reference level
         cmap = np.full(len(levels) + extra, -1, dtype=np.int32)
-        has_column = np.ones(len(levels), dtype=bool)
-        if reduced and levels:
-            has_column[contrasts._find_base_index(levels)] = False
-        cmap[np.flatnonzero(has_column)] = np.arange(len(names), dtype=np.int32)
+        coded = contrasts.get_coding_column_names(levels, reduced_rank=reduced) if names else []
+        column = {v: j for j, v in enumerate(coded)}
+        cmap[:len(levels)] = [column.get(v, -1) for v in levels]
         return codes, levels, None, names, dtypes, cmap
     table = np.zeros((len(levels) + extra, len(names)), dtype=np.float64, order="F")
     if names:
         # (+ 0.0: a zero is never negative, as in formulaic's product of the dummies and this matrix)
         table[:len(levels)] = contrasts.get_coding_matrix(levels, reduced_rank=reduced).to_numpy() + 0.0
     return codes, levels, table, names, dtypes, None
-
-
-def _evaluate(formula: Any, data: Any, context: dict | None, numeric: Any = (), omit: Any = (),
-              **spec_overrides: Any):
-    """formulaic's materializer for `data`, the model spec and the positions of the rows that `na_action` drops
-    (None when the formula is not a single spec). The factors whose expressions are in `numeric` are not
-    evaluated: they are numeric columns of ones (a remote design, whose SQL computes them). `omit`: positions of
-    rows to drop in any case (design_matrices())."""
-    mat_cls = FormulaMaterializer.for_data(data)
-    mat = mat_cls(data, context=context or {})
-    spec = ModelSpec.from_spec(rhs_formula(formula), context=mat.layered_context, **spec_overrides)
-    if isinstance(spec, ModelSpecs):
-        return None
-    spec = spec.update(
-        materializer=mat.REGISTER_NAME,
-        materializer_params=mat.params,
-        output=spec.output if spec.output in mat.REGISTER_OUTPUTS else mat.REGISTER_OUTPUTS[0],
-    )
-    factors, fe_spec = mat._prepare_factor_evaluation_model_spec(ModelSpecs(spec))
-    drop_set: set[int] = {int(i) for i in omit}
-    for factor in factors:
-        if factor.expr in numeric:
-            mat.factor_cache[factor.expr] = EvaluatedFactor(
-                factor=factor,
-                values=FactorValues(np.ones(mat.nrows), kind=Factor.Kind.NUMERICAL, spans_intercept=False),
-                variables=set(),
-            )
-        mat._evaluate_factor(factor, fe_spec, drop_set)
-    return mat, spec, fe_spec, sorted(drop_set)
 
 
 def _kept_positions(nrows: int, drop_rows: Any) -> np.ndarray:
@@ -318,27 +186,6 @@ def _kept_positions(nrows: int, drop_rows: Any) -> np.ndarray:
     keep = np.ones(nrows, dtype=bool)
     keep[np.asarray(list(drop_rows), dtype=np.intp)] = False
     return np.flatnonzero(keep).astype(np.intp, copy=False)
-
-
-def missing_rows(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> list[int]:
-    """The positions in `data` of the rows with a missing value in a variable of the formula."""
-    ev = _evaluate(formula, data, context, **spec_overrides)
-    if ev is None:
-        raise NotImplementedError("formulas of several parts are not supported.")
-    return ev[3]
-
-
-def kept_rows(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> np.ndarray | None:
-    """The positions in `data` of the rows a model matrix keeps (for a design that is not described by a
-    structure: it keeps formulaic's dense matrix); None when they cannot be found."""
-    try:
-        ev = _evaluate(formula, data, context, **spec_overrides)
-    except Exception:
-        return None
-    if ev is None:
-        return None
-    mat, _, _, drop_rows = ev
-    return _kept_positions(mat.nrows, drop_rows)
 
 
 def _widen(v: Any) -> Any:
@@ -364,42 +211,19 @@ def _widens(dt: np.dtype) -> bool:
     return dt != np.float64 and dt.kind in "biuf"
 
 
-def dense(formula: Any, data: Any, context: dict | None = None, **spec_overrides: Any) -> Any:
-    """formulaic's model matrix of `formula` on `data` (for a design that is not described by a structure), with
-    its numeric factors converted to float64 before formulaic multiplies them: XtX's products are in float64
-    (int8 a:2 is 200, not -56). Categorical factors (C(a) of an integer a) keep their values and level names."""
-    ev = _evaluate(formula, data, context, **spec_overrides)
-    if ev is None:
-        if len(spec_overrides.pop("omit", ())):
-            raise NotImplementedError("formulas of several parts are not supported.")
-        from formulaic import model_matrix
-
-        return model_matrix(rhs_formula(formula), data, context=context, **spec_overrides)
-    mat, spec, fe_spec, drop_rows = ev
-    spec.transform_state.update(fe_spec.transform_state)
-    for expr, e in list(mat.factor_cache.items()):
-        if e.metadata.kind is Factor.Kind.NUMERICAL:
-            mat.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),
-                                                     variables=e.variables)
-    return mat.get_model_matrix(spec, drop_rows=set(drop_rows))
+def _dtypes(m: Any) -> list[np.dtype]:
+    """The numpy dtypes of the columns of a data frame (pandas, or another type narwhals knows)."""
+    return [_dtype(m[c]) for c in m.columns]
 
 
-def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (),
-          **spec_overrides: Any) -> Structure | None:
-    """The structure of formulaic's model matrix of `formula` on `data`
-    (`formula` may also be the ModelSpec of an earlier design), or None
-    when it has a term this module does not describe. `numeric`: see _evaluate()."""
-    ev = _evaluate(formula, data, context, numeric, **spec_overrides)
-    if ev is None:
-        return None
-    mat, spec, fe_spec, drop_rows = ev
-    spec.transform_state.update(fe_spec.transform_state)
-
-    terms_in = mat._cluster_terms(spec.formula, cluster_by=spec.cluster_by)
+def _structure(mat: XtXMaterializer, spec: ModelSpec, drop_rows: list[int]) -> Structure | None:
+    """The structure of formulaic's model matrix, from its materializer (which has evaluated the factors), the spec
+    and the rows to drop, or None when it has a term this module does not describe."""
     if spec.structure:
         scoped = [(s.term, [st.rehydrate(mat.factor_cache) for st in s.scoped_terms]) for s in spec.structure]
     else:
-        scoped = list(mat._get_scoped_terms(terms_in, ensure_full_rank=spec.ensure_full_rank))
+        terms = mat._cluster_terms(spec.formula, cluster_by=spec.cluster_by)
+        scoped = list(mat._get_scoped_terms(terms, ensure_full_rank=spec.ensure_full_rank))
 
     n = mat.nrows - len(drop_rows)
     builder = Builder(n)
@@ -414,17 +238,9 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
                 term_names.append("Intercept")
                 continue
             comps = []
-            factor_names = []  # of the columns of each factor (i() has two components)
             for sf in st.factors:
                 ev = sf.factor
                 kind = ev.metadata.kind
-                if kind is Factor.Kind.CATEGORICAL and _is_i(ev):
-                    parts = _i_components(spec, ev, sf.reduced, drop_rows, builder)
-                    if parts is None:
-                        return None
-                    comps += parts
-                    factor_names.append(parts[0].names)
-                    continue
                 if kind is Factor.Kind.CATEGORICAL:
                     component = builder.get(ev.expr, sf.reduced)
                     if component is None:
@@ -450,12 +266,11 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
                 else:
                     return None
                 comps.append(component)
-                factor_names.append(component.names)
             # formulaic's column names: the product of the factors' columns,
             # the first factor varying fastest
             names = [
                 ":".join(p[::-1])
-                for p in itertools.product(*reversed(factor_names))
+                for p in itertools.product(*reversed([c.names for c in comps]))
             ]
             if not names:
                 continue
@@ -468,8 +283,6 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
             if list(s.columns) != names:
                 return None
     else:
-        from formulaic.model_spec import EncodedTermStructure
-
         spec = spec.update(
             structure=[
                 EncodedTermStructure(term, [st.copy(without_values=True) for st in sts], names)
@@ -477,22 +290,97 @@ def build(formula: Any, data: Any, context: dict | None = None, numeric: Any = (
             ]
         )
 
-    index = None
-    if isinstance(data, pd.DataFrame):
-        index = data.index.delete(drop_rows) if drop_rows else data.index
-    return builder.finish(spec=spec, index=index, backend=narwhals_backend(data), data=data,
-                          kept=_kept_positions(mat.nrows, drop_rows), context=context)
+    return builder.finish(spec=spec, index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
+                          kept=_kept_positions(mat.nrows, drop_rows), context=mat.kept_context())
 
 
-def narwhals_backend(data: Any) -> Any:
-    """The implementation narwhals finds for a data frame (polars, pyarrow,
-    ...), which formulaic's "narwhals" output returns; None for pandas,
-    which formulaic encodes itself."""
-    if isinstance(data, pd.DataFrame) or isinstance(data, dict):
-        return None
-    try:
+class XtXMaterializer(FormulaMaterializer):
+    """formulaic's materializer of XtX designs: ``model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)``
+    evaluates the formula as formulaic does for the data (pandas, polars, ...) and returns a :class:`Design`, in
+    formulaic's ``ModelMatrix``. Its ``model_spec`` makes designs of new data."""
+
+    REGISTER_NAME = "XtX"  # (a ModelSpec keeps the name of its materializer, not the class)
+    REGISTER_OUTPUTS = ("XtX",)
+
+    NATIVE: type[FormulaMaterializer]  # formulaic's own class for the data
+    native_output: str | None = None  # the output that the spec of the design asks for
+
+    def __new__(cls, data: Any, *args: Any, **kwargs: Any) -> XtXMaterializer:
+        if cls is XtXMaterializer:
+            cls = _materializer_class(FormulaMaterializer.for_data(data))
+        return object.__new__(cls)
+
+    @override
+    def _init(self) -> None:
+        self.source = self.data  # (formulaic converts some data)
+        super()._init()
+
+    def backend(self) -> Any:
+        """The implementation narwhals finds for the data (polars, pyarrow, ...), which formulaic's "narwhals"
+        output returns; None for pandas, which formulaic encodes itself."""
+        if isinstance(self.data, pd.DataFrame):
+            return None
         import narwhals as nw
 
-        return nw.from_native(data, eager_only=True).implementation
-    except Exception:
-        return None
+        return nw.from_native(self.source, eager_only=True).implementation
+
+    def kept_index(self, drop_rows: list[int]) -> Any:
+        if not isinstance(self.source, pd.DataFrame):
+            return None
+        return self.source.index.delete(drop_rows) if drop_rows else self.source.index
+
+    def kept_context(self) -> dict | None:
+        """The context that the design keeps, for D.column(): the dictionary given to design_matrix(), or, of all
+        the variables where model_matrix() was called, those of the formula."""
+        if isinstance(self.context, dict):
+            return self.context or None
+        used = {v.split(".")[0] for e in self.factor_cache.values() for v in e.variables or () if v.source == "context"}
+        return {k: self.context[k] for k in used} or None
+
+    @override
+    def _build_model_matrix(self, spec: ModelSpec, drop_rows: Any) -> ModelMatrix:
+        native = spec.update(materializer=self.NATIVE.REGISTER_NAME,
+                             output=self.native_output or self.NATIVE.REGISTER_OUTPUTS[0])
+        S = _structure(self, native, drop_rows)
+        D = self._dense(native, drop_rows) if S is None else Design(structure=S)
+        return ModelMatrix(D, spec=D.model_spec.update(materializer=self.REGISTER_NAME, output="XtX"))
+
+    def _dense(self, spec: ModelSpec, drop_rows: Any) -> Design:
+        """The design of formulaic's matrix, for a formula that is not described by a structure. Its numeric factors
+        are converted to float64 before formulaic multiplies them: XtX's products are in float64 (int8 a:2 is 200,
+        not -56). Categorical factors (C(a) of an integer a) keep their values and level names."""
+        self.encoded_cache = {}
+        for expr, e in list(self.factor_cache.items()):
+            if e.metadata.kind is Factor.Kind.NUMERICAL:
+                self.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),
+                                                          variables=e.variables)
+        mm = super()._build_model_matrix(spec.update(output=self.NATIVE.REGISTER_OUTPUTS[0]), drop_rows)
+        D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),
+                   spec=mm.model_spec.update(output=spec.output), index=self.kept_index(drop_rows),
+                   dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
+        D._shared = False  # (formulaic's matrix, built from the data)
+        D._src = (self.source, _kept_positions(self.nrows, drop_rows), None, self.kept_context())
+        return D
+
+
+@functools.cache
+def _materializer_class(native: type[FormulaMaterializer]) -> type[XtXMaterializer]:
+    return type(f"XtX{native.__name__}", (XtXMaterializer, native), {"NATIVE": native})
+
+
+def design(formula: Any, data: Any, context: dict | None = None, numeric: Any = (), omit: Any = (),
+           **spec_overrides: Any) -> Design:
+    """The design of a formula, or of the model spec of an earlier design, on a data frame. `numeric`: factors that are
+    not evaluated, but columns of ones (a remote design: its SQL computes them). `omit`: positions of rows to drop in
+    any case (design_matrices())."""
+    mat = XtXMaterializer(data, context=context or {})
+    spec = ModelSpec.from_spec(rhs_formula(formula), context=mat.layered_context, **spec_overrides)
+    if not isinstance(spec, ModelSpec):
+        raise NotImplementedError("formulas of several parts are not supported.")
+    for factor in {f for term in spec.formula for f in term.factors if f.expr in numeric}:
+        ones = FactorValues(np.ones(mat.nrows), kind=Factor.Kind.NUMERICAL, spans_intercept=False)
+        mat.factor_cache[factor.expr] = EvaluatedFactor(factor=factor, values=ones, variables=set())
+    if spec.output in mat.NATIVE.REGISTER_OUTPUTS:
+        mat.native_output = spec.output
+    spec = spec.update(output=None)
+    return mat.get_model_matrix(spec, drop_rows={int(i) for i in omit}).__wrapped__

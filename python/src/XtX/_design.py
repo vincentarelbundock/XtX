@@ -953,44 +953,7 @@ def design_matrix(formula: Any, data: Any = None, *, context: dict | None = None
         formula = formula.model_spec
     else:
         spec_overrides = {"na_action": na_action, "ensure_full_rank": ensure_full_rank}
-    return _design_in_memory(formula, data, context, **spec_overrides)
-
-
-def _design_in_memory(formula: Any, data: Any, context: dict | None, **spec_overrides: Any) -> Design:
-    """The design of a formula or a model spec on a data frame."""
-    S = F.build(formula, data, context=context, **spec_overrides)
-    if S is not None:
-        return Design(structure=S)
-    # a term the structure does not describe: formulaic's dense matrix
-    mm = F.dense(formula, data, context=context, **spec_overrides)
-    if hasattr(mm, "rhs"):
-        mm = mm.rhs
-    D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),
-               spec=mm.model_spec, index=getattr(mm, "index", None),
-               dtypes=_frame_dtypes(mm.__wrapped__), backend=F.narwhals_backend(data))
-    D._shared = False  # (formulaic's matrix, built from the data)
-    # the rows formulaic kept, for D.column()
-    kept = F.kept_rows(formula, data, context, **spec_overrides)
-    if kept is not None and len(kept) == D.n:
-        D._src = (data, kept, None, context)
-    return D
-
-
-def _frame_dtypes(m: Any) -> list[np.dtype] | None:
-    """The numpy dtypes of the columns of a data frame (pandas or another
-    type narwhals knows), or None for a matrix."""
-    from ._pandas import to_pandas
-
-    if isinstance(m, pd.DataFrame):
-        return [np.dtype(dt) for dt in m.dtypes]
-    if hasattr(m, "schema"):
-        try:
-            import narwhals as nw
-
-            return [np.dtype(dt) for dt in to_pandas(nw.from_native(m, eager_only=True)).dtypes]
-        except Exception:
-            return None
-    return None
+    return F.design(formula, data, context, **spec_overrides)
 
 
 def _is_symmetric(V: np.ndarray) -> bool:
