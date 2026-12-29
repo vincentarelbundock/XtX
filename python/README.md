@@ -9,14 +9,15 @@ The kernels are the C core of the [R package of the same name](https://vincentar
 ## Installation
 
 ```bash
-pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
+pip install formulaic "xtx @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 pip install "duckdb>=2"   # optional: designs of rows that stay in a DuckDB table
 ```
 
 The core needs only NumPy and SciPy: designs from `XtX.from_blocks()` or
-`XtX.from_array()`, and all their operations. The `formula` extra adds formulaic
-and pandas, which formulas, data frames and DuckDB designs need. Without
-formulas, leave out `[formula]`.
+`XtX.from_array()`, and all their operations. Formulas, data frames and DuckDB
+designs need formulaic (1.2.1 or later, below 2), which installs pandas. Without
+formulas, leave out `formulaic`. Packages that depend on `XtX` with formulas can
+require `xtx[formula]`, which sets the versions.
 
 ## Example
 

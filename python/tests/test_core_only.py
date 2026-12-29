@@ -65,7 +65,7 @@ assert XtX.design_finite(D)
 try:
     XtX.FormulaicMaterializer
 except ImportError as e:
-    assert "xtx[formula]" in str(e), e
+    assert "pip install formulaic" in str(e), e
 else:
     raise AssertionError("formulas worked without formulaic")
 assert not OPTIONAL & {m.split(".")[0] for m in sys.modules}

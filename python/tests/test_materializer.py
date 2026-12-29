@@ -2,8 +2,10 @@
 
 import copy
 import pickle
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -251,3 +253,24 @@ def test_import_is_lazy():
     code = ("import sys, XtX; assert 'formulaic' not in sys.modules; XtX.FormulaicMaterializer; "
             "assert 'formulaic' in sys.modules")
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.parametrize("version, ok", [
+    ("1.2.1", True), ("1.2.2", True), ("1.10.0", True), ("1.3.0.dev1+gabc123", True),
+    ("1.2.0", False), ("0.6.6", False), ("2.0.0", False), ("2.0.0rc1", False)])
+def test_versions_of_formulaic(version, ok):
+    from XtX._optional import check_formulaic
+    if ok:
+        return check_formulaic(version)
+    with pytest.raises(ImportError, match=rf"version {version} is installed: pip install .formulaic>=1.2.1,<2"):
+        check_formulaic(version)
+
+
+def test_versions_of_formulaic_are_those_of_the_extras():
+    from XtX._optional import FORMULAIC
+    path = Path(__file__).parents[1] / "pyproject.toml"
+    if not path.is_file():
+        pytest.skip("no pyproject.toml next to the tests")
+    low, high = (".".join(map(str, v)) for v in FORMULAIC)
+    found = re.findall(r'"formulaic([^"]*)"', path.read_text())
+    assert found and set(found) == {f">={low},<{high}"}

@@ -10,11 +10,11 @@
 
 In Python, designs are built from formulas by #link("https://matthewwardrop.github.io/formulaic/")[formulaic]. `XtX` adds an output to it: pass `materializer=XtX.FormulaicMaterializer` to formulaic's `model_matrix()`, and the result is a design of `XtX` instead of a dense matrix. The formula language, the options and the column names are those of formulaic.
 
-Formulas need the packages formulaic and pandas, which the `formula` extra installs:
+Install formulaic, version 1.2.1 or later and below 2, with `XtX`. It installs pandas too:
 
 ```bash
 #| eval: false
-pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
+pip install formulaic "xtx @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 ```
 
 = A first design

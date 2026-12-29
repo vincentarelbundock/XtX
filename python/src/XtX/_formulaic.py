@@ -44,8 +44,14 @@ import itertools
 import warnings
 from typing import Any
 
+import formulaic
 import numpy as np
 import pandas as pd
+
+from ._optional import check_formulaic
+
+check_formulaic(formulaic.__version__)  # (before the imports of its parts, which another version may not have)
+
 from formulaic import ModelMatrices, ModelMatrix, ModelSpec
 from formulaic.errors import DataMismatchWarning, FormulaMaterializationError
 from formulaic.materializers import FormulaMaterializer, NAAction

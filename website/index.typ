@@ -116,10 +116,10 @@ remotes::install_github("vincentarelbundock/XtX/r")
   #calepin.elements.tab("Python")[
 ```bash
 #| eval: false
-pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
+pip install formulaic "xtx @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 ```
 
-The package needs NumPy and SciPy (whose BLAS the kernels call). Formulas also need pandas and formulaic 1.x, which the `formula` extra installs. Data frames can be pandas or polars.
+The package needs NumPy and SciPy (whose BLAS the kernels call). Formulas also need formulaic (1.2.1 or later, below 2), which installs pandas. Data frames can be pandas or polars.
   ]
 ]
 
