@@ -81,7 +81,8 @@ def test_core_without_optional_packages():
 
 @pytest.mark.parametrize("values", [
     [3, 1, 3, 2], [2.5, -0.0, 0.0, 1e300], [True, False, True, True], ["b", "a", "é", "B"],
-    [2**40, 5, -(2**40), 5], np.array([2**64 - 1, 0, 1, 0], dtype=np.uint64), np.array([1, 2, 1, 3], dtype=np.int8),
+    [2**40, 5, -(2**40), 5], [2**53, -(2**53), 2**53 - 1, 2**53], [2**53 + 1, 2**53, 2**53 + 1, 0],
+    [-(2**31), 0, 2**31, 0], np.array([2**64 - 1, 0, 1, 0], dtype=np.uint64), np.array([1, 2, 1, 3], dtype=np.int8),
     np.array(["2020-01-02", "2019-01-01", "2020-01-02", "2021-01-01"], dtype="datetime64[D]"),
     np.array(["x", 3, "a", 2.5], dtype=object), np.array([], dtype=np.int64), np.array([], dtype=object),
 ])

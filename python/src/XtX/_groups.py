@@ -140,11 +140,15 @@ def _factorize_numbers(a: np.ndarray, missing: str) -> tuple[np.ndarray, int, np
     src = a
     if a.dtype.kind in "iu" and a.dtype.itemsize >= 4 and a.size:
         # The core codes integers of up to 32 bits, and reads INT_MIN, a valid value here, as missing.
-        info = np.iinfo(np.int32)
-        if a.min() <= info.min or a.max() > info.max:
+        # Wider integers are hashed as doubles, which hold those up to 2^53 exactly; beyond, they are sorted.
+        info, low, high = np.iinfo(np.int32), int(a.min()), int(a.max())
+        if info.min < low and high <= info.max:
+            src = a.astype(np.int32)
+        elif -(2**53) <= low and high <= 2**53:
+            src = a.astype(np.float64)
+        else:
             levels, codes = np.unique(a, return_inverse=True)
             return np.ascontiguousarray(codes.reshape(-1) + 1, dtype=np.int32), len(levels), levels
-        src = a.astype(np.int32)
     res = _core.group_code(np.ascontiguousarray(src), _MAXRANGE)
     if res is None:
         raise ValueError(missing)
