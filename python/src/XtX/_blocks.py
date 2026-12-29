@@ -7,7 +7,6 @@ from itertools import groupby
 from operator import index as integer
 
 import numpy as np
-import pandas as pd
 
 from ._design import Design
 from ._structure import Builder
@@ -32,8 +31,9 @@ def _factor(raw, levels):
     # Positions can be sparse (a selection from a much wider design).
     # Avoid allocating a table up to an arbitrary caller-supplied code.
     if levels[-1] > 4 * len(levels) + 256:
-        ids = pd.Index(levels).get_indexer(raw).astype(np.int32)
-        ids[ids < 0] = len(levels)
+        table = np.asarray(levels)
+        at = np.minimum(np.searchsorted(table, raw), len(levels) - 1)
+        ids = np.where(table[at] == raw, at, len(levels)).astype(np.int32)
         ids += 1
         cmap = np.arange(len(levels) + 1, dtype=np.int32)
         cmap[-1] = -1
@@ -102,7 +102,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
         n = len(valid)
     if n is None or not 0 <= integer(n) <= np.iinfo(np.int32).max:
         raise ValueError("Supply a valid row count or validity mask.")
-    index = pd.RangeIndex(n) if valid is None or valid.all() else np.flatnonzero(valid)
+    index = np.arange(n) if valid is None or valid.all() else np.flatnonzero(valid)
     builder = Builder(len(index))
     buffers = {}
 

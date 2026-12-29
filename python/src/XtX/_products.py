@@ -7,7 +7,6 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from . import _core, _ops, _rows
 from ._algebra import DesignColumns, DesignCombination, _Algebra, _bounded, _jspec, _shared_storage, _terms
@@ -15,7 +14,7 @@ from ._design import (Design, _as_float_matrix, _dense_gram, _group_sums, _is_sy
                       design_matrix, quadratic_diagonal)
 from ._diagonals import gram_diagonal
 from ._options import n_threads
-from ._pandas import to_pandas
+from ._groups import GroupStatistics, _by_codes
 from ._remote import _RemoteRows
 
 _ALGEBRA = ("xb", "xtx", "xty", "yty", "xtwx", "xtwy", "ytwy", "diag_xtx", "diag_xtwx")
@@ -155,7 +154,7 @@ def design_products(x: Any, b: Any = None, loss: Callable | None = None, *, y: A
           derivatives with respect to `b`.
         * ``diag_hessian``: the diagonal of ``hessian``. ``curvature``: the second derivative of each row's loss
           with respect to its predictor.
-        * ``scores``: the gradient by group, a data frame with one row per label of `by`, in order of first
+        * ``scores``: the gradient by group, a :class:`GroupStatistics` with one row per label of `by`, in order of first
           appearance.
 
     Returns
@@ -435,16 +434,9 @@ def _field(z: Mapping, name: str, shape: tuple) -> np.ndarray:
     return a
 
 
-def _scores(x: Any, d1: np.ndarray, by: Any) -> pd.DataFrame:
-    v = to_pandas(by) if hasattr(by, "to_pandas") else by
-    v = v if isinstance(v, (pd.Series, pd.Index, pd.Categorical)) else np.asarray(v)
-    if v.ndim != 1 or len(v) != x.n:
-        raise ValueError(f"`by` must have one label per row ({x.n}).")
-    codes, labels = pd.factorize(v)  # (in order of first appearance)
-    if (codes < 0).any():
-        raise ValueError("`by` has missing values.")
-    S = _group_sums(x, codes.astype(np.int32) + 1, len(labels), d1)
-    return pd.DataFrame(S, columns=x.columns, index=pd.Index(labels, name="by"))
+def _scores(x: Any, d1: np.ndarray, by: Any) -> GroupStatistics:
+    codes, G, labels = _by_codes(by, x.n, sort=False)  # (in order of first appearance)
+    return GroupStatistics(_group_sums(x, codes, G, d1), x.columns, {"by": labels})
 
 
 # ----------------------------------------------------------------------

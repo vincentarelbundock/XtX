@@ -72,7 +72,7 @@ for a complete solver using only the public R API.
 ## Python
 
 ```bash
-pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
+pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 ```
 
 ```python

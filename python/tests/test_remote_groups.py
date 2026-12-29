@@ -90,7 +90,7 @@ def test_one_shot_and_local_agree(con, formula, compress):
                     a = XtX.design_statistic(D, stat, by=g, weights=w)
                     b = XtX.design_statistic(D, stat, by=key, weights=w)
                     np.testing.assert_array_equal(a.to_numpy(), b.to_numpy())
-                    assert list(a.index) == list(b.index) and a.index.name == key
+                    assert list(a.index) == list(b.index) and list(a.levels) == [key]
                     assert list(a.columns) == D.columns
                     e = XtX.design_statistic(L, stat, by=lg, weights=wv)
                     _same(a.to_numpy(), e.to_numpy())
@@ -184,7 +184,8 @@ def test_changed_table(con):
     con.execute("UPDATE d SET g = 1 WHERE g = 9")  # a level with no rows: sum 0, mean NaN
     s = XtX.design_statistic(D, "sum", by=g)
     m = XtX.design_statistic(D, "mean", by=g)
-    assert (s.loc[0] == 0).all() and m.loc[0].isna().all()
+    at = list(s.index).index(0)
+    assert (s.values[at] == 0).all() and np.isnan(m.values[at]).all()
     assert (g.T @ "y")[0] == 0
 
 

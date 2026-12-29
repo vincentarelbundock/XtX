@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from ._design import _reduction_axis
 from ._remote_columns import RemoteColumn, _is_number
@@ -190,7 +189,7 @@ class RemoteScaled(_RemoteRows):
             raise NotImplementedError("design_statistic(by=) is not available on a scaled remote design; scale "
                                       "within the statistic instead: weights=s * w.")
         s = self.mean(weights=w) if stat == "mean" else self.sum(weights=w)
-        return pd.Series(s, index=self.columns)
+        return s
 
     def filter(self, predicate: Any):
         raise NotImplementedError("filter() is not available on a scaled remote design: filter the design, then scale "

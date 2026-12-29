@@ -242,7 +242,7 @@ def test_grouped_missing_weight_masks_its_group(compress, formula):
                 np.testing.assert_allclose(r.to_numpy(), e.to_numpy(), rtol=1e-12, equal_nan=True)
                 if stat == "sum":
                     assert np.isnan(r.to_numpy()).any(axis=1).tolist() == [k in bad for k in r.index]
-            assert np.isnan(XtX.design_statistic(D, "sum", weights=wsql).to_numpy()).all() == bool(miss)
+            assert np.isnan(XtX.design_statistic(D, "sum", weights=wsql)).all() == bool(miss)
     c.close()
 
 

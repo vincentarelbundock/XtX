@@ -6,13 +6,11 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from . import _core, _ops, _rows
-from . import _formulaic as F
 from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale
+from ._optional import F, pd
 from ._options import n_threads
-from ._pandas import to_pandas
 from ._structure import Structure
 
 
@@ -783,9 +781,9 @@ class _Variables(dict):
 
 def _data_column(data: Any, name: str) -> np.ndarray:
     """A column of the data as a numpy array (pandas, polars through narwhals, or a dict of arrays)."""
-    if isinstance(data, pd.DataFrame):
+    if hasattr(data, "iloc"):  # pandas
         s = data[name]
-        if isinstance(s, pd.DataFrame):
+        if s.ndim != 1:
             raise KeyError(name)
         if getattr(s.dtype, "numpy_dtype", None) is not None and s.dtype.kind in "biuf":  # (nullable: NaN)
             return s.to_numpy(dtype=np.float64, na_value=np.nan)
@@ -808,7 +806,7 @@ def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | Non
     except NameError as e:
         raise ValueError(f"`{expr}`: {e} (the variables of the data, `np` and the design's context are the "
                          "names an expression can use).") from None
-    if isinstance(res, (pd.Series, pd.Index)):
+    if hasattr(res, "to_numpy"):
         res = res.to_numpy()
     res = np.asarray(res)
     n = len(kept)
@@ -981,6 +979,8 @@ def _design_in_memory(formula: Any, data: Any, context: dict | None, **spec_over
 def _frame_dtypes(m: Any) -> list[np.dtype] | None:
     """The numpy dtypes of the columns of a data frame (pandas or another
     type narwhals knows), or None for a matrix."""
+    from ._pandas import to_pandas
+
     if isinstance(m, pd.DataFrame):
         return [np.dtype(dt) for dt in m.dtypes]
     if hasattr(m, "schema"):
@@ -1061,11 +1061,12 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
 
     Returns
     -------
-    A pandas Series (``by=None``) or DataFrame (one row per group), named
-    by the design's columns.
+    An array with one value per column of the design (``by=None``), or a
+    :class:`GroupStatistics` with one row per group.
     """
     if stat not in ("sum", "mean"):
         raise ValueError('`stat` must be "sum" or "mean".')
+    from ._groups import Groups, GroupStatistics, _by_codes
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
 
@@ -1074,7 +1075,7 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         from ._remote_groups import RemoteGroups
 
         if isinstance(by, RemoteGroups) and isinstance(x, RemoteDesign):
-            return pd.DataFrame(by._statistic(x, stat, weights), columns=x.columns, index=by._index)
+            return GroupStatistics(by._statistic(x, stat, weights), x.columns, by.levels)
         if isinstance(by, RemoteGroups):  # (a scaled design: its own error, groups of it are not supported)
             return x._statistic(stat, by, weights)
         if by is not None and not isinstance(by, (str, RemoteColumn)):
@@ -1088,24 +1089,23 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         s = x.sum(weights=wv)
         if stat == "mean":
             s = s / (x.n if wv is None else wv.sum())
-        return pd.Series(s, index=x.columns)
-    from ._groups import Groups, _by_codes
+        return s
     from ._remote_groups import RemoteGroups
 
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design, and `x` is an in-memory design.")
     if isinstance(by, Groups):
         by._check_design(x)
-        codes, G, index = by._sum_codes(), by.G, by._index()
+        codes, G, levels = by._sum_codes(), by.G, by.levels
     else:
-        codes, G, uniques = _by_codes(by, x.n)
-        index = pd.Index(uniques, name="by")
+        codes, G, labels = _by_codes(by, x.n)
+        levels = {"by": labels}
     S = _group_sums(x, codes, G, wv)
     if stat == "mean":
         tot = np.bincount(codes - 1, weights=wv, minlength=G)
         with np.errstate(invalid="ignore", divide="ignore"):
             S = S / tot[:, None]
-    return pd.DataFrame(S, columns=x.columns, index=index)
+    return GroupStatistics(S, x.columns, levels)
 
 
 def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> np.ndarray:

@@ -43,12 +43,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
-from . import _core
-from . import _formulaic as F
-from . import _remote_compress
+from . import _core, _remote_compress
 from ._design import _reduction_axis
+from ._groups import GroupStatistics
+from ._optional import F, pd
 from ._structure import Structure
 
 _INT_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
@@ -752,9 +751,9 @@ class RemoteDesign(_RemoteRows):
     def _statistic(self, stat: str, by: Any, w: Any):
         if by is None:
             s = self._colsums(None, w, stat == "mean")
-            return pd.Series(s, index=self.columns)
+            return s
         ug, S = self._colsums(by, w, stat == "mean")
-        return pd.DataFrame(S, columns=self.columns, index=pd.Index(ug, name="by"))
+        return GroupStatistics(S, self.columns, {"by": np.asarray(ug)})
 
 
 def _remote_gram_args(D: Any, other: Any, by: Any) -> None:
@@ -811,9 +810,7 @@ class RemoteTransposed:
 def _factors(formula: Any):
     """The factors of a formula's left-hand side, if any, and of its right-hand side, in the order formulaic
     parses them: (expr, looked up by name) pairs."""
-    from formulaic import Formula
-
-    f = Formula(formula)
+    f = F.Formula(formula)
     lhsf = [fa for t in getattr(f, "lhs", []) for fa in t.factors] if hasattr(f, "lhs") and f.lhs is not None else []
     rhs = f.rhs if hasattr(f, "rhs") else f
     out: dict[str, Any] = {}

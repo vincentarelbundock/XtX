@@ -51,7 +51,7 @@ def products(J, rng):
     g = XtX.design_groups(J._parts[0][0], np.arange(n) % 4)
     out = [J @ b, J @ B, J.T @ y, J.T @ Y, J.sum(), J.sum(weights=w), J.sum(axis=1),
            J.crossprod(), J.crossprod(weights=w), quadratic_diagonal(J, V), np.asarray(J),
-           g.T @ J, XtX.design_statistic(J, "mean", weights=w).to_numpy(),
+           g.T @ J, XtX.design_statistic(J, "mean", weights=w),
            np.array([XtX.design_finite(J)], dtype=float)]
     # non-finite operands: the zero entries of every column meet them
     bi = b.copy(); bi[0] = np.inf

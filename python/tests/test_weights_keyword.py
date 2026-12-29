@@ -66,7 +66,7 @@ def test_weights_keyword_sums_and_statistics():
     X, w = np.asarray(D), np.abs(d["w"].to_numpy()) + 0.5
     np.testing.assert_allclose(D.sum(weights=w), X.T @ w, atol=1e-12)
     np.testing.assert_allclose(D.mean(weights=w), X.T @ w / w.sum(), atol=1e-12)
-    np.testing.assert_allclose(XtX.design_statistic(D, "mean", weights=w).to_numpy(), X.T @ w / w.sum(), atol=1e-12)
+    np.testing.assert_allclose(XtX.design_statistic(D, "mean", weights=w), X.T @ w / w.sum(), atol=1e-12)
     m = moments(D, d["y"], weights=w)
     np.testing.assert_allclose(m["xty"], X.T @ (w * d["y"].to_numpy()), atol=1e-12)
 

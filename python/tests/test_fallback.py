@@ -124,7 +124,7 @@ def test_moments_and_statistics(design):
         exp = np.vstack([(X * w[:, None])[by == k].sum(axis=0) for k in range(3)])
         same(s.to_numpy(), exp)
         mean = XtX.design_statistic(D, "mean")
-        same(mean.to_numpy(), X.mean(axis=0))
+        same(mean, X.mean(axis=0))
 
 
 def test_missing_factor_code_is_nan():

@@ -18,7 +18,7 @@ uv venv -q --python "$python" "$tmp/venv"
 py="$tmp/venv/bin/python"
 pip() { uv pip "$@" --python "$py" --no-cache; }
 
-pip install "XtX==$version"
+pip install "XtX[formula]==$version"
 pip install pytest pytest-xdist polars pyarrow "duckdb>=2; python_version >= '3.11'" "pyfixest>=0.70; python_version >= '3.11'"
 pip check
 

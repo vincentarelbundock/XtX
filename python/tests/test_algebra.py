@@ -168,8 +168,8 @@ def test_statistic_and_finite(setup):
     s = XtX.design_statistic(J, "mean", by=d.g, weights=w)
     for lv in ("u", "v"):
         m = (d.g == lv).to_numpy()
-        close(s.loc[lv].to_numpy(), w[m] @ X[m] / w[m].sum())
-    close(XtX.design_statistic(J).to_numpy(), X.sum(0))
+        close(s.values[list(s.index).index(lv)], w[m] @ X[m] / w[m].sum())
+    close(XtX.design_statistic(J), X.sum(0))
     g = XtX.design_groups(D, d.g)
     close(g.T @ J, XtX.design_statistic(J, by=d.g).to_numpy())
     assert XtX.design_finite(J)

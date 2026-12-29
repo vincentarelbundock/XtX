@@ -76,7 +76,7 @@ head(g_db$levels)
 ```python
 g = XtX.design_groups(D, d["cl"])
 g.G
-g.levels.head()
+g.levels["cl"][:5]
 ```
   ]
 ]

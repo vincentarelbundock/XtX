@@ -155,7 +155,8 @@ def test_loss_matches_separate_products(kind, nthreads):
                 K = row_kernel(kind, y, weights=weights)
                 eta = D @ b if offset is None else D @ b + offset
                 z = K(eta)
-                sums = XtX.design_statistic(D, by=by, weights=z["gradient"]).loc[pd.unique(by)]
+                sums = XtX.design_statistic(D, by=by, weights=z["gradient"])
+                sums = sums.values[[list(sums.index).index(g) for g in pd.unique(by)]]
                 ref = {"value": z["value"], "gradient": D.T @ z["gradient"],
                        "hessian": D.crossprod(weights=z["hessian"]), "scores": sums, "curvature": z["hessian"],
                        "diag_hessian": np.diag(D.crossprod(weights=z["hessian"])), "eta": eta,
@@ -166,7 +167,7 @@ def test_loss_matches_separate_products(kind, nthreads):
                                           w=V1 if "xtwx" in keys else None, y=y if "xty" in keys else None,
                                           outputs=keys)
                     for k in keys:
-                        np.testing.assert_allclose(out[k], ref[k], rtol=1e-11, atol=1e-11 * np.abs(ref[k]).max().max()
+                        np.testing.assert_allclose(out[k], ref[k], rtol=1e-11, atol=1e-11 * np.abs(ref[k]).max()
                                                    if k == "scores" else 1e-11 * np.abs(ref[k]).max(),
                                                    err_msg=f"{name}: {k} in {keys}")
                     if "scores" in keys:

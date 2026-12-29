@@ -218,10 +218,9 @@ def test_statistics(data):
     X = np.asarray(D)
     w = data.w.to_numpy()
     s = XtX.design_statistic(D)
-    assert list(s.index) == D.columns
-    assert close(s.to_numpy(), X.sum(axis=0))
+    assert isinstance(s, np.ndarray) and close(s, X.sum(axis=0))
     m = XtX.design_statistic(D, "mean", weights=w)
-    assert close(m.to_numpy(), (w @ X) / w.sum())
+    assert close(m, (w @ X) / w.sum())
     by = XtX.design_statistic(D, "mean", by=data.g, weights=w)
     sw = pd.Series(w).groupby(data.g.to_numpy(), observed=True).sum().to_numpy()
     exp = pd.DataFrame(X * w[:, None]).groupby(data.g.to_numpy(), observed=True).sum().to_numpy() / sw[:, None]
@@ -336,7 +335,7 @@ def test_polars_factors_as_pandas(data):
         D, E = XtX.design_matrix("y ~ x", ps), XtX.design_matrix("y ~ x", de)
         G, H = XtX.design_groups(D, ps[key]), XtX.design_groups(E, de[key])
         assert np.array_equal(G.codes, H.codes)
-        assert list(G.levels.columns) == list(H.levels.columns) == [key]
+        assert list(G.levels) == list(H.levels) == [key]
         assert G.levels[key].astype(str).tolist() == H.levels[key].astype(str).tolist()
 
 

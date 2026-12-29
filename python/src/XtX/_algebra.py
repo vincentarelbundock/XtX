@@ -250,10 +250,10 @@ def _check_rows(a: Design | None, b: Design | None) -> None:
                          "row i of one would be combined with another observation of the other.")
     ia, ib = a.index, b.index
     if ia is not None and ib is not None:
-        if not ia.equals(ib):
+        if not (ia.equals(ib) if hasattr(ia, "equals") and type(ia) is type(ib) else np.array_equal(ia, ib)):
             raise ValueError("The designs have the same number of rows but different row indexes: "
                              "row i of one would be combined with another observation of the other.")
-        if not checked and not ia.is_unique:
+        if not checked and not getattr(ia, "is_unique", True):  # (an array holds positions, which identify rows)
             raise ValueError("The row index has duplicate labels, so the rows of the two designs cannot be "
                              "matched: give the data a unique index.")
 

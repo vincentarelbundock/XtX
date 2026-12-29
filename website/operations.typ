@@ -337,7 +337,7 @@ g %*% values                # each row gets the value of its group
 g = XtX.design_groups(D, key)   # key: an array, a Series, a DataFrame or a list of them
                                 #   remotely, the name of a column: a RemoteGroups
 g.T @ D; g.T @ Y                # G x k sums of a design or an array, by group
-XtX.design_statistic(D, "sum", by=g)   # the same, as a data frame (also "mean", weights=)
+XtX.design_statistic(D, "sum", by=g)   # the same, with the names of the groups (also "mean", weights=)
 g1.T @ g2                       # sparse G1 x G2 row counts
 g @ values                      # each row gets the value of its group
 ```

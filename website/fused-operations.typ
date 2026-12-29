@@ -173,7 +173,7 @@ all.equal(colSums(g$scores), step$gradient)
 ```python
 g = XtX.design_products(m.x, b, loss, by=mtcars["cyl"], outputs=["scores", "xtx"])
 g["scores"]
-np.allclose(g["scores"].sum(axis=0), step["gradient"])
+np.allclose(g["scores"].values.sum(axis=0), step["gradient"])
 ```
   ]
 ]

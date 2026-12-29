@@ -335,7 +335,7 @@ def colsums(D: Any, g: str | None, w: str | None, mean: bool):
         return out
     if res["__xtx_g"].isna().any():
         raise ValueError("`by` has missing values.")
-    import pandas as pd
+    from ._optional import pd
 
     ug = pd.Index(sorted(res["__xtx_g"].unique()))
     G = len(ug)

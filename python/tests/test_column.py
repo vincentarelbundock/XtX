@@ -186,7 +186,7 @@ def test_remote_sql_text_column_keeps_its_type_as_a_key():
     assert list(s.index) == ["neg", "pos"] and np.array_equal(s.to_numpy(), [[1.0, -1.0], [3.0, 9.0]])
     s = XtX.design_statistic(D, "sum", by=D.column("CASE WHEN x > -5 THEN k ELSE 0 END"))
     assert list(s.index) == [7, 10**18 + 1, 10**18 + 3]
-    assert np.array_equal(s["Intercept"].to_numpy(), [1.0, 2.0, 1.0])
+    assert np.array_equal(s["Intercept"], [1.0, 2.0, 1.0])
     assert np.allclose(np.sort(np.asarray(D.column("CASE WHEN x > -5 THEN k ELSE 0 END") * 1)),
                        np.sort([1e18 + 1, 1e18 + 1, 1e18 + 3, 7.0]))
     c.close()

@@ -19,9 +19,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from . import _core
+from ._optional import pd
 from ._structure import kron_contrasts
 from ._remote import _quote, _sql_double, _sql_rlog
 

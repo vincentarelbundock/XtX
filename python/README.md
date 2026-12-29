@@ -9,9 +9,14 @@ The kernels are the C core of the [R package of the same name](https://vincentar
 ## Installation
 
 ```bash
-pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
+pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 pip install "duckdb>=2"   # optional: designs of rows that stay in a DuckDB table
 ```
+
+The core needs only NumPy and SciPy: designs from `XtX.from_blocks()` or a
+numeric matrix, and all their operations. The `formula` extra adds formulaic
+and pandas, which formulas, data frames and DuckDB designs need. Without
+formulas, leave out `[formula]`.
 
 ## Example
 
@@ -68,6 +73,21 @@ comparisons), and note these differences:
   With a pandas Series, write `D * w`: pandas handles `w * D` itself, and
   does not scale the design.
 - `np.matmul(D, b)` is an error. Write `D @ b`.
+
+## Results by group
+
+`XtX.design_statistic(D, by=g)` returns a `GroupStatistics`: a matrix with one
+row per group. `s.values` is the NumPy array, `s.columns` its column names,
+`s.index` the group of each row and `s["x"]` one column. Without `by`, the
+result is an array in the order of `D.columns`. The `levels` of
+`XtX.design_groups()` are a dictionary of arrays, one per key variable. For
+pandas tables:
+
+```python
+s = XtX.design_statistic(D, by=d["group"])
+pd.DataFrame(s.values, columns=s.columns, index=s.index)
+pd.DataFrame(XtX.design_groups(D, d["group"]).levels)
+```
 
 ## Building a design from compact blocks
 

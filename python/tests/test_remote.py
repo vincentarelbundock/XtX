@@ -118,8 +118,8 @@ def test_grouped_sums(con, formula, by):
         a = XtX.design_statistic(D, stat, by=by, weights="w")
         b = XtX.design_statistic(E, stat, by=df[by], weights=df["w"].to_numpy())
         _same(a.to_numpy(), b.to_numpy())
-    _same(XtX.design_statistic(D, "mean").to_numpy(), XtX.design_statistic(E, "mean").to_numpy())
-    _same(XtX.design_statistic(D, "sum", weights="w").to_numpy(), XtX.design_statistic(E, "sum", weights=df["w"].to_numpy()).to_numpy())
+    _same(XtX.design_statistic(D, "mean"), XtX.design_statistic(E, "mean"))
+    _same(XtX.design_statistic(D, "sum", weights="w"), XtX.design_statistic(E, "sum", weights=df["w"].to_numpy()))
 
 
 def test_missing_values(con):

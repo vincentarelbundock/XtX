@@ -7,10 +7,10 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from . import _core, _options
 from ._design import Design, _data_column, design_matrix
+from ._optional import pd
 from ._products import _in_memory, _vector
 
 _BATCH_ROWS = 250_000  # of an Arrow source or a database

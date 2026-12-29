@@ -15,7 +15,7 @@ from ._algebra import DesignColumns, DesignCombination
 from ._blocks import from_blocks
 from ._design import Design, design_finite, design_matrix, design_statistic
 from ._gram_operator import gram_operator
-from ._groups import Groups, design_groups
+from ._groups import Groups, GroupStatistics, design_groups
 from ._options import options
 from ._matrices import design_matrices
 from ._products import design_products, row_kernel
@@ -36,6 +36,7 @@ __all__ = [
     "RemoteGroups",
     "RemoteScaled",
     "Groups",
+    "GroupStatistics",
     "design_finite",
     "design_groups",
     "design_matrix",

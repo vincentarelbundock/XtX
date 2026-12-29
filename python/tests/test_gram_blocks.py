@@ -200,7 +200,7 @@ def test_groups(case):
     g = XtX.design_groups(D, d[["g"]])
     G = D.crossprod(by=g)
     assert G.shape == (4, p, p)
-    assert list(g.levels.g) == ["s", "u", "v", "w"]
+    assert list(g.levels["g"]) == ["s", "u", "v", "w"]
     gv = d.g.to_numpy()
     near(G, blocks(X, X, gv))
     near(G.sum(0), X.T @ X)  # the sum over the groups is the Gram matrix
@@ -224,7 +224,7 @@ def test_groups(case):
     assert np.all(G[:, D.columns.index("f[T.g]")] == 0)  # (the unused level)
     # leave one group out by subtraction: the Gram matrix of the other rows
     tot = X.T @ (w[:, None] * X)
-    for k, lab in enumerate(g.levels.g):
+    for k, lab in enumerate(g.levels["g"]):
         r = gv != lab
         near(tot - Gw[k], X[r].T @ (w[r, None] * X[r]), 1e-9)
 

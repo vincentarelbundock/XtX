@@ -50,7 +50,7 @@ def test_weights_and_responses(con, formula, compress):
     _same(D.sum(weights=w), E.sum(weights=we))
     _same(D.mean(weights=w), E.sum(weights=we) / we.sum())
     s = XtX.design_statistic(D, "mean", weights=w)
-    _same(s.to_numpy(), XtX.design_statistic(E, "mean", weights=we).to_numpy())
+    _same(s, XtX.design_statistic(E, "mean", weights=we))
 
 
 @pytest.mark.parametrize("compress", [False, True])
@@ -60,7 +60,8 @@ def test_by_and_moments(con, compress):
     g = D.column("g") + 1
     got = XtX.design_statistic(D, "sum", by=g, weights=w)
     ref = XtX.design_statistic(E, "sum", by=E.column("g") + 1, weights=we)
-    _same(got.sort_index().to_numpy(), ref.sort_index().to_numpy())
+    assert list(got.index) == list(ref.index)
+    _same(got.to_numpy(), ref.to_numpy())
     m = moments(D, r, weights=w)
     me = moments(E, re, weights=we)
     for k in ("xtx", "xty", "yty"):

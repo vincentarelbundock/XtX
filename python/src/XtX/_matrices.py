@@ -6,10 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
-from . import _formulaic as F
 from ._design import Design, _design_in_memory, _evaluate_column
+from ._optional import F, pd
 
 
 @dataclass(eq=False)
@@ -94,8 +93,7 @@ def design_matrices(formula: Any, data: Any, *, weights: Any = None, offset: Any
 
 def _local_matrices(formula: Any, data: Any, weights: Any, offset: Any, subset: Any, context: dict | None,
                     na_action: str, ensure_full_rank: bool) -> DesignMatrices:
-    from formulaic import Formula
-
+    lhs = getattr(F.Formula(formula), "lhs", None)
     n = _nrow(data)
     values = {k: None if v is None else _row_values(k, v, data, n, context)
               for k, v in (("weights", weights), ("offset", offset))}
@@ -106,7 +104,6 @@ def _local_matrices(formula: Any, data: Any, weights: Any, offset: Any, subset: 
         data = _take(data, rows)
         values = {k: None if v is None else v[rows] for k, v in values.items()}
     options = {"na_action": na_action, "ensure_full_rank": ensure_full_rank}
-    lhs = getattr(Formula(formula), "lhs", None)
     omit: Any = ()
     if na_action != "ignore":
         missing = np.zeros(len(rows), dtype=bool)
@@ -136,7 +133,7 @@ def _local_matrices(formula: Any, data: Any, weights: Any, offset: Any, subset: 
 
 
 def _nrow(data: Any) -> int:
-    if isinstance(data, pd.DataFrame):
+    if hasattr(data, "iloc"):
         return len(data)
     import narwhals as nw
 
@@ -144,7 +141,7 @@ def _nrow(data: Any) -> int:
 
 
 def _take(data: Any, rows: np.ndarray) -> Any:
-    if isinstance(data, pd.DataFrame):
+    if hasattr(data, "iloc"):
         return data.iloc[rows]
     import narwhals as nw
 
@@ -178,8 +175,6 @@ def _response(lhs: Any, data: Any, context: dict | None, omit: np.ndarray, ensur
 def _remote_matrices(formula: Any, con: Any, *, table: str | None = None, _select: str | None = None, weights: Any,
                      offset: Any, subset: Any, **kw: Any) -> DesignMatrices:
     """The same on a database: the design of the rows where nothing is missing, and columns of it."""
-    from formulaic import Formula
-
     from ._remote import _classify, _filter, _no_nul, _quote, _Var, remote_design
     from ._remote_columns import RemoteColumn, column_sql
 
@@ -194,7 +189,7 @@ def _remote_matrices(formula: Any, con: Any, *, table: str | None = None, _selec
     types = {r[0]: r[1] for r in con.execute(f"DESCRIBE SELECT * FROM ({base}) AS s").fetchall()}
 
     response = []
-    for t in getattr(Formula(formula), "lhs", None) or []:
+    for t in getattr(F.Formula(formula), "lhs", None) or []:
         v = _classify(t.factors[0].expr, types, words, t.factors[0].eval_method.value == "lookup")
         if len(t.factors) != 1 or v.kind != "numeric":
             raise NotImplementedError(f"The response of a remote design must be numeric: `{t}` is not. For a text column, "
