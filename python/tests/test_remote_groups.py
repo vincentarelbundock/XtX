@@ -143,8 +143,8 @@ def test_errors(con):
         XtX.design_groups(D, df["g"])
     with pytest.raises(NotImplementedError, match="levels="):
         XtX.design_groups(D, "g", levels=g.levels)
-    with pytest.raises(NotImplementedError, match="per row"):
-        g @ np.ones(g.G)
+    with pytest.raises(ValueError, match="per group"):
+        g @ np.ones(g.G + 1)
     # local and remote groupings do not mix
     L = design_matrix("y ~ f + x", df)
     lg = XtX.design_groups(L, df.loc[df["x"].notna(), "g"])

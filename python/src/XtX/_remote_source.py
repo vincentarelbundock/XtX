@@ -76,6 +76,12 @@ class RelationConnection:
     def execute(self, sql: str) -> Any:
         return self._relation.query(self.NAME, sql)
 
+    def write(self, name: str, frame: Any) -> None:
+        """A data frame as the temporary table `name`: a relation registers no frame, and duckdb reads the local
+        variable that the statement names (not mangled: one underscore)."""
+        _xtx_values = frame  # noqa: F841
+        self._relation.query(self.NAME, f'CREATE TEMPORARY TABLE "{name}" AS SELECT * FROM _xtx_values')
+
 
 def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw: Any):
     """remote_design() on the rows of a DuckDB relation."""

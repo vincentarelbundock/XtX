@@ -133,10 +133,29 @@ class _RemoteRows:
         """Not available on a remote design, whose rows stay in the database (see :meth:`XtX.Design.to_sparse`)."""
         raise _in_memory("to_sparse()")
 
-    def __add__(self, other: Any) -> Any:
-        raise NotImplementedError("Arithmetic between designs needs designs in memory, not remote ones.")
+    def _arithmetic(self, op: str, other: Any, reflected: bool = False) -> Any:
+        """``D - Z`` and the like, Z columns of the design: a lazy column with the columns of the result."""
+        from ._remote_columns import RemoteColumn, design_columns
 
-    __radd__ = __sub__ = __rsub__ = __add__
+        if not isinstance(other, RemoteColumn):
+            raise NotImplementedError("Arithmetic between designs needs designs in memory, not remote ones; `+` and "
+                                      "`-` of a remote design take columns of that design.")
+        if not other._vec and other.k != self.p:
+            raise ValueError(f"The design has {self.p} columns, and the operand {other.k}.")
+        X = design_columns(self)
+        return X._binary(op, other, X) if reflected else X._binary(op, X, other)
+
+    def __add__(self, other: Any) -> Any:
+        return self._arithmetic("+", other)
+
+    def __radd__(self, other: Any) -> Any:
+        return self._arithmetic("+", other, True)
+
+    def __sub__(self, other: Any) -> Any:
+        return self._arithmetic("-", other)
+
+    def __rsub__(self, other: Any) -> Any:
+        return self._arithmetic("-", other, True)
 
 
 def _unquote(expr: str, types: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -290,7 +309,9 @@ class RemoteDesign(_RemoteRows):
       and the variances of predictions.
     * ``XtX.design_reduce(D, FUN, ...)``: a function of the design and columns in memory, a batch of rows at a time.
     * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
-      ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y`` and ``g1.T @ g2``.
+      ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y``, ``g @ values`` and ``g1.T @ g2``.
+    * ``D - Z`` and ``D + Z``, Z a :class:`RemoteColumn` with p columns (or one): the columns of the design minus or
+      plus Z, a lazy column; :func:`XtX.column_stack` puts the design and columns side by side.
 
     ``weights`` is, like ``y``, a column or SQL expression of the
     table, or a column of the design (one value per row, for instance
@@ -300,7 +321,7 @@ class RemoteDesign(_RemoteRows):
     missing ``y`` or weight gives NaN, as in R.  Rows are selected by a condition, ``D.filter(D.column("x") > 0)``,
     and scaled by a number or a column of the design, ``s * D`` (see :class:`~XtX._remote_scaled.RemoteScaled`).
     Not supported, unlike the in-memory :class:`Design` (each raises ``NotImplementedError``): row and column
-    selection by position, QR, ``design_finite()``, arithmetic between designs, ``g @ values`` and anything that
+    selection by position, QR, ``design_finite()``, arithmetic between designs, and anything that
     needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()`` (R's remote designs have most of these).
 
     Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever

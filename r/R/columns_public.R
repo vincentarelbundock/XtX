@@ -796,25 +796,6 @@ col_const <- function(like, value) {
     xtx_c_const(like, value)
 }
 
-#' @rdname design_methods
-#' @export
-cbind.xtx_column <- function(..., deparse.level = 1) {
-    args <- list(...)
-    for (i in seq_along(args)) {
-        xtx_col_check(args[[i]], sprintf("..%d", i))
-    }
-    xtx_c_cbind(...)
-}
-
-methods::setOldClass("xtx_column")
-
-#' @rdname design_methods
-#' @export
-setMethod("rowSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_defaults_only(na.rm, dims)
-    xtx_c_rowsums(x)
-})
-
 ## An argument of the helpers: a remote column, or a numeric or logical
 ## vector (in memory), or a number (with remote columns).
 xtx_col_check <- function(x, what) {

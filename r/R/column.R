@@ -275,12 +275,9 @@ as.vector.xtx_column <- function(x, mode = "any") {
 as.matrix.xtx_column <- function(x, ...) {
     xtx_column_valid(x)
     out <- xtx_p_collect(x)
-    if (is.matrix(out)) {
-        dimnames(out) <- NULL
-        out
-    } else {
-        matrix(out, ncol = 1L)
-    }
+    out <- if (is.matrix(out)) out else matrix(out, ncol = 1L)
+    dimnames(out) <- dimnames(x)
+    out
 }
 
 #' @noRd
@@ -393,14 +390,19 @@ as.data.frame.xtx_column <- function(x, row.names = NULL, optional = FALSE, ...,
     if (missing(j)) {
         return(x)
     }
+    if (is.character(j) && !is.null(colnames(x))) {
+        j <- match(j, colnames(x))
+    }
     if (!is.numeric(j) && !is.logical(j)) {
-        stop("Select the columns of a remote column by number or with a logical vector.", call. = FALSE)
+        stop("Select the columns of a remote column by number, by name or with a logical vector.", call. = FALSE)
     }
     idx <- seq_len(xtx_ncols(x))[j]
     if (!length(idx) || anyNA(idx)) {
         stop("Column index out of range.", call. = FALSE)
     }
-    xtx_column_pick(x, idx)
+    out <- xtx_column_pick(x, idx)
+    ## (one column of a matrix is a vector, without a name)
+    if (isTRUE(drop) && length(idx) == 1L) xtx_column_name(out, NULL) else out
 }
 
 #' @rdname design_methods

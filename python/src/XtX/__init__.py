@@ -23,7 +23,7 @@ from ._products import design_products, row_kernel
 from ._qr import DesignQR, qr
 from ._reduce import DesignBatches, design_reduce, from_batches
 from ._remote import RemoteDesign
-from ._remote_columns import RemoteColumn, where
+from ._remote_columns import RemoteColumn, column_stack, where
 from ._remote_groups import RemoteGroups
 from ._remote_scaled import RemoteScaled
 
@@ -39,6 +39,7 @@ __all__ = [
     "RemoteScaled",
     "Groups",
     "GroupStatistics",
+    "column_stack",
     "design_finite",
     "design_groups",
     "from_array",

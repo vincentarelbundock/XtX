@@ -184,10 +184,31 @@ def test_columns_filters_and_batches(con):
     np.testing.assert_allclose(XtX.design_reduce(R, lambda Z: Z.crossprod()), D.crossprod())
 
 
+@pytest.mark.parametrize("key", ["g", "i", "f", "b"])
+def test_matrix_algebra_of_columns(con, key):
+    """The within transformation, by hand."""
+    r, m = _pair(con, "y ~ x * f")
+    d = _data().loc[m.rhs.index]
+    R, D = r.rhs, m.rhs
+
+    def within(D, col, g):
+        Z = XtX.column_stack([D, col("y"), col("x")])
+        Z = Z - g @ ((g.T @ Z) / g.counts[:, None])
+        Z = XtX.column_stack([Z, col("w")])
+        return Z.T @ Z, Z.T @ (col("w")[:, None] * Z), Z.T @ D, (Z @ np.ones((Z.shape[1], 2))).sum(axis=0), \
+            col("y") @ Z
+
+    got = within(R, R.column, XtX.design_groups(R, key))
+    for a, b in zip(got, within(D, lambda v: d[v].to_numpy(float), XtX.design_groups(D, d[key]))):
+        np.testing.assert_allclose(a, b, atol=1e-7)
+
+
 def test_a_column_with_a_missing_value_is_missing(con):
     R = _pair(con, "y ~ g")[0].rhs
     assert np.isnan(np.asarray(R.T @ "x")).any()
     assert np.isnan(R.crossprod(weights="x")).any()
+    Z = XtX.column_stack([R.column("x"), R.column("w")])
+    assert np.isnan(Z.T @ Z).tolist() == [[True, True], [True, False]]
 
 
 def test_dot_and_unknown_tables(con):
