@@ -115,6 +115,12 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (is.atomic(by) && !inherits(x, "xtx_remote")) {
         return(xtx_group_sums(x, by, mean = TRUE))
     }
+    ## (remote columns: the counts are the sums of a constant, in the same query)
+    cn <- if (!xtx_is_any_design(x)) xtx_groups_colnames(x)
+    z <- xtx_stat_grouped_column(x, by)
+    if (!is.null(z)) {
+        return(xtx_stat_ratio(z, xtx_c_const(z, 1), by, cn))
+    }
     S <- xtx_group_sums(x, by)
     n <- if (is.list(by) && is.null(oldClass(by))) {
         lapply(by, xtx_groups_counts, x = x)
@@ -122,6 +128,28 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
         xtx_groups_counts(x, by)
     }
     if (is.list(S) && !is.matrix(S)) Map(`/`, S, n) else S / n
+}
+
+## The remote columns `x` of a grouped statistic as one column object, or NULL
+## for anything else (a design, values in memory).
+xtx_stat_grouped_column <- function(x, by) {
+    if (xtx_is_any_design(x)) {
+        return(NULL)
+    }
+    g <- if (is.list(by) && is.null(oldClass(by))) Find(function(gi) inherits(gi, "xtx_groups"), by) else by
+    if (inherits(g, "xtx_groups")) {
+        x <- xtx_groups_col(x, g, "x")
+    }
+    if (xtx_is_column(x)) x
+}
+
+## The grouped sums of the remote columns `x` over those of the column `d`
+## (the weights, or a constant for the counts), from one query.
+xtx_stat_ratio <- function(x, d, by, cn) {
+    k <- xtx_ncols(x)
+    S <- xtx_group_sums(xtx_c_cbind(x, d), by)
+    ratio <- function(S) S[, seq_len(k), drop = FALSE] / S[, k + 1L]
+    xtx_stat_names(if (is.list(S) && !is.matrix(S)) lapply(S, ratio) else ratio(S), cn)
 }
 
 ## a column of the remote data that groups the rows (as rowsum())
@@ -242,6 +270,9 @@ xtx_stat_weighted <- function(x, stat, by, w) {
         }
         ## (a k-column column times a one-column one: each column times w)
         xw <- x * w
+        if (stat == "mean" && !is.null(by) && xtx_is_column(xw) && xtx_is_column(w)) {
+            return(xtx_stat_ratio(xw, w, by, cn))
+        }
     }
     num <- xtx_stat_names(design_statistic(xw, "sum", by), cn)
     if (stat == "sum") {

@@ -160,3 +160,26 @@ expect_error(R - Z, "different numbers of columns")
 expect_error(crossprod(Z, with(E, y)))
 
 DBI::dbRemoveTable(con, "xtx_cm")
+
+## a grouped mean of columns is one query, with its counts (or sums of weights)
+local({
+    d <- data.frame(g = c("a", "b", "a", "c", "b", "a"), h = c(1, 1, 2, 2, 3, 3), x = c(1, NA, 3, 4, 5, 7), w = 1:6 / 2)
+    con <- DBI::dbConnect(duckdb::duckdb())
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    DBI::dbWriteTable(con, "d", d)
+    M <- design_matrix(~ w, d)
+    R <- design_matrix(~ w, con, table = "d")
+    gm <- list(design_groups(M, d["g"]), design_groups(M, d["h"]))
+    gr <- list(design_groups(R, "g"), design_groups(R, "h"))
+    Zm <- cbind(x = with(M, d$x), z = with(M, d$w^2))
+    Zr <- cbind(x = with(R, x), z = with(R, w^2))
+    for (w in c(FALSE, TRUE)) {
+        a <- design_statistic(Zm, "mean", by = gm[[1]], weights = if (w) d$w)
+        b <- design_statistic(Zr, "mean", by = gr[[1]], weights = if (w) with(R, w))
+        expect_equal(as.matrix(b), as.matrix(a))
+        a <- design_statistic(Zm, "mean", by = gm, weights = if (w) d$w)
+        b <- design_statistic(Zr, "mean", by = gr, weights = if (w) with(R, w))
+        expect_equal(lapply(b, as.matrix), lapply(a, as.matrix))
+    }
+    expect_equal(colnames(design_statistic(Zr, "mean", by = gr[[1]])), c("x", "z"))
+})

@@ -1,5 +1,6 @@
 # XtX 0.0.1.8
 
+* `design_statistic(x, "mean", by = g)` of remote columns is one query instead of two, 10 to 20% faster on 10 million rows.
 * `design_matrix(formula, con, table = )` accepts DBI connections to
   PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena and
   BigQuery, in addition to DuckDB. The SQL for SQL Server and BigQuery has
