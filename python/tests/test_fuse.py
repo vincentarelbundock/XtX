@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-import duckdb
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,6 +11,8 @@ from formulaic import model_matrix
 
 import XtX
 from XtX import _core, _fuse
+
+duckdb = pytest.importorskip("duckdb")
 
 M = XtX.FormulaicMaterializer
 
