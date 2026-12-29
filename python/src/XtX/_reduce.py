@@ -290,7 +290,7 @@ def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
     sql = f"SELECT {select} FROM ({source}) AS s WHERE {D._filter}"
     D._log.append(sql)
     result = D._con.execute(sql)
-    while len(frame := result.fetch_df_chunk(-(-_BATCH_ROWS // 2048))):  # (in vectors of 2048 rows)
+    for frame in _frames(result):
         n = len(frame)
         column = [frame[f"v{i}"] for i in range(len(exprs))]
         arrays = {}
@@ -309,6 +309,17 @@ def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
             at += len(cols)
             values.append(None if v is None else own[0] if vec else np.column_stack(own))
         yield design, values
+
+
+def _frames(result: Any) -> Iterator[pd.DataFrame]:
+    """The rows of a result of DuckDB, in data frames of about _BATCH_ROWS rows."""
+    if hasattr(result, "fetch_df_chunk"):
+        while len(frame := result.fetch_df_chunk(-(-_BATCH_ROWS // 2048))):  # (in vectors of 2048 rows)
+            yield frame
+    else:  # (the result of a relation)
+        for batch in result.to_arrow_reader(_BATCH_ROWS):
+            if batch.num_rows:
+                yield batch.to_pandas()
 
 
 # ----------------------------------------------------------------------

@@ -799,7 +799,10 @@ def _data_column(data: Any, name: str) -> np.ndarray:
         return np.asarray(data[name])
     import narwhals as nw
 
-    return nw.from_native(data, eager_only=True).get_column(name).to_numpy()
+    frame = nw.from_native(data, eager_only=True)
+    if name not in frame.columns:  # (polars has an exception of its own)
+        raise KeyError(name)
+    return frame.get_column(name).to_numpy()
 
 
 def _evaluate_column(expr: str, data: Any, kept: np.ndarray, context: dict | None) -> np.ndarray:

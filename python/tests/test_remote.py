@@ -249,7 +249,7 @@ def test_errors(con):
         D("y ~ poly(x, 2)")
     with pytest.raises(ValueError, match="A DuckDB connection needs the name of a table"):
         design_matrix("y ~ x", con)
-    with pytest.raises(ValueError, match="`materializer_params` are for data in DuckDB"):
+    with pytest.raises(ValueError, match="`materializer_params` are for lazy frames"):
         design_matrix("y ~ x", _frame(), table="d")
     with pytest.raises(TypeError, match="sql"):  # (a query is given as a view)
         design_matrix("y ~ x", con, sql="SELECT * FROM d")

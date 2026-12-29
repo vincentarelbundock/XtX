@@ -73,18 +73,21 @@ materializer looks at the data to choose where the rows stay:
 import duckdb
 
 M = XtX.FormulaicMaterializer
-m = model_matrix("x ~ group", d, materializer=M)       # in memory: pandas, polars
+m = model_matrix("x ~ group", d, materializer=M)       # in memory: pandas, polars, pyarrow, ...
 m.lhs, m.rhs                                           # the response and the design
 m.rhs.column("2 * x")                                  # other variables on the same rows: weights, offsets
 m.rhs.model_spec.get_model_matrix(d)                   # the same design of new data
 
 con = duckdb.connect()
 con.execute("CREATE TABLE t AS SELECT * FROM d")
-r = model_matrix("x ~ group", con, materializer=M, materializer_params={"table": "t"})  # in DuckDB
+r = model_matrix("x ~ group", con.table("t"), materializer=M)  # in DuckDB
 r.rhs.T @ r.lhs                                        # computed by the database
 ```
 
-Paths of Parquet files, such as `"data/*.parquet"`, take the place of `con`.
+Queries (`con.sql("SELECT ...")`) and paths of Parquet files
+(`"data/*.parquet"`) take the place of the table. Lazy frames of polars and dask
+are loaded with only the columns of the formula, and those of databases such as
+Spark too, with `materializer_params={"collect": True}`.
 Designs of rows in a database (`XtX.RemoteDesign`) have fewer operations, and
 their formulas only what SQL can compute. They can be applied to new data in
 a data frame, and no design to new data in a database.

@@ -449,8 +449,8 @@ crossprod(D); colSums(D)                          # computed in the database
 #calepin.chunk(eval: false)[
 ```python
 M = XtX.FormulaicMaterializer
-D = model_matrix("~ x + g", con, materializer=M, materializer_params={"table": "d"})  # a DuckDB connection
-D = model_matrix("~ x + g", "path/*.parquet", materializer=M)                         # or Parquet files
+D = model_matrix("~ x + g", con.table("d"), materializer=M)      # a DuckDB table or query
+D = model_matrix("~ x + g", "path/*.parquet", materializer=M)    # or Parquet files
 D.crossprod(); D.sum()                               # computed in the database
 ```
 ]
@@ -483,7 +483,7 @@ The two packages compute products with the same C kernels, and split the work th
   columns: (auto, 1fr, 1fr),
   align: (left, left, left),
   [], [*R*], [*Python*],
-  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`], [`model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)` (pandas, polars), `XtX.from_array(X)`, `XtX.from_blocks()`],
+  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`], [`model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)` (data frames that Narwhals knows), `XtX.from_array(X)`, `XtX.from_blocks()`],
   [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
   [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_products()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_products()`, `design_finite()`],
   [Losses and repeated products], [`row_kernel()`, `design_products()`, `design_prepare()`, `gram_operator()`], [`row_kernel()`, `design_products()`, `gram_operator()`; a design keeps what it prepares],
@@ -499,7 +499,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `design_products(D1 - D0, V = V, outputs = "diag_xvxt")`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.design_products(D1 - D0, V=V, outputs="diag_xvxt")`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Options], [`options(xtx.threads = )` and seven others], [`XtX.options(threads=)` and three others, with the names of R's; see #link("#options")[Options]],
-  [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables and views (`materializer_params={"table": name}`) and Parquet paths],
+  [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables, views and queries (`con.table(name)`, `con.sql(query)`) and Parquet paths],
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_products()` for direct products], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_products()` for direct products; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design: `"auto"`, `True`, `False`],

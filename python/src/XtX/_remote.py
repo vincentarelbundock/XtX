@@ -898,7 +898,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     None).  ``_select``: the statement of rows that are not a table (Parquet paths).  ``_lhs``: describe the response
     as a variable of the design, as R does (the tests compare the statements)."""
     if table is None and _select is None:
-        raise ValueError("A DuckDB connection needs the name of a table or view: "
+        raise ValueError("A DuckDB connection needs the name of a table or view: give `con.table(name)`, or "
                          '`materializer_params={"table": name}`.')
     _no_nul(table, "table")
     log: list[str] = []
