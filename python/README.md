@@ -165,6 +165,7 @@ transformations to new data and pass the resulting blocks again.
 
 ## Documentation
 
+- [Formulas with formulaic](https://vincentarelbundock.github.io/XtX/python/formulaic.html): responses, weights, new data, DuckDB and Parquet.
 - [Operations](https://vincentarelbundock.github.io/XtX/operations.html): products, sums, rows, QR, groupings, columns and out-of-core designs, in R and Python.
 - [Comparison with the R package](https://vincentarelbundock.github.io/XtX/operations.html#r-and-python): what each language has.
 - [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): DuckDB tables and Parquet files, with groupings by a column (`XtX.design_groups(D, "firm")`) reused across operations.

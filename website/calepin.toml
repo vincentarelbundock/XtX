@@ -52,6 +52,12 @@ fold = true
   target = "architecture.typ"
 
 [[sidebar.section]]
+title = "Python"
+
+  [[sidebar.section.item]]
+  target = "python/formulaic.typ"
+
+[[sidebar.section]]
 title = "Recipes"
 
   [[sidebar.section.item]]

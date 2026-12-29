@@ -82,7 +82,7 @@ One difference from formulaic is deliberate. The Python package computes in floa
 
 In R, #link("reference/r/design_matrices.html")[`design_matrices()`] returns a list of `x`, `y`, `weights` and `offset` for the same rows after applying `subset` and `na.action`. Use #link("reference/r/design_matrix.html")[`design_matrix()`] when you need only the design.
 
-In Python, formulaic builds the design, and `XtX.FormulaicMaterializer` tells it to make one of `XtX`. A formula with a response gives `m.lhs` and `m.rhs`, both of them designs, on the rows where neither has a missing value. `D.column(expr)` gives other variables on the rows of the design. Select rows of the data frame before you build the design. The options are those of formulaic, such as `na_action` and `context`.
+In Python, formulaic builds the design, and `XtX.FormulaicMaterializer` tells it to make one of `XtX`. A formula with a response gives `m.lhs` and `m.rhs`, both of them designs, on the rows where neither has a missing value. `D.column(expr)` gives other variables on the rows of the design. Select rows of the data frame before you build the design. The options are those of formulaic, such as `na_action` and `context`. See #link("python/formulaic.html")[Formulas with formulaic].
 
 = Products and sums
 
