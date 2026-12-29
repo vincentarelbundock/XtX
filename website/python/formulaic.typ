@@ -135,6 +135,7 @@ See #link("../out-of-core.html")[Out-of-core data] for what remote designs can d
   [pandas, polars, pyarrow, Modin], [In memory, as they are],
   [A `LazyFrame` of polars, dask], [In memory, with only the columns of the formula],
   [DuckDB tables and queries, Parquet files], [They stay in DuckDB],
+  [A connection to another database, with `materializer_params={"table": name}`], [They stay in the database: see the #link("../out-of-core.html#other-databases")[list of databases]],
   [Other lazy frames: PySpark, Ibis, SQLFrame], [In memory, with only the columns of the formula, if you pass `materializer_params={"collect": True}`],
 )
 

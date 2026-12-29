@@ -2798,6 +2798,41 @@ static void free_strings(char **s, int n)
     free(s);
 }
 
+typedef struct { int d, nc; const char *sql, *kinds; const char *const *cols; char *out; } translate_job;
+static void do_translate(void *v)
+{
+    translate_job *a = v;
+    char *q = xtx_sql_translate(a->d, a->sql, a->nc, a->cols, a->kinds);
+    if (q) a->out = strdup(q);
+}
+
+/* sql_translate(dialect, sql, columns, kinds): a statement in the SQL of a database (its name); `columns`: the names
+   of the Boolean and text columns of the source, and `kinds` a string with a "b" or "t" for each. */
+static PyObject *py_sql_translate(PyObject *self, PyObject *args)
+{
+    PyObject *cols_o, *keepl = PyList_New(0), *out = NULL;
+    const char *name;
+    pool P = {0};
+    Py_ssize_t n;
+    translate_job job = {0};
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "ssOs", &name, &job.sql, &cols_o, &job.kinds)) goto done;
+    job.d = xtx_sql_dialect(name);
+    if (job.d < 0) { PyErr_Format(PyExc_ValueError, "unknown SQL dialect '%s'", name); goto done; }
+    job.cols = strings_of(&P, keepl, cols_o, &n);
+    if (!job.cols) goto done;
+    job.nc = (int) n;
+    if (strlen(job.kinds) != (size_t) n) { PyErr_SetString(PyExc_ValueError, "one kind per column"); goto done; }
+    if (run_core(do_translate, &job) < 0) goto done;
+    if (!job.out) { PyErr_NoMemory(); goto done; }
+    out = PyUnicode_FromString(job.out);
+done:
+    free(job.out);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
 /* sql_quote(keywords, names): the names as DuckDB's driver quotes identifiers. */
 static PyObject *py_sql_quote(PyObject *self, PyObject *args)
 {
@@ -4630,6 +4665,7 @@ static PyMethodDef methods[] = {
     {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a compressed scan."},
     {"cell_colsums", py_cell_colsums, METH_VARARGS, "Column sums of the design of cells, by weight and group."},
     /* e711 */
+    {"sql_translate", py_sql_translate, METH_VARARGS, "A statement in the SQL of another database."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},
     {"sql_vnames", py_sql_vnames, METH_VARARGS, "Names of numeric columns in the base statement."},
     {"sql_request", py_sql_request, METH_VARARGS, "The scan statements and item map of a request."},

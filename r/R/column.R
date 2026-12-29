@@ -241,7 +241,7 @@ xtx_column_label <- function(x, label) {
 ## Stop when the connection of a remote column is closed.
 xtx_column_valid <- function(x) {
     con <- xtx_con(unclass(x)$frame)
-    if (!DBI::dbIsValid(con)) {
+    if (!xtx_db_valid(con)) {
         stop(
             "The connection of this remote column is closed: a column is valid only while its connection is open.",
             call. = FALSE
@@ -409,7 +409,7 @@ format.xtx_column <- function(x, ...) {
     fr <- unclass(x)$frame
     sql <- unclass(x)$sql
     con <- xtx_con(fr)
-    open <- tryCatch(DBI::dbIsValid(con), error = function(e) FALSE)
+    open <- tryCatch(xtx_db_valid(con), error = function(e) FALSE)
     ## (the cached row count only: printing reads no row and runs no query)
     n <- xtx_nrows(fr)
     top <- sprintf(

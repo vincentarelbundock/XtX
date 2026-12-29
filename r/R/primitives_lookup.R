@@ -146,15 +146,19 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
 ## DuckDB and copied by one statement (DBI::dbWriteTable() first probes
 ## for the table, which costs much more than the copy of a lookup table).
 xtx_write_temp <- function(con, name, df) {
+    if (xtx_is_db(con)) {
+        DBI::dbWriteTable(con$con, name, df, temporary = TRUE)
+        return(invisible(name))
+    }
     reg <- paste0(name, "_r")
     duckdb::duckdb_register(con, reg, df)
     on.exit(duckdb::duckdb_unregister(con, reg))
-    DBI::dbExecute(
+    xtx_db_execute(
         con,
         sprintf(
             "CREATE TEMPORARY TABLE %s AS SELECT * FROM %s",
-            DBI::dbQuoteIdentifier(con, name),
-            DBI::dbQuoteIdentifier(con, reg)
+            xtx_db_quote(con, name),
+            xtx_db_quote(con, reg)
         )
     )
     invisible(name)

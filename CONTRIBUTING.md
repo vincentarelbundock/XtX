@@ -42,6 +42,8 @@ The R and Python suites share golden fixtures, `r/inst/golden`: data and expecte
 
 Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact SQL statements and products of 15 designs on a small DuckDB table, checked by `r/inst/tinytest/test_remote_golden.R`. A change to the SQL the engine sends shows up there; regenerate with `Rscript inst/remote-golden/make.R` from `r/` when the change is intended, and review the diff of `statements.txt`.
 
+Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). The `databases` job of `python.yml` runs PostgreSQL, MySQL and MariaDB. No SQL Server or BigQuery is tested.
+
 ### Checking R interrupts manually
 
 Run the following against an installed package on an otherwise idle machine with several GB of free memory. The largest dense result takes about 2.6 GB. Repeat the one-thread check with an `XTX_OPENMP=no` build.

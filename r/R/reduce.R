@@ -184,8 +184,9 @@ xtx_has_nanoarrow <- function() {
 }
 
 xtx_reduce_remote <- function(x, args, consume) {
-    nano <- xtx_has_nanoarrow()
-    if (!nano && !requireNamespace("arrow", quietly = TRUE))
+    db <- xtx_is_db(xtx_con(x))
+    nano <- !db && xtx_has_nanoarrow()
+    if (!db && !nano && !requireNamespace("arrow", quietly = TRUE))
         stop("Remote reduction requires nanoarrow with DuckDB >= 1.5.6 or the arrow package.")
     if (!is.null(x$evaluated))
         stop("Use a design_matrix() reader for variables evaluated in R before remote fitting.")
@@ -208,7 +209,15 @@ xtx_reduce_remote <- function(x, args, consume) {
     select <- paste(sprintf("(%s) AS v%d", expr, seq_along(expr)), collapse = ", ")
     sql <- sprintf("SELECT %s FROM (%s) AS s WHERE %s", select, x$src$select, x$filter)
     xtx_log_sql(sql)
-    if (nano) {
+    if (db) {
+        con <- xtx_con(x)
+        result <- DBI::dbSendQuery(con$con, xtx_db_sql(con, sql))
+        on.exit(DBI::dbClearResult(result))
+        read <- function() {
+            d <- xtx_db_columns(DBI::dbFetch(result, n = x$chunk_size))
+            if (nrow(d)) d
+        }
+    } else if (nano) {
         result <- DBI::dbSendQueryArrow(xtx_con(x), sql)
         on.exit(DBI::dbClearResult(result))
         stream <- DBI::dbFetchArrow(result, chunk_size = x$chunk_size)

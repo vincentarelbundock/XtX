@@ -144,6 +144,34 @@ np.allclose(np.linalg.solve(D.crossprod(), D.T @ "y"), run(d, d.y)[2])
   ]
 ]
 
+= Other databases
+
+DuckDB is the fastest choice for files and for data on your own machine. When the rows already live in another database, pass a connection to it with the name of a table or view: `design_matrix(y ~ x + g, con, table = "d")` in R, where `con` comes from `DBI::dbConnect()`, and `model_matrix("y ~ x + g", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})` in Python. XtX writes its statements for DuckDB and translates them.
+
+#table(
+  columns: (auto, 1fr, 1fr, 1fr),
+  align: (left, left, left, left),
+  [*Database*], [*R (DBI)*], [*Python*], [*Tested*],
+  [PostgreSQL, Redshift], [RPostgres], [psycopg, SQLAlchemy], [R and Python, on PostgreSQL],
+  [MySQL], [RMariaDB], [pymysql, SQLAlchemy], [R and Python],
+  [MariaDB], [RMariaDB], [pymysql, SQLAlchemy], [R and Python],
+  [SQLite], [RSQLite], [sqlite3], [R and Python],
+  [Spark, Databricks], [sparklyr, odbc], [a PySpark session, databricks-sql], [Python, on Spark],
+  [Trino, Presto, Athena], [noctua, RPresto], [trino, pyathena], [Python, on Trino],
+  [SQL Server], [odbc], [pyodbc, SQLAlchemy], [Syntax only],
+  [BigQuery], [bigrquery], [google-cloud-bigquery], [Syntax only],
+)
+
+Tested means that the results are those of the same rows in memory. For the last two rows only the syntax of the SQL is checked: compare a first result with the same computation in memory.
+
+Some things differ from DuckDB:
+
+- Functions that SQL does not compute, such as `poly()`, are an error. From DuckDB, R evaluates them.
+- Rows are not grouped into distinct patterns before the products, because that is often slower there. The option `remote_compress` (`xtx.remote_compress` in R) set to true does it.
+- MySQL, MariaDB and SQL Server have no infinity: a term that is infinite is an error there.
+- SQLite, MySQL and MariaDB have no Boolean columns: true is the number 1.
+- SQL expressions that you write are read as DuckDB's, then translated.
+
 = Algebra in the database
 
 The operations of the #link("operations.html")[Operations] page work as in memory. Where a vector would weight or group the rows, give a column name, a column of the design (`D.column(...)`, `D @ b`) or, in R, a `DBI::SQL()` expression:

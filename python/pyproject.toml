@@ -26,7 +26,7 @@ Homepage = "https://vincentarelbundock.github.io/XtX"
 Source = "https://github.com/vincentarelbundock/XtX"
 
 [dependency-groups]
-test = ["pytest>=8", "pytest-xdist>=3", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "polars>=1.0", "duckdb>=2.0", "dask[dataframe]", "sqlframe"]
+test = ["pytest>=8", "pytest-xdist>=3", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "polars>=1.0", "duckdb>=2.0", "dask[dataframe]", "sqlframe", "sqlalchemy", "psycopg[binary]", "pymysql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

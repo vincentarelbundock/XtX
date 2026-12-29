@@ -650,7 +650,7 @@ Ops.xtx_column <- function(e1, e2) {
         col <- unclass(if (is.character(e1)) e2 else e1)$sql
         return(xtx_column(
             frame,
-            sprintf("(%s %s %s)", col, if (op == "==") "=" else "<>", DBI::dbQuoteString(xtx_con(frame), str)),
+            sprintf("(%s %s %s)", col, if (op == "==") "=" else "<>", xtx_db_string(xtx_con(frame), str)),
             lgl = TRUE
         ))
     }
@@ -1727,7 +1727,7 @@ xtx_p_output <- function(x, cols, memory = identity, na = NULL, design = FALSE, 
     xtx_execute(fr, sprintf("CREATE TEMPORARY VIEW %s AS %s", xtx_qi(fr, name), sel))
     out <- stats::napredict(
         na,
-        structure(name, class = "xtx_remote_table", connection = xtx_con(fr), holder = fr$src$holder)
+        structure(name, class = "xtx_remote_table", connection = xtx_db_raw(xtx_con(fr)), holder = fr$src$holder)
     )
     for (a in names(attrs)) {
         attr(out, a) <- attrs[[a]]
@@ -2784,7 +2784,7 @@ xtx_p_resolve <- function(x, exprs, env, logical = character(), data = NULL) {
             x$src
         )
         for (nm in names(items)) {
-            col <- DBI::dbQuoteIdentifier(con, paste0(pre, nm))
+            col <- xtx_db_quote(con, paste0(pre, nm))
             sqls[[nm]] <- if (nm %in% logical) sprintf("s.%s", col) else sprintf("CAST(s.%s AS DOUBLE)", col)
         }
     }

@@ -42,7 +42,10 @@ def normalise(mode: Any) -> Any:
 def mode_of(D: Any) -> Any:
     """The mode of the products of D: its own, else the option `remote_compress`."""
     mode = normalise(getattr(D, "compress", None))
-    return _options.get("remote_compress") if mode is None else mode
+    mode = _options.get("remote_compress") if mode is None else mode
+    if mode == "auto" and getattr(D._con, "dialect", "duckdb") != "duckdb":
+        return False  # (the estimate and the grouping cost more there than they save)
+    return mode
 
 
 def attach(D: Any, table: str | None, compress: Any = None) -> None:
@@ -61,7 +64,7 @@ def _base_table(D: Any) -> str | None:
     if hasattr(D, "_base_table"):
         return D._base_table
     D._base_table = None
-    t = getattr(D, "_table", None)
+    t = getattr(D, "_table", None) if getattr(D._con, "dialect", "duckdb") == "duckdb" else None
     if t is not None:
         qt = _core.sql_quote(D._kw, [t])[0]
         try:

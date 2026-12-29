@@ -898,8 +898,8 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     None).  ``_select``: the statement of rows that are not a table (Parquet paths).  ``_lhs``: describe the response
     as a variable of the design, as R does (the tests compare the statements)."""
     if table is None and _select is None:
-        raise ValueError("A DuckDB connection needs the name of a table or view: give `con.table(name)`, or "
-                         '`materializer_params={"table": name}`.')
+        raise ValueError("A connection needs the name of a table or view: give `materializer_params={\"table\": name}`, "
+                         "or `con.table(name)` with DuckDB.")
     _no_nul(table, "table")
     log: list[str] = []
 
@@ -907,9 +907,11 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         log.append(q)
         return con.execute(q)
 
-    kw = [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
+    database = getattr(con, "dialect", "duckdb") != "duckdb"  # (translated: any set of keywords does)
+    kw = None if database else [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
     select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else _select
-    types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
+    types = con.types(table) if database else {
+        r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
     variables = [_classify(e, types, kw, lk) for e, lk in _factors(spec.formula)]
     ys = [] if response is None else _response(response, types, kw)

@@ -116,7 +116,7 @@ xtx_remote_na <- function(na.action) {
 ## (in a holder environment, so that a private connection is closed once
 ## nothing refers to it), the SELECT statement that reads the rows, and the
 ## columns with their types. `source`: a DuckDB connection (with `table`, the
-## name of a table or view), or Parquet paths. Returns a list of
+## name of a table or view), that of another database (see dialects.R), or Parquet paths. Returns a list of
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
 ## `base_table` (a table that can be read in batches by rowid), `label`,
 ## `proto` (a data frame with no rows and the columns of the data) and
@@ -139,46 +139,46 @@ xtx_source <- function(source, table = NULL) {
             onexit = TRUE
         )
         con <- holder$con
-        paths <- paste(DBI::dbQuoteString(con, source), collapse = ", ")
+        paths <- paste(xtx_db_string(con, source), collapse = ", ")
         select <- sprintf("SELECT * FROM read_parquet([%s])", paths)
         label <- sprintf("parquet %s", paste(source, collapse = ", "))
         if (all(file.exists(source)) && !any(dir.exists(source))) {
             holder$parquet <- TRUE
         }
     } else {
-        if (!inherits(source, "duckdb_connection")) {
-            stop("Remote designs support DuckDB connections only.", call. = FALSE)
-        }
-        holder$con <- source
+        con <- holder$con <- xtx_db(source)
         holder$own <- FALSE
-        con <- source
         if (is.null(table)) {
-            stop("A DuckDB connection needs `table`, the name of a table or view.", call. = FALSE)
+            stop("A connection needs `table`, the name of a table or view.", call. = FALSE)
         }
-        qt <- as.character(DBI::dbQuoteIdentifier(con, table))
+        qt <- as.character(xtx_db_quote(con, table))
         select <- sprintf("SELECT * FROM %s", qt)
         label <- sprintf("table %s", qt)
         ## a base table (not a view) can be read in batches by rowid,
         ## without a copy
-        ok <- tryCatch(
+        ok <- !xtx_is_db(con) && tryCatch(
             {
-                DBI::dbGetQuery(con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
+                xtx_db_get(con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
                 TRUE
             },
             error = function(e) FALSE
         )
         if (ok) base_table <- qt
     }
-    proto <- DBI::dbGetQuery(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
+    proto <- if (xtx_is_db(con)) {
+        xtx_db_proto(con, select)
+    } else {
+        xtx_db_get(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
+    }
     if (!is.null(holder$parquet)) {
         ## Only our private connection. Planning can otherwise cache most
         ## of a local file during the complete-case count before a reduction.
-        DBI::dbExecute(con, sprintf("SET threads = %d", design_threads()))
-        settings <- DBI::dbGetQuery(con, "SELECT name FROM duckdb_settings()")$name
+        xtx_db_execute(con, sprintf("SET threads = %d", design_threads()))
+        settings <- xtx_db_get(con, "SELECT name FROM duckdb_settings()")$name
         if ("disable_parquet_prefetching" %in% settings)
-            DBI::dbExecute(con, "SET disable_parquet_prefetching = true")
+            xtx_db_execute(con, "SET disable_parquet_prefetching = true")
         if ("enable_external_file_cache" %in% settings)
-            DBI::dbExecute(con, "SET enable_external_file_cache = false")
+            xtx_db_execute(con, "SET enable_external_file_cache = false")
     }
     types <- vapply(proto, xtx_col_type, "")
     structure(
@@ -215,7 +215,7 @@ xtx_query <- function(D, sql) {
         message(sql)
     }
     xtx_log_sql(sql)
-    DBI::dbGetQuery(xtx_con(D), sql)
+    xtx_db_get(xtx_con(D), sql)
 }
 
 xtx_execute <- function(D, sql) {
@@ -223,7 +223,7 @@ xtx_execute <- function(D, sql) {
         message(sql)
     }
     xtx_log_sql(sql)
-    DBI::dbExecute(xtx_con(D), sql)
+    xtx_db_execute(xtx_con(D), sql)
 }
 
 ## Internal option xtx.sql_log, for the golden corpus of the SQL the engine
@@ -813,7 +813,7 @@ xtx_remote_extend <- function(D, exprs, what = "expression") {
     con <- xtx_con(D)
     items <- sprintf("(%s) AS %s", exprs, xtx_qi(D, names(exprs)))
     select <- sprintf("SELECT s.*, %s FROM (%s) AS s", paste(items, collapse = ", "), D$src$select)
-    proto <- tryCatch(DBI::dbGetQuery(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select)), error = function(e) {
+    proto <- tryCatch(xtx_db_get(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select)), error = function(e) {
         stop(sprintf("`%s`: invalid SQL expression: %s", what, conditionMessage(e)), call. = FALSE)
     })
     ## (the nodes of the design are in the select extended)
@@ -874,7 +874,7 @@ print.xtx_remote_table <- function(x, ...) {
 #' @export
 as.data.frame.xtx_remote_table <- function(x, ...) {
     con <- attr(x, "connection")
-    DBI::dbGetQuery(con, sprintf("SELECT * FROM %s", DBI::dbQuoteIdentifier(con, unclass(x)[1L])))
+    xtx_db_get(con, sprintf("SELECT * FROM %s", xtx_db_quote(con, unclass(x)[1L])))
 }
 
 #' @export

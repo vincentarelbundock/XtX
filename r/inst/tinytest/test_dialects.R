@@ -1,0 +1,96 @@
+## Remote designs on databases other than DuckDB: the results are those of the
+## same rows in memory. SQLite runs where RSQLite is installed. The others need
+## a server, named by an environment variable with the arguments of
+## DBI::dbConnect() as R code:
+##   XTX_TEST_R_POSTGRES='host = "localhost", user = "postgres"'
+##   XTX_TEST_R_MYSQL, XTX_TEST_R_MARIADB='host = "127.0.0.1", user = "root", dbname = "test"'
+if (!requireNamespace("DBI", quietly = TRUE)) {
+    exit_file("DBI is not installed")
+}
+source("helpers.R")
+library(XtX)
+
+n <- 400L
+set.seed(1)
+d <- data.frame(
+    id = seq_len(n),
+    y = rnorm(n),
+    x = rnorm(n),
+    w = runif(n, 0.5, 2),
+    Big = rnorm(n) * 1e3,
+    i = sample(0:3, n, TRUE),
+    b = sample(c(TRUE, FALSE), n, TRUE),
+    f = sample(c("a", "A", "it's", "q\"\\`"), n, TRUE),
+    g = sample(c("u", "v", "w", "z"), n, TRUE)
+)
+d$x[1:5] <- NA
+d$f[11:13] <- NA
+
+server <- function(package, driver, variable) {
+    args <- Sys.getenv(variable)
+    if (nzchar(args) && requireNamespace(package, quietly = TRUE)) {
+        eval(str2lang(sprintf("DBI::dbConnect(getExportedValue(\"%s\", \"%s\")(), %s)", package, driver, args)))
+    }
+}
+cons <- list(
+    sqlite = if (requireNamespace("RSQLite", quietly = TRUE)) DBI::dbConnect(RSQLite::SQLite(), ":memory:"),
+    postgres = server("RPostgres", "Postgres", "XTX_TEST_R_POSTGRES"),
+    mysql = server("RMariaDB", "MariaDB", "XTX_TEST_R_MYSQL"),
+    mariadb = server("RMariaDB", "MariaDB", "XTX_TEST_R_MARIADB")
+)
+
+for (db in names(cons)) {
+    con <- cons[[db]]
+    if (is.null(con)) {
+        next
+    }
+    if (DBI::dbExistsTable(con, "xtx_r")) {
+        DBI::dbRemoveTable(con, "xtx_r")
+    }
+    DBI::dbWriteTable(con, "xtx_r", d)
+    ## (SQLite and MySQL have no Booleans: 0 and 1)
+    m <- if (db == "postgres") d else transform(d, b = as.integer(b))
+    for (fml in list(
+        y ~ x * f,
+        y ~ f * g + log(w),
+        y ~ factor(i) + b + Big,
+        y ~ 0 + g:x + i,
+        y ~ 1,
+        y ~ x + f + g + factor(i),
+        y ~ I(x^2) + sqrt(w) + exp(x)
+    )) {
+        info <- paste(db, deparse(fml))
+        R <- design_matrix(fml, con, table = "xtx_r", na.action = na.omit)
+        D <- design_matrix(fml, m, na.action = na.omit)
+        k <- m[complete.cases(m[all.vars(fml)]), ]
+        expect_identical(colnames(R), colnames(D), info = info)
+        expect_equal(nrow(R), nrow(D), info = info)
+        expect_equal(crossprod(R), crossprod(D), info = info)
+        expect_equal(crossprod(R, design_column(R, "w") * R), crossprod(D, k$w * D), info = info)
+        expect_equal(c(crossprod(R, design_column(R, "y"))), c(crossprod(D, k$y)), info = info)
+        expect_equal(colMeans(R), colMeans(D), info = info)
+        beta <- seq_len(ncol(D))
+        e <- design_column(R, "y") - R %*% beta
+        u <- k$y - c(D %*% beta)
+        expect_equal(c(crossprod(R, e^2 * R)), c(crossprod(D, u^2 * D)), info = info)
+        expect_equal(sum(e^2), sum(u^2), info = info)
+    }
+    for (mode in list(TRUE, FALSE, "auto")) {
+        op <- options(xtx.remote_compress = mode)
+        R <- design_matrix(y ~ f * g + factor(i), con, table = "xtx_r", na.action = na.omit)
+        D <- design_matrix(y ~ f * g + factor(i), m, na.action = na.omit)
+        expect_equal(crossprod(R), crossprod(D), info = paste(db, mode))
+        options(op)
+    }
+    R <- design_matrix(~ x + f, con, table = "xtx_r", na.action = na.omit)
+    k <- m[complete.cases(m[c("x", "f")]), ]
+    D <- design_matrix(~ x + f, k)
+    a <- design_statistic(R, "sum", by = design_groups(R, "g"))
+    b <- rowsum(as.matrix(D), k$g)
+    expect_equal(unname(as.matrix(a)[order(rownames(a)), ]), unname(b), info = db)
+    expect_error(design_matrix(~ cumsum(x), con, table = "xtx_r", na.action = na.omit), "DuckDB", info = db)
+    DBI::dbRemoveTable(con, "xtx_r")
+    DBI::dbDisconnect(con)
+}
+
+expect_error(design_matrix(~x, structure(list(), class = "nothing"), table = "d"), info = "no connection")

@@ -1,0 +1,113 @@
+## Remote designs on databases other than DuckDB (the R side of
+## core/dialect.c). Every statement is written in DuckDB's SQL. The
+## connection of another database is held as an `xtx_db`, a list with the DBI
+## connection (`con`), the name of its SQL (`dialect`) and the names of its
+## Boolean and text columns (`state$cols`, with "b" or "t" for each in
+## `state$kinds`), and the functions below, which stand for
+## those of DBI everywhere in the package, translate each statement just
+## before it is sent. With a DuckDB connection they are DBI's functions.
+
+xtx_db_dialect <- function(con) {
+    classes <- c(
+        PqConnection = "postgres", PostgreSQLConnection = "postgres", RedshiftConnection = "postgres",
+        SQLiteConnection = "sqlite", AthenaConnection = "trino", PrestoConnection = "trino",
+        BigQueryConnection = "bigquery", spark_connection = "spark"
+    )
+    known <- classes[inherits(con, names(classes), which = TRUE) > 0L]
+    if (length(known)) {
+        return(known[[1L]])
+    }
+    if (inherits(con, c("MariaDBConnection", "MySQLConnection"))) {
+        version <- DBI::dbGetQuery(con, "SELECT VERSION() AS v")$v
+        return(if (grepl("mariadb", version, ignore.case = TRUE)) "mariadb" else "mysql")
+    }
+    if (!inherits(con, "DBIConnection")) {
+        stop("Remote designs need a DBI connection or paths of Parquet files.", call. = FALSE)
+    }
+    ## odbc and others give the name of the database
+    info <- tryCatch(DBI::dbGetInfo(con), error = function(e) NULL)
+    dbms <- tolower(paste(info[["dbms.name"]], collapse = " "))
+    names <- c(
+        "sql server" = "sqlserver", postgres = "postgres", redshift = "postgres", sqlite = "sqlite",
+        mariadb = "mariadb", mysql = "mysql", spark = "spark", databricks = "spark", athena = "trino",
+        trino = "trino", presto = "trino", bigquery = "bigquery"
+    )
+    for (nm in names(names)) {
+        if (grepl(nm, dbms, fixed = TRUE)) {
+            return(names[[nm]])
+        }
+    }
+    stop(sprintf("Remote designs do not know the SQL of a connection of class `%s`.", class(con)[1L]), call. = FALSE)
+}
+
+xtx_db <- function(con) {
+    if (inherits(con, "duckdb_connection")) {
+        return(con)
+    }
+    state <- new.env(parent = emptyenv())
+    state$cols <- character()
+    state$kinds <- ""
+    structure(list(con = con, dialect = xtx_db_dialect(con), state = state), class = "xtx_db")
+}
+
+xtx_is_db <- function(con) inherits(con, "xtx_db")
+
+## The connection of the user.
+xtx_db_raw <- function(con) if (xtx_is_db(con)) con$con else con
+
+xtx_db_sql <- function(con, sql) {
+    if (!xtx_is_db(con)) {
+        return(sql)
+    }
+    .Call(C_xtx_c_sql_translate, con$dialect, enc2utf8(as.character(sql)), con$state$cols, con$state$kinds)
+}
+
+## 64-bit integers (counts, in most databases) as doubles, as from DuckDB.
+xtx_db_columns <- function(d) {
+    for (j in which(vapply(d, inherits, NA, "integer64"))) {
+        d[[j]] <- if (nrow(d)) as.double(as.character(d[[j]])) else double()
+    }
+    d
+}
+
+xtx_db_get <- function(con, sql) {
+    if (!xtx_is_db(con)) {
+        return(DBI::dbGetQuery(con, sql))
+    }
+    xtx_db_columns(DBI::dbGetQuery(con$con, xtx_db_sql(con, sql)))
+}
+
+xtx_db_execute <- function(con, sql) DBI::dbExecute(xtx_db_raw(con), xtx_db_sql(con, sql))
+
+xtx_db_quote <- function(con, x) {
+    if (!xtx_is_db(con)) {
+        return(DBI::dbQuoteIdentifier(con, x))
+    }
+    DBI::SQL(paste0("\"", gsub("\"", "\"\"", enc2utf8(as.character(x)), fixed = TRUE), "\""))
+}
+
+xtx_db_string <- function(con, x) {
+    if (!xtx_is_db(con)) {
+        return(DBI::dbQuoteString(con, x))
+    }
+    DBI::SQL(ifelse(is.na(x), "NULL", paste0("'", gsub("'", "''", enc2utf8(x), fixed = TRUE), "'")))
+}
+
+xtx_db_valid <- function(con) DBI::dbIsValid(xtx_db_raw(con))
+
+## For what only DuckDB has.
+xtx_db_only <- function(con, what) {
+    if (xtx_is_db(con)) {
+        stop(sprintf("%s needs a DuckDB connection.", what), call. = FALSE)
+    }
+}
+
+## The source of a remote design on a table or view ("table", "schema.table")
+## of another database: the prototype (no rows), as xtx_source() makes it.
+xtx_db_proto <- function(con, select) {
+    proto <- xtx_db_get(con, sprintf("SELECT * FROM (%s) AS s LIMIT 0", select))
+    kinds <- vapply(proto, function(v) if (is.logical(v)) "b" else if (is.character(v)) "t" else "", "")
+    con$state$cols <- names(proto)[nzchar(kinds)]
+    con$state$kinds <- paste(kinds, collapse = "")
+    proto
+}

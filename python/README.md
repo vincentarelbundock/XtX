@@ -61,7 +61,7 @@ J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
 
 | You have | Use | Needs formulaic |
 |---|---|---|
-| A formula, and a data frame, a DuckDB table or Parquet files | `XtX.FormulaicMaterializer` | yes |
+| A formula, and a data frame, Parquet files, or a table of DuckDB or [another database](https://vincentarelbundock.github.io/XtX/out-of-core.html#other-databases) | `XtX.FormulaicMaterializer` | yes |
 | A numeric matrix | `XtX.from_array(X)`, stored densely | no |
 | Factor codes and numeric columns | `XtX.from_blocks(...)` | no |
 | A design, and its data in batches | `XtX.from_batches(D, read, n_chunks=...)` | yes |

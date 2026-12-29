@@ -56,7 +56,7 @@ xtx_sql_num <- function(expr, types, con) {
             if (!ty %in% c("double", "integer", "logical")) {
                 fail(sprintf("column `%s` is not numeric", nm))
             }
-            return(sprintf("CAST(s.%s AS DOUBLE)", DBI::dbQuoteIdentifier(con, nm)))
+            return(sprintf("CAST(s.%s AS DOUBLE)", xtx_db_quote(con, nm)))
         }
         if (is.numeric(e) && length(e) == 1L && is.null(attributes(e))) {
             if (is.na(e)) {
@@ -751,11 +751,11 @@ xtx_sql_bool <- function(expr, types, con) {
     fail <- function(msg) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }
-    col <- function(nm) sprintf("s.%s", DBI::dbQuoteIdentifier(con, nm))
+    col <- function(nm) sprintf("s.%s", xtx_db_quote(con, nm))
     ## an operand of a comparison: a string, a text column, or a number
     operand <- function(e) {
         if (is.character(e) && length(e) == 1L && !is.na(e)) {
-            return(as.character(DBI::dbQuoteString(con, e)))
+            return(as.character(xtx_db_string(con, e)))
         }
         if (is.name(e) && isTRUE(types[as.character(e)] %in% c("character", "factor"))) {
             return(sprintf("CAST(%s AS VARCHAR)", col(as.character(e))))
@@ -806,7 +806,7 @@ xtx_sql_bool <- function(expr, types, con) {
             if (!(is.numeric(v) || is.character(v)) || anyNA(v) || !length(v)) {
                 fail("%in% needs a vector of constants")
             }
-            vals <- if (is.character(v)) DBI::dbQuoteString(con, v) else xtx_sql_double(v)
+            vals <- if (is.character(v)) xtx_db_string(con, v) else xtx_sql_double(v)
             return(sprintf("COALESCE(%s IN (%s), FALSE)", operand(args[[1L]]), paste(vals, collapse = ", ")))
         }
         if (fn == "is.na" && length(args) == 1L) {
@@ -850,7 +850,7 @@ xtx_resolve_arg <- function(x, env, types, con, what, bool = FALSE) {
         if (!bool && !types[[x]] %in% c("double", "integer", "logical")) {
             stop(sprintf("`%s`: column `%s` is not numeric.", what, x), call. = FALSE)
         }
-        q <- sprintf("s.%s", DBI::dbQuoteIdentifier(con, x))
+        q <- sprintf("s.%s", xtx_db_quote(con, x))
         return(list(sql = if (bool) q else sprintf("CAST(%s AS DOUBLE)", q), inputs = x))
     }
     if (is.name(x) && !as.character(x) %in% names(types)) {

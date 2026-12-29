@@ -46,6 +46,19 @@ static const xtx_sql_kw *get_kw(SEXP p)
 
 static const char *cstr(SEXP x, int i) { return CHAR(STRING_ELT(x, i)); }
 
+/* A statement in the SQL of another database (dialect: its name; cols, kinds: see xtx_sql_translate()). */
+SEXP xtx_c_sql_translate(SEXP dialect, SEXP sql, SEXP cols, SEXP kinds)
+{
+    int i, n = LENGTH(cols), d = xtx_sql_dialect(cstr(dialect, 0));
+    const char **b = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
+    char *s;
+    if (d < 0) Rf_error("unknown SQL dialect '%s'", cstr(dialect, 0));
+    for (i = 0; i < n; i++) b[i] = cstr(cols, i);
+    s = xtx_sql_translate(d, cstr(sql, 0), n, b, cstr(kinds, 0));
+    if (!s) Rf_error("out of memory");
+    return Rf_ScalarString(Rf_mkCharCE(s, CE_UTF8));
+}
+
 SEXP xtx_c_sql_quote(SEXP kwp, SEXP x)
 {
     const xtx_sql_kw *kw = get_kw(kwp);
