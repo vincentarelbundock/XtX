@@ -284,11 +284,12 @@ mpg <- with(D, mpg)
 z <- design_fuse(
     xtx = crossprod(D),
     xty = crossprod(D, mpg),
-    xhx = crossprod(D, mpg * D),
-    range = range(mpg),
-    tss = sum((mpg - 20)^2)
+    b = solve(xtx, xty),
+    rss = sum((mpg - D %*% b)^2),
+    meat = crossprod(D, (mpg - D %*% b)^2 * D)
 )
-drop(solve(z$xtx, z$xty))
+bread <- solve(z$xtx)
+cbind(b = drop(z$b), se = sqrt(diag(bread %*% z$meat %*% bread)))
 ```
   ]
 
@@ -304,16 +305,19 @@ mpg = R.column("mpg")
 z = XtX.design_fuse(
     xtx=lambda: R.crossprod(),
     xty=lambda: R.T @ mpg,
-    xhx=lambda: R.crossprod(weights=mpg),
-    largest=lambda: mpg.max(),
-    tss=lambda: ((mpg - 20) ** 2).sum(),
+    b=lambda xtx, xty: np.linalg.solve(xtx, xty),
+    rss=lambda b: ((mpg - R @ b) ** 2).sum(),
+    meat=lambda b: R.crossprod(weights=(mpg - R @ b) ** 2),
 )
-np.linalg.solve(z["xtx"], z["xty"])
+bread = np.linalg.inv(z["xtx"])
+pd.DataFrame({"b": z["b"], "se": np.sqrt(np.diag(bread @ z["meat"] @ bread))}, index=R.columns)
 ```
   ]
 ]
 
-Each expression is written as it would be alone, and gives the same result, up to floating-point rounding. In Python it is a function without arguments, because Python would otherwise compute it before the call.
+Each expression is written as it would be alone, and gives the same result, up to floating-point rounding. In Python it is a function, because Python would otherwise compute it before the call.
+
+An expression can use the results of earlier arguments, by their names in R and as the arguments of the function in Python. Here `b` waits for `xtx` and `xty`, and `rss` and `meat` wait for `b`. The sums that are ready at the same time are computed together, so this regression with robust standard errors takes two queries. In R, a name refers to an earlier argument if there is one, and otherwise to a variable.
 
 The operations may use several designs, columns and groupings. What they share decides the number of queries:
 
@@ -321,7 +325,7 @@ The operations may use several designs, columns and groupings. What they share d
 - Sums by the factors of the designs share a query when their levels have at most 10,000 combinations. XtX adds the cells up again for each operation.
 - Sums by a grouping, `by = g`, share a query with other sums by `g` over the same factors, such as weighted and unweighted sums of one design, or sums of several sets of columns.
 
-The expressions are independent: one cannot use the result of another. An operation that needs a second query after the first, such as `sum((y - mean(y))^2)`, runs the second one alone. In memory, the operations are computed one after the other, and `design_products()` is what shares their work.
+A step inside of an expression is not seen: `sum((y - mean(y))^2)` needs two queries and runs the second alone. Write `m = mean(y), tss = sum((y - m)^2)` to share both. In memory, the operations are computed one after the other, and `design_products()` is what shares their work.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r

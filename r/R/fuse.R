@@ -20,12 +20,24 @@
 #' * sums by a grouping (`by`) share a query with other sums by the same
 #'   grouping and the same factors. The others are separate queries.
 #'
-#' An operation that needs a second query, after the result of its first,
-#' runs it alone. So do operations that write a temporary table. With data in
-#' memory, the operations are computed one after the other.
-#' @param ... Named expressions. They are independent: one cannot use the
-#'   result of another. An expression without sums, such as a column of a
-#'   remote design, stays as it is.
+#' With data in memory, the operations are computed one after the other.
+#' @section Results that use other results:
+#' An expression can use the results of earlier arguments by their names. In
+#' `design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty),
+#' rss = sum((y - D %*% b)^2))`, `b` waits for `xtx` and `xty`, and `rss` waits
+#' for `b`. The sums that are ready at the same time are computed together, so
+#' this takes two queries.
+#'
+#' A name refers to an earlier argument if there is one, and otherwise to a
+#' variable: `y = sum(y^2)` uses the variable `y`, and the arguments after it
+#' that name `y` use the sum. Columns inside of `with()` come first, as always.
+#'
+#' A step inside of an expression is not seen. `sum((y - mean(y))^2)` needs two
+#' queries and runs the second alone. Write `m = mean(y), tss = sum((y - m)^2)`
+#' to share both. Operations that write a temporary table do so alone.
+#' @param ... Named expressions, which can use the results of those before
+#'   them. An expression without sums, such as a column of a remote design,
+#'   stays as it is.
 #' @return A named list with the value of each argument, in order. If some
 #'   fail, the error of the first.
 #' @seealso [design_products()] for products and losses in memory, whose work is shared by blocks of rows.
@@ -34,19 +46,25 @@
 #' z <- design_fuse(
 #'     xtx = crossprod(D),
 #'     xty = crossprod(D, mtcars$mpg),
+#'     b = solve(xtx, xty),
 #'     means = design_statistic(D, "mean", by = mtcars$am)
 #' )
-#' drop(solve(z$xtx, z$xty))
+#' z$b
 #' if (requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb())
 #'     DBI::dbWriteTable(con, "cars", mtcars)
 #'     D <- design_matrix(~ wt + am, con, table = "cars")
 #'     mpg <- with(D, mpg)
-#'     z <- design_fuse( # one query
+#'     # least squares with robust standard errors, in two queries
+#'     z <- design_fuse(
 #'         xtx = crossprod(D),
 #'         xty = crossprod(D, mpg),
-#'         tss = sum((mpg - 20)^2)
+#'         b = solve(xtx, xty),
+#'         rss = sum((mpg - D %*% b)^2),
+#'         meat = crossprod(D, (mpg - D %*% b)^2 * D),
+#'         se = sqrt(diag(solve(xtx, t(solve(xtx, meat)))))
 #'     )
+#'     z$se
 #'     DBI::dbDisconnect(con, shutdown = TRUE)
 #' }
 #' @export
@@ -59,9 +77,44 @@ design_fuse <- function(...) {
     if (anyDuplicated(nms)) {
         stop("The names of the arguments of design_fuse() must be unique.")
     }
-    out <- xtx_fuse(lapply(seq_len(n), function(i) function() ...elt(i)))
+    exprs <- as.list(substitute(list(...)))[-1L]
+    needs <- lapply(seq_len(n), function(i) which(nms[seq_len(i - 1L)] %in% xtx_fuse_names(exprs[[i]])))
+    ## (an expression that came through the `...` of another function belongs to
+    ## an environment that base R does not give)
+    if (any(lengths(needs)) && any(vapply(as.list(sys.call())[-1L], identical, NA, quote(...)))) {
+        i <- which(lengths(needs) > 0L)[1L]
+        stop(sprintf(
+            "`%s` uses `%s`, another argument: call design_fuse() directly, not with the `...` of a function.",
+            nms[i],
+            nms[needs[[i]][1L]]
+        ))
+    }
+    env <- parent.frame()
+    funs <- lapply(seq_len(n), function(i) {
+        if (!length(needs[[i]])) {
+            return(function() ...elt(i))
+        }
+        function(...) eval(exprs[[i]], list2env(structure(list(...), names = nms[needs[[i]]]), parent = env))
+    })
+    out <- xtx_fuse(funs, needs)
     names(out) <- nms
     out
+}
+
+## The names of the variables in an expression (not those after `$` and `@`).
+xtx_fuse_names <- function(e) {
+    if (!is.call(e)) {
+        return(all.vars(e))
+    }
+    if (identical(e[[1L]], quote(`$`)) || identical(e[[1L]], quote(`@`))) {
+        return(xtx_fuse_names(e[[2L]]))
+    }
+    parts <- as.list(e)
+    if (is.symbol(e[[1L]])) {
+        parts <- parts[-1L]
+    }
+    parts <- parts[!vapply(parts, identical, NA, quote(expr = ))]
+    unique(unlist(lapply(parts, xtx_fuse_names)))
 }
 
 ## How it works.  xtx_query() is the one place where a sum is asked of the
@@ -70,14 +123,17 @@ design_fuse <- function(...) {
 ## next function is evaluated there, inside of the call, until none is left.
 ## The innermost call then sends all that is pending as few statements
 ## (C_xtx_c_sql_fuse, c/src/fuse.c), and the functions go on, the last first.
+## A function that needs the values of others is `waiting` until they are there.
 xtx_fusing <- new.env(parent = emptyenv())
 xtx_fusing$todo <- NULL # functions not started; NULL: nothing is being fused
+xtx_fusing$waiting <- list() # functions that need a value that is not there
 xtx_fusing$pending <- list() # queries (environments) without a result
 XTX_FUSE_DEPTH <- 50L # the most functions evaluated inside of each other
 
-## The values of functions without arguments, their queries fused. Within
-## another xtx_fuse(), they join its functions.
-xtx_fuse <- function(funs) {
+## The values of functions, their queries fused. The arguments of function i are
+## the values of the functions needs[[i]], before it. Within another
+## xtx_fuse(), they join its functions.
+xtx_fuse <- function(funs, needs = vector("list", length(funs))) {
     F <- xtx_fusing
     n <- length(funs)
     if (n < 2L && is.null(F$todo)) {
@@ -86,12 +142,17 @@ xtx_fuse <- function(funs) {
     if (is.null(F$todo)) {
         on.exit({
             F$todo <- NULL
-            F$pending <- list()
+            F$waiting <- F$pending <- list()
         })
     }
     ## (an error passes only through the calls of its own function)
     cells <- lapply(funs, function(f) xtx_fuse_cell(f = f))
-    F$todo <- c(cells, F$todo)
+    for (i in seq_len(n)) {
+        cells[[i]]$needs <- cells[needs[[i]]]
+    }
+    first <- lengths(needs) == 0L
+    F$todo <- c(cells[first], F$todo)
+    F$waiting <- c(cells[!first], F$waiting)
     while (!all(vapply(cells, function(cell) cell$done, NA))) {
         xtx_fuse_next()
     }
@@ -112,8 +173,19 @@ xtx_fuse_next <- function() {
     F <- xtx_fusing
     cell <- F$todo[[1L]]
     F$todo <- F$todo[-1L]
-    tryCatch(cell$value <- cell$f(), error = function(e) cell$error <- e)
+    failed <- Filter(function(need) !is.null(need$error), cell$needs)
+    if (length(failed)) { # (its error, once)
+        cell$error <- failed[[1L]]$error
+    } else {
+        args <- lapply(cell$needs, function(need) need$value)
+        tryCatch(cell$value <- do.call(cell$f, args, quote = TRUE), error = function(e) cell$error <- e)
+    }
     cell$done <- TRUE
+    ## the functions that this makes ready
+    ready <- vapply(F$waiting, function(w) all(vapply(w$needs, function(need) need$done, NA)), NA)
+    now <- F$waiting[ready]
+    F$waiting <- F$waiting[!ready]
+    F$todo <- c(now, F$todo)
 }
 
 ## The results of queries of a design that do not depend on each other.

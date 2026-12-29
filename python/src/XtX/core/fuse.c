@@ -7,8 +7,9 @@
  *    SELECT <keys>, <sums> FROM (<source>) AS s WHERE <filter>
  *
  *  each with a GROUP BY when it has keys, or GROUPING SETS of them.  xtx_sql_fuse() reads them back, puts those with
- *  the same rows together, and writes one statement for each set of keys (or for several, when their cells are few: the host sums the cells of a
- *  statement again to those of each request).  A sum that several statements have is computed once.  Two sources are
+ *  the same rows together, and writes one statement for each set of keys (or for several, when their cells are
+ *  few: the host sums the cells of a statement again to those of each request).  A sum that several statements have
+ *  is computed once.  Two sources are
  *  the same rows when one adds columns or lookup tables to the other: SELECT s.*, <columns> FROM (<source>) AS s
  *  LEFT JOIN <lookup>, which has a row per row of its source.
  *
@@ -45,6 +46,7 @@ typedef struct {
     int *fn, *col, *null;	/* its function (XTX_FUSE_SUM, ...), its column and that of "is it NULL?", or -1 */
     int nkey;
     int nset, *set, *mask;	/* grouping sets: is item j in set s, set[s * nitem + j]; GROUPING() of each set */
+    char *own;			/* its text, when it is not the caller's */
     double *cells;		/* of each item that is a key: its number of values, or -1 */
 } request;
 
@@ -241,6 +243,42 @@ static int read_items(fusion *f, const source *q, int lo, int hi, item **out, in
     return *n > 0;
 }
 
+/* Do the items lo..hi of a level of the source add only columns that the package named, __xtx_...? */
+static int own_names(fusion *f, const source *q, int lo, int hi)
+{
+    item *it = NULL;
+    int n = 0, i, ok = read_items(f, q, lo, hi, &it, &n);
+    for (i = 0; i < n && ok; i++) {
+	char *s = name_of(f, q, it[i].name);
+	ok = s && !strncmp(s, "__xtx_", 6);
+	free(s);
+    }
+    free(it);
+    return ok;
+}
+
+/* Is lo..hi nothing, or LEFT JOIN <table> AS l ON <condition> ... of the package's lookups: a table with one row per
+   key (l, a table that it made; xtx_p<j>, the VALUES of a prediction)? */
+static int lookups(const source *q, int lo, int hi)
+{
+    static const char *const no[] = {"where", "group", "order", "limit", "union", "having", NULL};
+    int i, j;
+    for (i = 0; no[i]; i++) if (has(q, lo, hi, no[i])) return 0;
+    while (lo < hi) {
+	int name;
+	if (!is(q, lo, "left") || !is(q, lo + 1, "join")) return 0;
+	j = lo + 2;
+	if (!is_name(q, j) && !(opens(q, j) && is(q, j + 1, "values"))) return 0;
+	j = after(q, j);
+	name = j + 1;
+	if (!is(q, j, "as") || !(is(q, name, "l") || (name < q->n && q->t[name].e - q->t[name].s > 5 &&
+						      !strncmp(q->sql + q->t[name].s, "xtx_p", 5)))) return 0;
+	lo = find(q, name, hi, "left");
+	if (has(q, name, lo, "join")) return 0;
+    }
+    return 1;
+}
+
 /* FROM (<source>) AS s WHERE <filter>, from the token `from` to hi. */
 static int read_from(fusion *f, request *r, int from, int hi)
 {
@@ -264,13 +302,7 @@ static int read_from(fusion *f, request *r, int from, int hi)
 	if (fr >= close || !opens(q, in)) break;
 	end = q->t[in].m;
 	if (!is(q, end + 1, "as") || !is(q, end + 2, "s")) break;
-	if (end + 3 < close) {			/* LEFT JOIN <name> AS l ON <condition> */
-	    int j = end + 3;
-	    if (!(is(q, j, "left") && is(q, j + 1, "join") && (is_name(q, j + 2) || opens(q, j + 2)) &&
-		  is(q, after(q, j + 2), "as") && is(q, after(q, j + 2) + 1, "l")) || has(q, j, close, "where") ||
-		has(q, j, close, "group") || has(q, j, close, "order") || has(q, j, close, "limit") ||
-		has(q, j, close, "union") || has(q, j + 2, close, "join")) break;
-	}
+	if (!own_names(f, q, items, fr) || !lookups(q, end + 3, close)) break;
 	PUSH(f, r->steps, r->nstep, lo);
 	if (f->bad) return 0;
 	lo = in + 1;
@@ -642,9 +674,80 @@ static int bind_level(fusion *f, rowset *w, const request *r, int k, int dry)
     return !clash;
 }
 
+static void clear_request(request *r)
+{
+    free(r->q.t); free(r->base); free(r->items); free(r->steps);
+    free(r->key); free(r->id); free(r->fn); free(r->col); free(r->null); free(r->cells);
+    free(r->set); free(r->mask); free(r->own);
+}
+
+/* The statement of r with the names of its level k replaced by those of the level j of the rowset, if both add the
+   same columns under other names (the same prediction, written twice); else NULL. */
+static char *renamed(fusion *f, const rowset *w, int j, const request *r, const char *items, const char *join)
+{
+    source a, b;
+    item *ia = NULL, *ib = NULL;
+    text out = {0};
+    int na = 0, nb = 0, i, t, from = 0, ok;
+    memset(&a, 0, sizeof a);
+    memset(&b, 0, sizeof b);
+    if (strcmp(w->join[j], join)) return NULL;
+    a.sql = items;
+    b.sql = w->items[j];
+    ok = xtx_sql_tokenize(a.sql, &a.t, &a.n) > 0 && xtx_sql_tokenize(b.sql, &b.t, &b.n) > 0 &&
+	read_items(f, &a, 0, a.n, &ia, &na) && read_items(f, &b, 0, b.n, &ib, &nb) && na == nb;
+    for (i = 0; i < na && ok; i++) {
+	char *x = copy(f, &a, ia[i].lo, ia[i].as), *y = copy(f, &b, ib[i].lo, ib[i].as);
+	ok = ia[i].name != ia[i].lo && ib[i].name != ib[i].lo && x && y && !strcmp(x, y);
+	free(x);
+	free(y);
+    }
+    for (t = 0; t < r->q.n && ok; t++) if (is_name(&r->q, t)) {
+	char *s = name_of(f, &r->q, t);
+	for (i = 0; i < na && s; i++) {
+	    char *x = name_of(f, &a, ia[i].name);
+	    if (x && !strcmp(x, s)) {
+		int nm = ib[i].name;
+		add(f, &out, r->q.sql + from, (size_t) (r->q.t[t].s - from));
+		add(f, &out, b.sql + b.t[nm].s, (size_t) (b.t[nm].e - b.t[nm].s));
+		from = r->q.t[t].e;
+	    }
+	    free(x);
+	    if (from == r->q.t[t].e) break;
+	}
+	free(s);
+    }
+    if (ok) put(f, &out, r->q.sql + from);
+    free(a.t); free(b.t); free(ia); free(ib);
+    return ok ? finish(f, &out) : (free(out.p), NULL);
+}
+
+/* Give r the names of the levels of the rowset that are the same as its own but for the names. */
+static void share_names(fusion *f, const rowset *w, request *r)
+{
+    int k, j;
+    for (k = r->nstep - 1; k >= 0 && !f->bad; k--) {
+	char *items, *join, *sql = NULL;
+	int have = 0;
+	read_level(f, r, k, &items, &join);
+	for (j = 0; j < w->nstep && items && join; j++) have |= !strcmp(w->items[j], items) && !strcmp(w->join[j], join);
+	for (j = 0; j < w->nstep && !have && !sql && items && join; j++) sql = renamed(f, w, j, r, items, join);
+	free(items);
+	free(join);
+	if (sql) {
+	    clear_request(r);
+	    memset(r, 0, sizeof *r);
+	    r->group = -1;
+	    r->own = sql;
+	    r->ok = read_request(f, r, sql);
+	    if (!r->ok) return;
+	}
+    }
+}
+
 /* The rowset of request r: one with the same root and filter to which its levels can be added, or a new one; -1 if
    its source is not of the form after all. */
-static int rowset_of(fusion *f, const request *r)
+static int rowset_of(fusion *f, request *r)
 {
     char *root = copy(f, &r->q, r->root_lo, r->root_hi), *where = copy(f, &r->q, r->where_lo, r->where_hi);
     int i, k, j;
@@ -663,6 +766,8 @@ static int rowset_of(fusion *f, const request *r)
 	} else {
 	    w = &f->rs[i];
 	    ok = !strcmp(w->root, root) && !strcmp(w->where, where);
+	    if (ok) share_names(f, w, r);
+	    if (!r->ok) { i = -1; break; }
 	}
 	for (int dry = 1; dry >= 0 && ok; dry--)
 	    for (k = r->nstep - 1; k >= 0 && ok && !f->bad; k--) {
@@ -1042,13 +1147,6 @@ static void fill_pool(fusion *f, group *g, const request *r)
 	    }
 	}
     }
-}
-
-static void clear_request(request *r)
-{
-    free(r->q.t); free(r->base); free(r->items); free(r->steps);
-    free(r->key); free(r->id); free(r->fn); free(r->col); free(r->null); free(r->cells);
-    free(r->set); free(r->mask);
 }
 
 void xtx_sql_fusion_free(xtx_sql_fusion *f)

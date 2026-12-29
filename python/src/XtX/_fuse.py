@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import threading
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
@@ -22,39 +23,48 @@ _DEPTH = 50  # the most functions evaluated inside of each other
 class _Cell:
     """A function to evaluate, or a query to send: with its value or its error when it is done."""
 
-    def __init__(self, run: Callable[[], Any] | None = None, design: Any = None, sql: str = ""):
+    def __init__(self, run: Callable[..., Any] | None = None, design: Any = None, sql: str = ""):
         self.run, self.design, self.sql = run, design, sql
         self.done, self.value, self.error = False, None, None
+        self.needs: dict[str, _Cell] = {}  # the functions whose values are the arguments of `run`
 
     def evaluate(self) -> None:
         assert self.run is not None
-        try:
-            self.value = self.run()
-        except Exception as e:
-            self.error = e
+        self.error = next((c.error for c in self.needs.values() if c.error is not None), None)
+        if self.error is None:
+            try:
+                self.value = self.run(**{name: c.value for name, c in self.needs.items()})
+            except Exception as e:
+                self.error = e
         self.done = True
+        for c in [c for c in _state.waiting if all(d.done for d in c.needs.values())]:
+            _state.waiting.remove(c)
+            assert _state.todo is not None
+            _state.todo.insert(0, c)
 
 
 class _State(threading.local):
     todo: list[_Cell] | None = None  # functions not started; None: nothing is being fused
-    pending: list[_Cell] = []
+    waiting: list[_Cell] = []  # functions that need a value that is not there
+    pending: list[_Cell] = []  # queries without a result
 
 
 _state = _State()
 
 
-def design_fuse(**expressions: Callable[[], Any]) -> dict[str, Any]:
+def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
     """Compute several operations with fewer scans.
 
-    Give any operations of the package as functions without arguments, by keyword. On a remote design, those that sum
+    Give any operations of the package as functions, by keyword. On a remote design, those that sum
     over the same rows are computed by one query, in which each sum appears once. The results are those of the
     operations called one by one.
 
     Parameters
     ----------
     **expressions
-        Functions without arguments, such as ``xtx=lambda: D.crossprod()``. They are independent: one cannot use the
-        result of another. They may use several designs, columns and groupings of the same data.
+        Functions such as ``xtx=lambda: D.crossprod()``. The arguments of a function are the results of those before
+        it with these names: ``b=lambda xtx, xty: np.linalg.solve(xtx, xty)``. An argument with a default value keeps
+        it. The functions may use several designs, columns and groupings of the same data.
 
     Returns
     -------
@@ -73,8 +83,10 @@ def design_fuse(**expressions: Callable[[], Any]) -> dict[str, Any]:
     - sums by a grouping (``by``) share a query with other sums by the same grouping and the same factors. The others
       are separate queries.
 
-    An operation that needs a second query, after the result of its first, runs it alone. So do operations that write
-    a temporary table. With data in memory, the operations are computed one after the other.
+    A function that needs the result of another waits for it, and the sums that are ready at the same time are computed
+    together. A step inside of a function is not seen: ``((y - y.mean()) ** 2).sum()`` needs two queries and runs the
+    second alone. Write ``m=lambda: y.mean(), tss=lambda m: ((y - m) ** 2).sum()`` to share both. Operations that write
+    a temporary table do so alone. With data in memory, the operations are computed one after the other.
 
     See Also
     --------
@@ -82,46 +94,68 @@ def design_fuse(**expressions: Callable[[], Any]) -> dict[str, Any]:
 
     Examples
     --------
-    >>> import duckdb, XtX
+    >>> import duckdb, numpy as np, XtX
     >>> from formulaic import model_matrix
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1, 2), (2, 3), (3, 7)) t(x, y)")
     >>> D = model_matrix("~ x", con.table("d"), materializer=XtX.FormulaicMaterializer)
     >>> y = D.column("y")
-    >>> z = XtX.design_fuse(xtx=lambda: D.crossprod(), xty=lambda: D.T @ y, yty=lambda: (y * y).sum())
-    >>> z["xtx"]
-    array([[ 3.,  6.],
-           [ 6., 14.]])
-    >>> z["xty"], float(z["yty"])
-    (array([12., 29.]), 62.0)
+    >>> z = XtX.design_fuse(  # two queries
+    ...     xtx=lambda: D.crossprod(),
+    ...     xty=lambda: D.T @ y,
+    ...     b=lambda xtx, xty: np.linalg.solve(xtx, xty),
+    ...     rss=lambda b: ((y - D @ b) ** 2).sum(),
+    ... )
+    >>> z["b"].round(4), round(float(z["rss"]), 4)
+    (array([-1. ,  2.5]), 1.5)
     """
     for name, f in expressions.items():
         if not callable(f):
-            raise TypeError(f"`{name}` must be a function without arguments, such as `{name}=lambda: D.crossprod()`.")
-    return dict(zip(expressions, fuse(list(expressions.values()))))
+            raise TypeError(f"`{name}` must be a function, such as `{name}=lambda: D.crossprod()`.")
+    names = list(expressions)
+    needs = [_arguments(name, f, names[:i]) for i, (name, f) in enumerate(expressions.items())]
+    return dict(zip(names, fuse(list(expressions.values()), [{a: names.index(a) for a in n} for n in needs])))
 
 
-def fuse(functions: list[Callable[[], Any]]) -> list[Any]:
-    """The values of functions, their queries fused. Within another fuse(), they join its functions.
+def _arguments(name: str, f: Callable[..., Any], before: list[str]) -> list[str]:
+    """The arguments that a function needs: results of the functions before it."""
+    try:
+        parameters = inspect.signature(f).parameters.values()
+    except (TypeError, ValueError):  # (a function in C may not say)
+        return []
+    out = [p.name for p in parameters
+           if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+    for a in out:
+        if a not in before:
+            raise TypeError(f"`{name}` needs `{a}`, which is not the name of a function before it.")
+    return out
+
+
+def fuse(functions: list[Callable[..., Any]], needs: list[dict[str, int]] | None = None) -> list[Any]:
+    """The values of functions, their queries fused. `needs`: for each, its arguments and the numbers of the functions
+    before it whose values they are. Within another fuse(), they join its functions.
 
     RemoteDesign._query() is the one place where a sum is asked of the database. While functions are being fused, a
     query that can share a statement is not sent: it is `pending`, and the next function is evaluated there, inside
     of the call, until none is left. The innermost call then sends all that is pending as few statements, and the
-    functions go on, the last first."""
+    functions go on, the last first. A function that needs the values of others is `waiting` until they are there."""
     outer = _state.todo is None
     if outer and len(functions) < 2:
         return [f() for f in functions]
     cells = [_Cell(f) for f in functions]
+    for c, need in zip(cells, needs or []):
+        c.needs = {name: cells[i] for name, i in need.items()}
     if outer:
-        _state.todo, _state.pending = [], []
+        _state.todo, _state.waiting, _state.pending = [], [], []
     assert _state.todo is not None
-    _state.todo[:0] = cells
+    _state.todo[:0] = [c for c in cells if not c.needs]
+    _state.waiting += [c for c in cells if c.needs]
     try:
         while not all(c.done for c in cells):
             _state.todo.pop(0).evaluate()
     finally:
         if outer:
-            _state.todo, _state.pending = None, []
+            _state.todo, _state.waiting, _state.pending = None, [], []
     return _values(cells)
 
 

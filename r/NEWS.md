@@ -1,6 +1,6 @@
 # XtX 0.0.1.8
 
-* `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once.
+* `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once. An expression can use the results of earlier ones by name, such as `b = solve(xtx, xty)`.
 * `design_products()` computes weighted and unweighted products of a remote design in one scan.
 * `design_statistic(x, "mean", by = g)` of remote columns is one query instead of two, 10 to 20% faster on 10 million rows.
 * `design_matrix(formula, con, table = )` accepts DBI connections to

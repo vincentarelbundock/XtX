@@ -7,9 +7,9 @@
 design_fuse(...)
 }
 \arguments{
-\item{...}{Named expressions. They are independent: one cannot use the
-result of another. An expression without sums, such as a column of a
-remote design, stays as it is.}
+\item{...}{Named expressions, which can use the results of those before
+them. An expression without sums, such as a column of a remote design,
+stays as it is.}
 }
 \value{
 A named list with the value of each argument, in order. If some
@@ -39,28 +39,48 @@ entry of \verb{X'X}, is computed once;
 grouping and the same factors. The others are separate queries.
 }
 
-An operation that needs a second query, after the result of its first,
-runs it alone. So do operations that write a temporary table. With data in
-memory, the operations are computed one after the other.
+With data in memory, the operations are computed one after the other.
 }
+\section{Results that use other results}{
+
+An expression can use the results of earlier arguments by their names. In
+\code{design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty), rss = sum((y - D \%*\% b)^2))}, \code{b} waits for \code{xtx} and \code{xty}, and \code{rss} waits
+for \code{b}. The sums that are ready at the same time are computed together, so
+this takes two queries.
+
+A name refers to an earlier argument if there is one, and otherwise to a
+variable: \code{y = sum(y^2)} uses the variable \code{y}, and the arguments after it
+that name \code{y} use the sum. Columns inside of \code{with()} come first, as always.
+
+A step inside of an expression is not seen. \code{sum((y - mean(y))^2)} needs two
+queries and runs the second alone. Write \verb{m = mean(y), tss = sum((y - m)^2)}
+to share both. Operations that write a temporary table do so alone.
+}
+
 \examples{
 D <- design_matrix(~ wt + factor(cyl), mtcars)
 z <- design_fuse(
     xtx = crossprod(D),
     xty = crossprod(D, mtcars$mpg),
+    b = solve(xtx, xty),
     means = design_statistic(D, "mean", by = mtcars$am)
 )
-drop(solve(z$xtx, z$xty))
+z$b
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb())
     DBI::dbWriteTable(con, "cars", mtcars)
     D <- design_matrix(~ wt + am, con, table = "cars")
     mpg <- with(D, mpg)
-    z <- design_fuse( # one query
+    # least squares with robust standard errors, in two queries
+    z <- design_fuse(
         xtx = crossprod(D),
         xty = crossprod(D, mpg),
-        tss = sum((mpg - 20)^2)
+        b = solve(xtx, xty),
+        rss = sum((mpg - D \%*\% b)^2),
+        meat = crossprod(D, (mpg - D \%*\% b)^2 * D),
+        se = sqrt(diag(solve(xtx, t(solve(xtx, meat)))))
     )
+    z$se
     DBI::dbDisconnect(con, shutdown = TRUE)
 }
 }

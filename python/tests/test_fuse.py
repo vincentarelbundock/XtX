@@ -125,6 +125,43 @@ def test_memory(data):
         XtX.design_fuse(a=lambda: 1, b=lambda: 1 / 0, c=lambda: [][1])
 
 
+def test_dependencies():
+    assert XtX.design_fuse(a=lambda: 2, b=lambda a: a + 1, c=lambda b, a: a * b) == {"a": 2, "b": 3, "c": 6}
+    assert XtX.design_fuse(a=lambda: 2, b=lambda a=5: a, c=lambda *args, **kw: len(args) + len(kw)) == {
+        "a": 2, "b": 5, "c": 0}
+    assert XtX.design_fuse(a=lambda: 2, b=dict) == {"a": 2, "b": {}}
+    for bad in ({"a": lambda b: b, "b": lambda: 1}, {"a": lambda a: a}):
+        with pytest.raises(TypeError, match="not the name of a function before it"):
+            XtX.design_fuse(**bad)
+    ran = []
+    with pytest.raises(ZeroDivisionError):
+        XtX.design_fuse(a=lambda: 1 / 0, b=lambda a: ran.append(a), c=lambda b: ran.append(b))
+    assert not ran and _fuse._state.todo is None and not _fuse._state.waiting
+
+
+def test_regression(ops, data):
+    """A query for each round of results."""
+    D, y, _ = ops
+    n = len(D._log)
+    z = XtX.design_fuse(
+        xtx=lambda: D.crossprod(),
+        xty=lambda: D.T @ y,
+        b=lambda xtx, xty: np.linalg.solve(xtx, xty),
+        m=lambda: y.mean(),
+        rss=lambda b: ((y - D @ b) ** 2).sum(),
+        meat=lambda b: D.crossprod(weights=(y - D @ b) ** 2),
+        tss=lambda m: ((y - m) ** 2).sum(),
+        r2=lambda rss, tss: 1 - rss / tss,
+    )
+    assert len(D._log) == n + 2
+    k = data.dropna(subset=["x"])
+    X = np.asarray(model_matrix("~ x + C(yr) + f", k), dtype=float)
+    b = np.linalg.lstsq(X, k["y"], rcond=None)[0]
+    e = k["y"].to_numpy() - X @ b
+    same({key: z[key] for key in ("b", "rss", "meat")}, {"b": b, "rss": e @ e, "meat": (X * e[:, None] ** 2).T @ X})
+    np.testing.assert_allclose(z["r2"], 1 - e @ e / ((k["y"] - k["y"].mean()) ** 2).sum())
+
+
 def test_errors_and_nesting(ops):
     D, y, f = ops
     bad = D.column("CAST(f AS DOUBLE)")

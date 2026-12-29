@@ -22,6 +22,32 @@ expect_error(design_fuse(a = 1, a = 2), "unique")
 expect_error(design_fuse(a = 1, b = stop("this one"), c = stop("not this one")), "this one")
 expect_null(XtX:::xtx_fusing$todo)
 
+## results that use earlier results
+z <- design_fuse(a = 2, b = a + 1, c = a * b)
+expect_identical(z, list(a = 2, b = 3, c = 6))
+local({
+    y <- 1:3
+    a <- 10
+    ## (an argument with the name of a variable: that variable; the later ones: the argument)
+    expect_identical(design_fuse(y = sum(y), s = y + a, a = a + 1, t = a), list(y = 6L, s = 16, a = 11, t = 11))
+    l <- list(q = 5)
+    expect_identical(design_fuse(q = 1, r = l$q), list(q = 1, r = 5))
+    m <- diag(2)
+    expect_identical(design_fuse(i = 1, r = m[, i]), list(i = 1, r = c(1, 0)))
+    ## (the name of a function is not a variable, and a result can be a NULL or a call)
+    sum2 <- function(x) x + 1
+    expect_identical(design_fuse(sum2 = 1, r = sum2(3)), list(sum2 = 1, r = 4))
+    expect_identical(design_fuse(n = NULL, r = is.null(n)), list(n = NULL, r = TRUE))
+    expect_identical(design_fuse(e = quote(stop("no")), r = class(e)), list(e = quote(stop("no")), r = "call"))
+})
+expect_error(design_fuse(b = no_such_variable, no_such_variable = 1), "no_such_variable")
+ran <- 0
+expect_error(design_fuse(a = stop("the first"), b = {ran <- a; 1}, c = b), "the first")
+expect_identical(ran, 0)
+through <- function(...) design_fuse(...)
+expect_identical(through(a = 1, b = 2), list(a = 1, b = 2))
+expect_error(through(a = 1, b = a), "`b` uses `a`")
+
 if (!requireNamespace("duckdb", quietly = TRUE)) {
     exit_file("duckdb is not installed")
 }
@@ -108,6 +134,34 @@ expect_identical(sum(sums == "count(*)"), 1L)
 one(c("r", "m", "ss", "zz", "nas"))
 one("p")
 one(c("p", "xtx", "xty"))
+## a regression with robust and clustered errors: a query for each round
+fit <- function() {
+    design_fuse(
+        xtx = crossprod(D),
+        xty = crossprod(D, y),
+        k = 1,
+        first = sum(y) + k,
+        b = solve(xtx, xty),
+        m = mean(y),
+        rss = sum((y - D %*% b)^2),
+        meat = crossprod(D, (y - D %*% b)^2 * D),
+        tss = sum((y - m)^2),
+        r2 = 1 - rss / tss
+    )
+}
+expect_identical(length(queries(z <- fit())), 2L)
+k <- d[complete.cases(d[c("x", "yr", "f")]), ]
+ols <- lm(y ~ x + factor(yr) + f, k)
+X <- model.matrix(ols)
+expect_equal(c(z$b), unname(coef(ols)))
+expect_equal(z$r2, summary(ols)$r.squared)
+expect_equal(unname(z$meat), unname(crossprod(X * resid(ols))))
+expect_equal(z$first, sum(k$y) + 1)
+expect_error(design_fuse(a = crossprod(D), b = solve(a, "text"), c = sum(y)))
+expect_null(XtX:::xtx_fusing$todo)
+expect_identical(length(XtX:::xtx_fusing$waiting), 0L)
+v <- design_fuse(a = design_fuse(p = crossprod(D), q = p * 2), b = a$q + 1)
+expect_equal(v$b, 2 * alone$xtx + 1)
 ## other rows, other groups: other statements
 expect_identical(length(queries(fuse(c("xtx", "small")))), 2L)
 expect_identical(length(queries(fuse(c("xtx", "xty", "small", "small2")))), 2L)
@@ -177,9 +231,23 @@ q <- plan(
     paste("SELECT SUM(s.y) AS a", from)
 )[[1L]]
 expect_identical(grepl("LEFT JOIN", q), c(FALSE, TRUE))
+## the lookups of another author may have several rows per key: their query is one table, not a step of ours
+other <- sub("__xtx_lk", "v2", join)
+q <- plan(
+    paste("SELECT SUM(s.y) AS a", other),
+    paste("SELECT SUM(s.x) AS a", other),
+    paste("SELECT SUM(s.x) AS b", from)
+)
+expect_identical(grepl("LEFT JOIN", q[[1L]][1L]), TRUE)
+expect_null(q[[2L]][[3L]])
+## the same step under two names is one
+again <- gsub("__xtx_lk", "__xtx_lk2", join)
+q <- plan(paste("SELECT SUM(s.__xtx_lk * s.x) AS a", join), paste("SELECT SUM(s.__xtx_lk2 * s.y) AS a", again))[[1L]]
+expect_identical(length(gregexpr("LEFT JOIN", q)[[1L]]), 1L)
 ## a source that has a column twice is left alone
-twice <- "FROM (SELECT s.*, 1 AS a FROM (SELECT s.*, 2 AS a FROM (SELECT * FROM d) AS s) AS s) AS s WHERE TRUE"
-expect_true(all(is.na(plan(paste("SELECT SUM(s.a) AS a", twice), paste("SELECT SUM(s.x) AS a", from))[[1L]])))
+twice <- "(SELECT s.*, 1 AS __xtx_a FROM (SELECT s.*, 2 AS __xtx_a FROM (SELECT * FROM d) AS s) AS s)"
+twice <- paste("FROM", twice, "AS s WHERE TRUE")
+expect_true(all(is.na(plan(paste("SELECT SUM(s.__xtx_a) AS a", twice), paste("SELECT SUM(s.x) AS a", from))[[1L]])))
 ## x * y and y * x, another filter
 q <- plan(paste("SELECT SUM(s.x * s.y) AS a", from), paste("SELECT SUM(s.y * s.x) AS b", from))[[1L]]
 expect_identical(length(gregexpr("sum", q)[[1L]]), 1L)
