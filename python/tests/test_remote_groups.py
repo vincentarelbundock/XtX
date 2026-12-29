@@ -240,3 +240,54 @@ def test_wide_integer_key_missing(con):
         XtX.design_groups(D, "k")
     with pytest.raises(ValueError, match="missing values"):
         XtX.design_statistic(D, "sum", by="k")
+
+
+@pytest.mark.parametrize("key", ["s", "g", "w"])
+def test_lazy_group_statistics(con, key):
+    _load(con, _frame())
+    D = design_matrix("y ~ f + x", con, table="d")
+    g = XtX.design_groups(D, key, lazy=True)
+    h = XtX.design_groups(D, key)
+    y = D.column("y")
+    Z = XtX.column_stack([D, y])
+    for z in [y, Z, D]:
+        expected = h.T @ z
+        start = len(D._log)
+        s = g.T @ z
+        means = s / (g.counts if expected.ndim == 1 else g.counts[:, None])
+        centered = z - g @ means
+        assert len(D._log) == start
+        _same(s.T @ s, expected.T @ expected)
+        assert len(D._log) == start + 1
+        got = centered.T @ centered
+        assert len(D._log) == start + 2
+        ref = z - h @ (expected / (h.counts if expected.ndim == 1 else h.counts[:, None]))
+        np.testing.assert_allclose(got, ref.T @ ref, atol=1e-9)
+        _same(s, expected)
+        _same(s[0], expected[0])
+    for weights in [None, "w"]:
+        a = XtX.design_statistic(D, "mean", by=g, weights=weights)
+        b = XtX.design_statistic(D, "mean", by=h, weights=weights)
+        _same(a, b)
+        _same(a.values.T @ a.values, b.values.T @ b.values)
+        _same((g @ a).sum(axis=0), (h @ b).sum(axis=0))
+
+
+def test_lazy_missing_values_and_second_sweep(con):
+    d = _frame()
+    d.loc[d["x"].notna().idxmax(), "y"] = np.nan
+    _load(con, d)
+    D = design_matrix("~ x", con, table="d")
+    g = XtX.design_groups(D, "g", lazy=True)
+    h = XtX.design_groups(D, "g")
+    s, ref = g.T @ ["y", "x"], h.T @ ["y", "x"]
+    _same(s.T @ s, ref.T @ ref)
+    _same(s, ref)
+    z = D.column("x")
+    z = z - g @ ((g.T @ z) / g.counts)
+    np.testing.assert_allclose(g.T @ z, np.zeros(g.G), atol=1e-10)
+    start = len(D._log)
+    t = g.T @ z
+    np.testing.assert_allclose(t.T @ t, 0.0, atol=1e-16)
+    assert len(D._log) == start + 1
+    np.testing.assert_allclose((z - g @ (t / g.counts)).sum(), 0.0, atol=1e-10)

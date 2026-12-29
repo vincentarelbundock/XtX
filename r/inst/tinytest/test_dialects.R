@@ -117,6 +117,10 @@ for (db in names(cons)) {
         list(crossprod(Z), crossprod(Z, col("w") * Z), crossprod(D, Z), colSums(Z %*% diag(3)))
     }
     for (key in c("g", "i", "f")) {
+        lazy <- design_groups(R, key, lazy = TRUE)
+        expect_equal(within(R, function(v) design_column(R, v), lazy),
+                     within(D, function(v) k[[v]], design_groups(D, k[key])), info = paste(db, key))
+        expect_equal(crossprod(crossprod(lazy, y)), crossprod(crossprod(design_groups(R, key), y)))
         expect_equal(
             within(R, function(v) design_column(R, v), design_groups(R, key)),
             within(D, function(v) k[[v]], design_groups(D, k[key])),

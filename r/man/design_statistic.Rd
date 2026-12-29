@@ -39,6 +39,10 @@ column). With \code{by} a grouping, a vector or a column name, a
 \code{x} (see \emph{Rows, designs and backends} in \link{design_groups} for its rows
 and names). With \code{by} a list of groupings, a list of such matrices. The
 shape depends on \code{by} only, never on \code{stat} or \code{weights}.
+With a remote grouping made by \code{\link[=design_groups]{design_groups()}} with \code{lazy = TRUE},
+the matrix can be a lazy \code{xtx_group_stat}. Use \code{as.matrix()} to read it.
+A second demeaning sweep reads its means to avoid duplicating the previous join.
+Weighted means outside DuckDB return an ordinary matrix.
 }
 \description{
 The sum or the mean of each column of a design, or of columns, over all

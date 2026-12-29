@@ -9,7 +9,7 @@
 \alias{Ops.xtx_groups}
 \title{Groupings of the rows of a design}
 \usage{
-design_groups(x, key, levels = NULL)
+design_groups(x, key, levels = NULL, lazy = FALSE)
 
 \method{format}{xtx_groups}(x, ...)
 
@@ -46,6 +46,15 @@ of a fit, instead of the levels that occur in \code{x}. Rows whose key is
 missing or not among \code{levels} get the code \code{NA} (no error): such a
 grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
 \code{\link[=design_statistic]{design_statistic()}} or \code{crossprod()}.}
+
+\item{lazy}{With \code{TRUE}, keep grouped sums and means of remote columns or
+designs in the database until needed. For example, with
+\code{g <- design_groups(D, "firm", lazy = TRUE)}, both
+\code{g \%*\% design_statistic(Z, "mean", by = g)} and
+\code{crossprod(crossprod(g, Z))} use a grouped subquery. Group levels and
+codes are still prepared at construction. Keep the source unchanged.
+Printing, indexing and arithmetic read the matrix. Use \code{as.matrix()}
+for other matrix functions. In memory the result stays a matrix.}
 
 \item{...}{Not used.}
 

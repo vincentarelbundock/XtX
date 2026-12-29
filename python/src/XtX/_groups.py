@@ -394,7 +394,7 @@ class GroupsT:
         return _core.group_sum(np.ascontiguousarray(codes), g.G, np.asfortranarray(y), n_threads())
 
 
-def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
+def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool = False) -> Groups:
     """The groups of the rows of a design, from the values of a key.
 
     Parameters
@@ -411,6 +411,12 @@ def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
         of them. A design in Python keeps only its terms, not the variables
         of its formula, so variables cannot be named: pass the values (for
         instance ``df["firm"]``).
+    lazy
+        With True, keep sums and means on a remote grouping in SQL. For
+        example, use ``g = XtX.design_groups(D, "firm", lazy=True)``, then
+        ``s = g.T @ Z``. Both ``s.T @ s`` and ``g @ (s / g.counts[:, None])``
+        use grouped subqueries. Indexing or ``np.asarray(s)`` reads the values.
+        Keep the source unchanged. In memory this option has no effect.
     levels
         None, or the ``levels`` of a grouping made before (a dict or a data
         frame, with one column per key variable): the rows are then coded against those
@@ -470,7 +476,7 @@ def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
     if isinstance(x, RemoteDesign):
         from ._remote_groups import remote_groups
 
-        return remote_groups(x, key, levels)
+        return remote_groups(x, key, levels, lazy=lazy)
     if not isinstance(x, Design):
         raise TypeError("`x` must be a design.")
     n = x.n
@@ -592,7 +598,7 @@ class GroupStatistics:
         return len(self.values)
 
     def to_numpy(self) -> np.ndarray:
-        return self.values
+        return np.asarray(self.values)
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
         return np.array(self.values, dtype=dtype, copy=copy)
@@ -607,4 +613,4 @@ class GroupStatistics:
     def __repr__(self) -> str:
         G, p = self.shape
         more = f" (first 6 of {p} columns)" if p > 6 else ""
-        return f"<GroupStatistics: {G} x {p}>{more}\n{_table(self.levels, G, self.columns, self.values)}"
+        return f"<GroupStatistics: {G} x {p}>{more}\n{_table(self.levels, G, self.columns, self.to_numpy())}"

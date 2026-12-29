@@ -940,7 +940,11 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
     Returns
     -------
     An array with one value per column of the design (``by=None``), or a
-    :class:`GroupStatistics` with one row per group.
+    :class:`GroupStatistics` with one row per group. With a remote grouping
+    made with ``lazy=True``, its ``.values`` can be lazy. Use ``g @ result``
+    or ``s = result.values; s.T @ s`` to stay in SQL, or ``result.to_numpy()``
+    to read the matrix. Repeated sweeps and weighted means outside DuckDB
+    can use the ordinary array path.
     """
     x = unwrap(x)
     if stat not in ("sum", "mean"):

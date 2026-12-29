@@ -88,6 +88,36 @@ g_db.levels["cl"][:5]
   ]
 ]
 
+= Keeping group statistics in the database
+
+For many groups, reading the means and sending them back to the database can take longer than computing them. Set `lazy` when you make the grouping. The database then joins each row to its group mean and returns only the small cross-product. The same option lets the database compute the cross-product of group sums for clustered standard errors.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+g <- design_groups(D_db, "cl", lazy = TRUE)
+Z <- cbind(with(D_db, x), with(D_db, y))
+M <- design_statistic(Z, "mean", by = g)
+crossprod(Z - g %*% M)
+S <- crossprod(g, Z)
+crossprod(S)
+```
+  ]
+  #calepin.elements.tab("Python")[
+```python
+g = XtX.design_groups(D_db, "cl", lazy=True)
+Z = XtX.column_stack([D_db.column("x"), D_db.column("y")])
+S = g.T @ Z
+M = S / g.counts[:, None]
+W = Z - g @ M
+W.T @ W
+S.T @ S
+```
+  ]
+]
+
+Keep the table unchanged while using a lazy grouping. Creating the grouping still reads the levels. Printing or indexing the sums or means reads their values, as do `as.matrix()` and `np.asarray()`. If you demean the result again, XtX reads the new means to keep the SQL from doubling in size at each sweep.
+
 = The within transformation
 
 A column minus its group means is `v - g %*% design_statistic(v, "mean", by = g)` in R. The within (one-way fixed effect) slope of `y` on `x` demeans both and regresses one on the other; `design_statistic(list(...), "sum")` reads the two sums it needs in one query remotely. In Python, `design_statistic()` takes a design, so the group means of a vector are `g.T @ v` divided by the group sizes `g.counts`, and `D.column()` gives the variables.

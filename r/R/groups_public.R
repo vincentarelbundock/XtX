@@ -105,6 +105,14 @@
 #'   For a remote design, also a `DBI::SQL()` expression over the columns of
 #'   the remote data, or a remote column of `x` (each of its columns a key
 #'   variable). A list combines several of these.
+#' @param lazy With `TRUE`, keep grouped sums and means of remote columns or
+#'   designs in the database until needed. For example, with
+#'   `g <- design_groups(D, "firm", lazy = TRUE)`, both
+#'   `g %*% design_statistic(Z, "mean", by = g)` and
+#'   `crossprod(crossprod(g, Z))` use a grouped subquery. Group levels and
+#'   codes are still prepared at construction. Keep the source unchanged.
+#'   Printing, indexing and arithmetic read the matrix. Use `as.matrix()`
+#'   for other matrix functions. In memory the result stays a matrix.
 #' @param levels `NULL`, or the levels of a grouping made before (its
 #'   `levels`, a data frame with one column per key variable): the rows of
 #'   `x` are then coded against those levels, as new data against the levels
@@ -154,7 +162,8 @@
 #' }
 #' @name design_groups
 #' @export
-design_groups <- function(x, key, levels = NULL) {
+design_groups <- function(x, key, levels = NULL, lazy = FALSE) {
+    checkmate::assert_flag(lazy)
     x <- xtx_unsub(x)
     remote <- inherits(x, "xtx_remote")
     if (!remote && !inherits(x, "xtx_matrix")) {
@@ -185,10 +194,9 @@ design_groups <- function(x, key, levels = NULL) {
             if (is.logical(lv[[j]])) lv[[j]] <- as.integer(lv[[j]])
         }
         codes <- cd$codes$codes
-        return(structure(
-            list(codes = codes, G = as.integer(cd$codes$G), levels = lv, n = xtx_nrows(x), design = x),
-            class = "xtx_groups"
-        ))
+        g <- list(codes = codes, G = as.integer(cd$codes$G), levels = lv, n = xtx_nrows(x), design = x)
+        if (lazy) g$lazy_key <- kc
+        return(structure(g, class = "xtx_groups"))
     }
     kd <- xtx_groups_key_memory(x, parts, nms)
     cd <- xtx_c_dense_codes(kd)
@@ -399,6 +407,12 @@ group_lookup <- function(values, g) {
         return(xtx_c_lookup(values, g))
     }
     xtx_groups_check(g, "g", na_ok = TRUE)
+    if (inherits(values, "xtx_group_stat")) {
+        ## Joining again would copy the previous sweep into both sides
+        ## of the join. Cross-products can still use the grouped SQL.
+        if (!values$nested && identical(g, values$group)) return(xtx_group_join(values))
+        values <- as.matrix(values)
+    }
     if (is.data.frame(values)) {
         values <- as.matrix(values)
     }

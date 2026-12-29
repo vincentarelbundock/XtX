@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from ._numpy import unwrap
-from ._groups import _table
+from ._groups import GroupStatistics, _table
 from ._optional import pd
 
 
@@ -63,7 +63,8 @@ class RemoteGroups:
         raise NotImplementedError("np.asarray() of a remote grouping needs the rows in memory, and a remote design "
                                   "keeps them in the database; build the design from a data frame instead.")
 
-    def __init__(self, design: Any, key: str, levels: pd.Index, counts: np.ndarray):
+    def __init__(self, design: Any, key: str, levels: pd.Index, counts: np.ndarray, lazy: bool = False):
+        self.lazy = lazy
         self.design = design
         self.key = key
         self._index = levels.rename(key)
@@ -91,6 +92,10 @@ class RemoteGroups:
         """The value of each row's group (``values`` has one value, or row, per group, in the order of ``levels``):
         a lazy column of the design, from a join on the key.  ``Z - g @ ((g.T @ Z) / g.counts[:, None])`` takes
         the group means out of the columns ``Z``."""
+        if isinstance(values, GroupStatistics):
+            values = values.values
+        if isinstance(values, _Grouped) and values.g is self and not values.nested:
+            return values.lookup()
         values = unwrap(values)
         if isinstance(values, (RemoteGroups, RemoteGroupsT)) or not hasattr(values, "__len__"):
             raise TypeError("`g @ values`: values must be an array with one value (row) per group.")
@@ -124,9 +129,16 @@ class RemoteGroups:
                              "since the grouping was made; make the grouping again.")
         return pos
 
-    def _statistic(self, D: Any, stat: str, weights: Any) -> np.ndarray:
+    def _statistic(self, D: Any, stat: str, weights: Any) -> np.ndarray | _Grouped:
         """Sums or means (G x p) of the columns of D, through the statements of design_statistic(by=key)."""
         self._check_design(D)
+        if self.lazy and D.p:
+            from ._remote_columns import design_columns
+
+            z = design_columns(D)
+            lazy = _grouped(self, [z[:, j] for j in range(z.k)], False, stat, weights)
+            if lazy is not None:
+                return lazy
         ug, S = D._colsums(self.key, weights, stat == "mean")
         out = np.full((self.G, D.p), np.nan if stat == "mean" else 0.0)
         out[self._positions(np.asarray(ug))] = S
@@ -177,6 +189,10 @@ class RemoteGroupsT:
         else:
             raise TypeError("`g.T @ y`: y must be a remote design, a grouping of it, a column or SQL expression of "
                             "the table (a string), a column of the design, or a list of them.")
+        if g.lazy:
+            lazy = _grouped(g, ys, vec, "sum", None)
+            if lazy is not None:
+                return lazy
         with D._using(*ys):
             exprs = [D._expr(y, "y") for y in ys]
             src = D._desc_for(" ".join(exprs))[0]
@@ -258,7 +274,7 @@ def _crosstab(g1: RemoteGroups, g2: RemoteGroups):
     return scipy.sparse.csr_matrix((x, (i, j)), shape=(g1.G, g2.G))
 
 
-def remote_groups(D: Any, key: Any, levels: Any = None) -> RemoteGroups:
+def remote_groups(D: Any, key: Any, levels: Any = None, *, lazy: bool = False) -> RemoteGroups:
     """See :func:`XtX.design_groups`: the grouping of a remote design by a column of its table."""
     if levels is not None:
         raise NotImplementedError("`levels=` is not available for a remote design: its grouping takes the levels of "
@@ -283,4 +299,114 @@ def remote_groups(D: Any, key: Any, levels: Any = None) -> RemoteGroups:
     lv = pd.Index(sorted(df["__xtx_g"].unique()))
     counts = np.zeros(len(lv), dtype=np.int64)
     counts[lv.get_indexer(df["__xtx_g"])] = df["__xtx_n"].to_numpy(dtype=np.int64)
-    return RemoteGroups(D, key, lv, counts)
+    return RemoteGroups(D, key, lv, counts, lazy)
+
+
+def _grouped(g, ys, vec, stat, weights):
+    """Group over the filtered source, retaining the key in its database type."""
+    from ._remote_dialects import DialectConnection
+
+    D = g.design
+    if weights is not None and stat == "mean" and isinstance(D._con, DialectConnection):
+        return None  # division by zero differs across engines
+    with D._using(*ys, weights):
+        # Avoid copying a previous sweep into both sides of another join.
+        nested = any(nd.id.startswith("__xtx_grp") for nd in D._extra)
+        exprs = [D._expr(y, "y") for y in ys]
+        den = "COUNT(*)"
+        if weights is not None:
+            w = D._expr(weights, "weights")
+            exprs = [f"CAST(({e}) AS DOUBLE) * CAST(({w}) AS DOUBLE)" for e in exprs]
+            den = f"SUM(CAST(({w}) AS DOUBLE))"
+        src = D._desc_for(" ".join(exprs))[0]
+    key, _ = g._sql_key()
+    items = [f"{key} AS __xtx_g"]
+    for j, e in enumerate(exprs):
+        value = f"SUM(CAST(({e}) AS DOUBLE))"
+        if stat == "mean":
+            value += f" / {den}"
+        items.append(f"CASE WHEN COUNT(({e})) = COUNT(*) THEN {value} END AS v{j}")
+    if stat == "sum":
+        items.append("COUNT(*) AS __xtx_n")
+    sql = f"SELECT {', '.join(items)} FROM ({src}) AS s WHERE {D._filter} GROUP BY {key}"
+    return _Grouped(g, sql, len(exprs), vec, stat, nested)
+
+
+class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
+    """One vector or matrix of aggregates, in the grouping's level order."""
+
+    def __init__(self, g, sql, k, vec, stat, nested):
+        self.nested = nested
+        self.g, self.sql, self.k, self.vec, self.stat = g, sql, k, vec, stat
+        self.shape = (g.G,) if vec else (g.G, k)
+        self.ndim = len(self.shape)
+
+    def __len__(self):
+        return self.g.G
+
+    def __array__(self, dtype=None, copy=None):
+        df = self.g.design._query(self.sql)
+        pos = self.g._positions(df["__xtx_g"].to_numpy(), self.g._sql_key()[1])
+        out = np.full((len(self), self.k), np.nan if self.stat == "mean" else 0.0)
+        out[pos] = df.iloc[:, 1:self.k + 1].to_numpy(dtype=float, na_value=np.nan)
+        return np.asarray(out[:, 0] if self.vec else out, dtype=dtype)
+
+    def to_numpy(self):
+        return np.asarray(self)
+
+    def __repr__(self):
+        return repr(np.asarray(self))
+
+    def __getitem__(self, key):
+        return np.asarray(self)[key]
+
+    def __array_ufunc__(self, ufunc, method, *args, **kwargs):
+        if any(isinstance(x, _Grouped) for x in kwargs.get("out", ())):
+            raise TypeError("A lazy group statistic cannot be used as an output array.")
+        return getattr(ufunc, method)(*(np.asarray(x) if isinstance(x, _Grouped) else x for x in args), **kwargs)
+
+    def __truediv__(self, other):
+        # Recognise the usual demeaning expression, including its shape.
+        counts = self.g.counts if self.vec else self.g.counts[:, None]
+        if self.stat == "sum" and np.array_equal(other, counts):
+            items = ", ".join(f"v{j} / __xtx_n AS v{j}" for j in range(self.k))
+            sql = f"SELECT __xtx_g, {items} FROM ({self.sql}) AS s"
+            return _Grouped(self.g, sql, self.k, self.vec, "mean", self.nested)
+        return np.asarray(self) / other
+
+    def lookup(self):
+        from ._remote_columns import RemoteColumn, _Node, _stem
+
+        D = self.g.design
+        stem = _stem("grp", D._types)
+        names = [f"{stem}_{j}" for j in range(self.k)]
+        items = ", ".join(f"l.v{j} AS {name}" for j, name in enumerate(names))
+        join = f" LEFT JOIN ({self.sql}) AS l ON {self.g._sql_key()[0]} = l.__xtx_g"
+        return RemoteColumn(D, [f"s.{name}" for name in names], (_Node(stem, items, join),), vec=self.vec)
+
+    @property
+    def T(self):
+        return _GroupedTranspose(self)
+
+
+class _GroupedTranspose:
+    def __init__(self, x):
+        self.x = x
+
+    def __array__(self, dtype=None, copy=None):
+        return np.asarray(self.x, dtype=dtype).T
+
+    def __matmul__(self, other):
+        x = self.x
+        if other is not x:
+            return np.asarray(self) @ other
+        i, j = np.triu_indices(x.k)
+        items = []
+        for a, b in zip(i, j):
+            product = f"v{a} * v{b}"
+            items.append(f"CASE WHEN COUNT({product}) = COUNT(*) THEN SUM({product}) END AS p{len(items)}")
+        out = np.zeros((x.k, x.k))
+        if len(x):
+            row = x.g.design._query(f"SELECT {', '.join(items)} FROM ({x.sql}) AS s")
+            out[i, j] = out[j, i] = row.to_numpy(dtype=float, na_value=np.nan)[0]
+        return out[0, 0] if x.vec else out
