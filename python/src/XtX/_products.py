@@ -14,6 +14,7 @@ from ._algebra import DesignColumns, DesignCombination, _Algebra, _bounded, _jsp
 from ._design import (Design, _as_float_matrix, _dense_gram, _group_sums, _is_symmetric, design_finite,
                       from_array, quadratic_diagonal)
 from ._diagonals import gram_diagonal
+from ._fuse import fuse
 from ._options import n_threads
 from ._groups import GroupStatistics, _by_codes
 from ._remote import _RemoteRows
@@ -477,8 +478,9 @@ def _remote_products(x: Any, b: Any, y: Any, w: Any, V: Any, offset: Any, need: 
             ys = [y] if vec else list(y)
         if not ys:
             raise ValueError("`y` must name at least one column or SQL expression.")
-    for gram, xy, yy, diag, weights in (("xtx", "xty", "yty", "diag_xtx", None),
-                                        ("xtwx", "xtwy", "ytwy", "diag_xtwx", w)):
+
+    def direct(gram: str, xy: str, yy: str, diag: str, weights: Any) -> dict[str, Any]:
+        out: dict[str, Any] = {}
         if diag in need:
             out[diag] = gram_diagonal(x, weights=weights)
         if not scaled and need & {xy, yy}:
@@ -496,4 +498,10 @@ def _remote_products(x: Any, b: Any, y: Any, w: Any, V: Any, offset: Any, need: 
                 out[xy] = out[xy][:, 0]
             if yy in need:
                 out[yy] = float(out[yy][0, 0])
+        return out
+
+    # (one scan for both)
+    for part in fuse([lambda: direct("xtx", "xty", "yty", "diag_xtx", None),
+                      lambda: direct("xtwx", "xtwy", "ytwy", "diag_xtwx", w)]):
+        out.update(part)
     return out

@@ -16,6 +16,7 @@ the dense matrix, by the same C kernels as the R package XtX. The settings
 from ._algebra import DesignColumns, DesignCombination
 from ._blocks import from_blocks
 from ._design import Design, design_finite, design_statistic, from_array
+from ._fuse import design_fuse
 from ._gram_operator import gram_operator
 from ._groups import Groups, GroupStatistics, design_groups
 from ._options import options
@@ -41,6 +42,7 @@ __all__ = [
     "GroupStatistics",
     "column_stack",
     "design_finite",
+    "design_fuse",
     "design_groups",
     "from_array",
     "from_batches",

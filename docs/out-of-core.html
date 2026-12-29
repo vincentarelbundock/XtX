@@ -3019,6 +3019,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/r/design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/r/design_groups.html" aria-label="design_groups">design_groups</a></li>
 
     
@@ -3129,6 +3133,10 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_fuse.html" aria-label="design_fuse">design_fuse</a></li>
 
     
     
@@ -3341,7 +3349,7 @@ XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="
        [ 382.48296618,  -12.58156177,    0.        ,  382.48296618]]), 'xtwy': array([ 397.03999083, 1177.12669593,  394.62072851,   21.00435542])}</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">D.<span class="calepin-syntax-scope-22">filter</span>(D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">></span> <span class="calepin-syntax-scope-23">0</span>)             <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> a remote design of the selected rows</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;RemoteDesign 488 x 4: Intercept, x, g[T.b], g[T.c]></code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">(D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">*</span> D).<span class="calepin-syntax-scope-22">crossprod</span>()         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> scaled rows: X'S^2 X, with S.T @ y = X'S y</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[1760.78631108, -118.37025055,  643.03460262,  525.10766631],
        [-118.37025055, 1626.96292716, -109.47831466,  -23.37349724],
        [ 643.03460262, -109.47831466,  643.03460262,    0.        ],
-       [ 525.10766631,  -23.37349724,    0.        ,  525.10766631]])</code></pre></div></wa-tab-panel></wa-tab-group><p><code>design_products()</code> computes direct products in SQL. For a row loss, use <code>design_reduce()</code> to process the response and design together in batches. See <a href="fused-operations.html">Fused operations</a>.</p><p>In Python, rows are selected by a comparison of columns of the design (<code>D.filter()</code>): the filtered design keeps the columns, levels and contrasts of <code>D</code>, and only its row count is read. A design is scaled by a number or a column of the same design, never by an array, which has no row order to match. See <a href="operations.html#r-and-python">R and Python</a>.</p><p>SQL computes factors, character and logical columns, numeric columns, interactions, and <code>log()</code>, <code>exp()</code>, <code>sqrt()</code> and <code>abs()</code>. In R, any other term, such as <code>poly()</code> or <code>splines::ns()</code>, is evaluated in R once, batch by batch, into a temporary table, which the design then reads like the others, and <code>summary()</code> shows which terms SQL computes. Python raises an error on such a term.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-7" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-7" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">summary</span>(<span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> splines::<span class="calepin-syntax-scope-22">ns</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>) <span class="calepin-syntax-scope-24">+</span> g<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>engine: sql, on columns computed in R (term `splines::ns(x, 3)` is evaluated in R)
+       [ 525.10766631,  -23.37349724,    0.        ,  525.10766631]])</code></pre></div></wa-tab-panel></wa-tab-group><p><code>design_products()</code> computes direct products in SQL. For a row loss, use <code>design_reduce()</code> to process the response and design together in batches. To compute any operations with fewer scans, name them in one call of <code>design_fuse()</code>. See <a href="fused-operations.html">Fused operations</a>.</p><p>In Python, rows are selected by a comparison of columns of the design (<code>D.filter()</code>): the filtered design keeps the columns, levels and contrasts of <code>D</code>, and only its row count is read. A design is scaled by a number or a column of the same design, never by an array, which has no row order to match. See <a href="operations.html#r-and-python">R and Python</a>.</p><p>SQL computes factors, character and logical columns, numeric columns, interactions, and <code>log()</code>, <code>exp()</code>, <code>sqrt()</code> and <code>abs()</code>. In R, any other term, such as <code>poly()</code> or <code>splines::ns()</code>, is evaluated in R once, batch by batch, into a temporary table, which the design then reads like the others, and <code>summary()</code> shows which terms SQL computes. Python raises an error on such a term.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-7" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-7" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">summary</span>(<span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> splines::<span class="calepin-syntax-scope-22">ns</span>(x<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span>) <span class="calepin-syntax-scope-24">+</span> g<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>))</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>engine: sql, on columns computed in R (term `splines::ns(x, 3)` is evaluated in R)
               term   sql                               reason
        (Intercept)  TRUE                                     
  splines::ns(x, 3) FALSE splines::ns() has no SQL translation
@@ -3463,6 +3471,20 @@ XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-synt
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             

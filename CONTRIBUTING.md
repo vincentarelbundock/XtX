@@ -44,6 +44,8 @@ Remote designs have their own golden corpus, `r/inst/remote-golden`: the exact S
 
 Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). The `databases` job of `python.yml` runs PostgreSQL, MySQL and MariaDB. No SQL Server or BigQuery is tested.
 
+`design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms: `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Write a new query of sums in one of them, name each column, and send it with `xtx_query()` (`_query()` in Python).
+
 ### Checking R interrupts manually
 
 Run the following against an installed package on an otherwise idle machine with several GB of free memory. The largest dense result takes about 2.6 GB. Repeat the one-thread check with an `XTX_OPENMP=no` build.

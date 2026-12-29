@@ -34,9 +34,8 @@ static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mys
 #define NO_SETS (BIT(SQLITE) | MYSQLS)			/* no GROUPING SETS */
 #define ONE_GROUPING (BIT(SPARK) | BIT(BIGQUERY) | BIT(SQLSERVER))	/* GROUPING() of one column */
 
-/* kind (i name, q "name", s string, n number), start, end, matching bracket */
-typedef struct { char k; int s, e, m; } token;
 typedef struct { char *p; size_t n, cap; int bad; } sbuf;
+typedef xtx_sql_token token;
 typedef struct { const char *sql, *kinds; token *t; int n, d, ncol, raw; const char *const *cols; sbuf b; } trans;
 
 static void add(trans *x, const char *s, size_t len)
@@ -66,15 +65,17 @@ static int in(const trans *x, unsigned set) { return (BIT(x->d) & set) != 0; }
 static int name_start(int c) { return isalpha(c) || c == '_' || c >= 128; }
 static int name_char(int c) { return name_start(c) || isdigit(c) || c == '$'; }
 
-static int tokenize(trans *x)
+/* The tokens of a statement (malloc'ed): 1, 0 when memory runs out, -1 when its brackets or quotes do not match. */
+int xtx_sql_tokenize(const char *z, xtx_sql_token **out, int *count)
 {
-    const char *z = x->sql;
     int i = 0, n = 0, len = (int) strlen(z), top = -1;
-    x->t = (token *) malloc(((size_t) len + 1) * sizeof(token));
-    if (!x->t) return 0;
+    token *tok = (token *) malloc(((size_t) len + 1) * sizeof(token));
+    *out = tok;
+    *count = 0;
+    if (!tok) return 0;
     while (i < len) {
 	unsigned char c = (unsigned char) z[i];
-	token *t = &x->t[n];
+	token *t = &tok[n];
 	int s = i;
 	if (isspace(c)) { i++; continue; }
 	t->m = -1;
@@ -103,9 +104,9 @@ static int tokenize(trans *x)
 	    if (c == '(' || c == '[') { t->m = top; top = n; }	/* (the stack of open brackets, in `m`) */
 	    if (c == ')' || c == ']') {
 		int open = top;
-		if (open < 0 || x->t[open].k != (c == ')' ? '(' : '[')) return -1;
-		top = x->t[open].m;
-		x->t[open].m = n;
+		if (open < 0 || tok[open].k != (c == ')' ? '(' : '[')) return -1;
+		top = tok[open].m;
+		tok[open].m = n;
 		t->m = open;
 	    }
 	}
@@ -113,7 +114,7 @@ static int tokenize(trans *x)
 	t->e = i;
 	n++;
     }
-    x->n = n;
+    *count = n;
     return top < 0 ? 1 : -1;
 }
 
@@ -691,7 +692,7 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
     x.kinds = kinds;
     if (dialect == DUCKDB) add(&x, sql, strlen(sql));
     else {
-	ok = tokenize(&x);
+	ok = xtx_sql_tokenize(sql, &x.t, &x.n);
 	if (ok > 0) emit(&x, 0, x.n);
 	else if (ok < 0) add(&x, sql, strlen(sql));	/* (the database reports the syntax error) */
 	else x.b.bad = 1;

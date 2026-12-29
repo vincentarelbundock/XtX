@@ -145,6 +145,7 @@ design_products(D, y = y, w = w, outputs = c("xtwx", "xtwy", "ytwy"))
 design_products(D, b, V = V, outputs = c("xb", "diag_xvxt"))
 design_products(D, V = V, outputs = "diag_xvxt")   # diag(X V X'), e.g. leverages
 design_products(D1 - D0, V = V, outputs = "diag_xvxt")  # variances of differences
+design_fuse(a = crossprod(D), b = sum(y^2))        # any operations, in fewer queries
 design_products(D, w = w, outputs = "diag_xtwx")   # colSums(w * X^2), without X'WX
 design_finite(D)                                   # are all entries finite?
 ```
@@ -161,6 +162,7 @@ XtX.design_products(D, y=y, w=w, outputs=["xtwx", "xtwy", "ytwy"])
 XtX.design_products(D, b, V=V, outputs=["xb", "diag_xvxt"])
 XtX.design_products(D, V=V, outputs="diag_xvxt")   # diag(X V X'), e.g. leverages
 XtX.design_products(D1 - D0, V=V, outputs="diag_xvxt")  # variances of differences
+XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: (y * y).sum())  # any operations, in fewer queries
 XtX.design_products(D, w=w, outputs="diag_xtwx")   # (w[:, None] * X**2).sum(0), without X'WX
 XtX.design_finite(D)                               # are all entries finite?
 ```

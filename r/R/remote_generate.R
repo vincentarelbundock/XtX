@@ -175,8 +175,9 @@ xtx_sql_scan <- function(D, base, levels, by = character(), limit = NULL) {
         run = function() {
             p <- plan()
             out <<- vector("list", length(e))
+            results <- xtx_queries(D, p$sql)
             for (k in seq_along(p$sql)) {
-                res <- xtx_sql_decode(D, xtx_query(D, p$sql[k]))
+                res <- xtx_sql_decode(D, results[[k]])
                 ## the rows of each set
                 masks <- p$masks[[k]]
                 parts <- if (!length(masks)) {
@@ -327,8 +328,9 @@ xtx_sql_item_of <- function(p, role, a = 0L) which(p$roles[, 1L] == xtx_sql_role
 ## the sets of a statement are told apart by __xtx_gs, as there.
 xtx_sql_run <- function(D, p) {
     out <- vector("list", nrow(p$items))
+    results <- xtx_queries(D, p$sql)
     for (k in seq_along(p$sql)) {
-        res <- xtx_sql_decode(D, xtx_query(D, p$sql[k]))
+        res <- xtx_sql_decode(D, results[[k]])
         masks <- p$masks[[k]]
         parts <- if (!length(masks)) {
             list(res)

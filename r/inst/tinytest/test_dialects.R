@@ -88,6 +88,27 @@ for (db in names(cons)) {
     a <- design_statistic(R, "sum", by = design_groups(R, "g"))
     b <- rowsum(as.matrix(D), k$g)
     expect_equal(unname(as.matrix(a)[order(rownames(a)), ]), unname(b), info = db)
+    ## several operations as one statement
+    y <- design_column(R, "y")
+    w <- design_column(R, "w")
+    gr <- design_groups(R, "g")
+    ops <- expression(
+        xtx = crossprod(R),
+        xty = crossprod(R, y),
+        xtwx = crossprod(R, w * R),
+        ss = sum(y^2),
+        r = range(y),
+        cs = colSums(R),
+        g1 = design_statistic(R, "sum", by = gr),
+        g2 = design_statistic(R, "mean", by = gr, weights = w),
+        g3 = design_statistic(cbind(y, w), "sum", by = gr)
+    )
+    log <- new.env()
+    op <- options(xtx.sql_log = log)
+    fused <- do.call(design_fuse, as.list(ops))
+    options(op)
+    expect_equal(fused, lapply(ops, function(e) eval(e)), info = paste(db, "fused"))
+    expect_true(length(log$sql) <= 4L, info = paste(db, "fused"))
     ## the within transformation, by hand
     within <- function(D, col, g) {
         Z <- cbind(D[, "x"], y = col("y"))

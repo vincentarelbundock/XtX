@@ -59,6 +59,75 @@ SEXP xtx_c_sql_translate(SEXP dialect, SEXP sql, SEXP cols, SEXP kinds)
     return Rf_ScalarString(Rf_mkCharCE(s, CE_UTF8));
 }
 
+/* Can the statement be put with others (fuse.c)? */
+SEXP xtx_c_sql_fusible(SEXP sql)
+{
+    int ok = xtx_sql_fusible(cstr(sql, 0));
+    if (ok < 0) Rf_error("out of memory");
+    return ScalarLogical(ok);
+}
+
+static void fusion_finalize(SEXP p)
+{
+    xtx_sql_fusion_free((xtx_sql_fusion *) R_ExternalPtrAddr(p));
+    R_ClearExternalPtr(p);
+}
+
+/* The plan of several statements (levels: a list of the numbers of levels of the variables of the design of each):
+   the statements to run (NA: not used), and for each of the statements NULL (it is run alone), or the number of the
+   one that has its result, whether its rows are summed, and the names, columns, kinds and NULL columns of its own,
+   then the values of GROUPING() of its grouping sets, and which columns each has. */
+SEXP xtx_c_sql_fuse(SEXP sql, SEXP levels)
+{
+    int n = LENGTH(sql), i, j, k;
+    const char **q = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
+    const int **lev = (const int **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(int *));
+    int *nlev = (int *) R_alloc((size_t) (n > 0 ? n : 1), sizeof(int));
+    xtx_sql_fusion *f;
+    SEXP p, out, s, r;
+    for (i = 0; i < n; i++) {
+	q[i] = cstr(sql, i);
+	nlev[i] = LENGTH(VECTOR_ELT(levels, i));
+	lev[i] = INTEGER(VECTOR_ELT(levels, i));
+    }
+    f = xtx_sql_fuse(n, q, nlev, lev);
+    if (!f) Rf_error("out of memory");
+    p = PROTECT(R_MakeExternalPtr(f, R_NilValue, R_NilValue));
+    R_RegisterCFinalizerEx(p, fusion_finalize, TRUE);
+    out = PROTECT(allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(out, 0, s = allocVector(STRSXP, xtx_sql_fusion_statements(f)));
+    for (k = 0; k < LENGTH(s); k++) {
+	const char *z = xtx_sql_fusion_sql(f, k);
+	SET_STRING_ELT(s, k, z ? Rf_mkCharCE(z, CE_UTF8) : NA_STRING);
+    }
+    SET_VECTOR_ELT(out, 1, r = allocVector(VECSXP, n));
+    for (i = 0; i < n; i++) {
+	int m = xtx_sql_fusion_columns(f, i), col, kind, null;
+	SEXP e, names, v, mask, in;
+	if (xtx_sql_fusion_statement(f, i) < 0) continue;
+	SET_VECTOR_ELT(r, i, e = allocVector(VECSXP, 6));
+	SET_VECTOR_ELT(e, 0, ScalarInteger(xtx_sql_fusion_statement(f, i) + 1));
+	SET_VECTOR_ELT(e, 1, ScalarLogical(xtx_sql_fusion_folds(f, i)));
+	SET_VECTOR_ELT(e, 2, names = allocVector(STRSXP, m));
+	SET_VECTOR_ELT(e, 3, v = allocMatrix(INTSXP, m, 3));
+	SET_VECTOR_ELT(e, 4, mask = allocVector(INTSXP, xtx_sql_fusion_sets(f, i)));
+	SET_VECTOR_ELT(e, 5, in = allocMatrix(LGLSXP, m, LENGTH(mask)));
+	for (k = 0; k < LENGTH(mask); k++) {
+	    INTEGER(mask)[k] = xtx_sql_fusion_mask(f, i, k);
+	    for (j = 0; j < m; j++) LOGICAL(in)[j + k * m] = xtx_sql_fusion_in_set(f, i, k, j);
+	}
+	for (j = 0; j < m; j++) {
+	    SET_STRING_ELT(names, j, Rf_mkCharCE(xtx_sql_fusion_column(f, i, j, &col, &kind, &null), CE_UTF8));
+	    INTEGER(v)[j] = col + 1;
+	    INTEGER(v)[j + m] = kind;
+	    INTEGER(v)[j + 2 * m] = null + 1;
+	}
+    }
+    fusion_finalize(p);
+    UNPROTECT(2);
+    return out;
+}
+
 SEXP xtx_c_sql_quote(SEXP kwp, SEXP x)
 {
     const xtx_sql_kw *kw = get_kw(kwp);

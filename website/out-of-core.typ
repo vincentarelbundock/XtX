@@ -199,7 +199,7 @@ D.filter(D.column("x") > 0)             # a remote design of the selected rows
   ]
 ]
 
-`design_products()` computes direct products in SQL. For a row loss, use `design_reduce()` to process the response and design together in batches. See #link("fused-operations.html")[Fused operations].
+`design_products()` computes direct products in SQL. For a row loss, use `design_reduce()` to process the response and design together in batches. To compute any operations with fewer scans, name them in one call of `design_fuse()`. See #link("fused-operations.html")[Fused operations].
 
 In Python, rows are selected by a comparison of columns of the design (`D.filter()`): the filtered design keeps the columns, levels and contrasts of `D`, and only its row count is read. A design is scaled by a number or a column of the same design, never by an array, which has no row order to match. See #link("operations.html#r-and-python")[R and Python].
 

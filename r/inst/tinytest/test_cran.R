@@ -61,6 +61,7 @@ expect_equal(as.numeric(m$yty), sum(d$y^2))
 
 ## the diagonals of X'WX and X V X'
 expect_equal(design_products(D, w = w, outputs = "diag_xtwx"), list(diag_xtwx = diag(crossprod(X, w * X))))
+expect_equal(design_fuse(a = crossprod(D), b = sum(d$y)), list(a = crossprod(D), b = sum(d$y)))
 expect_equal(gram_operator(D, w)$mult(b), drop(crossprod(X, w * drop(X %*% b))))
 batches <- design_matrix(~ x, function(i) d, n_chunks = 1L, prototype = d)
 expect_equal(design_reduce(batches, nrow), nrow(d))

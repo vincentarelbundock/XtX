@@ -1,0 +1,243 @@
+"""Several operations with fewer scans of the database (R: r/R/fuse.R; the plan is that of c/src/fuse.c)."""
+
+from __future__ import annotations
+
+import contextlib
+import threading
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from . import _core
+from ._optional import pd
+from ._remote_dialects import DialectConnection
+
+if TYPE_CHECKING:
+    from ._remote import RemoteDesign
+
+_DEPTH = 50  # the most functions evaluated inside of each other
+
+
+class _Cell:
+    """A function to evaluate, or a query to send: with its value or its error when it is done."""
+
+    def __init__(self, run: Callable[[], Any] | None = None, design: Any = None, sql: str = ""):
+        self.run, self.design, self.sql = run, design, sql
+        self.done, self.value, self.error = False, None, None
+
+    def evaluate(self) -> None:
+        assert self.run is not None
+        try:
+            self.value = self.run()
+        except Exception as e:
+            self.error = e
+        self.done = True
+
+
+class _State(threading.local):
+    todo: list[_Cell] | None = None  # functions not started; None: nothing is being fused
+    pending: list[_Cell] = []
+
+
+_state = _State()
+
+
+def design_fuse(**expressions: Callable[[], Any]) -> dict[str, Any]:
+    """Compute several operations with fewer scans.
+
+    Give any operations of the package as functions without arguments, by keyword. On a remote design, those that sum
+    over the same rows are computed by one query, in which each sum appears once. The results are those of the
+    operations called one by one.
+
+    Parameters
+    ----------
+    **expressions
+        Functions without arguments, such as ``xtx=lambda: D.crossprod()``. They are independent: one cannot use the
+        result of another. They may use several designs, columns and groupings of the same data.
+
+    Returns
+    -------
+    dict
+        The value of each function, in order. If some fail, the error of the first is raised.
+
+    Notes
+    -----
+    Each function runs until it first needs a sum from the database. When all of them have, the sums are computed
+    together:
+
+    - operations on the same rows (the same table and the same filter, which leaves out the rows with missing values
+      of a design) share a scan;
+    - a sum that several operations need, such as the number of rows or an entry of X'X, is computed once;
+    - sums by the factors of the designs share a query if there are at most 10,000 combinations of their levels;
+    - sums by a grouping (``by``) share a query with other sums by the same grouping and the same factors. The others
+      are separate queries.
+
+    An operation that needs a second query, after the result of its first, runs it alone. So do operations that write
+    a temporary table. With data in memory, the operations are computed one after the other.
+
+    See Also
+    --------
+    design_products : products and losses of one design.
+
+    Examples
+    --------
+    >>> import duckdb, XtX
+    >>> from formulaic import model_matrix
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1, 2), (2, 3), (3, 7)) t(x, y)")
+    >>> D = model_matrix("~ x", con.table("d"), materializer=XtX.FormulaicMaterializer)
+    >>> y = D.column("y")
+    >>> z = XtX.design_fuse(xtx=lambda: D.crossprod(), xty=lambda: D.T @ y, yty=lambda: (y * y).sum())
+    >>> z["xtx"]
+    array([[ 3.,  6.],
+           [ 6., 14.]])
+    >>> z["xty"], float(z["yty"])
+    (array([12., 29.]), 62.0)
+    """
+    for name, f in expressions.items():
+        if not callable(f):
+            raise TypeError(f"`{name}` must be a function without arguments, such as `{name}=lambda: D.crossprod()`.")
+    return dict(zip(expressions, fuse(list(expressions.values()))))
+
+
+def fuse(functions: list[Callable[[], Any]]) -> list[Any]:
+    """The values of functions, their queries fused. Within another fuse(), they join its functions.
+
+    RemoteDesign._query() is the one place where a sum is asked of the database. While functions are being fused, a
+    query that can share a statement is not sent: it is `pending`, and the next function is evaluated there, inside
+    of the call, until none is left. The innermost call then sends all that is pending as few statements, and the
+    functions go on, the last first."""
+    outer = _state.todo is None
+    if outer and len(functions) < 2:
+        return [f() for f in functions]
+    cells = [_Cell(f) for f in functions]
+    if outer:
+        _state.todo, _state.pending = [], []
+    assert _state.todo is not None
+    _state.todo[:0] = cells
+    try:
+        while not all(c.done for c in cells):
+            _state.todo.pop(0).evaluate()
+    finally:
+        if outer:
+            _state.todo, _state.pending = None, []
+    return _values(cells)
+
+
+def _values(cells: list[_Cell]) -> list[Any]:
+    for c in cells:
+        if c.error is not None:
+            raise c.error
+    return [c.value for c in cells]
+
+
+def queries(D: RemoteDesign, sql: list[str]) -> list[pd.DataFrame]:
+    """The results of statements that do not depend on each other."""
+    if _state.todo is None:
+        return [D._query_now(q) for q in sql]
+    cells = [_Cell(design=D, sql=q) for q in sql]
+    share = [_core.sql_fusible(q) for q in sql]
+    _state.pending += [c for c, s in zip(cells, share) if s]
+    for c, s in zip(cells, share):
+        if not s:
+            c.value, c.done = D._query_now(c.sql), True
+    with _set_aside(D):
+        while not all(c.done for c in cells):
+            if _state.todo and len(_state.pending) < _DEPTH:
+                _state.todo.pop(0).evaluate()
+            else:
+                _flush()
+    return _values(cells)
+
+
+@contextlib.contextmanager
+def _set_aside(D: RemoteDesign) -> Iterator[None]:
+    """What a design keeps during an operation, away while others run on it."""
+    kept = D._extra, getattr(D, "_gconv", None)
+    D._extra, D._gconv = (), None
+    try:
+        yield
+    finally:
+        D._extra, D._gconv = kept
+
+
+def _flush() -> None:
+    """Send the pending queries, by connection."""
+    cells, _state.pending = _state.pending, []
+    groups: dict[Any, list[_Cell]] = {}
+    for c in cells:
+        con = c.design._con
+        groups.setdefault(con.same() if isinstance(con, DialectConnection) else id(con), []).append(c)
+    for group in groups.values():
+        _send(group)
+
+
+def _send(cells: list[_Cell]) -> None:
+    if len(cells) > 1:
+        sql, parts = _core.sql_fuse([c.sql for c in cells], [[len(v.levels) for v in c.design._vars] for c in cells])
+        for k, statement in enumerate(sql):
+            if statement is None:
+                continue
+            own = [(c, p) for c, p in zip(cells, parts) if p is not None and p[0] == k]
+            try:
+                res = own[0][0].design._query_now(statement)
+            except Exception:  # (each runs alone and reports its own error)
+                continue
+            for c, p in own:
+                c.value, c.done = _part(res, *p[1:]), True
+    for c in cells:
+        if not c.done:
+            try:
+                c.value = c.design._query_now(c.sql)
+            except Exception as e:
+                c.error = e
+            c.done = True
+
+
+def _part(res: pd.DataFrame, folds: bool, columns: list[tuple[str, int, int, int]],
+          sets: list[tuple[int, list[bool]]]) -> pd.DataFrame:
+    """The rows and columns of one query from those of the shared statement: `columns` are (name, column, kind, the
+    column that is 1 where a sum is NULL or -1), kind 0 a key, 1 a sum, 2 a sum that is 0 without rows, and 4 the
+    number of the grouping set; `sets` are these numbers and the keys of each set."""
+    if not folds:
+        out = res.iloc[:, [c for _, c, _, _ in columns]].copy()
+    elif not sets:
+        out = _fold(res, columns, [kind == 0 for _, _, kind, _ in columns])
+    else:
+        out = pd.concat([_fold(res, columns, by, mask) for mask, by in sets], ignore_index=True)
+    out.columns = [name for name, *_ in columns]
+    return out
+
+
+def _fold(res: pd.DataFrame, columns: list[tuple[str, int, int, int]], by: list[bool], mask: int = 0) -> pd.DataFrame:
+    """The sums of the rows of `res` with the same values of the columns `by`."""
+    code, m = np.zeros(len(res), dtype=np.int64), 1
+    for (_, c, _, _), key in zip(columns, by):
+        if key:
+            k, u = pd.factorize(res.iloc[:, c], use_na_sentinel=False)
+            code, u = pd.factorize(code * max(len(u), 1) + k)
+            m = len(u)
+    first = np.zeros(m, dtype=np.int64)
+    first[code[::-1]] = np.arange(len(res))[::-1]
+    data: list[Any] = []
+    for (_, c, kind, null), key in zip(columns, by):
+        if kind == 4:
+            data.append(pd.Series(np.full(m, mask)))
+        elif kind == 0:
+            data.append(res.iloc[first, c].reset_index(drop=True) if key else pd.Series([None] * m, dtype=object))
+        else:
+            v = pd.to_numeric(res.iloc[:, c]).to_numpy(dtype=np.float64, na_value=np.nan)
+            some = res.iloc[:, null].to_numpy() != 1 if kind != 2 else np.ones(len(v), dtype=bool)
+            if kind > 4:  # the smallest, the largest (NaN is the largest)
+                s = np.full(m, np.nan if kind == 5 else -np.inf)
+                with np.errstate(invalid="ignore"):
+                    (np.fmin if kind == 5 else np.maximum).at(s, code[some], v[some])
+                s[np.bincount(code[some], minlength=m) == 0] = np.nan
+                data.append(pd.Series(s))
+                continue
+            s = np.bincount(code[some], weights=v[some], minlength=m).astype(np.float64)  # (integers without rows)
+            if kind == 1:
+                s[np.bincount(code[some], minlength=m) == 0] = np.nan
+            data.append(pd.Series(s))
+    return pd.DataFrame(dict(enumerate(data)), index=range(m))

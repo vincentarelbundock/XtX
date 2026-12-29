@@ -1102,6 +1102,37 @@ int xtx_sql_dialect(const char *name);
    `kinds`: one character for each, 'b' or 't'.  NULL when memory runs out. */
 char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *const *cols, const char *kinds);
 
+/* A token of a statement: its kind k (i name, q "name", s string, n number, o operator of two characters, else the
+   character itself), its bytes s..e, and the matching bracket m. */
+typedef struct { char k; int s, e, m; } xtx_sql_token;
+int xtx_sql_tokenize(const char *sql, xtx_sql_token **tokens, int *n);
+
+/* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
+   others (-1 when memory runs out).  xtx_sql_fuse(): the plan of n of them for one connection; lev[i] has the numbers
+   of levels of the nlev[i] variables of the design of statement i (0: not a factor; the keys __xtx_c<j> are theirs).
+   NULL when memory runs out.  The plan has the statements to run (a NULL one is not used) and, for each of the n, the
+   number of the statement that has its result, or -1: it is run as it is.  Its column j is there the column *col
+   (0-based) of kind *kind; with xtx_sql_fusion_folds(), the rows with the same keys are put together: summed, or for
+   XTX_FUSE_MIN and XTX_FUSE_MAX the smallest or largest value, NaN being the largest (without the NULLs; NULL for no
+   value, but 0 for XTX_FUSE_SUM0), and there is one row when it has no key.  The
+   column *null is then 1 where the value is NULL (-1: it never is).  A request with grouping sets
+   (xtx_sql_fusion_sets() > 0) that folds is so for each of them, one below the other: the keys not in set s are NULL,
+   and its column XTX_FUSE_MASK (*col -1) is xtx_sql_fusion_mask(). */
+enum { XTX_FUSE_KEY, XTX_FUSE_SUM, XTX_FUSE_SUM0, XTX_FUSE_VALUE, XTX_FUSE_MASK, XTX_FUSE_MIN, XTX_FUSE_MAX };
+typedef struct xtx_sql_fusion xtx_sql_fusion;
+int xtx_sql_fusible(const char *sql);
+xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev);
+void xtx_sql_fusion_free(xtx_sql_fusion *f);
+int xtx_sql_fusion_statements(const xtx_sql_fusion *f);
+const char *xtx_sql_fusion_sql(const xtx_sql_fusion *f, int k);
+int xtx_sql_fusion_statement(const xtx_sql_fusion *f, int i);
+int xtx_sql_fusion_columns(const xtx_sql_fusion *f, int i);
+int xtx_sql_fusion_folds(const xtx_sql_fusion *f, int i);
+int xtx_sql_fusion_sets(const xtx_sql_fusion *f, int i);
+int xtx_sql_fusion_mask(const xtx_sql_fusion *f, int i, int s);
+int xtx_sql_fusion_in_set(const xtx_sql_fusion *f, int i, int s, int j);
+const char *xtx_sql_fusion_column(const xtx_sql_fusion *f, int i, int j, int *col, int *kind, int *null);
+
 /* The identifiers DuckDB's R driver quotes: a name that is not a plain word
    ([A-Za-z_][A-Za-z0-9_]*) or that is a keyword (case-insensitive).  A set
    of keywords from the host (duckdb_keywords()), or NULL for the list

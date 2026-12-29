@@ -1,0 +1,1202 @@
+/*
+ *  XtX core: several statements of remote designs as fewer, without repeated sums.
+ *
+ *  The statements of the package that sum over rows have two forms, written by sql.c and by the hosts:
+ *
+ *    WITH b AS (SELECT <expr> AS <name>, ... FROM (<source>) AS s WHERE <filter>) SELECT <keys>, <sums> FROM b
+ *    SELECT <keys>, <sums> FROM (<source>) AS s WHERE <filter>
+ *
+ *  each with a GROUP BY when it has keys, or GROUPING SETS of them.  xtx_sql_fuse() reads them back, puts those with
+ *  the same rows together, and writes one statement for each set of keys (or for several, when their cells are few: the host sums the cells of a
+ *  statement again to those of each request).  A sum that several statements have is computed once.  Two sources are
+ *  the same rows when one adds columns or lookup tables to the other: SELECT s.*, <columns> FROM (<source>) AS s
+ *  LEFT JOIN <lookup>, which has a row per row of its source.
+ *
+ *  Expressions are compared by the number of their text (intern()), with the names of the columns that a statement
+ *  or its source adds replaced by their expressions, and without redundant brackets and casts.  What does not have
+ *  one of the two forms is left alone: a statement is never changed on a guess.
+ */
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "xtx_core.h"
+
+#define CELLS_MAX 10000.0	/* the largest number of cells for which different keys share a statement */
+#define REF '\001'		/* in a normal form: REF id END, an expression (in brackets); ARG id END, the arguments of */
+#define ARG '\003'		/* a function */
+#define END '\002'
+
+typedef struct { char *p; size_t n, cap; } text;
+typedef struct { const char *sql; xtx_sql_token *t; int n; } source;	/* a statement and its tokens */
+typedef struct { int lo, as; int name; } item;				/* <lo..as> AS <name> (tokens; name -1: none) */
+typedef struct { char *name; int id, level; } binding;			/* a column, its expression, the level that adds it */
+
+typedef struct {
+    source q;
+    int ok, root_lo, root_hi, where_lo, where_hi, grouped;
+    int nbase, nitem, nstep;
+    item *base, *items;
+    int *steps;			/* the levels of the source, outermost first: the token of each SELECT */
+    int rows, group;		/* its rowset, its statement */
+    int *key;			/* of each item: 1 a key, 0 a sum */
+    int *id;			/* the expression of each item */
+    int *fn, *col, *null;	/* its function (XTX_FUSE_SUM, ...), its column and that of "is it NULL?", or -1 */
+    int nkey;
+    int nset, *set, *mask;	/* grouping sets: is item j in set s, set[s * nitem + j]; GROUPING() of each set */
+    double *cells;		/* of each item that is a key: its number of values, or -1 */
+} request;
+
+typedef struct {			/* requests on the same rows */
+    char *root, *where;
+    int nstep, ncol;
+    char **step;			/* " <columns> FROM (" ... ") AS s <join>" of each level, innermost first */
+    char **items, **join;
+    binding *col;
+} rowset;
+
+typedef struct {			/* a statement */
+    int rows, nkey, nagg, npool, members;
+    int fixed;				/* has values that cannot be summed again: no other keys */
+    int sets;				/* a request (from 1) whose grouping sets the statement has; 0: none */
+    int *key;
+    double *cell, cells;
+    int *aggid;
+    int *read;				/* of each level of the source: 1 if the statement needs it */
+    int *pool;				/* the expressions of the rows, and their SQL */
+    char **poolsql;
+    char *sql;
+} group;
+
+struct xtx_sql_fusion {
+    int n, nr, ng, nintern, bad;
+    request *r;
+    rowset *rs;
+    group *g;
+    char **intern;
+    int nhash, *hash, *chain;
+    char **names;			/* column names of the requests (accessor) */
+    int nnames;
+};
+typedef struct xtx_sql_fusion fusion;
+
+/* ------------------------------------------------------------------------
+   Memory and text
+   ------------------------------------------------------------------------ */
+static void *grow(fusion *f, void *p, int n, size_t size)	/* room for one more after n (powers of two) */
+{
+    void *q;
+    if (n > 0 && (n & (n - 1))) return p;
+    q = realloc(p, (size_t) (n > 0 ? 2 * n : 1) * size);
+    if (!q) f->bad = 1;
+    return q ? q : p;
+}
+
+#define PUSH(f, a, n, v) do { (a) = grow(f, a, n, sizeof *(a)); if (!(f)->bad) (a)[(n)++] = (v); } while (0)
+
+static void add(fusion *f, text *b, const char *s, size_t len)
+{
+    if (f->bad) return;
+    if (b->n + len + 1 > b->cap) {
+	size_t cap = b->cap ? b->cap : 256;
+	char *q;
+	while (cap < b->n + len + 1) cap *= 2;
+	q = (char *) realloc(b->p, cap);
+	if (!q) { f->bad = 1; return; }
+	b->p = q;
+	b->cap = cap;
+    }
+    memcpy(b->p + b->n, s, len);
+    b->n += len;
+    b->p[b->n] = '\0';
+}
+
+static void put(fusion *f, text *b, const char *s) { add(f, b, s, strlen(s)); }
+
+static void putnum(fusion *f, text *b, const char *before, int k, const char *after)
+{
+    char num[64];
+    snprintf(num, sizeof num, "%s%d%s", before, k, after);
+    put(f, b, num);
+}
+
+static void putref(fusion *f, text *b, char mark, int k)
+{
+    char m[2] = {0, 0}, e[2] = {END, 0};
+    m[0] = mark;
+    putnum(f, b, m, k, e);
+}
+
+static char *finish(fusion *f, text *b)		/* the text, never NULL unless memory ran out */
+{
+    add(f, b, "", 0);
+    if (f->bad) { free(b->p); b->p = NULL; }
+    return b->p;
+}
+
+/* The number of a text: the same for the same text. */
+static int intern(fusion *f, char *s)
+{
+    unsigned h = 5381;
+    const char *c;
+    int i;
+    if (!s) return 0;
+    for (c = s; *c; c++) h = h * 33u + (unsigned char) *c;
+    if (f->nhash) for (i = f->hash[h % (unsigned) f->nhash]; i >= 0; i = f->chain[i])
+	if (!strcmp(f->intern[i], s)) { free(s); return i; }
+    if (f->nintern >= f->nhash) {
+	int m = f->nhash ? 2 * f->nhash : 1024, *hh = (int *) malloc((size_t) m * sizeof(int));
+	int *cc = (int *) realloc(f->chain, (size_t) m * sizeof(int));
+	char **ss = (char **) realloc(f->intern, (size_t) m * sizeof(char *));
+	if (cc) f->chain = cc;
+	if (ss) f->intern = ss;
+	if (!hh || !cc || !ss) { free(hh); free(s); f->bad = 1; return 0; }
+	free(f->hash);
+	f->hash = hh;
+	f->nhash = m;
+	for (i = 0; i < m; i++) hh[i] = -1;
+	for (i = 0; i < f->nintern; i++) {
+	    unsigned g = 5381;
+	    for (c = f->intern[i]; *c; c++) g = g * 33u + (unsigned char) *c;
+	    g %= (unsigned) m;
+	    cc[i] = hh[g];
+	    hh[g] = i;
+	}
+    }
+    h %= (unsigned) f->nhash;
+    f->intern[f->nintern] = s;
+    f->chain[f->nintern] = f->hash[h];
+    f->hash[h] = f->nintern;
+    return f->nintern++;
+}
+
+/* ------------------------------------------------------------------------
+   Reading a statement
+   ------------------------------------------------------------------------ */
+static int is(const source *q, int i, const char *w)
+{
+    int k, len = (int) strlen(w);
+    if (i < 0 || i >= q->n || q->t[i].e - q->t[i].s != len) return 0;
+    for (k = 0; k < len; k++) if (tolower((unsigned char) q->sql[q->t[i].s + k]) != w[k]) return 0;
+    return 1;
+}
+
+static int is_name(const source *q, int i) { return i >= 0 && i < q->n && (q->t[i].k == 'i' || q->t[i].k == 'q'); }
+static int opens(const source *q, int i) { return i < q->n && (q->t[i].k == '(' || q->t[i].k == '['); }
+static int after(const source *q, int i) { return (opens(q, i) ? q->t[i].m : i) + 1; }
+
+/* The first token w of lo..hi outside of brackets and CASE; hi if there is none. */
+static int find(const source *q, int lo, int hi, const char *w)
+{
+    int i, depth = 0;
+    for (i = lo; i < hi; i = after(q, i)) {
+	if (!depth && is(q, i, w)) return i;
+	if (is(q, i, "case")) depth++;
+	else if (is(q, i, "end")) depth--;
+    }
+    return hi;
+}
+
+static int has(const source *q, int lo, int hi, const char *w) { return find(q, lo, hi, w) < hi; }
+
+static char *copy(fusion *f, const source *q, int lo, int hi)	/* the text of the tokens lo..hi */
+{
+    text b = {0};
+    if (hi > lo) add(f, &b, q->sql + q->t[lo].s, (size_t) (q->t[hi - 1].e - q->t[lo].s));
+    return finish(f, &b);
+}
+
+static char *name_of(fusion *f, const source *q, int i)	/* a name, without its quotes */
+{
+    text b = {0};
+    int k;
+    if (q->t[i].k == 'i') return copy(f, q, i, i + 1);
+    for (k = q->t[i].s + 1; k < q->t[i].e - 1; k++) {
+	add(f, &b, q->sql + k, 1);
+	if (q->sql[k] == '"') k++;
+    }
+    return finish(f, &b);
+}
+
+/* The items lo..hi of a SELECT; 0 if one has no name and is not a name itself. */
+static int read_items(fusion *f, const source *q, int lo, int hi, item **out, int *n)
+{
+    int a, b;
+    for (a = lo; a < hi; a = b + 1) {
+	item x;
+	b = find(q, a, hi, ",");
+	x.lo = a;
+	x.as = find(q, a, b, "as");
+	if (x.as == b) {			/* a column with its own name */
+	    if (b != a + 1 || !is_name(q, a)) return 0;
+	    x.name = a;
+	} else {
+	    if (x.as + 2 != b || !is_name(q, x.as + 1) || x.as == a) return 0;
+	    x.name = x.as + 1;
+	}
+	PUSH(f, *out, *n, x);
+	if (f->bad) return 0;
+    }
+    return *n > 0;
+}
+
+/* FROM (<source>) AS s WHERE <filter>, from the token `from` to hi. */
+static int read_from(fusion *f, request *r, int from, int hi)
+{
+    const source *q = &r->q;
+    int open = from + 1, close, lo;
+    if (!is(q, from, "from") || !opens(q, open)) return 0;
+    close = q->t[open].m;
+    if (!is(q, close + 1, "as") || !is(q, close + 2, "s") || !is(q, close + 3, "where")) return 0;
+    r->where_lo = close + 4;
+    r->where_hi = hi;
+    if (r->where_lo >= hi || has(q, r->where_lo, hi, "order") || has(q, r->where_lo, hi, "limit") ||
+	has(q, r->where_lo, hi, "union") || has(q, r->where_lo, hi, "having")) return 0;
+    for (lo = open + 1;;) {			/* the levels that add columns */
+	int items = lo + 5, fr, in, end;
+	r->root_lo = lo;
+	r->root_hi = close;
+	if (!(is(q, lo, "select") && is(q, lo + 1, "s") && is(q, lo + 2, ".") && is(q, lo + 3, "*") && is(q, lo + 4, ",")))
+	    break;
+	fr = find(q, items, close, "from");
+	in = fr + 1;
+	if (fr >= close || !opens(q, in)) break;
+	end = q->t[in].m;
+	if (!is(q, end + 1, "as") || !is(q, end + 2, "s")) break;
+	if (end + 3 < close) {			/* LEFT JOIN <name> AS l ON <condition> */
+	    int j = end + 3;
+	    if (!(is(q, j, "left") && is(q, j + 1, "join") && (is_name(q, j + 2) || opens(q, j + 2)) &&
+		  is(q, after(q, j + 2), "as") && is(q, after(q, j + 2) + 1, "l")) || has(q, j, close, "where") ||
+		has(q, j, close, "group") || has(q, j, close, "order") || has(q, j, close, "limit") ||
+		has(q, j, close, "union") || has(q, j + 2, close, "join")) break;
+	}
+	PUSH(f, r->steps, r->nstep, lo);
+	if (f->bad) return 0;
+	lo = in + 1;
+	close = end;
+    }
+    return 1;
+}
+
+static int aggregate_name(const source *q, int i)
+{
+    return is(q, i, "sum") || is(q, i, "count") || is(q, i, "min") || is(q, i, "max") || is(q, i, "avg") ||
+	is(q, i, "grouping") || is(q, i, "approx_count_distinct") || is(q, i, "any_value") || is(q, i, "first") ||
+	is(q, i, "last") || is(q, i, "median") || is(q, i, "string_agg") || is(q, i, "list") || is(q, i, "over");
+}
+
+/* Does lo..hi call an aggregate (or have a subquery)? */
+static int aggregates(const source *q, int lo, int hi)
+{
+    for (; lo < hi; lo++)
+	if (is(q, lo, "select") || (q->t[lo].k == 'i' && lo + 1 < hi && q->t[lo + 1].k == '(' && aggregate_name(q, lo)))
+	    return 1;
+    return 0;
+}
+
+/* The function of the aggregate lo..hi, SUM(x), COUNT(x), MIN(x), MAX(x) or COALESCE(SUM(x), 0): 0 for another. */
+static int aggregate(const source *q, int lo, int hi)
+{
+    int fn, c, a, b;
+    while (lo < hi && q->t[lo].k == '(' && q->t[lo].m == hi - 1) { lo++; hi--; }
+    c = find(q, lo, hi, "-");
+    if (c > lo && c < hi) {			/* COUNT(*) - COUNT(x) */
+	a = aggregate(q, lo, c);
+	b = aggregate(q, c + 1, hi);
+	return a == XTX_FUSE_SUM0 && b == a ? a : 0;
+    }
+    if (hi - lo < 4 || q->t[lo].k != 'i' || q->t[lo + 1].k != '(' || q->t[lo + 1].m != hi - 1) return 0;
+    if (is(q, lo, "coalesce")) {
+	c = find(q, lo + 2, hi - 1, ",");
+	return c + 2 == hi - 1 && is(q, c + 1, "0") && aggregate(q, lo + 2, c) == XTX_FUSE_SUM ? XTX_FUSE_SUM0 : 0;
+    }
+    fn = is(q, lo, "sum") ? XTX_FUSE_SUM : is(q, lo, "count") ? XTX_FUSE_SUM0 :
+	is(q, lo, "min") || is(q, lo, "max") ? XTX_FUSE_VALUE : 0;
+    if (!fn || is(q, lo + 2, "distinct") || is(q, lo + 2, "all") || aggregates(q, lo + 2, hi - 1) ||
+	has(q, lo + 2, hi - 1, "order") || has(q, lo + 2, hi - 1, ",")) return 0;
+    return fn;
+}
+
+/* Not: text that the normal form would change (comments, strings with a prefix), and functions with another value
+   each time. */
+static int plain(const source *q)
+{
+    int i;
+    for (i = 0; i + 1 < q->n; i++) {
+	const char *a = q->sql + q->t[i].s, *b = q->sql + q->t[i + 1].s;
+	int next = q->t[i].e == q->t[i + 1].s;
+	if (next && ((*a == '-' && *b == '-') || (*a == '/' && *b == '*'))) return 0;
+	if (next && q->t[i].k == 'i' && q->t[i + 1].k == 's') return 0;
+	if (*a == '$' || *a == '{') return 0;
+	if (is(q, i, "random") || is(q, i, "uuid") || is(q, i, "gen_random_uuid") || is(q, i, "nextval") ||
+	    is(q, i, "tablesample") || is(q, i, "rand")) return 0;
+    }
+    return !strchr(q->sql, REF) && !strchr(q->sql, ARG) && !strchr(q->sql, END);
+}
+
+/* The key of r that the name i is: its item, or -1. */
+static int key_named(fusion *f, const request *r, int i)
+{
+    char *a = is_name(&r->q, i) ? name_of(f, &r->q, i) : NULL;
+    int j, out = -1;
+    for (j = 0; a && j < r->nitem && out < 0; j++) if (r->key[j]) {
+	char *b = name_of(f, &r->q, r->items[j].name);
+	if (b && !strcmp(a, b)) out = j;
+	free(b);
+    }
+    free(a);
+    return out;
+}
+
+/* The grouping sets lo..hi, (a, b), (a), ..., and the value of GROUPING(...) in each. */
+static int read_sets(fusion *f, request *r, int lo, int hi)
+{
+    const source *q = &r->q;
+    int a, b, i, j, k, n = 0, m = 0;
+    for (a = lo; a < hi; a = after(q, a) + 1, n++) if (q->t[a].k != '(' || after(q, a) > hi) return 0;
+    r->set = (int *) calloc((size_t) (n * r->nitem + 1), sizeof(int));
+    r->mask = (int *) calloc((size_t) n + 1, sizeof(int));
+    if (!r->set || !r->mask) { f->bad = 1; return 0; }
+    r->nset = n;
+    for (a = lo, k = 0; a < hi; a = after(q, a) + 1, k++) for (b = a + 1; b < q->t[a].m; b += 2) {
+	j = key_named(f, r, b);
+	if (j < 0 || (b + 1 < q->t[a].m && !is(q, b + 1, ","))) return 0;
+	r->set[k * r->nitem + j] = 1;
+    }
+    for (i = 0; i < r->nitem; i++) if (r->fn[i] == XTX_FUSE_MASK) {
+	int open = r->items[i].lo + 3;
+	if (!opens(q, open) || !is(q, q->t[open].m + 1, "as")) return 0;
+	for (b = open + 1; b < q->t[open].m; b += 2, m++) {
+	    j = key_named(f, r, b);
+	    if (j < 0 || m >= 30) return 0;
+	    for (k = 0; k < n; k++) r->mask[k] = 2 * r->mask[k] + !r->set[k * r->nitem + j];
+	}
+    }
+    return n > 0;
+}
+
+static int read_request(fusion *f, request *r, const char *sql)
+{
+    const source *q = &r->q;
+    int lo = 0, end, group, from, i, masks = 0, sets = 0;
+    r->q.sql = sql;
+    i = xtx_sql_tokenize(sql, &r->q.t, &r->q.n);
+    if (i == 0) f->bad = 1;
+    if (i <= 0 || q->n < 8 || !plain(q)) return 0;
+    end = q->n;
+    if (is(q, 0, "with")) {
+	int open = is(q, 3, "materialized") ? 4 : 3;
+	if (!is(q, 1, "b") || !is(q, 2, "as") || !opens(q, open) || !is(q, open + 1, "select")) return 0;
+	from = find(q, open + 2, q->t[open].m, "from");
+	if (!read_items(f, q, open + 2, from, &r->base, &r->nbase) || !read_from(f, r, from, q->t[open].m) ||
+	    has(q, r->where_lo, r->where_hi, "group")) return 0;
+	for (i = 0; i < r->nbase; i++) if (aggregates(q, r->base[i].lo, r->base[i].as)) return 0;
+	lo = q->t[open].m + 1;
+    }
+    if (!is(q, lo, "select")) return 0;
+    from = find(q, lo, end, "from");
+    group = find(q, lo, end, "group");
+    if (!read_items(f, q, lo + 1, from, &r->items, &r->nitem)) return 0;
+    if (r->nbase) {
+	if (!is(q, from + 1, "b") || from + 2 != group) return 0;
+    } else if (!read_from(f, r, from, group)) return 0;
+    r->key = (int *) calloc((size_t) r->nitem, sizeof(int));
+    r->id = (int *) calloc((size_t) r->nitem, sizeof(int));
+    r->fn = (int *) calloc((size_t) r->nitem, sizeof(int));
+    r->col = (int *) calloc((size_t) r->nitem, sizeof(int));
+    r->null = (int *) malloc((size_t) r->nitem * sizeof(int));
+    r->cells = (double *) calloc((size_t) r->nitem, sizeof(double));
+    if (!r->key || !r->id || !r->fn || !r->col || !r->null || !r->cells) { f->bad = 1; return 0; }
+    for (i = 0; i < r->nitem; i++) {
+	r->null[i] = -1;
+	r->fn[i] = aggregate(q, r->items[i].lo, r->items[i].as);
+	r->key[i] = !r->fn[i];
+	if (is(q, r->items[i].lo, "cast") && is(q, r->items[i].lo + 2, "grouping")) {
+	    r->fn[i] = XTX_FUSE_MASK;
+	    r->key[i] = 0;
+	    masks++;
+	}
+	if (r->key[i]) {
+	    if (aggregates(q, r->items[i].lo, r->items[i].as)) return 0;
+	    r->nkey++;
+	}
+    }
+    if (r->nkey == r->nitem || (r->nkey > 0) != (group < end)) return 0;
+    if (group < end) {				/* GROUP BY ALL, or all of the keys by name or number */
+	int a, b, n = 0;
+	if (!is(q, group + 1, "by")) return 0;
+	if (is(q, group + 2, "grouping")) {
+	    if (!is(q, group + 3, "sets") || !opens(q, group + 4) || q->t[group + 4].m + 1 != end) return 0;
+	    if (masks != 1 || !read_sets(f, r, group + 5, end - 1)) return 0;
+	    sets = 1;
+	} else if (!(is(q, group + 2, "all") && group + 3 == end)) {
+	    for (a = group + 2; a < end; a = b + 1, n++) {
+		b = find(q, a, end, ",");
+		if (b != a + 1 || (q->t[a].k != 'n' && !is_name(q, a))) return 0;
+	    }
+	    if (n != r->nkey) return 0;
+	}
+    }
+    return !f->bad && masks == sets;
+}
+
+/* ------------------------------------------------------------------------
+   Expressions
+   ------------------------------------------------------------------------ */
+typedef struct { const source *q; const binding *base, *col; int nbase, ncol; } scope;
+
+static int bound(fusion *f, const source *q, int i, const binding *b, int n)
+{
+    char *s = name_of(f, q, i);
+    int k, id = -1;
+    for (k = n - 1; s && k >= 0 && id < 0; k--) if (!strcmp(b[k].name, s)) id = b[k].id;
+    free(s);
+    return id;
+}
+
+/* The id of the only reference of a normal form (REF id END), or -1. */
+static int only(const char *s, char mark)
+{
+    const char *e;
+    if (*s != mark) return -1;
+    e = strchr(s, END);
+    return e && !e[1] ? atoi(s + 1) : -1;
+}
+
+static int ends_with(const char *s, const char *w)
+{
+    size_t a = strlen(s), b = strlen(w), k;
+    if (a < b) return 0;
+    for (k = 0; k < b; k++) if (tolower((unsigned char) s[a - b + k]) != w[k]) return 0;
+    return 1;
+}
+
+static int normal(fusion *f, const scope *c, int lo, int hi);
+
+/* The number of the call of the function i, whose bracket is i + 1. */
+static int call(fusion *f, const scope *c, int i)
+{
+    const source *q = c->q;
+    text b = {0};
+    int k, args = normal(f, c, i + 2, q->t[i + 1].m), n = q->t[i].e - q->t[i].s;
+    if (f->bad) return 0;
+    if (is(q, i, "cast") && ends_with(f->intern[args], " as double")) {	/* a cast of a cast */
+	const char *s = f->intern[args], *e = strchr(s, END);
+	if (*s == REF && e && strlen(e + 1) == 10) {
+	    int in = atoi(s + 1);
+	    if (!strncmp(f->intern[in], "cast\003", 5) && ends_with(f->intern[atoi(f->intern[in] + 5)], " as double"))
+		return in;
+	}
+    }
+    for (k = 0; k < n; k++) {
+	char low = (char) tolower((unsigned char) q->sql[q->t[i].s + k]);
+	add(f, &b, &low, 1);
+    }
+    putref(f, &b, ARG, args);
+    return intern(f, finish(f, &b));
+}
+
+/* The number of the expression lo..hi. */
+static int normal(fusion *f, const scope *c, int lo, int hi)
+{
+    const source *q = c->q;
+    text b = {0};
+    int i = lo, id, next;
+    char *s;
+    for (; i < hi && !f->bad; i = next) {
+	if (i > lo && q->t[i].s > q->t[i - 1].e) put(f, &b, " ");
+	next = i + 1;
+	id = -1;
+	if (opens(q, i)) {
+	    next = q->t[i].m + 1;
+	    id = normal(f, c, i + 1, q->t[i].m);
+	    if (q->t[i].k == '[') { put(f, &b, "["); putref(f, &b, ARG, id); put(f, &b, "]"); continue; }
+	} else if (is(q, i, "s") && i + 2 < hi && q->t[i + 1].k == '.' && is_name(q, i + 2)) {
+	    next = i + 3;
+	    id = bound(f, q, i + 2, c->col, c->ncol);
+	    if (id < 0) id = intern(f, copy(f, q, i, i + 3));
+	} else if (q->t[i].k == 'i' && i + 1 < hi && q->t[i + 1].k == '(') {
+	    next = q->t[i + 1].m + 1;
+	    id = call(f, c, i);
+	} else if (is_name(q, i) && !(i > lo && q->t[i - 1].k == '.')) {
+	    id = bound(f, q, i, c->base, c->nbase);
+	}
+	if (id >= 0) putref(f, &b, REF, id);
+	else add(f, &b, q->sql + q->t[i].s, (size_t) (q->t[i].e - q->t[i].s));
+    }
+    s = finish(f, &b);
+    if (!s) return 0;
+    id = only(s, REF);
+    if (id >= 0) { free(s); return id; }
+    return intern(f, s);
+}
+
+/* Is the expression the constant 1? */
+static int one(const fusion *f, int id)
+{
+    const char *s = f->intern[id];
+    if (!strncmp(s, "cast\003", 5)) s = f->intern[atoi(s + 5)];
+    return !strcmp(s, "1") || !strcmp(s, "1 AS DOUBLE") || !strcmp(s, "'1' AS DOUBLE");
+}
+
+/* The expression `id`, with the factors of a product of two in the order of their numbers. */
+static int ordered(fusion *f, int id)
+{
+    const char *s = f->intern[id], *e = *s == REF ? strchr(s, END) : NULL;	/* REF x END " * " REF y END */
+    text b = {0};
+    int x, y;
+    if (!e || strncmp(e + 1, " * \001", 4) || only(e + 4, REF) < 0) return id;
+    x = atoi(s + 1);
+    y = atoi(e + 5);
+    if (x <= y) return id;
+    putref(f, &b, REF, y);
+    put(f, &b, " * ");
+    putref(f, &b, REF, x);
+    return intern(f, finish(f, &b));
+}
+
+/* The number of an aggregate: a count of rows is COUNT(*), and the factors of a product of two are in order. */
+static int normal_aggregate(fusion *f, const scope *c, int lo, int hi)
+{
+    int id = normal(f, c, lo, hi), in = id, args, x;
+    const char *s;
+    text b = {0};
+    if (f->bad) return 0;
+    if (!strncmp(f->intern[id], "coalesce\003", 9)) in = atoi(f->intern[atoi(f->intern[id] + 9)] + 1);
+    s = f->intern[in];
+    if (strncmp(s, "sum\003", 4)) return id;
+    args = atoi(s + 4);
+    if (one(f, args)) {
+	putref(f, &b, ARG, intern(f, strcpy((char *) calloc(2, 1), "*")));
+	s = finish(f, &b);
+	b.p = NULL;
+	b.n = b.cap = 0;
+	put(f, &b, "count");
+	if (s) put(f, &b, s);
+	free((void *) s);
+	return intern(f, finish(f, &b));
+    }
+    x = ordered(f, args);
+    if (x == args || f->bad) return id;
+    args = x;
+    put(f, &b, "sum");
+    putref(f, &b, ARG, args);
+    x = intern(f, finish(f, &b));
+    if (in == id || f->bad) return x;
+    memset(&b, 0, sizeof b);
+    putref(f, &b, REF, x);
+    put(f, &b, ", 0");
+    args = intern(f, finish(f, &b));
+    memset(&b, 0, sizeof b);
+    put(f, &b, "coalesce");
+    putref(f, &b, ARG, args);
+    return intern(f, finish(f, &b));
+}
+
+/* ------------------------------------------------------------------------
+   Rows
+   ------------------------------------------------------------------------ */
+/* The columns that level k (its SELECT at the token lo) of the source of r adds, and its join. */
+static void read_level(fusion *f, const request *r, int k, char **items, char **join)
+{
+    const source *q = &r->q;
+    int lo = r->steps[k], open = lo > 0 && opens(q, lo - 1) ? lo - 1 : 0, close = q->t[open].m;
+    int from = find(q, lo + 5, close, "from"), end = q->t[from + 1].m;
+    *items = copy(f, q, lo + 5, from);
+    *join = copy(f, q, end + 3, close);
+}
+
+/* Do the columns of the level k of r, which the rowset does not have, have names that it has? */
+static int bind_level(fusion *f, rowset *w, const request *r, int k, int dry)
+{
+    const source *q = &r->q;
+    int lo = r->steps[k], close = q->t[lo - 1].m, from = find(q, lo + 5, close, "from"), n = 0, i, j, clash = 0;
+    int joined = q->t[from + 1].m + 3 < close;
+    item *it = NULL;
+    if (!read_items(f, q, lo + 5, from, &it, &n)) { free(it); return 0; }
+    for (i = 0; i < n && !f->bad; i++) {
+	binding b;
+	scope c;
+	b.name = name_of(f, q, it[i].name);
+	b.level = w->nstep;
+	for (j = 0; j < w->ncol && b.name; j++) if (!strcmp(w->col[j].name, b.name)) clash = 1;
+	if (dry || clash || !b.name) { free(b.name); continue; }
+	memset(&c, 0, sizeof c);
+	c.q = q;
+	c.col = w->col;
+	c.ncol = w->ncol;
+	if (joined) {				/* a column of the lookup: itself */
+	    text t = {0};
+	    int raw = q->t[it[i].name].k == 'i';
+	    char *s = copy(f, q, it[i].name, it[i].name + 1);
+	    (void) raw;
+	    put(f, &t, "s.");
+	    if (s) put(f, &t, s);
+	    free(s);
+	    b.id = intern(f, finish(f, &t));
+	} else b.id = normal(f, &c, it[i].lo, it[i].as);
+	PUSH(f, w->col, w->ncol, b);
+    }
+    free(it);
+    return !clash;
+}
+
+/* The rowset of request r: one with the same root and filter to which its levels can be added, or a new one; -1 if
+   its source is not of the form after all. */
+static int rowset_of(fusion *f, const request *r)
+{
+    char *root = copy(f, &r->q, r->root_lo, r->root_hi), *where = copy(f, &r->q, r->where_lo, r->where_hi);
+    int i, k, j;
+    for (i = 0; i <= f->nr && !f->bad; i++) {
+	rowset *w;
+	int ok = 1;
+	if (i == f->nr) {
+	    rowset z;
+	    memset(&z, 0, sizeof z);
+	    PUSH(f, f->rs, f->nr, z);
+	    if (f->bad) break;
+	    w = &f->rs[i];
+	    w->root = root;
+	    w->where = where;
+	    root = where = NULL;
+	} else {
+	    w = &f->rs[i];
+	    ok = !strcmp(w->root, root) && !strcmp(w->where, where);
+	}
+	for (int dry = 1; dry >= 0 && ok; dry--)
+	    for (k = r->nstep - 1; k >= 0 && ok && !f->bad; k--) {
+		char *items, *join;
+		int have = 0;
+		read_level(f, r, k, &items, &join);
+		for (j = 0; j < w->nstep && !have && items && join; j++)
+		    have = !strcmp(w->items[j], items) && !strcmp(w->join[j], join);
+		if (!have) {
+		    ok = bind_level(f, w, r, k, dry);
+		    if (ok && !dry && items && join) {
+			int m = w->nstep;
+			PUSH(f, w->items, w->nstep, items);
+			w->join = grow(f, w->join, m, sizeof *w->join);
+			if (!f->bad) { w->join[m] = join; items = join = NULL; }
+			else if (w->nstep > m) { w->nstep = m; }
+		    }
+		}
+		free(items);
+		free(join);
+	    }
+	if (ok) break;
+	if (!root) { i = -1; break; }		/* (its own levels have a name twice) */
+    }
+    free(root);
+    free(where);
+    return i;
+}
+
+/* ------------------------------------------------------------------------
+   Writing a statement
+   ------------------------------------------------------------------------ */
+/* The column of the rows that the expression `id` is (0-based), added with the SQL `sql` (taken) if it is new. */
+static int pooled(fusion *f, group *g, int id, char *sql)
+{
+    int k, n = g->npool;
+    for (k = 0; k < n; k++) if (g->pool[k] == id) { free(sql); return k; }
+    PUSH(f, g->pool, g->npool, id);
+    g->poolsql = grow(f, g->poolsql, n, sizeof *g->poolsql);
+    if (f->bad) { g->npool = n; free(sql); return 0; }
+    g->poolsql[n] = sql;
+    return n;
+}
+
+static int find_pool(const group *g, int id)
+{
+    int k;
+    for (k = 0; k < g->npool; k++) if (g->pool[k] == id) return k;
+    return -1;
+}
+
+static void render(fusion *f, group *g, text *b, int id);
+
+/* The expression `id`, as an operand: a column of the rows, or its SQL in brackets. */
+static void operand(fusion *f, group *g, text *b, int id)
+{
+    const rowset *w = &f->rs[g->rows];
+    int k = find_pool(g, id), j;
+    const char *s = f->intern[id];
+    if (k < 0) for (j = 0; j < w->ncol && k < 0; j++) if (w->col[j].id == id) {	/* a column of the source */
+	text t = {0};
+	put(f, &t, "s.\"");
+	put(f, &t, w->col[j].name);
+	put(f, &t, "\"");
+	k = pooled(f, g, id, finish(f, &t));
+    }
+    if (k < 0 && !strncmp(s, "s.", 2)) {
+	text t = {0};
+	put(f, &t, s);
+	k = pooled(f, g, id, finish(f, &t));
+    }
+    if (k >= 0) { putnum(f, b, "__xtx_r", k + 1, ""); return; }
+    if (strchr(s, ARG) && isalpha((unsigned char) *s) && strchr(s, END) && !strchr(s, END)[1] && !strchr(s, ' ')) {
+	render(f, g, b, id);			/* a call */
+	return;
+    }
+    put(f, b, "(");
+    render(f, g, b, id);
+    put(f, b, ")");
+}
+
+static void render(fusion *f, group *g, text *b, int id)
+{
+    const char *s;
+    size_t i, start = 0;
+    char *own;
+    text c = {0};
+    put(f, &c, f->intern[id]);			/* (intern() may move the strings, not their text; a copy is simpler) */
+    own = finish(f, &c);
+    if (!own) return;
+    s = own;
+    for (i = 0; s[i] && !f->bad; i++) {
+	if (s[i] == REF || s[i] == ARG) {
+	    int k = atoi(s + i + 1), arg = s[i] == ARG, bracket = arg && i > 0 && s[i - 1] != '[';
+	    add(f, b, s + start, i - start);
+	    if (bracket) put(f, b, "(");
+	    if (!arg) operand(f, g, b, k);
+	    else if (find_pool(g, k) >= 0 || !strncmp(f->intern[k], "s.", 2)) operand(f, g, b, k);
+	    else {
+		const rowset *w = &f->rs[g->rows];
+		int j, column = 0;
+		for (j = 0; j < w->ncol; j++) column |= w->col[j].id == k;
+		if (column) operand(f, g, b, k); else render(f, g, b, k);
+	    }
+	    if (bracket) put(f, b, ")");
+	    while (s[i] != END) i++;
+	    start = i + 1;
+	}
+    }
+    add(f, b, s + start, i - start);
+    free(own);
+}
+
+/* Does the text have the name of a column that level k of the source adds? */
+static int reads(const rowset *w, int k, const char *s)
+{
+    int j;
+    for (j = 0; j < w->ncol; j++) if (w->col[j].level == k && strstr(s, w->col[j].name)) return 1;
+    return 0;
+}
+
+/* The levels of the source that the statement needs: those whose columns its rows, its filter or an outer one name. */
+static void find_levels(fusion *f, group *g)
+{
+    const rowset *w = &f->rs[g->rows];
+    int k, i;
+    g->read = (int *) calloc((size_t) w->nstep + 1, sizeof(int));
+    if (!g->read) { f->bad = 1; return; }
+    for (k = w->nstep - 1; k >= 0; k--) {
+	int yes = reads(w, k, w->where);
+	for (i = 0; i < g->npool && !yes; i++) yes = reads(w, k, g->poolsql[i]);
+	for (i = k + 1; i < w->nstep && !yes; i++)
+	    yes = g->read[i] && (reads(w, k, w->items[i]) || reads(w, k, w->join[i]));
+	g->read[k] = yes;
+    }
+}
+
+static void write_group(fusion *f, group *g)
+{
+    const rowset *w = &f->rs[g->rows];
+    text keys = {0}, sums = {0}, out = {0};
+    char *a, *b;
+    int k, i;
+    for (k = 0; k < g->nkey; k++) {		/* (the keys are in the pool: see xtx_sql_fuse()) */
+	int p = find_pool(g, g->key[k]);
+	if (p < 0) { f->bad = 1; break; }
+	putnum(f, &keys, "__xtx_r", p + 1, ", ");
+    }
+    for (k = 0; k < g->nagg; k++) {
+	if (k) put(f, &sums, ", ");
+	render(f, g, &sums, g->aggid[k]);
+	putnum(f, &sums, " AS __xtx_a", k + 1, "");
+    }
+    find_levels(f, g);
+    if (f->bad) { free(keys.p); free(sums.p); return; }
+    a = finish(f, &keys);
+    b = finish(f, &sums);
+    put(f, &out, "WITH b AS (SELECT ");
+    if (!g->npool) put(f, &out, "1 AS __xtx_r1");
+    for (k = 0; k < g->npool && !f->bad; k++) {
+	if (k) put(f, &out, ", ");
+	put(f, &out, g->poolsql[k]);
+	putnum(f, &out, " AS __xtx_r", k + 1, "");
+    }
+    put(f, &out, " FROM (");
+    for (i = w->nstep - 1; i >= 0; i--) if (g->read[i]) {
+	put(f, &out, "SELECT s.*, ");
+	put(f, &out, w->items[i]);
+	put(f, &out, " FROM (");
+    }
+    put(f, &out, w->root);
+    for (i = 0; i < w->nstep; i++) if (g->read[i]) {
+	put(f, &out, ") AS s");
+	if (*w->join[i]) { put(f, &out, " "); put(f, &out, w->join[i]); }
+    }
+    put(f, &out, ") AS s WHERE ");
+    put(f, &out, w->where);
+    put(f, &out, ") SELECT ");
+    if (a) put(f, &out, a);
+    if (b) put(f, &out, b);
+    put(f, &out, " FROM b");
+    if (g->sets) {
+	const request *r = &f->r[g->sets - 1];
+	for (i = 0; i < r->nset; i++) {
+	    int first = 1;
+	    put(f, &out, i ? ", (" : " GROUP BY GROUPING SETS ((");
+	    for (k = 0; k < r->nitem; k++) if (r->set[i * r->nitem + k]) {
+		putnum(f, &out, first ? "__xtx_r" : ", __xtx_r", find_pool(g, r->id[k]) + 1, "");
+		first = 0;
+	    }
+	    put(f, &out, ")");
+	}
+	put(f, &out, ")");
+    } else if (g->nkey) put(f, &out, " GROUP BY ALL");
+    free(a);
+    free(b);
+    g->sql = finish(f, &out);
+}
+
+/* ------------------------------------------------------------------------
+   The plan
+   ------------------------------------------------------------------------ */
+/* The number of values of a key named __xtx_c<j>, a factor of the design with lev[j - 1] levels (and missing);
+   else -1. */
+static double key_cells(fusion *f, const request *r, int i, int nlev, const int *lev)
+{
+    char *s = name_of(f, &r->q, r->items[i].name);
+    double out = -1;
+    if (s && !strncmp(s, "__xtx_c", 7) && isdigit((unsigned char) s[7])) {
+	int j = atoi(s + 7);
+	if (j >= 1 && j <= nlev && lev[j - 1] > 0) out = lev[j - 1] + 1.0;
+    }
+    free(s);
+    return out;
+}
+
+/* The cells of group g with the keys of r too, or -1 when that is not known. */
+static double joint_cells(const group *g, const request *r)
+{
+    double c = 1;
+    int i, k;
+    for (k = 0; k < g->nkey; k++) { if (g->cell[k] < 0) return -1; c *= g->cell[k]; }
+    for (i = 0; i < r->nitem; i++) if (r->key[i]) {
+	for (k = 0; k < g->nkey && g->key[k] != r->id[i]; k++) { }
+	if (k < g->nkey) continue;
+	if (r->cells[i] < 0) return -1;
+	c *= r->cells[i];
+    }
+    return c;
+}
+
+static int same_keys(const group *g, const request *r)
+{
+    int i, k, n = 0;
+    for (k = 0; k < g->nkey; k++) {
+	for (i = 0; i < r->nitem && !(r->key[i] && r->id[i] == g->key[k]); i++) { }
+	if (i == r->nitem) return 0;
+    }
+    for (i = 0; i < r->nitem; i++) if (r->key[i]) {
+	for (k = 0; k < g->nkey && g->key[k] != r->id[i]; k++) { }
+	if (k == g->nkey) return 0;
+	n++;
+    }
+    return n > 0 || !g->nkey;
+}
+
+/* Do two requests have the same grouping sets of the same keys? */
+static int same_sets(const request *a, const request *b)
+{
+    int i, j, k;
+    if (a->nset != b->nset || a->nkey != b->nkey) return 0;
+    for (i = 0; i < a->nitem; i++) {
+	if (a->fn[i] == XTX_FUSE_MASK) {
+	    for (j = 0; j < b->nitem && b->fn[j] != XTX_FUSE_MASK; j++) { }
+	    if (a->id[i] != b->id[j]) return 0;
+	}
+	if (!a->key[i]) continue;
+	for (j = 0; j < b->nitem && !(b->key[j] && b->id[j] == a->id[i]); j++) { }
+	if (j == b->nitem) return 0;
+	for (k = 0; k < a->nset; k++) if (a->set[k * a->nitem + i] != b->set[k * b->nitem + j]) return 0;
+    }
+    return 1;
+}
+
+/* Are the rows of the statement g those of the request r? */
+static int same_rows(const fusion *f, const group *g, const request *r)
+{
+    if (g->sets || r->nset) return g->sets && r->nset && same_sets(&f->r[g->sets - 1], r);
+    return same_keys(g, r);
+}
+
+static void join_group(fusion *f, group *g, request *r)
+{
+    int i, k;
+    for (i = 0; i < r->nitem && !f->bad; i++) if (r->key[i]) {
+	int m = g->nkey;
+	for (k = 0; k < m && g->key[k] != r->id[i]; k++) { }
+	if (k < m) continue;
+	PUSH(f, g->key, g->nkey, r->id[i]);
+	g->cell = grow(f, g->cell, m, sizeof *g->cell);
+	if (!f->bad) g->cell[m] = r->cells[i];
+    }
+    for (i = 0; i < r->nitem; i++) if (r->fn[i] == XTX_FUSE_VALUE) g->fixed = 1;
+    g->members++;
+}
+
+/* The column of the statement that the aggregate `id` is (0-based, after the keys), added if it is new. */
+static int output(fusion *f, group *g, int id)
+{
+    int k;
+    for (k = 0; k < g->nagg; k++) if (g->aggid[k] == id) return k;
+    PUSH(f, g->aggid, g->nagg, id);
+    return k;
+}
+
+/* Is the expression surely a double: a cast, a product of two, or NULLIF() or ABS() of one? */
+static int is_double(const fusion *f, int id)
+{
+    const char *s = f->intern[id], *e = *s == REF ? strchr(s, END) : NULL;
+    if (e && !strncmp(e + 1, " * \001", 4) && only(e + 4, REF) >= 0)
+	return is_double(f, atoi(s + 1)) && is_double(f, atoi(e + 5));
+    if (!strncmp(s, "abs\003", 4)) return is_double(f, atoi(s + 4));
+    if (!strncmp(s, "nullif\003", 7)) {
+	s = f->intern[atoi(s + 7)];
+	if (*s != REF) return 0;
+	s = f->intern[atoi(s + 1)];
+    }
+    return !strncmp(s, "cast\003", 5) && ends_with(f->intern[atoi(s + 5)], " as double");
+}
+
+/* The expressions of the request over rows: its base columns, its keys and its sums. */
+static void resolve(fusion *f, request *r, int nlev, const int *lev)
+{
+    const rowset *w = &f->rs[r->rows];
+    scope c;
+    binding *base = NULL;
+    int i, n = 0;
+    memset(&c, 0, sizeof c);
+    c.q = &r->q;
+    c.col = w->col;
+    c.ncol = w->ncol;
+    for (i = 0; i < r->nbase && !f->bad; i++) {
+	binding b;
+	b.name = name_of(f, &r->q, r->base[i].name);
+	b.level = 0;
+	b.id = normal(f, &c, r->base[i].lo, r->base[i].as);
+	PUSH(f, base, n, b);
+    }
+    c.base = base;
+    c.nbase = n;
+    for (i = 0; i < r->nitem && !f->bad; i++) {
+	r->id[i] = r->key[i] ? normal(f, &c, r->items[i].lo, r->items[i].as)
+	    : normal_aggregate(f, &c, r->items[i].lo, r->items[i].as);
+	if (r->fn[i] == XTX_FUSE_VALUE && !f->bad) {	/* the smallest and the largest number fold */
+	    const char *s = f->intern[r->id[i]];
+	    if (is_double(f, atoi(s + 4))) r->fn[i] = s[1] == 'i' ? XTX_FUSE_MIN : XTX_FUSE_MAX;
+	}
+	r->cells[i] = r->key[i] ? key_cells(f, r, i, nlev, lev) : 0;
+    }
+    for (i = 0; i < n; i++) free(base[i].name);
+    free(base);
+}
+
+/* The rows' columns that r reads, with the SQL that it has for them. */
+static void fill_pool(fusion *f, group *g, const request *r)
+{
+    const source *q = &r->q;
+    const rowset *w = &f->rs[g->rows];
+    scope c;
+    int i, j;
+    memset(&c, 0, sizeof c);
+    c.q = q;
+    c.col = w->col;
+    c.ncol = w->ncol;
+    for (i = 0; i < r->nbase && !f->bad; i++) {	/* (those that its items name) */
+	char *nm = name_of(f, q, r->base[i].name);
+	int used = 0;
+	for (j = r->items[0].lo; j < r->items[r->nitem - 1].as && !used && nm; j++) if (is_name(q, j)) {
+	    char *s = name_of(f, q, j);
+	    used = s && !strcmp(s, nm);
+	    free(s);
+	}
+	free(nm);
+	if (used) pooled(f, g, normal(f, &c, r->base[i].lo, r->base[i].as), copy(f, q, r->base[i].lo, r->base[i].as));
+    }
+    for (i = 0; i < r->nitem && !f->bad; i++) {
+	int lo = r->items[i].lo, hi = r->items[i].as, id = r->id[i];
+	if (r->key[i]) {
+	    if (find_pool(g, id) < 0) pooled(f, g, id, copy(f, q, lo, hi));
+	} else if (!r->nbase && r->fn[i] != XTX_FUSE_MASK) {	/* (what it sums, whole: the names in it are of the source) */
+	    for (; lo + 1 < hi && !f->bad; lo++) if (q->t[lo].k == 'i' && q->t[lo + 1].k == '(' && aggregate_name(q, lo)) {
+		int end = q->t[lo + 1].m;
+		id = normal(f, &c, lo + 2, end);
+		if (is(q, lo, "sum")) id = ordered(f, id);
+		if (!is(q, lo + 2, "*") && !one(f, id) && find_pool(g, id) < 0) pooled(f, g, id, copy(f, q, lo + 2, end));
+		lo = end;
+	    }
+	}
+    }
+}
+
+static void clear_request(request *r)
+{
+    free(r->q.t); free(r->base); free(r->items); free(r->steps);
+    free(r->key); free(r->id); free(r->fn); free(r->col); free(r->null); free(r->cells);
+    free(r->set); free(r->mask);
+}
+
+void xtx_sql_fusion_free(xtx_sql_fusion *f)
+{
+    int i, k;
+    if (!f) return;
+    for (i = 0; f->r && i < f->n; i++) clear_request(&f->r[i]);
+    for (i = 0; i < f->nr; i++) {
+	rowset *w = &f->rs[i];
+	free(w->root); free(w->where);
+	for (k = 0; k < w->nstep; k++) { free(w->items[k]); free(w->join[k]); }
+	for (k = 0; k < w->ncol; k++) free(w->col[k].name);
+	free(w->items); free(w->join); free(w->col);
+    }
+    for (i = 0; i < f->ng; i++) {
+	group *g = &f->g[i];
+	for (k = 0; k < g->npool; k++) free(g->poolsql[k]);
+	free(g->key); free(g->cell); free(g->aggid); free(g->pool); free(g->poolsql); free(g->sql); free(g->read);
+    }
+    for (i = 0; i < f->nintern; i++) free(f->intern[i]);
+    for (i = 0; i < f->nnames; i++) free(f->names[i]);
+    free(f->names); free(f->intern); free(f->hash); free(f->chain); free(f->r); free(f->rs); free(f->g); free(f);
+}
+
+int xtx_sql_fusible(const char *sql)
+{
+    fusion f;
+    request r;
+    int ok;
+    memset(&f, 0, sizeof f);
+    memset(&r, 0, sizeof r);
+    ok = read_request(&f, &r, sql);
+    clear_request(&r);
+    return f.bad ? -1 : ok;
+}
+
+xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, const int *const *lev)
+{
+    fusion *f = (fusion *) calloc(1, sizeof(fusion));
+    int i, j, k, pass;
+    if (!f) return NULL;
+    f->r = (request *) calloc((size_t) (n > 0 ? n : 1), sizeof(request));
+    if (!f->r) { free(f); return NULL; }
+    f->n = n;
+    for (i = 0; i < n && !f->bad; i++) {
+	request *r = &f->r[i];
+	r->group = -1;
+	r->ok = read_request(f, r, sql[i]);
+	if (r->ok) r->rows = rowset_of(f, r);
+	if (r->ok && r->rows < 0) r->ok = 0;
+	if (r->ok && !f->bad) resolve(f, r, nlev[i], lev[i]);
+    }
+    /* the statements: the same keys (pass 0), then few cells together: a request takes the group with the most keys
+       in common whose cells stay few */
+    for (pass = 0; pass < 2 && !f->bad; pass++) for (i = 0; i < n && !f->bad; i++) {
+	request *r = &f->r[i];
+	if (pass == 0) {
+	    if (!r->ok) continue;
+	    for (k = 0; k < f->ng && !(f->g[k].rows == r->rows && same_rows(f, &f->g[k], r)); k++) { }
+	    if (k == f->ng) {
+		group g;
+		memset(&g, 0, sizeof g);
+		g.rows = r->rows;
+		g.sets = r->nset ? i + 1 : 0;
+		PUSH(f, f->g, f->ng, g);
+		if (f->bad) break;
+	    }
+	    join_group(f, &f->g[k], r);
+	    r->group = k;
+	} else {
+	    double best = 0, c;
+	    int to = -1;
+	    if (r->group < 0 || f->g[r->group].fixed) continue;
+	    c = joint_cells(&f->g[r->group], r);
+	    if (c < 0 || c > CELLS_MAX) continue;
+	    for (k = 0; k < f->ng; k++) if (k != r->group && f->g[k].members && !f->g[k].fixed &&
+							f->g[k].rows == r->rows) {
+		double u = joint_cells(&f->g[k], r);
+		if (u >= 0 && u <= CELLS_MAX && (to < 0 || u < best)) { best = u; to = k; }
+	    }
+	    if (to < 0) continue;
+	    {					/* the whole group moves */
+		int from = r->group;
+		for (j = 0; j < n; j++) if (f->r[j].ok && f->r[j].group == from) {
+		    join_group(f, &f->g[to], &f->r[j]);
+		    f->r[j].group = to;
+		}
+		f->g[from].members = 0;
+		f->g[to].sets = 0;
+	    }
+	}
+    }
+    for (i = 0; i < n && !f->bad; i++) {
+	request *r = &f->r[i];
+	group *g;
+	if (r->group < 0) continue;
+	g = &f->g[r->group];
+	if (g->members < 2) { r->group = -1; continue; }	/* (alone: its own statement) */
+	fill_pool(f, g, r);
+	for (j = 0; j < r->nitem && !f->bad; j++) {
+	    if (r->key[j]) {
+		for (k = 0; k < g->nkey && g->key[k] != r->id[j]; k++) { }
+		r->col[j] = k;
+	    } else if (r->fn[j] == XTX_FUSE_MASK && !g->sets) {
+		r->col[j] = -1;
+	    } else {
+		r->col[j] = output(f, g, r->id[j]);
+		if ((r->fn[j] == XTX_FUSE_SUM || r->fn[j] == XTX_FUSE_MIN || r->fn[j] == XTX_FUSE_MAX) &&
+		    !same_rows(f, g, r)) {	/* (a frame may have one value for NULL and NaN) */
+		    text t = {0};
+		    put(f, &t, "CASE WHEN ");
+		    putref(f, &t, REF, r->id[j]);
+		    put(f, &t, " IS NULL THEN 1 ELSE 0 END");
+		    r->null[j] = output(f, g, intern(f, finish(f, &t)));
+		}
+	    }
+	}
+    }
+    for (k = 0; k < f->ng && !f->bad; k++) if (f->g[k].members > 1) write_group(f, &f->g[k]);
+    /* the names of the columns, and the numbers of the statements without those that nobody uses */
+    for (i = 0; i < n && !f->bad; i++) for (j = 0; f->r[i].group >= 0 && j < f->r[i].nitem && !f->bad; j++)
+	PUSH(f, f->names, f->nnames, name_of(f, &f->r[i].q, f->r[i].items[j].name));
+    if (f->bad) { xtx_sql_fusion_free(f); return NULL; }
+    return f;
+}
+
+int xtx_sql_fusion_statements(const xtx_sql_fusion *f) { return f->ng; }
+const char *xtx_sql_fusion_sql(const xtx_sql_fusion *f, int k) { return f->g[k].sql; }	/* NULL: not used */
+int xtx_sql_fusion_statement(const xtx_sql_fusion *f, int i) { return f->r[i].group; }
+int xtx_sql_fusion_columns(const xtx_sql_fusion *f, int i) { return f->r[i].group < 0 ? 0 : f->r[i].nitem; }
+
+/* Are the cells of the statement of request i more than its own? */
+int xtx_sql_fusion_folds(const xtx_sql_fusion *f, int i)
+{
+    return f->r[i].group >= 0 && !same_rows(f, &f->g[f->r[i].group], &f->r[i]);
+}
+
+int xtx_sql_fusion_sets(const xtx_sql_fusion *f, int i) { return f->r[i].nset; }
+int xtx_sql_fusion_mask(const xtx_sql_fusion *f, int i, int s) { return f->r[i].mask[s]; }
+int xtx_sql_fusion_in_set(const xtx_sql_fusion *f, int i, int s, int j) { return f->r[i].set[s * f->r[i].nitem + j]; }
+
+const char *xtx_sql_fusion_column(const xtx_sql_fusion *f, int i, int j, int *col, int *kind, int *null)
+{
+    const request *r = &f->r[i];
+    int k, at = j;
+    for (k = 0; k < i; k++) at += xtx_sql_fusion_columns(f, k);
+    *kind = r->key[j] ? XTX_FUSE_KEY : r->fn[j];
+    *col = r->key[j] ? r->col[j] : r->col[j] < 0 ? -1 : f->g[r->group].nkey + r->col[j];
+    *null = r->null[j] < 0 ? -1 : f->g[r->group].nkey + r->null[j];
+    return f->names[at];
+}

@@ -2833,6 +2833,99 @@ done:
     return out;
 }
 
+/* sql_fusible(sql): whether a statement can be put with others (fuse.c). */
+static PyObject *py_sql_fusible(PyObject *self, PyObject *args)
+{
+    const char *sql;
+    int ok;
+    if (!PyArg_ParseTuple(args, "s", &sql)) return NULL;
+    ok = xtx_sql_fusible(sql);
+    return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
+}
+
+/* sql_fuse(statements, levels): the plan of several statements; `levels`: for each, the list of the numbers of levels
+   of the variables of its design.  (statements to run (None: not used), requests), a request None (it is run alone) or
+   (statement, folds, [(name, column, kind, null column or -1), ...], [(GROUPING() of a grouping set, which columns
+   it has), ...]), numbers from 0. */
+static PyObject *py_sql_fuse(PyObject *self, PyObject *args)
+{
+    PyObject *sql_o, *lev_o, *keepl = PyList_New(0), *out = NULL, *S = NULL, *R = NULL;
+    pool P = {0};
+    Py_ssize_t n;
+    const char *const *sql;
+    int *nlev = NULL, **lev = NULL, i, j;
+    xtx_sql_fusion *f = NULL;
+    if (!keepl) return NULL;
+    if (!PyArg_ParseTuple(args, "OO!", &sql_o, &PyList_Type, &lev_o)) goto done;
+    sql = strings_of(&P, keepl, sql_o, &n);
+    if (!sql) goto done;
+    if (PyList_GET_SIZE(lev_o) != n) { PyErr_SetString(PyExc_ValueError, "one list of levels per statement"); goto done; }
+    nlev = (int *) calloc((size_t) n + 1, sizeof(int));
+    lev = (int **) calloc((size_t) n + 1, sizeof(int *));
+    if (!nlev || !lev) { PyErr_NoMemory(); goto done; }
+    for (i = 0; i < n; i++) {
+	PyObject *l = PyList_GET_ITEM(lev_o, i);
+	if (!PyList_Check(l)) { PyErr_SetString(PyExc_TypeError, "levels: a list of lists"); goto done; }
+	nlev[i] = (int) PyList_GET_SIZE(l);
+	lev[i] = (int *) calloc((size_t) nlev[i] + 1, sizeof(int));
+	if (!lev[i]) { PyErr_NoMemory(); goto done; }
+	for (j = 0; j < nlev[i]; j++) {
+	    lev[i][j] = (int) PyLong_AsLong(PyList_GET_ITEM(l, j));
+	    if (PyErr_Occurred()) goto done;
+	}
+    }
+    f = xtx_sql_fuse((int) n, sql, nlev, (const int *const *) lev);
+    if (!f) { PyErr_NoMemory(); goto done; }
+    S = PyList_New(0);
+    R = PyList_New(0);
+    if (!S || !R) goto done;
+    for (i = 0; i < xtx_sql_fusion_statements(f); i++) {
+	PyObject *v = Py_BuildValue("z", xtx_sql_fusion_sql(f, i));
+	if (!v || PyList_Append(S, v) < 0) { Py_XDECREF(v); goto done; }
+	Py_DECREF(v);
+    }
+    for (i = 0; i < n; i++) {
+	int m = xtx_sql_fusion_columns(f, i), col, kind, null, k;
+	PyObject *c, *v, *sets;
+	if (xtx_sql_fusion_statement(f, i) < 0) {
+	    if (PyList_Append(R, Py_None) < 0) goto done;
+	    continue;
+	}
+	c = PyList_New(0);
+	if (!c) goto done;
+	for (j = 0; j < m; j++) {
+	    const char *name = xtx_sql_fusion_column(f, i, j, &col, &kind, &null);
+	    v = Py_BuildValue("(siii)", name, col, kind, null);
+	    if (!v || PyList_Append(c, v) < 0) { Py_XDECREF(v); Py_DECREF(c); goto done; }
+	    Py_DECREF(v);
+	}
+	sets = PyList_New(0);
+	if (!sets) { Py_DECREF(c); goto done; }
+	for (k = 0; k < xtx_sql_fusion_sets(f, i); k++) {
+	    PyObject *in = PyList_New(m);
+	    if (!in) { Py_DECREF(c); Py_DECREF(sets); goto done; }
+	    for (j = 0; j < m; j++) PyList_SET_ITEM(in, j, PyBool_FromLong(xtx_sql_fusion_in_set(f, i, k, j)));
+	    v = Py_BuildValue("(iN)", xtx_sql_fusion_mask(f, i, k), in);
+	    if (!v || PyList_Append(sets, v) < 0) { Py_XDECREF(v); Py_DECREF(c); Py_DECREF(sets); goto done; }
+	    Py_DECREF(v);
+	}
+	v = Py_BuildValue("(iiNN)", xtx_sql_fusion_statement(f, i), xtx_sql_fusion_folds(f, i), c, sets);
+	if (!v || PyList_Append(R, v) < 0) { Py_XDECREF(v); goto done; }
+	Py_DECREF(v);
+    }
+    out = PyTuple_Pack(2, S, R);
+done:
+    Py_XDECREF(S);
+    Py_XDECREF(R);
+    xtx_sql_fusion_free(f);
+    if (lev) for (i = 0; i < n; i++) free(lev[i]);
+    free(lev);
+    free(nlev);
+    pool_free(&P);
+    Py_DECREF(keepl);
+    return out;
+}
+
 /* sql_quote(keywords, names): the names as DuckDB's driver quotes identifiers. */
 static PyObject *py_sql_quote(PyObject *self, PyObject *args)
 {
@@ -4666,6 +4759,8 @@ static PyMethodDef methods[] = {
     {"cell_colsums", py_cell_colsums, METH_VARARGS, "Column sums of the design of cells, by weight and group."},
     /* e711 */
     {"sql_translate", py_sql_translate, METH_VARARGS, "A statement in the SQL of another database."},
+    {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
+    {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},
     {"sql_vnames", py_sql_vnames, METH_VARARGS, "Names of numeric columns in the base statement."},
     {"sql_request", py_sql_request, METH_VARARGS, "The scan statements and item map of a request."},

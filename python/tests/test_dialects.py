@@ -247,3 +247,26 @@ def test_duckdb_and_unknown_dialects():
     assert _core.sql_translate("sqlite", "SELECT 'open", [], "") == "SELECT 'open"
     with pytest.raises(ValueError, match="unknown SQL dialect"):
         _core.sql_translate("oracle", sql, [], "")
+
+
+def test_fuse(con):
+    """Several operations as one statement."""
+    D = _pair(con, "y ~ x + f + C(i)")[0].rhs
+    y, w = D.column("y"), D.column("w")
+    g = XtX.design_groups(D, "g")
+    ops = {
+        "xtx": lambda: D.crossprod(),
+        "xty": lambda: D.T @ y,
+        "xtwx": lambda: D.crossprod(weights=w),
+        "ss": lambda: (y * y).sum(),
+        "max": lambda: y.max(),
+        "cs": lambda: D.sum(axis=0),
+        "g": lambda: XtX.design_statistic(D, "sum", by=g).values,
+        "gw": lambda: XtX.design_statistic(D, "sum", by=g, weights=w).values,
+    }
+    n = len(D._log)
+    z = XtX.design_fuse(**ops)
+    assert len(D._log) - n <= 3
+    assert len([q for q in D._log[n:] if "__xtx_a" in q]) >= 1
+    for k, f in ops.items():
+        np.testing.assert_allclose(np.asarray(z[k], dtype=float), np.asarray(f(), dtype=float), rtol=1e-9, atol=1e-9)

@@ -14,6 +14,7 @@ expect_equal(
     sort(c(
         "design_finite",
         "design_products",
+        "design_fuse",
         "design_prepare",
         "gram_operator",
         "design_groups",

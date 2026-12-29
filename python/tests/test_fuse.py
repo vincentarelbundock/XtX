@@ -1,0 +1,172 @@
+"""design_fuse() (_fuse.py, core/fuse.c): the results of the operations called one by one, with fewer queries."""
+
+from __future__ import annotations
+
+import re
+
+import duckdb
+import numpy as np
+import pandas as pd
+import pytest
+from formulaic import model_matrix
+
+import XtX
+from XtX import _core, _fuse
+
+M = XtX.FormulaicMaterializer
+
+
+@pytest.fixture(scope="module")
+def data():
+    r = np.random.default_rng(5)
+    n = 600
+    d = pd.DataFrame({"y": r.normal(size=n), "x": r.normal(size=n), "z": r.normal(size=n), "w": r.random(n),
+                      "yr": r.integers(1, 6, n), "f": r.choice(list("abcd"), n), "id": r.integers(1, 80, n)})
+    d.loc[4:8, "x"] = np.nan
+    d.loc[20:22, "z"] = np.nan
+    return d
+
+
+@pytest.fixture(scope="module", params=["connection", "relation"])
+def ops(request, data):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT * FROM data")
+
+    def design(formula):
+        if request.param == "relation":
+            return model_matrix(formula, con.table("d"), materializer=M)
+        return model_matrix(formula, con, materializer=M, materializer_params={"table": "d"})
+
+    D, D0 = design("~ x + C(yr) + f"), design("~ x")
+    y, z, w = (D.column(c) for c in "yzw")
+    nan = D.column("CASE WHEN y > 2 THEN CAST('NaN' AS DOUBLE) ELSE y END")
+    Z = XtX.column_stack([y, z])
+    g, h = XtX.design_groups(D, "id"), XtX.design_groups(D, "yr")
+    none = D.filter(y > 100)
+
+    def by(*a, **k):
+        s = XtX.design_statistic(*a, **k)
+        return pd.DataFrame(s.values, index=s.index if hasattr(s, "index") else None).to_numpy()
+
+    out = {
+        "xtx": lambda: D.crossprod(),
+        "xty": lambda: D.T @ y,
+        "xtwx": lambda: D.crossprod(weights=w),
+        "xtwy": lambda: D.T @ (w * y),
+        "xz": lambda: D.T @ Z,
+        "zz": lambda: Z.T @ Z,
+        "ss": lambda: (y * y).sum(),
+        "m": lambda: y.mean(),
+        "min": lambda: y.min(),
+        "max": lambda: y.max(),
+        "maxnan": lambda: nan.max(),
+        "cs": lambda: D.sum(axis=0),
+        "cm": lambda: D.mean(axis=0, weights=w),
+        "s1": lambda: by(D, "sum", by=g),
+        "s2": lambda: by(D, "mean", by=g, weights=w),
+        "s3": lambda: by(D, "sum", by=h),
+        "p": lambda: XtX.design_products(D, y=y, w=w, outputs=["xtx", "yty", "xtwy", "ytwy"]),
+        "small": lambda: D0.crossprod(),
+        "small2": lambda: D0.T @ D0.column("y"),
+        "empty": lambda: none.crossprod(),
+        "empty2": lambda: none.sum(axis=0),
+        "ss2": lambda: ((y - y.mean()) ** 2).sum(),
+        "raw": lambda: D.T @ "x * y + 1",
+    }
+    return D, y, out
+
+
+def same(a, b):
+    if isinstance(a, dict):
+        assert list(a) == list(b)
+        for k in a:
+            same(a[k], b[k])
+    else:
+        np.testing.assert_allclose(np.asarray(a, dtype=float), np.asarray(b, dtype=float), rtol=1e-9, atol=1e-9)
+
+
+def run(D, ops, names):
+    n = len(D._log)
+    out = XtX.design_fuse(**{k: ops[k] for k in names})
+    return out, D._log[n:]
+
+
+def test_results(ops):
+    D, _, f = ops
+    alone = {k: v() for k, v in f.items()}
+    r = np.random.default_rng(1)
+    same(run(D, f, list(f))[0], alone)
+    for _ in range(20):
+        pick = list(r.permutation(list(f))[:r.integers(2, 9)])
+        same(run(D, f, pick)[0], {k: alone[k] for k in pick})
+    assert _fuse._state.todo is None
+
+
+def test_queries(ops):
+    D, _, f = ops
+    for names in (["xtx", "xty", "ss", "m", "cs", "xtwx", "xtwy", "min", "max"], ["p"], ["p", "xtx"],
+                  ["ss", "zz", "m"]):
+        q = run(D, f, names)[1]
+        assert len(q) == 1, names
+        sums = re.split(r" AS __xtx_a\d+(?:, )?", q[0].split(") SELECT ")[-1].split(" FROM b")[0])
+        assert len(sums) == len(set(sums))
+    assert len(run(D, f, ["s1", "xtx", "xty"])[1]) == 2
+
+
+def test_memory(data):
+    D = model_matrix("~ x + f", data, materializer=M)
+    z = XtX.design_fuse(b=lambda: D.crossprod(), a=lambda: 1)
+    assert list(z) == ["b", "a"] and z["a"] == 1
+    np.testing.assert_array_equal(z["b"], D.crossprod())
+    assert XtX.design_fuse() == {}
+    with pytest.raises(TypeError, match="`a` must be a function"):
+        XtX.design_fuse(a=D.crossprod())
+    with pytest.raises(ZeroDivisionError):
+        XtX.design_fuse(a=lambda: 1, b=lambda: 1 / 0, c=lambda: [][1])
+
+
+def test_errors_and_nesting(ops):
+    D, y, f = ops
+    bad = D.column("CAST(f AS DOUBLE)")
+    with pytest.raises(duckdb.Error):
+        XtX.design_fuse(a=f["xtx"], b=lambda: bad.sum(), c=f["ss"])
+    assert _fuse._state.todo is None and not _fuse._state.pending
+
+    def caught():
+        try:
+            return bad.sum()
+        except duckdb.Error:
+            return -1.0
+
+    same(XtX.design_fuse(a=f["xtx"], b=caught, c=f["ss"]), {"a": f["xtx"](), "b": -1.0, "c": f["ss"]()})
+    n = len(D._log)
+    z = XtX.design_fuse(a=lambda: XtX.design_fuse(p=f["xtx"], q=f["ss"]), b=f["xty"])
+    assert len(D._log) == n + 1
+    same(z, {"a": {"p": f["xtx"](), "q": f["ss"]()}, "b": f["xty"]()})
+    many = XtX.design_fuse(**{f"v{i}": lambda i=i: (y * i).sum() for i in range(1, 121)})
+    np.testing.assert_allclose(list(many.values()), y.sum() * np.arange(1, 121))
+
+
+def test_other_connection(ops, data):
+    D, _, f = ops
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT * FROM data LIMIT 50")
+    E = model_matrix("~ x + C(yr) + f", con, materializer=M, materializer_params={"table": "d"})
+    same(XtX.design_fuse(a=f["xtx"], b=lambda: E.crossprod()), {"a": f["xtx"](), "b": E.crossprod()})
+
+
+def test_null_and_nan_sums():
+    """A sum over cells: NULL only if there are no values, NaN if there is one."""
+    src = ("FROM (SELECT * FROM (VALUES (1, NULL, '1'), (1, NULL, '2'), (2, NULL, 'NaN'), (2, NULL, '4')) t(k, a, b)) "
+           "AS s")
+    cells = f"SELECT s.k AS __xtx_c1, SUM(CAST(s.b AS DOUBLE)) AS s {src} WHERE TRUE GROUP BY ALL"
+    for where in ("TRUE", "s.k = 1", "s.k = 3"):
+        items = ", ".join(f"{fn}(CAST(s.{c} AS DOUBLE)) AS {fn}{c}" for fn in ("SUM", "MIN", "MAX") for c in "ab")
+        one = f"SELECT COUNT(*) AS n, {items} {src} WHERE {where}"
+        two = cells.replace("TRUE", where)
+        sql, parts = _core.sql_fuse([one, two], [[2], [2]])
+        assert len([q for q in sql if q]) == 1
+        k, folds, columns, sets = parts[0]
+        assert folds and not sets
+        res = duckdb.sql(sql[k]).df()
+        pd.testing.assert_frame_equal(_fuse._part(res, folds, columns, sets), duckdb.sql(one).df(), check_dtype=False)

@@ -118,7 +118,8 @@ The installed header \code{xtx_tiles.h} provides a native callback interface.
 
 On a remote design, use column names, columns of the design or
 \code{DBI::SQL()} expressions for \code{y}, \code{w} and \code{offset}. Row-wise outputs
-stay lazy. Weighted and unweighted products use separate aggregations.
+stay lazy. Weighted and unweighted products share a scan. To share it
+with other operations too, see \code{\link[=design_fuse]{design_fuse()}}.
 Losses require local rows. For remote or streamed data, evaluate
 the loss in \code{\link[=design_reduce]{design_reduce()}} using each batch's response and weights.
 }

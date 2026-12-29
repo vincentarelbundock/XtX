@@ -235,7 +235,7 @@ A fourth formal argument, as in `function(eta, rows, order, q)`, receives the bl
 
 On supported designs XtX processes blocks of rows, called tiles, and can accumulate several outputs before moving to the next tile. A native loss can use multiple threads. An R callback runs serially. Some layouts and combinations of outputs use separate products, and a callback may receive all rows at once. Keep calculations independent of tile boundaries. As with `crossprod()`, sums can differ from a dense calculation by floating-point rounding.
 
-On #link("out-of-core.html")[DuckDB or Parquet data], direct products run in SQL. Weighted and unweighted requests use separate aggregations. Row-wise predictions and quadratic forms stay lazy. Loss functions need local rows. Use #link("reference/r/design_reduce.html")[`design_reduce()`] to supply each batch with its own response and add the partial results. The same pattern works with a replayable reader.
+On #link("out-of-core.html")[DuckDB or Parquet data], direct products run in SQL, and weighted and unweighted products share a scan. To share it with other operations too, see #link("#any-operations-of-a-database")[`design_fuse()`]. Row-wise predictions and quadratic forms stay lazy. Loss functions need local rows. Use #link("reference/r/design_reduce.html")[`design_reduce()`] to supply each batch with its own response and add the partial results. The same pattern works with a replayable reader.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -269,6 +269,66 @@ all(np.allclose(total[k], step[k]) for k in step)
 
 For repeated products with a very wide design, #link("reference/r/gram_operator.html")[`gram_operator()`] can apply the weighted Gram to a vector without storing a full $p times p$ matrix.
 
+= Any operations of a database
+
+`design_products()` has a fixed list of outputs. #link("reference/r/design_fuse.html")[`design_fuse()`] takes any operations of the package, each under a name. On the data of a database, those that sum over the same rows become one query, in which each sum appears once.
+
+#calepin.elements.tabs(group: "lang")[
+  #calepin.elements.tab("R", active: true)[
+```r
+con <- DBI::dbConnect(duckdb::duckdb())
+DBI::dbWriteTable(con, "cars", mtcars)
+D <- design_matrix(~ wt + factor(cyl), con, table = "cars")
+mpg <- with(D, mpg)
+
+z <- design_fuse(
+    xtx = crossprod(D),
+    xty = crossprod(D, mpg),
+    xhx = crossprod(D, mpg * D),
+    range = range(mpg),
+    tss = sum((mpg - 20)^2)
+)
+drop(solve(z$xtx, z$xty))
+```
+  ]
+
+  #calepin.elements.tab("Python")[
+```python
+import duckdb
+
+con = duckdb.connect()
+_ = con.execute("CREATE TABLE cars AS SELECT * FROM mtcars")
+R = model_matrix("~ wt + C(cyl)", con.table("cars"), materializer=XtX.FormulaicMaterializer)
+mpg = R.column("mpg")
+
+z = XtX.design_fuse(
+    xtx=lambda: R.crossprod(),
+    xty=lambda: R.T @ mpg,
+    xhx=lambda: R.crossprod(weights=mpg),
+    largest=lambda: mpg.max(),
+    tss=lambda: ((mpg - 20) ** 2).sum(),
+)
+np.linalg.solve(z["xtx"], z["xty"])
+```
+  ]
+]
+
+Each expression is written as it would be alone, and gives the same result, up to floating-point rounding. In Python it is a function without arguments, because Python would otherwise compute it before the call.
+
+The operations may use several designs, columns and groupings. What they share decides the number of queries:
+
+- Operations on the same rows of the same table share a scan. A design leaves out its rows with missing values, so designs with other missing values have other rows.
+- Sums by the factors of the designs share a query when their levels have at most 10,000 combinations. XtX adds the cells up again for each operation.
+- Sums by a grouping, `by = g`, share a query with other sums by `g` over the same factors, such as weighted and unweighted sums of one design, or sums of several sets of columns.
+
+The expressions are independent: one cannot use the result of another. An operation that needs a second query after the first, such as `sum((y - mean(y))^2)`, runs the second one alone. In memory, the operations are computed one after the other, and `design_products()` is what shares their work.
+
+#calepin.chunk(echo: false, results: "hide")[
+```r
+DBI::dbDisconnect(con, shutdown = TRUE)
+```
+]
+
 = Differences in Python
 
 - `design_products()` returns a dict, and `outputs` is a string or a list of strings.
@@ -278,4 +338,4 @@ For repeated products with a very wide design, #link("reference/r/gram_operator.
 - With DuckDB or Parquet data, the response of the formula must be numeric.
 - The tiles serve the derivatives of the native losses. Other requests use separate products, which are as fast there.
 
-Reference: #link("reference/python/XtX.design_products.html")[design_products], #link("reference/python/XtX.row_kernel.html")[row_kernel], #link("reference/python/XtX.from_batches.html")[from_batches], #link("reference/python/XtX.design_reduce.html")[design_reduce], #link("reference/python/XtX.gram_operator.html")[gram_operator].
+Reference: #link("reference/python/XtX.design_products.html")[design_products], #link("reference/python/XtX.design_fuse.html")[design_fuse], #link("reference/python/XtX.row_kernel.html")[row_kernel], #link("reference/python/XtX.from_batches.html")[from_batches], #link("reference/python/XtX.design_reduce.html")[design_reduce], #link("reference/python/XtX.gram_operator.html")[gram_operator].

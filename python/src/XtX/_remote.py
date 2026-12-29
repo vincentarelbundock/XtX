@@ -45,7 +45,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _core, _remote_compress
+from . import _core, _fuse, _remote_compress
 from ._design import _reduction_axis
 from ._groups import GroupStatistics
 from ._numpy import unwrap
@@ -387,6 +387,9 @@ class RemoteDesign(_RemoteRows):
 
     # -- the database ------------------------------------------------------------
     def _query(self, sql: str) -> pd.DataFrame:
+        return _fuse.queries(self, [sql])[0]
+
+    def _query_now(self, sql: str) -> pd.DataFrame:
         self._log.append(sql)
         return self._con.execute(sql).df()
 
@@ -458,7 +461,7 @@ class RemoteDesign(_RemoteRows):
     def _scan(self, op: str, req: tuple):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         base, sqls, masks, items, roles, sets = _core.sql_request(self._kw, self._desc_for(repr(req)), op, req)
-        results = [self._keys_exact(self._query(q)) for q in sqls]
+        results = [self._keys_exact(df) for df in _fuse.queries(self, sqls)]
         for df in results:
             for nm in df.columns:
                 if nm.startswith("__xtx_m"):

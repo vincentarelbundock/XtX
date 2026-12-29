@@ -209,8 +209,12 @@ xtx_col_type <- function(x) {
 }
 
 ## Run a query (with the option xtx.remote_debug, print it; with the option
-## xtx.sql_log, record it).
+## xtx.sql_log, record it). In design_fuse(), see xtx_queries().
 xtx_query <- function(D, sql) {
+    if (is.null(xtx_fusing$todo)) xtx_query_now(D, sql) else xtx_queries(D, as.character(sql))[[1L]]
+}
+
+xtx_query_now <- function(D, sql) {
     if (isTRUE(getOption("xtx.remote_debug"))) {
         message(sql)
     }

@@ -13,9 +13,9 @@ from decimal import Decimal
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from . import _core
+from ._optional import pd
 
 # The database of a DB-API connection, by the first part of the name of its module (None: ask the connection)
 _MODULES = {
@@ -150,6 +150,10 @@ class DialectConnection:
             raise ValueError(f"Remote designs do not know the SQL of {dbms}.")
         version = str(self._run("SELECT VERSION()").fetchall()[0][0]).lower()
         return "mariadb" if "mariadb" in version else "mysql"
+
+    def same(self) -> tuple:
+        """Equal for two connections whose statements can be put together (see _fuse.py)."""
+        return id(self._con), self.dialect, tuple(self._names), self._kinds
 
     def _run(self, sql: str) -> _Result:
         """The rows of a statement in the SQL of the database."""

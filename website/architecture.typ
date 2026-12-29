@@ -85,6 +85,8 @@ The functions are listed in #link("operations.html#products-and-sums")[Operation
 
 #link("fused-operations.html")[`design_products()`] selects the requested outputs before traversing the design. For example, joint prediction can share term blocks and contrast lookups between $X b$ and $"diag"(X V X')$. A loss and its derivatives can share tiles with direct products. Designs that cannot use the tiled evaluator can compute the products separately and evaluate a callback on the full predictor. Python uses the tiles only for the derivatives of a native loss, where they are faster, and separate products for everything else.
 
+`design_fuse()` takes any operations. Each is evaluated until it asks the database for a sum. That query waits, and the next operation is evaluated, until none is left (`r/R/fuse.R`, `python/src/XtX/_fuse.py`). The core then reads the waiting statements (`c/src/fuse.c`). It puts together those with the same source and the same filter, numbers their expressions so that a sum that appears twice is computed once, and says which columns each operation reads. Factors of the designs with few cells share a statement, and the host adds the cells up for each operation. A statement that does not have the form of the package's own sums is sent as it is.
+
 The installed header `xtx_tiles.h` provides `xtx_tile_evaluator()` for native callers. Its callback receives a zero-based starting row, a tile of predictors, optional quadratic forms and buffers for the requested derivatives. The callback returns a sum over the tile. It must be safe to run on worker threads and must avoid the R API. The caller handles unsupported layouts and chooses the optimization steps.
 
 = Shared C core
@@ -101,6 +103,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks and coefficient refinement],
+  [`fuse.c`], [Statements of remote designs as fewer, each sum once (`design_fuse()`)],
   [`sql.c`], [The SQL generator of remote designs (DuckDB): from a description of the terms, the base and scan statements, `GROUPING SETS` merged under a cap on the cells, identifier quoting and the keys of the results],
   [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values and automatic compression],
 )

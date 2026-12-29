@@ -79,7 +79,8 @@
 #' @section Remote and streamed data:
 #' On a remote design, use column names, columns of the design or
 #' `DBI::SQL()` expressions for `y`, `w` and `offset`. Row-wise outputs
-#' stay lazy. Weighted and unweighted products use separate aggregations.
+#' stay lazy. Weighted and unweighted products share a scan. To share it
+#' with other operations too, see [design_fuse()].
 #' Losses require local rows. For remote or streamed data, evaluate
 #' the loss in [design_reduce()] using each batch's response and weights.
 #' @examples
@@ -340,24 +341,28 @@ xtx_remote_products <- function(x, b, y, w, V, offset, need) {
     weight <- if (!is.null(w)) xtx_remote_cols(D, w, "w")$sql
     sc <- D$scale
     D <- xtx_remote_unscaled(D)
-    for (keys in list(c("xtx", "xty", "yty"), c("xtwx", "xtwy", "ytwy"))) {
+    direct <- function(keys) {
+        out <- list()
         take <- keys %in% need
-        if (!any(take)) next
+        if (!any(take)) return(out)
         ww <- if (keys[1L] == "xtwx") weight
         if (take[1L] || take[2L]) {
             z <- xtx_sql_moments(D, if (take[2L] || (take[3L] && is.null(sc))) ys else character(),
                                  xtx_sql_times(sc, sc, ww), gram = take[1L],
                                  wy = if (!is.null(sc)) xtx_sql_times(sc, ww),
                                  transpose = take[2L], response_gram = take[3L] && is.null(sc))
-            if (take[1L]) ans[[keys[1L]]] <- z$xtx[cols, cols, drop = FALSE]
-            if (take[2L]) ans[[keys[2L]]] <- z$xty[cols, , drop = FALSE]
+            if (take[1L]) out[[keys[1L]]] <- z$xtx[cols, cols, drop = FALSE]
+            if (take[2L]) out[[keys[2L]]] <- z$xty[cols, , drop = FALSE]
         }
         if (take[3L]) {
             if (!is.null(sc) || !any(take[1:2])) z <- xtx_sql_moments(D, ys, ww, gram = FALSE, transpose = FALSE)
-            ans[[keys[3L]]] <- z$yty
+            out[[keys[3L]]] <- z$yty
         }
+        out
     }
-    ans
+    # (one scan for both)
+    both <- xtx_fuse(list(function() direct(c("xtx", "xty", "yty")), function() direct(c("xtwx", "xtwy", "ytwy"))))
+    c(ans, both[[1L]], both[[2L]])
 }
 
 # Share packed panels for numeric matrices, term blocks and contrast
