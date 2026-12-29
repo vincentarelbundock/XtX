@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="def designstatistic( x: Design, stat: str = &quot;sum&quot;, by: Any = None,">
-    <meta property="og:description" content="def designstatistic( x: Design, stat: str = &quot;sum&quot;, by: Any = None,">
-    <meta name="twitter:description" content="def designstatistic( x: Design, stat: str = &quot;sum&quot;, by: Any = None,">
+    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
     
     
     
@@ -3215,7 +3215,7 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
-)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>stat</code></td><td><code>"sum"</code> or <code>"mean"</code>.</td></tr><tr><td><code>by</code></td><td>None, or one group label per row (an array, a pandas Series, a polars Series): then one row of results per group, the groups in sorted order. Or a <code>Groups</code> made by <code>design_groups</code> on this design (rows in the order of its levels). For a remote design: a column of the table, a SQL expression (a string), a column of the design, or a <code>RemoteGroups</code> made by <code>design_groups</code> on this design.</td></tr><tr><td><code>weights</code></td><td>Optional row weights w: <code>"sum"</code> is sum(w x) and <code>"mean"</code> is sum(w x) / sum(w).</td></tr></table><h3 id="value">Value</h3><p>An array with one value per column of the design (<code>by=None</code>), or a <code>GroupStatistics</code> with one row per group.</p>
+)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>stat</code></td><td><code>"sum"</code> or <code>"mean"</code>.</td></tr><tr><td><code>by</code></td><td>None, or one group label per row (an array, a pandas Series, a polars Series): then one row of results per group, the groups in sorted order. Or a <code>Groups</code> made by <code>design_groups</code> on this design (rows in the order of its levels). For a remote design: a column of the table, a SQL expression (a string), a column of the design, or a <code>RemoteGroups</code> made by <code>design_groups</code> on this design.</td></tr><tr><td><code>weights</code></td><td>Optional row weights w: <code>"sum"</code> is sum(w x) and <code>"mean"</code> is sum(w x) / sum(w).</td></tr></table><h3 id="value">Value</h3><p>An array with one value per column of the design (<code>by=None</code>), or a <code>GroupStatistics</code> with one row per group. With a remote grouping made with <code>lazy=True</code>, its <code>.values</code> can be lazy. Use <code>g @ result</code> or <code>s = result.values; s.T @ s</code> to stay in SQL, or <code>result.to_numpy()</code> to read the matrix. Repeated sweeps and weighted means outside DuckDB can use the ordinary array path.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
