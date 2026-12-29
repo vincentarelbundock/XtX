@@ -88,6 +88,21 @@ for (db in names(cons)) {
     a <- design_statistic(R, "sum", by = design_groups(R, "g"))
     b <- rowsum(as.matrix(D), k$g)
     expect_equal(unname(as.matrix(a)[order(rownames(a)), ]), unname(b), info = db)
+    ## the within transformation, by hand
+    within <- function(D, col, g) {
+        Z <- cbind(D[, "x"], y = col("y"))
+        Z <- Z - g %*% design_statistic(Z, "mean", by = g)
+        Z <- cbind(Z, col("w"))
+        list(crossprod(Z), crossprod(Z, col("w") * Z), crossprod(D, Z), colSums(Z %*% diag(3)))
+    }
+    for (key in c("g", "i", "f")) {
+        expect_equal(
+            within(R, function(v) design_column(R, v), design_groups(R, key)),
+            within(D, function(v) k[[v]], design_groups(D, k[key])),
+            info = paste(db, key)
+        )
+    }
+    expect_true(is.na(crossprod(design_column(R, "w"), with(R, ifelse(y > 0, y, NA)))[1L]), info = db)
     expect_error(design_matrix(~ cumsum(x), con, table = "xtx_r", na.action = na.omit), "DuckDB", info = db)
     DBI::dbRemoveTable(con, "xtx_r")
     DBI::dbDisconnect(con)

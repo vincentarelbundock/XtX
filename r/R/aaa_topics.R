@@ -353,9 +353,31 @@
 #' `mean()` return numbers, one query whatever the number of arguments;
 #' `as.vector()`, `as.matrix()` and `as.data.frame()` read the values (with
 #' `keep`, columns of the remote data to read with them, such as a key);
-#' `cbind()` binds columns of the same design side by side; `rowSums()`
-#' sums them. [design_statistic()] gives the sums or means of several
-#' columns, within groups and weighted, in one query.
+#' [design_statistic()] gives the sums or means of several columns, within
+#' groups and weighted, in one query.
+#'
+#' @section Matrices of columns:
+#' `cbind()` binds columns of one design, and designs, side by side:
+#' `Z <- cbind(D, y = with(D, y))`. In memory `Z` is a matrix; remotely it
+#' is a column with several columns, and no query is run. A design enters by
+#' its columns, one per factor level (in memory, by its dense matrix), so
+#' `crossprod(D)` remains the faster product for a design with many levels.
+#' `cbind()` of a grouping is an error.
+#'
+#' A remote `Z` has the algebra of the matrix in memory, with the same names:
+#' * `crossprod(Z)`, `crossprod(Z, X)`, `crossprod(Z, D)`, `crossprod(D, Z)`,
+#'   `t(Z) %*% X`, `colSums(Z)` and `colMeans(Z)` are matrices and vectors
+#'   in R, one query each. For weights, `crossprod(Z, w * Z)`.
+#' * `Z %*% B`, `tcrossprod(Z, B)`, `rowSums(Z)`, `rowMeans(Z)` and
+#'   arithmetic are remote columns; `Z[, j]` selects columns by number or by
+#'   name.
+#' * `D - Z` and `D + Z` are the columns of the design minus or plus `Z`
+#'   (in memory a matrix; also with a vector, one value per row).
+#'
+#' With `g <- design_groups(D, "firm")`, one step of a within transformation
+#' is `Z - g %*% design_statistic(Z, "mean", by = g)`. A remote column is
+#' computed again by each query that reads it, so many such steps in a row
+#' make long queries.
 #'
 #' Columns of different designs do not combine (a subset `D[i, ]` is another
 #' design). SQL `NULL` is `NA` and IEEE `NaN` is `NaN`, with R's rules.
@@ -528,7 +550,7 @@
 #' @param deparse.level Not used.
 #' @param ... Not used (an extra argument to `colSums()` and friends is an
 #'   error), except: for `crossprod()`, `weights`, `by`, `groups` and
-#'   `max_size`, by name (see *Products and sums*); for `cbind()`, columns
+#'   `max_size`, by name (see *Products and sums*); for `cbind()`, columns, designs
 #'   or numbers; for `qr()` on a
 #'   remote design, `y`, a column of the design whose products `X'y` are
 #'   computed in the scan that computes `X'X`, and kept for
@@ -595,6 +617,13 @@
 #' eta <- D %*% b
 #' r <- with(D, y - eta)
 #' with(D, ifelse(abs(r) > 1, sign(r), r))[1:5]
+#'
+#' ## a within transformation: the slope of x with the groups of f absorbed
+#' g <- design_groups(D, "f")
+#' Z <- cbind(y = with(D, y), x = with(D, x))
+#' Z <- Z - g %*% design_statistic(Z, "mean", by = g)
+#' A <- crossprod(Z)
+#' A["x", "y"] / A["x", "x"]
 #'
 #' ## counterfactual designs
 #' fit <- lm(y ~ splines::ns(x, 3) * f, data = d)

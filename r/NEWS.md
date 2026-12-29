@@ -4,6 +4,14 @@
   PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena and
   BigQuery, in addition to DuckDB. The SQL for SQL Server and BigQuery has
   not been run on a server.
+* The columns of a remote design have the matrix algebra of a matrix in
+  memory: `crossprod(Z)`, `crossprod(Z, w * Z)`, `crossprod(Z, D)`,
+  `Z %*% B`, `t(Z) %*% X`, `tcrossprod(Z, B)`, `colSums(Z)`, `colMeans(Z)`
+  and `rowMeans(Z)`, with the same column names.
+* `cbind()` accepts designs, alone or with columns, and names the columns of
+  a remote result. It used to return a meaningless list for a design in
+  memory. `cbind()` of a grouping is now an error.
+* `D - Z` and `D + Z` accept columns, such as `D - g %*% means`.
 * `quadratic_diagonal()`, `gram_diagonal()` and `bilinear_diagonal()` are
   removed. Use `design_products()` with `outputs = "diag_xvxt"` for the
   first, and `"diag_xtx"` or `"diag_xtwx"` for the second. For the third,

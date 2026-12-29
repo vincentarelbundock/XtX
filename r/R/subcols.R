@@ -377,6 +377,10 @@ Ops.xtx_sub <- function(e1, e2) {
         return(xtx_sub(out, xtx_sub_cols(D)))
     }
     if (op %in% c("+", "-")) {
+        out <- xtx_ops_columns(op, e1, e2)
+        if (!is.null(out)) {
+            return(out)
+        }
         if (
             !(s1 && s2) ||
                 !identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) ||

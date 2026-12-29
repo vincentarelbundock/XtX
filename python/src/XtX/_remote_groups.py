@@ -7,6 +7,7 @@ those levels.  No row-level key comes to Python, and nothing depends on the orde
 
 from __future__ import annotations
 
+import datetime
 from typing import Any
 
 import numpy as np
@@ -31,6 +32,8 @@ class RemoteGroups:
     * ``g.T @ y``: the sums of ``y`` within each group, with ``y`` a column or SQL expression of the table,
       a column of the design (a :class:`RemoteColumn`), or a list of them (``G`` or ``G x K``); a missing
       ``y`` makes the sum of its group NaN;
+    * ``g @ values``: the value of its group in each row (``values`` has one value, or row, per group), a lazy
+      column of the design;
     * ``g1.T @ g2``: the number of rows in each pair of groups, a SciPy sparse ``G1 x G2`` matrix (CSR).
 
     A grouping belongs to its design: using it with another design (even one made again from the same
@@ -85,8 +88,16 @@ class RemoteGroups:
         return RemoteGroupsT(self)
 
     def __matmul__(self, values: Any):
-        raise NotImplementedError("`g @ values` gives a value per row, and a remote grouping keeps the rows in the "
-                                  "database: it supports `g.T @ D`, `g.T @ y`, `g1.T @ g2` and design_statistic().")
+        """The value of each row's group (``values`` has one value, or row, per group, in the order of ``levels``):
+        a lazy column of the design, from a join on the key.  ``Z - g @ ((g.T @ Z) / g.counts[:, None])`` takes
+        the group means out of the columns ``Z``."""
+        values = unwrap(values)
+        if isinstance(values, (RemoteGroups, RemoteGroupsT)) or not hasattr(values, "__len__"):
+            raise TypeError("`g @ values`: values must be an array with one value (row) per group.")
+        v = np.asarray(values.to_numpy() if hasattr(values, "to_numpy") else values, dtype=np.float64)
+        if v.ndim not in (1, 2) or v.shape[0] != self.G or 0 in v.shape:
+            raise ValueError(f"`values` must have one value (row) per group: {self.G}.")
+        return _lookup(self, v.reshape(self.G, -1), v.ndim == 1)
 
     # --- internals ----------------------------------------------------
 
@@ -180,6 +191,56 @@ class RemoteGroupsT:
             s[pd.to_numeric(df[f"__xtx_n{j}"]).to_numpy() > 0] = np.nan  # (a missing y: its group is missing)
             out[pos, j] = s
         return out[:, 0] if vec else out
+
+
+def _literal(v: Any) -> str:
+    """A level of a key as SQL."""
+    from ._remote import _sql_double
+
+    if isinstance(v, (bool, np.bool_)):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, (int, np.integer)):
+        return str(int(v))
+    if isinstance(v, (float, np.floating)):
+        return _sql_double(float(v))
+    text = "'%s'" % str(v).replace("'", "''")
+    if isinstance(v, datetime.datetime):
+        return f"CAST({text} AS TIMESTAMP)"
+    return f"CAST({text} AS DATE)" if isinstance(v, datetime.date) else text
+
+
+def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
+    """The rows of `v` (G x k) of each row's group, as a column: a join to the values by level.  In DuckDB they are
+    in a temporary table, which lives as long as the connection (R's xtx_c_lookup()); elsewhere in the statement, so
+    that no right to create tables is needed."""
+    from ._remote import _sql_double
+    from ._remote_columns import RemoteColumn, _Node, _stem
+    from ._remote_dialects import DialectConnection
+    from ._remote_source import RelationConnection
+
+    D = g.design
+    key, conv = g._sql_key()
+    levels = [str(x) for x in g._index] if conv is not None else list(g._index)
+    names = ["v%d" % (j + 1) for j in range(v.shape[1])]
+    stem = _stem("lk", D._types)
+    if isinstance(D._con, DialectConnection):
+        rows = ", ".join("(%s, %s)" % (_literal(lv), ", ".join(_sql_double(float(x)) for x in r))
+                         for lv, r in zip(levels, v))
+        table = "(VALUES %s) AS l(k, %s)" % (rows, ", ".join(names))
+    else:
+        frame = pd.DataFrame({"k": levels if conv is not None else g._index, **dict(zip(names, v.T))})
+        if isinstance(D._con, RelationConnection):
+            D._con.write(stem, frame)
+        else:
+            D._con.register(stem + "_r", frame)
+            try:
+                D._con.execute(f'CREATE TEMPORARY TABLE "{stem}" AS SELECT * FROM "{stem}_r"')
+            finally:
+                D._con.unregister(stem + "_r")
+        table = f'"{stem}" AS l'
+    out = [f"{stem}_{j + 1}" for j in range(len(names))]
+    node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {key} = l.k")
+    return RemoteColumn(D, ["s.%s" % c for c in out], (node,), vec=vec)
 
 
 def _crosstab(g1: RemoteGroups, g2: RemoteGroups):

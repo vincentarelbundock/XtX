@@ -341,7 +341,7 @@ xtx_groups_colnames <- function(x) {
     if (is.character(x)) {
         return(x)
     }
-    if (is.matrix(x) || is.data.frame(x)) {
+    if (is.matrix(x) || is.data.frame(x) || xtx_is_column(x)) {
         return(colnames(x))
     }
     if (is.list(x) && is.null(oldClass(x))) {

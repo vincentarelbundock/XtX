@@ -974,6 +974,11 @@ Ops.xtx_remote <- function(e1, e2) {
         }
         D$scale <- xtx_remote_scale_sql(D, s, op)
         return(D)
+    } else if (op %in% c("+", "-")) {
+        out <- xtx_ops_columns(op, e1, e2)
+        if (!is.null(out)) {
+            return(out)
+        }
     }
     stop(sprintf("`%s` is not supported for remote designs.", op), call. = FALSE)
 }
@@ -1006,6 +1011,9 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     if (!is.null(a)) {
         return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
     }
+    if (xtx_is_column(x)) {
+        return(t(crossprod(y, x)))
+    }
     if (!inherits(x, "xtx_remote")) {
         stop(
             "Only `crossprod(design)`, `crossprod(design, design)` and `crossprod(design, \"column\")` are supported, with a design first.",
@@ -1034,7 +1042,7 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     }
     yc <- xtx_remote_cols(x, y, "y", several = TRUE)
     out <- xtx_remote_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale, gram = FALSE)$xty
-    colnames(out) <- yc$names
+    colnames(out) <- yc$names %||% colnames(y)
     out
 }
 

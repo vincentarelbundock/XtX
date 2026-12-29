@@ -255,6 +255,8 @@ np.mean(np.asarray(r) ** 2)
   ]
 ]
 
+Columns side by side, `Z <- cbind(D, r)` (`XtX.column_stack([D, r])`), have the algebra of a matrix: `crossprod(Z)`, `Z %*% b` and `colSums(Z)` (`Z.T @ Z`, `Z @ b`, `Z.sum(axis=0)`), one query each. See #link("recipes/demeaning.html#several-variables-two-groupings-and-clustered-errors")[two-way fixed effects with clustered errors] written with them.
+
 The Python columns have arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `sum()`, `mean()`, `min()`, `max()` and `exp`, `log`, `sqrt` and `abs`; the rest of the R column functions are listed in #link("operations.html#r-and-python")[R and Python].
 
 A column is valid while its connection is open: the views and temporary tables it reads belong to the session of the connection. To keep values, store them in a permanent table with `compute = "name"` (R), or read them into memory.

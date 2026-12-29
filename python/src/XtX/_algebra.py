@@ -285,6 +285,15 @@ def _scale_vector(s: Any, n: int) -> np.ndarray:
 
 def add(x: Any, y: Any, sign: int = 1) -> Any:
     """x + y (or x - y): designs, scaled designs, combinations, or column subsets alike."""
+    if isinstance(x, np.ndarray) != isinstance(y, np.ndarray):  # (columns, as `D - g @ m`: numpy's arithmetic)
+        A, B = np.asarray(x), np.asarray(y)
+        n = (y if isinstance(x, np.ndarray) else x).n
+        other = A if isinstance(x, np.ndarray) else B
+        if other.ndim != 2:
+            raise TypeError("`+` and `-` need two designs, or a design and a matrix with one row per row of it.")
+        if other.shape[0] != n:
+            raise ValueError(f"`+` and `-` of a design and an array need a matrix with {n} rows.")
+        return A + B if sign > 0 else A - B
     if isinstance(x, DesignColumns) or isinstance(y, DesignColumns):
         if not (isinstance(x, DesignColumns) and isinstance(y, DesignColumns)) or not np.array_equal(
                 x._cols, y._cols) or x._parent.columns != y._parent.columns:

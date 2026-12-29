@@ -31,7 +31,17 @@ Ops.xtx_matrix <- function(e1, e2) {
         return(xtx_scale(if (d1) e1 else e2, s))
     } else if (op %in% c("+", "-")) {
         if (!inherits(e1, "xtx_matrix") || !inherits(e2, "xtx_matrix")) {
-            stop(sprintf("`%s` needs two design matrices.", op), call. = FALSE)
+            out <- xtx_ops_columns(op, e1, e2)
+            if (!is.null(out)) {
+                return(out)
+            }
+            stop(
+                sprintf(
+                    "`%s` needs two design matrices, or a design and a numeric vector or matrix with one value or row per row of it.",
+                    op
+                ),
+                call. = FALSE
+            )
         }
         t2 <- xtx_terms(e2)
         if (op == "-") {
@@ -44,6 +54,11 @@ Ops.xtx_matrix <- function(e1, e2) {
     }
     stop(sprintf("`%s` is not supported for design matrices.", op), call. = FALSE)
 }
+
+## (a design in memory with a remote column: the design's method, for its
+## error)
+#' @export
+chooseOpsMethod.xtx_matrix <- function(x, y, mx, my, cl, reverse) inherits(y, "xtx_column")
 
 ## Is `x` a combination of scaled designs (rather than one plain design)?
 xtx_is_comb <- function(x) !is.null(x[["design"]])
@@ -1260,7 +1275,7 @@ print.xtx_t <- function(x, ...) {
         }
         return(t(y$design %*% t(x)))
     }
-    if (tx && inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub"))) {
+    if (tx && inherits(y, c("xtx_matrix", "xtx_remote", "xtx_sub", "xtx_column"))) {
         return(crossprod(x$design, y))
     }
     stop(

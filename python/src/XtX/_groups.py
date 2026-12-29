@@ -282,6 +282,8 @@ class Groups:
         One array per key variable, by name: its value in each group, in
         code order (entry ``l`` is group ``l+1``). ``pandas.DataFrame(g.levels)``
         is a table of the groups.
+    counts : numpy.ndarray
+        The number of rows in each group.
     n : int
         The number of rows of the design.
     design : Design
@@ -308,6 +310,10 @@ class Groups:
     @property
     def shape(self) -> tuple[int, int]:
         return (self.n, self.G)
+
+    @property
+    def counts(self) -> np.ndarray:
+        return np.bincount(self.codes, minlength=self.G + 1)[1:]
 
     @property
     def T(self) -> "GroupsT":

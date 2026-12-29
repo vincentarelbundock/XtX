@@ -25,10 +25,11 @@
 - [FormulaicMaterializer](https://vincentarelbundock.github.io/XtX/reference/python/XtX.FormulaicMaterializer.html)
 - [GroupStatistics](https://vincentarelbundock.github.io/XtX/reference/python/XtX.GroupStatistics.html)
 - [Groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.Groups.html): def matmul(self, values: Any)
-- [RemoteColumn](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteColumn.html): def compute(self)
+- [RemoteColumn](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteColumn.html): def T(self)
 - [RemoteDesign](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteDesign.html): def T(self)
-- [RemoteGroups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html)
+- [RemoteGroups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteGroups.html): def matmul(self, values: Any)
 - [RemoteScaled](https://vincentarelbundock.github.io/XtX/reference/python/XtX.RemoteScaled.html): def T(self)
+- [column_stack](https://vincentarelbundock.github.io/XtX/reference/python/XtX.column_stack.html): def columnstack(tup: Any)
 - [design_finite](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_finite.html): def designfinite(x: Design)
 - [design_groups](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_groups.html): def designgroups(x: Any, key: Any, levels: Any = None)
 - [design_products](https://vincentarelbundock.github.io/XtX/reference/python/XtX.design_products.html): def designproducts( x: Any, b: Any = None, loss: Callable | None = None,

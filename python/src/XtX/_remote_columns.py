@@ -114,9 +114,9 @@ def _parts(D: Any):
     return Ls, Cs, cols
 
 
-def predict_sql(D: Any, B: np.ndarray) -> tuple:
+def predict_sql(D: Any, B: np.ndarray, select: bool = False) -> tuple:
     """X B for the rows of the source `s` of the design as SQL: one expression per column of B, and the joins
-    they read ("" when none)."""
+    they read ("" when none).  `select`: B selects columns, and each is the expression of its own term alone."""
     levels, is_enum, dicts = [], [], []
     for v in D._vars:
         if v.kind == "factor":
@@ -130,10 +130,10 @@ def predict_sql(D: Any, B: np.ndarray) -> tuple:
             dicts.append(None)
     Ls, Cs, cols = _parts(D)
     return _core.sql_predict(D._kw, D._desc, levels, is_enum, dicts, Ls, Cs, cols,
-                             np.asfortranarray(B, dtype=np.float64), False)
+                             np.asfortranarray(B, dtype=np.float64), select)
 
 
-def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn":
+def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = False) -> "RemoteColumn":
     """``D @ B``: a column (K columns for a p x K matrix B), over the rows of the design."""
     b = np.asarray(B)
     if not (np.issubdtype(b.dtype, np.number) or b.dtype == bool):
@@ -148,12 +148,19 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn"
         raise ValueError(f"matmul: the design has {D.p} columns, the operand {M.shape[0]} rows.")
     if not np.all(np.isfinite(M)):
         raise ValueError("`B` must be finite.")
-    exprs, joins = predict_sql(D, M)
+    exprs, joins = predict_sql(D, M, select)
     stem = _stem("p", D._types)
     names = [f"{stem}_{j + 1}" for j in range(M.shape[1])]
     node = _Node(stem, ", ".join(f"{e} AS {n}" for e, n in zip(exprs, names)), joins)
     return RemoteColumn(D, ["s.%s" % n for n in names], (node,), vec=vec,
                         label=None if label is None else [label] * M.shape[1])
+
+
+def design_columns(D: Any) -> "RemoteColumn":
+    """The p columns of a remote design (scaled or not) as a matrix column."""
+    base = getattr(D, "_base", D)
+    X = design_mult(base, np.eye(base.p), None, select=True)
+    return X if base is D else D._s * X
 
 
 # ----------------------------------------------------------------------------
@@ -187,7 +194,10 @@ class RemoteColumn:
       for a column, an n x k matrix for k columns);
     * ``col.to_frame(keep=["id"])``: a data frame, with columns of the data read in the same query.  Remote
       rows have no order: to match the values with other data, keep a key column;
-    * ``col[:, j]``: columns of a matrix column;
+    * ``col[:, j]``: columns of a matrix column (``col[:, None]`` makes one of a vector);
+    * ``Z @ b`` (a lazy column), ``Z.T @ X``, ``Z.T @ D``, ``y @ x`` and ``y @ Z`` (arrays, one query each): the
+      matrix products of numpy.  :func:`XtX.column_stack` puts columns and the design side by side, and ``D - Z``
+      and ``D + Z`` give the columns of the design minus or plus a matrix column;
     * ``col.compute()``: the column computed once, in a projection that later expressions refer to by name.
 
     Numpy arrays do not combine with a remote column (a value per row, and the rows have no order): use a
@@ -453,6 +463,8 @@ class RemoteColumn:
                              "select rows of the design instead.")
         j = key[1]
         k = self.k
+        if j is None and self._vec:  # (`y[:, None]`: a matrix of one column, as in numpy)
+            return RemoteColumn._raw(self._design, self._sql, self._nodes, False, self._label, self._lgl)
         if isinstance(j, (int, np.integer)):
             if not -k <= j < k:
                 raise IndexError("Column index out of range.")
@@ -528,12 +540,16 @@ class RemoteColumn:
         return RemoteColumn(self._design, [f(s) for s in self._sql], self._nodes, vec=self._vec)
 
     def __add__(self, o: Any) -> "RemoteColumn":
+        if _is_design(o):  # (`col + D`: the design gives its columns)
+            return NotImplemented
         return self._binary("+", self, o)
 
     def __radd__(self, o: Any) -> "RemoteColumn":
         return self._binary("+", o, self)
 
     def __sub__(self, o: Any) -> "RemoteColumn":
+        if _is_design(o):  # (`col - D`: the design gives its columns)
+            return NotImplemented
         return self._binary("-", self, o)
 
     def __rsub__(self, o: Any) -> "RemoteColumn":
@@ -569,6 +585,46 @@ class RemoteColumn:
 
     def __abs__(self) -> "RemoteColumn":
         return self._unary(lambda s: "abs(%s)" % s)
+
+    # -- matrix products -----------------------------------------------------
+    def _same_design(self, o: Any) -> None:
+        if o._design is not self._design:
+            self._operand(o)  # (the error)
+
+    def __matmul__(self, o: Any) -> Any:
+        """The products of the n x k matrix of the values, as numpy computes them: ``Z @ b`` (b a vector of k
+        numbers, or a k x m matrix) is a lazy column; ``y @ x`` and ``y @ Z``, y a vector, are y'x and y'Z, one
+        query.  The products of two matrices are ``Z.T @ X``."""
+        if isinstance(o, RemoteColumn):
+            if not self._vec:
+                raise ValueError("matmul: the product of two remote columns is `Z.T @ X`.")
+            self._same_design(o)
+            out = _products(self, o)[0]
+            return float(out[0]) if o._vec else out
+        if _is_design(o):
+            if not self._vec:
+                raise ValueError("matmul: the product of columns with a design is `Z.T @ D`.")
+            return o.T @ self
+        if self._vec:
+            raise TypeError("`y @ x` with a vector of remote values takes another column of the design; to multiply "
+                            "by a number, use `*`.")
+        b = np.asarray(o)
+        if b.dtype.kind not in "biuf" or b.ndim not in (1, 2):
+            raise TypeError("`Z @ b`: b must be a numeric vector or matrix with one value (row) per column of Z.")
+        if b.shape[0] != self.k or 0 in b.shape:
+            raise ValueError(f"matmul: the column has {self.k} columns, the operand {b.shape[0]} rows.")
+        b = b.astype(np.float64)
+        if not np.all(np.isfinite(b)):
+            raise ValueError("`b` must be finite.")
+        z = self.compute() if b.ndim == 2 and b.shape[1] > 1 else self  # (each column in several products)
+        sql = [" + ".join("%s * %s" % (e, _sql_double(float(v))) for e, v in zip(z._sql, bj))
+               for bj in b.reshape(self.k, -1).T]
+        return RemoteColumn(self._design, sql, z._nodes, vec=b.ndim == 1)
+
+    @property
+    def T(self) -> Any:
+        """The transpose, for products: ``Z.T @ X`` and ``Z.T @ D``.  Of a vector, the vector, as in numpy."""
+        return self if self._vec else RemoteColumnT(self)
 
     # -- comparisons and Boolean columns -------------------------------------
     # NumPy's rules on the values to_numpy() reads (NULL read as NaN): a comparison with NaN or NULL is False
@@ -692,6 +748,122 @@ def _sql_pow(a: str, b: str, e2: Any) -> str:
     return ("(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) "
             "WHEN {a} < 0 AND (isinf(CAST({b} AS DOUBLE)) OR (isinf(CAST({a} AS DOUBLE)) AND {b} <> floor({b}))) "
             "THEN CAST('NaN' AS DOUBLE) ELSE pow({a}, {b}) END)").format(a=a, b=b)
+
+
+class RemoteColumnT:
+    """The transpose of a matrix column: ``Z.T @ X``, ``Z.T @ y``, ``Z.T @ D``."""
+
+    __array_ufunc__ = None
+
+    def __init__(self, column: RemoteColumn):
+        self._column = column
+
+    @property
+    def T(self) -> RemoteColumn:
+        return self._column
+
+    @property
+    def shape(self) -> tuple:
+        return self._column.shape[::-1]
+
+    ndim = 2
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        return np.asarray(self._column.to_numpy(), dtype=dtype).T
+
+    def __repr__(self) -> str:
+        return "Transpose of " + repr(self._column)
+
+    def __matmul__(self, o: Any) -> np.ndarray:
+        """Z'X, k x m (Z'y, k values), in one query: ``o`` columns of the same design, or the design (scaled or
+        not).  A missing value in a column makes its products NaN, as in numpy."""
+        Z = self._column
+        if isinstance(o, RemoteColumn):
+            Z._same_design(o)
+            out = _products(Z, None if o is Z else o)
+            return out[:, 0] if o._vec else out
+        if _is_design(o):
+            return np.asarray(o.T @ Z).T
+        raise TypeError("`Z.T @ X`: X must be a column of the same design or the design (an array has a value per row, "
+                        "and remote rows have no order).")
+
+
+def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
+    """X'Y (X'X without y) of columns of a design, k x m, from one query (R's xtx_column_products())."""
+    D, k = x._design, x.k
+    # (each column is in several products: computed once, in a projection)
+    z = RemoteColumn._raw(D, x._sql + ([] if y is None else y._sql),
+                          x._nodes if y is None else _merge_nodes(x._nodes, y._nodes), False).compute()
+    v = ["CAST(%s AS DOUBLE)" % e for e in z._sql]
+    off = 0 if y is None else k
+    m = len(v) - off
+    ij = [(i, j) for j in range(m) for i in range(k) if y is not None or i <= j]
+    items = ["COALESCE(SUM(%s * %s), 0) AS p%d" % (v[i], v[j + off], q) for q, (i, j) in enumerate(ij)]
+    items += ["COUNT(*) - COUNT(%s) AS n%d" % (e, j) for j, e in enumerate(v)]
+    res = D._query("SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), z._relation(" ".join(v)),
+                                                          D._filter)).iloc[0]
+
+    miss = [res["n%d" % j] > 0 for j in range(len(v))]
+    out = np.zeros((k, m))
+    for q, (i, j) in enumerate(ij):
+        s = np.nan if miss[i] or miss[j + off] else float(res["p%d" % q])
+        out[i, j] = s
+        if y is None:
+            out[j, i] = s
+    return out
+
+
+def column_stack(tup: Any) -> Any:
+    """Columns side by side: :func:`numpy.column_stack` for remote columns.
+
+    With a :class:`RemoteColumn` or a remote design (scaled or not) in ``tup``, all must be columns of the same
+    design: the result is a lazy column with the columns of each, in order, and nothing is read.  Without one, this
+    is ``np.column_stack(tup)``, which gives a design in memory by its dense matrix.  (A function rather than
+    ``np.column_stack`` itself, which would read the values.)
+
+    Parameters
+    ----------
+    tup : sequence of RemoteColumn, RemoteDesign, RemoteScaled, or of array_like
+        Vectors, matrix columns and designs.
+
+    Returns
+    -------
+    RemoteColumn or numpy.ndarray
+
+    Examples
+    --------
+    >>> import duckdb, numpy as np, pandas as pd
+    >>> import XtX
+    >>> from formulaic import model_matrix
+    >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0]})
+    >>> con = duckdb.connect()
+    >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
+    >>> D = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
+    >>> Z = XtX.column_stack([D, D.column("y")])
+    >>> Z.shape
+    (4, 3)
+    >>> Z.T @ Z
+    array([[ 4., 11., 10.],
+           [11., 39., 32.],
+           [10., 32., 30.]])
+    >>> E = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
+    >>> bool(np.allclose(XtX.column_stack([E, d["y"]]).T @ XtX.column_stack([E, d["y"]]), Z.T @ Z))
+    True
+    """
+    from ._numpy import unwrap
+
+    xs = [unwrap(x) for x in tup]
+    if not any(isinstance(x, RemoteColumn) or _is_design(x) for x in xs):
+        return np.column_stack(xs)
+    cols = [design_columns(x) if _is_design(x) else x for x in xs]
+    first = next(x for x in cols if isinstance(x, RemoteColumn))
+    nodes: tuple = ()
+    for x in cols:
+        if not isinstance(x, RemoteColumn):
+            raise TypeError("column_stack() of remote columns takes only columns of one remote design and the design.")
+        first._operand(x)  # (checks the design)
+        nodes = _merge_nodes(nodes, x._nodes)
+    return RemoteColumn._raw(first._design, [e for x in cols for e in x._sql], nodes, False)
 
 
 def where(condition: Any, x: Any, y: Any) -> Any:

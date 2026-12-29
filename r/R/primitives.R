@@ -290,6 +290,9 @@ xtx_column_pick <- function(x, idx) {
     if (!is.null(u$label)) {
         out$label <- u$label[idx]
     }
+    if (!is.null(u$cn)) {
+        out$cn <- u$cn[idx]
+    }
     structure(out, class = "xtx_column")
 }
 
@@ -636,7 +639,7 @@ Ops.xtx_column <- function(e1, e2) {
             "+" = a,
             stop(sprintf("`%s` is not supported for remote columns.", op), call. = FALSE)
         )
-        return(xtx_column(u$frame, sql))
+        return(xtx_column_name(xtx_column(u$frame, sql), u$cn))
     }
     frame <- xtx_column_frame(e1, e2)
     ## a column of text against a string (the response of a remote frame
@@ -739,7 +742,8 @@ Ops.xtx_column <- function(e1, e2) {
     ## (AND, OR of columns that are never NULL are never NULL; the sums of a
     ## column known never NULL need no count of NULL values)
     nn <- op %in% c("&", "|") & rep_len(xtx_operand_notnull(e1), k) & rep_len(xtx_operand_notnull(e2), k)
-    xtx_column(frame, sql, notnull = nn, lgl = op %in% c("==", "!=", "<", ">", "<=", ">=", "&", "|"))
+    out <- xtx_column(frame, sql, notnull = nn, lgl = op %in% c("==", "!=", "<", ">", "<=", ">=", "&", "|"))
+    xtx_column_name(out, xtx_column_names_of(k, e1, e2))
 }
 
 ## Is an operand logical-valued (per column)? A logical column, TRUE, FALSE.
@@ -839,7 +843,7 @@ Math.xtx_column <- function(x, ...) {
         ## (round, signif, trunc, gamma, lgamma and the errors: R/columns_public.R)
         xtx_math_sql(x, .Generic, ...)
     )
-    xtx_column(unclass(x)$frame, sql)
+    xtx_column_name(xtx_column(unclass(x)$frame, sql), unclass(x)$cn)
 }
 
 ## log(x) and log(x, base) of a remote column, as R computes them (nm8t):
@@ -2447,13 +2451,14 @@ xtx_c_freeze <- function(col, table = FALSE, barrier = FALSE) {
                      join = suffix)
         )
     }
-    xtx_column(
+    out <- xtx_column(
         fr,
         sprintf("s.%s", xtx_qi(fr, nm)),
         notnull = u$notnull %||% FALSE,
         lgl = xtx_column_lgl(col),
         type = xtx_column_type(col)
     )
+    xtx_column_name(out, u$cn)
 }
 
 ## The values `exprs` (named SQL expressions of a column of frame `frame`)

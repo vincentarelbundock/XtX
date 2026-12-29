@@ -350,7 +350,7 @@ g @ values                      # each row gets the value of its group
   ]
 ]
 
-A grouping in memory has `codes`, `G`, `levels` (the key values of each group), `n` and `design` (a list in R, a `Groups` in Python; the codes are `1..G` in both); Python's remote `RemoteGroups` has `G`, `levels`, `counts`, `n` and `design`, and no codes. Results with one row per group are in code order: row `l` is the `l`-th row of `levels`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (in R remotely `D[DBI::SQL("cl IS NOT NULL"), ]`, in Python `D[mask]` in memory and `D.filter(~np.isnan(D.column("cl")))` remotely). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` in R (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]). In Python, in memory, the key is given by its values, since a design keeps its terms and not the variables of its formula; `levels=` codes the rows against the levels of an earlier grouping. On a remote design, Python's key is the name of one column of the table and the grouping a `RemoteGroups`: its levels (and `counts`) are read once, in the sorted order of `design_statistic(D, by="g")`, and the operations then group in the database, without fetching the rows' keys. It supports `g.T @ D`, `g.T @ y` (a column, a SQL expression or a column of the design), `g1.T @ g2` and `design_statistic(D, by=g)`, not `g @ values`, `levels=` or several key variables, and it works only with the design it was made on.
+A grouping in memory has `codes`, `G`, `levels` (the key values of each group), `n` and `design` (a list in R, a `Groups` in Python, which also has `counts`; the codes are `1..G` in both); Python's remote `RemoteGroups` has `G`, `levels`, `counts`, `n` and `design`, and no codes. Results with one row per group are in code order: row `l` is the `l`-th row of `levels`. A missing key (`NA`, `NaN`, SQL `NULL`) is an error, so select the rows with a key first (in R remotely `D[DBI::SQL("cl IS NOT NULL"), ]`, in Python `D[mask]` in memory and `D.filter(~np.isnan(D.column("cl")))` remotely). The within transformation demeans a column by group: `y - g %*% design_statistic(y, "mean", by = g)` in R (see #link("recipes/demeaning.html#the-within-transformation")[the within transformation]). In Python, in memory, the key is given by its values, since a design keeps its terms and not the variables of its formula; `levels=` codes the rows against the levels of an earlier grouping. On a remote design, Python's key is the name of one column of the table and the grouping a `RemoteGroups`: its levels (and `counts`) are read once, in the sorted order of `design_statistic(D, by="g")`, and the operations then group in the database, without fetching the rows' keys. It supports `g.T @ D`, `g.T @ y` (a column, a SQL expression or a column of the design), `g1.T @ g2`, `g @ values` (a lazy column) and `design_statistic(D, by=g)`, not `levels=` or several key variables, and it works only with the design it was made on.
 
 Reference: #link("reference/r/design_groups.html")[design_groups].
 
@@ -372,6 +372,10 @@ exp(x); log(x); round(x)            # math functions, also lgamma() and others
 is.na(x)                            # NA and NaN, as in R
 sum(x); mean(x); range(x)           # summaries, also min(), max(), any(), all()
 as.vector(x); as.data.frame(x)      # read the values into R
+Z <- cbind(D, y, x)                 # designs and columns side by side
+crossprod(Z); crossprod(Z, w * Z)   # matrix algebra, also crossprod(Z, D),
+Z %*% b; colSums(Z); Z[, "y"]       #   t(Z) %*% x, colMeans(), rowSums()
+D - Z                               # the columns of a design minus Z
 with(D, x, compute = TRUE)          # store a remote column in a temp table
 with(D, x, compute = "t")           #   or in a permanent one
 ```
@@ -391,6 +395,10 @@ x + y; x * 2                        # arithmetic of columns of one design
 np.maximum(x, 0); XtX.where(x > 0, x, y)  # selection (np.minimum too)
 x.sum(); np.mean(x); x.min()        # summaries, also max(); remotely one query
 np.exp(x); np.log(x); np.sqrt(x)    # also abs(); log(0) is -Inf, as in R
+Z = XtX.column_stack([D, y, x])     # designs and columns side by side
+Z.T @ Z; Z.T @ (w[:, None] * Z)     # matrix algebra, also Z.T @ D, y @ x
+Z @ b; Z.sum(axis=0); Z[:, 0]
+D - Z                               # the columns of a design minus Z
 np.asarray(x); x.to_numpy()         # read the values (remotely, one query)
 x.to_frame(keep="id")               #   with columns of the data, to match them
 ```
@@ -399,6 +407,8 @@ x.to_frame(keep="id")               #   with columns of the data, to match them
 ]
 
 In memory a Python column is a numpy vector, in the order of `np.asarray(D)`. Remotely it is a `RemoteColumn`, and `D.column(expr)` translates the expression to SQL; a string that is not a formula term is used as SQL text, where `log()` is DuckDB's base-10 logarithm. A numpy array does not combine with a remote column, which has no order. A remote column gives what numpy gives on the values that `to_numpy()` reads, where SQL `NULL` is read as `nan`: a comparison with `nan` or `NULL` is `False` (`!=`: `True`), so a Boolean column is never missing, enters arithmetic as 0 and 1, and combines with `&`, `|` and `~`; a missing value makes `sum()`, `mean()`, `min()` and `max()` `nan`, as `np.sum()` (replace it first: `XtX.where(np.isnan(x), 0, x).sum()`).
+
+`cbind()` and `XtX.column_stack()` make a matrix of columns: a dense matrix in memory, and remotely a lazy column with several columns, whose products are one query each. A design enters by its columns, one per factor level, so the products of the design itself (`crossprod(D)`, `crossprod(D, y)`) stay the faster ones for a factor with many levels.
 
 In R, missing values follow R, also in a database: SQL `NULL` is `NA`, `NaN` stays `NaN`, and the summaries give `NA` where base R does. Remotely, an R expression without a SQL translation (a function of yours) is evaluated in R, batch by batch, with a message. Columns of one design combine into one statement, also when they come from separate products; columns of two designs, or stored separately with `compute`, do not. A column is valid while its connection is open, and printing it shows its dimensions and SQL without reading a row (see #link("out-of-core.html#columns")[Columns]).
 
@@ -492,7 +502,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Column selection], [`D[, j]`: numbers, names, logicals; `D[i, j]`], [`D[:, j]`: positions, names, slices, masks; `D[i, j]` with at most one array],
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
   [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is values or, remotely, one column name],
-  [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `sum()`, `mean()`, `min()`, `max()` and `exp`, `log`, `sqrt`, `abs`],
+  [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries, `cbind()`, `crossprod()`, `%*%`], [`D.column(expr)`: `XtX.column_stack()`, `@`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `sum()`, `mean()`, `min()`, `max()` and `exp`, `log`, `sqrt`, `abs`],
   [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.model_spec.get_model_matrix(d.assign(x=0))`, `D.model_spec.get_model_matrix(nd)`],
   [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],
   [Fitted models], [`design_matrix(fit, newdata = nd)`], [--],
@@ -501,7 +511,7 @@ The two packages compute products with the same C kernels, and split the work th
   [Options], [`options(xtx.threads = )` and seven others], [`XtX.options(threads=)` and three others, with the names of R's; see #link("#options")[Options]],
   [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables, views and queries (`con.table(name)`, `con.sql(query)`) and Parquet paths],
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_products()` for direct products], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_products()` for direct products; weights and responses may be columns],
-  [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
+  [Out of core: columns], [`with(D, expr)`, `D %*% b`, `cbind()`, `crossprod()`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, `XtX.column_stack()`, `@`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
   [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design: `"auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],
   [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],

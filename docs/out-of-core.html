@@ -3124,6 +3124,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.column_stack.html" aria-label="column_stack">column_stack</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_finite.html" aria-label="design_finite">design_finite</a></li>
 
     
@@ -3363,7 +3367,7 @@ r</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>&lt;R
 1   1 -1.217754
 2   2  1.461041
 3   3 -0.772775
-4   4 -2.161328</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">np.<span class="calepin-syntax-scope-22">mean</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(r) <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-23">2</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>np.float64(0.9856940362902991)</code></pre></div></wa-tab-panel></wa-tab-group><p>The Python columns have arithmetic, comparisons, <code>np.maximum()</code>, <code>np.minimum()</code>, <code>XtX.where()</code>, <code>sum()</code>, <code>mean()</code>, <code>min()</code>, <code>max()</code> and <code>exp</code>, <code>log</code>, <code>sqrt</code> and <code>abs</code>; the rest of the R column functions are listed in <a href="operations.html#r-and-python">R and Python</a>.</p><p>A column is valid while its connection is open: the views and temporary tables it reads belong to the session of the connection. To keep values, store them in a permanent table with <code>compute = "name"</code> (R), or read them into memory.</p><p>The recipes show a whole estimator on a database: <a href="recipes/standard_errors.html#on-a-database">robust standard errors</a>.</p><h2 id="larger-data">Larger data</h2><p>This section is R only (see <a href="operations.html#r-and-python">R and Python</a>).</p><p>A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process, so that its memory does not count in the measurements below.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">pq <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">file.path</span>(<span class="calepin-syntax-scope-21">tempdir</span>()<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">big.parquet</span><span class="calepin-syntax-scope-4">"</span>)
+4   4 -2.161328</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">np.<span class="calepin-syntax-scope-22">mean</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(r) <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-23">2</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>np.float64(0.9856940362902991)</code></pre></div></wa-tab-panel></wa-tab-group><p>Columns side by side, <code>Z &lt;- cbind(D, r)</code> (<code>XtX.column_stack([D, r])</code>), have the algebra of a matrix: <code>crossprod(Z)</code>, <code>Z %*% b</code> and <code>colSums(Z)</code> (<code>Z.T @ Z</code>, <code>Z @ b</code>, <code>Z.sum(axis=0)</code>), one query each. See <a href="recipes/demeaning.html#several-variables-two-groupings-and-clustered-errors">two-way fixed effects with clustered errors</a> written with them.</p><p>The Python columns have arithmetic, comparisons, <code>np.maximum()</code>, <code>np.minimum()</code>, <code>XtX.where()</code>, <code>sum()</code>, <code>mean()</code>, <code>min()</code>, <code>max()</code> and <code>exp</code>, <code>log</code>, <code>sqrt</code> and <code>abs</code>; the rest of the R column functions are listed in <a href="operations.html#r-and-python">R and Python</a>.</p><p>A column is valid while its connection is open: the views and temporary tables it reads belong to the session of the connection. To keep values, store them in a permanent table with <code>compute = "name"</code> (R), or read them into memory.</p><p>The recipes show a whole estimator on a database: <a href="recipes/standard_errors.html#on-a-database">robust standard errors</a>.</p><h2 id="larger-data">Larger data</h2><p>This section is R only (see <a href="operations.html#r-and-python">R and Python</a>).</p><p>A Parquet file with 100 million rows, written by DuckDB itself, so that R never holds the data. It is a panel: 10 million individuals, each observed 10 times, once a year. The file is written in a separate R process, so that its memory does not count in the measurements below.</p><div class="sourceCode" data-lang="R"><pre><code data-lang="r">pq <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-21">file.path</span>(<span class="calepin-syntax-scope-21">tempdir</span>()<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">big.parquet</span><span class="calepin-syntax-scope-4">"</span>)
 callr::<span class="calepin-syntax-scope-22">r</span>(<span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">pq</span>) {
     con <span class="calepin-syntax-scope-27">&lt;-</span> DBI::<span class="calepin-syntax-scope-22">dbConnect</span>(duckdb::<span class="calepin-syntax-scope-22">duckdb</span>())
     DBI::<span class="calepin-syntax-scope-22">dbExecute</span>(con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-21">paste0</span>(<span class="calepin-syntax-scope-4">"</span>
@@ -3459,6 +3463,13 @@ XtX <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-synt
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             

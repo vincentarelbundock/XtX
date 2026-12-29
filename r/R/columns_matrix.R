@@ -1,0 +1,293 @@
+## Matrix algebra on the columns of a remote design: a column with k SQL
+## expressions is the n x k matrix Z that cbind() makes in memory, with the
+## same products (crossprod(), %*%, t(), tcrossprod()), sums (colSums(),
+## colMeans(), rowMeans()) and column names. Each result with one value per
+## row is a lazy column; the others are one query.
+
+## ---- column names ----
+
+## A column with the names `nm` of its columns (NULL, or none that is not
+## empty: without names), as colnames() of a matrix in memory. They are
+## apart from `label`, the default names of as.data.frame().
+xtx_column_name <- function(x, nm) {
+    u <- unclass(x)
+    u$cn <- if (length(nm) == length(u$sql) && any(nzchar(nm))) nm
+    structure(u, class = "xtx_column")
+}
+
+## The names of the result of an operation column by column on `...`: those
+## of the first operand that has them (as R arithmetic on matrices).
+xtx_column_names_of <- function(k, ...) {
+    for (a in list(...)) {
+        nm <- if (xtx_is_column(a)) unclass(a)$cn
+        if (length(nm) == k) return(nm)
+    }
+    NULL
+}
+
+#' @export
+dimnames.xtx_column <- function(x) {
+    nm <- unclass(x)$cn
+    if (!is.null(nm)) list(NULL, nm)
+}
+
+## ---- designs and columns ----
+
+## The columns of a design (or of a subset D[, j]) as columns: in memory
+## its dense matrix, remotely a column with ncol(D) expressions.
+xtx_design_columns <- function(D) {
+    if (!xtx_is_remote(D)) {
+        out <- as.matrix(D)
+        attr(out, "assign") <- attr(out, "contrasts") <- NULL
+        return(out)
+    }
+    xtx_column_name(xtx_p_columns(D, seq_len(ncol(D))), colnames(D))
+}
+
+xtx_is_any_design <- function(x) inherits(x, c("xtx_matrix", "xtx_remote", "xtx_sub"))
+
+## Is `y` a value that `+` and `-` combine with the columns of design D? In
+## memory a vector with one value per row or an n x p matrix, remotely a
+## column. (A number is refused, as it always was: `D - 1` is usually a
+## mistake for a design with an intercept.)
+xtx_is_rowwise <- function(y, D) {
+    if (xtx_is_remote(D)) {
+        return(xtx_is_column(y))
+    }
+    if (is.object(y) || !(is.numeric(y) || is.logical(y))) {
+        return(FALSE)
+    }
+    if (is.null(dim(y))) length(y) == nrow(D) else identical(as.numeric(dim(y)), as.numeric(dim(D)))
+}
+
+## `D - Z` and `Z - D` (or `+`), a design and columns: columns, or NULL when
+## the operands are something else.
+xtx_ops_columns <- function(op, e1, e2) {
+    d1 <- xtx_is_any_design(e1)
+    if (d1 == xtx_is_any_design(e2)) {
+        return(NULL)
+    }
+    if (!xtx_is_rowwise(if (d1) e2 else e1, if (d1) e1 else e2)) {
+        return(NULL)
+    }
+    f <- get(op, envir = baseenv())
+    if (d1) f(xtx_design_columns(e1), e2) else f(e1, xtx_design_columns(e2))
+}
+
+## cbind() of designs and columns: the same function for each class, as R
+## asks of the methods of cbind() for arguments of several classes.
+xtx_cbind <- function(..., deparse.level = 1) {
+    args <- list(...)
+    ## (names as cbind(): given, else the symbol of a vector)
+    nm <- names(args) %||% character(length(args))
+    if (!identical(as.integer(deparse.level), 0L)) {
+        ex <- as.list(substitute(list(...)))[-1L]
+        sym <- vapply(ex, is.symbol, NA)
+        if (length(ex) == length(args)) nm[sym & nm == ""] <- vapply(ex[sym & nm == ""], as.character, "")
+    }
+    keep <- !vapply(args, is.null, NA)
+    args <- args[keep]
+    nm <- nm[keep]
+    if (any(vapply(args, inherits, NA, "xtx_groups"))) {
+        stop(
+            "A grouping has no columns to bind: use one grouping of both keys, or `g %*% values` for a value per row.",
+            call. = FALSE
+        )
+    }
+    design <- vapply(args, xtx_is_any_design, NA)
+    remote <- vapply(args, function(a) xtx_is_column(a) || xtx_is_remote(a), NA)
+    if (any(remote) && any(design & !remote)) {
+        stop("cbind() needs designs and columns that are all in memory, or all of one remote design.", call. = FALSE)
+    }
+    args[design] <- lapply(args[design], xtx_design_columns)
+    if (!any(remote)) {
+        names(args) <- nm
+        n <- nrow(args[[which(design)[1L]]])
+        bad <- vapply(args, function(a) !(NROW(a) == n || is.null(dim(a)) && length(a) == 1L), NA)
+        if (any(bad)) {
+            stop(sprintf("The columns to bind must have %d rows, as the design.", n), call. = FALSE)
+        }
+        return(do.call(cbind, args))
+    }
+    for (i in seq_along(args)) {
+        xtx_col_check(args[[i]], sprintf("..%d", i))
+    }
+    cn <- lapply(seq_along(args), function(i) {
+        a <- args[[i]]
+        colnames(a) %||% if (xtx_ncols(a) == 1L) nm[i] else character(xtx_ncols(a))
+    })
+    xtx_column_name(do.call(xtx_c_cbind, args), unlist(cn))
+}
+
+#' @rdname design_methods
+#' @export
+cbind.xtx_matrix <- xtx_cbind
+
+#' @export
+cbind.xtx_remote <- xtx_cbind
+
+#' @export
+cbind.xtx_sub <- xtx_cbind
+
+#' @rdname design_methods
+#' @export
+cbind.xtx_column <- xtx_cbind
+
+#' @export
+cbind.xtx_groups <- xtx_cbind
+
+## ---- products ----
+
+## X'Y of remote columns (X'X without y), a k x m matrix from one query. As
+## in memory, a missing value in a column makes its products NA.
+xtx_column_products <- function(x, y = NULL) {
+    k <- xtx_ncols(x)
+    z <- if (is.null(y)) x else xtx_c_cbind(x, y)
+    nn <- rep_len(unclass(z)$notnull %||% FALSE, xtx_ncols(z))
+    ## (each column is in several products: computed once, in a projection)
+    z <- xtx_c_freeze(z)
+    sql <- sprintf("CAST(%s AS DOUBLE)", unclass(z)$sql)
+    m <- length(sql) - if (is.null(y)) 0L else k
+    ij <- expand.grid(i = seq_len(k), j = seq_len(m))
+    if (is.null(y)) {
+        ij <- ij[ij$i <= ij$j, ]
+    }
+    off <- if (is.null(y)) 0L else k
+    fr <- xtx_frame_ready(unclass(z)$frame, sql)
+    items <- c(
+        sprintf("SUM(%s * %s) AS p%d", sql[ij$i], sql[ij$j + off], seq_len(nrow(ij))),
+        sprintf("SUM(CASE WHEN %s IS NULL THEN 1 ELSE 0 END) AS n%d", sql, seq_along(sql))[!nn]
+    )
+    res <- xtx_query(
+        fr,
+        sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
+    )
+    v <- vapply(seq_len(nrow(ij)), function(p) as.double(res[[paste0("p", p)]]), 0)
+    ## (NULL, the sum of no value, is 0)
+    v[is.na(v) & !is.nan(v)] <- 0
+    miss <- !nn
+    miss[!nn] <- vapply(which(!nn), function(j) isTRUE(as.numeric(res[[paste0("n", j)]]) > 0), NA)
+    v[miss[ij$i] | miss[ij$j + off]] <- NA_real_
+    out <- matrix(0, k, m)
+    out[cbind(ij$i, ij$j)] <- v
+    if (is.null(y)) {
+        out[cbind(ij$j, ij$i)] <- v
+    }
+    a <- unclass(x)$cn
+    b <- if (is.null(y)) a else unclass(y)$cn
+    if (!is.null(a) || !is.null(b)) {
+        dimnames(out) <- list(a, b)
+    }
+    out
+}
+
+## (with a remote design, crossprod.xtx_remote() is chosen)
+#' @rdname design_methods
+#' @method crossprod xtx_column
+#' @export
+crossprod.xtx_column <- function(x, y = NULL, ...) {
+    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
+    if (!is.null(a)) {
+        if (!is.null(a$weights) || !is.null(a$by)) {
+            stop(
+                "`crossprod()` of remote columns takes only `x` and `y`: for weights, `crossprod(x, w * y)`.",
+                call. = FALSE
+            )
+        }
+        x <- a$x
+        y <- a$y
+    }
+    if (!xtx_is_column(x) || !(is.null(y) || xtx_is_column(y))) {
+        stop(
+            "`crossprod(x, y)` of remote columns needs `y` to be columns of the same design, not a vector in memory.",
+            call. = FALSE
+        )
+    }
+    xtx_column_valid(x)
+    xtx_column_products(x, y)
+}
+
+#' @rdname design_methods
+#' @export
+`%*%.xtx_column` <- function(x, y) {
+    if (!xtx_is_column(x) || !is.numeric(y) || is.object(y)) {
+        stop(
+            "Only `x %*% b`, `b` a numeric vector or matrix, and `crossprod(x, y)` multiply remote columns.",
+            call. = FALSE
+        )
+    }
+    k <- xtx_ncols(x)
+    if (!is.matrix(y)) {
+        ## (a vector is a column, or a row for one column: as in memory)
+        y <- matrix(y, nrow = if (length(y) == k) k else 1L)
+    }
+    if (nrow(y) != k) {
+        stop("non-conformable arguments", call. = FALSE)
+    }
+    checkmate::assert_matrix(y, mode = "numeric", min.cols = 1L, any.missing = FALSE, .var.name = "b")
+    checkmate::assert_true(all(is.finite(y)), .var.name = "all(is.finite(b))")
+    ## (several products of the columns: each computed once)
+    z <- if (ncol(y) > 1L) xtx_c_freeze(x) else x
+    a <- xtx_column_arith(z)
+    sql <- vapply(
+        seq_len(ncol(y)),
+        function(j) {
+            b <- vapply(y[, j], function(v) xtx_sql_double(as.double(v)), "")
+            paste(sprintf("%s * %s", a, b), collapse = " + ")
+        },
+        ""
+    )
+    xtx_column_name(xtx_column(unclass(z)$frame, sql), colnames(y))
+}
+
+#' @rdname design_methods
+#' @export
+t.xtx_column <- function(x) structure(list(design = x), class = "xtx_t")
+
+#' @method tcrossprod xtx_column
+#' @export
+tcrossprod.xtx_column <- function(x, y = NULL, ...) {
+    if (is.null(y)) {
+        stop("`tcrossprod(x)` would be an n x n matrix: `crossprod(x)` is t(x) %*% x.", call. = FALSE)
+    }
+    if (is.numeric(y) && !is.matrix(y)) {
+        y <- matrix(y, ncol = 1L)
+    }
+    x %*% t(y)
+}
+
+## ---- sums ----
+
+methods::setOldClass("xtx_column")
+
+#' @rdname design_methods
+#' @export
+setMethod("colSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("colSums", ...)
+    xtx_defaults_only(na.rm, dims)
+    xtx_stat_columns(x, "sum")
+})
+
+#' @rdname design_methods
+#' @export
+setMethod("colMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("colMeans", ...)
+    xtx_defaults_only(na.rm, dims)
+    xtx_stat_columns(x, "mean")
+})
+
+#' @rdname design_methods
+#' @export
+setMethod("rowSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("rowSums", ...)
+    xtx_defaults_only(na.rm, dims)
+    xtx_c_rowsums(x)
+})
+
+#' @rdname design_methods
+#' @export
+setMethod("rowMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
+    xtx_no_extra_args("rowMeans", ...)
+    xtx_defaults_only(na.rm, dims)
+    xtx_c_rowsums(x) / xtx_ncols(x)
+})
