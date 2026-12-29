@@ -215,7 +215,7 @@ def _dtypes(m: Any) -> list[np.dtype]:
     return [_dtype(m[c]) for c in m.columns]
 
 
-def _structure(mat: XtXMaterializer, spec: ModelSpec, drop_rows: list[int]) -> Structure | None:
+def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]) -> Structure | None:
     """The structure of formulaic's model matrix, from its materializer (which has evaluated the factors), the spec
     and the rows to drop, or None when it has a term this module does not describe."""
     if spec.structure:
@@ -293,18 +293,20 @@ def _structure(mat: XtXMaterializer, spec: ModelSpec, drop_rows: list[int]) -> S
                           kept=_kept_positions(mat.nrows, drop_rows), context=mat.kept_context())
 
 
-class XtXMaterializer(FormulaMaterializer):
-    """formulaic's materializer of XtX designs, chosen with ``materializer=XtX.FormulaicMaterializer`` in
-    ``model_matrix()`` and formulaic's other functions.
+class FormulaicMaterializer(FormulaMaterializer):
+    """Build XtX designs from formulas with formulaic.
 
-    The kind of design depends on the data:
+    Pass ``materializer=XtX.FormulaicMaterializer`` to ``model_matrix()`` or formulaic's other functions.
 
-    * a pandas or polars data frame, or anything else that formulaic accepts: formulaic evaluates the formula, and
-      the result is a :class:`Design`;
-    * a DuckDB connection, with the name of a table or view in ``materializer_params={"table": name}``, or paths of
-      Parquet files (a string, globs allowed, or a list of them): the rows stay in the database, which evaluates the
-      formula, and the result is a :class:`RemoteDesign`. ``materializer_params={"compress": ...}`` sets for this
-      design the option ``remote_compress`` of :func:`options`.
+    The kind of design depends on the data.
+
+    With a pandas or polars data frame, or anything else that formulaic accepts, formulaic evaluates the formula, and
+    the result is a :class:`Design`.
+
+    With a DuckDB connection, and the name of a table or view in ``materializer_params={"table": name}``, or with paths
+    of Parquet files (a string, globs allowed, or a list of them), the rows stay in the database, which evaluates the
+    formula, and the result is a :class:`RemoteDesign`. ``materializer_params={"compress": ...}`` sets for this design
+    the option ``remote_compress`` of :func:`options`.
 
     The result is formulaic's ``ModelMatrix`` around the design, or one for each part of the formula (``m.lhs``,
     ``m.rhs``). Its ``model_spec`` makes the same design of new data in a data frame, with the levels, contrasts and
@@ -337,8 +339,8 @@ class XtXMaterializer(FormulaMaterializer):
 
     NATIVE: type[FormulaMaterializer]  # formulaic's own class for the data
 
-    def __new__(cls, data: Any, *args: Any, **kwargs: Any) -> XtXMaterializer:
-        if cls is XtXMaterializer:
+    def __new__(cls, data: Any, *args: Any, **kwargs: Any) -> FormulaicMaterializer:
+        if cls is FormulaicMaterializer:
             if is_connection(data) or is_parquet_source(data):
                 cls = _RemoteMaterializer
             else:
@@ -353,8 +355,8 @@ class XtXMaterializer(FormulaMaterializer):
         super()._init()
 
     def backend(self) -> Any:
-        """The implementation narwhals finds for the data (polars, pyarrow, ...), which formulaic's "narwhals"
-        output returns; None for pandas, which formulaic encodes itself."""
+        # The implementation narwhals finds for the data (polars, pyarrow, ...), which formulaic's "narwhals"
+        # output returns; None for pandas, which formulaic encodes itself.
         if isinstance(self.data, pd.DataFrame):
             return None
         import narwhals as nw
@@ -367,8 +369,8 @@ class XtXMaterializer(FormulaMaterializer):
         return self.source.index.delete(drop_rows) if drop_rows else self.source.index
 
     def kept_context(self) -> dict | None:
-        """The context that the design keeps, for D.column(): the dictionary given to formulaic, or, of all
-        the variables where model_matrix() was called, those of the formula."""
+        # The context that the design keeps, for D.column(): the dictionary given to formulaic, or, of all
+        # the variables where model_matrix() was called, those of the formula.
         if isinstance(self.context, dict):
             return self.context or None
         used = {v.split(".")[0] for e in self.factor_cache.values() for v in e.variables or () if v.source == "context"}
@@ -382,13 +384,13 @@ class XtXMaterializer(FormulaMaterializer):
         return DesignMatrix(D, spec=D.model_spec)
 
     def _own(self, spec: ModelSpec) -> ModelSpec:
-        """The spec of a design: it makes designs, of data in a data frame."""
+        # The spec of a design: it makes designs, of data in a data frame.
         return spec.update(materializer=self.REGISTER_NAME, materializer_params={}, output="XtX")
 
     def _dense(self, spec: ModelSpec, drop_rows: Any) -> Design:
-        """The design of formulaic's matrix, for a formula that is not described by a structure. Its numeric factors
-        are converted to float64 before formulaic multiplies them: XtX's products are in float64 (int8 a:2 is 200,
-        not -56). Categorical factors (C(a) of an integer a) keep their values and level names."""
+        # The design of formulaic's matrix, for a formula that is not described by a structure. Its numeric factors
+        # are converted to float64 before formulaic multiplies them: XtX's products are in float64 (int8 a:2 is 200,
+        # not -56). Categorical factors (C(a) of an integer a) keep their values and level names.
         self.encoded_cache = {}
         for expr, e in list(self.factor_cache.items()):
             if e.metadata.kind is Factor.Kind.NUMERICAL:
@@ -404,11 +406,11 @@ class XtXMaterializer(FormulaMaterializer):
 
 
 @functools.cache
-def _materializer_class(native: type[FormulaMaterializer]) -> type[XtXMaterializer]:
-    return type(f"XtX{native.__name__}", (XtXMaterializer, native), {"NATIVE": native})
+def _materializer_class(native: type[FormulaMaterializer]) -> type[FormulaicMaterializer]:
+    return type(f"XtX{native.__name__}", (FormulaicMaterializer, native), {"NATIVE": native})
 
 
-class _RemoteMaterializer(XtXMaterializer, PandasMaterializer):
+class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
     """The materializer of rows in DuckDB. SQL evaluates the formula, not formulaic: see _remote.py."""
 
     @override
@@ -480,7 +482,7 @@ def _unwrapped(x: Any) -> Any:
 def design(spec: ModelSpec, data: Any, context: dict | None = None, numeric: Any = ()) -> Design:
     """The design of a model spec on a data frame. `numeric`: factors that are not evaluated, but columns of ones (a
     remote design: its SQL computes them)."""
-    mat = XtXMaterializer(data, context=context or {})
+    mat = FormulaicMaterializer(data, context=context or {})
     for factor in {f for term in spec.formula for f in term.factors if f.expr in numeric}:
         ones = FactorValues(np.ones(mat.nrows), kind=Factor.Kind.NUMERICAL, spans_intercept=False)
         mat.factor_cache[factor.expr] = EvaluatedFactor(factor=factor, values=ones, variables=set())

@@ -5,8 +5,8 @@ Build a design from a formula with formulaic's functions:
 a data frame, a DuckDB table or Parquet files. Its matrix is identical, bit
 for bit, to formulaic's own. Without a formula, :func:`from_array` takes a
 numeric matrix and :func:`from_blocks` factor codes and numeric columns.
-The QR factorization of a design is :func:`qr`; products with it (``D @ B``, ``D.T @ Y``, ``D.crossprod()``, column sums,
-:func:`design_products`, :func:`design_statistic`, :func:`gram_operator`)
+The QR factorization of a design is :func:`qr`; products with it (``D @ B``, ``D.T @ Y``, ``D.crossprod()``,
+column sums, :func:`design_products`, :func:`design_statistic`, :func:`gram_operator`)
 are computed from the factor codes and numeric columns, without forming
 the dense matrix, by the same C kernels as the R package XtX. The settings
 (the number of threads, the compression of remote designs) are those of
@@ -59,7 +59,7 @@ def __getattr__(name: str):
     if name == "FormulaicMaterializer":  # (on first use: it imports formulaic)
         from ._optional import F
 
-        return F.XtXMaterializer
+        return F.FormulaicMaterializer
     if name in ("design_matrix", "design_matrices"):  # (until version 0.0.5)
         raise AttributeError(f"XtX.{name}() was removed. For a formula, use formulaic.model_matrix(formula, data, "
                              "materializer=XtX.FormulaicMaterializer); for a numeric matrix, XtX.from_array(X).")
