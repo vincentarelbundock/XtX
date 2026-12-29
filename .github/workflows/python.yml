@@ -8,6 +8,7 @@
 #   the latest formulaic.
 # deps: on Linux, pyproject's dependency floors (pinned exactly), the latest formulaic without the optional backends (their
 #   tests skip), polars without pyarrow, and a build without OpenMP (-Dopenmp=disabled).
+# databases: remote designs on PostgreSQL, MySQL and MariaDB.
 # core: only the required dependencies (NumPy and SciPy), without formulaic and pandas.
 # On macOS, OpenMP is R's runtime (tools/install-libomp-macos.sh), as in the wheels.
 name: Python
@@ -75,6 +76,41 @@ jobs:
           "$PY" -c "import XtX; print(XtX.__file__); assert 'site-packages' in XtX.__file__"
           "$PY" -c "from XtX import _core; n = _core.max_threads(); print('OpenMP threads:', n); assert n > 1"
           "$PY" -m pytest -ra -n auto tests
+
+  databases:
+    name: databases
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.0
+        env: { MYSQL_ALLOW_EMPTY_PASSWORD: "yes", MYSQL_DATABASE: test }
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping" --health-interval 5s --health-retries 30
+      mariadb:
+        image: mariadb:10.11
+        env: { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes", MARIADB_DATABASE: test }
+        ports: ["3307:3306"]
+        options: --health-cmd "mariadb-admin ping" --health-interval 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: python/pyproject.toml
+      - run: python -m pip install ./python "pandas>=2.2.2" "formulaic>=1.2.1,<2" pytest sqlalchemy "psycopg[binary]" pymysql cryptography
+      - name: pytest
+        working-directory: python
+        env:
+          XTX_TEST_POSTGRES: host=127.0.0.1 user=postgres
+          XTX_TEST_MYSQL: mysql+pymysql://root@127.0.0.1:3306/test
+          XTX_TEST_MARIADB: mysql+pymysql://root@127.0.0.1:3307/test
+        run: python -m pytest -ra tests/test_dialects.py
 
   deps:
     name: deps (${{ matrix.name }})

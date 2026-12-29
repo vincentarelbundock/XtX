@@ -388,12 +388,12 @@ expect_null(fm$table)
 plan <- design_matrix(y ~ x * f, dk, output = "plan")
 Dk <- design_matrix(y ~ x * f, dk)
 fit <- lm(y ~ x * f, dk)
-no_table <- "A DuckDB connection needs `table`, the name of a table or view."
+no_table <- "A connection needs `table`, the name of a table or view."
 expect_error(design_matrix(y ~ x1, con), no_table, fixed = TRUE)
 expect_error(design_matrix(plan, con), no_table, fixed = TRUE)
 expect_error(design_matrix(fit, newdata = con), no_table, fixed = TRUE)
 expect_error(design_matrix(y ~ x1, pq, table = "d"), "Give `table` only with a connection.", fixed = TRUE)
-no_con <- "`table` needs a DuckDB connection."
+no_con <- "`table` needs a database connection."
 expect_error(design_matrix(y ~ x * f, dk, table = "ds"), no_con, fixed = TRUE)
 expect_error(design_matrix(y ~ x * f, table = "ds"), no_con, fixed = TRUE)
 expect_error(design_matrix(Dk, dk, table = "ds"), no_con, fixed = TRUE)

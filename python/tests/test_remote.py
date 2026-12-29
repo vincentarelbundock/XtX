@@ -247,7 +247,7 @@ def test_errors(con):
         D("y ~ nope")
     with pytest.raises(NotImplementedError):
         D("y ~ poly(x, 2)")
-    with pytest.raises(ValueError, match="A DuckDB connection needs the name of a table"):
+    with pytest.raises(ValueError, match="A connection needs the name of a table"):
         design_matrix("y ~ x", con)
     with pytest.raises(ValueError, match="`materializer_params` are for lazy frames"):
         design_matrix("y ~ x", _frame(), table="d")

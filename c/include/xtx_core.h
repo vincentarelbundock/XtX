@@ -1094,6 +1094,14 @@ void xtx_core_cell_colsums(int G, int p, const double *X, const double *w, int n
    Numeric expressions and the row filter are SQL strings translated by the
    host; levels, contrasts and the assembly of the results are not here. */
 
+/* The SQL of other databases (dialect.c).  The number of a dialect: 0 "duckdb", "postgres", "sqlite", "mysql",
+   "mariadb", "sqlserver", "spark" (and Databricks), "trino" (and Athena), "bigquery"; -1 for another name. */
+int xtx_sql_dialect(const char *name);
+/* A statement of the package, in the SQL of a database (a copy); `cols`: the names of the Boolean columns of the
+   source, which some databases do not cast to numbers, and of its text columns, which some compare without case;
+   `kinds`: one character for each, 'b' or 't'.  NULL when memory runs out. */
+char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *const *cols, const char *kinds);
+
 /* The identifiers DuckDB's R driver quotes: a name that is not a plain word
    ([A-Za-z_][A-Za-z0-9_]*) or that is a keyword (case-insensitive).  A set
    of keywords from the host (duckdb_keywords()), or NULL for the list

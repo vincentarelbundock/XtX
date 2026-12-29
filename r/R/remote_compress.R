@@ -166,6 +166,9 @@ xtx_compress_cap <- function(
     if (isTRUE(mode)) {
         return(n)
     }
+    if (xtx_is_db(xtx_con(D))) {
+        return(NULL) # (the estimate and the grouping cost more there than they save)
+    }
     rule <- xtx_compress_rule(op, n)
     if (is.null(rule) || xtx_compress_numeric(D) < rule$numeric) {
         return(NULL)

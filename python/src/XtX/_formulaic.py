@@ -67,7 +67,8 @@ from interface_meta import override
 from ._design import Design
 from ._pandas import to_pandas
 from ._remote import is_connection, remote_design
-from ._remote_source import column_names, is_parquet_source, is_relation, parquet_design, relation_design
+from ._remote_dialects import is_database
+from ._remote_source import column_names, database_design, is_parquet_source, is_relation, parquet_design, relation_design
 from ._structure import Builder, Structure
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
@@ -322,6 +323,11 @@ class FormulaicMaterializer(FormulaMaterializer):
     :class:`RemoteDesign`. ``materializer_params={"compress": ...}`` sets for this design
     the option ``remote_compress`` of :func:`options`.
 
+    A connection to another database works in the same way, with the name of a table or view in
+    ``materializer_params={"table": name}``: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena or
+    BigQuery, as a DB-API connection, an engine or connection of SQLAlchemy, or a session of PySpark. The SQL for SQL
+    Server and BigQuery is only checked for its syntax.
+
     The result is formulaic's ``ModelMatrix`` around the design, or one for each part of the formula (``m.lhs``,
     ``m.rhs``). Its ``model_spec`` makes the same design of new data in a data frame, with the levels, contrasts and
     transform state of the first data: ``m.model_spec.get_model_matrix(new)``.
@@ -355,7 +361,7 @@ class FormulaicMaterializer(FormulaMaterializer):
     def __new__(cls, data: Any, *args: Any, **kwargs: Any) -> FormulaicMaterializer:
         if cls is FormulaicMaterializer:
             data = _native(data)
-            if is_connection(data) or is_parquet_source(data) or is_relation(data):
+            if is_connection(data) or is_parquet_source(data) or is_relation(data) or is_database(data):
                 cls = _RemoteMaterializer
             elif _is_lazy(data):
                 cls = _LazyMaterializer
@@ -537,7 +543,7 @@ class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
             raise NotImplementedError("The rows of a remote design have no order: `drop_rows` needs a data frame.")
         lhs, rhs = parts.get("lhs"), parts["rhs"]
         make = (parquet_design if is_parquet_source(self.data) else relation_design if is_relation(self.data)
-                else remote_design)
+                else database_design if is_database(self.data) else remote_design)
         D, y = make(rhs, self.data, response=None if lhs is None else lhs.formula, **self.params)
         x = DesignMatrix(D, spec=D.model_spec)
         if lhs is None:

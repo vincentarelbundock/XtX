@@ -16,14 +16,15 @@ Description: Perform linear algebra on model matrices without materializing
     designed to match the output of model.matrix() bit for bit. Algebraic
     operations generally agree, up to rounding, with the same operations
     on that matrix. The data used in the design can come from a data frame,
-    a 'DuckDB' database or 'Parquet' files.
+    'Parquet' files, 'DuckDB' or another database ('PostgreSQL', 'MySQL',
+    'SQLite' and others).
 License: GPL (>= 2)
 Copyright: See the file inst/COPYRIGHTS.
 URL: https://github.com/vincentarelbundock/XtX
 BugReports: https://github.com/vincentarelbundock/XtX/issues
 Depends: R (>= 4.4.0)
 Imports: checkmate, compiler, Matrix, methods, stats, utils
-Suggests: arrow, nanoarrow, tinytest, splines, MASS, lme4, nlme, glmmTMB, betareg, ordinal, DBI, duckdb (>= 1.3.0),
+Suggests: arrow, nanoarrow, tinytest, splines, MASS, lme4, nlme, glmmTMB, betareg, ordinal, DBI, duckdb (>= 1.3.0), RSQLite,
     survival, estimatr, ivreg, pscl, nnet, fixest, tibble, data.table
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)

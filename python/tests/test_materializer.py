@@ -333,6 +333,7 @@ def test_columns_of_a_lazy_frame():
 
 
 def test_lazy_frames_of_databases_are_collected_on_request():
+    pytest.importorskip("duckdb")
     session = pytest.importorskip("sqlframe.duckdb").DuckDBSession()
     d = _frame()[["y", "x", "f"]].dropna()
     data = session.createDataFrame(d)

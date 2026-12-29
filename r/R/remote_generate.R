@@ -17,7 +17,7 @@ xtx_sql_kw <- function(D) {
     }
     kw <- holder$kw
     if (is.null(kw)) {
-        words <- tryCatch(xtx_con(D)@reserved_words, error = function(e) NULL)
+        words <- tryCatch(xtx_db_raw(xtx_con(D))@reserved_words, error = function(e) NULL)
         kw <- holder$kw <- if (is.character(words) && length(words)) .Call(C_xtx_c_sql_kw, words) else FALSE
     }
     if (isFALSE(kw)) NULL else kw

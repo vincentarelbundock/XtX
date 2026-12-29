@@ -29,8 +29,8 @@
 #'   [stats::model.matrix()]. For a design or plan, the
 #'   new data to apply it to: `design_matrix(D, data)`. For a fitted model
 #'   it is passed to [stats::model.matrix()] unchanged: new rows to encode
-#'   as the model does are `newdata`. A DuckDB connection (with `table`)
-#'   or Parquet paths give a remote design: see [design_matrix()].
+#'   as the model does are `newdata`. A database connection (with
+#'   `table`) or Parquet paths give a remote design: see [design_matrix()].
 #' @param newdata For a fitted model only, a new batch of observations:
 #'   `design_matrix(fit, newdata = batch)` uses its training encoding, as
 #'   [stats::predict()] does. With a formula, a design or a plan it is an
@@ -38,7 +38,7 @@
 #'   Omitting both data arguments for a fitted model gives the design of the
 #'   rows it was fit to, from the model frame it stores (see the section
 #'   *The design of a fitted model*).
-#' @param table With a DuckDB connection as the data, the rows of the
+#' @param table With a database connection as the data, the rows of the
 #'   design: the name of a table or view (a character string or a
 #'   [DBI::Id()]), given by name. With Parquet paths, or data in memory, it
 #'   is an error. See the section *Remote data*.
@@ -123,7 +123,7 @@
 #' section Options of [XtX-package].
 #'
 #' @section Remote data:
-#' With a DBI connection to DuckDB, or the path of Parquet files, as `data`,
+#' With a DBI connection to a database, or the path of Parquet files, as `data`,
 #' [design_matrix()] returns a *remote design*: the rows stay in the
 #' database, and products with the design run there, so that data larger
 #' than memory can be used.
@@ -145,8 +145,8 @@
 #' limit memory during planning. Supplied connections keep their settings.
 #' See [design_reduce()] for direct Arrow reads.
 #'
-#' `con` must be a [DBI][DBI::dbConnect()] connection to DuckDB (packages
-#' DBI and duckdb), and `table` the name of a table or view (a character
+#' `con` must be a [DBI][DBI::dbConnect()] connection, to DuckDB (packages
+#' DBI and duckdb) or to another database (see *Other databases*), and `table` the name of a table or view (a character
 #' string or a [DBI::Id()]). For the rows of a query, make a view of it, a
 #' temporary one for instance (which a read-only database allows), and
 #' give its name:
@@ -168,6 +168,25 @@
 #' `with()` expressions are R code, translated to SQL or evaluated in R, as
 #' [stats::model.frame()] evaluates a formula. Pass these only from sources
 #' you trust.
+#'
+#' @section Other databases:
+#' Besides DuckDB, `con` can be a DBI connection to PostgreSQL or Redshift,
+#' MySQL, MariaDB, SQLite, SQL Server, Spark or Databricks, Trino, Presto or
+#' Athena, or BigQuery. XtX writes its statements for DuckDB and translates
+#' them. The results are tested on SQLite, PostgreSQL, MySQL and MariaDB
+#' from R, and also on Spark and Trino from the Python package, which shares the
+#' translator. The SQL for SQL Server and BigQuery is only checked for its
+#' syntax: compare a first result with the same rows in memory.
+#'
+#' What differs from DuckDB:
+#' * A variable that SQL does not compute, such as [stats::poly()], is an
+#'   error: R evaluates it only for DuckDB data.
+#' * Rows are not compressed before the products, unless the option
+#'   `xtx.remote_compress` is `TRUE`.
+#' * SQLite, MySQL, MariaDB and SQL Server have no `NaN`, and all but SQLite
+#'   no infinity: a column of a design that is infinite is an error there.
+#' * SQLite, MySQL and MariaDB have no logical columns: `TRUE` is the number 1.
+#' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'
 #' @section Levels, rows and new data of remote data:
 #' With a formula, the design is learned from the remote data, as
@@ -200,7 +219,7 @@
 #' With `na.action = na.omit`, they are dropped.
 #'
 #' @section What SQL computes for remote data:
-#' Products with a remote design are computed in DuckDB. SQL computes
+#' Products with a remote design are computed in the database. SQL computes
 #' factors, character and logical columns, numeric columns, interactions,
 #' `factor(x)`, `as.factor(x)` and `as.character(x)` of a text, factor or
 #' integer column (with the levels R gives them: in numeric order for
@@ -284,7 +303,7 @@ design_matrix <- function(
         !is.null(table) &&
             !((!missing(data) && xtx_is_remote_source(data)) || xtx_is_remote_source(newdata))
     ) {
-        stop("`table` needs a DuckDB connection.", call. = FALSE)
+        stop("`table` needs a database connection.", call. = FALSE)
     }
     if (is.matrix(object) && is.numeric(object)) {
         if (!missing(data) || !is.null(newdata) || !identical(output, "design")) {

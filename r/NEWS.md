@@ -1,5 +1,9 @@
 # XtX 0.0.1.8
 
+* `design_matrix(formula, con, table = )` accepts DBI connections to
+  PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena and
+  BigQuery, in addition to DuckDB. The SQL for SQL Server and BigQuery has
+  not been run on a server.
 * `quadratic_diagonal()`, `gram_diagonal()` and `bilinear_diagonal()` are
   removed. Use `design_products()` with `outputs = "diag_xvxt"` for the
   first, and `"diag_xtx"` or `"diag_xtwx"` for the second. For the third,

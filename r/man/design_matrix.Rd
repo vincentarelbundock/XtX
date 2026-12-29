@@ -32,8 +32,8 @@ reader function (see \code{n_chunks}), or a data frame as in
 \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
 new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
 it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
-as the model does are \code{newdata}. A DuckDB connection (with \code{table})
-or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
+as the model does are \code{newdata}. A database connection (with
+\code{table}) or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
@@ -56,7 +56,7 @@ Omitting both data arguments for a fitted model gives the design of the
 rows it was fit to, from the model frame it stores (see the section
 \emph{The design of a fitted model}).}
 
-\item{table}{With a DuckDB connection as the data, the rows of the
+\item{table}{With a database connection as the data, the rows of the
 design: the name of a table or view (a character string or a
 \code{\link[DBI:Id]{DBI::Id()}}), given by name. With Parquet paths, or data in memory, it
 is an error. See the section \emph{Remote data}.}
@@ -159,7 +159,7 @@ be reused on new data and given new values of its variables with
 
 \section{Remote data}{
 
-With a DBI connection to DuckDB, or the path of Parquet files, as \code{data},
+With a DBI connection to a database, or the path of Parquet files, as \code{data},
 \code{\link[=design_matrix]{design_matrix()}} returns a \emph{remote design}: the rows stay in the
 database, and products with the design run there, so that data larger
 than memory can be used.
@@ -180,8 +180,8 @@ and disables file caching and Parquet prefetching when supported to
 limit memory during planning. Supplied connections keep their settings.
 See \code{\link[=design_reduce]{design_reduce()}} for direct Arrow reads.
 
-\code{con} must be a \link[DBI:dbConnect]{DBI} connection to DuckDB (packages
-DBI and duckdb), and \code{table} the name of a table or view (a character
+\code{con} must be a \link[DBI:dbConnect]{DBI} connection, to DuckDB (packages
+DBI and duckdb) or to another database (see \emph{Other databases}), and \code{table} the name of a table or view (a character
 string or a \code{\link[DBI:Id]{DBI::Id()}}). For the rows of a query, make a view of it, a
 temporary one for instance (which a read-only database allows), and
 give its name:
@@ -202,6 +202,29 @@ SQL (in a formula, write such a name in backticks). SQL comes only from
 \code{with()} expressions are R code, translated to SQL or evaluated in R, as
 \code{\link[stats:model.frame]{stats::model.frame()}} evaluates a formula. Pass these only from sources
 you trust.
+}
+
+\section{Other databases}{
+
+Besides DuckDB, \code{con} can be a DBI connection to PostgreSQL or Redshift,
+MySQL, MariaDB, SQLite, SQL Server, Spark or Databricks, Trino, Presto or
+Athena, or BigQuery. XtX writes its statements for DuckDB and translates
+them. The results are tested on SQLite, PostgreSQL, MySQL and MariaDB
+from R, and also on Spark and Trino from the Python package, which shares the
+translator. The SQL for SQL Server and BigQuery is only checked for its
+syntax: compare a first result with the same rows in memory.
+
+What differs from DuckDB:
+\itemize{
+\item A variable that SQL does not compute, such as \code{\link[stats:poly]{stats::poly()}}, is an
+error: R evaluates it only for DuckDB data.
+\item Rows are not compressed before the products, unless the option
+\code{xtx.remote_compress} is \code{TRUE}.
+\item SQLite, MySQL, MariaDB and SQL Server have no \code{NaN}, and all but SQLite
+no infinity: a column of a design that is infinite is an error there.
+\item SQLite, MySQL and MariaDB have no logical columns: \code{TRUE} is the number 1.
+\item SQL that you give as \code{DBI::SQL()} is read as DuckDB's, then translated.
+}
 }
 
 \section{Levels, rows and new data of remote data}{
@@ -240,7 +263,7 @@ With \code{na.action = na.omit}, they are dropped.
 
 \section{What SQL computes for remote data}{
 
-Products with a remote design are computed in DuckDB. SQL computes
+Products with a remote design are computed in the database. SQL computes
 factors, character and logical columns, numeric columns, interactions,
 \code{factor(x)}, \code{as.factor(x)} and \code{as.character(x)} of a text, factor or
 integer column (with the levels R gives them: in numeric order for

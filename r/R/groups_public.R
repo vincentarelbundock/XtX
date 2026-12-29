@@ -438,7 +438,7 @@ format.xtx_groups <- function(x, ...) {
     remote <- xtx_is_column(x$codes)
     where <- if (remote) {
         con <- xtx_con(unclass(x$codes)$frame)
-        open <- tryCatch(DBI::dbIsValid(con), error = function(e) FALSE)
+        open <- tryCatch(xtx_db_valid(con), error = function(e) FALSE)
         sprintf(
             "%s rows, on <%s>%s",
             if (is.null(x$n)) "?" else xtx_fmt_count(x$n),

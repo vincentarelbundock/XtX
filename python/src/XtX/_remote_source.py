@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from ._remote_dialects import DialectConnection, is_database
+
 
 def is_parquet_source(data: Any) -> bool:
     """Is `data` Parquet paths: a path (a string or ``os.PathLike``, globs allowed) or a non-empty list or
@@ -84,6 +86,13 @@ def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw:
     return remote_design(spec, RelationConnection(relation), _select=f"SELECT * FROM {RelationConnection.NAME}", **kw)
 
 
+def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: str | None = None, **kw: Any):
+    """remote_design() on a table of another database (see _remote_dialects.py)."""
+    from ._remote import remote_design
+
+    return remote_design(spec, DialectConnection(con, dialect), table, **kw)
+
+
 def column_names(data: Any, table: str | None) -> list[str]:
     """The names of the columns of a source of remote designs."""
     if is_relation(data):
@@ -95,4 +104,6 @@ def column_names(data: Any, table: str | None) -> list[str]:
             return list(con.sql(_parquet_select(data)).columns)
     if table is None:
         return []  # (an error of remote_design())
+    if is_database(data):
+        return list(DialectConnection(data).types(table))
     return list(data.table('"%s"' % table.replace('"', '""')).columns)

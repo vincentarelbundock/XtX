@@ -180,7 +180,7 @@ xtx_response_spec <- function(lhs, types, con) {
         return(list(kind = if (t == "other") "other" else "factor", ncol = 1L, args = list(), present = col(lhs)))
     }
     if (t == "logical") {
-        y <- DBI::SQL(sprintf("CAST(s.%s AS DOUBLE)", DBI::dbQuoteIdentifier(con, col(lhs))))
+        y <- DBI::SQL(sprintf("CAST(s.%s AS DOUBLE)", xtx_db_quote(con, col(lhs))))
         return(list(kind = "logical", ncol = 1L, args = list(y = y), present = character()))
     }
     list(kind = "numeric", ncol = 1L, args = list(y = lhs), present = character())
@@ -336,7 +336,7 @@ xtx_remote_frame <- function(
         }
     }
     con <- src$holder$con
-    q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+    q <- function(x) as.character(xtx_db_quote(con, x))
     pre <- xtx_free_prefix(src, "__xtx_eval")
     res <- list()
     items <- list()
@@ -496,16 +496,17 @@ xtx_materialize <- function(
     info <- list()
     ncols <- list()
     con <- src$holder$con
-    q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+    xtx_db_only(con, sprintf("`%s`, which R evaluates,", deparse2(exprs[[1L]])))
+    q <- function(x) as.character(xtx_db_quote(con, x))
     from <- src$base_table
     raw <- NULL
     if (is.null(from)) {
         raw <- q(xtx_tmp_name("xtx_raw"))
-        DBI::dbExecute(con, sprintf("CREATE TEMPORARY TABLE %s AS %s", raw, src$select))
-        on.exit(DBI::dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", raw)), add = TRUE)
+        xtx_db_execute(con, sprintf("CREATE TEMPORARY TABLE %s AS %s", raw, src$select))
+        on.exit(xtx_db_execute(con, sprintf("DROP TABLE IF EXISTS %s", raw)), add = TRUE)
         from <- raw
     }
-    r <- DBI::dbGetQuery(con, sprintf("SELECT MIN(rowid) AS lo, MAX(rowid) AS hi FROM %s", from))
+    r <- xtx_db_get(con, sprintf("SELECT MIN(rowid) AS lo, MAX(rowid) AS hi FROM %s", from))
     out <- xtx_tmp_name("xtx_eval")
     created <- FALSE
     write <- function(df) {
@@ -562,7 +563,7 @@ xtx_materialize <- function(
         hi <- as.numeric(r$hi)
         a <- lo
         while (a <= hi) {
-            chunk <- DBI::dbGetQuery(
+            chunk <- xtx_db_get(
                 con,
                 sprintf("SELECT * FROM %s WHERE rowid >= %.0f AND rowid < %.0f", from, a, a + chunk_size)
             )
