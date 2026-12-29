@@ -48,12 +48,13 @@ expect_true(joint > 15000 && joint > 5 * pairs && pairs > 25 * terms)
 
 op <- options(xtx.remote_compress = FALSE)
 
-## preparation, recorded apart: two samples of at most 2000 rows (of the 5
-## columns of the model), the levels, counts; nothing that grows with the
-## rows
+## Construction reads the schema. Requesting the layout fetches just
+## the levels of the factors, without a sample or a second validation.
 r <- record_queries(D <- design_matrix(fo, con, table = "d"))
-expect_true(r$max_rows <= 2000L)
-expect_true(r$fetched <= 2 * 2000 * 5 + 2 * terms + 20)
+expect_equal(r$fetched, 0)
+r <- record_queries(colnames(D))
+expect_equal(r$count, 3)
+expect_equal(r$fetched, terms)
 expect_true(all(r$log$up_rows == 0L))
 
 ## each operation on the prepared design: its statements, the rows of its
@@ -144,6 +145,7 @@ budget(colSums(D2), terms + 1L, 8L, 2L, colSums(M2), "colSums, na.pass")
 ## the cells of the term f:g
 D3 <- design_matrix(y ~ x * f + f:g, con, table = "d")
 M3 <- model.matrix(y ~ x * f + f:g, d)
+expect_identical(colnames(D3), colnames(M3))
 r <- budget(crossprod(D3, "y"), Lf * Lg, 8L, 1L, crossprod(M3, d$y), "X'y, nested terms")
 expect_false(grepl("GROUPING SETS", r$log$sql, fixed = TRUE))
 

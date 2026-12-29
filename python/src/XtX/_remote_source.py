@@ -73,6 +73,9 @@ class RelationConnection:
     def __init__(self, relation: Any):
         self._relation = relation
 
+    def types(self) -> dict[str, str]:
+        return dict(zip(self._relation.columns, map(str, self._relation.types)))
+
     def execute(self, sql: str) -> Any:
         return self._relation.query(self.NAME, sql)
 

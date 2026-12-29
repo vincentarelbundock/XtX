@@ -95,14 +95,18 @@ class RemoteScaled(_RemoteRows):
 
     def __init__(self, base: Any, s: RemoteColumn):
         self._base, self._s = base, s
-        self.n, self.p, self.columns = base.n, base.p, base.columns
+        self.p, self.columns = base.p, base.columns
+
+    @property
+    def n(self):
+        return self._base.n
 
     @property
     def shape(self) -> tuple[int, int]:
         return (self.n, self.p)
 
     def __len__(self) -> int:
-        return self.n
+        return len(self._base)
 
     def __repr__(self) -> str:
         return f"<RemoteScaled {self.n} x {self.p}: rows of {self._base!r} scaled by {self._s._sql[0]}>"

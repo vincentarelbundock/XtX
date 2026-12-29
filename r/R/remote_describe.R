@@ -52,7 +52,7 @@ xtx_remote_describe <- function(D) {
         source = list(select = D$src$select, types = stats::setNames(lapply(types, function(x) x), names(types))),
         filter = D$filter,
         na = D$na,
-        n = as.numeric(D$cache$n %||% D$n),
+        n = as.numeric(xtx_remote_rows(D)),
         p = as.integer(D$p),
         colnames = I(as.character(D$colnames)),
         assign = I(as.integer(D$assign)),

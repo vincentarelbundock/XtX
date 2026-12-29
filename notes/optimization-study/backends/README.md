@@ -1,0 +1,7 @@
+# Physical plans for a two-column within Gram
+
+Run `bash run.sh` for 100 and 5,000 groups. Run `GROUPS_TEST=50000 OUTPUT=timings50k.txt bash run.sh` for 50,000 groups. Set PYTHON to an interpreter with duckdb and sqlite3. Set PGBIN to a local PostgreSQL bin directory with initdb, pg_ctl and psql. The optional local PostgreSQL service uses a private Unix socket. No credentials or existing DBs are required. The script starts and stops the test service. Use a fresh working directory with a short path.
+
+Each query times one SQL statement producing three distinct entries in a centered Gram. Medians are milliseconds, grouped left join then partitioned window. Timings include the local driver; compare within each engine. Both strategies operate on the same complete, finite, deterministic data with integer keys, 100,000 rows, one thread, one warmup and five timed alternate runs. Code checks the results against the first join for each test. SQLite runs with and without a covering index on (g,x,y), excluding index creation time. Cost and speed should be rechecked for other row counts, widths, null semantics, skew and server settings.
+
+The measured SQL is a stand-alone comparison of two lowerings. It excludes XtX setup, missing-value guards, group counts requested as outputs, class conversion and real network overhead. The PostgreSQL tests used a local scratch DB; the script now also uses an isolated schema within that DB.

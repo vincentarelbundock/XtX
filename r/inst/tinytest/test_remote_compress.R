@@ -47,6 +47,8 @@ DBI::dbWriteTable(con, "d", d)
 fo <- ~ xd * f + lg + log1p(xd) + I(xd^2)
 D <- suppressMessages(design_matrix(fo, con, table = "d"))
 M <- as.matrix(design_matrix(fo, d))
+## Compression planning needs dimensions. Check them separately from the product.
+expect_equal(dim(D), dim(M))
 
 ## TRUE: one query per product, the numeric variables as keys of the
 ## GROUP BY; the dense results
@@ -182,13 +184,13 @@ for (e in list(quote(crossprod(D2)), quote(crossprod(D, "w" * D)), quote(design_
     expect_false(any(trial(r)), info = deparse(e))
     expect_true(all(r$log$rows <= 6L * 3L * 2L), info = deparse(e))
 }
-## automatic, compressed: the decision (two statements of one row), then
+## automatic, compressed: the count and two estimates (one row each), then
 ## the 15 cells
 DW <- suppressMessages(design_matrix(fw, con, table = "d"))
 r <- fetched(crossprod(DW, "w" * DW), xtx.remote_compress = "auto")
 expect_true(same(r$value, crossprod(MW, d$w * MW)))
-expect_identical(trial(r), c(FALSE, FALSE, FALSE, TRUE))
-expect_identical(r$log$rows, c(0L, 1L, 1L, nrow(unique(d[c("xd", "xe")]))))
+expect_identical(trial(r), c(FALSE, FALSE, FALSE, FALSE, TRUE))
+expect_identical(r$log$rows, c(0L, 1L, 1L, 1L, nrow(unique(d[c("xd", "xe")]))))
 ## automatic, the estimate wrong: the cap (here 10 cells) is below the 15
 ## cells the estimate promised. The trial returns nothing and the ordinary
 ## scan (one row: the design has no factor) gives the products
@@ -197,8 +199,8 @@ key <- paste(c(DW$filter, XtX:::xtx_compress_keys(DW)), collapse = "\r")
 DW$cache$worth[[key]] <- c(est = 5, rows = n)
 r <- fetched(crossprod(DW, "w" * DW), xtx.remote_compress = "auto", xtx.remote_compress_max = 10)
 expect_true(same(r$value, crossprod(MW, d$w * MW)))
-expect_identical(trial(r), c(FALSE, TRUE, FALSE))
-expect_identical(r$log$rows, c(0L, 0L, 1L))
+expect_identical(trial(r), c(FALSE, FALSE, TRUE, FALSE))
+expect_identical(r$log$rows, c(0L, 1L, 0L, 1L))
 ## and the fits' patterns (xtx_fit_suffstats() calls xtx_sql_patterns()):
 ## NULL, with nothing fetched, over the cap
 pt <- fetched(

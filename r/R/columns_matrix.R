@@ -41,7 +41,20 @@ xtx_design_columns <- function(D) {
         attr(out, "assign") <- attr(out, "contrasts") <- NULL
         return(out)
     }
-    xtx_column_name(xtx_p_columns(D, seq_len(ncol(D))), colnames(D))
+    ## A selector for ordinary numeric columns needs neither an identity
+    ## coefficient matrix nor a prediction join. The complete-case filter
+    ## already proves these columns non-NULL. Keep na.pass nullable.
+    base <- xtx_unsub(D)
+    if (is.null(base$scale) && base$p && length(base$terms) == base$p &&
+        all(vapply(base$vars, function(v) v$kind == "numeric" && is.name(v$expr), NA)) &&
+        all(vapply(base$terms, function(t) length(t$vars) == as.integer(t$index != 0L), NA))) {
+        terms <- if (xtx_is_sub(D)) base$terms[xtx_sub_cols(D)] else base$terms
+        sql <- vapply(terms, function(t) {
+            if (!t$index) "CAST(1 AS DOUBLE)" else base$vars[[t$vars]]$sql
+        }, "")
+        return(xtx_column_name(xtx_column(base, sql, notnull = !identical(base$na, "pass")), colnames(D)))
+    }
+    xtx_column_name(xtx_p_columns(D, seq_along(colnames(D))), colnames(D))
 }
 
 xtx_is_any_design <- function(x) inherits(x, c("xtx_matrix", "xtx_remote", "xtx_sub"))
@@ -74,6 +87,21 @@ xtx_ops_columns <- function(op, e1, e2) {
     if (d1) f(xtx_design_columns(e1), e2) else f(e1, xtx_design_columns(e2))
 }
 
+## When two selectors have the same parent, generate their factor joins
+## only once. Each shared column then has the same SQL name.
+xtx_cbind_designs <- function(ds) {
+    if (length(ds) > 1L && xtx_is_remote(ds[[1L]])) {
+        parent <- xtx_unsub(ds[[1L]])
+        if (is.null(parent$scale) && all(vapply(ds, function(d) identical(xtx_unsub(d), parent), NA))) {
+            cols <- lapply(ds, function(d) if (xtx_is_sub(d)) xtx_sub_cols(d) else seq_len(parent$p))
+            keep <- unique(unlist(cols, use.names = FALSE))
+            z <- xtx_design_columns(xtx_sub(parent, keep))
+            return(lapply(cols, function(j) xtx_column_pick(z, match(j, keep))))
+        }
+    }
+    lapply(ds, xtx_design_columns)
+}
+
 ## cbind() of designs and columns: the same function for each class, as R
 ## asks of the methods of cbind() for arguments of several classes.
 xtx_cbind <- function(..., deparse.level = 1) {
@@ -103,7 +131,7 @@ xtx_cbind <- function(..., deparse.level = 1) {
     if (any(remote) && any(design & !remote)) {
         stop("cbind() needs designs and columns that are all in memory, or all of one remote design.", call. = FALSE)
     }
-    args[design] <- lapply(args[design], xtx_design_columns)
+    args[design] <- xtx_cbind_designs(args[design])
     if (!any(remote)) {
         names(args) <- nm
         n <- nrow(args[[which(design)[1L]]])
@@ -142,13 +170,32 @@ cbind.xtx_groups <- xtx_cbind
 
 ## ---- products ----
 
+## Repeated columns of cbind(X, Z, y) need only one projection and one
+## set of products. Reduce each operand separately so that x_i * (w * x_j)
+## keeps its original order even when a partial product overflows.
+xtx_product_index <- function(x) {
+    sql <- unclass(x)$sql
+    if (!anyDuplicated(sql)) return(NULL)
+    first <- match(sql, sql)
+    for (i in unique(first[duplicated(first)])) {
+        if (!.Call(C_xtx_c_sql_repeatable, sql[i])) first[first == i] <- which(first == i)
+    }
+    keep <- unique(first)
+    if (length(keep) < length(sql)) list(keep = keep, index = match(first, keep))
+}
+
 ## X'Y of remote columns (X'X without y), a k x m matrix from one query. As
 ## in memory, a missing value in a column makes its products NA.
 xtx_column_products <- function(x, y = NULL) {
-    k <- xtx_ncols(x)
-    z <- if (is.null(y)) x else xtx_c_cbind(x, y)
+    left <- xtx_product_index(x)
+    right <- if (is.null(y)) left else xtx_product_index(y)
+    x0 <- if (is.null(left)) x else xtx_column_pick(x, left$keep)
+    y0 <- if (is.null(right) || is.null(y)) y else xtx_column_pick(y, right$keep)
+    k <- xtx_ncols(x0)
+    z <- if (is.null(y0)) x0 else xtx_c_cbind(x0, y0)
     nn <- rep_len(unclass(z)$notnull %||% FALSE, xtx_ncols(z))
     ## (each column is in several products: computed once, in a projection)
+    unit <- unclass(z)$sql == "(CAST(1 AS DOUBLE))"
     z <- xtx_c_freeze(z)
     sql <- sprintf("CAST(%s AS DOUBLE)", unclass(z)$sql)
     m <- length(sql) - if (is.null(y)) 0L else k
@@ -157,11 +204,22 @@ xtx_column_products <- function(x, y = NULL) {
         ij <- ij[ij$i <= ij$j, ]
     }
     off <- if (is.null(y)) 0L else k
-    fr <- xtx_frame_ready(unclass(z)$frame, sql)
+    fr <- xtx_frame_ready(unclass(z)$frame, sql, prune = TRUE)
+    a <- ij$i
+    b <- ij$j + off
+    products <- sprintf("SUM(%s * %s)", sql[a], sql[b])
+    if (any(unit)) {
+        products[unit[a]] <- sprintf("SUM(%s)", sql[b[unit[a]]])
+        products[unit[b]] <- sprintf("SUM(%s)", sql[a[unit[b]]])
+        products[unit[a] & unit[b]] <- "COUNT(*)"
+    }
     items <- c(
-        sprintf("SUM(%s * %s) AS p%d", sql[ij$i], sql[ij$j + off], seq_len(nrow(ij))),
+        sprintf("%s AS p%d", products, seq_along(products)),
         sprintf("COUNT(*) - COUNT(%s) AS n%d", sql, seq_along(sql))[!nn]
     )
+    count_rows <- is.null(xtx_nrows(fr))
+    count_slot <- match(TRUE, unit[a] & unit[b])
+    if (count_rows && is.na(count_slot)) items <- c(items, "COUNT(*) AS xtx_rows")
     counts <- Filter(function(nd) !is.null(nd$count_cache), xtx_frame_nodes(fr))
     for (nd in counts) {
         items <- c(items, sprintf("COALESCE(MAX(s.%s_ng), 0) AS %s_ng", nd$id, nd$id))
@@ -170,6 +228,7 @@ xtx_column_products <- function(x, y = NULL) {
         fr,
         sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
     )
+    if (count_rows) xtx_remote_set_n(fr, if (is.na(count_slot)) res$xtx_rows else res[[count_slot]])
     for (nd in counts) {
         nd$count_cache$G <- as.integer(res[[paste0(nd$id, "_ng")]])
     }
@@ -183,6 +242,9 @@ xtx_column_products <- function(x, y = NULL) {
     out[cbind(ij$i, ij$j)] <- v
     if (is.null(y)) {
         out[cbind(ij$j, ij$i)] <- v
+    }
+    if (!is.null(left) || !is.null(right)) {
+        out <- out[left$index %||% seq_len(k), right$index %||% seq_len(m), drop = FALSE]
     }
     a <- unclass(x)$cn
     b <- if (is.null(y)) a else unclass(y)$cn

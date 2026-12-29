@@ -623,3 +623,58 @@ class GroupStatistics:
         G, p = self.shape
         more = f" (first 6 of {p} columns)" if p > 6 else ""
         return f"<GroupStatistics: {G} x {p}>{more}\n{_table(self.levels, G, self.columns, self.to_numpy())}"
+
+
+def _group_diagnostic(g, stat, h, weights):
+    from ._remote_groups import RemoteGroups, _remote_group_diagnostic
+
+    allowed = ("counts", "nested", "balanced", "singletons", "min_size", "max_size", "occupied", "components")
+    if stat not in allowed:
+        raise ValueError(f"For a grouping `stat` must be one of {allowed}.")
+    if weights is not None:
+        raise ValueError("Grouping diagnostics do not use weights.")
+    if stat == "counts" and h is not None:
+        raise ValueError("Use `counts` without `by`.")
+    if (h is not None or stat in ("nested", "components")) and not isinstance(h, type(g)):
+        raise TypeError("`by` must be a grouping on the same backend.")
+    if isinstance(g, RemoteGroups):
+        if stat == "counts":
+            return g._metadata[1].copy()
+        return _remote_group_diagnostic(g, stat, h)
+    a = g._sum_codes()
+    if h is None:
+        counts = g.counts
+        if stat == "counts":
+            return counts
+        cells = counts[counts > 0]
+    else:
+        if g.n != h.n:
+            raise ValueError("The groupings have different numbers of rows.")
+        b = h._sum_codes()
+        if stat == "nested":
+            return _core.group_nested(b, a, g.G)
+        from ._options import n_threads
+
+        (p, j, cells), = _core.crosstabs(a, g.G, [b], [h.G], None, n_threads())
+        if stat == "components":
+            i = np.repeat(np.arange(g.G), np.diff(p))
+            # Matched groupings can include unused levels. Ignore isolated vertices.
+            return _components(i, j, g.G, h.G) - np.count_nonzero(g.counts == 0) - np.count_nonzero(h.counts == 0)
+        if stat == "balanced" and len(cells) != np.count_nonzero(g.counts) * np.count_nonzero(h.counts):
+            return False
+    return _group_sizes(cells)[stat]
+
+
+def _group_sizes(n):
+    lo = int(n.min()) if len(n) else 0
+    hi = int(n.max()) if len(n) else 0
+    return dict(occupied=len(n), singletons=np.count_nonzero(n == 1), min_size=lo, max_size=hi, balanced=lo == hi)
+
+
+def _components(i, j, ng, nh):
+    """Connected components of the bipartite graph with zero-based edge endpoints."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    edges = csr_matrix((np.ones(len(i), dtype=bool), (i, j + ng)), shape=(ng + nh, ng + nh))
+    return connected_components(edges, directed=False, return_labels=False)

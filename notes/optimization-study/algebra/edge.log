@@ -1,0 +1,14 @@
+duckdb is storing downloaded extensions and secrets under ~/.duckdb:
+ℹ ~/.duckdb
+This persists across sessions and is shared with the DuckDB CLI and other clients.
+ℹ Run duckdb(shared_home = FALSE) to use a temporary directory instead.
+ℹ See ?duckdb_storage for details and alternatives.
+[1] 0
+1.5 TRUE TRUE
+NULL::DOUBLE TRUE TRUE
+'NaN'::DOUBLE TRUE TRUE
+'Infinity'::DOUBLE TRUE TRUE
+'-Infinity'::DOUBLE TRUE TRUE
+1e308 TRUE TRUE
+-0.0::DOUBLE TRUE TRUE
+1e-310 TRUE TRUE

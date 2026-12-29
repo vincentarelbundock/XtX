@@ -505,6 +505,40 @@ static int ends_with(const char *s, const char *w)
     return 1;
 }
 
+/* Is the expression surely a double: a cast, a product of two, or NULLIF() or ABS() of one? */
+static int double_type(const fusion *f, int id, int *budget)
+{
+    const char *s = f->intern[id], *e = *s == REF ? strchr(s, END) : NULL;
+    if (--*budget < 0) return 0;
+    if (e && !strncmp(e + 1, " * \001", 4) && only(e + 4, REF) >= 0)
+	return double_type(f, atoi(s + 1), budget) && double_type(f, atoi(e + 5), budget);
+    if (!strncmp(s, "abs\003", 4)) return double_type(f, atoi(s + 4), budget);
+    if (!strncmp(s, "nullif\003", 7)) {
+	s = f->intern[atoi(s + 7)];
+	if (*s != REF) return 0;
+	s = f->intern[atoi(s + 1)];
+    }
+    return !strncmp(s, "cast\003", 5) && ends_with(f->intern[atoi(s + 5)], " as double");
+}
+
+static int is_double(const fusion *f, int id)
+{
+    int budget = 64; /* Shared subexpressions can otherwise expand exponentially. */
+    return double_type(f, id, &budget);
+}
+
+/* A double and its square have the same NULL and NaN masks, including
+   on overflow to infinity. Never generalise this to unequal operands. */
+static int mask_base(const fusion *f, int id)
+{
+    const char *s = f->intern[id], *e = *s == REF ? strchr(s, END) : NULL;
+    if (e && !strncmp(e + 1, " * \001", 4)) {
+	int x = atoi(s + 1);
+	if (only(e + 4, REF) == x && is_double(f, x)) return x;
+    }
+    return id;
+}
+
 static int normal(fusion *f, const scope *c, int lo, int hi);
 
 /* The number of the call of the function i, whose bracket is i + 1. */
@@ -514,12 +548,12 @@ static int call(fusion *f, const scope *c, int i)
     text b = {0};
     int k, args = normal(f, c, i + 2, q->t[i + 1].m), n = q->t[i].e - q->t[i].s;
     if (f->bad) return 0;
-    if (is(q, i, "cast") && ends_with(f->intern[args], " as double")) {	/* a cast of a cast */
+    if (is(q, i, "isnan")) args = mask_base(f, args);
+    if (is(q, i, "cast") && ends_with(f->intern[args], " as double")) {
 	const char *s = f->intern[args], *e = strchr(s, END);
 	if (*s == REF && e && strlen(e + 1) == 10) {
 	    int in = atoi(s + 1);
-	    if (!strncmp(f->intern[in], "cast\003", 5) && ends_with(f->intern[atoi(f->intern[in] + 5)], " as double"))
-		return in;
+	    if (is_double(f, in)) return in;
 	}
     }
     for (k = 0; k < n; k++) {
@@ -555,6 +589,8 @@ static int normal(fusion *f, const scope *c, int lo, int hi)
 	} else if (is_name(q, i) && !(i > lo && q->t[i - 1].k == '.')) {
 	    id = bound(f, q, i, c->base, c->nbase);
 	}
+	if (id >= 0 && i > lo && is(q, i - 1, "when") && next + 1 < hi &&
+	    is(q, next, "is") && is(q, next + 1, "null") && !f->bad) id = mask_base(f, id);
 	if (id >= 0) putref(f, &b, REF, id);
 	else add(f, &b, q->sql + q->t[i].s, (size_t) (q->t[i].e - q->t[i].s));
     }
@@ -582,6 +618,9 @@ static int ordered(fusion *f, int id)
     if (!e || strncmp(e + 1, " * \001", 4) || only(e + 4, REF) < 0) return id;
     x = atoi(s + 1);
     y = atoi(e + 5);
+    /* The intercept in a weighted product contributes just the weight. */
+    if (one(f, x) && is_double(f, y)) return y;
+    if (one(f, y) && is_double(f, x)) return x;
     if (x <= y) return id;
     putref(f, &b, REF, y);
     put(f, &b, " * ");
@@ -1064,21 +1103,6 @@ static int output(fusion *f, group *g, int id)
     return k;
 }
 
-/* Is the expression surely a double: a cast, a product of two, or NULLIF() or ABS() of one? */
-static int is_double(const fusion *f, int id)
-{
-    const char *s = f->intern[id], *e = *s == REF ? strchr(s, END) : NULL;
-    if (e && !strncmp(e + 1, " * \001", 4) && only(e + 4, REF) >= 0)
-	return is_double(f, atoi(s + 1)) && is_double(f, atoi(e + 5));
-    if (!strncmp(s, "abs\003", 4)) return is_double(f, atoi(s + 4));
-    if (!strncmp(s, "nullif\003", 7)) {
-	s = f->intern[atoi(s + 7)];
-	if (*s != REF) return 0;
-	s = f->intern[atoi(s + 1)];
-    }
-    return !strncmp(s, "cast\003", 5) && ends_with(f->intern[atoi(s + 5)], " as double");
-}
-
 /* The expressions of the request over rows: its base columns, its keys and its sums. */
 static void resolve(fusion *f, request *r, int nlev, const int *lev)
 {
@@ -1170,6 +1194,24 @@ void xtx_sql_fusion_free(xtx_sql_fusion *f)
     for (i = 0; i < f->nintern; i++) free(f->intern[i]);
     for (i = 0; i < f->nnames; i++) free(f->names[i]);
     free(f->names); free(f->intern); free(f->hash); free(f->chain); free(f->r); free(f->rs); free(f->g); free(f);
+}
+
+/* Share only simple arithmetic on source columns and constants. In
+   particular an arbitrary function in a user's SQL may be volatile. */
+int xtx_sql_repeatable(const char *sql)
+{
+    source q = {sql, NULL, 0};
+    int i, ok = xtx_sql_tokenize(sql, &q.t, &q.n);
+    if (ok <= 0) { free(q.t); return ok == 0 ? -1 : 0; }
+    ok = q.n > 0 && plain(&q);
+    for (i = 0; ok && i < q.n; i++) {
+	if (is(&q, i, "s") && is(&q, i + 1, ".") && is_name(&q, i + 2) && !is(&q, i + 3, "(")) {
+	    i += 2;
+	} else if (!strchr("ns()+-*/", q.t[i].k) && !is(&q, i, "cast") && !is(&q, i, "as") &&
+	           !is(&q, i, "double")) ok = 0;
+    }
+    free(q.t);
+    return ok;
 }
 
 int xtx_sql_fusible(const char *sql)

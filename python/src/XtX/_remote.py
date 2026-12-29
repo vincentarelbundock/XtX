@@ -9,8 +9,9 @@ with the contrasts.  It is the Python side of the remote designs of the R
 package: the SQL statements come from the same generator in the C core
 (``core/sql.c``) and the assembly from the same code (``core/assemble.c``).
 
-Levels.  One ``SELECT DISTINCT`` per categorical variable, over the rows
-used.  They are ordered by formulaic itself: the distinct values are
+Levels.  One query per categorical variable, over the rows used.
+The first grouping also counts the rows in each level.
+Levels are ordered by formulaic itself: the distinct values are
 given to formulaic's own encoder as a small data frame, so the levels, the
 reference level, the contrasts and the column names are those formulaic
 gives for the whole table loaded with ``con.sql(...).df()`` (sorted values
@@ -36,18 +37,19 @@ duckdb is an optional dependency (``pip install XtX[remote]``).
 
 from __future__ import annotations
 
-from ._graph import record
+from ._graph import _active, record
 
 import ast
 import contextlib
 import itertools
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from functools import cached_property
+from typing import Any, Callable
 
 import numpy as np
 
-from . import _core, _fuse, _remote_compress
+from . import _core, _explain, _fuse, _remote_compress
 from ._design import _reduction_axis
 from ._groups import GroupStatistics
 from ._numpy import unwrap
@@ -336,26 +338,82 @@ class RemoteDesign(_RemoteRows):
     ----------
     n, p : int
         The rows used (those with no missing variable) and the columns.
+        Products and level queries cache the number of rows. Asking for ``n``
+        before it is known sends one count query. Within ``design_fuse()``,
+        ``n`` can be a deferred result supplied by another operation.
     columns : list of str
         The column names, those of formulaic's matrix.
     model_spec : formulaic.ModelSpec
         The same design on new data in a data frame: ``D.model_spec.get_model_matrix(data)``.
     """
 
-    def __init__(self, con: Any, source: str, types: dict[str, str], structure: Structure, variables: list[_Var],
-                 filt: str, n: int, kw: list | None, log: list | None, ids: dict[int, int]):
-        self._ids = ids
+    def __init__(self, con: Any, source: str, types: dict[str, str], layout: Callable,
+                 filt: str, kw: list | None, log: list, pending_levels: bool):
         self._extra: tuple = ()
         self._con, self._source, self._types, self._kw = con, source, types, kw
-        self._structure, self._vars, self._filter = structure, variables, filt
-        self.n, self.p = n, len(structure.names)
-        self.columns = list(structure.names)
-        self.model_spec = structure.spec
-        self._log = log if log is not None else []
-        self._build_description()
+        self._filter, self._log = filt, log
+        self._load_layout = layout
+        self._pending_levels = pending_levels
+        self._n: int | None = None
+
+    @cached_property
+    def _layout(self):
+        """Resolve levels only when a product or the column layout needs them."""
+        structure, variables, ids, count = self._load_layout()
+        if count is not None:
+            self._remember_n(count)
+        del self._load_layout
+        self._pending_levels = False
+        return structure, variables, ids
+
+    @property
+    def _structure(self) -> Structure:
+        return self._layout[0]
+
+    @property
+    def _vars(self) -> list[_Var]:
+        return self._layout[1]
+
+    @property
+    def _ids(self) -> dict[int, int]:
+        return self._layout[2]
+
+    @property
+    def p(self) -> int:
+        return len(self._structure.names)
+
+    @cached_property
+    def columns(self) -> list[str]:
+        return list(self._structure.names)
+
+    @property
+    def model_spec(self):
+        return self._structure.spec
 
     # -- the description the generator and the assembly read -------------------
-    def _build_description(self) -> None:
+    def _sql_var_type(self, v: _Var) -> int:
+        # DuckDB fixed-point values have at most 38 digits. Only a direct
+        # cast carries this range guarantee through to a pairwise product.
+        from ._remote_source import RelationConnection
+        if (v.kind == "numeric" and len(v.inputs) == 1 and
+                (is_connection(self._con) or isinstance(self._con, RelationConnection))):
+            name = v.inputs[0]
+            ty = self._types.get(name, "")
+            if ty in _INT_NUMERIC or ty == "BOOLEAN" or ty.startswith("DECIMAL("):
+                if v.sql == _Translator(self._types, self._kw).numeric_column(name):
+                    return 3  # XTX_SQL_COL_BOUNDED
+        return v.coltype
+
+    @cached_property
+    def _desc(self) -> tuple:
+        return self._description[1]
+
+    @cached_property
+    def _terms(self):
+        return self._description[0]
+
+    @cached_property
+    def _description(self) -> tuple:
         S = self._structure
         terms, parts = [], []
         for t in S.terms:
@@ -380,22 +438,47 @@ class RemoteDesign(_RemoteRows):
                 var.append(self._ids[c.var] - 1)
             terms.append((t.off, t.count, kind, var, size, fnc, cms if kind else None, None))
             parts.append((Sv, Mv, strides, t.count))
-        self._terms = terms
         vs = self._vars
-        self._desc = (
-            self._source, self._filter, float(self.n),
+        return terms, (
+            self._source, self._filter, float(self._n or 0),
             [1 if v.kind == "factor" else 3 for v in vs],
-            [v.col for v in vs], [v.coltype for v in vs], [len(v.levels) for v in vs],
+            [v.col for v in vs], [self._sql_var_type(v) for v in vs], [len(v.levels) for v in vs],
             [[v.sql] if v.kind == "numeric" else None for v in vs],
             [p[0] for p in parts], [p[1] for p in parts], [p[2] for p in parts], [p[3] for p in parts])
 
     # -- the database ------------------------------------------------------------
+    def _remember_n(self, count: int) -> None:
+        """The core only needs n for compressed scans. Reuse counts from ordinary products."""
+        if self._n is None:
+            self._n = int(count)
+            if "_desc" in self.__dict__:
+                self._desc = self._desc[:2] + (float(self._n),) + self._desc[3:]
+
+    def _row_count(self) -> int:
+        if self._n is None:
+            if _explain.previewing.get():
+                raise _explain.Pending()
+            df = self._query(f"SELECT COUNT(*) AS n FROM ({self._source}) AS s WHERE {self._filter}")
+            self._remember_n(df["n"].iloc[0])
+        return self._n
+
+    @property
+    def n(self):
+        graph = _active.get()
+        if graph is not None and self._n is None:
+            return graph.add("row_count", RemoteDesign._row_count, (self,), {}, scan=True)
+        return self._row_count()
+
     def _query(self, sql: str) -> pd.DataFrame:
         return _fuse.queries(self, [sql])[0]
 
     def _query_now(self, sql: str) -> pd.DataFrame:
+        if _explain.previewing.get():
+            raise _explain.Pending()
         self._log.append(sql)
-        return self._con.execute(sql).df()
+        frame = self._con.execute(sql).df()
+        _explain.observe(self._con, self._source, sql, frame)
+        return frame
 
     @contextlib.contextmanager
     def _using(self, *xs: Any):
@@ -520,6 +603,7 @@ class RemoteDesign(_RemoteRows):
             df, m = get(i)
             if role == 1:
                 n = m.sum()
+                self._remember_n(n)
             elif role == 2:
                 sw = m.sum()
             elif role == 3:
@@ -586,6 +670,7 @@ class RemoteDesign(_RemoteRows):
         for i, (role, a, b) in enumerate(roles):
             if role == 1:
                 nrows = get(i)
+                self._remember_n(nrows[1].sum())
             elif role == 3:
                 wna = get(i)
             elif role == 10:
@@ -695,7 +780,7 @@ class RemoteDesign(_RemoteRows):
 
         The filtered design keeps the columns, levels and contrasts of this one (a level with no row left gives a
         column of zeros: the columns of a design do not depend on its rows) and its ``compress`` mode.  Its row
-        count ``n`` is counted once, with one query, here; nothing else is read.  It is another design: columns of
+        count ``n`` is deferred until needed.  It is another design: columns of
         this one do not combine with it (make them again on the filtered design), and it can be filtered or scaled
         again.  A predicate that no row satisfies gives a design of 0 rows, whose products are zeros.
 
@@ -729,9 +814,9 @@ class RemoteDesign(_RemoteRows):
         nodes = _nodes_used(predicate._nodes, cond)
         src = _render_nodes(self._source, nodes)
         filt = "(%s) AND (%s <> 0)" % (self._filter, cond)
-        n = int(self._query(f"SELECT COUNT(*) AS n FROM ({src}) AS s WHERE {filt}")["n"].iloc[0])
-        out = RemoteDesign(self._con, src, self._types, self._structure, self._vars, filt, n, self._kw, self._log,
-                           self._ids)
+        # A filtered design has the original levels, even if some disappear.
+        out = RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._kw, self._log,
+                           self._pending_levels)
         # (the rowid sample of the estimate reads the table itself, without the nodes)
         _remote_compress.attach(out, None if nodes else getattr(self, "_table", None), getattr(self, "compress", None))
         return out
@@ -783,7 +868,7 @@ class RemoteDesign(_RemoteRows):
         return (self.n, self.p)
 
     def __len__(self) -> int:
-        return self.n
+        return self._row_count()
 
     def __repr__(self) -> str:
         return f"<RemoteDesign {self.n} x {self.p}: {', '.join(self.columns[:6])}{', ...' if self.p > 6 else ''}>"
@@ -923,8 +1008,12 @@ def _filter(vars_: list[_Var], kw: list | None) -> str:
     return " AND ".join("(%s)" % c for c in cond) if cond else "TRUE"
 
 
+# The keywords are a property of the loaded DuckDB engine, independent of the connection.
+_duckdb_keywords: list[str] | None = None
+
+
 def remote_design(spec: Any, con: Any, table: str | None = None, *, response: Any = None, compress: Any = None,
-                  _select: str | None = None, _lhs: bool = False) -> tuple[RemoteDesign, Any]:
+                  include: Any = None, _select: str | None = None, _lhs: bool = False) -> tuple[RemoteDesign, Any]:
     """The design of a formulaic ``ModelSpec`` on the rows of a table, and the column of the formula `response` (or
     None).  ``_select``: the statement of rows that are not a table (Parquet paths).  ``_lhs``: describe the response
     as a variable of the design, as R does (the tests compare the statements)."""
@@ -935,21 +1024,65 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     log: list[str] = []
 
     def run(q: str):
+        if _explain.previewing.get():
+            raise _explain.Pending()
         log.append(q)
-        return con.execute(q)
+        result = con.execute(q)
+        _explain.observe(con, None, q)
+        return result
 
     database = getattr(con, "dialect", "duckdb") != "duckdb"  # (translated: any set of keywords does)
-    kw = None if database else [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
+    global _duckdb_keywords
+    if not database and _duckdb_keywords is None:
+        _duckdb_keywords = [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
+    kw = None if database else _duckdb_keywords
     select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else _select
-    types = con.types(table) if database else {
-        r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
+    from ._remote_source import RelationConnection
+
+    if database:
+        types = con.types(table)
+    elif isinstance(con, RelationConnection):
+        types = con.types()
+    else:
+        types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
     variables = [_classify(e, types, kw, lk) for e, lk in _factors(spec.formula)]
     ys = [] if response is None else _response(response, types, kw)
-    filt = _filter(variables + ys, kw)
+    extra = _included(include, types, kw)
+    filt = _filter((ys[:1] if _lhs else []) + variables + ys + extra, kw)
 
+    def load():
+        return _layout(spec, variables, ys, _lhs, types, kw, select, filt, run)
+
+    D = RemoteDesign(con, select, types, load, filt, kw, log, any(v.kind == "factor" for v in variables))
+    _remote_compress.attach(D, table, compress)
+    if response is None:
+        return D, None
+    from ._remote_columns import RemoteColumn
+
+    return D, RemoteColumn(D, [v.sql for v in ys], (), vec=False, label=[v.expr for v in ys])
+
+
+def _included(include, types, kw):
+    """Extra variables in the complete-case filter, independent of the design's terms."""
+    if include is None:
+        return []
+    if isinstance(include, str):
+        from formulaic import Formula
+
+        formula = Formula(include)
+        if hasattr(formula, "lhs"):
+            raise ValueError("`include` must be one-sided.")
+        return [_classify(e, types, kw, lookup) for e, lookup in _factors(formula)]
+    if not isinstance(include, (list, tuple)) or not all(isinstance(x, str) for x in include):
+        raise TypeError("`include` must be a one-sided formula string or a list of column names.")
+    return [_classify(name, types, kw, True) for name in include]
+
+
+def _layout(spec, variables, ys, _lhs, types, kw, select, filt, run):
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);
     # the numeric variables are not evaluated (their SQL is): F.design() gives them columns of ones
+    n = None
     proto: dict[str, Any] = {}
     texts: dict[str, tuple[list, list]] = {}
     for v in variables:
@@ -962,7 +1095,13 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
             proto[v.col] = pd.Categorical(cats, categories=cats)
             texts[v.col] = (cats, cats)
             continue
-        rows = run(f"SELECT DISTINCT s.{q}, CAST(s.{q} AS VARCHAR) FROM ({select}) AS s WHERE {filt}").fetchall()
+        cols = f"s.{q}, CAST(s.{q} AS VARCHAR)"
+        if n is None:
+            # The first level scan can also give us the number of complete rows.
+            rows = run(f"SELECT {cols}, COUNT(*) FROM ({select}) AS s WHERE {filt} GROUP BY {cols}").fetchall()
+            n = sum(int(r[2]) for r in rows)
+        else:
+            rows = run(f"SELECT DISTINCT {cols} FROM ({select}) AS s WHERE {filt}").fetchall()
         if not rows:
             raise ValueError("The remote data has no rows with every variable of the formula present.")
         proto[v.col] = pd.Series([r[0] for r in rows])
@@ -1012,14 +1151,4 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         for var, ex in seen.items():
             if ex == v.expr:
                 ids[var] = pos + 1
-    filt = _filter(order + ys, kw)
-    n = int(run(f"SELECT COUNT(*) FROM ({select}) AS s WHERE {filt}").fetchall()[0][0])
-    if n == 0:
-        raise ValueError("The remote data has no rows with every variable of the formula present.")
-    D = RemoteDesign(con, select, types, S, order, filt, n, kw, log, ids)
-    _remote_compress.attach(D, table, compress)
-    if response is None:
-        return D, None
-    from ._remote_columns import RemoteColumn
-
-    return D, RemoteColumn(D, [v.sql for v in ys], (), vec=False, label=[v.expr for v in ys])
+    return S, order, ids, n

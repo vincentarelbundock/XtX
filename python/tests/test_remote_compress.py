@@ -120,6 +120,7 @@ def test_always_declines_when_rows_are_distinct(con):
     # the trial finds as many cells as rows: no cell comes back and the ordinary scan follows
     A = design_matrix("y ~ f + cont", con, table="d", compress=False)
     B = design_matrix("y ~ f + cont", con, table="d", compress=True)
+    assert B.p > 0  # resolve factor levels before measuring scans
     B._log.clear()
     b = B.crossprod()
     assert _compressed(B._log) and len(B._log) == 2  # the trial, then the ordinary scan
@@ -135,6 +136,7 @@ def test_auto_takes_compression_on_few_distinct_rows_and_declines_on_many(con):
     con.execute("CREATE TABLE d2 AS SELECT * FROM __t2")
     few = "y ~ " + " + ".join(f"x{i}" for i in range(1, 9)) + " + f"
     D = design_matrix(few, con, table="d2")
+    assert D.p > 0  # resolve factor levels before measuring scans
     D._log.clear()
     b = D.crossprod()
     assert any("approx_count_distinct" in q for q in D._log)

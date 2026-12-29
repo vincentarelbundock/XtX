@@ -442,7 +442,7 @@ xtx_remote_frame <- function(
 ## na.fail and na.pass: the errors of lm() when rows have missing values.
 xtx_remote_fit_na <- function(D, res, na, args, offt) {
     total <- as.numeric(xtx_query(D, xtx_sql_count(D, D$src$select))$n)
-    if (total == D$n) {
+    if (total == xtx_remote_rows(D)) {
         return(invisible())
     }
     if (na == "fail") {
@@ -498,7 +498,7 @@ xtx_materialize <- function(
     con <- src$holder$con
     xtx_db_only(con, sprintf("`%s`, which R evaluates,", deparse2(exprs[[1L]])))
     q <- function(x) as.character(xtx_db_quote(con, x))
-    from <- src$base_table
+    from <- xtx_remote_base_table(src)
     raw <- NULL
     if (is.null(from)) {
         raw <- q(xtx_tmp_name("xtx_raw"))

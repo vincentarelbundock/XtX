@@ -30,6 +30,9 @@ def record(fun):
             return graph.add("subtract", operator.sub, args, kw)
         if name == "__mul__":
             return graph.add("multiply", operator.mul, args, kw)
+        if (name == "__truediv__" and len(args) == 2 and not kw
+                and isinstance(args[1], _Node) and args[1].name == "lookup"):
+            return graph.divide(*args)
         return graph.add(name, fun, args, kw, scan=name in
                          ("crossprod", "design_statistic", "design_products", "mean", "sum", "min", "max"))
     return call
@@ -45,14 +48,18 @@ def _map(x, visit):
     return x
 
 
-def _result(x):
+def _result(x, scores):
     from ._groups import GroupStatistics
     from ._remote_groups import _Grouped, _Counts
 
-    if isinstance(x, (_Grouped, _Counts)):
+    if isinstance(x, _Grouped):
+        if scores.get(id(x)) is None:
+            scores[id(x)] = np.asarray(x)
+        return scores[id(x)]
+    if isinstance(x, _Counts):
         return np.asarray(x)
     if isinstance(x, GroupStatistics) and isinstance(x.values, _Grouped):
-        return GroupStatistics(x.to_numpy(), x.columns, x.levels)
+        return GroupStatistics(_result(x.values, scores), x.columns, x.levels)
     return x
 
 
@@ -138,6 +145,39 @@ def _shared_solves(nodes):
                 offset += width
 
 
+def _constant_group(name, fun, args, kw):
+    """A broadcast is constant within its key, even when its value is missing."""
+    if name == "lookup":
+        from ._remote_groups import RemoteGroups
+
+        return args[0] if isinstance(args[0], RemoteGroups) else None
+    if name == "design_sweep":
+        x = args[0] if args else kw.get("x")
+        return x.constant_group if isinstance(x, _Node) else None
+    # Exclude reductions, accumulate, custom ufuncs and array broadcasting.
+    if kw or name not in ("add", "subtract", "multiply", "divide", "power", "negative", "absolute", "sqrt"):
+        return None
+    if fun not in (operator.add, operator.sub, operator.mul, operator.truediv, operator.pow, operator.neg,
+                   operator.abs, getattr(np, name).__call__):
+        return None
+    group = None
+    for x in args:
+        if isinstance(x, _Node):
+            if x.constant_group is None or (group is not None and group is not x.constant_group):
+                return None
+            group = x.constant_group
+        elif type(x) not in (int, float) and not isinstance(x, (np.integer, np.floating)):
+            return None
+    return group
+
+
+def _constant_varying(x, stat, by=None, *, weights=None):
+    from ._numpy import unwrap
+    from ._statistics import statistic
+
+    return statistic(unwrap(x), stat, by, weights, constant=True)
+
+
 class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     __array_priority__ = 1000
 
@@ -146,6 +186,14 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         self.name, self.fun, self.args, self.kw, self.scan = name, fun, args, kw, scan
         self.value = _missing
         self.deps = graph.refs((args, kw))
+        self.constant_group = _constant_group(name, fun, args, kw)
+        if name == "design_statistic":
+            x = args[0] if args else kw.get("x")
+            stat = args[1] if len(args) > 1 else kw.get("stat")
+            by = args[2] if len(args) > 2 else kw.get("by")
+            if (type(stat) is str and stat == "varying" and by is not None and kw.get("weights") is None
+                    and isinstance(x, _Node) and x.constant_group is by):
+                self.fun = _constant_varying
 
     @property
     def T(self):
@@ -160,7 +208,10 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         if self.name == "crossprod" and not self.kw and len(self.args) == 1:
             p = self.args[0].shape[1]
             return (p, p)
-        if self.name in ("input", "inv"):
+        if self.name == "design_sweep":
+            x = self.args[0] if self.args else self.kw["x"]
+            return x.shape if hasattr(x, "shape") else np.shape(x)
+        if self.name in ("input", "inv", "standardize", "grouped_scale"):
             return self.args[0].shape
         if self.name == "transpose":
             return self.args[0].shape[::-1]
@@ -182,8 +233,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         return self.graph.product(other, self)
 
     def __truediv__(self, other):
-        # Keep the grouping's division by its counts in SQL.
-        return self.graph.add("divide", operator.truediv, (self, other), {})
+        return self.graph.divide(self, other)
 
     def __mul__(self, other):
         return self.graph.add("multiply", operator.mul, (self, other), {})
@@ -311,13 +361,25 @@ class Scope(dict):
                 and args and isinstance(args[0], _Node) and
                 all(isinstance(a, _Node) or type(a) in (float, int) for a in args)):
             key = name, tuple(id(a) if isinstance(a, _Node) else (type(a), repr(a)) for a in args)
-            if key in self.shared:
-                return self.shared[key]
+        elif name == "lookup" and len(args) == 2 and isinstance(args[1], _Node):
+            # A repeated group lookup of the same result needs one join.
+            key = name, id(args[0]), id(args[1])
+        if key is not None and key in self.shared:
+            return self.shared[key]
         node = _Node(self, name, fun, args, kw, scan)
         self.nodes.append(node)
         if key is not None:
             self.shared[key] = node
         return node
+
+    def divide(self, x, y):
+        if isinstance(y, _Node) and y.name == "lookup" and y.graph is self and not self.closed:
+            from ._group_transform import transform
+
+            result = transform(self, x, y)
+            if result is not None:
+                return result
+        return self.add("divide", operator.truediv, (x, y), {})
 
     def product(self, a, b):
         from ._design import Design
@@ -334,6 +396,10 @@ class Scope(dict):
                 g, means = lookup.args
                 if isinstance(x, _Node) and x.name == "input":
                     x = x.args[0]
+                if isinstance(g, RemoteGroups) and ("_metadata" in vars(g) or "_size" in vars(g)):
+                    from ._remote_groups import _remote_within, _same_mean
+                    if _same_mean(x, g, means):
+                        return self.add("within_gram", _remote_within, (x, g, means), {}, scan=True)
                 if isinstance(g, Groups) and (isinstance(x, Design) or
                                               (type(x) is np.ndarray and x.ndim == 2 and x.dtype.kind in "fiu")):
                     return self.add("within_gram", _within, (x, g, means), {}, scan=True)
@@ -350,14 +416,21 @@ class Scope(dict):
             records.extend([int(node.scan and pending) + 2 * (node.index in roots), len(deps), *deps])
         return _core.graph_stages(len(self.nodes), np.asarray(records, dtype=np.intc))
 
-    def explain(self, value):
-        """The operations and stages required for value. A negative stage means unused."""
+    def explain(self, value, *, details=False, analyze=False):
+        """List operations and stages. Preview ready SQL with details, or run and cache with analyze."""
         stages = self._plan(set(self.refs(value)))
-        return [(n.index, n.name, int(s)) for n, s in zip(self.nodes, stages)]
+        operations = [(n.index, n.name, int(s)) for n, s in zip(self.nodes, stages)]
+        if not (details or analyze):
+            return operations
+        from ._explain import explain
+
+        return explain(self, value, operations, analyze)
 
     def compute(self, value):
         """Execute the dependencies of value now and cache the requested nodes."""
         from ._fuse import fuse
+        from ._groups import GroupStatistics
+        from ._remote_groups import _Grouped, _GroupedTranspose
 
         if self.closed:
             raise RuntimeError("Use the named outputs of a finished design_fuse() block.")
@@ -374,23 +447,40 @@ class Scope(dict):
                 roots.add(n.index)
         # Terminal counts can be supplied by a grouped Gram or a join.
         counts = [n for batch in batches.values() for n in batch
-                  if n.name == "group_count" and not uses[n.index]]
+                  if n.name in ("group_count", "row_count") and not uses[n.index]]
         if counts:
             for stage, batch in batches.items():
-                batches[stage] = [n for n in batch if n.name != "group_count" or uses[n.index]]
-        requested = requested_counts.set(tuple(n.args[0] for n in counts))
+                batches[stage] = [n for n in batch if n.name not in ("group_count", "row_count") or uses[n.index]]
+        requested = requested_counts.set(tuple(n.args[0] for n in counts if n.name == "group_count"))
         token = _active.set(None)
         running = executing.set(True)
+        # Only collect scores needed as outputs. Retain their SQL expressions
+        # for lookups even after a Gram has used the downloaded array.
+        scores = {}
         try:
             for stage, nodes in sorted(batches.items()):
                 if stage % 2:
                     _normal_pairs(nodes)
-                    fuse([n.run for n in nodes if n.value is _missing])
+                    if scores:
+                        for n in nodes:
+                            if n.fun is not operator.matmul:
+                                continue
+                            a, b = n.args
+                            if (isinstance(a, _Node) and isinstance(a.value, _GroupedTranspose) and
+                                    isinstance(b, _Node) and a.value.x is b.value and id(b.value) in scores):
+                                s = _result(b.value, scores)
+                                n.value = s.T @ s
+                    # Run dependent row counts after their sibling reductions have supplied n.
+                    fuse([n.run for n in nodes if n.value is _missing and n.name != "row_count"])
                 else:
                     _shared_solves(nodes)
                 for n in nodes:
                     if n.value is _missing:
                         n.run()
+                    if n.index in roots:
+                        s = n.value.values if isinstance(n.value, GroupStatistics) else n.value
+                        if isinstance(s, _Grouped):
+                            scores.setdefault(id(s), None)
                     for dep in n.deps:
                         uses[dep] -= 1
                         if not uses[dep] and dep not in roots:
@@ -399,12 +489,12 @@ class Scope(dict):
                 for i in roots:
                     n = self.nodes[i]
                     if n.value is not _missing:
-                        n.value = _result(n.value)
+                        n.value = _result(n.value, scores)
                 for n in counts:
                     n.run()
 
             def collect(n):
-                n.value = _result(n.value)
+                n.value = _result(n.value, scores)
                 return n.value
 
             return _map(value, collect)

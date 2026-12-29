@@ -33,12 +33,22 @@ design_compute <- function(x) {
 }
 
 #' @rdname design_fuse
+#' @param details Include a preview of SQL for supported remote expressions.
+#'   No queries are sent by the preview. Operations requiring unresolved
+#'   inputs or unsupported by the preview are listed in `pending`.
+#' @param analyze Execute and cache the requested results and report statements
+#'   and the rows and approximate bytes of the data frames received by R.
+#'   Implies `details = TRUE`. Source references and CTEs are counts in the SQL,
+#'   not physical scans or guarantees about database materialization.
 #' @export
-design_explain <- function(x) {
+design_explain <- function(x, details = FALSE, analyze = FALSE) {
     force(x)
     graph <- xtx_graph_context$current
     if (is.null(graph)) stop("Call design_explain() inside design_fuse().", call. = FALSE)
-    xtx_graph_run(graph, x, explain = TRUE)
+    checkmate::assert_flag(details)
+    checkmate::assert_flag(analyze)
+    ops <- xtx_graph_run(graph, x, explain = TRUE)
+    if (details || analyze) xtx_inspect(graph, x, ops, analyze) else ops
 }
 
 xtx_defer <- function(op, args, scan = FALSE) {
@@ -96,13 +106,18 @@ t.xtx_graph_node <- function(x) xtx_defer("t", list(x))
 ## axes of common matrix products so those questions need no database I/O.
 xtx_graph_axes <- function(x) {
     if (xtx_graph_node(x)) return(x$axes)
-    if (inherits(x, "xtx_deferred_groups")) return(NULL)
+    if (inherits(x, c("xtx_deferred_groups", "xtx_pending_remote"))) return(NULL)
     if (inherits(x, "xtx_groups")) return(list(n = c(x$n, x$G), dn = list(NULL, NULL)))
+    if (inherits(x, "xtx_remote")) {
+        return(list(n = c(xtx_nrows(x) %||% NA_real_, x$p), dn = list(NULL, x$colnames)))
+    }
+    if (xtx_is_column(x) && is.null(xtx_nrows(x))) return(NULL)
     if (!(xtx_is_any_design(x) || is.matrix(x))) return(NULL)
     list(n = dim(x), dn = dimnames(x) %||% list(NULL, NULL))
 }
 
 xtx_graph_shape <- function(op, args) {
+    if (op %in% c("design_sweep", "group_standardize")) return(xtx_graph_axes(args[[1L]]))
     if (!op %in% c("crossprod", "solve", "%*%", "t", "*", "within_gram")) return(NULL)
     if (!length(args)) return(NULL)
     if (op == "*") {
@@ -126,7 +141,10 @@ xtx_graph_shape <- function(op, args) {
 }
 
 #' @export
-dim.xtx_graph_node <- function(x) x$axes$n %||% dim(design_compute(x))
+dim.xtx_graph_node <- function(x) {
+    n <- x$axes$n
+    if (is.null(n) || anyNA(n)) dim(design_compute(x)) else n
+}
 
 #' @export
 dimnames.xtx_graph_node <- function(x) x$axes$dn %||% dimnames(design_compute(x))
@@ -159,6 +177,14 @@ xtx_graph_value <- function(x) {
 }
 
 xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
+    if (op == "/" && length(args) == 2L) {
+        pair <- xtx_standardize_args(args[[1L]], args[[2L]])
+        if (!is.null(pair)) {
+            op <- "group_standardize"
+            fun <- xtx_group_standardize
+            args <- pair
+        }
+    }
     ## Fuse a lookup, subtraction and Gram without evaluating either
     ## row-sized intermediate. Other consumers still use the original nodes.
     if (op == "crossprod" && length(args) == 1L && xtx_graph_node(args[[1L]])) {
@@ -166,6 +192,17 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
         if (z$op == "-" && length(z$args) == 2L) {
             x <- z$args[[1L]]
             rhs <- z$args[[2L]]
+            if (xtx_graph_node(rhs) && rhs$op == "%*%" && inherits(rhs$args[[1L]], "xtx_deferred_groups")) {
+                g <- rhs$args[[1L]]
+                m <- rhs$args[[2L]]
+                if (!is.null(attr(g, "group_cache")$G) && xtx_graph_node(m) &&
+                    m$op == "design_statistic" && identical(m$args, list(x, "mean", g, NULL)) &&
+                    (inherits(x, "xtx_remote") || xtx_is_column(x))) {
+                    args <- list(x, g, m)
+                    op <- "within_gram"
+                    fun <- xtx_remote_within
+                }
+            }
             if (xtx_graph_node(rhs) && rhs$op == "%*%" && inherits(rhs$args[[1L]], "xtx_groups") &&
                 !inherits(rhs$args[[1L]]$design, "xtx_remote") &&
                 (inherits(x, "xtx_matrix") || (!is.object(x) && is.matrix(x) && is.numeric(x)))) {
@@ -173,6 +210,16 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
                 op <- "within_gram"
                 fun <- xtx_graph_within
             }
+        }
+    }
+    ## Repeated lookups of the same result can use one join. Use the
+    ## grouping cache's identity, without comparing the nodes' row data.
+    lookup <- op == "%*%" && length(args) == 2L && inherits(args[[1L]], "xtx_deferred_groups") &&
+        is.null(args[[1L]]$weights) && xtx_graph_node(args[[2L]])
+    if (lookup) {
+        cache <- attr(args[[1L]], "group_cache")
+        for (old in args[[2L]]$users) {
+            if (old$op == op && identical(attr(old$args[[1L]], "group_cache"), cache)) return(old)
         }
     }
     ## Reuse a pure expression with the same node arguments (e.g. e^2).
@@ -193,10 +240,18 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
     node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph,
                           deps = unique(xtx_graph_refs(args, graph)), scan = scan, done = FALSE), parent = emptyenv())
     class(node) <- "xtx_graph_node"
+    node$constant_group <- xtx_constant_group(op, args)
+    if (op == "design_statistic" && identical(args[[2L]], "varying") &&
+        xtx_graph_node(args[[1L]]) && !is.null(args[[1L]]$constant_group) &&
+        inherits(args[[3L]], "xtx_deferred_groups") && is.null(args[[3L]]$weights) &&
+        is.null(args[[4L]]) &&
+        identical(args[[1L]]$constant_group, attr(args[[3L]], "group_cache"))) {
+        node$fun <- xtx_constant_varying
+    }
     node$axes <- xtx_graph_shape(op, args)
     graph$nodes[[id]] <- node
-    if (length(args) && xtx_graph_node(args[[1L]])) {
-        from <- args[[1L]]
+    if (lookup || (length(args) && xtx_graph_node(args[[1L]]))) {
+        from <- if (lookup) args[[2L]] else args[[1L]]
         from$users <- c(from$users, list(node))
     }
     if (op == "solve" && length(args) == 1L && xtx_graph_node(args[[1L]])) args[[1L]]$inverse <- node
@@ -205,6 +260,21 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
 
 xtx_graph_call <- function(node) {
     args <- xtx_graph_value(node$args)
+    ## Division by a grouped matrix is column-wise. A single column
+    ## remains a row scale, preserving the structured design.
+    if (node$op == "/" && xtx_is_any_design(args[[1L]]) && xtx_graph_node(node$args[[2L]]) &&
+        node$args[[2L]]$op == "%*%" && inherits(node$args[[2L]]$args[[1L]], "xtx_groups")) {
+        if (xtx_ncols(args[[2L]]) > 1L) {
+            args[[1L]] <- xtx_design_columns(args[[1L]])
+        } else if (is.matrix(args[[2L]]) && !xtx_is_column(args[[2L]])) {
+            args[[2L]] <- drop(args[[2L]])
+        }
+    }
+    ## Use the grouped SQL Gram for crossprod(S, S) as for crossprod(S).
+    if (node$op == "crossprod" && length(args) == 2L && inherits(args[[1L]], "xtx_group_stat") &&
+        xtx_graph_node(node$args[[1L]]) && identical(node$args[[1L]], node$args[[2L]])) {
+        args <- args[1L]
+    }
     if (node$op == "*" && length(args) == 2L) {
         for (i in 1:2) {
             x <- args[[i]]
@@ -282,13 +352,30 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             }
         }
     }
+    ## A requested score matrix must cross the wire anyway. Keep that copy
+    ## for its Gram, but leave the SQL expression available for lookups.
+    scores <- vector("list", length(nodes))
     for (stage in sort(unique(stages[live]))) {
         batch <- nodes[live[stages[live] == stage]]
         if (stage %% 2L) {
             ## A local Gram and response can use the existing augmented
             ## structured Gram kernel, including its range checks.
             paired <- xtx_graph_pairs(batch)
-            other <- which(!paired)
+            for (i in which(!paired)) {
+                x <- batch[[i]]
+                if (x$op != "crossprod" || !length(x$args)) next
+                s <- x$args[[1L]]
+                if (!xtx_graph_node(s) || !inherits(s$value, "xtx_group_stat")) next
+                if (length(x$args) != 1L && !(length(x$args) == 2L && identical(s, x$args[[2L]]))) next
+                if (!s$id %in% roots) next
+                if (is.null(scores[[s$id]])) scores[[s$id]] <- as.matrix(s$value)
+                x$value <- crossprod(scores[[s$id]])
+                paired[i] <- TRUE
+            }
+            ## A Gram or a column sum in this stage supplies the row count.
+            ## Read dimensions afterwards, before any dependent computation.
+            dimensions <- vapply(batch, function(x) x$op == "remote_dim", NA)
+            other <- which(!paired & !dimensions)
             values <- xtx_fuse(lapply(batch[other], function(x) {
                 force(x)
                 function() xtx_graph_call(x)
@@ -297,6 +384,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                 x <- batch[[other[i]]]
                 x$value <- values[[i]]
             }
+            for (x in batch[dimensions]) x$value <- xtx_graph_call(x)
             for (x in batch) release(x)
             values <- NULL
         } else {
@@ -309,7 +397,9 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
         }
     }
     for (x in nodes[setdiff(roots, counts)]) {
-        if (inherits(x$value, "xtx_group_stat")) x$value <- as.matrix(x$value)
+        if (inherits(x$value, "xtx_group_stat")) {
+            x$value <- if (is.null(scores[[x$id]])) as.matrix(x$value) else scores[[x$id]]
+        }
         x$done <- TRUE
     }
     for (x in nodes[counts]) {
@@ -412,6 +502,8 @@ print.xtx_graph_node <- function(x, ...) {
     call <- as.list(substitute(list(...)))[-1L]
     env <- parent.frame()
     args <- lapply(call, function(a) if (identical(a, quote(expr = ))) a else eval(a, env))
+    ## Base ncol() uses dim(x)[2L]. The schema already gives that value.
+    if (x$op == "remote_dim" && identical(args, list(2L))) return(as.double(x$args[[1L]]$p))
     xtx_defer("[", c(list(x), args))
 }
 

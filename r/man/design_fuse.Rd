@@ -10,7 +10,7 @@ design_fuse(...)
 
 design_compute(x)
 
-design_explain(x)
+design_explain(x, details = FALSE, analyze = FALSE)
 }
 \arguments{
 \item{...}{A single block in braces, or named expressions, which can use the results of those before
@@ -18,11 +18,22 @@ them. An expression without sums, such as a column of a remote design,
 stays as it is.}
 
 \item{x}{A result or list of results in a \code{design_fuse()} block.}
+
+\item{details}{Include a preview of SQL for supported remote expressions.
+No queries are sent by the preview. Operations requiring unresolved
+inputs or unsupported by the preview are listed in \code{pending}.}
+
+\item{analyze}{Execute and cache the requested results and report statements
+and the rows and approximate bytes of the data frames received by R.
+Implies \code{details = TRUE}. Source references and CTEs are counts in the SQL,
+not physical scans or guarantees about database materialization.}
 }
 \value{
 The last value of a block, or a named list with the value of each
 argument, in order. \code{design_compute()} returns the requested value and
-\code{design_explain()} returns a data frame. If some named expressions
+\code{design_explain()} returns a data frame by default. With \code{details} or
+\code{analyze} it returns a list of operations, database statements, selected
+optimizations and pending operation identifiers. If some named expressions
 fail, the error of the first.
 }
 \description{
@@ -75,6 +86,23 @@ rows in bounded blocks. On remote designs, grouped statistics can
 remain in SQL even when the grouping was made before the block.
 Repeated demeaning can use common table expressions in one statement.
 A single statement can still scan the source more than once.
+
+For unweighted means \code{M} and sample standard deviations \code{S} of the
+same design by the same grouping \code{g}, \code{(X - g \%*\% M) / (g \%*\% S)}
+can share one grouped query and join. Choose columns with positive
+group standard deviations before dividing. In particular, omit the
+intercept. A lookup \code{g \%*\% M} is constant within \code{g}. The planner
+tracks this through scalar arithmetic so that a subsequent
+\code{design_statistic(..., "varying", by = g)} can skip regrouping and
+still check for missing values.
+
+For a remote design of plain numeric columns, the schema can suffice
+at construction. A product can supply the row count in the same scan.
+If the count is unknown, \code{nrow(D)} inside a block is a deferred result.
+Use \code{design_compute(nrow(D))} if a loop or condition needs it immediately.
+Factors and data-dependent transformations can require earlier queries.
+When both grouped scores and their cross-product are outputs, the block
+can compute the cross-product from the scores already returned to R.
 }
 
 \section{Named arguments}{

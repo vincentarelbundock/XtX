@@ -153,6 +153,7 @@ def test_arithmetic_and_ufuncs(con):
 
 def test_lazy_and_errors(con):
     df, D, E = _setup(con, "y ~ f + x")
+    assert D.p == E.p  # resolve factor levels before measuring column operations
     n = len(D._log)
     c = (D @ np.ones(D.p)) * 2 + 1
     s = repr(c)

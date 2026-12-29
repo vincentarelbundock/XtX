@@ -71,13 +71,16 @@ xtx_remote <- function(
         src$label <- paste(src$label, "(subset)")
     }
 
-    if (inherits(object, "xtx_formula")) {
+    supplied <- inherits(object, "xtx_formula")
+    if (supplied) {
         contrasts.arg <- object$contrasts
         xlev <- object$xlevels
         object <- object$formula
     }
     if (inherits(object, "formula")) {
-        D <- xtx_remote_formula(object, src, contrasts.arg, xlev, extra, drop_unused, override)
+        return(xtx_remote_formula(
+            object, src, contrasts.arg, xlev, extra, drop_unused, override, engine, chunk_size, supplied
+        ))
     } else {
         if (!is.null(contrasts.arg) || !is.null(xlev)) {
             stop("`contrasts.arg` and `xlev` apply only to a formula.", call. = FALSE)
@@ -118,7 +121,7 @@ xtx_remote_na <- function(na.action) {
 ## columns with their types. `source`: a DuckDB connection (with `table`, the
 ## name of a table or view), that of another database (see dialects.R), or Parquet paths. Returns a list of
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
-## `base_table` (a table that can be read in batches by rowid), `label`,
+## `base_table` (a candidate for batch reads by rowid), `label`,
 ## `proto` (a data frame with no rows and the columns of the data) and
 ## `types` (the kind of each column: "double", "integer", "logical",
 ## "character", "factor" or "other").
@@ -154,16 +157,8 @@ xtx_source <- function(source, table = NULL) {
         qt <- as.character(xtx_db_quote(con, table))
         select <- sprintf("SELECT * FROM %s", qt)
         label <- sprintf("table %s", qt)
-        ## a base table (not a view) can be read in batches by rowid,
-        ## without a copy
-        ok <- !xtx_is_db(con) && tryCatch(
-            {
-                xtx_db_get(con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
-                TRUE
-            },
-            error = function(e) FALSE
-        )
-        if (ok) base_table <- qt
+        ## A DuckDB table may support rowid. Probe only for batch reads.
+        if (!xtx_is_db(con)) base_table <- holder$candidate <- qt
     }
     proto <- if (xtx_is_db(con)) {
         xtx_db_proto(con, select)
@@ -185,6 +180,19 @@ xtx_source <- function(source, table = NULL) {
         list(holder = holder, select = select, base_table = base_table, label = label, proto = proto, types = types),
         class = "xtx_src"
     )
+}
+
+xtx_remote_base_table <- function(src) {
+    qt <- src$base_table
+    holder <- src$holder
+    if (is.null(qt) || !identical(qt, holder$candidate)) return(qt)
+    if (is.null(holder$rowid)) {
+        holder$rowid <- tryCatch({
+            xtx_db_get(holder$con, sprintf("SELECT rowid FROM %s LIMIT 0", qt))
+            TRUE
+        }, error = function(e) FALSE)
+    }
+    if (holder$rowid) qt
 }
 
 xtx_con <- function(D) D$src$holder$con
@@ -215,6 +223,7 @@ xtx_query <- function(D, sql) {
 }
 
 xtx_query_now <- function(D, sql) {
+    if (!is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, sql)
     if (isTRUE(getOption("xtx.remote_debug"))) {
         message(sql)
     }
@@ -411,9 +420,12 @@ xtx_remote_formula <- function(
     xlev,
     extra = list(),
     drop_unused = FALSE,
-    override = list()
+    override = list(),
+    engine = "auto",
+    chunk_size = 250000,
+    supplied = FALSE
 ) {
-    D <- list(src = src, na = "omit")
+    D <- list(src = src, na = "omit", chunk_size = as.integer(chunk_size))
     tt <- stats::terms(formula, data = src$proto)
     tv <- xtx_terms_vars(tt)
     types <- src$types
@@ -442,8 +454,89 @@ xtx_remote_formula <- function(
     }
     D$filter <- xtx_remote_filter(D)
 
-    ## a sample of the rows used, to see what the R expressions return
-    sample <- xtx_remote_sample(D)
+    ## Only a standalone formula can defer learning. Fits, supplied levels
+    ## and scoring plans must validate their rows and classes immediately.
+    standalone <- !supplied && !drop_unused && !length(extra) && !length(override) && !length(xlev) &&
+        !length(contrasts.arg)
+    kinds <- vapply(D$vars, function(v) v$kind, "")
+    other <- D$vars[kinds == "other"]
+    D$schema_only <- standalone && !length(other) &&
+        all(vapply(D$vars, function(v) length(v$inputs) > 0L, NA))
+    resp <- attr(tt, "response")
+    D$response <- if (resp > 0L) tv$names[[resp]] else NULL
+    defer <- standalone && (any(kinds == "factor") || length(other)) &&
+        all(vapply(other, xtx_defer_transform, NA, env = environment(tt))) &&
+        (!length(other) || !xtx_is_db(xtx_con(D)))
+    if (defer) {
+        ## Report an unsupported SQL engine at the call site, even when
+        ## fitting the transformation itself waits for the first consumer.
+        if (length(other)) D$notice <- xtx_remote_notice(D, tt, engine)
+        force(contrasts.arg)
+        force(engine)
+        return(xtx_pending_remote(xtx_remote_learn(D, tt, tv, contrasts.arg, xlev, drop_unused, engine)))
+    }
+    xtx_remote_learn(D, tt, tv, contrasts.arg, xlev, drop_unused, engine)
+}
+
+## User-defined functions and expressions with external arguments may have
+## side effects or change before a design is used. Evaluate those eagerly.
+xtx_defer_transform <- function(v, env) {
+    e <- v$expr
+    if (!is.call(e) || length(e) < 2L || !is.name(e[[2L]]) ||
+        !as.character(e[[2L]]) %in% v$inputs) return(FALSE)
+    if (!all(vapply(as.list(e)[-(1:2)], is.atomic, NA))) return(FALSE)
+    fun <- e[[1L]]
+    if (is.call(fun)) {
+        return(deparse2(fun) %in% c("stats::poly", "splines::ns", "splines::bs", "base::scale"))
+    }
+    nm <- as.character(fun)
+    if (!nm %in% c("poly", "scale", "ns", "bs")) return(FALSE)
+    impl <- get0(nm, envir = env, mode = "function", inherits = TRUE)
+    !is.null(impl) && identical(impl, switch(nm, poly = stats::poly, scale = base::scale,
+                                             ns = splines::ns, bs = splines::bs))
+}
+
+## An R promise memoizes the layout across copies. A modification unwraps
+## the design first, so ordinary list copy-on-write still isolates changes.
+xtx_pending_remote <- function(value) {
+    contrasts <- getOption("contrasts")
+    ready <- FALSE
+    resolve <- function() {
+        if (!ready) {
+            old <- options(contrasts = contrasts)
+            on.exit(options(old))
+            force(value)
+            ready <<- TRUE
+        }
+        value
+    }
+    structure(list(resolve), class = c("xtx_pending_remote", "xtx_remote"))
+}
+
+#' @export
+`$.xtx_pending_remote` <- function(x, name) unclass(x)[[1L]]()[[name]]
+
+#' @export
+`$<-.xtx_pending_remote` <- function(x, name, value) {
+    out <- unclass(x)[[1L]]()
+    out[[name]] <- value
+    out
+}
+
+#' @export
+`[[.xtx_pending_remote` <- function(x, ...) unclass(x)[[1L]]()[[...]]
+
+#' @export
+`[[<-.xtx_pending_remote` <- function(x, ..., value) {
+    out <- unclass(x)[[1L]]()
+    out[[...]] <- value
+    out
+}
+
+xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine) {
+    src <- D$src
+    types <- src$types
+    sample <- if (D$schema_only) src$proto else xtx_remote_sample(D)
     env <- environment(tt)
     predvars <- tv$exprs
     xlevels <- list()
@@ -498,7 +591,7 @@ xtx_remote_formula <- function(
     for (j in seq_along(predvars)) {
         D$vars[[j]]$expr <- predvars[[j]]
     }
-    if (!nrow(sample)) {
+    if (!D$schema_only && !nrow(sample)) {
         stop(structure(
             class = c("xtx_no_rows", "error", "condition"),
             list(message = "The remote data has no complete rows.", call = NULL)
@@ -507,9 +600,7 @@ xtx_remote_formula <- function(
     D$plan <- xtx_plan_formula(tt, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL)
     D$terms_full <- tt
     D$prototype_rows <- sample
-    resp <- attr(tt, "response")
-    D$response <- if (resp > 0L) tv$names[[resp]] else NULL
-    D
+    xtx_remote_finish(D, engine)
 }
 
 ## A remote design from a specification: score the remote data.
@@ -561,8 +652,7 @@ xtx_remote_check_classes <- function(plan, src, tv, xl) {
 ## engine = "sql" this is refused; otherwise a message names the first such
 ## term. (offset() terms in no term stay as they are: a fit or a prediction
 ## evaluates them.)
-xtx_remote_evaluate <- function(D, engine) {
-    tt <- D$plan$terms
+xtx_remote_notice <- function(D, tt, engine) {
     tv <- xtx_terms_vars(tt)$names
     fac <- attr(tt, "factors")
     labels <- attr(tt, "term.labels")
@@ -570,9 +660,7 @@ xtx_remote_evaluate <- function(D, engine) {
     in_term <- function(t) intersect(tv[fac[, t] > 0], other)
     used <- unique(unlist(lapply(seq_along(labels), in_term)))
     todo <- intersect(other, c(used, D$response, setdiff(other, tv[attr(tt, "offset")])))
-    if (!length(todo)) {
-        return(D)
-    }
+    if (!length(todo)) return(NULL)
     first <- todo[1L]
     what <- "variable"
     if (length(used)) {
@@ -591,7 +679,16 @@ xtx_remote_evaluate <- function(D, engine) {
         stop("The SQL engine cannot compute this design: ", why, ".", call. = FALSE)
     }
     message("Evaluated in R: ", why, ".")
-    idx <- match(todo, names(D$vars))
+    list(todo = todo, what = what, label = label)
+}
+
+xtx_remote_evaluate <- function(D, engine) {
+    notice <- D$notice %||% xtx_remote_notice(D, D$plan$terms, engine)
+    if (is.null(notice)) return(D)
+    D$notice <- NULL
+    what <- notice$what
+    label <- notice$label
+    idx <- match(notice$todo, names(D$vars))
     cols <- paste0(xtx_free_prefix(D$src, "__xtx_var"), idx)
     xl <- names(D$plan$xlevels)
     src <- xtx_materialize(
@@ -652,6 +749,8 @@ xtx_remote_finish <- function(D, engine) {
         }
         lv <- xl[[v$name]]
         D$vars[[j]]$levels <- lv
+        ## Learned from these same complete rows, or declared by ENUM.
+        if (isTRUE(D$schema_only)) next
         x <- xtx_remote_distinct(D, v$col)[[1L]]
         if (isTRUE(v$text)) {
             x <- as.character(x)
@@ -672,14 +771,20 @@ xtx_remote_finish <- function(D, engine) {
     }
     if (is.null(sample) || !identical(source, D$src$select) || !identical(filter, D$filter)) {
         sample <- xtx_remote_sample(D)
+        D$schema_only <- FALSE
     }
     proto <- xtx_chunk_design(D, sample)$design
     D$assign <- if (is.null(proto$setup)) attr(proto$dense, "assign") else proto$setup$assign
     D$colnames <- colnames(proto)
     D$p <- length(D$colnames)
-    D$n <- if (nrow(sample) < XTX_SAMPLE_LIMIT) as.numeric(nrow(sample)) else
-        as.numeric(xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
     D$cache <- new.env(parent = emptyenv())
+    if (isTRUE(D$schema_only)) {
+        D["n"] <- list(NULL) # keep $n from partially matching $na
+    } else {
+        D$n <- if (nrow(sample) < XTX_SAMPLE_LIMIT) as.numeric(nrow(sample)) else
+            as.numeric(xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
+    }
+    D$schema_only <- NULL
     ## identifies the design through copies with scaled rows
     D$id <- xtx_tmp_name("xtx")
     D$terms <- xtx_remote_terms(D)
@@ -687,6 +792,21 @@ xtx_remote_finish <- function(D, engine) {
     D <- xtx_sql_prepare(D, proto$setup)
     class(D) <- "xtx_remote"
     D
+}
+
+## All copies on the same rows share the count, including derived columns.
+xtx_remote_set_n <- function(D, n) {
+    n <- as.numeric(n)
+    if (is.environment(D$cache)) D$cache$n <- n
+    n
+}
+
+xtx_remote_rows <- function(D) {
+    n <- D$cache$n %||% D$n
+    if (!is.null(n)) return(n)
+    ## Never recurse into a busy driver to print dimensions in an error.
+    if (!is.null(xtx_graph_context$busy) && identical(xtx_graph_context$busy, xtx_con(D))) return(NA_real_)
+    xtx_remote_set_n(D, xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
 }
 
 ## Distinct values of columns, in the rows used.
@@ -745,7 +865,7 @@ xtx_remote_terms <- function(D) {
 
 #' @export
 print.xtx_remote <- function(x, ...) {
-    cat(sprintf("<remote design_matrix: %s rows x %d columns>\n", xtx_fmt_count(x$cache$n %||% x$n), x$p))
+    cat(sprintf("<remote design_matrix: %s rows x %d columns>\n", xtx_fmt_count(xtx_remote_rows(x)), x$p))
     cat("source: ", x$src$label, "\n", sep = "")
     if (!is.null(x$scale)) {
         cat("rows scaled by: ", x$scale, "\n", sep = "")
@@ -762,7 +882,13 @@ print.xtx_remote <- function(x, ...) {
 xtx_fmt_count <- function(n) format(n, big.mark = ",", scientific = FALSE, trim = TRUE)
 
 #' @export
-dim.xtx_remote <- function(x) c(x$cache$n %||% x$n, x$p)
+dim.xtx_remote <- function(x) {
+    graph <- xtx_graph_context$current
+    if (!is.null(graph) && is.null(xtx_nrows(x))) {
+        return(xtx_graph_add(graph, "remote_dim", dim, list(x), TRUE))
+    }
+    c(xtx_remote_rows(x), x$p)
+}
 
 #' @export
 dimnames.xtx_remote <- function(x) list(NULL, x$colnames)
@@ -1085,7 +1211,7 @@ xtx_remote_colsums <- function(x, group, reorder, mean) {
     out %||% xtx_sql_colsums(x, g, w, mean)
 }
 
-setOldClass("xtx_remote")
+setOldClass(c("xtx_pending_remote", "xtx_remote"))
 
 #' @rdname design_methods
 #' @export
@@ -1110,7 +1236,7 @@ setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
 setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("rowSums", ...)
     xtx_defaults_only(na.rm, dims)
-    xtx_column_label(xtx_p_mult(x, rep(1, ncol(x))), ".rowsum")
+    xtx_column_label(xtx_p_mult(x, rep(1, x$p)), ".rowsum")
 })
 
 #' @rdname design_methods
@@ -1118,7 +1244,7 @@ setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
 setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     xtx_no_extra_args("rowMeans", ...)
     xtx_defaults_only(na.rm, dims)
-    xtx_column_label(xtx_p_mult(x, rep(1 / ncol(x), ncol(x))), ".rowmean")
+    xtx_column_label(xtx_p_mult(x, rep(1 / x$p, x$p)), ".rowmean")
 })
 
 ## The rows of a remote design where a logical remote column, or a
@@ -1139,7 +1265,7 @@ setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     if (missing(j)) {
         return(x)
     }
-    xtx_sub(x, xtx_col_index(j, colnames(x), ncol(x)))
+    xtx_sub(x, xtx_col_index(j, colnames(x), x$p))
 }
 
 ## A sparse matrix of the collected rows, with the guard of as.matrix().

@@ -189,6 +189,19 @@
 #' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'
 #' @section Levels, rows and new data of remote data:
+#' For a standalone formula, construction reads the schema. SQL terms can
+#' use the schema alone when their column layout is known. The first use
+#' of a design with text factors discovers their levels on the complete
+#' rows. Standard polynomial, spline and scaling terms with a single input
+#' column and literal arguments also wait until first use on DuckDB.
+#' The design caches the resulting layout. Keep the source unchanged
+#' while using the design.
+#'
+#' The first product or request for dimensions supplies the row count.
+#' Numeric designs may have zero complete rows. Fits that need observations
+#' still reject empty data. Explicit plans and user-defined transformations
+#' are validated at construction.
+#'
 #' With a formula, the design is learned from the remote data, as
 #' `design_matrix(formula, data)` learns it from a data frame:
 #' * Levels: those of an `ENUM` column (a factor in R) are its declared

@@ -671,6 +671,13 @@ static void emit(trans *x, int lo, int hi)
 /* ------------------------------------------------------------------------
    Interface
    ------------------------------------------------------------------------ */
+/* Plans are enabled per engine only after testing both its aggregate
+   semantics and its execution cost. Unknown dialects keep the join. */
+int xtx_sql_has_group_covariance(int dialect)
+{
+    return dialect == DUCKDB;
+}
+
 int xtx_sql_dialect(const char *name)
 {
     int d;

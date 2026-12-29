@@ -5,18 +5,27 @@
 ## divided by the counts for "mean". Weights scale the rows (w * x) for the
 ## numerator and are summed with the same groups for the denominator.
 
-#' Column statistics of a design, within groups and weighted
+#' Column statistics of a design and grouping diagnostics
 #'
-#' The sum or the mean of each column of a design, or of columns, over all
-#' the rows or within groups of rows, optionally weighted: one query
-#' remotely, without forming the design. Where base R has a generic,
-#' `colSums()`, `colMeans()`, `sum()`, `mean()`, that is the path;
-#' `design_statistic()` covers groups, weights and statistics base R has no
-#' generic for.
+#' Compute a statistic for each column, over all rows or within groups.
+#' On remote data the database computes the statistics. Only the results
+#' are read into R. Products across columns go through `%*%` (see
+#' [design_methods]).
 #'
-#' Statistics are per column: `design_statistic()` sums each column down its
-#' rows. Products across columns (a column times a coefficient vector) go
-#' through `%*%` (see [design_methods]).
+#' @section Column statistics:
+#' `"sum"` and `"mean"` give column totals and averages. `"min"` and
+#' `"max"` give the extremes, or `NA` without rows. `"nobs"` counts
+#' nonmissing values, excluding both `NA` and `NaN`.
+#'
+#' `"var"` and `"sd"` give the sample variance and standard deviation.
+#' Both use centered differences and divide the sum of squared deviations
+#' by the sample size minus one. A sample with fewer than two observations
+#' or a nonfinite value gives `NA`.
+#'
+#' `"varying"` returns one logical value per column. It is `TRUE` if the
+#' minimum and maximum differ in at least one group, `FALSE` if all groups
+#' are constant, and `NA` if no group shows variation and any group
+#' contains missing values, or if there are no observations.
 #'
 #' @section Weights versus scaling:
 #' Scaling a design changes its data; `weights` weights the statistic. With
@@ -26,14 +35,38 @@
 #' `design_statistic(w * D, "mean", by = g)` is `sum(w * x) / n_g`, and
 #' `design_statistic(D, "mean", by = g, weights = w)` is `sum(w * x) / sum(w)`.
 #'
+#' For `"var"` and `"sd"`, weights are frequencies. They must be finite
+#' nonnegative integers. Zero weights exclude a row, even when its value is
+#' missing. The sample size is the sum of the frequencies, as if each row
+#' appeared that many times. Other column statistics besides these four
+#' do not take weights.
+#'
 #' @section Missing values:
-#' Missing values propagate, as in [sum()] and [rowsum()]: a column (of a
+#' Except for `"nobs"`, missing values propagate. A column (of a
 #' group) with a missing value gives `NA`. There is no `na.rm`: replace the
 #' missing values first, with `with(D, ifelse(is.na(v), 0, v))` (see
 #' [design_methods]), and count the values that are present with
 #' `!is.na(v)`. A group without rows has the mean `NaN`.
 #'
-#' @param x A design (a `design_matrix` or a remote design: all its columns,
+#' @section Grouping diagnostics:
+#' For a grouping `g`, `design_statistic(g, "counts")` gives the number of
+#' rows in each group, in level order. `"nested"` checks whether each
+#' observed group of `g` belongs to just one group of `by`. `"balanced"`
+#' checks whether all observed groups have equal sizes. With a second
+#' grouping in `by`, every pair of observed levels must occur equally often,
+#' with no missing pairs. Diagnostics are unweighted. On remote designs,
+#' nesting and balance return a single summary row from the database.
+#'
+#' `"occupied"` counts observed groups, `"singletons"` counts groups of size
+#' one, and `"min_size"` and `"max_size"` give the smallest and largest
+#' observed sizes (zero for empty data). With `by`, these refer to occupied
+#' pairs. `"components"` requires `by` and counts connected components of the
+#' bipartite graph linking the two groupings. It may read one edge per
+#' occupied pair. Remote groupings reuse scalar summaries. Make fresh
+#' groupings and designs after changing the source data.
+#'
+#' @param x A grouping from [design_groups()] for grouping diagnostics.
+#'   Otherwise a design (a `design_matrix` or a remote design: all its columns,
 #'   possibly scaled, `s * D`, or a difference of two designs, `D1 - D0`), or
 #'   columns: in memory a numeric (or logical) vector with one value per row,
 #'   a matrix or a data frame; for a remote design a remote column (see
@@ -43,23 +76,27 @@
 #'   `DBI::SQL()` expression (taken as a column of `g$design`), or a
 #'   single number, a constant column: `design_statistic(1, "sum", by = g)`
 #'   counts the rows of each group.
-#' @param stat The statistic, one string: `"sum"` (default) or `"mean"`.
+#' @param stat `"sum"` (default), `"mean"`, `"var"`, `"sd"`, `"min"`, `"max"`,
+#'   `"nobs"` or `"varying"` for columns, or
+#'   one of the grouping diagnostics described above.
 #' @param by `NULL` (all the rows), or the groups: a grouping made by
 #'   [design_groups()], a list of groupings (the statistic within each of
-#'   them, from one pass over the rows), in memory a vector of groups with
+#'   them), in memory a vector of groups with
 #'   one value per row (any atomic type, as for [rowsum()]), for a remote
 #'   design a column name or a `DBI::SQL()` expression.
 #' @param weights `NULL`, or weights: one column over the rows of `x`, in the same
 #'   form as a column `x` (in memory a numeric vector with one value per
 #'   row; for a remote design a remote column, a column name or a
 #'   `DBI::SQL()` expression). See *Weights versus scaling*.
-#' @return With `by = NULL`, a numeric vector with one value per column of
+#' @return For a grouping, a vector of counts, a scalar count or a logical value.
+#'   For columns with `by = NULL`, a numeric vector with one value per column of
 #'   `x`, named by the columns (unnamed for a bare vector or an unnamed
 #'   column). With `by` a grouping, a vector or a column name, a
 #'   `G x k` numeric matrix, one row per group and one column per column of
 #'   `x` (see *Rows, designs and backends* in [design_groups] for its rows
-#'   and names). With `by` a list of groupings, a list of such matrices. The
-#'   shape depends on `by` only, never on `stat` or `weights`.
+#'   and names). For `"varying"` the result is always a logical vector,
+#'   even with a grouping. With `by` a list of groupings the result is a
+#'   list with one matrix or vector per grouping.
 #'   With a remote grouping made by [design_groups()] with `lazy = TRUE`,
 #'   the matrix can be a lazy `xtx_group_stat`. Use `as.matrix()` to read it.
 #'   Later sweeps can share the preceding rows through common table expressions.
@@ -72,7 +109,11 @@
 #'                 firm = sample(c("a", "b", "c", "d"), 200, TRUE))
 #' D <- design_matrix(y ~ x, d)
 #' g <- design_groups(D, d["firm"])
+#' design_statistic(g, "counts")
+#' design_statistic(g, "balanced")
 #'
+#' design_statistic(D, "sd", by = g)
+#' design_statistic(D, "varying", by = g)
 #' design_statistic(D)                                # colSums(D)
 #' design_statistic(D, "mean", by = g)                # means within firms
 #' design_statistic(D, "mean", by = d$firm)           # by a plain vector
@@ -100,7 +141,13 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (!is.null(xtx_graph_context$current)) {
         return(xtx_defer("design_statistic", list(x, stat, by, weights), TRUE))
     }
-    checkmate::assert_choice(stat, c("sum", "mean"))
+    if (inherits(x, "xtx_groups")) {
+        checkmate::assert_choice(stat, c("counts", "nested", "balanced", "singletons", "min_size",
+                                         "max_size", "occupied", "components"))
+        return(xtx_group_diagnostic(x, stat, by, weights))
+    }
+    checkmate::assert_choice(stat, c("sum", "mean", "var", "sd", "min", "max", "nobs", "varying"))
+    if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
     if (inherits(by, "xtx_groups") && !is.null(by$lazy_key)) {
         result <- xtx_lazy_stat(x, stat, by, weights)
         if (!is.null(result)) return(result)

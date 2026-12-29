@@ -20,6 +20,7 @@ SEXP xtx_cell_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_row_eval(SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_group_stat(SEXP, SEXP, SEXP, SEXP, SEXP);
 
 /* The process that loaded the package (0 when it was itself forked, see
    .onLoad()). A process forked from it, such as a worker of
@@ -65,6 +66,7 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"xtx_group_stat", (DL_FUNC) &xtx_group_stat, 5},
     {"xtx_eval_r", (DL_FUNC) &xtx_eval_r, 15},
     {"xtx_cell_transform", (DL_FUNC) &xtx_cell_transform, 3},
     {"xtx_cell_solve", (DL_FUNC) &xtx_cell_solve, 2},
@@ -180,6 +182,7 @@ static const R_CallMethodDef CallEntries[] = {
     /* m6nd */
     {"xtx_c_sql_kw", (DL_FUNC) &xtx_c_sql_kw, 1},
     {"xtx_c_sql_translate", (DL_FUNC) &xtx_c_sql_translate, 4},
+    {"xtx_c_sql_repeatable", (DL_FUNC) &xtx_c_sql_repeatable, 1},
     {"xtx_c_sql_fusible", (DL_FUNC) &xtx_c_sql_fusible, 1},
     {"xtx_c_sql_fuse", (DL_FUNC) &xtx_c_sql_fuse, 2},
     {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 2},

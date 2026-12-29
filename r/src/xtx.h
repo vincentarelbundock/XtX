@@ -144,6 +144,7 @@ SEXP xtx_remote_cell_colsums(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_kw(SEXP);
 SEXP xtx_c_sql_quote(SEXP, SEXP);
 SEXP xtx_c_sql_translate(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_repeatable(SEXP);
 SEXP xtx_c_sql_fusible(SEXP);
 SEXP xtx_c_sql_fuse(SEXP, SEXP);
 SEXP xtx_c_sql_key1(SEXP, SEXP, SEXP, SEXP);

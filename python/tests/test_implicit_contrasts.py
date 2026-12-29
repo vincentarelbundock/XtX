@@ -49,7 +49,10 @@ def _same(a, b):
 
 def _build(monkeypatch, implicit, *args, **kw):
     monkeypatch.setattr(F, "IMPLICIT", implicit)
-    return design_matrix(*args, **kw)
+    design = design_matrix(*args, **kw)
+    # Resolve the lazy layout while this contrast implementation is selected.
+    _ = design.columns
+    return design
 
 
 def _has_map(D):

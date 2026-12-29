@@ -322,6 +322,10 @@ class FormulaicMaterializer(FormulaMaterializer):
     allowed, or a list of them), the rows stay in the database, which evaluates the formula, and the result is a
     :class:`RemoteDesign`. ``materializer_params={"compress": ...}`` sets for this design
     the option ``remote_compress`` of :func:`options`.
+    With ``materializer_params={"include": ["w", "firm"]}``, rows missing either extra column are
+    dropped without adding regressors. A one-sided formula string, such as ``"~ w + firm"``, works too.
+    A numeric design can have zero complete rows. Factor levels are read on the first request
+    for a product, column layout or model spec.
 
     A connection to another database works in the same way, with the name of a table or view in
     ``materializer_params={"table": name}``: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena or
@@ -502,11 +506,15 @@ class _RemoteNames(Mapping):
     def __init__(self, data: Any, table: str | None):
         self.data, self.table = data, table
 
+    @functools.cached_property
+    def _names(self) -> list[str]:
+        return column_names(self.data, self.table)
+
     def __iter__(self) -> Iterator[str]:
-        return iter(column_names(self.data, self.table))
+        return iter(self._names)
 
     def __len__(self) -> int:
-        return len(column_names(self.data, self.table))
+        return len(self._names)
 
     def __getitem__(self, name: str) -> Any:
         raise KeyError(name)
@@ -545,7 +553,7 @@ class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
         make = (parquet_design if is_parquet_source(self.data) else relation_design if is_relation(self.data)
                 else database_design if is_database(self.data) else remote_design)
         D, y = make(rhs, self.data, response=None if lhs is None else lhs.formula, **self.params)
-        x = DesignMatrix(D, spec=D.model_spec)
+        x = _RemoteDesignMatrix(D)
         if lhs is None:
             return x
         names = {f.expr for t in lhs.formula for f in t.factors}
@@ -563,6 +571,14 @@ class DesignMatrix(ModelMatrix):
 
     def __reduce_ex__(self, protocol: Any) -> Any:
         return type(self), (self.__wrapped__, self.model_spec)
+
+
+class _RemoteDesignMatrix(DesignMatrix):
+    """The complete model spec needs factor levels, so resolve it on access."""
+
+    @property
+    def model_spec(self):
+        return self.__wrapped__.model_spec
 
 
 class _ResponseMatrix(DesignMatrix):

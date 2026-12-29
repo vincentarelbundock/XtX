@@ -1,0 +1,51 @@
+duckdb is storing downloaded extensions and secrets under ~/.duckdb:
+ℹ ~/.duckdb
+This persists across sessions and is shared with the DuckDB CLI and other clients.
+ℹ Run duckdb(shared_home = FALSE) to use a temporary directory instead.
+ℹ See ?duckdb_storage for details and alternatives.
+[1] 0
+[1] 0
+[1] 1e+07
+  mode calls setup total
+1 base     5    34   100
+[1] "SELECT rowid FROM d LIMIT 0"
+[2] "SELECT * FROM (SELECT * FROM d) AS s LIMIT 0"
+[3] "SELECT s.x, s.z FROM (SELECT * FROM d) AS s WHERE (((CAST(s.x AS DOUBLE)) IS N"
+[4] "SELECT COUNT(*) AS n FROM (SELECT * FROM d) AS s WHERE (((CAST(s.x AS DOUBLE))"
+[5] "SELECT SUM(CAST((s.__xtx_f00000003_1) AS DOUBLE) * CAST((s.__xtx_f00000003_1) "
+     mode calls setup total
+1 nocount     4    14    85
+[1] "SELECT rowid FROM d LIMIT 0"
+[2] "SELECT * FROM (SELECT * FROM d) AS s LIMIT 0"
+[3] "SELECT s.x, s.z FROM (SELECT * FROM d) AS s WHERE (((CAST(s.x AS DOUBLE)) IS N"
+[4] "SELECT SUM(CAST((s.__xtx_f00000006_1) AS DOUBLE) * CAST((s.__xtx_f00000006_1) "
+  mode calls setup total
+1 lazy     2     7    76
+[1] "SELECT * FROM (SELECT * FROM d) AS s LIMIT 0"
+[2] "SELECT SUM(CAST((s.__xtx_f00000009_1) AS DOUBLE) * CAST((s.__xtx_f00000009_1) "
+     mode calls setup total
+1    base     5    20    78
+2    lazy     2     7    64
+3 nocount     4    10    67
+      mode calls setup total
+1     base     5    21    83
+2     lazy     2     6    73
+3  nocount     4    14    75
+4     base     5    21    78
+5  nocount     4    17    70
+6     lazy     2     7    67
+7  nocount     4    10    61
+8     lazy     2     6    59
+9     base     5    18    73
+10    lazy     2     6    63
+11 nocount     4     9    64
+12    base     5    20    80
+13    base     5    20    82
+14    lazy     2     7    64
+15 nocount     4    11    67
+16 nocount     4    10    67
+17    lazy     2     7    61
+18    base     5    17    73
+19    lazy     2     8    64
+20    base     5    17    76
+21 nocount     4     8    64

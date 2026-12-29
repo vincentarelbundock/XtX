@@ -47,12 +47,25 @@ xtx_sql_coltype <- function(type) {
     }
 }
 
+## Certify only a direct cast of a DuckDB integer. The R prototype cannot
+## distinguish a DECIMAL or BIGINT returned as double from an arbitrary DOUBLE.
+xtx_sql_var_type <- function(D, v) {
+    types <- D$src$types
+    if (identical(v$kind, "numeric") && is.name(v$expr)) {
+        nm <- as.character(v$expr)
+        if (isTRUE(types[nm] == "integer") && !xtx_is_db(xtx_con(D)) &&
+            identical(v$sql, sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, nm)))) {
+            return(3L) # XTX_SQL_COL_BOUNDED
+        }
+    }
+    xtx_sql_coltype(if (!is.null(v$col)) types[[v$col]])
+}
+
 ## The description of the design for the generator: its source and filter,
 ## variables (kind, column, type of the column, levels, the SQL of each numeric
 ## column) and, unless `parts` is FALSE, the parts of the terms (factors S,
 ## numeric columns M, strides, number of design columns).
 xtx_sql_args <- function(D, parts = TRUE) {
-    types <- D$src$types
     vars <- D$vars
     st <- if (parts) D$sql_terms
     list(
@@ -61,7 +74,7 @@ xtx_sql_args <- function(D, parts = TRUE) {
         as.numeric(D$cache$n %||% D$n %||% 0),
         vapply(vars, function(v) xtx_sql_kind(v$kind), 1L, USE.NAMES = FALSE),
         vapply(vars, function(v) as.character(v$col %||% NA_character_), "", USE.NAMES = FALSE),
-        vapply(vars, function(v) xtx_sql_coltype(if (!is.null(v$col)) types[[v$col]]), 1L, USE.NAMES = FALSE),
+        vapply(vars, function(v) xtx_sql_var_type(D, v), 1L, USE.NAMES = FALSE),
         vapply(vars, function(v) length(v$levels), 1L, USE.NAMES = FALSE),
         lapply(vars, function(v) if (identical(v$kind, "numeric")) as.character(v$sql)),
         lapply(st, function(t) as.integer(t$S)),

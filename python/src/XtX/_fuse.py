@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import _core
+from . import _core, _explain
 from ._optional import pd
 from ._remote_dialects import DialectConnection
 
@@ -85,9 +85,25 @@ def design_fuse(**expressions: Callable[..., Any]) -> dict[str, Any]:
 
     ``out.explain(x)`` returns triples of node number, operation and stage. A negative stage is unused, odd
     stages are independent reductions and even stages contain the intervening algebra. A local block
-    can share a Gram and response product or compute a demeaned Gram in bounded blocks. Grouped statistics
-    can stay in SQL. Repeated demeaning can share rows through common table expressions.
-    One statement can still scan the source more than once.
+    can share a Gram and response product or compute a demeaned Gram in bounded blocks.
+    Use ``out.explain(x, details=True)`` to preview ready SQL without querying, or
+    ``out.explain(x, analyze=True)`` to execute and cache the result and measure returned frames.
+    The report contains ``operations``, ``statements``, ``optimizations`` and ``pending`` node numbers.
+    Source references and CTEs are textual counts. Host bytes estimate the memory of returned
+    data frames, including their indexes. Unavailable measurements are ``None``. Preview covers
+    independent reductions on known layouts. Operations needing data or further planning stay pending.
+
+    Grouped statistics can stay in SQL. Repeated demeaning can share rows through common table expressions.
+    One statement can still scan the source more than once. A product can also supply a remote design's
+    row count. Inside a context, use ``out.compute(d.n)`` when control flow needs the count immediately.
+    If both grouped scores and their Gram matrix are outputs, the Gram matrix can be computed locally
+    from the returned scores. Requesting only the Gram matrix keeps the grouped reduction in SQL.
+
+    For unweighted group means M and sample standard deviations S of the same design X,
+    ``(X - g @ M) / (g @ S)`` can share one grouped subquery and join. Choose columns with
+    positive group standard deviations before dividing. Omit the intercept. A lookup
+    ``g @ M`` stays constant within g through scalar arithmetic, allowing a subsequent
+    ``design_statistic(..., "varying", by=g)`` to skip regrouping while checking for missing values.
 
     With keyword arguments, each function runs until it first needs a sum from the database. When all of them have, the sums are computed
     together:
@@ -195,6 +211,8 @@ def _values(cells: list[_Cell]) -> list[Any]:
 
 def queries(D: RemoteDesign, sql: list[str]) -> list[pd.DataFrame]:
     """The results of statements that do not depend on each other."""
+    if _explain.previewing.get():
+        raise _explain.Captured(D, sql)
     if _state.todo is None:
         return [D._query_now(q) for q in sql]
     cells = [_Cell(design=D, sql=q) for q in sql]
@@ -226,27 +244,38 @@ def _set_aside(D: RemoteDesign) -> Iterator[None]:
 def _flush() -> None:
     """Send the pending queries, by connection."""
     cells, _state.pending = _state.pending, []
+    for group in _by_connection(cells):
+        _send(group)
+
+
+def _by_connection(cells):
     groups: dict[Any, list[_Cell]] = {}
     for c in cells:
         con = c.design._con
         groups.setdefault(con.same() if isinstance(con, DialectConnection) else id(con), []).append(c)
-    for group in groups.values():
-        _send(group)
+    return groups.values()
 
 
-def _send(cells: list[_Cell]) -> None:
+def _shared(cells: list[_Cell]):
     if len(cells) > 1:
         sql, parts = _core.sql_fuse([c.sql for c in cells], [[len(v.levels) for v in c.design._vars] for c in cells])
         for k, statement in enumerate(sql):
             if statement is None:
                 continue
             own = [(c, p) for c, p in zip(cells, parts) if p is not None and p[0] == k]
-            try:
-                res = own[0][0].design._query_now(statement)
-            except Exception:  # (each runs alone and reports its own error)
-                continue
-            for c, p in own:
-                c.value, c.done = _part(res, *p[1:]), True
+            yield statement, own
+
+
+def _send(cells: list[_Cell]) -> None:
+    for statement, own in _shared(cells):
+        try:
+            res = own[0][0].design._query_now(statement)
+        except Exception:  # (each runs alone and reports its own error)
+            continue
+        if len(own) > 1:
+            _explain.fused()
+        for c, p in own:
+            c.value, c.done = _part(res, *p[1:]), True
     for c in cells:
         if not c.done:
             try:

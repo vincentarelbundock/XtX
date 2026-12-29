@@ -2,12 +2,13 @@
 % Please edit documentation in R/statistic.R
 \name{design_statistic}
 \alias{design_statistic}
-\title{Column statistics of a design, within groups and weighted}
+\title{Column statistics of a design and grouping diagnostics}
 \usage{
 design_statistic(x, stat = "sum", by = NULL, weights = NULL)
 }
 \arguments{
-\item{x}{A design (a \code{design_matrix} or a remote design: all its columns,
+\item{x}{A grouping from \code{\link[=design_groups]{design_groups()}} for grouping diagnostics.
+Otherwise a design (a \code{design_matrix} or a remote design: all its columns,
 possibly scaled, \code{s * D}, or a difference of two designs, \code{D1 - D0}), or
 columns: in memory a numeric (or logical) vector with one value per row,
 a matrix or a data frame; for a remote design a remote column (see
@@ -18,11 +19,13 @@ With a grouping in \code{by}, also a character vector of column names or a
 single number, a constant column: \code{design_statistic(1, "sum", by = g)}
 counts the rows of each group.}
 
-\item{stat}{The statistic, one string: \code{"sum"} (default) or \code{"mean"}.}
+\item{stat}{\code{"sum"} (default), \code{"mean"}, \code{"var"}, \code{"sd"}, \code{"min"}, \code{"max"},
+\code{"nobs"} or \code{"varying"} for columns, or
+one of the grouping diagnostics described above.}
 
 \item{by}{\code{NULL} (all the rows), or the groups: a grouping made by
 \code{\link[=design_groups]{design_groups()}}, a list of groupings (the statistic within each of
-them, from one pass over the rows), in memory a vector of groups with
+them), in memory a vector of groups with
 one value per row (any atomic type, as for \code{\link[=rowsum]{rowsum()}}), for a remote
 design a column name or a \code{DBI::SQL()} expression.}
 
@@ -32,31 +35,43 @@ row; for a remote design a remote column, a column name or a
 \code{DBI::SQL()} expression). See \emph{Weights versus scaling}.}
 }
 \value{
-With \code{by = NULL}, a numeric vector with one value per column of
+For a grouping, a vector of counts, a scalar count or a logical value.
+For columns with \code{by = NULL}, a numeric vector with one value per column of
 \code{x}, named by the columns (unnamed for a bare vector or an unnamed
 column). With \code{by} a grouping, a vector or a column name, a
 \verb{G x k} numeric matrix, one row per group and one column per column of
 \code{x} (see \emph{Rows, designs and backends} in \link{design_groups} for its rows
-and names). With \code{by} a list of groupings, a list of such matrices. The
-shape depends on \code{by} only, never on \code{stat} or \code{weights}.
+and names). For \code{"varying"} the result is always a logical vector,
+even with a grouping. With \code{by} a list of groupings the result is a
+list with one matrix or vector per grouping.
 With a remote grouping made by \code{\link[=design_groups]{design_groups()}} with \code{lazy = TRUE},
 the matrix can be a lazy \code{xtx_group_stat}. Use \code{as.matrix()} to read it.
 Later sweeps can share the preceding rows through common table expressions.
 Weighted means outside DuckDB return an ordinary matrix.
 }
 \description{
-The sum or the mean of each column of a design, or of columns, over all
-the rows or within groups of rows, optionally weighted: one query
-remotely, without forming the design. Where base R has a generic,
-\code{colSums()}, \code{colMeans()}, \code{sum()}, \code{mean()}, that is the path;
-\code{design_statistic()} covers groups, weights and statistics base R has no
-generic for.
+Compute a statistic for each column, over all rows or within groups.
+On remote data the database computes the statistics. Only the results
+are read into R. Products across columns go through \code{\%*\%} (see
+\link{design_methods}).
 }
-\details{
-Statistics are per column: \code{design_statistic()} sums each column down its
-rows. Products across columns (a column times a coefficient vector) go
-through \code{\%*\%} (see \link{design_methods}).
+\section{Column statistics}{
+
+\code{"sum"} and \code{"mean"} give column totals and averages. \code{"min"} and
+\code{"max"} give the extremes, or \code{NA} without rows. \code{"nobs"} counts
+nonmissing values, excluding both \code{NA} and \code{NaN}.
+
+\code{"var"} and \code{"sd"} give the sample variance and standard deviation.
+Both use centered differences and divide the sum of squared deviations
+by the sample size minus one. A sample with fewer than two observations
+or a nonfinite value gives \code{NA}.
+
+\code{"varying"} returns one logical value per column. It is \code{TRUE} if the
+minimum and maximum differ in at least one group, \code{FALSE} if all groups
+are constant, and \code{NA} if no group shows variation and any group
+contains missing values, or if there are no observations.
 }
+
 \section{Weights versus scaling}{
 
 Scaling a design changes its data; \code{weights} weights the statistic. With
@@ -64,15 +79,40 @@ Scaling a design changes its data; \code{weights} weights the statistic. With
 the scaled design \code{w * D} without \code{weights}, and \code{"mean"} is \code{sum(w * x) / sum(w)} (within each group; a zero total weight gives \code{NaN}). So
 \code{design_statistic(w * D, "mean", by = g)} is \code{sum(w * x) / n_g}, and
 \code{design_statistic(D, "mean", by = g, weights = w)} is \code{sum(w * x) / sum(w)}.
+
+For \code{"var"} and \code{"sd"}, weights are frequencies. They must be finite
+nonnegative integers. Zero weights exclude a row, even when its value is
+missing. The sample size is the sum of the frequencies, as if each row
+appeared that many times. Other column statistics besides these four
+do not take weights.
 }
 
 \section{Missing values}{
 
-Missing values propagate, as in \code{\link[=sum]{sum()}} and \code{\link[=rowsum]{rowsum()}}: a column (of a
+Except for \code{"nobs"}, missing values propagate. A column (of a
 group) with a missing value gives \code{NA}. There is no \code{na.rm}: replace the
 missing values first, with \code{with(D, ifelse(is.na(v), 0, v))} (see
 \link{design_methods}), and count the values that are present with
 \code{!is.na(v)}. A group without rows has the mean \code{NaN}.
+}
+
+\section{Grouping diagnostics}{
+
+For a grouping \code{g}, \code{design_statistic(g, "counts")} gives the number of
+rows in each group, in level order. \code{"nested"} checks whether each
+observed group of \code{g} belongs to just one group of \code{by}. \code{"balanced"}
+checks whether all observed groups have equal sizes. With a second
+grouping in \code{by}, every pair of observed levels must occur equally often,
+with no missing pairs. Diagnostics are unweighted. On remote designs,
+nesting and balance return a single summary row from the database.
+
+\code{"occupied"} counts observed groups, \code{"singletons"} counts groups of size
+one, and \code{"min_size"} and \code{"max_size"} give the smallest and largest
+observed sizes (zero for empty data). With \code{by}, these refer to occupied
+pairs. \code{"components"} requires \code{by} and counts connected components of the
+bipartite graph linking the two groupings. It may read one edge per
+occupied pair. Remote groupings reuse scalar summaries. Make fresh
+groupings and designs after changing the source data.
 }
 
 \examples{
@@ -81,7 +121,11 @@ d <- data.frame(y = rnorm(200), x = rnorm(200), w = runif(200),
                 firm = sample(c("a", "b", "c", "d"), 200, TRUE))
 D <- design_matrix(y ~ x, d)
 g <- design_groups(D, d["firm"])
+design_statistic(g, "counts")
+design_statistic(g, "balanced")
 
+design_statistic(D, "sd", by = g)
+design_statistic(D, "varying", by = g)
 design_statistic(D)                                # colSums(D)
 design_statistic(D, "mean", by = g)                # means within firms
 design_statistic(D, "mean", by = d$firm)           # by a plain vector

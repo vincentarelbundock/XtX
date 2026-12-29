@@ -930,13 +930,33 @@ def quadratic_diagonal(x: Any, V: Any) -> np.ndarray:
 
 
 @record
-def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: Any = None) -> Any:
-    """The sum or mean of each column, over all rows or within groups.
+def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any = None) -> Any:
+    """Column statistics, or grouping diagnostics.
 
     Parameters
     ----------
+    x
+        A design or array of columns, or a grouping made by :func:`design_groups`.
     stat
-        ``"sum"`` or ``"mean"``.
+        For columns use ``"sum"``, ``"mean"``, ``"var"``, ``"sd"``, ``"min"``, ``"max"``, ``"nobs"`` or
+        ``"varying"``. Variance and standard deviation use the sample denominator n - 1
+        and are NaN for fewer than two observations. Missing values propagate except
+        for ``"nobs"``, which counts nonmissing entries. ``"varying"`` returns one flag
+        per column indicating whether it varies within any group. A known variation
+        takes precedence over missing results in other groups.
+
+        For a grouping g, ``"counts"`` gives
+        the number of rows per level. ``"nested"`` tests whether each observed
+        level of g belongs to a single level of the grouping in ``by``.
+        ``"balanced"`` tests for equal observed group sizes or, with a second
+        grouping in ``by``, equal counts for every pair of observed levels,
+        including a check for missing pairs. Diagnostics are unweighted.
+
+        ``"occupied"`` counts observed groups, ``"singletons"`` counts groups of
+        size one, and ``"min_size"`` and ``"max_size"`` give the smallest and
+        largest observed sizes (zero on empty data). With ``by``, these refer
+        to occupied pairs. ``"components"`` requires ``by`` and counts connected
+        components of the bipartite graph linking the two groupings.
     by
         None, or one group label per row (an array, a pandas Series, a
         polars Series): then one row of results per group, the groups in
@@ -947,27 +967,42 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         :func:`design_groups` on this design.
     weights
         Optional row weights w: ``"sum"`` is sum(w x) and ``"mean"`` is
-        sum(w x) / sum(w).
+        sum(w x) / sum(w). For ``"var"`` and ``"sd"``, weights are finite nonnegative
+        integer frequencies. A row of weight zero is ignored. The other column
+        statistics do not accept weights.
 
     Returns
     -------
-    An array with one value per column of the design (``by=None``), or a
+    For a grouping, an array of counts in level order, a scalar count or
+    a boolean. Remote groupings reuse scalar summaries. Connectivity can
+    require one edge per occupied pair. Make fresh designs and groupings
+    after changing the source data.
+
+    For columns, an array with one value per column (``by=None`` or ``stat="varying"``), or a
     :class:`GroupStatistics` with one row per group. With a remote grouping
     made with ``lazy=True``, its ``.values`` can be lazy. Use ``g @ result``
     or ``s = result.values; s.T @ s`` to stay in SQL, or ``result.to_numpy()``
-    to read the matrix. Repeated sweeps on SQL Server and weighted means outside DuckDB
-    can use the ordinary array path.
+    to read the matrix. Frequency-weighted variances and standard deviations
+    return arrays of group results. Repeated sweeps on SQL Server and weighted
+    means outside DuckDB can also use the ordinary array path.
     """
     x = unwrap(x)
+    from ._groups import Groups, GroupStatistics, _by_codes, _group_diagnostic
+    from ._remote_groups import RemoteGroups
+
+    if isinstance(x, (Groups, RemoteGroups)):
+        return _group_diagnostic(x, stat, by, weights)
+    if stat in ("var", "sd", "min", "max", "nobs", "varying"):
+        from ._statistics import statistic
+
+        return statistic(x, stat, by, weights)
     if stat not in ("sum", "mean"):
-        raise ValueError('`stat` must be "sum" or "mean".')
-    from ._groups import Groups, GroupStatistics, _by_codes
+        raise ValueError('`stat` must be "sum", "mean", "var", "sd", "min", "max", "nobs" or "varying".')
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
 
     if isinstance(x, (RemoteDesign, RemoteScaled)):
         from ._remote_columns import RemoteColumn
-        from ._remote_groups import RemoteGroups
 
         if isinstance(by, RemoteGroups) and isinstance(x, RemoteDesign):
             from ._remote_groups import _Grouped
@@ -987,8 +1022,6 @@ def design_statistic(x: Design, stat: str = "sum", by: Any = None, *, weights: A
         if stat == "mean":
             s = s / (x.n if wv is None else wv.sum())
         return s
-    from ._remote_groups import RemoteGroups
-
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design, and `x` is an in-memory design.")
     if isinstance(by, Groups):

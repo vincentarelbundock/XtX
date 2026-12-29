@@ -64,6 +64,7 @@ def test_levels_counts_and_one_query(con):
     assert g.counts.tolist() == np.bincount(lg.codes - 1).tolist()
     assert "RemoteGroups" in repr(g)
     assert len(D._log) == n0 + 1  # one GROUP BY on first use
+    assert D.p == L.p  # resolve the separate design factor levels once
     # operations do not read the levels again: the same statements as the one-shot by=
     for _ in range(2):
         before = len(D._log)
@@ -342,6 +343,7 @@ def test_deferred_key_validation(con):
 def test_group_count_in_result(con, mode):
     _load(con, _frame())
     D = design_matrix("y ~ f + x", con, table="d")
+    assert D.p == 4  # resolve design levels before measuring grouped products
     g = XtX.design_groups(D, "g")
     start = len(D._log)
     with XtX.design_fuse() as out:

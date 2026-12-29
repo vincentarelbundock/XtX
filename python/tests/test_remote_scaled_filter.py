@@ -133,11 +133,12 @@ def test_filter_matches_memory(con):
     pred = (D.column("z") > 1) & (D @ b < 0.5)
     n = len(D._log)
     F = D.filter(pred)
-    assert len(D._log) == n + 1  # the row count, one query
+    assert len(D._log) == n  # filtering is lazy
     keep = (r.z.to_numpy() > 1) & (E @ b < 0.5)
     G = E[np.flatnonzero(keep)]
     rk = r[keep]
     assert F.n == keep.sum() and F.columns == D.columns and F.p == D.p
+    assert len(D._log) == n + 1  # one count on first use
     _close(F.crossprod(weights="w"), G.crossprod(weights=rk.w.to_numpy()))
     _close(F.T @ "y", G.T @ rk.y.to_numpy())
     _close(F.sum(), G.sum())

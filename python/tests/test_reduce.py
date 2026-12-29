@@ -230,6 +230,7 @@ def test_remote_inputs(data):
     con.register("d", data)
     R, D = design_matrix(FORMULA, con, table="d"), design_matrix(FORMULA, data)
     y, w, b = data["y"].to_numpy(), data["w"].to_numpy(), np.ones(D.p)
+    assert R.p == D.p  # resolve the factor levels before measuring batch queries
     n = len(R._log)
     z = XtX.design_reduce(R, lambda X, r, Y, g: {"xtr": X.T @ r, "xty": X.T @ Y, "a": np.sum(g == "a")},
                           R.column("y") - R @ b, ["y", "w * 2"], "g")

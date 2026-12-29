@@ -425,12 +425,12 @@ expect_equal(colSums(Dp)[!is.na(colSums(M))], colSums(M)[!is.na(colSums(M))])
 
 ## na.omit: the filter is the conditions of the variables, the same statement as before
 Do <- design_matrix(y ~ x + f, con, table = "sd")
-expect_identical(Do$n, as.numeric(sum(complete.cases(dd[c("y", "x", "f")]))))
+expect_identical(nrow(Do), as.numeric(sum(complete.cases(dd[c("y", "x", "f")]))))
 expect_identical(XtX:::xtx_remote_distinct(Do, "g")[[1L]][order(XtX:::xtx_remote_distinct(Do, "g")[[1L]])], c("u", "v"))
-est <- XtX:::xtx_compress_estimate(Do, c("f", "g"), Do$n)
-expect_equal(unname(est[["rows"]]), Do$n)
+est <- XtX:::xtx_compress_estimate(Do, c("f", "g"), nrow(Do))
+expect_equal(unname(est[["rows"]]), nrow(Do))
 expect_true(est[["est"]] >= 1 && est[["est"]] <= 12)
-est <- XtX:::xtx_compress_estimate(Do, "z", Do$n)
+est <- XtX:::xtx_compress_estimate(Do, "z", nrow(Do))
 expect_true(is.finite(est[["est"]]) || is.infinite(est[["est"]]))
 
 test_con_done(con)

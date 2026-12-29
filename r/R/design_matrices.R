@@ -30,6 +30,10 @@
 #' @param weights,offset,subset,na.action As in [stats::lm()]. With remote
 #'   data, `na.action` is [stats::na.omit()] (the default),
 #'   [stats::na.exclude()], [stats::na.fail()] or [stats::na.pass()].
+#' @param include Optional one-sided formula of additional column names
+#'   joined by `+`, or a character vector. Apply the same subset and missing
+#'   value rules to these columns without adding them to the design. Use
+#'   this for instruments, fixed effects and cluster identifiers.
 #' @param contrasts.arg As in [stats::model.matrix()].
 #' @param table,engine,chunk_size For remote data, as in [design_matrix()].
 #' @return A list with:
@@ -45,6 +49,9 @@
 #'     argument.
 #'   * `terms`, `contrasts`, `xlevels`: the terms of the formula, and the
 #'     contrasts and factor levels of the design.
+#'   * `include`, when requested, is a named list of aligned vectors in memory.
+#'     Remotely it holds the corresponding column names, for use with
+#'     [crossprod()] or [design_groups()] on `x`.
 #'   * `na.action`: the rows omitted, as the `"na.action"` attribute of a
 #'     model frame; `NULL` if none, and for remote data.
 #' @examples
@@ -54,11 +61,16 @@
 #' length(m$y)
 #' m$na.action
 #' design_products(m$x, y = m$y, w = m$weights, outputs = c("xtwx", "xtwy"))
+#' d$firm <- rep(1:2, 5)
+#' m <- design_matrices(y ~ x, d, weights = w, include = ~ firm)
+#' g <- design_groups(m$x, m$include$firm)
 #' @export
 design_matrices <- function(formula, data, weights, offset, subset, na.action,
-                            contrasts.arg = NULL, table = NULL, engine = NULL, chunk_size = NULL) {
+                            contrasts.arg = NULL, table = NULL, engine = NULL, chunk_size = NULL,
+                            include = NULL) {
     call <- match.call()
     caller <- parent.frame()
+    fields <- xtx_include_names(include)
     ## `data` is evaluated here, once, and handed on by name; the other
     ## expressions of the call travel unevaluated, to be evaluated as
     ## model.frame() evaluates them
@@ -81,22 +93,46 @@ design_matrices <- function(formula, data, weights, offset, subset, na.action,
         mf$chunk_size <- chunk_size
         mf$.caller <- caller
         mf[[1L]] <- quote(.xtx_frame)
-        return(xtx_matrices_remote(eval(mf, env)))
+        ## The remote frame treats unnamed bare columns as presence checks.
+        mf <- as.call(c(as.list(mf), lapply(fields, as.name)))
+        out <- xtx_matrices_remote(eval(mf, env))
+        if (length(fields)) out$include <- stats::setNames(as.list(fields), fields)
+        return(out)
     }
     if (!is.null(table) || !is.null(engine) || !is.null(chunk_size)) {
         stop("`table`, `engine` and `chunk_size` are for remote data.", call. = FALSE)
+    }
+    if (length(fields)) {
+        if (!missing(data)) {
+            absent <- setdiff(fields, names(data))
+            if (length(absent)) stop("Unknown column in `include`: ", absent[1L], call. = FALSE)
+        }
+        ## Use model.frame extras so subsetting, duplicate rows and custom
+        ## na.action functions see every variable in a single evaluation.
+        tags <- paste0(".xtx_include_", seq_along(fields))
+        mf <- as.call(c(as.list(mf), stats::setNames(lapply(fields, as.name), tags)))
     }
     mf$drop.unused.levels <- TRUE
     env$.xtx_frame <- design_frame
     mf[[1L]] <- quote(.xtx_frame)
     mf <- eval(mf, env)
+    if (length(fields)) {
+        keys <- paste0("(", tags, ")")
+        included <- stats::setNames(lapply(keys, function(key) mf[[key]]), fields)
+        for (key in keys) mf[[key]] <- NULL
+    }
     tt <- attr(mf, "terms")
+    if (length(fields)) {
+        classes <- attr(tt, "dataClasses")
+        attr(tt, "dataClasses") <- classes[!names(classes) %in% keys]
+        attr(mf, "terms") <- tt
+    }
     y <- if (attr(tt, "response") > 0L) mf[[attr(tt, "response")]]
     if (is.character(y)) {
         y <- factor(y)
     }
     x <- design_matrix(tt, mf, contrasts.arg = contrasts.arg)
-    list(
+    out <- list(
         x = x,
         y = y,
         ylevels = if (is.factor(y)) levels(y),
@@ -108,6 +144,23 @@ design_matrices <- function(formula, data, weights, offset, subset, na.action,
         xlevels = stats::.getXlevels(tt, mf),
         na.action = attr(mf, "na.action")
     )
+    if (length(fields)) out$include <- included
+    out
+}
+
+xtx_include_names <- function(include) {
+    if (is.null(include)) return(character())
+    invalid <- function() stop("Use `include = ~ a + b` or a character vector of column names.", call. = FALSE)
+    names_in <- function(e) {
+        if (is.name(e) && !identical(e, quote(.))) return(as.character(e))
+        if (is.call(e) && identical(e[[1L]], quote(`+`)) && length(e) == 3L) {
+            return(c(names_in(e[[2L]]), names_in(e[[3L]])))
+        }
+        invalid()
+    }
+    if (inherits(include, "formula") && length(include) == 2L) include <- names_in(include[[2L]])
+    if (!is.character(include) || anyNA(include) || any(!nzchar(include))) invalid()
+    unique(unname(include))
 }
 
 ## A remote frame (xtx_frame_remote()) in the shape of design_matrices().

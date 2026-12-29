@@ -35,7 +35,9 @@
 ## NA, NA over no value), fmin, fmax (over the finite values), n (values
 ## that are neither), rows (all rows), ntrue, nfalse (values that are
 ## neither, nonzero / zero).
-xtx_column_aggregates <- function(cols, what) {
+## For an ordinary sum a missing value overrides the total. Use the
+## same raw double as a cross-product so the planner can reuse its sum.
+xtx_column_aggregates <- function(cols, what, na.rm = TRUE) {
     x <- do.call(xtx_c_cbind, cols)
     sql <- unclass(x)$sql
     fr <- xtx_frame_ready(unclass(x)$frame, sql)
@@ -44,9 +46,10 @@ xtx_column_aggregates <- function(cols, what) {
     d <- sprintf("CAST(%s AS DOUBLE)", sql)
     v <- sprintf("NULLIF(%s, %s)", d, nan)
     agg <- list(
-        na = sprintf("SUM(CASE WHEN %s IS NULL THEN 1 ELSE 0 END)", sql),
-        nan = sprintf("SUM(CASE WHEN isnan(%s) THEN 1 ELSE 0 END)", d),
-        sum = sprintf("COALESCE(SUM(%s), 0)", v),
+        na = sprintf("COALESCE(SUM(CASE WHEN %s IS NULL THEN 1 ELSE 0 END), 0)", d),
+        ## Count all missing values as crossprod does. Subtract NULLs below.
+        nan = sprintf("COALESCE(SUM(CASE WHEN %1$s IS NULL OR isnan(%1$s) THEN 1 ELSE 0 END), 0)", d),
+        sum = sprintf("COALESCE(SUM(%s), 0)", if (na.rm) v else d),
         prod = sprintf("COALESCE(PRODUCT(%s), 1)", v),
         min = sprintf("MIN(%s)", v),
         max = sprintf("MAX(%s)", v),
@@ -65,6 +68,7 @@ xtx_column_aggregates <- function(cols, what) {
     )
     out <- lapply(what, function(a) vapply(seq_len(k), function(j) as.double(res[[sprintf("%s_%d", a, j)]]), 0))
     names(out) <- what
+    out$nan <- out$nan - out$na
     as.data.frame(out)
 }
 
@@ -97,11 +101,11 @@ xtx_value_aggregates <- function(x, what) {
 
 ## The aggregates of the arguments of a summary: remote columns in one
 ## query, other values in R; one row per expression or value.
-xtx_summary_aggregates <- function(args, what) {
+xtx_summary_aggregates <- function(args, what, na.rm) {
     remote <- vapply(args, xtx_is_column, NA)
     parts <- list()
     if (any(remote)) {
-        parts[[1L]] <- xtx_column_aggregates(args[remote], what)
+        parts[[1L]] <- xtx_column_aggregates(args[remote], what, na.rm)
     }
     for (a in args[!remote]) {
         parts[[length(parts) + 1L]] <- xtx_value_aggregates(a, what)
@@ -274,7 +278,7 @@ Summary.xtx_column <- function(..., na.rm = FALSE) {
         any = ,
         all = c("ntrue", "nfalse")
     )
-    s <- xtx_summary_aggregates(args, what)
+    s <- xtx_summary_aggregates(args, what, na.rm)
     na <- sum(s$na) > 0
     nan <- sum(s$nan) > 0
     miss <- !na.rm && (na || nan)
@@ -332,7 +336,8 @@ mean.xtx_column <- function(x, trim = 0, na.rm = FALSE, ...) {
     if (!identical(trim, 0) && !identical(trim, 0L)) {
         stop("mean() of a remote column: only `trim = 0` is supported.", call. = FALSE)
     }
-    s <- xtx_column_aggregates(list(x), c("sum", "n", "rows"))
+    na.rm <- isTRUE(na.rm)
+    s <- xtx_column_aggregates(list(x), c("sum", if (na.rm) "n" else "rows"), na.rm)
     if (!isTRUE(na.rm)) {
         if (sum(s$na) > 0) {
             return(NA_real_)

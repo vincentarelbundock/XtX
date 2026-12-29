@@ -14,7 +14,8 @@ design_matrices(
   contrasts.arg = NULL,
   table = NULL,
   engine = NULL,
-  chunk_size = NULL
+  chunk_size = NULL,
+  include = NULL
 )
 }
 \arguments{
@@ -30,6 +31,11 @@ data, \code{na.action} is \code{\link[stats:na.omit]{stats::na.omit()}} (the def
 \item{contrasts.arg}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
 \item{table, engine, chunk_size}{For remote data, as in \code{\link[=design_matrix]{design_matrix()}}.}
+
+\item{include}{Optional one-sided formula of additional column names
+joined by \code{+}, or a character vector. Apply the same subset and missing
+value rules to these columns without adding them to the design. Use
+this for instruments, fixed effects and cluster identifiers.}
 }
 \value{
 A list with:
@@ -46,6 +52,9 @@ A logical response is 0 and 1 remotely.
 argument.
 \item \code{terms}, \code{contrasts}, \code{xlevels}: the terms of the formula, and the
 contrasts and factor levels of the design.
+\item \code{include}, when requested, is a named list of aligned vectors in memory.
+Remotely it holds the corresponding column names, for use with
+\code{\link[=crossprod]{crossprod()}} or \code{\link[=design_groups]{design_groups()}} on \code{x}.
 \item \code{na.action}: the rows omitted, as the \code{"na.action"} attribute of a
 model frame; \code{NULL} if none, and for remote data.
 }
@@ -78,4 +87,7 @@ dim(m$x)
 length(m$y)
 m$na.action
 design_products(m$x, y = m$y, w = m$weights, outputs = c("xtwx", "xtwy"))
+d$firm <- rep(1:2, 5)
+m <- design_matrices(y ~ x, d, weights = w, include = ~ firm)
+g <- design_groups(m$x, m$include$firm)
 }

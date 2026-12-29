@@ -1,0 +1,1 @@
+SELECT count(*),sum(x),sum(x*x),sum(z),sum(x*z),sum(z*z),sum(y),sum(x*y),sum(z*y),sum(y*y) ,sum(case when y is null then 1 else 0 end),sum(case when isnan(y) then 1 else 0 end) FROM d WHERE x IS NOT NULL AND NOT isnan(x) AND z IS NOT NULL AND NOT isnan(z)

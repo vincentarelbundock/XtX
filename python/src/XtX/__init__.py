@@ -18,6 +18,7 @@ from ._blocks import from_blocks
 from ._design import Design, design_finite, design_statistic, from_array
 from ._fuse import design_fuse
 from ._gram_operator import gram_operator
+from ._sweep import design_sweep
 from ._groups import Groups, GroupStatistics, design_groups
 from ._options import options
 from ._products import design_products, row_kernel
@@ -50,6 +51,7 @@ __all__ = [
     "design_products",
     "design_reduce",
     "design_statistic",
+    "design_sweep",
     "gram_operator",
     "options",
     "qr",

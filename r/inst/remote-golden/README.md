@@ -10,9 +10,9 @@ the statements, so that moving the generator to another implementation
   value exact in binary floating point). `cases.R` loads it into DuckDB.
 - `cases.R`: the cases (formula, operation, arguments) and `golden_run()`.
 - `statements.txt`: `@ <case> setup <k>` or `@ <case> scan <k>`, then k
-  statements, one per line. `setup`: what building the design sends
-  (levels, counts, prototype rows); `scan`: what the product sends (the base
-  query and the scan).
+  statements, one per line. The `setup` section records queries for the
+  layout and any count needed to size forced compression. It can be empty
+  when the schema suffices. The `scan` section records the product queries.
 - `products.txt`: `@ <case> <key> <nrow> <ncol>`, then the values
   column-major as hex floats (`sprintf("%a")`): `xtx`, `xty`, `yty`, `n`,
   `sumw` of `xtx_sql_moments()`, or `sums` (and `keys`) of

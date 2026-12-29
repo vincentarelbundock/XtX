@@ -77,7 +77,11 @@ golden_run <- function(case, con) {
     op <- options(xtx.sql_log = log, xtx.remote_compress = FALSE, xtx.threads = 1L)
     on.exit(options(op))
     D <- suppressMessages(design_matrix(case$formula, con, table = "d", engine = "sql"))
-    setup <- log$sql
+    ## Separate deferred level discovery and forced compression sizing
+    ## from the scans that a design rebuilt from its spec will execute.
+    colnames(D)
+    if (isTRUE(case$compress)) nrow(D)
+    setup <- as.character(log$sql)
     log$sql <- character()
     compress <- isTRUE(case$compress)
     options(xtx.remote_compress = if (compress) TRUE else FALSE)

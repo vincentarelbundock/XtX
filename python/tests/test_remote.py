@@ -263,8 +263,9 @@ def test_errors(con):
     with pytest.raises(ValueError):
         X.sum(axis=2)
     con.execute("CREATE TEMP VIEW none AS SELECT * FROM d WHERE g < 0")
-    with pytest.raises(ValueError, match="no rows"):
-        design_matrix("y ~ x", con, table="none")
+    empty = design_matrix("y ~ x", con, table="none")
+    np.testing.assert_array_equal(empty.crossprod(), np.zeros((2, 2)))
+    assert empty.n == 0
     with pytest.raises(TypeError):
         XtX.design_statistic(X, "sum", by=np.arange(3))
 
@@ -361,7 +362,8 @@ def test_prototype_reads_only_the_formula_columns(con, monkeypatch):
     monkeypatch.setattr(XtX._formulaic, "design", lambda f, data, *a, **k: seen.append(list(data.columns))
                         or design(f, data, *a, **k))
     D = design_matrix("y ~ f * x + np.log(z)", con, table="d")
-    assert seen == [["f"]] and D.p == 9
+    assert seen == []
+    assert D.p == 9 and seen == [["f"]]
 
 
 # ---- the golden corpus of the R package ------------------------------------

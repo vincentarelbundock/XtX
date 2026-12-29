@@ -255,6 +255,8 @@ def test_moments_empty_table_sums_are_zero():
     c.execute("CREATE TABLE d (y DOUBLE, x DOUBLE, w DOUBLE, f VARCHAR)")
     c.execute("INSERT INTO d VALUES (1, 2, 1, 'a'), (2, 3, 2, 'b')")
     Rs = [design_matrix(f, c, table="d") for f in ("y ~ 1", "y ~ x", "y ~ x + f")]
+    for R in Rs:
+        assert R.p > 0  # finish reading the original factor levels
     c.execute("DELETE FROM d")
     for R in Rs:
         m = moments(R, "y", weights="w")

@@ -64,7 +64,9 @@ xtx_compress_ok <- function(e, ratio) {
 xtx_compress_estimate <- function(D, keys, n, group = character()) {
     dbl <- keys[D$src$types[keys] == "double"]
     if (length(dbl)) {
-        res <- xtx_query(D, xtx_sql_text(D, "est_sample", D$src$select, D$src$base_table, as.numeric(n), dbl, D$filter))
+        ## TABLESAMPLE accepts a derived table, so no rowid probe is needed.
+        base <- if (isTRUE(D$src$holder$rowid)) D$src$base_table
+        res <- xtx_query(D, xtx_sql_text(D, "est_sample", D$src$select, base, as.numeric(n), dbl, D$filter))
         m <- as.numeric(res$n)
         dd <- vapply(seq_along(dbl), function(j) as.numeric(res[[paste0("d", j)]]), 0)
         if (m > 0 && any(dd > the$sample_ratio * m)) return(c(est = Inf, rows = n))
@@ -159,20 +161,21 @@ xtx_compress_cap <- function(
     if (isFALSE(mode) || !identical(D$na, "omit")) {
         return(NULL)
     }
-    n <- D$cache$n %||% D$n
+    ## Reject ineligible plans before asking the database for a count.
+    if (!isTRUE(mode)) {
+        if (xtx_is_db(xtx_con(D))) return(NULL)
+        rule <- xtx_compress_rule(op)
+        if (is.null(rule) || xtx_compress_numeric(D) < rule$numeric) return(NULL)
+    }
+    n <- xtx_remote_rows(D)
     if (n < 2) {
         return(NULL)
     }
     if (isTRUE(mode)) {
         return(n)
     }
-    if (xtx_is_db(xtx_con(D))) {
-        return(NULL) # (the estimate and the grouping cost more there than they save)
-    }
     rule <- xtx_compress_rule(op, n)
-    if (is.null(rule) || xtx_compress_numeric(D) < rule$numeric) {
-        return(NULL)
-    }
+    if (is.null(rule)) return(NULL)
     cols <- xtx_compress_keys(D)
     if (
         length(c(cols, group)) &&

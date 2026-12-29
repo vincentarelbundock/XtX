@@ -60,18 +60,38 @@ class _Node:
     deps: tuple = ()
     cte: str | None = None
     count_group: Any = None
+    columns: tuple = ()  # generated output names, excluding group count markers
+    shared_input: tuple | None = None  # optional (producer id, CTE name, join)
 
 
-def _render_nodes(source, nodes):
-    """Bind a shared input once for each join that would duplicate it."""
+def _render_nodes(source, nodes, required=None):
+    """Bind each shared input once, dropping obsolete internal columns in DuckDB."""
     bindings = []
-    for nd in nodes:
-        if nd.cte:
-            bindings.append(f"{nd.cte} AS ({source})")
-            table = nd.cte
+    pending = {}
+    trim = required is not None and any(nd.cte for nd in nodes)
+    for i, nd in enumerate(nodes):
+        cte, join = nd.cte, nd.join
+        # A grouped lookup alone needs no extra buffer. Share only if
+        # its exact input is already being read on the left in DuckDB.
+        if required is not None and i == 1 and nd.shared_input and nd.shared_input[0] == nodes[0].id:
+            _, cte, join = nd.shared_input
+        if cte:
+            bindings.append(f"{cte} AS ({source})")
+            table = cte
         else:
             table = f"({source})"
-        source = f"SELECT s.*, {nd.items} FROM {table} AS s{nd.join}"
+        projection = "s.*"
+        if trim:
+            if i + 1 < len(nodes) and nodes[i + 1].cte and pending:
+                # Direct references, not transitive dependencies. Keep all
+                # original keys, filter inputs, and requested group counts.
+                refs = required + " " + " ".join(n.items + " " + n.join for n in nodes[i + 1:])
+                dead = [name for name in pending if name not in refs]
+                drop = [col for name in dead for col in pending.pop(name)]
+                if drop:
+                    projection += f" EXCLUDE ({', '.join(drop)})"
+            pending[nd.id] = nd.columns
+        source = f"SELECT {projection}, {nd.items} FROM {table} AS s{join}"
     return f"WITH {', '.join(bindings)} {source}" if bindings else source
 
 
@@ -169,7 +189,7 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
     exprs, joins = predict_sql(D, M, select)
     stem = _stem("p", D._types)
     names = [f"{stem}_{j + 1}" for j in range(M.shape[1])]
-    node = _Node(stem, ", ".join(f"{e} AS {n}" for e, n in zip(exprs, names)), joins)
+    node = _Node(stem, ", ".join(f"{e} AS {n}" for e, n in zip(exprs, names)), joins, columns=tuple(names))
     return RemoteColumn(D, ["s.%s" % n for n in names], (node,), vec=vec,
                         label=None if label is None else [label] * M.shape[1])
 
@@ -177,6 +197,12 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
 def design_columns(D: Any) -> "RemoteColumn":
     """The p columns of a remote design (scaled or not) as a matrix column."""
     base = getattr(D, "_base", D)
+    # A simple selector needs no p-by-p identity or prediction projection.
+    if base is D and base.p and all(v.kind == "numeric" for v in base._vars) and all(
+            len(t.components) <= 1 and t.count == 1 for t in base._structure.terms):
+        exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else "CAST(1 AS DOUBLE)"
+                 for t in base._structure.terms]
+        return RemoteColumn(base, exprs, vec=False)
     X = design_mult(base, np.eye(base.p), None, select=True)
     return X if base is D else D._s * X
 
@@ -306,14 +332,18 @@ class RemoteColumn:
         return 1 if self._vec else 2
 
     def __len__(self) -> int:
-        return self._design.n
+        return len(self._design)
 
     # -- SQL ----------------------------------------------------------------
     def _relation(self, sql: str) -> str:
         """The source of the design with the nodes that `sql` (and the filter) name on top, one projection or join
         each, in order."""
         D = self._design
-        return _render_nodes(D._source, _nodes_used(self._nodes, sql + " " + D._filter))
+        from ._remote_dialects import DialectConnection
+
+        reads = sql + " " + D._filter
+        required = None if isinstance(D._con, DialectConnection) else reads
+        return _render_nodes(D._source, _nodes_used(self._nodes, reads), required)
 
     def _names(self, nm: Any) -> list:
         k = self.k
@@ -364,15 +394,19 @@ class RemoteColumn:
         return D._query(sql)
 
     # -- summaries ----------------------------------------------------------
-    def _aggregates(self) -> pd.DataFrame:
-        """One query: per column j, its values missing (NULL or NaN) m_j, and over the others the sum s_j, min a_j
-        and max b_j (NULL over none); n, the rows."""
-        nan = _NAN
+    def _aggregates(self, what: str) -> pd.DataFrame:
+        """Only request the statistic we need. Sum and mean share both
+        the raw double sum and the missing-value check with X'y."""
         items = ["COUNT(*) AS n"]
         for j, e in enumerate(self._sql):
-            v = "NULLIF(CAST(%s AS DOUBLE), %s)" % (e, nan)
-            items += ["COUNT(*) - COUNT(%s) AS m%d" % (v, j), "SUM(%s) AS s%d" % (v, j), "MIN(%s) AS a%d" % (v, j),
-                      "MAX(%s) AS b%d" % (v, j)]
+            v = f"CAST({e} AS DOUBLE)"
+            items.append(f"COALESCE(SUM(CASE WHEN {v} IS NULL OR isnan({v}) THEN 1 ELSE 0 END), 0) AS m{j}")
+            if what in ("sum", "mean"):
+                items.append(f"COALESCE(SUM({v}), 0) AS s{j}")
+            elif what == "min":
+                items.append(f"MIN({v}) AS a{j}")
+            else:
+                items.append(f"MAX({v}) AS b{j}")
         sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)),
                                                      self._design._filter)
         return self._design._query(sql)
@@ -396,8 +430,9 @@ class RemoteColumn:
             sql = "(CASE WHEN %s THEN %s ELSE %s(%s) END)" % (miss, _NAN, "greatest" if what == "max" else "least",
                                                                ", ".join(d))
             return RemoteColumn(self._design, [sql], self._nodes, vec=True, lgl=self._lgl)
-        res = self._aggregates().iloc[0]
+        res = self._aggregates(what).iloc[0]
         n = int(res["n"])
+        self._design._remember_n(n)
         m = np.array([float(res["m%d" % j]) for j in range(self.k)])
         col = {"sum": "s", "mean": "s", "min": "a", "max": "b"}[what]
         v = np.array([np.nan if pd.isna(res["%s%d" % (col, j)]) else float(res["%s%d" % (col, j)])
@@ -511,7 +546,7 @@ class RemoteColumn:
         stem = _stem("f", self._design._types)
         names = [f"{stem}_{j + 1}" for j in range(self.k)]
         node = _Node(stem, ", ".join("%s AS %s" % (e, n) for e, n in zip(self._sql, names)), "",
-                     tuple(nd.id for nd in used))
+                     tuple(nd.id for nd in used), columns=tuple(names))
         return RemoteColumn(self._design, ["s.%s" % n for n in names], used + (node,), self._vec, self._label,
                             self._lgl)
 
@@ -770,7 +805,7 @@ def _sql_pow(a: str, b: str, e2: Any) -> str:
     if (e2 is not None and _is_number(e2) and math.isfinite(float(e2)) and float(e2) != 0
             and float(e2) == round(float(e2))):
         # Only duplicate a double column reference, never arbitrary SQL.
-        if float(e2) == 2 and re.fullmatch(r"CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)]", a):
+        if float(e2) == 2 and re.fullmatch(r"[(]*CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)][)]*", a):
             return f"({a} * {a})"
         return "pow(%s, %s)" % (a, b)
     return ("(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) "
@@ -817,32 +852,68 @@ class RemoteColumnT:
                         "and remote rows have no order).")
 
 
+def _product_columns(sql: list) -> tuple:
+    """Keep each repeatable expression once and remember the original order."""
+    if len(set(sql)) == len(sql):
+        return sql, None
+    positions, keep, index = {}, [], []
+    for e in sql:
+        if e not in positions or not _core.sql_repeatable(e):
+            positions[e] = len(keep)
+            keep.append(e)
+        index.append(positions[e])
+    return keep, index
+
+
 def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     """X'Y (X'X without y) of columns of a design, k x m, from one query (R's xtx_column_products())."""
-    D, k = x._design, x.k
-    # (each column is in several products: computed once, in a projection)
-    z = RemoteColumn._raw(D, x._sql + ([] if y is None else y._sql),
+    # Deduplicate each operand independently. Mirroring x_i * (w * x_j)
+    # can change which intermediate products overflow.
+    left, rows = _product_columns(x._sql)
+    right, cols = ([], rows) if y is None else _product_columns(y._sql)
+    D, k = x._design, len(left)
+    original = left + right
+    z = RemoteColumn._raw(D, original,
                           x._nodes if y is None else _merge_nodes(x._nodes, y._nodes), False).compute()
     v = ["CAST(%s AS DOUBLE)" % e for e in z._sql]
     off = 0 if y is None else k
     m = len(v) - off
     ij = [(i, j) for j in range(m) for i in range(k) if y is not None or i <= j]
-    items = ["COALESCE(SUM(%s * %s), 0) AS p%d" % (v[i], v[j + off], q) for q, (i, j) in enumerate(ij)]
-    items += ["COUNT(*) - COUNT(%s) AS n%d" % (e, j) for j, e in enumerate(v)]
+    # Only exact expressions from the design filter are known present.
+    present = {f"({a.sql})" for a in D._vars if a.kind == "numeric"}
+    unit = [e == "(CAST(1 AS DOUBLE))" for e in original]
+    nullable = [not one and e not in present for one, e in zip(unit, original)]
+
+    def aggregate(i, j):
+        if unit[i] and unit[j]:
+            return "COUNT(*)"
+        value = v[j] if unit[i] else v[i] if unit[j] else f"{v[i]} * {v[j]}"
+        return f"COALESCE(SUM({value}), 0)"
+
+    items = [f"{aggregate(i, j + off)} AS p{q}" for q, (i, j) in enumerate(ij)]
+    items += ["COUNT(*) - COUNT(%s) AS n%d" % (e, j) for j, e in enumerate(v) if nullable[j]]
+    count_slot = next((f"p{q}" for q, (i, j) in enumerate(ij) if unit[i] and unit[j + off]), None)
+    if count_slot is None and D._n is None:
+        items.append("COUNT(*) AS __xtx_rows")
+        count_slot = "__xtx_rows"
     counts = [nd for nd in z._nodes if nd.count_group is not None]
     items.extend(f"COALESCE(MAX(s.{nd.id}_ng), 0) AS {nd.id}_ng" for nd in counts)
     res = D._query("SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), z._relation(" ".join(v)),
                                                           D._filter)).iloc[0]
 
+    if count_slot is not None:
+        D._remember_n(res[count_slot])
     for nd in counts:
         nd.count_group._size = int(res[f"{nd.id}_ng"])
-    miss = [res["n%d" % j] > 0 for j in range(len(v))]
+    miss = [nullable[j] and res["n%d" % j] > 0 for j in range(len(v))]
     out = np.zeros((k, m))
     for q, (i, j) in enumerate(ij):
         s = np.nan if miss[i] or miss[j + off] else float(res["p%d" % q])
         out[i, j] = s
         if y is None:
             out[j, i] = s
+    if rows is not None or cols is not None:
+        return out[np.ix_(rows if rows is not None else range(k), cols if cols is not None else range(m))]
     return out
 
 
@@ -889,7 +960,15 @@ def column_stack(tup: Any) -> Any:
     xs = [unwrap(x) for x in tup]
     if not any(isinstance(x, RemoteColumn) or _is_design(x) for x in xs):
         return np.column_stack(xs)
-    cols = [design_columns(x) if _is_design(x) else x for x in xs]
+    # Repeated designs share their factor projection and its column names.
+    projected = {}
+    cols = []
+    for x in xs:
+        if _is_design(x):
+            if id(x) not in projected or hasattr(x, "_base"):
+                projected[id(x)] = design_columns(x)
+            x = projected[id(x)]
+        cols.append(x)
     first = next(x for x in cols if isinstance(x, RemoteColumn))
     nodes: tuple = ()
     for x in cols:

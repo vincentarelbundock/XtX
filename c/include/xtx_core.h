@@ -1120,6 +1120,8 @@ int xtx_sql_tokenize(const char *sql, xtx_sql_token **tokens, int *n);
    and its column XTX_FUSE_MASK (*col -1) is xtx_sql_fusion_mask(). */
 enum { XTX_FUSE_KEY, XTX_FUSE_SUM, XTX_FUSE_SUM0, XTX_FUSE_VALUE, XTX_FUSE_MASK, XTX_FUSE_MIN, XTX_FUSE_MAX };
 typedef struct xtx_sql_fusion xtx_sql_fusion;
+/* Can identical column expressions share a projection? -1 on allocation failure. */
+int xtx_sql_repeatable(const char *sql);
 int xtx_sql_fusible(const char *sql);
 /* n records in m ints: flags (1 reduction, 2 requested), arity, zero-based
    earlier dependencies. stage[n]: -1 dead, even algebra, odd parallel sums.
@@ -1149,7 +1151,8 @@ char *xtx_sql_quote(const xtx_sql_kw *kw, const char *name);
 
 /* Kinds of variable and types of their source column. */
 enum { XTX_SQL_FACTOR = 1, XTX_SQL_LOGICAL = 2, XTX_SQL_NUMERIC = 3 };
-enum { XTX_SQL_COL_OTHER = 0, XTX_SQL_COL_LOGICAL = 1, XTX_SQL_COL_TEXT = 2 /* character or ENUM */ };
+enum { XTX_SQL_COL_OTHER = 0, XTX_SQL_COL_LOGICAL = 1, XTX_SQL_COL_TEXT = 2 /* character or ENUM */,
+       XTX_SQL_COL_BOUNDED = 3 /* numeric, zero or 1e-100 <= abs(x) <= 1e100 */ };
 
 /* The description.  `kw` is borrowed (NULL: compiled in); `n`: the number of
    rows used (for the trial of compressed products; 0 if unknown). */
@@ -1309,6 +1312,9 @@ const char *xtx_sqlpred_joins(const xtx_sqlpred *q);
    each of its `nin` input columns once (isdbl[i] != 0: a DOUBLE column, also tested for NaN), "TRUE" if none. */
 char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, const char *const *sql,
 		     int nin, const char *const *inputs, const int *isdbl);
+/* Within-group Gram. An empty statement selects the ordinary grouped join. */
+int xtx_sql_has_group_covariance(int dialect);
+char *xtx_sql_within(int dialect, int groups, int p, const char *rows, double n);
 /* The conditions joined, each in parentheses, by AND ("TRUE" when none): all of a term's variables present. */
 char *xtx_sql_all_ok(int n, const char *const *conds);
 /* The filter of na.omit: the conditions that are not "TRUE", each once, joined as above ("TRUE" when none). */

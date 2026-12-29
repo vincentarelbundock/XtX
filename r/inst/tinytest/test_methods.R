@@ -23,6 +23,7 @@ expect_equal(
         "design_matrices",
         "design_matrix",
         "design_statistic",
+        "design_sweep",
         "design_reduce",
         "row_kernel",
         "colSums",

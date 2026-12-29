@@ -315,11 +315,7 @@ xtx_column_nrows <- function(x) {
     xtx_column_valid(x)
     ## (the rows of the design: nodes add columns, not rows)
     fr <- xtx_frame_ready(fr)
-    n <- as.numeric(xtx_query(fr, sprintf("SELECT COUNT(*) AS n FROM (%s) AS s WHERE %s", fr$src$select, fr$filter))$n)
-    if (is.environment(fr$cache)) {
-        fr$cache$n <- n
-    }
-    n
+    xtx_remote_rows(fr)
 }
 
 #' @export
@@ -397,7 +393,7 @@ xtx_frame_add <- function(fr, node) {
 
 ## Frame `fr` on root `root` with the nodes `nodes`; with `render`, as a
 ## design: the nodes rendered in its `src`.
-xtx_frame_set <- function(fr, root, nodes = list(), render = FALSE) {
+xtx_frame_set <- function(fr, root, nodes = list(), render = FALSE, required = NULL) {
     fr$base <- NULL
     fr$nodes <- NULL
     fr$src <- root
@@ -406,7 +402,7 @@ xtx_frame_set <- function(fr, root, nodes = list(), render = FALSE) {
     }
     fr$nodes <- nodes
     if (render) {
-        fr$src <- xtx_root_render(root, nodes)
+        fr$src <- xtx_root_render(root, nodes, required)
         fr$base <- root
     }
     fr
@@ -414,21 +410,46 @@ xtx_frame_set <- function(fr, root, nodes = list(), render = FALSE) {
 
 ## The relation of a root with nodes on top: one derived projection per
 ## node that the root does not carry.
-xtx_root_render <- function(root, nodes) {
+xtx_root_render <- function(root, nodes, required = NULL) {
     nodes <- nodes[!names(nodes) %in% root$carried]
     if (!length(nodes)) {
         return(root)
     }
     sel <- root$select
     bindings <- character()
-    for (nd in nodes) {
+    ## Only trim the internal columns at shared CTE inputs. Keep source
+    ## columns (including unmodelled keys) and count markers. Direct uses
+    ## come from later SQL fragments, not the transitive dependency lists.
+    boundaries <- if (!is.null(required)) which(vapply(nodes, function(nd) !is.null(nd$cte), NA)) - 1L
+    pending <- list()
+    for (i in seq_along(nodes)) {
+        nd <- nodes[[i]]
+        ## A grouped lookup alone needs no extra buffer. Share only if
+        ## its exact input is already being read on the left in DuckDB.
+        if (!is.null(required) && i == 2L && !is.null(nd$shared_input) &&
+            identical(sel, nd$shared_input$source)) {
+            nd$cte <- nd$shared_input$cte
+            nd$join <- nd$shared_input$join
+        }
         if (!is.null(nd$cte)) {
             bindings <- c(bindings, sprintf("%s AS (%s)", nd$cte, sel))
             from <- nd$cte
         } else {
             from <- sprintf("(%s)", sel)
         }
-        sel <- sprintf("SELECT s.*, %s FROM %s AS s%s", nd$items, from, nd$join)
+        project <- "s.*"
+        if (length(boundaries)) {
+            if (i %in% boundaries && length(pending)) {
+                later <- nodes[seq.int(i + 1L, length(nodes))]
+                refs <- paste(c(required, vapply(later, function(n) paste(n$items, n$join), "")), collapse = " ")
+                live <- vapply(names(pending), grepl, NA, x = refs, fixed = TRUE)
+                drop <- unlist(pending[!live], use.names = FALSE)
+                if (length(drop)) project <- sprintf("s.* EXCLUDE (%s)", paste(drop, collapse = ", "))
+                pending <- pending[live]
+            }
+            pending[[nd$id]] <- nd$cols
+        }
+        sel <- sprintf("SELECT %s, %s FROM %s AS s%s", project, nd$items, from, nd$join)
     }
     if (length(bindings)) sel <- paste("WITH", paste(bindings, collapse = ", "), sel)
     root$select <- sel
@@ -525,7 +546,7 @@ xtx_frame_merge <- function(a, b) {
 ## The frame of a read: the frame with the nodes that the SQL of the read
 ## (and the filter of the design) name rendered in its source, so that the
 ## query is `SELECT ... FROM (fr$src$select) AS s WHERE fr$filter`.
-xtx_frame_ready <- function(fr, sql = character()) {
+xtx_frame_ready <- function(fr, sql = character(), prune = FALSE) {
     if (is.null(fr)) {
         return(fr)
     }
@@ -533,7 +554,10 @@ xtx_frame_ready <- function(fr, sql = character()) {
     if (!length(nodes)) {
         return(fr)
     }
-    xtx_frame_set(fr, xtx_frame_root(fr), xtx_nodes_used(nodes, c(sql, fr$filter)), render = TRUE)
+    reads <- c(sql, fr$filter)
+    ## DuckDB supports EXCLUDE. Stored frames must still carry all node outputs.
+    required <- if (prune && !xtx_is_db(xtx_con(fr))) reads
+    xtx_frame_set(fr, xtx_frame_root(fr), xtx_nodes_used(nodes, reads), render = TRUE, required = required)
 }
 
 ## The frame of a column with only the nodes its SQL (and filter) name.
@@ -964,7 +988,7 @@ xtx_sql_pow <- function(a, b, e2) {
     if (!xtx_is_column(e2) && is.numeric(e2) && length(e2) == 1L && is.finite(e2) && e2 != 0 && e2 == round(e2)) {
         ## Multiplication is safe for a double column reference. Never
         ## duplicate arbitrary SQL expressions (they may be volatile).
-        if (e2 == 2 && all(grepl("^CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)]$", a))) {
+        if (e2 == 2 && all(grepl("^[(]*CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)][)]*$", a))) {
             return(sprintf("(%s * %s)", a, a))
         }
         return(sprintf("pow(%s, %s)", a, b))
@@ -1507,7 +1531,7 @@ xtx_p_columns <- function(x, cols) {
     }
     if (inherits(x, "xtx_remote")) {
         ## Build the selector directly, keeping order and repeated columns.
-        B <- matrix(0, nrow = ncol(x), ncol = length(cols))
+        B <- matrix(0, nrow = x$p, ncol = length(cols))
         if (length(cols)) {
             B[cbind(cols, seq_along(cols))] <- 1
         }

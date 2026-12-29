@@ -134,6 +134,10 @@ def _keys(D: Any) -> list[str]:
 
 def _estimate(D: Any, keys: list[str], group: list[str]) -> tuple[float, float]:
     """(est, rows): the estimated number of patterns (Inf for continuous keys) and the number of rows."""
+    from . import _explain
+
+    if _explain.previewing.get():
+        raise _explain.Pending()
     n = float(D.n)
     dbl = [k for k in keys if _is_double(D._types[k])]
     sample, patterns = _core.sql_estimate(D._kw, D._source, _base_table(D), n, dbl, D._filter, list(keys), list(group))
@@ -179,18 +183,21 @@ def cap(D: Any, op: str, group: list[str] | None = None) -> float | None:
     xtx_compress_cap()).  `op`: "products" (crossprod, X'y) or "colsums", for the rule of "auto"."""
     mode = mode_of(D)
     group = list(group or [])
-    if mode is False or D.n < 2:
+    if mode is False:
         return None
-    n = float(D.n)
     if mode is True:
-        return n
+        D._layout  # a level query may also supply the row count
+        return float(D.n) if D.n >= 2 else None
     user = _options.get("remote_compress_ratio")
-    plan = _core.compress_plan(op, n, math.inf if user is None else user, _options.get("remote_compress_max"))
+    params = (math.inf if user is None else user, _options.get("remote_compress_max"))
+    # Check structural eligibility before asking for the (possibly deferred) count.
+    plan = _core.compress_plan(op, math.inf, *params)
+    if plan is None or _numeric(D) < plan[0]:
+        return None
+    plan = _core.compress_plan(op, float(D.n), *params)
     if plan is None:
         return None
-    numeric, ratio, limit = plan
-    if _numeric(D) < numeric:
-        return None
+    _, ratio, limit = plan
     keys = _keys(D)
     if (keys or group) and not _bounded(D, group, ratio) and not _worth(D, keys, group, ratio):
         return None

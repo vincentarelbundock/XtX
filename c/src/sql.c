@@ -940,6 +940,24 @@ char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *c
     return sb_take(&b);
 }
 
+/* A pair of bounded columns has a normal product or an exact zero.
+   Keep the general scaling path for interactions and unknown ranges. */
+static int bounded_column(const xtx_sql *g, const char *name)
+{
+    int j, n;
+    const sqlvar *v;
+    if (sscanf(name, "__xtx_v%d%n", &j, &n) != 1 || name[n] || j < 1 || j > g->nvar) return 0;
+    v = &g->var[j - 1];
+    return v->kind == XTX_SQL_NUMERIC && v->nsql == 1 && v->coltype == XTX_SQL_COL_BOUNDED;
+}
+
+static char *gram_product(const xtx_sql *g, int nM, const char *const *M, int nM1, int hasw)
+{
+    if (hasw && nM == 2 && nM1 == 1 && bounded_column(g, M[0]) && bounded_column(g, M[1]))
+        return xtx_sql_prod(nM, M, 0, NULL, 1);
+    return xtx_sql_wprod(nM, M, nM1, 0, NULL, hasw ? "__xtx_w" : NULL);
+}
+
 /* The sum of a product with response y: the weights, or with response weights `wy` those only. */
 static char *yprod(int nM, const char *const *M, const char *y, int hasw, int haswy)
 {
@@ -1007,7 +1025,7 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 			    for (s = 0; s < pt->nS; s++) U[ps->nS + s] = pt->S[s];
 			    for (s = 0; s < ps->nM; s++) M[s] = ps->M[s];
 			    for (s = 0; s < pt->nM; s++) M[ps->nM + s] = pt->M[s];
-			    ok = add_role(sc, nU, U, xtx_sql_wprod(nM, M, ps->nM, 0, NULL, hasw ? "__xtx_w" : NULL), 1, XTX_SQL_ROLE_GRAM,
+			    ok = add_role(sc, nU, U, gram_product(g, nM, M, ps->nM, hasw), 1, XTX_SQL_ROLE_GRAM,
 					  live[j] + 1, live[i] + 1);
 			}
 			free(U); free(M);
@@ -1670,6 +1688,62 @@ char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, 
     else join_into(&b, n, (const char *const *) cond, " AND ", 1);
     for (i = 0; i < n; i++) free(cond[i]);
     free(cond);
+    return sb_take(&b);
+}
+
+/* Input columns are g, x1 ... xp. Population covariance times group size
+   avoids subtracting large second moments. Only use the small-group plan
+   when cardinality is already known. State per group is quadratic in p.
+   Keep nonfinite and extreme values out of DuckDB's covariance kernel;
+   an incomplete group signals the caller to use the original join. */
+char *xtx_sql_within(int dialect, int groups, int p, const char *rows, double n)
+{
+    sbuf b;
+    int i, j, k = 0;
+    sb_init(&b);
+    /* For narrow matrices with many small groups a partition can avoid
+       building and joining a large table of means. Require cached counts.
+       SQLite covering indexes can still favor a join for singleton groups. */
+    if (p >= 1 && p <= 2 && groups >= 50000 && n >= groups && n <= 2.0 * groups &&
+        (dialect == xtx_sql_dialect("postgres") ||
+         (dialect == xtx_sql_dialect("sqlite") && n >= 1.5 * groups))) {
+        sb_puts(&b, "SELECT ");
+        for (j = 1; j <= p; j++) {
+            for (i = 1; i <= j; i++) {
+                sb_printf(&b, "CASE WHEN COUNT(v%d) = COUNT(*)", i);
+                if (i != j) sb_printf(&b, " AND COUNT(v%d) = COUNT(*)", j);
+                sb_printf(&b, " THEN COALESCE(SUM(v%d * v%d), 0) END AS p%d, ", i, j, ++k);
+            }
+        }
+        sb_puts(&b, "1 AS valid, COUNT(*) AS nrows FROM (SELECT ");
+        for (i = 1; i <= p; i++) {
+            if (i > 1) sb_puts(&b, ", ");
+            sb_printf(&b, "x%d - CASE WHEN COUNT(x%d) OVER grp = COUNT(*) OVER grp "
+                      "THEN SUM(x%d) OVER grp / COUNT(*) OVER grp END AS v%d", i, i, i, i);
+        }
+        sb_printf(&b, " FROM (%s) AS input_rows WINDOW grp AS (PARTITION BY g)) AS centered", rows);
+        return sb_take(&b);
+    }
+    if (!xtx_sql_has_group_covariance(dialect) || groups <= 0 || groups > 2000 || p < 1 || p > 3)
+        return sb_take(&b);
+    sb_puts(&b, "SELECT ");
+    for (i = 1; i <= p * (p + 1) / 2; i++) sb_printf(&b, "SUM(m%d) AS p%d, ", i, i);
+    sb_puts(&b, "BOOL_AND(ok) AS valid, SUM(n) AS nrows FROM (SELECT COUNT(*) AS n, ");
+    for (j = 1; j <= p; j++) {
+        for (i = 1; i <= j; i++) {
+            if (i == j) sb_printf(&b, "VAR_POP(v%d)", i);
+            else sb_printf(&b, "COVAR_POP(v%d, v%d)", i, j);
+            sb_printf(&b, " * COUNT(*) AS m%d, ", ++k);
+        }
+    }
+    for (i = 1; i <= p; i++) {
+        if (i > 1) sb_puts(&b, " AND ");
+        sb_printf(&b, "COUNT(v%d) = COUNT(*)", i);
+    }
+    sb_puts(&b, " AS ok FROM (SELECT g");
+    for (i = 1; i <= p; i++)
+        sb_printf(&b, ", CASE WHEN ABS(x%d) <= 1e6 THEN x%d END AS v%d", i, i, i);
+    sb_printf(&b, " FROM (%s) AS input_rows) AS bounded GROUP BY g) AS moments", rows);
     return sb_take(&b);
 }
 

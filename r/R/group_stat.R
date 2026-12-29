@@ -1,12 +1,14 @@
 ## Keep the original key for the join. Its codes would require a second
 ## lookup, and converting a floating point key to text can lose precision.
 xtx_lazy_stat <- function(x, stat, g, weights) {
+    if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, g, weights))
     deferred <- inherits(g, "xtx_deferred_groups") && !xtx_is_db(xtx_con(g$design))
     if (!deferred) xtx_groups_check(g, "by")
     key <- g$lazy_key
     if (xtx_is_any_design(x)) {
         xtx_groups_design(xtx_unsub(x), g)
-        if (!ncol(x)) return(NULL)
+        width <- if (inherits(x, "xtx_remote")) x$p else ncol(x)
+        if (!width) return(NULL)
         cn <- colnames(x)
         z <- xtx_design_columns(x)
     } else {
@@ -30,7 +32,7 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
                                "ELSE (%s) END"), keys, keys, keys, keys)
     }
     v <- unclass(z)$sql
-    fr <- xtx_frame_ready(xtx_column_frame(key, z), c(keys, v))
+    fr <- xtx_frame_ready(xtx_column_frame(key, z), c(keys, v), prune = TRUE)
     nested <- any(vapply(xtx_frame_nodes(fr), function(nd) nd$kind == "group", NA))
     sums <- sprintf("SUM(CAST((%s) AS DOUBLE))", v)
     if (stat == "mean") sums <- sprintf("(%s / %s)", sums, den)
@@ -44,9 +46,34 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
     if (length(cn) != length(v)) cn <- NULL
     structure(
         list(group = g, sql = sql, k = length(v), cn = cn, nested = nested,
-             prefix = prefix, suffix = suffix, frame = fr, nkeys = length(keys)),
+             prefix = prefix, suffix = suffix, frame = fr, nkeys = length(keys),
+             keys = keys, expressions = v),
         class = "xtx_group_stat"
     )
+}
+
+## Use the very same validated key, columns and row filter as the mean.
+## The input to this rewrite is always an unweighted mean of x by g.
+xtx_remote_within <- function(x, g, m) {
+    centered <- x - g %*% m
+    if (!inherits(m, "xtx_group_stat") || m$nkeys != 1L || m$nested) return(crossprod(centered))
+    fr <- m$frame
+    con <- xtx_con(fr)
+    dialect <- if (xtx_is_db(con)) con$dialect else "duckdb"
+    cols <- sprintf("CAST((%s) AS DOUBLE) AS x%d", m$expressions, seq_len(m$k))
+    rows <- sprintf("SELECT %s AS g, %s FROM (%s) AS s WHERE %s",
+                    m$keys, paste(cols, collapse = ", "), fr$src$select, fr$filter)
+    sql <- xtx_sql_text(fr, "within", dialect, g$G, m$k, rows, xtx_nrows(fr) %||% 0)
+    if (!nzchar(sql)) return(crossprod(centered))
+    row <- xtx_query(fr, sql)
+    if (!isTRUE(as.logical(row$valid))) return(crossprod(centered))
+    xtx_remote_set_n(fr, row$nrows)
+    out <- matrix(0, m$k, m$k)
+    ij <- which(upper.tri(out, diag = TRUE), arr.ind = TRUE)
+    out[ij] <- out[ij[, 2:1, drop = FALSE]] <- as.numeric(row[1L, seq_len(nrow(ij))])
+    cn <- unclass(centered)$cn
+    if (!is.null(cn)) dimnames(out) <- list(cn, cn)
+    out
 }
 
 ## When no grouped reduction supplied the count, request one scalar.
@@ -81,14 +108,24 @@ xtx_group_join <- function(x) {
     cache <- attr(x$group, "group_cache")
     requested <- !is.null(cache) && is.null(cache$G) && !xtx_is_db(xtx_con(x$group$design)) &&
         any(vapply(xtx_graph_context$counts, identical, NA, cache))
-    if (requested) {
+    if (requested) items <- c(items, sprintf("l.ng AS %s_ng", stem))
+    lookup_join <- function(sql) {
         ## Count the grouped rows before the join expands them again.
-        sql <- sprintf("SELECT *, COUNT(*) OVER () AS ng FROM (%s) AS grouped_rows", sql)
-        items <- c(items, sprintf("l.ng AS %s_ng", stem))
+        if (requested) sql <- sprintf("SELECT *, COUNT(*) OVER () AS ng FROM (%s) AS grouped_rows", sql)
+        sprintf(" LEFT JOIN (%s) AS l ON %s", sql, on)
     }
-    nd <- xtx_node("group", stem, cols, xtx_frame_nodes(fr),
-                   items,
-                   sprintf(" LEFT JOIN (%s) AS l ON %s", sql, on))
+    nd <- xtx_node("group", stem, cols, xtx_frame_nodes(fr), items, lookup_join(sql))
+    ## Repeating a factor lookup costs a second join. Restrict the
+    ## extra CTE to one prediction column, leaving wide inputs inline.
+    producers <- xtx_frame_nodes(x$frame)
+    if (length(producers) == 1L) {
+        p <- producers[[1L]]
+        if (p$kind == "mult" && is.null(p$ref$scale) && nzchar(p$join) && length(p$cols) == 1L) {
+            name <- paste0(stem, "_rows")
+            nd$shared_input <- list(source = x$frame$src$select, cte = name,
+                                    join = lookup_join(paste0(x$prefix, name, x$suffix)))
+        }
+    }
     if (requested) nd$count_cache <- cache
     nd$cte <- cte
     xtx_column(xtx_frame_add(fr, nd), paste0("s.", cols))
@@ -130,6 +167,7 @@ as.matrix.xtx_group_stat <- function(x, ...) {
     ## so ordering the keys also gives the permutation of the values.
     g <- x$group
     res <- xtx_query(g$design, x$sql)
+    if (any(res$bad_weight > 0, na.rm = TRUE)) xtx_frequency_error()
     keys <- res[seq_len(x$nkeys)]
     for (j in seq_along(keys)) {
         if (is.factor(keys[[j]])) keys[[j]] <- as.character(keys[[j]])

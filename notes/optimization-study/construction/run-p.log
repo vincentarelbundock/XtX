@@ -1,0 +1,6 @@
+base ['SELECT keyword_name FROM duckdb_keywords()', 'DESCRIBE SELECT * FROM (SELECT * FROM d) AS s', 'SELECT COUNT(*) FROM (SELECT * FROM d) AS s WHERE ', 'SELECT COALESCE(SUM(CAST((s.__xtx_f00000002_1) AS ']
+nocount ['SELECT keyword_name FROM duckdb_keywords()', 'DESCRIBE SELECT * FROM (SELECT * FROM d) AS s', 'SELECT COALESCE(SUM(CAST((s.__xtx_f00000004_1) AS ']
+lazy ['DESCRIBE SELECT * FROM (SELECT * FROM d) AS s', 'SELECT COALESCE(SUM(CAST((s.__xtx_f00000006_1) AS ']
+base [ 3.461461 21.114189]
+nocount [ 3.040968 20.868144]
+lazy [ 2.528822 20.319048]

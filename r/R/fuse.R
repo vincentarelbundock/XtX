@@ -46,6 +46,23 @@
 #' Repeated demeaning can use common table expressions in one statement.
 #' A single statement can still scan the source more than once.
 #'
+#' For unweighted means `M` and sample standard deviations `S` of the
+#' same design by the same grouping `g`, `(X - g %*% M) / (g %*% S)`
+#' can share one grouped query and join. Choose columns with positive
+#' group standard deviations before dividing. In particular, omit the
+#' intercept. A lookup `g %*% M` is constant within `g`. The planner
+#' tracks this through scalar arithmetic so that a subsequent
+#' `design_statistic(..., "varying", by = g)` can skip regrouping and
+#' still check for missing values.
+#'
+#' For a remote design of plain numeric columns, the schema can suffice
+#' at construction. A product can supply the row count in the same scan.
+#' If the count is unknown, `nrow(D)` inside a block is a deferred result.
+#' Use `design_compute(nrow(D))` if a loop or condition needs it immediately.
+#' Factors and data-dependent transformations can require earlier queries.
+#' When both grouped scores and their cross-product are outputs, the block
+#' can compute the cross-product from the scores already returned to R.
+#'
 #' @section Named arguments:
 #' With data in memory, named operations run one after the other.
 #' @section Results that use other results:
@@ -67,7 +84,9 @@
 #'   stays as it is.
 #' @return The last value of a block, or a named list with the value of each
 #'   argument, in order. `design_compute()` returns the requested value and
-#'   `design_explain()` returns a data frame. If some named expressions
+#'   `design_explain()` returns a data frame by default. With `details` or
+#'   `analyze` it returns a list of operations, database statements, selected
+#'   optimizations and pending operation identifiers. If some named expressions
 #'   fail, the error of the first.
 #' @seealso [design_products()] for products and losses in memory, whose work is shared by blocks of rows.
 #' @examples
@@ -230,6 +249,7 @@ xtx_fuse_next <- function() {
 
 ## The results of queries of a design that do not depend on each other.
 xtx_queries <- function(D, sql) {
+    if (!is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, sql)
     F <- xtx_fusing
     if (is.null(F$todo)) {
         return(lapply(sql, function(q) xtx_query_now(D, q)))
@@ -280,6 +300,8 @@ xtx_fuse_send <- function(cells) {
             own <- which(vapply(plan[[2L]], function(r) !is.null(r) && r[[1L]] == k, NA))
             ## (if the shared statement fails, each runs alone and reports its own error)
             res <- tryCatch(xtx_query_now(cells[[own[1L]]]$D, plan[[1L]][k]), error = function(e) NULL)
+            trace <- xtx_graph_context$inspect
+            if (!is.null(trace) && length(own) > 1L && !is.null(res)) trace$fused <- TRUE
             for (i in if (!is.null(res)) own) {
                 cells[[i]]$value <- xtx_fuse_part(res, plan[[2L]][[i]])
                 cells[[i]]$done <- TRUE

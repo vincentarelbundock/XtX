@@ -59,6 +59,13 @@ SEXP xtx_c_sql_translate(SEXP dialect, SEXP sql, SEXP cols, SEXP kinds)
     return Rf_ScalarString(Rf_mkCharCE(s, CE_UTF8));
 }
 
+SEXP xtx_c_sql_repeatable(SEXP sql)
+{
+    int ok = xtx_sql_repeatable(cstr(sql, 0));
+    if (ok < 0) Rf_error("out of memory");
+    return ScalarLogical(ok);
+}
+
 /* Can the statement be put with others (fuse.c)? */
 SEXP xtx_c_sql_fusible(SEXP sql)
 {
@@ -484,6 +491,10 @@ SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
 	const char **in = cstrs(VECTOR_ELT(a, 3), &n1);
 	s = xtx_sql_var_ok(kw, asInteger(VECTOR_ELT(a, 0)), cstr0(VECTOR_ELT(a, 1)), n2, sq,
 			   n1, in, n1 ? LOGICAL(VECTOR_ELT(a, 4)) : NULL);
+    } else if (strcmp(o, "within") == 0) {
+        s = xtx_sql_within(xtx_sql_dialect(cstr(VECTOR_ELT(a, 0), 0)), asInteger(VECTOR_ELT(a, 1)),
+                           asInteger(VECTOR_ELT(a, 2)), cstr(VECTOR_ELT(a, 3), 0),
+                           LENGTH(a) > 4 ? asReal(VECTOR_ELT(a, 4)) : 0);
     } else if (strcmp(o, "all_ok") == 0 || strcmp(o, "filter_ok") == 0) {
 	const char **c = cstrs(VECTOR_ELT(a, 0), &n1);
 	s = o[0] == 'a' ? xtx_sql_all_ok(n1, c) : xtx_sql_filter_ok(n1, c);

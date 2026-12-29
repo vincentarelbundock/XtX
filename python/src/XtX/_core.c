@@ -2834,6 +2834,37 @@ done:
     return out;
 }
 
+typedef struct { int dialect, groups, p; double n; const char *rows; char *out; } within_sql_job;
+static void do_within_sql(void *v)
+{
+    within_sql_job *a = v;
+    char *sql = xtx_sql_within(a->dialect, a->groups, a->p, a->rows, a->n);
+    if (sql) a->out = strdup(sql);
+}
+
+static PyObject *py_sql_within(PyObject *self, PyObject *args)
+{
+    within_sql_job a = {0};
+    const char *name;
+    PyObject *out;
+    if (!PyArg_ParseTuple(args, "siis|d", &name, &a.groups, &a.p, &a.rows, &a.n)) return NULL;
+    a.dialect = xtx_sql_dialect(name);
+    if (run_core(do_within_sql, &a) < 0) return NULL;
+    if (!a.out) return PyErr_NoMemory();
+    out = PyUnicode_FromString(a.out);
+    free(a.out);
+    return out;
+}
+
+static PyObject *py_sql_repeatable(PyObject *self, PyObject *args)
+{
+    const char *sql;
+    int ok;
+    if (!PyArg_ParseTuple(args, "s", &sql)) return NULL;
+    ok = xtx_sql_repeatable(sql);
+    return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
+}
+
 /* sql_fusible(sql): whether a statement can be put with others (fuse.c). */
 static PyObject *py_sql_fusible(PyObject *self, PyObject *args)
 {
@@ -4780,6 +4811,8 @@ static PyMethodDef methods[] = {
     {"cell_colsums", py_cell_colsums, METH_VARARGS, "Column sums of the design of cells, by weight and group."},
     /* e711 */
     {"sql_translate", py_sql_translate, METH_VARARGS, "A statement in the SQL of another database."},
+    {"sql_within", py_sql_within, METH_VARARGS, "Grouped covariance plan for a within Gram."},
+    {"sql_repeatable", py_sql_repeatable, METH_VARARGS, "Whether identical expressions can share a column."},
     {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
     {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},

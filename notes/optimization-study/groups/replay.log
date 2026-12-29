@@ -1,0 +1,61 @@
+duckdb is storing downloaded extensions and secrets under ~/.duckdb:
+ℹ ~/.duckdb
+This persists across sessions and is shared with the DuckDB CLI and other clients.
+ℹ Run duckdb(shared_home = FALSE) to use a temporary directory instead.
+ℹ See ?duckdb_storage for details and alternatives.
+[1] 0
+[1] ‘2.0.0’
+Groups 2000
+     join cov raw
+[1,]   28  17  18
+[2,]   30  18  19
+[3,]   28  15  18
+[4,]   27  15  17
+[5,]   27  14  17
+join  cov  raw
+  28   15   18
+     gram scores_and_gram two_queries
+[1,]   12              12          23
+[2,]   12              13          22
+[3,]   10              11          19
+[4,]   11               9          19
+[5,]   15               8          20
+           gram scores_and_gram     two_queries
+             12              11              20
+Groups 1e+05
+     join cov raw
+[1,]  102 115 106
+[2,]   98  90  97
+[3,]   88  84  94
+[4,]   82  93  86
+[5,]   87  90  94
+join  cov  raw
+  88   90   94
+     gram scores_and_gram two_queries
+[1,]   40              69         112
+[2,]   41              65          98
+[3,]   40              64         110
+[4,]   32              65         115
+[5,]   37              58          95
+           gram scores_and_gram     two_queries
+             40              65             110
+[1] 1e+05
+             join          cov    raw
+[1,] 4.970440e+04 4.970440e+04  49312
+[2,] 1.501032e+00 1.501032e+00   1280
+[3,] 4.994277e+04 4.994277e+04  58624
+[4,] 4.970705e+04 4.970705e+04  45824
+[5,] 4.994304e+04 4.994304e+04  53120
+[6,] 1.491207e+05 1.491207e+05 145248
+[7,] 5.000000e+03 5.000000e+03   5000
+        join          cov          raw
+0.000000e+00 3.777859e-11 5.821611e-02
+[1] 20
+             join          cov   raw
+[1,] 49704.398814 49704.398814 49312
+[2,]     1.501032     1.501032  1280
+[3,] 49942.773620 49942.773618 58624
+[4,]           NA           NA    NA
+[5,]           NA           NA    NA
+[6,]           NA           NA    NA
+[7,]  5000.000000  5000.000000  5000

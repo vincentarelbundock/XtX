@@ -389,7 +389,7 @@ xtx_sql_level <- function(res, S, strides) {
 ## (`cap`: xtx_compress_cap()): at most the cap, and fewer than the rows
 ## (when every row is its own cell there is nothing to compress).
 xtx_sql_limit <- function(D, cap) {
-    n <- D$cache$n %||% D$n
+    n <- xtx_remote_rows(D)
     .Call(C_xtx_scan_limit, n, cap)
 }
 
@@ -516,14 +516,23 @@ xtx_sql_moments <- function(
         mcy <- vapply(yc$exprs, function(e) sc$add(u0, sprintf("MAX(abs(%s))", yprod(character(), e)), agg = FALSE), 1L)
     } else {
         if (gram) {
+            ## As in gram_product() in the core, two bounded variables may
+            ## be multiplied as one column before applying the weight.
+            bounded <- if (hasw) {
+                ids <- which(vapply(D$vars, function(v) xtx_sql_var_type(D, v) == 3L, NA))
+                if (length(ids)) paste0("__xtx_v", ids)
+            }
             for (t in live) {
                 for (s in live[live <= t]) {
+                    M <- c(st[[s]]$M, st[[t]]$M)
+                    n1 <- length(st[[s]]$M)
+                    if (hasw && n1 == 1L && length(M) == 2L && all(M %in% bounded)) n1 <- 2L
                     gid[[length(gid) + 1L]] <- c(
                         s,
                         t,
                         sc$add(
                             c(st[[s]]$S, st[[t]]$S),
-                            xtx_sql_prod(c(st[[s]]$M, st[[t]]$M), wn, n1 = length(st[[s]]$M))
+                            xtx_sql_prod(M, wn, n1 = n1)
                         )
                     )
                 }
@@ -571,7 +580,6 @@ xtx_sql_moments <- function(
         if (transpose && K) {
             xty <- crossprod(X, cym)
         }
-        D$cache$n <- sc$total(id$n)
     }
     ## (not compressed: the sums by cell of the factors, assembled in the core)
     if (gram && is.null(cap)) {
@@ -610,6 +618,7 @@ xtx_sql_moments <- function(
         sumw <- NA_real_
     }
     out <- list(xtx = xtx, xty = xty, yty = yty, n = sc$total(id$n), sumw = sumw)
+    xtx_remote_set_n(D, out$n)
     if (sum_y) {
         out$sumy <- sc$total(sy)
     }
@@ -655,6 +664,7 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         } # (as in xtx_sql_moments())
         if (hasw && xtx_sql_row_overflow(X, r$get(item("MAXW"))$m, NULL, gram = FALSE)) return(NULL)
     }
+    xtx_remote_set_n(D, r$total(idn))
     U <- xtx_sql_units(D)
     if (!grouped) {
         out <- stats::setNames(numeric(D$p), D$colnames)
@@ -670,7 +680,7 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL) 
         naw <- hasw && r$total(idw) > 0
         out <- xtx_assemble_na_gsum(matrix(out, 1L), xtx_sql_na_cols(D), NULL, naw)[1L, ]
         names(out) <- D$colnames
-        return(if (mean) out / D$n else out)
+        return(if (mean) out / xtx_remote_rows(D) else out)
     }
     ug <- unique(r$get(idn)$res$`__xtx_g`)
     if (anyNA(ug)) {

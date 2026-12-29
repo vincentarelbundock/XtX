@@ -70,9 +70,13 @@ class RemoteGroups:
         self.lazy = bool(lazy)
         self.design = design
         self.key = key
-        self.n = design.n
+        self._summaries = {}
         if lazy is False:
             self._metadata
+
+    @property
+    def n(self):
+        return self.design.n
 
     @cached_property
     def _metadata(self):
@@ -119,7 +123,7 @@ class RemoteGroups:
                 f"{_table(self.levels, self.G)}")
 
     def __len__(self) -> int:
-        return self.n
+        return len(self.design)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -303,7 +307,8 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
                 D._con.unregister(stem + "_r")
         table = f'"{stem}" AS l'
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
-    node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {key} = l.k")
+    node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {key} = l.k",
+                 columns=tuple(out))
     return RemoteColumn(D, ["s.%s" % c for c in out], (node,), vec=vec)
 
 
@@ -342,6 +347,7 @@ def _read_levels(D, key):
     k, conv = D._group_key(key)  # (an exact key, such as a HUGEINT, is grouped by its text)
     df = D._query(f"SELECT {k} AS __xtx_g, COUNT(*) AS __xtx_n FROM ({D._source}) AS s WHERE {D._filter} "
                   "GROUP BY 1")
+    D._remember_n(df["__xtx_n"].sum())
     return _metadata_from_rows(df, key, conv)
 
 
@@ -392,7 +398,7 @@ def _grouped(g, ys, vec, stat, weights):
     def query(source):
         return f"SELECT {', '.join(items)} FROM {source} AS s WHERE {D._filter} GROUP BY {key}"
 
-    return _Grouped(g, query, len(exprs), vec, stat, nodes)
+    return _Grouped(g, query, len(exprs), vec, stat, nodes, (key, exprs))
 
 
 class _Counts(np.lib.mixins.NDArrayOperatorsMixin):
@@ -429,7 +435,8 @@ class _Counts(np.lib.mixins.NDArrayOperatorsMixin):
 class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
     """One vector or matrix of aggregates, in the grouping's level order."""
 
-    def __init__(self, g, query, k, vec, stat, nodes):
+    def __init__(self, g, query, k, vec, stat, nodes, inputs):
+        self.inputs = inputs
         self.nodes = nodes
         self.nested = any(nd.id.startswith("__xtx_grp") for nd in nodes)
         self.g, self.query, self.k, self.vec, self.stat = g, query, k, vec, stat
@@ -442,17 +449,22 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
     @property
     def sql(self):
         from ._remote_columns import _render_nodes
+        from ._remote_dialects import DialectConnection
 
-        return self.query(f"({_render_nodes(self.g.design._source, self.nodes)})")
+        D = self.g.design
+        required = None if isinstance(D._con, DialectConnection) else self.query("")
+        return self.query(f"({_render_nodes(D._source, self.nodes, required)})")
 
     def __len__(self):
         return self.g.G
 
     def __array__(self, dtype=None, copy=None):
         df = self.g.design._query(self.sql)
+        self.g.design._remember_n(df["__xtx_n"].sum())
         conv = self.g._sql_key()[1]
         if "_metadata" not in self.g.__dict__:
             self.g._metadata = _metadata_from_rows(df, self.g.key, conv)
+            self.g.design._remember_n(self.g._metadata[1].sum())
             conv = None  # exact keys were converted in the returned frame
         pos = self.g._positions(df["__xtx_g"].to_numpy(), conv)
         out = np.full((len(self), self.k), np.nan if self.stat == "mean" else 0.0)
@@ -486,7 +498,7 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
             def query(source):
                 return f"SELECT __xtx_g, {items}, __xtx_n FROM ({self.query(source)}) AS s"
 
-            return _Grouped(self.g, query, self.k, self.vec, "mean", self.nodes)
+            return _Grouped(self.g, query, self.k, self.vec, "mean", self.nodes, self.inputs)
         return np.asarray(self) / other
 
     def lookup(self):
@@ -498,19 +510,76 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         items = ", ".join(f"l.v{j} AS {name}" for j, name in enumerate(names))
         cte = f"{stem}_rows" if self.nested else None
         nodes = self.nodes if self.nested else ()
-        sql = self.query(cte) if cte else self.sql
         count = None
         if self.g in requested_counts.get() and "_metadata" not in self.g.__dict__:
-            sql = f"SELECT *, COUNT(*) OVER () AS ng FROM ({sql}) AS grouped_rows"
             items += f", l.ng AS {stem}_ng"
             count = self.g
-        join = f" LEFT JOIN ({sql}) AS l ON {self.g._sql_key()[0]} = l.__xtx_g"
-        nd = _Node(stem, items, join, tuple(n.id for n in nodes), cte, count)
+
+        def lookup_join(sql):
+            if count is not None:
+                sql = f"SELECT *, COUNT(*) OVER () AS ng FROM ({sql}) AS grouped_rows"
+            return f" LEFT JOIN ({sql}) AS l ON {self.g._sql_key()[0]} = l.__xtx_g"
+
+        join = lookup_join(self.query(cte) if cte else self.sql)
+        shared = None
+        # Repeating a factor lookup costs a second join. Restrict the
+        # extra CTE to one prediction column, leaving wide inputs inline.
+        if len(self.nodes) == 1:
+            p = self.nodes[0]
+            if p.id.startswith("__xtx_p") and p.join and len(p.columns) == 1:
+                name = f"{stem}_rows"
+                shared = (p.id, name, lookup_join(self.query(name)))
+        nd = _Node(stem, items, join, tuple(n.id for n in nodes), cte, count, tuple(names), shared)
         return RemoteColumn(D, [f"s.{name}" for name in names], nodes + (nd,), vec=self.vec)
 
     @property
     def T(self):
         return _GroupedTranspose(self)
+
+
+def _same_mean(x, g, means):
+    """Match an unweighted mean, including the sums divided by group counts."""
+    from ._graph import _Node
+    from ._remote import RemoteDesign
+    from ._remote_columns import RemoteColumn
+    if not isinstance(means, _Node) or not isinstance(x, (RemoteDesign, RemoteColumn)):
+        return False
+    if means.name == "design_statistic":
+        args = means.args
+        return (len(args) in (2, 3) and unwrap(args[0]) is x and args[1] == "mean"
+                and (args[2] if len(args) == 3 else means.kw.get("by")) is g
+                and not means.kw.keys() - {"by"})
+    if means.name == "divide" and not means.kw:
+        sums = means.args[0]
+        return (isinstance(sums, _Node) and sums.name == "matmul"
+                and isinstance(sums.args[0], RemoteGroupsT) and sums.args[0].groups is g
+                and unwrap(sums.args[1]) is x)
+    return False
+
+
+def _remote_within(x, g, means):
+    from ._groups import GroupStatistics
+    if isinstance(means, GroupStatistics):
+        means = means.values
+    from . import _core
+    from ._remote_columns import _render_nodes
+    if isinstance(means, _Grouped) and means.stat == "mean" and not means.vec and not means.nested:
+        D = g.design
+        key, exprs = means.inputs
+        cols = ", ".join(f"CAST(({e}) AS DOUBLE) AS x{i}" for i, e in enumerate(exprs, 1))
+        src = _render_nodes(D._source, means.nodes)
+        rows = f"SELECT {key} AS g, {cols} FROM ({src}) AS s WHERE {D._filter}"
+        sql = _core.sql_within(getattr(D._con, "dialect", "duckdb"), g.G, means.k, rows, D._n or 0)
+        if sql:
+            row = D._query(sql)
+            if row.pop("valid").fillna(False).iloc[0]:
+                D._remember_n(row.pop("nrows").iloc[0])
+                out = np.empty((means.k, means.k))
+                j, i = np.tril_indices(means.k)
+                out[i, j] = out[j, i] = row.to_numpy(dtype=float)[0]
+                return out
+    z = x - g @ means
+    return z.T @ z
 
 
 class _GroupedTranspose:
@@ -536,3 +605,69 @@ class _GroupedTranspose:
             x.g._size = int(row.pop("ng").iloc[0])
             out[i, j] = out[j, i] = row.to_numpy(dtype=float, na_value=np.nan)[0]
         return out[0, 0] if x.vec else out
+
+
+def _remote_group_diagnostic(g, stat, h):
+    """Keep scalar summaries with the grouping. Never retain the edges."""
+    from ._groups import _components, _group_sizes
+    from ._remote_dialects import DialectConnection
+
+    d = g.design
+    if h is not None:
+        h._check_design(d)
+    key = (g.key, h.key if h is not None else None)
+    if stat in g._summaries.get(key, {}):
+        return g._summaries[key][stat]
+    if h is None and "_metadata" in g.__dict__:
+        g._summaries[key] = _group_sizes(g._metadata[1])
+        return g._summaries[key][stat]
+    keys = [g._sql_key()[0]]
+    if h is not None:
+        keys.append(h._sql_key()[0])
+    names = [f"k{i}" for i in range(len(keys))]
+    items = ", ".join(f"{key} AS {name}" for key, name in zip(keys, names))
+    grouped = ", ".join(dict.fromkeys(keys))
+    cells = (f"SELECT {items}, COUNT(*) AS ncell FROM ({d._source}) AS s "
+             f"WHERE {d._filter} GROUP BY {grouped}")
+    missing = [f"{k} IS NULL" for k in names]
+    if not isinstance(d._con, DialectConnection):
+        missing.extend(f"typeof({k}) IN ('FLOAT','DOUBLE') AND isnan(TRY_CAST({k} AS DOUBLE))" for k in names)
+    invalid = f"CASE WHEN {' OR '.join(missing)} THEN 1 ELSE 0 END"
+    if stat == "components":
+        # Dense ranks preserve exact key equality without sending raw keys.
+        df = d._query("SELECT DENSE_RANK() OVER (ORDER BY k0) AS a, DENSE_RANK() OVER (ORDER BY k1) AS b, "
+                      f"ncell, {invalid} AS bad FROM ({cells}) AS cells")
+        if df["bad"].any():
+            raise ValueError("The group key has missing values.")
+        a = df["a"].to_numpy(dtype=np.int64)
+        b = df["b"].to_numpy(dtype=np.int64)
+        ng, nh = int(a.max(initial=0)), int(b.max(initial=0))
+        result = _group_sizes(df["ncell"].to_numpy())
+        result["components"] = _components(a - 1, b - 1, ng, nh)
+    else:
+        summary = ["COUNT(*) AS nc", "MIN(ncell) AS lo", "MAX(ncell) AS hi",
+                   "COUNT(CASE WHEN ncell = 1 THEN 1 END) AS ns", f"MAX({invalid}) AS bad"]
+        if h is not None:
+            summary += ["COUNT(DISTINCT k0) AS ng", "COUNT(DISTINCT k1) AS nh"]
+        row = d._query(f"SELECT {', '.join(summary)} FROM ({cells}) AS cells")
+        nc = int(row["nc"].iloc[0])
+        if nc and row["bad"].iloc[0]:
+            raise ValueError("The group key has missing values.")
+        ng = int(row["ng"].iloc[0]) if h is not None else nc
+        nh = int(row["nh"].iloc[0]) if h is not None else 0
+        lo, hi = (int(row[k].iloc[0]) for k in ("lo", "hi")) if nc else (0, 0)
+        result = dict(occupied=nc, singletons=int(row["ns"].iloc[0]), min_size=lo, max_size=hi, balanced=lo == hi)
+    g._size = ng
+    if h is not None:
+        h._size = nh
+        nc = result["occupied"]
+        full = nc == ng * nh
+        result["balanced"] = full and result["balanced"]
+        if nc in (ng, nh):
+            result["components"] = min(ng, nh)
+        elif full:
+            result["components"] = 1
+        h._summaries[h.key, g.key] = dict(result, nested=nc == nh)
+        result["nested"] = nc == ng
+    g._summaries[key] = result
+    return result[stat]

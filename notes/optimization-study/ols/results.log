@@ -1,0 +1,20 @@
+duckdb is storing downloaded extensions and secrets under ~/.duckdb:
+ℹ ~/.duckdb
+This persists across sessions and is shared with the DuckDB CLI and other clients.
+ℹ Run duckdb(shared_home = FALSE) to use a temporary directory instead.
+ℹ See ?duckdb_storage for details and alternatives.
+     current reuse checked reuse_checked reuse_finite dbreg
+[1,]      52    58      56            44           46    43
+[2,]      56    45      49            36           36    39
+[3,]      58    50      43            39           33    38
+[4,]      53    48      51            42           36    42
+[5,]      55    50      45            37           31    39
+[6,]      55    44      43            37           35    36
+[7,]      52    47      44            41           37    40
+[8,]      58    44      45            36           31    36
+      current         reuse       checked reuse_checked  reuse_finite
+         55.0          47.5          45.0          38.0          35.5
+        dbreg
+         39.0
+       XtX      dbreg     duckdb
+ "0.0.1.8" "0.0.3.99"    "2.0.0"
