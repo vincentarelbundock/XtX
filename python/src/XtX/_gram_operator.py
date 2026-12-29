@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import scipy.sparse
 
+from ._numpy import unwrap
 from . import _core
 from ._algebra import DesignCombination, _bounded, _jspec
 from ._design import Design, design_finite
@@ -66,8 +67,9 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
     Examples
     --------
     >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"x": [1.0, 2.0, 4.0, 3.0, 5.0, 1.0] * 4, "g": list("abcabc") * 4})
-    >>> D = XtX.design_matrix("~ x * g", d)
+    >>> D = model_matrix("~ x * g", d, materializer=XtX.FormulaicMaterializer)
     >>> y = np.arange(24.0)
     >>> A = XtX.gram_operator(D, rhs=y)
     >>> A.cells
@@ -76,6 +78,7 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
     >>> bool(np.allclose(A.mult(b), D.T @ y))
     True
     """
+    x = unwrap(x)
     from ._remote import _RemoteRows
 
     if isinstance(x, _RemoteRows):

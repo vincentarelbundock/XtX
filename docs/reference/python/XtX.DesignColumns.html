@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def matmul(self, B: Any)">
+    <meta property="og:description" content="def matmul(self, B: Any)">
+    <meta name="twitter:description" content="def matmul(self, B: Any)">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns" class="active" aria-current="page">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3161,12 +3198,13 @@ html:not([data-theme]) {
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
             <h2 id="XtX.DesignColumns">Columns of a design, without forming it: <code>D[:, j]</code>.</h2><h3 id="description">Description</h3><p>The parent (a <code>Design</code> or a <code>DesignCombination</code>) and the positions of the selected columns, in the requested order, repeats allowed. The products are those of <code>np.asarray(D)[:, j]</code>, computed from the parent: results column by column (<code>x.T @ Y</code>, <code>x.crossprod()</code>, column sums and means, <code>design_statistic</code>) are the parent’s at the selected columns; products that mix the columns of a row (<code>x @ B</code>, row sums) are the parent’s with coefficients that are zero for the other columns (and summed over a repeated column), the rows where a column left out is not finite (where 0 * Inf would give NaN) computed from their dense rows, a block at a time. Quadratic forms operate on the selected row entries directly. For matrix products with a repeated column and coefficients or entries that are not finite or beyond about <code>1e100</code>, where summing coefficients could overflow or lose a NaN, every row is computed from its dense row. Rows (<code>x[i]</code>), columns of columns (<code>x[:, k]</code>), scales (<code>s * x</code>) and <code>x1 - x0</code> of two subsets with the same columns (<code>(D1 - D0)[:, j]</code>) are subsets again. A selection of all the columns in order is the parent itself. Built by <code>D[:, j]</code> (see <code>Design.__getitem__</code>); R: <code>D[, j]</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>]})
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x * f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
-J <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d.<span class="calepin-syntax-scope-22">assign</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-27">=</span>d.x <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">1</span>)) <span class="calepin-syntax-scope-24">-</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d)
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x * f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
+J <span class="calepin-syntax-scope-27">=</span> D.model_spec.<span class="calepin-syntax-scope-22">get_model_matrix</span>(d.<span class="calepin-syntax-scope-22">assign</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-27">=</span>d.x <span class="calepin-syntax-scope-24">+</span> <span class="calepin-syntax-scope-23">1</span>)) <span class="calepin-syntax-scope-24">-</span> D.model_spec.<span class="calepin-syntax-scope-22">get_model_matrix</span>(d)
 keep <span class="calepin-syntax-scope-27">=</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x:f[T.b]</span><span class="calepin-syntax-scope-4">"</span>]
 J[<span class="calepin-syntax-scope-26">:</span>, keep] <span class="calepin-syntax-scope-24">@</span> np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([3., 7., 3., 7.])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">D[<span class="calepin-syntax-scope-26">:</span>, [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>]].<span class="calepin-syntax-scope-22">crossprod</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[30., 30.],
-       [30., 30.]])</code></pre></div><h2 id="XtX.DesignColumns.crossprod">X[:, j]‘ X[:, j], or with <code>weights</code> X[:, j]’ diag(weights) X[:, j]; with <code>other</code> (columns of the same or another design on the same rows, or a design) the rectangular block X[:, j]‘ diag(weights) Y; with <code>by</code>, one block per group (see <code>Design.crossprod</code>). Computed from the entries of the selected columns only when the parent is wide and the block small (or the parent’s own product would not take the structured kernels), else from the parent’s product at the selected columns.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">crossprod</span>(
+       [30., 30.]])</code></pre></div><h2 id="XtX.DesignColumns.__matmul__">X[:, j] B: B a vector of p coefficients (one per selected column) or a p x K matrix.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">B</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignColumns.crossprod">X[:, j]‘ X[:, j], or with <code>weights</code> X[:, j]’ diag(weights) X[:, j]; with <code>other</code> (columns of the same or another design on the same rows, or a design) the rectangular block X[:, j]‘ diag(weights) Y; with <code>by</code>, one block per group (see <code>Design.crossprod</code>). Computed from the entries of the selected columns only when the parent is wide and the block small (or the parent’s own product would not take the structured kernels), else from the parent’s product at the selected columns.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">crossprod</span>(
   <span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">other</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-24">*</span><span class="calepin-syntax-scope-26">,</span>
@@ -3174,7 +3212,7 @@ J[<span class="calepin-syntax-scope-26">:</span>, keep] <span class="calepin-syn
   <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">groups</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">max_size</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">float</span> <span class="calepin-syntax-scope-27">=</span> _MAX_SIZE
-)</code></pre></div><h2 id="XtX.DesignColumns.__matmul__">X[:, j] B: B a vector of p coefficients (one per selected column) or a p x K matrix.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">__matmul__</span>(<span class="calepin-syntax-scope-28">self</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">B</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h2 id="XtX.DesignColumns.to_numpy">The dense matrix (n x p, float64), formed a block of the parent’s rows at a time.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_numpy</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
+)</code></pre></div><h2 id="XtX.DesignColumns.to_numpy">The dense matrix (n x p, float64), formed a block of the parent’s rows at a time.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">to_numpy</span>(<span class="calepin-syntax-scope-28">self</span>)</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3188,9 +3226,9 @@ J[<span class="calepin-syntax-scope-26">:</span>, keep] <span class="calepin-syn
                     
                     <li class="level-3"><a href="#examples">Examples</a></li>
                     
-                    <li class="level-2"><a href="#XtX.DesignColumns.crossprod">X[:, j]‘ X[:, j], or with weights X[:, j]’ diag(weights) X[:, j]; with other (columns of the same or another design on the same rows, or a design) the rectangular block X[:, j]‘ diag(weights) Y; with by, one block per group (see Design.crossprod). Computed from the entries of the selected columns only when the parent is wide and the block small (or the parent’s own product would not take the structured kernels), else from the parent’s product at the selected columns.</a></li>
-                    
                     <li class="level-2"><a href="#XtX.DesignColumns.__matmul__">X[:, j] B: B a vector of p coefficients (one per selected column) or a p x K matrix.</a></li>
+                    
+                    <li class="level-2"><a href="#XtX.DesignColumns.crossprod">X[:, j]‘ X[:, j], or with weights X[:, j]’ diag(weights) X[:, j]; with other (columns of the same or another design on the same rows, or a design) the rectangular block X[:, j]‘ diag(weights) Y; with by, one block per group (see Design.crossprod). Computed from the entries of the selected columns only when the parent is wide and the block small (or the parent’s own product would not take the structured kernels), else from the parent’s product at the selected columns.</a></li>
                     
                     <li class="level-2"><a href="#XtX.DesignColumns.to_numpy">The dense matrix (n x p, float64), formed a block of the parent’s rows at a time.</a></li>
                     
@@ -3379,6 +3417,20 @@ J[<span class="calepin-syntax-scope-26">:</span>, keep] <span class="calepin-syn
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3389,6 +3441,27 @@ J[<span class="calepin-syntax-scope-26">:</span>, keep] <span class="calepin-syn
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             
@@ -3526,11 +3599,11 @@ J[<span class="calepin-syntax-scope-26">:</span>, keep] <span class="calepin-syn
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.Design.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.DesignBatches.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">Design</span>
+            <span class="calepin-website-page-nav-title">DesignBatches</span>
           </span>
         </a>
         

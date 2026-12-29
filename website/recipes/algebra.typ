@@ -43,6 +43,7 @@ D <- design_matrix(y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2, d)
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
@@ -51,7 +52,7 @@ d = pd.DataFrame({
     "f1": pd.Categorical(rng.choice([f"a{i:02d}" for i in range(1, 11)], n)),  # 10 levels
     "f2": pd.Categorical(rng.choice(list("abcde"), n)),                          # 5 levels
     "cl": rng.integers(1, 1001, n)})
-D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
+D = model_matrix("~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d, materializer=XtX.FormulaicMaterializer)
 X = np.asarray(D)
 ```
   ]
@@ -103,8 +104,8 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
   [*XtX*], [*NumPy and pandas*],
   [`np.asarray(D)`; `D.to_numpy()`], [`X`],
   [`D.to_formulaic()`], [`formulaic.model_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)`],
-  [`XtX.design_matrix(D, new)`], [`X` for `new`, coded as for `d`],
-  [`XtX.design_matrix(D, d.assign(x1=0))`], [`X` for `d.assign(x1=0)`, coded as for `d`],
+  [`D.model_spec.get_model_matrix(new)`], [`X` for `new`, coded as for `d`],
+  [`D.model_spec.get_model_matrix(d.assign(x1=0))`], [`X` for `d.assign(x1=0)`, coded as for `d`],
   [`D[i]`], [`X[i]`],
   [`s * D; D / s`], [`s[:, None] * X; X / s[:, None]`],
   [`D @ B`], [`X @ B`],

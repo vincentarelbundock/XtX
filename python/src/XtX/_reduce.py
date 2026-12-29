@@ -7,10 +7,11 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from . import _core, _options
-from ._design import Design, _data_column, design_matrix
+from ._design import Design, _data_column
+from ._numpy import unwrap
+from ._optional import F, pd
 from ._products import _in_memory, _vector
 
 _BATCH_ROWS = 250_000  # of an Arrow source or a database
@@ -20,7 +21,7 @@ def design_reduce(x: Any, FUN: Callable | None = None, *args: Any, compress: Any
                   merge: Callable | None = None, **kwargs: Any) -> Any:
     """Call a function on batches of a design, and add the results.
 
-    The rows of a remote design, or of a design described by batches (see :func:`design_matrix`), are read a batch
+    The rows of a remote design, or of a design described by batches (see :func:`from_batches`), are read a batch
     at a time, so that they never need to be in memory together. On a design in memory, the function is called once:
     the same code then serves both.
 
@@ -68,8 +69,10 @@ def design_reduce(x: Any, FUN: Callable | None = None, *args: Any, compress: Any
     Examples
     --------
     >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"x": np.arange(6.0), "y": [2.0, 1.0, 4.0, 3.0, 6.0, 5.0]})
-    >>> s = XtX.design_matrix("~ x", lambda i: d[2 * i:2 * i + 2], n_chunks=3, prototype=d)
+    >>> D = model_matrix("~ x", d[:2], materializer=XtX.FormulaicMaterializer)
+    >>> s = XtX.from_batches(D, lambda i: d[2 * i:2 * i + 2], n_chunks=3)
     >>> z = XtX.design_reduce(s, lambda X, y: {"xtx": X.crossprod(), "xty": X.T @ y}, "y")
     >>> np.linalg.solve(z["xtx"], z["xty"]).round(4)
     array([1.4286, 0.8286])
@@ -141,13 +144,45 @@ def _add(a: Any, b: Any) -> Any:
 # ----------------------------------------------------------------------
 
 
-class DesignBatches:
-    """A design whose rows are read a batch at a time by :func:`design_reduce`, made by :func:`design_matrix`."""
+def from_batches(design: Any, data: Any, *, n_chunks: int | None = None, context: dict | None = None) -> DesignBatches:
+    """The rows of a design in batches, for :func:`design_reduce`: they never need to be in memory together.
 
-    def __init__(self, formula: Any, data: Any, n_chunks: int | None, prototype: Any, context: dict | None,
-                 ensure_full_rank: bool):
-        if prototype is None:
-            raise ValueError("Batches need `prototype`, a data frame with the variables and every level of the factors.")
+    Parameters
+    ----------
+    design
+        A design made from a formula and a data frame, such as a few rows of the data, with the variables and every
+        level of the factors; or its ``model_spec``. It gives the columns, the levels, and the state of
+        transformations such as ``poly()``.
+    data
+        A function of the number of a batch, from 0, that returns a data frame; or a pyarrow Table, RecordBatch or
+        Dataset. Batches keep their rows with missing values, so that they have the rows of the other inputs.
+    n_chunks
+        When `data` is a function: the number of batches that it reads. Each pass over the data calls it with
+        0, 1, ..., ``n_chunks - 1``, and must get the same rows.
+    context
+        Extra names for the formula's expressions, by default those of `design`.
+
+    Examples
+    --------
+    >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
+    >>> d = pd.DataFrame({"x": np.arange(6.0), "f": list("ababab")})
+    >>> D = model_matrix("~ x + f", d[:2], materializer=XtX.FormulaicMaterializer)
+    >>> s = XtX.from_batches(D, lambda i: d[3 * i:3 * i + 3], n_chunks=2)
+    >>> XtX.design_reduce(s, lambda X: X.sum())
+    array([ 6., 15.,  3.])
+    """
+    return DesignBatches(design, data, n_chunks, context)
+
+
+class DesignBatches:
+    """A design whose rows are read a batch at a time by :func:`design_reduce`, made by :func:`from_batches`."""
+
+    def __init__(self, design: Any, data: Any, n_chunks: int | None, context: dict | None):
+        design = unwrap(design)
+        spec = getattr(design, "model_spec", design)
+        if getattr(spec, "structure", None) is None:
+            raise TypeError("`design` must be a design made from a formula, or its `model_spec`.")
         if callable(data):
             if not isinstance(n_chunks, (int, np.integer)) or n_chunks < 1:
                 raise ValueError("`n_chunks`, the number of batches that the function gives, must be a positive integer.")
@@ -155,13 +190,14 @@ class DesignBatches:
             raise TypeError("Batches come from a function, or from a pyarrow Table, RecordBatch or Dataset.")
         elif n_chunks is not None:
             raise ValueError("`n_chunks` is for a function that reads the batches.")
+        if context is None and getattr(design, "_src", None) is not None:
+            context = design._src[3]
         # (missing values are kept: the inputs of design_reduce() have the rows of the batch)
-        self._design = design_matrix(formula, prototype, context=context, na_action="ignore",
-                                     ensure_full_rank=ensure_full_rank)[:0]
+        self.model_spec = spec.update(na_action="ignore")
         self._data, self._n_chunks, self._context = data, n_chunks, context
-        self.columns, self.p = self._design.columns, self._design.p
+        self.columns = list(spec.column_names)
+        self.p = len(self.columns)
         self.shape = (None, self.p)
-        self.model_spec = self._design.model_spec
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
         raise TypeError("A design in batches is read by design_reduce().")
@@ -175,7 +211,7 @@ class DesignBatches:
             if k is not None and not isinstance(k, str):
                 raise TypeError("The inputs of a design in batches are names of columns of the data.")
         for batch in self._frames([k for k in names if k is not None]):
-            D = design_matrix(self._design, batch, context=self._context)
+            D = F.design(self.model_spec, batch, self._context)
             if D.n == 0:
                 continue
             try:
@@ -211,6 +247,7 @@ def _batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
     """The designs of the batches and the values of the inputs on their rows."""
     from ._remote import _RemoteRows
 
+    x = unwrap(x)
     if isinstance(x, DesignBatches):
         yield from x._read(inputs)
     elif isinstance(x, _RemoteRows):

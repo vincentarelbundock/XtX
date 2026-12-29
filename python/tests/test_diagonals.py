@@ -5,6 +5,7 @@ overflow, non-finite values), remote designs. The random representations are in 
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX._diagonals import gram_diagonal
@@ -28,8 +29,8 @@ def data():
 
 @pytest.fixture(scope="module")
 def designs(data):
-    D1 = XtX.design_matrix("~ x * f", data)
-    D2 = XtX.design_matrix("~ z + C(g, Sum) + x:g", data)
+    D1 = design_matrix("~ x * f", data)
+    D2 = design_matrix("~ z + C(g, Sum) + x:g", data)
     rng = np.random.default_rng(1)
     V = np.round(rng.normal(size=(D1.p, D2.p)), 3)
     return D1, D2, np.asarray(D1), np.asarray(D2), V
@@ -50,7 +51,7 @@ def test_gram_diagonal(data, designs):
     np.testing.assert_allclose(out[j("f[T.b]")], w[f == "b"].sum())
     np.testing.assert_allclose(out[j("x:f[T.b]")], (w * data.x.to_numpy()**2)[f == "b"].sum())
     # dense contrasts: the squares of their values
-    D3 = XtX.design_matrix("~ C(g, Helmert)", data)
+    D3 = design_matrix("~ C(g, Helmert)", data)
     np.testing.assert_allclose(gram_diagonal(D3, weights=w), (w[:, None] * np.asarray(D3)**2).sum(0), rtol=1e-12,
                                atol=1e-12)
     with pytest.raises(ValueError):
@@ -62,7 +63,7 @@ def test_gram_diagonal_representations(data, designs):
     w = data.w.to_numpy()
     s = np.round(np.random.default_rng(3).uniform(-2, 2, D1.n), 2)
     ref = lambda X, ww=w: (ww[:, None] * X**2).sum(0)  # noqa: E731
-    J = XtX.design_matrix(D1, data.assign(x=data.x + 1)) - D1
+    J = design_matrix(D1, data.assign(x=data.x + 1)) - D1
     XJ = np.asarray(J)
     np.testing.assert_allclose(gram_diagonal(s * J, weights=w), ref(s[:, None] * XJ), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(gram_diagonal(X1, weights=w), ref(X1), rtol=1e-12, atol=1e-12)
@@ -74,7 +75,7 @@ def test_gram_diagonal_structured_and_row_kernel(data):
     from XtX import _core
     from XtX._diagonals import _GRAM_DIAG, _struct_gram_diag
 
-    D = XtX.design_matrix("~ C(g, Sum) * (x + I(z**2)) + x:f", data)
+    D = design_matrix("~ C(g, Sum) * (x + I(z**2)) + x:f", data)
     w = data.w.to_numpy()
     s = np.round(np.random.default_rng(7).uniform(-2, 2, D.n), 2)
     S = s * D
@@ -87,13 +88,13 @@ def test_gram_diagonal_structured_and_row_kernel(data):
 
 
 def test_gram_diagonal_overflow_nonfinite():
-    Dv = XtX.design_matrix("0 + x", pd.DataFrame({"x": [1e200, 2.0]}))
+    Dv = design_matrix("0 + x", pd.DataFrame({"x": [1e200, 2.0]}))
     np.testing.assert_allclose(gram_diagonal(Dv, weights=[1e-300, 1.0]), [1e100 + 4])
     np.testing.assert_array_equal(gram_diagonal(Dv, weights=[0.0, 1.0]), [4.0])
     with np.errstate(over="ignore"):
         np.testing.assert_array_equal(gram_diagonal(Dv), [np.inf])
     np.testing.assert_array_equal(gram_diagonal(Dv, weights=[-1.0, 1.0]), [-np.inf])
-    Dn = XtX.design_matrix("~ x + f", pd.DataFrame({"x": [np.inf, 1.0, 2.0], "f": ["a", "b", "a"]}),
+    Dn = design_matrix("~ x + f", pd.DataFrame({"x": [np.inf, 1.0, 2.0], "f": ["a", "b", "a"]}),
                            na_action="ignore")
     Xn = np.asarray(Dn)
     for wn in ([0.0, 1, 1], [1.0, np.inf, 1], [1.0, np.nan, 1]):
@@ -109,7 +110,7 @@ def test_gram_diagonal_threads():
     rng = np.random.default_rng(5)
     n = 400  # chunks of at least 64 rows (8192 by default)
     d = pd.DataFrame({"x": rng.normal(size=n), "f": rng.choice(list("abcdefghijklmnop"), n)})
-    G = XtX.design_matrix("~ x * f", d)
+    G = design_matrix("~ x * f", d)
     w = rng.uniform(size=n)
     old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
@@ -137,8 +138,8 @@ def test_remote(data, designs):
         con.execute("CREATE TABLE d AS SELECT * FROM __t")
         con.unregister("__t")
         w = d.w.to_numpy()
-        R1 = XtX.design_matrix("~ x * f", con, table="d")
-        M1 = XtX.design_matrix("~ x * f", d)
+        R1 = design_matrix("~ x * f", con, table="d")
+        M1 = design_matrix("~ x * f", d)
         Xm = np.asarray(M1)
         assert R1.columns == M1.columns
         np.testing.assert_allclose(gram_diagonal(R1), (Xm**2).sum(0), rtol=1e-12)
@@ -149,8 +150,8 @@ def test_remote(data, designs):
         S = R1.column("w2") * R1
         np.testing.assert_allclose(gram_diagonal(S, weights="w"), (w[:, None] * (np.abs(w)[:, None] * Xm)**2).sum(0),
                                    rtol=1e-12, atol=1e-12)
-        R3 = XtX.design_matrix("~ x * g + z", con, table="d")
-        X3 = np.asarray(XtX.design_matrix("~ x * g + z", d))
+        R3 = design_matrix("~ x * g + z", con, table="d")
+        X3 = np.asarray(design_matrix("~ x * g + z", d))
         np.testing.assert_allclose(gram_diagonal(R3, weights=R3.column("w")), (w[:, None] * X3**2).sum(0),
                                    rtol=1e-12, atol=1e-12)
     finally:

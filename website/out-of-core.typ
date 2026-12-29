@@ -55,12 +55,12 @@ data = "d.parquet"
 y = "y"
 ```],
   [```python
-D = XtX.design_matrix("y ~ x + g", data)
+D = model_matrix("~ x + g", data, materializer=XtX.FormulaicMaterializer)
 XX = D.crossprod()
 np.linalg.solve(XX, D.T @ y)
 ```],
   [```python
-D = XtX.design_matrix("y ~ x + g", data)
+D = model_matrix("~ x + g", data, materializer=XtX.FormulaicMaterializer)
 XX = D.crossprod()
 np.linalg.solve(XX, D.T @ y)
 ```],
@@ -111,6 +111,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 
 rng = np.random.default_rng(1)
 d = pd.DataFrame({"x": rng.normal(size=1000), "g": rng.choice(list("abc"), 1000)})
@@ -126,7 +127,7 @@ pq = os.path.join(tempfile.mkdtemp(), "d.parquet")
 con.execute(f"COPY d TO '{pq}' (FORMAT PARQUET)")
 
 def run(data, y):
-    D = XtX.design_matrix("y ~ x + g", data)
+    D = model_matrix("~ x + g", data, materializer=XtX.FormulaicMaterializer)
     XX = D.crossprod()
     return XX, D.mean(), np.linalg.solve(XX, D.T @ y)
 
@@ -134,10 +135,10 @@ def run(data, y):
 run(pq, "y")[2]
 ```
 
-Parquet paths are a string with globs, or a list of them. A DuckDB table or view takes a connection and its name in place of the file. For the rows of a query, make a view of it, a temporary one for instance (`con.execute("CREATE TEMP VIEW v AS SELECT ...")`), and pass `table="v"`:
+Parquet paths are a string with globs, or a list of them. A DuckDB table or view takes a connection and its name in place of the file. For the rows of a query, make a view of it, a temporary one for instance (`con.execute("CREATE TEMP VIEW v AS SELECT ...")`), and pass `{"table": "v"}`:
 
 ```python
-D = XtX.design_matrix("y ~ x + g", con, table = "d")
+D = model_matrix("~ x + g", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
 np.allclose(np.linalg.solve(D.crossprod(), D.T @ "y"), run(d, d.y)[2])
 ```
   ]
@@ -158,7 +159,6 @@ D[DBI::SQL("x > 0"), ]                  # a remote design of the selected rows
   ]
   #calepin.elements.tab("Python")[
 ```python
-D = XtX.design_matrix("y ~ x + g", con, table = "d")
 D.crossprod(weights="w")                # X'WX, weighted by the column w
 XtX.design_statistic(D, "sum", by = "g")  # sums by the values of g
 g = XtX.design_groups(D, "g")           # a grouping by g, its levels read once
@@ -191,7 +191,7 @@ design_matrix(fit, con, table = "d") %*% coef(fit)
 ```
   ]
   #calepin.elements.tab("Python")[
-Scoring a fitted model in the database is R only: a remote design is built from a formula, and `D @ b` takes the coefficients.
+Scoring new rows in the database is R only: a remote design is built from a formula, and `D @ b` takes the coefficients. Its model spec codes new data in a data frame: `D.model_spec.get_model_matrix(new) @ b`.
 
 ```python
 b = np.linalg.solve(D.crossprod(), D.T @ "y")
@@ -324,9 +324,9 @@ When the data fit comfortably in memory, a data frame is faster: an in-memory co
 
 = Differences
 
-- Compression decides with rules of its own on a database (R: `options(xtx.remote_compress = )`; Python: `XtX.options(remote_compress=)`, or the `compress` argument of `design_matrix()` for one design; see #link("architecture.html#compression")[Compression]); the results are the same either way.
+- Compression decides with rules of its own on a database (R: `options(xtx.remote_compress = )`; Python: `XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design; see #link("architecture.html#compression")[Compression]); the results are the same either way.
 - A string where a column is expected: in R it is always the name of a column, and SQL is marked with `DBI::SQL()`; in Python it is a column if one has exactly that name, and SQL otherwise. Names are quoted, whatever characters they hold. Formulas, `with()` expressions and SQL expressions are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
-- `within()` in R and `design_matrix(D, data)` in Python, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
+- `within()` in R and `D.model_spec.get_model_matrix(data)` in Python, which give a design new values of its variables, work only in memory: to score other values in the database in R, put them in a table and apply the design to it (`design_matrix(D, con, table = )`).
 - In R, variables without a SQL translation are evaluated in R, in batches of `getOption("xtx.chunk_size", 250000)` rows. `as.matrix()` refuses to collect more than 100,000 rows (the option `xtx.remote_max_rows`) unless `force = TRUE`.
 - Missing values: rows with a missing value in a variable of the formula are dropped, as in memory. In R, SQL `NULL` in a column is `NA`, and a sum returns `NA` where `sum()` does; in Python it is `nan`.
 - Remote designs keep only the algebra promise: results agree with the in-memory computation up to rounding. With infinite values in the data, `NaN` and `Inf` can land in other places than in the dense computation. See the remote-data sections of `?design_matrix`.

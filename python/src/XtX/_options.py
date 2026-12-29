@@ -125,7 +125,8 @@ def options(**kwargs: Any) -> dict[str, Any]:
         Whether the products of remote designs are computed from the
         distinct rows of the design: ``"auto"`` (the default), ``True``
         (or ``"always"``), ``False`` (or ``"never"``). See the argument
-        `compress` of :func:`design_matrix`, which sets it for one design.
+        `compress` in ``materializer_params``, which sets it for one design (see
+        :data:`FormulaicMaterializer`).
     remote_compress_max : float
         The most distinct rows that a compressed product may have (default
         1e6).

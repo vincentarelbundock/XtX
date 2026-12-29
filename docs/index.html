@@ -3021,6 +3021,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3133,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3142,6 +3167,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3173,14 +3206,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3190,6 +3215,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="reference/python/XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3295,8 +3332,9 @@ D_new <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-sy
      TRUE      TRUE</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-2" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-2"><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> XtX
 <span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x * f1 + f2</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)   <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> pandas or polars data, or "d.parquet"</span>
-X <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x * f1 + f2</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d).rhs    <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> the dense matrix, for comparison</span>
+fo <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x * f1 + f2</span><span class="calepin-syntax-scope-4">"</span>                         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> d: pandas or polars data, or "d.parquet"</span>
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(fo<span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer).rhs
+X <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(fo<span class="calepin-syntax-scope-26">,</span> d).rhs                   <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> the dense matrix, for comparison</span>
 
 XX <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">crossprod</span>()                            <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> X'X</span>
 beta <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">solve</span>(XX<span class="calepin-syntax-scope-26">,</span> D.T <span class="calepin-syntax-scope-24">@</span> d.y)         <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> least squares</span>
@@ -3306,10 +3344,10 @@ yhat <span class="calepin-syntax-scope-27">=</span> pred[<span class="calepin-sy
 se <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">sqrt</span>(pred[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">diag_xvxt</span><span class="calepin-syntax-scope-4">"</span>])               <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> diag(X V X'): standard errors</span>
 e <span class="calepin-syntax-scope-27">=</span> d.y.<span class="calepin-syntax-scope-22">to_numpy</span>() <span class="calepin-syntax-scope-24">-</span> yhat
 S <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">sum</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>cl<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">weights</span><span class="calepin-syntax-scope-27">=</span>e)  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> cluster sums for robust variances</span>
-D_new <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(D<span class="calepin-syntax-scope-26">,</span> d.iloc[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">5</span>])      <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> the same columns on new data</span>
+D_new <span class="calepin-syntax-scope-27">=</span> D.model_spec.<span class="calepin-syntax-scope-22">get_model_matrix</span>(d[<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">5</span>])  <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> the same columns on new data</span>
 
 np.<span class="calepin-syntax-scope-22">array_equal</span>(np.<span class="calepin-syntax-scope-22">asarray</span>(D)<span class="calepin-syntax-scope-26">,</span> X.<span class="calepin-syntax-scope-22">to_numpy</span>())   <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> bit for bit</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">np.<span class="calepin-syntax-scope-22">allclose</span>(D.<span class="calepin-syntax-scope-22">crossprod</span>()<span class="calepin-syntax-scope-26">,</span> X.T <span class="calepin-syntax-scope-24">@</span> X)           <span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> up to rounding</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>True</code></pre></div></wa-tab-panel></wa-tab-group><p>See <a href="fused-operations.html">Fused operations</a> for joint predictions and standard errors, weighted least squares and loss derivatives.</p><h2 id="installation">Installation</h2><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-3" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-3" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-2">#</span><span class="calepin-syntax-scope-1"> install.packages("remotes")</span>
-remotes::<span class="calepin-syntax-scope-22">install_github</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">vincentarelbundock/XtX/r</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-4" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-4"><div class="sourceCode" data-lang="bash"><pre><code data-lang="bash"><span class="calepin-syntax-scope-22">pip</span> install <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">git+https://github.com/vincentarelbundock/XtX#subdirectory=python</span><span class="calepin-syntax-scope-4">"</span></code></pre></div><p>The package needs NumPy, SciPy (whose BLAS the kernels call), pandas and formulaic 1.x. Data frames can be pandas or polars.</p></wa-tab-panel></wa-tab-group><h2 id="guarantees">Guarantees</h2><table><tr><td><strong>Exact</strong></td><td>Model matrices pass <code>identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)</code> against <code>model.matrix()</code>: same bits (signed zeros and <code>NA</code>/<code>NaN</code> payloads included), attributes in the same order, and the same warnings and errors, for any number of threads (the dense fill does not depend on it). In Python, <code>np.asarray(D)</code> has the same bits and column names as formulaic’s <code>model_matrix()</code>, and <code>D.to_formulaic()</code> is the same <code>ModelMatrix</code>, with the same dtypes and model spec. The exception is deliberate: interactions of narrow integer or <code>float32</code> columns are computed in float64 (no wraparound, no <code>float32</code> rounding), and such product columns are float64 in <code>D.to_formulaic()</code>.</td></tr><tr><td><strong>New data</strong></td><td>A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction. In Python, <code>XtX.design_matrix(D, data)</code> uses the levels, contrasts and transform state (<code>poly()</code>, <code>center()</code>, <code>bs()</code>) of the training data.</td></tr><tr><td><strong>Algebra</strong></td><td>Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with <code>NA</code> and <code>NaN</code> in the same places.</td></tr><tr><td><strong>Sparse</strong></td><td>In R, sparse model matrices hold the same non-zero values as the dense ones, bit for bit. In Python, <code>D.to_formulaic("sparse")</code> builds the sparse matrix from the rows’ non-zero entries, without the dense one.</td></tr></table><p>The test suites check these on hundreds of random formulas and data sets, in both languages.</p>
+remotes::<span class="calepin-syntax-scope-22">install_github</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">vincentarelbundock/XtX/r</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-4" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-4"><div class="sourceCode" data-lang="bash"><pre><code data-lang="bash"><span class="calepin-syntax-scope-22">pip</span> install <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python</span><span class="calepin-syntax-scope-4">"</span></code></pre></div><p>The package needs NumPy and SciPy (whose BLAS the kernels call). Formulas also need pandas and formulaic 1.x, which the <code>formula</code> extra installs. Data frames can be pandas or polars.</p></wa-tab-panel></wa-tab-group><h2 id="guarantees">Guarantees</h2><table><tr><td><strong>Exact</strong></td><td>Model matrices pass <code>identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)</code> against <code>model.matrix()</code>: same bits (signed zeros and <code>NA</code>/<code>NaN</code> payloads included), attributes in the same order, and the same warnings and errors, for any number of threads (the dense fill does not depend on it). In Python, <code>np.asarray(D)</code> has the same bits and column names as formulaic’s <code>model_matrix()</code>, and <code>D.to_formulaic()</code> is the same <code>ModelMatrix</code>, with the same dtypes and model spec. The exception is deliberate: interactions of narrow integer or <code>float32</code> columns are computed in float64 (no wraparound, no <code>float32</code> rounding), and such product columns are float64 in <code>D.to_formulaic()</code>.</td></tr><tr><td><strong>New data</strong></td><td>A design built from a fitted model uses the same columns, factor coding, and transformations that the model uses for prediction. In Python, <code>D.model_spec.get_model_matrix(data)</code> uses the levels, contrasts and transform state (<code>poly()</code>, <code>center()</code>, <code>bs()</code>) of the training data.</td></tr><tr><td><strong>Algebra</strong></td><td>Products and sums computed without the dense matrix agree with the dense computation up to floating point rounding, with <code>NA</code> and <code>NaN</code> in the same places.</td></tr><tr><td><strong>Sparse</strong></td><td>In R, sparse model matrices hold the same non-zero values as the dense ones, bit for bit. In Python, <code>D.to_formulaic("sparse")</code> builds the sparse matrix from the rows’ non-zero entries, without the dense one.</td></tr></table><p>The test suites check these on hundreds of random formulas and data sets, in both languages.</p>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3341,6 +3379,41 @@ remotes::<span class="calepin-syntax-scope-22">install_github</span>(<span class
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             

@@ -4,6 +4,7 @@ group in one pass (xtx#qxxc), against dense references (as r/inst/tinytest/test_
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX._design import quadratic_diagonal
@@ -45,7 +46,7 @@ def case():
         "h": rng.choice(list("pqr"), n), "k": rng.integers(1, 10, n),
         "g": rng.choice(list("uvws"), n, p=[0.7, 0.2, 0.08, 0.02]),
     })
-    D = XtX.design_matrix("~ x * f + np.log(z) + h", d, ensure_full_rank=True)
+    D = design_matrix("~ x * f + np.log(z) + h", d, ensure_full_rank=True)
     X = np.asarray(D)
     w = rng.uniform(-1, 2, n)
     return d, D, X, w
@@ -88,12 +89,12 @@ def test_blocks_representations(case):
     d, D, X, w = case
     p = X.shape[1]
     a, b = cols(p, I), cols(p, J)
-    Jc = XtX.design_matrix(D, d.assign(x=d.x + 1)) - D
-    Xc = np.asarray(XtX.design_matrix(D, d.assign(x=d.x + 1))) - X
+    Jc = design_matrix(D, d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc[:, a].crossprod(Jc[:, b]), Xc[:, a].T @ Xc[:, b])
     near((2 * Jc)[:, a].crossprod(Jc[:, b], weights=w), 2 * Xc[:, a].T @ (w[:, None] * Xc[:, b]))
     near(D[:50][:, a].crossprod(), X[:50, a].T @ X[:50, a])
-    Dd = XtX.design_matrix(np.asfortranarray(X.copy()))
+    Dd = XtX.from_array(np.asfortranarray(X.copy()))
     near(Dd[:, a].crossprod(Dd[:, b]), X[:, a].T @ X[:, b])
     near(_gram_sel(Dd, a, None, b), X[:, a].T @ X[:, b])
     # all the columns on one side (D[:, j] of all of them in order is D itself): not the symmetric product
@@ -107,7 +108,7 @@ def test_wide_design_block():
     m, L = 3000, 2500
     d = pd.DataFrame({"x": rng.normal(size=m), "f": pd.Categorical(rng.integers(0, L, m), categories=range(L)),
                       "h": rng.integers(0, 5, m).astype(str)})
-    W = XtX.design_matrix("~ x + h + f", d)
+    W = design_matrix("~ x + h + f", d)
     assert _sel_pays(W, None, 8, 8, None)
     assert not _sel_pays(W, None, W.p, W.p, None)
     K = np.array([0, 1, 2, W.p - 1, 100, 1, 1500])
@@ -123,7 +124,7 @@ def test_blocks_nonfinite(case):
     dn = d.copy()
     dn.loc[[4, 9], "x"] = [np.inf, -np.inf]
     dn.loc[11, "z"] = np.inf
-    Dn = XtX.design_matrix("~ x * f + np.log(z) + h", dn, na_action="ignore")
+    Dn = design_matrix("~ x * f + np.log(z) + h", dn, na_action="ignore")
     Xn = np.asarray(Dn)
     p = Xn.shape[1]
     for a in ([0, 2], [1, 2, 1], [p - 1, 0], list(range(p)), [Dn.columns.index("np.log(z)")]):
@@ -148,7 +149,7 @@ def test_threads_same_values():
     rng = np.random.default_rng(3)
     m = 6500
     d = pd.DataFrame({"x": rng.normal(size=m), "f": rng.integers(0, 300, m).astype(str)})
-    D = XtX.design_matrix("~ x + f", d)
+    D = design_matrix("~ x + f", d)
     K = np.array([0, 1, 50, 1])
     old = XtX.options()["threads"]
     old_chunk = _core.min_chunk_rows(64)
@@ -171,7 +172,7 @@ def test_cross_gram(case):
     d, D, X, w = case
     p = X.shape[1]
     a = cols(p, I)
-    Z = XtX.design_matrix("~ np.square(x) + h:z + k", d)
+    Z = design_matrix("~ np.square(x) + h:z + k", d)
     Zm = np.asarray(Z)
     near(D.crossprod(Z), X.T @ Zm)
     near(D.T @ Z, X.T @ Zm)
@@ -179,13 +180,13 @@ def test_cross_gram(case):
     near((D * w).crossprod(Z), X.T @ (w[:, None] * Zm))
     near(D[:, a].crossprod(Z), X[:, a].T @ Zm)
     near(D[:, a].T @ Z[:, [2, 0, 2]], X[:, a].T @ Zm[:, [2, 0, 2]])
-    Jc = XtX.design_matrix(D, d.assign(x=d.x + 1)) - D
-    Xc = np.asarray(XtX.design_matrix(D, d.assign(x=d.x + 1))) - X
+    Jc = design_matrix(D, d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc.crossprod(Z), Xc.T @ Zm)
     near(Jc.T @ Z, Xc.T @ Zm)
     near(Z.crossprod(Jc, weights=w), Zm.T @ (w[:, None] * Xc))
     with pytest.raises(ValueError, match="same rows"):
-        D.crossprod(XtX.design_matrix("~ x", d.iloc[:10]))
+        D.crossprod(design_matrix("~ x", d.iloc[:10]))
     with pytest.raises(TypeError, match="design in memory"):
         D.crossprod(np.ones((len(d), 2)))
 
@@ -200,7 +201,7 @@ def test_groups(case):
     g = XtX.design_groups(D, d[["g"]])
     G = D.crossprod(by=g)
     assert G.shape == (4, p, p)
-    assert list(g.levels.g) == ["s", "u", "v", "w"]
+    assert list(g.levels["g"]) == ["s", "u", "v", "w"]
     gv = d.g.to_numpy()
     near(G, blocks(X, X, gv))
     near(G.sum(0), X.T @ X)  # the sum over the groups is the Gram matrix
@@ -209,12 +210,12 @@ def test_groups(case):
     near(Gw.sum(0), X.T @ (w[:, None] * X))
     near(D.crossprod(by=d.k), blocks(X, X, d.k.to_numpy()))
     a, b = cols(p, I), cols(p, J)
-    Z = XtX.design_matrix("~ np.square(x) + h:z + k", d)
+    Z = design_matrix("~ np.square(x) + h:z + k", d)
     near(D[:, a].crossprod(Z, by=d.g), blocks(X[:, a], np.asarray(Z), gv))
-    Jc = XtX.design_matrix(D, d.assign(x=d.x + 1)) - D
-    Xc = np.asarray(XtX.design_matrix(D, d.assign(x=d.x + 1))) - X
+    Jc = design_matrix(D, d.assign(x=d.x + 1)) - D
+    Xc = np.asarray(design_matrix(D, d.assign(x=d.x + 1))) - X
     near(Jc[:, a].crossprod(Jc[:, b], weights=w, by=g), blocks(Xc[:, a], Xc[:, b], gv, w))
-    Dd = XtX.design_matrix(np.asfortranarray(X.copy()))
+    Dd = XtX.from_array(np.asfortranarray(X.copy()))
     near(Dd.crossprod(by=g), blocks(X, X, gv))
     # the global column space: a group without a level has zeros there
     G1 = G[0]  # "s"
@@ -224,7 +225,7 @@ def test_groups(case):
     assert np.all(G[:, D.columns.index("f[T.g]")] == 0)  # (the unused level)
     # leave one group out by subtraction: the Gram matrix of the other rows
     tot = X.T @ (w[:, None] * X)
-    for k, lab in enumerate(g.levels.g):
+    for k, lab in enumerate(g.levels["g"]):
         r = gv != lab
         near(tot - Gw[k], X[r].T @ (w[r, None] * X[r]), 1e-9)
 
@@ -269,7 +270,7 @@ def test_groups_few_large():
     rng = np.random.default_rng(11)
     m = 9000
     d = pd.DataFrame({"x": rng.normal(size=m), "f": rng.integers(0, 5, m).astype(str), "g": rng.integers(1, 4, m)})
-    D = XtX.design_matrix("~ x * f", d)
+    D = design_matrix("~ x * f", d)
     X = np.asarray(D)
     w = rng.uniform(size=m)
     g = d.g.to_numpy()
@@ -298,7 +299,7 @@ def test_groups_narrow_block_and_small_batch():
     from XtX._algebra import _gram_groups_loop
 
     codes = np.ones(2000, dtype=np.int32)
-    D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": np.tile(np.arange(500).astype(str), 4)}))
+    D = design_matrix("~ 0 + f", pd.DataFrame({"f": np.tile(np.arange(500).astype(str), 4)}))
     j = np.array([0])
     assert _gram_groups_loop(D, None, j, j, None, codes, 1) is None
     near(D[:, 0].crossprod(by=codes, max_size=1), [[[4.0]]])
@@ -314,14 +315,14 @@ def test_remote_errors():
                       "g": rng.choice(list("ab"), 50)})
     con = duckdb.connect()
     con.register("d", d)
-    R = XtX.design_matrix("y ~ x", con, table="d")
-    R2 = XtX.design_matrix("y ~ z", con, table="d")
+    R = design_matrix("y ~ x", con, table="d")
+    R2 = design_matrix("y ~ z", con, table="d")
     with pytest.raises(NotImplementedError, match="per group"):
         R.crossprod(by=XtX.design_groups(R, "g"))
     with pytest.raises(NotImplementedError, match="two remote designs"):
         R.crossprod(R2)
     near(R.crossprod(R), R.crossprod())
-    D = XtX.design_matrix("y ~ x", d)
+    D = design_matrix("y ~ x", d)
     with pytest.raises(TypeError, match="remote"):
         D.crossprod(R)
     con.close()
@@ -336,14 +337,14 @@ def test_memory_planning():
     assert _core.block_rows(2**21, True) == 1
     assert _core.group_size(2**20, 2**20, 2**20) == 2**60
     assert _core.GROUP_MAX == 1e8
-    D = XtX.design_matrix(np.ones((5, 2)))
+    D = XtX.from_array(np.ones((5, 2)))
     assert [len(x) for _, _, x in _ops.dense_chunks(D, chunk=2)] == [2, 2, 1]
 
 
 def test_direct_numeric_selection():
     rng = np.random.default_rng(137)
     data = pd.DataFrame(rng.normal(size=(131, 80)), columns=[f"x{i}" for i in range(80)])
-    d = XtX.design_matrix("1+" + "+".join(data.columns), data)
+    d = design_matrix("1+" + "+".join(data.columns), data)
     x = np.asarray(d)
     w = rng.normal(size=len(data))
     g = np.arange(len(data)) % 3
@@ -361,14 +362,14 @@ def test_direct_numeric_selection():
                                      "~ x * z * u", "~ x * z * u + v"])
 def test_numeric_gram_without_scan(formula):
     d = pd.DataFrame(np.random.default_rng(7).normal(size=(4099, 4)), columns=list("xzuv"))
-    D = XtX.design_matrix(formula, d)
+    D = design_matrix(formula, d)
     G = D.crossprod()
     assert "struct_ok" not in D._cache
     X = np.asarray(D)
     near(G, X.T @ X)
     np.testing.assert_array_equal(G, G.T)
     d.loc[4098, ["x", "z"]] = [np.inf, 0.0]
-    D = XtX.design_matrix(formula, d, na_action="ignore")
+    D = design_matrix(formula, d, na_action="ignore")
     X = np.asarray(D)
     same_na(D.crossprod(), mm(X.T, X))
     assert not D.structured

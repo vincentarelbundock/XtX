@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from ._design import _reduction_axis
 from ._remote_columns import RemoteColumn, _is_number
@@ -76,12 +75,14 @@ class RemoteScaled(_RemoteRows):
     --------
     >>> import duckdb, numpy as np, pandas as pd
     >>> import XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "w": [1.0, 2.0, 1.0, 0.5]})
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> D = XtX.design_matrix("y ~ x", con, table="d")
+    >>> D = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer,
+    ...                 materializer_params={"table": "d"})
     >>> S = D.column("w") * D
-    >>> E = XtX.design_matrix("y ~ x", d)
+    >>> E = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
     >>> bool(np.allclose(S.crossprod(), (d.w.to_numpy() * E).crossprod()))
     True
     >>> bool(np.allclose(S.T @ "y", (d.w.to_numpy() * E).T @ d.y.to_numpy()))
@@ -190,7 +191,7 @@ class RemoteScaled(_RemoteRows):
             raise NotImplementedError("design_statistic(by=) is not available on a scaled remote design; scale "
                                       "within the statistic instead: weights=s * w.")
         s = self.mean(weights=w) if stat == "mean" else self.sum(weights=w)
-        return pd.Series(s, index=self.columns)
+        return s
 
     def filter(self, predicate: Any):
         raise NotImplementedError("filter() is not available on a scaled remote design: filter the design, then scale "

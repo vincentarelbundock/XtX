@@ -10,7 +10,7 @@ from formulaic import model_matrix
 
 import XtX
 from XtX._design import quadratic_diagonal
-from _frames import moments, to_polars
+from _frames import design_matrix, moments, to_polars
 
 FORMULAS = [
     "y ~ x + z",
@@ -73,7 +73,7 @@ def close(a, b, tol=1e-12):
 
 @pytest.mark.parametrize("formula", FORMULAS)
 def test_matrix_identical_to_formulaic(data, formula):
-    D = XtX.design_matrix(formula, data)
+    D = design_matrix(formula, data)
     mm = model_matrix(formula, data).rhs
     assert D.columns == list(mm.columns)
     assert same_bits(np.asarray(D), mm.to_numpy(dtype=np.float64))
@@ -82,7 +82,7 @@ def test_matrix_identical_to_formulaic(data, formula):
 
 @pytest.mark.parametrize("formula", FORMULAS)
 def test_products_match_dense(data, formula):
-    D = XtX.design_matrix(formula, data)
+    D = design_matrix(formula, data)
     X = np.asarray(D)
     p = D.p
     rng = np.random.default_rng(2)
@@ -126,14 +126,14 @@ def test_indicator_fill(threads):
     old = XtX.options()["threads"]
     try:
         XtX.options(threads=threads)
-        assert same_bits(np.asarray(XtX.design_matrix("~ f + g", data)), np.column_stack([np.ones(n), F[:, 1:], G[:, 1:]]))
-        assert same_bits(np.asarray(XtX.design_matrix("~ 0 + f + g", data)), np.column_stack([F, G[:, 1:]]))
+        assert same_bits(np.asarray(design_matrix("~ f + g", data)), np.column_stack([np.ones(n), F[:, 1:], G[:, 1:]]))
+        assert same_bits(np.asarray(design_matrix("~ 0 + f + g", data)), np.column_stack([F, G[:, 1:]]))
     finally:
         XtX.options(threads=old)
 
 
 def test_threads_give_identical_results(data):
-    D = XtX.design_matrix("y ~ g * h * x + poly(z, 2)", data)
+    D = design_matrix("y ~ g * h * x + poly(z, 2)", data)
     V = np.eye(D.p)
     old = XtX.options()["threads"]
     try:
@@ -149,11 +149,11 @@ def test_threads_give_identical_results(data):
 
 def test_new_data_uses_training_state(data):
     f = "y ~ poly(x, 2) * g + center(z):h"
-    D = XtX.design_matrix(f, data)
+    D = design_matrix(f, data)
     mm = model_matrix(f, data).rhs
     new = data.iloc[:80]
     new = new[new.g != "a"]
-    D2 = XtX.design_matrix(D, new)
+    D2 = design_matrix(D, new)
     assert same_bits(np.asarray(D2), mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
     assert D2.columns == D.columns
     assert not hasattr(D, "with_data")  # (design_matrix(D, data) is the one way)
@@ -161,7 +161,7 @@ def test_new_data_uses_training_state(data):
 
 def test_unseen_levels_are_zero_rows(data):
     f = "y ~ g * x + C(h, contr.sum):z"
-    D = XtX.design_matrix(f, data)
+    D = design_matrix(f, data)
     mm = model_matrix(f, data).rhs
     new = data.iloc[:30].copy()
     new["h"] = new["h"].astype(object)
@@ -170,7 +170,7 @@ def test_unseen_levels_are_zero_rows(data):
     new.loc[new.index[2], "h"] = "Q"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        D2 = XtX.design_matrix(D, new)
+        D2 = design_matrix(D, new)
         X2 = mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64)
     assert same_bits(np.asarray(D2), X2)
     assert close(D2.crossprod(), X2.T @ X2)
@@ -181,7 +181,7 @@ def test_missing_values_dropped_like_formulaic(data):
     d.loc[5, "x"] = np.nan
     d["h"] = d["h"].astype(object)
     d.loc[9, "h"] = None
-    D = XtX.design_matrix("y ~ h * x", d)
+    D = design_matrix("y ~ h * x", d)
     mm = model_matrix("y ~ h * x", d).rhs
     assert D.shape == mm.shape
     assert list(D.index) == list(mm.index)
@@ -192,7 +192,7 @@ def test_non_finite_values_take_the_dense_path(data):
     d = data.copy()
     d.loc[3, "x"] = np.inf
     d.loc[4, "z"] = np.nan
-    D = XtX.design_matrix("y ~ g * x + z", d, na_action="ignore")
+    D = design_matrix("y ~ g * x + z", d, na_action="ignore")
     X = np.asarray(D)
     assert not D.structured
     assert not XtX.design_finite(D)
@@ -206,22 +206,21 @@ def test_non_finite_values_take_the_dense_path(data):
 
 
 def test_design_finite(data):
-    assert XtX.design_finite(XtX.design_matrix("y ~ g * x", data))
+    assert XtX.design_finite(design_matrix("y ~ g * x", data))
     d = data.copy()
     d.loc[0, "x"] = 1e200
-    D = XtX.design_matrix("y ~ x:z:u", d)
+    D = design_matrix("y ~ x:z:u", d)
     assert XtX.design_finite(D) == bool(np.all(np.isfinite(np.asarray(D))))
 
 
 def test_statistics(data):
-    D = XtX.design_matrix("y ~ g + x", data)
+    D = design_matrix("y ~ g + x", data)
     X = np.asarray(D)
     w = data.w.to_numpy()
     s = XtX.design_statistic(D)
-    assert list(s.index) == D.columns
-    assert close(s.to_numpy(), X.sum(axis=0))
+    assert isinstance(s, np.ndarray) and close(s, X.sum(axis=0))
     m = XtX.design_statistic(D, "mean", weights=w)
-    assert close(m.to_numpy(), (w @ X) / w.sum())
+    assert close(m, (w @ X) / w.sum())
     by = XtX.design_statistic(D, "mean", by=data.g, weights=w)
     sw = pd.Series(w).groupby(data.g.to_numpy(), observed=True).sum().to_numpy()
     exp = pd.DataFrame(X * w[:, None]).groupby(data.g.to_numpy(), observed=True).sum().to_numpy() / sw[:, None]
@@ -234,7 +233,7 @@ def test_statistics(data):
 def test_dense_input():
     rng = np.random.default_rng(5)
     X = rng.normal(size=(500, 4))
-    D = XtX.design_matrix(X)
+    D = XtX.from_array(X)
     assert not D.structured
     assert close(D.crossprod(), X.T @ X)
     assert close(D @ np.ones(4), X.sum(axis=1))
@@ -247,7 +246,7 @@ def test_polars(data):
     pytest.importorskip("pyarrow")
     d = pl.from_pandas(data.assign(g=data.g.astype(str)))
     f = "y ~ g * x + h"
-    D = XtX.design_matrix(f, d)
+    D = design_matrix(f, d)
     mm = model_matrix(f, d).rhs
     assert D.columns == list(mm.columns)
     assert same_bits(np.asarray(D), np.asarray(mm.to_numpy(), dtype=np.float64))
@@ -298,7 +297,7 @@ INT_FORMULAS = ["y ~ k", "y ~ 0 + k", "y ~ 0 + k:b", "y ~ k * g", "y ~ 0 + k:g",
 @pytest.mark.parametrize("output", ["pandas", "numpy", "sparse"])
 @pytest.mark.parametrize("formula", FORMULAS + INT_FORMULAS)
 def test_to_formulaic(data, formula, output):
-    D = XtX.design_matrix(formula, data)
+    D = design_matrix(formula, data)
     assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, data, output=output).rhs,
                              numeric_products(D))
 
@@ -309,7 +308,7 @@ def test_to_formulaic_polars(data, formula, output):
     pytest.importorskip("polars")
     pytest.importorskip("pyarrow")  # formulaic's model_matrix() encodes polars factors through pyarrow
     ps = to_polars(data.assign(g=data.g.astype(str)))
-    D = XtX.design_matrix(formula, ps)
+    D = design_matrix(formula, ps)
     assert same_model_matrix(D.to_formulaic(output), model_matrix(formula, ps, output=output).rhs,
                              numeric_products(D))
 
@@ -326,17 +325,17 @@ def test_polars_factors_as_pandas(data):
                   g=pd.Categorical(d["g"].astype(str), categories=ps["g"].unique(maintain_order=True).to_list()))
     # (not booleans: formulaic encodes a polars boolean as a factor, a pandas one as a number)
     for f in ["y ~ g * x + h", "y ~ g:h + k", "y ~ e + x", "y ~ 0 + e:g + k:x"]:
-        D, E = XtX.design_matrix(f, ps), XtX.design_matrix(f, de)
+        D, E = design_matrix(f, ps), design_matrix(f, de)
         assert D.columns == E.columns
         assert np.array_equal(np.asarray(D), np.asarray(E))
         assert np.array_equal(D.crossprod(), E.crossprod())
     for key in ["g", "e"]:  # a categorical and an enum key (one missing value: refused, as in pandas)
         if key == "e":
             ps, de = ps.slice(4), de.iloc[4:]
-        D, E = XtX.design_matrix("y ~ x", ps), XtX.design_matrix("y ~ x", de)
+        D, E = design_matrix("y ~ x", ps), design_matrix("y ~ x", de)
         G, H = XtX.design_groups(D, ps[key]), XtX.design_groups(E, de[key])
         assert np.array_equal(G.codes, H.codes)
-        assert list(G.levels.columns) == list(H.levels.columns) == [key]
+        assert list(G.levels) == list(H.levels) == [key]
         assert G.levels[key].astype(str).tolist() == H.levels[key].astype(str).tolist()
 
 
@@ -381,7 +380,7 @@ def test_narrow_numeric_products_are_float64(formula):
     d.loc[0, ["a", "b", "u", "v", "s"]] = [100, 100, 200, 200, 300]
     d.loc[0, ["z", "w"]] = [100.0, 1.23]
     d.loc[0, "f"] = "p"
-    D = XtX.design_matrix(formula, d)
+    D = design_matrix(formula, d)
     assert D.structured
     X = np.asarray(D)
     assert same_bits(X, narrow_reference(formula, d))
@@ -417,7 +416,7 @@ def test_narrow_numeric_products_are_float64(formula):
     assert list(Fi.dtypes) == list(D.to_formulaic("pandas").dtypes)
     new = narrow_data(25, 4)
     new.loc[1, ["a", "b", "u", "v", "s"]] = [-128, -128, 255, 255, -30000]
-    E = XtX.design_matrix(D, new)
+    E = design_matrix(D, new)
     assert same_bits(np.asarray(E), narrow_reference(formula, new))
     M = E.to_formulaic("numpy").__wrapped__
     assert M.dtype == np.float64 and same_bits(M, np.asarray(E))
@@ -427,7 +426,7 @@ def test_narrow_numeric_dtypes():
     d = pd.DataFrame({"a": np.array([100, 3], dtype=np.int8), "b": np.array([100, 4], dtype=np.int8),
                       "z": np.array([100.0, 1.23], dtype=np.float32), "w": np.array([1.23, 2.0], dtype=np.float32),
                       "f": pd.Categorical(["p", "q"])})
-    D = XtX.design_matrix("0 + a:b", d)
+    D = design_matrix("0 + a:b", d)
     assert np.asarray(D)[:, 0].tolist() == [10000.0, 12.0]
     F = D.to_formulaic()
     assert F.dtypes.tolist() == [np.float64] and F["a:b"].tolist() == [10000.0, 12.0]
@@ -435,14 +434,14 @@ def test_narrow_numeric_dtypes():
     E = D[[1]]
     assert E.to_formulaic().dtypes.tolist() == [np.float64] and E.to_formulaic()["a:b"].tolist() == [12.0]
     f = "0 + a + z + f + z:w + f:a"
-    D = XtX.design_matrix(f, d)
+    D = design_matrix(f, d)
     F = D.to_formulaic()
     mm = model_matrix(f, d)
     # a variable's own column, and dummies, keep formulaic's dtype
     assert F.dtypes.tolist() == mm.dtypes.tolist()[:4] + [np.float64] * 2
     assert F["z:w"].iloc[0] == 100.0 * float(np.float32(1.23)) != 123.0
     assert same_bits(F.to_numpy(dtype=np.float64), np.asarray(D))
-    for E in (D[[1]], D[[0, 0]], XtX.design_matrix(D, d.iloc[::-1])):
+    for E in (D[[1]], D[[0, 0]], design_matrix(D, d.iloc[::-1])):
         assert E.to_formulaic().dtypes.tolist() == F.dtypes.tolist()
 
 
@@ -451,7 +450,7 @@ def test_narrow_numeric_products_polars():
     d = narrow_data(30, 5)
     d.loc[0, ["a", "b", "z", "w"]] = [100, 100, 100.0, 1.23]
     ps = pl.from_pandas(d.drop(columns="f"))
-    D = XtX.design_matrix("0 + a + a:b + z:w", ps)
+    D = design_matrix("0 + a + a:b + z:w", ps)
     X = np.asarray(D)
     ref = d[["a", "b", "z", "w"]].to_numpy(dtype=np.float64)
     assert same_bits(X, np.column_stack([ref[:, 0], ref[:, 0] * ref[:, 1], ref[:, 2] * ref[:, 3]]))
@@ -478,7 +477,7 @@ def test_scaled_terms_are_float64(formula):
     d["a"] = np.where(np.arange(40) % 2, -120, 100).astype(np.int8)
     d["t"] = np.arange(40) % 3 == 0
     d.loc[0, ["b", "u", "s"]] = [100, 200, 300]
-    D = XtX.design_matrix(formula, d)
+    D = design_matrix(formula, d)
     X = np.asarray(D)
     ref = np.column_stack(SCALED[formula](d, lambda nm: d[nm].to_numpy(dtype=np.float64)))
     assert same_bits(X, ref)
@@ -491,20 +490,20 @@ def test_scaled_terms_are_float64(formula):
     new["a"] = np.full(10, 100, dtype=np.int8)
     new["t"] = np.ones(10, dtype=bool)
     new.loc[1, ["b", "u", "s"]] = [-128, 255, -30000]
-    assert same_bits(np.asarray(XtX.design_matrix(D, new)),
+    assert same_bits(np.asarray(design_matrix(D, new)),
                      np.column_stack(SCALED[formula](new, lambda nm: new[nm].to_numpy(dtype=np.float64))))
 
 
 def test_scaled_terms_keep_categoricals_and_transforms():
     d = pd.DataFrame({"a": np.array([100, 2, 3, 2], dtype=np.int8), "x": [1.0, 2.0, 3.0, 4.0]})
     # an integer variable as a categorical keeps its level names
-    D = XtX.design_matrix("C(a) + x:2", d)
+    D = design_matrix("C(a) + x:2", d)
     assert D.columns == list(model_matrix("C(a) + x:2", d).columns) == ["Intercept", "C(a)[T.3]", "C(a)[T.100]", "x"]
     # a stateful transform keeps its state for new data
-    D = XtX.design_matrix("center(a):2", d)
-    assert np.asarray(XtX.design_matrix(D, d.iloc[:1]))[:, 1].tolist() == [2 * (100 - 26.75)]
+    D = design_matrix("center(a):2", d)
+    assert np.asarray(design_matrix(D, d.iloc[:1]))[:, 1].tolist() == [2 * (100 - 26.75)]
     pl = pytest.importorskip("polars")
-    D = XtX.design_matrix("0 + a:2", pl.from_pandas(d))
+    D = design_matrix("0 + a:2", pl.from_pandas(d))
     assert np.asarray(D)[:, 0].tolist() == [200.0, 4.0, 6.0, 4.0]
 
 
@@ -515,7 +514,7 @@ def test_scaled_terms_widen_multi_column_factors():
     a, u = d.a.to_numpy(np.float64), d.u.to_numpy(np.float64)
     for f, ref in [("0 + two(a):2", [2 * a, 2 * (d.a.to_numpy() // 2).astype(np.float64)]),
                    ("0 + cols(a, u):2", [2 * a, 2 * u]), ("0 + cols(a, u):u:3", [3 * (a * u), 3 * (u * u)])]:
-        D = XtX.design_matrix(f, d, context=ctx)
+        D = design_matrix(f, d, context=ctx)
         assert D.columns == list(model_matrix(f, d, context=ctx).columns)
         assert same_bits(np.asarray(D), np.column_stack(ref)), f
         assert all(dt == np.float64 for dt in D.to_formulaic("pandas").dtypes)
@@ -533,7 +532,7 @@ def same_sparse(S, X, fmt="csc"):
 
 @pytest.mark.parametrize("formula", FORMULAS[::2] + ["y ~ g * h * x", "y ~ g:x:z"])
 def test_to_sparse(data, formula):
-    D = XtX.design_matrix(formula, data)
+    D = design_matrix(formula, data)
     for fmt in ("csc", "csr"):
         assert same_sparse(D.to_sparse(fmt), np.asarray(D), fmt)
     assert same_sparse(D.to_sparse(), D.to_formulaic("sparse").toarray())
@@ -554,7 +553,7 @@ def test_to_sparse_nonfinite_and_dense(data):
     d = data.head(40).copy()
     d.loc[[1, 5], "x"] = np.inf
     d.loc[[2], "z"] = -np.inf
-    D = XtX.design_matrix("y ~ g * x + z", d)
+    D = design_matrix("y ~ g * x + z", d)
     S = D.to_sparse()
     assert np.isinf(S.data).sum() == np.isinf(np.asarray(D)).sum() > 0
     assert same_sparse(S, np.asarray(D))
@@ -564,7 +563,7 @@ def test_to_sparse_nonfinite_and_dense(data):
         assert same_sparse((s * D).to_sparse(), np.asarray(s * D))
         assert same_sparse((0 * D).to_sparse(), np.asarray(0 * D))  # 0 * inf is nan
     X = np.array([[1.0, 0.0], [np.nan, -0.0], [0.0, 2.0]])
-    M = XtX.design_matrix(X)
+    M = XtX.from_array(X)
     assert same_sparse(M.to_sparse(), X) and same_sparse((2 * M).to_sparse("csr"), 2 * X, "csr")
     with pytest.raises(ValueError, match="csc"):
         D.to_sparse("coo")
@@ -574,7 +573,7 @@ def test_to_sparse_int64_indices(data, monkeypatch):
     # beyond int32 the core gives int64 indices (forced here), never a dense matrix
     from XtX import _core
 
-    D = XtX.design_matrix("y ~ g * h * x", data)
+    D = design_matrix("y ~ g * h * x", data)
     expected = {(fmt, k): E.to_sparse(fmt) for k, E in enumerate((D, 3 * D, D[::7])) for fmt in ("csc", "csr")}
     assert expected["csc", 0].indices.dtype == np.int32
     parts = _core.sparse(D.n, D.p, D._core_terms(), True)
@@ -600,7 +599,7 @@ def test_to_sparse_no_dense_intermediate():
     rng = np.random.default_rng(2)
     n, L = 4000, 500
     d = pd.DataFrame({"x": rng.normal(size=n), "f": pd.Categorical(rng.integers(0, L, n), categories=range(L))})
-    D = XtX.design_matrix("~ f:x", d)
+    D = design_matrix("~ f:x", d)
     assert D.p == L + 1
     tracemalloc.start()
     S = (2 * D).to_sparse()
@@ -619,10 +618,12 @@ def test_to_sparse_scratch_is_linear_in_columns():
     # 5000^2 ints (95 MB); now one map (xtx#c8r0). The peak RSS of the call, in a fresh process.
     code = """
 import gc, numpy as np, pandas as pd, XtX
+from formulaic import model_matrix
 def status(key):
     return next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith(key)) / 1024
 L = 5000
-D = XtX.design_matrix("0 + f", pd.DataFrame({"f": pd.Categorical(np.arange(2 * L) % L)}))
+D = model_matrix("0 + f", pd.DataFrame({"f": pd.Categorical(np.arange(2 * L) % L)}),
+                 materializer=XtX.FormulaicMaterializer)
 gc.collect()
 with open("/proc/self/clear_refs", "w") as f:
     f.write("5")
@@ -651,7 +652,7 @@ def test_to_sparse_from_row_entries_any_threads():
     old_chunk = _core.min_chunk_rows(64)
     try:
         for fo in ("~ 0 + f", "~ f:x + g", "~ C(g, contr.poly) * x + f", "~ poly(z, 2):g + x:z"):
-            D = XtX.design_matrix(fo, d)
+            D = design_matrix(fo, d)
             X = np.asarray(D)
             s = rng.normal(size=D.n)
             s[::7] = 0.0
@@ -675,7 +676,7 @@ def test_to_sparse_is_linear_in_entries():
     old = XtX.options()["threads"]
 
     def secs(L):
-        D = XtX.design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(rng.integers(0, L, 4000),
+        D = design_matrix("~ 0 + f", pd.DataFrame({"f": pd.Categorical(rng.integers(0, L, 4000),
                                                                             categories=range(L))}))
         best = np.inf
         for _ in range(5):
@@ -702,7 +703,7 @@ def test_many_level_factor_builds_one_contrast_table():
     L = 1000
     d = pd.DataFrame({"x": np.arange(2.0 * L), "g": (np.arange(2 * L) % L).astype(str)})
     tracemalloc.start()
-    D = XtX.design_matrix("x + g", d)
+    D = design_matrix("x + g", d)
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     table = L * (L - 1) * 8
@@ -711,14 +712,14 @@ def test_many_level_factor_builds_one_contrast_table():
 
 def test_to_formulaic_default_and_repr(data):
     sub = data.iloc[50:150]
-    D = XtX.design_matrix("y ~ g * k + x", sub)
+    D = design_matrix("y ~ g * k + x", sub)
     prods = numeric_products(D)  # g:k
     assert prods
     assert same_model_matrix(D.to_formulaic(), model_matrix("y ~ g * k + x", sub).rhs, prods)
     nd = data.iloc[:10]
     mm = model_matrix("y ~ g * k + x", sub).rhs
-    assert same_model_matrix(XtX.design_matrix(D, nd).to_formulaic(), mm.model_spec.get_model_matrix(nd), prods)
-    X = XtX.design_matrix(np.ones((3, 2)))
+    assert same_model_matrix(design_matrix(D, nd).to_formulaic(), mm.model_spec.get_model_matrix(nd), prods)
+    X = XtX.from_array(np.ones((3, 2)))
     assert X.to_formulaic("numpy").shape == (3, 2)
     with pytest.raises(ValueError):
         D.to_formulaic("polars")
@@ -729,12 +730,12 @@ def test_to_formulaic_default_and_repr(data):
     pytest.importorskip("polars")
     pytest.importorskip("pyarrow")  # formulaic's model_matrix() encodes polars factors through pyarrow
     ps = to_polars(sub.assign(g=sub.g.astype(str)))
-    assert same_model_matrix(XtX.design_matrix("y ~ g * k + x", ps).to_formulaic(),
+    assert same_model_matrix(design_matrix("y ~ g * k + x", ps).to_formulaic(),
                              model_matrix("y ~ g * k + x", ps).rhs, prods)
 
 
 def test_errors(data):
-    D = XtX.design_matrix("y ~ g + x", data)
+    D = design_matrix("y ~ g + x", data)
     with pytest.raises(ValueError):
         D @ np.ones(D.p + 1)
     with pytest.raises(ValueError):

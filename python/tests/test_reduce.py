@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 
@@ -39,7 +40,7 @@ def source(request, data, tmp_path, monkeypatch):
     """The design in memory or in batches."""
     kind = request.param
     if kind == "memory":
-        yield XtX.design_matrix(FORMULA, data)
+        yield design_matrix(FORMULA, data)
         return
     if kind in ("function", "polars"):
         read = reader(data)
@@ -47,9 +48,9 @@ def source(request, data, tmp_path, monkeypatch):
             pytest.importorskip("polars")
             from _frames import to_polars
 
-            yield XtX.design_matrix(FORMULA, lambda i: to_polars(read(i)), n_chunks=9, prototype=data)
+            yield XtX.from_batches(design_matrix(FORMULA, data), lambda i: to_polars(read(i)), n_chunks=9)
         else:
-            yield XtX.design_matrix(FORMULA, read, n_chunks=9, prototype=data)
+            yield XtX.from_batches(design_matrix(FORMULA, data), read, n_chunks=9)
         return
     monkeypatch.setattr("XtX._reduce._BATCH_ROWS", 100)
     if kind.startswith("arrow"):
@@ -61,17 +62,17 @@ def source(request, data, tmp_path, monkeypatch):
 
             pyarrow.parquet.write_table(table, tmp_path / "d.parquet")
             table = pyarrow.dataset.dataset(tmp_path / "d.parquet")
-        yield XtX.design_matrix(FORMULA, table, prototype=data[:20])
+        yield XtX.from_batches(design_matrix(FORMULA, data[:20]), table)
         return
     duckdb = pytest.importorskip("duckdb")
     con = duckdb.connect()
     con.register("df", data)
     con.execute("CREATE TABLE d AS SELECT * FROM df")
     if kind == "duckdb":
-        yield XtX.design_matrix(FORMULA, con, table="d")
+        yield design_matrix(FORMULA, con, table="d")
     else:
         con.execute(f"COPY d TO '{tmp_path / 'e.parquet'}' (FORMAT PARQUET)")
-        yield XtX.design_matrix(FORMULA, str(tmp_path / "e.parquet"))
+        yield design_matrix(FORMULA, str(tmp_path / "e.parquet"))
     con.close()
 
 
@@ -80,7 +81,7 @@ def _inputs(D, data, names):
 
 
 def test_sums(source, data):
-    D = XtX.design_matrix(FORMULA, data)
+    D = design_matrix(FORMULA, data)
     assert source.columns == D.columns and source.p == D.p
     want = moments(D, data["y"].to_numpy(), data["w"].to_numpy())
     y, w = _inputs(source, data, ["y", "w"])
@@ -100,11 +101,11 @@ def test_rows_of_batches(source, data):
     i, = _inputs(source, data, ["id"])
     out = sorted(XtX.design_reduce(source, rows, i, merge=lambda a, b: a + b), key=lambda r: r[0])
     np.testing.assert_array_equal([k for k, _ in out], data["id"])
-    np.testing.assert_array_equal(np.array([x for _, x in out]), np.asarray(XtX.design_matrix(FORMULA, data)))
+    np.testing.assert_array_equal(np.array([x for _, x in out]), np.asarray(design_matrix(FORMULA, data)))
 
 
 def test_loss_over_batches(source, data):
-    D, b = XtX.design_matrix(FORMULA, data), np.linspace(-0.1, 0.1, 6)
+    D, b = design_matrix(FORMULA, data), np.linspace(-0.1, 0.1, 6)
     y, w = _inputs(source, data, ["y", "w"])
     names = ["value", "gradient", "hessian"]
 
@@ -124,7 +125,7 @@ def _score(x, w, wy, off):
 
 
 def test_compress(source, data):
-    D, y, w, off = XtX.design_matrix(FORMULA, data), *(data[k].to_numpy() for k in ("y", "w", "off"))
+    D, y, w, off = design_matrix(FORMULA, data), *(data[k].to_numpy() for k in ("y", "w", "off"))
     inputs = dict(zip(("y", "w", "off"), _inputs(source, data, ["y", "w", "off"])))
 
     def first(X, y, w, off):
@@ -156,8 +157,8 @@ def test_compress_gives_up_without_a_second_pass(data):
         calls["stats"] += 1
         return {"w": w}
 
-    D = XtX.design_matrix(FORMULA, data)
-    s = XtX.design_matrix(FORMULA, count, n_chunks=61, prototype=data)
+    D = design_matrix(FORMULA, data)
+    s = XtX.from_batches(design_matrix(FORMULA, data), count, n_chunks=61)
     want = moments(D, data["y"].to_numpy(), data["w"].to_numpy())
     old = XtX.options(remote_compress_max=13)
     try:
@@ -182,12 +183,12 @@ def test_reasons_and_keys():
     big = np.finfo(float).max
     assert reduce(np.ones((4, 1)), y=np.full(4, big), compress=True)["reason"] == "non-finite sum"
     d = pd.DataFrame({"x": [1.0, 1, 2, 2], "f": list("aabb")})
-    D = XtX.design_matrix("~ x + f", d)
+    D = design_matrix("~ x + f", d)
     for x in (D - 2 * D, D[:, [0, 1]], 2 * D):
         assert reduce(x, compress=True)["reason"] == "unsupported layout"
-    assert reduce(XtX.design_matrix("~ 1", d), compress=True)["counts"].tolist() == [4]
+    assert reduce(design_matrix("~ 1", d), compress=True)["counts"].tolist() == [4]
     # a term that formulaic builds densely
-    z = reduce(XtX.design_matrix("~ x:2", d), compress=True)
+    z = reduce(design_matrix("~ x:2", d), compress=True)
     assert z["compressed"] and z["counts"].tolist() == [2, 2]
 
 
@@ -203,10 +204,10 @@ def test_moments_of_groups():
 
 def test_merge(data):
     parts = [data[:0], data[:3], data[:0], data[3:8], data[8:12]]
-    s = XtX.design_matrix("~ g", parts.__getitem__, n_chunks=5, prototype=data)
+    s = XtX.from_batches(design_matrix("~ g", data), parts.__getitem__, n_chunks=5)
     assert XtX.design_reduce(s, lambda X: str(X.n), merge=lambda a, b: a + b) == "354"
     assert XtX.design_reduce(s, lambda X: None, merge=lambda a, b: 1 if a is None else a + 1) == 2
-    assert XtX.design_reduce(XtX.design_matrix("~ g", data), lambda X: None, merge=max) is None
+    assert XtX.design_reduce(design_matrix("~ g", data), lambda X: None, merge=max) is None
     z = XtX.design_reduce(s, lambda X, y: (y.min(), y.max()), y="id", compress=True,
                           merge=lambda a, b: (min(a[0], b[0]), max(a[1], b[1])))
     assert z["result"] == (0, 11) and z["compressed"]
@@ -215,9 +216,9 @@ def test_merge(data):
 def test_missing_values_and_state(data):
     # batches keep the rows with missing values, and the levels and the state of the prototype
     d = data.assign(fare=data.fare.where(data.id != 5))
-    s = XtX.design_matrix("~ poly(fare, 2) + g", reader(d), n_chunks=8, prototype=data)
+    s = XtX.from_batches(design_matrix("~ poly(fare, 2) + g", data), reader(d), n_chunks=8)
     X = np.concatenate(XtX.design_reduce(s, lambda X: [np.asarray(X)], merge=lambda a, b: a + b))
-    full = np.asarray(XtX.design_matrix("~ poly(fare, 2) + g", data))
+    full = np.asarray(design_matrix("~ poly(fare, 2) + g", data))
     assert np.isnan(X[5, 1:3]).all()
     keep = np.arange(780) != 5
     np.testing.assert_allclose(X[keep], full[keep])
@@ -227,7 +228,7 @@ def test_remote_inputs(data):
     duckdb = pytest.importorskip("duckdb")
     con = duckdb.connect()
     con.register("d", data)
-    R, D = XtX.design_matrix(FORMULA, con, table="d"), XtX.design_matrix(FORMULA, data)
+    R, D = design_matrix(FORMULA, con, table="d"), design_matrix(FORMULA, data)
     y, w, b = data["y"].to_numpy(), data["w"].to_numpy(), np.ones(D.p)
     n = len(R._log)
     z = XtX.design_reduce(R, lambda X, r, Y, g: {"xtr": X.T @ r, "xty": X.T @ Y, "a": np.sum(g == "a")},
@@ -241,23 +242,23 @@ def test_remote_inputs(data):
     np.testing.assert_allclose(XtX.design_reduce(S, lambda X, y: X.T @ y, "y"), D.T @ (w * y))
     keep = data["fare"].to_numpy() > 6
     np.testing.assert_allclose(XtX.design_reduce(F, lambda X, y: X.T @ y, "y"), D[keep].T @ y[keep])
-    assert XtX.design_reduce(XtX.design_matrix("~ 1", con, table="d"), lambda X: X.n) == 780
+    assert XtX.design_reduce(design_matrix("~ 1", con, table="d"), lambda X: X.n) == 780
     with pytest.raises(ValueError, match="another remote design"):
-        XtX.design_reduce(R, lambda X, y: 0, XtX.design_matrix("~ 1", con, table="d").column("y"))
-    by_g = XtX.design_reduce(XtX.design_matrix("~ g", con, table="d"), compress=True)
+        XtX.design_reduce(R, lambda X, y: 0, design_matrix("~ 1", con, table="d").column("y"))
+    by_g = XtX.design_reduce(design_matrix("~ g", con, table="d"), compress=True)
     assert sorted(by_g["counts"]) == sorted(data["g"].value_counts())
 
 
 def test_errors(data):
-    D, f = XtX.design_matrix(FORMULA, data), reader(data)
-    s = XtX.design_matrix(FORMULA, f, n_chunks=8, prototype=data)
+    D, f = design_matrix(FORMULA, data), reader(data)
+    s = XtX.from_batches(design_matrix(FORMULA, data), f, n_chunks=8)
     y = data["y"].to_numpy()
     for call, error, message in (
-            (lambda: XtX.design_matrix("~ g", f, n_chunks=8), ValueError, "prototype"),
-            (lambda: XtX.design_matrix("~ g", f, prototype=data), ValueError, "n_chunks"),
-            (lambda: XtX.design_matrix("~ g", f, n_chunks=0, prototype=data), ValueError, "n_chunks"),
-            (lambda: XtX.design_matrix("~ g", data, prototype=data), TypeError, "Batches come from"),
-            (lambda: XtX.design_matrix("~ g", f, n_chunks=8, prototype=data, na_action="raise"), ValueError, "na_action"),
+            (lambda: XtX.from_batches("~ g", f, n_chunks=8), TypeError, "made from a formula"),
+            (lambda: XtX.from_batches(XtX.from_array(np.ones((2, 1))), f, n_chunks=8), TypeError, "made from a formula"),
+            (lambda: XtX.from_batches(design_matrix("~ g", data), f), ValueError, "n_chunks"),
+            (lambda: XtX.from_batches(design_matrix("~ g", data), f, n_chunks=0), ValueError, "n_chunks"),
+            (lambda: XtX.from_batches(design_matrix("~ g", data), data), TypeError, "Batches come from"),
             (lambda: XtX.design_reduce(D), ValueError, "FUN"),
             (lambda: XtX.design_reduce(D, compress={"unknown": 1}), ValueError, "compress"),
             (lambda: XtX.design_reduce(D, moments, y, y, compress=True), TypeError, "keyword"),

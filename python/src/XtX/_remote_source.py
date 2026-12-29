@@ -24,13 +24,12 @@ def _quote_string(s: str) -> str:
     return "'%s'" % s.replace("'", "''")
 
 
-def parquet_design(formula: Any, paths: Any, *, table: str | None = None, make: Any = None, **kw: Any):
-    """A remote design on Parquet files: see :func:`XtX.design_matrix`.
+def parquet_design(spec: Any, paths: Any, *, table: str | None = None, **kw: Any):
+    """remote_design() on Parquet files.
 
     Like R, a private in-memory DuckDB connection reads the files with
     ``read_parquet([...])`` (the statement ``SELECT * FROM read_parquet([...])``);
     the design owns it, and it is closed when the design is garbage collected.
-    `make`: what builds the design on the connection (remote_design(), or that of design_matrices()).
     """
     from ._remote import remote_design
 
@@ -48,7 +47,7 @@ def parquet_design(formula: Any, paths: Any, *, table: str | None = None, make: 
     con = duckdb.connect()
     try:
         select = "SELECT * FROM read_parquet([%s])" % ", ".join(_quote_string(p) for p in ps)
-        return (make or remote_design)(formula, con, _select=select, **kw)
+        return remote_design(spec, con, _select=select, **kw)
     except BaseException:
         con.close()
         raise

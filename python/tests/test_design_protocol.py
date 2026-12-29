@@ -2,11 +2,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from XtX import design_matrix
+import XtX
+from _frames import design_matrix
 
 
 def test_small_subset_memory(monkeypatch):
-    D = design_matrix(np.ones((1000, 1)))
+    D = XtX.from_array(np.ones((1000, 1)))
     arange = np.arange
 
     def limited(*args, **kwargs):
@@ -33,7 +34,7 @@ def test_subset_reuses_variables():
 
 def test_array_copy():
     X = np.asfortranarray(np.arange(6.).reshape(3, 2))
-    D = design_matrix(X)
+    D = XtX.from_array(X)
     for obj in (D, D.T):
         assert np.shares_memory(obj.__array__(copy=False), X)
         assert not np.shares_memory(obj.__array__(copy=True), X)
@@ -48,7 +49,7 @@ def test_array_copy():
 @pytest.mark.parametrize("method", ["sum", "mean"])
 def test_reduction_axes(method):
     X = np.arange(6.).reshape(3, 2)
-    reduce = getattr(design_matrix(X), method)
+    reduce = getattr(XtX.from_array(X), method)
     for axis in (-2, -1):
         np.testing.assert_allclose(reduce(axis), getattr(X, method)(axis))
     for axis in (2, -3):

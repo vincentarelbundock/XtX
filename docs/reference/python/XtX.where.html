@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def where(condition: Any, x: Any, y: Any)">
+    <meta property="og:description" content="def where(condition: Any, x: Any, y: Any)">
+    <meta name="twitter:description" content="def where(condition: Any, x: Any, y: Any)">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3162,10 +3199,12 @@ html:not([data-theme]) {
         <main class="calepin-website-main calepin-content" data-pagefind-body>
             <h2 id="XtX.where"><code>x</code> where <code>condition</code> holds, <code>y</code> elsewhere: <code>numpy.where</code> for remote columns.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">where</span>(<span class="calepin-syntax-scope-28">condition</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-26">:</span> Any)</code></pre></div><h3 id="description">Description</h3><p>With a <code>RemoteColumn</code> among the arguments, <code>condition</code> must be a Boolean column (a comparison, or comparisons combined with <code>&amp;</code>, <code>|</code> and <code>~</code>), and <code>x</code> and <code>y</code> columns of the same design or numbers. The result is a lazy column (a SQL <code>CASE</code>): nothing is read. A Boolean column is never missing, so each row takes <code>x</code> or <code>y</code>; a missing value of the branch it takes is missing (NaN once read), as with numpy. A numeric column is not a condition: compare it first (<code>col != 0</code>). Without a remote column, this is <code>np.where(condition, x, y)</code>. (A function rather than <code>np.where</code> itself, so that numpy functions that do not know remote columns still read their values.)</p><h3 id="arguments">Arguments</h3><table><tr><td><code>condition</code></td><td><code>RemoteColumn or array_like</code><br>A Boolean column.</td></tr><tr><td><code>x, y</code></td><td><code>RemoteColumn, float or array_like</code><br>The values where <code>condition</code> is True and where it is False.</td></tr></table><h3 id="value">Value</h3><p><code>RemoteColumn or numpy.ndarray</code></p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb<span class="calepin-syntax-scope-26">,</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
 <span class="calepin-syntax-scope-10">import</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-24">-</span><span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]})
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
 <span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> d</span><span class="calepin-syntax-scope-4">"</span>)
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer<span class="calepin-syntax-scope-26">,</span>
+                <span class="calepin-syntax-scope-28">materializer_params</span><span class="calepin-syntax-scope-27">=</span>{<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">table</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>})
 y <span class="calepin-syntax-scope-27">=</span> D.<span class="calepin-syntax-scope-22">column</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>)
 pos <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">where</span>(y <span class="calepin-syntax-scope-24">></span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> y<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>)
 np.<span class="calepin-syntax-scope-22">sort</span>(pos.<span class="calepin-syntax-scope-22">to_numpy</span>()).<span class="calepin-syntax-scope-22">tolist</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[0.0, 0.0, 1.0, 4.0]</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">XtX.<span class="calepin-syntax-scope-22">where</span>(np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-11">True</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-11">False</span>])<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>).<span class="calepin-syntax-scope-22">tolist</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1.0, 2.0]</code></pre></div>
@@ -3193,6 +3232,41 @@ np.<span class="calepin-syntax-scope-22">sort</span>(pos.<span class="calepin-sy
     </div>
     
     
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
     
         
         

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from XtX import _core
 
 duckdb = pytest.importorskip("duckdb")
@@ -25,18 +25,18 @@ def test_embedded_nul_is_refused(con):
     d = pd.DataFrame({"y": [1.0, 2.0, 3.0, 4.0], "x": [1.0, 3.0, 2.0, 5.0], "a": [9.0, 9.0, 9.0, 9.0]})
     con.register("d", d)
     con.execute('CREATE TABLE t AS SELECT *, x * 2 AS "a\0b" FROM d')
-    D = XtX.design_matrix("y ~ x", con, table="t")
+    D = design_matrix("y ~ x", con, table="t")
     with pytest.raises(ValueError, match="null character"):
         D.crossprod(weights="a\0b")
     # (refused before DuckDB sees it: its parser would end the SQL at the NUL)
     with pytest.raises(ValueError, match="null character"):
-        XtX.design_matrix("y ~ x", con, table="t\0x")
+        design_matrix("y ~ x", con, table="t\0x")
     for f in (lambda: D.column("x\0 + 1"), lambda: XtX.design_statistic(D, "sum", by="x\0"),
               lambda: D.T @ "y\0", lambda: moments(D, "y\0")):
         with pytest.raises(ValueError, match="null character"):
             f()
     with pytest.raises(ValueError, match="null character"):
-        XtX.design_matrix("y ~ x", "a\0.parquet")
+        design_matrix("y ~ x", "a\0.parquet")
 
 
 # names that are SQL, quotes, keywords, spaces, unicode, or the aliases of internal columns
@@ -71,8 +71,8 @@ def test_hostile_names_compute(con, compress, table):
     con.register("d", d)
     con.execute('CREATE TABLE t AS SELECT * FROM d')
     con.execute('CREATE TABLE "we""ird;tab" AS SELECT * FROM d')
-    M = XtX.design_matrix(FORMULA, d)
-    D = XtX.design_matrix(FORMULA, con, table=table, compress=compress)
+    M = design_matrix(FORMULA, d)
+    D = design_matrix(FORMULA, con, table=table, compress=compress)
     assert D.columns == M.columns
     w, g, f = d["__xtx_w"].to_numpy(), d["__xtx_g"].to_numpy(), d['f"ac'].to_numpy()
     np.testing.assert_allclose(D.crossprod(), M.crossprod(), rtol=1e-10)
@@ -114,7 +114,7 @@ def test_node_names_never_shadow_data_columns(con):
     d = pd.DataFrame(cols)
     con.register("d", d)
     con.execute("CREATE TABLE t AS SELECT * FROM d")
-    D = XtX.design_matrix("y ~ x", con, table="t")
+    D = design_matrix("y ~ x", con, table="t")
     b = np.array([0.5, 2.0])
     fit = D @ b
     ref = 0.5 + 2.0 * d["x"].to_numpy()
@@ -127,13 +127,13 @@ def test_column_expression_starting_with_backticks(con):
     d = pd.DataFrame({"y": [1.0, 2.0, 3.0, 4.0], "my col": [1.0, 3.0, 2.0, 5.0]})
     con.register("d", d)
     con.execute("CREATE TABLE t AS SELECT * FROM d")
-    D = XtX.design_matrix("y ~ `my col`", con, table="t")
+    D = design_matrix("y ~ `my col`", con, table="t")
     # (translated, log is the natural log; as SQL text it would be DuckDB's base-10 log)
     np.testing.assert_allclose(np.sort(np.asarray(D.column("`my col` + log(`my col`)"))),
                                np.sort(d["my col"] + np.log(d["my col"])))
     np.testing.assert_allclose(np.sort(np.asarray(D.column("`my col`"))), np.sort(d["my col"]))
-    M = XtX.design_matrix("y ~ `my col` + I(`my col` * 2)", d)
-    np.testing.assert_allclose(XtX.design_matrix("y ~ `my col` + I(`my col` * 2)", con, table="t").crossprod(),
+    M = design_matrix("y ~ `my col` + I(`my col` * 2)", d)
+    np.testing.assert_allclose(design_matrix("y ~ `my col` + I(`my col` * 2)", con, table="t").crossprod(),
                                M.crossprod())
 
 
@@ -144,11 +144,11 @@ def test_lookup_on_one_side_only(con):
     con.register("d", d)
     con.execute("CREATE TABLE t AS SELECT * FROM d")
     for fo in ("`log(x)` ~ np.log(x)", "`log(x)` ~ log(x)"):
-        D = XtX.design_matrix(fo, con, table="t")
+        D = design_matrix(fo, con, table="t")
         X = np.column_stack([np.ones(20), np.log(d["x"])])
         np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
     con.execute("CREATE TEMP VIEW ty AS SELECT *, 1.0 AS y FROM t")
-    D = XtX.design_matrix("y ~ `log(x)`", con, table="ty")
+    D = design_matrix("y ~ `log(x)`", con, table="ty")
     X = np.column_stack([np.ones(20), d["log(x)"]])
     np.testing.assert_allclose(D.crossprod(), X.T @ X, rtol=1e-12)
 
@@ -163,8 +163,8 @@ def test_compression_keys_are_the_columns_read(con):
     con.register("d", d)
     con.execute("CREATE TABLE t AS SELECT * FROM d")
     fo = "y ~ `x + 1` * f + np.log(`x + 1` + x + 1)"
-    D = XtX.design_matrix(fo, con, table="t", compress="always")
+    D = design_matrix(fo, con, table="t", compress="always")
     assert _remote_compress._keys(D) == ["x + 1", "f", "x"]
-    M = XtX.design_matrix(fo, d)
+    M = design_matrix(fo, d)
     np.testing.assert_allclose(D.crossprod(), M.crossprod(), rtol=1e-10)
     np.testing.assert_allclose(D.T @ "y", M.T @ d["y"].to_numpy(), rtol=1e-10)

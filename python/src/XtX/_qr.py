@@ -22,8 +22,9 @@ from typing import Any
 import numpy as np
 from scipy.linalg import lapack, solve_triangular
 
+from ._numpy import unwrap
 from . import _core, _ops
-from ._design import Design, _as_float_matrix, design_finite, design_matrix
+from ._design import Design, _as_float_matrix, design_finite, from_array
 
 __all__ = ["DesignQR", "qr"]
 
@@ -585,7 +586,7 @@ def qr(x: Any, tol: float = 1e-7) -> DesignQR:
     Parameters
     ----------
     x
-        A :class:`Design`, or a numeric matrix (which :func:`design_matrix`
+        A :class:`Design`, or a numeric matrix (which :func:`from_array`
         wraps as a dense design). Weights are a row scale: ``qr(D * np.sqrt(w))``.
     tol
         The tolerance of the rank: a column is dropped when its residual
@@ -631,21 +632,23 @@ def qr(x: Any, tol: float = 1e-7) -> DesignQR:
     Examples
     --------
     >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, 2, 4, 3, 6], "x": [1.0, 2, 3, 4, 5]})
     >>> d["x2"] = 2 * d["x"]
-    >>> q = XtX.qr(XtX.design_matrix("~ x + x2", d))
+    >>> q = XtX.qr(model_matrix("~ x + x2", d, materializer=XtX.FormulaicMaterializer))
     >>> q.rank, q.pivot
     (2, array([0, 1, 2]))
     >>> q.coef(d["y"].to_numpy())
     array([-0.1,  1.1,  nan])
     """
+    x = unwrap(x)
     from ._remote import _RemoteRows
 
     if isinstance(x, _RemoteRows):
         raise NotImplementedError("qr() is not available on a remote design: solve the normal equations from "
                                   "crossprod() and `D.T @ y`, or build the design from a data frame.")
     if not isinstance(x, Design):
-        x = design_matrix(x)
+        x = from_array(x)
     if not (isinstance(tol, (int, float)) and np.isfinite(tol) and tol >= 0):
         raise ValueError("`tol` must be a non-negative number.")
     tol = float(tol)
@@ -666,7 +669,7 @@ def qr(x: Any, tol: float = 1e-7) -> DesignQR:
     e = np.zeros(D.p, dtype=np.int64)
     nz = mx > 0
     e[nz] = np.frexp(mx[nz])[1]
-    Ds = design_matrix(np.asfortranarray(np.ldexp(X, -e)))
+    Ds = from_array(np.asfortranarray(np.ldexp(X, -e)))
     out = _factor(Ds, tol, e)
     if out is None:
         raise ValueError("The squares of some entries of the design overflow or underflow.")

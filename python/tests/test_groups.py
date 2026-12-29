@@ -4,6 +4,7 @@ against pandas and numpy on the dense matrix."""
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 import scipy.sparse
 
 import XtX
@@ -30,7 +31,13 @@ def d():
 
 @pytest.fixture(scope="module")
 def D(d):
-    return XtX.design_matrix("y ~ x + f", d)
+    return design_matrix("y ~ x + f", d)
+
+
+def _only(g):
+    """The levels of a grouping by one variable."""
+    (levels,) = g.levels.values()
+    return levels
 
 
 def _ref_levels(frame):
@@ -45,39 +52,39 @@ def _ref_levels(frame):
 def test_codes_and_levels(d, D, cols):
     g = XtX.design_groups(D, d[cols])
     u, codes = _ref_levels(d[cols].assign(**{c: d[c].astype(int) for c in cols if d[c].dtype == bool}))
-    assert g.codes.dtype == np.int32 and g.n == len(d) and g.design is D
+    assert g.codes.dtype == np.int32 and g.n == len(d) and g.design is D.__wrapped__
     assert np.array_equal(g.codes, codes)
     assert g.G == len(u)
-    assert list(g.levels.columns) == cols
+    assert list(g.levels) == cols
     for c in cols:
-        assert np.array_equal(g.levels[c].to_numpy(), u[c].to_numpy())
+        assert np.array_equal(g.levels[c], u[c].to_numpy())
 
 
 def test_level_order_cases():
     d = pd.DataFrame({"y": np.arange(8.0)})
-    D = XtX.design_matrix("y ~ 1", d)
+    D = design_matrix("y ~ 1", d)
     s = pd.Series(["b", "B", "a", "A", "_", "b", "é", "Z"])
-    assert XtX.design_groups(D, s).levels.iloc[:, 0].tolist() == ["A", "B", "Z", "_", "a", "b", "é"]
+    assert _only(XtX.design_groups(D, s)).tolist() == ["A", "B", "Z", "_", "a", "b", "é"]
     neg = np.array([3, -1, -10, 0, 3, -1, 7, -10])
-    assert XtX.design_groups(D, neg).levels.iloc[:, 0].tolist() == [-10, -1, 0, 3, 7]
+    assert _only(XtX.design_groups(D, neg)).tolist() == [-10, -1, 0, 3, 7]
     fl = np.array([0.5, -2.5, 0.0, -0.0, 1e10, -1e10, 0.5, 2.0])
-    assert XtX.design_groups(D, fl).levels.iloc[:, 0].tolist() == [-1e10, -2.5, 0.0, 0.5, 2.0, 1e10]
+    assert _only(XtX.design_groups(D, fl)).tolist() == [-1e10, -2.5, 0.0, 0.5, 2.0, 1e10]
     wide = np.array([5, -(2**30), 2**30, 5, 7, 7, 3, 3])  # hashed, not direct
     g = XtX.design_groups(D, wide)
-    assert g.levels.iloc[:, 0].tolist() == sorted(set(wide.tolist()))
-    assert np.array_equal(g.levels.iloc[:, 0].to_numpy()[g.codes - 1], wide)
+    assert _only(g).tolist() == sorted(set(wide.tolist()))
+    assert np.array_equal(_only(g)[g.codes - 1], wide)
     b = np.array([True, False, True, True, False, True, True, False])
     g = XtX.design_groups(D, b)
-    assert g.levels.iloc[:, 0].tolist() == [0, 1] and g.levels.iloc[:, 0].dtype.kind == "i"
+    assert _only(g).tolist() == [0, 1] and _only(g).dtype.kind == "i"
     assert np.array_equal(g.codes, b.astype(int) + 1)
     # only True: one level
     assert XtX.design_groups(D, np.ones(8, dtype=bool)).G == 1
     # a categorical sorts in the order of its categories, and drops unused ones
     cat = pd.Categorical(["m", "z", "a", "m", "z", "z", "m", "m"], categories=["z", "q", "m", "a"])
     g = XtX.design_groups(D, pd.Series(cat, name="k"))
-    assert list(g.levels.columns) == ["k"]
+    assert list(g.levels) == ["k"]
     assert g.levels["k"].tolist() == ["z", "m", "a"]
-    assert g.levels["k"].dtype == pd.CategoricalDtype(["z", "m", "a"])
+    assert isinstance(g.levels["k"], np.ndarray)
     assert np.array_equal(g.codes, [2, 1, 3, 2, 1, 1, 2, 2])
     # several keys: first key slowest
     k1 = np.array([2, 1, 2, 1, 2, 1, 2, 1])
@@ -88,25 +95,25 @@ def test_level_order_cases():
 
 def test_key_forms(d, D):
     g1 = XtX.design_groups(D, d["firm"])
-    assert list(g1.levels.columns) == ["firm"]
+    assert list(g1.levels) == ["firm"]
     g2 = XtX.design_groups(D, d["firm"].to_numpy())
-    assert list(g2.levels.columns) == ["key"] and np.array_equal(g1.codes, g2.codes)
+    assert list(g2.levels) == ["key"] and np.array_equal(g1.codes, g2.codes)
     g3 = XtX.design_groups(D, [d["firm"], d["i"]])
     g4 = XtX.design_groups(D, d[["firm", "i"]])
-    assert np.array_equal(g3.codes, g4.codes) and list(g3.levels.columns) == ["firm", "i"]
+    assert np.array_equal(g3.codes, g4.codes) and list(g3.levels) == ["firm", "i"]
     g5 = XtX.design_groups(D, {"u": d["i"], "v": d["b"]})
-    assert list(g5.levels.columns) == ["u", "v"]
+    assert list(g5.levels) == ["u", "v"]
     try:
         import polars as pl
     except ImportError:
         pl = None
     if pl is not None:
         gp = XtX.design_groups(D, pl.Series("firm", d["firm"].tolist()))
-        assert np.array_equal(gp.codes, g1.codes) and list(gp.levels.columns) == ["firm"]
+        assert np.array_equal(gp.codes, g1.codes) and list(gp.levels) == ["firm"]
         # an unnamed polars Series (name ""), and polars Series in a list
-        assert list(XtX.design_groups(D, pl.Series(d["firm"].tolist())).levels.columns) == ["key"]
+        assert list(XtX.design_groups(D, pl.Series(d["firm"].tolist())).levels) == ["key"]
         gl = XtX.design_groups(D, [pl.Series("firm", d["firm"].tolist()), pl.Series(d["i"].tolist())])
-        assert list(gl.levels.columns) == ["firm", "key2"] and np.array_equal(gl.codes, g3.codes)
+        assert list(gl.levels) == ["firm", "key2"] and np.array_equal(gl.codes, g3.codes)
 
 
 def test_group_ops_against_dense(d, D):
@@ -150,7 +157,7 @@ def test_crosstab(d, D):
     assert np.array_equal(ct.toarray(), ref.to_numpy())
     assert ct.sum() == g1.n
     # against the levels, by value
-    lv1, lv2 = g1.levels["firm"].to_numpy(), g2.levels
+    lv1 = g1.levels["firm"]
     ref2 = pd.crosstab(d["firm"], [d["f"], d["b"]])
     assert np.array_equal(ct.toarray(), ref2.reindex(index=lv1).to_numpy())
     assert np.array_equal((g1.T @ g1).toarray(), np.diag(np.bincount(g1.codes - 1)))
@@ -170,14 +177,15 @@ def test_design_statistic_by_groups(d, D):
                     num = num.div(pd.Series(ww_).groupby(g.codes).sum(), axis=0)
                 assert list(got.columns) == D.columns
                 assert np.allclose(got.to_numpy(), num.to_numpy())
-                assert got.index.nlevels == len(cols) and list(got.index.names) == cols
-        assert got.index.to_frame(index=False).equals(g.levels.reset_index(drop=True).astype(got.index.to_frame(
-            index=False).dtypes.to_dict()))
+                assert got.levels is g.levels and list(got.levels) == cols
+                assert np.array_equal(got["x"], got.values[:, D.columns.index("x")])
+        rows = list(zip(*(g.levels[c].tolist() for c in cols)))
+        assert list(got.index) == (rows if len(cols) > 1 else [r[0] for r in rows])
     # the by= array behaviour is unchanged
     a = XtX.design_statistic(D, "sum", by=d["firm"])
     b = XtX.design_statistic(D, "sum", by=XtX.design_groups(D, d["firm"]))
     assert np.allclose(a.to_numpy(), b.to_numpy()) and list(a.index) == list(b.index)
-    assert a.index.name == "by" and b.index.name == "firm"
+    assert list(a.levels) == ["by"] and list(b.levels) == ["firm"]
     # a scaled design and weights
     s = np.random.default_rng(9).uniform(1, 2, len(d))
     g = XtX.design_groups(s * D, d["f"])
@@ -189,7 +197,7 @@ def test_design_statistic_by_groups(d, D):
 def test_row_selection_makes_a_new_design(d, D):
     sel = np.flatnonzero(d["f"] != "c")
     g = XtX.design_groups(D[sel], d["f"].to_numpy()[sel])
-    assert g.n == len(sel) and g.levels.iloc[:, 0].tolist() == ["a", "b"]
+    assert g.n == len(sel) and _only(g).tolist() == ["a", "b"]
     with pytest.raises(ValueError, match="rows"):
         XtX.design_statistic(D, "sum", by=g)
     with pytest.raises(ValueError, match="one value per row"):
@@ -199,8 +207,8 @@ def test_row_selection_makes_a_new_design(d, D):
 def test_levels_argument(d, D):
     g = XtX.design_groups(D, d[["f", "i"]])
     new = d.iloc[:60].copy()
-    D2 = XtX.design_matrix("y ~ x", new)
-    sub = g.levels.iloc[::2].reset_index(drop=True)
+    D2 = design_matrix("y ~ x", new)
+    sub = pd.DataFrame(g.levels).iloc[::2].reset_index(drop=True)
     g2 = XtX.design_groups(D2, new[["f", "i"]], levels=sub)
     assert g2.G == len(sub) and g2.n == 60
     key = new[["f", "i"]].reset_index(drop=True).merge(sub.reset_index(), how="left", on=["f", "i"])["index"]
@@ -269,11 +277,11 @@ def test_int32_min_is_a_value_not_missing():
     # INT_MIN is the core's missing integer, but a valid int32 key (xtx#e2yy)
     lo = np.iinfo(np.int32).min
     k32 = np.array([1, lo, 7, lo, 1, 2**31 - 1], dtype=np.int32)
-    D = XtX.design_matrix(np.ones((6, 1)))
+    D = XtX.from_array(np.ones((6, 1)))
     g32, g64 = XtX.design_groups(D, k32), XtX.design_groups(D, k32.astype(np.int64))
     np.testing.assert_array_equal(g32.codes, g64.codes)
     np.testing.assert_array_equal(g32.codes, [2, 1, 3, 1, 2, 4])
-    np.testing.assert_array_equal(g32.levels["key"].to_numpy(), g64.levels["key"].to_numpy())
+    np.testing.assert_array_equal(g32.levels["key"], g64.levels["key"])
     y = np.arange(6.0)
     np.testing.assert_array_equal(g32.T @ y, g64.T @ y)
     m32 = XtX.design_groups(D, k32[::-1].copy(), levels=g32.levels)
@@ -292,51 +300,51 @@ def test_int32_min_is_a_value_not_missing():
 
 def test_composite_key_names_do_not_collide():
     # generated names avoid every given name; one levels column per input (xtx#e2yy)
-    D = XtX.design_matrix(np.ones((3, 1)))
+    D = XtX.from_array(np.ones((3, 1)))
     keys = [pd.Series([1, 1, 1], name="a"), pd.Series([2, 3, 2], name="a"),
             pd.Series([4, 4, 5], name="a1"), pd.Series([6, 6, 6], name="a"),
             pd.Series([7, 7, 7], name="a2"), pd.Series([8, 9, 9], name="a1"),
             np.array([0, 1, 1]), pd.Series([1, 1, 1], name="key7")]
     g = XtX.design_groups(D, keys)
-    assert list(g.levels.columns) == ["a", "a3", "a1", "a4", "a2", "a11", "key7", "key71"]
+    assert list(g.levels) == ["a", "a3", "a1", "a4", "a2", "a11", "key7", "key71"]
     np.testing.assert_array_equal(g.codes, [1, 3, 2])
     for j, k in enumerate(keys):  # each level row holds the values of its group
-        np.testing.assert_array_equal(g.levels.iloc[g.codes - 1, j].to_numpy(), np.asarray(k))
-    assert len(g.levels.drop_duplicates()) == g.G
+        np.testing.assert_array_equal(list(g.levels.values())[j][g.codes - 1], np.asarray(k))
+    assert len(pd.DataFrame(g.levels).drop_duplicates()) == g.G
     m = XtX.design_groups(D, keys, levels=g.levels)
     np.testing.assert_array_equal(m.codes, g.codes)
 
 
 def test_dataframe_key_with_repeated_labels():
     # columns read by position: a repeated label is one variable each (Roborev 1315)
-    D = XtX.design_matrix(np.ones((4, 1)))
+    D = XtX.from_array(np.ones((4, 1)))
     k = pd.DataFrame([[1, 2], [1, 3], [2, 2], [1, 2]], columns=["a", "a"])
     g = XtX.design_groups(D, k)
     ref = XtX.design_groups(D, pd.DataFrame({"a": k.iloc[:, 0], "b": k.iloc[:, 1]}))
     assert np.array_equal(g.codes, ref.codes)
-    assert list(g.levels.columns) == ["a", "a1"]
-    assert np.array_equal(g.levels.to_numpy(), ref.levels.to_numpy())
+    assert list(g.levels) == ["a", "a1"]
+    assert np.array_equal(list(g.levels.values()), list(ref.levels.values()))
 
 
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8])
 def test_group_batch_narrow_indices(dtype):
     x = np.arange(1., 301)
-    D = XtX.design_matrix(x[:, None])
+    D = XtX.from_array(x[:, None])
     sel = np.array([np.iinfo(dtype).max, 0], dtype=dtype)
     np.testing.assert_array_equal(D.crossprod(by=x, groups=sel)[:, 0, 0], x[sel] ** 2)
 
 
 @pytest.mark.parametrize("sequence", [list, tuple])
 def test_mixed_group_labels(sequence):
-    D = XtX.design_matrix([[1.], [2.], [3.]])
+    D = XtX.from_array([[1.], [2.], [3.]])
     by = sequence([1, "1", 1])
     g = XtX.design_groups(D, by)
-    assert g.levels.iloc[:, 0].tolist() == [1, "1"]
+    assert _only(g).tolist() == [1, "1"]
     np.testing.assert_array_equal(g.codes, [1, 2, 1])
     np.testing.assert_array_equal(D.crossprod(by=by)[:, 0, 0], [10., 4.])
     sums = XtX.design_statistic(D, by=by)
     assert sums.index.tolist() == [1, "1"]
-    np.testing.assert_array_equal(sums.iloc[:, 0], [4., 2.])
+    np.testing.assert_array_equal(sums.values[:, 0], [4., 2.])
     missing = sequence([1, np.nan, "a"])
     with pytest.raises(ValueError, match="missing"):
         D.crossprod(by=missing)

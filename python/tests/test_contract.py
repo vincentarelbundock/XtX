@@ -4,6 +4,7 @@ products (core/contract.c), against the dense matrix."""
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX import _ops
@@ -45,7 +46,7 @@ def close(a, b, tol=1e-11):
 
 @pytest.mark.parametrize("formula", FORMULAS)
 def test_contracted_products_match_dense(data, formula):
-    D = XtX.design_matrix(formula, data)
+    D = design_matrix(formula, data)
     assert D.structured
     X = np.asarray(D)
     n, p = X.shape
@@ -69,14 +70,14 @@ def test_contracted_products_match_dense(data, formula):
 
 
 def test_quad_over_the_cap_is_none(data, monkeypatch):
-    D = XtX.design_matrix("y ~ g * h + x", data)
+    D = design_matrix("y ~ g * h + x", data)
     V = np.eye(D.p)
     monkeypatch.setattr(_ops, "QUAD_CAP", -1)
     assert _ops.quad(D, V) is None
 
 
 def test_contracted_products_threads(data):
-    D = XtX.design_matrix("y ~ g * h * x", data)
+    D = design_matrix("y ~ g * h * x", data)
     Y = np.asfortranarray(np.random.default_rng(1).normal(size=(D.n, 2)))
     old = XtX.options()["threads"]
     try:

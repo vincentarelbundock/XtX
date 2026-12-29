@@ -118,6 +118,7 @@ fo <- y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
@@ -149,7 +150,7 @@ c(qr = all.equal(b_qr, coef(fit)),
 
   #calepin.elements.tab("Python")[
 ```python
-D = XtX.design_matrix(fo, d)
+D = model_matrix(fo, d, materializer=XtX.FormulaicMaterializer).rhs
 y = d["y"].to_numpy()
 b = np.linalg.solve(D.crossprod(), D.T @ y)
 X = np.asarray(D)
@@ -178,7 +179,7 @@ all.equal(b, coef(lm(fo, d_na)))
 ```python
 d_na = d.copy()
 d_na.loc[rng.choice(n, n // 20, replace=False), "x3"] = np.nan   # 5% of the rows
-D = XtX.design_matrix(fo, d_na)
+D = model_matrix(fo, d_na, materializer=XtX.FormulaicMaterializer).rhs
 D.n
 y = d_na["y"].loc[D.index].to_numpy()
 b = np.linalg.solve(D.crossprod(), D.T @ y)
@@ -207,7 +208,7 @@ all.equal(b, coef(lm(fo, d, weights = w)), check.attributes = FALSE)
   #calepin.elements.tab("Python")[
 ```python
 w = rng.uniform(0.5, 2, n)
-D = XtX.design_matrix(fo, d)
+D = model_matrix(fo, d, materializer=XtX.FormulaicMaterializer).rhs
 y = d["y"].to_numpy()
 m = XtX.design_products(D, y=y, w=w, outputs=["xtwx", "xtwy"])
 b = np.linalg.solve(m["xtwx"], m["xtwy"]).ravel()
@@ -254,7 +255,7 @@ dw = pd.DataFrame({
     "y": rng.normal(size=m), "x": rng.normal(size=m),
     "firm": pd.Categorical(rng.integers(0, 10_000, m)),     # 10,000 levels
     "year": pd.Categorical(rng.integers(2001, 2021, m))})   # 20 levels
-D = XtX.design_matrix("y ~ x + firm + year", dw)
+D = model_matrix("~ x + firm + year", dw, materializer=XtX.FormulaicMaterializer)
 S = D.to_sparse()                    # n x p CSC matrix
 G = (S.T @ S).tocsc()                # sparse X'X
 y = dw["y"].to_numpy()
@@ -303,9 +304,10 @@ db["y"] = db["x"] + (db["f"] == "b") + rng.normal(size=m)
 _ = con.register("db", db)
 _ = con.execute("CREATE TABLE d AS SELECT * FROM db")
 
-D = XtX.design_matrix("y ~ x + f", con, table="d")
+D = model_matrix("~ x + f", con, materializer=XtX.FormulaicMaterializer,
+                 materializer_params={"table": "d"})
 b = np.linalg.solve(D.crossprod(), D.T @ "y")
-X = np.asarray(XtX.design_matrix("y ~ x + f", db))
+X = np.asarray(model_matrix("~ x + f", db, materializer=XtX.FormulaicMaterializer))
 np.allclose(b, np.linalg.lstsq(X, db["y"].to_numpy(), rcond=None)[0])
 ```
   ]

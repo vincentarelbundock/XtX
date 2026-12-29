@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from XtX._design import quadratic_diagonal
 
 
@@ -64,7 +64,7 @@ def same(a, b, rtol=1e-10):
 @pytest.fixture(params=CASES, ids=[c[0] + "/" + c[1].__name__ for c in CASES])
 def design(request):
     f, make_bad = request.param
-    D = XtX.design_matrix(f, make_bad(make()), na_action="ignore")
+    D = design_matrix(f, make_bad(make()), na_action="ignore")
     assert not D.structured
     return D, np.asarray(D)
 
@@ -124,11 +124,11 @@ def test_moments_and_statistics(design):
         exp = np.vstack([(X * w[:, None])[by == k].sum(axis=0) for k in range(3)])
         same(s.to_numpy(), exp)
         mean = XtX.design_statistic(D, "mean")
-        same(mean.to_numpy(), X.mean(axis=0))
+        same(mean, X.mean(axis=0))
 
 
 def test_missing_factor_code_is_nan():
-    D = XtX.design_matrix("y ~ g * x + h", make())
+    D = design_matrix("y ~ g * x + h", make())
     assert D.structured
     # a missing code (below every level) makes the term's columns NaN
     for t in D._structure.terms:
@@ -151,7 +151,7 @@ def test_overflow_in_a_product():
     d = make()
     d["x"] = 1e200
     d["z"] = 1e200
-    D = XtX.design_matrix("y ~ x:z + g", d)
+    D = design_matrix("y ~ x:z + g", d)
     X = np.asarray(D)
     assert not XtX.design_finite(D)
     assert not np.all(np.isfinite(X))
@@ -171,7 +171,7 @@ def test_entries_are_the_dense_values_bit_for_bit(design):
 @pytest.mark.parametrize("weight", [1e-300, -1e-300])
 def test_extreme_weight_symmetry(dense, weight):
     data = pd.DataFrame({"x": [1e-200], "y": [1.]})
-    base = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0 + x + y", data)
+    base = XtX.from_array(data.to_numpy()) if dense else design_matrix("0 + x + y", data)
     D = base * 1e150
     expected = np.sign(weight) * np.array([[0., 1e-200], [1e-200, 1.]])
     for gram in (D.crossprod(weights=[weight]), moments(D, [1.], weights=[weight])["xtx"]):
@@ -180,7 +180,7 @@ def test_extreme_weight_symmetry(dense, weight):
 
 
 def test_extreme_scale_structured_base():
-    base = XtX.design_matrix("0 + x", pd.DataFrame({"x": [1e-40]}))
+    base = design_matrix("0 + x", pd.DataFrame({"x": [1e-40]}))
     assert base.structured
     D = base * 1e155
     X = D.to_numpy()
@@ -192,11 +192,11 @@ def test_extreme_scale_structured_base():
 @pytest.mark.parametrize("dense", [False, True])
 def test_weighted_exponent_range(dense):
     data = pd.DataFrame({"x": [1e200], "y": [1e-280]})
-    D = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0+x+y", data)
+    D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x+y", data)
     np.testing.assert_array_equal(D[...].to_numpy(), D.to_numpy())
     G = D.crossprod(weights=[1e-100])
     np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
     data = pd.DataFrame({"x": [1e40]})
-    D = XtX.design_matrix(data.to_numpy()) if dense else XtX.design_matrix("0+x", data)
+    D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x", data)
     mo = moments(D * 1e100, [1e-180], weights=[1e-180])
     np.testing.assert_allclose(mo["xty"], [1e-220], atol=0)

@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def gramoperator( x: Any,">
+    <meta property="og:description" content="def gramoperator( x: Any,">
+    <meta name="twitter:description" content="def gramoperator( x: Any,">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3168,8 +3205,9 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">blocks</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">bool</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">True</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">rhs</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>
 )</code></pre></div><h3 id="description">Description</h3><p>The operator stands for X’WX + diag(ridge). It serves iterative solvers, such as conjugate gradients, when <code>x</code> has too many columns for its Gram matrix. With fewer, <code>x.crossprod(weights=w)</code> and a direct solver are simpler and faster.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design in memory or a numeric matrix, finite and not empty.</td></tr><tr><td><code>weights</code></td><td>Optional finite weights, one per row. With a negative weight, <code>precondition()</code> raises an error.</td></tr><tr><td><code>ridge</code></td><td>A non-negative number, or one per column, added to the diagonal.</td></tr><tr><td><code>blocks</code></td><td>Whether <code>precondition()</code> uses the factors of the design, and not only the diagonal.</td></tr><tr><td><code>rhs</code></td><td>Optional vector or matrix with one row per row of <code>x</code>, for the attribute <code>transpose</code>. It is not weighted: give <code>w * y</code> for the right-hand side of a weighted regression.</td></tr></table><h3 id="value">Value</h3><p>An object with</p><p>* <code>mult(v)</code>: the product with a vector of one value per column of <code>x</code>, or a matrix of several;</p><p><code>* ``precondition(r)``: an approximate solution of the system with right-hand side ``r``, for a solver to start</code>: from at each step. It is exact for some designs, such as one factor and its interactions;</p><p>* <code>diagonal</code>: the diagonal of X’WX + diag(ridge); * <code>transpose</code>: X’ rhs, or None; * <code>compact</code>: whether the products use sums by levels of the factors, and no longer read the rows; * <code>cells</code>: the number of combinations of levels of these sums, or None.</p><h3 id="notes">Notes</h3><p>The sums by levels need an intercept, factors with treatment contrasts, and a main effect for every factor and numeric variable. They are used when they save work. For new weights, make another operator from the same design, which keeps the layout of the sums.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>] <span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">g</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-17">list</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">abcabc</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">*</span> <span class="calepin-syntax-scope-23">4</span>})
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x * g</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x * g</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
 y <span class="calepin-syntax-scope-27">=</span> np.<span class="calepin-syntax-scope-22">arange</span>(<span class="calepin-syntax-scope-23">24</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>)
 A <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">gram_operator</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">rhs</span><span class="calepin-syntax-scope-27">=</span>y)
 A.cells</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>3</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">b <span class="calepin-syntax-scope-27">=</span> A.<span class="calepin-syntax-scope-22">precondition</span>(A.transpose)
@@ -3200,6 +3238,41 @@ A.cells</code></pre></div><div class="cell-output cell-output-stdout"><pre><code
     </div>
     
     
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
     
         
         
@@ -3525,11 +3598,11 @@ A.cells</code></pre></div><div class="cell-output cell-output-stdout"><pre><code
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.design_statistic.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.from_blocks.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">design_statistic</span>
+            <span class="calepin-website-page-nav-title">from_blocks</span>
           </span>
         </a>
         

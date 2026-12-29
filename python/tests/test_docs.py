@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def _tests():
     finder = doctest.DocTestFinder()
-    for name in XtX.__all__:
+    for name in [*XtX.__all__, "FormulaicMaterializer"]:
         for t in finder.find(getattr(XtX, name), name, globs={}):
             if t.examples:
                 yield t

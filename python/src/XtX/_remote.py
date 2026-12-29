@@ -1,7 +1,7 @@
 """Remote designs: the rows stay in DuckDB.
 
-``design_matrix(formula, con, table="d")`` returns a
-:class:`RemoteDesign`: the model matrix of ``formula`` on the rows of a table
+``model_matrix(formula, con, materializer=XtX.FormulaicMaterializer,
+materializer_params={"table": "d"})`` returns a :class:`RemoteDesign`: the model matrix of ``formula`` on the rows of a table
 in a DuckDB connection, never formed and never read.  Its products are
 computed by the database, which sends back sums by cell of the factors'
 levels (``GROUP BY``), and by the C core, which turns them into the products
@@ -27,8 +27,9 @@ of the design is found without their values), so the bare names work as
 well, ``sqrt(x)`` included, which formulaic does not know in memory.
 Rows with a missing value (NULL or NaN) in any variable of the formula
 are dropped (``na = "omit"``), as the in-memory design does.  The response
-of the formula is ignored; the ``y`` of ``D.T @ y`` is a column of the
-table or a SQL expression over its columns.
+of the formula, which must be numeric, is a :class:`RemoteColumn`; the ``y``
+of ``D.T @ y`` is such a column, a column of the table or a SQL expression
+over its columns.
 
 duckdb is an optional dependency (``pip install XtX[remote]``).
 """
@@ -43,12 +44,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
-from . import _core
-from . import _formulaic as F
-from . import _remote_compress
+from . import _core, _remote_compress
 from ._design import _reduction_axis
+from ._groups import GroupStatistics
+from ._numpy import unwrap
+from ._optional import F, pd
 from ._structure import Structure
 
 _INT_NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
@@ -273,7 +274,8 @@ def _colkind(ty: str) -> str:
 class RemoteDesign(_RemoteRows):
     """A model matrix whose rows are in a DuckDB table.
 
-    Built by :func:`design_matrix` with a DuckDB connection.  The matrix is
+    Built from a formula with ``materializer=XtX.FormulaicMaterializer`` when the data are a DuckDB
+    connection (with ``materializer_params={"table": name}``) or paths of Parquet files.  The matrix is
     never formed: the database sums, by cell of the factors' levels, the
     products that are needed, and the C core assembles them into
 
@@ -311,6 +313,8 @@ class RemoteDesign(_RemoteRows):
         The rows used (those with no missing variable) and the columns.
     columns : list of str
         The column names, those of formulaic's matrix.
+    model_spec : formulaic.ModelSpec
+        The same design on new data in a data frame: ``D.model_spec.get_model_matrix(data)``.
     """
 
     def __init__(self, con: Any, source: str, types: dict[str, str], structure: Structure, variables: list[_Var],
@@ -321,6 +325,7 @@ class RemoteDesign(_RemoteRows):
         self._structure, self._vars, self._filter = structure, variables, filt
         self.n, self.p = n, len(structure.names)
         self.columns = list(structure.names)
+        self.model_spec = structure.spec
         self._log = log if log is not None else []
         self._build_description()
 
@@ -667,14 +672,16 @@ class RemoteDesign(_RemoteRows):
         --------
         >>> import duckdb, numpy as np, pandas as pd
         >>> import XtX
+        >>> from formulaic import model_matrix
         >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0], "g": ["a", "b", "a", "b"]})
         >>> con = duckdb.connect()
         >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-        >>> D = XtX.design_matrix("y ~ g + x", con, table="d")
+        >>> D = model_matrix("~ g + x", con, materializer=XtX.FormulaicMaterializer,
+        ...                 materializer_params={"table": "d"})
         >>> F = D.filter(D.column("x") > 1.5)
         >>> F.n, F.columns == D.columns
         (3, True)
-        >>> bool(np.allclose(F.crossprod(), XtX.design_matrix("y ~ g + x", d)[1:].crossprod()))
+        >>> bool(np.allclose(F.crossprod(), model_matrix("~ g + x", d, materializer=XtX.FormulaicMaterializer)[1:].crossprod()))
         True
         """
         from ._remote_columns import RemoteColumn, _nodes_used
@@ -727,10 +734,12 @@ class RemoteDesign(_RemoteRows):
         --------
         >>> import duckdb, pandas as pd, numpy as np
         >>> import XtX
+        >>> from formulaic import model_matrix
         >>> con = duckdb.connect()
         >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [1.0, 2.0, 3.0, 5.0]})
         >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-        >>> D = XtX.design_matrix("y ~ x", con, table="d")
+        >>> D = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer,
+        ...                 materializer_params={"table": "d"})
         >>> z = D.column("log(y) + 2 * x")
         >>> bool(np.allclose(np.sort(np.asarray(z)), np.sort(np.log(d.y) + 2 * d.x)))
         True
@@ -752,9 +761,9 @@ class RemoteDesign(_RemoteRows):
     def _statistic(self, stat: str, by: Any, w: Any):
         if by is None:
             s = self._colsums(None, w, stat == "mean")
-            return pd.Series(s, index=self.columns)
+            return s
         ug, S = self._colsums(by, w, stat == "mean")
-        return pd.DataFrame(S, columns=self.columns, index=pd.Index(ug, name="by"))
+        return GroupStatistics(S, self.columns, {"by": np.asarray(ug)})
 
 
 def _remote_gram_args(D: Any, other: Any, by: Any) -> None:
@@ -762,7 +771,7 @@ def _remote_gram_args(D: Any, other: Any, by: Any) -> None:
     if by is not None:
         raise NotImplementedError("Gram matrices per group (`by=`) need a design in memory; for a remote design, "
                                   "compute each group's Gram matrix from its rows: `D.filter(\"g = 1\").crossprod()`.")
-    if other is None or other is D:
+    if other is None or unwrap(other) is D:
         return
     from ._remote_scaled import RemoteScaled
 
@@ -787,7 +796,7 @@ class RemoteTransposed:
 
     def __matmul__(self, y: Any) -> np.ndarray:
         D = self.design
-        if y is D:
+        if unwrap(y) is D:
             return D.crossprod()
         from ._remote_columns import RemoteColumn
 
@@ -808,23 +817,27 @@ class RemoteTransposed:
 # ----------------------------------------------------------------------------
 
 
-def _factors(formula: Any):
-    """The factors of a formula's left-hand side, if any, and of its right-hand side, in the order formulaic
-    parses them: (expr, looked up by name) pairs."""
-    from formulaic import Formula
-
-    f = Formula(formula)
-    lhsf = [fa for t in getattr(f, "lhs", []) for fa in t.factors] if hasattr(f, "lhs") and f.lhs is not None else []
-    rhs = f.rhs if hasattr(f, "rhs") else f
+def _factors(formula: Any) -> list:
+    """The factors of a formula, in the order formulaic parses them: (expr, looked up by name) pairs."""
     out: dict[str, Any] = {}
-    for t in rhs:
+    for t in formula:
         for fa in t.factors:
-            if fa.eval_method.value == "literal":
-                continue
-            out.setdefault(fa.expr, fa)
+            if fa.eval_method.value != "literal":
+                out.setdefault(fa.expr, fa)
     # (each with whether formulaic looks it up by name: a column, whatever its name)
-    return ([(fa.expr, fa.eval_method.value == "lookup") for fa in lhsf],
-            [(fa.expr, fa.eval_method.value == "lookup") for fa in out.values()])
+    return [(fa.expr, fa.eval_method.value == "lookup") for fa in out.values()]
+
+
+def _response(formula: Any, types: dict[str, str], kw: list | None) -> list:
+    """The columns of a response: numeric expressions."""
+    out = []
+    for t in formula:
+        v = _classify(t.factors[0].expr, types, kw, t.factors[0].eval_method.value == "lookup")
+        if len(t.factors) != 1 or v.kind != "numeric":
+            raise NotImplementedError(f"The response of a remote design must be numeric: `{t}` is not. For a text column, "
+                                      "make a numeric one in a view.")
+        out.append(v)
+    return out
 
 
 def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = False) -> _Var:
@@ -879,19 +892,15 @@ def _filter(vars_: list[_Var], kw: list | None) -> str:
     return " AND ".join("(%s)" % c for c in cond) if cond else "TRUE"
 
 
-def remote_design(formula: Any, con: Any, table: str | None = None, *,
-                  na_action: str = "drop", ensure_full_rank: bool = True, _lhs: bool = False,
-                  compress: Any = None, _select: str | None = None) -> RemoteDesign:
-    """See :func:`XtX.design_matrix`.  ``_select``: the statement of rows that are not a table (Parquet paths)."""
+def remote_design(spec: Any, con: Any, table: str | None = None, *, response: Any = None, compress: Any = None,
+                  _select: str | None = None, _lhs: bool = False) -> tuple[RemoteDesign, Any]:
+    """The design of a formulaic ``ModelSpec`` on the rows of a table, and the column of the formula `response` (or
+    None).  ``_select``: the statement of rows that are not a table (Parquet paths).  ``_lhs``: describe the response
+    as a variable of the design, as R does (the tests compare the statements)."""
     if table is None and _select is None:
-        raise ValueError("A DuckDB connection needs `table`, the name of a table or view.")
+        raise ValueError("A DuckDB connection needs the name of a table or view: "
+                         '`materializer_params={"table": name}`.')
     _no_nul(table, "table")
-    if na_action != "drop":
-        raise NotImplementedError('remote designs drop the rows with a missing value (na_action = "drop").')
-    if isinstance(formula, RemoteDesign):
-        raise NotImplementedError("a remote design cannot be applied to new data.")
-    if not isinstance(formula, str):
-        formula = str(formula)
     log: list[str] = []
 
     def run(q: str):
@@ -902,14 +911,12 @@ def remote_design(formula: Any, con: Any, table: str | None = None, *,
     select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else _select
     types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
-    lhs, rhs = _factors(formula)
-    variables = [_classify(e, types, kw, lk) for e, lk in rhs]
-    if _lhs and len(lhs) == 1:
-        variables.insert(0, _classify(lhs[0][0], types, kw, lhs[0][1]))
-    filt = _filter(variables, kw)
+    variables = [_classify(e, types, kw, lk) for e, lk in _factors(spec.formula)]
+    ys = [] if response is None else _response(response, types, kw)
+    filt = _filter(variables + ys, kw)
 
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);
-    # the numeric variables are not evaluated (their SQL is): F.build() gives them columns of ones
+    # the numeric variables are not evaluated (their SQL is): F.design() gives them columns of ones
     proto: dict[str, Any] = {}
     texts: dict[str, tuple[list, list]] = {}
     for v in variables:
@@ -937,7 +944,7 @@ def remote_design(formula: Any, con: Any, table: str | None = None, *,
         frame[c] = x
     data = pd.DataFrame(frame, index=range(n_rows))
     numeric = {v.expr for v in variables if v.kind == "numeric"}
-    S = F.build(F.rhs_formula(formula), data, numeric=numeric, na_action="drop", ensure_full_rank=ensure_full_rank)
+    S = F.design(spec, data, numeric=numeric)._structure
     if S is None:
         raise NotImplementedError("this formula has a term that remote designs do not support.")
     if S.n != n_rows:  # a dropped prototype row could take a level with it
@@ -945,7 +952,7 @@ def remote_design(formula: Any, con: Any, table: str | None = None, *,
 
     # variables in the order of the structure (the order of the statements), with their levels
     by_expr = {v.expr: v for v in variables}
-    order: list[_Var] = [variables[0]] if _lhs and len(lhs) == 1 else []
+    order: list[_Var] = ys[:1] if _lhs else []
     ids: dict[int, int] = {}
     seen: dict[int, str] = {}
     for t in S.terms:
@@ -972,10 +979,14 @@ def remote_design(formula: Any, con: Any, table: str | None = None, *,
         for var, ex in seen.items():
             if ex == v.expr:
                 ids[var] = pos + 1
-    filt = _filter(order, kw)
+    filt = _filter(order + ys, kw)
     n = int(run(f"SELECT COUNT(*) FROM ({select}) AS s WHERE {filt}").fetchall()[0][0])
     if n == 0:
         raise ValueError("The remote data has no rows with every variable of the formula present.")
     D = RemoteDesign(con, select, types, S, order, filt, n, kw, log, ids)
     _remote_compress.attach(D, table, compress)
-    return D
+    if response is None:
+        return D, None
+    from ._remote_columns import RemoteColumn
+
+    return D, RemoteColumn(D, [v.sql for v in ys], (), vec=False, label=[v.expr for v in ys])

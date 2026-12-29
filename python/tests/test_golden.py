@@ -22,7 +22,7 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from XtX._design import quadratic_diagonal
 
 GOLDEN = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden"
@@ -142,7 +142,7 @@ def test_formulaic_matrix_is_R_matrix(case):
 def test_golden(case):
     """Every quantity of the case; all the problems are reported."""
     r = RES[case]
-    D = XtX.design_matrix(CASES[case], DATA)
+    D = design_matrix(CASES[case], DATA)
     y, w, by = DATA["y"].to_numpy(), DATA["w"].to_numpy(), DATA["by"].to_numpy()
     got = {
         "X": np.asarray(D),
@@ -168,7 +168,7 @@ def test_golden(case):
 @pytest.mark.parametrize("dense", [False, True])
 def test_extreme_scales(dense):
     data = pd.read_csv(GOLDEN / "scales.csv")
-    base = XtX.design_matrix(data[["x"]].to_numpy()) if dense else XtX.design_matrix("0 + x", data)
+    base = XtX.from_array(data[["x"]].to_numpy()) if dense else design_matrix("0 + x", data)
     design = base * data.scale.to_numpy()
     X = data[["expected"]].to_numpy()
     w = np.arange(1., len(data) + 1)
@@ -185,16 +185,16 @@ def test_extreme_scales(dense):
 
 def test_qr_boundaries():
     for x, y, coef, delta, rank in pd.read_csv(GOLDEN / "qr.csv").itertuples(index=False, name=None):
-        q = XtX.qr(XtX.design_matrix("0 + x", pd.DataFrame({"x": [x] * 4})))
+        q = XtX.qr(design_matrix("0 + x", pd.DataFrame({"x": [x] * 4})))
         np.testing.assert_allclose(q.coef([y] * 4), [coef], atol=0, rtol=1e-12)
-        D = XtX.design_matrix("0 + x + z", pd.DataFrame({"x": [1., 0.], "z": [1., delta]}))
+        D = design_matrix("0 + x + z", pd.DataFrame({"x": [1., 0.], "z": [1., delta]}))
         assert XtX.qr(D).rank == rank
 
 
 def test_grouped_gram_boundaries():
     for n, p, width in pd.read_csv(GOLDEN / "gram.csv").itertuples(index=False, name=None):
         levels = np.arange(n) % p
-        D = XtX.design_matrix("0 + f", pd.DataFrame({"f": pd.Categorical(np.tile(levels, 2))}))
+        D = design_matrix("0 + f", pd.DataFrame({"f": pd.Categorical(np.tile(levels, 2))}))
         actual = D[:, :width].crossprod(by=np.repeat([0, 1], n))
         expected = np.diag(np.bincount(levels)[:width])
         np.testing.assert_array_equal(actual, np.stack([expected, expected]))
@@ -202,7 +202,7 @@ def test_grouped_gram_boundaries():
 
 def test_centered_and_repeated_columns():
     d = pd.read_csv(GOLDEN / "selected.csv")
-    D = XtX.design_matrix("1 + x", d)
+    D = design_matrix("1 + x", d)
     q = XtX.qr(D)
     np.testing.assert_allclose(q.coef(3 * d.x - 2), [-2., 3.], atol=1e-7, rtol=0)
     J = D * d.s.to_numpy() - D * d.t.to_numpy()

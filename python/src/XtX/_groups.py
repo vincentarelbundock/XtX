@@ -12,31 +12,78 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
+from ._numpy import unwrap
 from . import _core
-from ._pandas import to_pandas
 
 # Integer keys whose range is at most this many values are coded by direct
 # indexing (levels sorted for free); wider ones by hashing, sorted after.
 _MAXRANGE = 1e6
 
 
+class _Coded:
+    """A categorical variable: the 0-based code of each row (-1: missing) and the categories, in their order."""
+
+    ndim = 1
+
+    def __init__(self, codes: Any, categories: Any):
+        self.codes = np.asarray(codes)
+        self.categories = np.asarray(categories)
+
+    def __len__(self) -> int:
+        return len(self.codes)
+
+    def values(self) -> np.ndarray:
+        """The category of each row (None where it is missing)."""
+        missing = self.codes < 0
+        if not missing.any():
+            return self.categories[self.codes]
+        out = np.full(len(self), None, dtype=object)
+        out[~missing] = self.categories[self.codes[~missing]]
+        return out
+
+
 def _values(v: Any) -> Any:
-    """A key variable as a pandas Series, Categorical or numpy array."""
-    if isinstance(v, (pd.Series, pd.Index)):
-        return v.array if isinstance(v.dtype, pd.CategoricalDtype) else v.to_numpy()
-    if isinstance(v, pd.Categorical):
-        return v
-    if hasattr(v, "to_pandas"):  # polars / pyarrow
-        return _values(to_pandas(v))
+    """A key variable as a numpy array, or :class:`_Coded` for a categorical. The types of other libraries are
+    recognized by what they offer: none is imported."""
+    if hasattr(v, "codes") and hasattr(v, "categories"):  # a pandas Categorical
+        return _Coded(v.codes, v.categories)
+    if hasattr(getattr(v, "dtype", None), "categories") and hasattr(getattr(v, "cat", None), "codes"):  # its Series
+        return _Coded(v.cat.codes, v.cat.categories)
+    if hasattr(v, "to_native"):  # narwhals
+        return _values(v.to_native())
+    if hasattr(v, "to_physical"):  # polars
+        kind = type(v.dtype).__name__
+        if kind == "Enum":  # all its categories, in their order
+            return _Coded(v.to_physical().cast(int).fill_null(-1).to_numpy(), v.dtype.categories.to_numpy())
+        if kind == "Categorical":  # the categories that occur, in order of appearance
+            return _first_seen(v.cast(str).to_numpy())
+    if hasattr(v, "combine_chunks"):  # a pyarrow ChunkedArray
+        v = v.combine_chunks()
+    if hasattr(v, "dictionary_encode"):  # a pyarrow Array
+        if hasattr(v, "dictionary") and hasattr(v, "indices"):
+            return _Coded(v.indices.fill_null(-1).to_numpy(zero_copy_only=False),
+                          v.dictionary.to_numpy(zero_copy_only=False))
+        return v.to_numpy(zero_copy_only=False)
     if hasattr(v, "to_numpy") and not isinstance(v, np.ndarray):
         return v.to_numpy()
     # NumPy can promote mixed labels to strings (even NaN becomes "nan")
     # or round large integers to floats before we have assigned codes.
     if isinstance(v, (list, tuple)) and v and any(type(x) is not type(v[0]) for x in v):
-        return np.asarray(v, dtype=object)
+        return _objects(v)
     return np.asarray(v)
+
+
+def _first_seen(a: np.ndarray) -> _Coded:
+    present = np.array([x is not None for x in a.tolist()], dtype=bool)
+    codes = np.full(len(a), -1, dtype=np.int32)
+    c, _, levels = factorize(a[present], "", sort=False)
+    codes[present] = c - 1
+    return _Coded(codes, levels)
+
+
+def _objects(x: Any) -> np.ndarray:
+    return np.fromiter(x, dtype=object, count=len(x))
 
 
 def _compress(codes: np.ndarray, G: int) -> tuple[np.ndarray, np.ndarray]:
@@ -47,88 +94,135 @@ def _compress(codes: np.ndarray, G: int) -> tuple[np.ndarray, np.ndarray]:
     return np.ascontiguousarray(new[codes]), np.flatnonzero(present)
 
 
-def _code_variable(v: Any, name: str) -> tuple[np.ndarray, int, Any]:
-    """Codes (int32, 1..G, sorted level order), G and the levels (an array
-    or Categorical, in code order) of one key variable. Raises on missing
-    values."""
-    if isinstance(v, pd.Categorical):
-        codes = np.asarray(v.codes)
-        if (codes < 0).any():
+def _code_variable(v: Any, name: str) -> tuple[np.ndarray, int, np.ndarray]:
+    """Codes (int32, 1..G, sorted level order), G and the levels (in code
+    order) of one key variable. Raises on missing values."""
+    if isinstance(v, _Coded):
+        if (v.codes < 0).any():
             raise ValueError(_na_msg(name))
-        c, keep = _compress(codes, len(v.categories))
-        levels = pd.Categorical.from_codes(np.arange(len(keep)), dtype=pd.CategoricalDtype(
-            v.categories[keep], ordered=v.ordered))
-        return c, len(keep), levels
+        c, keep = _compress(v.codes, len(v.categories))
+        return c, len(keep), v.categories[keep]
     a = np.asarray(v)
     if a.ndim != 1:
         raise ValueError(f"`key`: variable `{name}` must be a vector.")
-    kind = a.dtype.kind
-    # the core's coding: floats, booleans and integers of up to 32 bits
-    # (wider integers are factorized exactly below, as are int32 keys holding
-    # INT_MIN, a valid value here but the core's missing integer)
-    small_int = (kind == "i" and a.dtype.itemsize < 4) or (kind == "u" and a.dtype.itemsize < 4)
-    int32 = kind == "i" and a.dtype.itemsize == 4 and not (a.size and a.min() == np.iinfo(np.int32).min)
-    if kind == "f" or kind == "b" or small_int or int32:
-        src = a.astype(np.int32) if kind == "b" else a  # logical keys give integer levels 0 and 1
-        res = _core.group_code(src, _MAXRANGE)
-        if res is None:
-            raise ValueError(_na_msg(name))
-        codes, G, vals, _cnt, hashed = res
-        if hashed:  # levels in order of first appearance: sort them
-            order = np.argsort(vals, kind="stable")
-            rank = np.empty(G, dtype=np.int32)
-            rank[order] = np.arange(1, G + 1, dtype=np.int32)
-            codes = rank[codes - 1]
-            vals = vals[order]
-        return np.ascontiguousarray(codes, dtype=np.int32), int(G), vals.astype(src.dtype)
     try:
-        return _factorize(a, _na_msg(name))
+        return factorize(a, _na_msg(name))
     except TypeError as e:
         raise ValueError(f"`key`: variable `{name}` has values that cannot be ordered.") from e
 
 
-def _factorize(values: np.ndarray, missing: str) -> tuple[np.ndarray, int, np.ndarray]:
-    """Sorted levels and one-based codes. Pandas sorts numbers before strings."""
-    codes, uniques = pd.factorize(values, sort=True, use_na_sentinel=True)
-    if (codes < 0).any():
+def factorize(a: np.ndarray, missing: str, sort: bool = True) -> tuple[np.ndarray, int, np.ndarray]:
+    """The codes (int32, 1..G) of the values of a vector, G and the levels,
+    sorted (numbers before strings) or in order of first appearance. A
+    missing value is an error, `missing`. Booleans give integer levels."""
+    kind = a.dtype.kind
+    if kind in "mM":
+        if np.isnat(a).any():
+            raise ValueError(missing)
+        codes, G, levels = _factorize_numbers(a.astype(np.int64), missing)
+        levels = levels.astype(a.dtype)
+    elif kind in "biuf":
+        codes, G, levels = _factorize_numbers(a.astype(np.int32) if kind == "b" else a, missing)
+    else:
+        return _factorize_objects(a, missing, sort)
+    if sort or G == 0:
+        return codes, G, levels
+    first = np.empty(G, dtype=np.intp)
+    first[codes[::-1] - 1] = np.arange(len(codes) - 1, -1, -1)  # (the last assignment, the first row, stays)
+    order = np.argsort(first)
+    rank = np.empty(G, dtype=np.int32)
+    rank[order] = np.arange(1, G + 1, dtype=np.int32)
+    return rank[codes - 1], G, levels[order]
+
+
+def _factorize_numbers(a: np.ndarray, missing: str) -> tuple[np.ndarray, int, np.ndarray]:
+    if not a.size:
+        return np.zeros(0, dtype=np.int32), 0, a
+    src = a
+    if a.dtype.kind in "iu" and a.dtype.itemsize >= 4 and a.size:
+        # The core codes integers of up to 32 bits, and reads INT_MIN, a valid value here, as missing.
+        # Wider integers are hashed as doubles, which hold those up to 2^53 exactly; beyond, they are sorted.
+        info, low, high = np.iinfo(np.int32), int(a.min()), int(a.max())
+        if info.min < low and high <= info.max:
+            src = a.astype(np.int32)
+        elif -(2**53) <= low and high <= 2**53:
+            src = a.astype(np.float64)
+        else:
+            levels, codes = np.unique(a, return_inverse=True)
+            return np.ascontiguousarray(codes.reshape(-1) + 1, dtype=np.int32), len(levels), levels
+    res = _core.group_code(np.ascontiguousarray(src), _MAXRANGE)
+    if res is None:
         raise ValueError(missing)
-    return np.ascontiguousarray(codes.astype(np.int32) + 1), len(uniques), uniques
+    codes, G, vals, _cnt, hashed = res
+    if hashed:  # levels in order of first appearance: sort them
+        order = np.argsort(vals, kind="stable")
+        rank = np.empty(G, dtype=np.int32)
+        rank[order] = np.arange(1, G + 1, dtype=np.int32)
+        codes = rank[codes - 1]
+        vals = vals[order]
+    return np.ascontiguousarray(codes, dtype=np.int32), int(G), vals.astype(a.dtype)
 
 
-def _by_codes(by: Any, n: int) -> tuple[np.ndarray, int, np.ndarray]:
-    """A vector of labels passed directly to crossprod or design_statistic."""
-    v = np.asarray(_values(by))
+def _factorize_objects(a: np.ndarray, missing: str, sort: bool) -> tuple[np.ndarray, int, np.ndarray]:
+    values = a.tolist()
+    levels = list(dict.fromkeys(values))
+    if any(map(_is_missing, levels)):
+        raise ValueError(missing)
+    if sort:
+        levels = _sorted(levels)
+    code = {v: k for k, v in enumerate(levels, 1)}
+    codes = np.fromiter(map(code.__getitem__, values), dtype=np.int32, count=len(values))
+    return codes, len(levels), _objects(levels) if a.dtype.kind == "O" else np.asarray(levels, dtype=a.dtype)
+
+
+def _is_missing(x: Any) -> bool:
+    """None, NaN, NaT or pandas' NA, whose comparisons have no truth value."""
+    if x is None:
+        return True
+    try:
+        return bool(x != x)
+    except TypeError:
+        return True
+
+
+def _sorted(levels: list) -> list:
+    try:
+        return sorted(levels)
+    except TypeError:  # numbers, then strings
+        return (sorted(v for v in levels if not isinstance(v, str)) + sorted(v for v in levels if isinstance(v, str)))
+
+
+def _by_codes(by: Any, n: int, sort: bool = True) -> tuple[np.ndarray, int, np.ndarray]:
+    """A vector of labels passed directly to an operation: codes, their number and the labels."""
+    v = _values(by)
+    v = v.values() if isinstance(v, _Coded) else np.asarray(v)
     if v.shape != (n,):
         raise ValueError(f"`by` must have one value per row of the design ({n}).")
-    return _factorize(v, "`by` has missing values.")
+    codes, G, labels = factorize(v, "`by` has missing values.", sort)
+    return codes, G, labels.astype(bool) if v.dtype.kind == "b" else labels
 
 
 def _na_msg(name: str) -> str:
     return (f"`key` has missing values (variable `{name}`): every row of the design needs a group. "
-            "Select the rows with a key first (design_matrix() of those rows, or `D[mask]`).")
+            "Select the rows with a key first (a design of those rows, or `D[mask]`).")
 
 
 def _key_name(k: Any, default: str) -> str:
-    """The name of a key variable: a pandas Series' name, or a polars (or
-    narwhals) Series' name when it has one (an unnamed polars Series has "")."""
-    if isinstance(k, pd.Series):
-        return default if k.name is None else str(k.name)
-    if isinstance(k, (np.ndarray, pd.Index, pd.Categorical, list, tuple)):
-        return default
+    """The name of a key variable that has one (an unnamed polars Series has "")."""
     name = getattr(k, "name", None)
-    return name if isinstance(name, str) and name else default
+    return default if name is None or name == "" else str(name)
 
 
 def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
     """The names and values of the key variables."""
-    if isinstance(key, pd.DataFrame):  # (by position: labels may repeat)
+    if hasattr(key, "iloc") and hasattr(key, "columns"):  # pandas (by position: labels may repeat)
         names, cols = [str(c) for c in key.columns], [_values(key.iloc[:, j]) for j in range(key.shape[1])]
     elif hasattr(key, "columns") and hasattr(key, "get_column"):  # polars DataFrame
         names, cols = [str(c) for c in key.columns], [_values(key[c]) for c in key.columns]
     elif isinstance(key, dict):
         names, cols = [str(k) for k in key], [_values(v) for v in key.values()]
     elif isinstance(key, (list, tuple)) and len(key) and all(
-            isinstance(k, (pd.Series, pd.Categorical, np.ndarray, list, tuple)) or hasattr(k, "to_numpy")
+            isinstance(k, (np.ndarray, list, tuple)) or hasattr(k, "to_numpy") or hasattr(k, "categories")
             for k in key) and not np.isscalar(key[0]):
         cols = [_values(k) for k in key]
         names = [_key_name(k, f"key{j + 1}") for j, k in enumerate(key)]
@@ -184,9 +278,10 @@ class Groups:
         only).
     G : int
         The number of groups.
-    levels : pandas.DataFrame
-        ``G`` rows, one column per key variable: the values of the key in
-        each group, in code order (row ``l`` is group ``l+1``).
+    levels : dict of numpy.ndarray
+        One array per key variable, by name: its value in each group, in
+        code order (entry ``l`` is group ``l+1``). ``pandas.DataFrame(g.levels)``
+        is a table of the groups.
     n : int
         The number of rows of the design.
     design : Design
@@ -196,7 +291,7 @@ class Groups:
     __array_priority__ = 100
     __array_ufunc__ = None
 
-    def __init__(self, codes: np.ndarray, G: int, levels: pd.DataFrame, design: Any):
+    def __init__(self, codes: np.ndarray, G: int, levels: dict[str, np.ndarray], design: Any):
         self.codes = codes
         self.G = int(G)
         self.levels = levels
@@ -204,11 +299,8 @@ class Groups:
         self.design = design
 
     def __repr__(self) -> str:
-        shown = self.levels.head(6)
-        body = "\n".join("  " + ln for ln in shown.to_string().splitlines())
-        more = f"\n  ... ({self.G - 6} more)" if self.G > 6 else ""
-        return (f"<Groups: {self.G} group{'' if self.G == 1 else 's'} of {', '.join(map(str, self.levels.columns))}; "
-                f"{self.n} rows>\n{body}{more}")
+        return (f"<Groups: {self.G} group{'' if self.G == 1 else 's'} of {', '.join(self.levels)}; "
+                f"{self.n} rows>\n{_table(self.levels, self.G)}")
 
     def __len__(self) -> int:
         return self.n
@@ -232,12 +324,6 @@ class Groups:
             raise ValueError("The grouping has rows without a group (made with `levels=`): "
                              "it works with `g @ values` only, not with sums or crosstabs.")
         return self.codes
-
-    def _index(self) -> pd.Index:
-        lv = self.levels
-        if lv.shape[1] == 1:
-            return pd.Index(lv.iloc[:, 0], name=lv.columns[0])
-        return pd.MultiIndex.from_frame(lv)
 
     # --- g @ values ---------------------------------------------------
 
@@ -274,7 +360,7 @@ class GroupsT:
         from ._design import Design, _group_sums
         from ._options import n_threads
 
-        g = self.groups
+        g, other = self.groups, unwrap(other)
         if isinstance(other, Groups):
             codes, codes2 = g._sum_codes(), other._sum_codes()
             if other.n != g.n:
@@ -302,7 +388,7 @@ class GroupsT:
         return _core.group_sum(np.ascontiguousarray(codes), g.G, np.asfortranarray(y), n_threads())
 
 
-def design_groups(x: Any, key: Any, levels: pd.DataFrame | None = None) -> Groups:
+def design_groups(x: Any, key: Any, levels: Any = None) -> Groups:
     """The groups of the rows of a design, from the values of a key.
 
     Parameters
@@ -320,8 +406,8 @@ def design_groups(x: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
         of its formula, so variables cannot be named: pass the values (for
         instance ``df["firm"]``).
     levels
-        None, or the ``levels`` of a grouping made before (a DataFrame with
-        one column per key variable): the rows are then coded against those
+        None, or the ``levels`` of a grouping made before (a dict or a data
+        frame, with one column per key variable): the rows are then coded against those
         levels, as new data against the levels of a fit, instead of the
         levels that occur in ``x``. Rows whose key is missing or not among
         ``levels`` get the code 0 (no error): such a grouping works with
@@ -345,8 +431,9 @@ def design_groups(x: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
     Examples
     --------
     >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, 2, 3, 4], "firm": ["b", "a", "b", "a"]})
-    >>> D = XtX.design_matrix("y ~ 1", d)
+    >>> D = model_matrix("~ 1", d, materializer=XtX.FormulaicMaterializer)
     >>> g = XtX.design_groups(D, d["firm"])
     >>> g.codes
     array([2, 1, 2, 1], dtype=int32)
@@ -359,18 +446,18 @@ def design_groups(x: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
     >>> import duckdb
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> R = XtX.design_matrix("y ~ 1", con, table="d")
+    >>> R = model_matrix("~ 1", con, materializer=XtX.FormulaicMaterializer,
+    ...                 materializer_params={"table": "d"})
     >>> gr = XtX.design_groups(R, "firm")
     >>> gr.levels["firm"].tolist()
     ['a', 'b']
     >>> gr.T @ "y"
     array([6., 4.])
-    >>> XtX.design_statistic(R, "mean", by=gr)
-          Intercept
-    firm           
-    a           1.0
-    b           1.0
+    >>> XtX.design_statistic(R, "mean", by=gr).values
+    array([[1.],
+           [1.]])
     """
+    x = unwrap(x)
     from ._design import Design
     from ._remote import RemoteDesign
 
@@ -379,7 +466,7 @@ def design_groups(x: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
 
         return remote_groups(x, key, levels)
     if not isinstance(x, Design):
-        raise TypeError("`x` must be a design made by design_matrix().")
+        raise TypeError("`x` must be a design.")
     n = x.n
     names, cols = _key_parts(key, n)
     if levels is not None:
@@ -395,41 +482,123 @@ def design_groups(x: Any, key: Any, levels: pd.DataFrame | None = None) -> Group
     # the level of each variable in each group, from the first row of the group
     rows = None if first is None else np.asarray(first, dtype=np.intp) - 1
     data = {nm: vj[np.arange(G) if rows is None else cj[rows] - 1] for nm, (cj, vj) in zip(names, lv)}
-    return Groups(np.ascontiguousarray(codes, dtype=np.int32), G, pd.DataFrame(data), x)
+    return Groups(np.ascontiguousarray(codes, dtype=np.int32), G, data, x)
 
 
-def _match_keys(cols: list[Any]) -> tuple[Any, np.ndarray]:
-    """An Index (a MultiIndex for several variables) of the key rows, with
-    a mask of the rows whose values are all present."""
-    arrs, ok = [], np.ones(len(cols[0]), dtype=bool)
-    for c in cols:
-        if isinstance(c, pd.Categorical):
-            a = np.asarray(c.astype(object))
-        else:
-            a = np.asarray(c)
-        if a.dtype.kind == "b":
-            a = a.astype(np.int64)
-        s = pd.Series(a)
-        ok &= ~s.isna().to_numpy()
-        arrs.append(a)
-    if len(arrs) == 1:
-        return pd.Index(arrs[0]), ok
-    return pd.MultiIndex.from_arrays(arrs), ok
+def _plain(v: Any) -> np.ndarray:
+    a = v.values() if isinstance(v, _Coded) else np.asarray(v)
+    return a.astype(np.int64) if a.dtype.kind == "b" else a
 
 
-def _matched(D: Any, names: list[str], cols: list[Any], levels: pd.DataFrame) -> Groups:
+def _find(levels: np.ndarray, a: np.ndarray) -> np.ndarray:
+    """The position of each value of `a` among distinct levels, sorted when they are numbers, or -1."""
+    kinds = levels.dtype.kind, a.dtype.kind
+    if not len(levels):
+        return np.full(len(a), -1, dtype=np.int64)
+    if kinds in (("i", "i"), ("u", "u"), ("f", "f"), ("M", "M"), ("m", "m")):
+        pos = np.minimum(np.searchsorted(levels, a), len(levels) - 1)
+        return np.where(levels[pos] == a, pos, -1)
+    at = {v: k for k, v in enumerate(levels.tolist())}  # (exact between integers and floats)
+    return np.fromiter((at.get(v, -1) for v in a.tolist()), dtype=np.int64, count=len(a))
+
+
+def _matched(D: Any, names: list[str], cols: list[Any], levels: Any) -> Groups:
     """The rows of D coded against given levels (code 0 when not among them)."""
-    if not isinstance(levels, pd.DataFrame) or levels.shape[1] != len(cols):
-        raise ValueError("`levels` must be the `levels` of a grouping: a DataFrame with one column "
-                         f"per key variable ({len(cols)}).")
-    lcols = [_values(levels.iloc[:, j]) for j in range(levels.shape[1])]
-    lidx, lok = _match_keys(lcols)
-    if not lok.all() or lidx.has_duplicates:
-        raise ValueError("`levels` must have no missing values and no repeated rows.")
-    ridx, rok = _match_keys(cols)
-    codes = np.zeros(D.n, dtype=np.int32)
-    if rok.any():
-        sub = ridx[rok]
-        pos = lidx.get_indexer(sub)
-        codes[rok] = (pos + 1).astype(np.int32)  # -1 (not found) gives 0
-    return Groups(codes, len(levels), levels.reset_index(drop=True), D)
+    wrong = ValueError("`levels` must be the `levels` of a grouping: one column per key variable "
+                       f"({len(cols)}), all of the same length.")
+    if not isinstance(levels, dict) and not hasattr(levels, "columns"):
+        raise wrong
+    try:
+        G = len(next(iter(levels.values()))) if isinstance(levels, dict) else len(levels)
+        lnames, lcols = _key_parts(levels, G)
+    except (StopIteration, ValueError):
+        raise wrong from None
+    if len(lcols) != len(cols):
+        raise wrong
+    bad = "`levels` must have no missing values and no repeated rows."
+    # Code the pairs of (values of the first variables, value of the next), among those of the levels.
+    of_level, of_row = np.zeros(G, dtype=np.int64), np.zeros(D.n, dtype=np.int64)
+    for lc, c in zip(map(_plain, lcols), map(_plain, cols)):
+        codes, K, distinct = factorize(lc, bad, sort=lc.dtype.kind in "iufmM")
+        at = _find(distinct, c)
+        pairs, of_level = np.unique(of_level * K + codes - 1, return_inverse=True)
+        of_row = _find(pairs, np.where((of_row < 0) | (at < 0), -1, of_row * K + at))
+    if len(np.unique(of_level)) < G:
+        raise ValueError(bad)
+    position = np.zeros(G + 1, dtype=np.int32)  # (the last entry, 0, is for rows that are not found: -1)
+    position[of_level] = np.arange(1, G + 1, dtype=np.int32)
+    return Groups(position[of_row], G, {nm: _level_values(c) for nm, c in zip(lnames, lcols)}, D)
+
+
+def _level_values(c: Any) -> np.ndarray:
+    return c.values() if isinstance(c, _Coded) else np.asarray(c)
+
+
+# ----------------------------------------------------------------------
+# Results with one row per group
+# ----------------------------------------------------------------------
+
+
+def _table(levels: dict[str, np.ndarray], G: int, columns: Any = (), values: Any = None) -> str:
+    """The first groups as text: their levels, then the values."""
+    k = min(G, 6)
+    cells = [[str(nm), *(str(v) for v in np.asarray(lv[:k]).tolist())] for nm, lv in levels.items()]
+    cells += [[nm, *(f"{v:.6g}" for v in values[:k, j])] for j, nm in enumerate(columns[:6])]
+    widths = [max(map(len, c)) for c in cells]
+    lines = ["  " + "  ".join(c[i].rjust(w) for c, w in zip(cells, widths)) for i in range(k + 1)]
+    return "\n".join(lines) + (f"\n  ... ({G - 6} more)" if G > 6 else "")
+
+
+class GroupStatistics:
+    """One row of values per group, from :func:`design_statistic` with ``by=`` and the ``scores`` of
+    :func:`design_products`.
+
+    ``np.asarray(s)`` is the ``G x p`` matrix of values, and ``s[column]`` one of its columns.
+    ``pandas.DataFrame(s.values, columns=s.columns, index=s.index)`` is a labeled table.
+
+    Attributes
+    ----------
+    values : numpy.ndarray
+        The ``G x p`` matrix.
+    columns : list of str
+        The names of its columns, those of the design.
+    levels : dict of numpy.ndarray
+        The group of each row: one array per key variable (``"by"`` for an unnamed one).
+    index : numpy.ndarray or list of tuple
+        The group of each row: its label, or the tuple of its labels for several key variables.
+    """
+
+    def __init__(self, values: np.ndarray, columns: list[str], levels: dict[str, np.ndarray]):
+        self.values = values
+        self.columns = list(columns)
+        self.levels = levels
+
+    @property
+    def index(self) -> Any:
+        columns = list(self.levels.values())
+        return columns[0] if len(columns) == 1 else list(zip(*(c.tolist() for c in columns)))
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return self.values.shape
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    def to_numpy(self) -> np.ndarray:
+        return self.values
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        return np.array(self.values, dtype=dtype, copy=copy)
+
+    def __getitem__(self, column: str) -> np.ndarray:
+        if not isinstance(column, str):
+            raise TypeError("Select a column by its name; use `.values` for rows and positions.")
+        if self.columns.count(column) != 1:
+            raise KeyError(column)
+        return self.values[:, self.columns.index(column)]
+
+    def __repr__(self) -> str:
+        G, p = self.shape
+        more = f" (first 6 of {p} columns)" if p > 6 else ""
+        return f"<GroupStatistics: {G} x {p}>{more}\n{_table(self.levels, G, self.columns, self.values)}"

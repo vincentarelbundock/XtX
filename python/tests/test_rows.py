@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from XtX._design import quadratic_diagonal
 
 RNG = np.random.default_rng(7)
@@ -20,8 +20,8 @@ V_SEED = 3
 
 def designs():
     for f in FORMULAS:
-        yield XtX.design_matrix(f, DATA)
-    yield XtX.design_matrix(RNG.normal(size=(N, 4)))  # dense
+        yield design_matrix(f, DATA)
+    yield XtX.from_array(RNG.normal(size=(N, 4)))  # dense
 
 
 def rows_cases():
@@ -81,7 +81,7 @@ def test_selection(i):
 
 
 def test_selection_keeps_structure_and_index():
-    D = XtX.design_matrix("~ g * x", DATA)
+    D = design_matrix("~ g * x", DATA)
     S = D[[4, 4, 1]]
     assert S.structured and S._dense is None
     assert list(S.index) == [104, 104, 101]
@@ -89,11 +89,11 @@ def test_selection_keeps_structure_and_index():
     # selecting again, and new data on a selection
     assert np.array_equal(np.asarray(S[[2, 0]]), np.asarray(D)[[1, 4]])
     new = DATA.iloc[:5]
-    assert np.array_equal(np.asarray(XtX.design_matrix(S, new)), np.asarray(XtX.design_matrix(D, new)))
+    assert np.array_equal(np.asarray(design_matrix(S, new)), np.asarray(design_matrix(D, new)))
 
 
 def test_selection_errors():
-    D = XtX.design_matrix("~ x", DATA)
+    D = design_matrix("~ x", DATA)
     with pytest.raises(IndexError):
         D[N]
     with pytest.raises(IndexError):
@@ -140,11 +140,11 @@ def test_scale_with_selection_and_composition():
 
 
 def test_scale_errors():
-    D = XtX.design_matrix("~ x", DATA)
+    D = design_matrix("~ x", DATA)
     with pytest.raises(ValueError):
         D * np.ones(N - 1)
     with pytest.raises(ValueError):
-        D * np.ones((N, 1))
+        D * np.ones((N, 2))
     with pytest.raises(ValueError):
         D * "a"
     with pytest.raises(ValueError):

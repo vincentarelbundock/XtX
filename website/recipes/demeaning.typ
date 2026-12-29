@@ -45,6 +45,7 @@ D_db  <- design_matrix(y ~ x + f, con, table = "d")
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 rng = np.random.default_rng(48)
 n = 5000
 d = pd.DataFrame({
@@ -53,7 +54,7 @@ d = pd.DataFrame({
     "cl": rng.integers(1, 41, n)})
 d["y"] = 1 + d["x"] + (d["f"] == "b") + rng.normal(size=40)[d["cl"] - 1] + rng.normal(size=n)
 
-D = XtX.design_matrix("y ~ x + f", d)
+D = model_matrix("~ x + f", d, materializer=XtX.FormulaicMaterializer)
 ```
   ]
 ]
@@ -76,7 +77,7 @@ head(g_db$levels)
 ```python
 g = XtX.design_groups(D, d["cl"])
 g.G
-g.levels.head()
+g.levels["cl"][:5]
 ```
   ]
 ]

@@ -40,11 +40,14 @@ m <- design_matrices(y ~ x * f, d, weights = w)  # aligned design, response and 
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-D = XtX.design_matrix("y ~ x * f", d)        # from a formula and data (pandas, polars)
-XtX.design_matrix(D, nd)                     # new rows, coded as for training
-XtX.design_matrix(D.model_spec, nd)          # formulaic's model spec, prepared once
-XtX.design_matrix(X)                         # a dense numeric matrix, as a design
-m = XtX.design_matrices("y ~ x * f", d, weights="w")  # aligned design, response and weights
+from formulaic import model_matrix
+
+m = model_matrix("y ~ x * f", d, materializer=XtX.FormulaicMaterializer)
+D, y = m.rhs, m.lhs                          # the design and the response, on the same rows
+w = D.column("w")                            # other variables on these rows: weights, offsets
+D.model_spec.get_model_matrix(nd)            # new rows, coded as for training
+XtX.from_array(X)                            # a dense numeric matrix, as a design
+XtX.from_blocks(blocks, n=n)                 # factor codes and numeric columns, without a formula
 ```
 ]
   ]
@@ -77,7 +80,9 @@ D.to_formulaic("sparse")           #   model spec (pandas, polars, numpy or spar
 
 One difference from formulaic is deliberate. The Python package computes in float64, and converts numeric variables to float64 before it multiplies them in an interaction, where formulaic multiplies in the variables' own dtypes. Interactions of narrow integer (`int8`, `uint8`, `int16`) or `float32` columns can therefore differ: `int8` 100 times 100 is 10000 in `XtX`, and 16 (wrapped around) in formulaic; `float32` 100 times 1.23 is 123.00000190734863, not 123.0. `D.to_formulaic()`, `D.to_sparse()`, the products, subsets and designs of new data all use these float64 values; in `D.to_formulaic()`, a column that is a product involving a numeric variable is always float64, and a column that is one factor's own values keeps formulaic's dtype. Expressions such as `I(a * b)`, and terms scaled by a constant (`a:2`), are evaluated by formulaic in the data's dtypes.
 
-#link("reference/r/design_matrices.html")[`design_matrices()`] returns `x`, `y`, `weights` and `offset` for the same rows after applying `subset` and `na.action` (`na_action` in Python). It is a list in R, and an object with these attributes in Python (`m.x`, `m.y`). Use #link("reference/r/design_matrix.html")[`design_matrix()`] when you need only the design.
+In R, #link("reference/r/design_matrices.html")[`design_matrices()`] returns a list of `x`, `y`, `weights` and `offset` for the same rows after applying `subset` and `na.action`. Use #link("reference/r/design_matrix.html")[`design_matrix()`] when you need only the design.
+
+In Python, formulaic builds the design, and `XtX.FormulaicMaterializer` tells it to make one of `XtX`. A formula with a response gives `m.lhs` and `m.rhs`, both of them designs, on the rows where neither has a missing value. `D.column(expr)` gives other variables on the rows of the design. Select rows of the data frame before you build the design. The options are those of formulaic, such as `na_action` and `context`. See #link("python/formulaic.html")[Formulas with formulaic].
 
 = Products and sums
 
@@ -192,12 +197,12 @@ design_reduce(s, function(X, y) crossprod(X, y), "y")  # a sum over the batches
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-m = XtX.design_matrices("y ~ x * f", d)
-loss = XtX.row_kernel("logit", m.y)          # also "gaussian", "poisson" and "huber"
-XtX.design_products(m.x, b, loss, outputs=["value", "gradient", "hessian"])
-A = XtX.gram_operator(m.x, weights=w, ridge=1)  # X'WX + ridge, never stored in full
+m = model_matrix("y ~ x * f", d, materializer=XtX.FormulaicMaterializer)
+loss = XtX.row_kernel("logit", m.lhs)        # also "gaussian", "poisson" and "huber"
+XtX.design_products(m.rhs, b, loss, outputs=["value", "gradient", "hessian"])
+A = XtX.gram_operator(m.rhs, weights=w, ridge=1)  # X'WX + ridge, never stored in full
 A.mult(v)                                    #   its product with v
-s = XtX.design_matrix("~ x * f", read, n_chunks=10, prototype=d)  # rows from read(0), ...
+s = XtX.from_batches(m.rhs, read, n_chunks=10)  # rows from read(0), ..., coded as those of m.rhs
 XtX.design_reduce(s, lambda X, y: X.T @ y, "y")  # a sum over the batches
 ```
 ]
@@ -244,7 +249,7 @@ XtX.options(**old)           # the previous values
   [`xtx.structured`], [--], [`TRUE`], [`FALSE` turns off the kernels that use the structure of the columns: the products are then computed row by row.],
   [`xtx.chunk_size`], [--], [`250000`], [Out of core: the rows per batch when a variable is evaluated in R.],
   [`xtx.remote_max_rows`], [--], [`1e5`], [Out of core: the most rows that `as.matrix()` collects without `force = TRUE`.],
-  [`xtx.remote_compress`], [`remote_compress`], [`"auto"`], [Out of core: whether products are computed from the distinct rows of the design: `"auto"`, `TRUE` or `FALSE`. See #link("architecture.html#compression")[Compression]. In Python, the argument `compress` of `design_matrix()` sets it for one design.],
+  [`xtx.remote_compress`], [`remote_compress`], [`"auto"`], [Out of core: whether products are computed from the distinct rows of the design: `"auto"`, `TRUE` or `FALSE`. See #link("architecture.html#compression")[Compression]. In Python, `materializer_params={"compress": ...}` sets it for one design.],
   [`xtx.remote_compress_ratio`], [`remote_compress_ratio`], [unset], [With `"auto"`, compress only when the distinct rows are also at most that fraction of the rows.],
   [`xtx.remote_compress_max`], [`remote_compress_max`], [`1e6`], [The most distinct rows that a compressed product may have.],
 )
@@ -337,7 +342,7 @@ g %*% values                # each row gets the value of its group
 g = XtX.design_groups(D, key)   # key: an array, a Series, a DataFrame or a list of them
                                 #   remotely, the name of a column: a RemoteGroups
 g.T @ D; g.T @ Y                # G x k sums of a design or an array, by group
-XtX.design_statistic(D, "sum", by=g)   # the same, as a data frame (also "mean", weights=)
+XtX.design_statistic(D, "sum", by=g)   # the same, with the names of the groups (also "mean", weights=)
 g1.T @ g2                       # sparse G1 x G2 row counts
 g @ values                      # each row gets the value of its group
 ```
@@ -416,14 +421,14 @@ D0 %*% beta                        # the predictions at x = 0
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-D0 = XtX.design_matrix(D, d.assign(x=0))   # new values of variables, same set-up
+D0 = D.model_spec.get_model_matrix(d.assign(x=0))  # new values of variables, same set-up
 D0 @ beta                          # the predictions at x = 0
 ```
 ]
   ]
 ]
 
-Both work in memory only.
+Both work in memory only. In Python, the new data are a data frame, also for a design built from a database.
 
 = Out of core
 
@@ -443,8 +448,9 @@ crossprod(D); colSums(D)                          # computed in the database
   #calepin.elements.tab("Python")[
 #calepin.chunk(eval: false)[
 ```python
-D = XtX.design_matrix("y ~ x + g", con, table="d")   # a DuckDB connection
-D = XtX.design_matrix("y ~ x + g", "path/*.parquet") # or Parquet files
+M = XtX.FormulaicMaterializer
+D = model_matrix("~ x + g", con, materializer=M, materializer_params={"table": "d"})  # a DuckDB connection
+D = model_matrix("~ x + g", "path/*.parquet", materializer=M)                         # or Parquet files
 D.crossprod(); D.sum()                               # computed in the database
 ```
 ]
@@ -477,26 +483,26 @@ The two packages compute products with the same C kernels, and split the work th
   columns: (auto, 1fr, 1fr),
   align: (left, left, left),
   [], [*R*], [*Python*],
-  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`], [`XtX.design_matrix(formula, data)` (pandas, polars), `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`],
+  [Building designs], [`design_matrix(formula, data)`, `design_matrix(D, nd)`, `design_matrix(X)`, `design_matrices()`], [`model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)` (pandas, polars), `XtX.from_array(X)`, `XtX.from_blocks()`],
   [Formulas], [`stats::model.matrix()`: `splines::ns()`], [formulaic's `model_matrix()`: `bs()`, `cr()`, `C()`],
   [Products and sums], [`%*%`, `crossprod()`, `colSums()`, `rowSums()`, `design_statistic()`, `design_products()`, `design_finite()`], [`@`, `D.crossprod()`, `D.T @ y`, `D.sum()`, `D.mean()`, `design_statistic()`, `design_products()`, `design_finite()`],
   [Losses and repeated products], [`row_kernel()`, `design_products()`, `design_prepare()`, `gram_operator()`], [`row_kernel()`, `design_products()`, `gram_operator()`; a design keeps what it prepares],
-  [Batches], [`design_reduce()` on local, remote, reader and Arrow data], [`design_reduce()`; a reader receives a 0-based batch number],
+  [Batches], [`design_reduce()` on local, remote, reader and Arrow data], [`design_reduce()`; `XtX.from_batches(D, read, n_chunks=)`: a reader receives a 0-based batch number],
   [Rows and scaling], [`D[i, ]`, `c * D`, `D / k`], [`D[i]` (0-based), `c * D`, `D / k`],
   [Column selection], [`D[, j]`: numbers, names, logicals; `D[i, j]`], [`D[:, j]`: positions, names, slices, masks; `D[i, j]` with at most one array],
   [QR], [`qr(D)`], [`XtX.qr(D)`; `q.pivot` is 0-based, `nan` for `NA`],
   [Groupings], [`design_groups(D, key)`; the key is values or, remotely, a column name], [`XtX.design_groups(D, key)`; the key is values or, remotely, one column name],
   [Columns], [`with(D, expr)`: R expressions, comparisons, `ifelse()`, `pmin()`, summaries], [`D.column(expr)`: arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, `sum()`, `mean()`, `min()`, `max()` and `exp`, `log`, `sqrt`, `abs`],
-  [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`XtX.design_matrix(D, d.assign(x=0))`, `XtX.design_matrix(D, nd)`],
+  [New values, new data], [`within(D, x <- 0)`, `design_matrix(D, nd)`], [`D.model_spec.get_model_matrix(d.assign(x=0))`, `D.model_spec.get_model_matrix(nd)`],
   [Sparse matrix], [`as(D, "CsparseMatrix")`], [`D.to_sparse()` (CSC or CSR), `D.to_formulaic("sparse")`],
   [Fitted models], [`design_matrix(fit, newdata = nd)`], [--],
   [Design arithmetic], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `design_products(D1 - D0, V = V, outputs = "diag_xvxt")`], [`D1 + D0`, `D1 - D0`, `s1 * D1 - s0 * D0`; `XtX.design_products(D1 - D0, V=V, outputs="diag_xvxt")`; rows checked to correspond],
   [Repeated rows], [`options(xtx.dedup)`], [--],
   [Options], [`options(xtx.threads = )` and seven others], [`XtX.options(threads=)` and three others, with the names of R's; see #link("#options")[Options]],
-  [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables and views (`table=`) and Parquet paths],
+  [Out of core: tables, Parquet], [DuckDB tables and views (`table =`) and Parquet paths], [DuckDB tables and views (`materializer_params={"table": name}`) and Parquet paths],
   [Out of core: products], [`crossprod()`, `colSums()`, `design_statistic()`, `design_products()` for direct products], [`crossprod()`, `D.T @ y`, `sum()`, `mean()`, `design_statistic()`, `design_products()` for direct products; weights and responses may be columns],
   [Out of core: columns], [`with(D, expr)`, `D %*% b`, arithmetic, comparisons, `ifelse()`, summaries], [`D.column(expr)`, `D @ b`, `D.sum(axis=1)`, arithmetic, comparisons, `np.maximum()`, `np.minimum()`, `XtX.where()`, summaries, `exp`, `log`, `sqrt`, `abs`],
-  [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `compress=` for one design: `"auto"`, `True`, `False`],
+  [Out of core: compression], [`options(xtx.remote_compress = )`: `"auto"`, `TRUE`, `FALSE`], [`XtX.options(remote_compress=)`, or `materializer_params={"compress": ...}` for one design: `"auto"`, `True`, `False`],
   [Out of core: row selection], [`D[i, ]`, scaling], [`D.filter(predicate)`, `s * D` (a number or a column of `D`)],
   [Out of core: stored columns], [`with(D, x, compute = TRUE)`], [--],
   [Out of core: transformations], [`poly()`, splines evaluated by R], [--],

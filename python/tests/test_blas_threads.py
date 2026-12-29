@@ -7,6 +7,7 @@ import time
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 import scipy
 
 import XtX
@@ -27,7 +28,7 @@ def numeric_design():
     rng = np.random.default_rng(7)
     data = pd.DataFrame(rng.normal(size=(N, 20)), columns=[f"v{i}" for i in range(20)])
     # (with interactions: D.T @ Y and D @ B do not use the BLAS for plain columns)
-    return XtX.design_matrix("+".join([*data.columns, *(f"v0:{v}" for v in data.columns[1:])]), data)
+    return design_matrix("+".join([*data.columns, *(f"v0:{v}" for v in data.columns[1:])]), data)
 
 
 @pytest.fixture

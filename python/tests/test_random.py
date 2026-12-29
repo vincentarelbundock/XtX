@@ -14,6 +14,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 from formulaic import model_matrix
 
 import XtX
@@ -73,7 +74,7 @@ def test_random_formula_identical_to_formulaic(seed):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         mm, ref_err = outcome(lambda: model_matrix(f, d))
-        D, err = outcome(lambda: XtX.design_matrix(f, d))
+        D, err = outcome(lambda: design_matrix(f, d))
         assert (ref_err is None) == (err is None), (f, ref_err, err)
         if ref_err is not None:
             return
@@ -88,11 +89,11 @@ def test_random_formula_identical_to_formulaic(seed):
         before = XtX.options()["threads"]
         try:
             XtX.options(threads=4)
-            assert np.array_equal(bits(np.asarray(XtX.design_matrix(f, d))), bits(np.asarray(D))), f
+            assert np.array_equal(bits(np.asarray(design_matrix(f, d))), bits(np.asarray(D))), f
         finally:
             XtX.options(threads=before)
         ref_new, ref_err = outcome(lambda: mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
-        got_new, err = outcome(lambda: np.asarray(XtX.design_matrix(D, new)))
+        got_new, err = outcome(lambda: np.asarray(design_matrix(D, new)))
         assert (ref_err is None) == (err is None), (f, ref_err, err)
         if ref_err is None:
             assert np.array_equal(bits(got_new), bits(ref_new)), f

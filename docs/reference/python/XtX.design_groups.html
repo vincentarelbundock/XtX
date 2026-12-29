@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def designgroups(x: Any, key: Any, levels: Any = None)">
+    <meta property="og:description" content="def designgroups(x: Any, key: Any, levels: Any = None)">
+    <meta name="twitter:description" content="def designgroups(x: Any, key: Any, levels: Any = None)">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3160,19 +3197,19 @@ html:not([data-theme]) {
             </nav>
         </aside>
         <main class="calepin-website-main calepin-content" data-pagefind-body>
-            <h2 id="XtX.design_groups">The groups of the rows of a design, from the values of a key.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_groups</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">key</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">levels</span><span class="calepin-syntax-scope-26">:</span> pd.DataFrame <span class="calepin-syntax-scope-24">|</span> <span class="calepin-syntax-scope-11">None</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A <code>Design</code> (a row scale, <code>s * D</code>, is ignored), or a <code>RemoteDesign</code>: then <code>key</code> is the name of one column of its table and the result a <code>RemoteGroups</code>, whose levels are read once from the database (see <code>RemoteGroups</code>).</td></tr><tr><td><code>key</code></td><td>One or more variables whose combinations of values are the groups, given by their values, one per row of <code>x</code>: an array or a pandas (or polars) Series, a DataFrame, a dict of such columns, or a list of them. A design in Python keeps only its terms, not the variables of its formula, so variables cannot be named: pass the values (for instance <code>df["firm"]</code>).</td></tr><tr><td><code>levels</code></td><td>None, or the <code>levels</code> of a grouping made before (a DataFrame with one column per key variable): the rows are then coded against those levels, as new data against the levels of a fit, instead of the levels that occur in <code>x</code>. Rows whose key is missing or not among <code>levels</code> get the code 0 (no error): such a grouping works with <code>g @ values</code> (NaN for those rows), not with sums or crosstabs.</td></tr></table><h3 id="value">Value</h3><p><code>Groups</code>: With <code>codes</code> (int32, <code>1..G</code>), <code>G</code>, <code>levels</code>, <code>n</code> and <code>design</code>.</p><h3 id="notes">Notes</h3><p>The groups are the combinations of key values that occur, sorted by the first key variable, then the second, and so on: numbers in increasing order, strings in the C locale (byte order: upper case before lower case), <code>False</code> before <code>True</code> (logical keys give integer levels 0 and 1), and pandas categoricals in the order of their categories (only the categories that occur are levels). A missing key value is an error.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+            <h2 id="XtX.design_groups">The groups of the rows of a design, from the values of a key.</h2><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-6">def</span> <span class="calepin-syntax-scope-20">design_groups</span>(<span class="calepin-syntax-scope-28">x</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">key</span><span class="calepin-syntax-scope-26">:</span> Any<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">levels</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span>)</code></pre></div><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A <code>Design</code> (a row scale, <code>s * D</code>, is ignored), or a <code>RemoteDesign</code>: then <code>key</code> is the name of one column of its table and the result a <code>RemoteGroups</code>, whose levels are read once from the database (see <code>RemoteGroups</code>).</td></tr><tr><td><code>key</code></td><td>One or more variables whose combinations of values are the groups, given by their values, one per row of <code>x</code>: an array or a pandas (or polars) Series, a DataFrame, a dict of such columns, or a list of them. A design in Python keeps only its terms, not the variables of its formula, so variables cannot be named: pass the values (for instance <code>df["firm"]</code>).</td></tr><tr><td><code>levels</code></td><td>None, or the <code>levels</code> of a grouping made before (a dict or a data frame, with one column per key variable): the rows are then coded against those levels, as new data against the levels of a fit, instead of the levels that occur in <code>x</code>. Rows whose key is missing or not among <code>levels</code> get the code 0 (no error): such a grouping works with <code>g @ values</code> (NaN for those rows), not with sums or crosstabs.</td></tr></table><h3 id="value">Value</h3><p><code>Groups</code>: With <code>codes</code> (int32, <code>1..G</code>), <code>G</code>, <code>levels</code>, <code>n</code> and <code>design</code>.</p><h3 id="notes">Notes</h3><p>The groups are the combinations of key values that occur, sorted by the first key variable, then the second, and so on: numbers in increasing order, strings in the C locale (byte order: upper case before lower case), <code>False</code> before <code>True</code> (logical keys give integer levels 0 and 1), and pandas categoricals in the order of their categories (only the categories that occur are levels). A missing key value is an error.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">a</span><span class="calepin-syntax-scope-4">"</span>]})
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ 1</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ 1</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
 g <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_groups</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>])
 g.codes</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([2, 1, 2, 1], dtype=int32)</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">g.T <span class="calepin-syntax-scope-24">@</span> np.<span class="calepin-syntax-scope-22">array</span>([<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span>])</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([6., 4.])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> duckdb
 con <span class="calepin-syntax-scope-27">=</span> duckdb.<span class="calepin-syntax-scope-22">connect</span>()
 <span class="calepin-syntax-scope-12">_</span> <span class="calepin-syntax-scope-27">=</span> con.<span class="calepin-syntax-scope-22">execute</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-6">CREATE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">TABLE</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-3">d AS </span><span class="calepin-syntax-scope-20">SELECT</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-12">*</span><span class="calepin-syntax-scope-3"> </span><span class="calepin-syntax-scope-6">FROM</span><span class="calepin-syntax-scope-3"> d</span><span class="calepin-syntax-scope-4">"</span>)
-R <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ 1</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)
+R <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ 1</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer<span class="calepin-syntax-scope-26">,</span>
+                <span class="calepin-syntax-scope-28">materializer_params</span><span class="calepin-syntax-scope-27">=</span>{<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">table</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>})
 gr <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_groups</span>(R<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>)
-gr.levels[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">tolist</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>['a', 'b']</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">gr.T <span class="calepin-syntax-scope-24">@</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([6., 4.])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(R<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>gr)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>      Intercept
-firm           
-a           1.0
-b           1.0</code></pre></div>
+gr.levels[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">firm</span><span class="calepin-syntax-scope-4">"</span>].<span class="calepin-syntax-scope-22">tolist</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>['a', 'b']</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">gr.T <span class="calepin-syntax-scope-24">@</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span></code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([6., 4.])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">XtX.<span class="calepin-syntax-scope-22">design_statistic</span>(R<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-27">=</span>gr).values</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([[1.],
+       [1.]])</code></pre></div>
         </main>
                 
         <aside class="calepin-website-toc is-floating">
@@ -3438,6 +3475,34 @@ b           1.0</code></pre></div>
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3448,6 +3513,13 @@ b           1.0</code></pre></div>
         
             
             
+        
+        
+            
+        
+        
+    
+        
         
         
             
@@ -3532,10 +3604,10 @@ b           1.0</code></pre></div>
         
 
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.design_matrices.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--next outline secondary" href="XtX.design_products.html" role="button">
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Next</span>
-            <span class="calepin-website-page-nav-title">design_matrices</span>
+            <span class="calepin-website-page-nav-title">design_products</span>
           </span>
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&rarr;</span>
         </a>

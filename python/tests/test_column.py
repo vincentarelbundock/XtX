@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from test_remote import _frame, _load, _same
@@ -25,7 +26,7 @@ def _na_frame():
 
 def test_memory_lines_up_with_matrix_rows():
     d = _na_frame()
-    D = XtX.design_matrix("y ~ x + f", d)
+    D = design_matrix("y ~ x + f", d)
     assert D.n < len(d)  # (rows with a missing x or f were dropped)
     ok = d[["x", "f"]].notna().all(axis=1).to_numpy()
     y = D.column("y")
@@ -42,7 +43,7 @@ def test_memory_lines_up_with_matrix_rows():
 
 def test_rows_selection_scale_and_new_data():
     d = _na_frame()
-    D = XtX.design_matrix("y ~ x + f", d)
+    D = design_matrix("y ~ x + f", d)
     y, x = D.column("y"), D.column("x")
     i = np.array([5, 0, 5, 7])
     # (an aggregate is over the selected rows, as R's with(D[i, ], expr))
@@ -52,7 +53,7 @@ def test_rows_selection_scale_and_new_data():
     S = 3.0 * D[i]  # a scale is ignored
     assert np.array_equal(S.column("y"), D.column("y")[i])
     d2 = d.iloc[10:40].copy()
-    E = XtX.design_matrix(D, d2)
+    E = design_matrix(D, d2)
     ok = d2[["x", "f"]].notna().all(axis=1).to_numpy()
     assert np.array_equal(E.column("y"), d2["y"].to_numpy()[ok])
     assert np.array_equal(E[[0, 1]].column("x"), d2["x"].to_numpy()[ok][:2])
@@ -62,21 +63,21 @@ def test_polars_and_context():
     pl = pytest.importorskip("polars")
     d = _na_frame().reset_index(drop=True)
     dp = pl.from_pandas(d)
-    D = XtX.design_matrix("y ~ x + z", dp)
-    E = XtX.design_matrix("y ~ x + z", d)
+    D = design_matrix("y ~ x + z", dp)
+    E = design_matrix("y ~ x + z", d)
     assert D.n == E.n
     assert np.array_equal(D.column("y * z"), E.column("y * z"))
-    F = XtX.design_matrix("y ~ x + z", d, context={"scale": 10.0, "shift": np.float64(2)})
+    F = design_matrix("y ~ x + z", d, context={"scale": 10.0, "shift": np.float64(2)})
     ok = d["x"].notna().to_numpy()
     assert np.array_equal(F.column("scale * y + shift"), 10.0 * d.y.to_numpy()[ok] + 2)
-    with_ctx = XtX.design_matrix(F, d, context={"scale": 3.0})
+    with_ctx = design_matrix(F, d, context={"scale": 3.0})
     assert np.array_equal(with_ctx.column("scale * y"), 3.0 * d.y.to_numpy()[ok])
 
 
 def test_nullable_dtype_and_boolean():
     d = pd.DataFrame({"y": pd.array([1, 2, None, 4, 5, 6], dtype="Int64"), "x": [1.0, 2, 3, 4, 5, 7],
                       "b": [True, False, True, True, False, True]})
-    D = XtX.design_matrix("x ~ b", d)
+    D = design_matrix("x ~ b", d)
     assert np.array_equal(D.column("y"), [1, 2, np.nan, 4, 5, 6], equal_nan=True)
     assert np.array_equal(D.column("b"), [1, 0, 1, 1, 0, 1])
     assert np.array_equal(D.column("(x > 3) & b"), [0, 0, 0, 1, 0, 1])
@@ -84,7 +85,7 @@ def test_nullable_dtype_and_boolean():
 
 def test_dense_fallback():
     d = _na_frame()
-    D = XtX.design_matrix("y ~ 2:x + f", d)  # a scaled term: formulaic's dense matrix
+    D = design_matrix("y ~ 2:x + f", d)  # a scaled term: formulaic's dense matrix
     assert D._structure is None
     ok = d[["x", "f"]].notna().all(axis=1).to_numpy()
     assert D.n == ok.sum()
@@ -94,8 +95,8 @@ def test_dense_fallback():
 
 def test_errors():
     d = _na_frame()
-    D = XtX.design_matrix("y ~ x", d)
-    M = XtX.design_matrix(np.ones((4, 2)))
+    D = design_matrix("y ~ x", d)
+    M = XtX.from_array(np.ones((4, 2)))
     with pytest.raises(ValueError, match="This design has no data \\(built from a matrix\\): use the vectors themselves."):
         M.column("y")
     with pytest.raises(TypeError, match="not numeric"):
@@ -116,8 +117,8 @@ def test_remote_translated_equals_memory(con):
     d = _frame(n=300, na=True)
     d["id"] = np.arange(len(d))
     df = _load(con, d)
-    D = XtX.design_matrix("y ~ x + f", con, table="d")
-    E = XtX.design_matrix("y ~ x + f", df)
+    D = design_matrix("y ~ x + f", con, table="d")
+    E = design_matrix("y ~ x + f", df)
     idx = df.loc[E.index, "id"].to_numpy()
     exprs = ["y + 2 * x", "np.log(z) - y", "log(z) + exp(y) / 3", "np.sqrt(z) * abs(x) ** 2", "I(y ** 2) - 1",
              "-x + y2 / z", "y"]
@@ -136,7 +137,7 @@ def test_remote_translated_equals_memory(con):
 def test_remote_log_is_natural_and_sql_fallback(con):
     d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 8.0], "x": [1.0, 10.0, 100.0, 0.0], "f": list("abab")})
     _load(con, d)
-    D = XtX.design_matrix("y ~ x + f", con, table="d")
+    D = design_matrix("y ~ x + f", con, table="d")
     got = np.sort(np.asarray(D.column("log(y)")))
     assert np.allclose(got, np.sort(np.log(d.y)))
     z = np.asarray(D.column("log(x)"))  # R's log at zero: -Inf
@@ -154,8 +155,8 @@ def test_dense_fallback_polars():
     pl = pytest.importorskip("polars")
     pdf = pd.DataFrame({"y": [1.0, 2.0, 3.0, 4.0, 5.0], "x": [1.0, 2.0, np.nan, 4.0, 6.0]})
     d = pl.from_pandas(pdf)
-    D = XtX.design_matrix("y ~ 2:x", d)
-    ref = XtX.design_matrix("y ~ 2:x", pdf)
+    D = design_matrix("y ~ 2:x", d)
+    ref = design_matrix("y ~ 2:x", pdf)
     assert not D.structured
     assert np.array_equal(np.asarray(D), np.asarray(ref))
     assert D.columns == ref.columns
@@ -167,7 +168,7 @@ def test_remote_sql_text_column_is_double():
     c = duckdb.connect()
     d = pd.DataFrame({"x": [-1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0]})
     c.register("d", d)
-    D = XtX.design_matrix("y ~ x", c, table="d")
+    D = design_matrix("y ~ x", c, table="d")
     p = D.column("x > 0 AND y < 3")
     assert np.array_equal(np.sort(np.asarray(p * 2 + 1)), [1.0, 1.0, 3.0])
     assert np.allclose(np.sort(np.asarray(D.column("x") * D.column("x > 0"))), [0.0, 2.0, 3.0])
@@ -181,12 +182,12 @@ def test_remote_sql_text_column_keeps_its_type_as_a_key():
     c.execute("CREATE TABLE d (x DOUBLE, y DOUBLE, k BIGINT)")
     c.execute("INSERT INTO d VALUES (-1, 1, 1000000000000000001), (2, 2, 1000000000000000001), "
               "(3, 3, 1000000000000000003), (4, 4, 7)")
-    D = XtX.design_matrix("y ~ x", c, table="d")
+    D = design_matrix("y ~ x", c, table="d")
     s = XtX.design_statistic(D, "sum", by=D.column("CASE WHEN x > 0 THEN 'pos' ELSE 'neg' END"))
     assert list(s.index) == ["neg", "pos"] and np.array_equal(s.to_numpy(), [[1.0, -1.0], [3.0, 9.0]])
     s = XtX.design_statistic(D, "sum", by=D.column("CASE WHEN x > -5 THEN k ELSE 0 END"))
     assert list(s.index) == [7, 10**18 + 1, 10**18 + 3]
-    assert np.array_equal(s["Intercept"].to_numpy(), [1.0, 2.0, 1.0])
+    assert np.array_equal(s["Intercept"], [1.0, 2.0, 1.0])
     assert np.allclose(np.sort(np.asarray(D.column("CASE WHEN x > -5 THEN k ELSE 0 END") * 1)),
                        np.sort([1e18 + 1, 1e18 + 1, 1e18 + 3, 7.0]))
     c.close()

@@ -3020,6 +3020,27 @@ html:not([data-theme]) {
                     
 
 
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0" open>
     <summary>Recipes</summary>
 
@@ -3133,6 +3154,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3142,6 +3167,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3173,14 +3206,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_products.html" aria-label="design_products">design_products</a></li>
 
     
@@ -3190,6 +3215,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../reference/python/XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3294,6 +3331,7 @@ D_mem <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-sy
 D_db  <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_matrix</span>(y <span class="calepin-syntax-scope-6">~</span> x <span class="calepin-syntax-scope-24">+</span> f<span class="calepin-syntax-scope-26">,</span> con<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">table</span> <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">d</span><span class="calepin-syntax-scope-4">"</span>)</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-2" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-2"><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np
 <span class="calepin-syntax-scope-10">import</span> pandas <span class="calepin-syntax-scope-10">as</span> pd
 <span class="calepin-syntax-scope-10">import</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 rng <span class="calepin-syntax-scope-27">=</span> np.random.<span class="calepin-syntax-scope-22">default_rng</span>(<span class="calepin-syntax-scope-23">48</span>)
 n <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">5000</span>
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({
@@ -3302,7 +3340,7 @@ d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-
     <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> rng.<span class="calepin-syntax-scope-22">integers</span>(<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">41</span><span class="calepin-syntax-scope-26">,</span> n)})
 d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-23">1</span> <span class="calepin-syntax-scope-24">+</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-24">+</span> (d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">f</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-24">==</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">b</span><span class="calepin-syntax-scope-4">"</span>) <span class="calepin-syntax-scope-24">+</span> rng.<span class="calepin-syntax-scope-22">normal</span>(<span class="calepin-syntax-scope-28">size</span><span class="calepin-syntax-scope-27">=</span><span class="calepin-syntax-scope-23">40</span>)[d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>] <span class="calepin-syntax-scope-24">-</span> <span class="calepin-syntax-scope-23">1</span>] <span class="calepin-syntax-scope-24">+</span> rng.<span class="calepin-syntax-scope-22">normal</span>(<span class="calepin-syntax-scope-28">size</span><span class="calepin-syntax-scope-27">=</span>n)
 
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)</code></pre></div></wa-tab-panel></wa-tab-group><h2 id="groupings">Groupings</h2><p><code>design_groups()</code> codes the groups of a key: in memory from its values, in R remotely from the name of a column. <code>g$G</code> (<code>g.G</code> in Python) is the number of groups and <code>g$levels</code> the key value of each group, in code order. A grouping acts as the <math><mi>𝑛</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">×</mo><mi>𝐺</mi></math> indicator matrix of its groups: <code>g %*% m</code> (<code>g @ m</code>) gives each row the value of its group in <code>m</code>.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-3" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-3" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r">g_mem <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(D_mem<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>])
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x + f</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)</code></pre></div></wa-tab-panel></wa-tab-group><h2 id="groupings">Groupings</h2><p><code>design_groups()</code> codes the groups of a key: in memory from its values, in R remotely from the name of a column. <code>g$G</code> (<code>g.G</code> in Python) is the number of groups and <code>g$levels</code> the key value of each group, in code order. A grouping acts as the <math><mi>𝑛</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">×</mo><mi>𝐺</mi></math> indicator matrix of its groups: <code>g %*% m</code> (<code>g @ m</code>) gives each row the value of its group in <code>m</code>.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-3" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-3" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r">g_mem <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(D_mem<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>])
 g_db  <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">design_groups</span>(D_db<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>)
 g_db<span class="calepin-syntax-scope-6">$</span>G</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>[1] 40</code></pre></div><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-21">head</span>(g_db<span class="calepin-syntax-scope-6">$</span>levels)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>  cl
 1  1
@@ -3311,12 +3349,7 @@ g_db<span class="calepin-syntax-scope-6">$</span>G</code></pre></div><div class=
 4  4
 5  5
 6  6</code></pre></div></wa-tab-panel><wa-tab panel="calepin-tab-Python-4" data-calepin-tab-key="Python">Python</wa-tab><wa-tab-panel name="calepin-tab-Python-4"><div class="sourceCode" data-lang="python"><pre><code data-lang="python">g <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_groups</span>(D<span class="calepin-syntax-scope-26">,</span> d[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>])
-g.G</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>40</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">g.levels.<span class="calepin-syntax-scope-22">head</span>()</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>   cl
-0   1
-1   2
-2   3
-3   4
-4   5</code></pre></div></wa-tab-panel></wa-tab-group><h2 id="the-within-transformation">The within transformation</h2><p>A column minus its group means is <code>v - g %*% design_statistic(v, "mean", by = g)</code> in R. The within (one-way fixed effect) slope of <code>y</code> on <code>x</code> demeans both and regresses one on the other; <code>design_statistic(list(...), "sum")</code> reads the two sums it needs in one query remotely. In Python, <code>design_statistic()</code> takes a design, so the group means of a vector are <code>g.T @ v</code> divided by the group sizes, and <code>D.column()</code> gives the variables.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-5" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-5" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">within_slope</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span>) {
+g.G</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>40</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">g.levels[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">cl</span><span class="calepin-syntax-scope-4">"</span>][<span class="calepin-syntax-scope-26">:</span><span class="calepin-syntax-scope-23">5</span>]</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1, 2, 3, 4, 5])</code></pre></div></wa-tab-panel></wa-tab-group><h2 id="the-within-transformation">The within transformation</h2><p>A column minus its group means is <code>v - g %*% design_statistic(v, "mean", by = g)</code> in R. The within (one-way fixed effect) slope of <code>y</code> on <code>x</code> demeans both and regresses one on the other; <code>design_statistic(list(...), "sum")</code> reads the two sums it needs in one query remotely. In Python, <code>design_statistic()</code> takes a design, so the group means of a vector are <code>g.T @ v</code> divided by the group sizes, and <code>D.column()</code> gives the variables.</p><wa-tab-group class="calepin-elements-tabs" data-calepin-tab-group="lang"><wa-tab panel="calepin-tab-R-5" data-calepin-tab-key="R" active>R</wa-tab><wa-tab-panel name="calepin-tab-R-5" active><div class="sourceCode" data-lang="R"><pre><code data-lang="r"><span class="calepin-syntax-scope-20">within_slope</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">D</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">g</span>) {
     <span class="calepin-syntax-scope-20">demean</span> <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-8">function</span>(<span class="calepin-syntax-scope-28">v</span>) v <span class="calepin-syntax-scope-24">-</span> g <span class="calepin-syntax-scope-24">%*%</span> <span class="calepin-syntax-scope-22">design_statistic</span>(v<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">mean</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">by</span> <span class="calepin-syntax-scope-27">=</span> g)[<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span>]
     yt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> y))
     xt <span class="calepin-syntax-scope-27">&lt;-</span> <span class="calepin-syntax-scope-22">demean</span>(<span class="calepin-syntax-scope-21">with</span>(D<span class="calepin-syntax-scope-26">,</span> x))
@@ -3438,6 +3471,13 @@ b_lm <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calep
     
         
         
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3448,6 +3488,34 @@ b_lm <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calep
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             

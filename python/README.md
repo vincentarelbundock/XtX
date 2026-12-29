@@ -9,9 +9,14 @@ The kernels are the C core of the [R package of the same name](https://vincentar
 ## Installation
 
 ```bash
-pip install "git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
+pip install "xtx[formula] @ git+https://github.com/vincentarelbundock/XtX#subdirectory=python"
 pip install "duckdb>=2"   # optional: designs of rows that stay in a DuckDB table
 ```
+
+The core needs only NumPy and SciPy: designs from `XtX.from_blocks()` or
+`XtX.from_array()`, and all their operations. The `formula` extra adds formulaic
+and pandas, which formulas, data frames and DuckDB designs need. Without
+formulas, leave out `[formula]`.
 
 ## Example
 
@@ -22,12 +27,12 @@ import XtX
 from formulaic import model_matrix
 
 d = pd.DataFrame({"x": [1.0, 2.0, 3.0], "group": ["a", "b", "a"]})
-D = XtX.design_matrix("~ x + group", d)
+D = model_matrix("~ x + group", d, materializer=XtX.FormulaicMaterializer)
 beta = np.array([10.0, 2.0, -1.0])
 D @ beta
 
 new = pd.DataFrame({"x": [4.0, 5.0], "group": "a"})
-XtX.design_matrix(D, new) @ beta
+D.model_spec.get_model_matrix(new) @ beta
 
 np.array_equal(np.asarray(D), model_matrix("~ x + group", d).to_numpy())
 
@@ -39,8 +44,8 @@ A comparison and its standard error, without forming either design:
 quadratic form has its cross terms, and `J[:, keep]` selects columns.
 
 ```python
-D1 = XtX.design_matrix(D, d.assign(x=d.x + 1))
-D0 = XtX.design_matrix(D, d)
+D1 = D.model_spec.get_model_matrix(d.assign(x=d.x + 1))
+D0 = D.model_spec.get_model_matrix(d)
 J = D1 - D0                      # rows of D1 minus rows of D0
 V = np.diag([0.5, 0.1, 0.2])     # the covariance of beta
 z = XtX.design_products(J, beta, V=V, outputs=["xb", "diag_xvxt"])
@@ -49,6 +54,84 @@ J.mean() @ beta                  # the average comparison
 
 keep = ["x", "group[T.b]"]
 J[:, keep] @ beta[1:]            # columns, by name, position, slice or mask
+```
+
+## Building a design
+
+| You have | Use | Needs formulaic |
+|---|---|---|
+| A formula, and a data frame, a DuckDB table or Parquet files | `XtX.FormulaicMaterializer` | yes |
+| A numeric matrix | `XtX.from_array(X)`, stored densely | no |
+| Factor codes and numeric columns | `XtX.from_blocks(...)` | no |
+| A design, and its data in batches | `XtX.from_batches(D, read, n_chunks=...)` | yes |
+
+Formulas go through formulaic's own functions, with its options. The
+materializer looks at the data to choose where the rows stay:
+
+```python
+import duckdb
+
+M = XtX.FormulaicMaterializer
+m = model_matrix("x ~ group", d, materializer=M)       # in memory: pandas, polars
+m.lhs, m.rhs                                           # the response and the design
+m.rhs.column("2 * x")                                  # other variables on the same rows: weights, offsets
+m.rhs.model_spec.get_model_matrix(d)                   # the same design of new data
+
+con = duckdb.connect()
+con.execute("CREATE TABLE t AS SELECT * FROM d")
+r = model_matrix("x ~ group", con, materializer=M, materializer_params={"table": "t"})  # in DuckDB
+r.rhs.T @ r.lhs                                        # computed by the database
+```
+
+Paths of Parquet files, such as `"data/*.parquet"`, take the place of `con`.
+Designs of rows in a database (`XtX.RemoteDesign`) have fewer operations, and
+their formulas only what SQL can compute. They can be applied to new data in
+a data frame, and no design to new data in a database.
+
+Until version 0.0.5, `XtX.design_matrix()` and `XtX.design_matrices()` built
+designs. Replace `design_matrix(formula, data)` by `model_matrix()` as above,
+`design_matrix(D, new)` by `D.model_spec.get_model_matrix(new)` and
+`design_matrix(X)` by `from_array(X)`. A formula with a response now drops the
+rows where the response is missing, as formulaic does.
+
+## What is stored densely
+
+All of formulaic's syntax gives formulaic's matrix. Three things are stored
+densely, without the memory and speed of a design: terms multiplied by a
+constant (`2:x`), `hashed()`, and factors with an encoder of their own.
+`D.structured` is then false.
+
+## Using a design in NumPy and SciPy code
+
+A design is a matrix for linear algebra. `@`, `np.dot()`, `np.sum()` and
+`np.mean()` use the factor codes, as does SciPy when it takes a design as a
+linear operator (`scipy.sparse.linalg.lsqr(D, y)`). Other NumPy functions
+that take a matrix, such as `np.linalg.svd(D)`, form the dense one.
+
+It is not an array. Use `np.asarray(D)` for elementwise work (`np.exp()`,
+comparisons), and note these differences:
+
+- `D.sum()` and `D.mean()` give one value per column. `np.sum(D)` is the
+  sum of all entries.
+- Selections keep two dimensions: `D[0]` is `1 x p` and `D[:, 1]` is `n x 1`.
+- `D * w` and `w * D` scale the rows, with `w` a vector or an `n x 1` column.
+  With a pandas Series, write `D * w`: pandas handles `w * D` itself, and
+  does not scale the design.
+- `np.matmul(D, b)` is an error. Write `D @ b`.
+
+## Results by group
+
+`XtX.design_statistic(D, by=g)` returns a `GroupStatistics`: a matrix with one
+row per group. `s.values` is the NumPy array, `s.columns` its column names,
+`s.index` the group of each row and `s["x"]` one column. Without `by`, the
+result is an array in the order of `D.columns`. The `levels` of
+`XtX.design_groups()` are a dictionary of arrays, one per key variable. For
+pandas tables:
+
+```python
+s = XtX.design_statistic(D, by=d["group"])
+pd.DataFrame(s.values, columns=s.columns, index=s.index)
+pd.DataFrame(XtX.design_groups(D, d["group"]).levels)
 ```
 
 ## Building a design from compact blocks
@@ -82,6 +165,7 @@ transformations to new data and pass the resulting blocks again.
 
 ## Documentation
 
+- [Formulas with formulaic](https://vincentarelbundock.github.io/XtX/python/formulaic.html): responses, weights, new data, DuckDB and Parquet.
 - [Operations](https://vincentarelbundock.github.io/XtX/operations.html): products, sums, rows, QR, groupings, columns and out-of-core designs, in R and Python.
 - [Comparison with the R package](https://vincentarelbundock.github.io/XtX/operations.html#r-and-python): what each language has.
 - [Out-of-core data](https://vincentarelbundock.github.io/XtX/out-of-core.html): DuckDB tables and Parquet files, with groupings by a column (`XtX.design_groups(D, "firm")`) reused across operations.

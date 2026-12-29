@@ -60,4 +60,11 @@ convert() {
 }
 
 convert r/man website/reference/r
-convert python/src/XtX website/reference/python
+# XtX.FormulaicMaterializer is imported on first use, so typst-doc does not see
+# it in __init__.py: give it a copy that imports the class with the others
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/XtX"
+cp python/src/XtX/*.py "$tmp/XtX"
+perl -pi -e 's/^__all__ = \[$/from ._formulaic import FormulaicMaterializer\n__all__ = [\n    "FormulaicMaterializer",/' "$tmp/XtX/__init__.py"
+convert "$tmp/XtX" website/reference/python

@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX import design_products, row_kernel
@@ -28,16 +29,16 @@ def _forms(data):
     """Every kind of design in memory."""
     s = data["z"].to_numpy()
     for formula in FORMULAS:
-        D = XtX.design_matrix(formula, data)
+        D = design_matrix(formula, data)
         yield formula, D
         yield formula + " scaled", D * s
         yield formula + " columns", D[:, [2, 0, 1]]
-    D1 = XtX.design_matrix("~ f * x", data.assign(f=pd.Categorical(["a"] * len(data), categories=list("abcd"))))
-    D0 = XtX.design_matrix(D1, data)
+    D1 = design_matrix("~ f * x", data.assign(f=pd.Categorical(["a"] * len(data), categories=list("abcd"))))
+    D0 = design_matrix(D1, data)
     yield "difference", D1 - D0
     yield "scaled difference", (D1 * s - D0) * s
     yield "matrix", np.asarray(D0)
-    yield "dense design", XtX.design_matrix(np.asarray(D0))
+    yield "dense design", XtX.from_array(np.asarray(D0))
 
 
 def _oracle(X, b, y, w, V, off):
@@ -137,15 +138,15 @@ def test_loss_matches_separate_products(kind, nthreads):
     w[rng.integers(0, n, 50)] = 0
     by, V1 = rng.permutation(np.arange(n) % 40), rng.normal(size=n)
     outputs = ["value", "gradient", "hessian", "scores", "curvature", "diag_hessian", "eta", "xtwx", "xty"]
-    designs = {f: XtX.design_matrix(f, d) for f in (
+    designs = {f: design_matrix(f, d) for f in (
         "~ x0", "~ x0 + x1 + x2", f"~ {many}", "~ f", "~ x0 + g", "~ x0 * g", "~ 0 + g", "~ x0 + f + g + h",
         f"~ {many} + f + g", "~ (x0 + x1) * g", "~ x0 * (f + g)", "~ x0:f + x1:g", "~ x1 + f * g",
         "~ x0 + C(f, contr.sum)", "~ C(f, contr.poly) * x0 + g", "~ x0 * x1 * f", "~ x0 * x1 + x2", f"~ {many} + f * g",
         "~ x0 + f:g + x0:x1:g", "~ poly(x0, 3) + g")}
     D = designs["~ x0 + f + g + h"]
     designs |= {"scaled": D * s, "columns": D[:, [0, 2, 5, 20]], "difference": D * s - D,
-                "dense": XtX.design_matrix(np.asarray(D)), "dense, by row": XtX.design_matrix(np.asarray(D).copy("C")),
-                "dense, few columns": XtX.design_matrix(np.asarray(designs["~ x0 + x1 + x2"]))}
+                "dense": XtX.from_array(np.asarray(D)), "dense, by row": XtX.from_array(np.asarray(D).copy("C")),
+                "dense, few columns": XtX.from_array(np.asarray(designs["~ x0 + x1 + x2"]))}
     old, old_chunk = XtX.options()["threads"], XtX._core.min_chunk_rows(64)
     try:
         XtX.options(threads=nthreads)
@@ -155,7 +156,8 @@ def test_loss_matches_separate_products(kind, nthreads):
                 K = row_kernel(kind, y, weights=weights)
                 eta = D @ b if offset is None else D @ b + offset
                 z = K(eta)
-                sums = XtX.design_statistic(D, by=by, weights=z["gradient"]).loc[pd.unique(by)]
+                sums = XtX.design_statistic(D, by=by, weights=z["gradient"])
+                sums = sums.values[[list(sums.index).index(g) for g in pd.unique(by)]]
                 ref = {"value": z["value"], "gradient": D.T @ z["gradient"],
                        "hessian": D.crossprod(weights=z["hessian"]), "scores": sums, "curvature": z["hessian"],
                        "diag_hessian": np.diag(D.crossprod(weights=z["hessian"])), "eta": eta,
@@ -166,7 +168,7 @@ def test_loss_matches_separate_products(kind, nthreads):
                                           w=V1 if "xtwx" in keys else None, y=y if "xty" in keys else None,
                                           outputs=keys)
                     for k in keys:
-                        np.testing.assert_allclose(out[k], ref[k], rtol=1e-11, atol=1e-11 * np.abs(ref[k]).max().max()
+                        np.testing.assert_allclose(out[k], ref[k], rtol=1e-11, atol=1e-11 * np.abs(ref[k]).max()
                                                    if k == "scores" else 1e-11 * np.abs(ref[k]).max(),
                                                    err_msg=f"{name}: {k} in {keys}")
                     if "scores" in keys:
@@ -182,15 +184,15 @@ def test_loss_outside_the_bounds_of_the_structured_kernels():
     d = pd.DataFrame({"x": rng.normal(size=300), "z": rng.normal(size=300) * 1e60, "f": rng.choice(list("abc"), 300)})
     y, b = rng.normal(size=300), np.array([.1, .2, .3e-60, .4, .5])
     K = row_kernel("gaussian", y)
-    D = XtX.design_matrix("~ x + z + f", d)
+    D = design_matrix("~ x + z + f", d)
     X = np.asarray(D)
     out = design_products(D, b, K, outputs=["value", "gradient", "hessian"])
     np.testing.assert_allclose(out["gradient"], X.T @ (X @ b - y), rtol=1e-9)
     np.testing.assert_allclose(out["hessian"], X.T @ X, rtol=1e-9)
     for bad in (np.nan, np.inf):
         d.loc[7, "x"] = bad
-        E = XtX.design_matrix("~ x + f", d, na_action="ignore")
-        for x in (E, E * 2.0, E[:, [0, 1]], XtX.design_matrix(np.asarray(E))):
+        E = design_matrix("~ x + f", d, na_action="ignore")
+        for x in (E, E * 2.0, E[:, [0, 1]], XtX.from_array(np.asarray(E))):
             with pytest.raises(ValueError, match="finite design"):
                 design_products(x, np.ones(x.shape[1]), K, outputs="value")
             with pytest.raises(ValueError, match="finite design"):
@@ -203,7 +205,7 @@ def test_loss_outside_the_bounds_of_the_structured_kernels():
 
 
 def test_loss_and_products_together(data):
-    D = XtX.design_matrix("~ x + f", data)
+    D = design_matrix("~ x + f", data)
     X, y = np.asarray(D), data["y"].to_numpy()
     b, V = np.arange(5.0) / 10, np.eye(5)
     K = row_kernel("gaussian", y)
@@ -215,7 +217,7 @@ def test_loss_and_products_together(data):
 
 
 def test_function_with_the_variance_of_the_predictor(data):
-    D = XtX.design_matrix("~ x + f", data)
+    D = design_matrix("~ x + f", data)
     X, b, V = np.asarray(D), np.zeros(5), np.diag(np.arange(1.0, 6))
     q = np.diag(X @ V @ X.T)
     out = design_products(D, b, lambda eta, rows, order, v: {"value": v.sum(), "d1": v}, V=V, outputs=["value", "gradient"])
@@ -226,7 +228,7 @@ def test_function_with_the_variance_of_the_predictor(data):
 
 
 def test_inputs_must_match_outputs(data):
-    D = XtX.design_matrix("~ x", data)
+    D = design_matrix("~ x", data)
     y, w, b, V = data["y"], data["w"], np.zeros(2), np.eye(2)
     K = row_kernel("gaussian", y)
     for kw, message in (
@@ -249,7 +251,7 @@ def test_inputs_must_match_outputs(data):
 
 
 def test_losses_that_fail(data):
-    D, n = XtX.design_matrix("~ x", data), len(data)
+    D, n = design_matrix("~ x", data), len(data)
     b = np.zeros(2)
     with pytest.raises(FloatingPointError):
         design_products(D, np.array([1e4, 0]), row_kernel("poisson", np.ones(n)), outputs="value")
@@ -267,7 +269,7 @@ def test_losses_that_fail(data):
 
 def test_rows_that_are_not_finite():
     d = pd.DataFrame({"x": [1.0, np.inf, 3.0], "z": [1.0, 2.0, 4.0]})
-    D, V, b = XtX.design_matrix("~ x + z", d), np.eye(3), np.ones(3)
+    D, V, b = design_matrix("~ x + z", d), np.eye(3), np.ones(3)
     with np.errstate(invalid="ignore"):
         out = design_products(D, b, V=V, outputs=["xb", "diag_xvxt", "diag_xtx"])
     np.testing.assert_allclose(out["xb"], [3, np.inf, 8])
@@ -306,7 +308,7 @@ def test_remote_products(data):
     duckdb = pytest.importorskip("duckdb")
     con = duckdb.connect()
     con.register("d", data)
-    R, D = XtX.design_matrix("~ f * x + z", con, table="d"), XtX.design_matrix("~ f * x + z", data)
+    R, D = design_matrix("~ f * x + z", con, table="d"), design_matrix("~ f * x + z", data)
     rng = np.random.default_rng(4)
     b, V = rng.normal(size=D.p), np.eye(D.p)
     s = data["z"].to_numpy()

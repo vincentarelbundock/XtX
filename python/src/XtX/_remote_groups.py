@@ -10,7 +10,10 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pandas as pd
+
+from ._numpy import unwrap
+from ._groups import _table
+from ._optional import pd
 
 
 class RemoteGroups:
@@ -23,7 +26,7 @@ class RemoteGroups:
     the order of ``levels``:
 
     * ``design_statistic(D, "sum" | "mean", by=g, weights=...)``: sums or means of the columns of the design
-      within each group, a data frame indexed by the levels (the statements of ``by="column"``);
+      within each group, an array in the order of the levels (the statements of ``by="column"``);
     * ``g.T @ D``: the sums of the columns of ``D`` within each group, a ``G x p`` array;
     * ``g.T @ y``: the sums of ``y`` within each group, with ``y`` a column or SQL expression of the table,
       a column of the design (a :class:`RemoteColumn`), or a list of them (``G`` or ``G x K``); a missing
@@ -42,7 +45,7 @@ class RemoteGroups:
         The column.
     G : int
         The number of groups.
-    levels : pandas.DataFrame
+    levels : dict of numpy.ndarray
         ``G`` rows and one column, named by the key: the value of the key in each group.
     counts : numpy.ndarray
         The number of rows of the design in each group, when the grouping was made.
@@ -61,17 +64,14 @@ class RemoteGroups:
         self.design = design
         self.key = key
         self._index = levels.rename(key)
-        self.levels = pd.DataFrame({key: levels})
+        self.levels = {key: np.asarray(levels)}
         self.counts = counts
         self.G = len(levels)
         self.n = design.n
 
     def __repr__(self) -> str:
-        shown = self.levels.head(6)
-        body = "\n".join("  " + ln for ln in shown.to_string().splitlines())
-        more = f"\n  ... ({self.G - 6} more)" if self.G > 6 else ""
         return (f"<RemoteGroups: {self.G} group{'' if self.G == 1 else 's'} of {self.key}; {self.n} rows>\n"
-                f"{body}{more}")
+                f"{_table(self.levels, self.G)}")
 
     def __len__(self) -> int:
         return self.n
@@ -148,7 +148,7 @@ class RemoteGroupsT:
         from ._remote import RemoteDesign
         from ._remote_columns import RemoteColumn
 
-        g = self.groups
+        g, other = self.groups, unwrap(other)
         D = g.design
         if isinstance(other, RemoteDesign):
             return g._statistic(other, "sum", None)

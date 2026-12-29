@@ -10,7 +10,7 @@ readme = "README.md"
 license = "GPL-2.0-or-later"
 authors = [{ name = "Vincent Arel-Bundock" }]
 requires-python = ">=3.10"
-dependencies = ["numpy>=2.0", "scipy>=1.15", "pandas>=2.2.2", "formulaic>=1.2.1,<2"]
+dependencies = ["numpy>=2.0", "scipy>=1.15"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: C",
@@ -18,14 +18,15 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-remote = ["duckdb>=2.0"]
+formula = ["pandas>=2.2.2", "formulaic>=1.2.1,<2"]
+remote = ["duckdb>=2.0", "pandas>=2.2.2", "formulaic>=1.2.1,<2"]
 
 [project.urls]
 Homepage = "https://vincentarelbundock.github.io/XtX"
 Source = "https://github.com/vincentarelbundock/XtX"
 
 [dependency-groups]
-test = ["pytest>=8", "pytest-xdist>=3", "polars>=1.0", "duckdb>=2.0", "pyfixest>=0.70; python_version >= '3.11'"]
+test = ["pytest>=8", "pytest-xdist>=3", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "polars>=1.0", "duckdb>=2.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -42,7 +43,7 @@ config-settings = { setup-args = "-Dopenmp=enabled" }
 # Every build is tested, in a fresh environment; the full matrix of Pythons
 # runs in python.yml, so here only the oldest and the newest.
 test-skip = "cp311-* cp312-* cp313-*"
-test-requires = ["pytest", "pytest-xdist", "polars", "pyarrow", "duckdb>=2; python_version >= '3.11'"]
+test-requires = ["pytest", "pytest-xdist", "polars", "pandas>=2.2.2", "formulaic>=1.2.1,<2", "pyarrow", "duckdb>=2; python_version >= '3.11'"]
 # First, the wheel runs on several threads. Then the tests, from a temporary
 # directory, so that `import XtX` finds the installed wheel (no `cd`: on
 # Windows, cmd's cd does not change the drive); the tests find the golden
@@ -67,4 +68,4 @@ config-settings = { setup-args = ["--vsenv", "-Dopenmp=enabled"] }
 # no musllinux wheels for pyarrow or duckdb: their tests skip, and polars runs
 # without pyarrow
 select = "*-musllinux_*"
-test-requires = ["pytest", "pytest-xdist", "polars"]
+test-requires = ["pytest", "pytest-xdist", "polars", "pandas>=2.2.2", "formulaic>=1.2.1,<2"]

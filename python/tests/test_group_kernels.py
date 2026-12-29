@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 from XtX import _core
 
@@ -100,7 +101,7 @@ def test_mixed_structured_sums_and_gram():
     data = pd.DataFrame(dict(f=pd.Categorical(rng.integers(4, size=n)),
                              h=pd.Categorical(rng.integers(3, size=n)),
                              x=rng.normal(size=n), z=rng.normal(size=n)))
-    d = XtX.design_matrix("x * f + f:h + z + z:h + x:z", data)
+    d = design_matrix("x * f + f:h + z + z:h + x:z", data)
     x = np.asarray(d)
     g = np.arange(n) % 7
     for weights in (None, rng.normal(size=n)):

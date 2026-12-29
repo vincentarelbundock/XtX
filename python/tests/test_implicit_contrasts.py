@@ -6,6 +6,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 from XtX._design import quadratic_diagonal
@@ -48,7 +49,7 @@ def _same(a, b):
 
 def _build(monkeypatch, implicit, *args, **kw):
     monkeypatch.setattr(F, "IMPLICIT", implicit)
-    return XtX.design_matrix(*args, **kw)
+    return design_matrix(*args, **kw)
 
 
 def _has_map(D):
@@ -88,13 +89,13 @@ def test_local_products_match_dense_tables(monkeypatch, formula):
     _same(ga.T @ A, gb.T @ B)
     # joint rows and new data with a level the design has not seen (a row of zeros)
     nd = d.assign(x=d["x"] + 1)
-    _same((XtX.design_matrix(A, nd) - A) @ b, (XtX.design_matrix(B, nd) - B) @ b)
-    _same(quadratic_diagonal(XtX.design_matrix(A, nd) - A, V),
-          quadratic_diagonal(XtX.design_matrix(B, nd) - B, V))
+    _same((design_matrix(A, nd) - A) @ b, (design_matrix(B, nd) - B) @ b)
+    _same(quadratic_diagonal(design_matrix(A, nd) - A, V),
+          quadratic_diagonal(design_matrix(B, nd) - B, V))
     new = d.head(20).assign(f=["zz"] + list(d["f"].iloc[1:20]))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        An, Bn = XtX.design_matrix(A, new), XtX.design_matrix(B, new)
+        An, Bn = design_matrix(A, new), design_matrix(B, new)
     _same(An.to_numpy(), Bn.to_numpy())
     _same(An @ b, Bn @ b)
     _same(An.crossprod(), Bn.crossprod())

@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import design_matrix
 
 import XtX
 
@@ -78,8 +79,8 @@ FORMULAS = [
 def test_products_match_memory(con, formula):
     d = _frame()
     df = _load(con, d)
-    D = XtX.design_matrix(formula, con, table="d")
-    E = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d")
+    E = design_matrix(formula, df)
     assert D.columns == E.columns
     assert D.shape == E.shape
     _same(D.crossprod(), E.crossprod())
@@ -94,8 +95,8 @@ def test_products_match_memory(con, formula):
 @pytest.mark.parametrize("formula", ["y ~ f * x", "y ~ f + h + x", "y ~ lg + x"])
 def test_weights(con, formula):
     df = _load(con, _frame())
-    D = XtX.design_matrix(formula, con, table="d")
-    E = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d")
+    E = design_matrix(formula, df)
     w = df["w"].to_numpy()
     _same(D.crossprod(weights="w"), E.crossprod(weights=w))
     _same(D.sum(weights="w"), E.sum(weights=w))
@@ -107,8 +108,8 @@ def test_weights(con, formula):
 @pytest.mark.parametrize("formula", ["y ~ f * x", "y ~ h + x + z"])
 def test_grouped_sums(con, formula, by):
     df = _load(con, _frame())
-    D = XtX.design_matrix(formula, con, table="d")
-    E = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d")
+    E = design_matrix(formula, df)
     for stat in ("sum", "mean"):
         a = XtX.design_statistic(D, stat, by=by)
         b = XtX.design_statistic(E, stat, by=df[by])
@@ -118,16 +119,16 @@ def test_grouped_sums(con, formula, by):
         a = XtX.design_statistic(D, stat, by=by, weights="w")
         b = XtX.design_statistic(E, stat, by=df[by], weights=df["w"].to_numpy())
         _same(a.to_numpy(), b.to_numpy())
-    _same(XtX.design_statistic(D, "mean").to_numpy(), XtX.design_statistic(E, "mean").to_numpy())
-    _same(XtX.design_statistic(D, "sum", weights="w").to_numpy(), XtX.design_statistic(E, "sum", weights=df["w"].to_numpy()).to_numpy())
+    _same(XtX.design_statistic(D, "mean"), XtX.design_statistic(E, "mean"))
+    _same(XtX.design_statistic(D, "sum", weights="w"), XtX.design_statistic(E, "sum", weights=df["w"].to_numpy()))
 
 
 def test_missing_values(con):
     d = _frame(na=True)
     df = _load(con, d)
     formula = "y ~ f * x + h"
-    D = XtX.design_matrix(formula, con, table="d")
-    E = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d")
+    E = design_matrix(formula, df)
     assert D.n == E.n < len(df)
     keep = E.index
     assert D.columns == E.columns
@@ -144,7 +145,7 @@ def test_missing_response_and_weight(con):
     d.loc[3, "y"] = np.nan
     d.loc[5, "w"] = np.nan
     _load(con, d)
-    D = XtX.design_matrix("y ~ f + x", con, table="d")
+    D = design_matrix("y ~ f + x", con, table="d")
     # a missing response: its column of X'y is missing, as in R; a missing weight: everything is
     out = D.T @ ["y", "y2"]
     assert np.isnan(out[:, 0]).all() and np.isfinite(out[:, 1]).all()
@@ -158,9 +159,9 @@ def test_view_source(con):
     df = _load(con, _frame())
     con.execute("CREATE VIEW dv AS SELECT * FROM d WHERE g < 2")
     con.execute("CREATE TEMP VIEW dtv AS SELECT * FROM d WHERE g < 2")
-    E = XtX.design_matrix("y ~ f + x", df[df["g"] < 2])
+    E = design_matrix("y ~ f + x", df[df["g"] < 2])
     for view in ("dv", "dtv"):
-        D = XtX.design_matrix("y ~ f + x", con, table=view)
+        D = design_matrix("y ~ f + x", con, table=view)
         _same(D.crossprod(), E.crossprod())
         _same(D.T @ "y", E.T @ df.loc[df["g"] < 2, "y"].to_numpy())
         assert D.n == E.n
@@ -178,10 +179,10 @@ def test_temporary_view_on_a_read_only_database(tmp_path):
         with pytest.raises(duckdb.Error, match="read-only"):
             ro.execute("CREATE VIEW nope AS SELECT * FROM d")
         ro.execute("CREATE TEMP VIEW dtv AS SELECT * FROM d WHERE g < 2")
-        E = XtX.design_matrix("y ~ f + x", df[df["g"] < 2])
+        E = design_matrix("y ~ f + x", df[df["g"] < 2])
         b = np.arange(1.0, E.shape[1] + 1)
         for view in ("dv", "dtv"):
-            D = XtX.design_matrix("y ~ f + x", ro, table=view)
+            D = design_matrix("y ~ f + x", ro, table=view)
             _same(D.crossprod(), E.crossprod())
             _same(np.sort(np.asarray(D @ b)), np.sort(E @ b))
             assert D.n == E.n
@@ -195,8 +196,8 @@ def test_enum_levels_follow_the_type(con):
     _load(con, d)
     con.execute("CREATE TABLE e AS SELECT * REPLACE (CAST(f AS lv) AS f) FROM d")
     df = con.execute("SELECT * FROM e").df()
-    D = XtX.design_matrix("y ~ f + x", con, table="e")
-    E = XtX.design_matrix("y ~ f + x", df)
+    D = design_matrix("y ~ f + x", con, table="e")
+    E = design_matrix("y ~ f + x", df)
     assert D.columns == E.columns
     _same(D.crossprod(), E.crossprod())
 
@@ -205,8 +206,8 @@ def test_levels_ordered_as_formulaic(con):
     # text sorts as strings; a boolean has False before True; integers sort as numbers
     df = _load(con, _frame().assign(f=lambda t: t["f"].map({"a": "10", "b": "9", "c": "Z", "d": "a"})))
     for formula in ["y ~ f + lg + C(k)", "y ~ C(k):f"]:
-        D = XtX.design_matrix(formula, con, table="d")
-        E = XtX.design_matrix(formula, df)
+        D = design_matrix(formula, con, table="d")
+        E = design_matrix(formula, df)
         assert D.columns == E.columns
         _same(D.crossprod(), E.crossprod())
 
@@ -222,22 +223,22 @@ def test_high_cardinality_pair_takes_the_direct_path(con, monkeypatch):
     d = pd.DataFrame({"y": rng.normal(size=n), "a": rng.integers(0, 60, n).astype(str),
                       "b": rng.integers(0, 60, n).astype(str)})
     df = _load(con, d)
-    D = XtX.design_matrix("y ~ a + b", con, table="d")
-    E = XtX.design_matrix("y ~ a + b", df)
+    D = design_matrix("y ~ a + b", con, table="d")
+    E = design_matrix("y ~ a + b", df)
     _same(D.crossprod(), E.crossprod())
     assert D._paths[1] > 0
 
 
 def test_low_cardinality_pair_takes_the_dense_path(con):
     df = _load(con, _frame())
-    D = XtX.design_matrix("y ~ f + h", con, table="d")
+    D = design_matrix("y ~ f + h", con, table="d")
     D.crossprod()
     assert D._paths[0] > 0 and D._paths[1] == 0
 
 
 def test_errors(con):
     _load(con, _frame())
-    D = lambda f, **k: XtX.design_matrix(f, con, **({"table": "d"} | k))
+    D = lambda f, **k: design_matrix(f, con, **({"table": "d"} | k))
     with pytest.raises(NotImplementedError, match="no SQL translation"):
         D("y ~ np.sin(x)")
     with pytest.raises(NotImplementedError, match="no SQL translation"):
@@ -246,12 +247,12 @@ def test_errors(con):
         D("y ~ nope")
     with pytest.raises(NotImplementedError):
         D("y ~ poly(x, 2)")
-    with pytest.raises(ValueError, match="A DuckDB connection needs `table`"):
-        XtX.design_matrix("y ~ x", con)
-    with pytest.raises(ValueError, match="`table` needs a DuckDB connection"):
-        XtX.design_matrix("y ~ x", _frame(), table="d")
+    with pytest.raises(ValueError, match="A DuckDB connection needs the name of a table"):
+        design_matrix("y ~ x", con)
+    with pytest.raises(ValueError, match="`materializer_params` are for data in DuckDB"):
+        design_matrix("y ~ x", _frame(), table="d")
     with pytest.raises(TypeError, match="sql"):  # (a query is given as a view)
-        XtX.design_matrix("y ~ x", con, sql="SELECT * FROM d")
+        design_matrix("y ~ x", con, sql="SELECT * FROM d")
     with pytest.raises(NotImplementedError):
         D("y ~ x", na_action="ignore")
     X = D("y ~ f + x")
@@ -263,7 +264,7 @@ def test_errors(con):
         X.sum(axis=2)
     con.execute("CREATE TEMP VIEW none AS SELECT * FROM d WHERE g < 0")
     with pytest.raises(ValueError, match="no rows"):
-        XtX.design_matrix("y ~ x", con, table="none")
+        design_matrix("y ~ x", con, table="none")
     with pytest.raises(TypeError):
         XtX.design_statistic(X, "sum", by=np.arange(3))
 
@@ -273,7 +274,7 @@ def test_null_group_values_raise(con):
     d["gg"] = d["g"].astype("Int64")
     d.loc[2, "gg"] = pd.NA
     _load(con, d)
-    X = XtX.design_matrix("y ~ f + x", con, table="d")
+    X = design_matrix("y ~ f + x", con, table="d")
     with pytest.raises(ValueError, match="missing"):
         XtX.design_statistic(X, "sum", by="gg")
 
@@ -281,7 +282,7 @@ def test_null_group_values_raise(con):
 def test_python_exception_frees(con):
     # a failing statement (after the plan was made) leaves nothing behind: run many times
     _load(con, _frame())
-    X = XtX.design_matrix("y ~ f * h + x", con, table="d")
+    X = design_matrix("y ~ f * h + x", con, table="d")
     for _ in range(200):
         with pytest.raises(duckdb.Error):
             X.T @ "nope"
@@ -318,16 +319,16 @@ def test_transforms_undefined_at_one_keep_levels(con, tmp_path, formula, source)
     # of the design of the table in memory
     df = _load(con, _domain_frame())
     if source == "table":
-        D = XtX.design_matrix(formula, con, table="d")
+        D = design_matrix(formula, con, table="d")
     elif source == "view":
         con.execute("CREATE TEMP VIEW dv AS SELECT * FROM d WHERE TRUE")
-        D = XtX.design_matrix(formula, con, table="dv")
+        D = design_matrix(formula, con, table="dv")
     else:
         path = tmp_path / "d.parquet"
         con.execute(f"COPY d TO '{path}' (FORMAT PARQUET)")
-        D = XtX.design_matrix(formula, str(path))
+        D = design_matrix(formula, str(path))
     with np.errstate(invalid="ignore"):
-        E = XtX.design_matrix(formula, df)
+        E = design_matrix(formula, df)
     assert D.columns == E.columns
     assert D.shape == E.shape and D.n == E.n <= len(df) - 20
     keep = E.index
@@ -342,9 +343,9 @@ def test_bare_function_spellings(con):
     # sqrt(), abs(), log(), exp() as the translator reads them, without numpy's prefix: the SQL computes
     # them, the prototype never evaluates them (formulaic in memory knows no sqrt)
     df = _load(con, _domain_frame())
-    D = XtX.design_matrix("y ~ sqrt(v - 2) + abs(x) + log(z) + exp(x) + f", con, table="d")
+    D = design_matrix("y ~ sqrt(v - 2) + abs(x) + log(z) + exp(x) + f", con, table="d")
     with np.errstate(invalid="ignore"):
-        E = XtX.design_matrix("y ~ np.sqrt(v - 2) + np.abs(x) + np.log(z) + np.exp(x) + f", df)
+        E = design_matrix("y ~ np.sqrt(v - 2) + np.abs(x) + np.log(z) + np.exp(x) + f", df)
     assert D.columns == ["Intercept", "sqrt(v - 2)", "abs(x)", "log(z)", "exp(x)"] + E.columns[5:]
     _same(D.crossprod(), E.crossprod())
 
@@ -356,10 +357,10 @@ def test_prototype_reads_only_the_formula_columns(con, monkeypatch):
     d = pd.concat([d, pd.DataFrame(1.0, index=d.index, columns=[f"extra{j}" for j in range(200)])], axis=1)
     _load(con, d)
     seen = []
-    build = XtX._formulaic.build
-    monkeypatch.setattr(XtX._formulaic, "build", lambda f, data, *a, **k: seen.append(list(data.columns))
-                        or build(f, data, *a, **k))
-    D = XtX.design_matrix("y ~ f * x + np.log(z)", con, table="d")
+    design = XtX._formulaic.design
+    monkeypatch.setattr(XtX._formulaic, "design", lambda f, data, *a, **k: seen.append(list(data.columns))
+                        or design(f, data, *a, **k))
+    D = design_matrix("y ~ f * x + np.log(z)", con, table="d")
     assert seen == [["f"]] and D.p == 9
 
 
@@ -415,10 +416,13 @@ def golden():
 @pytest.mark.parametrize("case", list(CORPUS))
 def test_statements_equal_r(golden, case):
     formula, op, arg, w = CORPUS[case]
+    from formulaic import Formula, ModelSpec
+
     from XtX._remote import remote_design
 
     # (the response is a variable of R's description: the base statement reads it, and the filter drops its NULLs)
-    D = remote_design(formula, golden, table="d", _lhs=True)
+    f = Formula(formula)
+    D, _ = remote_design(ModelSpec(f.rhs), golden, table="d", response=getattr(f, "lhs", None), _lhs=True)
     D._log.clear()
     if op == "moments":
         out = D._moments(arg, w, True)

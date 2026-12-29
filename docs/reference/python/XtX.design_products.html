@@ -14,9 +14,9 @@
     
     
     
-    <meta name="description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta property="og:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
-    <meta name="twitter:description" content="Fast and memory-efficient algebra on model matrices for R and Python.">
+    <meta name="description" content="def designproducts( x: Any, b: Any = None, loss: Callable | None = None,">
+    <meta property="og:description" content="def designproducts( x: Any, b: Any = None, loss: Callable | None = None,">
+    <meta name="twitter:description" content="def designproducts( x: Any, b: Any = None, loss: Callable | None = None,">
     
     
     
@@ -2957,6 +2957,27 @@ html:not([data-theme]) {
 
 
 <details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
+    <summary>Python</summary>
+
+
+<ul>
+    
+    
+<li class="calepin-website-sidebar-link"><a href="../../python/formulaic.html" aria-label="formulaic">formulaic</a></li>
+
+    
+</ul>
+
+
+
+</details>
+
+
+                    
+                    
+
+
+<details class="calepin-website-sidebar-section" data-calepin-sidebar-depth="0">
     <summary>Recipes</summary>
 
 
@@ -3069,6 +3090,10 @@ html:not([data-theme]) {
 
     
     
+<li class="calepin-website-sidebar-link"><a href="XtX.DesignBatches.html" aria-label="DesignBatches">DesignBatches</a></li>
+
+    
+    
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignColumns.html" aria-label="DesignColumns">DesignColumns</a></li>
 
     
@@ -3078,6 +3103,14 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.DesignQR.html" aria-label="DesignQR">DesignQR</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.FormulaicMaterializer.html" aria-label="FormulaicMaterializer">FormulaicMaterializer</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.GroupStatistics.html" aria-label="GroupStatistics">GroupStatistics</a></li>
 
     
     
@@ -3109,14 +3142,6 @@ html:not([data-theme]) {
 
     
     
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrices.html" aria-label="design_matrices">design_matrices</a></li>
-
-    
-    
-<li class="calepin-website-sidebar-link"><a href="XtX.design_matrix.html" aria-label="design_matrix">design_matrix</a></li>
-
-    
-    
 <li class="calepin-website-sidebar-link"><a href="XtX.design_products.html" aria-label="design_products" class="active" aria-current="page">design_products</a></li>
 
     
@@ -3126,6 +3151,18 @@ html:not([data-theme]) {
     
     
 <li class="calepin-website-sidebar-link"><a href="XtX.design_statistic.html" aria-label="design_statistic">design_statistic</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_array.html" aria-label="from_array">from_array</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_batches.html" aria-label="from_batches">from_batches</a></li>
+
+    
+    
+<li class="calepin-website-sidebar-link"><a href="XtX.from_blocks.html" aria-label="from_blocks">from_blocks</a></li>
 
     
     
@@ -3171,9 +3208,10 @@ html:not([data-theme]) {
   <span class="calepin-syntax-scope-28">offset</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">by</span><span class="calepin-syntax-scope-26">:</span> Any <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-11">None</span><span class="calepin-syntax-scope-26">,</span>
   <span class="calepin-syntax-scope-28">outputs</span><span class="calepin-syntax-scope-26">:</span> Any
-)</code></pre></div><h3 id="description">Description</h3><p>One call gives, for instance, the two sides of the equations of a weighted regression, predictions with their variances, or a loss with its derivatives. The work that the products share is done once.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design, a numeric matrix or a remote design.</td></tr><tr><td><code>b</code></td><td>The coefficients, one per column: for <code>xb</code>, <code>eta</code> and the outputs of a loss.</td></tr><tr><td><code>loss</code></td><td>A <code>row_kernel</code>, or a function <code>loss(eta, rows, order)</code>: see Notes.</td></tr><tr><td><code>y</code></td><td>The response, a vector or a matrix with one row per row of <code>x</code>.</td></tr><tr><td><code>w</code></td><td>Row weights, of any sign, for <code>xtwx</code>, <code>xtwy</code>, <code>ytwy</code> and <code>diag_xtwx</code> only. The weights of a loss belong to the loss.</td></tr><tr><td><code>V</code></td><td>A matrix with one row and one column per coefficient, for <code>diag_xvxt</code>.</td></tr><tr><td><code>offset</code></td><td>One value per row, added to <code>xb</code> in <code>eta</code> and in the loss.</td></tr><tr><td><code>by</code></td><td>One group label per row, for <code>scores</code>.</td></tr><tr><td><code>outputs</code></td><td><p><code>str or list of str</code><br>The products to return. Every input must be used by one of them, and all their inputs must be given.</p><p>* <code>xb</code>: X b. <code>eta</code>: X b + offset. * <code>xtx</code>, <code>xty</code>, <code>yty</code>: X’X, X’y, y’y. * <code>xtwx</code>, <code>xtwy</code>, <code>ytwy</code>: X’WX, X’Wy, y’Wy, with W = diag(w). * <code>diag_xtx</code>, <code>diag_xtwx</code>: the diagonals of X’X and X’WX, one value per column. * <code>diag_xvxt</code>: the diagonal of X V X’, one value per row: the variances of the predictions when V is the covariance of the coefficients. * <code>value</code>, <code>gradient</code>, <code>hessian</code>: the loss summed over the rows, and its first and second derivatives with respect to <code>b</code>. * <code>diag_hessian</code>: the diagonal of <code>hessian</code>. <code>curvature</code>: the second derivative of each row’s loss with respect to its predictor. * <code>scores</code>: the gradient by group, a data frame with one row per label of <code>by</code>, in order of first appearance.</p></td></tr></table><h3 id="value">Value</h3><p><code>dict</code>: One entry per name of <code>outputs</code>, in their order. As with <code>D.T @ y</code>, a vector <code>y</code> gives vectors <code>xty</code> and <code>xtwy</code> and numbers <code>yty</code> and <code>ytwy</code>; a matrix gives matrices.</p><h3 id="notes">Notes</h3><p>A function <code>loss</code> is called once, with the predictors <code>eta</code> of all the rows, their positions <code>rows</code> (a slice, for <code>y[rows]</code>) and the highest derivative needed: <code>order</code> 0 for <code>value</code> alone, 1 with <code>gradient</code> or <code>scores</code>, 2 with <code>hessian</code>, <code>diag_hessian</code> or <code>curvature</code>. It returns a dictionary with <code>value</code> (the sum) and the vectors <code>d1</code> and <code>d2</code> of derivatives with respect to <code>eta</code>, those that the request needs. If it takes a fourth argument and <code>V</code> is given, that argument is the diagonal of X V X’. A loss that is not finite raises <code>FloatingPointError</code>, so that an optimizer can shorten its step.</p><p>The design must be finite and have rows, except for <code>xb</code>, <code>eta</code> and the diagonals, which then have the missing values of the dense computation.</p><p>With a remote design, <code>y</code>, <code>w</code> and <code>offset</code> are columns or SQL expressions of the table (strings), or columns of the design, and <code>xb</code>, <code>eta</code> and <code>diag_xvxt</code> are lazy columns. A loss needs the rows in memory: see <code>design_reduce</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+)</code></pre></div><h3 id="description">Description</h3><p>One call gives, for instance, the two sides of the equations of a weighted regression, predictions with their variances, or a loss with its derivatives. The work that the products share is done once.</p><h3 id="arguments">Arguments</h3><table><tr><td><code>x</code></td><td>A design, a numeric matrix or a remote design.</td></tr><tr><td><code>b</code></td><td>The coefficients, one per column: for <code>xb</code>, <code>eta</code> and the outputs of a loss.</td></tr><tr><td><code>loss</code></td><td>A <code>row_kernel</code>, or a function <code>loss(eta, rows, order)</code>: see Notes.</td></tr><tr><td><code>y</code></td><td>The response, a vector or a matrix with one row per row of <code>x</code>.</td></tr><tr><td><code>w</code></td><td>Row weights, of any sign, for <code>xtwx</code>, <code>xtwy</code>, <code>ytwy</code> and <code>diag_xtwx</code> only. The weights of a loss belong to the loss.</td></tr><tr><td><code>V</code></td><td>A matrix with one row and one column per coefficient, for <code>diag_xvxt</code>.</td></tr><tr><td><code>offset</code></td><td>One value per row, added to <code>xb</code> in <code>eta</code> and in the loss.</td></tr><tr><td><code>by</code></td><td>One group label per row, for <code>scores</code>.</td></tr><tr><td><code>outputs</code></td><td><p><code>str or list of str</code><br>The products to return. Every input must be used by one of them, and all their inputs must be given.</p><p>* <code>xb</code>: X b. <code>eta</code>: X b + offset. * <code>xtx</code>, <code>xty</code>, <code>yty</code>: X’X, X’y, y’y. * <code>xtwx</code>, <code>xtwy</code>, <code>ytwy</code>: X’WX, X’Wy, y’Wy, with W = diag(w). * <code>diag_xtx</code>, <code>diag_xtwx</code>: the diagonals of X’X and X’WX, one value per column. * <code>diag_xvxt</code>: the diagonal of X V X’, one value per row: the variances of the predictions when V is the covariance of the coefficients. * <code>value</code>, <code>gradient</code>, <code>hessian</code>: the loss summed over the rows, and its first and second derivatives with respect to <code>b</code>. * <code>diag_hessian</code>: the diagonal of <code>hessian</code>. <code>curvature</code>: the second derivative of each row’s loss with respect to its predictor. * <code>scores</code>: the gradient by group, a <code>GroupStatistics</code> with one row per label of <code>by</code>, in order of first appearance.</p></td></tr></table><h3 id="value">Value</h3><p><code>dict</code>: One entry per name of <code>outputs</code>, in their order. As with <code>D.T @ y</code>, a vector <code>y</code> gives vectors <code>xty</code> and <code>xtwy</code> and numbers <code>yty</code> and <code>ytwy</code>; a matrix gives matrices.</p><h3 id="notes">Notes</h3><p>A function <code>loss</code> is called once, with the predictors <code>eta</code> of all the rows, their positions <code>rows</code> (a slice, for <code>y[rows]</code>) and the highest derivative needed: <code>order</code> 0 for <code>value</code> alone, 1 with <code>gradient</code> or <code>scores</code>, 2 with <code>hessian</code>, <code>diag_hessian</code> or <code>curvature</code>. It returns a dictionary with <code>value</code> (the sum) and the vectors <code>d1</code> and <code>d2</code> of derivatives with respect to <code>eta</code>, those that the request needs. If it takes a fourth argument and <code>V</code> is given, that argument is the diagonal of X V X’. A loss that is not finite raises <code>FloatingPointError</code>, so that an optimizer can shorten its step.</p><p>The design must be finite and have rows, except for <code>xb</code>, <code>eta</code> and the diagonals, which then have the missing values of the dense computation.</p><p>With a remote design, <code>y</code>, <code>w</code> and <code>offset</code> are columns or SQL expressions of the table (strings), or columns of the design, and <code>xb</code>, <code>eta</code> and <code>diag_xvxt</code> are lazy columns. A loss needs the rows in memory: see <code>design_reduce</code>.</p><h3 id="examples">Examples</h3><div class="sourceCode" data-lang="python"><pre><code data-lang="python"><span class="calepin-syntax-scope-10">import</span> numpy <span class="calepin-syntax-scope-10">as</span> np<span class="calepin-syntax-scope-26">,</span> pandas <span class="calepin-syntax-scope-10">as</span> pd<span class="calepin-syntax-scope-26">,</span> XtX
+<span class="calepin-syntax-scope-10">from</span> formulaic <span class="calepin-syntax-scope-10">import</span> model_matrix
 d <span class="calepin-syntax-scope-27">=</span> pd.<span class="calepin-syntax-scope-22">DataFrame</span>({<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">4</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">3</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">5</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">w</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">:</span> [<span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">1</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-23">2</span><span class="calepin-syntax-scope-26">.</span><span class="calepin-syntax-scope-23">0</span>]})
-D <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">y ~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d)
+D <span class="calepin-syntax-scope-27">=</span> <span class="calepin-syntax-scope-22">model_matrix</span>(<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">~ x</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> d<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">materializer</span><span class="calepin-syntax-scope-27">=</span>XtX.FormulaicMaterializer)
 z <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_products</span>(D<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">y</span><span class="calepin-syntax-scope-27">=</span>d.y<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">w</span><span class="calepin-syntax-scope-27">=</span>d.w<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwx</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwy</span><span class="calepin-syntax-scope-4">"</span>])
 b <span class="calepin-syntax-scope-27">=</span> np.linalg.<span class="calepin-syntax-scope-22">solve</span>(z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwx</span><span class="calepin-syntax-scope-4">"</span>]<span class="calepin-syntax-scope-26">,</span> z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwy</span><span class="calepin-syntax-scope-4">"</span>])
 b.<span class="calepin-syntax-scope-22">round</span>(<span class="calepin-syntax-scope-23">4</span>)</code></pre></div><div class="cell-output cell-output-stdout"><pre><code>array([1.2143, 0.4286])</code></pre></div><div class="sourceCode" data-lang="python"><pre><code data-lang="python">p <span class="calepin-syntax-scope-27">=</span> XtX.<span class="calepin-syntax-scope-22">design_products</span>(D<span class="calepin-syntax-scope-26">,</span> b<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">V</span><span class="calepin-syntax-scope-27">=</span>np.linalg.<span class="calepin-syntax-scope-22">inv</span>(z[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xtwx</span><span class="calepin-syntax-scope-4">"</span>])<span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-28">outputs</span><span class="calepin-syntax-scope-27">=</span>[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">xb</span><span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-26">,</span> <span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope-3">diag_xvxt</span><span class="calepin-syntax-scope-4">"</span>])
@@ -3467,6 +3505,20 @@ p[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope
     
         
         
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
             
             
         
@@ -3477,6 +3529,27 @@ p[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope
         
             
             
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
+        
+        
+            
+        
+        
+    
+        
         
         
             
@@ -3530,11 +3603,11 @@ p[<span class="calepin-syntax-scope-4">"</span><span class="calepin-syntax-scope
     <footer class="calepin-website-page-nav" aria-label="Page navigation">
       <div class="calepin-website-page-nav-inner">
         
-        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.design_matrix.html" role="button">
+        <a class="calepin-website-page-nav-link calepin-website-page-nav-link--prev outline secondary" href="XtX.design_groups.html" role="button">
           <span class="calepin-website-page-nav-arrow" aria-hidden="true">&larr;</span>
           <span class="calepin-website-page-nav-content">
             <span class="calepin-website-page-nav-kind">Previous</span>
-            <span class="calepin-website-page-nav-title">design_matrix</span>
+            <span class="calepin-website-page-nav-title">design_groups</span>
           </span>
         </a>
         

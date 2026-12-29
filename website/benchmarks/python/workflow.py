@@ -2,7 +2,7 @@
 # squares coefficients, cluster-robust standard errors, predictions on the
 # data and on new data. The dense side and XtX run the same algebra, ols();
 # ols_Base() and ols_XtX() differ only in the matrices (formulaic's dense
-# matrix or XtX.design_matrix()), X'X and the sums by cluster, which use the
+# matrix or a design of XtX), X'X and the sums by cluster, which use the
 # same BLAS kernels and algebra on both sides (setup.py).
 #
 # The time includes building the matrices, from the formula and the data
@@ -34,6 +34,11 @@ def ols_Base(f, d, d_new):
                crossprod_dense, gsum_dense)
 
 
+def design(f, d):
+    m = model_matrix(f, d, materializer=XtX.FormulaicMaterializer)
+    return m.rhs if hasattr(m, "rhs") else m
+
+
 def crossprod_XtX(D):
     return D.crossprod()
 
@@ -43,7 +48,7 @@ def rowsum_XtX(D, cl, w):                       # weighted sums of the rows by c
 
 
 def ols_XtX(f, d, d_new):
-    return ols(XtX.design_matrix(f, d), XtX.design_matrix(rhs(f), d_new), d.y.to_numpy(), d.cl.to_numpy(),
+    return ols(design(f, d), design(rhs(f), d_new), d.y.to_numpy(), d.cl.to_numpy(),
                crossprod_XtX, rowsum_XtX)
 
 

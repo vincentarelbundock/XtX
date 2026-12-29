@@ -19,9 +19,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from . import _core
+from ._optional import pd
 from ._structure import kron_contrasts
 from ._remote import _quote, _sql_double, _sql_rlog
 
@@ -220,16 +220,19 @@ class RemoteColumn:
     --------
     >>> import duckdb, numpy as np, pandas as pd
     >>> import XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0, 6.0], "x": [1.0, 2.0, 3.0, 5.0, 4.0]})
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> D = XtX.design_matrix("y ~ x", con, table="d")
+    >>> D = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer,
+    ...                 materializer_params={"table": "d"})
     >>> r = D.column("y") - D @ np.array([0.5, 1.0])
     >>> isinstance(r, XtX.RemoteColumn)
     True
     >>> w = 1 / (1 + abs(r))
     >>> A = D.crossprod(weights=w)
-    >>> bool(np.allclose(A, XtX.design_matrix("y ~ x", d).crossprod(weights=1 / (1 + np.abs(d.y - 0.5 - d.x)))))
+    >>> E = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
+    >>> bool(np.allclose(A, E.crossprod(weights=1 / (1 + np.abs(d.y - 0.5 - d.x)))))
     True
     >>> big = (D.column("x") > 2) & (r < 1)
     >>> int(np.sum(np.asarray(big)))
@@ -414,9 +417,11 @@ class RemoteColumn:
         --------
         >>> import duckdb, numpy as np, pandas as pd
         >>> import XtX
+        >>> from formulaic import model_matrix
         >>> con = duckdb.connect()
         >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1.0, 1.0), (2.0, 4.0), (3.0, NULL)) t(y, x)")
-        >>> D = XtX.design_matrix("~ y", con, table="d")
+        >>> D = model_matrix("~ y", con, materializer=XtX.FormulaicMaterializer,
+        ...                 materializer_params={"table": "d"})
         >>> y, x = D.column("y"), D.column("x")
         >>> float(y.sum()), float(np.mean(y)), float(y.min()), float(np.max(2 * y))
         (6.0, 2.0, 1.0, 6.0)
@@ -715,10 +720,12 @@ def where(condition: Any, x: Any, y: Any) -> Any:
     --------
     >>> import duckdb, numpy as np, pandas as pd
     >>> import XtX
+    >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, -2.0, 4.0, -3.0], "x": [1.0, 2.0, 3.0, 5.0]})
     >>> con = duckdb.connect()
     >>> _ = con.execute("CREATE TABLE d AS SELECT * FROM d")
-    >>> D = XtX.design_matrix("y ~ x", con, table="d")
+    >>> D = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer,
+    ...                 materializer_params={"table": "d"})
     >>> y = D.column("y")
     >>> pos = XtX.where(y > 0, y, 0.0)
     >>> np.sort(pos.to_numpy()).tolist()

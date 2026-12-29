@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from XtX._diagonals import gram_diagonal
 from XtX import _remote_compress as RC
 
@@ -53,8 +53,8 @@ FORMULAS = ["y ~ k + m + f", "y ~ f * k + h:m", "y ~ f * h * k", "y ~ 0 + f:k + 
 
 @pytest.mark.parametrize("formula", FORMULAS)
 def test_compressed_products_equal_uncompressed(con, formula):
-    A = XtX.design_matrix(formula, con, table="d", compress=False)
-    B = XtX.design_matrix(formula, con, table="d", compress=True)
+    A = design_matrix(formula, con, table="d", compress=False)
+    B = design_matrix(formula, con, table="d", compress=True)
     for w in (None, "w"):
         a = A.crossprod(weights=w)
         assert not _compressed(A._log[-1:])
@@ -75,7 +75,7 @@ def test_compressed_products_equal_uncompressed(con, formula):
 
 
 def test_mode_never_and_values(con):
-    D = XtX.design_matrix("y ~ f + k", con, table="d", compress="never")
+    D = design_matrix("y ~ f + k", con, table="d", compress="never")
     D._log.clear()
     D.crossprod()
     assert not _compressed(D._log)
@@ -84,15 +84,15 @@ def test_mode_never_and_values(con):
     D.crossprod()
     assert _compressed(D._log)
     with pytest.raises(ValueError):
-        XtX.design_matrix("y ~ f", con, table="d", compress="sometimes")
+        design_matrix("y ~ f", con, table="d", compress="sometimes")
 
 
 def test_mode_option_and_design(con):
     # `compress=None` (the default) is the option `remote_compress`, read when the product runs; another value
     # is the mode of that design, whatever the option, and of the designs filtered from it
-    D = XtX.design_matrix("y ~ f + k", con, table="d")
-    A = XtX.design_matrix("y ~ f + k", con, table="d", compress="always")
-    N = XtX.design_matrix("y ~ f + k", con, table="d", compress=False)
+    D = design_matrix("y ~ f + k", con, table="d")
+    A = design_matrix("y ~ f + k", con, table="d", compress="always")
+    N = design_matrix("y ~ f + k", con, table="d", compress=False)
     assert D.compress is None and A.compress is True and N.compress is False
     assert D.filter(D.column("k") > 0).compress is None and A.filter(A.column("k") > 0).compress is True
 
@@ -118,8 +118,8 @@ def test_mode_option_and_design(con):
 
 def test_always_declines_when_rows_are_distinct(con):
     # the trial finds as many cells as rows: no cell comes back and the ordinary scan follows
-    A = XtX.design_matrix("y ~ f + cont", con, table="d", compress=False)
-    B = XtX.design_matrix("y ~ f + cont", con, table="d", compress=True)
+    A = design_matrix("y ~ f + cont", con, table="d", compress=False)
+    B = design_matrix("y ~ f + cont", con, table="d", compress=True)
     B._log.clear()
     b = B.crossprod()
     assert _compressed(B._log) and len(B._log) == 2  # the trial, then the ordinary scan
@@ -134,21 +134,21 @@ def test_auto_takes_compression_on_few_distinct_rows_and_declines_on_many(con):
     con.register("__t2", d2)
     con.execute("CREATE TABLE d2 AS SELECT * FROM __t2")
     few = "y ~ " + " + ".join(f"x{i}" for i in range(1, 9)) + " + f"
-    D = XtX.design_matrix(few, con, table="d2")
+    D = design_matrix(few, con, table="d2")
     D._log.clear()
     b = D.crossprod()
     assert any("approx_count_distinct" in q for q in D._log)
     assert _compressed(D._log) and len(D._log) == 3  # the sample, the estimate, the compressed scan
-    _close(b, XtX.design_matrix(few, con, table="d2", compress=False).crossprod())
+    _close(b, design_matrix(few, con, table="d2", compress=False).crossprod())
     # many distinct rows: a continuous column among the numeric ones; the sample says no, with no GROUP BY
     many = "y ~ " + " + ".join(f"x{i}" for i in range(1, 8)) + " + cont + f"
-    M = XtX.design_matrix(many, con, table="d")
+    M = design_matrix(many, con, table="d")
     M._log.clear()
     M.crossprod()
     assert not _compressed(M._log)
     assert any("TABLESAMPLE" in q for q in M._log)
     # fewer than 8 numeric columns: no decision query at all
-    N = XtX.design_matrix("y ~ x1 + f", con, table="d")
+    N = design_matrix("y ~ x1 + f", con, table="d")
     N._log.clear()
     N.crossprod()
     assert not _compressed(N._log) and not any("approx_count_distinct" in q for q in N._log)
@@ -166,18 +166,18 @@ def test_ratio_and_max_options(con):
     con.register("__t2", d2)
     con.execute("CREATE TABLE d2 AS SELECT * FROM __t2")
     few = "y ~ " + " + ".join(f"x{i}" for i in range(1, 9)) + " + f"
-    D = XtX.design_matrix(few, con, table="d2")
+    D = design_matrix(few, con, table="d2")
     old = XtX.options()
     try:
         D._log.clear()
         D.crossprod()
         assert _compressed(D._log)
         XtX.options(remote_compress_max=5)
-        D3 = XtX.design_matrix(few, con, table="d2")
+        D3 = design_matrix(few, con, table="d2")
         D3.crossprod()
         assert not _compressed(D3._log)
         XtX.options(remote_compress_max=1e6, remote_compress_ratio=1e-9)
-        D2 = XtX.design_matrix(few, con, table="d2")
+        D2 = design_matrix(few, con, table="d2")
         D2.crossprod()
         assert not _compressed(D2._log[-1:])
         # the options are read when the product runs: the design built first follows them
@@ -194,8 +194,8 @@ def test_ratio_and_max_options(con):
 
 def test_missing_values_dropped(con):
     con.execute("UPDATE d SET k = NULL WHERE rowid % 17 = 0")
-    A = XtX.design_matrix("y ~ f + k", con, table="d", compress=False)
-    B = XtX.design_matrix("y ~ f + k", con, table="d", compress=True)
+    A = design_matrix("y ~ f + k", con, table="d", compress=False)
+    B = design_matrix("y ~ f + k", con, table="d", compress=True)
     _close(B.crossprod(), A.crossprod())
     assert B.n == A.n
 
@@ -220,14 +220,14 @@ def test_grouped_missing_weight_masks_its_group(compress, formula):
     d.loc[17, "w"] = -12.0
     c = duckdb.connect()
     c.register("__t", d)
-    L = XtX.design_matrix(formula, d)
+    L = design_matrix(formula, d)
     cases = [("CASE WHEN id = 4 THEN NULL ELSE w END", 1, [4]),                 # group b, a SQL NULL
              ("CASE WHEN id IN (0, 6) THEN 'NaN'::DOUBLE ELSE w END", 1, [0, 6]),  # group c, two NaN
              ("CASE WHEN id IN (2, 4) THEN NULL ELSE w END", 1, [2, 4]),         # groups a and b
              ("w * 2", 2, [])]                                                    # none missing
     for expr, scale, miss in cases:
         c.execute(f"CREATE OR REPLACE TABLE d AS SELECT id, g, x, f, {expr} AS w2, w FROM __t ORDER BY x DESC")
-        D = XtX.design_matrix(formula, c, table="d", compress=compress)
+        D = design_matrix(formula, c, table="d", compress=compress)
         wv = d["w"].to_numpy() * scale
         wv[miss] = np.nan
         bad = set(d["g"][miss])
@@ -242,7 +242,7 @@ def test_grouped_missing_weight_masks_its_group(compress, formula):
                 np.testing.assert_allclose(r.to_numpy(), e.to_numpy(), rtol=1e-12, equal_nan=True)
                 if stat == "sum":
                     assert np.isnan(r.to_numpy()).any(axis=1).tolist() == [k in bad for k in r.index]
-            assert np.isnan(XtX.design_statistic(D, "sum", weights=wsql).to_numpy()).all() == bool(miss)
+            assert np.isnan(XtX.design_statistic(D, "sum", weights=wsql)).all() == bool(miss)
     c.close()
 
 
@@ -252,11 +252,11 @@ def test_cell_weight_sums_that_overflow_fall_back_to_the_rows():
     d = pd.DataFrame({"x": [1e-200, 1e-200], "w": [1e308, 1e308], "y": [1.0, 1.0]})
     c = duckdb.connect()
     c.register("d", d)
-    M = XtX.design_matrix("y ~ 0 + x", d)
+    M = design_matrix("y ~ 0 + x", d)
     want = moments(M, d["y"].to_numpy(), weights=d["w"].to_numpy())
     wsum = XtX.design_statistic(M, "sum", weights=d["w"].to_numpy())
     for compress in (False, True):
-        D = XtX.design_matrix("y ~ 0 + x", c, table="d", compress=compress)
+        D = design_matrix("y ~ 0 + x", c, table="d", compress=compress)
         got = moments(D, "y", weights="w")
         np.testing.assert_allclose(got["xtx"], want["xtx"], rtol=1e-14)
         np.testing.assert_allclose(got["xty"], want["xty"], rtol=1e-14)
@@ -267,8 +267,8 @@ def test_cell_weight_sums_that_overflow_fall_back_to_the_rows():
 
 def test_parts_use_the_contrast_of_a_single_factor_without_a_copy(con):
     # (xtx#1qr7) a term with one factor uses its contrast table as is (no Kronecker copy); products unchanged
-    A = XtX.design_matrix("y ~ f + k + f:h", con, table="d", compress=False)
-    B = XtX.design_matrix("y ~ f + k + f:h", con, table="d", compress=True)
+    A = design_matrix("y ~ f + k + f:h", con, table="d", compress=False)
+    B = design_matrix("y ~ f + k + f:h", con, table="d", compress=True)
     terms = [t for t in B._structure.terms if t.count]
     for t, part in zip(terms, RC._parts(B)):
         fs = [c for c in t.components if c.kind == "f"]
@@ -293,10 +293,10 @@ def test_row_products_that_overflow_take_the_rows():
     c.register("d5", d5)
     c.register("d6", d6)
     for compress in (False, True):
-        D = XtX.design_matrix("y ~ 0 + x", c, table="d5", compress=compress)
+        D = design_matrix("y ~ 0 + x", c, table="d5", compress=compress)
         for r in (XtX.design_statistic(D, "sum", weights="w"), XtX.design_statistic(D, "sum", by="g", weights="w"),
                   XtX.design_statistic(D, "mean", by="g", weights="w")):
             assert np.isnan(np.asarray(r, dtype=float)).all(), compress
-        D = XtX.design_matrix("y ~ 0 + x", c, table="d6", compress=compress)
+        D = design_matrix("y ~ 0 + x", c, table="d6", compress=compress)
         assert moments(D, "y", weights="w")["xty"][0] == 0.0, compress
     c.close()

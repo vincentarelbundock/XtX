@@ -40,6 +40,7 @@ d <- data.frame(
 import numpy as np
 import pandas as pd
 import XtX
+from formulaic import model_matrix
 rng = np.random.default_rng(1)
 n = 200_000
 d = pd.DataFrame({
@@ -70,9 +71,9 @@ Xn[, 1:6]
 
   #calepin.elements.tab("Python")[
 ```python
-Dp = XtX.design_matrix("y ~ poly(x1, 2) + f1 + f2", d)
+Dp = model_matrix("~ poly(x1, 2) + f1 + f2", d, materializer=XtX.FormulaicMaterializer)
 nd = pd.DataFrame({"x1": [0.0, 1.0], "f1": "a01", "f2": "b"})
-Xn = XtX.design_matrix(Dp, nd).to_formulaic()
+Xn = Dp.model_spec.get_model_matrix(nd).to_formulaic()
 Xn.shape
 Xn.iloc[:, :6]
 ```
@@ -86,7 +87,7 @@ fit <- lm(y ~ poly(x1, 2) + f1 + f2, d)
 identical(as.matrix(design_matrix(Dp, nd)), as.matrix(design_matrix(fit, newdata = nd)), num.eq = FALSE)
 ```
 
-When you have many batches, prepare once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, batch)` for each batch. In Python, pass the model spec instead: `XtX.design_matrix(D.model_spec, batch)`. The benchmark below does this for a 100-row batch.
+When you have many batches, prepare once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, batch)` for each batch. In Python, the model spec of a design is prepared once: `D.model_spec.get_model_matrix(batch)`. The benchmark below does this for a 100-row batch.
 
 #bench("reuse")
 
@@ -111,10 +112,10 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = XtX.design_matrix("y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d)
+D = model_matrix("~ x1 * f1 + x2 + x3 + x4 + x5 + f2", d, materializer=XtX.FormulaicMaterializer)
 beta = np.linalg.solve(D.crossprod(), D.T @ d.y)   # least squares
 def fast_predict(D, beta, newdata):
-    return XtX.design_matrix(D, newdata) @ beta
+    return D.model_spec.get_model_matrix(newdata) @ beta
 
 np.allclose(fast_predict(D, beta, d), np.asarray(D) @ beta)
 ```
@@ -127,7 +128,7 @@ For repeated batches, prepare the specification once and reuse it:
 
 = Counterfactual predictions
 
-`within()` gives a design new values of some of its variables, with the same rows, columns and set-up. In Python, `XtX.design_matrix(D, d.assign(...))` does the same. An input of a transformation, such as `x1` in `splines::ns(x1, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x1` set to one value in every row are one product. The Python example uses formulaic's `cr()`, a natural cubic spline, because formulaic has no `ns()`:
+`within()` gives a design new values of some of its variables, with the same rows, columns and set-up. In Python, `D.model_spec.get_model_matrix(d.assign(...))` does the same. An input of a transformation, such as `x1` in `splines::ns(x1, 3)`, is transformed again with the knots of the training data, so the predictions of the model with `x1` set to one value in every row are one product. The Python example uses formulaic's `cr()`, a natural cubic spline, because formulaic has no `ns()`:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -143,9 +144,9 @@ all.equal(a, b, check.attributes = FALSE)
 
   #calepin.elements.tab("Python")[
 ```python
-D = XtX.design_matrix("y ~ cr(x1, df=3) + f1 + f2", d)
+D = model_matrix("~ cr(x1, df=3) + f1 + f2", d, materializer=XtX.FormulaicMaterializer)
 beta = np.linalg.lstsq(np.asarray(D), d.y, rcond=None)[0]
-D0 = XtX.design_matrix(D, d.assign(x1=0.0))        # the knots of the training data
+D0 = D.model_spec.get_model_matrix(d.assign(x1=0.0))        # the knots of the training data
 (D0 @ beta)[:5]
 ```
   ]

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 
 duckdb = pytest.importorskip("duckdb")
 
@@ -58,10 +58,10 @@ def files(tmp_path):
 @pytest.mark.parametrize("formula", ["y ~ x + z", "y ~ f * x", "y ~ 0 + f + np.log(z)"])
 def test_parquet_forms_equal_memory(files, formula):
     path, mem = files
-    M = XtX.design_matrix(formula, mem)
+    M = design_matrix(formula, mem)
     for src in (str(path / "*.parquet"), [str(path / "part1.parquet"), str(path / "part2.parquet")],
                 path / "part1.parquet" if False else str(path / "part*.parquet")):
-        R = XtX.design_matrix(formula, src)
+        R = design_matrix(formula, src)
         assert isinstance(R, XtX._remote.RemoteDesign)
         assert R.columns == M.columns and R.n == M.n
         _close(R.crossprod(), M.crossprod())
@@ -71,15 +71,15 @@ def test_parquet_forms_equal_memory(files, formula):
 
 def test_single_path_and_pathlike(files):
     path, _ = files
-    one = XtX.design_matrix("y ~ x", str(path / "part1.parquet"))
+    one = design_matrix("y ~ x", str(path / "part1.parquet"))
     assert one.n == 120
-    assert XtX.design_matrix("y ~ x", path / "part1.parquet").n == 120
+    assert design_matrix("y ~ x", path / "part1.parquet").n == 120
 
 
 def test_missing_values_in_files(tmp_path):
     mem = _write(_frame(na=True), tmp_path / "a.parquet")
-    R = XtX.design_matrix("y ~ f + x", str(tmp_path / "a.parquet"))
-    M = XtX.design_matrix("y ~ f + x", mem)
+    R = design_matrix("y ~ f + x", str(tmp_path / "a.parquet"))
+    M = design_matrix("y ~ f + x", mem)
     assert R.n == M.n
     _close(R.crossprod(), M.crossprod())
 
@@ -87,18 +87,18 @@ def test_missing_values_in_files(tmp_path):
 def test_statement_is_rs(files):
     path, _ = files
     p = str(path / "part1.parquet")
-    R = XtX.design_matrix("y ~ x", p)
+    R = design_matrix("y ~ x", p)
     assert R._source == "SELECT * FROM read_parquet(['%s'])" % p
-    R = XtX.design_matrix("y ~ x", ["it's.parquet", "b.parquet"][:0] or [p, p])
+    R = design_matrix("y ~ x", ["it's.parquet", "b.parquet"][:0] or [p, p])
     assert R._source == "SELECT * FROM read_parquet(['%s', '%s'])" % (p, p)
 
 
 def test_parquet_errors(files, tmp_path):
     path, _ = files
     with pytest.raises(ValueError, match="Give `table` only with a connection"):
-        XtX.design_matrix("y ~ x", str(path / "*.parquet"), table="d")
+        design_matrix("y ~ x", str(path / "*.parquet"), table="d")
     with pytest.raises(Exception):  # no such file
-        XtX.design_matrix("y ~ x", str(tmp_path / "nothing*.parquet"))
+        design_matrix("y ~ x", str(tmp_path / "nothing*.parquet"))
 
 
 def test_private_connection_belongs_to_the_design(files):
@@ -106,7 +106,7 @@ def test_private_connection_belongs_to_the_design(files):
     import weakref
 
     path, _ = files
-    R = XtX.design_matrix("y ~ x", str(path / "*.parquet"))
+    R = design_matrix("y ~ x", str(path / "*.parquet"))
     ref = weakref.ref(R._con)
     R.crossprod()
     del R
@@ -131,13 +131,13 @@ def table():
 @pytest.mark.parametrize("weighted", [False, True])
 def test_moments_equal_memory(table, formula, weighted):
     con, mem = table
-    R = XtX.design_matrix(formula, con, table="d")
+    R = design_matrix(formula, con, table="d")
     # the rows the design uses
     keep = mem[["x", "f"]].notna().all(axis=1) if "f" in formula else mem["x"].notna()
     if "x" not in formula:
         keep = mem["f"].notna()
     use = mem[keep].reset_index(drop=True)
-    M = XtX.design_matrix(formula, use)
+    M = design_matrix(formula, use)
     z, w = use["y"].to_numpy(), (use["w"].to_numpy() if weighted else None)
     want = moments(M, z, weights=w)
     got = moments(R, "y", weights="w" if weighted else None)
@@ -148,9 +148,9 @@ def test_moments_equal_memory(table, formula, weighted):
 
 def test_moments_sql_expression(table):
     con, mem = table
-    R = XtX.design_matrix("y ~ f + z", con, table="d")
+    R = design_matrix("y ~ f + z", con, table="d")
     use = mem[mem["f"].notna()].reset_index(drop=True)
-    M = XtX.design_matrix("y ~ f + z", use)
+    M = design_matrix("y ~ f + z", use)
     z = (np.exp(use["y"]) + use["z"]).to_numpy()
     want = moments(M, z, weights=use["w"].to_numpy())
     got = moments(R, "exp(s.y) + s.z", weights="w * 1")
@@ -161,7 +161,7 @@ def test_moments_sql_expression(table):
 def test_moments_missing_response(table):
     con, _ = table
     con.execute("UPDATE d SET y = NULL WHERE f IS NOT NULL AND rowid = (SELECT MIN(rowid) FROM d WHERE f IS NOT NULL)")
-    R = XtX.design_matrix("y ~ f + z", con, table="d")
+    R = design_matrix("y ~ f + z", con, table="d")
     got = moments(R, "y")
     assert np.isnan(got["yty"]) and np.isnan(got["xty"]).all()
     assert not np.isnan(got["xtx"]).any()
@@ -169,8 +169,8 @@ def test_moments_missing_response(table):
 
 def test_moments_on_parquet(files):
     path, mem = files
-    R = XtX.design_matrix("y ~ f + x", str(path / "*.parquet"))
-    M = XtX.design_matrix("y ~ f + x", mem)
+    R = design_matrix("y ~ f + x", str(path / "*.parquet"))
+    M = design_matrix("y ~ f + x", mem)
     want = moments(M, mem["y"].to_numpy(), weights=mem["w"].to_numpy())
     got = moments(R, "y", weights="w")
     for k in ("xtx", "xty", "yty"):
@@ -179,7 +179,7 @@ def test_moments_on_parquet(files):
 
 def test_moments_errors(table):
     con, mem = table
-    R = XtX.design_matrix("y ~ x", con, table="d")
+    R = design_matrix("y ~ x", con, table="d")
     with pytest.raises(TypeError):
         moments(R, mem["y"].to_numpy())
 
@@ -195,8 +195,8 @@ def test_moments_weighted_products_extremes():
     c.execute("CREATE TABLE d AS SELECT * FROM df")
     c.execute("UPDATE d SET nan = CAST('NaN' AS DOUBLE) WHERE y = 3")
     for f in ("y ~ 1", "y ~ x"):
-        R = XtX.design_matrix(f, c, table="d")
-        M = XtX.design_matrix(f, d)
+        R = design_matrix(f, c, table="d")
+        M = design_matrix(f, d)
         for w in ("w", "t"):
             got = moments(R, "y", weights=w)
             want = moments(M, d["y"].to_numpy(), weights=d[w].to_numpy())
@@ -205,8 +205,8 @@ def test_moments_weighted_products_extremes():
         for w in ("n", "nan"):
             got = moments(R, "y", weights=w)
             assert np.isnan(got["yty"]) and np.isnan(got["xty"]).all()
-    assert moments(XtX.design_matrix("y ~ 1", c, table="d"), "y", weights="w")["yty"] == 10.0
-    mu = moments(XtX.design_matrix("y ~ 1", c, table="d"), "u")
+    assert moments(design_matrix("y ~ 1", c, table="d"), "y", weights="w")["yty"] == 10.0
+    mu = moments(design_matrix("y ~ 1", c, table="d"), "u")
     assert np.isnan(mu["xty"][0]) and mu["yty"] == np.inf
     c.close()
 
@@ -217,9 +217,9 @@ def test_moments_nonfinite_sums():
     d = pd.DataFrame({"y": [1e200, 1e200], "v": [2., -1.], "z": [0., 1.], "x": [1e200, 1.], "wz": [1e200, 1.]})
     c.register("df", d)
     c.execute("CREATE TABLE d AS SELECT * FROM df")
-    R = XtX.design_matrix("~ 1", c, table="d")
+    R = design_matrix("~ 1", c, table="d")
     assert np.isnan(moments(R, "y", weights="v")["yty"])
-    Rx = XtX.design_matrix("z ~ x", c, table="d")
+    Rx = design_matrix("z ~ x", c, table="d")
     np.testing.assert_array_equal(moments(Rx, "z", weights="wz")["xty"], [1., 1.])
     c.close()
 
@@ -229,9 +229,9 @@ def test_moments_extreme_product_in_range():
     c = duckdb.connect()
     d = pd.DataFrame({"z": [2.0**-1060], "x": [2.0**20], "w": [2.0**1020]})
     c.register("df", d)
-    R = XtX.design_matrix("z ~ 0 + x", c, table="df")
+    R = design_matrix("z ~ 0 + x", c, table="df")
     got = moments(R, "z", weights="w")["xty"]
-    want = moments(XtX.design_matrix("z ~ 0 + x", d), d["z"].to_numpy(), weights=d["w"].to_numpy())["xty"]
+    want = moments(design_matrix("z ~ 0 + x", d), d["z"].to_numpy(), weights=d["w"].to_numpy())["xty"]
     assert got[0] == 2.0**-20 and got[0] == want[0]
     c.close()
 
@@ -241,8 +241,8 @@ def test_moments_zero_weight_on_overflowing_interaction():
     c = duckdb.connect()
     d = pd.DataFrame({"x": [1e200], "u": [1e200], "w": [0.0], "y": [1.0]})
     c.register("df", d)
-    got = moments(XtX.design_matrix("y ~ 0 + x:u", c, table="df"), "y", weights="w")
-    M, w = XtX.design_matrix("y ~ 0 + x:u", d), d["w"].to_numpy()
+    got = moments(design_matrix("y ~ 0 + x:u", c, table="df"), "y", weights="w")
+    M, w = design_matrix("y ~ 0 + x:u", d), d["w"].to_numpy()
     for v in (got["xtx"], got["xty"], M.crossprod(weights=w), M.T @ (w * d["y"].to_numpy())):
         assert np.isnan(v).all()
     c.close()
@@ -254,7 +254,7 @@ def test_moments_empty_table_sums_are_zero():
     c = duckdb.connect()
     c.execute("CREATE TABLE d (y DOUBLE, x DOUBLE, w DOUBLE, f VARCHAR)")
     c.execute("INSERT INTO d VALUES (1, 2, 1, 'a'), (2, 3, 2, 'b')")
-    Rs = [XtX.design_matrix(f, c, table="d") for f in ("y ~ 1", "y ~ x", "y ~ x + f")]
+    Rs = [design_matrix(f, c, table="d") for f in ("y ~ 1", "y ~ x", "y ~ x + f")]
     c.execute("DELETE FROM d")
     for R in Rs:
         m = moments(R, "y", weights="w")
@@ -271,8 +271,8 @@ def test_moments_infinite_weight_on_underflowing_product():
     c = duckdb.connect()
     d = pd.DataFrame({"x": [1e-200], "w": [np.inf], "y": [1e-200]})
     c.register("df", d)
-    got = moments(XtX.design_matrix("y ~ 0 + x", c, table="df"), "y", weights="w")
-    M, w = XtX.design_matrix("y ~ 0 + x", d), d["w"].to_numpy()
+    got = moments(design_matrix("y ~ 0 + x", c, table="df"), "y", weights="w")
+    M, w = design_matrix("y ~ 0 + x", d), d["w"].to_numpy()
     assert got["xtx"][0, 0] == M.crossprod(weights=w)[0, 0] == np.inf
     assert got["xty"][0] == (M.T @ (w * d["y"].to_numpy()))[0] == np.inf and got["yty"] == np.inf
     c.close()
@@ -283,7 +283,7 @@ def test_moments_design_column_rounded_to_zero():
     c = duckdb.connect()
     d = pd.DataFrame({"a": [2.0**-600], "b": [2.0**-600], "y": [2.0**800], "w": [2.0**-100]})
     c.register("df", d)
-    got = moments(XtX.design_matrix("y ~ 0 + a:b", c, table="df"), "y", weights="w")
-    want = moments(XtX.design_matrix("y ~ 0 + a:b", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
+    got = moments(design_matrix("y ~ 0 + a:b", c, table="df"), "y", weights="w")
+    want = moments(design_matrix("y ~ 0 + a:b", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
     assert got["xty"][0] == 0.0 and want["xty"][0] == 0.0 and got["xtx"][0, 0] == 0.0
     c.close()

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import pandas as pd
+import pandas as pd  # (this module is only imported for formulas)
 
 
 def to_pandas(x: Any) -> Any:

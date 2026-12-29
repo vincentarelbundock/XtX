@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import XtX
-from _frames import moments
+from _frames import design_matrix, moments
 from test_remote import _frame, _load, _same
 
 duckdb = pytest.importorskip("duckdb")
@@ -21,8 +21,8 @@ def con():
 
 def _pair(con, formula, compress, na=False):
     df = _load(con, _frame(na=na))
-    D = XtX.design_matrix(formula, con, table="d", compress=compress)
-    E = XtX.design_matrix(formula, df)
+    D = design_matrix(formula, con, table="d", compress=compress)
+    E = design_matrix(formula, df)
     b = np.random.default_rng(7).normal(size=D.p) * 0.3
     return D, E, b
 
@@ -50,7 +50,7 @@ def test_weights_and_responses(con, formula, compress):
     _same(D.sum(weights=w), E.sum(weights=we))
     _same(D.mean(weights=w), E.sum(weights=we) / we.sum())
     s = XtX.design_statistic(D, "mean", weights=w)
-    _same(s.to_numpy(), XtX.design_statistic(E, "mean", weights=we).to_numpy())
+    _same(s, XtX.design_statistic(E, "mean", weights=we))
 
 
 @pytest.mark.parametrize("compress", [False, True])
@@ -60,7 +60,8 @@ def test_by_and_moments(con, compress):
     g = D.column("g") + 1
     got = XtX.design_statistic(D, "sum", by=g, weights=w)
     ref = XtX.design_statistic(E, "sum", by=E.column("g") + 1, weights=we)
-    _same(got.sort_index().to_numpy(), ref.sort_index().to_numpy())
+    assert list(got.index) == list(ref.index)
+    _same(got.to_numpy(), ref.to_numpy())
     m = moments(D, r, weights=w)
     me = moments(E, re, weights=we)
     for k in ("xtx", "xty", "yty"):
@@ -104,7 +105,7 @@ def test_computed_columns_and_levels(con):
 
 def test_other_design_and_shapes(con):
     D, E, b = _pair(con, "y ~ x", False)
-    D2 = XtX.design_matrix("y ~ x", con, table="d")
+    D2 = design_matrix("y ~ x", con, table="d")
     other = D2.column("w")
     for call in (lambda: D.crossprod(weights=other), lambda: D.T @ other, lambda: D.sum(weights=other),
                  lambda: moments(D, "y", weights=other), lambda: XtX.design_statistic(D, "sum", by=other)):

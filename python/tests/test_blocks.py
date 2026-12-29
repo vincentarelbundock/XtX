@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from _frames import design_matrix
 
 import XtX
 
@@ -66,7 +67,7 @@ def test_formulaic_and_blocks_share_component_behavior():
     x = np.arange(6, dtype=float)
     g = np.array([0, 1, 2, 1, 0, 2])
     data = pd.DataFrame({"x": x, "g": pd.Categorical.from_codes(g, list("abc"))})
-    formula = XtX.design_matrix("x*g", data)
+    formula = design_matrix("x*g", data)
     blocks = XtX.from_blocks([
         dict(names=["Intercept"]), dict(names=["x"], values=[x]),
         dict(names=formula.columns[2:4], codes=g, positions=[1, 2]),
@@ -80,7 +81,7 @@ def test_formulaic_and_blocks_share_component_behavior():
         assert design._structure.nvar == 2
     np.testing.assert_array_equal(np.asarray(blocks), np.asarray(formula))
     np.testing.assert_array_equal(blocks.crossprod(), formula.crossprod())
-    np.testing.assert_array_equal(np.asarray(XtX.design_matrix(formula, data.head(2))), np.asarray(blocks[:2]))
+    np.testing.assert_array_equal(np.asarray(design_matrix(formula, data.head(2))), np.asarray(blocks[:2]))
 
 
 def test_full_and_reduced_encodings_stay_distinct():
@@ -89,7 +90,7 @@ def test_full_and_reduced_encodings_stay_distinct():
 
     data = pd.DataFrame({"g": list("abcabc"), "h": list("uvuvuv")})
     formula = "0 + g + h + g:h"
-    design = XtX.design_matrix(formula, data)
+    design = design_matrix(formula, data)
     full, other, product = design._structure.terms
     assert full.components[0].var == product.components[0].var
     assert full.components[0] is not product.components[0]
