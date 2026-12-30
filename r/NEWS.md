@@ -1,5 +1,9 @@
 # XtX 0.0.1.8
 
+* `within(D, x <- 0.5)` no longer has a special path for a variable with one
+  value for every row. The new design is faster to build, and most products
+  take the same time or less. Products with many coefficient vectors at once
+  can be slower.
 * `qr()` drops a column that is a combination of nearly equal columns, as
   `lm()` does. With `~ price + lagged + change`, where `change` is `price -
   lagged` and small, it could keep the three: standard errors were then
