@@ -30,9 +30,6 @@
 ##   xtx_group_rows(D, keys, cache, query)
 ##       remotely, the rows of a statement that returns one per group, in the
 ##       order of the groups in memory, and the levels of the key.
-##   xtx_c_subset(col, keep, x2)
-##       a column of x restricted to the rows of x2 = xtx_p_subset(x, keep): in
-##       memory col[keep]; remotely the column carried over to x2 (xtx_c_on()).
 ##   xtx_p_nested(a, b)
 ##       for two xtx_c_codes() groupings: is each level of b in one level of
 ##       a? (In memory one pass in C; remotely from the crosstab.)
@@ -45,8 +42,7 @@
 ##       design is rebuilt from its model frame, its columns as stored (a
 ##       column I(x^2) or log(x) is shifted on its own, not rebuilt from a
 ##       shifted x); remotely the variables' SQL (or the chunks' shift)
-##       changes, as in xtx_center(), each variable on its own. The shifted
-##       design is a new design: carry columns over with xtx_c_on().
+##       changes, as in xtx_center(), each variable on its own.
 
 xtx_c_lookup <- function(values, key, levels = NULL) {
     mat <- is.matrix(values)
@@ -378,20 +374,6 @@ xtx_fe_code_term <- function(d, vars) {
     list(codes = comb$codes, G = comb$G, levels = as.data.frame(lv, stringsAsFactors = FALSE), n = comb$n)
 }
 
-xtx_c_subset <- function(col, keep, x2) {
-    if (is.null(col)) {
-        return(NULL)
-    }
-    if (xtx_is_codes(col)) {
-        stop("Codes change with the rows: compute them again.", call. = FALSE)
-    }
-    if (xtx_is_column(col)) {
-        return(xtx_c_on(col, x2))
-    }
-    k <- if (is.logical(keep) && !anyNA(keep)) keep else !is.na(keep) & keep
-    if (is.data.frame(col) || is.matrix(col)) col[k, , drop = FALSE] else col[k]
-}
-
 xtx_p_nested <- function(a, b) {
     if (identical(a, b)) {
         return(TRUE)
@@ -414,7 +396,6 @@ xtx_p_center <- function(x, moments = NULL) {
         }
         x2 <- xtx_shifted(x, ctr$shift)
         x2$cache <- new.env(parent = emptyenv())
-        x2$from <- c(x$id, x$from)
         x2$id <- xtx_tmp_name("xtx")
         return(list(x = x2, T = ctr$T))
     }

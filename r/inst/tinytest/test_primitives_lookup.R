@@ -49,9 +49,7 @@ expect_equal(
     cbind(ref_lv, 2 * ref_lv),
     check.attributes = FALSE
 )
-## xtx_p_materialize() and xtx_c_freeze(table = TRUE) are identities in memory
-Dm <- design_matrix(~x, d)
-expect_identical(XtX:::xtx_p_materialize(Dm), Dm)
+## col_compute() is the identity in memory
 expect_identical(col_compute(d$x), d$x)
 
 if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -77,16 +75,9 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     lkm2 <- xtx_c_lookup(cbind(lvals, 2 * lvals), xtx_c_cbind(rc("s.a"), rc("s.b")), lv)
     got <- xtx_p_collect(xtx_c_cbind(row, lkm2))
     expect_equal(unname(got[order(got[, 1]), 2:3]), unname(cbind(ref_lv, 2 * ref_lv)))
-    ## a design and its columns over a table of its rows: the same values
-    Ds <- XtX:::xtx_p_subset(D, DBI::SQL("s.code > 2"))
-    Dt <- XtX:::xtx_p_materialize(Ds)
-    expect_true(grepl("^SELECT \\* FROM", Dt$src$select))
-    expect_equal(XtX:::xtx_nrows(Dt), sum(d$code > 2))
-    expect_equal(crossprod(Dt), crossprod(Ds))
-    xt <- XtX:::xtx_c_on(rc("s.x * 2"), Dt)
-    expect_equal(xtx_colsum(xt), 2 * sum(d$x[d$code > 2]))
     ## a frozen column as a table: same sums, rows of the design only
-    fz <- XtX:::xtx_c_freeze(XtX:::xtx_c_on(rc("s.x + 1"), Ds), table = TRUE)
+    Ds <- D[DBI::SQL("code > 2"), ]
+    fz <- col_compute(design_column(Ds, DBI::SQL("x + 1")))
     expect_equal(xtx_colsum(fz), sum(d$x[d$code > 2] + 1))
     expect_true(grepl("^SELECT \\* FROM", unclass(fz)$frame$src$select))
     ## chained on a product: the lookup keeps the columns of the later frame
@@ -133,19 +124,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     xtx_p_crosstab <- XtX:::xtx_p_crosstab
     expect_equal(xtx_p_crosstab(g1, g2, rc("s.x")), xtx_p_crosstab(m1, m2, d$x))
     expect_equal(xtx_p_crosstab(g2, g1), xtx_p_crosstab(m2, m1))
-    ## xtx_p_materialize(x, cols): the data columns and the internal columns
-    ## that the design or `cols` read
-    lkc <- xtx_c_lookup(vals, rc("s.code"))
-    ## (the design with the nodes of both lookups)
-    Dl <- XtX:::xtx_design_with(D, list(lk2, lkc))
-    Dk <- XtX:::xtx_p_materialize(Dl, cols = list(lkc))
-    nm <- names(Dk$src$types)
-    expect_true(all(names(d) %in% nm))
-    expect_true(colname(lkc) %in% nm)
-    expect_false(colname(lk2) %in% nm)
-    got <- xtx_p_collect(xtx_c_cbind(XtX:::xtx_c_on(row, Dk), XtX:::xtx_c_on(lkc, Dk)))
-    expect_equal(got[order(got[, 1]), 2], ref_codes)
-    expect_equal(crossprod(Dk), crossprod(D))
     ## columns of one design combine whatever was read before: lk and lk2
     ## were read above, each on its own; a read creates nothing in the
     ## database (no view), and leaves the columns as they were
@@ -243,19 +221,11 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     got <- xtx_p_collect(xtx_c_cbind(row, r1 + r2))
     expect_equal(got[order(got[, 1]), 2], ref_codes + d$x)
     expect_equal(nviews(), v0)
-    ## xtx_c_on(): a column carries over to a design made from its own (with
-    ## its nodes), and not to another design
-    Ds2 <- XtX:::xtx_p_subset(D, DBI::SQL("s.code > 2"))
-    on2 <- XtX:::xtx_c_on(xtx_p_mult(D, c(1, 2)), Ds2)
-    expect_equal(xtx_colsum(on2), sum(1 + 2 * d$x[d$code > 2]))
-    expect_error(XtX:::xtx_c_on(xtx_p_mult(Ds2, c(1, 0)), D), "another remote design")
+    ## a subset of the rows is another design, whose columns do not combine
+    ## with those of the first
+    Ds2 <- D[DBI::SQL("code > 2"), ]
+    expect_equal(sum(Ds2 %*% c(1, 2)), sum(1 + 2 * d$x[d$code > 2]))
     expect_error(xtx_p_mult(Ds2, c(1, 0)) + xtx_p_mult(D, c(1, 0)), "different remote designs")
-    ## xtx_p_materialize(x, cols) copies the columns of the nodes it is given
-    lk8 <- xtx_c_lookup(vals, rc("s.code"))
-    Dm8 <- XtX:::xtx_p_materialize(D, cols = list(lk8))
-    expect_true(colname(lk8) %in% names(Dm8$src$types))
-    got <- xtx_p_collect(xtx_c_cbind(XtX:::xtx_c_on(row, Dm8), XtX:::xtx_c_on(lk8, Dm8)))
-    expect_equal(got[order(got[, 1]), 2], ref_codes)
     test_con_done(con)
 }
 

@@ -43,7 +43,6 @@
 ##   xtx_c_pmin xtx_c_pmax xtx_c_ifelse xtx_c_rowsums xtx_c_cbind xtx_c_col(x, j) xtx_ncols
 ##   xtx_c_const(like, value)
 ##   xtx_c_is_finite (NaN-safe) xtx_c_present (not NA or NaN: !is.na)
-##   xtx_c_on(col, x) (the column carried over to design x, made from its own)
 ##   xtx_c_freeze(col, table) (computed once: remotely a projection node;
 ##                         with table = TRUE, a temporary table of the rows
 ##                         used with the columns of the source and the values)
@@ -65,7 +64,7 @@
 ## them carries. Nothing is created in the database for a node. An
 ## operation that reads rows (sums, crossprod, groups, xtx_p_collect,
 ## as.vector, as.matrix, as.data.frame, output) or stores them (xtx_c_freeze
-## with a table, col_compute, materialize) takes all its columns at once
+## with a table, col_compute) takes all its columns at once
 ## and renders, in its one statement, the source relation with one derived
 ## projection or join per node that the columns name, in dependency order
 ## (see "frames, source relations and nodes" below). A read changes no
@@ -126,16 +125,6 @@
 ##   xtx_colsum(col)           sums over rows: a number per column
 ##   xtx_p_colnorms(col)        Euclidean norms of the columns
 ##   xtx_nrows(x)              number of rows of a design or column
-##   xtx_p_materialize(x, cols = NULL)
-##                            the design over a copy of its rows: remotely a
-##                            temporary table of the rows used with every
-##                            column of its source (later queries scan it
-##                            instead of recomputing joins), or, given
-##                            `cols` (a list of the columns to carry over
-##                            to it), the columns of the data and the
-##                            internal ones (stored values, nodes) that the
-##                            design and `cols` read; a new design (carry
-##                            columns over with xtx_c_on()); in memory x
 ##   xtx_p_subset(x, keep)      the design of the rows where the logical column
 ##                            keep is TRUE (remotely also a DBI::SQL()
 ##                            predicate); a new remote design
@@ -491,8 +480,8 @@ xtx_frame_merge <- function(a, b) {
     }
     if (!identical(a$id, b$id)) {
         stop(
-            "Columns of different remote designs cannot be combined (a subset or a materialized design ",
-            "is another design: make the columns again on it).",
+            "Columns of different remote designs cannot be combined (a subset is another design: ",
+            "make the columns again on it).",
             call. = FALSE
         )
     }
@@ -1915,10 +1904,9 @@ xtx_store <- function(frame, exprs, name = NULL, overwrite = FALSE) {
 
 ## The frame of a remote design as a temporary table of its rows used (with
 ## every column of the frame; the design's filter stays valid on them).
-## (`keep`: the columns of the frame to copy, NULL for all; `name`: a
-## permanent table of that name instead, replaced if `overwrite`, for the
-## public col_compute())
-xtx_remote_to_table <- function(x, keep = NULL, name = NULL, overwrite = FALSE) {
+## (`name`: a permanent table of that name instead, replaced if
+## `overwrite`, for the public col_compute())
+xtx_remote_to_table <- function(x, name = NULL, overwrite = FALSE) {
     tn <- xtx_qi(x, name %||% xtx_tmp_name("xtx_mat"))
     create <- if (is.null(name)) {
         "CREATE TEMPORARY TABLE"
@@ -1927,91 +1915,11 @@ xtx_remote_to_table <- function(x, keep = NULL, name = NULL, overwrite = FALSE) 
     } else {
         "CREATE TABLE"
     }
-    sel <- if (is.null(keep)) "*" else paste(xtx_qi(x, keep), collapse = ", ")
-    xtx_execute(x, sprintf("%s %s AS SELECT %s FROM (%s) AS s WHERE %s", create, tn, sel, x$src$select, x$filter))
+    xtx_execute(x, sprintf("%s %s AS SELECT * FROM (%s) AS s WHERE %s", create, tn, x$src$select, x$filter))
     x$src$select <- sprintf("SELECT * FROM %s", tn)
     x$src$base_table <- tn
-    if (!is.null(keep) && !is.null(x$src$proto)) {
-        proto <- x$src$proto[intersect(keep, names(x$src$proto))]
-        ## (columns of nodes, which the prototype of the source does not
-        ## list: doubles)
-        for (cn in setdiff(keep, names(proto))) {
-            proto[[cn]] <- double(0)
-        }
-        x$src$proto <- proto[keep]
-        x$src$types <- xtx_col_types(x$src$proto)
-    }
     x
 }
-
-## The columns of the frame of remote design x to copy for the design and
-## the columns `cols` (a list of columns, xtx_c_codes() groupings or NULL):
-## the columns of the data (whose names do not start with "__xtx_"; results
-## on the rows keep them), and the internal columns (stored values, and the
-## columns of the nodes rendered in the source of x) that the design (the
-## SQL and inputs of its variables, its scale) or `cols` read: those whose
-## names occur in their SQL.
-xtx_remote_used <- function(x, cols) {
-    sql <- function(v) {
-        if (is.null(v)) {
-            return(character())
-        }
-        if (xtx_is_codes(v)) {
-            return(sql(v$codes))
-        }
-        if (xtx_is_column(v)) {
-            return(unclass(v)$sql)
-        }
-        if (is.list(v)) {
-            return(unlist(lapply(v, sql), use.names = FALSE))
-        }
-        character()
-    }
-    txt <- c(sql(cols), unlist(lapply(x$vars, function(v) c(v$sql, v$col, v$inputs))), x$scale %||% character())
-    txt <- paste(as.character(txt), collapse = " ")
-    carried <- xtx_frame_root(x)$carried
-    nodes <- xtx_frame_nodes(x)
-    nm <- c(names(x$src$proto), unlist(lapply(nodes[!names(nodes) %in% carried], `[[`, "cols"), use.names = FALSE))
-    nm <- unique(nm)
-    nm[!startsWith(nm, "__xtx_") | vapply(nm, grepl, NA, x = txt, fixed = TRUE)]
-}
-
-## The design over a copy of its rows (see the header): a new design, whose
-## source holds the rows used, the columns of the data and (given `cols`)
-## the internal columns that the design and `cols` read. Columns of x carry
-## over to it with xtx_c_on().
-xtx_p_materialize <- function(x, cols = NULL) {
-    if (!inherits(x, "xtx_remote")) {
-        return(x)
-    }
-    ## (with the nodes of the columns: the copy holds them)
-    if (!is.null(cols)) {
-        x <- xtx_design_with(x, cols)
-    }
-    sc <- x$scale
-    root <- xtx_frame_root(x)
-    ids <- unique(c(root$carried, names(xtx_frame_nodes(x))))
-    keep <- if (!is.null(cols) && !is.null(x$src$proto)) xtx_remote_used(x, cols)
-    if (!length(keep)) {
-        keep <- NULL
-    }
-    tab <- xtx_remote_to_table(xtx_remote_unscaled(x), keep)$src
-    ## (the nodes whose columns were copied)
-    if (!is.null(keep)) {
-        ids <- ids[vapply(ids, function(id) any(startsWith(keep, id)), NA)]
-    }
-    tab$path <- NULL
-    tab$carried <- ids
-    tab$origin <- root$path %||% character()
-    out <- xtx_frame_set(x, tab)
-    out$filter <- "TRUE"
-    out$cache <- new.env(parent = emptyenv())
-    out$from <- c(x$id, x$from)
-    out$id <- xtx_tmp_name("xtx")
-    out$scale <- sc
-    out
-}
-
 
 ## ---- inputs of the methods of a design ----
 
@@ -2102,7 +2010,7 @@ xtx_p_y <- function(x, y) {
 ## The design of the rows where `keep` (a logical column, NA counting as
 ## FALSE) is TRUE: x[keep, ] in memory; remotely, the same design with its
 ## filter restricted: a new design, another row domain even when every row
-## is kept (columns of x are carried over to it explicitly, xtx_c_on()).
+## is kept.
 xtx_p_subset <- function(x, keep) {
     if (xtx_is_sub(x)) {
         return(xtx_sub(xtx_p_subset(xtx_sub_of(x), keep), xtx_sub_cols(x)))
@@ -2128,47 +2036,8 @@ xtx_p_subset <- function(x, keep) {
         xtx_query(out, sprintf("SELECT COUNT(*) AS n FROM (%s) AS s WHERE %s", out$src$select, out$filter))$n
     )
     out$cache <- new.env(parent = emptyenv())
-    out$from <- c(x$id, x$from)
     out$id <- xtx_tmp_name("xtx")
     out
-}
-
-## A column of a design translated onto design x, a design made from it (a
-## subset, a copy of its rows, the centered design: `x$from` names the
-## designs x was made from): the same expressions and nodes over the rows
-## of x. A column of any other design is refused. In memory, the column
-## itself.
-xtx_c_on <- function(col, x) {
-    if (!xtx_is_column(col)) {
-        return(col)
-    }
-    u <- unclass(col)
-    fr <- xtx_column_frame1(col)
-    if (!identical(fr$id, x$id) && !fr$id %in% x$from) {
-        stop(
-            "Columns of another remote design: only columns of the design that this one was made from ",
-            "(by a subset, a copy of its rows or centering) carry over to it.",
-            call. = FALSE
-        )
-    }
-    rx <- xtx_frame_root(x)
-    rc <- xtx_frame_root(fr)
-    if (!identical(fr$id, x$id) && !is.null(rx$origin)) {
-        ## (x reads a copy of the rows: it holds what the relation it was
-        ## copied from held)
-        pc <- rc$path %||% character()
-        if (length(pc) > length(rx$origin) || !identical(pc, rx$origin[seq_along(pc)])) {
-            stop("This column reads a table stored apart from the rows that the design copied.", call. = FALSE)
-        }
-        root <- rx
-    } else {
-        root <- xtx_root_later(rx, rc)
-    }
-    nx <- xtx_frame_nodes(x)
-    nc <- xtx_frame_nodes(fr)
-    u$frame <- xtx_frame_set(xtx_remote_unscaled(x), root, c(nx, nc[!names(nc) %in% names(nx)]))
-    u$neg <- NULL
-    structure(u, class = "xtx_column")
 }
 
 ## ---- arguments of a fit (round 7 of 2hba) ----
@@ -2183,21 +2052,7 @@ xtx_c_on <- function(col, x) {
 ## the design. Returns list(x = the design (possibly on that
 ## new source), cols = named list of columns (NULL for NULL arguments),
 ## evaluated = names evaluated in R, with their reasons).
-## In memory, the arguments are evaluated in `data` (a data frame, the rows
-## of x) and returned as vectors.
-xtx_p_resolve <- function(x, exprs, env, logical = character(), data = NULL) {
-    if (!inherits(x, "xtx_remote")) {
-        cols <- lapply(exprs, function(e) {
-            if (is.null(e)) {
-                return(NULL)
-            }
-            if (is.character(e) && length(e) == 1L) {
-                return(data[[e]])
-            }
-            eval(e, data, env)
-        })
-        return(list(x = x, cols = cols, evaluated = list()))
-    }
+xtx_p_resolve <- function(x, exprs, env, logical = character()) {
     con <- xtx_con(x)
     pre <- xtx_free_prefix(x$src, "__xtx_eval_")
     items <- list()

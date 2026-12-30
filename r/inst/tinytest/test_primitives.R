@@ -113,7 +113,6 @@ expect_true(same(xtx_p_colsums_groups(D, list(cg))[[1]], rowsum(X, d$g)))
 keep <- d$x > 0
 expect_true(same(c(as.matrix(xtx_p_subset(D, keep))), c(X[keep, ])))
 expect_true(same(xtx_p_mult(D, B[, 1]), drop(X %*% B[, 1])))
-expect_identical(xtx_p_resolve(D, list(w = quote(2 * w)), environment(), data = d)$cols$w, 2 * d$w)
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "d", d)
@@ -134,7 +133,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Rs <- xtx_p_subset(R, design_column(R, "x") > 0)
     expect_true(same(crossprod(Rs), crossprod(Xr[dd$x > 0, ])))
     expect_true(same(crossprod(xtx_p_subset(R, DBI::SQL("x > 0"))), crossprod(Xr[dd$x > 0, ])))
-    expect_true(same(xtx_colsum(XtX:::xtx_c_on(y, Rs)), sum(dd$y[dd$x > 0])))
+    expect_true(same(sum(design_column(Rs, "y")), sum(dd$y[dd$x > 0])))
     ## arguments: SQL, translatable R, and R evaluated in batches
     myf <- function(v) v^2 + 1
     rr <- xtx_p_resolve(
