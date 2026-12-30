@@ -1,7 +1,9 @@
 # Three tiers of tests (see inst/tinytest/helpers.R):
 #  * CRAN, the default here: inst/tinytest/test_cran.R only (every exported
-#    function once, in memory), on one thread and in this process. Every
-#    other file starts with `if (!at_home()) exit_file(...)`.
+#    function once, in memory), on one thread and in this process. The
+#    `pattern` below selects it. Every other file also starts with
+#    `if (!at_home()) exit_file(...)`, for a user who calls
+#    tinytest::test_package("XtX"), which is not at home.
 #  * default tier, at home: every feature in memory and on a DuckDB table.
 #    Set R_NOT_CRAN=true (or NOT_CRAN=true).
 #  * full tier: XTX_TESTS=full (Parquet, every parity loop, the slow
@@ -18,7 +20,7 @@ if (requireNamespace("tinytest", quietly = TRUE)) {
     home <- is_true("R_NOT_CRAN") || is_true("NOT_CRAN") || nzchar(Sys.getenv("XTX_TESTS"))
     if (!home) {
         options(xtx.threads = 1L)
-        tinytest::test_package("XtX", at_home = FALSE)
+        tinytest::test_package("XtX", at_home = FALSE, pattern = "^test_cran[.]R$")
     } else {
         ncpu <- suppressWarnings(as.integer(Sys.getenv("XTX_TEST_NCPU")))
         cores <- parallel::detectCores()

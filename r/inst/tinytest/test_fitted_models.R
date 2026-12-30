@@ -368,10 +368,14 @@ expect_true(all(tested %in% methods))
 
 # any other class is an error that names the class and both remedies, by
 # every route, whatever it inherits from
+# (mgcv sets the number of OpenMP threads of the whole process, one by default:
+# without `nthreads`, the next files of this process would test one thread)
 unsupported <- list(
     child = structure(lm(y ~ x, d), class = c("child", "lm")),
     unknown = structure(list(terms = terms(y ~ x), xlevels = NULL, contrasts = NULL), class = "unknown"),
-    mgcv = if (requireNamespace("mgcv", quietly = TRUE)) mgcv::gam(y ~ s(x) + f, data = d),
+    mgcv = if (requireNamespace("mgcv", quietly = TRUE)) {
+        mgcv::gam(y ~ s(x) + f, data = d, control = list(nthreads = XtX:::xtx_max_threads()))
+    },
     fixest = if (requireNamespace("fixest", quietly = TRUE)) fixest::feols(y ~ x + f, d)
 )
 for (m in Filter(Negate(is.null), unsupported)) {

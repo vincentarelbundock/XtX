@@ -1,8 +1,7 @@
 ## The tests that run on CRAN: every exported function once, in memory and
-## on one thread, against base R. Every other test file starts with
-##   if (!at_home()) exit_file("at home only: not run on CRAN")
-## and tests/tinytest.R runs the files at home only when R_NOT_CRAN (or
-## NOT_CRAN) is "true" or XTX_TESTS is set (see helpers.R for the tiers).
+## on one thread, against base R (test_exports.R checks that none is missing).
+## tests/tinytest.R runs this file only, unless R_NOT_CRAN (or NOT_CRAN) is
+## "true" or XTX_TESTS is set (see helpers.R for the tiers).
 library(XtX)
 op <- options(xtx.threads = 1L)
 
@@ -46,6 +45,9 @@ expect_equal(crossprod(D, d$y), crossprod(X, d$y))
 expect_equal(crossprod(D, weights = w), crossprod(X, w * X))
 expect_equal(colSums(D), colSums(X))
 expect_equal(colMeans(D), colMeans(X))
+expect_equal(unname(rowSums(D)), unname(rowSums(X)))
+expect_equal(unname(rowMeans(D)), unname(rowMeans(X)))
+expect_equal(as.matrix(as(D, "CsparseMatrix")), X, check.attributes = FALSE)
 expect_equal(as.matrix(D[1:5, ]), X[1:5, ], check.attributes = FALSE)
 
 ## least squares from the QR decomposition
@@ -54,6 +56,11 @@ expect_equal(qr.coef(q, d$y), coef(fit))
 expect_equal(qr.fitted(q, d$y), unname(fitted(fit)))
 expect_equal(qr.resid(q, d$y), unname(resid(fit)))
 expect_equal(solve(q, d$y), coef(fit))
+Q <- qr.Q(q)
+expect_equal(crossprod(Q), diag(ncol(X)))
+expect_equal(as.vector(qr.qty(q, d$y)), as.vector(crossprod(Q, d$y)))
+expect_equal(as.vector(qr.qy(q, b)), as.vector(Q %*% b))
+expect_equal(as.vector(Q %*% crossprod(Q, d$y)), unname(fitted(fit)))
 
 m <- design_fuse({list(xtx = crossprod(D), xty = crossprod(D, d$y), yty = crossprod(d$y))})
 expect_equal(m$xtx, crossprod(X))
@@ -68,6 +75,11 @@ batches <- design_matrix(~ x, function(i) d, n_chunks = 1L, prototype = d)
 expect_equal(design_reduce(batches, nrow), nrow(d))
 V <- crossprod(matrix(rnorm(ncol(X)^2), ncol(X)))
 expect_equal(quadratic_diagonal(D, V), unname(rowSums((X %*% V) * X)))
+expect_equal(crossprod(design_sweep(D, colMeans(X))), crossprod(sweep(X, 2L, colMeans(X))))
+parts <- design_matrices(fo, d, weights = z)
+expect_equal(as.matrix(parts$x), X, check.attributes = FALSE)
+expect_identical(unname(parts$y), d$y)
+expect_identical(parts$weights, d$z)
 
 ## design_finite()
 expect_true(design_finite(D))

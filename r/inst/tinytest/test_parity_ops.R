@@ -27,8 +27,6 @@ d <- data.frame(
 d$x[3] <- NA
 DBI::dbWriteTable(con, "d", d)
 d <- DBI::dbReadTable(con, "d")
-pq <- tempfile(fileext = ".parquet")
-DBI::dbExecute(con, sprintf("COPY d TO '%s' (FORMAT PARQUET)", pq))
 
 formulas <- list(sql = y ~ x * f + log(z), r = y ~ x * f + log(z) + splines::ns(z, 2))
 
@@ -42,11 +40,13 @@ by_id <- function(tab, col) {
 sources <- list(
     table = function(f) design_matrix(f, con, table = "d", engine = "auto"),
     batches = function(f) design_matrix(f, con, table = "d", chunk_size = 97),
-    parquet = function(f) design_matrix(f, pq)
+    parquet = if (full_tests) {
+        pq <- tempfile(fileext = ".parquet")
+        DBI::dbExecute(con, sprintf("COPY d TO '%s' (FORMAT PARQUET)", pq))
+        function(f) design_matrix(f, pq)
+    }
 )
-if (!full_tests) {
-    sources$parquet <- NULL
-}
+sources <- Filter(Negate(is.null), sources)
 for (fname in names(formulas)) {
     for (src in names(sources)) {
         fo <- formulas[[fname]]
@@ -196,4 +196,6 @@ for (fname in names(formulas)) {
 }
 
 test_con_done(con)
-unlink(pq)
+if (full_tests) {
+    unlink(pq)
+}

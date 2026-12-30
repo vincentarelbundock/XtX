@@ -84,7 +84,7 @@ for (nm in c("d", "bad")) {
     for (fo in list(~ x + z + i, ~ f * x + g + z, ~ x * z + f, ~ x:z + f:x)) {
         D <- design_matrix(fo, con, table = "rows")
         M <- model.matrix(fo, m)
-        same <- function(a, b) expect_true(all(a == b | abs(a - b) <= 1e-12 * abs(b)))
+        same <- function(a, b) expect_true(all(near_each(a, b, 1e-12)))
         expect_equal(ncol(D), ncol(M)) # (reads the levels)
         log$sql <- NULL
         old <- options(xtx.sql_log = log)
@@ -95,7 +95,8 @@ for (nm in c("d", "bad")) {
         same(crossprod(D), crossprod(M))
         same(crossprod("s" * D), crossprod(m$s * M))
         same(crossprod("s" * D, weights = "w"), crossprod(m$s * M, m$w * m$s * M))
-        same(gram_diagonal(D, weights = "w"), colSums(m$w * M^2))
+        ## (not `m$w * M^2`: the square of 1e200 is infinite, and w * x * x is not)
+        same(gram_diagonal(D, weights = "w"), colSums(m$w * M * M))
         same(crossprod(D, "y"), crossprod(M, m$y))
         r <- design_fuse(w = crossprod(D, weights = "w"), s = crossprod("s" * D), t = colSums(D))
         same(r$w, crossprod(M, m$w * M))

@@ -86,24 +86,25 @@ run <- function(call, formula, frame, con = NULL, table = NULL) {
     }
     eval(call, f)
 }
+## How many of the statements that were sent read a table, and whether that is allowed: at least one, and at most `limit`.
+## The fixture's table is in an attached database: "xtx_test_1"."main"."obs".
+reads <- function(sent, table) {
+    sum(grepl(sprintf("FROM (\"[^\"]+\"[.])*\"?%s\\b", table), sent) & !grepl("LIMIT 0$|^DESCRIBE", sent))
+}
+allowed <- function(sent, table, limit) reads(sent, table) %in% seq_len(limit)
 for (r in cases("requests.txt")) {
     table <- r[2L]
     formula <- as.formula(r[3L])
     ## (in memory, the keys that a double would round are text)
     frame <- query(sprintf("SELECT * REPLACE (CAST(big AS VARCHAR) AS big, CAST(dec AS DOUBLE) AS dec) FROM %s", table))
     want <- tryCatch(run(r[4L], formula, frame), error = conditionMessage)
-    DBI::dbExecute(con, "CALL enable_logging('QueryLog')")
-    DBI::dbExecute(con, "CALL truncate_duckdb_logs()")
-    got <- tryCatch(run(r[4L], formula, frame, con, table), error = conditionMessage)
-    log <- query("SELECT query_id, message FROM duckdb_logs WHERE type = 'QueryLog' ORDER BY query_id")$message
-    DBI::dbExecute(con, "CALL disable_logging()")
-    ## (a query is logged when it is prepared, and when it runs)
-    log <- log[c(TRUE, log[-1L] != log[-length(log)])[seq_along(log)]]
+    sent <- record_queries(got <- tryCatch(run(r[4L], formula, frame, con, table), error = conditionMessage))$log$sql
     same <- if (is.character(want)) {
         all(grepl("has missing values", c(got, want), fixed = TRUE))
     } else {
         is.numeric(got) &&
-            isTRUE(all.equal(as.numeric(got), as.numeric(want), tolerance = 1e-10)) &&
+            identical(dim(as.matrix(got)), dim(as.matrix(want))) &&
+            all(near_each(got, want, 1e-10)) &&
             (startsWith(r[4L], "rows(") || identical(rownames(got), rownames(want)))
     }
     if (length(r) == 6L && grepl("R", sub(":.*", "", r[6L]), fixed = TRUE)) {
@@ -111,9 +112,18 @@ for (r in cases("requests.txt")) {
     } else {
         expect_true(same, info = paste(c(r[1L], format(got)), collapse = " "))
     }
-    log <- log[grepl(sprintf("FROM \"?%s\\b", table), log) & !grepl("LIMIT 0$|^DESCRIBE", log)]
-    expect_true(length(log) <= as.integer(sub("/.*", "", r[5L])), info = paste(c(r[1L], log), collapse = "\n"))
+    limit <- as.integer(sub("/.*", "", r[5L]))
+    expect_true(allowed(sent, table, limit), info = paste(c(r[1L], sent), collapse = "\n"))
 }
+## The count itself: nothing sent is not within a limit, and the same request twice is twice as many scans
+twice <- record_queries({
+    colSums(design_matrix(~x, con, table = "obs"))
+    colSums(design_matrix(~x, con, table = "obs"))
+})$log$sql
+expect_identical(reads(twice, "obs"), 2L)
+expect_false(allowed(twice, "obs", 1L))
+expect_false(allowed(character(), "obs", 1L))
+expect_false(allowed('SELECT 1 FROM "xtx_test_1"."main"."other"', "obs", 1L))
 
 ## Every name of a column is that column: odd names, and the keywords of DuckDB
 words <- lines("names.txt")

@@ -81,6 +81,23 @@ strict_identical <- function(a, b) {
     identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
 }
 
+# Which values of `got` are those of `want`: within `tol` times the larger of |want| and `least` for the finite ones, and
+# the same infinity or a missing value (NA or NaN) for the others. FALSE when the lengths differ. (A tolerance that is
+# a multiple of an infinite value would accept any number.)
+near_each <- function(got, want, tol, least = 0) {
+    got <- as.numeric(got)
+    want <- as.numeric(want)
+    if (length(got) != length(want)) {
+        return(FALSE)
+    }
+    ok <- abs(got - want) <= tol * pmax(least, abs(want))
+    infinite <- is.infinite(got) | is.infinite(want)
+    ok[infinite] <- (got == want)[infinite]
+    missing <- is.na(got) | is.na(want)
+    ok[missing] <- (is.na(got) & is.na(want))[missing]
+    ok
+}
+
 # Run f(), collecting warnings and the error message, if any.
 capture <- function(f) {
     w <- character()
