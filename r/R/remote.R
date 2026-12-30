@@ -626,7 +626,7 @@ xtx_pending_remote <- function(value, schema = NULL) {
         if (!ready) {
             old <- options(contrasts = contrasts)
             on.exit(options(old))
-            force(value)
+            xtx_fuse_apart(value)
             ready <<- TRUE
         }
         value

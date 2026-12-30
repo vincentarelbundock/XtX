@@ -35,6 +35,21 @@
   (`D[, j] %*% b`, 15 times) are faster on large data.
 * A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with
   contrasts no longer makes the design copy every other variable of the data (#25).
+* An expression in a `design_fuse({ })` block has the same value as outside of
+  it. `s[["x"]] <- 0` was ignored, `names(s)`, `is.na(s)`, `is.numeric(s)`,
+  `isTRUE(sum(z) > 0)`, `identical()` and `c()` answered about an internal
+  object, and `if`, `ifelse()`, `order()`, `data.frame()`, `qr()` and many
+  others stopped. A function that XtX does not know now gets ordinary values.
+  Functions of other packages no longer defer their operations: their results
+  are the same, with more queries. A block can contain another block.
+* In `design_fuse(a = , b = )`, an expression no longer depends on those beside
+  it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
+  on a table of 2,000 rows or more stopped with "promise already under
+  evaluation", and a warning, a block or contrasts of one expression could
+  reach another.
+* When the database stops a query of `design_fuse()` (an interrupt, a timeout, a
+  lost connection), the operations that share it are no longer sent again one by
+  one.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%

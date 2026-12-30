@@ -826,8 +826,7 @@ verdict <- function(got, want) {
 ## The uses of a result in a block
 ## ---------------------------------------------------------------------------
 
-## `v` is the result in the block, and `v0` the same outside of a block. A function that needs an ordinary value can
-## also stop with an error that names design_compute(), as ?design_fuse says.
+## `v` is the result in the block, and `v0` the same outside of a block.
 uses <- expression(
     names(v),
     dimnames(v),
@@ -959,72 +958,8 @@ unsupported <- list(
         "Contains missing values"
     )
 )
-## (a use of a result in a block)
-used_as <- function(...) paste(c(...), "in a block")
-in_block <- c(
-    "in a block",
-    "in a block, computed there",
-    "in a block with crossprod(D)",
-    "in a block with crossprod(D) and crossprod(D, y)"
-)
 known <- c(
     list(
-        entry(
-            "a result in a block is not an ordinary value for these functions, and they return a wrong value",
-            route = used_as(
-                "names(v)",
-                "is.na(v)",
-                "anyNA(v)",
-                "is.numeric(v)",
-                "c(v)",
-                "c(v, 1)",
-                "unlist(list(v))",
-                "identical(round(v + pi, 6), round(v0 + pi, 6))",
-                "isTRUE(all.equal(v, v0))"
-            )
-        ),
-        entry(
-            "these functions stop in a block with an error that does not name design_compute()",
-            route = used_as(
-                "v[[1L]]",
-                "is.finite(v)",
-                "rep(v, 2L)",
-                "ifelse(v > 0, v, 0)",
-                'if (v[[1L]] > 0) "yes" else "no"',
-                'if (any(v > 0)) "yes" else "no"',
-                "median(v)",
-                "order(v)",
-                "sort(v)",
-                "which.max(v)",
-                "which(v > 0)",
-                "pmax(v, 0)",
-                "v %in% 1",
-                "data.frame(v)",
-                "{ changed <- v changed[1L] <- 0 changed }",
-                "{ for (one in v) { last_one <- one } last_one }"
-            ),
-            problem = "^error"
-        ),
-        entry(
-            "qr() stops in a block",
-            "^((solve\\(|qr\\.[a-z]+\\()?qr\\(D|q\\$|qr\\.[a-zQR]+\\(q[,)])",
-            in_block,
-            problem = "^error"
-        ),
-        entry("base::qr.coef() stops in a block", "base::qr.coef(q, y)", in_block, problem = "^error"),
-        entry(
-            "w * D stops in a block in these functions",
-            c("colSums(w * D)", "rowsum(w * D, g)"),
-            in_block,
-            problem = "^error"
-        ),
-        entry(
-            "rowsum(reorder = FALSE) stops in a block",
-            "rowsum(D, key, reorder = FALSE)",
-            in_block,
-            problem = "^error"
-        ),
-        entry("is.na() of a result in a block", "^\\{ M <- ", in_block, problem = "^error"),
         entry(
             "the names of the columns are lost",
             c("D %*% B", "tcrossprod(D, t(B))"),
@@ -1041,20 +976,6 @@ known <- c(
     ),
     if (!is.null(con)) {
         list(
-            entry(
-                "a new design with poly() in design_fuse(a = , b = )",
-                route = "^(before|after) ",
-                at = "^on DuckDB.*, poly",
-                problem = "promise already"
-            ),
-            entry("qr() stops in a block", "qr.coef(qr(w * D), y)", in_block, "^on DuckDB", "^error"),
-            entry(
-                "rows cannot be selected by a column in a block",
-                "^.*x > 0",
-                in_block,
-                "^on DuckDB",
-                "Rows of a remote design"
-            ),
             entry(
                 "sum and mean of a column by the name of a key",
                 "^(design_statistic\\(([yz], \"(sum|mean)|cbind)|y - |crossprod\\(cbind|\\{ M)",
@@ -1171,11 +1092,10 @@ use <- function(i, scope) {
     }
     for (j in seq_along(asked)) {
         one <- got[[j]]
-        clear <- failed(one) && grepl("design_compute()", one$value, fixed = TRUE)
         if (!failed(one)) {
             one$value <- guard(ordinary(one$value, scope$ids))$value
         }
-        note(i, paste(label(uses[[asked[j]]]), "in a block"), scope, if (!clear) verdict(one, want[[asked[j]]]))
+        note(i, paste(label(uses[[asked[j]]]), "in a block"), scope, verdict(one, want[[asked[j]]]))
     }
 }
 

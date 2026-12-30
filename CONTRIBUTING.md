@@ -52,6 +52,8 @@ Every statement is written for DuckDB. `c/src/dialect.c` translates it for other
 
 Write SQL in the core, not in R or Python. `c/src/sqltext.c` has the functions, conditions and statistics of columns; both packages ask for a text by name (`xtx_sql_text()` in R, `_core.sql_text()` in Python), so a new one needs an entry in its table and no other C code. Where R and NumPy have different rules, such as for a power or a comparison with a missing value, the core has both and the package names the one it wants.
 
+In R, the code of a `design_fuse({ })` block is rewritten before it runs (`r/R/fuse_block.R`), so that only functions which record an operation get deferred results. These are the names in `xtx_block_table`: a new function that records goes there. Any other gets ordinary values, which is always correct but shares nothing. `r/inst/tinytest/test_block_values.R` compares expressions in a block with the same ones outside.
+
 Add requests for products and column sums to the shared planner in `c/src/sql.c`. Both bindings use the roles, statement numbers, column numbers and grouping sets it returns. Keep caller expressions in the base projection. Express X′X, X′Y and Y′Y requirements separately.
 
 `design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms, `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Ordinary generated scans check their shared base once when queued. Fusion validates the complete statements before combining them. Write any other query of sums in one of these forms, name each column, and send it with `xtx_query()` (`_query()` in Python).

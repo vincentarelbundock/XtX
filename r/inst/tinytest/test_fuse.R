@@ -306,3 +306,100 @@ local({
         if (begin) DBI::dbExecute(con, "ROLLBACK")
     }
 })
+
+## An expression runs inside of the call of the one before it, which waits for
+## its query, but does not depend on it: a layout that both need, a block that
+## records, a handler of conditions, the contrasts.
+local({
+    con <- test_con()
+    on.exit(test_con_done(con))
+    set.seed(1)
+    n <- 2500
+    d <- data.frame(y = rnorm(n), x = rnorm(n), f = sample(letters[1:4], n, TRUE))
+    DBI::dbWriteTable(con, "many", d)
+    make <- function(f) suppressMessages(design_matrix(f, con, table = "many"))
+    D <- make(~ x + f)
+    y <- design_column(D, "y")
+    X <- model.matrix(~ x + f, d)
+    P <- model.matrix(~ poly(x, 2), d)
+    new <- function() make(~ poly(x, 2))
+    p <- new()
+    expect_equal(design_fuse(a = crossprod(p), b = colSums(p)), list(a = crossprod(P), b = colSums(P)))
+    p <- new()
+    expect_equal(design_fuse({ list(crossprod(p), colSums(p)) }), list(crossprod(P), colSums(P)))
+    p <- new()
+    q <- new()
+    expect_equal(
+        design_fuse(a = crossprod(p), b = crossprod(q), c = colSums(p)),
+        list(a = crossprod(P), b = crossprod(P), c = colSums(P))
+    )
+    some <- quote(design_fuse({
+        S <- D[DBI::SQL("x > 0"), ]
+        crossprod(S)
+    }))
+    want <- list(a = crossprod(X[d$x > 0, ]), b = crossprod(X))
+    expect_equal(eval(bquote(design_fuse(a = .(some), b = crossprod(D)))), want)
+    expect_equal(eval(bquote(design_fuse(a = .(some), b = design_fuse({ crossprod(D) })))), want)
+    seen <- NULL
+    z <- withCallingHandlers(
+        design_fuse(
+            a = tryCatch(sum(y), warning = function(w) "caught"),
+            b = { warning("of b"); sum(y^2) },
+            c = suppressWarnings({ warning("of c"); sum(y) })
+        ),
+        warning = function(w) {
+            seen <<- c(seen, conditionMessage(w))
+            invokeRestart("muffleWarning")
+        }
+    )
+    expect_equal(z, list(a = sum(d$y), b = sum(d$y^2), c = sum(d$y)))
+    expect_identical(seen, "of b")
+    sums <- function(y) {
+        old <- options(contrasts = c("contr.sum", "contr.poly"))
+        on.exit(options(old))
+        sum(y)
+    }
+    z <- design_fuse(a = sums(y), b = colnames(make(~ x + f)))
+    expect_equal(z, list(a = sum(d$y), b = colnames(X)))
+    expect_false(XtX:::xtx_fusing$running)
+})
+
+## A query that was stopped, or that lost its connection, is not sent again.
+local({
+    con <- test_con()
+    on.exit(test_con_done(con))
+    DBI::dbExecute(con, "CREATE TABLE nine AS SELECT i AS x, i % 3 AS g, 'cancelled' AS timeout FROM range(9) AS r(i)")
+    D <- design_matrix(~x, con, table = "nine")
+    y <- design_column(D, "g")
+    stopped <- XtX:::xtx_fuse_stopped
+    old <- XtX:::xtx_query_now
+    on.exit(utils::assignInNamespace("xtx_query_now", old, "XtX"), add = TRUE, after = FALSE)
+    sent <- 0L
+    say <- NULL
+    utils::assignInNamespace("xtx_query_now", function(D, sql) {
+        sent <<- sent + 1L
+        stop(say)
+    }, "XtX")
+    for (say in c("ERROR: canceling statement due to statement timeout", "Query execution was interrupted")) {
+        sent <- 0L
+        expect_error(design_fuse(a = crossprod(D), b = crossprod(D, y), c = sum(y)), say)
+        expect_identical(sent, 1L)
+        sent <- 0L
+        expect_error(design_fuse({ list(crossprod(D), crossprod(D, y), sum(y)) }), say)
+        expect_identical(sent, 1L)
+    }
+    ## Another error is that of each operation, sent alone
+    say <- "division by zero"
+    sent <- 0L
+    expect_error(design_fuse(a = crossprod(D), b = crossprod(D, y), c = sum(y)), say)
+    expect_identical(sent, 4L)
+    ## The names and values in a message do not count
+    failure <- function(sql) tryCatch(DBI::dbGetQuery(con, sql), error = identity)
+    expect_false(stopped(failure("SELECT CAST(timeout AS DOUBLE) FROM nine")))
+    expect_false(stopped(failure("SELECT timeout FROM range(3)")))
+    expect_false(stopped(simpleError("no such column: timeout")))
+    expect_false(stopped(simpleError("column \"timeout\" does not exist\nLINE 1: SELECT timeout FROM connection")))
+    expect_true(stopped(simpleError("server closed the connection unexpectedly")))
+    expect_true(stopped(simpleError("reached elapsed time limit")))
+    expect_true(stopped(structure(class = c("duckdb_error", "error", "condition"), list(message = "Interrupted!", error_type = "INTERRUPT"))))
+})
