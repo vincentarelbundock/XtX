@@ -23,12 +23,16 @@ xtx_plan_of <- function(object, ...) {
 }
 
 ## From a formula (or a terms object) and training data.
-xtx_plan_formula <- function(object, data, contrasts.arg = NULL, xlev = NULL, ...) {
+xtx_plan_formula <- function(object, data, contrasts.arg = NULL, xlev = NULL, na.action, ...) {
     checkmate::assert_data_frame(data)
     checkmate::assert_list(contrasts.arg, null.ok = TRUE)
     checkmate::assert_list(xlev, null.ok = TRUE)
 
-    mf <- design_frame(object, data, xlev = xlev)
+    mf <- if (missing(na.action)) {
+        design_frame(object, data, xlev = xlev)
+    } else {
+        xtx_frame_na(object, data, xlev, FALSE, na.action)
+    }
     tt <- attr(mf, "terms")
     xlevels <- stats::.getXlevels(tt, mf)
     prep <- xtx_prepare(tt, mf, contrasts.arg, NULL, FALSE)

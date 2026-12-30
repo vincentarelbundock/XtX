@@ -989,7 +989,6 @@ known <- c(
                 "v[[1L]]",
                 "is.finite(v)",
                 "rep(v, 2L)",
-                "rbind(v, v)",
                 "ifelse(v > 0, v, 0)",
                 'if (v[[1L]] > 0) "yes" else "no"',
                 'if (any(v > 0)) "yes" else "no"',

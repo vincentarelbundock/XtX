@@ -391,7 +391,8 @@
 #' is a column with several columns, and no query is run. A design enters by
 #' its columns, one per factor level (in memory, by its dense matrix), so
 #' `crossprod(D)` remains the faster product for a design with many levels.
-#' `cbind()` of a grouping is an error.
+#' `cbind()` of a grouping is an error. `rbind()` of designs in memory is the
+#' matrix of their rows; it is an error for remote ones.
 #'
 #' A remote `Z` has the algebra of the matrix in memory, with the same names:
 #' * `crossprod(Z)`, `crossprod(Z, X)`, `crossprod(Z, D)`, `crossprod(D, Z)`,

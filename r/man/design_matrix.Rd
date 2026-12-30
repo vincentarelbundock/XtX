@@ -39,9 +39,11 @@ the same as \code{newdata}. A database connection (with
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
-\item{na.action}{Only used when reusing a design or plan: how the model frame
-treats missing values. Defaults to \code{\link[stats:na.pass]{stats::na.pass()}}, so the output
-has one row per row of \code{data}.}
+\item{na.action}{How the model frame treats missing values, as in
+\code{\link[stats:model.frame]{stats::model.frame()}}. For new data (a design, a plan or a fitted
+model), the default is \code{\link[stats:na.pass]{stats::na.pass()}}, so the output has one row per
+row of \code{data}. For a formula, the default is \code{getOption("na.action")},
+as in \code{\link[stats:model.matrix]{stats::model.matrix()}}, usually \code{\link[stats:na.omit]{stats::na.omit()}}.}
 
 \item{...}{With a fitted model, arguments of its \code{\link[=design_parts]{design_parts()}} method,
 such as \code{component = "precision"} for a beta regression; otherwise ignored, as in \code{model.matrix.default()}. For remote data,

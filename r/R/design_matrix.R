@@ -45,9 +45,11 @@
 #'   [DBI::Id()]), given by name. With Parquet paths, or data in memory, it
 #'   is an error. See the section *Remote data*.
 #' @param contrasts.arg,xlev As in [stats::model.matrix()].
-#' @param na.action Only used when reusing a design or plan: how the model frame
-#'   treats missing values. Defaults to [stats::na.pass()], so the output
-#'   has one row per row of `data`.
+#' @param na.action How the model frame treats missing values, as in
+#'   [stats::model.frame()]. For new data (a design, a plan or a fitted
+#'   model), the default is [stats::na.pass()], so the output has one row per
+#'   row of `data`. For a formula, the default is `getOption("na.action")`,
+#'   as in [stats::model.matrix()], usually [stats::na.omit()].
 #' @param output What to return: `"design"` (the default), a design matrix
 #'   object; `"plan"`, the compiled specification that builds the designs of
 #'   new data (see the section *Reusing a design or a fitted model on new
@@ -398,7 +400,7 @@ design_matrix <- function(
             data,
             contrasts.arg,
             xlev,
-            na.action,
+            if (missing(na.action) && inherits(object, c("formula", "xtx_formula"))) "" else na.action,
             newdata,
             missing(data),
             list(...),
@@ -413,6 +415,9 @@ design_matrix <- function(
     checkmate::qassert(xlev, c("0", "l"))
     has_data <- !missing(data)
     has_new <- !is.null(newdata)
+    ## (the default, na.pass, is for new data: a formula alone follows
+    ## options("na.action"), as in model.frame())
+    has_na <- !missing(na.action)
     if (has_data && has_new) {
         stop("Supply only one of `data` and `newdata`.", call. = FALSE)
     }
@@ -453,6 +458,9 @@ design_matrix <- function(
         if (!has_data) {
             return(structure(list(formula = object, contrasts = contrasts.arg, xlevels = xlev), class = "xtx_formula"))
         }
+        if (has_na) {
+            return(xtx_plan_formula(object, data, contrasts.arg, xlev, na.action))
+        }
         return(xtx_plan_formula(object, data, contrasts.arg, xlev))
     }
 
@@ -461,10 +469,12 @@ design_matrix <- function(
             object,
             contrasts.arg = contrasts.arg,
             xlev = xlev,
-            na.action = na.action,
             newdata = newdata,
             table = table
         )
+        if (has_na) {
+            args["na.action"] <- list(na.action)
+        }
         if (has_data) {
             args$data <- data
         }
@@ -473,6 +483,9 @@ design_matrix <- function(
 
     ## remote data (see remote.R)
     if (has_data && xtx_is_remote_source(data)) {
+        if (has_na && inherits(object, c("formula", "xtx_formula"))) {
+            return(xtx_remote_na_formula(object, data, contrasts.arg, xlev, table, na.action, ...))
+        }
         return(xtx_remote(object, data, contrasts.arg, xlev, list(table = table, ...), na.action))
     }
     if (has_new && xtx_is_remote_source(newdata)) {
@@ -493,7 +506,11 @@ design_matrix <- function(
         if (missing(data)) {
             stop("Supply training data to apply a formula specification.", call. = FALSE)
         }
-        return(design_matrix(object$formula, data, contrasts.arg = object$contrasts, xlev = object$xlevels))
+        args <- list(object$formula, data, contrasts.arg = object$contrasts, xlev = object$xlevels)
+        if (has_na) {
+            args["na.action"] <- list(na.action)
+        }
+        return(do.call(design_matrix, args))
     }
     if (inherits(object, "xtx_matrix")) {
         if (missing(data)) {
@@ -527,7 +544,11 @@ design_matrix <- function(
         return(xtx_dense_design(xtx_call_stats(object, supplied, list(...), parent.frame())))
     }
 
-    prep <- xtx_prepare(object, data, contrasts.arg, xlev, missing(data))
+    prep <- if (has_na) {
+        xtx_prepare_na(object, data, contrasts.arg, xlev, missing(data), na.action)
+    } else {
+        xtx_prepare(object, data, contrasts.arg, xlev, missing(data))
+    }
     if (is.null(prep)) {
         ## This version of R's model.matrix.default() is not recognised:
         ## use it directly.
@@ -576,10 +597,32 @@ xtx_is_fitted <- function(object) {
     !inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan"))
 }
 
+## A formula on remote data with an `na.action`. The design is learned from
+## the complete rows. With na.pass it is then that of every row, where a level
+## that only an incomplete row has is an error; with na.fail, every row must be
+## complete.
+xtx_remote_na_formula <- function(object, data, contrasts.arg, xlev, table, na.action, ...) {
+    ## (NULL: no action, as in model.frame())
+    kind <- if (is.null(na.action)) "pass" else xtx_frame_na_kind(na.action)
+    dots <- list(table = table, ...)
+    D <- xtx_remote(object, data, contrasts.arg, xlev, dots)
+    if (kind %in% c("omit", "exclude")) {
+        return(D)
+    }
+    if (kind == "pass") {
+        return(xtx_remote(D$plan, data, NULL, NULL, dots, stats::na.pass))
+    }
+    if (nrow(xtx_remote(~1, data, NULL, NULL, dots)) > nrow(D)) {
+        stop("missing values in object", call. = FALSE)
+    }
+    D
+}
+
 ## The dense model matrix stats builds for the same request, or the error it
 ## raises: for design_matrix(fallback = TRUE). New data for a plan, a design
 ## or a fitted model follow stats::predict.lm(), with the checks of
 ## xtx_apply_general(); a formula goes to stats::model.matrix().
+## `na.action`: "" for a formula given without it.
 xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, newdata, no_data, dots, env) {
     tryCatch(
         {
@@ -606,6 +649,12 @@ xtx_fallback_dense <- function(object, data, contrasts.arg, xlev, na.action, new
                 d$dense
             } else {
                 supplied <- list()
+                if (inherits(object, "formula") && !identical(na.action, "")) {
+                    data <- xtx_frame_na(object, data, xlev, no_data, na.action)
+                    object <- attr(data, "terms")
+                    no_data <- FALSE
+                    xlev <- NULL
+                }
                 if (!no_data) {
                     supplied["data"] <- list(data)
                 }

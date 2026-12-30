@@ -124,3 +124,25 @@ local({
         expect_error(if (fuse) design_fuse(a = run()) else run(), "variable `it's \"k\"` has missing values", fixed = TRUE)
     }
 })
+
+## base functions read the values of a statistic that a join has not used
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
+    DBI::dbWriteTable(con, "cars", mtcars)
+    D <- design_matrix(~ wt + am, con, table = "cars")
+    s <- design_statistic(D, "mean", by = design_groups(D, "cyl", lazy = TRUE))
+    expect_inherits(s, "xtx_group_stat")
+    M <- as.matrix(s)
+    expect_identical(cbind(s, 1), cbind(M, 1))
+    expect_identical(cbind(a = 1:3, s, s), cbind(a = 1:3, M, M))
+    expect_identical(rbind(s, 1), rbind(M, 1))
+    expect_identical(mean(s), mean(M))
+    expect_identical(is.na(s), is.na(M))
+    expect_false(anyNA(s))
+    block <- design_fuse({
+        s <- design_statistic(D, "mean", by = design_groups(D, "cyl"))
+        cbind(s, 1)
+    })
+    expect_equal(block, cbind(M, 1))
+    DBI::dbDisconnect(con, shutdown = TRUE)
+}

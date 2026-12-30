@@ -103,3 +103,23 @@ xtx_prepare <- function(object, data, contrasts.arg, xlev, data_missing) {
     out$contrasts <- if (any(out$isF)) lapply(out$data[out$isF], attr, "contrasts") else NULL
     out
 }
+
+## The same with an `na.action`, which model.matrix.default() does not take:
+## it is given the model frame.
+xtx_prepare_na <- function(object, data, contrasts.arg, xlev, data_missing, na.action) {
+    frame <- xtx_frame_na(object, data, xlev, data_missing, na.action)
+    tt <- if (data_missing) stats::terms(object) else stats::terms(object, data = data)
+    xtx_prepare(tt, frame, contrasts.arg, NULL, FALSE)
+}
+
+## The model frame of a formula with an `na.action`. `data` can be a model
+## frame, whose variables are evaluated already.
+xtx_frame_na <- function(object, data, xlev, data_missing, na.action) {
+    if (data_missing) {
+        return(design_frame(object, xlev = xlev, na.action = na.action))
+    }
+    if (is.null(attr(data, "terms"))) {
+        return(design_frame(object, data, xlev = xlev, na.action = na.action))
+    }
+    if (is.null(na.action)) data else match.fun(na.action)(data)
+}

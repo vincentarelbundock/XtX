@@ -313,6 +313,9 @@ mean.xtx_matrix <- function(x, ...) {
 mean.xtx_remote <- mean.xtx_matrix
 
 #' @export
+mean.xtx_sub <- mean.xtx_matrix
+
+#' @export
 as.double.xtx_column <- function(x, ...) {
     stop(
         "The values of a remote column stay in the database: `design_statistic(x, \"sd\")` gives its standard deviation, ",

@@ -18,6 +18,13 @@
 * `design_matrix(plan, data, fallback = TRUE)` is an error when `data` has a new
   factor level, as without `fallback`. It returned a matrix with other columns
   than those of the plan.
+* `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
+  a database. It was ignored: with `na.fail`, rows with missing values were
+  dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.
+* `rbind()` of designs gives the matrix of their rows, as `cbind()` does of their
+  columns; it gave a matrix of internal pieces. `anyNA()` and `is.na()` see the
+  missing values of a design, and `cbind()`, `rbind()` and `mean()` read the values of
+  a grouped statistic that `design_fuse()` or `lazy = TRUE` has deferred.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%
