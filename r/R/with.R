@@ -344,11 +344,8 @@ xtx_with_remote <- function(x, e, env) {
     ## (a comparison of dates has no method for a column)
     condition <- xtx_sql_bool(e, types, xtx_con(D), env)$sql
     if (!is.null(condition)) return(xtx_column(D, condition, lgl = TRUE))
-    message(sprintf(
-        "Evaluated in R: `%s` (no SQL translation: %s).",
-        paste(deparse(e, width.cutoff = 500L), collapse = " "),
-        conditionMessage(out)
-    ))
+    why <- paste(deparse(e, width.cutoff = 500L), collapse = " ")
+    xtx_evaluate_in_r(list(e), D$src, env, sprintf("`%s` (no SQL translation: %s)", why, conditionMessage(out)))
     ## (one value, as median(x): that value, as in memory)
     tryCatch(xtx_p_resolve(D, list(value = e), env, logical = NA)$cols$value, xtx_scalar = function(s) s$value)
 }

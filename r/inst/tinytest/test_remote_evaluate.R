@@ -18,7 +18,6 @@ DBI::dbWriteTable(con, "d", d)
 DBI::dbExecute(con, "CREATE VIEW v AS SELECT * FROM d")
 f <- function(v) v / length(v)
 shift <- 2
-unused <- c(1, 2)
 
 same <- function(formula, table = "d", chunk_size = 7, data = d, ...) {
     M <- model.matrix(formula, data, ...)
@@ -35,7 +34,7 @@ same <- function(formula, table = "d", chunk_size = 7, data = d, ...) {
 formulas <- list(
     ~ I(x - mean(x)) + k, ~ I((x - mean(x)) / sd(x)) * g, ~ I(x > median(x)), ~ I(x / max(x)), ~ rank(x) + k,
     ~ I(cumsum(x)), ~ f(x), ~ (function(v) v - v[1])(x), ~ cut(x, 4), ~ cut(x, quantile(x), include.lowest = TRUE),
-    ~ scale(x) + poly(k, 2), ~ splines::ns(x, 3), ~ I(ave(x, g)), ~ floor(x) + I(x > shift), ~ I(x + unused),
+    ~ scale(x) + poly(k, 2), ~ splines::ns(x, 3), ~ I(ave(x, g)), ~ floor(x) + I(x > shift),
     ~ factor(round(x)), ~ ordered(k), ~ cbind(a = x, b = rev(x)), ~ cbind(x, rev(x)), ~ toupper(as.character(g))
 )
 for (fo in formulas) {
@@ -43,6 +42,78 @@ for (fo in formulas) {
 }
 same(formulas[[1L]], table = "v")
 same(formulas[[9L]], table = "v")
+
+## ---- values in R are not paired with the rows by position ----
+## (the rows of a view come in another order than those of the vectors)
+local({
+    a <- data.frame(id = c(3, 1, 2, 6, 5, 4), y = as.double(1:6), x = c(2, 7, 1, 8, 3, 9), g = c("a", "b", "a", "c", "b", "c"))
+    DBI::dbWriteTable(con, "a", a)
+    DBI::dbExecute(con, "CREATE VIEW av AS SELECT * FROM a ORDER BY id")
+    w <- a$y
+    two <- c(1, 2)
+    one <- 3
+    breaks <- c(0, 2, 4, 6, 8, 10, 12)
+    six <- breaks[-7]
+    tab <- c(a = 1, b = 2, c = 3, d = 4, e = 5, f = 6)
+    look <- data.frame(g = names(tab), v = unname(tab))
+    fit <- stats::lm(y ~ x, a)
+    mult <- function(u, v) u * v
+    x <- rev(a$x) # (the column hides it)
+    D <- design_matrix(~y, con, table = "av")
+    tables <- DBI::dbListTables(con)
+    order <- "Remote rows have no order"
+    for (e in expression(
+        y * w, y * a$y, y * a[["y"]], ifelse(w > 3, y, 0), pmin(y, w), y + rev(w), y * two, y * c(1, 2), y * (w + x),
+        sum(y * w), mult(y, w), weighted.mean(y, w), y[w > 3], w %in% y, cbind(y, w)[, 2], y * fitted(fit), fit$model$y - y
+    )) {
+        expect_error(eval(bquote(with(D, .(e)))), order, info = deparse(e))
+    }
+    expect_error(with(D, y * a$y), "the 6 values of `a$y` in R cannot be paired with them: store them in a column", fixed = TRUE)
+    for (fo in list(~ I(y * w), ~ y + w, ~ I(y * two), ~ poly(x, 2):w, ~ factor(paste(g, w)), ~ mult(y, w))) {
+        expect_error(design_matrix(fo, con, table = "av"), order, info = deparse(fo))
+    }
+    expect_error(design_matrix(design_matrix(~ I(y * w), a), con, table = "av"), order)
+    expect_error(design_matrices(y * w ~ x, con, table = "av"), order)
+    expect_error(design_matrices(y ~ x + offset(x * w), con, table = "av"), order)
+    expect_error(design_matrices(y ~ x, con, weights = w * x, table = "av"), order)
+    expect_error(design_matrices(y ~ x, con, offset = w + x, table = "av"), order)
+    expect_error(design_matrices(y ~ x, con, subset = w > 3, table = "av"), order)
+    expect_identical(DBI::dbListTables(con), tables)
+
+    ## constants, lookups and parameters are not paired, even when they have
+    ## as many values as the table has rows
+    for (e in expression(
+        y %in% w, y * one, y * sum(w), y * w[1], tab[g], unname(tab[g]) * y, match(g, names(tab)), look$v[match(g, look$g)],
+        findInterval(x, six), as.numeric(cut(x, breaks)), as.numeric(factor(g, levels = names(tab))), mult(y, two[2]),
+        sapply(y, function(u) sum(u * w)), predict(fit, data.frame(x = x)), drop(cbind(x, y) %*% two),
+        rowSums(sapply(two, function(k) x > k)), y * w[[2]] + sum(sapply(w, function(y) y + 1))
+    )) {
+        r <- quiet(eval(bquote(with(D, .(e)))))
+        r <- sort(as.double(as.data.frame(r)[[1L]]))
+        expect_equal(r, sort(as.double(unname(eval(e, a)))), info = deparse(e))
+    }
+    quantiles <- c(2, 3, 5, 6, 7, 8)
+    sorted <- a[base::order(a$id), ]
+    for (fo in list(
+        ~ cut(x, breaks = breaks), ~ factor(g, levels = names(tab)[1:3]), ~ poly(x, 2), ~ splines::ns(x, knots = quantiles),
+        ~ splines::bs(x, 3, Boundary.knots = c(0, 20)), ~ I(tab[g]), ~ I(y %in% w)
+    )) {
+        expect_equal(
+            unname(crossprod(quiet(design_matrix(fo, con, table = "av")))),
+            unname(crossprod(model.matrix(fo, sorted))),
+            info = deparse(fo)
+        )
+    }
+    ## (as many new rows as the spline has boundary knots)
+    DBI::dbExecute(con, "CREATE TABLE a2 AS SELECT * FROM a WHERE id < 3")
+    spec <- design_matrix(~ splines::ns(x, knots = two + 2), a)
+    expect_equal(crossprod(quiet(design_matrix(spec, con, table = "a2"))), crossprod(design_matrix(spec, a[a$id < 3, ])))
+    ## the draw of an expression is that of R
+    set.seed(5)
+    r <- quiet(as.data.frame(with(D, y * stats::runif(1)))[[1L]])
+    set.seed(5)
+    expect_equal(sort(r), a$y * stats::runif(1))
+})
 
 ## Which expressions are evaluated in batches: only functions of base R known
 ## to work element by element, on columns and single constants.
@@ -126,6 +197,12 @@ for (fo in list(
 ## A misspelt variable inside a call that R evaluates.
 expect_error(quiet(design_matrix(~ log(gendre) + x, con, table = "d")), "^object 'gendre' not found$")
 expect_error(quiet(design_matrix(~ poly(gendre, 2), con, table = "d")), "^object 'gendre' not found$")
+
+## A misspelt name given for a column.
+D <- design_matrix(~x, con, table = "d")
+expect_error(crossprod(D, "yy"), "no column `yy` in the remote data")
+expect_error(crossprod(D, weights = "yy"), "no column `yy` in the remote data")
+expect_error(design_statistic(D, "sum", by = "yy"), "no column `yy` in the remote data")
 
 ## ---- the copies of the source ----
 ## Only the columns that an expression uses go through R: the others keep

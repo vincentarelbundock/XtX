@@ -257,7 +257,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(qr.coef(q, yr), coef(lm(y ~ x + f, d)), 1e-8))
     expect_true(same(qr.coef(qr(R), yr), coef(lm(y ~ x + f, d)), 1e-8))
     ## (the message names what a user can write, and it works: xtx#yxcr)
-    expect_error(qr(R, y = "y"), "column of the design, such as `with(x, y)`", fixed = TRUE)
+    expect_error(qr(R, y = d$y), "`y` must name columns of its data", fixed = TRUE)
+    expect_true(same(qr.coef(qr(R, y = "y"), yr), coef(lm(y ~ x + f, d)), 1e-8))
     expect_true(same(qr.coef(qr(R, y = with(R, y)), yr), coef(lm(y ~ x + f, d)), 1e-8))
     ## is.na() of a key takes columns of any type, variable by variable
     kr <- xtx_c_key(R, "a")

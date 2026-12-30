@@ -259,8 +259,14 @@ def test_errors(con):
     X = D("y ~ f + x")
     with pytest.raises(TypeError):
         X.T @ 3
-    with pytest.raises(duckdb.Error):
-        X.T @ "no_such_column"
+    # (a bare name given for a column is a column too, never SQL text)
+    for call in (lambda: X.T @ "nope", lambda: X.T @ ["y", "nope"], lambda: X.crossprod(weights="nope"),
+                 lambda: XtX.design_statistic(X, "sum", by="nope"), lambda: X.column("nope"), lambda: XtX.qr(X, y="nope")):
+        with pytest.raises(ValueError, match=r"^The remote data has no column `nope`\.$"):
+            call()
+    np.testing.assert_allclose(X.T @ "y * 2", 2 * (X.T @ "y"))
+    with pytest.raises(duckdb.Error):  # (SQL text is the database's to check)
+        X.T @ "nope + 1"
     with pytest.raises(ValueError):
         X.sum(axis=2)
     con.execute("CREATE TEMP VIEW none AS SELECT * FROM d WHERE g < 0")
@@ -287,7 +293,7 @@ def test_python_exception_frees(con):
     X = design_matrix("y ~ f * h + x", con, table="d")
     for _ in range(200):
         with pytest.raises(duckdb.Error):
-            X.T @ "nope"
+            X.T @ "nope + 1"
     _same(X.crossprod(), X.crossprod())
 
 

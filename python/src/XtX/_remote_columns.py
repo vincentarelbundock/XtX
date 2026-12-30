@@ -1021,11 +1021,11 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     text, as SQL computes it (there ``log()`` is DuckDB's, base 10), cast to DOUBLE: a SQL comparison such as
     ``"x > 0"`` is 0 or 1 (NULL where an operand is), a numeric column like any other, not a Boolean one.  As a
     grouping key (``by``) the text keeps its own type (strings, exact integers)."""
-    from ._remote import _no_nul
+    from ._remote import _check_text
 
     if not isinstance(column, str):
         raise TypeError("`column` must be a column of the table, or an expression of its columns (a string).")
-    _no_nul(column, "column")
+    _check_text(column, "column", D._types)
     sql, label, key = column_sql(column, D._types, D._duckdb)
     out = RemoteColumn(D, [sql], (), vec=True, label=label)
     out._key = key

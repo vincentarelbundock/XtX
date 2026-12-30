@@ -350,6 +350,30 @@ mean.xtx_column <- function(x, trim = 0, na.rm = FALSE, ...) {
     total / (if (isTRUE(na.rm)) sum(s$n) else sum(s$rows))
 }
 
+## Functions that would take a design or a remote column for the list that it
+## is. (sd() calls as.double(); var() calls no method: it has R's own error.)
+#' @export
+mean.xtx_matrix <- function(x, ...) {
+    stop("mean() of a design has no value: colMeans() gives the mean of each column.", call. = FALSE)
+}
+
+#' @export
+mean.xtx_remote <- mean.xtx_matrix
+
+#' @export
+as.double.xtx_column <- function(x, ...) {
+    stop(
+        "The values of a remote column stay in the database: `design_statistic(x, \"sd\")` gives its standard deviation, ",
+        "and `as.vector(x)` reads the values.",
+        call. = FALSE
+    )
+}
+
+#' @exportS3Method stats::median
+median.xtx_column <- function(x, ...) {
+    stop("median() of a remote column: write `with(D, median(y))`, for which R reads the column.", call. = FALSE)
+}
+
 ## ---- Math cases beyond primitives.R: round, signif, trunc, gamma, lgamma ----
 
 ## gamma(x) and lgamma(x) in SQL, `d` a DOUBLE operand, with the cases of R's

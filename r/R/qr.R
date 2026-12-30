@@ -155,10 +155,8 @@ xtx_qr_center_dense <- function(X, sc = NULL) {
 #' @method qr xtx_remote
 #' @export
 qr.xtx_remote <- function(x, tol = 1e-07, ..., y = NULL) {
-    if (!is.null(y) && !xtx_is_column(y)) {
-        stop("`y` must be a column of the design, such as `with(x, y)`.", call. = FALSE)
-    }
-    xtx_qr_remote(x, tol, y)
+    ## (the response as qr.coef() takes it)
+    xtx_qr_remote(x, tol, if (!is.null(y)) xtx_p_y(x, y)$Y)
 }
 
 ## (`Y`, remote columns: X'Y comes from the scan that computes X'X, and is

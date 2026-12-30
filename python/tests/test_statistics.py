@@ -83,7 +83,7 @@ def test_weights_and_missing_keys():
     with pytest.importorskip("duckdb").connect() as con:
         con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1., 1), (2., NULL)) t(x, k)")
         D = design_matrix("~ x", con, table="d")
-        for weight in ("-1", "0.25", "NULL", "'Infinity'::DOUBLE"):
+        for weight in ("-1", "0.25", "NULL::DOUBLE", "'Infinity'::DOUBLE"):
             with pytest.raises(ValueError, match="weights"):
                 stat(D, "var", weights=weight)
         assert np.isnan(stat(D, "sd", weights="0")).all()
