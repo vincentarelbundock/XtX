@@ -148,6 +148,20 @@ def test_dependencies():
     assert not ran and _fuse._state.todo is None and not _fuse._state.waiting
 
 
+def test_variables_in_another_order(data):
+    """The same rows, so one statement."""
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT * FROM data")
+    A, B = (model_matrix(f, con, materializer=M, materializer_params={"table": "d"}) for f in ("~ x + z", "~ z + x"))
+    con.execute("CALL enable_logging('QueryLog')")
+    out = XtX.design_fuse(a=lambda: A.crossprod(), b=lambda: B.crossprod())
+    n = con.execute("SELECT COUNT(DISTINCT message) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, '__xtx_')"
+                    " AND NOT contains(message, 'duckdb_logs')").fetchone()[0]
+    assert n == 1
+    np.testing.assert_allclose(out["a"], out["b"][np.ix_([0, 2, 1], [0, 2, 1])])
+    np.testing.assert_allclose(out["a"], A.crossprod())
+
+
 def test_regression(ops, data):
     """A query for each round of results."""
     D, y, _ = ops

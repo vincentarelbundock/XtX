@@ -1524,16 +1524,15 @@ char *xtx_sql_all_ok(int n, const char *const *conds)
 char *xtx_sql_filter_ok(int n, const char *const *conds)
 {
     sbuf b;
-    int i, k, m = 0;
+    int i, m = 0;
     const char **u = (const char **) malloc((size_t) (n > 0 ? n : 1) * sizeof(char *));
     sb_init(&b);
     if (!u) return NULL;
-    /* each condition once, in order, those that are TRUE dropped */
-    for (i = 0; i < n; i++) {
-	if (strcmp(conds[i], "TRUE") == 0) continue;
-	for (k = 0; k < m && strcmp(u[k], conds[i]) != 0; k++) ;
-	if (k == m) u[m++] = conds[i];
-    }
+    /* each condition once, those that are TRUE dropped, sorted: ~ x + z and ~ z + x have the same rows, and fuse.c
+       compares their text */
+    for (i = 0; i < n; i++) u[i] = conds[i];
+    qsort(u, (size_t) n, sizeof(char *), cmp_bytes);
+    for (i = 0; i < n; i++) if (strcmp(u[i], "TRUE") && (!m || strcmp(u[m - 1], u[i]))) u[m++] = u[i];
     if (!m) sb_puts(&b, "TRUE"); else join_into(&b, m, u, " AND ", 1);
     free(u);
     return sb_take(&b);
