@@ -130,13 +130,12 @@ f_nofe <- y ~ x * f1 + f2
 f_nofe_bin <- y_bin ~ x * f1 + f2
 f_disc <- y ~ g * f1 + f2
 
-case_lm_nofe <- function(remote = FALSE, compress = "auto", formula = f_nofe) function(n) {
+case_lm_nofe <- function(remote = FALSE, formula = f_nofe) function(n) {
     d <- factor_dgp(n)
     tab <- if (remote) remote_table(d)
     list(
-        setup = function() if (remote) options(xtx.remote_compress = compress),
         fit = if (remote) function() coef(xtx.fit::lm_xtx(formula, con, table = tab))
-              else function() coef(xtx.fit::lm_xtx(formula, d, compress = compress)),
+              else function() coef(xtx.fit::lm_xtx(formula, d)),
         fixest = function() fixest::feols(formula, d, vcov = "iid", notes = FALSE),
         ref = function() coef(stats::lm(formula, d)),
         ref_name = "lm", remote = remote)
@@ -190,9 +189,7 @@ for (type in c("simple", "difficult")) for (nfe in 2:3) {
 add_case("lm_nofe", "nofe", case_lm_nofe())
 add_case("glm_nofe", "nofe", case_glm_nofe())
 add_case("lm_disc", "nofe", case_lm_nofe(formula = f_disc))
-add_case("remote_lm_nofe", "remote", case_lm_nofe(remote = TRUE, compress = FALSE))
-add_case("remote_lm_disc_compress", "remote", case_lm_nofe(remote = TRUE, compress = TRUE, formula = f_disc))
-add_case("remote_lm_disc_nocompress", "remote", case_lm_nofe(remote = TRUE, compress = FALSE, formula = f_disc))
+add_case("remote_lm_nofe", "remote", case_lm_nofe(remote = TRUE))
 add_case("remote_glm_nofe", "remote", case_glm_nofe(remote = TRUE))
 add_case("remote_fe_ols_simple_2fe", "remote", case_fe_ols("simple", 2, remote = TRUE))
 add_case("remote_fe_poisson_simple_2fe", "remote", case_fe_glm("poisson", "simple", 2, remote = TRUE))
