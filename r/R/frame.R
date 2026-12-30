@@ -507,5 +507,5 @@ xtx_make_frame <- function(
     environment(fun) <- list2env(helpers, parent = environment(f))
     the$na_omit <- xtx_wrap_na(omit, stats::na.omit)
     the$na_exclude <- xtx_wrap_na(exclude, stats::na.exclude)
-    list(fun = compiler::cmpfun(fun), original = f)
+    list(fun = fun, original = f)
 }
