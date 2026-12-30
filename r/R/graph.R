@@ -465,8 +465,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             for (x in batch) release(x)
             values <- NULL
         } else {
-            shared <- xtx_graph_solves(batch, stages)
-            shared <- xtx_graph_predictions(batch, shared)
+            shared <- xtx_graph_predictions(batch, rep(FALSE, length(batch)))
             for (i in seq_along(batch)) {
                 x <- batch[[i]]
                 if (!shared[i]) x$value <- xtx_graph_call(x)
@@ -485,44 +484,6 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
         x$done <- TRUE
     }
     xtx_graph_value(result)
-}
-
-## Independent solves of the same small matrix can use a single LAPACK
-## factorization. Only combine plain positional calls whose inputs are
-## available at stage entry. Keep specialized methods and options intact.
-xtx_graph_solves <- function(batch, stages) {
-    keys <- vapply(batch, function(x) {
-        if (x$op != "solve" || !length(x$args) || length(x$args) > 2L ||
-            !is.null(names(x$args)) || !xtx_graph_node(x$args[[1L]]) ||
-            any(stages[x$deps] >= stages[x$id])) return(NA_integer_)
-        x$args[[1L]]$id
-    }, 0L)
-    shared <- rep(FALSE, length(batch))
-    for (idx in split(seq_along(batch), keys)) {
-        if (length(idx) < 2L) next
-        A <- batch[[idx[1L]]]$args[[1L]]$value
-        if (is.object(A) || !is.matrix(A) || !is.double(A) || !nrow(A) || nrow(A) != ncol(A)) next
-        rhs <- lapply(batch[idx], function(x) {
-            if (length(x$args) == 2L) return(xtx_graph_value(x$args[[2L]]))
-            eye <- diag(1, nrow(A))
-            colnames(eye) <- rownames(A)
-            eye
-        })
-        if (!all(vapply(rhs, function(b) !is.object(b) && is.double(b) && NCOL(b) > 0L &&
-            (is.matrix(b) || is.null(dim(b))) && NROW(b) == nrow(A), NA))) next
-        both <- solve(A, do.call(cbind, rhs))
-        offset <- 0L
-        for (j in seq_along(idx)) {
-            b <- rhs[[j]]
-            z <- both[, offset + seq_len(NCOL(b)), drop = FALSE]
-            colnames(z) <- colnames(b)
-            node <- batch[[idx[j]]]
-            node$value <- if (is.null(dim(b))) z[, 1L] else z
-            offset <- offset + NCOL(b)
-        }
-        shared[idx] <- TRUE
-    }
-    shared
 }
 
 ## Normalize X'X, X'(w * X) and (w * X)'Y after row scaling has
