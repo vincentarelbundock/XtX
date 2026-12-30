@@ -373,8 +373,13 @@ xtx_fuse_levels <- function(cell) {
 }
 
 xtx_fuse_send <- function(cells) {
+    first <- NULL # the error of the first shared statement that fails
     alone <- function(cell) {
-        tryCatch(cell$value <- xtx_query_now(cell$D, cell$sql), error = function(e) cell$error <- e)
+        ## (an error ends a transaction, and those after it only say so)
+        tryCatch(cell$value <- xtx_query_now(cell$D, cell$sql), error = function(e) {
+            aborted <- !is.null(first) && grepl("transaction is aborted", conditionMessage(e), fixed = TRUE)
+            cell$error <- if (aborted) first else e
+        })
         cell$done <- TRUE
     }
     if (length(cells) > 1L) {
@@ -385,7 +390,10 @@ xtx_fuse_send <- function(cells) {
         for (k in which(!is.na(plan[[1L]]))) {
             own <- which(vapply(plan[[2L]], function(r) !is.null(r) && r[[1L]] == k, NA))
             ## (if the shared statement fails, each runs alone and reports its own error)
-            res <- tryCatch(xtx_query_now(cells[[own[1L]]]$D, plan[[1L]][k]), error = function(e) NULL)
+            res <- tryCatch(xtx_query_now(cells[[own[1L]]]$D, plan[[1L]][k]), error = function(e) {
+                if (is.null(first)) first <<- e
+                NULL
+            })
             trace <- xtx_graph_context$inspect
             if (!is.null(trace) && length(own) > 1L && !is.null(res)) trace$fused <- TRUE
             for (i in if (!is.null(res)) own) {

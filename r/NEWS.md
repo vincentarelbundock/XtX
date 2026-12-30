@@ -23,6 +23,8 @@
 * `factor(x)` and `as.factor(x)` in the formula of a remote design have the levels of
   `model.matrix()` when a value occurs only in rows left out for a missing
   value of another variable.
+* Inside a transaction, `design_fuse()` reports the error of the database, and
+  not that the transaction is aborted.
 * `design_fuse()` computes `e * D[, j]` for a vector `e` made in the block.
 * In SQLite, the square root of a negative number drops the row, as in the
   other databases. It was an error with RSQLite.

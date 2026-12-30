@@ -319,20 +319,20 @@ def test_a_stopped_query_is_not_sent_again(error, monkeypatch):
     assert len(sent) == 1
 
 
-def test_the_error_of_a_shared_statement_is_the_cause(monkeypatch):
+@pytest.mark.parametrize("begin", [False, True])
+def test_the_error_of_a_shared_statement(begin):
     con = duckdb.connect()
-    con.execute("CREATE TABLE d AS SELECT range x, range % 3 g FROM range(9)")
-    D = model_matrix("x", con, materializer=M, materializer_params={"table": "d"}).__wrapped__
-    y = D.column("g")
-    errors = iter([ValueError("the reason"), ValueError("current transaction is aborted"), ValueError("aborted")])
-
-    def fail(D, sql):
-        raise next(errors)
-
-    monkeypatch.setattr(type(D), "_query_now", fail)
-    with pytest.raises(ValueError, match="aborted") as e:
-        XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ y)
-    assert "the reason" in str(e.value.__cause__)
+    con.execute("CREATE TABLE d AS SELECT i AS x, CASE WHEN i = 7 THEN 'NA' ELSE '2' END AS f FROM range(9) AS r(i)")
+    D = model_matrix("~ x", con, materializer=M, materializer_params={"table": "d"})
+    if begin:  # (an error ends the transaction: each operation alone would only say that it is aborted)
+        con.execute("BEGIN")
+    for ops in ({"a": lambda: D.crossprod(), "b": lambda: D.crossprod(weights="f::DOUBLE")},
+                {"b": lambda: D.crossprod(weights="f::DOUBLE"), "a": lambda: D.crossprod()}):
+        with pytest.raises(duckdb.ConversionException, match="Could not convert string 'NA'"):
+            XtX.design_fuse(**ops)
+        if begin:
+            con.execute("ROLLBACK")
+            con.execute("BEGIN")
 
 
 @pytest.mark.parametrize("remote", [False, True])

@@ -351,12 +351,12 @@ def _stopped(e: BaseException) -> bool:
 
 
 def _send(cells: list[_Cell]) -> None:
-    first: Exception | None = None  # the error of a shared statement
+    first: Exception | None = None  # the error of the first shared statement that fails
     for statement, own in _shared(cells):
         try:
             res = own[0][0].design._query_now(statement)
         except Exception as e:  # (each runs alone and reports its own error, unless the query was stopped)
-            first = e
+            first = first or e
             if _stopped(e):
                 for c, _ in own:
                     c.error, c.done = e, True
@@ -369,9 +369,8 @@ def _send(cells: list[_Cell]) -> None:
         if not c.done:
             try:
                 c.value = c.design._query_now(c.sql)
-            except Exception as e:
-                c.error = e
-                e.__cause__ = e.__cause__ or first  # (in a transaction, this one only says that it was aborted)
+            except Exception as e:  # (an error ends a transaction, and those after it only say so)
+                c.error = first if first and "transaction is aborted" in str(e) else e
             c.done = True
 
 

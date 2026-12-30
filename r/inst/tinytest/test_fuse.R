@@ -290,3 +290,19 @@ local({
     expect_identical(XtX:::xtx_fuse(list(f, f)), list(TRUE, TRUE))
     expect_equal(design_fuse(a = sum(x), b = sum(x * x)), list(a = 0, b = 0))
 })
+
+## An error ends a transaction, and those after it only say so: the error of the
+## shared statement is reported.
+local({
+    con <- test_con()
+    on.exit(test_con_done(con))
+    DBI::dbExecute(con, "CREATE TABLE bad AS SELECT i AS x, CASE WHEN i = 7 THEN 'NA' ELSE '2' END AS f FROM range(9) AS r(i)")
+    D <- design_matrix(~x, con, table = "bad")
+    y <- design_column(D, "x")
+    f <- with(D, DBI::SQL("CAST(s.f AS DOUBLE)"))
+    for (begin in c(FALSE, TRUE)) {
+        if (begin) DBI::dbExecute(con, "BEGIN")
+        expect_error(design_fuse(a = crossprod(D, y), b = crossprod(D, f)), "Could not convert string 'NA'")
+        if (begin) DBI::dbExecute(con, "ROLLBACK")
+    }
+})
