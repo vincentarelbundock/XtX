@@ -761,7 +761,7 @@ xtx_remote_notice <- function(D, tt, engine) {
     if (engine == "sql") {
         stop("The SQL engine cannot compute this design: ", why, ".", call. = FALSE)
     }
-    message("Evaluated in R: ", why, ".")
+    xtx_evaluate_in_r(lapply(D$vars[todo], `[[`, "expr"), D$src, environment(tt) %||% globalenv(), why)
     list(todo = todo, what = what, label = label)
 }
 

@@ -360,7 +360,7 @@ xtx_remote_frame <- function(
         )
     }
     if (length(exprs)) {
-        dots <- xtx_untranslated_engine(items, dots)
+        dots <- xtx_untranslated_engine(items, dots, src, env)
         lg <- unlist(lapply(res, function(r) if (isTRUE(r$logical)) r$inputs))
         src <- xtx_materialize(
             src,
@@ -608,6 +608,66 @@ xtx_materialize <- function(
     new
 }
 
+## Say that R evaluates `exprs` (a list of expressions over the columns of
+## the source `src`), because of `why`, unless they pair values in R with the
+## rows by position: remote rows have no order. The largest parts of an
+## expression without a column, evaluated in `env`, are an error when they
+## have several values, depending on their place:
+##   "each": the operand of a function that pairs its arguments by position,
+##     recycling them (xtx_paired), or the whole expression: any number;
+##   "rows": the argument of another function: as many as the table has rows,
+##     unless the part names no variable, as the constant c(0, 5, 10);
+##   "none": a parameter (xtx_first_by_row), or the vector that `[` looks
+##     values up in: never.
+xtx_evaluate_in_r <- function(exprs, src, env, why) {
+    is_function <- function(e) identical(e[[1L]], as.name("function"))
+    column <- function(e) {
+        if (is.name(e)) return(as.character(e) %in% names(src$types))
+        if (!is.call(e)) return(FALSE)
+        if (is_function(e)) return(any(setdiff(all.vars(e[[3L]]), names(e[[2L]])) %in% names(src$types)))
+        any(vapply(xtx_call_args(e), column, NA))
+    }
+    rows <- NULL
+    check <- function(e, pairs) {
+        if (!column(e)) {
+            if (pairs == "none" || (pairs == "rows" && !length(all.vars(e)))) return()
+            v <- tryCatch(suppressWarnings(eval(e, env)), error = function(err) NULL)
+            n <- if (is.atomic(v) || is.data.frame(v) || inherits(v, "POSIXlt")) NROW(v) else 1L
+            if (n < 2L) return()
+            if (pairs == "rows") {
+                D <- list(src = src)
+                if (is.null(rows)) rows <<- as.numeric(xtx_query(D, xtx_sql_count(D, src$select))[[1L]])
+                if (n != rows) return()
+            }
+            stop(
+                sprintf("Remote rows have no order, so the %d values of `%s` in R cannot be paired with them: ", n, deparse2(e)),
+                "store them in a column of the table",
+                if (pairs == "rows") ", or, if they are not one per row, use them inside a function of the column",
+                ".",
+                call. = FALSE
+            )
+        }
+        if (!is.call(e) || is_function(e)) return()
+        args <- xtx_call_args(e)
+        fn <- sub("^(base|splines)::", "", deparse2(e[[1L]]))
+        known <- is.call(e[[1L]]) || xtx_base_call(fn, env) || !is.null(xtx_transform_name(e, env))
+        pairs <- rep(if (known && fn %in% xtx_paired) "each" else "rows", length(args))
+        if (known && fn %in% xtx_first_by_row) pairs[-match("x", names(args), nomatch = 1L)] <- "none"
+        if (fn %in% c("[", "[[")) pairs[1L] <- "none"
+        for (i in seq_along(args)) check(args[[i]], pairs[i])
+    }
+    xtx_keep_seed(for (e in exprs) check(e, "each"))
+    message("Evaluated in R: ", why, ".")
+}
+
+## The arguments of a call that are expressions: not the missing ones, as in
+## x[, 1], nor the name after `$`.
+xtx_call_args <- function(e) {
+    args <- as.list(e)[-1L]
+    if (is.name(e[[1L]]) && as.character(e[[1L]]) %in% c("$", "@")) args <- args[1L]
+    args[!vapply(args, identical, NA, quote(expr = ))]
+}
+
 ## Drop temporary table `name` once nothing refers to `holder`. A finalizer
 ## runs at any time, also while a result is being read from the connection:
 ## it only lists the table, and the next source read on the connection, as
@@ -640,6 +700,11 @@ xtx_elementwise <- c(
     "is.na", "is.nan", "is.finite", "is.infinite", "as.numeric", "as.double", "as.integer", "as.logical",
     "nchar", "tolower", "toupper"
 )
+## Those that pair the values of all of their arguments by position.
+xtx_paired <- c(xtx_elementwise, "ifelse", "pmin", "pmax", "atan2", "xor", "cbind", "paste", "paste0", "interaction")
+## Those whose first argument (`x`) alone has a value per row: the others are
+## parameters, such as breaks, levels, knots or a table to match.
+xtx_first_by_row <- c("%in%", "match", "findInterval", "cut", "factor", "ordered", "scale", "ns", "bs", "%*%")
 
 ## Can expression `e` be evaluated on batches of rows? Only when every
 ## function is known to work element by element, on columns and single
@@ -767,14 +832,11 @@ xtx_untranslated_msg <- function(items) {
 
 ## A fit with expressions evaluated in R: a message names the first one;
 ## `engine = "sql"` refuses.
-xtx_untranslated_engine <- function(items, dots) {
-    if (!length(items)) {
-        return(dots)
-    }
+xtx_untranslated_engine <- function(items, dots, src, env) {
     why <- xtx_untranslated_msg(items)
     if (identical(dots$engine, "sql")) {
         stop("The SQL engine cannot compute this fit: ", why, ".", call. = FALSE)
     }
-    message("Evaluated in R: ", why, ".")
+    xtx_evaluate_in_r(lapply(items, `[[`, "expr"), src, env, why)
     dots
 }

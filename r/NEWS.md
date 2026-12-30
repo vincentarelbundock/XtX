@@ -51,6 +51,13 @@
   of a matrix transform leaves the other columns usable.
 * Expressions evaluated in R over a table attached to DuckDB, such as one of
   SQLite, no longer run a query for each gap in its row numbers.
+* Several values in R are never paired with the rows of a remote table, which
+  have no order. `with(D, y * w)`, `with(D, ifelse(w > 3, y, 0))` and
+  `~ I(y * w)`, with a vector `w` in R, gave wrong numbers without a warning
+  when the database returned the rows in another order. They are now errors,
+  also in the response, `weights`, `offset` and `subset` of
+  `design_matrices()`: store `w` in a column of the table. Lookups and
+  parameters still work, such as `y %in% v`, `v[g]` or `cut(y, breaks = v)`.
 * Variables of a remote design that R evaluates are now those of
   `model.matrix()`. A function of the whole column, such as `x - mean(x)`,
   `rank(x)` or `cut(x, 4)`, was computed on each batch of 250,000 rows, which
