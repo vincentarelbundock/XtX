@@ -29,11 +29,12 @@ for (r in runs) {
 }
 
 ## a square of one column is a product
+two <- XtX:::xtx_sql_double(2)
 expect_equal(
-    XtX:::xtx_sql_pow(c('CAST(s."a""b" AS DOUBLE)', '((CAST(s."x" AS DOUBLE)))'), NULL, 2),
+    XtX:::xtx_sql_fn("pow", c('CAST(s."a""b" AS DOUBLE)', '((CAST(s."x" AS DOUBLE)))'), two),
     c('(CAST(s."a""b" AS DOUBLE) * CAST(s."a""b" AS DOUBLE))', '(((CAST(s."x" AS DOUBLE))) * ((CAST(s."x" AS DOUBLE))))')
 )
 ## an expression that is not one column is not duplicated
 other <- c('CAST(s."a" AS DOUBLE) + CAST(s."b" AS DOUBLE)', 'CAST(s."a" AS VARCHAR)', 'random()', 'CAST(s."a')
-for (e in other) expect_equal(XtX:::xtx_sql_pow(e, "2", 2), sprintf("pow(%s, 2)", e))
+for (e in other) expect_equal(XtX:::xtx_sql_fn("pow", e, two), sprintf("pow(%s, %s)", e, two))
 test_con_done(con)

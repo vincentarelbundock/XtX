@@ -1296,9 +1296,7 @@ const char *xtx_sqlpred_joins(const xtx_sqlpred *q);
    each of its `nin` input columns once (isdbl[i] != 0: a DOUBLE column, also tested for NaN), "TRUE" if none. */
 char *xtx_sql_var_ok(int kind, const char *col, int nsql, const char *const *sql,
 		     int nin, const char *const *inputs, const int *isdbl);
-/* Within-group Gram. An empty statement selects the ordinary grouped join. */
 int xtx_sql_has_group_covariance(int dialect);
-char *xtx_sql_within(int dialect, int groups, int p, const char *rows, double n);
 /* The conditions joined, each in parentheses, by AND ("TRUE" when none): all of a term's variables present. */
 char *xtx_sql_all_ok(int n, const char *const *conds);
 /* The filter of na.omit: the conditions that are not "TRUE", each once, joined as above ("TRUE" when none). */
@@ -1310,12 +1308,6 @@ char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
-/* A condition of R on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
-   `a` and `b`, "%in%" with `b` the list of constants, or "is.na" (`b` unused).  R compares nothing with NaN, and DuckDB
-   puts NaN above every number: nan_a and nan_b tell that an operand can be NaN, which counts as missing.  `filter`: the
-   condition only selects rows, so it can be false instead of missing.  The operands are then compared bare, and a scan can
-   skip rows by the range of a column.  NULL: an unknown operator. */
-char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int filter);
 /* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
 char *xtx_sql_copy(const char *name, const char *from);
 /* The least and the greatest value of the integer column `key` of table `from` and the number of rows (SQL). */
@@ -1351,6 +1343,51 @@ typedef struct {
    totals (role TOTAL, then TOTALNULL, for each), the rows, missing weights,
    the term indicators (BAD), then the sums of the parts (TERM). */
 xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q);
+/* ---- the SQL of columns and statistics, for both hosts (sqltext.c) ---- */
+/* A function of SQL expressions, with the rules for NULL, NaN and the infinities that the hosts promise: log, log2, log10,
+   logb (x, base), log1p, pow (R's), power (NumPy's), greatest and least (of any number), * (as doubles), isnan, isinf,
+   isfinite and missing (never NULL), and of a group key: key (an error where it is missing) and key_missing.  A number is
+   written CAST('...' AS DOUBLE).  NULL: another name or number of arguments. */
+char *xtx_sql_fn(const char *name, int n, const char *const *args);
+/* A condition on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
+   `a` and `b`, "%in%" with `b` the list of constants, or "is.na" (`b` unused).  R and NumPy compare nothing with NaN, and
+   DuckDB puts NaN above every number: nan_a and nan_b tell that an operand can be NaN, which counts as missing.  Where an
+   operand is missing, `missing` says what the condition is: XTX_SQL_NULL (R's NA); XTX_SQL_FILTER, NULL or false, as for
+   a condition that only selects rows (its operands are compared bare, so that a scan can skip rows by the range of a
+   column); XTX_SQL_NEVER, what NumPy says of NaN (false, and true for "!="; the operands are read as doubles).  NULL: an
+   unknown operator. */
+enum { XTX_SQL_NULL = 0, XTX_SQL_FILTER = 1, XTX_SQL_NEVER = 2 };
+char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int missing);
+/* A statistic of the columns `x` in the rows of `source` (a name, or a SELECT in brackets), within the groups of `keys` if
+   any: sum, mean, nobs, min, max, var, sd, mean_sd (the means, then the sds) or varying (one row: 1 where a column varies
+   within a group, NULL where that is not known).  A value that is missing makes its statistic NULL, except for nobs.
+   Columns k1, ..., v1, ..., n (the rows of the group), and before n:
+     sw          of a weighted mean outside DuckDB: the sum of the weights, by which the host divides v (x / 0 is an error in
+                 some databases);
+     bad_weight  of a weighted var or sd: the rows with an invalid frequency weight;
+     bad_key     of varying: the rows with a missing key.
+   The host raises the errors for these, and for a missing k1, from the rows it reads.  `strict` is for a statement that a
+   join or another statement reads instead: DuckDB raises them itself (elsewhere the host checks the levels first).
+   `constant`: the columns are known not to vary.  NULL: an unknown statistic. */
+typedef struct {
+    const char *stat, *source, *filter;
+    int nkeys; const char *const *keys;
+    int nx; const char *const *x;
+    const char *w;              /* NULL: none */
+    int dialect, strict, constant;
+} xtx_sql_reduce_req;
+char *xtx_sql_reduce(const xtx_sql_reduce_req *q);
+/* The within-group Gram of the columns `x` by one key, in `groups` groups of `n` rows in all (0: not known): p1, ... (its
+   upper triangle by column), valid, nrows.  An empty statement, or a result that is not valid, sends the host to the
+   ordinary join with the means. */
+char *xtx_sql_within(int dialect, int groups, const char *source, const char *filter, const char *key,
+                     int p, const char *const *x, double n);
+/* The builders of a text (xtx_sql_fn(), xtx_sql_reduce(), xtx_sql_count(), ...) by name, without their prefix: the one
+   entry point of the hosts, so that a new builder needs no glue.  The arguments are in the order of the builder's (those of
+   xtx_sql_reduce_req in the order above), each strings or numbers, with n = 0 for one that is absent; a dialect is its name.
+   0, -1 when memory runs out, -2 for an unknown name or arguments that do not fit it. */
+typedef struct { int n; const char *const *s; const double *x; } xtx_sql_arg;
+int xtx_sql_text(const char *op, int na, const xtx_sql_arg *a, char **out);
 /* end m6nd */
 
 /* begin c190 */

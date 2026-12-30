@@ -10,85 +10,11 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "xtx_core.h"
-
-/* ------------------------------------------------------------------------
-   A growable string.  Memory failure is sticky (`bad`): the caller checks once at the end, so that the
-   statement builders read as straight-line code.
-   ------------------------------------------------------------------------ */
-typedef struct { char *p; size_t n, cap; int bad; } sbuf;
-
-static void sb_init(sbuf *b) { b->p = NULL; b->n = b->cap = 0; b->bad = 0; }
-static void sb_free(sbuf *b) { free(b->p); sb_init(b); }
-
-static void sb_add(sbuf *b, const char *s, size_t len)
-{
-    if (b->bad) return;
-    if (b->n + len + 1 > b->cap) {
-	size_t cap = b->cap ? b->cap : 256;
-	char *q;
-	while (cap < b->n + len + 1) cap *= 2;
-	q = (char *) realloc(b->p, cap);
-	if (!q) { b->bad = 1; return; }
-	b->p = q;
-	b->cap = cap;
-    }
-	memcpy(b->p + b->n, s, len);
-	b->n += len;
-	b->p[b->n] = '\0';
-}
-
-static void sb_puts(sbuf *b, const char *s) { sb_add(b, s, strlen(s)); }
-
-static void sb_printf(sbuf *b, const char *fmt, ...)
-{
-    char tmp[128];
-    va_list ap;
-    int k;
-    va_start(ap, fmt);
-    k = vsnprintf(tmp, sizeof tmp, fmt, ap);
-    va_end(ap);
-    if (k < 0) { b->bad = 1; return; }
-    if ((size_t) k < sizeof tmp) { sb_add(b, tmp, (size_t) k); return; }
-    {
-	char *big = (char *) malloc((size_t) k + 1);
-	if (!big) { b->bad = 1; return; }
-	va_start(ap, fmt);
-	vsnprintf(big, (size_t) k + 1, fmt, ap);
-	va_end(ap);
-	sb_add(b, big, (size_t) k);
-	free(big);
-    }
-}
-
-/* The string, as scratch from xtx_alloc() (the buffer is freed); NULL on failure. */
-static char *sb_take(sbuf *b)
-{
-    char *out = NULL;
-    if (!b->bad) {
-	out = (char *) xtx_alloc(b->n + 1, 1);
-	memcpy(out, b->p ? b->p : "", b->n);
-	out[b->n] = '\0';
-    }
-    sb_free(b);
-    return out;
-}
-
-/* The string, as a malloc'ed copy that outlives the buffer; NULL on failure. */
-static char *sb_keep(sbuf *b)
-{
-    char *out = NULL;
-    if (!b->bad) {
-	out = b->p ? b->p : (char *) calloc(1, 1);
-	b->p = NULL;
-    }
-	sb_free(b);
-    return out;
-}
+#include "xtx_sbuf.h"
 
 static char *dupstr(const char *s)
 {
@@ -100,37 +26,6 @@ static char *dupstr(const char *s)
 
 static int cmp_bytes(const void *a, const void *b) { return strcmp(*(const char *const *) a, *(const char *const *) b); }
 static int cmp_int(const void *a, const void *b) { int x = *(const int *) a, y = *(const int *) b; return (x > y) - (x < y); }
-
-/* A numeric constant, exactly (the string is parsed with correct rounding), with a point in every locale. */
-static void double_into(sbuf *b, double x)
-{
-    char num[40], *p, *q;
-    if (isnan(x)) sb_puts(b, "CAST('NaN' AS DOUBLE)");
-    else if (x == INFINITY) sb_puts(b, "CAST('Infinity' AS DOUBLE)");
-    else if (x == -INFINITY) sb_puts(b, "CAST('-Infinity' AS DOUBLE)");
-    else {
-	snprintf(num, sizeof num, "%.17g", x);
-	for (p = q = num; *p; p++)			/* (a separator can take several bytes) */
-	    if (strchr("0123456789+-e", *p)) *q++ = *p;
-	    else if (q == num || q[-1] != '.') *q++ = '.';
-	*q = '\0';
-	sb_printf(b, "CAST('%s' AS DOUBLE)", num);
-    }
-}
-
-/* ------------------------------------------------------------------------
-   Quoting identifiers
-   ------------------------------------------------------------------------ */
-/* Always quoted: a plain word may be a keyword of the database or of a later version, or be folded to another case. */
-static void quote_into(sbuf *b, const char *name)
-{
-    sb_puts(b, "\"");
-    for (; *name; name++) {
-	if (*name == '"') sb_puts(b, "\"\"");
-	else sb_add(b, name, 1);
-    }
-    sb_puts(b, "\"");
-}
 
 char *xtx_sql_quote(const char *name)
 {
@@ -1212,17 +1107,6 @@ static const char *pred_code(predctx *c, int j)
     return c->code[j - 1];
 }
 
-/* A text constant: single quotes, doubled inside. */
-static void pred_string(sbuf *b, const char *s)
-{
-    sb_add(b, "'", 1);
-    for (; *s; s++) {
-	if (*s == '\'') sb_add(b, "''", 2);
-	else sb_add(b, s, 1);
-    }
-    sb_add(b, "'", 1);
-}
-
 /* The key of factor j and one of its levels as the joins and tests compare them: numbers as such, else as text. */
 static void pred_compared(predctx *c, sbuf *b, int j)
 {
@@ -1234,7 +1118,7 @@ static void pred_compared(predctx *c, sbuf *b, int j)
 static void pred_level(predctx *c, sbuf *b, int j, const char *level)
 {
     const char *d = level + (*level == '-');
-    if (!is_number(&c->g->var[j - 1])) pred_string(b, level);
+    if (!is_number(&c->g->var[j - 1])) string_into(b, level);
     else sb_puts(b, *d && !d[strspn(d, "0123456789")] ? level : "NULL");
 }
 
@@ -1566,15 +1450,6 @@ const char *xtx_sqlpred_joins(const xtx_sqlpred *q) { return q->joins ? q->joins
 /* ---- wby8: na.pass, DISTINCT/count queries ---- */
 
 /* The text of a vector of strings joined by `sep`, each wrapped in parentheses if `paren`. */
-static void join_into(sbuf *b, int n, const char *const *x, const char *sep, int paren)
-{
-    int i;
-    for (i = 0; i < n; i++) {
-	if (i) sb_puts(b, sep);
-	if (paren) sb_printf(b, "(%s)", x[i]); else sb_puts(b, x[i]);
-    }
-}
-
 /* "s.<quoted col>" for each of the columns, joined by ", ". */
 static void scols_into(sbuf *b, int n, const char *const *cols)
 {
@@ -1627,62 +1502,6 @@ char *xtx_sql_var_ok(int kind, const char *col, int nsql, const char *const *sql
     else join_into(&b, n, (const char *const *) cond, " AND ", 1);
     for (i = 0; i < n; i++) free(cond[i]);
     free(cond);
-    return sb_take(&b);
-}
-
-/* Input columns are g, x1 ... xp. Population covariance times group size
-   avoids subtracting large second moments. Only use the small-group plan
-   when cardinality is already known. State per group is quadratic in p.
-   Keep nonfinite and extreme values out of DuckDB's covariance kernel;
-   an incomplete group signals the caller to use the original join. */
-char *xtx_sql_within(int dialect, int groups, int p, const char *rows, double n)
-{
-    sbuf b;
-    int i, j, k = 0;
-    sb_init(&b);
-    /* For narrow matrices with many small groups a partition can avoid
-       building and joining a large table of means. Require cached counts.
-       SQLite covering indexes can still favor a join for singleton groups. */
-    if (p >= 1 && p <= 2 && groups >= 50000 && n >= groups && n <= 2.0 * groups &&
-        (dialect == xtx_sql_dialect("postgres") ||
-         (dialect == xtx_sql_dialect("sqlite") && n >= 1.5 * groups))) {
-        sb_puts(&b, "SELECT ");
-        for (j = 1; j <= p; j++) {
-            for (i = 1; i <= j; i++) {
-                sb_printf(&b, "CASE WHEN COUNT(v%d) = COUNT(*)", i);
-                if (i != j) sb_printf(&b, " AND COUNT(v%d) = COUNT(*)", j);
-                sb_printf(&b, " THEN COALESCE(SUM(v%d * v%d), 0) END AS p%d, ", i, j, ++k);
-            }
-        }
-        sb_puts(&b, "1 AS valid, COUNT(*) AS nrows FROM (SELECT ");
-        for (i = 1; i <= p; i++) {
-            if (i > 1) sb_puts(&b, ", ");
-            sb_printf(&b, "x%d - CASE WHEN COUNT(x%d) OVER grp = COUNT(*) OVER grp "
-                      "THEN SUM(x%d) OVER grp / COUNT(*) OVER grp END AS v%d", i, i, i, i);
-        }
-        sb_printf(&b, " FROM (%s) AS input_rows WINDOW grp AS (PARTITION BY g)) AS centered", rows);
-        return sb_take(&b);
-    }
-    if (!xtx_sql_has_group_covariance(dialect) || groups <= 0 || groups > 2000 || p < 1 || p > 3)
-        return sb_take(&b);
-    sb_puts(&b, "SELECT ");
-    for (i = 1; i <= p * (p + 1) / 2; i++) sb_printf(&b, "SUM(m%d) AS p%d, ", i, i);
-    sb_puts(&b, "BOOL_AND(ok) AS valid, SUM(n) AS nrows FROM (SELECT COUNT(*) AS n, ");
-    for (j = 1; j <= p; j++) {
-        for (i = 1; i <= j; i++) {
-            if (i == j) sb_printf(&b, "VAR_POP(v%d)", i);
-            else sb_printf(&b, "COVAR_POP(v%d, v%d)", i, j);
-            sb_printf(&b, " * COUNT(*) AS m%d, ", ++k);
-        }
-    }
-    for (i = 1; i <= p; i++) {
-        if (i > 1) sb_puts(&b, " AND ");
-        sb_printf(&b, "COUNT(v%d) = COUNT(*)", i);
-    }
-    sb_puts(&b, " AS ok FROM (SELECT g");
-    for (i = 1; i <= p; i++)
-        sb_printf(&b, ", CASE WHEN ABS(x%d) <= 1e6 THEN x%d END AS v%d", i, i, i);
-    sb_printf(&b, " FROM (%s) AS input_rows) AS bounded GROUP BY g) AS moments", rows);
     return sb_take(&b);
 }
 
@@ -1759,49 +1578,6 @@ char *xtx_sql_key_range(const char *key, const char *from)
     sb_init(&b);
     sb_printf(&b, "SELECT MIN(%s) AS lo, MAX(%s) AS hi, COUNT(*) AS n FROM %s", key, key, from);
     return sb_take(&b);
-}
-
-/* An operand of a condition, with NaN as NULL if `nan`. */
-static void operand_into(sbuf *b, const char *e, int nan)
-{
-    if (nan) sb_printf(b, "NULLIF(%s, CAST('NaN' AS DOUBLE))", e);
-    else sb_puts(b, e);
-}
-
-char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int filter)
-{
-    static const char *const ops[][2] = {{"==", "="}, {"!=", "<>"}, {"<", "<"}, {"<=", "<="}, {">", ">"}, {">=", ">="}};
-    int i = 0, less = op[0] == '<';
-    sbuf s;
-    if (strcmp(op, "is.na") && strcmp(op, "%in%")) {
-	while (i < 6 && strcmp(op, ops[i][0])) i++;
-	if (i == 6) return NULL;
-    }
-    sb_init(&s);
-    sb_puts(&s, "(");
-    if (op[0] == 'i') {
-	operand_into(&s, a, nan_a);
-	sb_puts(&s, " IS NULL");
-    } else if (op[0] == '%') {	/* (NaN is not one of the constants) */
-	sb_printf(&s, filter ? "%s IN (%s)" : "COALESCE(%s IN (%s), FALSE)", a, b);
-    } else {
-	operand_into(&s, a, nan_a && !filter);
-	sb_printf(&s, " %s ", ops[i][1]);
-	operand_into(&s, b, nan_b && !filter);
-	/* In a filter NaN passes only on the greater side, or where both sides are NaN. */
-	if (filter && nan_a && !less) {
-	    sb_puts(&s, " AND ");
-	    operand_into(&s, a, 1);
-	    sb_puts(&s, " IS NOT NULL");
-	}
-	if (filter && nan_b && (less || !strcmp(op, "!="))) {
-	    sb_puts(&s, " AND ");
-	    operand_into(&s, b, 1);
-	    sb_puts(&s, " IS NOT NULL");
-	}
-    }
-    sb_puts(&s, ")");
-    return sb_take(&s);
 }
 
 char *xtx_sql_copy(const char *name, const char *from)

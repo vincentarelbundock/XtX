@@ -6,6 +6,10 @@
   default, are gone. Compress a block explicitly with
   `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the
   number of distinct rows there and in `design_reduce(compress = TRUE)`.
+* A lazy statistic by group that is joined to the rows, such as the means of
+  `x - g %*% design_statistic(x, "mean", by = g)`, checks its key once per
+  group and no longer once per row. Every statistic now reports a missing key
+  by the name of its variable.
 * Remote `crossprod(D, Y)` skips the unused response crossproducts. Wide
   queries respect database column limits and `design_fuse()` checks the
   combined group size before merging scans.

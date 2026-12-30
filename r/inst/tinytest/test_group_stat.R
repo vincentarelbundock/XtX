@@ -88,4 +88,21 @@ expect_equal(out, center(D))
 bad <- design_groups(D, "hp")
 expect_error(bad$levels, "missing values")
 expect_error(design_fuse({s <- crossprod(bad, D); crossprod(s)}), "missing values")
+
+## a missing key is an error of every statistic: R's where the result is
+## read, the database's where a join or a product reads it
+DBI::dbExecute(con, "CREATE TABLE keys AS SELECT * FROM (VALUES (1.0::DOUBLE, 1.0::DOUBLE, NULL::DOUBLE), (2, 1, 1), (3, 2, 'NaN')) t(x, k, m)")
+for (where in c("m IS NULL OR k = 1", "NOT isnan(COALESCE(m, 0))", "isnan(COALESCE(m, 0)) OR m = 1")) {
+    DBI::dbExecute(con, sprintf("CREATE OR REPLACE VIEW some_keys AS SELECT * FROM keys WHERE %s", where))
+    B <- design_matrix(~x, con, table = "some_keys")
+    for (stat in c("sum", "mean", "nobs", "min", "max", "var", "sd", "varying")) {
+        info <- paste(stat, "where", where)
+        expect_error(as.matrix(design_statistic(B, stat, by = design_groups(B, "m"))), "key.* has missing values", info = info)
+        if (stat == "varying") next
+        g <- design_groups(B, "m", lazy = TRUE)
+        s <- design_statistic(B, stat, by = g)
+        expect_error(crossprod(s), "group key has missing values", info = info)
+        expect_error(design_statistic(g %*% s, "sum"), "group key has missing values", info = info)
+    }
+}
 DBI::dbDisconnect(con)

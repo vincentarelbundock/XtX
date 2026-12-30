@@ -109,6 +109,23 @@ xtx_sql_base <- function(D, extra = character(), asis = character()) {
     .Call(C_xtx_c_sql_base, xtx_sql_args(D, parts = FALSE), nm, as.character(extra), nm %in% asis)
 }
 
+## A function of SQL expressions (character vectors, one per column), as the
+## core writes it (xtx_sql_fn() in core/sqltext.c).
+xtx_sql_fn <- function(fn, ...) {
+    args <- list(...)
+    n <- if (all(lengths(args))) max(lengths(args)) else 0L
+    args <- vapply(args, rep_len, character(n), n)
+    dim(args) <- c(n, ...length())
+    vapply(seq_len(n), function(i) .Call(C_xtx_c_sql_text, "fn", list(fn, args[i, ])), "")
+}
+
+## A comparison of R between two SQL expressions, NULL where one is missing
+## (xtx_sql_condition() in core/sqltext.c). `nan_a`, `nan_b`: can it be NaN?
+xtx_sql_compare <- function(op, a, b, nan_a = FALSE, nan_b = FALSE) {
+    args <- data.frame(a, nan_a, b, nan_b)
+    vapply(seq_len(nrow(args)), function(i) .Call(C_xtx_c_sql_text, "condition", c(op, as.list(args[i, ]))), "")
+}
+
 ## The core plans the aggregates for both hosts, combining factor sets
 ## when they fit in one query. Each item has an address (statement, column,
 ## owner set) and a role (which product and its part or response indices).
@@ -190,9 +207,8 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
 }
 
 
-## The statements about missing values and DISTINCT/count queries, written by
-## the core (Kata wby8): `op` names the builder of c/src/sql.c, `...` its
-## arguments (see xtx_core.h).
+## A text of the core by name (xtx_sql_text() in core/sqltext.c): `op` names
+## its builder, `...` are the builder's arguments (see xtx_core.h).
 xtx_sql_text <- function(D, op, ...) .Call(C_xtx_c_sql_text, op, list(...))
 
 ## SELECT COUNT(*) of the source, of the rows with `filter` (NULL: all).

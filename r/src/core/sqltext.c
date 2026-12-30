@@ -1,0 +1,515 @@
+/*
+ *  XtX core: the SQL of the columns and statistics of a remote design, for both hosts (see xtx_core.h): functions and
+ *  conditions of SQL expressions, statistics of columns within groups, and one entry point by name, xtx_sql_text().
+ *
+ *  The hosts choose the rule where R and NumPy differ (a missing value in a comparison, a power); the text is here.
+ *  The scans of a design are in sql.c, and dialect.c translates the statements for other databases.
+ */
+
+#include "xtx_sbuf.h"
+
+#define NAN_SQL "CAST('NaN' AS DOUBLE)"
+
+/* `sql` with $1, $2, ... replaced by the arguments. */
+static void fill(sbuf *b, const char *sql, const char *const *a)
+{
+    const char *d;
+    for (; (d = strchr(sql, '$')); sql = d + 2) {
+        sb_add(b, sql, (size_t) (d - sql));
+        sb_puts(b, a[d[1] - '1']);
+    }
+    sb_puts(b, sql);
+}
+
+/* Is `s` a number as double_into() writes it, or its negation?  Its value (NULL is not one).  In a locale
+   with a decimal comma a fraction is not recognised, and gets the general text of an expression. */
+static int literal(const char *s, double *x)
+{
+    char *end;
+    int minus;
+    s += strspn(s, "(");
+    minus = *s == '-';
+    s += minus;
+    if (strncmp(s, "CAST('", 6) != 0) return 0;
+    *x = strtod(s + 6, &end);
+    if (minus) *x = -*x;
+    if (end == s + 6 || strncmp(end, "' AS DOUBLE)", 12) != 0) return 0;
+    end += 12;
+    return end[strspn(end, ")")] == '\0';
+}
+
+/* ------------------------------------------------------------------------
+   Functions
+   ------------------------------------------------------------------------ */
+#define LOG(f, x) "(CASE WHEN " x " = 0 THEN CAST('-Infinity' AS DOUBLE) WHEN " x " < 0 THEN " NAN_SQL " ELSE " f "(" x ") END)"
+#define KEY_MISSING(k) "(" k ") IS NULL OR (typeof(" k ") IN ('FLOAT','DOUBLE') AND isnan(TRY_CAST((" k ") AS DOUBLE)))"
+
+/* Where the rules of DuckDB for NULL, NaN and the infinities differ from those that the hosts promise. */
+static const struct { const char *name; int n; const char *sql; } functions[] = {
+    {"log", 1, LOG("ln", "$1")}, {"log2", 1, LOG("log2", "$1")}, {"log10", 1, LOG("log10", "$1")},
+    /* a base in a column: R's logbase() */
+    {"logb", 2, "(CASE WHEN $2 = 10 THEN " LOG("log10", "$1") " WHEN $2 = 2 THEN " LOG("log2", "$1") " ELSE "
+                LOG("ln", "$1") " / " LOG("ln", "$2") " END)"},
+    /* ln(u) v / (u - 1), u = 1 + v (Goldberg 1991, Theorem 4); v itself where u rounds to 1 */
+    {"log1p", 1, "(CASE WHEN $1 = -1 THEN CAST('-Infinity' AS DOUBLE) WHEN $1 < -1 THEN " NAN_SQL
+                 " WHEN 1 + $1 = 1 OR isinf($1) THEN $1 ELSE ln(1 + $1) * $1 / ((1 + $1) - 1) END)"},
+    /* x^0 and 1^y are 1, for NULL and NaN too.  In pow, which is R's R_pow() (power is NumPy's), a negative base with an
+       infinite power, or -Inf with one that is not an integer, gives NaN. */
+    {"power", 2, "(CASE WHEN $2 = 0 OR $1 = 1 THEN CAST(1 AS DOUBLE) ELSE pow($1, $2) END)"},
+    {"pow", 2, "(CASE WHEN $2 = 0 OR $1 = 1 THEN CAST(1 AS DOUBLE) WHEN $1 < 0 AND (isinf(CAST($2 AS DOUBLE)) OR "
+               "(isinf(CAST($1 AS DOUBLE)) AND $2 <> floor($2))) THEN " NAN_SQL " ELSE pow($1, $2) END)"},
+    /* never NULL */
+    {"isnan", 1, "COALESCE(isnan(CAST($1 AS DOUBLE)), FALSE)"}, {"isinf", 1, "COALESCE(isinf(CAST($1 AS DOUBLE)), FALSE)"},
+    {"isfinite", 1, "COALESCE(isfinite(CAST($1 AS DOUBLE)), FALSE)"},
+    {"missing", 1, "COALESCE(isnan(CAST($1 AS DOUBLE)), TRUE)"},
+    {"*", 2, "CAST(($1) AS DOUBLE) * CAST(($2) AS DOUBLE)"},
+    /* a group key: is it missing; the key, and an error where it is (DuckDB) */
+    {"key_missing", 1, KEY_MISSING("$1")},
+    {"key", 1, "CASE WHEN " KEY_MISSING("$1") " THEN error('group key has missing values') ELSE ($1) END"},
+};
+
+/* The largest (or smallest) of n values: NULL or NaN where one is (that of the last missing one, as pmax()). */
+static void extreme_into(sbuf *b, const char *fn, int n, const char *const *a)
+{
+    double x;
+    int i, c = n == 2 ? (literal(a[0], &x) && isfinite(x) ? 0 : literal(a[1], &x) && isfinite(x) ? 1 : -1) : -1;
+    if (c >= 0) {               /* a number: it is named twice, the other operand too */
+        const char *v = a[1 - c];
+        sb_printf(b, "CASE WHEN NULLIF(%s, " NAN_SQL ") %s %s THEN %s ELSE %s END", v, fn[0] == 'g' ? "<=" : ">=",
+                  a[c], a[c], v);
+        return;
+    }
+    sb_puts(b, "CASE");
+    for (i = n - 1; i >= 0; i--) sb_printf(b, " WHEN NULLIF(%s, " NAN_SQL ") IS NULL THEN %s", a[i], a[i]);
+    sb_printf(b, " ELSE %s(", fn);
+    join_into(b, n, a, ", ", 0);
+    sb_puts(b, ") END");
+}
+
+/* A power whose base or exponent is a number needs fewer cases: its text, or NULL. */
+static const char *simple_power(int r, const char *const *a)
+{
+    double x, y;
+    int number = literal(a[1], &y);
+    if ((number && y == 0) || (literal(a[0], &x) && x == 1)) return "CAST(1 AS DOUBLE)";
+    if (!number) return NULL;
+    if (y == 2 && xtx_sql_is_column(a[0])) return "($1 * $1)";  /* (any other expression may be volatile) */
+    return !r || (isfinite(y) && y == floor(y)) ? "pow($1, $2)" : NULL;
+}
+
+char *xtx_sql_fn(const char *name, int n, const char *const *a)
+{
+    const char *sql = NULL;
+    size_t i;
+    double x;
+    sbuf b;
+    sb_init(&b);
+    if (n > 0 && (!strcmp(name, "greatest") || !strcmp(name, "least"))) {
+        extreme_into(&b, name, n, a);
+        return sb_take(&b);
+    }
+    if (n == 2 && !strcmp(name, "logb") && literal(a[1], &x)) {	/* a number: its log is one too */
+        fill(&b, x == 10 ? LOG("log10", "$1") : x == 2 ? LOG("log2", "$1") : "(" LOG("ln", "$1") " / ", a);
+        if (x != 10 && x != 2) {
+            double_into(&b, x > 0 ? log(x) : x == 0 ? -INFINITY : NAN);
+            sb_puts(&b, ")");
+        }
+        return sb_take(&b);
+    }
+    if (n == 2 && !strncmp(name, "pow", 3)) sql = simple_power(!name[3], a);
+    for (i = 0; !sql && i < sizeof functions / sizeof functions[0]; i++)
+        if (functions[i].n == n && !strcmp(name, functions[i].name)) sql = functions[i].sql;
+    if (!sql) return NULL;
+    fill(&b, sql, a);
+    return sb_take(&b);
+}
+
+/* ------------------------------------------------------------------------
+   Conditions
+   ------------------------------------------------------------------------ */
+/* An operand of a condition, with NaN as NULL if `nan`, and first as a double if `cast`. */
+static void operand_into(sbuf *b, const char *e, int nan, int cast)
+{
+    if (nan) sb_puts(b, "NULLIF(");
+    sb_printf(b, cast ? "CAST(%s AS DOUBLE)" : "%s", e);
+    if (nan) sb_puts(b, ", " NAN_SQL ")");
+}
+
+char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int missing)
+{
+    static const char *const ops[][2] = {{"==", "="}, {"!=", "<>"}, {"<", "<"}, {"<=", "<="}, {">", ">"}, {">=", ">="}};
+    int i = 0, less = op[0] == '<', filter = missing == XTX_SQL_FILTER,
+        never = missing == XTX_SQL_NEVER && op[0] != 'i' && op[0] != '%';
+    sbuf s;
+    if (strcmp(op, "is.na") && strcmp(op, "%in%")) {
+        while (i < 6 && strcmp(op, ops[i][0])) i++;
+        if (i == 6) return NULL;
+    }
+    sb_init(&s);
+    sb_puts(&s, never ? "COALESCE(" : "(");
+    if (op[0] == 'i') {
+        operand_into(&s, a, nan_a, 0);
+        sb_puts(&s, " IS NULL");
+    } else if (op[0] == '%') {  /* (NaN is not one of the constants) */
+        sb_printf(&s, filter ? "%s IN (%s)" : "COALESCE(%s IN (%s), FALSE)", a, b);
+    } else {
+        operand_into(&s, a, nan_a && !filter, never);
+        sb_printf(&s, " %s ", ops[i][1]);
+        operand_into(&s, b, nan_b && !filter, never);
+        /* In a filter NaN passes only on the greater side, or where both sides are NaN. */
+        if (filter && nan_a && !less) {
+            sb_puts(&s, " AND ");
+            operand_into(&s, a, 1, 0);
+            sb_puts(&s, " IS NOT NULL");
+        }
+        if (filter && nan_b && (less || !strcmp(op, "!="))) {
+            sb_puts(&s, " AND ");
+            operand_into(&s, b, 1, 0);
+            sb_puts(&s, " IS NOT NULL");
+        }
+        if (never) sb_puts(&s, op[0] == '!' ? ", TRUE" : ", FALSE");
+    }
+    sb_puts(&s, ")");
+    return sb_take(&s);
+}
+
+/* ------------------------------------------------------------------------
+   Statistics
+   ------------------------------------------------------------------------ */
+#define BAD_WEIGHT "COUNT(CASE WHEN wt IS NULL OR NOT isfinite(wt) OR wt < 0 OR wt <> floor(wt) THEN 1 END)"
+
+/* "<expr> AS <stem><i>, " for each of n expressions, each as a double if `dbl`. */
+static void named_into(sbuf *b, int n, const char *const *x, const char *stem, int dbl)
+{
+    int i;
+    for (i = 0; i < n; i++) sb_printf(b, dbl ? "CAST((%s) AS DOUBLE) AS %s%d, " : "%s AS %s%d, ", x[i], stem, i + 1);
+}
+
+/* k1, k2, ... */
+static void names_into(sbuf *b, int n, const char *stem)
+{
+    int i;
+    for (i = 0; i < n; i++) sb_printf(b, "%s%s%d", i ? ", " : "", stem, i + 1);
+}
+
+/* Key i (0-based) as the statement reads it: its expression, or the column k<i + 1> of the rows below. */
+static const char *key_text(const xtx_sql_reduce_req *q, int i, int named, char name[32])
+{
+    if (!named) return q->keys[i];
+    snprintf(name, 32, "reduced.k%d", i + 1);
+    return name;
+}
+
+/* Is key i missing?  NaN is, in DuckDB; the host checks the levels of the other databases. */
+static void missing_into(sbuf *b, const xtx_sql_reduce_req *q, int i, int named)
+{
+    char name[32];
+    const char *k = key_text(q, i, named, name);
+    fill(b, q->dialect == 0 ? KEY_MISSING("$1") : "($1) IS NULL", &k);
+}
+
+static int raises(const xtx_sql_reduce_req *q) { return q->strict && q->dialect == 0; }
+
+/* The keys of the groups as k1, ...  A strict statement refuses a missing key here and in having_into(), and not in the
+   key that groups the rows, where the check would cost a quarter of a sum: here, because the filter that a join derives
+   from its other side passes through a plain column to the rows, and drops those with a missing key unseen. */
+static void keys_into(sbuf *b, const xtx_sql_reduce_req *q, int named)
+{
+    int i;
+    char name[32];
+    for (i = 0; i < q->nkeys; i++) {
+        if (raises(q)) {
+            sb_puts(b, "CASE WHEN ");
+            missing_into(b, q, i, named);
+            sb_puts(b, " THEN error('group key has missing values') ELSE ");
+        }
+        sb_printf(b, "%s%s AS k%d, ", key_text(q, i, named, name), raises(q) ? " END" : "", i + 1);
+    }
+}
+
+static void group_into(sbuf *b, const xtx_sql_reduce_req *q, int named)
+{
+    int i;
+    char name[32];
+    for (i = 0; i < q->nkeys; i++) sb_printf(b, "%s%s", i ? ", " : " GROUP BY ", key_text(q, i, named, name));
+}
+
+/* And here, because a key that the outer statement does not read is not computed.  The weights are in the rows below. */
+static void having_into(sbuf *b, const xtx_sql_reduce_req *q, int named)
+{
+    int i, weighted = named && q->w;
+    if (!raises(q) || (!q->nkeys && !weighted)) return;
+    sb_puts(b, " HAVING CASE");
+    for (i = 0; i < q->nkeys; i++) {
+        sb_puts(b, " WHEN ");
+        missing_into(b, q, i, named);
+        sb_puts(b, " THEN error('group key has missing values')");
+    }
+    if (weighted) sb_puts(b, " WHEN " BAD_WEIGHT " > 0 THEN error('Invalid frequency weights')");
+    sb_puts(b, " ELSE TRUE END");
+}
+
+/* Sums and means: one level. */
+static char *reduce_sums(const xtx_sql_reduce_req *q)
+{
+    int i, mean = q->stat[0] == 'm', divide = mean && (!q->w || q->dialect == 0);
+    sbuf b, x;
+    sb_init(&b); sb_init(&x);
+    sb_puts(&b, "SELECT ");
+    keys_into(&b, q, 0);
+    for (i = 0; i < q->nx && !x.bad; i++) {
+        const char *xw[2] = {q->x[i], q->w};
+        x.n = 0;
+        fill(&x, q->w ? "CAST(($1) AS DOUBLE) * CAST(($2) AS DOUBLE)" : "$1", xw);
+        if (x.bad) break;
+        sb_printf(&b, "CASE WHEN COUNT((%s)) = COUNT(*) THEN ", x.p);
+        sb_printf(&b, q->nkeys ? "SUM(CAST((%s) AS DOUBLE))" : "COALESCE(SUM(CAST((%s) AS DOUBLE)), 0)", x.p);
+        if (divide && q->w) sb_printf(&b, " / SUM(CAST((%s) AS DOUBLE))", q->w);
+        else if (divide) sb_puts(&b, " / COUNT(*)");
+        sb_printf(&b, " END AS v%d, ", i + 1);
+    }
+    if (mean && !divide) sb_printf(&b, "SUM(CAST((%s) AS DOUBLE)) AS sw, ", q->w);
+    sb_printf(&b, "COUNT(*) AS n FROM %s AS s WHERE %s", q->source, q->filter);
+    group_into(&b, q, 0);
+    having_into(&b, q, 0);
+    b.bad |= x.bad;
+    sb_free(&x);
+    return sb_take(&b);
+}
+
+/* The variance of x<i> (or the sd), where every value is finite.  The deviations from the window mean m<i> avoid the
+   cancellation of E[x^2] - E[x]^2, and their sum corrects the rounding of that mean. */
+static void variance_into(sbuf *b, int i, int weighted, int sd)
+{
+    const char *n = weighted ? "SUM(wt)" : "COUNT(*)",
+               *s = weighted ? "SUM(CASE WHEN wt > 0 THEN wt * (x%d - m%d) END)" : "SUM(x%d - m%d)",
+               *ss = weighted ? "SUM(CASE WHEN wt > 0 THEN wt * (x%d - m%d) * (x%d - m%d) END)" :
+                                "SUM((x%d - m%d) * (x%d - m%d))";
+    sb_printf(b, " AND %s > 1 THEN %sGREATEST((", n, sd ? "SQRT(" : "");
+    sb_printf(b, ss, i, i, i, i);
+    sb_puts(b, " - ");
+    sb_printf(b, s, i, i);
+    sb_printf(b, " / NULLIF(%s, 0) * ", n);
+    sb_printf(b, s, i, i);
+    sb_printf(b, ") / NULLIF(%s - 1, 0), 0)%s", n, sd ? ")" : "");
+}
+
+char *xtx_sql_reduce(const xtx_sql_reduce_req *q)
+{
+    const char *st = q->stat;
+    int nobs = !strcmp(st, "nobs"), varying = !strcmp(st, "varying"), both = !strcmp(st, "mean_sd"),
+        sd = both || !strcmp(st, "sd"), var = sd || !strcmp(st, "var"), constant = varying && q->constant,
+        grouped = q->nkeys > 0 && !constant, i, k = 0;
+    sbuf b;
+    if (!strcmp(st, "sum") || !strcmp(st, "mean")) return reduce_sums(q);
+    if (!nobs && !varying && !var && strcmp(st, "min") && strcmp(st, "max")) return NULL;
+    sb_init(&b);
+    /* the statement from the outside in: the statistics; the means as window columns; the values, once */
+    if (varying && grouped) {   /* any(): a group that varies decides, else one that is not known does */
+        sb_puts(&b, "SELECT ");
+        for (i = 1; i <= q->nx; i++)
+            sb_printf(&b, "CASE WHEN MAX(v%d) = 1 THEN 1 WHEN COUNT(*) > 0 AND COUNT(v%d) = COUNT(*) THEN 0 END AS v%d, ",
+                      i, i, i);
+        sb_puts(&b, "SUM(bad_key) AS bad_key, SUM(n) AS n FROM (");
+    }
+    sb_puts(&b, "SELECT ");
+    if (grouped) keys_into(&b, q, 1);
+    for (i = 1; both && i <= q->nx; i++) sb_printf(&b, "CASE WHEN COUNT(x%d) = COUNT(*) THEN MAX(m%d) END AS v%d, ", i, i, ++k);
+    for (i = 1; i <= q->nx; i++) {
+        /* the values that count: all of them must, except for nobs */
+        if (!nobs) sb_puts(&b, "CASE WHEN ");
+        sb_printf(&b, !var ? "COUNT(CASE WHEN NOT isnan(x%d) THEN 1 END)" :
+                  q->w ? "COUNT(CASE WHEN wt = 0 OR (x%d IS NOT NULL AND isfinite(x%d)) THEN 1 END)" :
+                  "COUNT(CASE WHEN x%d IS NOT NULL AND isfinite(x%d) THEN 1 END)", i, i);
+        if (!nobs) sb_puts(&b, " = COUNT(*) AND COUNT(*) > 0");
+        if (var) variance_into(&b, i, q->w != NULL, sd);
+        else if (constant) sb_puts(&b, " THEN 0");
+        else if (varying) sb_printf(&b, " THEN CASE WHEN MIN(x%d) <> MAX(x%d) THEN 1 ELSE 0 END", i, i);
+        else if (!nobs) sb_printf(&b, " THEN %s(x%d)", st[1] == 'i' ? "MIN" : "MAX", i);
+        sb_printf(&b, "%s AS v%d, ", nobs ? "" : " END", ++k);
+    }
+    if (q->w && !q->strict) sb_puts(&b, BAD_WEIGHT " AS bad_weight, ");
+    if (varying && q->nkeys) {
+        sb_puts(&b, "COUNT(CASE WHEN ");
+        for (i = 0; i < q->nkeys; i++) {
+            if (i) sb_puts(&b, " OR ");
+            missing_into(&b, q, i, 1);
+        }
+        sb_puts(&b, " THEN 1 END) AS bad_key, ");
+    } else if (varying) sb_puts(&b, "0 AS bad_key, ");
+    sb_puts(&b, "COUNT(*) AS n FROM (");
+    if (var && q->nx) {
+        const char *over = grouped ? "PARTITION BY " : "";
+        sb_puts(&b, "SELECT *");
+        for (i = 1; i <= q->nx; i++) {
+            if (q->w) sb_printf(&b, ", SUM(CASE WHEN wt > 0 THEN wt * x%d END) OVER (%s", i, over);
+            else sb_printf(&b, ", AVG(x%d) OVER (%s", i, over);
+            if (grouped) names_into(&b, q->nkeys, "k");
+            if (q->w) {
+                sb_printf(&b, ") / NULLIF(SUM(wt) OVER (%s", over);
+                if (grouped) names_into(&b, q->nkeys, "k");
+                sb_puts(&b, "), 0");
+            }
+            sb_printf(&b, ") AS m%d", i);
+        }
+        sb_puts(&b, " FROM (");
+    }
+    sb_puts(&b, "SELECT ");
+    named_into(&b, q->nkeys, q->keys, "k", 0);
+    named_into(&b, q->nx, q->x, "x", 1);
+    if (q->w) sb_printf(&b, "CAST((%s) AS DOUBLE) AS wt, ", q->w);
+    sb_printf(&b, "1 AS one FROM %s AS s WHERE %s", q->source, q->filter);
+    if (var && q->nx) sb_puts(&b, ") AS centered");
+    sb_puts(&b, ") AS reduced");
+    if (grouped) group_into(&b, q, 1);
+    having_into(&b, q, 1);
+    if (varying && grouped) sb_puts(&b, ") AS flags");
+    return sb_take(&b);
+}
+
+/* The rows of a within Gram: the key as g, and the columns as x1, ... */
+static void within_rows(sbuf *b, const char *source, const char *filter, const char *key, int p, const char *const *x)
+{
+    int i;
+    sb_printf(b, " FROM (SELECT %s AS g", key);
+    for (i = 0; i < p; i++) sb_printf(b, ", CAST((%s) AS DOUBLE) AS x%d", x[i], i + 1);
+    sb_printf(b, " FROM %s AS s WHERE %s) AS input_rows", source, filter);
+}
+
+/* Moments within each group avoid subtracting large second moments.  Only a small number of groups, known already: the
+   state of a group is quadratic in p.  Values that are not finite or extreme are kept out of DuckDB's covariance kernel:
+   a group that is not complete sends the caller to the ordinary join. */
+char *xtx_sql_within(int dialect, int groups, const char *source, const char *filter, const char *key,
+                     int p, const char *const *x, double n)
+{
+    sbuf b;
+    int i, j, k = 0;
+    sb_init(&b);
+    /* For narrow matrices with many small groups a partition can avoid
+       building and joining a large table of means. Require cached counts.
+       SQLite covering indexes can still favor a join for singleton groups. */
+    if (p >= 1 && p <= 2 && groups >= 50000 && n >= groups && n <= 2.0 * groups &&
+        (dialect == xtx_sql_dialect("postgres") ||
+         (dialect == xtx_sql_dialect("sqlite") && n >= 1.5 * groups))) {
+        sb_puts(&b, "SELECT ");
+        for (j = 1; j <= p; j++) {
+            for (i = 1; i <= j; i++) {
+                sb_printf(&b, "CASE WHEN COUNT(v%d) = COUNT(*)", i);
+                if (i != j) sb_printf(&b, " AND COUNT(v%d) = COUNT(*)", j);
+                sb_printf(&b, " THEN COALESCE(SUM(v%d * v%d), 0) END AS p%d, ", i, j, ++k);
+            }
+        }
+        sb_puts(&b, "1 AS valid, COUNT(*) AS nrows FROM (SELECT ");
+        for (i = 1; i <= p; i++) {
+            if (i > 1) sb_puts(&b, ", ");
+            sb_printf(&b, "x%d - CASE WHEN COUNT(x%d) OVER grp = COUNT(*) OVER grp "
+                      "THEN SUM(x%d) OVER grp / COUNT(*) OVER grp END AS v%d", i, i, i, i);
+        }
+        within_rows(&b, source, filter, key, p, x);
+        sb_puts(&b, " WINDOW grp AS (PARTITION BY g)) AS centered");
+        return sb_take(&b);
+    }
+    if (!xtx_sql_has_group_covariance(dialect) || groups <= 0 || groups > 2000 || p < 1 || p > 3)
+        return sb_take(&b);
+    sb_puts(&b, "SELECT ");
+    for (i = 1; i <= p * (p + 1) / 2; i++) sb_printf(&b, "SUM(m%d) AS p%d, ", i, i);
+    sb_puts(&b, "BOOL_AND(ok) AS valid, SUM(n) AS nrows FROM (SELECT COUNT(*) AS n, ");
+    for (j = 1; j <= p; j++) {
+        for (i = 1; i <= j; i++) {
+            if (i == j) sb_printf(&b, "VAR_POP(v%d)", i);
+            else sb_printf(&b, "COVAR_POP(v%d, v%d)", i, j);
+            sb_printf(&b, " * COUNT(*) AS m%d, ", ++k);
+        }
+    }
+    for (i = 1; i <= p; i++) {
+        if (i > 1) sb_puts(&b, " AND ");
+        sb_printf(&b, "COUNT(v%d) = COUNT(*)", i);
+    }
+    /* (a missing key: the ordinary join refuses it) */
+    if (dialect == 0) sb_puts(&b, " AND NOT (" KEY_MISSING("g") ")");
+    sb_puts(&b, " AS ok FROM (SELECT g");
+    for (i = 1; i <= p; i++)
+        sb_printf(&b, ", CASE WHEN ABS(x%d) <= 1e6 THEN x%d END AS v%d", i, i, i);
+    within_rows(&b, source, filter, key, p, x);
+    sb_puts(&b, ") AS bounded GROUP BY g) AS moments");
+    return sb_take(&b);
+}
+
+/* ------------------------------------------------------------------------
+   The builders by name
+   ------------------------------------------------------------------------ */
+/* The arguments of each: s a string, S strings, n a number, N numbers; ? it may be absent (no entries, or left out at
+   the end). */
+static const struct { const char *op, *sig; } builders[] = {
+    {"fn", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
+    {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
+    {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"tuple", "S"}, {"levels", "ssSn"},
+    {"numbers", "sss"},
+};
+enum { MAX_ARGS = 9 };
+
+static const char *str(const xtx_sql_arg *a) { return a->n ? a->s[0] : NULL; }
+static int num(const xtx_sql_arg *a) { return a->n ? (int) a->x[0] : 0; }
+
+/* Numbers as flags; NULL for none, or when memory runs out. */
+static int *flags(const xtx_sql_arg *a)
+{
+    int i, *out = a->n ? (int *) xtx_alloc((size_t) a->n, sizeof(int)) : NULL;
+    for (i = 0; out && i < a->n; i++) out[i] = a->x[i] != 0;
+    return out;
+}
+
+int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
+{
+    const char *c = NULL;
+    size_t k;
+    int i = 0;
+    xtx_sql_arg a[MAX_ARGS] = {{0, NULL, NULL}};
+    *out = NULL;
+    for (k = 0; !c && k < sizeof builders / sizeof builders[0]; k++) if (!strcmp(op, builders[k].op)) c = builders[k].sig;
+    if (!c) return -2;
+    for (; *c; c++, i++) {
+        int absent = *c == '?', text;
+        c += absent;
+        text = *c == 's' || *c == 'S';
+        if (i < na) a[i] = args[i];
+        else if (!absent) return -2;
+        if (a[i].n && (text ? !a[i].s : !a[i].x)) return -2;
+        if ((*c == 's' || *c == 'n') && a[i].n != 1 && !(absent && !a[i].n)) return -2;
+    }
+    if (na > i) return -2;
+    if (!strcmp(op, "fn")) *out = xtx_sql_fn(str(a), a[1].n, a[1].s);
+    else if (!strcmp(op, "condition")) {
+        if (!a[3].n && strcmp(str(a), "is.na")) return -2;
+        *out = xtx_sql_condition(str(a), str(a + 1), num(a + 2), str(a + 3), num(a + 4), num(a + 5));
+    } else if (!strcmp(op, "reduce")) {
+        xtx_sql_reduce_req q = {0};
+        q.stat = str(a); q.source = str(a + 1); q.filter = str(a + 2);
+        q.nkeys = a[3].n; q.keys = a[3].s; q.nx = a[4].n; q.x = a[4].s; q.w = str(a + 5);
+        q.dialect = xtx_sql_dialect(str(a + 6)); q.strict = num(a + 7); q.constant = num(a + 8);
+        if (q.dialect < 0) return -2;
+        *out = xtx_sql_reduce(&q);
+    }
+    else if (!strcmp(op, "within"))
+        *out = xtx_sql_within(xtx_sql_dialect(str(a)), num(a + 1), str(a + 2), str(a + 3), str(a + 4), a[5].n, a[5].s,
+                              a[6].n ? a[6].x[0] : 0);
+    else if (!strcmp(op, "var_ok")) {
+        if (a[4].n != a[3].n) return -2;
+        *out = xtx_sql_var_ok(num(a), str(a + 1), a[2].n, a[2].s, a[3].n, a[3].s, flags(a + 4));
+    }
+    else if (!strcmp(op, "all_ok")) *out = xtx_sql_all_ok(a[0].n, a[0].s);
+    else if (!strcmp(op, "filter_ok")) *out = xtx_sql_filter_ok(a[0].n, a[0].s);
+    else if (!strcmp(op, "na_terms")) *out = xtx_sql_na_terms(str(a), a[1].n, a[1].s);
+    else if (!strcmp(op, "count")) *out = xtx_sql_count(str(a), str(a + 1));
+    else if (!strcmp(op, "count_missing")) *out = xtx_sql_count_missing(str(a), str(a + 1));
+    else if (!strcmp(op, "key_range")) *out = xtx_sql_key_range(str(a), str(a + 1));
+    else if (!strcmp(op, "copy")) *out = xtx_sql_copy(str(a), str(a + 1));
+    else if (!strcmp(op, "numbers")) *out = xtx_sql_numbers(str(a), str(a + 1), str(a + 2));
+    else if (!strcmp(op, "distinct")) {
+        if (a[4].n && a[4].n != a[2].n) return -2;
+        *out = xtx_sql_distinct(str(a), str(a + 1), a[2].n, a[2].s, flags(a + 4), str(a + 3));
+    }
+    else if (!strcmp(op, "tuple")) *out = xtx_sql_tuple(a[0].n, a[0].s);
+    else *out = xtx_sql_levels(str(a), str(a + 1), a[2].n, a[2].s, num(a + 3));
+    return *out ? 0 : !strcmp(op, "fn") || !strcmp(op, "condition") || !strcmp(op, "reduce") ? -2 : -1;
+}
