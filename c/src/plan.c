@@ -411,7 +411,8 @@ static void plan_row_programs(plan *P)
 static int pair_pays(xtx_len n, xtx_len p) { return p * p <= 8 * n; }
 
 /* The right hand side Y of X' diag(w) Y: `y` alone when the product has the weights already, or the other factor
-   of diag(w) Y. NONE when the weights differ, or when w * Y is not a product of doubles: it can overflow (int8). */
+   of diag(w) Y. NONE when the weights differ, or when w * Y is not a product of doubles: it can overflow (int8).
+   A product that is computed is split only when Y is at hand: to compute Y again could go on forever. */
 static int unweighted(const plan *P, int y, int w, int have)
 {
     if (have != NONE || w == NONE) return have == w ? y : NONE;
@@ -424,6 +425,7 @@ static int unweighted(const plan *P, int y, int w, int have)
         }
         const xtx_value *v = known(P, b), *u = known(P, w);
         if (a != w) continue;
+        if (known(P, y) && !(v && u)) return NONE;
         /* (NumPy multiplies the columns of a matrix by a vector) */
         if (v && u) {
             if (v->type != XTX_VALUE_DOUBLE && u->type != XTX_VALUE_DOUBLE) return NONE;
@@ -472,8 +474,6 @@ static int plan_pairs(plan *P)
                 /* The algebra of this stage gives them: keep them for the next plan. */
                 if ((u || (y >= 0 && pending(P, y))) && (w == NONE || v || (w >= 0 && pending(P, w)))) {
                     later = 1;
-                    if (y >= 0) hold(P, y);
-                    if (w >= 0) hold(P, w);
                     found[k++] = b;
                 }
                 continue;
@@ -493,7 +493,14 @@ static int plan_pairs(plan *P)
             wait = 1;
             /* Nor need this plan compute the products of the weights, which only these read. */
             P->over[a] = 1;
-            for (int j = 0; j < k; j++) P->over[found[j]] = 1;
+            if (w >= 0) hold(P, w);
+            for (int j = 0; j < k; j++) {
+                int d2, have, y;
+                response(P, found[j], &d2, &have, &y);
+                y = unweighted(P, y, w, have);
+                if (y >= 0) hold(P, y); /* (also one that is there: dropped, it would be the next to wait for) */
+                P->over[found[j]] = 1;
+            }
             count_uses(P);
             continue;
         }

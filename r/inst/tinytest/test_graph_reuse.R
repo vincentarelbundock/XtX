@@ -61,3 +61,13 @@ twice <- function() design_fuse({
 expect_warning(got <- twice(), "integer overflow")
 expect_true(all(is.na(got[[2L]])))
 expect_false(anyNA(got[[1L]]))
+
+## An integer product is not split, and planning its factors again ends (it
+## went on forever: each plan dropped what the next one needed).
+k <- rep(2L, nrow(D))
+results <- function() {
+    v <- k + (D %*% b > 0)
+    list(gram_diagonal(D, weights = 1L + (D %*% b > 0)), crossprod(D), crossprod(D, v * k), crossprod(D, v),
+         crossprod(D, weights = k))
+}
+expect_equal(design_fuse({ results() }), results())
