@@ -393,13 +393,22 @@ xtx_sql_layout_grid <- function(D, parts, vi, nk) {
 }
 
 ## The keys __xtx_c<j> of a query result (xtx_sql_base()) as codes: the
-## position of the level (NA: no level), 1 (FALSE) or 2 (TRUE).
+## position of the level (NA: a missing value), 1 (FALSE) or 2 (TRUE).
 xtx_sql_decode <- function(D, res) {
     for (nm in grep("^__xtx_c[0-9]+$", names(res), value = TRUE)) {
         v <- D$vars[[as.integer(substring(nm, 8L))]]
         x <- res[[nm]]
         res[[nm]] <- if (v$kind == "factor") {
-            match(as.character(x), v$levels)
+            code <- match(as.character(x), v$levels)
+            new <- which(is.na(code) & !is.na(x))
+            if (length(new)) {
+                stop(sprintf(
+                    paste("`%s` has the value \"%s\", which is not one of its levels: the data changed after",
+                          "the design read them. Make the design again."),
+                    v$name, x[new[1L]]
+                ), call. = FALSE)
+            }
+            code
         } else if (is.logical(x)) {
             as.integer(x) + 1L
         } else {

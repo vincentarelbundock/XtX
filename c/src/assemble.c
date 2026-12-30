@@ -56,8 +56,8 @@ static int factored(const xtx_rdesign *D, int t)
 }
 
 /* The level of a cell in term T's factors (0-based, the first factor
-   fastest), or -1 when a code is outside 1 .. L or missing.  lv: the level
-   of each factor, when not NULL. */
+   fastest), or -1 when a code is missing (0, or INT_MIN: R's NA).  lv: the
+   level of each factor, when not NULL. */
 static xtx_len cell_level(const xtx_rdesign *D, const sterm *T, const int *const *code, xtx_len i, int *lv)
 {
     xtx_len F = 0, stride = 1;
@@ -67,7 +67,8 @@ static xtx_len cell_level(const xtx_rdesign *D, const sterm *T, const int *const
 	const int *c = code[T->fvar[f]];
 	if (!c) xtx_error("internal error: the cells do not carry the codes of variable %d", T->fvar[f] + 1);
 	int a = c[i];
-	if (a < 1 || a > T->nrc[f]) return -1;
+	if (a == 0 || a == INT_MIN) return -1;
+	if (a < 0 || a > T->nrc[f]) xtx_error("internal error: a cell with a level that variable %d does not have", T->fvar[f] + 1);
 	if (lv) lv[f] = a - 1;
 	F += (xtx_len) (a - 1) * stride;
 	stride *= T->nrc[f];

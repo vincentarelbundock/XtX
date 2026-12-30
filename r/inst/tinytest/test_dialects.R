@@ -152,6 +152,19 @@ for (db in names(cons)) {
 
 expect_error(design_matrix(~x, structure(list(), class = "nothing"), table = "d"), info = "no connection")
 
+## A level that appears after the levels were read is an error, not a row
+## left out of the products.
+if (requireNamespace("duckdb", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb())
+    DBI::dbWriteTable(con, "d", data.frame(y = c(1, 2, 3), k = c("a", "b", "a")))
+    R <- design_matrix(~k, con, table = "d")
+    expect_equal(unname(crossprod(R)), matrix(c(3, 1, 1, 1), 2L))
+    DBI::dbExecute(con, "INSERT INTO d VALUES (4, 'new')")
+    expect_error(crossprod(R, design_column(R, "y")), "\"new\", which is not one of its levels")
+    expect_error(crossprod(R, design_column(R, "y") * R), "\"new\", which is not one of its levels")
+    DBI::dbDisconnect(con, shutdown = TRUE)
+}
+
 ## SQL Server, as odbc describes it
 methods::setClass("XtXFakeOdbc", contains = "DBIConnection")
 methods::setMethod(DBI::dbGetInfo, "XtXFakeOdbc", function(dbObj, ...) list(dbms.name = "Microsoft SQL Server"))

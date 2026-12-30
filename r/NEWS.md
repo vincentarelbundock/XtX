@@ -29,6 +29,8 @@
   is no longer an ordinary number in SQLite, MySQL and MariaDB. Factors and
   groups of `CHAR(n)`, `UUID` and `CITEXT` columns of PostgreSQL, and text
   with backslashes, are no longer lost.
+* A factor level that enters the table after a remote design has read its
+  levels is an error. Its rows used to be left out of the products.
 * The columns of a remote design have the matrix algebra of a matrix in
   memory: `crossprod(Z)`, `crossprod(Z, w * Z)`, `crossprod(Z, D)`,
   `Z %*% B`, `t(Z) %*% X`, `tcrossprod(Z, B)`, `colSums(Z)`, `colMeans(Z)`

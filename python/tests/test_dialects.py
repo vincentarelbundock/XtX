@@ -369,6 +369,19 @@ def test_backslashes_whatever_the_session_says_of_them(con):
         run(on)
 
 
+def test_a_level_that_appears_after_the_levels_were_read(con):
+    _table(con, "y DOUBLE PRECISION, k VARCHAR(5)", ["(1, 'a')", "(2, 'b')", "(3, 'a')"])
+    R = _design(con, "~ k")
+    np.testing.assert_array_equal(R.crossprod(), [[3, 1], [1, 1]])
+    run = getattr(con, "exec_driver_sql", None) or con.cursor().execute
+    run("INSERT INTO xtx_e VALUES (4, 'new')")
+    if hasattr(con, "exec_driver_sql"):
+        con.commit()
+    for f in (lambda: R.T @ "y", lambda: R.crossprod(weights="y"), lambda: XtX.design_statistic(R, "sum", by="y")):
+        with pytest.raises(ValueError, match="'new'.* not one of its levels"):
+            f()
+
+
 def test_a_query_reads_a_truth_value_of_another_query(con):
     sql = ("SELECT SUM(CAST(s.f AS DOUBLE)) AS a, SUM(CAST(s.g AS DOUBLE) * s.w) AS b FROM "
            "(SELECT t.f AS f, t.w, NOT t.f AS g FROM (SELECT w, i > 1 AS f FROM xtx_d) AS t) AS s")

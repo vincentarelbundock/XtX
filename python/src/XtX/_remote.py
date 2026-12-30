@@ -597,14 +597,18 @@ class RemoteDesign(_RemoteRows):
         return base, roles, sets, get
 
     def _cells(self, df: pd.DataFrame, U: list[int]):
-        """The variables U (ids from 1) of a result as codes (1-based; 0: missing or unknown level)."""
+        """The variables U (ids from 1) of a result as codes (1-based; 0: missing)."""
         vars_, codes = [], []
         for j in U:
             v = self._vars[j - 1]
             keys = df[f"__xtx_c{j}"]
-            cat = pd.Categorical(keys.astype(object) if keys.dtype != object else keys, categories=v.texts)
+            code = pd.Index(v.texts, dtype=object).get_indexer(keys.astype(object))
+            unknown = (code < 0) & keys.notna().to_numpy()
+            if unknown.any():
+                raise ValueError(f"`{v.col}` has the value {keys[unknown].iloc[0]!r}, which is not one of its levels: "
+                                 "the data changed after the design read them. Make the design again.")
             vars_.append(j - 1)
-            codes.append(np.ascontiguousarray(cat.codes.astype(np.int32) + 1))
+            codes.append(np.ascontiguousarray(code.astype(np.int32) + 1))
         return vars_, codes
 
     def _item(self, df, U, m, t1, t2=-1, k=0, grp=None):
