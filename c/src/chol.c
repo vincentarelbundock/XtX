@@ -117,10 +117,19 @@ int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *members
 
 /* From G = X'X, a squared residual norm is accurate only to rounding. A
    column whose residual is below this fraction of its squared norm, at
-   least 100 times the rule of qr(), cannot be judged from G. */
+   least 100 times the rule of qr(), cannot be judged from G. (Nor can a
+   column with large coefficients on the others: judge_error().) */
 static double suspect_band(double tol)
 {
     return fmax(1e-8, 100 * (tol * tol));
+}
+
+/* The relative error of an entry of G, from above: a few units of rounding,
+   or, for sums added one row after the other whose errors have the same sign
+   (few distinct values), up to about n / 25 units measured. */
+static double gram_error(double n)
+{
+    return DBL_EPSILON * fmax(64, n / 16);
 }
 
 /* Norms from X'X near the limits of double precision lose the column's
@@ -129,7 +138,7 @@ static double suspect_band(double tol)
    full-rank design can use blocked LAPACK with an extra margin above
    the recheck band for differences in rounding. */
 int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double minabs,
-                int remote, double *dres, double *lower)
+                int remote, double *dres, double *lower, double *kappa2)
 {
     int blocked = p >= 128 && n >= p;
     for (xtx_len j = 0; j < p; j++) {
@@ -142,6 +151,9 @@ int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double mina
     if (!blocked) return 1;
     double margin = sqrt(2 * suspect_band(tol));
     for (xtx_len j = 0; j < p; j++) lower[j] = margin * sqrt(diag[j]);
+    /* With R's columns scaled to unit norm, judge_error() leaves no column in
+       doubt when |R^-1|_1^2 < 1 / gram_error(), and |R^-1|_1 <= kappa. */
+    *kappa2 = 1 / gram_error(n);
     return 2;
 }
 
@@ -161,6 +173,22 @@ int xtx_qr_recheck(xtx_len p, const double *diag, xtx_len k, const int *suspects
     /* Every later column, suspects included, was judged without this one. */
     for (xtx_len j = first + 1; j < p; j++) dres[j] = NAN;
     return 2;
+}
+
+int xtx_qr_settled(xtx_len k, const double *res, const double *norm, const double *step,
+                   const double *last, double tol)
+{
+    int out = 1;
+    for (xtx_len i = 0; i < k; i++) {
+        /* No projection has a smaller residual than the true one: dependent. */
+        if (!(norm[i] > 0) || res[i] < tol * norm[i]) continue;
+        /* The next correction would be about rate * step. */
+        double rate = step[i] / last[i];
+        if (step[i] <= 0.01 * res[i] && res[i] <= 1.5 * norm[i]) continue;
+        if (!(rate < 0.5)) return -1;
+        if (rate * step[i] > 0.1 * res[i]) out = 0;
+    }
+    return out;
 }
 
 double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
@@ -191,18 +219,41 @@ double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
     return size > 64 * DBL_EPSILON && size <= 0.25 * last ? size : 0;
 }
 
+/* The rounding error of d = G[j, j] - x'x, where x = R11^-T G[acc, j]. With b
+   = R11^-1 x the coefficients of column j on those taken, d = G[j, j] - 2
+   b'G[acc, j] + b'G[acc, acc] b, whose terms have the size of (|x_j| + sum_a
+   |b_a| |x_a|)^2. After two columns that differ by 1e-4 of their size, b is
+   about 1e4, and rounding passes for a residual above suspect_band().
+   off[a]: what the caller's residual norm changed in the pivot of column a,
+   which changes d by b_a^2 off[a]. b (k values): scratch. */
+static double judge_error(int p, int k, double n, const double *G, int j, const int *acc,
+			  const double *Rw, const double *x, const double *off, double *b)
+{
+    double size = sqrt(G[j + (xtx_len) j * p]), moved = 0.0;
+    memcpy(b, x, sizeof(double) * (size_t) k);
+    for (int a = k - 1; a >= 0; a--) {
+	const double *ra = Rw + (size_t) a * p;
+	b[a] /= ra[a];
+	for (int i = 0; i < a; i++) b[i] -= ra[i] * b[a];
+	size += fabs(b[a]) * sqrt(G[acc[a] + (xtx_len) acc[a] * p]);
+	moved += b[a] * b[a] * off[a];
+    }
+    return gram_error(n) * size * size + moved;
+}
+
 /* Pivoted Cholesky factor of G = X'X (p x p) with the limited column
    pivoting of LINPACK's dqrdc2 (as in qr() and lm()): columns are taken in
    order, and a column that fails the rule below is moved to the end, after
    the columns already moved.  As in dqrdc2, columns are tested only until
-   `lup` columns are taken; the rest stay in place.
+   min(n, p) columns are taken; the rest stay in place.
 
    Rule: column j, whose squared residual norm after projection on the
    columns already taken is d, is taken when d >= tol^2 * G[j, j] > 0
    (dqrdc2 keeps a column whose residual norm equals tol times its norm).
 
-   Suspects: a column with d <= suspect_band() * G[j, j] cannot be judged
-   from G (nor can a zero norm in G, which can be underflow).  Unless
+   Suspects: a column with d <= suspect_band() * G[j, j], or d within its
+   rounding error (judge_error()), cannot be judged from G (nor can a zero
+   norm in G, which can be underflow).  Unless
    `dres[j]` (its squared residual norm, computed from the data by the
    caller) is given, such a column is provisionally moved and listed in the
    result for the caller to check, with xtx_qr_recheck().  With dres[j],
@@ -212,17 +263,19 @@ double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
    zeros below the diagonal and in the block of the moved columns' residuals;
    pivot (p values) and suspects (*nsus values) are 1-based; the return value
    is the rank.  Scratch memory comes from xtx_alloc(). */
-int xtx_core_chol_pivot(int p, const double *G, double tol, int lup, const double *dres,
+int xtx_core_chol_pivot(int p, const double *G, double tol, double n, const double *dres,
 		       double *R, int *pivot, int *suspects, int *nsus)
 {
     double band = suspect_band(tol);
-    int p1 = p > 0 ? p : 1;
+    int p1 = p > 0 ? p : 1, lup = n < p ? (int) n : p;
     int *acc = (int *) xtx_alloc(p1, sizeof(int));
     int *rej = (int *) xtx_alloc(p1, sizeof(int));
     int *sus = suspects;
     int *rest = (int *) xtx_alloc(p1, sizeof(int));
     double *Rw = (double *) xtx_alloc((size_t) p * p1, sizeof(double));
     double *x = (double *) xtx_alloc(p1, sizeof(double));
+    double *coef = (double *) xtx_alloc(p1, sizeof(double));
+    double *off = (double *) xtx_alloc(p1, sizeof(double)); /* of each column taken: judge_error() */
     int k = 0, nrej = 0, ns = 0, nrest = 0;
 
     /* Both triangular solves can take cubic time. Poll between columns,
@@ -243,14 +296,14 @@ int xtx_core_chol_pivot(int p, const double *G, double tol, int lup, const doubl
 	    x[a] = s / ra[a];
 	    ss += x[a] * x[a];
 	}
-	double d = gjj - ss;
+	double d = gjj - ss, given = d;
 	int take;
 	if (!isnan(dres[j])) {
 	    /* judged from the data by the caller (a zero residual never
 	       counts) */
 	    d = dres[j];
 	    take = gjj > 0.0 && d > 0.0 && isfinite(d) && d >= tol * tol * gjj;
-	} else if (d <= band * gjj) {
+	} else if (d <= band * gjj || d <= judge_error(p, k, n, G, j, acc, Rw, x, off, coef)) {
 	    /* within rounding of the rule: the caller checks it against the
 	       data */
 	    take = 0;
@@ -262,6 +315,7 @@ int xtx_core_chol_pivot(int p, const double *G, double tol, int lup, const doubl
 	    double *rk = Rw + (size_t) k * p;
 	    for (int a = 0; a < k; a++) rk[a] = x[a];
 	    rk[k] = sqrt(d);
+	    off[k] = fabs(d - given);
 	    acc[k++] = j;
 	} else {
 	    rej[nrej++] = j;

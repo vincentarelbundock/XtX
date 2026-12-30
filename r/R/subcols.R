@@ -414,7 +414,7 @@ qr.xtx_sub <- function(x, tol = 1e-07, ...) {
     }
     ch <- xtx_qr_chol(x, G, tol)
     if (is.null(ch)) {
-        stop("The squares of some entries of the design underflow.", call. = FALSE)
+        stop("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.", call. = FALSE)
     }
     xtx_new_qr(x, ch, tol)
 }

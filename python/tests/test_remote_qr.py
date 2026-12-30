@@ -243,3 +243,14 @@ def test_within_a_fused_block(con):
     with XtX.design_fuse() as out:
         out.output(b=XtX.qr(D).coef("y"), xtx=D.crossprod())
     np.testing.assert_allclose(out["b"], b, rtol=1e-10)
+
+
+def test_combination_of_nearly_equal_columns_is_dropped(con):
+    # as in memory (test_qr.py) and in R
+    for k in (104729, 57, 31):
+        m = np.cumsum((np.arange(1, 402) * k) % 101 - 50)
+        d = pd.DataFrame({"price": (100 + m / 1e5)[1:], "lagged": (100 + m / 1e5)[:-1]})
+        d["change"] = d.price - d.lagged
+        con.execute("CREATE OR REPLACE TABLE dn AS SELECT * FROM d")
+        for formula, p in (("~ price + lagged + change", 4), ("~ 0 + lagged + change + price", 3)):
+            assert XtX.qr(design_matrix(formula, con, table="dn")).rank == p - 1, (k, formula)

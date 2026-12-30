@@ -1,5 +1,9 @@
 # XtX 0.0.1.8
 
+* `qr()` drops a column that is a combination of nearly equal columns, as
+  `lm()` does. With `~ price + lagged + change`, where `change` is `price -
+  lagged` and small, it could keep the three: standard errors were then
+  millions of times too large, without a warning. In memory and in a database.
 * Remote queries always quote column names, so `y^2` of a column with a name
   such as `year` or `my y` takes the same work as with a plain name.
 * `g %*% values` on a remote design no longer leaves a temporary table on the

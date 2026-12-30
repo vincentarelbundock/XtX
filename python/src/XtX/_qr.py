@@ -84,9 +84,11 @@ def _min_nonzero(x: Design) -> float:
 # ----------------------------------------------------------------------
 
 
-def _resid2(x, G, R, rank, pivot, cols):
+def _resid2(x, G, R, rank, pivot, cols, tol):
     """Residual and column norms for the shared recheck rule. Project in
-    blocks on the columns accepted before each suspect, refining once."""
+    blocks on the columns accepted before each suspect, and correct the
+    projection from the data until the residuals are settled (once, but for
+    columns that X'X barely tells apart); None when they never are."""
     acc = pivot[:rank]
     p = G.shape[0]
     dg = np.diag(G)
@@ -108,30 +110,40 @@ def _resid2(x, G, R, rank, pivot, cols):
             M[j, u] = 1.0
             M[Au, u] = -cf
             E[j, u] = 1.0
-        res = x @ M
-        h = x.T @ res
-        for u in range(k):
-            a = len(A[u])
-            Ra = R[:a, :a]
-            M[A[u], u] -= _solve_normal(Ra, h[A[u], u].reshape(-1, 1))[:, 0]
         # a column's norm is sqrt(G[j, j]), accurate to rounding, unless
         # G[j, j] is zero (possibly underflow): then it comes from the data
         dz = dg[cols[blk]] == 0
-        nrm = _norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
-        residual[blk] = nrm[:k]
-        norm[blk] = np.sqrt(dg[cols[blk]])
-        norm[blk[dz]] = nrm[k:]
+        last = None
+        while True:
+            h = x.T @ (x @ M)
+            step = np.zeros(k)
+            for u in range(k):
+                a = len(A[u])
+                cf = _solve_normal(R[:a, :a], h[A[u], u].reshape(-1, 1))[:, 0]
+                M[A[u], u] -= cf
+                step[u] = np.sqrt(abs(h[A[u], u] @ cf))
+            nrm = _norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
+            residual[blk] = nrm[:k]
+            norm[blk] = np.sqrt(dg[cols[blk]])
+            norm[blk[dz]] = nrm[k:]
+            settled = _core.qr_settled(residual[blk], norm[blk], step, norm[blk] if last is None else last, tol)
+            if settled < 0:
+                return None
+            if settled:
+                break
+            last = step
     return residual, norm
 
 
 def _chol(x, G, tol):
     """Pivoted Cholesky factor of G = X'X with lm()'s rule (the C core's
-    loop). Columns whose residual norm is too small to judge from G, or
-    whose norm in G is zero, are suspects: their residual norms are computed
-    from the data, and the factorization repeated until each was judged
+    loop). Columns whose residual norm is too small to judge from G, by its
+    own size or by the coefficients on the other columns, or whose norm in G
+    is zero, are suspects: their residual norms are computed from the data, and the factorization repeated until each was judged
     against the columns actually taken before it. Returns (R, rank, pivot)
     (pivot 0-based), or None when a column with a zero norm in G is not zero
-    in the data (its square underflowed)."""
+    in the data (its square underflowed), or when the columns are too nearly
+    collinear to be judged with a factor of X'X."""
     p = G.shape[0]
     dg = np.diag(G).copy()
     remote = not isinstance(x, Design)
@@ -139,21 +151,24 @@ def _chol(x, G, tol):
     plan = _core.qr_plan(dg, x.n, tol, minabs, remote)
     if plan is None:
         return None
-    dres, lower = plan
+    dres, lower, kappa2 = plan
     if lower is not None:
         try:
             Rw = np.linalg.cholesky(G).T
         except np.linalg.LinAlgError:
             Rw = None
-        if Rw is not None and np.all(np.isfinite(np.diag(Rw))) and np.all(np.diag(Rw) > lower):
+        sure = Rw is not None and np.all(np.isfinite(np.diag(Rw))) and np.all(np.diag(Rw) > lower)
+        if sure and _kappa2(Rw) < kappa2:
             return np.ascontiguousarray(Rw), p, np.arange(p)
     while True:
         R, rank, pivot, suspects = _core.chol_pivot(G, tol, x.n, dres)
         pivot = pivot.astype(np.intp) - 1
         if not suspects.size:
             return R, rank, pivot
-        res, norm = _resid2(x, G, R, rank, pivot, suspects.astype(np.intp) - 1)
-        dres = _core.qr_recheck(dg, suspects, res, norm, tol, dres)
+        v = _resid2(x, G, R, rank, pivot, suspects.astype(np.intp) - 1, tol)
+        if v is None:
+            return None
+        dres = _core.qr_recheck(dg, suspects, *v, tol, dres)
         if dres is None:
             return None
         if not dres.size:  # (no suspect is independent)
@@ -627,7 +642,7 @@ def _factor_remote(x: Any, tol: float, y: Any) -> DesignQR:
         raise ValueError("NA/NaN/Inf in 'x'")
     ch = _chol(x, G, tol)
     if ch is None:
-        raise ValueError("The squares of some entries of the design underflow.")
+        raise ValueError("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.")
     R, rank, pivot = ch
     centered = None
     if T is not None and rank > 0:

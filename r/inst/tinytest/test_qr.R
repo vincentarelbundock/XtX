@@ -140,6 +140,38 @@ D1 <- design_matrix(y ~ 0 + x1 + x2 + x3, d1)
 expect_equal(qr(D1)$rank, 2L)
 expect_true(same_qr(D1, d1$y))
 
+# 2. After columns that are nearly equal, rounding in X'X is larger than the
+#    residual of a combination of them: it is judged from the data. (Whole
+#    numbers first: python/tests/test_qr.py has the same doubles.)
+for (s in list(c(7919, 13, 1e4), c(7919, 101, 1e5), c(104729, 101, 1e4), c(57, 1009, 1e5))) {
+    m <- cumsum((seq_len(401) * s[1]) %% s[2] - (s[2] - 1) / 2)
+    d2 <- data.frame(price = (100 + m / s[3])[-1], lagged = (100 + m / s[3])[-401], f = gl(2, 1, 400))
+    d2$change <- d2$price - d2$lagged
+    d2$y <- m[-1] %% 7
+    for (f in c(y ~ price + lagged + change, y ~ change + lagged + price + f, y ~ 0 + price + lagged + change)) {
+        D2 <- design_matrix(f, d2)
+        expect_equal(qr(D2)$pivot, qr(model.matrix(f, d2))$pivot, info = paste(s[2], deparse(f)))
+        expect_equal(qr(D2)$rank, qr(model.matrix(f, d2))$rank, info = paste(s[2], deparse(f)))
+        expect_equal(qr(rep(2, 400) * D2)$rank, qr(D2)$rank)
+    }
+}
+# the rounding errors of a long sum of few distinct values add up
+i <- seq_len(50000)
+d2 <- data.frame(g = factor(i %% 3), u = 100 + 0.1 * (i %% 7 + 1))
+d2$v <- d2$u + (i %% 11 - 5) / 1e4
+d2$e <- d2$v - d2$u
+threads <- options(xtx.threads = 1L)
+expect_equal(qr(rep(0.1, 50000) * design_matrix(~ g + g:u + g:v + g:e, d2))$rank, 9L)
+options(threads)
+# a design wide enough for LAPACK's factor first
+set.seed(5)
+W <- matrix(rnorm(300 * 130), 300)
+W[, 127] <- 100 + W[, 127]
+W[, 128] <- W[, 127] + 2e-2 * W[, 128]
+W[, 129] <- W[, 128] + 2e-2 * W[, 129]
+W[, 130] <- W[, 127] - 2 * W[, 128] + W[, 129]
+expect_equal(qr(design_matrix(~ 0 + W))$rank, 129L)
+
 # 3. A column above the suspect cutoff but below `tol` is aliased
 d3 <- data.frame(y = rnorm(100), x1 = a, x2 = a + 5e-4 * z)
 D3 <- design_matrix(y ~ 0 + x1 + x2, d3)

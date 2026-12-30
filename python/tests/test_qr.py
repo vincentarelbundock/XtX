@@ -12,7 +12,7 @@ from XtX import _core
 
 def test_rank_policy_boundaries():
     dg = np.array([0., 1e-280, 1e280])
-    dres, lower = _core.qr_plan(dg, 3, 1e-7, 1.)
+    dres, lower, _ = _core.qr_plan(dg, 3, 1e-7, 1.)
     assert lower is None and dres[0] == 0 and np.isnan(dres[1:]).all()
     assert _core.qr_plan(np.array([1e-281]), 1, 1e-7, 0.) is None
     assert _core.qr_plan(np.ones(128), 128, 1e-7, 0.)[1] is not None
@@ -417,6 +417,28 @@ def test_core_chol_pivot_matches_rule():
     # with two rows, the columns after the first two taken are not tested
     R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 2, nan)
     assert rank == 2 and list(pv) == [1, 2, 3, 4, 5]
+
+
+def test_combination_of_nearly_equal_columns_is_dropped():
+    # rounding in X'X is larger than the residual of the last column (the
+    # doubles of r/inst/tinytest/test_qr.R, where lm() has rank 3)
+    for k, q, s in ((7919, 13, 1e4), (7919, 101, 1e5), (104729, 101, 1e4), (57, 1009, 1e5)):
+        m = np.cumsum((np.arange(1, 402) * k) % q - (q - 1) / 2)
+        price, lagged = (100 + m / s)[1:], (100 + m / s)[:-1]
+        X = np.column_stack([np.ones(400), price, lagged, price - lagged])
+        for D in (XtX.from_array(X), 2.0 * XtX.from_array(X), XtX.from_array(X[:, 1:])):
+            f = XtX.qr(D)
+            assert f.rank == D.shape[1] - 1 and f.pivot[-1] == np.max(f.pivot), (k, q, s)
+
+
+def test_core_qr_settled():
+    one, tol = np.ones(1), 1e-7
+    judge = lambda res, step, last: _core.qr_settled(res * one, one, step * one, last * one, tol)
+    assert judge(1e-8, 0.9, 1.) == 1  # below the rule: dependent whatever comes next
+    assert judge(1e-3, 1e-5, 1.) == 1  # the next correction is far smaller than the residual
+    assert judge(1e-6, 1e-2, 1.) == 0
+    assert judge(1e-6, 1e-7, 1e-2) == 1
+    assert judge(1e-6, 1e-2, 1e-2) == judge(1e6, 10., 1.) == judge(np.nan, np.nan, 1.) == -1
 
 
 @pytest.mark.parametrize("dense", [False, True])

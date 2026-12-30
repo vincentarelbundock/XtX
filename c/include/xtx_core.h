@@ -870,10 +870,10 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
 /* begin w0a0 */
 /* Pivoted Cholesky factor of G = X'X (p x p, column-major) with the limited
    pivoting of LINPACK's dqrdc2; the rule, the suspects and the results are
-   described in chol.c.  tol: that of qr(); lup: at most p; dres: p values
+   described in chol.c.  tol: that of qr(); n: the rows of X; dres: p values
    (NaN: not known).  Output: R (p x p), pivot (p) and suspects (p; the first
    *nsus are set), the last two 1-based.  Returns the rank. */
-int xtx_core_chol_pivot(int p, const double *G, double tol, int lup, const double *dres,
+int xtx_core_chol_pivot(int p, const double *G, double tol, double n, const double *dres,
 			double *R, int *pivot, int *suspects, int *nsus);
 
 /* QR centering. All matrices are column major. The prototype has m rows
@@ -898,10 +898,20 @@ int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *members
 
 /* QR of a design. Prepare the p initial residuals of
    xtx_core_chol_pivot(). Return 0 for a dense fallback, 1 for pivoting, 2
-   to try LAPACK first (then lower holds strict diagonal lower bounds).
-   minabs bounds nonzero entries from below when a squared norm is zero. */
+   to try LAPACK first (then lower holds strict diagonal lower bounds, and
+   *kappa2 the strict upper bound of the squared condition number of the
+   factor with its columns scaled to unit norm; a factor outside of them is
+   for pivoting). minabs bounds nonzero entries from below when a squared norm is zero. */
 int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double minabs,
-                int remote, double *dres, double *lower);
+                int remote, double *dres, double *lower, double *kappa2);
+/* Do these residual norms judge k suspects? The host projects a suspect on
+   the columns taken from X'X, then corrects the projection from residuals
+   computed in the data: res is the norm of the residual after a correction,
+   step that of the correction and last that of the one before (the norm of
+   the column for the first). Return 1 for yes, 0 to correct once more, -1
+   when the corrections do not converge (X'X has lost the columns). */
+int xtx_qr_settled(xtx_len k, const double *res, const double *norm, const double *step,
+                   const double *last, double tol);
 /* Judge k suspects (1-based) from their residual and column norms measured in
    the data, and set their dres. Return 0 for underflow, 1 when none is
    independent (the factorization stands), 2 to factor again with dres. */

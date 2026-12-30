@@ -518,14 +518,23 @@ SEXP xtx_call_center_closed(SEXP K, SEXP member, SEXP shift, SEXP T)
 SEXP xtx_call_qr_plan(SEXP dg, SEXP n, SEXP tol, SEXP minabs, SEXP remote)
 {
     R_xlen_t p = XLENGTH(dg);
-    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
     SEXP dr = SET_VECTOR_ELT(out, 0, allocVector(REALSXP, p));
     SEXP lower = SET_VECTOR_ELT(out, 1, allocVector(REALSXP, p));
+    double kappa2 = 0;
     int mode = xtx_qr_plan(p, asReal(n), REAL_RO(dg), asReal(tol), asReal(minabs),
-                           asLogical(remote), REAL(dr), REAL(lower));
+                           asLogical(remote), REAL(dr), REAL(lower), &kappa2);
     if (mode != 2) SET_VECTOR_ELT(out, 1, R_NilValue);
+    SET_VECTOR_ELT(out, 2, ScalarReal(kappa2));
     UNPROTECT(1);
     return mode ? out : R_NilValue;
+}
+
+SEXP xtx_call_qr_settled(SEXP res, SEXP norm, SEXP step, SEXP last, SEXP tol)
+{
+    R_xlen_t k = XLENGTH(res);
+    if (XLENGTH(norm) != k || XLENGTH(step) != k || XLENGTH(last) != k) error("inconsistent QR norm lengths");
+    return ScalarInteger(xtx_qr_settled(k, REAL_RO(res), REAL_RO(norm), REAL_RO(step), REAL_RO(last), asReal(tol)));
 }
 
 /* The residuals `dres` to factor again with, no value when the factorization
@@ -570,7 +579,7 @@ SEXP xtx_chol_pivot(SEXP G_, SEXP tol_, SEXP n_, SEXP dres_)
     SEXP Rout = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, p, p));
     int *pv = INTEGER(SET_VECTOR_ELT(out, 2, allocVector(INTSXP, p)));
     int nsus = 0;
-    int k = xtx_core_chol_pivot(p, REAL_RO(G_), asReal(tol_), n < p ? (int) n : p, REAL_RO(dres_),
+    int k = xtx_core_chol_pivot(p, REAL_RO(G_), asReal(tol_), n, REAL_RO(dres_),
 				REAL(Rout), pv, sus, &nsus);
     SET_VECTOR_ELT(out, 1, ScalarInteger(k));
     int *sv = INTEGER(SET_VECTOR_ELT(out, 3, allocVector(INTSXP, nsus)));

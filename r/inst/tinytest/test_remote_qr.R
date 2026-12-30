@@ -105,5 +105,17 @@ expect_error(qr.Q(q), "rank of the design is 0")
 DBI::dbWriteTable(con, "du", transform(d, tiny = z * 1e-200))
 expect_error(qr(design_matrix(~ tiny + x, con, table = "du")), "underflow")
 
+## A combination of nearly equal columns is dropped, as in memory (test_qr.R).
+for (k in c(104729, 57, 31)) {
+    m <- cumsum((seq_len(401) * k) %% 101 - 50)
+    dn <- data.frame(price = (100 + m / 1e5)[-1], lagged = (100 + m / 1e5)[-401])
+    dn$change <- dn$price - dn$lagged
+    DBI::dbWriteTable(con, "dn", dn, overwrite = TRUE)
+    for (f in c(~ price + lagged + change, ~ 0 + lagged + change + price)) {
+        expect_equal(qr(design_matrix(f, con, table = "dn"))$pivot, qr(model.matrix(f, dn))$pivot)
+        expect_equal(qr(design_matrix(f, con, table = "dn"))$rank, ncol(model.matrix(f, dn)) - 1L)
+    }
+}
+
 options(op)
 test_con_done(con)

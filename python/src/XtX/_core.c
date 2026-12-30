@@ -1939,12 +1939,36 @@ static PyObject *py_qr_plan(PyObject *self, PyObject *args)
     npy_intp p = PyArray_SIZE(dg);
     PyObject *dr = grp_new_array(1, &p, NPY_FLOAT64, 0);
     PyObject *lower = grp_new_array(1, &p, NPY_FLOAT64, 0);
+    double kappa2 = 0;
     if (dr && lower) {
         int mode = xtx_qr_plan(p, n, PyArray_DATA(dg), tol, minabs, remote,
-                                grp_ARR_DATA(dr), grp_ARR_DATA(lower));
-        out = mode ? PyTuple_Pack(2, dr, mode == 2 ? lower : Py_None) : Py_NewRef(Py_None);
+                                grp_ARR_DATA(dr), grp_ARR_DATA(lower), &kappa2);
+        out = mode ? Py_BuildValue("(OOd)", dr, mode == 2 ? lower : Py_None, kappa2) : Py_NewRef(Py_None);
     }
     Py_XDECREF(dr); Py_XDECREF(lower); Py_DECREF(dg);
+    return out;
+}
+
+/* qr_settled(res, norm, step, last, tol): 1 when the residual norms judge the
+   suspects, 0 to correct the projection once more, -1 when it does not converge. */
+static PyObject *py_qr_settled(PyObject *self, PyObject *args)
+{
+    PyObject *o[4], *out = NULL;
+    PyArrayObject *a[4] = {NULL, NULL, NULL, NULL};
+    double tol;
+    if (!PyArg_ParseTuple(args, "OOOOd", &o[0], &o[1], &o[2], &o[3], &tol)) return NULL;
+    for (int i = 0; i < 4; i++) {
+        a[i] = as_array(o[i], NPY_FLOAT64, 0, 1);
+        if (!a[i]) goto done;
+        if (PyArray_SIZE(a[i]) != PyArray_SIZE(a[0])) {
+            PyErr_SetString(PyExc_ValueError, "inconsistent QR norm lengths");
+            goto done;
+        }
+    }
+    out = PyLong_FromLong(xtx_qr_settled(PyArray_SIZE(a[0]), PyArray_DATA(a[0]), PyArray_DATA(a[1]),
+                                         PyArray_DATA(a[2]), PyArray_DATA(a[3]), tol));
+done:
+    for (int i = 0; i < 4; i++) Py_XDECREF(a[i]);
     return out;
 }
 
@@ -2004,8 +2028,8 @@ done:
    limited pivoting (core/chol.c), X with n rows; dres has p values (NaN:
    unknown).  Returns (R, rank, pivot, suspects), the last two 1-based. */
 typedef struct {
-    int p, lup, rank, nsus;
-    double tol;
+    int p, rank, nsus;
+    double tol, n;
     const double *G, *dres;
     double *R;
     int *pivot, *sus;
@@ -2014,7 +2038,7 @@ typedef struct {
 static void do_chol(void *v)
 {
     chol_job *a = v;
-    a->rank = xtx_core_chol_pivot(a->p, a->G, a->tol, a->lup, a->dres, a->R, a->pivot, a->sus, &a->nsus);
+    a->rank = xtx_core_chol_pivot(a->p, a->G, a->tol, a->n, a->dres, a->R, a->pivot, a->sus, &a->nsus);
 }
 
 static PyObject *py_chol_pivot(PyObject *self, PyObject *args)
@@ -2035,7 +2059,7 @@ static PyObject *py_chol_pivot(PyObject *self, PyObject *args)
     pv = grp_new_array(1, &p, NPY_INT32, 0);
     sv = grp_new_array(1, &p, NPY_INT32, 0);
     if (!Ro || !pv || !sv) goto done;
-    chol_job job = {(int) p, n < p ? (int) n : (int) p, 0, 0, tol, PyArray_DATA(G), PyArray_DATA(dr),
+    chol_job job = {(int) p, 0, 0, tol, n, PyArray_DATA(G), PyArray_DATA(dr),
 		    grp_ARR_DATA(Ro), grp_ARR_DATA(pv), grp_ARR_DATA(sv)};
     if (run_core(do_chol, &job) < 0) goto done;
     npy_intp ns = job.nsus;
@@ -4239,6 +4263,7 @@ static PyMethodDef methods[] = {
     {"center_closed", py_center_closed, METH_VARARGS, "Construct the closed shift transform."},
     {"qr_plan", py_qr_plan, METH_VARARGS, "Prepare a design QR rank decision."},
     {"qr_recheck", py_qr_recheck, METH_VARARGS, "Recheck suspect columns using observed norms."},
+    {"qr_settled", py_qr_settled, METH_VARARGS, "Whether observed residual norms judge suspect columns."},
     {"qr_update", py_qr_update, METH_VARARGS, "Apply a QR coefficient correction and check convergence."},
     {"chol_pivot", py_chol_pivot, METH_VARARGS, "Pivoted Cholesky factor with limited pivoting."},
     /* (keep this line between the w0a0 and jbye entries) */

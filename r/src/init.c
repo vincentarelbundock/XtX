@@ -111,6 +111,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_center_closed", (DL_FUNC) &xtx_call_center_closed, 4},
     {"xtx_qr_plan", (DL_FUNC) &xtx_call_qr_plan, 5},
     {"xtx_qr_recheck", (DL_FUNC) &xtx_call_qr_recheck, 6},
+    {"xtx_qr_settled", (DL_FUNC) &xtx_call_qr_settled, 5},
     {"xtx_qr_update", (DL_FUNC) &xtx_call_qr_update, 3},
     {"xtx_chol_pivot", (DL_FUNC) &xtx_chol_pivot, 4},
     /* xrtg */

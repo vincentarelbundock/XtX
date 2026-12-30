@@ -197,7 +197,7 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
     }
     ch <- xtx_qr_chol(x, G, tol)
     if (is.null(ch)) {
-        stop("The squares of some entries of the design underflow.", call. = FALSE)
+        stop("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.", call. = FALSE)
     }
     if (!is.null(mc)) {
         ch <- xtx_qr_centered(ch, G, ctr$T, xs, mc, Y)
@@ -753,12 +753,14 @@ print.xtx_qr_aux <- function(x, ...) {
 
 ## Pivoted Cholesky factor of G = X'X with lm()'s rule (the loop of the C
 ## core, src/core/chol.c): list(R (columns in pivoted order), rank, pivot,
-## suspects). Columns whose residual norm is too small to judge from G, or
-## whose norm in G is zero, are suspects: their residual norms are computed
+## suspects). Columns whose residual norm is too small to judge from G, by
+## its own size or by the coefficients on the other columns, or whose norm in
+## G is zero, are suspects: their residual norms are computed
 ## from the data (xtx_qr_resid2()), and the factorization repeated until each
 ## was judged against the columns actually taken before it. Returns NULL when
 ## a column with a zero norm in G is not zero in the data (its square
-## underflowed).
+## underflowed), or when the columns are too nearly collinear to be judged
+## with a factor of X'X.
 xtx_qr_chol <- function(x, G, tol) {
     p <- ncol(G)
     dg <- diag(G)
@@ -767,10 +769,11 @@ xtx_qr_chol <- function(x, G, tol) {
     if (is.null(plan)) {
         return(NULL)
     }
-    names(plan) <- c("dres", "lower")
+    names(plan) <- c("dres", "lower", "kappa2")
     if (!is.null(plan$lower)) {
         R <- tryCatch(chol(unname(G)), error = function(e) NULL)
-        if (!is.null(R) && all(is.finite(diag(R))) && all(diag(R) > plan$lower)) {
+        sure <- !is.null(R) && all(is.finite(diag(R))) && all(diag(R) > plan$lower)
+        if (sure && xtx_qr_kappa2(R) < plan$kappa2) {
             return(list(R = R, rank = p, pivot = seq_len(p)))
         }
     }
@@ -781,7 +784,10 @@ xtx_qr_chol <- function(x, G, tol) {
         if (!length(ch$suspects)) {
             return(ch)
         }
-        v <- xtx_qr_resid2(x, G, ch)
+        v <- xtx_qr_resid2(x, G, ch, tol)
+        if (is.null(v)) {
+            return(NULL)
+        }
         dres <- .Call(C_xtx_qr_recheck, dg, ch$suspects, v$res, v$norm, tol, dres)
         if (is.null(dres)) {
             return(NULL)
@@ -793,8 +799,10 @@ xtx_qr_chol <- function(x, G, tol) {
 }
 
 ## Residual and column norms for the shared recheck rule. Project in
-## blocks on the columns accepted before each suspect, refining once.
-xtx_qr_resid2 <- function(x, G, ch) {
+## blocks on the columns accepted before each suspect, and correct the
+## projection from the data until the residuals are settled (once, but for
+## columns that X'X barely tells apart); NULL when they never are.
+xtx_qr_resid2 <- function(x, G, ch, tol) {
     cols <- ch$suspects
     acc <- ch$pivot[seq_len(ch$rank)]
     R <- ch$R
@@ -815,20 +823,34 @@ xtx_qr_resid2 <- function(x, G, ch) {
             M[A[[u]], u] <- -cf
             E[j, u] <- 1
         }
-        res <- xtx_p_mult(x, M)
-        h <- crossprod(x, res)
-        for (u in seq_len(k)) {
-            a <- length(A[[u]])
-            Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
-            M[A[[u]], u] <- M[A[[u]], u] - xtx_qr_solve(Ra, h[A[[u]], u, drop = FALSE])
-        }
         ## a column's norm is sqrt(G[j, j]), accurate to rounding, unless
         ## G[j, j] is zero (possibly underflow): then it comes from the data
         dz <- diag(G)[cols[blk]] == 0
-        nrm <- xtx_p_colnorms(xtx_p_mult(x, cbind(M, E[, dz, drop = FALSE])))
-        res_norm[blk] <- nrm[seq_len(k)]
-        col_norm[blk] <- sqrt(diag(G)[cols[blk]])
-        col_norm[blk[dz]] <- nrm[k + seq_len(sum(dz))]
+        last <- NULL
+        repeat {
+            h <- crossprod(x, xtx_p_mult(x, M))
+            step <- numeric(k)
+            for (u in seq_len(k)) {
+                a <- length(A[[u]])
+                Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
+                hu <- h[A[[u]], u, drop = FALSE]
+                cf <- xtx_qr_solve(Ra, hu)
+                M[A[[u]], u] <- M[A[[u]], u] - cf
+                step[u] <- sqrt(abs(sum(hu * cf)))
+            }
+            nrm <- xtx_p_colnorms(xtx_p_mult(x, cbind(M, E[, dz, drop = FALSE])))
+            res_norm[blk] <- nrm[seq_len(k)]
+            col_norm[blk] <- sqrt(diag(G)[cols[blk]])
+            col_norm[blk[dz]] <- nrm[k + seq_len(sum(dz))]
+            settled <- .Call(C_xtx_qr_settled, res_norm[blk], col_norm[blk], step, last %||% col_norm[blk], tol)
+            if (settled < 0L) {
+                return(NULL)
+            }
+            if (settled > 0L) {
+                break
+            }
+            last <- step
+        }
     }
     list(res = res_norm, norm = col_norm)
 }
