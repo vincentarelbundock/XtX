@@ -47,23 +47,26 @@ def con():
 
 
 def fetched(con, call):
-    """The rows that the statements of a call give: those of the log of DuckDB, which has them all, run again."""
+    """Each statement that a call sends, as often as it sends it, and its number of rows: the log of DuckDB, run again."""
     con.execute("CALL enable_logging('QueryLog')")
     con.execute("CALL truncate_duckdb_logs()")
     try:
         call()
     finally:
-        log = con.execute("SELECT DISTINCT message FROM duckdb_logs WHERE type = 'QueryLog'").fetchall()
+        log = con.execute("SELECT message FROM duckdb_logs WHERE type = 'QueryLog'").fetchall()
         con.execute("CALL disable_logging()")
-    return {sql: len(con.execute(sql).fetchall()) for (sql,) in log if sql.lstrip().upper().startswith(("SELECT", "WITH", "FROM"))}
+    return [(sql, len(con.execute(sql).fetchall())) for (sql,) in log if sql.lstrip().upper().startswith(("SELECT", "WITH", "FROM"))]
 
 
 @pytest.mark.parametrize("name", OPERATIONS)
 def test_few_rows_are_fetched(con, name):
     rows = fetched(con, lambda: OPERATIONS[name](design_matrix("~ x + f + g", con, table="d")))
-    assert rows and sum(rows.values()) < N / 10, rows
+    assert rows and sum(n for _, n in rows) < N / 10, rows
 
 
 def test_the_rows_are_counted(con):
     rows = fetched(con, lambda: (design_matrix("~ x + f + g", con, table="d") @ B).to_frame())
-    assert max(rows.values()) == N
+    assert max(n for _, n in rows) == N
+    # (a statement sent three times gives its rows three times)
+    assert fetched(con, lambda: [con.execute("SELECT DISTINCT f FROM d").fetchall() for _ in range(3)]) == [
+        ("SELECT DISTINCT f FROM d", F)] * 3

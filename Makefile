@@ -48,7 +48,10 @@ py-test: sync-check ## Run the Python tests in parallel workers (after checking 
 SERVERS = docker compose -f tools/databases.yml
 
 databases: install ## Start the database servers, run the tests of both packages on them, and remove them
-	$(MAKE) databases-up && $(MAKE) -k test-databases py-test-databases; status=$$?; $(MAKE) databases-down; exit $$status
+	@# (one language after the other, also with make -j: the tests of both use tables of the same names)
+	$(MAKE) databases-up; status=$$?; \
+	if [ $$status -eq 0 ]; then for t in test-databases py-test-databases; do $(MAKE) $$t || status=1; done; fi; \
+	$(MAKE) databases-down; exit $$status
 
 databases-up: ## Start PostgreSQL, MySQL and MariaDB, and wait until they answer
 	$(SERVERS) up --detach --wait
@@ -60,6 +63,7 @@ test-databases: ## Run the R tests of the databases (after databases-up)
 	Rscript tools/test-databases.R
 
 py-test-databases: ## Run the Python tests of the databases (after databases-up)
+	$(PYTHON) -c "import duckdb, psycopg, pymysql, sqlalchemy"  # (else some tests would be skipped)
 	XTX_TEST_POSTGRES="host=127.0.0.1 port=55432 user=postgres" \
 	XTX_TEST_MYSQL=mysql+pymysql://root@127.0.0.1:53306/test \
 	XTX_TEST_MARIADB=mysql+pymysql://root@127.0.0.1:53307/test \
