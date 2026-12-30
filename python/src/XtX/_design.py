@@ -11,7 +11,7 @@ import numpy as np
 
 from . import _core, _ops, _rows
 from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, floats, length_error, unwrap
-from ._optional import pd
+from ._optional import F, pd
 from ._options import n_threads
 from ._structure import Structure
 
@@ -266,8 +266,6 @@ class Design(MatrixProtocol):
         the data, such as polars); by default, the one that formulaic chooses for the
         data.
         """
-        from formulaic import ModelMatrix
-
         if self._scale is not None:
             raise ValueError("a scaled design is not a formulaic model matrix; use `np.asarray(D)`.")
         spec = self.model_spec
@@ -303,7 +301,7 @@ class Design(MatrixProtocol):
                 m = self._to_csc(dt)
         if spec is not None:
             spec = spec.update(materializer="pandas" if self._backend is None else "narwhals", output=output)
-        return ModelMatrix(m, spec=spec)
+        return F.ModelMatrix(m, spec=spec)
 
     def to_sparse(self, format: str = "csc") -> Any:
         """The matrix as a SciPy sparse matrix, without forming the dense one.
@@ -495,7 +493,8 @@ class Design(MatrixProtocol):
 
     @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
-        """Column sums (axis=0, weighted by `weights`) or row sums (axis=1)."""
+        """Column sums (axis=0, weighted by `weights`) or row sums (axis=1). For the sums of each group, see
+        :func:`design_statistic`."""
         if _reduction_axis(axis, weights) == 1:
             return self @ np.ones(self.p)
         w = _as_weights(weights, self.n)
@@ -514,7 +513,8 @@ class Design(MatrixProtocol):
 
     @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
-        """Column means (axis=0, weighted by `weights`) or row means (axis=1)."""
+        """Column means (axis=0, weighted by `weights`) or row means (axis=1). For the means of each group, see
+        :func:`design_statistic`."""
         if _reduction_axis(axis, weights) == 1:
             return self.sum(axis=1) / self.p
         if weights is None:
@@ -890,10 +890,31 @@ def _is_symmetric(V: np.ndarray) -> bool:
 def quadratic_diagonal(x: Any, V: Any) -> Any:
     """diag(X V X'), the quadratic form of each row: ``((X @ V) * X).sum(1)``.
 
-    Pass a finite square matrix V with one row per column of the design.
-    With a coefficient covariance matrix this gives the prediction variances.
-    Remote designs return a lazy column. Use :func:`design_fuse` to share work
-    with ``x @ b`` on eligible local designs.
+    With the covariance matrix of the coefficients, these are the variances of the predictions ``x @ b``.
+
+    Parameters
+    ----------
+    x
+        A design of any kind, also ``D1 - D0`` and ``D[:, j]``, or a numeric matrix.
+    V
+        A finite square matrix with one row and one column per column of ``x``. It can be asymmetric.
+
+    Returns
+    -------
+    An array with one value per row, or a lazy column for a remote design. Use :func:`design_fuse` to share work with
+    ``x @ b``.
+
+    Examples
+    --------
+    >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
+    >>> d = pd.DataFrame({"y": [1.0, 2, 4, 3], "x": [1.0, 2, 3, 4]})
+    >>> D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
+    >>> bread = np.linalg.inv(D.crossprod())
+    >>> e = d["y"] - D @ (bread @ (D.T @ d["y"]))
+    >>> V = bread * (e @ e) / (D.n - D.p)
+    >>> np.sqrt(XtX.quadratic_diagonal(D, V)).round(3)  # the standard errors of the fitted values
+    array([0.794, 0.52 , 0.52 , 0.794])
     """
     x, V = unwrap(x), floats(V, "`V`")
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
@@ -997,6 +1018,25 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     to read the matrix. Frequency-weighted variances and standard deviations
     return arrays of group results. Weighted means outside DuckDB
     can also use the ordinary array path.
+
+    Examples
+    --------
+    >>> import numpy as np, pandas as pd, XtX
+    >>> from formulaic import model_matrix
+    >>> d = pd.DataFrame({"x": [1.0, 2, 3, 4], "firm": ["b", "a", "b", "b"]})
+    >>> D = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer)
+    >>> XtX.design_statistic(D, "max")
+    array([1., 4.])
+    >>> s = XtX.design_statistic(D, "mean", by="firm")  # or by=d["firm"]
+    >>> s.index.tolist(), s["x"]
+    (['a', 'b'], array([2.        , 2.66666667]))
+
+    The sums of the scores ``e[i] * x[i]`` within the clusters of a covariance matrix:
+
+    >>> e = np.array([1.0, -1, 0, 1])
+    >>> XtX.design_statistic(e * D, "sum", by="firm").values
+    array([[-1., -2.],
+           [ 2.,  5.]])
     """
     x = unwrap(x)
     from ._groups import Groups, GroupStatistics, _by_codes, _group_diagnostic

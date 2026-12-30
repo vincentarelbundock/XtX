@@ -60,6 +60,13 @@ __all__ = [
 ]
 
 
+def __dir__() -> list[str]:
+    # FormulaicMaterializer is shown where formulaic is installed: what lists the module, as help() does, reads its names
+    from importlib.util import find_spec
+
+    return sorted({*globals(), *(["FormulaicMaterializer"] if find_spec("formulaic") else [])})
+
+
 def __getattr__(name: str):
     if name == "FormulaicMaterializer":  # (on first use: it imports formulaic)
         from ._optional import F

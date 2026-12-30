@@ -194,3 +194,9 @@ def test_a_name_where_numbers_are_needed():
                     (lambda: XtX.design_statistic(D, "mean", weights="y"), "`weights`")):
         with pytest.raises(ValueError, match=rf"^{what} must hold real numbers, not the string 'y'\. `D.column\('y'\)` gives"):
             f()
+
+
+def test_dir_shows_the_materializer_of_formulas(monkeypatch):
+    assert "FormulaicMaterializer" in dir(XtX) and set(XtX.__all__) < set(dir(XtX))
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: None)  # (formulaic is not installed)
+    assert "FormulaicMaterializer" not in dir(XtX)

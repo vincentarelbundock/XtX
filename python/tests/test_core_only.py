@@ -54,6 +54,12 @@ groups = XtX.design_groups(D, {"k": labels, "g": g})
 same(XtX.design_statistic(D, by=groups), groups.T @ D)
 assert np.array_equal(XtX.design_groups(D, {"k": labels, "g": g}, levels=groups.levels).codes, groups.codes)
 assert "k" in repr(groups)
+try:
+    D.to_formulaic()
+except ImportError as e:
+    assert "pip install formulaic" in str(e), e
+else:
+    raise AssertionError("to_formulaic() needs formulaic")
 with XtX.design_fuse() as out:
     d1 = D @ np.zeros(4) - w
     out.output(scores=XtX.design_statistic(D, "sum", by=labels, weights=d1))

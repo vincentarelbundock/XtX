@@ -53,6 +53,8 @@ np.array_equal(np.asarray(D), model_matrix("wage ~ hours * educ", d).rhs)
 
 A formula with a response gives the response in `m.lhs` and the design in `m.rhs`. A formula without one, such as `"~ hours * educ"`, gives the design itself. `m.lhs` has two dimensions, and `np.ravel()` makes it a vector.
 
+The description of a design says `(structured)` when the products below use the codes of its factors, and `(dense)` when it holds the matrix. #link("terminology.html")[Terminology] explains the notation and the words of these pages.
+
 `np.asarray(D)` builds the dense matrix, and `D.to_sparse()` the sparse one of SciPy. `D.to_formulaic()` gives the `ModelMatrix` of formulaic. The products below form none of these. `D.shape` and `D.columns` give the size and the column names.
 
 *Weights and other variables.* formulaic leaves out the rows where a variable of the formula is missing. `D.column()` gives any variable of the data, or an expression, on the rows that remain. A missing weight stays missing.
@@ -64,13 +66,15 @@ len(w)
 
 To use some of the rows only, select them in the data frame first.
 
-*New data.* The `model_spec` of a design keeps its columns, the levels and contrasts of the factors, and the parameters of transformations such as `poly()` and `bs()`. It codes new data in the same way. As in R, a level that the first data do not have is an error, where formulaic warns and codes the row as the reference level. So is a missing value of a factor that `na_action="ignore"` keeps:
+*New data.* The `model_spec` of a design keeps its columns, the levels and contrasts of the factors, and the parameters of transformations such as `poly()` and `bs()`. It codes new data in the same way. As in R, a level that the first data do not have is an error, where formulaic warns and codes the row as the reference level:
 
 ```python
 new = pd.DataFrame({"hours": [30, 40], "educ": ["school", "school"]})
 D_new = D.model_spec.get_model_matrix(new)
 np.asarray(D_new)
 ```
+
+Rows with a missing value are left out of new data too, so there can be fewer predictions than rows. `get_model_matrix(new, na_action="ignore")` keeps every row: a missing number gives a prediction of `nan`, and a missing value of a factor is an error.
 
 If the formula calls functions of your own, pass them again: `get_model_matrix(new, context={"f": f})`.
 
@@ -142,7 +146,7 @@ beta = q.coef(y)
 pd.Series(beta, index=D.columns).round(3)
 ```
 
-A redundant column has the coefficient `nan`. `Q()` and `qty()` return the first `rank` columns or rows, and `pivot` counts from 0. For weighted least squares, scale the rows of both sides by the square root of the weights: `XtX.qr(np.sqrt(w) * D).coef(np.sqrt(w) * y)`.
+A redundant column has the coefficient `nan`, and then all of `D @ beta` is `nan`: use `q.fitted(y)`, or `D @ np.nan_to_num(beta)`. `Q()` and `qty()` return the first `rank` columns or rows, and `pivot` counts from 0. For weighted least squares, scale the rows of both sides by the square root of the weights: `XtX.qr(np.sqrt(w) * D).coef(np.sqrt(w) * y)`.
 
 When no column is redundant, `np.linalg.solve(D.crossprod(), D.T @ y)` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes/least_squares.html")[Least squares].
 

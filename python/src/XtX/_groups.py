@@ -335,14 +335,17 @@ class Groups:
 
     @property
     def shape(self) -> tuple[int, int]:
+        """The size of the indicator matrix: the number of rows and the number of groups."""
         return (self.n, self.G)
 
     @property
     def counts(self) -> np.ndarray:
+        """The number of rows in each group."""
         return np.bincount(self.codes, minlength=self.G + 1)[1:]
 
     @property
     def T(self) -> "GroupsT":
+        """The transpose of the indicator matrix: ``g.T @ y`` sums ``y`` within each group."""
         return GroupsT(self)
 
     # --- internals ----------------------------------------------------
@@ -633,10 +636,12 @@ class GroupStatistics:
 
     @property
     def levels(self):
+        """The group of each row: one array per key variable (``"by"`` for an unnamed one)."""
         return self.values.g.levels if self._levels is None else self._levels
 
     @property
     def index(self) -> Any:
+        """The group of each row: its label, or the tuple of its labels for several key variables."""
         columns = list(self.levels.values())
         return columns[0] if len(columns) == 1 else list(zip(*(c.tolist() for c in columns)))
 

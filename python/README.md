@@ -4,6 +4,8 @@
 
 Formulas are those of [formulaic](https://matthewwardrop.github.io/formulaic/), and the dense matrix, when you ask for it, is identical bit for bit to that of its `model_matrix()`. There is one deliberate exception: interactions of narrow integer or `float32` columns are computed in float64.
 
+The gain comes from factors, and grows with the number of rows and of dummy columns. With a few numeric columns, or a few thousand rows, expect about the speed of NumPy on the dense matrix.
+
 The kernels are C code shared with the [R package of the same name](https://vincentarelbundock.github.io/XtX).
 
 ## Installation
