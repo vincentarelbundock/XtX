@@ -3,7 +3,8 @@
 # In a call, D is the design, and the other names are the functions of the tests (test_sql_corpus.R, test_sql_corpus.py) or the
 # columns of the table, in quotes as the key of a grouping. The oracle has no text: the same call on the same rows in memory.
 # <queries>: how many read the table at most, with those of the levels; `R/Python` where they differ.
-# <known differences>: the hosts (R, Python) whose result is wrong today, and why. The test fails when it is right: delete them.
+# <known differences>: the hosts (R, Python) whose result is wrong today, and why. Each is a bug to fix, not a difference that
+# we accept: the test fails when the result is right, and the mark goes with the fix.
 the Gram matrix | obs | ~ f + x | gram(D) | 2
 weights | obs | ~ f + x | gram(D, w) | 2
 weights of both signs | obs | ~ f + x | gram(D, signed) | 2
