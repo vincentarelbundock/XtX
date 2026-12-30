@@ -108,7 +108,8 @@
 #' Row `i` of the result is `s1[i] * x1_i + s2[i] * x2_i`, for at most two
 #' designs with the same rows and columns:
 #' * `s * D`, `D * s`, `D / s` and `-D`: scale the rows of `D` by `s`, a
-#'   number or a vector with one value per row.
+#'   number, or a vector or a matrix of one column with one value per row,
+#'   such as `exp(D %*% b) * D`.
 #' * `D1 + D2` and `D1 - D2`: add or subtract two designs.
 #'
 #' This covers the Jacobians of delta-method standard errors: `dmu * D` for

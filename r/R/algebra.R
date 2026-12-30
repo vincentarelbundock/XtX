@@ -100,6 +100,8 @@ xtx_row_vector <- function(w, n) {
 xtx_scale <- function(x, s) {
     n <- nrow(x)
     s <- xtx_as_number(s)
+    ## (one column, as D %*% b, has one value per row: no other meaning is possible)
+    if (is.matrix(s) && identical(dim(s), c(n, 1L))) dim(s) <- NULL
     if (!is.numeric(s) || !(length(s) %in% c(1L, n)) || !is.null(dim(s))) {
         stop(xtx_scale_length_msg(n), call. = FALSE)
     }

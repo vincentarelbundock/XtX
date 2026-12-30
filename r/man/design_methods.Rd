@@ -429,7 +429,8 @@ Row \code{i} of the result is \code{s1[i] * x1_i + s2[i] * x2_i}, for at most tw
 designs with the same rows and columns:
 \itemize{
 \item \code{s * D}, \code{D * s}, \code{D / s} and \code{-D}: scale the rows of \code{D} by \code{s}, a
-number or a vector with one value per row.
+number, or a vector or a matrix of one column with one value per row,
+such as \code{exp(D \%*\% b) * D}.
 \item \code{D1 + D2} and \code{D1 - D2}: add or subtract two designs.
 }
 

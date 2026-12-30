@@ -72,19 +72,25 @@ results <- function() {
 }
 expect_equal(design_fuse({ results() }), results())
 
-## `D %*% b` is a matrix, which is a vector of weights but does not scale a
-## design: an error in a block too, whatever is computed beside it.
+## `D %*% b` is a matrix of one column: it scales the rows, in a block and outside, whatever is computed beside it. A
+## matrix of another shape does not.
 y <- mtcars$mpg
 beside <- list(
     function(w) list(crossprod(D, D * w), crossprod(D, weights = w)),
     function(w) list(crossprod(D, weights = w), crossprod(D, D * w)),
     function(w) list(crossprod(D, weights = w), crossprod(D * w, y)),
     function(w) list(crossprod(D, w * D), crossprod(D, y)),
-    function(w) list(crossprod(w * D), gram_diagonal(D, weights = w))
+    function(w) list(crossprod(D / w), gram_diagonal(D, weights = w))
 )
+b <- rep(0.01, ncol(D))
+X <- as.matrix(D)
+expect_equal(crossprod(D, exp(D %*% b) * D), crossprod(X, exp(drop(X %*% b)) * X))
 for (f in beside) {
-    expect_error(f(D %*% b), "can only be scaled by")
-    expect_error(design_fuse({ f(D %*% b) }), "can only be scaled by")
-    expect_error(design_fuse({ f(exp(D %*% b)) }), "can only be scaled by")
-    expect_equal(design_fuse({ f(drop(D %*% b)) }), f(drop(D %*% b)))
+    truth <- f(exp(drop(D %*% b)))
+    expect_equal(f(exp(D %*% b)), truth)
+    expect_equal(design_fuse({ f(exp(D %*% b)) }), truth)
+}
+for (w in list(matrix(2), matrix(1, nrow(D), 2), matrix(1, 1, nrow(D)))) {
+    expect_error(D * w, "can only be scaled by")
+    expect_error(design_fuse({ crossprod(D, D * w) }), "can only be scaled by")
 }
