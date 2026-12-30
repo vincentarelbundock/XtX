@@ -938,7 +938,8 @@ class DesignColumns(_Algebra):
                 outer = parent._outer
             else:
                 parent = parent._distributed()
-        return _core.quad_sel(self.n, _jspec(parent, cols), V, outer, n_threads())
+        spec, left = _quad_rows(parent, cols, V)
+        return _core.quad_sel(self.n, spec, V if left.all() else V[np.ix_(left, left)], outer, n_threads())
 
     def _finite(self) -> np.ndarray:
         fin = _rows_finite(self._parent)
@@ -985,6 +986,27 @@ def _jspec(x: Any, cols: Any) -> tuple:
         return (x.p, _terms(d1), s1, _terms(d2), s2, c)
     (d, s), = _parts(x)
     return (x.p, _terms(d), s, None, None, c)
+
+
+def _quad_rows(x: Any, cols: np.ndarray, V: np.ndarray) -> tuple:
+    """The joint rows of the columns `cols` of a design or a combination for a quadratic form in V, without the terms
+    that have none of these columns or whose joint entries are all +0, and which of `cols` they have (a mask)."""
+    _, t1, s1, t2, s2, _ = _jspec(x, None)
+    wanted, at, q = np.zeros(x.p, dtype=bool), np.full(x.p, -1, dtype=np.int32), 0
+    wanted[cols] = True
+    same = x._skip(_QUAD, V) if isinstance(x, DesignCombination) else ()
+    if t2 is None or [t[:2] for t in t1] == [t[:2] for t in t2]:
+        terms = [k for k, (off, m, _) in enumerate(t1) if k not in same and wanted[off:off + m].any()]
+    else:
+        terms = range(len(t1))
+    for k in terms:  # (the positions of the columns among those of the terms left)
+        off, m, _ = t1[k]
+        at[off:off + m] = np.arange(q, q + m)
+        q += m
+    if q < x.p:
+        t1, t2 = (t and [(int(at[t[k][0]]), *t[k][1:]) for k in terms] for t in (t1, t2))
+    left = at[cols] >= 0
+    return (q, t1, s1, t2, s2, at[cols][left]), left
 
 
 def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, codes: Any = None,

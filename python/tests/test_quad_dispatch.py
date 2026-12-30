@@ -85,3 +85,38 @@ def test_overflowing_tables_fall_back_to_the_row_kernel(monkeypatch):
     V2 = _V(D2.p)
     monkeypatch.setattr(_ops, "quad", lambda x, V: np.full(x.n, np.inf))
     assert quadratic_diagonal(D2, V2).tobytes() == _rows.quad(D2, V2).tobytes()
+
+
+def test_quadratic_forms_leave_out_terms_without_changing_them():
+    d = _data(300)
+    d.loc[3, "x"] = 0.0
+    D = design_matrix("y ~ f * x + g", d)
+    E = D.model_spec.get_model_matrix(d.assign(x=d.x + 1)).__wrapped__
+    F = D.model_spec.get_model_matrix(d.assign(f="b")).__wrapped__
+    s = np.random.default_rng(1).uniform(1, 2, D.n)
+    at = {nm: j for j, nm in enumerate(D.columns)}
+    keeps = [[at["x"]], [at["x"], at["f[T.c]"]], [at["f[T.b]"], at["x"], 0], [5, 5, at["x"]], list(range(D.p))[::-1], [0]]
+    for J in (D, s * D, E - D, F - D, s * (E - D), s * E - D, D - D):
+        X = np.asarray(J)
+        for keep in keeps:
+            V = _V(len(keep))
+            want = np.einsum("ij,jk,ik->i", X[:, keep], V, X[:, keep])
+            np.testing.assert_allclose(quadratic_diagonal(J[:, keep], V), want, rtol=1e-9, atol=1e-9)
+        V, b = _V(D.p), np.arange(1.0, D.p + 1)
+        with XtX.design_fuse() as out:
+            out.output(fit=J @ b, var=quadratic_diagonal(J, V))
+        np.testing.assert_allclose(out["fit"], X @ b, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(out["var"], np.einsum("ij,jk,ik->i", X, V, X), rtol=1e-9, atol=1e-9)
+
+
+def test_quadratic_forms_of_designs_with_other_terms():
+    x, z = np.random.default_rng(2).normal(size=(2, 50))
+    D1 = XtX.from_blocks([dict(names=["a", "b"], values=[x, z])], n=50)
+    D0 = XtX.from_blocks([dict(names=["a"], values=[z]), dict(names=["b"], values=[x])], n=50)
+    J, V = D1 - D0, _V(2)
+    X = np.column_stack([x - z, z - x])
+    np.testing.assert_allclose(quadratic_diagonal(J[:, [1]], V[1:, 1:]), V[1, 1] * X[:, 1] ** 2)
+    with XtX.design_fuse() as out:
+        out.output(fit=J @ np.ones(2), var=quadratic_diagonal(J, V))
+    np.testing.assert_allclose(out["fit"], X.sum(1), atol=1e-12)
+    np.testing.assert_allclose(out["var"], np.einsum("ij,jk,ik->i", X, V, X))
