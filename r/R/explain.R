@@ -117,7 +117,6 @@ xtx_inspect <- function(graph, result, ops, analyze) {
         if (isTRUE(trace$tiled)) "tiled row expressions",
         if (any(vapply(graph$nodes[ops$stage >= 0], function(n) identical(n$fun, xtx_constant_varying), NA)))
             "within-group constancy",
-        if (any(ops$operation == "sparse_product" & ops$stage >= 0)) "sparse grouped product",
         if (any(ops$operation == "cell_gram" & ops$stage >= 0)) "compressed Gram",
         if (any(ops$operation == "group_standardize" & ops$stage >= 0)) "grouped standardization",
         if (isTRUE(trace$fused)) "query fusion",

@@ -54,7 +54,7 @@ Write SQL in the core, not in R or Python. `c/src/sqltext.c` has the functions, 
 
 Add requests for products and column sums to the shared planner in `c/src/sql.c`. Both bindings use the roles, statement numbers, column numbers and grouping sets it returns. Keep caller expressions in the base projection. Express X′X, X′Y and Y′Y requirements separately.
 
-`design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms, `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Ordinary generated scans check their shared base once when queued. Fusion validates the complete statements before combining them. Write any other query of sums in one of these forms, name each column, and send it with `xtx_query()` (`_query()` in Python). The sparse DuckDB grouping plan uses `UNION ALL BY NAME` only outside fusion.
+`design_fuse()` puts the sums of several operations in one statement (`c/src/fuse.c`). It reads two forms, `WITH b AS (SELECT ... FROM (<source>) AS s WHERE ...) SELECT <keys>, <sums> FROM b` and `SELECT <keys>, <sums> FROM (<source>) AS s WHERE ...`. Ordinary generated scans check their shared base once when queued. Fusion validates the complete statements before combining them. Write any other query of sums in one of these forms, name each column, and send it with `xtx_query()` (`_query()` in Python).
 
 ### Checking R interrupts manually
 

@@ -36,6 +36,10 @@
   `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
 * A term evaluated in R, such as `rank(x)`, works on a remote design with
   selected rows.
+* On DuckDB, `design_fuse()` computes `crossprod(N, N / d)`, with `N` the sums
+  of weights by pair of groups, in R from `N`, instead of by a join in the
+  database: up to 20 times faster with many groups, but 2 times slower with 200
+  by 50 groups and 2 million rows.
 * In a session whose locale is not UTF-8, such as `LC_ALL=C`, text with accents
   in an expression on a database matches the rows, and a table whose name has
   accents is found. Products were 0, without a warning.

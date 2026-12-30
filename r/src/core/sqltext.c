@@ -297,14 +297,6 @@ static void key_error_into(sbuf *b, const char *key)
     sb_free(&m);
 }
 
-/* The key, or that error (DuckDB). */
-static void checked_key_into(sbuf *b, const char *key)
-{
-    fill(b, "CASE WHEN " KEY_MISSING("$1") " THEN ", &key);
-    key_error_into(b, key);
-    fill(b, " ELSE ($1) END", &key);
-}
-
 static int raises(const xtx_sql_reduce_req *q) { return q->strict && q->dialect == 0; }
 
 /* The keys of the groups as k1, ...  A strict statement refuses a missing key here and in having_into(), and not in the
@@ -794,52 +786,6 @@ char *xtx_sql_gram(const char *source, int p, const int *cols, int scale)
     return sb_take(&b);
 }
 
-/* ", <open>v<i><close>" AS v<i> for each of n columns v1, ..., NULL where a value is missing. */
-static void each_into(sbuf *b, int n, const char *open, const char *close)
-{
-    int i;
-    for (i = 1; i <= n; i++) sb_printf(b, ", CASE WHEN COUNT(v%d) = COUNT(*) THEN %sv%d%s END AS v%d", i, open, i, close, i);
-}
-
-char *xtx_sql_sparse(const char *source, const char *filter, const char *g, const char *h, const char *w,
-                     int p, const char *const *x, int gram)
-{
-    int i;
-    sbuf b;
-    sb_init(&b);
-    sb_puts(&b, "WITH raw AS (SELECT ");
-    checked_key_into(&b, g);
-    sb_puts(&b, " AS kg, ");
-    checked_key_into(&b, h);
-    sb_printf(&b, " AS kh, CAST((%s) AS DOUBLE) AS wt", w);
-    for (i = 0; i < p; i++) sb_printf(&b, ", CAST((%s) AS DOUBLE) AS v%d", x[i], i + 1);
-    /* The totals of a group are sums over its rows: a sum of the totals of its cells would add signed weights in another
-       order. */
-    sb_printf(&b, " FROM %s AS s WHERE %s), sums AS (SELECT kg, kh, GROUPING(kh) AS total, COUNT(*) AS nr, "
-              "CASE WHEN COUNT(wt) = COUNT(*) THEN SUM(wt) END AS n", source, filter);
-    each_into(&b, p, "SUM(", ")");
-    sb_puts(&b, " FROM raw GROUP BY GROUPING SETS ((kg, kh), (kg))), "
-            "cells AS (SELECT kg, kh, n, nr FROM sums WHERE total = 0), "
-            "totals AS (SELECT *, COUNT(*) OVER () AS ng FROM sums WHERE total = 1), "
-            "a AS (SELECT c.kg, c.kh, c.n, c.nr, t.ng, CASE WHEN t.n IS NULL OR NOT isfinite(t.n) OR t.n = 0 "
-            "THEN error('Group weight totals must be finite and nonzero.') ELSE t.n END AS d");
-    for (i = 1; i <= p; i++) sb_printf(&b, ", t.v%d", i);
-    sb_puts(&b, " FROM cells c JOIN totals t ON c.kg = t.kg) ");
-    if (gram) {         /* (the rows are counted once, in the smaller of the two parts) */
-        sb_printf(&b, "SELECT 0 AS rhs, a.kh AS i, c.kh AS j, %s, SUM(a.n * (c.n / a.d)) AS z, SUM(c.n * (a.n / a.d)) AS zt",
-                  p ? "NULL AS nr, NULL AS ng" : "SUM(a.nr) AS nr, MAX(a.ng) AS ng");
-        for (i = 1; i <= p; i++) sb_printf(&b, ", NULL AS v%d", i);
-        sb_puts(&b, " FROM a JOIN cells c ON a.kg = c.kg AND a.kh <= c.kh GROUP BY a.kh, c.kh");
-    }
-    if (p) {
-        sb_printf(&b, "%sSELECT 1 AS rhs, kh AS i, kh AS j, SUM(nr) AS nr, MAX(ng) AS ng, NULL AS z, NULL AS zt",
-                  gram ? " UNION ALL " : "");
-        each_into(&b, p, "SUM(n * (", " / d))");
-        sb_puts(&b, " FROM a GROUP BY kh");
-    }
-    return sb_take(&b);
-}
-
 char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const char *const *keys,
                         const char *const *x, int nsums, const int *len, const int *factors,
                         int ncounted, const int *counted, double limit)
@@ -873,7 +819,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"definitions", "s"}, {"source", "ss?S?S?N?s"}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
-    {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
+    {"cell_sums", "ssSS?N?N?Nn"},
     {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"}, {"store", "nsss?S"},
 };
 enum { MAX_ARGS = 10 };
@@ -982,8 +928,6 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
                                 a[6].n ? a[6].s : NULL, a[7].s);
     }
     else if (!strcmp(op, "gram")) *out = xtx_sql_gram(str(a), a[1].n, ints(a + 1), num(a + 2));
-    else if (!strcmp(op, "sparse"))
-        *out = xtx_sql_sparse(str(a), str(a + 1), str(a + 2), str(a + 3), str(a + 4), a[5].n, a[5].s, num(a + 6));
     else if (!strcmp(op, "cell_sums")) {
         double factors = 0;
         for (i = 0; i < a[4].n; i++) factors += a[4].x[i];

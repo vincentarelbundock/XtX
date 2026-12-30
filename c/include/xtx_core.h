@@ -1449,12 +1449,6 @@ char *xtx_sql_products(const char *select, const char *filter, int n, const char
    v<scale>, whose total and number of values present are here too, and `valid`, the groups where it is positive and finite:
    if that is not all of them, the products are not those of R or NumPy.  Sums and counts only, which xtx_sql_fuse() reads. */
 char *xtx_sql_gram(const char *source, int p, const int *cols, int scale);
-/* N'(N / d) and N'(b / d) for the sums N of `w` by pair of the keys g and h, and d of `w` and b of the columns `x` by g
-   (DuckDB).  With `gram`, rows with rhs = 0: the levels i <= j of h that share a group, with the value z and its reflection
-   zt, which can round differently.  With x, rows with rhs = 1 by level i = j: v1, ....  On the rows with rhs = 1, or those with
-   i = j if there are none: nr, the rows of the level, and ng, the groups of g. */
-char *xtx_sql_sparse(const char *source, const char *filter, const char *g, const char *h, const char *w,
-                     int p, const char *const *x, int gram);
 /* The cells of design_fuse(compress = TRUE), at most `limit` (DuckDB): k1, ..., the keys, n, the rows, m1, ..., the sums of
    products of the columns x (the factors of each, from 1, one after another, len[i] for the i-th), and valid1, ..., the
    values present in the columns `counted`. */
