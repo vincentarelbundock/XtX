@@ -1311,6 +1311,19 @@ char *xtx_sql_filter_ok(int n, const char *const *conds);
 char *xtx_sql_na_flag(const char *cond);
 /* Which terms have a missing value in a row used: SUM(flag) AS __xtx_bad<k> for each term's condition (k from 1). */
 char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
+/* Columns that the host computes from the rows of a source.  xtx_sql_eval_copy(): a table of the rows of `select` with a
+   row number `key`, for a source without rowid.  Then, for the rows of table `from` (SQL) in the order of `key`:
+   the columns `cols` of rows lo..hi (those with `filter`; NULL: all), after the row number, named `id`; and table
+   `name`, the rows of `from` (without `key` if `own`) with columns `cols` of table `values`, in which `id` is the row
+   number (NULL in the rows that it has not). */
+char *xtx_sql_eval_copy(const char *name, const char *select, const char *key);
+char *xtx_sql_eval_rows(const char *from, const char *key, const char *id, const char *filter,
+			double lo, double hi, int ncols, const char *const *cols);
+char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int own,
+			const char *values, const char *id, int ncols, const char *const *cols);
+char *xtx_sql_drop_table(const char *name);
+/* The rows of `select` where `cond` is true. */
+char *xtx_sql_where(const char *select, const char *cond);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);

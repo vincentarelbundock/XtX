@@ -79,7 +79,7 @@
 #' * `weights`, `offset`, `subset`: taken unevaluated, as `model.frame()`
 #'   takes them: the name of a column, a `DBI::SQL()` expression, or an R
 #'   expression over the columns. Expressions with a SQL translation run in
-#'   the database; the others are evaluated in R, batch by batch, into a
+#'   the database; the others are evaluated in R, on every row, into a
 #'   temporary table (with a message; `engine = "sql"` refuses). R
 #'   expressions are evaluated in the environment of the formula.
 #' * `na.action`: [stats::na.omit()] (the default) or [stats::na.exclude()]

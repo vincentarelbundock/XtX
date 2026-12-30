@@ -138,8 +138,8 @@
 #' connection: the name of a table or view; not with Parquet paths) and,
 #' through `...`, `engine`
 #' (`"auto"`, or `"sql"` to refuse variables that must be evaluated in R)
-#' and `chunk_size` (rows per batch when variables are evaluated in R,
-#' default `getOption("xtx.chunk_size", 250000)`). The private DuckDB
+#' and `chunk_size` (rows per batch when variables are evaluated in R in
+#' batches, default `getOption("xtx.chunk_size", 250000)`). The private DuckDB
 #' connection for local Parquet files uses XtX's resolved thread count
 #' and disables file caching and Parquet prefetching when supported to
 #' limit memory during planning. Supplied connections keep their settings.
@@ -241,18 +241,31 @@
 #' factors, character and logical columns, numeric columns, interactions,
 #' `factor(x)`, `as.factor(x)` and `as.character(x)` of a text, factor or
 #' integer column (with the levels R gives them: in numeric order for
-#' `factor()` of an integer column, sorted as text for `as.character()`),
+#' `factor()` of an integer column, sorted as text for `as.character()`; as
+#' in memory, `factor(x)` drops the unused levels of a factor column),
 #' and numeric expressions built from `+`, `-`, `*`, `/`, `^`, [I()], [log()]
 #' (with base 2, 10 or a number), [log2()], [log10()], [exp()], [sqrt()] and
 #' [abs()]. Any other variable, such as [stats::poly()], [splines::ns()],
-#' `factor()` of a numeric expression or with `levels`, or a function of
-#' yours, is evaluated in R once, in batches
-#' of `chunk_size` rows, and written with the columns of the remote data to
-#' a temporary table (one pass over the data, and a copy of it in the
-#' database), whose columns the design then reads like any others; a
-#' message names the first such term. The expression is evaluated on the
-#' rows where its input columns are present, and a row where it gives `NA`
-#' is a row with a missing value. With `engine = "sql"`, such a formula is
+#' [stats::C()], `factor()` of a numeric expression or with `levels`, or a
+#' function of yours, is evaluated in R once. R reads only the columns that
+#' the expression uses, and its values are written to a temporary table with
+#' a copy of the remote data, whose columns the design then reads like any
+#' others; a message names the first such term. Once the design
+#' and its columns are garbage collected, the next remote design on the
+#' connection drops the table.
+#'
+#' The variable is that of [stats::model.matrix()]: the expression sees
+#' every row of the table, in its order, with its missing values, so that
+#' `x - mean(x)`, `rank(x)`, `cut(x, 4)`, `C(g, contr.sum)` and
+#' `ifelse(is.na(x), 0, x)` give what they give in memory, and a row where
+#' it gives `NA` is a row with a missing value. An expression that stops on
+#' missing values, as [stats::poly()] does, is evaluated on the rows where
+#' its input columns are present. The columns that the expression uses are
+#' read whole into memory. Only operators, functions of base R such as
+#' [round()] or [is.na()] that work element by element on numbers, strings
+#' and logical values, and `poly()`, `scale()`, `ns()` and `bs()` once their
+#' parameters are known, are evaluated in batches of `chunk_size` rows. A
+#' level for missing values ([addNA()]) is an error. With `engine = "sql"`, such a formula is
 #' refused instead. `summary(D)` shows, for each term, whether SQL computes
 #' it, and `summary(D, sql = TRUE)` the generated SQL.
 #'

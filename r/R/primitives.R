@@ -2319,7 +2319,7 @@ xtx_remote_to_table <- function(x, keep = NULL, name = NULL, overwrite = FALSE) 
             proto[[cn]] <- double(0)
         }
         x$src$proto <- proto[keep]
-        x$src$types <- vapply(x$src$proto, xtx_col_type, "")
+        x$src$types <- xtx_col_types(x$src$proto)
     }
     x
 }
@@ -2556,10 +2556,11 @@ xtx_c_on <- function(col, x) {
 ## Columns for the arguments of a fit over the rows of a remote design:
 ## exprs, a named list of unevaluated arguments (each a column name, a
 ## DBI::SQL() expression, or an R expression over the columns, evaluated in
-## env); logical: the names of logical arguments (a subset). R expressions
-## with a SQL translation run in the database; others are evaluated in R,
-## batch by batch, into a temporary table (xtx_materialize()), which then is
-## the source of the design. Returns list(x = the design (possibly on that
+## env); logical: the names of logical arguments (a subset), or NA: those
+## to which R gives logical values. R expressions with a SQL translation run
+## in the database; others are evaluated in R, on the rows of the design,
+## into a temporary table (xtx_materialize()), which then is the source of
+## the design. Returns list(x = the design (possibly on that
 ## new source), cols = named list of columns (NULL for NULL arguments),
 ## evaluated = names evaluated in R, with their reasons).
 ## In memory, the arguments are evaluated in `data` (a data frame, the rows
@@ -2599,15 +2600,21 @@ xtx_p_resolve <- function(x, exprs, env, logical = character(), data = NULL) {
         ## (a table of the data with the values: a relation stored from the
         ## source, which holds every column of it)
         x$src <- xtx_root_child(
-            xtx_materialize(x$src, later, env, logical = paste0(pre, logical), chunk_size = x$chunk_size),
+            xtx_materialize(
+                x$src, later, env,
+                logical = if (anyNA(logical)) NA else paste0(pre, logical), chunk_size = x$chunk_size, filter = x$filter
+            ),
             x$src
         )
+        if (anyNA(logical)) logical <- sub(pre, "", attr(x$src, "logical"), fixed = TRUE)
         for (nm in names(items)) {
             col <- xtx_db_quote(con, paste0(pre, nm))
             sqls[[nm]] <- if (nm %in% logical) sprintf("s.%s", col) else sprintf("CAST(s.%s AS DOUBLE)", col)
         }
     }
-    cols <- lapply(names(exprs), function(nm) if (is.null(sqls[[nm]])) NULL else xtx_column(x, sqls[[nm]]))
+    cols <- lapply(names(exprs), function(nm) {
+        if (!is.null(sqls[[nm]])) xtx_column(x, sqls[[nm]], lgl = nm %in% logical)
+    })
     names(cols) <- names(exprs)
     list(x = x, cols = cols, evaluated = items)
 }

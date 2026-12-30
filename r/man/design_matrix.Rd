@@ -173,8 +173,8 @@ With remote data, \code{\link[=design_matrix]{design_matrix()}} takes \code{tabl
 connection: the name of a table or view; not with Parquet paths) and,
 through \code{...}, \code{engine}
 (\code{"auto"}, or \code{"sql"} to refuse variables that must be evaluated in R)
-and \code{chunk_size} (rows per batch when variables are evaluated in R,
-default \code{getOption("xtx.chunk_size", 250000)}). The private DuckDB
+and \code{chunk_size} (rows per batch when variables are evaluated in R in
+batches, default \code{getOption("xtx.chunk_size", 250000)}). The private DuckDB
 connection for local Parquet files uses XtX's resolved thread count
 and disables file caching and Parquet prefetching when supported to
 limit memory during planning. Supplied connections keep their settings.
@@ -285,18 +285,31 @@ Products with a remote design are computed in the database. SQL computes
 factors, character and logical columns, numeric columns, interactions,
 \code{factor(x)}, \code{as.factor(x)} and \code{as.character(x)} of a text, factor or
 integer column (with the levels R gives them: in numeric order for
-\code{factor()} of an integer column, sorted as text for \code{as.character()}),
+\code{factor()} of an integer column, sorted as text for \code{as.character()}; as
+in memory, \code{factor(x)} drops the unused levels of a factor column),
 and numeric expressions built from \code{+}, \code{-}, \code{*}, \code{/}, \code{^}, \code{\link[=I]{I()}}, \code{\link[=log]{log()}}
 (with base 2, 10 or a number), \code{\link[=log2]{log2()}}, \code{\link[=log10]{log10()}}, \code{\link[=exp]{exp()}}, \code{\link[=sqrt]{sqrt()}} and
 \code{\link[=abs]{abs()}}. Any other variable, such as \code{\link[stats:poly]{stats::poly()}}, \code{\link[splines:ns]{splines::ns()}},
-\code{factor()} of a numeric expression or with \code{levels}, or a function of
-yours, is evaluated in R once, in batches
-of \code{chunk_size} rows, and written with the columns of the remote data to
-a temporary table (one pass over the data, and a copy of it in the
-database), whose columns the design then reads like any others; a
-message names the first such term. The expression is evaluated on the
-rows where its input columns are present, and a row where it gives \code{NA}
-is a row with a missing value. With \code{engine = "sql"}, such a formula is
+\code{\link[stats:C]{stats::C()}}, \code{factor()} of a numeric expression or with \code{levels}, or a
+function of yours, is evaluated in R once. R reads only the columns that
+the expression uses, and its values are written to a temporary table with
+a copy of the remote data, whose columns the design then reads like any
+others; a message names the first such term. Once the design
+and its columns are garbage collected, the next remote design on the
+connection drops the table.
+
+The variable is that of \code{\link[stats:model.matrix]{stats::model.matrix()}}: the expression sees
+every row of the table, in its order, with its missing values, so that
+\code{x - mean(x)}, \code{rank(x)}, \code{cut(x, 4)}, \code{C(g, contr.sum)} and
+\code{ifelse(is.na(x), 0, x)} give what they give in memory, and a row where
+it gives \code{NA} is a row with a missing value. An expression that stops on
+missing values, as \code{\link[stats:poly]{stats::poly()}} does, is evaluated on the rows where
+its input columns are present. The columns that the expression uses are
+read whole into memory. Only operators, functions of base R such as
+\code{\link[=round]{round()}} or \code{\link[=is.na]{is.na()}} that work element by element on numbers, strings
+and logical values, and \code{poly()}, \code{scale()}, \code{ns()} and \code{bs()} once their
+parameters are known, are evaluated in batches of \code{chunk_size} rows. A
+level for missing values (\code{\link[=addNA]{addNA()}}) is an error. With \code{engine = "sql"}, such a formula is
 refused instead. \code{summary(D)} shows, for each term, whether SQL computes
 it, and \code{summary(D, sql = TRUE)} the generated SQL.
 

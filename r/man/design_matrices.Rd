@@ -77,8 +77,8 @@ With remote data (a DuckDB connection with \code{table}, or Parquet paths), the
 rows stay in the database: \code{x} is a remote design, and \code{y}, \code{weights} and
 \code{offset} are columns over its rows. \code{weights}, \code{offset} and \code{subset} are
 the name of a column, a \code{DBI::SQL()} expression or an R expression over the
-columns; expressions without a SQL translation are evaluated in R, batch
-by batch, into a temporary table (with a message; \code{engine = "sql"} refuses).
+columns; expressions without a SQL translation are evaluated in R, on every
+row, into a temporary table (with a message; \code{engine = "sql"} refuses).
 }
 \examples{
 d <- data.frame(y = rnorm(10), x = c(NA, rnorm(9)), w = runif(10))

@@ -465,25 +465,30 @@ xtx_remote_fit_na <- function(D, res, na, args, offt) {
 }
 
 ## R expressions over the remote data with no SQL translation (a response,
-## an offset() term, the `weights`, `offset` or `subset` of a fit): they are
-## evaluated in R, batch by batch, and written with all the columns of the
-## source to a temporary table, whose new columns the fit then reads like
-## any other. One pass over the data; the rows, levels, missing values and
-## sums are then exact, as for translated expressions.
+## an offset() term, the `weights`, `offset` or `subset` of a fit): R reads
+## the columns that they use, evaluates them, and writes the values to a
+## temporary table, which the database joins to the columns of the source.
+## The result reads like any other table: rows, levels and missing values are
+## exact, as for translated expressions.
 ##   exprs: named list of R expressions (the names of the new columns);
-##   logical: names of the expressions to keep as logical (subset);
+##   logical: names of the expressions that must be logical (subset), or NA
+##     for with(): a single value is then a condition "xtx_scalar" (`value`);
+##   chunk_size: rows per batch, when every expression can be evaluated
+##     row by row (xtx_rowwise()); otherwise the columns are read whole, as
+##     R would evaluate them;
 ##   model: for the expressions that are model variables (named as in
-##     exprs), list(inputs, factor, label), see xtx_eval_model(). Their
-##     columns and kinds are returned in the attribute "model" of the
-##     result: list(kind, cols) per expression.
+##     exprs), list(inputs, factor, label, class, call), see
+##     xtx_eval_model(), whose `info` is returned in the attribute "model";
 ##   matrix: for expressions that may give a matrix with one row per row
 ##     (named as in exprs): "count" (an offset or weights: its first column
 ##     is written, and its number of columns returned in the attribute
 ##     "ncol" of the result, for the caller's error), or the message of the
 ##     error for a matrix with several columns. A one-column matrix is its
-##     column.
-## Returns the new source (xtx_source() of the temporary table),
-## which keeps the original one alive.
+##     column;
+##   filter: SQL, the rows to evaluate (NULL: all), the others being NULL.
+## Returns the new source (xtx_source() of the temporary table), which keeps
+## the connection of the original one alive. Its attribute "logical" names
+## the logical values.
 xtx_materialize <- function(
     src,
     exprs,
@@ -491,66 +496,50 @@ xtx_materialize <- function(
     logical = character(),
     chunk_size = 250000,
     model = list(),
-    matrix = list()
+    matrix = list(),
+    filter = NULL
 ) {
     info <- list()
     ncols <- list()
+    lgl <- character()
     con <- src$holder$con
     xtx_db_only(con, sprintf("`%s`, which R evaluates,", deparse2(exprs[[1L]])))
-    q <- function(x) as.character(xtx_db_quote(con, x))
-    ## A user column named rowid shadows DuckDB's physical row number,
-    ## including in a copy of the source, and the row number of an attached
-    ## table can be a key with gaps, wider than the batches. Give a copy its
-    ## own dense ordinal then and keep it out of the data passed to R.
+    text <- function(op, ...) xtx_sql_text(list(src = src), op, ...)
+    drop <- function(name) xtx_db_execute(con, text("drop_table", name))
+    batched <- all(vapply(exprs, xtx_rowwise, NA, types = src$types, env = env))
+    ## A user column named rowid shadows DuckDB's physical row number, a view
+    ## or a file has none, and that of an attached table can be a key with
+    ## gaps wider than the batches: number the rows of a copy.
+    bounds <- function(from, key) lapply(xtx_db_get(con, text("key_range", key, from)), as.numeric)
     cols <- names(src$types)
-    number <- xtx_starts_ci(cols[nchar(cols) == 5L], "rowid")
+    id <- xtx_free_prefix(src, "__xtx_row")
+    from <- if (!xtx_starts_ci(cols[nchar(cols) == 5L], "rowid")) xtx_remote_base_table(src)
     key <- "rowid"
-    projection <- "*"
-    key_range <- function(from) {
-        lapply(xtx_db_get(con, .Call(C_xtx_c_sql_text, "key_range", list(key, from))), as.numeric)
-    }
-    from <- if (!number) xtx_remote_base_table(src)
     if (!is.null(from)) {
-        r <- key_range(from)
-        number <- isTRUE(r$hi - r$lo > 10 * (r$n + chunk_size))
-        if (number) from <- NULL
+        rows <- bounds(from, key)
+        if (batched && isTRUE(rows$hi - rows$lo > 10 * (rows$n + chunk_size))) from <- NULL
     }
-    raw <- NULL
-    if (is.null(from)) {
-        raw <- q(xtx_tmp_name("xtx_raw"))
-        select <- src$select
-        if (number) {
-            key <- xtx_free_prefix(src, "__xtx_row")
-            select <- sprintf("SELECT *, row_number() OVER () AS %s FROM (%s) AS s", key, select)
-            projection <- sprintf("* EXCLUDE (%s)", key)
-        }
-        xtx_db_execute(con, sprintf("CREATE TEMPORARY TABLE %s AS %s", raw, select))
-        on.exit(xtx_db_execute(con, sprintf("DROP TABLE IF EXISTS %s", raw)), add = TRUE)
-        from <- raw
-        r <- key_range(from)
+    own <- is.null(from)
+    if (own) {
+        from <- xtx_tmp_name("xtx_raw")
+        xtx_db_execute(con, text("eval_copy", from, src$select, id))
+        on.exit(drop(from), add = TRUE)
+        key <- id
+        rows <- bounds(from, key)
     }
-    out <- xtx_tmp_name("xtx_eval")
-    created <- FALSE
-    write <- function(df) {
-        if (!created) {
-            DBI::dbWriteTable(con, out, df, temporary = TRUE)
-            created <<- TRUE
-        } else {
-            DBI::dbAppendTable(con, out, df)
-        }
-    }
+    inputs <- intersect(unlist(lapply(exprs, all.vars)), cols)
     evaluate <- function(chunk) {
+        new <- list()
         for (nm in names(exprs)) {
             if (!is.null(model[[nm]])) {
                 r <- xtx_eval_model(exprs[[nm]], chunk, env, model[[nm]], nm, info[[nm]])
                 info[[nm]] <<- r$info
-                for (cn in names(r$cols)) {
-                    chunk[[cn]] <- r$cols[[cn]]
-                }
+                new[names(r$cols)] <- r$cols
                 next
             }
             v <- eval(exprs[[nm]], chunk, env)
             if (length(v) == 1L && nrow(chunk) != 1L) {
+                if (anyNA(logical)) stop(structure(class = c("xtx_scalar", "condition"), list(value = v)))
                 v <- rep(v, nrow(chunk))
             }
             if (!is.null(matrix[[nm]]) && length(dim(v)) == 2L && nrow(v) == nrow(chunk)) {
@@ -568,114 +557,205 @@ xtx_materialize <- function(
                     call. = FALSE
                 )
             }
-            if (nm %in% logical) {
-                if (!is.logical(v)) stop(sprintf("`%s` is not logical.", deparse2(exprs[[nm]])), call. = FALSE)
-            } else {
-                if (!is.numeric(v) && !is.logical(v)) {
-                    stop(sprintf("`%s` is not numeric.", deparse2(exprs[[nm]])), call. = FALSE)
-                }
+            if (is.logical(v)) {
+                lgl <<- union(lgl, nm)
+            } else if (nm %in% logical) {
+                stop(sprintf("`%s` is not logical.", deparse2(exprs[[nm]])), call. = FALSE)
+            } else if (is.numeric(v)) {
                 v <- as.double(v)
+            } else {
+                stop(sprintf("`%s` is not numeric.", deparse2(exprs[[nm]])), call. = FALSE)
             }
-            chunk[[nm]] <- v
+            new[[nm]] <- as.vector(v)
         }
-        chunk
+        new
     }
-    if (!is.na(r$lo)) {
-        a <- r$lo
-        while (a <= r$hi) {
-            chunk <- xtx_db_get(
-                con,
-                sprintf("SELECT %s FROM %s WHERE %s >= %.0f AND %s < %.0f",
-                        projection, from, key, a, key, a + chunk_size)
-            )
+    values <- xtx_tmp_name("xtx_values")
+    write <- function(rows, new) {
+        df <- as.data.frame(c(stats::setNames(list(rows), id), new), optional = TRUE)
+        if (created) {
+            DBI::dbAppendTable(con, values, df)
+        } else {
+            DBI::dbWriteTable(con, values, df, temporary = TRUE)
+            created <<- TRUE
+        }
+    }
+    created <- FALSE
+    on.exit(if (created) drop(values), add = TRUE)
+    if (rows$n > 0) {
+        step <- if (batched) chunk_size else rows$hi - rows$lo + 1
+        for (a in seq(rows$lo, rows$hi, by = step)) {
+            chunk <- xtx_db_get(con, text("eval_rows", from, key, id, filter, a, min(rows$hi, a + step - 1), inputs))
             ## (evaluated before the write, so that its errors are not
             ## reported as errors of dbWriteTable())
             if (nrow(chunk)) {
-                chunk <- evaluate(chunk)
-                write(chunk)
+                write(chunk[[1L]], evaluate(chunk[-1L]))
             }
-            a <- a + chunk_size
         }
     }
     if (!created) {
-        chunk <- evaluate(src$proto)
-        write(chunk)
+        write(numeric(), tryCatch(evaluate(src$proto), error = function(e) xtx_no_rows()))
     }
-    new <- xtx_source(con, out)
-    new$parent <- src$holder
+    new <- c(unlist(lapply(info, `[[`, "cols"), use.names = FALSE), setdiff(names(exprs), names(info)))
+    out <- xtx_tmp_name("xtx_eval")
+    xtx_db_execute(con, text("eval_join", out, from, key, own, values, id, new))
+    new <- xtx_source(con, out, check = FALSE)
+    xtx_drop_later(new$holder, out)
+    ## (the holder of the connection; an evaluated source is not needed)
+    new$parent <- src$parent %||% src$holder
     new$label <- paste(src$label, "(with columns computed in R)")
     attr(new, "model") <- info
     attr(new, "ncol") <- ncols
+    attr(new, "logical") <- lgl
     new
 }
 
-## The value of a model variable (the R expression `expr`) on a batch of
-## rows, as columns named after `nm`: one numeric column, or one per column
-## of a numeric matrix (nm_1, nm_2, ...: poly(), ns()); a text column for a
-## factor or character value, or when the specification holds levels for
-## the variable (m$factor); a logical column. The expression sees only the
-## rows where its input columns (m$inputs) are present; the others get
-## missing values. m$class: the class of the variable in training (one
-## named element of the plan's data classes), checked on each batch.
-## `prev`: the kind and columns found on earlier batches,
-## which every batch must give. Returns list(cols, info = list(kind, cols)).
+## Drop temporary table `name` once nothing refers to `holder`. A finalizer
+## runs at any time, also while a result is being read from the connection:
+## it only lists the table, and the next source read on the connection, as
+## that of a new design, drops it (xtx_drop_unused()).
+xtx_drop_later <- function(holder, name) {
+    holder$table <- name
+    reg.finalizer(holder, function(e) {
+        xtx_tmp$unused <- c(xtx_tmp$unused, list(list(con = e$con, name = e$table)))
+    })
+}
+
+xtx_drop_unused <- function(con) {
+    unused <- xtx_tmp$unused
+    if (!length(unused)) return(invisible())
+    xtx_tmp$unused <- NULL
+    for (u in unused) {
+        if (identical(u$con, con)) {
+            try(DBI::dbExecute(con, .Call(C_xtx_c_sql_text, "drop_table", list(u$name))), silent = TRUE)
+        } else if (DBI::dbIsValid(u$con)) {
+            xtx_tmp$unused <- c(xtx_tmp$unused, list(u))
+        }
+    }
+}
+
+## Functions of base R whose values depend on their own element alone.
+xtx_elementwise <- c(
+    "(", "I", "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">", ">=", "!", "&", "|",
+    "abs", "sign", "sqrt", "exp", "expm1", "log", "log2", "log10", "log1p", "floor", "ceiling", "round", "trunc",
+    "signif", "cos", "sin", "tan", "acos", "asin", "atan", "cosh", "sinh", "tanh", "gamma", "lgamma",
+    "is.na", "is.nan", "is.finite", "is.infinite", "as.numeric", "as.double", "as.integer", "as.logical",
+    "nchar", "tolower", "toupper"
+)
+
+## Can expression `e` be evaluated on batches of rows? Only when every
+## function is known to work element by element, on columns and single
+## constants: mean(x), rank(x) or cut(x, 4) give other values on a batch
+## than on the column, and a function of the user might. FALSE is always
+## right, and only takes more memory.
+xtx_rowwise <- function(e, types, env) {
+    if (is.name(e)) {
+        nm <- as.character(e)
+        if (nm %in% names(types)) return(types[[nm]] != "other")
+        e <- get0(nm, envir = env)
+    }
+    if (!is.call(e)) return(is.atomic(e) && !is.object(e) && length(e) == 1L)
+    args <- as.list(e)[-1L]
+    if (xtx_fixed_transform(e, env)) {
+        args <- args[1L]
+    } else if (!is.name(e[[1L]])) {
+        return(FALSE)
+    } else {
+        fn <- as.character(e[[1L]])
+        if (!fn %in% xtx_elementwise || !xtx_base_call(fn, env)) return(FALSE)
+    }
+    all(vapply(args, xtx_rowwise, NA, types = types, env = env))
+}
+
+## A call of poly(), scale(), ns() or bs() with the parameters that
+## makepredictcall() sets: the values of a row then depend on that row.
+xtx_fixed_transform <- function(e, env) {
+    fun <- xtx_transform_name(e, env)
+    if (is.null(fun)) return(FALSE)
+    a <- as.list(e)
+    if (fun == "poly") return(!is.null(a[["coefs"]]))
+    arg <- if (fun == "scale") c("center", "scale") else c("knots", "Boundary.knots")
+    all(vapply(a[arg], function(v) is.numeric(v) || isFALSE(v), NA))
+}
+
+## The value of a model variable (the R expression `expr`) on `chunk`, all
+## the rows or a batch of them, as columns named after `nm`: one numeric
+## column, or one per column of a numeric matrix (nm_1, nm_2, ...: poly(),
+## ns()); a text column for a factor or character value, or when the
+## specification holds levels for the variable (m$factor); a logical column.
+## As model.frame() does, the expression sees the rows with missing values;
+## one that fails on them, as poly() does, is evaluated on the rows where
+## its input columns (m$inputs) are present, and missing in the others.
+## m$class: the class of the variable in training (one named element of the
+## plan's data classes), checked on each batch. `prev`: the info of the
+## earlier batches, whose kind and columns every batch must have.
+## Returns list(cols, info = list(kind, cols, names (of the columns of a
+## matrix), levels, ordered and contrasts (of a factor), call (m$call with
+## the parameters that stats::makepredictcall() adds, or NULL))).
 xtx_eval_model <- function(expr, chunk, env, m, nm, prev = NULL) {
     n <- nrow(chunk)
-    ok <- if (length(m$inputs)) stats::complete.cases(chunk[m$inputs]) else rep(TRUE, n)
+    ok <- rep(TRUE, n)
     bad <- function(msg) stop(sprintf("`%s` %s.", m$label, msg), call. = FALSE)
-    if (!any(ok) && !is.null(prev)) {
-        v <- NULL
-        info <- prev
-    } else {
+    v <- tryCatch(eval(expr, chunk, env), error = function(e) e)
+    if (inherits(v, "error")) {
+        ok <- if (length(m$inputs)) stats::complete.cases(chunk[m$inputs]) else ok
+        if (all(ok)) stop(v)
         v <- eval(expr, chunk[ok, , drop = FALSE], env)
-        ## a variable of another type than in training: the error of
-        ## predict.lm() (a character variable with levels is a factor, as
-        ## model.frame() makes it)
-        if (!is.null(m$class)) {
-            stats::.checkMFClasses(
-                m$class,
-                stats::setNames(list(if (is.character(v) && isTRUE(m$factor)) factor(v) else v), names(m$class))
-            )
-        }
-        k <- if (is.matrix(v)) ncol(v) else 1L
-        if (!is.matrix(v) && length(v) == 1L && sum(ok) != 1L) {
-            v <- rep(v, sum(ok))
-        }
-        if (NROW(v) != sum(ok)) {
-            bad(sprintf("gives %d values for %d rows", NROW(v), sum(ok)))
-        }
-        kind <- if (is.matrix(v)) {
-            if (!is.numeric(v) && !is.logical(v)) {
-                bad("gives a matrix that is not numeric")
-            }
-            "numeric"
-        } else if (isTRUE(m$factor) || is.factor(v) || is.character(v)) {
-            "factor"
-        } else if (is.logical(v)) {
-            "logical"
-        } else if (is.numeric(v)) {
-            "numeric"
-        } else {
-            bad(sprintf("gives values of class %s, which a remote design cannot use", class(v)[1L]))
-        }
-        info <- list(kind = kind, cols = if (k == 1L) nm else paste0(nm, "_", seq_len(k)))
-        if (!is.null(prev) && !identical(prev, info)) bad("gives values of different kinds on different rows")
     }
-    fill <- function(x, na) {
-        out <- rep(na, n)
-        if (!is.null(v)) {
-            out[ok] <- x
+    ## a variable of another type than in training: the error of
+    ## predict.lm() (a character variable with levels is a factor, as
+    ## model.frame() makes it)
+    if (!is.null(m$class)) {
+        stats::.checkMFClasses(
+            m$class,
+            stats::setNames(list(if (is.character(v) && isTRUE(m$factor)) factor(v) else v), names(m$class))
+        )
+    }
+    if (NROW(v) != sum(ok)) {
+        bad(sprintf("gives %d values for %d rows", NROW(v), sum(ok)))
+    }
+    kind <- if (is.matrix(v)) {
+        if (!is.numeric(v)) {
+            bad("gives a matrix that is not numeric")
         }
+        "numeric"
+    } else if (isTRUE(m$factor) || is.factor(v) || is.character(v)) {
+        "factor"
+    } else if (is.logical(v)) {
+        "logical"
+    } else if (is.numeric(v)) {
+        "numeric"
+    } else {
+        bad(sprintf("gives values of class %s, which a remote design cannot use", class(v)[1L]))
+    }
+    if (is.factor(v) && anyNA(levels(v))) {
+        bad("has a level for missing values, which a remote design cannot represent: give them a name")
+    }
+    info <- list(
+        kind = kind,
+        cols = if (is.matrix(v)) paste0(nm, "_", seq_len(ncol(v))) else nm,
+        matrix = is.matrix(v),
+        names = colnames(v),
+        levels = levels(v),
+        ordered = is.ordered(v),
+        contrasts = attr(v, "contrasts"),
+        call = if (!is.null(m$call)) stats::makepredictcall(v, m$call)
+    )
+    if (identical(info$call, m$call)) info["call"] <- list(NULL)
+    if (!is.null(prev)) {
+        if (!identical(prev[c("kind", "cols")], info[c("kind", "cols")])) bad("gives values of different kinds on different rows")
+        info <- prev
+    }
+    fill <- function(x) {
+        out <- x[NA_integer_][rep(1L, n)]
+        out[ok] <- x
         out
     }
-    cols <- lapply(seq_along(info$cols), function(u) {
-        switch(
-            info$kind,
-            numeric = fill(if (is.matrix(v)) as.double(v[, u]) else as.double(v), NA_real_),
-            factor = fill(as.character(v), NA_character_),
-            logical = fill(v, NA)
-        )
-    })
+    cols <- if (is.matrix(v)) {
+        lapply(seq_len(ncol(v)), function(u) fill(as.double(v[, u])))
+    } else {
+        list(fill(switch(kind, numeric = as.double(v), factor = as.character(v), logical = as.logical(v))))
+    }
     list(cols = stats::setNames(cols, info$cols), info = info)
 }
 
@@ -706,8 +786,8 @@ xtx_untranslated_engine <- function(items, dots) {
 #' `design_resolve()` turns arguments of a model, given unevaluated, into
 #' columns over the rows of a design: for a remote design, column names,
 #' `DBI::SQL()` expressions, or R expressions over the columns (those with a
-#' SQL translation run in the database; the others are evaluated in R,
-#' batch by batch, into a temporary table, which becomes the source of the
+#' SQL translation run in the database; the others are evaluated in R, on
+#' every row, into a temporary table, which becomes the source of the
 #' design returned); in memory, the arguments are evaluated in `data`.
 #' The remote path of `design_frame()` does the same for a formula and
 #' remote data, and builds the design too.

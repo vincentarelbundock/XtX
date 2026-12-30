@@ -75,8 +75,8 @@
 #'   column-structured kernels of the products with finite designs; the
 #'   kernels that compute row by row are used instead.
 #' * `xtx.chunk_size` (default `250000`): the rows per batch when variables
-#'   of a remote design are evaluated in R; the default of the argument
-#'   `chunk_size` of [design_matrix()].
+#'   of a remote design are evaluated in R in batches; the default of the
+#'   argument `chunk_size` of [design_matrix()].
 #' * `xtx.remote_max_rows` (default `1e5`): the most rows of a remote design
 #'   that `as.matrix()` and the conversion to a sparse matrix collect in
 #'   memory without `force = TRUE`.

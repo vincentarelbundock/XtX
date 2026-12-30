@@ -1555,6 +1555,79 @@ char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds)
     return sb_take(&b);
 }
 
+/* Values that the host computes from the rows: read in the order of a row number, and joined back to the source, whose
+   other columns never leave the database. */
+char *xtx_sql_eval_copy(const char *name, const char *select, const char *key)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "CREATE TEMPORARY TABLE ");
+    quote_into(&b, name);
+    sb_puts(&b, " AS SELECT s.*, row_number() OVER () AS ");
+    quote_into(&b, key);
+    sb_printf(&b, " FROM (%s) AS s", select);
+    return sb_take(&b);
+}
+
+char *xtx_sql_eval_rows(const char *from, const char *key, const char *id, const char *filter,
+			double lo, double hi, int ncols, const char *const *cols)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT ");
+    scols_into(&b, 1, &key);
+    sb_puts(&b, " AS ");
+    quote_into(&b, id);
+    if (ncols) sb_puts(&b, ", ");
+    scols_into(&b, ncols, cols);
+    sb_printf(&b, " FROM %s AS s WHERE ", from);
+    if (filter) sb_printf(&b, "(%s) AND ", filter);
+    scols_into(&b, 1, &key);
+    sb_printf(&b, " BETWEEN %.0f AND %.0f ORDER BY ", lo, hi);
+    scols_into(&b, 1, &key);
+    return sb_take(&b);
+}
+
+char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int own,
+			const char *values, const char *id, int ncols, const char *const *cols)
+{
+    sbuf b;
+    int i;
+    sb_init(&b);
+    sb_puts(&b, "CREATE TEMPORARY TABLE ");
+    quote_into(&b, name);
+    sb_puts(&b, " AS SELECT s.*");
+    if (own) { sb_puts(&b, " EXCLUDE ("); quote_into(&b, key); sb_puts(&b, ")"); }
+    for (i = 0; i < ncols; i++) { sb_puts(&b, ", v."); quote_into(&b, cols[i]); }
+    sb_printf(&b, " FROM %s AS s LEFT JOIN ", from);
+    quote_into(&b, values);
+    sb_puts(&b, " AS v ON ");
+    scols_into(&b, 1, &key);
+    sb_puts(&b, " = v.");
+    quote_into(&b, id);
+    sb_puts(&b, " ORDER BY ");
+    scols_into(&b, 1, &key);
+    return sb_take(&b);
+}
+
+char *xtx_sql_drop_table(const char *name)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "DROP TABLE IF EXISTS ");
+    quote_into(&b, name);
+    return sb_take(&b);
+}
+
+/* The rows of `select` where `cond` is true. */
+char *xtx_sql_where(const char *select, const char *cond)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "SELECT s.* FROM (%s) AS s WHERE %s", select, cond);
+    return sb_take(&b);
+}
+
 /* The views whose text xtx_sql_volatile() reads: none when no view has one of its words, as in nearly every database. */
 char *xtx_sql_definitions(void)
 {
