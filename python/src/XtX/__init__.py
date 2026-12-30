@@ -2,7 +2,7 @@
 
 Build a design from a formula with formulaic's functions:
 ``model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)``, for
-a data frame, a DuckDB table or Parquet files. Its matrix is identical, bit
+a data frame, a database table or Parquet files. Its matrix is identical, bit
 for bit, to formulaic's own. Without a formula, :func:`from_array` takes a
 numeric matrix and :func:`from_blocks` factor codes and numeric columns.
 The QR factorization of a design is :func:`qr`; products with it (``D @ B``, ``D.T @ Y``, ``D.crossprod()``,

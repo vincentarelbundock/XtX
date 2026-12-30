@@ -271,7 +271,8 @@ class Groups:
       sparse ``G1 x G2`` matrix (CSR);
     * ``g1.T @ (w * g2)``: the corresponding sparse sums of row weights;
     * ``design_statistic(D, "sum", by=g)``: sums or means (optionally
-      weighted) of the columns of a design, as a data frame.
+      weighted) of the columns of a design, a :class:`GroupStatistics`
+      with one row per group.
 
     Attributes
     ----------

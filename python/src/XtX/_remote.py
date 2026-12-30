@@ -334,11 +334,11 @@ def _colkind(ty: str) -> str:
 
 
 class RemoteDesign(_RemoteRows):
-    """A model matrix whose rows are in a DuckDB table.
+    """A model matrix whose rows are in a database or in Parquet files.
 
-    Built from a formula with ``materializer=XtX.FormulaicMaterializer`` when the data are a DuckDB
-    connection (with ``materializer_params={"table": name}``) or paths of Parquet files.  The matrix is
-    never formed: the database sums, by cell of the factors' levels, the
+    Built from a formula with ``materializer=XtX.FormulaicMaterializer`` when the data are a DuckDB relation
+    (``con.table("d")``), a connection to DuckDB or another database (with
+    ``materializer_params={"table": name}``) or paths of Parquet files.  The matrix is never formed: the database sums, by cell of the factors' levels, the
     products that are needed, and the C core assembles them into
 
     * ``D.crossprod(weights=None)``: X'WX (p x p);
