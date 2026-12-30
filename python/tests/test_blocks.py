@@ -46,18 +46,31 @@ def test_sparse_level_ids():
 
 @pytest.mark.parametrize("block", [
     dict(codes=[-1, 0]), dict(codes=[0., 1.]), dict(codes=[1]),
-    dict(positions=[-1]), dict(positions=[1]), dict(positions=[]),
-    dict(values=[[1, 2, 3]]), dict(values=[["a", "b"]]), dict(values=[[[1], [2]]]),
-    dict(codes=[0, 1], names=["a", "b"], positions=[1, 0]),
+    dict(positions=[-1]), dict(positions=[1]), dict(positions=[]), dict(positions=[-1], codes=[0, 1]),
+    dict(values=[[1, 2, 3]]), dict(values=[["a", "b"]]), dict(values=[[[1], [2]]]), dict(values=[1.0, 2.0]),
+    dict(codes=[0, 1], names=["a", "b"], positions=[1, 0]), dict(names=["a", "b"], values=[[1, 2]]),
 ])
 def test_invalid_block(block):
-    with pytest.raises(ValueError):
-        XtX.from_blocks([{"names": ["a"], **block}], n=2)
+    entry = "codes" if "codes" in block and "positions" not in block else "positions" if "positions" in block else "values"
+    with pytest.raises(ValueError, match=rf"`blocks\[1\]`: .*{entry}"):
+        XtX.from_blocks([{"names": ["1"]}, {"names": ["a"], **block}], n=2)
+
+
+def test_unknown_entries_of_a_block():
+    # (`value=` was ignored, and gave a column of ones)
+    with pytest.raises(TypeError, match=r"`blocks\[1\]` has an unknown entry, 'value'"):
+        XtX.from_blocks([dict(names=["1"]), dict(names=["x"], value=[[2.0, 3.0]])], n=2)
+    with pytest.raises(TypeError, match=r"`blocks\[0\]` has no `names`"):
+        XtX.from_blocks([dict(values=[[2.0, 3.0]])], n=2)
+    with pytest.raises(TypeError, match="`names` must be a list of strings, not 'x'"):
+        XtX.from_blocks([dict(names="x")], n=2)
+    with pytest.raises(ValueError, match=r"per row \(2\), not float64 values of shape \(3,\)"):
+        XtX.from_blocks([dict(names=["x"], values=[np.ones(3)])], n=2)
 
 
 @pytest.mark.parametrize("kwargs", [{}, dict(n=-1), dict(valid=[1, 0]), dict(n=2, valid=[True])])
 def test_invalid_rows(kwargs):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="`valid`"):
         XtX.from_blocks([], **kwargs)
 
 

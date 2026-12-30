@@ -55,7 +55,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
 
     Supply the input row count ``n`` or a boolean vector ``valid`` selecting rows.
     The design's index records the retained zero-based positions. Each block is
-    a mapping with ``names`` in output order and these optional entries:
+    a mapping with ``names`` in output order and these optional entries (any other is an error):
 
     * ``values``: a sequence of numeric vectors, one per numeric column.
     * ``codes``: one nonnegative integer per row identifying its level.
@@ -99,18 +99,19 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     if valid is not None:
         valid = array(valid)
         if valid.ndim != 1 or valid.dtype.kind != "b" or (n is not None and len(valid) != n):
-            raise ValueError("Supply a boolean validity mask with one entry per row.")
+            raise ValueError("`valid` must be a boolean vector with one value per row"
+                             f"{'' if n is None else f' ({n})'}, not {valid.dtype} values of shape {valid.shape}.")
         n = len(valid)
     if n is None or not 0 <= integer(n) <= np.iinfo(np.int32).max:
-        raise ValueError("Supply a valid row count or validity mask.")
+        raise ValueError("Give the number of rows, `n`, or the rows to keep as a boolean vector, `valid`.")
     index = np.arange(n) if valid is None or valid.all() else np.flatnonzero(valid)
     builder = Builder(len(index))
     buffers = {}
 
-    def register(vector, kinds):
+    def register(vector, kinds, what):
         a = array(vector)
         if a.ndim != 1 or len(a) != n or a.dtype.kind not in kinds:
-            raise ValueError("Expected one integer code or real numeric value per input row.")
+            raise ValueError(f"{what} per row ({n}), not {a.dtype} values of shape {a.shape}.")
         # Different array wrappers can refer to the same input. Hold a
         # reference until construction finishes so addresses cannot be reused.
         key = (a.__array_interface__["data"][0], a.dtype, a.strides)
@@ -121,21 +122,28 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
         a = buffers[key]
         return a if len(index) == n else a[index]
 
-    for block in blocks:
+    for k, block in enumerate(blocks):
+        unknown = [key for key in block if key not in ("names", "values", "codes", "positions")]
+        if unknown or "names" not in block:
+            raise TypeError(f"`blocks[{k}]` has {f'an unknown entry, {unknown[0]!r}' if unknown else 'no `names`'}: the "
+                            "entries of a block are `names`, `values`, `codes` and `positions`.")
         labels = block["names"]
         if isinstance(labels, str) or not all(isinstance(s, str) for s in labels):
-            raise TypeError("Supply a sequence of column names.")
+            raise TypeError(f"`blocks[{k}]`: `names` must be a list of strings, not {labels!r}.")
         positions = tuple(map(integer, block.get("positions", range(len(labels)))))
-        if len(positions) != len(labels) or any(i < 0 or i >= j for i, j in zip(positions, positions[1:])):
-            raise ValueError("Supply one increasing nonnegative position per name.")
+        if len(positions) != len(labels) or any(i >= j for i, j in zip((-1, *positions), positions)):
+            raise ValueError(f"`blocks[{k}]`: `positions` must hold one increasing nonnegative position for each of the "
+                             f"{len(labels)} names, not {positions}.")
         if not positions:
             continue
-        values = [register(v, "biuf") for v in block.get("values", ())]
+        values = [register(v, "biuf", f"`blocks[{k}]`: `values` must be a list of vectors, each with one real number")
+                  for v in block.get("values", ())]
         codes = block.get("codes")
-        code_key = register(codes, "iu") if codes is not None else None
+        code_key = None if codes is None else register(codes, "iu", f"`blocks[{k}]`: `codes` must hold one integer")
         width = len(values) or 1
-        if positions[0] < 0 or (codes is None and positions[-1] >= width):
-            raise ValueError("Invalid block column position.")
+        if codes is None and positions[-1] >= width:
+            raise ValueError(f"`blocks[{k}]`: without `codes`, a block has the columns of `values` or one column of ones: "
+                             f"its positions are below {width}, not {positions}.")
         start = 0
         for levels, indices in _runs(positions, width):
             parts = []
@@ -151,7 +159,7 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
                 if component is None:
                     raw = kept(code_key)
                     if raw.dtype.kind == "i" and raw.size and raw.min() < 0:
-                        raise ValueError("Codes must be nonnegative.")
+                        raise ValueError(f"`blocks[{k}]`: `codes` must be nonnegative, not {raw.min()}.")
                     ids, cmap = _factor(raw, levels)
                     component = builder.factor(key, ids, [""] * len(levels), cmap=cmap)
                 parts.append(component)
