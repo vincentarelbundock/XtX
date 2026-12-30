@@ -55,5 +55,24 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
         ref$indefinite + unname(rowSums(X2)),
         tolerance = 1e-10
     )
+    ## variables of very different sizes: the eigenvectors of V itself lose
+    ## the small variances
+    set.seed(1)
+    n <- 200
+    u <- data.frame(id = seq_len(n), z = rnorm(n), x = rnorm(n), big = exp(rnorm(n) + 27), rate = runif(n, 0, 1e-4))
+    u$sec <- 1.7e9 + sample(1e6, n, TRUE)
+    DBI::dbWriteTable(con, "u", u)
+    for (f in c(~ z + x, ~ big + rate, ~ big + I(big^2) + rate, ~ sec + z)) {
+        X <- model.matrix(f, u)
+        Ri <- backsolve(qr.R(qr(X, tol = 1e-14)), diag(ncol(X)))
+        h <- unname(rowSums((X %*% Ri)^2))
+        Ru <- design_matrix(f, con, table = "u")
+        expect_equal(rows(quadratic_diagonal(Ru, tcrossprod(Ri))), h, tolerance = 1e-6, info = deparse(f))
+    }
+    ## near the limits of double precision, with a zero diagonal, and zero
+    for (Vl in list(matrix(1e300, 2, 2), matrix(c(0, 1, 1, 0), 2), matrix(c(1e-320, 1, 1, 2), 2), matrix(0, 2, 2))) {
+        expect_equal(rows(quadratic_diagonal(R, Vl)), rowSums((model.matrix(~x, d) %*% Vl) * model.matrix(~x, d)),
+                     check.attributes = FALSE)
+    }
     test_con_done(con)
 }

@@ -252,6 +252,16 @@ def test_quadratic_diagonal_units(con, formula):
     np.testing.assert_allclose(got, want, rtol=1e-6)
 
 
+@pytest.mark.parametrize("V", [[[1e300, 1e300], [1e300, 1e300]], [[0, 1], [1, 0]], [[1e-320, 1], [1, 2]], [[0, 0], [0, 0]]])
+def test_quadratic_diagonal_limits(con, V):
+    d = pd.DataFrame({"i": [0, 1, 2], "x": [1., 2., -3.]})
+    con.execute("CREATE OR REPLACE TABLE lim AS SELECT * FROM d")
+    X = np.column_stack([np.ones(3), d.x])
+    got = quadratic_diagonal(design_matrix("~ x", con, table="lim"), np.array(V, dtype=float))
+    got = got.to_frame(keep="i").set_index("i").sort_index().to_numpy()[:, 0]
+    np.testing.assert_allclose(got, np.sum((X @ V) * X, axis=1), rtol=1e-12)
+
+
 def test_powers_of_the_infinities():
     con = duckdb.connect()
     con.execute("CREATE TABLE d AS SELECT i, v::DOUBLE AS v FROM (VALUES (0, '-inf'), (1, '-4'), (2, '0'), (3, '9'), "

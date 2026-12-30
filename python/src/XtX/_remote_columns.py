@@ -1073,7 +1073,7 @@ def _quad(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteCol
     s = np.where(s > 0, s, top)
     with np.errstate(over="ignore"):
         C = V / s[:, None] / s
-    if not np.max(np.abs(C)) < 1e300:  # (V is not a covariance matrix)
+    if not np.max(np.abs(C)) <= 2:  # (V is not a covariance matrix: C would lose its small entries)
         s = np.full(len(V), top)
         C = V / top / top
     w, U = np.linalg.eigh((C + C.T) / 2)
