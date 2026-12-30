@@ -596,6 +596,30 @@ def test_duckdb_and_unknown_dialects():
         _core.sql_translate("oracle", sql, [], "")
 
 
+def test_percent_signs_reach_the_driver_of_sqlalchemy():
+    sa = pytest.importorskip("sqlalchemy")
+    sent = []
+
+    class Cursor(sqlite3.Cursor):
+        def execute(self, sql, *parameters):  # (pymysql and psycopg format the statement if there are parameters, even none)
+            sent.append(parameters)
+            return super().execute(sql, *parameters)
+
+    class Connection(sqlite3.Connection):
+        def cursor(self, factory=Cursor):
+            return super().cursor(factory)
+
+    raw = sqlite3.connect(":memory:", factory=Connection)
+    raw.execute('CREATE TABLE t ("share_%" REAL, f TEXT)')
+    raw.executemany("INSERT INTO t VALUES (?, ?)", [(1, "50%"), (2, "10%s"), (3, "50%")])
+    raw.commit()
+    con = sa.create_engine("sqlite://", creator=lambda: raw, poolclass=sa.pool.StaticPool).connect()
+    sent.clear()
+    D = model_matrix("~ `share_%` + f", con, materializer=M, materializer_params={"table": "t"})
+    np.testing.assert_array_equal(D.crossprod(), [[3, 6, 2], [6, 14, 4], [2, 4, 2]])
+    assert sent and not any(sent)
+
+
 def _stand_in(module, name="Connection", **attributes):
     """A connection that a remote design recognises by the name of its class and module, without its driver."""
     return type(name, (), {"__module__": module, "cursor": lambda self: None, **attributes})()

@@ -184,7 +184,8 @@ class DialectConnection:
             result = self._con.query(sql).result()
             return _Result([f.name for f in result.schema], (r.values() for r in result), self)
         if self._kind == "alchemy":
-            result = self._con.exec_driver_sql(sql)
+            # (with an empty set of parameters, the drivers of MySQL and PostgreSQL would format the `%` of the names and values)
+            result = self._con.exec_driver_sql(sql, execution_options={"no_parameters": True})
             return _Result(list(result.keys()), iter(result), self)
         cursor = self._con.cursor()
         cursor.execute(sql)
