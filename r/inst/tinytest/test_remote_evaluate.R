@@ -78,7 +78,8 @@ local({
     expect_error(design_matrices(y ~ x, con, weights = w * x, table = "av"), order)
     expect_error(design_matrices(y ~ x, con, offset = w + x, table = "av"), order)
     expect_error(design_matrices(y ~ x, con, subset = w > 3, table = "av"), order)
-    expect_identical(DBI::dbListTables(con), tables)
+    ## (nothing was read into a table; those of earlier designs can go at any time)
+    expect_identical(setdiff(DBI::dbListTables(con), tables), character())
 
     ## constants, lookups and parameters are not paired, even when they have
     ## as many values as the table has rows
