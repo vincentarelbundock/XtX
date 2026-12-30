@@ -71,3 +71,20 @@ results <- function() {
          crossprod(D, weights = k))
 }
 expect_equal(design_fuse({ results() }), results())
+
+## `D %*% b` is a matrix, which is a vector of weights but does not scale a
+## design: an error in a block too, whatever is computed beside it.
+y <- mtcars$mpg
+beside <- list(
+    function(w) list(crossprod(D, D * w), crossprod(D, weights = w)),
+    function(w) list(crossprod(D, weights = w), crossprod(D, D * w)),
+    function(w) list(crossprod(D, weights = w), crossprod(D * w, y)),
+    function(w) list(crossprod(D, w * D), crossprod(D, y)),
+    function(w) list(crossprod(w * D), gram_diagonal(D, weights = w))
+)
+for (f in beside) {
+    expect_error(f(D %*% b), "can only be scaled by")
+    expect_error(design_fuse({ f(D %*% b) }), "can only be scaled by")
+    expect_error(design_fuse({ f(exp(D %*% b)) }), "can only be scaled by")
+    expect_equal(design_fuse({ f(drop(D %*% b)) }), f(drop(D %*% b)))
+}

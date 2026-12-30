@@ -313,14 +313,6 @@ xtx_graph_call <- function(node) {
         xtx_graph_node(node$args[[1L]]) && identical(node$args[[1L]], node$args[[2L]])) {
         args <- args[1L]
     }
-    if (node$op == "*" && length(args) == 2L) {
-        for (i in 1:2) {
-            x <- args[[i]]
-            if (is.matrix(x) && ncol(x) == 1L && xtx_is_any_design(args[[3L - i]])) {
-                args[[i]] <- drop(x)
-            }
-        }
-    }
     ## Use the original key in grouped SQL even for a grouping made before
     ## entering the block. Matched groupings only support lookup.
     for (i in seq_along(args)) {
@@ -376,7 +368,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     counts <- context$counts
     on.exit(context$counts <- counts, add = TRUE)
     kept <- done <- vapply(nodes, function(x) x$done, NA)
-    declined <- logical(length(nodes))
+    declined <- dropped <- logical(length(nodes))
     ## A requested score matrix must cross the wire anyway. Keep that copy
     ## for its Gram, but leave the SQL expression available for lookups.
     scores <- vector("list", length(nodes))
@@ -395,7 +387,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
     repeat {
         ask <- FALSE
         ready <- integer()
-        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + 8L * declined
+        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + 8L * declined + 16L * dropped
         plan <- xtx_plan_steps(graph, state)$steps
         for (s in seq_along(plan)) {
             step <- names(plan)[s]
@@ -426,6 +418,7 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
                     drop = {
                         for (x in nodes[at]) x$value <- NULL
                         done[at] <- FALSE
+                        dropped[at] <- TRUE
                     },
                     collect = for (i in at) {
                         x <- nodes[[i]]

@@ -72,6 +72,8 @@
   function that the block returns finds the values that it needs.
 * `crossprod(D, E)`, with `E` a copy of the design `D` whose variables were changed
   (`E$vars$x <- z`), uses the new values. It returned `crossprod(D)`.
+* In a `design_fuse()` block in memory, `(D %*% b) * D` is an error, as outside of it:
+  `D %*% b` is a matrix. Write `drop(D %*% b) * D`, or `crossprod(D, weights = D %*% b)`.
 * In `design_fuse(a = , b = )`, an expression no longer depends on those beside
   it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
   on a table of 2,000 rows or more stopped with "promise already under

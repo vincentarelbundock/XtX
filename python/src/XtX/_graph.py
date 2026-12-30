@@ -583,6 +583,7 @@ class Scope(dict):
             elif step == "drop":
                 for i in ids:
                     nodes[i].value = _missing
+                    state[i] |= 16
             elif step == "collect":
                 for i in ids:
                     nodes[i].value = _result(nodes[i].value, scores)

@@ -102,7 +102,7 @@ X <- m$x
 g <- design_groups(X, mtcars$cyl)
 scores <- design_fuse({
     p <- plogis(X %*% b)
-    crossprod(g, (p - m$y) * X)
+    crossprod(g, drop(p - m$y) * X)
 })
 all.equal(colSums(scores), drop(step$gradient))
 ```

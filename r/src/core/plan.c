@@ -118,6 +118,8 @@ static int split(const plan *P, int x, int *w, int *by)
     for (int j = 0; j < 2; j++) {
         int d = same(P, input(P, x, j)), o = same(P, input(P, x, 1 - j));
         if (d < 0 && is_local(type_of(P, d)) && !(o < 0 && is_local(type_of(P, o)))) {
+            const xtx_value *v = known(P, o);
+            if (P->recycle && v && v->ndim == 2) return x; /* (R scales a design by a vector only: an error) */
             *w = o;
             *by = x;
             return d;
@@ -311,8 +313,9 @@ static int compile(program *A, int i, int depth, term *out)
         const xtx_value *u = known(P, c);
         if (!is_column(u, A->k) || !is_number(u->type) || (A->coef != NONE && A->coef != c)) return 0;
         A->coef = c;
-        if (A->eta >= 0) *out = (term) {A->eta, XTX_VALUE_DOUBLE, u->ndim};
-        else if (!emit(A, XTX_EXPR_ETA, -1, -1, XTX_VALUE_DOUBLE, u->ndim, out)) return 0;
+        int ndim = P->recycle ? 2 : u->ndim; /* (X b is a matrix in R) */
+        if (A->eta >= 0) *out = (term) {A->eta, XTX_VALUE_DOUBLE, ndim};
+        else if (!emit(A, XTX_EXPR_ETA, -1, -1, XTX_VALUE_DOUBLE, ndim, out)) return 0;
         A->eta = out->step;
     } else if (op >= XTX_EXPR_NEG && op <= XTX_EXPR_SIGN) {
         if (n != 1 || !compile(A, input(P, i, 0), depth, &a) || !a.ndim || a.type != XTX_VALUE_DOUBLE ||
@@ -358,7 +361,7 @@ static int row_program(plan *P, int a, int b)
     A.design = d;
     term h = {-1, 0, 0}, g, s = {-1, 0, 0};
     /* a logical vector scales no rows, but a host may take it as weights */
-    if (a >= 0 && (!compile(&A, wg, 0, &h) || !h.ndim || (by != NONE && !is_number(h.type)))) return 0;
+    if (a >= 0 && (!compile(&A, wg, 0, &h) || !h.ndim || (by != NONE && (!is_number(h.type) || (P->recycle && h.ndim == 2))))) return 0;
     if (!compile(&A, y, 0, &g) || !g.ndim || !is_number(g.type)) return 0;
     /* Without X b the pair below is as fast or faster on a structured design. */
     if (A.coef == NONE && ((a < 0 && A.nodes == A.inputs) || (P->later && type_of(P, d) == XTX_VALUE_DESIGN))) return 0;
@@ -541,7 +544,7 @@ static int explicit(const plan *P, int i, int d, int w)
 static void plan_copies(plan *P)
 {
     for (int i = 0; i < P->n; i++) {
-        int d, w, by, d2, w2;
+        int d, w, by, d2, w2, by2;
         P->copy[i] = -1;
         if (!pending(P, i) || !(P->stage[i] & 1) || has(P, i, XTX_OP_DECLINED) || !gram(P, i, &d, &w, &by)) continue;
         int diagonal = kind(P, i) == XTX_OP_GRAM_DIAGONAL, own = explicit(P, i, d, w);
@@ -549,7 +552,9 @@ static void plan_copies(plan *P)
         for (int j = 0; j < P->n; j++) {
             if (j == i || kind(P, j) == XTX_OP_GRAM_DIAGONAL) continue;
             if (pending(P, j) ? P->stage[j] != P->stage[i] : !has(P, j, XTX_OP_FRESH)) continue;
-            if (!gram(P, j, &d2, &w2, &by) || d2 != d || w2 != w) continue;
+            if (!gram(P, j, &d2, &w2, &by2) || d2 != d || w2 != w) continue;
+            /* w can be a matrix, which R takes as weights but not in diag(w) X: only that operation can tell. */
+            if (P->recycle && by != NONE && by2 == NONE && !known(P, w)) continue;
             if (explicit(P, j, d, w)) {
                 if (j < i || !own || diagonal) P->copy[i] = j;
                 break;
@@ -701,21 +706,24 @@ static void plan_requested(plan *P, int late)
     end(P, at);
 }
 
-static void plan_steps(plan *P)
+/* `plain`: each operation by itself, without passes, copies or another plan. */
+static void plan_steps(plan *P, int plain)
 {
-    plan_copies(P);
+    if (plain) for (int i = 0; i < P->n; i++) P->copy[i] = -1;
+    else plan_copies(P);
     count_uses(P);
     plan_constants(P);
     plan_counts(P);
     int again = 0;
     for (int s = 0; s <= P->max && !again; s += 2) {
-        if (s && asks_again(P, s + 1)) { again = 1; break; }
-        if (!s) {
+        if (s && !plain && asks_again(P, s + 1)) { again = 1; break; }
+        if (!s && !plain) {
             plan_row_programs(P);
             again = plan_pairs(P);
             sweep(P);
         }
-        plan_predictions(P);
+        if (plain) for (int i = 0; i < P->n; i++) P->partner[i] = -1;
+        else plan_predictions(P);
         plan_algebra(P, s);
         if (!again) plan_reductions(P, s + 1);
     }
@@ -749,6 +757,25 @@ static void schedule(plan *P)
     }
 }
 
+/* Must an operation run again whose value was dropped? */
+static int repeats(const plan *P)
+{
+    for (int i = 0; i < P->n; i++) if (P->stage[i] >= 0 && !has(P, i, XTX_OP_DONE) && has(P, i, XTX_OP_DROPPED)) return 1;
+    return 0;
+}
+
+/* Does the plan ask for another one without computing anything? */
+static int stalls(const plan *P)
+{
+    int again = 0;
+    for (int i = 1; i < P->out.n; i += P->out.x[i] + 1) switch (P->out.x[i + 1]) {
+        case XTX_STEP_AGAIN: again = 1; break;
+        case XTX_STEP_CONSTANT: case XTX_STEP_COUNTS: case XTX_STEP_DROP: case XTX_STEP_COLLECT: break;
+        default: return 0;
+    }
+    return again;
+}
+
 int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, const xtx_value *outside,
               const xtx_value *value, int recycle, int *stage, int *size)
 {
@@ -762,11 +789,9 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
               .mark = mem + 7 * (size_t) n, .memo = mem + 8 * (size_t) n, .hold = mem + 9 * (size_t) n};
     for (int i = 0; i < n; i++) {
         if (m - pos < 3 || graph[pos + 1] < 0 || graph[pos + 1] > 1 || graph[pos + 2] < 0 || graph[pos + 2] > m - pos - 3 ||
-            state[i] < 0 || state[i] > 15) goto done;
+            state[i] < 0 || state[i] > 31) goto done;
         P.at[i] = pos;
-        P.mark[i] = P.hold[i] = 0;
         P.later |= state[i] & XTX_OP_FRESH;
-        P.over[i] = state[i] & XTX_OP_DONE ? 1 : 0;
         for (int j = 0; j < graph[pos + 2]; j++)
             if (graph[pos + 3 + j] >= i || graph[pos + 3 + j] < -outsides) goto done;
         pos += 3 + graph[pos + 2];
@@ -776,8 +801,16 @@ int *xtx_plan(int n, int m, const int *graph, const int *state, int outsides, co
          outside[-1 - outside[i].design].type == XTX_VALUE_SCALED)) goto done;
     if (pos != m) goto done;
     schedule(&P);
-    put(&P.out, 0); /* (never empty) */
-    plan_steps(&P);
+    for (int plain = repeats(&P); ; plain = 1) {
+        for (int i = 0; i < n; i++) {
+            P.mark[i] = P.hold[i] = 0;
+            P.over[i] = state[i] & XTX_OP_DONE ? 1 : 0;
+        }
+        P.out.n = 0;
+        put(&P.out, 0); /* (never empty) */
+        plan_steps(&P, plain);
+        if (plain || P.out.bad || !stalls(&P)) break;
+    }
     if (P.out.bad) free(P.out.x);
     else {
         out = P.out.x;
