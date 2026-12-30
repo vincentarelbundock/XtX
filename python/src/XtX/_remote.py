@@ -127,6 +127,13 @@ class _Untranslatable(NotImplementedError):
     pass
 
 
+class _NoColumn(ValueError):
+    """A name that is not a column, most often misspelt: the message says only that."""
+
+    def __init__(self, name: str):
+        super().__init__(f"The remote data has no column `{name}`.")
+
+
 def _in_memory(what: str) -> NotImplementedError:
     return NotImplementedError(f"{what} needs the rows in memory, and a remote design keeps them in the database; "
                                "build the design from a data frame instead.")
@@ -217,7 +224,7 @@ class _Translator:
     def numeric_column(self, name: str) -> str:
         ty = self.types.get(name)
         if ty is None:
-            raise _Untranslatable(f"`{name}` is not a column of the remote data")
+            raise _NoColumn(name)
         if not (ty.split("(")[0] in _INT_NUMERIC + _FLOAT_NUMERIC or ty == "BOOLEAN"):
             raise _Untranslatable(f"column `{name}` is not numeric ({ty})")
         if name not in self.columns:
@@ -484,7 +491,11 @@ class RemoteDesign(_RemoteRows):
 
     # -- the database ------------------------------------------------------------
     def _remember_n(self, count: int) -> None:
-        """Reuse the count of an ordinary product."""
+        """Reuse the count of an ordinary product. Another count than before: these are not the same rows."""
+        if self._n is not None and int(count) != self._n:
+            raise RuntimeError(
+                f"The remote data gave {int(count):,} rows, and {self._n:,} before: it changed, or its source gives "
+                "other rows each time it is read. Build the design again, on a table.")
         if self._n is None:
             self._n = int(count)
 
@@ -1004,7 +1015,7 @@ def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = Fal
     a backticked one such as `my col`)."""
     e = expr if lookup else expr.strip()
     if lookup and not e.isidentifier() and e not in types:
-        raise NotImplementedError(f"`{e}` is not a column of the remote data")
+        raise _NoColumn(e)
     if (lookup or e.isidentifier()) and e in types:
         k = _colkind(types[e])
         if k == "text":
@@ -1021,7 +1032,7 @@ def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = Fal
             and not tree.keywords and isinstance(tree.args[0], ast.Name)):
         col = aliases.get(tree.args[0].id, tree.args[0].id)
         if col not in types:
-            raise NotImplementedError(f"`{col}` is not a column of the remote data")
+            raise _NoColumn(col)
         k = _colkind(types[col])
         if k not in ("text", "bool", "int"):
             raise NotImplementedError(f"C({col}): column `{col}` has type {types[col]}; remote designs make "
@@ -1061,12 +1072,14 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         return result
 
     duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
-    from ._remote_source import RelationConnection
+    from ._remote_source import RelationConnection, check_stable
 
     if not duckdb:
         select, types = con.source(table)
     else:
         select = "SELECT * FROM %s" % _quote([table])[0] if table is not None else _select
+        if table is not None or isinstance(con, RelationConnection):
+            check_stable(con, select, table)
         if isinstance(con, RelationConnection):
             types = con.types()
         else:

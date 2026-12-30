@@ -29,7 +29,8 @@ xtx_need_duckdb <- function() {
 
 
 ## Entry point from design_matrix(), and from the fits (xtx_remote_frame()).
-## For the fits: `subset` (SQL over the source) restricts the rows; `extra`
+## For the fits: `subset` (SQL over the source) restricts the rows, after
+## the variables that R evaluates are computed from all of them; `extra`
 ## (named list of list(sql, inputs, kind), kind "numeric" for a numeric
 ## argument such as weights, "present" for columns that must only be
 ## present) adds variables in no term, which select rows; factor levels
@@ -65,12 +66,6 @@ xtx_remote <- function(
     chunk_size <- ra$chunk_size %||% getOption("xtx.chunk_size", 250000)
     checkmate::assert_number(chunk_size, lower = 1, finite = TRUE, .var.name = "chunk_size")
     src <- if (inherits(source, "xtx_src")) source else xtx_source(source, ra$table)
-    if (!is.null(subset)) {
-        src$select <- sprintf("SELECT s.* FROM (%s) AS s WHERE %s", src$select, subset)
-        src$base_table <- NULL
-        src$label <- paste(src$label, "(subset)")
-    }
-
     supplied <- inherits(object, "xtx_formula")
     if (supplied) {
         contrasts.arg <- object$contrasts
@@ -79,7 +74,7 @@ xtx_remote <- function(
     }
     if (inherits(object, "formula")) {
         return(xtx_remote_formula(
-            object, src, contrasts.arg, xlev, extra, drop_unused, override, engine, chunk_size, supplied
+            object, src, contrasts.arg, xlev, extra, drop_unused, override, engine, chunk_size, supplied, subset
         ))
     } else {
         if (!is.null(contrasts.arg) || !is.null(xlev)) {
@@ -125,7 +120,8 @@ xtx_remote_na <- function(na.action) {
 ## `proto` (a data frame with no rows and the columns of the data) and
 ## `types` (the kind of each column: "double", "integer", "logical",
 ## "character", "factor" or "other").
-xtx_source <- function(source, table = NULL) {
+## `check`: refuse a view that is drawn again by each query.
+xtx_source <- function(source, table = NULL, check = TRUE) {
     holder <- new.env(parent = emptyenv())
     base_table <- NULL
     if (is.character(source)) {
@@ -157,9 +153,13 @@ xtx_source <- function(source, table = NULL) {
         qt <- xtx_db_table(con, table)
         select <- sprintf("SELECT * FROM %s", qt)
         label <- sprintf("table %s", qt)
-        ## A DuckDB table may support rowid. Probe only for batch reads.
-        if (!xtx_is_db(con)) base_table <- holder$candidate <- qt
+        if (!xtx_is_db(con)) {
+            if (check) xtx_check_stable(con, select, qt)
+            ## A DuckDB table may support rowid. Probe only for batch reads.
+            base_table <- holder$candidate <- qt
+        }
     }
+    xtx_drop_unused(con)
     proto <- if (xtx_is_db(con)) {
         xtx_db_proto(con, select)
     } else {
@@ -175,11 +175,25 @@ xtx_source <- function(source, table = NULL) {
         if ("enable_external_file_cache" %in% settings)
             xtx_db_execute(con, "SET enable_external_file_cache = false")
     }
-    types <- vapply(proto, xtx_col_type, "")
+    types <- xtx_col_types(proto)
     structure(
         list(holder = holder, select = select, base_table = base_table, label = label, proto = proto, types = types),
         class = "xtx_src"
     )
+}
+
+## Each product reads the source again: a sample, or a random function,
+## would give other rows to X'X than to X'y. Refuse them, in the text of the
+## source or of a view that it reads.
+xtx_check_stable <- function(con, select, name) {
+    views <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list()))
+    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), enc2utf8(views$name), enc2utf8(views$text))) {
+        stop(
+            sprintf("%s gives other rows or values each time it is read (a sample, or a random function), ", name),
+            "and each product of a remote design reads it again. Store its rows in a table first.",
+            call. = FALSE
+        )
+    }
 }
 
 xtx_remote_base_table <- function(src) {
@@ -196,6 +210,12 @@ xtx_remote_base_table <- function(src) {
 }
 
 xtx_con <- function(D) D$src$holder$con
+
+## The kind of each column. The attribute "dates" names those of kind
+## "other" that hold dates, which conditions compare (xtx_sql_bool()).
+xtx_col_types <- function(proto) {
+    structure(vapply(proto, xtx_col_type, ""), dates = names(proto)[vapply(proto, inherits, NA, "Date")])
+}
 
 xtx_col_type <- function(x) {
     if (is.factor(x)) {
@@ -294,13 +314,14 @@ xtx_tmp_name <- function(prefix) {
 ## factor(x), as.factor(x) or as.character(x) of a column x that is text,
 ## an ENUM or an integer: a factor variable on that column, which the
 ## database groups by its text (xtx_sql_base()). Its levels are those R
-## gives: of factor(x), the values in their order (of an integer column,
-## numeric; of an ENUM, that of its type); of as.character(x), a character
+## gives: of factor(x), the values that occur (`used`) in their order (of an
+## integer column, numeric; of an ENUM, that of its type); of as.factor(x),
+## the same, but every level of an ENUM; of as.character(x), a character
 ## variable, which a model frame makes a factor with levels sorted as text
 ## (`text`). A column that R reads as double (BIGINT, DOUBLE, DECIMAL) is one
 ## in DuckDB when its values are whole (xtx_remote_numbers()). Other columns
 ## (a logical has other labels) and other calls (with `levels` or `labels`)
-## are evaluated in R. list(col, text), or NULL.
+## are evaluated in R. list(col, text, used), or NULL.
 xtx_factor_call <- function(e, types, env = NULL) {
     if (!is.call(e) || length(e) != 2L || !is.name(e[[1L]]) || !is.name(e[[2L]])) {
         return(NULL)
@@ -316,7 +337,7 @@ xtx_factor_call <- function(e, types, env = NULL) {
     ) {
         return(NULL)
     }
-    list(col = col, text = fn == "as.character")
+    list(col = col, text = fn == "as.character", used = fn == "factor")
 }
 
 xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case, env) {
@@ -364,6 +385,7 @@ xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case, env) {
         v$kind <- "factor"
         v$col <- fc$col
         v$text <- fc$text
+        v$used <- fc$used
         return(v)
     }
     if (name %in% names(xlevels)) {
@@ -430,14 +452,21 @@ xtx_remote_formula <- function(
     override = list(),
     engine = "auto",
     chunk_size = 250000,
-    supplied = FALSE
+    supplied = FALSE,
+    subset = NULL
 ) {
-    D <- list(src = src, na = "omit", chunk_size = as.integer(chunk_size))
+    D <- list(src = src, na = "omit", chunk_size = as.integer(chunk_size), subset = subset)
     tt <- stats::terms(formula, data = src$proto)
     tv <- xtx_terms_vars(tt)
     types <- src$types
     D$vars <- Map(function(nm, e) xtx_remote_var(nm, e, types, D, NULL, TRUE, environment(tt)), tv$names, tv$exprs)
     names(D$vars) <- tv$names
+    ## (a misspelt name, before anything is read)
+    for (v in D$vars) {
+        if (v$kind == "other" && is.name(v$expr) && !length(v$inputs) && !exists(v$expr, envir = environment(tt))) {
+            stop(sprintf("object '%s' not found", as.character(v$expr)), call. = FALSE)
+        }
+    }
     ## variables computed in R into columns of the source
     for (nm in names(override)) {
         D$vars[[nm]]$kind <- "numeric"
@@ -513,18 +542,23 @@ xtx_remote_formula <- function(
 ## side effects or change before a design is used. Evaluate those eagerly.
 xtx_defer_transform <- function(v, env) {
     e <- v$expr
-    if (!is.call(e) || length(e) < 2L || !is.name(e[[2L]]) ||
-        !as.character(e[[2L]]) %in% v$inputs) return(FALSE)
-    if (!all(vapply(as.list(e)[-(1:2)], is.atomic, NA))) return(FALSE)
+    is.call(e) && length(e) >= 2L && is.name(e[[2L]]) && as.character(e[[2L]]) %in% v$inputs &&
+        all(vapply(as.list(e)[-(1:2)], is.atomic, NA)) && !is.null(xtx_transform_name(e, env))
+}
+
+## The transformation that call `e` makes, one whose parameters
+## makepredictcall() keeps: "poly", "scale", "ns" or "bs"; NULL for another.
+xtx_transform_name <- function(e, env) {
     fun <- e[[1L]]
     if (is.call(fun)) {
-        return(deparse2(fun) %in% c("stats::poly", "splines::ns", "splines::bs", "base::scale"))
+        nm <- c("stats::poly", "base::scale", "splines::ns", "splines::bs")
+        return(if (deparse2(fun) %in% nm) sub(".*::", "", deparse2(fun)))
     }
     nm <- as.character(fun)
-    if (!nm %in% c("poly", "scale", "ns", "bs")) return(FALSE)
+    if (!is.name(fun) || !nm %in% c("poly", "scale", "ns", "bs")) return(NULL)
     impl <- get0(nm, envir = env, mode = "function", inherits = TRUE)
-    !is.null(impl) && identical(impl, switch(nm, poly = stats::poly, scale = base::scale,
-                                             ns = splines::ns, bs = splines::bs))
+    known <- switch(nm, poly = stats::poly, scale = base::scale, ns = splines::ns, bs = splines::bs)
+    if (identical(impl, known)) nm
 }
 
 ## An R promise memoizes the layout across copies. A modification unwraps
@@ -576,78 +610,76 @@ xtx_pending_schema <- function(x) {
     out
 }
 
+## The variables that R evaluates are evaluated first, on every row of the
+## source, as model.frame() does before it drops rows and takes a subset.
 xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine) {
-    src <- D$src
-    types <- src$types
-    sample <- if (D$schema_only) src$proto else xtx_remote_sample(D)
-    env <- environment(tt)
+    D$terms_full <- tt
+    D <- xtx_remote_evaluate(D, engine, tv$calls)
     predvars <- tv$exprs
-    xlevels <- list()
     for (j in seq_along(D$vars)) {
         v <- D$vars[[j]]
-        if (v$kind == "factor") {
+        if (!is.null(v$call)) predvars[[j]] <- v$call
+        ## (contrasts given in the formula, as C(g, contr.sum))
+        if (!is.null(v$contrasts) && is.null(contrasts.arg[[v$name]])) contrasts.arg[[v$name]] <- v$contrasts
+    }
+    ## (the levels found before this are not those of the rows now used)
+    moved <- !is.null(D$evaluated) || !is.null(D$subset)
+    if (!is.null(D$subset)) {
+        D$src$select <- xtx_sql_text(D, "where", D$src$select, D$subset)
+        D$src$base_table <- NULL
+        D$src$label <- paste(D$src$label, "(subset)")
+        D$subset <- NULL
+    }
+    src <- D$src
+    sample <- if (D$schema_only) src$proto else xtx_remote_sample(D)
+    xlevels <- list()
+    for (v in D$vars) {
+        if (v$kind != "factor") next
+        lv <- if (src$types[[v$col]] == "factor" && !isTRUE(v$text)) levels(src$proto[[v$col]]) else v$levels
+        if (is.null(lv) || drop_unused || isTRUE(v$used)) {
             ## (as.character(x): a character variable, whose levels are the
             ## values that occur, sorted as text)
-            x <- if (types[[v$col]] == "factor" && !drop_unused && !isTRUE(v$text)) {
-                src$proto[[v$col]]
-            } else if (!is.null(v$found)) {
-                factor(v$found, levels = v$found)
-            } else if (!is.null(D$cache$cell_levels[[j]])) {
-                D$cache$cell_levels[[j]]
+            x <- if (xtx_is_number(D, v)) {
+                labels <- if (!moved) v$found
+                labels <- labels %||% xtx_number_labels(xtx_remote_numbers(D, v$col))
+                factor(labels, levels = labels)
             } else {
-                xtx_remote_distinct(D, v$col)[[1L]]
+                D$cache$cell_levels[[match(v$name, names(D$vars))]] %||% xtx_remote_distinct(D, v$col)[[1L]]
             }
-            if (isTRUE(v$text)) {
-                x <- as.character(x)
+            used <- levels(droplevels(as.factor(if (isTRUE(v$text)) as.character(x) else x)))
+            if (!is.null(v$contrasts) && length(used) < length(lv)) {
+                warning(sprintf("contrasts dropped from factor %s due to missing levels", v$name), call. = FALSE)
+                if (identical(contrasts.arg[[v$name]], v$contrasts)) contrasts.arg[[v$name]] <- NULL
             }
-            x <- as.factor(x)
-            if (drop_unused) {
-                x <- droplevels(x)
-            }
-            xlevels[[v$name]] <- levels(x)
-        } else if (v$kind == "other") {
-            val <- tryCatch(eval(v$expr, sample, env), error = function(e) e)
-            if (is.factor(val) || is.character(val)) {
-                ## levels from the distinct values of the inputs
-                inp <- xtx_remote_distinct(D, v$inputs)
-                fx <- as.factor(eval(v$expr, inp, env))
-                lv <- levels(if (drop_unused) droplevels(fx) else fx)
-                xlevels[[v$name]] <- lv
-            } else if (!is.logical(val)) {
-                ## does model.frame() fix parameters from the data?
-                changed <- inherits(val, "error") ||
-                    !identical(stats::makepredictcall(val, tv$calls[[j]]), tv$calls[[j]])
-                if (changed) {
-                    full <- xtx_query(
-                        D,
-                        sprintf(
-                            "SELECT %s FROM (%s) AS s",
-                            paste0("s.", xtx_qi(D, v$inputs), collapse = ", "),
-                            src$select
-                        )
-                    )
-                    predvars[[j]] <- stats::makepredictcall(eval(v$expr, full, env), tv$calls[[j]])
-                }
-            }
+            lv <- if (is.null(lv)) used else intersect(lv, used)
         }
+        xlevels[[v$name]] <- lv
     }
     for (nm in names(xlev)) {
         xlevels[[nm]] <- xlev[[nm]]
     }
-    attr(tt, "predvars") <- as.call(c(list(as.name("list")), predvars))
-    for (j in seq_along(predvars)) {
-        D$vars[[j]]$expr <- predvars[[j]]
-    }
     if (!D$schema_only && !nrow(sample)) {
-        stop(structure(
-            class = c("xtx_no_rows", "error", "condition"),
-            list(message = "The remote data has no complete rows.", call = NULL)
-        ))
+        xtx_no_rows()
     }
-    D$plan <- xtx_plan_formula(tt, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL)
-    D$terms_full <- tt
+    plan <- xtx_plan_formula(
+        D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL
+    )
+    if (!is.null(attr(D$terms_full, "predvars"))) {
+        ## The variables of this design are columns; those of new data are
+        ## computed again, with the parameters learned here.
+        attr(tt, "predvars") <- as.call(c(list(as.name("list")), predvars))
+        plan <- xtx_new_plan(tt, plan$xlevels, plan$contrasts, NULL, data_classes = plan$data_classes)
+    }
+    D$plan <- plan
     D$prototype_rows <- sample
     xtx_remote_finish(D, engine)
+}
+
+xtx_no_rows <- function() {
+    stop(structure(
+        class = c("xtx_no_rows", "error", "condition"),
+        list(message = "The remote data has no complete rows.", call = NULL)
+    ))
 }
 
 ## A remote design from a specification: score the remote data.
@@ -693,13 +725,15 @@ xtx_remote_check_classes <- function(plan, src, tv, xl) {
 }
 
 ## Model variables that SQL cannot compute (kind "other": in a term, or the
-## response) are evaluated in R, batch by batch, into columns of a temporary
-## table, which becomes the source of the design (xtx_materialize()): a
-## numeric variable is then a column (several for a matrix, as poly(x, 2)
-## gives), a factor, character or logical one a column of that type. With
-## engine = "sql" this is refused; otherwise a message names the first such
-## term. (offset() terms in no term stay as they are: a fit or a prediction
-## evaluates them.)
+## response) are evaluated in R into columns of a temporary table, which
+## becomes the source of the design (xtx_materialize()): a numeric variable
+## is then a column (several for a matrix, as poly(x, 2) gives), a factor,
+## character or logical one a column of that type. The variables of the
+## design (D$vars, and the predvars of D$terms_full) then read these
+## columns: nothing evaluates the expression a second time, on other rows.
+## With engine = "sql" this is refused; otherwise a message names the first
+## such term. (offset() terms in no term stay as they are: a fit or a
+## prediction evaluates them.)
 xtx_remote_notice <- function(D, tt, engine) {
     tv <- xtx_terms_vars(tt)$names
     fac <- attr(tt, "factors")
@@ -730,27 +764,31 @@ xtx_remote_notice <- function(D, tt, engine) {
     list(todo = todo, what = what, label = label)
 }
 
-xtx_remote_evaluate <- function(D, engine) {
-    notice <- D$notice %||% xtx_remote_notice(D, D$plan$terms, engine)
+## `calls`: the calls of the variables in the formula, when the design
+## learns the parameters of their transformations.
+xtx_remote_evaluate <- function(D, engine, calls = NULL) {
+    tt <- D$terms_full
+    notice <- D$notice %||% xtx_remote_notice(D, tt, engine)
     if (is.null(notice)) return(D)
     D$notice <- NULL
-    what <- notice$what
-    label <- notice$label
     idx <- match(notice$todo, names(D$vars))
     cols <- paste0(xtx_free_prefix(D$src, "__xtx_var"), idx)
     xl <- names(D$plan$xlevels)
+    cl <- D$plan$data_classes
     src <- xtx_materialize(
         D$src,
         stats::setNames(lapply(D$vars[idx], function(v) v$expr), cols),
-        environment(D$terms_full) %||% globalenv(),
+        environment(tt) %||% globalenv(),
         chunk_size = D$chunk_size,
         model = stats::setNames(
-            lapply(D$vars[idx], function(v) {
+            lapply(idx, function(j) {
+                v <- D$vars[[j]]
                 list(
                     inputs = v$inputs,
                     factor = v$name %in% xl,
                     label = v$name,
-                    class = D$plan$data_classes[v$name][!is.na(names(D$plan$data_classes[v$name]))]
+                    class = if (v$name %in% names(cl)) cl[v$name],
+                    call = calls[[j]]
                 )
             }),
             cols
@@ -758,24 +796,45 @@ xtx_remote_evaluate <- function(D, engine) {
     )
     D$src <- src
     info <- attr(src, "model")
+    predvars <- xtx_terms_vars(tt)$exprs
     for (i in seq_along(idx)) {
         v <- D$vars[[idx[i]]]
         f <- info[[cols[i]]]
         v$evaluated <- v$reason
         v$reason <- NULL
         v$kind <- f$kind
+        v$inputs <- f$cols
+        v[c("levels", "contrasts", "call")] <- f[c("levels", "contrasts", "call")]
         if (f$kind == "numeric") {
             v$sql <- sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, f$cols))
             v[["k"]] <- length(f$cols)
         } else {
             v$col <- f$cols
         }
+        v$expr <- predvars[[idx[i]]] <- xtx_evaluated_expr(f)
         D$vars[[idx[i]]] <- v
     }
+    attr(D$terms_full, "predvars") <- as.call(c(list(as.name("list")), predvars))
     D$filter <- xtx_remote_filter(D)
-    D$evaluated <- sprintf("%s `%s` is evaluated in R", what, label)
+    D$evaluated <- sprintf("%s `%s` is evaluated in R", notice$what, notice$label)
     D
 }
+
+## The value of an evaluated variable (the info of xtx_eval_model()) as an
+## expression over its columns: a matrix has its column names, a factor its
+## levels, which the text of its column does not give.
+xtx_evaluated_expr <- function(f) {
+    cols <- lapply(f$cols, as.name)
+    if (!is.null(f$levels)) {
+        as.call(list(base::factor, cols[[1L]], levels = f$levels, ordered = f$ordered))
+    } else if (f$matrix) {
+        as.call(c(list(xtx_evaluated_matrix, f$names), cols))
+    } else {
+        cols[[1L]]
+    }
+}
+
+xtx_evaluated_matrix <- function(names, ...) matrix(c(...), ncol = ...length(), dimnames = list(NULL, names))
 
 ## Levels, columns, term structures.
 xtx_remote_finish <- function(D, engine) {
@@ -847,9 +906,20 @@ xtx_remote_finish <- function(D, engine) {
 }
 
 ## All copies on the same rows share the count, including derived columns.
+## Another count than before: the rows are not those of the earlier results.
 xtx_remote_set_n <- function(D, n) {
     n <- as.numeric(n)
     cache <- D$cache
+    known <- cache$n %||% D$n
+    if (!is.null(known) && !identical(as.numeric(known), n)) {
+        stop(
+            sprintf(
+                "The remote data gave %s rows, and %s before: it changed, or its source gives other rows each time it is read. Build the design again, on a table.",
+                xtx_fmt_count(n), xtx_fmt_count(known)
+            ),
+            call. = FALSE
+        )
+    }
     if (is.environment(cache)) cache$n <- n
     n
 }

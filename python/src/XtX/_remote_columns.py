@@ -1034,7 +1034,7 @@ def design_column(D: Any, column: str) -> RemoteColumn:
 
 def column_sql(column: str, types: dict, duckdb: bool) -> tuple[str, list | None, str | None]:
     """The SQL of a column or of an expression, as a double; its label; and SQL text as is, to group by."""
-    from ._remote import _Translator
+    from ._remote import _NoColumn, _Translator
 
     if column in types:
         if types[column].split("(")[0] not in _NUMERIC:
@@ -1042,7 +1042,7 @@ def column_sql(column: str, types: dict, duckdb: bool) -> tuple[str, list | None
         return "CAST(s.%s AS DOUBLE)" % _quote([column])[0], [column], None
     try:
         return _Translator(types, duckdb)(column), None, None
-    except NotImplementedError:  # (includes _Untranslatable: no translation, so SQL text)
+    except (NotImplementedError, _NoColumn):  # (no translation, so SQL text)
         return "CAST((%s) AS DOUBLE)" % column, None, "(%s)" % column
 
 

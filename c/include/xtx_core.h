@@ -1109,6 +1109,12 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
 typedef struct { char k; int s, e, m; } xtx_sql_token;
 int xtx_sql_tokenize(const char *sql, xtx_sql_token **tokens, int *n);
 
+/* Does a DuckDB source give other rows or values each time it is read (1), from its text `sql` and the texts of the n
+   views of the database, which the query xtx_sql_definitions() reads (name, text)?  -1 when memory runs out.  Not
+   seen: a random function inside a macro, and what the table functions of a view read. */
+int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts);
+char *xtx_sql_definitions(void);
+
 /* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
    others (-1 when memory runs out).  xtx_sql_fuse(): the plan of n of them for one connection; lev[i] has the numbers
    of levels of the nlev[i] variables of the design of statement i (0: not a factor; the keys __xtx_c<j> are theirs).
@@ -1312,6 +1318,21 @@ char *xtx_sql_filter_ok(int n, const char *const *conds);
 char *xtx_sql_na_flag(const char *cond);
 /* Which terms have a missing value in a row used: SUM(flag) AS __xtx_bad<k> for each term's condition (k from 1). */
 char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
+/* Columns that the host computes from the rows of a source.  xtx_sql_eval_copy(): a table of the rows of `select` with a
+   row number `key`, for a source without rowid.  Then, for the rows of table `from` (SQL) in the order of `key`:
+   the columns `cols` of rows lo..hi (those with `filter`; NULL: all), after the row number, named `id`; and table
+   `name`, the rows of `from` (without `key` if `own`) with columns `cols` of table `values`, in which `id` is the row
+   number (NULL in the rows that it has not). */
+char *xtx_sql_eval_copy(const char *name, const char *select, const char *key);
+char *xtx_sql_eval_rows(const char *from, const char *key, const char *id, const char *filter,
+			double lo, double hi, int ncols, const char *const *cols);
+char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int own,
+			const char *values, const char *id, int ncols, const char *const *cols);
+char *xtx_sql_drop_table(const char *name);
+/* The rows of `select` where `cond` is true. */
+char *xtx_sql_where(const char *select, const char *cond);
+/* The constant of a DATE, from its text YYYY-MM-DD (NULL: another text). */
+char *xtx_sql_date(const char *iso);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
@@ -1364,17 +1385,17 @@ typedef struct {
 xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q);
 /* ---- the SQL of columns and statistics, for both hosts (sqltext.c) ---- */
 /* A function of SQL expressions, with the rules for NULL, NaN and the infinities that the hosts promise: log, log2, log10,
-   logb (x, base), log1p, pow (R's), power (NumPy's), greatest and least (of any number), * (as doubles), isnan, isinf,
+   logb (x, base), log1p, plogis, pow (R's), power (NumPy's), greatest and least (of any number), * (as doubles), isnan, isinf,
    isfinite and missing (never NULL), and of a group key: key (an error where it is missing) and key_missing.  A number is
    written CAST('...' AS DOUBLE).  NULL: another name or number of arguments. */
 char *xtx_sql_fn(const char *name, int n, const char *const *args);
 /* A condition on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
-   `a` and `b`, "%in%" with `b` the list of constants, or "is.na" (`b` unused).  R and NumPy compare nothing with NaN, and
-   DuckDB puts NaN above every number: nan_a and nan_b tell that an operand can be NaN, which counts as missing.  Where an
-   operand is missing, `missing` says what the condition is: XTX_SQL_NULL (R's NA); XTX_SQL_FILTER, NULL or false, as for
-   a condition that only selects rows (its operands are compared bare, so that a scan can skip rows by the range of a
-   column); XTX_SQL_NEVER, what NumPy says of NaN (false, and true for "!="; the operands are read as doubles).  NULL: an
-   unknown operator. */
+   `a` and `b`, "%in%" with `b` the list of constants (it can be empty; nan_b: a missing value is one of them), or
+   "is.na" (`b` unused).  R and NumPy compare nothing with NaN, and DuckDB puts NaN above every number: nan_a and nan_b
+   tell that an operand can be NaN, which counts as missing.  Where an operand is missing, `missing` says what the
+   condition is: XTX_SQL_NULL (R's NA); XTX_SQL_FILTER, NULL or false, as for a condition that only selects rows (its
+   operands are compared bare, so that a scan can skip rows by the range of a column); XTX_SQL_NEVER, what NumPy says of
+   NaN (false, and true for "!="; the operands are read as doubles).  NULL: an unknown operator. */
 enum { XTX_SQL_NULL = 0, XTX_SQL_FILTER = 1, XTX_SQL_NEVER = 2 };
 char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int missing);
 /* A statistic of the columns `x` in the rows of `source` (a name, or a SELECT in brackets), within the groups of `keys` if

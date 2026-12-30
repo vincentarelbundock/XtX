@@ -126,7 +126,8 @@ Since
 \code{stats::plogis()} does not dispatch on its input, use \code{plogis(eta)}
 directly in the block. For a helper defined outside the block, pass
 \code{plogis} as a function argument or use \code{stats::plogis(design_compute(eta))}
-to evaluate the prediction first.
+to evaluate the prediction first. With remote data, the database computes
+\code{plogis(eta)}; outside a block, write \code{with(D, plogis(eta))}.
 }
 
 \section{Explicit compression}{

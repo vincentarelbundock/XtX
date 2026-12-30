@@ -96,7 +96,20 @@ xtx_with_functions <- function() {
             )
         }
     }
-    list(
+    ## Functions with no SQL translation. Without a method, some would take
+    ## the column for the list that it is, and return numbers.
+    none <- c(
+        "nchar", "nzchar", "duplicated", "unique", "format", "as.numeric", "as.double", "as.integer", "as.character",
+        "as.logical", "median", "quantile", "sd", "var", "cor"
+    )
+    none <- lapply(stats::setNames(none, none), function(name) {
+        f <- get(name, asNamespace("stats"))
+        function(...) {
+            if (any_col(...)) stop(sprintf("%s() has no SQL translation", name), call. = FALSE)
+            f(...)
+        }
+    })
+    c(none, list(
         ifelse = function(test, yes, no) {
             if (!any_col(test, yes, no)) {
                 return(base::ifelse(test, yes, no))
@@ -228,6 +241,23 @@ xtx_with_functions <- function() {
                 )
             })
         },
+        plogis = xtx_plogis,
+        `%in%` = function(x, table) {
+            if (!any_col(x, table)) {
+                return(base::`%in%`(x, table))
+            }
+            type <- if (xtx_is_column(x) && !xtx_is_column(table) && xtx_ncols(x) == 1L) xtx_column_type(x) else "other"
+            text <- type %in% c("character", "factor")
+            if (type == "other" || is.object(table) || !(if (text) is.character(table) else is.numeric(table))) {
+                stop("%in% of a remote column needs values of its type", call. = FALSE)
+            }
+            fr <- unclass(x)$frame
+            vals <- table[!is.na(table) | is.nan(table)]
+            vals <- if (text) xtx_db_string(xtx_con(fr), vals) else if (length(vals)) xtx_sql_double(vals)
+            missing <- length(vals) < length(table)
+            sql <- xtx_sql_text(fr, "condition", "%in%", xtx_column_arith(x), FALSE, paste(vals, collapse = ", "), missing, FALSE)
+            xtx_column(fr, sql, notnull = TRUE, lgl = TRUE)
+        },
         pcauchy = function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {
             if (!any_col(q, location, scale)) {
                 return(stats::pcauchy(q, location, scale, lower.tail, log.p))
@@ -251,7 +281,7 @@ xtx_with_functions <- function() {
                 )
             })
         }
-    )
+    ))
 }
 
 xtx_with_remote <- function(x, e, env) {
@@ -275,9 +305,22 @@ xtx_with_remote <- function(x, e, env) {
         col
     })
     names(cols) <- used
-    ev <- list2env(c(xtx_with_functions(), cols), parent = env)
-    out <- tryCatch(eval(e, ev), error = function(err) err)
+    ## (a function of the caller with one of these names is the caller's)
+    fns <- xtx_with_functions()
+    ns <- asNamespace("stats")
+    fns <- fns[vapply(names(fns), function(f) identical(get0(f, env, mode = "function"), get(f, ns)), NA)]
+    ev <- list2env(c(fns, cols), parent = env)
+    ## (warnings of an attempt that fails say nothing about the result)
+    warned <- list()
+    out <- tryCatch(
+        withCallingHandlers(eval(e, ev), warning = function(w) {
+            warned <<- c(warned, list(w))
+            invokeRestart("muffleWarning")
+        }),
+        error = function(err) err
+    )
     if (!inherits(out, "error")) {
+        for (w in warned) warning(w)
         if (inherits(out, "SQL")) {
             return(design_column(D, out))
         }
@@ -298,13 +341,16 @@ xtx_with_remote <- function(x, e, env) {
     if (any(from_env) || !length(used)) {
         stop(out)
     }
+    ## (a comparison of dates has no method for a column)
+    condition <- xtx_sql_bool(e, types, xtx_con(D), env)$sql
+    if (!is.null(condition)) return(xtx_column(D, condition, lgl = TRUE))
     message(sprintf(
         "Evaluated in R: `%s` (no SQL translation: %s).",
         paste(deparse(e, width.cutoff = 500L), collapse = " "),
         conditionMessage(out)
     ))
-    r <- xtx_p_resolve(D, list(value = e), env)
-    r$cols$value
+    ## (one value, as median(x): that value, as in memory)
+    tryCatch(xtx_p_resolve(D, list(value = e), env, logical = NA)$cols$value, xtx_scalar = function(s) s$value)
 }
 
 #' @rdname design_methods

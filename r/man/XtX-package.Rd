@@ -46,8 +46,8 @@ the section Repeated rows of \link{design_methods}.
 column-structured kernels of the products with finite designs; the
 kernels that compute row by row are used instead.
 \item \code{xtx.chunk_size} (default \code{250000}): the rows per batch when variables
-of a remote design are evaluated in R; the default of the argument
-\code{chunk_size} of \code{\link[=design_matrix]{design_matrix()}}.
+of a remote design are evaluated in R in batches; the default of the
+argument \code{chunk_size} of \code{\link[=design_matrix]{design_matrix()}}.
 \item \code{xtx.remote_max_rows} (default \code{1e5}): the most rows of a remote design
 that \code{as.matrix()} and the conversion to a sparse matrix collect in
 memory without \code{force = TRUE}.

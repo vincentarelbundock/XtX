@@ -58,6 +58,7 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"power", 2, "(CASE WHEN $2 = 0 OR $1 = 1 THEN CAST(1 AS DOUBLE) ELSE pow($1, $2) END)"},
     {"pow", 2, "(CASE WHEN $2 = 0 OR $1 = 1 THEN CAST(1 AS DOUBLE) WHEN $1 < 0 AND (isinf(CAST($2 AS DOUBLE)) OR "
                "(isinf(CAST($1 AS DOUBLE)) AND $2 <> floor($2))) THEN " NAN_SQL " ELSE pow($1, $2) END)"},
+    {"plogis", 1, "(1 / (1 + exp(-($1))))"},
     /* never NULL */
     {"isnan", 1, "COALESCE(isnan(CAST($1 AS DOUBLE)), FALSE)"}, {"isinf", 1, "COALESCE(isinf(CAST($1 AS DOUBLE)), FALSE)"},
     {"isfinite", 1, "COALESCE(isfinite(CAST($1 AS DOUBLE)), FALSE)"},
@@ -151,7 +152,9 @@ char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b,
         operand_into(&s, a, nan_a, 0);
         sb_puts(&s, " IS NULL");
     } else if (op[0] == '%') {  /* (NaN is not one of the constants) */
-        sb_printf(&s, filter ? "%s IN (%s)" : "COALESCE(%s IN (%s), FALSE)", a, b);
+        if (nan_b) sb_printf(&s, b[0] ? "%s IS NULL OR " : "%s IS NULL", a);
+        else if (!b[0]) sb_puts(&s, "FALSE");
+        if (b[0]) sb_printf(&s, filter ? "%s IN (%s)" : "COALESCE(%s IN (%s), FALSE)", a, b);
     } else {
         operand_into(&s, a, nan_a && !filter, never);
         sb_printf(&s, " %s ", ops[i][1]);
@@ -445,6 +448,8 @@ static const struct { const char *op, *sig; } builders[] = {
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"tuple", "S"}, {"levels", "ssSn"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
+    {"definitions", ""}, {"date", "s"}, {"where", "ss"},
+    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"},
 };
 enum { MAX_ARGS = 9 };
 
@@ -512,11 +517,20 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else if (!strcmp(op, "shift")) *out = xtx_sql_shift(str(a), a[1].x[0]);
     else if (!strcmp(op, "norms")) *out = xtx_sql_norms(str(a), str(a + 1), a[2].n, a[2].s);
     else if (!strcmp(op, "first_type")) *out = xtx_sql_first_type(str(a), str(a + 1));
+    else if (!strcmp(op, "definitions")) *out = xtx_sql_definitions();
+    else if (!strcmp(op, "date")) *out = xtx_sql_date(str(a));
+    else if (!strcmp(op, "where")) *out = xtx_sql_where(str(a), str(a + 1));
+    else if (!strcmp(op, "eval_copy")) *out = xtx_sql_eval_copy(str(a), str(a + 1), str(a + 2));
+    else if (!strcmp(op, "eval_rows"))
+        *out = xtx_sql_eval_rows(str(a), str(a + 1), str(a + 2), str(a + 3), a[4].x[0], a[5].x[0], a[6].n, a[6].s);
+    else if (!strcmp(op, "eval_join"))
+        *out = xtx_sql_eval_join(str(a), str(a + 1), str(a + 2), num(a + 3), str(a + 4), str(a + 5), a[6].n, a[6].s);
+    else if (!strcmp(op, "drop_table")) *out = xtx_sql_drop_table(str(a));
     else if (!strcmp(op, "distinct")) {
         if (a[4].n && a[4].n != a[2].n) return -2;
         *out = xtx_sql_distinct(str(a), str(a + 1), a[2].n, a[2].s, flags(a + 4), str(a + 3));
     }
     else if (!strcmp(op, "tuple")) *out = xtx_sql_tuple(a[0].n, a[0].s);
     else *out = xtx_sql_levels(str(a), str(a + 1), a[2].n, a[2].s, num(a + 3));
-    return *out ? 0 : !strcmp(op, "fn") || !strcmp(op, "condition") || !strcmp(op, "reduce") ? -2 : -1;
+    return *out ? 0 : !strcmp(op, "fn") || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ? -2 : -1;
 }

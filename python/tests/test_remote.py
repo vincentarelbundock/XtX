@@ -243,8 +243,9 @@ def test_errors(con):
         D("y ~ np.sin(x)")
     with pytest.raises(NotImplementedError, match="no SQL translation"):
         D("y ~ x.clip(0, 1)")
-    with pytest.raises(NotImplementedError, match="not a column"):
-        D("y ~ nope")
+    for f in ("y ~ nope", "y ~ C(nope)", "y ~ x + np.log(nope)"):  # (only what is wrong)
+        with pytest.raises(ValueError, match=r"^The remote data has no column `nope`\.$"):
+            D(f)
     with pytest.raises(NotImplementedError):
         D("y ~ poly(x, 2)")
     with pytest.raises(ValueError, match="A connection needs the name of a table"):

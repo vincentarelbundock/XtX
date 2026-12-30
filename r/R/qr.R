@@ -334,7 +334,7 @@ xtx_center_sample <- function(D) {
         return(NULL)
     }
     mf <- tryCatch(
-        design_frame(plan$terms, sample, xlev = plan$xlevels, na.action = stats::na.omit),
+        design_frame(D$terms_full, sample, xlev = plan$xlevels, na.action = stats::na.omit),
         error = function(e) NULL
     )
     if (is.null(mf) || !nrow(mf)) {

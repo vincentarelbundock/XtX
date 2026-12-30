@@ -16,6 +16,15 @@
 
 static const char *cstr(SEXP x, int i) { return CHAR(STRING_ELT(x, i)); }
 
+static const char **cstrs(SEXP x, int *n)
+{
+    int i, m = x == R_NilValue ? 0 : LENGTH(x);
+    const char **out = (const char **) R_alloc((size_t) (m > 0 ? m : 1), sizeof(char *));
+    for (i = 0; i < m; i++) out[i] = cstr(x, i);
+    *n = m;
+    return out;
+}
+
 /* A statement in the SQL of another database (dialect: its name; cols, kinds: see xtx_sql_translate()). */
 SEXP xtx_c_sql_translate(SEXP dialect, SEXP sql, SEXP cols, SEXP kinds)
 {
@@ -34,6 +43,18 @@ SEXP xtx_c_sql_repeatable(SEXP sql)
     int ok = xtx_sql_repeatable(cstr(sql, 0));
     if (ok < 0) Rf_error("out of memory");
     return ScalarLogical(ok);
+}
+
+/* Does the source give other rows each time?  names, texts: the rows of the query "definitions" of xtx_c_sql_text(). */
+SEXP xtx_c_sql_volatile(SEXP sql, SEXP names, SEXP texts)
+{
+    int n, out;
+    const char **nm, **tx;
+    nm = cstrs(names, &n);
+    tx = cstrs(texts, &n);
+    out = xtx_sql_volatile(cstr(sql, 0), n, nm, tx);
+    if (out < 0) Rf_error("out of memory");
+    return ScalarLogical(out);
 }
 
 /* Can the statement be put with others (fuse.c)? */

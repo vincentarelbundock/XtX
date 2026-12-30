@@ -35,6 +35,31 @@
   of a matrix transform leaves the other columns usable.
 * Expressions evaluated in R over a table attached to DuckDB, such as one of
   SQLite, no longer run a query for each gap in its row numbers.
+* Variables of a remote design that R evaluates are now those of
+  `model.matrix()`. A function of the whole column, such as `x - mean(x)`,
+  `rank(x)` or `cut(x, 4)`, was computed on each batch of 250,000 rows, which
+  gave wrong coefficients on larger tables; it now sees every row. Rows where
+  an input is missing are kept when the expression has a value there, as in
+  `ifelse(is.na(x), 0, x)`. `C(g, contr.sum)` and other contrasts given in the
+  formula are used instead of being replaced by treatment contrasts, and
+  `factor(g)` drops the unused levels of an ENUM column. With `subset`, the
+  expression is evaluated before rows are selected, as in `lm()`.
+* These variables take 2 to 10 times less time on a table with many columns:
+  only the columns that they use go through R. Other columns of the table keep
+  their type, where large integer keys used to be rounded. The temporary
+  tables are dropped once nothing uses them.
+* `with(D, expr)` returns the number for an expression with one value, such as
+  `median(x)`. It translates `%in%`, `plogis()` and comparisons of dates, such
+  as `day > "2020-01-31"`, to SQL, and so does `subset` for dates. A logical
+  value computed in R now selects rows in `D[i, ]`.
+  `nchar()` and other functions with no SQL translation no longer return
+  numbers unrelated to the data.
+* `plogis()` works on remote columns inside `design_fuse()`.
+* A DuckDB view that draws a sample or calls a random function is now an
+  error for a remote design, because each product would read other rows. So is
+  a product that counts another number of rows than an earlier one.
+* A misspelt variable in the formula of a remote design gives "object 'x' not
+  found" instead of an error of the SQL parser.
 * DuckDB and SQLite now distinguish text factor levels and named group keys
   by value even when the source column has case-insensitive collation.
 * `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once. An expression can use the results of earlier ones by name, such as `b = solve(xtx, xty)`.

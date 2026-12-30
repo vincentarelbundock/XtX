@@ -80,7 +80,8 @@
 #' `stats::plogis()` does not dispatch on its input, use `plogis(eta)`
 #' directly in the block. For a helper defined outside the block, pass
 #' `plogis` as a function argument or use `stats::plogis(design_compute(eta))`
-#' to evaluate the prediction first.
+#' to evaluate the prediction first. With remote data, the database computes
+#' `plogis(eta)`; outside a block, write `with(D, plogis(eta))`.
 #'
 #' @param compress Use one grouped scan for polynomial reductions over a
 #'   single DuckDB design in a braced block. Defaults to `FALSE`.

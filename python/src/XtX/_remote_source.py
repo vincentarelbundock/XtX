@@ -89,6 +89,16 @@ class RelationConnection:
                                   "sql": _core.sql_text("copy", name, variable)})
 
 
+def check_stable(con: Any, select: str, table: str | None) -> None:
+    """Refuse a source that each query draws again: a sample, or a random function, in its text or in that of a view
+    that it reads. Each product reads the source, and X'X and X'y would come from different rows."""
+    text = con._relation.sql_query() if isinstance(con, RelationConnection) else select
+    if _core.sql_volatile(text, con.execute(_core.sql_text("definitions")).fetchall()):
+        raise ValueError(
+            f"{'The relation' if table is None else table} gives other rows or values each time it is read (a sample, or "
+            "a random function), and each product of a remote design reads it again. Store its rows in a table first.")
+
+
 def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw: Any):
     """remote_design() on the rows of a DuckDB relation."""
     from ._remote import remote_design

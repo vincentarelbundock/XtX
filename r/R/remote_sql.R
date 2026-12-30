@@ -679,6 +679,31 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
         }
         list(sql = tr$sql, nan = is.call(e) || (is.name(e) && types[[as.character(e)]] == "double"))
     }
+    ## A column of dates, and constant dates: a string as R writes a date,
+    ## as.Date() of one, c() of several, or a variable that holds them.
+    date <- function(e) !xtx_is_db(con) && is.name(e) && as.character(e) %in% attr(types, "dates")
+    dates <- function(e) {
+        v <- e
+        if (is.call(e)) {
+            fns <- setdiff(all.names(e), all.vars(e))
+            known <- !length(all.vars(e)) && all(fns %in% c("c", "as.Date")) && all(vapply(fns, xtx_base_call, NA, env))
+            v <- if (known) tryCatch(eval(e, baseenv()), error = function(err) NULL)
+        } else if (is.name(e) && !as.character(e) %in% names(types)) {
+            v <- get0(as.character(e), envir = env %||% baseenv())
+        }
+        if (inherits(v, "Date") && all(is.finite(v)) && all(unclass(v) %% 1 == 0)) v <- format(v, "%Y-%m-%d")
+        ## (R reads other strings as dates too, and "2020-1-31" is in no
+        ## column of dates for %in%: R evaluates those)
+        if (!is.character(v) || !length(v) || !identical(format(as.Date(v, "%Y-%m-%d")), unname(v)) || anyNA(v)) {
+            fail("a date compares with constant dates, as \"2020-01-31\"")
+        }
+        vapply(v, function(iso) .Call(C_xtx_c_sql_text, "date", list(iso)), "", USE.NAMES = FALSE)
+    }
+    day <- function(e, n = Inf) {
+        sql <- if (date(e)) col(as.character(e)) else dates(e)
+        if (length(sql) > n) fail("a comparison needs one date")
+        list(sql = paste(sql, collapse = ", "), nan = FALSE)
+    }
     ## (the core writes the condition; see xtx_sql_condition() in C)
     condition <- function(op, a, b = list(sql = "", nan = FALSE), filter = FALSE) {
         .Call(C_xtx_c_sql_text, "condition", list(op, a$sql, a$nan, b$sql, b$nan, filter))
@@ -714,11 +739,15 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
             return(sprintf("(%s OR %s)", tr(args[[1L]], filter), tr(args[[2L]], filter)))
         }
         if (fn %in% c("==", "!=", "<", ">", "<=", ">=") && length(args) == 2L) {
+            if (date(args[[1L]]) || date(args[[2L]])) {
+                return(condition(fn, day(args[[1L]], 1), day(args[[2L]], 1), filter))
+            }
             if (text(args[[1L]]) != text(args[[2L]])) fail("mixed text and numeric comparison")
             return(condition(fn, operand(args[[1L]]), operand(args[[2L]]), filter))
         }
         if (fn == "%in%" && length(args) == 2L) {
             v <- args[[2L]]
+            if (date(args[[1L]]) && !date(v)) return(condition(fn, day(args[[1L]]), day(v), filter))
             if (is.call(v) && identical(v[[1L]], as.name("c")) && xtx_base_call("c", env)) {
                 v <- unlist(as.list(v)[-1L])
             }
@@ -731,7 +760,7 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
         }
         if (fn == "is.na" && length(args) == 1L) {
             a <- args[[1L]]
-            if (is.name(a) && isTRUE(types[as.character(a)] %in% c("character", "factor", "logical", "integer"))) {
+            if (date(a) || (is.name(a) && isTRUE(types[as.character(a)] %in% c("character", "factor", "logical", "integer")))) {
                 return(condition(fn, list(sql = col(as.character(a)), nan = FALSE)))
             }
             return(condition(fn, operand(a)))

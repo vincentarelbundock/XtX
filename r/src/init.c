@@ -173,6 +173,7 @@ static const R_CallMethodDef CallEntries[] = {
     /* m6nd */
     {"xtx_c_sql_translate", (DL_FUNC) &xtx_c_sql_translate, 4},
     {"xtx_c_sql_repeatable", (DL_FUNC) &xtx_c_sql_repeatable, 1},
+    {"xtx_c_sql_volatile", (DL_FUNC) &xtx_c_sql_volatile, 3},
     {"xtx_c_sql_fusible", (DL_FUNC) &xtx_c_sql_fusible, 2},
     {"xtx_c_sql_fuse", (DL_FUNC) &xtx_c_sql_fuse, 3},
     {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 1},

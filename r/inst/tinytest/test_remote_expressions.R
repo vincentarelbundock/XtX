@@ -89,4 +89,13 @@ sql <- XtX:::xtx_sql_num(e, c(x = "integer"), con)$sql
 expect_true(nchar(sql, type = "bytes") < 3000)
 f <- stats::as.formula(call("~", e))
 expect_equal(crossprod(design_matrix(f, con, table = "exprs", engine = "sql")), crossprod(design_matrix(f, d)))
+
+## A misspelt variable: an error that names it, before any query of the design.
+log <- new.env()
+old <- options(xtx.sql_log = log)
+for (table in c("exprs", "expr_view")) {
+    expect_error(design_matrix(~ x + gendre, con, table = table), "^object 'gendre' not found$")
+}
+expect_null(log$sql)
+options(old)
 test_con_done(con)

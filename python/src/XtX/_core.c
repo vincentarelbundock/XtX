@@ -2600,6 +2600,30 @@ static PyObject *py_sql_repeatable(PyObject *self, PyObject *args)
     return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
 }
 
+/* sql_volatile(sql, definitions): does the source give other rows each time?  definitions: the rows of the query
+   sql_text("definitions"), (name, text) of the views. */
+static PyObject *py_sql_volatile(PyObject *self, PyObject *args)
+{
+    const char *sql, **text = NULL;
+    PyObject *defs, *keep = NULL, *out = NULL;
+    Py_ssize_t i, n;
+    int ok;
+    if (!PyArg_ParseTuple(args, "sO", &sql, &defs)) return NULL;
+    keep = PySequence_Fast(defs, "definitions must be a sequence");
+    if (!keep) return NULL;
+    n = PySequence_Fast_GET_SIZE(keep);
+    text = (const char **) malloc((size_t) (2 * n + 1) * sizeof(char *));
+    if (!text) { PyErr_NoMemory(); goto done; }
+    for (i = 0; i < n; i++)
+	if (!PyArg_ParseTuple(PySequence_Fast_GET_ITEM(keep, i), "ss", &text[i], &text[n + i])) goto done;
+    ok = xtx_sql_volatile(sql, (int) n, text, text + n);
+    out = ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
+done:
+    free((void *) text);
+    Py_DECREF(keep);
+    return out;
+}
+
 /* sql_fusible(sql, base_only=False): can we schedule this with other scans? */
 static PyObject *py_sql_fusible(PyObject *self, PyObject *args)
 {
@@ -4370,6 +4394,7 @@ static PyMethodDef methods[] = {
     {"sql_translate", py_sql_translate, METH_VARARGS, "A statement in the SQL of another database."},
     {"sql_text", py_sql_text, METH_VARARGS, "A statement or expression of the core, by name."},
     {"sql_repeatable", py_sql_repeatable, METH_VARARGS, "Whether identical expressions can share a column."},
+    {"sql_volatile", py_sql_volatile, METH_VARARGS, "Whether a source gives other rows each time it is read."},
     {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
     {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Quoted identifiers."},
