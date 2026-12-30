@@ -8,7 +8,7 @@
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
-options(width = 100)
+options(width = 76)
 ```
 ]
 
@@ -210,7 +210,9 @@ The value of the block is that of its last expression. Results can also be named
 ```r
 read <- function(i) d[(500 * i - 499):(500 * i), ]
 s <- design_matrix(~ hours * educ, read, n_chunks = 4, prototype = d)
-z <- design_reduce(s, function(X, y) list(xtx = crossprod(X), xty = crossprod(X, y)), "wage")
+z <- design_reduce(s, function(X, y) {
+    list(xtx = crossprod(X), xty = crossprod(X, y))
+}, "wage")
 all.equal(drop(solve(z$xtx, z$xty)), beta)
 ```
 

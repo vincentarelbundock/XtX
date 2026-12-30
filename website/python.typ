@@ -35,7 +35,8 @@ d = pd.DataFrame({
     "educ": rng.choice(["college", "graduate", "school"], n),
     "firm": rng.integers(1, 101, n),
     "w": rng.uniform(0.5, 2, n)})
-d["wage"] = 10 + 0.2 * d.hours + 5 * (d.educ == "graduate") + rng.normal(scale=3, size=n)
+noise = rng.normal(scale=3, size=n)
+d["wage"] = 10 + 0.2 * d.hours + 5 * (d.educ == "graduate") + noise
 ```
 
 = Making a design
@@ -241,13 +242,24 @@ with XtX.design_fuse() as z:
 np.sqrt(np.diag(bread @ z["meat"] @ bread)).round(4)   # robust standard errors
 ```
 
-`z.output()` names the results to keep, and they are ready after the block. The results can also be functions of earlier ones: `XtX.design_fuse(xtx=lambda: D.crossprod(), xty=lambda: D.T @ y, b=lambda xtx, xty: np.linalg.solve(xtx, xty))`. See #link("fused-operations.html")[Fused operations].
+`z.output()` names the results to keep, and they are ready after the block. The results can also be functions, whose arguments name earlier results:
+
+```python
+z = XtX.design_fuse(
+    xtx=lambda: D.crossprod(),
+    xty=lambda: D.T @ y,
+    b=lambda xtx, xty: np.linalg.solve(xtx, xty))
+np.allclose(z["b"], beta)
+```
+
+See #link("fused-operations.html")[Fused operations].
 
 #link("reference/python/XtX.design_reduce.html")[`XtX.design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. #link("reference/python/XtX.from_batches.html")[`XtX.from_batches()`] describes the pieces. Here `read(i)` returns piece `i`, counted from 0, and `D` gives the coding:
 
 ```python
 s = XtX.from_batches(D, lambda i: d[500 * i:500 * (i + 1)], n_chunks=4)
-z = XtX.design_reduce(s, lambda X, y: {"xtx": X.crossprod(), "xty": X.T @ y}, "wage")
+z = XtX.design_reduce(
+    s, lambda X, y: {"xtx": X.crossprod(), "xty": X.T @ y}, "wage")
 np.allclose(np.linalg.solve(z["xtx"], z["xty"]), beta)
 ```
 
