@@ -1,0 +1,32 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
+if (!requireNamespace("duckdb", quietly = TRUE)) exit_file("needs duckdb")
+library(XtX)
+
+## Each product of a remote design reads its source again: X'X and X'y must
+## come from the same rows.
+con <- DBI::dbConnect(duckdb::duckdb())
+definitions <- .Call(XtX:::C_xtx_c_sql_text, "definitions", list())
+DBI::dbExecute(con, "CREATE VIEW one AS SELECT 1 AS x")
+expect_equal(nrow(DBI::dbGetQuery(con, definitions)), 0)  # (the text of the views is read only when one of them can matter)
+n <- 60L
+DBI::dbWriteTable(con, "d", data.frame(y = seq_len(n) %% 7, x = as.double(seq_len(n)), k = rep(1:5, length.out = n)))
+for (sql in c(
+    "sampled AS SELECT * FROM d USING SAMPLE 50%", "tabled AS SELECT * FROM d TABLESAMPLE RESERVOIR(10 ROWS)",
+    "chosen AS SELECT * FROM d WHERE random() < .5", "\"over it\" AS SELECT x FROM sampled WHERE k > 1",
+    "above AS SELECT x + 1 AS x FROM \"over it\"", "keyed AS SELECT *, uuid() AS u FROM d"
+)) {
+    DBI::dbExecute(con, paste("CREATE VIEW", sql))
+    name <- gsub("\"", "", sub(" AS .*", "", sql))
+    expect_error(design_matrix(~ x, con, table = name), "each time it is read", info = name)
+}
+DBI::dbExecute(con, "CREATE VIEW plain AS SELECT x AS random, k AS sample, 'using sample random()' AS uuid FROM d")
+expect_equal(nrow(design_matrix(~ random + sample, con, table = "plain")), n)
+DBI::dbExecute(con, "CREATE TABLE stored AS SELECT * FROM sampled")
+expect_inherits(design_matrix(~ x, con, table = "stored"), "xtx_remote")
+D <- design_matrix(~ x, con, table = "d")
+xtx <- crossprod(D)
+DBI::dbExecute(con, "INSERT INTO d SELECT * FROM d LIMIT 2")
+expect_error(crossprod(D, "y"), "gave 62 rows, and 60 before")
+expect_equal(nrow(design_matrix(~ x, con, table = "d")), n + 2)
+
+DBI::dbDisconnect(con, shutdown = TRUE)

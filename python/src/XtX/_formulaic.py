@@ -326,6 +326,10 @@ class FormulaicMaterializer(FormulaMaterializer):
     dropped without adding regressors. A one-sided formula string, such as ``"~ w + firm"``, works too.
     A numeric design can have zero complete rows. Factor levels are read on the first request
     for a product, column layout or model spec.
+    Each product reads the rows again, so that they must stay the same. A DuckDB relation or view that draws a sample
+    or calls a random function is an error: store its rows in a table first. A product whose scan counts another number
+    of rows than an earlier one is an error too. Other changes are not seen: rows modified in place, or a random view of
+    another database.
 
     A connection to another database works in the same way, with the name of a table or view in
     ``materializer_params={"table": name}``: PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena or BigQuery, as a

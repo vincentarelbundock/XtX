@@ -156,6 +156,12 @@
 #' design_matrix(formula, con, table = "recent")
 #' ```
 #'
+#' Each product reads the rows again, so that they must stay the same. A
+#' DuckDB view that draws a sample or calls a random function is an error:
+#' store its rows in a table first. A product whose scan counts another
+#' number of rows than an earlier one is an error too. Other changes are not
+#' seen: rows modified in place, or a random view of another database.
+#'
 #' A character vector of Parquet paths (globs allowed) opens a private
 #' in-memory DuckDB connection that reads them with `read_parquet()`; it is
 #' closed when the design is garbage collected.

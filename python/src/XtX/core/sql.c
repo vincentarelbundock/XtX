@@ -1555,6 +1555,16 @@ char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds)
     return sb_take(&b);
 }
 
+/* The views whose text xtx_sql_volatile() reads: none when no view has one of its words, as in nearly every database. */
+char *xtx_sql_definitions(void)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT view_name AS name, sql AS text FROM duckdb_views() WHERE NOT internal AND sql IS NOT NULL "
+		"QUALIFY bool_or(regexp_matches(sql, 'sample|random|uuid|nextval', 'i')) OVER ()");
+    return sb_take(&b);
+}
+
 char *xtx_sql_count(const char *select, const char *filter)
 {
     sbuf b;

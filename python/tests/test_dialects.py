@@ -376,7 +376,7 @@ def test_a_level_that_appears_after_the_levels_were_read(con):
     R = _design(con, "~ k")
     np.testing.assert_array_equal(R.crossprod(), [[3, 1], [1, 1]])
     run = getattr(con, "exec_driver_sql", None) or con.cursor().execute
-    run(f"INSERT INTO {OTHER} VALUES (4, 'new')")
+    run(f"UPDATE {OTHER} SET k = 'new' WHERE y = 2")  # (another number of rows is an error of its own)
     if hasattr(con, "exec_driver_sql"):
         con.commit()
     for f in (lambda: R.T @ "y", lambda: R.crossprod(weights="y"), lambda: XtX.design_statistic(R, "sum", by="y")):

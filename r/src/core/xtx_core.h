@@ -1102,6 +1102,12 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
 typedef struct { char k; int s, e, m; } xtx_sql_token;
 int xtx_sql_tokenize(const char *sql, xtx_sql_token **tokens, int *n);
 
+/* Does a DuckDB source give other rows or values each time it is read (1), from its text `sql` and the texts of the n
+   views of the database, which the query xtx_sql_definitions() reads (name, text)?  -1 when memory runs out.  Not
+   seen: a random function inside a macro, and what the table functions of a view read. */
+int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts);
+char *xtx_sql_definitions(void);
+
 /* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
    others (-1 when memory runs out).  xtx_sql_fuse(): the plan of n of them for one connection; lev[i] has the numbers
    of levels of the nlev[i] variables of the design of statement i (0: not a factor; the keys __xtx_c<j> are theirs).

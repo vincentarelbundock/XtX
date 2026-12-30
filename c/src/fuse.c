@@ -1245,6 +1245,45 @@ int xtx_sql_repeatable(const char *sql)
     return ok;
 }
 
+static int named(const source *q, int i, const char *w)	/* is token i the name w, quoted or not, in any case? */
+{
+    int k = q->t[i].s, e = q->t[i].e, quoted = q->t[i].k == 'q';
+    if (!is_name(q, i)) return 0;
+    if (quoted) { k++; e--; }
+    for (; k < e && *w; k++, w++) {
+	if (tolower((unsigned char) q->sql[k]) != tolower((unsigned char) *w)) return 0;
+	if (quoted && q->sql[k] == '"') k++;
+    }
+    return k == e && !*w;
+}
+
+static int redraws(const char *sql, int n, const char *const *names, const char *const *texts, char *seen)
+{
+    static const char *const fn[] = {"random", "uuid", "uuidv4", "uuidv7", "gen_random_uuid", "nextval"};
+    source q = {sql, NULL, 0};
+    int i, j, out = 0;
+    if (xtx_sql_tokenize(sql, &q.t, &q.n) <= 0) q.n = 0;
+    for (i = 0; !out && i < q.n; i++) {
+	out = is(&q, i, "tablesample") || (is(&q, i, "using") && is(&q, i + 1, "sample"));
+	for (j = 0; !out && j < (int) (sizeof fn / sizeof fn[0]); j++) out = is(&q, i, fn[j]) && is(&q, i + 1, "(");
+	for (j = 0; !out && j < n; j++) if (!seen[j] && named(&q, i, names[j])) {
+	    seen[j] = 1;
+	    out = redraws(texts[j], n, names, texts, seen);
+	}
+    }
+    free(q.t);
+    return out;
+}
+
+/* A sample or a random function in the text of a source, or in that of a view it names. */
+int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts)
+{
+    char *seen = (char *) calloc((size_t) n + 1, 1);
+    int out = seen ? redraws(sql, n, names, texts, seen) : -1;
+    free(seen);
+    return out;
+}
+
 int xtx_sql_fusible(const char *sql, int base_only)
 {
     fusion f;

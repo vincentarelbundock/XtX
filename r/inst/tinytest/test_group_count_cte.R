@@ -66,21 +66,10 @@ empty <- design_matrix(~ 0 + x, con, table = "obs", na.action = na.omit)
 a <- fit(empty)
 expect_identical(a$groups, 0L)
 expect_equal(unname(a$S), matrix(0, 2, 2))
-## A volatile view can produce disjoint keys for the two sides of the
-## left join. Counting the CTE must neither evaluate the view a third
-## time nor change the old zero count when nothing matched.
+## A view that gives other keys to the two sides of the join is refused.
 DBI::dbExecute(con, "CREATE SEQUENCE tick")
 DBI::dbExecute(con, paste("CREATE VIEW streamed AS SELECT nextval('tick') AS g,",
                           "i::DOUBLE AS x FROM range(4) t(i)"))
-V <- design_matrix(~ 0 + x, con, table = "streamed")
-g <- design_groups(V, "g")
-before <- as.numeric(DBI::dbGetQuery(con, "SELECT nextval('tick')")[[1L]])
-a <- design_fuse({
-    W <- V - g %*% design_statistic(V, "mean", by = g)
-    list(S = crossprod(W), groups = g$G)
-})
-expect_identical(a$groups, 0L)
-expect_true(is.na(a$S[1L, 1L]))
-expect_equal(as.numeric(DBI::dbGetQuery(con, "SELECT currval('tick')")[[1L]]) - before, 8)
+expect_error(design_matrix(~ 0 + x, con, table = "streamed"), "each time it is read")
 options(old)
 DBI::dbDisconnect(con)

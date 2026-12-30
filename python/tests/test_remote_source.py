@@ -249,8 +249,8 @@ def test_moments_zero_weight_on_overflowing_interaction():
 
 
 def test_moments_empty_table_sums_are_zero():
-    # a table emptied after the design: the sums of no rows are 0 (SQL NULL read as 0), not NaN; a NaN in the data
-    # still makes its sums NaN
+    # a table emptied before its rows are read: the sums of no rows are 0 (SQL NULL read as 0), not NaN; a NaN in the
+    # data still makes its sums NaN; a design that has counted its rows refuses another count
     c = duckdb.connect()
     c.execute("CREATE TABLE d (y DOUBLE, x DOUBLE, w DOUBLE, f VARCHAR)")
     c.execute("INSERT INTO d VALUES (1, 2, 1, 'a'), (2, 3, 2, 'b')")
@@ -258,12 +258,16 @@ def test_moments_empty_table_sums_are_zero():
     for R in Rs:
         assert R.p > 0  # finish reading the original factor levels
     c.execute("DELETE FROM d")
-    for R in Rs:
+    for R in Rs[:2]:
         m = moments(R, "y", weights="w")
         for k in ("xtx", "xty", "yty"):
             assert np.all(np.asarray(m[k]) == 0.0), k
+    for R in Rs:
+        assert R.n == (0 if R is not Rs[2] else 2)
+    with pytest.raises(RuntimeError, match="gave 0 rows, and 2 before"):
+        moments(Rs[2], "y", weights="w")
     c.execute("INSERT INTO d VALUES (CAST('NaN' AS DOUBLE), 2.0, 1.0, 'a')")
-    m = moments(Rs[0], "y", weights="w")
+    m = moments(design_matrix("y ~ 1", c, table="d"), "y", weights="w")
     assert np.isnan(m["xty"][0]) and np.isnan(m["yty"])
     c.close()
 
@@ -289,3 +293,44 @@ def test_moments_design_column_rounded_to_zero():
     want = moments(design_matrix("y ~ 0 + a:b", d), d["y"].to_numpy(), weights=d["w"].to_numpy())
     assert got["xty"][0] == 0.0 and want["xty"][0] == 0.0 and got["xtx"][0, 0] == 0.0
     c.close()
+
+
+def _relation_matrix(formula, relation):
+    from formulaic import model_matrix
+
+    m = model_matrix(formula, relation, materializer=XtX.FormulaicMaterializer)
+    return getattr(m, "rhs", m).__wrapped__
+
+
+def test_a_source_drawn_again_by_each_query_is_refused():
+    # X'X and X'y would come from different rows
+    c = duckdb.connect()
+    c.execute("CREATE TABLE d AS SELECT i::DOUBLE AS x, 2 * i + 1 AS y FROM range(100) t(i)")
+    for name, sql in {
+        "sampled": "SELECT * FROM d USING SAMPLE 10%",
+        "tabled": "SELECT * FROM d TABLESAMPLE RESERVOIR(10 ROWS)",
+        "chosen": "SELECT * FROM d WHERE random() < .5",
+        "over it": "SELECT x, y FROM sampled WHERE x > 1",
+        "above": 'SELECT * FROM "over it"',
+        "keyed": "SELECT *, uuid() AS u FROM d",
+    }.items():
+        c.execute(f'CREATE VIEW "{name}" AS {sql}')
+        with pytest.raises(ValueError, match=f"^{name} gives other rows"):
+            design_matrix("y ~ x", c, table=name)
+        for relation in (c.sql(sql), c.table(f'"{name}"'), c.table(f'"{name}"').filter("x > 3")):
+            with pytest.raises(ValueError, match="^The relation gives other rows"):
+                _relation_matrix("y ~ x", relation)
+    c.execute("CREATE VIEW plain AS SELECT x AS random, y AS sample, 'using sample random()' AS uuid FROM d")
+    assert design_matrix("sample ~ random", c, table="plain").n == 100
+    assert _relation_matrix("~ x", c.sql("SELECT * FROM d WHERE x >= 50")).n == 50
+
+
+def test_rows_that_change_between_queries_are_refused():
+    c = duckdb.connect()
+    c.execute("CREATE TABLE d AS SELECT i::DOUBLE AS x FROM range(100) t(i)")
+    D = design_matrix("~ x", c, table="d")
+    assert D.crossprod()[0, 0] == 100
+    c.execute("INSERT INTO d VALUES (1)")
+    with pytest.raises(RuntimeError, match="gave 101 rows, and 100 before"):
+        D.crossprod()
+    assert design_matrix("~ x", c, table="d").n == 101

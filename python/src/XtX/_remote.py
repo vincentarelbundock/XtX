@@ -483,7 +483,11 @@ class RemoteDesign(_RemoteRows):
 
     # -- the database ------------------------------------------------------------
     def _remember_n(self, count: int) -> None:
-        """Reuse the count of an ordinary product."""
+        """Reuse the count of an ordinary product. Another count than before: these are not the same rows."""
+        if self._n is not None and int(count) != self._n:
+            raise RuntimeError(
+                f"The remote data gave {int(count):,} rows, and {self._n:,} before: it changed, or its source gives "
+                "other rows each time it is read. Build the design again, on a table.")
         if self._n is None:
             self._n = int(count)
 
@@ -1058,12 +1062,14 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         return result
 
     duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
-    from ._remote_source import RelationConnection
+    from ._remote_source import RelationConnection, check_stable
 
     if not duckdb:
         select, types = con.source(table)
     else:
         select = "SELECT * FROM %s" % _quote([table])[0] if table is not None else _select
+        if table is not None or isinstance(con, RelationConnection):
+            check_stable(con, select, table)
         if isinstance(con, RelationConnection):
             types = con.types()
         else:

@@ -125,7 +125,8 @@ xtx_remote_na <- function(na.action) {
 ## `proto` (a data frame with no rows and the columns of the data) and
 ## `types` (the kind of each column: "double", "integer", "logical",
 ## "character", "factor" or "other").
-xtx_source <- function(source, table = NULL) {
+## `check`: refuse a view that is drawn again by each query.
+xtx_source <- function(source, table = NULL, check = TRUE) {
     holder <- new.env(parent = emptyenv())
     base_table <- NULL
     if (is.character(source)) {
@@ -157,8 +158,11 @@ xtx_source <- function(source, table = NULL) {
         qt <- xtx_db_table(con, table)
         select <- sprintf("SELECT * FROM %s", qt)
         label <- sprintf("table %s", qt)
-        ## A DuckDB table may support rowid. Probe only for batch reads.
-        if (!xtx_is_db(con)) base_table <- holder$candidate <- qt
+        if (!xtx_is_db(con)) {
+            if (check) xtx_check_stable(con, select, qt)
+            ## A DuckDB table may support rowid. Probe only for batch reads.
+            base_table <- holder$candidate <- qt
+        }
     }
     proto <- if (xtx_is_db(con)) {
         xtx_db_proto(con, select)
@@ -180,6 +184,20 @@ xtx_source <- function(source, table = NULL) {
         list(holder = holder, select = select, base_table = base_table, label = label, proto = proto, types = types),
         class = "xtx_src"
     )
+}
+
+## Each product reads the source again: a sample, or a random function,
+## would give other rows to X'X than to X'y. Refuse them, in the text of the
+## source or of a view that it reads.
+xtx_check_stable <- function(con, select, name) {
+    views <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list()))
+    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), enc2utf8(views$name), enc2utf8(views$text))) {
+        stop(
+            sprintf("%s gives other rows or values each time it is read (a sample, or a random function), ", name),
+            "and each product of a remote design reads it again. Store its rows in a table first.",
+            call. = FALSE
+        )
+    }
 }
 
 xtx_remote_base_table <- function(src) {
@@ -847,9 +865,20 @@ xtx_remote_finish <- function(D, engine) {
 }
 
 ## All copies on the same rows share the count, including derived columns.
+## Another count than before: the rows are not those of the earlier results.
 xtx_remote_set_n <- function(D, n) {
     n <- as.numeric(n)
     cache <- D$cache
+    known <- cache$n %||% D$n
+    if (!is.null(known) && !identical(as.numeric(known), n)) {
+        stop(
+            sprintf(
+                "The remote data gave %s rows, and %s before: it changed, or its source gives other rows each time it is read. Build the design again, on a table.",
+                xtx_fmt_count(n), xtx_fmt_count(known)
+            ),
+            call. = FALSE
+        )
+    }
     if (is.environment(cache)) cache$n <- n
     n
 }
