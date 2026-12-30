@@ -27,6 +27,8 @@
   numbers is now computed in the database, and levels above 2^53 stay apart.
   Where R would have to read such values itself, and round them, there is an
   error: before, `design_statistic(D, "sum", by = )` could lose a group.
+* `"v1" * D` works when a factor of `D` is looked up in a joined table whose
+  column has the same name.
 * Remote products handle extreme row scales and weights more accurately. The
   scan computes plain products and counts the rows with a value too large or
   too small for them. Only then is it sent again with slower, guarded ones.

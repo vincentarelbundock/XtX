@@ -1206,7 +1206,7 @@ xtx_remote_scale_sql <- function(D, s, op, what = "scale") {
         e <- sprintf("(%s)", as.character(s))
     } else if (is.character(s)) {
         xtx_numeric_cols(D, xtx_remote_column(D, s, what))
-        e <- sprintf("CAST(%s AS DOUBLE)", xtx_qi(D, s))
+        e <- sprintf("CAST(s.%s AS DOUBLE)", xtx_qi(D, s))
     } else if (is.numeric(s) && length(s) == 1L && is.null(dim(s))) {
         e <- xtx_sql_double(s)
     } else {

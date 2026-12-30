@@ -19,4 +19,9 @@ expect_equal(nrow(design_statistic(D, "sum", by = "f")), 4L)
 beta <- seq_len(ncol(M))
 expect_equal(sum(D %*% beta), sum(M %*% beta))
 expect_equal(design_fuse({crossprod(D)}, compress = TRUE), crossprod(M))
+
+## a scale named as a column of a lookup
+DBI::dbExecute(con, "CREATE TABLE v AS SELECT ['a', 'b'][i % 2 + 1] AS f, i::DOUBLE AS v1 FROM range(6) AS t(i)")
+F <- design_matrix(~ f, con, table = "v")
+expect_equal(sum(quadratic_diagonal("v1" * F, diag(2))), 90)
 test_con_done(con)
