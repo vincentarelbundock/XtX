@@ -199,9 +199,9 @@
 #' and their order still come from `X'X`. A dense design whose first column
 #' is all ones has its other columns centered on their means (weighted by
 #' the squared row scales). For a remote design, `X'X` and `X'y` are sums
-#' computed by the database. Its variables far from zero are always centered,
-#' with constants from a sample of 2000 rows, and the coefficients are refined
-#' from these sums. When the design is still badly conditioned, they are
+#' computed by the database. Its variables far from zero are centered whenever
+#' such a transform exists, with constants from a sample of 2000 rows, and the
+#' coefficients are refined from these sums. When the design is still badly conditioned, they are
 #' refined from the rows, with one query per step.
 #'
 #' **Agreement with `qr()`.** Results agree with those of
