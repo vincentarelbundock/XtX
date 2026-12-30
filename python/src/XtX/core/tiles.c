@@ -48,7 +48,7 @@ static int layout(plan *a, const sctx *s)
 {
     a->design = s;
     sctx *mapped = NULL;
-    int intercept = 0, factors = 0, slopes = 0, numeric = 0;
+    int intercept = 0, first = 0, factors = 0, slopes = 0, numeric = 0;
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
         if (t->L < 0 || t->nf > 1 || t->nn > 1) return 0;
@@ -89,11 +89,15 @@ static int layout(plan *a, const sctx *s)
             numeric += t->count;
             a->slope = t->num[0];
             a->slope_col = t->off;
-        } else intercept = 1;
+        } else {
+            intercept++;
+            first |= !t->off;
+        }
     }
     if (!factors && !slopes) return 1;
     const sterm *f = a->group, *i = a->interaction;
-    if (intercept && factors == 1 && numeric == slopes && slopes <= 1 &&
+    /* group_tile() and expand() read the coefficient of one intercept, in the first column. */
+    if (intercept == 1 && first && factors == 1 && numeric == slopes && slopes <= 1 &&
         (!i || (i->fvar[0] == f->fvar[0] && i->fsel[0] == f->fsel[0] &&
                 i->num[0] == a->slope && i->count == f->count && i->off > f->off &&
                 i->off > a->slope_col && i->nrc[0] == f->nrc[0] &&
