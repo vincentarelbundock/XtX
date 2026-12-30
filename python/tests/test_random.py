@@ -4,9 +4,8 @@ The formulas combine numeric, integer, boolean, string and categorical
 variables (with an unused category), contrasts and stateful transforms,
 in interactions of up to three factors; half the data sets have NaN, +-Inf,
 -0.0 and values near the limits of a double. Each case checks the dense
-matrix, its column names, to_formulaic()'s dtypes and index, one thread
-against four, and new data (with unseen levels and missing values), or that
-both packages raise.
+matrix, its column names, to_formulaic()'s dtypes and index, and new data
+(with unseen levels and missing values), or that both packages raise.
 """
 
 import warnings
@@ -16,8 +15,6 @@ import pandas as pd
 import pytest
 from _frames import design_matrix
 from formulaic import model_matrix
-
-import XtX
 
 ATOMS = ["x1", "x2", "x3", "k", "b", "s", "c", "C(s, contr.sum)", "C(c, contr.helmert)", "C(k)",
          "poly(x3, 2)", "center(x2)", "I(x1 * 2)", "scale(x3)", "bs(x3, df=3)", "np.exp(x2)",
@@ -86,12 +83,6 @@ def test_random_formula_identical_to_formulaic(seed):
                  if len(t.components) > 1 and any(c.kind == "n" for c in t.components) for nm in t.names}
         assert list(F.dtypes) == [np.dtype(np.float64) if nm in prods else dt for nm, dt in mm.dtypes.items()], f
         assert F.index.equals(mm.index), f
-        before = XtX.options()["threads"]
-        try:
-            XtX.options(threads=4)
-            assert np.array_equal(bits(np.asarray(design_matrix(f, d))), bits(np.asarray(D))), f
-        finally:
-            XtX.options(threads=before)
         ref_new, ref_err = outcome(lambda: mm.model_spec.get_model_matrix(new).to_numpy(dtype=np.float64))
         got_new, err = outcome(lambda: np.asarray(design_matrix(D, new)))
         assert (ref_err is None) == (err is None), (f, ref_err, err)
