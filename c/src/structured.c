@@ -297,12 +297,11 @@ static void reduce_products(xtx_len rows, int T, double work, int m, int n, int 
 }
 
 typedef struct {
-    const sctx *A, *B;
-    packed_product *packed;
+    const sctx *S;
     int ld;
     xtx_len len, bufsize;
     double *buf, **acc;
-} numeric_gram_job;
+} dot_gram_job;
 
 /* With few columns, dotting the original vectors in cache-sized blocks
    beats copying them for syrk. Eight keeps well below the measured
@@ -311,8 +310,8 @@ enum { DOT_GRAM_MAX = 8 };
 
 static void dot_gram_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
 {
-    const numeric_gram_job *job = ctx;
-    const sctx *S = job->A;
+    const dot_gram_job *job = ctx;
+    const sctx *S = job->S;
     double *G = job->acc[t];
     int p = S->p, ld = job->ld;
     (void) last;
@@ -354,49 +353,12 @@ static int dot_gram(const sctx *S, int nthreads, double *out)
     int T = xtx_reduce_threads(nthreads, S->n, (double) S->n * len, len + bufsize);
     double **acc = xtx_chunk_acc(out, T, len);
     double *buf = bufsize ? (double *) xtx_alloc((size_t) T * bufsize, sizeof(double)) : NULL;
-    numeric_gram_job job = { S, NULL, NULL, ld, len, bufsize, buf, acc };
+    dot_gram_job job = { S, ld, len, bufsize, buf, acc };
     xtx_reduce_batches(S->n, T, BLOCK, BLOCK, len, dot_gram_batch, &job);
     xtx_combine(acc, T, len);
     for (int j = 0; j < p; j++)
         for (int k = 0; k < j; k++) out[j + p * k] = out[k + p * j];
     return 1;
-}
-
-static void numeric_gram_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
-{
-    const numeric_gram_job *job = ctx;
-    const sctx *A = job->A, *B = job->B;
-    int ld = job->ld;
-    double *a = job->buf + (size_t) t * job->bufsize, *b = a + (size_t) ld * A->p;
-    (void) last;
-    if (first) xtx_zero(job->acc[t], job->len);
-    for (xtx_len i = start; i < end; i += BLOCK) {
-        int nb = (int) (end - i < BLOCK ? end - i : BLOCK);
-        xtx_core_numeric_block(A, i, nb, ld, a);
-        xtx_core_numeric_block(B, i, nb, ld, b);
-        if (job->packed) {
-            packed_product p = { a, b, job->acc[t], ld, ld, nb, 0, nb };
-            job->packed[t] = p;
-        } else {
-            xtx_dgemm("T", "N", A->p, B->p, nb, 1.0, a, ld, b, ld, 1.0, job->acc[t], A->p);
-        }
-    }
-}
-
-void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *out)
-{
-    if (A->n != B->n) xtx_error("non-conformable arguments");
-    xtx_len len = (xtx_len) A->p * B->p;
-    int ld = A->n < BLOCK ? (int) A->n : BLOCK;
-    xtx_len bufsize = ld * ((xtx_len) A->p + B->p);
-    int T = xtx_reduce_threads(nthreads, A->n, (double) A->n * len,
-                               (double) len + bufsize);
-    double **acc = xtx_chunk_acc(out, T, len);
-    double *buf = (double *) xtx_alloc((size_t) T * bufsize, sizeof(double));
-    numeric_gram_job job = { A, B, NULL, ld, len, bufsize, buf, acc };
-    if (!A->n) xtx_zero(out, len);
-    reduce_products(A->n, T, (double) len, A->p, B->p, 0, 0.0, numeric_gram_batch, &job, &job.packed);
-    xtx_combine(acc, T, len);
 }
 
 typedef struct {
@@ -881,7 +843,7 @@ int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, 
    non-zero entries; the last such contraction adds straight into G.  For
    s < t the block is added both above and below the diagonal, by the
    same operations in the same order (so G is exactly symmetric). */
-static void gram_block(const sterm *A, const sterm *B, int same, const double *M,
+static void gram_block(const sterm *A, const sterm *B, int same, int mirror, const double *M,
 		       int nx, const int *xpos, double *G, int p, double *work)
 {
     int ns = A->ns, nt = B->ns;
@@ -895,7 +857,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
 		if (x == 0.0) continue;
 		xtx_len row = A->off + u, col = B->off + v;
 		G[row + p * col] += x;
-		if (!same) G[col + p * row] += x;
+		if (mirror) G[col + p * row] += x;
 	    }
 	return;
     }
@@ -995,7 +957,7 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
 		    v *= c;
 		    xtx_len row = rb + sr0[a], col = cbs + sc0c[a];
 		    G[row + p * col] += v;
-		    if (!same) G[col + p * row] += v;
+		    if (mirror) G[col + p * row] += v;
 		}
 	    }
 	    int d = 0;
@@ -1155,8 +1117,8 @@ static void gram_block(const sterm *A, const sterm *B, int same, const double *M
 		double c = Am[a + (xtx_len) l * i] * bj;
 		xtx_len ri = ma[m] ? 0 : (xtx_len) sa[m] * i,
 		    ci = cj + (ma[m] ? (xtx_len) sa[m] * i : 0);
-		double *g = G + ri + p * ci, *gt = G + ci + p * ri;
-		if (same) {
+		double *g = G + ri + p * ci, *gt = mirror ? G + ci + p * ri : NULL;
+		if (!mirror) {
 		    for (xtx_len r = 0; r < R; r++) g[ro[r] + p * co[r]] += x[r] * c;
 		} else {
 		    for (xtx_len r = 0; r < R; r++) {
@@ -1279,7 +1241,11 @@ typedef struct {
     int **id;          /* per pair of terms, the moment of each (u, v) */
     xtx_len len;       /* doubles of all the distinct moments */
     double scalar;     /* factor work per row */
+    int split, qa;     /* two designs: the terms (and dense columns) of the first, or 0 */
 } gplan;
+
+/* Is the pair of terms s <= t asked for? */
+static inline int in_plan(int split, int s, int t) { return !split || (s < split && t >= split); }
 
 /* The numeric columns that product u of term T multiplies, as a key. */
 static int product_key(const sterm *T, xtx_len n, int u, uintptr_t *key)
@@ -1320,9 +1286,12 @@ static gcell union_cell(const sterm *A, const sterm *B)
     return C;
 }
 
-static gplan gram_plan(const sctx *S, const dpart *P, int weighted)
+static gplan gram_plan(const sctx *S, const dpart *P, int weighted, int split)
 {
     gplan G;
+    G.split = split;
+    G.qa = 0;
+    for (int t = 0; t < split; t++) if (P->off[t] >= 0) G.qa += S->t[t].ns;
     int nt = S->nt, np = nt * (nt + 1) / 2;
     G.id = (int **) xtx_alloc(np > 0 ? np : 1, sizeof(int *));
     xtx_len count = 0, klen = 0, ncols = 0, clen = 0, pairs = 0, flen = 0;
@@ -1333,7 +1302,7 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted)
 	for (int s = 0; s <= t; s++, q++) {
 	    const sterm *A = &S->t[s];
 	    G.id[q] = NULL;
-	    if (P->off[s] >= 0 && P->off[t] >= 0) continue;
+	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
 	    xtx_len c = (xtx_len) A->ns * B->ns;
 	    count += c;
 	    klen += c * (4 + A->nn + B->nn);
@@ -1369,7 +1338,7 @@ static gplan gram_plan(const sctx *S, const dpart *P, int weighted)
     for (int t = 0, q = 0; t < nt; t++)
 	for (int s = 0; s <= t; s++, q++) {
 	    const sterm *A = &S->t[s], *B = &S->t[t];
-	    if (P->off[s] >= 0 && P->off[t] >= 0) continue;
+	    if ((P->off[s] >= 0 && P->off[t] >= 0) || !in_plan(split, s, t)) continue;
 	    gcell C = union_cell(A, B);
 	    uintptr_t fk[2 * SMAXC];
 	    for (int j = 0; j < C.nf; j++) fk[j] = (uintptr_t) C.var[j];
@@ -1509,9 +1478,13 @@ static void sgram_rows(const sctx *S, const gplan *G, const double *w,
 		    double *o = WB + (size_t) BLOCK * c;
 		    for (int r = 0; r < nb; r++) o[r] = wb[r] * x[r];
 		}
+	    const double *right = (w ? WB : P->buf) + (size_t) BLOCK * G->qa;
 	    if (packed) {
-		packed_product p = { P->buf, w ? WB : NULL, ws->Gd, BLOCK, BLOCK, nb, lo, hi };
+		packed_product p = { P->buf, w || G->split ? right : NULL, ws->Gd, BLOCK, BLOCK, nb, lo, hi };
 		*packed = p;
+	    } else if (G->split) {
+		if (G->qa && qd > G->qa)
+		    xtx_dgemm("T", "N", G->qa, qd - G->qa, nb, 1.0, P->buf, BLOCK, right, BLOCK, 1.0, ws->Gd, G->qa);
 	    } else if (w) {
 		xtx_dgemm("T", "N", qd, qd, nb, 1.0, P->buf, BLOCK, WB, BLOCK, 1.0, ws->Gd, qd);
 	    } else {
@@ -1657,8 +1630,9 @@ static void moment_reduce(const sctx *S, const gplan *pairs, const double *value
             if (ws[0].P.off[t] < 0) scalar += (double) S->t[t].ns * K;
     /* Gram assembly only reads the upper triangle, even with weights.
        A rectangular transpose product needs every tile. */
-    reduce_products(S->n, T, work, q, pairs ? q : K, pairs != NULL, scalar,
-                    moment_batch, &job, &job.packed);
+    int split = pairs ? pairs->split : 0;
+    reduce_products(S->n, T, work, split ? pairs->qa : q, split ? q - pairs->qa : pairs ? q : K,
+                    pairs != NULL && !split, scalar, moment_batch, &job, &job.packed);
     if (T > 1) moment_combine(ws, T, nacc, len, lg);
 }
 
@@ -1699,13 +1673,13 @@ struct xtx_gram_sum {
     xtx_len lg;        /* doubles of the dense part's product */
 };
 
-static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted)
+static void gram_sum_init(xtx_gram_sum *q, const sctx *S, int weighted, int split)
 {
     q->S = *S;
     q->P = dense_part(S, NULL);
-    q->G = gram_plan(S, &q->P, weighted);
+    q->G = gram_plan(S, &q->P, weighted, split);
     q->weighted = weighted;
-    q->lg = (xtx_len) q->P.q * q->P.q;
+    q->lg = split ? (xtx_len) q->G.qa * (q->P.q - q->G.qa) : (xtx_len) q->P.q * q->P.q;
     q->ws = NULL;
     q->buf = NULL;
 }
@@ -1746,17 +1720,20 @@ static void gram_sum_workers(xtx_gram_sum *q, int T)
     q->T = T;
 }
 
-/* The moments of worker 0, contracted pair by pair into Gout (p x p). */
-static void gram_sum_assemble(const xtx_gram_sum *q, double *Gout)
+/* The moments of worker 0, contracted pair by pair into Gout (p x p; for two
+   designs, whose offsets are their own, pa x pb). */
+static void gram_sum_assemble(const xtx_gram_sum *q, xtx_len pa, xtx_len pb, double *Gout)
 {
     const sctx *S = &q->S;
     const dpart *P = &q->P;
     const double *own = q->ws[0].acc[0], *Gd = q->ws[0].Gd;
     int qd = P->q;
-    xtx_clear_output(Gout, (xtx_len) S->p * S->p);
+    int split = q->G.split, qa = split ? q->G.qa : 0, ldd = split ? qa : qd;
+    xtx_clear_output(Gout, pa * pb);
     double cwork = 0;
     for (int t = 0, i = 0; t < S->nt; t++)
 	for (int s = 0; s <= t; s++, i++) {
+	    if (!in_plan(split, s, t)) continue;
 	    void *mark = xtx_mark();
 	    const sterm *A = &S->t[s], *B = &S->t[t];
 	    int nx = 0, xpos[SMAXC], xstr[SMAXC], ns = A->ns;
@@ -1767,13 +1744,13 @@ static void gram_sum_assemble(const xtx_gram_sum *q, double *Gout)
 		M = buf;
 		for (int u = 0; u < ns; u++)
 		    for (int v = 0; v < B->ns; v++) {
-			int j = P->off[s] + u, k = P->off[t] + v;
-			buf[u + (xtx_len) ns * v] = j <= k ? Gd[j + (size_t) qd * k] : Gd[k + (size_t) qd * j];
+			int j = P->off[s] + u, k = P->off[t] + v - qa;
+			buf[u + (xtx_len) ns * v] = split || j <= k ? Gd[j + (size_t) ldd * k] : Gd[k + (size_t) ldd * j];
 		    }
 	    } else {
 		M = pair_moments(&q->G, own, A, B, i, nx, xpos);
 	    }
-	    gram_block(A, B, s == t, M, nx, xpos, Gout, S->p, &cwork);
+	    gram_block(A, B, s == t, !split && s != t, M, nx, xpos, Gout, (int) pa, &cwork);
 	    xtx_release(mark);
 	}
 }
@@ -1794,12 +1771,81 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
     sctx S = *S0;
     if (Y && K > 0) add_columns(&S, Y, K);
     xtx_gram_sum q;
-    gram_sum_init(&q, &S, w != NULL);
+    gram_sum_init(&q, &S, w != NULL, 0);
     double acc, work = xtx_gram_sum_work(&q, &acc);
     int T = nthreads > 1 ? xtx_reduce_threads(nthreads, S.n, (double) S.n * work, acc) : 1;
     gram_sum_workers(&q, T);
     moment_reduce(&S, &q.G, w, 0, q.ws, T, work, 1, &q.G.len, q.lg);
-    gram_sum_assemble(&q, Gout);
+    gram_sum_assemble(&q, S.p, S.p, Gout);
+}
+
+/* Are two designs the same arrays, term by term? */
+static int same_design(const sctx *A, const sctx *B)
+{
+    if (A->n != B->n || A->p != B->p || A->nt != B->nt) return 0;
+    for (int t = 0; t < A->nt; t++) {
+	const sterm *a = &A->t[t], *b = &B->t[t];
+	if (a->off != b->off || a->count != b->count || a->nf != b->nf || a->nn != b->nn) return 0;
+	for (int f = 0; f < a->nf; f++)
+	    if (a->code[f] != b->code[f] || a->adj[f] != b->adj[f] || a->nrc[f] != b->nrc[f] ||
+		a->fnc[f] != b->fnc[f] || a->cm[f] != b->cm[f] || a->cmap[f] != b->cmap[f]) return 0;
+	for (int k = 0; k < a->nn; k++)
+	    if (a->num[k] != b->num[k] || a->nnc[k] != b->nnc[k]) return 0;
+    }
+    return 1;
+}
+
+/* The tables of the sums may hold this many doubles per row: the rows of two
+   factors of many levels fill few of the cells, and the row entries take the
+   time of the rows alone. Small tables cost nothing. */
+#define CROSS_CELLS_PER_ROW 16.0
+#define CROSS_CELLS_SMALL 4096.0
+
+int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, int nthreads, double *out)
+{
+    if (A->n != B->n) xtx_error("non-conformable arguments");
+    if (w && !xtx_core_safe_product(w, A->n)) return 0;
+    if (same_design(A, B)) { xtx_core_struct_gram(A, w, NULL, 0, nthreads, out); return 1; }
+    int na = A->nt, nt = na + B->nt, next = 0;
+    if (!na || !B->nt || !A->n) { xtx_zero(out, (xtx_len) A->p * B->p); return 1; }
+    /* the terms of A, then those of B: a factor is the same on both sides
+       when its codes are the same array */
+    sctx S = *A;
+    S.p = A->p + B->p;
+    S.nt = nt;
+    S.t = (sterm *) xtx_alloc(nt, sizeof(sterm));
+    memcpy(S.t, A->t, sizeof(sterm) * (size_t) na);
+    for (int s = 0; s < na; s++)
+	for (int f = 0; f < A->t[s].nf; f++) if (A->t[s].fvar[f] >= next) next = A->t[s].fvar[f] + 1;
+    for (int t = na; t < nt; t++) {
+	sterm *T = &S.t[t];
+	*T = B->t[t - na];
+	int *var = (int *) xtx_alloc(T->nf > 0 ? T->nf : 1, sizeof(int));
+	for (int f = 0; f < T->nf; f++) {
+	    var[f] = next + T->fvar[f];
+	    for (int s = 0; s < na; s++)
+		for (int g = 0; g < A->t[s].nf; g++)
+		    if (A->t[s].code[g] == T->code[f] && A->t[s].nrc[g] == T->nrc[f] && A->t[s].adj[g] == T->adj[f])
+			var[f] = A->t[s].fvar[g];
+	}
+	T->fvar = var;
+    }
+    double size = 0.0;
+    for (int s = 0; s < na; s++)
+	for (int t = na; t < nt; t++) {
+	    int nx, pos[SMAXC], stride[SMAXC];
+	    double Lx = xtx_core_extra_factors(&S.t[s], &S.t[t], &nx, pos, stride);
+	    size += (double) S.t[s].L * Lx * S.t[s].ns * S.t[t].ns;
+	}
+    if (size > cap || (size > CROSS_CELLS_SMALL && size > CROSS_CELLS_PER_ROW * (double) A->n)) return 0;
+    xtx_gram_sum q;
+    gram_sum_init(&q, &S, w != NULL, na);
+    double acc, work = xtx_gram_sum_work(&q, &acc);
+    int T = nthreads > 1 ? xtx_reduce_threads(nthreads, S.n, (double) S.n * work, acc) : 1;
+    gram_sum_workers(&q, T);
+    moment_reduce(&S, &q.G, w, 0, q.ws, T, work, 1, &q.G.len, q.lg);
+    gram_sum_assemble(&q, A->p, B->p, out);
+    return 1;
 }
 
 /* The same product, its blocks of rows visited by the caller (tiles.c),
@@ -1807,7 +1853,7 @@ void xtx_core_struct_gram(const sctx *S0, const double *w, const double *Y, int 
 xtx_gram_sum *xtx_gram_sum_new(const sctx *S)
 {
     xtx_gram_sum *q = (xtx_gram_sum *) xtx_alloc(1, sizeof(xtx_gram_sum));
-    gram_sum_init(q, S, 1);
+    gram_sum_init(q, S, 1, 0);
     return q;
 }
 
@@ -1832,7 +1878,7 @@ void xtx_gram_sum_rows(xtx_gram_sum *q, int t, xtx_len from, xtx_len to, const d
 void xtx_gram_sum_end(xtx_gram_sum *q, double *G)
 {
     if (q->T > 1) moment_combine(q->ws, q->T, 1, &q->G.len, q->lg);
-    gram_sum_assemble(q, G);
+    gram_sum_assemble(q, q->S.p, q->S.p, G);
 }
 
 /* One block of the contraction, for the host assembling moments itself:
@@ -1841,7 +1887,7 @@ void xtx_core_gram_block(const sterm *A, const sterm *B, int same, const double 
 			 int nx, const int *xpos, double *G, int p)
 {
     double work = 0;
-    gram_block(A, B, same, M, nx, xpos, G, p, &work);
+    gram_block(A, B, same, !same, M, nx, xpos, G, p, &work);
     if (xtx_check_interrupt) xtx_check_interrupt();
 }
 

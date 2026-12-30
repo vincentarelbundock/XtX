@@ -514,7 +514,14 @@ int xtx_tiles_many(const sctx *, const double *, xtx_len, int, const double *,
 int xtx_tiles_product(const sctx *S, const double *beta, const double *w,
                       int threads, double *prediction, double *product);
 void xtx_core_numeric_block(const sctx *, xtx_len, int, int, double *);
-void xtx_core_numeric_gram(const sctx *A, const sctx *B, int nthreads, double *out);
+/* out = X' diag(w) Y (pa x pb) for two designs of the same rows that both pass
+   xtx_core_struct_ok(), w n weights (a product of scales) or NULL,
+   from the sums by cell of the pairs of terms with one on each side; the
+   symmetric product when the two designs are the same arrays.  Returns 0,
+   leaving out alone, when the row entries (xtx_rows_gram_sel()) are the better
+   kernel: tables of more than `cap` doubles, or with many cells per row, or
+   weights out of the bounds of xtx_core_safe_product(). */
+int xtx_core_cross(const sctx *A, const sctx *B, const double *w, double cap, int nthreads, double *out);
 
 /* One mode of a product with a Kronecker product of contrasts: X is l x R,
    A l x ka; o (R x ka) gets sum_a X[a, r] A[a, i] at column i. */
@@ -544,6 +551,11 @@ void xtx_core_fill(const sctx *S, int nthreads, double *X);
    sums by group: row 0 the sums of w, then each term's moments [L, ns]
    (terms with no component skipped).  xtx_core_gsum_rows(): Q. */
 int xtx_core_gsum_rows(const sctx *S);
+/* Are the Q x G[k] tables of acceptable size, or do the row entries serve
+   better?  The bound is relative to the G x p sums that every kernel returns:
+   a fixed one sent fits with millions of levels to a kernel five times
+   slower. */
+int xtx_core_gsum_fits(const sctx *S, int nk, const int *G);
 void xtx_core_struct_gsum(const sctx *S, int nk, const int *const *codes, const int *G,
 			  const double *w, int nthreads, double **mats);
 
@@ -769,7 +781,7 @@ void xtx_group_lookup(const double *values, xtx_len G, int K, const int *codes, 
 /* The way to code x (n values): 0 when n == 0, or x has a missing value or is
    of a kind that cannot be coded directly (NA for ints, NaN for doubles); 1
    for direct indexing (integer-valued, range R = max - min + 1 no larger than
-   maxrange: lo and R are set); 2 for hashing. */
+   maxrange, 0 for the limit of the core: lo and R are set); 2 for hashing. */
 int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *lo, int *R);
 /* Direct indexing (scan returned 1): fills map (R ints) with the rows per
    value and returns the number of levels G. */

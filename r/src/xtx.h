@@ -35,7 +35,7 @@ SEXP xtx_vars(SEXP setup, SEXP vars);
 SEXP xtx_fill(SEXP setup, SEXP vars, SEXP nthreads);
 SEXP xtx_fill_columns(SEXP, SEXP, SEXP);
 SEXP xtx_scaled_dense_mult(SEXP, SEXP, SEXP);
-SEXP xtx_numeric_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_cross(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_mult(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_crossprod(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP prediction(R_xlen_t, SEXP);
@@ -67,6 +67,7 @@ SEXP xtx_call_qr_solve(SEXP, SEXP, SEXP, SEXP, SEXP);
 /* xrtg */
 SEXP xtx_struct_ok(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_info(SEXP, SEXP);
+SEXP xtx_gsum_fits(SEXP, SEXP, SEXP);
 SEXP xtx_struct_gram(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_gram_diag(SEXP, SEXP, SEXP, SEXP);
 /* 3fya */

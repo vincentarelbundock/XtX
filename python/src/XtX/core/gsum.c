@@ -249,6 +249,14 @@ int xtx_core_gsum_rows(const sctx *S)
     return gsum_offsets(S, NULL, &work);
 }
 
+int xtx_core_gsum_fits(const sctx *S, int nk, const int *G)
+{
+    double Q = xtx_core_gsum_rows(S);
+    if (Q <= 2.0 * (S->p + 1.0)) return 1;
+    for (int k = 0; k < nk; k++) if (Q * G[k] > 33554432.0) return 0;
+    return 1;
+}
+
 void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const int *G,
 			  const double *w, int nthreads, double **mats)
 {

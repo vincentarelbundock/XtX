@@ -19,10 +19,6 @@ from ._numpy import as_row_scale, floats, length_error, unwrap
 from . import _core
 from ._optional import F, pd
 
-# Integer keys whose range is at most this many values are coded by direct
-# indexing (levels sorted for free); wider ones by hashing, sorted after.
-_MAXRANGE = 1e6
-
 
 class _Coded:
     """A categorical variable: the 0-based code of each row (-1: missing) and the categories, in their order."""
@@ -153,7 +149,7 @@ def _factorize_numbers(a: np.ndarray, missing: str) -> tuple[np.ndarray, int, np
         else:
             levels, codes = np.unique(a, return_inverse=True)
             return np.ascontiguousarray(codes.reshape(-1) + 1, dtype=np.int32), len(levels), levels
-    res = _core.group_code(np.ascontiguousarray(src), _MAXRANGE)
+    res = _core.group_code(np.ascontiguousarray(src))
     if res is None:
         raise ValueError(missing)
     codes, G, vals, _cnt, hashed = res

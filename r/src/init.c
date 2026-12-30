@@ -80,7 +80,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_fill", (DL_FUNC) &xtx_fill, 3},
     {"xtx_fill_columns", (DL_FUNC) &xtx_fill_columns, 3},
     {"xtx_scaled_dense_mult", (DL_FUNC) &xtx_scaled_dense_mult, 3},
-    {"xtx_numeric_gram", (DL_FUNC) &xtx_numeric_gram, 5},
+    {"xtx_cross", (DL_FUNC) &xtx_cross, 7},
     {"xtx_jac_mult", (DL_FUNC) &xtx_jac_mult, 9},
     {"xtx_jac_crossprod", (DL_FUNC) &xtx_jac_crossprod, 11},
     {"xtx_jac_predict", (DL_FUNC) &xtx_jac_predict, 11},
@@ -111,6 +111,7 @@ static const R_CallMethodDef CallEntries[] = {
     /* xrtg */
     {"xtx_struct_ok", (DL_FUNC) &xtx_struct_ok, 4},
     {"xtx_struct_info", (DL_FUNC) &xtx_struct_info, 2},
+    {"xtx_gsum_fits", (DL_FUNC) &xtx_gsum_fits, 3},
     {"xtx_struct_gram", (DL_FUNC) &xtx_struct_gram, 5},
     {"xtx_struct_gram_diag", (DL_FUNC) &xtx_struct_gram_diag, 4},
     /* 3fya */

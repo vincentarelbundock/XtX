@@ -867,6 +867,20 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
     return out.transpose(0, 2, 1) if grp is not None else out.T
 
 
+def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
+    """X' diag(w) Y of two (scaled) designs from the core's sums by cell; None for a combination of designs, a value
+    or a scale out of the bounds of the structured kernels, or when the core prefers the row entries."""
+    if not (isinstance(x, Design) and isinstance(y, Design) and x.structured and y.structured
+            and _core.can_fold(x._scale, y._scale, None, w)):
+        return None
+    if x._scale is not None or y._scale is not None:
+        one = np.ones(1)
+        w = _core.scale_product(one if x._scale is None else x._scale, one if y._scale is None else y._scale, w)
+    if w is not None:
+        w = np.ascontiguousarray(np.broadcast_to(w, (x.n,)))
+    return _core.cross(x.n, x.p, _terms(x), y.p, _terms(y), w, n_threads())
+
+
 def _row_entries(D: Design) -> float:
     """The entries of a row of a structured design: per term, the product of its components' columns (one for a
     factor whose contrasts are an index map)."""
@@ -943,7 +957,8 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
         if Y is None and not _sel_pays(X, nx, ny, w, symmetric=cx is cy):
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
-        return _gram_sel(X, cx, Y, cy, w)
+        out = _cross(X, Y, w) if Y is not None and cx is None and cy is None else None
+        return _gram_sel(X, cx, Y, cy, w) if out is None else out
     codes, G = _group_codes(by, x)
     if groups is None:
         m = G

@@ -230,6 +230,7 @@
   in place of `bilinear_diagonal()`.
 * `crossprod(D, weights = w)` is exactly symmetric for weights near `1e200`, and
   an entry is no longer infinite where only `w * x` is too large.
+`crossprod(X, Y)` for two different designs, with or without weights or scales, sums by cell as `crossprod(X)` does: 3 to 10 times faster at 200,000 rows.
 
 # XtX 0.0.1.7
 

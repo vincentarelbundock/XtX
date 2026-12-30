@@ -1485,6 +1485,26 @@ xtx_sel_pays <- function(x, y, na, nb, weights = NULL, symmetric = FALSE) {
     .Call(C_xtx_gram_select_plan, pp, na, nb, nrow(x), a)
 }
 
+## t(X) %*% Y of two (scaled) designs from the core's sums by cell, unnamed;
+## NULL for a combination of designs, a value or a scale out of the bounds of
+## xtx_struct_ok(), or when the core prefers the row entries.
+xtx_cross <- function(x, y) {
+    tx <- xtx_terms(x)
+    ty <- xtx_terms(y)
+    if (length(tx) != 1L || length(ty) != 1L) {
+        return(NULL)
+    }
+    tx <- tx[[1L]]
+    ty <- ty[[1L]]
+    if (!xtx_struct_ok(tx$design) || !xtx_struct_ok(ty$design) || !xtx_can_fold(tx$scale, ty$scale)) {
+        return(NULL)
+    }
+    w <- if (!is.null(tx$scale) || !is.null(ty$scale)) {
+        xtx_row_vector(xtx_scale_product(tx$scale %||% 1, ty$scale %||% 1), nrow(x))
+    }
+    .Call(C_xtx_cross, tx$design$setup, tx$design$vars, ty$design$setup, ty$design$vars, w, the$table_cap, design_threads())
+}
+
 ## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base
 ## matrix. When both are scaled rows of the same plain design, the scales
 ## become weights of a symmetric product, so that identical rows of the
@@ -1520,20 +1540,8 @@ xtx_gram <- function(x, y = NULL, weights = NULL) {
         dimnames(out) <- nm
         return(out)
     }
-    ## For two different numeric designs, pack their term products in row
-    ## blocks. The same bounds as the symmetric product keep BLAS finite.
-    if (
-        !is.null(y) &&
-            n >= 256L &&
-            min(ncol(x), ncol(y)) >= 8L &&
-            !xtx_is_comb(x) &&
-            !xtx_is_comb(y) &&
-            !any(x$setup$nlevs > 0L) &&
-            !any(y$setup$nlevs > 0L) &&
-            xtx_struct_ok(x) &&
-            xtx_struct_ok(y)
-    ) {
-        out <- .Call(C_xtx_numeric_gram, x$setup, x$vars, y$setup, y$vars, design_threads())
+    out <- if (!is.null(y)) xtx_cross(x, y)
+    if (!is.null(out)) {
         dimnames(out) <- nm
         return(out)
     }

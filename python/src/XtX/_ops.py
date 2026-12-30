@@ -54,8 +54,9 @@ def quad_sparse_rows(D):
 
 
 def gsum(D, codes, G, w=None):
-    """Sums of the columns of X by group (G x p), weighted by w."""
-    return _core.contract_gsum(D.n, D.p, D._core_terms(), _core.gsum(D.n, D.p, D._core_terms(), codes, G, w, D._threads()))
+    """Sums of the columns of X by group (G x p), weighted by w; None when the core prefers the row entries."""
+    cells = _core.gsum(D.n, D.p, D._core_terms(), codes, G, w, D._threads())
+    return None if cells is None else _core.contract_gsum(D.n, D.p, D._core_terms(), cells)
 
 
 def dense_chunks(D, chunk=CHUNK):

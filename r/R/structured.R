@@ -62,13 +62,12 @@ xtx_contr_rows <- function(m, i) {
 }
 xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
 
-## Both cost estimates depend only on the setup, including the widths
-## of numeric matrix variables. Keep a distinct key from older serialized
+## The cost estimate depends only on the setup, including the widths of
+## numeric matrix variables. Keep a distinct key from older serialized
 ## designs that cached full contrast matrices and column maps.
 xtx_struct_info <- function(d) {
     xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "struct_cost", {
-        size <- .Call(C_xtx_struct_info, d$setup, d$vars)
-        list(width = size[1L], rows = size[2L])
+        list(width = .Call(C_xtx_struct_info, d$setup, d$vars))
     })
 }
 

@@ -1104,7 +1104,9 @@ def _group_sums(x: Design, codes: np.ndarray, G: int, wv: np.ndarray | None) -> 
         wv = x._scale if wv is None else _core.scale_product(x._scale, wv)
         x = x._unscaled()
     if x._scale is None and x.structured and (wv is None or _core.all_finite(wv)):
-        return _ops.gsum(x, codes, G, wv)
+        S = _ops.gsum(x, codes, G, wv)
+        if S is not None:
+            return S
     if x._structure is not None:
         W = np.ones((x.n, 1)) if wv is None else wv.reshape(-1, 1)
         return _rows.crossprod(x, W, codes, G).T

@@ -454,8 +454,8 @@ static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->
 typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G; } gram_job;
 static void do_gram(void *v) { gram_job *a = v; xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G); }
 
-typedef struct { const sctx *S; int Q; } rows_job;
-static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_rows(a->S); }
+typedef struct { const sctx *S; int G, Q; } rows_job;
+static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_fits(a->S, 1, &a->G) ? xtx_core_gsum_rows(a->S) : -1; }
 
 typedef struct {
     const sctx *S; const int *codes; int G; const double *w;
@@ -791,6 +791,43 @@ fail:
     return NULL;
 }
 
+typedef struct { const sctx *A, *B; const double *w; int T, ok; double *out; } cross_job;
+static void do_cross(void *v)
+{
+    cross_job *a = v;
+    a->ok = xtx_core_cross(a->A, a->B, a->w, XTX_TABLE_CAP, a->T, a->out);
+}
+
+/* cross(n, p, terms, p2, terms2, w, nthreads): X' diag(w) Y, or None when the
+   core prefers the row entries. */
+static PyObject *py_cross(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int pa, pb, nthreads;
+    PyObject *ta, *tb, *w_o, *out = NULL;
+    PyArrayObject *w = NULL;
+    design A = {0}, B = {0};
+    if (!PyArg_ParseTuple(args, "niOiOOi", &n, &pa, &ta, &pb, &tb, &w_o, &nthreads)) return NULL;
+    if (design_build(&A, n, pa, ta) < 0 || design_build(&B, n, pb, tb) < 0) goto done;
+    if (w_o != Py_None) {
+	w = as_array(w_o, NPY_FLOAT64, 0, 1);
+	if (!w) goto done;
+	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
+    }
+    npy_intp dims[2] = {pa, pb};
+    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out) goto done;
+    cross_job job = {&A.S, &B.S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads), 0,
+		     (double *) PyArray_DATA((PyArrayObject *) out)};
+    if (run_core(do_cross, &job) < 0) Py_CLEAR(out);
+    else if (!job.ok) { Py_DECREF(out); out = Py_NewRef(Py_None); }
+done:
+    Py_XDECREF(w);
+    design_free(&A);
+    design_free(&B);
+    return out;
+}
+
 static PyObject *py_gsum(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
@@ -811,8 +848,9 @@ static PyObject *py_gsum(PyObject *self, PyObject *args)
 	if (!w) goto done;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
     }
-    rows_job rj = {&D.S, 0};
+    rows_job rj = {&D.S, G, 0};
     if (run_core(do_rows, &rj) < 0) goto done;
+    if (rj.Q < 0) { out = Py_NewRef(Py_None); goto done; }
     npy_intp dims[2] = {rj.Q, G};
     out = PyArray_ZEROS(2, dims, NPY_FLOAT64, 1);
     if (!out) goto done;
@@ -1711,7 +1749,7 @@ static void grp_do_code(void *v)
     s->G = G;
 }
 
-/* group_code(x, maxrange): the codes of an integer (up to 32 bits), boolean
+/* group_code(x, maxrange = 0, the limit of the core): the codes of an integer (up to 32 bits), boolean
    or float vector without missing values: (codes, G, values, counts,
    hashed), or None for a vector with missing values.  Direct indexing
    (levels in increasing order of the values) when the values are integers
@@ -1720,8 +1758,8 @@ static void grp_do_code(void *v)
 static PyObject *py_group_code(PyObject *self, PyObject *args)
 {
     PyObject *x_o, *codes = NULL, *res = NULL;
-    double maxrange;
-    if (!PyArg_ParseTuple(args, "Od", &x_o, &maxrange)) return NULL;
+    double maxrange = 0;
+    if (!PyArg_ParseTuple(args, "O|d", &x_o, &maxrange)) return NULL;
     PyArrayObject *x = (PyArrayObject *) PyArray_FromAny(x_o, NULL, 1, 1, NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
     if (!x) return NULL;
     PyArrayObject *y = NULL;
@@ -3891,7 +3929,8 @@ static PyMethodDef methods[] = {
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
-    {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group."},
+    {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},
+    {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},
     /* xrtg */
     {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
     {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Select a Gram kernel, or request the row cost."},

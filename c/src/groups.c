@@ -366,6 +366,7 @@ int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *l
 	return 2;
     }
     double range = hi - lo + 1;
+    if (maxrange <= 0) maxrange = 4.0 * n > 1e6 ? 4.0 * n : 1e6;
     if (range > maxrange || range > INT_MAX / 2) return 2;
     *lo_out = lo;
     *R_out = (int) range;

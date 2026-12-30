@@ -305,7 +305,7 @@ xtx_fe_code <- function(v) {
         v <- as.integer(v)
     }
     if (is.numeric(v) || (is.character(v) && is.null(attributes(v)))) {
-        r <- .Call(C_xtx_fe_code, v, max(4 * length(v), 1e6))
+        r <- .Call(C_xtx_fe_code, v, 0) # (0: the limit of the core for direct indexing)
         if (!is.null(r)) {
             if (length(r) == 4L) {
                 return(list(codes = r[[1L]], G = r[[2L]], levels = r[[3L]], n = r[[4L]]))

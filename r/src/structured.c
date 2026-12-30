@@ -144,16 +144,17 @@ SEXP build_sctx(sctx *S, SEXP setup, SEXP vars)
     return variable;
 }
 
-SEXP xtx_numeric_gram(SEXP sa, SEXP va, SEXP sb, SEXP vb, SEXP threads)
+/* X' diag(w) Y of two designs, or NULL when the core prefers the row entries. */
+SEXP xtx_cross(SEXP sa, SEXP va, SEXP sb, SEXP vb, SEXP w, SEXP cap, SEXP threads)
 {
     sctx A, B;
     PROTECT(build_sctx(&A, sa, va));
     PROTECT(build_sctx(&B, sb, vb));
-    if (A.n != B.n) error("non-conformable arguments");
+    if (A.n != B.n || (!isNull(w) && (!isReal(w) || XLENGTH(w) != A.n))) error("non-conformable arguments");
     SEXP out = PROTECT(allocMatrix(REALSXP, A.p, B.p));
-    xtx_core_numeric_gram(&A, &B, asInteger(threads), REAL(out));
+    int ok = xtx_core_cross(&A, &B, isNull(w) ? NULL : REAL_RO(w), asReal(cap), asInteger(threads), REAL(out));
     UNPROTECT(3);
-    return out;
+    return ok ? out : R_NilValue;
 }
 
 /* list(ok, scans): the verdict and the scans of the variables it read (a
@@ -208,22 +209,26 @@ SEXP xtx_struct_ok(SEXP setup, SEXP vars, SEXP cap_, SEXP known)
     return out;
 }
 
-/* The two size estimates used for sparse crossproducts and grouped sums.
+/* Does the core sum the columns by groups of G[k] levels from tables? */
+SEXP xtx_gsum_fits(SEXP setup, SEXP vars, SEXP G)
+{
+    sctx S;
+    PROTECT(build_sctx(&S, setup, vars));
+    int ok = xtx_core_gsum_fits(&S, LENGTH(G), INTEGER_RO(G));
+    UNPROTECT(1);
+    return ScalarLogical(ok);
+}
+
+/* The entries of a row, used for sparse crossproducts.
    Structured eligibility has already checked the term dimensions. */
 SEXP xtx_struct_info(SEXP setup, SEXP vars)
 {
     sctx S;
     PROTECT(build_sctx(&S, setup, vars));
-    SEXP out = PROTECT(allocVector(REALSXP, 2));
-    double width = 0, rows = 2;
-    for (int t = 0; t < S.nt; t++) {
-        width += S.t[t].ns;
-        rows += (double) S.t[t].L * S.t[t].ns;
-    }
-    REAL(out)[0] = width;
-    REAL(out)[1] = rows;
-    UNPROTECT(2);
-    return out;
+    double width = 0;
+    for (int t = 0; t < S.nt; t++) width += S.t[t].ns;
+    UNPROTECT(1);
+    return ScalarReal(width);
 }
 
 /* X'WX (p x p); with Y (or NULL), that of [X Y] (see xtx_core_struct_gram()). */
