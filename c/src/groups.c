@@ -541,8 +541,9 @@ int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *cd
     int G = 0;
     int *first, *cnt;
     /* the direct table (P ints) when it takes no more memory than the
-       counting sort (two orders of the rows and a count per level) */
-    if (P <= (uint64_t) 2 * (uint64_t) n + (uint64_t) (Ga > Gb ? Ga : Gb) + 1) {
+       counting sort (two orders of the rows and a count per level), and its
+       keys are ints */
+    if (P <= INT_MAX && P <= (uint64_t) 2 * (uint64_t) n + (uint64_t) (Ga > Gb ? Ga : Gb) + 1) {
 	/* direct: map[key] counts the rows, then holds the level + 1 */
 	int *map = (int *) xtx_alloc((size_t) P, sizeof(int));
 	memset(map, 0, sizeof(int) * (size_t) P);
