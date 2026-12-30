@@ -26,7 +26,8 @@ xtx_block_table <- local({
         "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", ">", "<=", ">=", "&", "|", "!",
         "%*%", "crossprod", "cbind", "dim", "nrow", "ncol", "NROW", "NCOL", "dimnames", "rownames", "colnames",
         "is.matrix", "length", "design_statistic",
-        "gram_diagonal", "quadratic_diagonal", "design_sweep", "design_compute", "design_explain", "identity", "force", "invisible"
+        "gram_diagonal", "quadratic_diagonal", "design_sweep", "design_compute", "design_explain",
+        "identity", "force", "invisible"
     )
     first <- c(
         "abs", "sign", "sqrt", "floor", "ceiling", "trunc", "round", "signif", "exp", "log", "expm1", "log1p", "log2",
@@ -233,7 +234,8 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
         v <- e[[3L]]
         ## (`e[[3]] <- NULL` would remove the value of `a <- NULL`)
         if (!is.call(to)) {
-            e[3L] <- list(if (op == "<<-" && is.language(v)) call("(", as.call(list(xtx_block_compute, go(v)))) else go(v))
+            v <- go(v)
+            e[3L] <- list(if (op == "<<-" && is.language(v)) as.call(list(xtx_block_compute, v)) else v)
             return(e)
         }
         if (op != "<<-" && identical(to[[1L]], quote(names)) && !is.call(to[[2L]])) {
@@ -268,9 +270,8 @@ xtx_block_rewrite <- function(e, kinds, local = NULL, funs = NULL, formals = NUL
         ## A data.table reads the code of its index.
         x <- e[[2L]]
         while (is.call(x) && xtx_block_head(x) == "[") x <- x[[2L]]
-        if (!is.name(x) || !any(vapply(xtx_block_parts(e)[-(1:2)], function(k) length(all.vars(k)) && is.call(k), NA))) {
-            return(made)
-        }
+        code <- vapply(xtx_block_parts(e)[-(1:2)], function(k) is.call(k) && length(all.vars(k)), NA)
+        if (!is.name(x) || !any(code)) return(made)
         call("if", call("inherits", x, "data.frame"), plain(e), made)
     }
     ## A call of a function known to be of this kind.
@@ -487,18 +488,22 @@ xtx_block_deferred <- function(x) {
 xtx_block_dots <- function(e, env) {
     given <- as.list(eval(quote(substitute(list(...))), env))[-1L]
     empty <- vapply(given, identical, NA, quote(expr = ))
-    elt <- function(i) as.call(list(xtx_block_value, call("...elt", i)))
     late <- vapply(seq_along(given), function(i) !empty[i] && xtx_block_deferred(eval(call("...elt", i), env)), NA)
     if (!any(late)) return(NULL)
-    all <- lapply(seq_along(given), function(i) if (empty[i]) quote(expr = ) else as.call(list(xtx_block_compute, call("...elt", i))))
+    all <- lapply(seq_along(given), function(i) {
+        if (empty[i]) quote(expr = ) else as.call(list(xtx_block_compute, call("...elt", i)))
+    })
     names(all) <- names(given)
     walk <- function(e) {
-        if (is.name(e) && grepl("^[.][.][0-9]+$", as.character(e))) return(all[[as.integer(substring(as.character(e), 3L))]])
+        nm <- if (is.name(e)) as.character(e) else ""
+        if (grepl("^[.][.][0-9]+$", nm)) return(all[[as.integer(substring(nm, 3L))]])
         if (!is.call(e) || xtx_block_head(e) == "function") return(e)
         out <- lapply(as.list(e), function(a) {
             if (identical(a, quote(...))) all else list(if (identical(a, quote(expr = ))) a else walk(a))
         })
-        for (k in seq_along(out)) if (length(out[[k]]) == 1L && !identical(e[[k]], quote(...))) names(out[[k]]) <- names(e)[k]
+        for (k in seq_along(out)) {
+            if (!identical(e[[k]], quote(...))) names(out[[k]]) <- names(e)[k]
+        }
         as.call(do.call(c, out))
     }
     walk(e)

@@ -24,7 +24,8 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
     scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
     result <- eval(entry$made, scope)
     ## A function outlives the block, with the variables that it sees.
-    if (entry$functions && (is.function(result) || is.list(result) && !is.object(result) && any(vapply(result, is.function, NA)))) {
+    values <- if (is.list(result) && !is.object(result)) result else list(result)
+    if (entry$functions && any(vapply(values, is.function, NA))) {
         xtx_block_settle(ls(scope, all.names = TRUE), scope)
     }
     xtx_graph_run(graph, result)
@@ -318,7 +319,8 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
     node
 }
 
-xtx_graph_grouped <- c("crossprod", "[", "/", "within_gram", "cell_gram", "cell_sum", "group_standardize", "sparse_product")
+xtx_graph_grouped <- c("crossprod", "[", "/", "within_gram", "cell_gram", "cell_sum", "group_standardize",
+                       "sparse_product")
 
 xtx_graph_call <- function(node) {
     args <- xtx_graph_value(node$args)
