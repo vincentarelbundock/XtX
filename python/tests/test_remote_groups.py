@@ -497,3 +497,24 @@ def test_the_table_of_a_lookup_goes_once_nothing_refers_to_it(relation):
         gc.collect()
         assert make().n == 6
         assert count() == 0
+
+
+@pytest.mark.parametrize("key", ["g", "s"])
+def test_one_statement_for_a_new_grouping(con, key):
+    d = _load(con, _frame())
+    D = design_matrix("y ~ x + f", con, table="d")
+    D.p  # (reads the levels of f)
+    kept = d[d["x"].notna()]
+    rows, crosstab = kept.groupby(key).size(), pd.crosstab(kept[key], kept["k"])
+    for product, expected in [
+        (lambda g: (g.T @ D)[:, 0], rows),
+        (lambda g: g.T @ "y", kept.groupby(key)["y"].sum()),
+        (lambda g: (g.T @ XtX.design_groups(D, "k")).toarray(), crosstab),
+        (lambda g: (XtX.design_groups(D, "k").T @ g).toarray().T, crosstab),
+    ]:
+        g = XtX.design_groups(D, key)
+        before = len(D._log)
+        out = product(g)
+        assert g.levels[key].tolist() == rows.index.tolist() and np.array_equal(g.counts, rows)
+        assert len(D._log) - before == 1
+        np.testing.assert_allclose(out, expected)

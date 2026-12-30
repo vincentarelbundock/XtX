@@ -175,9 +175,14 @@ class RemoteGroups:
         """The SQL of the key and the conversion of its values (exact keys, see RemoteDesign._group_key)."""
         return self.design._group_key(self.key)
 
-    def _positions(self, values: Any, conv: Any = None) -> np.ndarray:
+    def _positions(self, values: Any, conv: Any = None, counts: Any = None) -> np.ndarray:
         """The level of each key value returned by the database (0-based); `conv` converts the text of an exact
-        key."""
+        key.  `counts`: the values are those of every group, and these its rows, so that levels not yet known are
+        read from them and not by a query of their own."""
+        if counts is not None and "_metadata" not in vars(self):
+            df = pd.DataFrame({"k1": values, "n": np.asarray(counts)})
+            self._metadata = _metadata_from_rows(df, self.key, conv)
+            self.design._remember_n(self._metadata[1].sum())
         if conv is not None:
             values = np.array([conv(v) for v in values], dtype=object)
         if pd.isna(values).any():
@@ -201,7 +206,8 @@ class RemoteGroups:
             lazy = _grouped(self, [z[:, j] for j in range(z.k)], False, stat, weights)
             if lazy is not None:
                 return lazy
-        ug, S = D._colsums(self.key, weights, stat == "mean")
+        ug, S, rows = D._colsums(self.key, weights, stat == "mean")
+        self._positions(rows.index, counts=rows)
         out = np.full((self.G, D.p), np.nan if stat == "mean" else 0.0)
         out[self._positions(np.asarray(ug))] = S
         return out
@@ -269,7 +275,7 @@ class RemoteGroupsT:
         src = D._desc_for(" ".join(exprs), D._nodes(*ys))[0]
         k, conv = g._sql_key()
         df = D._query(_reduce(D, "sum", f"({src})", [(k, conv)], exprs))
-        pos = g._positions(df["k1"].to_numpy(), conv)
+        pos = g._positions(df["k1"], conv, df["n"])
         out = np.zeros((g.G, len(exprs)))
         out[pos] = df.iloc[:, 1:-1].to_numpy(dtype=np.float64, na_value=np.nan)  # (a missing y: its group is missing)
         return out[:, 0] if vec else out
@@ -337,6 +343,9 @@ def _crosstab(g1: RemoteGroups, g2: RemoteGroups, weights=None):
         w = [D._expr(weights, "weights")]
         source = weights._relation(w[0])
     df = D._query(_reduce(D, "sum", f"({source})", keys, w))
+    for g, k, (_, conv) in zip((g1, g2), ("k1", "k2"), keys):
+        rows = df.groupby(k, sort=False, dropna=False, observed=True)["n"].sum()
+        g._positions(rows.index, conv, rows)
     i = g1._positions(df["k1"].to_numpy(), keys[0][1])
     j = g2._positions(df["k2"].to_numpy(), keys[1][1])
     x = df["v1" if w else "n"].to_numpy(dtype=np.float64, na_value=np.nan)
@@ -477,12 +486,7 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
     def __array__(self, dtype=None, copy=None):
         df = self.g.design._query(self._statement(strict=False))
         self.g.design._remember_n(df["n"].sum())
-        conv = self.g._sql_key()[1]
-        if "_metadata" not in self.g.__dict__:
-            self.g._metadata = _metadata_from_rows(df, self.g.key, conv)
-            self.g.design._remember_n(self.g._metadata[1].sum())
-            conv = None  # exact keys were converted in the returned frame
-        pos = self.g._positions(df["k1"].to_numpy(), conv)
+        pos = self.g._positions(df["k1"], self.g._sql_key()[1], df["n"])
         out = np.full((len(self), self.k), np.nan if self.stat == "mean" else 0.0)
         out[pos] = df.iloc[:, 1:self.k + 1].to_numpy(dtype=float, na_value=np.nan)
         return np.asarray(out[:, 0] if self.vec else out, dtype=dtype)

@@ -38,11 +38,11 @@ standard deviations by a key with a missing value | obs | ~ x | statistic(D, "sd
 a grouping by a key with a missing value | obs | ~ x | dot(groups(D, "gap"), y) | 1
 sums by integers of 64 bits | obs | ~ x | statistic(D, "sum", "big") | 2/1
 the largest value by integers of 64 bits | obs | ~ x | statistic(D, "max", "big") | 2/1
-a grouping and a response | obs | ~ x | dot(groups(D, "g"), y) | 2
-a grouping by integers of 64 bits | obs | ~ x | dot(groups(D, "big"), y) | 3/2
-a grouping by decimals | obs | ~ x | dot(groups(D, "dec"), y) | 2
-two groupings | obs | ~ x | cross(D, "g", "f") | 3
-two groupings, one by integers of 64 bits | obs | ~ x | cross(D, "big", "f") | 4/3
+a grouping and a response | obs | ~ x | dot(groups(D, "g"), y) | 1
+a grouping by integers of 64 bits | obs | ~ x | dot(groups(D, "big"), y) | 2/1
+a grouping by decimals | obs | ~ x | dot(groups(D, "dec"), y) | 2/1
+two groupings | obs | ~ x | cross(D, "g", "f") | 3/1
+two groupings, one by integers of 64 bits | obs | ~ x | cross(D, "big", "f") | 4/1
 a group mean subtracted in each row | obs | ~ x | rows(within(y, groups(D, "g"))) | 3/2
 the same, by integers of 64 bits | obs | ~ x | rows(within(y, groups(D, "big"))) | 4/2
 the same, by decimals | obs | ~ x | rows(within(y, groups(D, "dec"))) | 3/2

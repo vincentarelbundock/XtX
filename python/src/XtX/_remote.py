@@ -776,7 +776,8 @@ class RemoteDesign(_RemoteRows):
         g = nrows[0].keys["__xtx_g"]
         if g.isna().any():
             raise ValueError(_na_msg(name))
-        ug = pd.Index(sorted(g.unique()))
+        rows = pd.Series(nrows[1]).groupby(g.reset_index(drop=True), sort=False, observed=True).sum()
+        ug = pd.Index(sorted(rows.index))
         G = len(ug)
         items = []
         for t, i in titems:
@@ -792,7 +793,7 @@ class RemoteDesign(_RemoteRows):
             den = _group_sums(ug, cells.keys["__xtx_g"], m)
             with np.errstate(invalid="ignore", divide="ignore"):
                 out = out / den[:, None]
-        return ug, out
+        return ug, out, rows
 
     @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
@@ -949,7 +950,7 @@ class RemoteDesign(_RemoteRows):
         if by is None:
             s = self._colsums(None, w, stat == "mean")
             return s
-        ug, S = self._colsums(by, w, stat == "mean")
+        ug, S, _ = self._colsums(by, w, stat == "mean")
         return GroupStatistics(S, self.columns, {"by": np.asarray(ug)})
 
 
