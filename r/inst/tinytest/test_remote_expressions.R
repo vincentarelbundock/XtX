@@ -71,6 +71,18 @@ for (s in c(leaf, sprintf("!(%s)", leaf), pairs)) {
 D <- frame(~ x, con, table = "exprs", subset = a > 0)$x
 expect_false(any(grepl("END\\s*>", DBI::dbGetQuery(con, paste("EXPLAIN", D$src$select))$explain_value)))
 
+## Row numbers with gaps, as in an attached table numbered by its key: the
+## batches do not step through the gaps.
+DBI::dbExecute(con, "CREATE TABLE gaps AS SELECT i::DOUBLE AS x, i AS k FROM range(300000) AS t(i)")
+DBI::dbExecute(con, "DELETE FROM gaps WHERE x BETWEEN 2 AND 299997")
+expect_equal(DBI::dbGetQuery(con, "SELECT MAX(rowid) AS hi FROM gaps")$hi, 299999)
+local({
+    setTimeLimit(elapsed = 10, transient = TRUE)
+    on.exit(setTimeLimit())
+    D <- suppressMessages(design_matrix(~ shift(x), con, table = "gaps", chunk_size = 1))
+    expect_equal(crossprod(D), crossprod(design_matrix(~ shift(x), data.frame(x = c(0, 1, 299998, 299999)))))
+})
+
 e <- quote(x)
 for (i in seq_len(6)) e <- call("log1p", e)
 sql <- XtX:::xtx_sql_num(e, c(x = "integer"), con)$sql

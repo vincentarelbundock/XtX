@@ -1908,6 +1908,14 @@ char *xtx_sql_count_missing(const char *select, const char *expr)
     return sb_take(&b);
 }
 
+char *xtx_sql_key_range(const char *key, const char *from)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "SELECT MIN(%s) AS lo, MAX(%s) AS hi, COUNT(*) AS n FROM %s", key, key, from);
+    return sb_take(&b);
+}
+
 /* An operand of a condition, with NaN as NULL if `nan`. */
 static void operand_into(sbuf *b, const char *e, int nan)
 {

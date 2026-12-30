@@ -1353,6 +1353,8 @@ char *xtx_sql_count_missing(const char *select, const char *expr);
 char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int filter);
 /* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
 char *xtx_sql_copy(const xtx_sql_kw *kw, const char *name, const char *from);
+/* The least and the greatest value of the integer column `key` of table `from` and the number of rows (SQL). */
+char *xtx_sql_key_range(const char *key, const char *from);
 /* Distinct values (`binary`: DuckDB VARCHAR flags or NULL, `alias`: one-column alias or NULL). */
 char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias);
