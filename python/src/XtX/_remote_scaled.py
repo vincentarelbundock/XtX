@@ -196,8 +196,7 @@ class RemoteScaled(_RemoteRows):
         return self._base.column(column)
 
     def _statistic(self, stat: str, by: Any, w: Any):
-        # (design_statistic() gives the sums by group to the design, with the scale as a weight)
-        return self.mean(weights=w) if stat == "mean" else self.sum(weights=w)
+        return self._base._statistic(stat, by, w, self._s)
 
     def filter(self, predicate: Any):
         raise NotImplementedError("filter() is not available on a scaled remote design: filter the design, then scale "

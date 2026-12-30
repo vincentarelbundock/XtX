@@ -196,17 +196,18 @@ class RemoteGroups:
                              "since the grouping was made; make the grouping again.")
         return pos
 
-    def _statistic(self, D: Any, stat: str, weights: Any) -> np.ndarray | _Grouped:
-        """Sums or means (G x p) of the columns of D, through the statements of design_statistic(by=key)."""
+    def _statistic(self, D: Any, stat: str, weights: Any, scale: Any = None) -> np.ndarray | _Grouped:
+        """Sums or means (G x p) of the columns of D, its rows multiplied by `scale`, through the statements of
+        design_statistic(by=key)."""
         self._check_design(D)
         if (self.lazy or executing.get() is not None) and D.p:
             from ._remote_columns import design_columns
 
-            z = design_columns(D)
+            z = design_columns(D) if scale is None else scale * design_columns(D)
             lazy = _grouped(self, [z[:, j] for j in range(z.k)], False, stat, weights)
             if lazy is not None:
                 return lazy
-        ug, S, rows = D._colsums(self.key, weights, stat == "mean")
+        ug, S, rows = D._colsums(self.key, weights, stat == "mean", scale)
         self._positions(rows.index, counts=rows)
         out = np.full((self.G, D.p), np.nan if stat == "mean" else 0.0)
         out[self._positions(np.asarray(ug))] = S

@@ -2909,7 +2909,8 @@ done:
 
 /* sql_request(description, op, request[, dialect, guard]): the plan of the scan of
    a request of the generator.  op "moments": request (ys, w, wy, gram,
-   sum_y[, response_gram, scale, diagonal]); "colsums": (group, w[, sumw]).  w, wy and group may be None.
+   sum_y[, response_gram, scale, diagonal]); "colsums": (group, w[, sumw, scale]).  w, wy, scale and group may be
+   None.
    See scan_plan() for the result. */
 static PyObject *py_sql_request(PyObject *self, PyObject *args)
 {
@@ -2958,15 +2959,18 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
             job.q.diagonal = nr == 8 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 7)) : 0;
             if (job.q.diagonal < 0) goto done;
 	} else {
-	    PyObject *g, *w;
+	    PyObject *g, *w, *s;
 	    Py_ssize_t nr = PySequence_Fast_GET_SIZE(r);
-	    if (nr < 2 || nr > 3) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
+	    if (nr < 2 || nr > 4) { PyErr_SetString(PyExc_ValueError, "invalid request"); goto done; }
 	    g = PySequence_Fast_GET_ITEM(r, 0);
 	    w = PySequence_Fast_GET_ITEM(r, 1);
+	    s = nr == 4 ? PySequence_Fast_GET_ITEM(r, 3) : Py_None;
 	    job.cols.group = g == Py_None ? NULL : str_of(g);
 	    job.cols.w = w == Py_None ? NULL : str_of(w);
-	    job.cols.sumw = nr == 3 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 2)) : 0;
-	    if ((g != Py_None && !job.cols.group) || (w != Py_None && !job.cols.w) || job.cols.sumw < 0) goto done;
+	    job.cols.scale = s == Py_None ? NULL : str_of(s);
+	    job.cols.sumw = nr >= 3 ? PyObject_IsTrue(PySequence_Fast_GET_ITEM(r, 2)) : 0;
+	    if ((g != Py_None && !job.cols.group) || (w != Py_None && !job.cols.w) || (s != Py_None && !job.cols.scale)
+		|| job.cols.sumw < 0) goto done;
 	}
     }
     {

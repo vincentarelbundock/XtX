@@ -731,13 +731,15 @@ class RemoteDesign(_RemoteRows):
         """The transposed design: ``D.T @ y`` is X'y."""
         return RemoteTransposed(self)
 
-    def _colsums(self, group: Any, w: Any, mean: bool):
-        nodes = self._nodes(group, w)
+    def _colsums(self, group: Any, w: Any, mean: bool, scale: Any = None):
+        """Sums or means of the columns, with the weights `w` and the rows multiplied by `scale`."""
+        nodes = self._nodes(group, w, scale)
+        scale = None if scale is None else self._expr(scale, "scale")
         grouped = group is not None
         g, conv = self._group_key(group) if grouped else (None, None)
         if conv is not None:  # (a scan returns what it groups by)
             g = _core.sql_text("fn", "text", [g])
-        return self._colsums_by(g, w, mean, nodes, conv, name=group if isinstance(group, str) else "by")
+        return self._colsums_by(g, w, mean, nodes, conv, scale=scale, name=group if isinstance(group, str) else "by")
 
     def _colsums_by(self, g: str | None, w: Any, mean: bool, nodes: tuple, conv: Any = None, *, diagonal: bool = False, scale: str | None = None,
                     name: str = "by"):
@@ -746,7 +748,9 @@ class RemoteDesign(_RemoteRows):
         if diagonal:
             _, roles, sets, get = self._scan("moments", ([], w, None, True, False, False, scale, True), nodes)
         else:
-            _, roles, sets, get = self._scan("colsums", (g, w, mean), nodes, conv)
+            # A row scale multiplies X. Only the weights enter the divisor.
+            req = (g, scale, False) if w is None else (g, w, mean, scale)
+            _, roles, sets, get = self._scan("colsums", req, nodes, conv)
         titems, wna, nrows, sw = [], None, None, None
         for i, (role, a, b) in enumerate(roles):
             if role == 1:
@@ -943,11 +947,10 @@ class RemoteDesign(_RemoteRows):
     def __repr__(self) -> str:
         return f"<RemoteDesign {self.n} x {self.p}: {', '.join(self.columns[:6])}{', ...' if self.p > 6 else ''}>"
 
-    def _statistic(self, stat: str, by: Any, w: Any):
+    def _statistic(self, stat: str, by: Any, w: Any, scale: Any = None):
         if by is None:
-            s = self._colsums(None, w, stat == "mean")
-            return s
-        ug, S, _ = self._colsums(by, w, stat == "mean")
+            return self._colsums(None, w, stat == "mean", scale)
+        ug, S, _ = self._colsums(by, w, stat == "mean", scale)
         return GroupStatistics(S, self.columns, {"by": np.asarray(ug)})
 
 

@@ -148,6 +148,8 @@ def test_statistics_by_group_of_scaled_rows(con, na):
                 want = XtX.design_statistic(sv * E, stat, by="g", weights=v).values
                 for by in ("g", g, lazy):
                     _close(XtX.design_statistic(s * D, stat, by=by, weights=weights).to_numpy(), want)
+        for stat, w, v in (("sum", None, None), ("mean", None, None), ("sum", "k", r.k), ("mean", "k", r.k)):
+            _close(XtX.design_statistic(s * D, stat, weights=w), XtX.design_statistic(sv * E, stat, weights=v))
         _close(g.T @ (s * D), h.T @ (sv * E))
         _close(np.asarray(lazy.T @ (s * D)), h.T @ (sv * E))
         with XtX.design_fuse() as z:
@@ -156,12 +158,47 @@ def test_statistics_by_group_of_scaled_rows(con, na):
         _close(z["b"], h.T @ (sv * E))
 
 
+def test_groups_of_scaled_rows_have_the_missing_values_of_memory(con):
+    # a missing scale, a missing weight, weights that sum to zero, a group of one row, and a level without rows
+    d = pd.DataFrame({
+        "g": pd.Categorical(list("aabbccddde"), list("edcbaz")), "f": list("uvuvuvuvuv"),
+        "x": np.arange(10) - 3, "s": [2, 1, np.nan, 3, 1, 5, 1, -2, 3, 7], "w": [1, np.nan, 1, 2, -2, 2, 1, 0, 4, 3],
+        "k": [3, -1, 4, 1, -5, 9, 2, 6, -5, 3], "m": [1, 2, 0, 0, 1, -1, 3, 0, 2, 10**12]})
+    con.register("frame", d)
+    con.execute("CREATE TYPE level AS ENUM ('e', 'd', 'c', 'b', 'a', 'z')")
+    con.execute("CREATE TABLE d AS SELECT * REPLACE (g::VARCHAR::level AS g) FROM frame")
+    D, E = design_matrix("~ x * f", con, table="d"), design_matrix("~ x * f", d)
+    assert D.column("k").sum() == d.k.sum()  # (k and m are integers in the table)
+    g, h = XtX.design_groups(D, "g"), XtX.design_groups(E, "g")
+    g.levels
+    kinds = set()
+    for s in ("s", "k"):
+        S, Es = D.column(s) * D, d[s].to_numpy() * E
+        for stat in ("sum", "mean"):
+            for w in (None, "w", "m"):
+                for by, b in (("g", "g"), (g, h)):
+                    n = len(D._log)
+                    got = XtX.design_statistic(S, stat, by=by, weights=w)
+                    assert len(D._log) == n + 1
+                    want = XtX.design_statistic(Es, stat, by=b, weights=None if w is None else d[w])
+                    assert list(got.index) == list(want.index) and len(want) == 5
+                    np.testing.assert_allclose(got.values, want.values, rtol=1e-12)
+                    kinds |= {str(v) for v in want.values.ravel() if not np.isfinite(v)}
+    assert kinds == {"nan", "inf", "-inf"}
+
+
 def test_scaled_sums_by_group_avoid_intermediate_overflow(con):
-    con.execute("CREATE TABLE d AS SELECT 1e-200 AS x, 1e200 AS s, 1e200 AS w, 'a' AS g")
+    # s * w overflows in the first group and underflows in the second, and s * x does not
+    con.execute("CREATE TABLE d AS SELECT * FROM (VALUES (1e-200, 1e200, 1e200, 'a'), (1e200, 1e-200, 1e-200, 'b')) "
+                "AS v(x, s, w, g)")
     D = design_matrix("~ 0 + x", con, table="d")
-    for by in ("g", XtX.design_groups(D, "g")):
-        for stat, want in (("sum", 1e200), ("mean", 1)):
-            np.testing.assert_allclose(XtX.design_statistic(D.column("s") * D, stat, by=by, weights="w").values, [[want]])
+    E = design_matrix("~ 0 + x", con.table("d").df())
+    for stat, want in (("sum", [[1e200], [1e-200]]), ("mean", [[1.0], [1.0]])):
+        for by in ("g", XtX.design_groups(D, "g")):
+            got = XtX.design_statistic(D.column("s") * D, stat, by=by, weights="w").values
+            np.testing.assert_allclose(got, want, rtol=1e-12)
+        got = XtX.design_statistic(np.array([1e200, 1e-200]) * E, stat, by="g", weights=[1e200, 1e-200]).values
+        np.testing.assert_allclose(got, want, rtol=1e-12)
 
 
 def test_filter_matches_memory(con):

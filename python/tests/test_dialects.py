@@ -152,8 +152,9 @@ def test_products(con, formula):
     np.testing.assert_allclose((e**2).sum(), (u**2).sum())
     np.testing.assert_allclose(R.crossprod(weights=e**2), D.crossprod(weights=u**2))
     for stat in ("sum", "mean"):
-        a, b = XtX.design_statistic(e * R, stat, by="g"), XtX.design_statistic(u * D, stat, by="g")
-        np.testing.assert_allclose(a.values[np.argsort(a.index)], b.values[np.argsort(b.index)], atol=1e-8)
+        for w, v in ((None, None), ("w", d["w"])):
+            a, b = (XtX.design_statistic(X, stat, by="g", weights=i) for X, i in ((e * R, w), (u * D, v)))
+            np.testing.assert_allclose(a.values[np.argsort(a.index)], b.values[np.argsort(b.index)], atol=1e-8)
 
 
 def test_factor_products(con):
@@ -701,6 +702,7 @@ NUMERIC_ROLES = {
     "scale": ("xkyw", lambda D: (D * D.column("w")).T @ D.column("y")),
     "mean": ("xkw", lambda D: D.mean(weights="w")),
     "groups": ("xkw", lambda D: XtX.design_statistic(D, "mean", by="g", weights="w").values),
+    "groups of scaled rows": ("xkyw", lambda D: XtX.design_statistic(D.column("y") * D, "mean", by="g", weights="w").values),
     "grouping": ("xky", lambda D: XtX.design_groups(D, "g").T @ D.column("y")),
     "sum of a column": ("xky", lambda D: D.column("y").sum()),
     "values of a column": ("xky", lambda D: D.column("y").to_numpy()),
