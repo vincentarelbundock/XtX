@@ -416,3 +416,18 @@ def test_edited_copy_is_another_design(data):
         out.output(first=E.crossprod(), second=E2.crossprod())
     np.testing.assert_allclose(out["first"], X.T @ X, atol=1e-10)
     np.testing.assert_allclose(out["second"], 4 * (X.T @ X), atol=1e-10)
+
+
+def test_factors_of_an_integer_product_are_planned_once(data):
+    # (this went on forever: each plan dropped what the next one needed)
+    D = design_matrix("~ f + x", data)
+    b, k = np.full(D.p, .1), np.full(D.n, 3, dtype=np.int8)
+
+    def results(w):
+        v = w + (D @ b > 0)
+        return D.crossprod(weights=w + (D @ b > 1)), D.crossprod(), D.T @ (v * w), D.T @ v, D.crossprod(weights=w)
+
+    with XtX.design_fuse() as out:
+        out.output(**{str(i): r for i, r in enumerate(results(out.input(k)))})
+    for i, r in enumerate(results(k)):
+        np.testing.assert_allclose(out[str(i)], r, atol=1e-10)
