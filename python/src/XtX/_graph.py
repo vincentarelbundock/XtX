@@ -162,6 +162,18 @@ def _constant_varying(x, stat, by=None, *, weights=None):
     return statistic(unwrap(x), stat, by, weights, constant=True)
 
 
+# One function for each operation: nodes with the same name, function and arguments are one node (Scope.add()).
+_transpose = operator.attrgetter("T")
+
+
+def _sum(x, *args, **kw):
+    return x.sum(*args, **kw)
+
+
+def _mean(x, *args, **kw):
+    return x.mean(*args, **kw)
+
+
 class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     __array_priority__ = 1000
 
@@ -181,7 +193,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 
     @property
     def T(self):
-        return self.graph.add("transpose", operator.attrgetter("T"), (self,), {})
+        return self.graph.add("transpose", _transpose, (self,), {})
 
     @property
     def values(self):
@@ -248,20 +260,23 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     def __array_function__(self, func, types, args, kwargs):
         if kwargs.get("out") is not None:
             raise TypeError("Use compute() before writing into an output array.")
-        return self.graph.add(func.__name__, func, args, kwargs, scan=func in (np.sum, np.mean, np.dot))
+        name = "permute" if func is np.transpose and (kwargs or len(args) > 1) else func.__name__
+        return self.graph.add(name, func, args, kwargs, scan=func in (np.sum, np.mean, np.dot))
 
     def __array_ufunc__(self, ufunc, method, *args, **kwargs):
         if method == "at" or kwargs.get("out") is not None:
             raise TypeError("Use compute() before mutating an array.")
         if ufunc is np.matmul and method == "__call__" and not kwargs:
             return self.graph.product(*args)
-        return self.graph.add(ufunc.__name__, getattr(ufunc, method), args, kwargs, scan=method == "reduce")
+        # The name says what a node computes: add.reduce, add.accumulate and multiply.outer are not add or multiply.
+        name = ufunc.__name__ if method == "__call__" else f"{ufunc.__name__}.{method}"
+        return self.graph.add(name, getattr(ufunc, method), args, kwargs, scan=method == "reduce")
 
     def sum(self, *args, **kw):
-        return self.graph.add("sum", lambda x, *a, **k: x.sum(*a, **k), (self, *args), kw, scan=True)
+        return self.graph.add("sum", _sum, (self, *args), kw, scan=True)
 
     def mean(self, *args, **kw):
-        return self.graph.add("mean", lambda x, *a, **k: x.mean(*a, **k), (self, *args), kw, scan=True)
+        return self.graph.add("mean", _mean, (self, *args), kw, scan=True)
 
     def crossprod(self, *args, **kw):
         return self.graph.add("crossprod", lambda x, *a, **k: x.crossprod(*a, **k), (self, *args), kw, scan=True)
@@ -354,7 +369,7 @@ class Scope(dict):
         if (not kw and name in ("power", "multiply", "subtract", "add", "transpose", "inv", "sum", "mean")
                 and args and isinstance(args[0], _Node) and
                 all(isinstance(a, _Node) or type(a) in (float, int) for a in args)):
-            key = name, tuple(id(a) if isinstance(a, _Node) else (type(a), repr(a)) for a in args)
+            key = name, fun, tuple(id(a) if isinstance(a, _Node) else (type(a), repr(a)) for a in args)
         elif name == "lookup" and len(args) == 2 and isinstance(args[1], _Node):
             # A repeated group lookup of the same result needs one join.
             key = name, id(args[0]), id(args[1])
