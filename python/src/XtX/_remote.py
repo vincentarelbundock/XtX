@@ -1123,7 +1123,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         return rows
 
     duckdb = dialect_of(con) == "duckdb"
-    from ._remote_source import RelationConnection, check_stable
+    from ._remote_source import RelationConnection, source_of_views
 
     if not duckdb:
         select, types = con.source(table)
@@ -1137,7 +1137,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
             *name, stored = found[0]
         select = _sql_fn("table", ".".join(_quote(name))) if table is not None or found else _select
         if not stored and (table is not None or isinstance(con, RelationConnection)):
-            check_stable(con, select, table)
+            select = source_of_views(con, select, table, select if table is not None or found else con.sql())
         if isinstance(con, RelationConnection):
             with in_turn(con):
                 types = con.types()

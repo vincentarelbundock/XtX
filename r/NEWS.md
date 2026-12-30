@@ -28,6 +28,9 @@
   same name, or `USE`, no longer changes the results. A relative Parquet path
   still means the same file after `setwd()`, and a file whose name has `[`,
   `*` or `?` is read as that file.
+* A design on a DuckDB view or query stops when a temporary table made later
+  hides a table that the view or query reads. It read the temporary table,
+  without a warning. Each statement on a view takes about 1 ms more.
 * A design on a DuckDB view no longer ends the user's open transaction, and
   `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
 * A term evaluated in R, such as `rank(x)`, works on a remote design with

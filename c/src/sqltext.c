@@ -870,7 +870,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
-    {"definitions", ""}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
+    {"definitions", "s"}, {"source", "ss?S?S?N?s"}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
     {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
@@ -951,7 +951,11 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else if (!strcmp(op, "shift")) *out = xtx_sql_shift(str(a), a[1].x[0]);
     else if (!strcmp(op, "norms")) *out = xtx_sql_norms(str(a), str(a + 1), a[2].n, a[2].s);
     else if (!strcmp(op, "first_type")) *out = xtx_sql_first_type(str(a), str(a + 1));
-    else if (!strcmp(op, "definitions")) *out = xtx_sql_definitions();
+    else if (!strcmp(op, "definitions")) *out = xtx_sql_definitions(str(a));
+    else if (!strcmp(op, "source")) {
+        if (a[3].n != a[2].n || a[4].n != a[2].n || (a[2].n && !a[5].n)) return -2;
+        *out = xtx_sql_source(str(a), str(a + 1), a[2].n, a[2].s, a[3].s, a[4].x, str(a + 5));
+    }
     else if (!strcmp(op, "catalog")) {
         if (a[0].n < 1 || a[0].n > 3) return -2;
         *out = xtx_sql_catalog(a[0].n, a[0].s);

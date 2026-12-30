@@ -174,7 +174,7 @@ xtx_source <- function(source, table = NULL, own = FALSE) {
         }
         select <- xtx_sql_fn("table", qt)
         if (!xtx_is_db(con)) {
-            if (!own) xtx_check_stable(con, select, label)
+            if (!rowid) select <- xtx_source_views(con, select, label)
             base_table <- qt
         }
     }
@@ -241,18 +241,24 @@ xtx_parquet_connect <- function(local) {
     con
 }
 
-## Each product reads the source again: a sample, or a random function,
-## would give other rows to X'X than to X'y. Refuse them, in the text of the
-## source or of a view that it reads.
-xtx_check_stable <- function(con, select, name) {
-    views <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list()))
-    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), enc2utf8(views$name), enc2utf8(views$text))) {
+## The rows of a view or a query, which each product reads again. A sample,
+## or a random function, would give other rows to X'X than to X'y: refuse
+## them, in the text of the source or of a view that it reads. And DuckDB
+## looks up the names in these texts again: the statement stops when a
+## temporary table made later hides one of the tables.
+xtx_source_views <- function(con, select, name) {
+    read <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list(enc2utf8(select))))
+    names <- enc2utf8(read$name)
+    texts <- enc2utf8(read$text)
+    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), names, texts)) {
         stop(
             sprintf("%s gives other rows or values each time it is read (a sample, or a random function), ", name),
             "and each product of a remote design reads it again. Store its rows in a table first.",
             call. = FALSE
         )
     }
+    place <- enc2utf8(read$place[seq_len(min(nrow(read), 1L))])
+    .Call(C_xtx_c_sql_text, "source", list(select, enc2utf8(select), names, texts, as.numeric(read$temporary), place))
 }
 
 xtx_con <- function(D) D$src$holder$con

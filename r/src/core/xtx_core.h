@@ -1095,10 +1095,13 @@ int xtx_sql_after(const xtx_sql_token *t, int i);
 int xtx_sql_find(const char *sql, const xtx_sql_token *t, int n, int lo, int hi, const char *w);
 
 /* Does a DuckDB source give other rows or values each time it is read (1), from its text `sql` and the texts of the n
-   views of the database, which the query xtx_sql_definitions() reads (name, text)?  -1 when memory runs out.  Not
-   seen: a random function inside a macro, and what the table functions of a view read. */
+   tables and views that it may read, from the query xtx_sql_definitions() (name, text, temporary, place)?  -1 when memory
+   runs out.  Not seen: a random function inside a macro, and what the table functions of a view read. */
 int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts);
-char *xtx_sql_definitions(void);
+char *xtx_sql_definitions(const char *text);
+/* The statement of its rows, which stops when a temporary table made later hides one that it reads. */
+char *xtx_sql_source(const char *select, const char *text, int n, const char *const *names, const char *const *texts,
+                     const double *temporary, const char *place);
 char *xtx_sql_catalog(int n, const char *const *parts);  /* where DuckDB finds a table now: db, schema, name, stored */
 
 /* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
