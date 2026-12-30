@@ -1908,6 +1908,68 @@ char *xtx_sql_count_missing(const char *select, const char *expr)
     return sb_take(&b);
 }
 
+char *xtx_sql_key_range(const char *key, const char *from)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_printf(&b, "SELECT MIN(%s) AS lo, MAX(%s) AS hi, COUNT(*) AS n FROM %s", key, key, from);
+    return sb_take(&b);
+}
+
+/* An operand of a condition, with NaN as NULL if `nan`. */
+static void operand_into(sbuf *b, const char *e, int nan)
+{
+    if (nan) sb_printf(b, "NULLIF(%s, CAST('NaN' AS DOUBLE))", e);
+    else sb_puts(b, e);
+}
+
+char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int filter)
+{
+    static const char *const ops[][2] = {{"==", "="}, {"!=", "<>"}, {"<", "<"}, {"<=", "<="}, {">", ">"}, {">=", ">="}};
+    int i = 0, less = op[0] == '<';
+    sbuf s;
+    if (strcmp(op, "is.na") && strcmp(op, "%in%")) {
+	while (i < 6 && strcmp(op, ops[i][0])) i++;
+	if (i == 6) return NULL;
+    }
+    sb_init(&s);
+    sb_puts(&s, "(");
+    if (op[0] == 'i') {
+	operand_into(&s, a, nan_a);
+	sb_puts(&s, " IS NULL");
+    } else if (op[0] == '%') {	/* (NaN is not one of the constants) */
+	sb_printf(&s, filter ? "%s IN (%s)" : "COALESCE(%s IN (%s), FALSE)", a, b);
+    } else {
+	operand_into(&s, a, nan_a && !filter);
+	sb_printf(&s, " %s ", ops[i][1]);
+	operand_into(&s, b, nan_b && !filter);
+	/* In a filter NaN passes only on the greater side, or where both sides are NaN. */
+	if (filter && nan_a && !less) {
+	    sb_puts(&s, " AND ");
+	    operand_into(&s, a, 1);
+	    sb_puts(&s, " IS NOT NULL");
+	}
+	if (filter && nan_b && (less || !strcmp(op, "!="))) {
+	    sb_puts(&s, " AND ");
+	    operand_into(&s, b, 1);
+	    sb_puts(&s, " IS NOT NULL");
+	}
+    }
+    sb_puts(&s, ")");
+    return sb_take(&s);
+}
+
+char *xtx_sql_copy(const xtx_sql_kw *kw, const char *name, const char *from)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "CREATE TEMPORARY TABLE ");
+    quote_into(&b, kw, name);
+    sb_puts(&b, " AS SELECT * FROM ");
+    quote_into(&b, kw, from);
+    return sb_take(&b);
+}
+
 char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias)
 {

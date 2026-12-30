@@ -493,6 +493,13 @@ SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
 	s = xtx_sql_count(cstr(VECTOR_ELT(a, 0), 0), cstr0(VECTOR_ELT(a, 1)));
     } else if (strcmp(o, "count_missing") == 0) {
 	s = xtx_sql_count_missing(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
+    } else if (strcmp(o, "condition") == 0) {
+	s = xtx_sql_condition(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), asLogical(VECTOR_ELT(a, 2)) == TRUE,
+			      cstr0(VECTOR_ELT(a, 3)), asLogical(VECTOR_ELT(a, 4)) == TRUE, asLogical(VECTOR_ELT(a, 5)) == TRUE);
+    } else if (strcmp(o, "key_range") == 0) {
+	s = xtx_sql_key_range(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
+    } else if (strcmp(o, "copy") == 0) {
+	s = xtx_sql_copy(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
     } else if (strcmp(o, "distinct") == 0) {
 	const char **c = cstrs(VECTOR_ELT(a, 2), &n1);
 	SEXP binary = LENGTH(a) > 4 ? VECTOR_ELT(a, 4) : R_NilValue;

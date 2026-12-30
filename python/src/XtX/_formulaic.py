@@ -42,10 +42,8 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-import threading
 import warnings
-import weakref
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 import formulaic
@@ -64,6 +62,7 @@ from formulaic.materializers.types import EvaluatedFactor, FactorValues
 from formulaic.materializers.base import EncodedTermStructure
 from formulaic.parser.types import Factor
 from formulaic.transforms.contrasts import ContrastsState, SASContrasts, TreatmentContrasts
+from formulaic.utils.layered_mapping import LayeredMapping
 from interface_meta import override
 
 from ._design import Design
@@ -505,16 +504,12 @@ class _LazyMaterializer(FormulaicMaterializer, PandasMaterializer):
 class _RemoteNames(Mapping):
     """The names of the columns in a database, which formulaic reads for `.` in a formula, and only then."""
 
-    def __init__(self, data: Any, table: str | None, dialect: str | None):
-        self.data, self.table, self.dialect = data, table, dialect
-
-    @functools.cached_property
-    def source(self) -> Any:
-        return DialectConnection(self.data, self.dialect) if is_database(self.data) else self.data
+    def __init__(self, source: Callable[[], Any], table: str | None):
+        self.source, self.table = source, table
 
     @functools.cached_property
     def _names(self) -> list[str]:
-        return column_names(self.source, self.table)
+        return column_names(self.source(), self.table)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._names)
@@ -526,36 +521,38 @@ class _RemoteNames(Mapping):
         raise KeyError(name)
 
 
+class _RemoteContext(LayeredMapping):
+    """The names a formula can use. formulaic asks if there are any, which would read the columns of the table."""
+
+    def __bool__(self) -> bool:
+        return True
+
+
 class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
     """The materializer of rows in DuckDB. SQL evaluates the formula, not formulaic: see _remote.py."""
 
-    # formulaic.model_matrix makes one materializer to parse and another to evaluate.
-    # Always start parsing with fresh names, even when an earlier parse failed and
-    # its traceback is still alive. Only evaluation can reuse the previous names.
-    _pending: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
-
+    # formulaic.model_matrix makes one materializer to parse and another to evaluate. Each reads the columns of the
+    # table itself, the first only for a formula with `.`: nothing tells that the two belong to one call.
     @override
     def _init(self) -> None:
         self.data = _native(self.data)
-        dialect = self.params.pop("dialect", None) if is_database(self.data) else None
-        self._columns = _RemoteNames(self.data, self.params.get("table"), dialect)
-        if is_database(self.data):
-            # Formulaic replaces an empty context with a new dict in each materializer.
-            context = id(self.context) if self.context else None
-            self._source_key = (threading.get_ident(), context, id(self.data), self._columns.table, dialect)
-            self._parser = self._pending.get(self._source_key)
-            self._pending[self._source_key] = self._columns
+        self._dialect = self.params.pop("dialect", None) if is_database(self.data) else None
+
+    @override
+    def __init__(self, data: Any, context: Mapping[str, Any] | None = None, **params: Any):
+        super().__init__(data, context, **params)
+        self.layered_context = _RemoteContext(self.layered_context)
+
+    def _source(self) -> Any:
+        return DialectConnection(self.data, self._dialect) if is_database(self.data) else self.data
 
     @override
     @property
     def data_context(self) -> Any:
-        return self._columns
+        return _RemoteNames(self._source, self.params.get("table"))
 
     @override
     def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
-        if is_database(self.data):
-            self._pending.pop(self._source_key, None)
-            self.data = (self._parser if self._parser is not None else self._columns).source
         specs = ModelSpec.from_spec(spec, context=self.layered_context, **spec_overrides)
         parts = {"rhs": specs} if isinstance(specs, ModelSpec) else {
             k: getattr(specs, k) for k in ("lhs", "rhs") if hasattr(specs, k)}
@@ -574,7 +571,7 @@ class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
         lhs, rhs = parts.get("lhs"), parts["rhs"]
         make = (parquet_design if is_parquet_source(self.data) else relation_design if is_relation(self.data)
                 else remote_design)
-        D, y = make(rhs, self.data, response=None if lhs is None else lhs.formula, **self.params)
+        D, y = make(rhs, self._source(), response=None if lhs is None else lhs.formula, **self.params)
         x = _RemoteDesignMatrix(D)
         if lhs is None:
             return x

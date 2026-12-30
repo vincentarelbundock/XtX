@@ -343,7 +343,7 @@ xtx_remote_frame <- function(
     exprs <- list()
     mat <- list()
     for (nm in names(all)) {
-        a <- xtx_resolve_or_eval(all[[nm]], env, src$types, con, label(nm), bool = nm %in% logical)
+        a <- xtx_resolve_or_eval(all[[nm]], env, src$types, con, label(nm), bool = nm %in% logical, filter = TRUE)
         if (is.null(a$expr)) {
             res[[nm]] <- a
             next
@@ -499,18 +499,27 @@ xtx_materialize <- function(
     xtx_db_only(con, sprintf("`%s`, which R evaluates,", deparse2(exprs[[1L]])))
     q <- function(x) as.character(xtx_db_quote(con, x))
     ## A user column named rowid shadows DuckDB's physical row number,
-    ## including in a copy of the source. Give such a copy its own dense
-    ## ordinal and keep it out of the data passed to R.
+    ## including in a copy of the source, and the row number of an attached
+    ## table can be a key with gaps, wider than the batches. Give a copy its
+    ## own dense ordinal then and keep it out of the data passed to R.
     cols <- names(src$types)
-    shadowed <- xtx_starts_ci(cols[nchar(cols) == 5L], "rowid")
+    number <- xtx_starts_ci(cols[nchar(cols) == 5L], "rowid")
     key <- "rowid"
     projection <- "*"
-    from <- if (!shadowed) xtx_remote_base_table(src)
+    key_range <- function(from) {
+        lapply(xtx_db_get(con, .Call(C_xtx_c_sql_text, "key_range", NULL, list(key, from))), as.numeric)
+    }
+    from <- if (!number) xtx_remote_base_table(src)
+    if (!is.null(from)) {
+        r <- key_range(from)
+        number <- isTRUE(r$hi - r$lo > 10 * (r$n + chunk_size))
+        if (number) from <- NULL
+    }
     raw <- NULL
     if (is.null(from)) {
         raw <- q(xtx_tmp_name("xtx_raw"))
         select <- src$select
-        if (shadowed) {
+        if (number) {
             key <- xtx_free_prefix(src, "__xtx_row")
             select <- sprintf("SELECT *, row_number() OVER () AS %s FROM (%s) AS s", key, select)
             projection <- sprintf("* EXCLUDE (%s)", key)
@@ -518,8 +527,8 @@ xtx_materialize <- function(
         xtx_db_execute(con, sprintf("CREATE TEMPORARY TABLE %s AS %s", raw, select))
         on.exit(xtx_db_execute(con, sprintf("DROP TABLE IF EXISTS %s", raw)), add = TRUE)
         from <- raw
+        r <- key_range(from)
     }
-    r <- xtx_db_get(con, sprintf("SELECT MIN(%s) AS lo, MAX(%s) AS hi FROM %s", key, key, from))
     out <- xtx_tmp_name("xtx_eval")
     created <- FALSE
     write <- function(df) {
@@ -571,11 +580,9 @@ xtx_materialize <- function(
         }
         chunk
     }
-    lo <- as.numeric(r$lo)
-    if (!is.na(lo)) {
-        hi <- as.numeric(r$hi)
-        a <- lo
-        while (a <= hi) {
+    if (!is.na(r$lo)) {
+        a <- r$lo
+        while (a <= r$hi) {
             chunk <- xtx_db_get(
                 con,
                 sprintf("SELECT %s FROM %s WHERE %s >= %.0f AND %s < %.0f",

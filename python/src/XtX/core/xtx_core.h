@@ -1345,6 +1345,16 @@ char *xtx_sql_na_terms(const char *select, int nt, const char *const *conds);
 /* The number of rows of `select` (those with `filter`; NULL: all), and of those where expression `expr` is missing. */
 char *xtx_sql_count(const char *select, const char *filter);
 char *xtx_sql_count_missing(const char *select, const char *expr);
+/* A condition of R on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
+   `a` and `b`, "%in%" with `b` the list of constants, or "is.na" (`b` unused).  R compares nothing with NaN, and DuckDB
+   puts NaN above every number: nan_a and nan_b tell that an operand can be NaN, which counts as missing.  `filter`: the
+   condition only selects rows, so it can be false instead of missing.  The operands are then compared bare, and a scan can
+   skip rows by the range of a column.  NULL: an unknown operator. */
+char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int filter);
+/* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
+char *xtx_sql_copy(const xtx_sql_kw *kw, const char *name, const char *from);
+/* The least and the greatest value of the integer column `key` of table `from` and the number of rows (SQL). */
+char *xtx_sql_key_range(const char *key, const char *from);
 /* Distinct values (`binary`: DuckDB VARCHAR flags or NULL, `alias`: one-column alias or NULL). */
 char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias);
