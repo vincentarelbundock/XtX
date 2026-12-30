@@ -619,6 +619,13 @@ class DesignMatrix(ModelMatrix):
 
     __array_ufunc__ = None  # (`array * m` and `array @ m` are the operators of the design)
 
+    # (the proxies of wrapt before 2.0 have no `@`)
+    def __matmul__(self, other: Any) -> Any:
+        return self.__wrapped__ @ _unwrapped(other)
+
+    def __rmatmul__(self, other: Any) -> Any:
+        return _unwrapped(other) @ self.__wrapped__
+
     def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
         return func(*_unwrapped(args), **_unwrapped(kwargs))
 
