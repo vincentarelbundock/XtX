@@ -1147,7 +1147,9 @@ int xtx_sql_is_column(const char *e);
 enum { XTX_SQL_FACTOR = 1, XTX_SQL_LOGICAL = 2, XTX_SQL_NUMERIC = 3 };
 enum { XTX_SQL_COL_OTHER = 0, XTX_SQL_COL_LOGICAL = 1, XTX_SQL_COL_TEXT = 2 /* character or ENUM */,
        XTX_SQL_COL_BOUNDED = 3 /* numeric, zero or 2^-128 <= abs(x) <= 2^128 */,
-       XTX_SQL_COL_BINARY = 4 /* DuckDB VARCHAR, compare by bytes regardless of the source collation */ };
+       XTX_SQL_COL_BINARY = 4 /* DuckDB VARCHAR, compare by bytes regardless of the source collation */,
+       XTX_SQL_COL_INTEGER = 5 /* DuckDB integer of any width: levels are its digits */,
+       XTX_SQL_COL_NUMBER = 6 /* DuckDB number of any type: levels are the digits of its whole values */ };
 
 /* The description. */
 typedef struct xtx_sql xtx_sql;
@@ -1173,9 +1175,10 @@ int xtx_sql_nparts(const xtx_sql *g);
 char *xtx_sql_vname(int j, int k, int u);
 /* The base statement: for each row used the keys __xtx_c<j> and the numeric
    columns of the variables, after the `extra` named expressions over the
-   source (doubles, except those with asis[i] != 0). */
+   source (doubles, except those with asis[i] != 0).  With `native` a factor
+   of numbers has the number itself, __xtx_k<j>, in place of its text. */
 char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
-		   const char *const *exprs, const int *asis);
+		   const char *const *exprs, const int *asis, int native);
 /* 1 where expression e is NULL or NaN, else 0, as SQL. */
 char *xtx_sql_missing(const char *e);
 
@@ -1320,6 +1323,8 @@ char *xtx_sql_key_range(const char *key, const char *from);
 /* Distinct values (`binary`: DuckDB VARCHAR flags or NULL, `alias`: one-column alias or NULL). */
 char *xtx_sql_distinct(const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias);
+/* The distinct values of a column of numbers, in order, written as XTX_SQL_COL_NUMBER levels (column v). */
+char *xtx_sql_numbers(const char *select, const char *filter, const char *col);
 /* The scalar key of several key expressions (the `tuple` column of xtx_sql_levels() with raw), as SQL. */
 char *xtx_sql_tuple(int nf, const char *const *fields);
 /* The levels of a grouping key given as SQL expressions `fields` (columns k1, k2, ...): their distinct values, or

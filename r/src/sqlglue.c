@@ -179,7 +179,7 @@ SEXP xtx_c_sql_base(SEXP a, SEXP names, SEXP exprs, SEXP asis)
     xtx_sql *g = gen_from(a);
     char *s = NULL;
     for (i = 0; i < n; i++) { nm[i] = cstr(names, i); ex[i] = cstr(exprs, i); as[i] = LOGICAL(asis)[i] == TRUE; }
-    if (g) s = xtx_sql_base(g, n, nm, ex, as);
+    if (g) s = xtx_sql_base(g, n, nm, ex, as, 0);
     xtx_sql_free(g);
     if (!s) Rf_error("out of memory");
     return ScalarString(mkChar(s));
@@ -436,6 +436,8 @@ SEXP xtx_c_sql_text(SEXP op, SEXP a)
 	const char **in = cstrs(VECTOR_ELT(a, 3), &n1);
 	s = xtx_sql_var_ok(asInteger(VECTOR_ELT(a, 0)), cstr0(VECTOR_ELT(a, 1)), n2, sq,
 			   n1, in, n1 ? LOGICAL(VECTOR_ELT(a, 4)) : NULL);
+    } else if (strcmp(o, "numbers") == 0) {
+	s = xtx_sql_numbers(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), cstr(VECTOR_ELT(a, 2), 0));
     } else if (strcmp(o, "within") == 0) {
         s = xtx_sql_within(xtx_sql_dialect(cstr(VECTOR_ELT(a, 0), 0)), asInteger(VECTOR_ELT(a, 1)),
                            asInteger(VECTOR_ELT(a, 2)), cstr(VECTOR_ELT(a, 3), 0),

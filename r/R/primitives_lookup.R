@@ -259,6 +259,7 @@ xtx_c_dense_codes <- function(key, raw = FALSE) {
     counts <- lv$n
     tuple_values <- lv$tuple
     lv$n <- lv$tuple <- NULL
+    xtx_check_keys(lv)
     for (j in seq_along(lv)) {
         if (is.factor(lv[[j]])) lv[[j]] <- as.character(lv[[j]])
     }

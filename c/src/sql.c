@@ -276,7 +276,21 @@ char *xtx_sql_vname(int j, int k, int u)
     return sb_take(&b);
 }
 
-static void key_into(sbuf *b, const sqlvar *v)
+/* Is the variable a factor of numbers? They are grouped as they are, faster
+   than by their text and as exact. Only the result has the text. */
+static int is_number(const sqlvar *v)
+{
+    return v->kind == XTX_SQL_FACTOR && (v->coltype == XTX_SQL_COL_INTEGER || v->coltype == XTX_SQL_COL_NUMBER);
+}
+
+/* The level of a number x as text: 2015 for 2015, 2015.0 and 2015.00. */
+static void number_text(sbuf *b, int coltype, const char *x)
+{
+    if (coltype == XTX_SQL_COL_INTEGER) sb_printf(b, "CAST(%s AS VARCHAR)", x);
+    else sb_printf(b, "regexp_replace(CAST(%s AS VARCHAR), '^-?(0)\\.0+$|\\.0+$', '\\1')", x);
+}
+
+static void key_into(sbuf *b, const sqlvar *v, int native)
 {
     sbuf q;
     sb_init(&q);
@@ -288,8 +302,10 @@ static void key_into(sbuf *b, const sqlvar *v)
 	else sb_printf(b, "CASE WHEN %s IS NULL THEN NULL WHEN %s THEN 2 ELSE 1 END", q.p, q.p);
     } else if (v->coltype == XTX_SQL_COL_BINARY) {
 	sb_printf(b, "%s COLLATE \"binary\"", q.p);
-    } else if (v->coltype == XTX_SQL_COL_TEXT) {
+    } else if (v->coltype == XTX_SQL_COL_TEXT || (native && is_number(v))) {
 	sb_puts(b, q.p);
+    } else if (is_number(v)) {
+	number_text(b, v->coltype, q.p);
     } else {
 	sb_printf(b, "CAST(%s AS VARCHAR)", q.p);
     }
@@ -297,7 +313,7 @@ static void key_into(sbuf *b, const sqlvar *v)
 }
 
 static void base_into(sbuf *b, const xtx_sql *g, int nextra, const char *const *names,
-		      const char *const *exprs, const int *asis)
+		      const char *const *exprs, const int *asis, int native)
 {
     int i, u, any = 0;
     sb_puts(b, "SELECT ");
@@ -311,8 +327,8 @@ static void base_into(sbuf *b, const xtx_sql *g, int nextra, const char *const *
 	const sqlvar *v = &g->var[i];
 	if (v->kind == XTX_SQL_FACTOR || v->kind == XTX_SQL_LOGICAL) {
 	    SEP();
-	    key_into(b, v);
-	    sb_printf(b, " AS __xtx_c%d", i + 1);
+	    key_into(b, v, native);
+	    sb_printf(b, " AS __xtx_%c%d", native && is_number(v) ? 'k' : 'c', i + 1);
 	} else if (v->kind == XTX_SQL_NUMERIC) {
 	    for (u = 0; u < v->nsql; u++) {
 		SEP();
@@ -327,11 +343,11 @@ static void base_into(sbuf *b, const xtx_sql *g, int nextra, const char *const *
 }
 
 char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
-		   const char *const *exprs, const int *asis)
+		   const char *const *exprs, const int *asis, int native)
 {
     sbuf b;
     sb_init(&b);
-    base_into(&b, g, nextra, names, exprs, asis);
+    base_into(&b, g, nextra, names, exprs, asis, native);
     return sb_take(&b);
 }
 
@@ -364,7 +380,7 @@ typedef struct { char *sql; int nmask; int *mask; } sqlstmt;
 struct xtx_sqlscan {
     char *base;
     int nvar, nby;
-    int *cells;
+    int *cells, *number;   /* per variable: its levels; its type if it is a factor of numbers, else 0 */
     char **by;
     int ni, ni_cap;
     int *nU, **U;          /* per item: its factor set, sorted */
@@ -385,8 +401,9 @@ xtx_sqlscan *xtx_sqlscan_new(const char *base, int nvar, const int *cells, int n
     sc->max_columns = INT_MAX;
     sc->base = dupstr(base);
     sc->cells = (int *) malloc((size_t) (nvar > 0 ? nvar : 1) * sizeof(int));
+    sc->number = (int *) calloc((size_t) (nvar > 0 ? nvar : 1), sizeof(int));
     sc->by = dup_strs(nby, by, &ok);
-    if (!sc->base || !sc->cells || !ok) { xtx_sqlscan_free(sc); return NULL; }
+    if (!sc->base || !sc->cells || !sc->number || !ok) { xtx_sqlscan_free(sc); return NULL; }
     for (j = 0; j < nvar; j++) sc->cells[j] = cells[j];
     return sc;
 }
@@ -425,7 +442,7 @@ void xtx_sqlscan_free(xtx_sqlscan *sc)
     for (i = 0; i < sc->ni; i++) { free(sc->U[i]); free(sc->e[i]); }
     free(sc->U); free(sc->nU); free(sc->e); free(sc->role); free(sc->ra); free(sc->rb);
     free_strs(sc->by, sc->nby);
-    free(sc->cells); free(sc->base);
+    free(sc->cells); free(sc->number); free(sc->base);
     free(sc);
 }
 
@@ -524,6 +541,26 @@ static int prune_grouping_sets(const xtx_sqlscan *sc, int ni, int nsets, int nge
         slots >= 512 && 4.0 * ni <= slots;
 }
 
+/* Variable j in the statement `b`: the column to group by, and its key in the result. */
+static void key_column(sbuf *b, const xtx_sqlscan *sc, int j) { sb_printf(b, "__xtx_%c%d", sc->number[j - 1] ? 'k' : 'c', j); }
+static void key_result(sbuf *b, const xtx_sqlscan *sc, int j)
+{
+    char x[32];
+    snprintf(x, sizeof x, "__xtx_k%d", j);
+    if (sc->number[j - 1]) { number_text(b, sc->number[j - 1], x); sb_puts(b, " AS "); }
+    sb_printf(b, "__xtx_c%d", j);
+}
+
+/* The columns of a grouping set: those that split every sum, and n variables. */
+static void set_columns(sbuf *b, const xtx_sqlscan *sc, int n, const int *set)
+{
+    int k;
+    for (k = 0; k < sc->nby + n; k++) {
+	if (k) sb_puts(b, ", ");
+	if (k < sc->nby) sb_puts(b, sc->by[k]); else key_column(b, sc, set[k - sc->nby]);
+    }
+}
+
 /* One statement: items i[0..ni) summed within the sets (each sorted). */
 static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *items,
 			  int nsets, const int *const *sets, const int *nset, const int *idx, int *local)
@@ -584,7 +621,9 @@ static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *item
 	    sb_puts(&b, "SELECT ");
 	    for (k = 0; k < nkeys; k++) {
 		int absent = out->mask[s] & (1 << (nkeys - 1 - k));
-		if (!s || !absent) sb_printf(&b, "%s__xtx_c%d, ", absent ? "NULL AS " : "", keys[k]);
+		if (absent && s) continue;
+		if (absent) sb_printf(&b, "NULL AS __xtx_c%d", keys[k]); else key_result(&b, sc, keys[k]);
+		sb_puts(&b, ", ");
 	    }
 	    sb_printf(&b, "%d AS __xtx_gs", out->mask[s]);
 	    /* Reuse the cleared expression map to mark columns this set owns. */
@@ -594,7 +633,8 @@ static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *item
 		int used = local[k] == s + 1;
 		if (!s || used) sb_printf(&b, ", %s AS __xtx_m%d", used ? ge[k - 1] : "NULL", k);
 	    }
-	    sb_puts(&b, " FROM b GROUP BY ALL");
+	    sb_puts(&b, " FROM b");
+	    if (nset[s]) { sb_puts(&b, " GROUP BY "); set_columns(&b, sc, nset[s], sets[s]); }
 	}
 	memset(local + 1, 0, (size_t) nge * sizeof(int));
     } else {
@@ -603,24 +643,22 @@ static int make_statement(xtx_sqlscan *sc, sqlstmt *out, int ni, const int *item
 	int any = 0;
 	sb_init(&sel);
 	for (k = 0; k < sc->nby; k++) { if (any++) sb_puts(&sel, ", "); sb_puts(&sel, sc->by[k]); }
-	for (k = 0; k < nkeys; k++) { if (any++) sb_puts(&sel, ", "); sb_printf(&sel, "__xtx_c%d", keys[k]); }
+	for (k = 0; k < nkeys; k++) { if (any++) sb_puts(&sel, ", "); key_result(&sel, sc, keys[k]); }
 	if (nsets > 1) {
 	    if (any++) sb_puts(&sel, ", ");
 	    sb_puts(&sel, "CAST(GROUPING(");
-	    for (k = 0; k < nkeys; k++) { if (k) sb_puts(&sel, ", "); sb_printf(&sel, "__xtx_c%d", keys[k]); }
+	    for (k = 0; k < nkeys; k++) { if (k) sb_puts(&sel, ", "); key_column(&sel, sc, keys[k]); }
 	    sb_puts(&sel, ") AS INTEGER) AS __xtx_gs");
 	    sb_puts(&grp, " GROUP BY GROUPING SETS (");
 	    for (s = 0; s < nsets; s++) {
-		int first = 1;
-		if (s) sb_puts(&grp, ", ");
-		sb_puts(&grp, "(");
-		for (k = 0; k < sc->nby; k++) { if (!first) sb_puts(&grp, ", "); first = 0; sb_puts(&grp, sc->by[k]); }
-		for (k = 0; k < nset[s]; k++) { if (!first) sb_puts(&grp, ", "); first = 0; sb_printf(&grp, "__xtx_c%d", sets[s][k]); }
+		sb_puts(&grp, s ? ", (" : "(");
+		set_columns(&grp, sc, nset[s], sets[s]);
 		sb_puts(&grp, ")");
 	    }
 	    sb_puts(&grp, ")");
 	} else if (nkc > 0) {
-	    sb_puts(&grp, " GROUP BY ALL");
+	    sb_puts(&grp, " GROUP BY ");
+	    set_columns(&grp, sc, nkeys, keys);
 	}
 	for (k = 0; k < nge; k++) {
 	    if (any++) sb_puts(&sel, ", ");
@@ -772,6 +810,7 @@ static xtx_sqlscan *scan_for(const xtx_sql *g, const char *base, int nby, const 
     if (!cells) return NULL;
     for (j = 0; j < g->nvar; j++) cells[j] = g->var[j].nlevels > 1 ? g->var[j].nlevels : 1;
     sc = xtx_sqlscan_new(base, g->nvar, cells, nby, by);
+    for (j = 0; sc && j < g->nvar; j++) if (is_number(&g->var[j])) sc->number[j] = g->var[j].coltype;
     free(cells);
     return sc;
 }
@@ -924,7 +963,7 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
         if (strcmp(q->left, q->right)) { names[nx] = right; exprs[nx++] = q->right; }
     }
     {
-	char *base = xtx_sql_base(g, nx, names, exprs, NULL);
+	char *base = xtx_sql_base(g, nx, names, exprs, NULL, 1);
 	if (!base) goto fail;
 	sc = scan_for(g, base, 0, NULL);
 	if (!sc) goto fail;
@@ -1105,7 +1144,7 @@ static const char *pred_key(predctx *c, int j)
     if (c->key[j - 1]) return c->key[j - 1];
     sb_init(&b);
     sb_puts(&b, "(");
-    key_into(&b, &c->g->var[j - 1]);
+    key_into(&b, &c->g->var[j - 1], 1);
     sb_puts(&b, ")");
     c->key[j - 1] = sb_keep(&b);
     if (!c->key[j - 1]) c->bad = 1;
@@ -1184,6 +1223,21 @@ static void pred_string(sbuf *b, const char *s)
     sb_add(b, "'", 1);
 }
 
+/* The key of factor j and one of its levels as the joins and tests compare them: numbers as such, else as text. */
+static void pred_compared(predctx *c, sbuf *b, int j)
+{
+    const char *key = pred_key(c, j);
+    if (key && is_number(&c->g->var[j - 1])) sb_puts(b, key);
+    else sb_printf(b, "CAST(%s AS VARCHAR)", key);
+}
+
+static void pred_level(predctx *c, sbuf *b, int j, const char *level)
+{
+    const char *d = level + (*level == '-');
+    if (!is_number(&c->g->var[j - 1])) pred_string(b, level);
+    else sb_puts(b, *d && !d[strspn(d, "0123456789")] ? level : "NULL");
+}
+
 /* Is the row at level l (1-based) of factor (or logical) j?  NULL where j is missing; every other key is a level.
    The code where it costs a constant, else the text against the level's, as the joins match it. */
 static int pred_level_test(predctx *c, sbuf *b, int j, int l)
@@ -1195,8 +1249,9 @@ static int pred_level_test(predctx *c, sbuf *b, int j, int l)
 	if (code) { sb_printf(b, "%s = %d", code, l); return 1; }
     }
     if (!pv->set || l < 1 || l > pv->nlev) return 0;
-    sb_printf(b, "CAST(%s AS VARCHAR) = ", pred_key(c, j));
-    pred_string(b, pv->lev[l - 1]);
+    pred_compared(c, b, j);
+    sb_puts(b, " = ");
+    pred_level(c, b, j, pv->lev[l - 1]);
     return 1;
 }
 
@@ -1451,7 +1506,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		const char *cj = pred_code(&c, tb->S[i]);
 		if (i) sb_puts(&joins, ", ");
 		if (cj) sb_printf(&joins, "%d", lv + 1);
-		else if (q->v[tb->S[i] - 1].set && lv < q->v[tb->S[i] - 1].nlev) pred_string(&joins, q->v[tb->S[i] - 1].lev[lv]);
+		else if (q->v[tb->S[i] - 1].set && lv < q->v[tb->S[i] - 1].nlev) pred_level(&c, &joins, tb->S[i], q->v[tb->S[i] - 1].lev[lv]);
 		else { rc = -2; break; }
 		stride *= (size_t) tb->L[i];
 	    }
@@ -1468,7 +1523,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	    const char *cj = pred_code(&c, tb->S[i]);
 	    if (i) sb_puts(&joins, " AND ");
 	    if (cj) sb_printf(&joins, "%s = xtx_p%d.k%d", cj, t + 1, i + 1);
-	    else sb_printf(&joins, "CAST(%s AS VARCHAR) = xtx_p%d.k%d", pred_key(&c, tb->S[i]), t + 1, i + 1);
+	    else { pred_compared(&c, &joins, tb->S[i]); sb_printf(&joins, " = xtx_p%d.k%d", t + 1, i + 1); }
 	}
     }
     if ((c.bad || joins.bad) && !rc) rc = -1;
@@ -1796,6 +1851,19 @@ char *xtx_sql_tuple(int nf, const char *const *fields)
     return sb_take(&b);
 }
 
+/* The distinct values of a column of numbers, in order, as their levels are written. */
+char *xtx_sql_numbers(const char *select, const char *filter, const char *col)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT ");
+    number_text(&b, XTX_SQL_COL_NUMBER, "k");
+    sb_puts(&b, " AS v FROM (SELECT DISTINCT s.");
+    quote_into(&b, col);
+    sb_printf(&b, " AS k FROM (%s) AS s WHERE %s) AS d ORDER BY k", select, filter);
+    return sb_take(&b);
+}
+
 char *xtx_sql_levels(const char *select, const char *filter, int nf, const char *const *fields, int raw)
 {
     sbuf b;
@@ -1853,7 +1921,7 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
 	names[nx] = bn[i]; exprs[nx++] = be[i];
     }
     {
-	char *base = xtx_sql_base(g, nx, names, exprs, asis);
+	char *base = xtx_sql_base(g, nx, names, exprs, asis, 1);
 	if (!base) goto fail;
 	sc = scan_for(g, base, grouped, &by);
 	if (!sc) goto fail;

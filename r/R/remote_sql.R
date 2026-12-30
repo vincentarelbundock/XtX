@@ -399,7 +399,7 @@ xtx_sql_decode <- function(D, res) {
         v <- D$vars[[as.integer(substring(nm, 8L))]]
         x <- res[[nm]]
         res[[nm]] <- if (v$kind == "factor") {
-            code <- match(as.character(x), v$levels)
+            code <- match(as.character(x), xtx_sql_keys(D, v))
             new <- which(is.na(code) & !is.na(x))
             if (length(new)) {
                 stop(sprintf(
@@ -584,7 +584,9 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
         names(out) <- D$colnames
         return(if (mean) out / xtx_remote_rows(D) else out)
     }
-    ug <- unique(r$get(idn)$res$`__xtx_g`)
+    keys <- r$get(idn)$res
+    xtx_check_keys(keys[grep("^__xtx_[gc]", names(keys))])
+    ug <- unique(keys$`__xtx_g`)
     if (anyNA(ug)) {
         warning("missing values for 'group'", call. = FALSE)
     }

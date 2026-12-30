@@ -128,7 +128,7 @@ one <- function(names) {
     q[1L]
 }
 sql <- one(c("xtx", "xty", "ss", "cs", "xtwx", "xtwy", "m"))
-sums <- strsplit(sub(" FROM b.*", "", sub(".*\\) SELECT (__xtx_r[0-9]+, )*", "", sql)), " AS __xtx_a[0-9]+(, )?")[[1L]]
+sums <- strsplit(sub(" FROM b.*", "", sub(".*\\) SELECT ((cast\\()?__xtx_r[0-9]+( AS VARCHAR\\))?, )*", "", sql)), " AS __xtx_a[0-9]+(, )?")[[1L]]
 expect_identical(anyDuplicated(sums), 0L)
 expect_identical(sum(sums == "count(*)"), 1L)
 one(c("r", "m", "ss", "zz", "nas"))

@@ -431,6 +431,8 @@ class RemoteDesign(_RemoteRows):
         from ._remote_source import RelationConnection
         if v.kind == "factor" and _binary_key(self._duckdb, self._types[v.col]):
             return 4  # XTX_SQL_COL_BINARY
+        if v.kind == "factor" and self._duckdb and self._types[v.col] in _INT_NUMERIC:
+            return 5  # XTX_SQL_COL_INTEGER
         if (v.kind == "numeric" and len(v.inputs) == 1 and
                 (is_connection(self._con) or isinstance(self._con, RelationConnection))):
             name = v.inputs[0]

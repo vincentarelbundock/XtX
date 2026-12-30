@@ -297,9 +297,10 @@ xtx_tmp_name <- function(prefix) {
 ## gives: of factor(x), the values in their order (of an integer column,
 ## numeric; of an ENUM, that of its type); of as.character(x), a character
 ## variable, which a model frame makes a factor with levels sorted as text
-## (`text`). Other columns (a double has no text that is R's as.character()
-## for every value; a logical has other labels) and other calls (with
-## `levels` or `labels`) are evaluated in R. list(col, text), or NULL.
+## (`text`). A column that R reads as double (BIGINT, DOUBLE, DECIMAL) is one
+## in DuckDB when its values are whole (xtx_remote_numbers()). Other columns
+## (a logical has other labels) and other calls (with `levels` or `labels`)
+## are evaluated in R. list(col, text), or NULL.
 xtx_factor_call <- function(e, types, env = NULL) {
     if (!is.call(e) || length(e) != 2L || !is.name(e[[1L]]) || !is.name(e[[2L]])) {
         return(NULL)
@@ -354,14 +355,18 @@ xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case, env) {
     }
     ## factor(x), as.factor(x), as.character(x) of a text, ENUM or integer
     ## column: the factor of the column
-    fc <- xtx_factor_call(expr, types, env)
+    number <- types == "double" & !xtx_is_db(xtx_con(D))
+    fc <- xtx_factor_call(expr, replace(types, number, "integer"), env)
+    if (!is.null(fc) && in_xlev && number[[fc$col]]) {
+        in_xlev <- xtx_whole(xtx_number_keys(xlevels[[name]]))
+    }
     if (!is.null(fc) && (formula_case || in_xlev)) {
         v$kind <- "factor"
         v$col <- fc$col
         v$text <- fc$text
         return(v)
     }
-    if (in_xlev) {
+    if (name %in% names(xlevels)) {
         v$reason <- sprintf("`%s` is a factor in the specification", name)
         return(v)
     }
@@ -382,11 +387,13 @@ xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case, env) {
 ## counts as present when all its input columns are, as do the columns of
 ## a "present" variable (FE variables, a factor response).
 xtx_remote_var_ok <- function(D, v) {
-    inputs <- if (xtx_sql_kind(v$kind) > 3L) as.character(v$inputs)
+    ## (a factor of a double column is missing where that is NaN too)
+    kind <- if (xtx_is_number(D, v)) 4L else xtx_sql_kind(v$kind)
+    inputs <- if (kind > 3L) as.character(v$inputs)
     xtx_sql_text(
         D,
         "var_ok",
-        xtx_sql_kind(v$kind),
+        kind,
         v$col,
         as.character(v$sql),
         inputs,
@@ -453,6 +460,19 @@ xtx_remote_formula <- function(
         )
     }
     D$filter <- xtx_remote_filter(D)
+    for (j in seq_along(D$vars)) {
+        v <- D$vars[[j]]
+        if (!xtx_is_number(D, v)) next
+        keys <- xtx_remote_numbers(D, v$col)
+        if (xtx_whole(keys)) {
+            v$found <- xtx_number_labels(keys)
+        } else {
+            v$kind <- "other"
+            v$col <- NULL
+            v$reason <- sprintf("the values of `%s` are not whole numbers", v$inputs)
+        }
+        D$vars[[j]] <- v
+    }
 
     ## Only a standalone formula can defer learning. Fits, supplied levels
     ## and scoring plans must validate their rows and classes immediately.
@@ -570,6 +590,8 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
             ## values that occur, sorted as text)
             x <- if (types[[v$col]] == "factor" && !drop_unused && !isTRUE(v$text)) {
                 src$proto[[v$col]]
+            } else if (!is.null(v$found)) {
+                factor(v$found, levels = v$found)
             } else if (!is.null(D$cache$cell_levels[[j]])) {
                 D$cache$cell_levels[[j]]
             } else {
@@ -777,7 +799,11 @@ xtx_remote_finish <- function(D, engine) {
         D$vars[[j]]$levels <- lv
         ## Learned from these same complete rows, or declared by ENUM.
         if (isTRUE(D$schema_only)) next
-        x <- xtx_remote_distinct(D, v$col)[[1L]]
+        x <- if (xtx_is_number(D, v)) {
+            xtx_number_labels(xtx_remote_numbers(D, v$col))
+        } else {
+            xtx_remote_distinct(D, v$col)[[1L]]
+        }
         if (isTRUE(v$text)) {
             x <- as.character(x)
         }
@@ -839,6 +865,59 @@ xtx_remote_rows <- function(D) {
 ## Distinct values of columns, in the rows used.
 xtx_remote_distinct <- function(D, cols) {
     xtx_query(D, xtx_sql_distinct(D, D$src$select, D$filter, cols))
+}
+
+## A factor of numbers that R reads as double (BIGINT, DOUBLE, DECIMAL, ...),
+## which DuckDB groups. Its keys are the digits of the whole values, exact
+## beyond 2^53, and its labels those of factor(): "1e+05" for 100000.
+xtx_is_number <- function(D, v) {
+    identical(v$kind, "factor") && identical(D$src$types[[v$col]], "double")
+}
+
+xtx_remote_numbers <- function(D, col) {
+    xtx_query(D, xtx_sql_text(D, "numbers", D$src$select, D$filter, col))$v
+}
+
+xtx_whole <- function(keys) all(grepl("^-?[0-9]+$", keys))
+
+xtx_number_labels <- function(keys) {
+    x <- as.numeric(keys)
+    ifelse(abs(x) < 1e15, as.character(x), keys)
+}
+
+xtx_number_keys <- function(labels) {
+    e <- grep("e", labels, fixed = TRUE)
+    x <- suppressWarnings(as.numeric(labels[e]))
+    labels[e[!is.na(x)]] <- sprintf("%.0f", x[!is.na(x)])
+    labels
+}
+
+## R reads BIGINT as double, which merges neighbours above 2^53. The database
+## keeps them apart, so only rows brought to R would be wrong.
+xtx_check_rows <- function(D) {
+    for (v in D$vars) {
+        if (xtx_is_number(D, v) && any(abs(as.numeric(v$levels)) >= 2^53)) {
+            stop(
+                sprintf(
+                    "The rows of `%s` cannot be read in R, which rounds whole numbers above 2^53: cast `%s` to VARCHAR in the source.",
+                    v$name,
+                    v$col
+                ),
+                call. = FALSE
+            )
+        }
+    }
+}
+
+## The same for the keys of groups, one row each: two groups that became one.
+xtx_check_keys <- function(keys) {
+    big <- vapply(keys, function(k) is.double(k) && any(abs(k) >= 2^53, na.rm = TRUE), NA)
+    if (any(big) && anyDuplicated(keys)) {
+        stop(
+            "R cannot tell some of the groups apart, because it rounds whole numbers above 2^53: cast the grouping column to VARCHAR.",
+            call. = FALSE
+        )
+    }
 }
 
 ## The columns that the model variables read.
@@ -1320,6 +1399,7 @@ xtx_remote_collect <- function(x, force = FALSE) {
             call. = FALSE
         )
     }
+    xtx_check_rows(x)
     sc <- x$scale
     x <- xtx_remote_unscaled(x)
     cols <- xtx_remote_inputs(x)

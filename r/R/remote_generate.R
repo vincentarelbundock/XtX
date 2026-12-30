@@ -42,7 +42,10 @@ xtx_binary_keys <- function(D, cols) {
 ## distinguish a DECIMAL or BIGINT returned as double from an arbitrary DOUBLE.
 xtx_sql_var_type <- function(D, v) {
     types <- D$src$types
-    if (identical(v$kind, "factor") && xtx_binary_keys(D, v$col)) return(4L) # XTX_SQL_COL_BINARY
+    if (identical(v$kind, "factor") && !xtx_is_db(xtx_con(D))) {
+        ## XTX_SQL_COL_BINARY, _INTEGER, _NUMBER, _TEXT
+        return(switch(types[[v$col]], character = 4L, integer = 5L, double = 6L, factor = 2L, 0L))
+    }
     if (identical(v$kind, "numeric") && is.name(v$expr)) {
         nm <- as.character(v$expr)
         if (isTRUE(types[nm] == "integer") && !xtx_is_db(xtx_con(D)) &&
@@ -51,6 +54,15 @@ xtx_sql_var_type <- function(D, v) {
         }
     }
     xtx_sql_coltype(if (!is.null(v$col)) types[[v$col]])
+}
+
+## The levels of a factor or logical variable as the database writes them.
+xtx_sql_keys <- function(D, v) {
+    if (v$kind == "factor" && D$src$types[[v$col]] %in% c("integer", "double")) {
+        xtx_number_keys(v$levels)
+    } else {
+        v$levels
+    }
 }
 
 ## The description of the design for the generator: its source and filter,
@@ -147,7 +159,7 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
     types <- D$src$types
     st <- D$sql_terms
     enum <- vapply(vars, function(v) v$kind == "factor" && identical(types[[v$col]], "factor"), NA)
-    levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(v$levels))
+    levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(xtx_sql_keys(D, v)))
     dict <- lapply(seq_along(vars), function(j) {
         if (!enum[j]) {
             return(NULL)

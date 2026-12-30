@@ -190,6 +190,7 @@ xtx_reduce_remote <- function(x, args, consume) {
         stop("Remote reduction requires nanoarrow with DuckDB >= 1.5.6 or the arrow package.")
     if (!is.null(x$evaluated))
         stop("Use a design_matrix() reader for variables evaluated in R before remote fitting.")
+    xtx_check_rows(x)
     ## Fetch every input in the same SELECT. Separate queries cannot
     ## guarantee the same row order, even on an unchanged table.
     inputs <- xtx_remote_inputs(x)
