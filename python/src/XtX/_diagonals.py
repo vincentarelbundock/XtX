@@ -93,41 +93,16 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     return _core.rows(_GRAM_DIAG, x.n, x.p, t, w, None, 1, n_threads(), s, t2, s2)
 
 
-def _squared_terms(D: Design) -> list:
-    """The core terms of the "squared" design: numeric variables and contrasts squared entry by entry (an index map
-    is its own square). Each column of a design is one product of its components' values, so the column of the
-    squared design is the square of the column."""
-    out = []
-    for off, count, comps in D._core_terms():
-        sq = []
-        for c in comps:
-            if c[0] == "f":
-                con = c[3] if isinstance(c[3], tuple) else np.asfortranarray(c[3] * c[3])
-                sq.append(c[:3] + (con,))
-            else:
-                v = np.asarray(c[2], dtype=np.float64)
-                sq.append((c[0], c[1], np.asfortranarray(v * v)))
-        out.append((off, count, sq))
-    return out
-
-
 def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
-    """The column sums of the squared design weighted by s^2 w, by the structured kernels (cell sums, then the
-    squared contrasts), or None when they decline: the squared variables, the scales or the weights out of their
-    bounds (as for X'y), or a sum that is not finite."""
-    if x._structure is None or not x._verdict():
+    """The sums of s^2 w N^2 by cell, N the numeric product of a term, then the squared contrasts (in the core); None
+    when a variable, a scale or a weight is out of its bounds (as for X'y), or a sum is not finite."""
+    if x._structure is None or not x._verdict() or not _core.can_fold(x._scale, None, None, None, w):
         return None
-    s = x._scale
-    if not _core.can_fold(s, None, None, None, w):
-        return None
-    terms = _squared_terms(x._unscaled())
-    if not _core.struct_ok(x.n, x.p, terms, x._structure.nvar, _core.TABLE_CAP):
-        return None
-    ww = None
-    if s is not None or w is not None:
-        ww = w if s is None else _core.scale_product(s, s, w)
-        ww = np.asfortranarray(np.broadcast_to(ww, (x.n,)).reshape(x.n, 1))
-    out = np.asarray(_core.contract_xty(x.n, x.p, terms, ww, n_threads()), dtype=np.float64).reshape(-1)
+    if x._scale is not None:
+        w = _core.scale_product(x._scale, x._scale, w)
+    if w is not None:
+        w = np.ascontiguousarray(np.broadcast_to(w, (x.n,)))
+    out = _core.gram_diag(x.n, x.p, x._unscaled()._core_terms(), w, n_threads())
     return out if _core.all_finite(out) else None
 
 

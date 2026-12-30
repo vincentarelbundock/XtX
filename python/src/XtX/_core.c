@@ -791,6 +791,36 @@ fail:
     return NULL;
 }
 
+typedef struct { const sctx *S; const double *w; int T; double *out; } gdiag_job;
+static void do_gram_diag(void *v) { gdiag_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
+
+/* gram_diag(n, p, terms, w, nthreads): diag(X' diag(w) X). */
+static PyObject *py_gram_diag(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    int p, nthreads;
+    PyObject *terms, *w_o, *out = NULL;
+    PyArrayObject *w = NULL;
+    design D = {0};
+    if (!PyArg_ParseTuple(args, "niOOi", &n, &p, &terms, &w_o, &nthreads)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto done;
+    if (w_o != Py_None) {
+	w = as_array(w_o, NPY_FLOAT64, 0, 1);
+	if (!w) goto done;
+	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
+    }
+    npy_intp dim = p;
+    out = PyArray_EMPTY(1, &dim, NPY_FLOAT64, 0);
+    if (!out) goto done;
+    gdiag_job job = {&D.S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
+		     (double *) PyArray_DATA((PyArrayObject *) out)};
+    if (run_core(do_gram_diag, &job) < 0) Py_CLEAR(out);
+done:
+    Py_XDECREF(w);
+    design_free(&D);
+    return out;
+}
+
 typedef struct { const sctx *A, *B; const double *w; int T, ok; double *out; } cross_job;
 static void do_cross(void *v)
 {
@@ -3993,6 +4023,7 @@ static PyMethodDef methods[] = {
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
+    {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
     {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},
     /* xrtg */

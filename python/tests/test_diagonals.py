@@ -170,3 +170,20 @@ def test_contrast_of_one_level(formula, values):
     V = rng.normal(size=(X.shape[1],) * 2)
     V = V @ V.T
     np.testing.assert_allclose(XtX.quadratic_diagonal(D, V), np.einsum("ij,jk,ik->i", X, V, X), rtol=1e-12)
+
+
+def test_gram_diagonal_does_not_copy_the_columns():
+    """The core squares the values as it reads them: no second design."""
+    import tracemalloc
+
+    n = 200_000
+    D = design_matrix("~ " + " + ".join("abcdef"), pd.DataFrame(np.random.default_rng(1).normal(size=(n, 6)),
+                                                                columns=list("abcdef")))
+    want = (np.asarray(D) ** 2).sum(axis=0)
+    gram_diagonal(D)
+    tracemalloc.start()
+    got = gram_diagonal(D)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    np.testing.assert_allclose(got, want, rtol=1e-12)
+    assert peak < 100_000
