@@ -346,6 +346,7 @@ class RemoteDesign(_RemoteRows):
     * ``XtX.design_reduce(D, FUN, ...)``: a function of the design and columns in memory, a batch of rows at a time.
     * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
       ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y``, ``g @ values`` and ``g1.T @ g2``.
+    * :func:`XtX.qr`: least squares with the pivoting of ``lm()``; fitted values and residuals are lazy columns.
     * ``D - Z`` and ``D + Z``, Z a :class:`RemoteColumn` with p columns (or one): the columns of the design minus or
       plus Z, a lazy column; :func:`XtX.column_stack` puts the design and columns side by side.
 
@@ -357,7 +358,7 @@ class RemoteDesign(_RemoteRows):
     missing ``y`` or weight gives NaN, as in R.  Rows are selected by a condition, ``D.filter(D.column("x") > 0)``,
     and scaled by a number or a column of the design, ``s * D`` (see :class:`~XtX._remote_scaled.RemoteScaled`).
     Not supported, unlike the in-memory :class:`Design` (each raises ``NotImplementedError``): row and column
-    selection by position, QR, ``design_finite()``, arithmetic between designs, and anything that
+    selection by position, ``design_finite()``, arithmetic between designs, and anything that
     needs the rows themselves, such as ``np.asarray(D)`` and ``to_sparse()`` (R's remote designs have most of these).
 
     Trusted input: a string that is exactly the name of a column is that column, quoted as an identifier whatever
@@ -624,16 +625,17 @@ class RemoteDesign(_RemoteRows):
         return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, m)
 
     # -- products ---------------------------------------------------------------
-    def _moments(self, ys: list, w: Any, gram: bool, *, response_gram: bool = True, scale: Any = None):
-        with self._using(*ys, w, scale):
-            return self._moments_in(ys, w, gram, response_gram, scale)
+    def _moments(self, ys: list, w: Any, gram: bool, *, response_gram: bool = True, scale: Any = None, wy: Any = None):
+        with self._using(*ys, w, scale, wy):
+            return self._moments_in(ys, w, gram, response_gram, scale, wy)
 
-    def _moments_in(self, ys: list, w: Any, gram: bool, response_gram: bool, scale: Any):
+    def _moments_in(self, ys: list, w: Any, gram: bool, response_gram: bool, scale: Any, wy: Any):
         ys = [self._expr(y, "y") for y in ys]
         w = None if w is None else self._expr(w, "w")
         scale = None if scale is None else self._expr(scale, "scale")
+        wy = None if wy is None else self._expr(wy, "scale")
         K = len(ys)
-        _, roles, sets, get = self._scan("moments", (ys, w, None, gram, False, response_gram, scale))
+        _, roles, sets, get = self._scan("moments", (ys, w, wy, gram, False, response_gram, scale))
         gitems, xitems = [], []
         n = sw = 0.0
         yty = np.zeros((K, K)) if response_gram and K else None
@@ -679,7 +681,8 @@ class RemoteDesign(_RemoteRows):
         group (``by``) are available for designs in memory only: they raise ``NotImplementedError``.
 
         Do not solve with X'X for columns that are nearly collinear, such as a year and its square: the coefficients
-        keep few digits, fewer on more rows. Center the variable first (the year less 2000, and the square of that).
+        keep few digits, fewer on more rows. Use ``XtX.qr(D).coef(y)``, which centers the variables in the database, or
+        center the variable first (the year less 2000, and the square of that).
         """
         _remote_gram_args(self, other, by)
         return self._moments([], weights, True)["xtx"]

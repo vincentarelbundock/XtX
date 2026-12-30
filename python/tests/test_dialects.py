@@ -158,6 +158,21 @@ def test_factor_products(con):
     np.testing.assert_allclose(np.ravel(r.rhs.T @ r.lhs), m.rhs.T @ y, atol=1e-9)
 
 
+@pytest.mark.parametrize("formula", ["y ~ x + f", "y ~ I(x + 1000.0) * g", "y ~ x + I(2.0 * x) + C(i)"])
+def test_qr(con, formula):
+    r, m = _pair(con, formula)
+    d = _data().loc[m.rhs.index]
+    s = np.sqrt(d["w"].to_numpy())
+    S = np.sqrt(r.rhs.column("w"))
+    for R, D, u, v in ((r.rhs, m.rhs, r.lhs, d["y"].to_numpy()), (S * r.rhs, s * m.rhs, S * r.lhs, s * d["y"].to_numpy())):
+        q, k = XtX.qr(R), XtX.qr(D)
+        assert q.rank == k.rank
+        np.testing.assert_array_equal(q.pivot, k.pivot)
+        np.testing.assert_allclose(q.R(), k.R(), atol=1e-8)
+        np.testing.assert_allclose(np.ravel(q.coef(u)), k.coef(v), rtol=1e-7)
+        np.testing.assert_allclose((q.resid(u) ** 2).sum(), (k.resid(v) ** 2).sum())
+
+
 def test_columns_filters_and_batches(con):
     r, m = _pair(con, "y ~ x * f")
     d = _data().loc[m.rhs.index]

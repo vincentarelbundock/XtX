@@ -93,7 +93,7 @@ def test_reduction_axes_match_memory(con):
 
 def test_unsupported_raise_not_implemented(con):
     # xtx#jqyb: every unsupported operation has an error of its own (np.asarray() gave a 0-d object array,
-    # qr() and design_finite() a bare TypeError from float())
+    # design_finite() a bare TypeError from float())
     df, D, E = _setup(con, "y ~ f * x")
     designs = (D, 2 * D, D.column("w") * D, D.filter(D.column("x") > 0), -D.filter(D.column("x") > 0))
     for M in designs:
@@ -102,8 +102,6 @@ def test_unsupported_raise_not_implemented(con):
                 f(M)
         with pytest.raises(NotImplementedError, match="in memory"):
             M.to_sparse()
-        with pytest.raises(NotImplementedError, match="qr"):
-            XtX.qr(M)
         with pytest.raises(NotImplementedError, match="design_finite"):
             XtX.design_finite(M)
         for key in (slice(0, 3), [0, 1], 0, (slice(None), 0), (slice(None), [0, 1]), np.arange(3) > 0):

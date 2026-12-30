@@ -10,6 +10,9 @@ data. The coefficients are refined from the residuals, which recovers the
 accuracy the normal equations lose. A badly conditioned design has its
 columns centered for the factor (as in R, see :func:`_center`).
 
+A remote design is factored by the same steps from X'X summed by the
+database (:func:`_factor_remote`, ``_qr_remote.py``).
+
 Pivots are 0-based here (as in ``scipy.linalg.qr(pivoting=True)``); R's are
 1-based.
 """
@@ -23,8 +26,11 @@ import numpy as np
 from scipy.linalg import lapack, solve_triangular
 
 from ._numpy import unwrap
-from . import _core, _ops
+from . import _core, _ops, _qr_remote
 from ._design import Design, _as_float_matrix, design_finite, from_array
+from ._remote import RemoteDesign
+from ._remote_columns import RemoteColumn
+from ._remote_scaled import RemoteScaled
 
 __all__ = ["DesignQR", "qr"]
 
@@ -55,6 +61,11 @@ def _kappa2(R11: np.ndarray) -> float:
         return np.inf
     rc, info = lapack.dtrcon(np.asfortranarray(R11 / nrm), norm="1", uplo="U")
     return np.inf if (info != 0 or rc <= 0) else (1.0 / rc) ** 2
+
+
+def _norms(Z: Any) -> np.ndarray:
+    """The Euclidean norms of the columns of a product with the design."""
+    return _qr_remote.norms(Z) if isinstance(Z, RemoteColumn) else _core.col_norms(Z)
 
 
 def _min_nonzero(x: Design) -> float:
@@ -133,7 +144,7 @@ def _resid2(x, G, R, rank, pivot, cols):
         # a column's norm is sqrt(G[j, j]), accurate to rounding, unless
         # G[j, j] is zero (possibly underflow): then it comes from the data
         dz = dg[cols[blk]] == 0
-        nrm = _core.col_norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
+        nrm = _norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
         residual[blk] = nrm[:k]
         norm[blk] = np.sqrt(dg[cols[blk]])
         norm[blk[dz]] = nrm[k:]
@@ -148,8 +159,9 @@ def _chol(x, G, tol):
     is not zero in the data (its square underflowed)."""
     p = G.shape[0]
     dg = np.diag(G).copy()
-    minabs = _min_nonzero(x) if np.any(dg == 0) else 0.
-    plan = _core.qr_plan(dg, x.n, tol, minabs)
+    remote = not isinstance(x, Design)
+    minabs = _min_nonzero(x) if np.any(dg == 0) and not remote else 0.
+    plan = _core.qr_plan(dg, x.n, tol, minabs, remote)
     if plan is None:
         return None
     hi, dres, lower = plan
@@ -224,13 +236,8 @@ def _shifted_variables(base: Design) -> dict:
                 vals[c.var] = c.values[:, 0]
     shift = {}
     for v, a in vals.items():
-        if a.size < 2:
-            continue
-        mu = float(np.mean(a))
-        sd = float(np.std(a, ddof=1))
-        if not np.isfinite(sd):
-            sd = 0.0
-        if np.isfinite(mu) and abs(mu) > sd:
+        mu = _core.center_shift(a)
+        if mu:
             shift[v] = mu
     return shift
 
@@ -349,17 +356,24 @@ def _center(x: Design, G: np.ndarray, R: np.ndarray, rank: int, pivot: np.ndarra
     could exceed about 2e-10 (with a margin for the estimate of kappa).
     Returns (R, centered) with the factor of the shifted design in R, or
     None."""
-    k = rank
-    if k < 2 or not (_kappa2(R[:k, :k]) > _core.QR_CENTER):
+    if rank < 2 or not (_kappa2(R[:rank, :rank]) > _core.QR_CENTER):
         return None
-    keep = pivot[:k]
-    al = pivot[k:]
     ctr = _centering(x)
     if ctr is None:
         return None
     T, mult, xty, Gs = ctr
     if not np.all(np.isfinite(Gs)):
         return None
+    return _centered(G, R, rank, pivot, T, Gs, xty, mult)
+
+
+def _centered(G, R, rank, pivot, T, Gs, xty, mult):
+    """The factor of X (R, whose columns kept and their order stay) from
+    that of the centered design X~ = X T, Gs = X~'X~: (R, centered), or None
+    when X~ cannot give it."""
+    k = rank
+    keep = pivot[:k]
+    al = pivot[k:]
     # a kept column of X~ that uses an aliased column of X
     if len(al) and np.any(T[np.ix_(al, keep)] != 0):
         return None
@@ -375,7 +389,7 @@ def _center(x: Design, G: np.ndarray, R: np.ndarray, rank: int, pivot: np.ndarra
     out[:k, :k] = R11
     if len(al):
         out[:k, k:] = _bs(R11, G[np.ix_(keep, al)], True)
-    return out, {"T": Tk, "Rt": Rt, "mult": mult, "xty": xty}
+    return out, {"T": Tk, "Rt": Rt, "G": Gs, "mult": mult, "xty": xty}
 
 
 # ----------------------------------------------------------------------
@@ -383,21 +397,22 @@ def _center(x: Design, G: np.ndarray, R: np.ndarray, rank: int, pivot: np.ndarra
 # ----------------------------------------------------------------------
 
 
-def _refine(mult, xty, R11, keep, b, Y, p, steps=_core.QR_STEPS):
+def _refine(residual, R11, keep, b, p, steps=_core.QR_STEPS, enough=0.0):
     """Iterative refinement of b, the solution of R11'R11 b = X'Y for the
-    columns `keep` of a design (R11 their factor; mult and xty the design's
-    products). Stops once the correction is at the level of rounding, or
-    stops shrinking. A response whose residual or correction is not finite
-    (entries near the largest double) keeps its last finite coefficients."""
+    columns `keep` of a design (R11 their factor; `residual` gives
+    X'(Y - X b) for all p coefficients b). Stops once the correction is at the
+    level of rounding, or stops shrinking, or is relatively smaller than
+    `enough`. A response whose residual or correction is not finite (entries
+    near the largest double) keeps its last finite coefficients."""
     last = np.inf
     for _ in range(steps):
         full = np.zeros((p, b.shape[1]))
-        full[keep] = b
+        full[keep] = np.where(np.isfinite(b), b, 0.0)  # (a response with missing values has none, and keeps them)
         with np.errstate(over="ignore", invalid="ignore"):
-            r = xty(Y - mult(full))
+            r = residual(full)
             db = _solve_normal(R11, r[keep])
         b, last = _core.qr_update(b, db, last)
-        if last == 0:
+        if last <= enough:
             break
     return b
 
@@ -409,10 +424,19 @@ class DesignQR:
     columns kept, in increasing order) are those of ``lm()``. The methods
     take responses ``y`` of one or several columns; the design is never
     formed for the products.
+
+    For a remote design, ``y`` is what ``D.T @ y`` takes: a column of the table
+    or a SQL expression (a string), a column of the design, or a list of them.
+    ``coef(y)`` and ``qty(y)`` return arrays, usually from one scan each.
+    ``fitted(y)``, ``resid(y)``, ``qy(y)`` and ``Q()`` have one row per row of the
+    table, which stays there: they return a lazy :class:`RemoteColumn` (its
+    ``to_frame()`` names the values ``.fitted``, ``.resid``, ``.qy`` and ``.Q``,
+    numbered from 1 when there are several).
     """
 
-    def __init__(self, design: Design, x: Design, R: np.ndarray, rank: int, pivot: np.ndarray,
-                 tol: float, colexp: np.ndarray | None = None, centered: dict | None = None):
+    def __init__(self, design: Any, x: Any, R: np.ndarray, rank: int, pivot: np.ndarray,
+                 tol: float, colexp: np.ndarray | None = None, centered: dict | None = None,
+                 G: np.ndarray | None = None, xty: Any = None):
         self.design = design
         # the design the products use: a copy of dense storage the caller can change, with its
         # columns scaled by 2^-colexp in the rare dense fallback
@@ -423,6 +447,9 @@ class DesignQR:
         self.tol = tol
         self._e = colexp
         self._centered = centered
+        # a remote design: X'X, and the function that gives X'Y
+        self._G = G
+        self._xty = xty if xty is not None else lambda Y: x.T @ Y
 
     def __repr__(self) -> str:
         return f"<XtX.DesignQR: {self.design.n} x {self.design.p} design, rank {self.rank}>"
@@ -442,8 +469,11 @@ class DesignQR:
         return out
 
     def _y(self, y: Any, rows: int | None = None):
+        if self._G is not None and rows is None:
+            return (*_qr_remote.response(self._x, y), None)
         Y, vec = _as_float_matrix(y, self.design.n if rows is None else rows, "y")
-        split = _core.response_split(Y)
+        # (a lazy column is not scaled: its values stay in the database)
+        split = _core.response_split(Y) if self._G is None else None
         if split is None:
             return Y, vec, None
         return split[0], vec, split[1]
@@ -456,42 +486,57 @@ class DesignQR:
             a = np.ldexp(a, -col_exp[:, None])
         return a[:, 0] if vec else a
 
+    def _rows(self, a: Any, vec: bool, bands, name: str) -> Any:
+        """A result with one row per row of the design."""
+        a = self._out(a, vec, bands)
+        return _qr_remote.label(a, name) if isinstance(a, RemoteColumn) else a
+
     def _coef(self, Y: np.ndarray, steps: int = _core.QR_STEPS) -> np.ndarray:
         """Least squares coefficients of the first `rank` pivoted columns
         (in the scaled columns of the dense fallback), refined on the
         residuals. Each step costs one product and one crossproduct with
         the design. Refinement stops once the correction is at the level of
         rounding, or stops shrinking, and after at most `steps` steps."""
-        k = self.rank
         x = self._x
         keep = self._keep()
-        if k == 0:
+        if self.rank == 0:
             return np.zeros((0, Y.shape[1]))
         cc = self._centered
-        if cc is not None:
+        if cc is None:
+            R11, xty, mult, G = self._R11(), self._xty, lambda B: x @ B, self._G
+        else:
             # X~'Y on the shifted design, solved with its well-conditioned
-            # factor, refined and mapped back (beta = T beta~). Refined
-            # always: the factor does not tell that Y, far from zero as the
-            # columns of X were, loses accuracy in X~'Y (coefficients
-            # measured 3 to 20 times less accurate without it, against exact
-            # sums; one more pass, ~1% of qr() + coef), as in R.
-            ht = cc["xty"](Y)[keep]
-            bt = _solve_normal(cc["Rt"], ht)
-            bt = _refine(cc["mult"], cc["xty"], cc["Rt"], keep, bt, Y, x.p, steps)
-            return cc["T"] @ bt
-        h = x.T @ Y
-        R11 = self._R11()
+            # factor, and mapped back (beta = T beta~)
+            R11, xty, mult, G = cc["Rt"], cc["xty"], cc["mult"], cc["G"]
+        h = xty(Y)
         b = _solve_normal(R11, h[keep])
         # The normal equations lose about kappa^2 * eps of accuracy, where
         # kappa is the condition number of X with columns scaled to unit
         # norm (Cholesky is insensitive to column scaling). When that is
         # already at the level of rounding, refinement cannot help.
-        if _kappa2(R11) > _core.QR_REFINE:
-            b = _refine(lambda B: x @ B, lambda Z: x.T @ Z, R11, keep, b, Y, x.p, steps)
-        return b
+        # In memory, a centered design is always refined: the factor does not
+        # tell that Y, far from zero as the columns of X were, loses accuracy
+        # in X~'Y (coefficients measured 3 to 20 times less accurate without
+        # it, against exact sums; one more pass, ~1% of qr() + coef), as in R.
+        # A remote design (G) is refined from the moments already summed,
+        # without another scan, unless it is so badly conditioned (columns
+        # nearly collinear, or far from zero and not centered) that they have
+        # lost the digits. Each step is then a scan. A step multiplies the
+        # error by about its first relative size, so that after a correction
+        # below sqrt(eps) the next would be at the level of rounding.
+        kappa2 = _kappa2(R11)
+        if kappa2 > _core.QR_REFINE or (cc is not None and self._G is None):
+            rows = self._G is None or kappa2 > _core.QR_CENTER
+            b = _refine((lambda B: xty(Y - mult(B))) if rows else (lambda B: h - G @ B), R11, keep, b, x.p, steps,
+                        0.0 if self._G is None else np.sqrt(np.finfo(float).eps))
+        return b if cc is None else cc["T"] @ b
 
-    def _fitted(self, Y: np.ndarray) -> np.ndarray:
-        return self._x @ self._full(self._coef(Y))
+    def _fitted(self, Y: Any) -> Any:
+        b = self._full(self._coef(Y))
+        if self._G is not None and not np.all(np.isfinite(b)):
+            raise ValueError("`y` has missing or infinite values, so its coefficients are NaN: leave those rows out of "
+                             "the design, for instance with `filter()`.")
+        return self._x @ b
 
     # ---- the methods (R: qr.coef, qr.fitted, ...) --------------------------
 
@@ -512,28 +557,30 @@ class DesignQR:
     def fitted(self, y: Any) -> np.ndarray:
         """The fitted values (the projection of ``y`` on the kept columns)."""
         Y, vec, bands = self._y(y)
-        return self._out(self._fitted(Y), vec, bands)
+        return self._rows(self._fitted(Y), vec, bands, ".fitted")
 
     def resid(self, y: Any) -> np.ndarray:
         """The residuals ``y - fitted(y)``."""
         Y, vec, bands = self._y(y)
-        return self._out(Y - self._fitted(Y), vec, bands)
+        return self._rows(Y - self._fitted(Y), vec, bands, ".resid")
 
     def qty(self, y: Any) -> np.ndarray:
         """The first ``rank`` entries of Q'y."""
         Y, vec, bands = self._y(y)
         keep = self._keep()
-        out = _bs(self._R11(), (self._x.T @ Y)[keep], True)
+        out = _bs(self._R11(), self._xty(Y)[keep], True)
         return self._out(out, vec, bands)
 
     def qy(self, y: Any) -> np.ndarray:
         """Q y for ``y`` with ``rank`` rows (n values: Q is n x rank)."""
         Z, vec, bands = self._y(y, self.rank)
-        return self._out(self._x @ self._full(_bs(self._R11(), Z)), vec, bands)
+        return self._rows(self._x @ self._full(_bs(self._R11(), Z)), vec, bands, ".qy")
 
     def Q(self) -> np.ndarray:
         """The n x rank matrix Q (R's ``qr.Q()``; not the complete Q)."""
-        return self._x @ self._full(_bs(self._R11(), np.eye(self.rank)))
+        if self._G is not None and self.rank == 0:
+            raise ValueError("The rank of the design is 0: Q has no columns.")
+        return self._rows(self._x @ self._full(_bs(self._R11(), np.eye(self.rank))), False, None, ".Q")
 
     def solve(self, b: Any = None) -> np.ndarray:
         """The solution of X z = b (a square or full-rank design; R's
@@ -580,18 +627,58 @@ def _factor(D: Design, tol: float, colexp: np.ndarray | None = None) -> DesignQR
     return DesignQR(D, D, R, rank, pivot, tol, colexp, centered)
 
 
-def qr(x: Any, tol: float = 1e-7) -> DesignQR:
+def _factor_remote(x: Any, tol: float, y: Any) -> DesignQR:
+    """The factorization of a remote design, as R's xtx_qr_remote(). The
+    numeric variables far from zero are always shifted: X'X follows from that
+    of the shifted design, so it costs no other scan. When `y` is given, X'y
+    comes from the same scan."""
+    Y = None if y is None else _qr_remote.response(x, y)[0]
+    T = None
+    ctr = _qr_remote.centering(x)
+    if ctr is not None:
+        T, xs = ctr
+        Gs, hs = _qr_remote.moments(xs, Y)
+        if np.all(np.isfinite(Gs)):
+            _qr_remote.remember_rows(x, xs)
+            Ti = solve_triangular(T, np.eye(x.p), lower=False)
+            G = Ti.T @ Gs @ Ti
+            G = (G + G.T) / 2
+            h = None if hs is None else Ti.T @ hs
+        else:
+            T = None
+    if T is None:
+        G, h = _qr_remote.moments(x, Y)
+    if not np.all(np.isfinite(G)):
+        raise ValueError("NA/NaN/Inf in 'x'")
+    ch = _chol(x, G, tol)
+    if ch is None:
+        raise ValueError("The squares of some entries of the design underflow.")
+    R, rank, pivot = ch
+    centered = None
+    if T is not None and rank > 0:
+        out = _centered(G, R, rank, pivot, T, Gs, _qr_remote.xty(xs, Y, hs), _qr_remote.mult(x, xs))
+        if out is not None:
+            R, centered = out
+    return DesignQR(x, x, R, rank, pivot, tol, centered=centered, G=G, xty=_qr_remote.xty(x, Y, h))
+
+
+def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     """The QR factorization of a design, as R's ``qr()`` of a design matrix.
 
     Parameters
     ----------
     x
-        A :class:`Design`, or a numeric matrix (which :func:`from_array`
-        wraps as a dense design). Weights are a row scale: ``qr(D * np.sqrt(w))``.
+        A :class:`Design`, a remote design (:class:`RemoteDesign`), or a numeric matrix (which
+        :func:`from_array` wraps as a dense design). Weights are a row scale: ``qr(D * np.sqrt(w))``,
+        and ``qr(np.sqrt(D.column("w")) * D)`` for a remote design (whose responses are scaled too,
+        ``np.sqrt(D.column("w")) * D.column("y")``).
     tol
         The tolerance of the rank: a column is dropped when its residual
         norm after the columns before it is below ``tol`` times its norm
         (``lm()``'s rule and default, 1e-7).
+    y
+        For a remote design, the responses of a later ``coef(y)`` or ``qty(y)``: the scan that sums X'X then
+        sums X'y too, and these methods read nothing more. A design in memory takes no ``y``.
 
     Returns
     -------
@@ -607,6 +694,14 @@ def qr(x: Any, tol: float = 1e-7) -> DesignQR:
     ``qr()`` of the same design), and the coefficients are refined to the
     accuracy of a dense QR. A design whose squares overflow or underflow
     is factored with its columns scaled by powers of two.
+
+    The rows of a remote design stay in the database. ``qr()`` reads a sample of 2000 rows of the numeric
+    variables, which chooses the constants subtracted from those far from zero, and sums X'X in one scan. Two
+    more scans check columns too close to collinear to be judged from X'X. The coefficients are refined from
+    the moments, without another scan. For a badly conditioned design (columns nearly collinear, or far from
+    zero and not centered) they are refined from the rows, with one to three scans. Results with a value per
+    row are lazy columns (see :class:`DesignQR`). Entries whose squares overflow or underflow are an error
+    there, as in R.
 
     Differences from R's ``qr()`` of an ``XtX`` design:
 
@@ -642,16 +737,17 @@ def qr(x: Any, tol: float = 1e-7) -> DesignQR:
     array([-0.1,  1.1,  nan])
     """
     x = unwrap(x)
-    from ._remote import _RemoteRows
-
-    if isinstance(x, _RemoteRows):
-        raise NotImplementedError("qr() is not available on a remote design: solve the normal equations from "
-                                  "crossprod() and `D.T @ y`, or build the design from a data frame.")
-    if not isinstance(x, Design):
+    remote = isinstance(x, (RemoteDesign, RemoteScaled))
+    if y is not None and not remote:
+        raise TypeError("`y` is for remote designs: give the response of a design in memory to the methods, as in "
+                        "`qr(x).coef(y)`.")
+    if not (remote or isinstance(x, Design)):
         x = from_array(x)
     if not (isinstance(tol, (int, float)) and np.isfinite(tol) and tol >= 0):
         raise ValueError("`tol` must be a non-negative number.")
     tol = float(tol)
+    if remote:
+        return _factor_remote(x, tol, y)
     D = _snapshot(x)
     out = _factor(D, tol)
     if out is not None:

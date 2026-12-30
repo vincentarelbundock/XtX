@@ -1982,6 +1982,16 @@ static PyObject *py_center_rows(PyObject *self, PyObject *arg)
     return PyLong_FromLong(xtx_center_rows(p));
 }
 
+/* center_shift(x): the constant to subtract from a variable, given its values or a sample of them. */
+static PyObject *py_center_shift(PyObject *self, PyObject *arg)
+{
+    PyArrayObject *x = as_array(arg, NPY_FLOAT64, 0, 1);
+    if (!x) return NULL;
+    double a = xtx_center_shift(PyArray_SIZE(x), PyArray_DATA(x));
+    Py_DECREF(x);
+    return PyFloat_FromDouble(a);
+}
+
 static PyObject *py_center_check(PyObject *self, PyObject *args)
 {
     PyObject *a, *b, *c, *out = NULL;
@@ -2044,7 +2054,8 @@ static PyObject *py_qr_plan(PyObject *self, PyObject *args)
 {
     PyObject *d, *out = NULL;
     double n, tol, minabs;
-    if (!PyArg_ParseTuple(args, "Oddd", &d, &n, &tol, &minabs)) return NULL;
+    int remote = 0;
+    if (!PyArg_ParseTuple(args, "Oddd|p", &d, &n, &tol, &minabs, &remote)) return NULL;
     PyArrayObject *dg = as_array(d, NPY_FLOAT64, 0, 1);
     if (!dg) return NULL;
     npy_intp p = PyArray_SIZE(dg);
@@ -2052,7 +2063,7 @@ static PyObject *py_qr_plan(PyObject *self, PyObject *args)
     PyObject *dr = grp_new_array(1, &p, NPY_FLOAT64, 0);
     PyObject *lower = grp_new_array(1, &p, NPY_FLOAT64, 0);
     if (hi && dr && lower) {
-        int mode = xtx_qr_plan(p, n, PyArray_DATA(dg), tol, minabs, 0,
+        int mode = xtx_qr_plan(p, n, PyArray_DATA(dg), tol, minabs, remote,
                                 grp_ARR_DATA(hi), grp_ARR_DATA(dr), grp_ARR_DATA(lower));
         out = mode ? PyTuple_Pack(3, hi, dr, mode == 2 ? lower : Py_None) : Py_NewRef(Py_None);
     }
@@ -4336,6 +4347,7 @@ static PyMethodDef methods[] = {
     /* w0a0 */
     {"col_norms", py_col_norms, METH_O, "Scaled Euclidean column norms."},
     {"center_rows", py_center_rows, METH_O, "Number of rows in the centering prototype."},
+    {"center_shift", py_center_shift, METH_O, "The constant to subtract from a variable."},
     {"center_check", py_center_check, METH_VARARGS, "Check and clean a prototype shift transform."},
     {"center_closed", py_center_closed, METH_VARARGS, "Construct the closed shift transform."},
     {"qr_plan", py_qr_plan, METH_VARARGS, "Prepare a design QR rank decision."},
