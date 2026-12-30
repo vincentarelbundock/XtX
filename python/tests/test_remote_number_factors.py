@@ -1,11 +1,11 @@
 """Integer factors are grouped as integers in DuckDB: levels, products, sums and predictions are exact at any width."""
-import duckdb
 import numpy as np
 import pytest
+from _frames import design_matrix
 
 import XtX
 
-from _frames import design_matrix
+duckdb = pytest.importorskip("duckdb")
 
 
 @pytest.mark.parametrize("ty, base", [("INTEGER", 99999), ("BIGINT", 2**53), ("BIGINT", -2**63), ("HUGEINT", 2**100),

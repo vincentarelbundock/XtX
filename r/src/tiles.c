@@ -226,7 +226,7 @@ SEXP xtx_graph_tiles(SEXP x, SEXP beta, SEXP ops, SEXP inputs, SEXP roots,
     }
     for (int i = 0; i < count; i++) {
         SEXP v = VECTOR_ELT(inputs,i);
-        if (OBJECT(v)) return R_NilValue;
+        if (isObject(v)) return R_NilValue;
         if (isReal(v)) values[i] = REAL_RO(v);
         else if (TYPEOF(v) == INTSXP) integers[i] = INTEGER_RO(v);
         else if (TYPEOF(v) == LGLSXP) integers[i] = LOGICAL_RO(v);
