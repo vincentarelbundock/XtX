@@ -691,10 +691,13 @@ static void put_condition(trans *x, int lo, int hi)
     strip(x, &a, &b);
     k = find(x, a, b, "and");
     if (k < b && find(x, a, b, "or") == b && find(x, a, b, "between") == b) {
+	/* (one level for all the terms, one per column: before 3.46 the parser of SQLite has a stack of 100) */
 	put(x, "(");
-	put_condition(x, a, k);
-	put(x, " AND ");
-	put_condition(x, k + 1, b);
+	for (;; a = k + 1, k = find(x, a, b, "and")) {
+	    put_condition(x, a, k);
+	    if (k >= b) break;
+	    put(x, " AND ");
+	}
 	put(x, ")");
 	return;
     }
@@ -717,11 +720,13 @@ static void put_from(trans *x, int lo, int from, int end)
     n = numeric_columns(x, lo, stop, cols);
     emit(x, from, n ? where : end);
     if (n && where < stop) { put(x, " WHERE "); put_condition(x, where + 1, stop); }
+    if (n) put(x, where < stop ? " AND (" : " WHERE (");	/* (brackets: the depth of an expression has a limit too) */
     for (k = 0; k < n; k++) {
-	put(x, k || where < stop ? " AND " : " WHERE ");
+	if (k) put(x, " AND ");
 	put_refusal(x, cols[k], cols[k] - 2, cols[k] + 1);
 	put(x, "1 END");
     }
+    if (n) put(x, ")");
     if (n && stop < end) { put(x, " "); emit(x, stop, end); }
     free(cols);
 }
@@ -774,13 +779,20 @@ static int as_number(const trans *x, int lo, int hi, int end, int compared)
     return open > 0 && (p == open || x->t[p].k == ',') && one_of(x, open - 1, of_numbers);
 }
 
-/* The first column that the text of a user names in lo..hi, not as s."x", as the value of a CASE or of an argument; -1:
-   none. */
+/* The name of the column in s.y or s."y" at token i, or i. */
+static int after_source(const trans *x, int i)
+{
+    int s = is(x, i, "s") || (x->t[i].k == 'q' && x->t[i].e - x->t[i].s == 3 && x->sql[x->t[i].s + 1] == 's');
+    return s && i + 2 < x->n && x->t[i + 1].k == '.' && is_name(x, i + 2) ? i + 2 : i;
+}
+
+/* The first column that the text of a user names in lo..hi as the value of a CASE or of an argument; -1: none. */
 static int own_name(const trans *x, int lo, int hi)
 {
-    int i;
-    for (i = lo; i < hi; i++)
-	if (own_column(x, i) == 'n' && (is(x, i - 1, "then") || is(x, i - 1, "else") || x->t[i - 1].k == ',' || x->t[i - 1].k == '(') &&
+    int i, p;
+    for (p = lo; p < hi; p = i + 1)
+	if (own_column(x, i = after_source(x, p)) == 'n' &&
+	    (is(x, p - 1, "then") || is(x, p - 1, "else") || x->t[p - 1].k == ',' || x->t[p - 1].k == '(') &&
 	    (is(x, i + 1, "when") || is(x, i + 1, "else") || is(x, i + 1, "end") || x->t[i + 1].k == ',' || x->t[i + 1].k == ')'))
 	    return i;
     return -1;
@@ -797,7 +809,9 @@ static int checked(trans *x, int i, int hi)
 	next = is(x, i, "case") ? find(x, i + 1, hi, "end") + 1 : x->t[i + 1].m + 1;
 	if (next > hi || next == before || (name = own_name(x, i + 1, next - 1)) < 0 || !as_number(x, i, next, x->n, 0)) return i;
     } else {
-	if (is(x, i, "s") && i + 2 < hi && x->t[i + 1].k == '.' && x->t[i + 2].k == 'i') { name = i + 2; next = i + 3; }
+	name = after_source(x, i);
+	next = name + 1;
+	if (is(x, i, "s") && x->t[name].k == 'q' && is(x, next, "as") && is(x, next + 1, "double")) return i;	/* (put_from()) */
 	kind = own_column(x, name);
 	if (!kind || next == before || (next < x->n && (x->t[next].k == '(' || x->t[next].k == '.')) ||
 	    !as_number(x, i, next, x->n, kind == 'n')) return i;
