@@ -100,6 +100,17 @@ def test_sqlite_dot_expansion_reads_the_current_columns(context):
         assert error.traceback
 
 
+def test_a_formula_without_a_dot_reads_the_columns_once():
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute("CREATE TABLE d(x REAL, y REAL)")
+        con.execute("INSERT INTO d VALUES (3, 2)")
+        statements = []
+        con.set_trace_callback(statements.append)
+        D = model_matrix("~ x", con, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
+        assert D.columns == ["Intercept", "x"]
+        assert sum("pragma_table_info(" in sql for sql in statements) == 1
+
+
 def test_postgres_metadata_and_execution_agree(monkeypatch):
     con = DialectConnection(object(), "postgres")
     queries = []

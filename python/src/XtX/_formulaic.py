@@ -62,6 +62,7 @@ from formulaic.materializers.types import EvaluatedFactor, FactorValues
 from formulaic.materializers.base import EncodedTermStructure
 from formulaic.parser.types import Factor
 from formulaic.transforms.contrasts import ContrastsState, SASContrasts, TreatmentContrasts
+from formulaic.utils.layered_mapping import LayeredMapping
 from interface_meta import override
 
 from ._design import Design
@@ -520,6 +521,13 @@ class _RemoteNames(Mapping):
         raise KeyError(name)
 
 
+class _RemoteContext(LayeredMapping):
+    """The names a formula can use. formulaic asks if there are any, which would read the columns of the table."""
+
+    def __bool__(self) -> bool:
+        return True
+
+
 class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
     """The materializer of rows in DuckDB. SQL evaluates the formula, not formulaic: see _remote.py."""
 
@@ -529,6 +537,11 @@ class _RemoteMaterializer(FormulaicMaterializer, PandasMaterializer):
     def _init(self) -> None:
         self.data = _native(self.data)
         self._dialect = self.params.pop("dialect", None) if is_database(self.data) else None
+
+    @override
+    def __init__(self, data: Any, context: Mapping[str, Any] | None = None, **params: Any):
+        super().__init__(data, context, **params)
+        self.layered_context = _RemoteContext(self.layered_context)
 
     def _source(self) -> Any:
         return DialectConnection(self.data, self._dialect) if is_database(self.data) else self.data
