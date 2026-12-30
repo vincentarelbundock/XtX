@@ -229,3 +229,17 @@ registerS3method("model.matrix", "xtx_null_formula", function(object, ...) NULL,
 fo5 <- structure(y ~ x1, class = c("xtx_null_formula", "formula"))
 expect_null(as.matrix(design_matrix(fo5)))
 expect_null(as.matrix(design_matrix(fo5)))
+
+## a request that is an error stays one with `fallback`
+local({
+    d <- data.frame(y = c(1, 3, 2, 5, 4, 6), h = gl(3, 2))
+    m <- lm(y ~ h, d)
+    contrasts <- list(h = "contr.sum")
+    for (fallback in c(FALSE, TRUE)) {
+        expect_error(design_matrix(m, d[1:3, ], newdata = d, fallback = fallback), "only one of `data` and `newdata`")
+        expect_error(design_matrix(m, newdata = d, contrasts.arg = contrasts, fallback = fallback), "has its own")
+        expect_error(design_matrix(m, xlev = list(h = levels(d$h)), fallback = fallback), "has its own")
+        expect_error(design_matrix(~h, d, contrasts.arg = "contr.sum", fallback = fallback), "list")
+    }
+    expect_equal(as.matrix(design_matrix(m, newdata = d, fallback = TRUE)), model.matrix(m), check.attributes = FALSE)
+})
