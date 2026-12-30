@@ -47,6 +47,22 @@ def record(fun):
     return call
 
 
+def eager(fun):
+    """An operation that a block computes at once: its own steps are not recorded."""
+    @wraps(fun)
+    def call(*args, **kw):
+        graph = _active.get()
+        if graph is None:
+            return fun(*args, **kw)
+        args, kw = graph.compute((args, kw))
+        token = _active.set(None)
+        try:
+            return fun(*args, **kw)
+        finally:
+            _active.reset(token)
+    return call
+
+
 def _map(x, visit):
     if isinstance(x, _Node):
         return visit(x)

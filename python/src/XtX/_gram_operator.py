@@ -19,11 +19,13 @@ from . import _core
 from ._algebra import DesignCombination, _bounded, _jspec
 from ._design import Design, design_finite, _in_memory, _vector
 from ._diagonals import gram_diagonal
+from ._graph import eager
 from ._options import n_threads
 
 _TOL = np.sqrt(np.finfo(np.float64).eps)
 
 
+@eager
 def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool = True, rhs: Any = None) -> GramOperator:
     """Multiply by a weighted Gram matrix without forming it.
 
@@ -143,6 +145,7 @@ class GramOperator:
             if self._apply is None:
                 self._apply = _precondition(d, ridge, _blocks(x) if blocks else [])
 
+    @eager
     def mult(self, v: Any) -> np.ndarray:
         """The product (X'WX + diag(ridge)) v, for a vector or a matrix."""
         v = _operand(v, self.shape[0], "v")
@@ -157,6 +160,7 @@ class GramOperator:
             out = _row_product(self._x, self._weights, B) + self._ridge[:, None] * B
         return out[:, 0] if v.ndim == 1 else out
 
+    @eager
     def precondition(self, r: Any) -> np.ndarray:
         """An approximate solution v of (X'WX + diag(ridge)) v = r, for a vector or a matrix."""
         if self._apply is None:
