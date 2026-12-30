@@ -52,6 +52,7 @@ import numpy as np
 from . import _core, _explain, _fuse
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
+from ._remote_dialects import driver_error
 from ._remote_source import _drop_unused, in_turn
 from ._numpy import unwrap
 from ._optional import F, pd
@@ -537,15 +538,16 @@ class RemoteDesign(_RemoteRows):
                 _drop_unused(self._con)
                 frame = self._con.execute(sql).df()
         except Exception as e:
+            text = str(driver_error(e))
             # The database refuses a missing group key that only it reads, in a join or a product.
-            key = re.search("the grouping variable `(.*)` has missing values", str(e), re.DOTALL)
+            key = re.search("the grouping variable `(.*)` has missing values", text, re.DOTALL)
             if key is not None:
                 raise ValueError(_na_msg(key[1])) from e
             # And D @ b a level that the design does not know (xtx_sqlpred_strict() in core/xtx_core.h).
-            new = re.search("new level of `(.*?)`: (.*?)[\"']? *$", str(e), re.MULTILINE)  # (some quote the message)
+            new = re.search("new level of `(.*?)`: (.*?)[\"']? *$", text, re.MULTILINE)  # (some quote the message)
             if new is not None:
                 raise ValueError(_changed_msg(new[1], new[2])) from e
-            if re.search(r"exp\(1001\)", str(e), re.IGNORECASE):  # (MySQL and MariaDB)
+            if re.search(r"exp\(1001\)", text, re.IGNORECASE):  # (MySQL and MariaDB)
                 raise ValueError("A factor has a value that is not one of its levels: " + _CHANGED) from e
             raise
         _explain.observe(self._con, self._source, sql, frame)

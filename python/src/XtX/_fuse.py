@@ -12,7 +12,7 @@ import numpy as np
 
 from . import _core, _explain
 from ._optional import pd
-from ._remote_dialects import DialectConnection
+from ._remote_dialects import DialectConnection, driver_error
 
 if TYPE_CHECKING:
     from ._graph import Scope
@@ -346,7 +346,7 @@ def _shared(cells: list[_Cell]):
 
 def _stopped(e: BaseException) -> bool:
     """Was a query stopped (Ctrl+C, an interrupt, a timeout), or its connection lost? It must not be sent again."""
-    e = getattr(e, "orig", None) or e  # (the error of the driver: that of SQLAlchemy has the text of the statement)
+    e = driver_error(e)
     seen = type(e).__name__
     if not type(e).__module__.endswith("duckdb"):  # (its types are enough, and its messages quote names and values)
         seen += f" {e}"

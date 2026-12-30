@@ -59,13 +59,19 @@ def is_database(x: Any) -> bool:
     return _driver(x) is not None
 
 
+def driver_error(e: BaseException) -> BaseException:
+    """The error of the driver: that of SQLAlchemy has the text of the statement, with the messages that the database
+    would give for other reasons."""
+    return getattr(e, "orig", None) or e
+
+
 @contextmanager
 def _numeric_text() -> Iterator[None]:
     """The error of SQLite for text in a numeric column (put_from() in core/dialect.c), without what its driver adds."""
     try:
         yield
     except Exception as e:
-        text = re.search("Column `.*? for a missing value", str(e), re.DOTALL)
+        text = re.search("Column `.*? for a missing value", str(driver_error(e)), re.DOTALL)
         if text is None:
             raise
         raise ValueError(f"{text[0]}.") from e

@@ -636,6 +636,21 @@ def test_percent_signs_reach_the_driver_of_sqlalchemy():
     assert sent and not any(sent)
 
 
+def test_the_text_of_a_statement_is_not_its_error(tmp_path):
+    # (SQLAlchemy puts the statement in its message, and the statement has the messages of other errors)
+    engine = pytest.importorskip("sqlalchemy").create_engine(f"sqlite:///{tmp_path / 'd.db'}")
+    with engine.connect() as con:
+        _create(con.exec_driver_sql, con.exec_driver_sql, "REAL INTEGER BOOLEAN TEXT".split(), '"', "?")
+        D = _fit(con).rhs
+        g = XtX.design_groups(D, "g")
+        b, means = np.arange(float(D.p)), XtX.design_statistic(D.column("w"), "mean", by=g)
+        for f in (D.crossprod, lambda: (D @ b).sum(), lambda: (D.column("w") - g @ means).sum()):
+            con.connection.dbapi_connection.close()
+            with pytest.raises(Exception, match="closed database"):
+                f()
+            con.rollback()
+
+
 def _stand_in(module, name="Connection", **attributes):
     """A connection that a remote design recognises by the name of its class and module, without its driver."""
     return type(name, (), {"__module__": module, "cursor": lambda self: None, **attributes})()
