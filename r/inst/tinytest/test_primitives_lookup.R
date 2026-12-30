@@ -127,18 +127,20 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## were read above, each on its own; a read creates nothing in the
     ## database (no view), and leaves the columns as they were
     nviews <- function() nrow(DBI::dbGetQuery(con, "SELECT * FROM duckdb_views() WHERE temporary AND NOT internal"))
-    ntables <- function() nrow(DBI::dbGetQuery(con, "SELECT * FROM duckdb_tables() WHERE temporary"))
+    ## (the new ones: those of earlier lookups can go at any time)
+    tables <- function() DBI::dbGetQuery(con, "SELECT table_name FROM duckdb_tables() WHERE temporary")$table_name
+    ntables <- function() length(setdiff(tables(), t0))
     byrow <- function(v) {
         got <- xtx_p_collect(xtx_c_cbind(row, v))
         got[order(got[, 1]), -1]
     }
     v0 <- nviews()
-    t0 <- ntables()
+    t0 <- tables()
     before <- list(lk, lk2)
     expect_equal(byrow(lk + lk2), ref_codes + ref_lv)
     expect_equal(unname(byrow(xtx_c_cbind(lk, lk2))), unname(cbind(ref_codes, ref_lv)))
     lk3 <- xtx_c_lookup(vals, rc("s.code"))
-    expect_equal(ntables(), t0 + 1L) # the table of values of the lookup
+    expect_equal(ntables(), 1L) # the table of values of the lookup
     expect_equal(byrow(lk2 + lk3), ref_lv + ref_codes)
     expect_equal(byrow(lk3 + lk2 + rc("s.x")), ref_codes + ref_lv + d$x)
     p1 <- xtx_p_mult(D, c(0, 2))
@@ -161,7 +163,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(xtx_p_collect(f12[, 2] - f12[, 1]), rep(1, n))
     ## no read made a view or a table, and the columns read are unchanged
     expect_equal(nviews(), v0)
-    expect_equal(ntables(), t0 + 1L)
+    expect_equal(ntables(), 1L)
     expect_identical(list(lk, lk2), before)
 
     ## ---- nodes: products, lookups and projections ----
