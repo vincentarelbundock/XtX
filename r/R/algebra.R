@@ -1367,7 +1367,7 @@ xtx_gram_weights <- function(x, y, weights = NULL) {
     w <- NULL
     tx <- xtx_terms(x)
     if (!is.null(weights)) {
-        if (length(tx) == 2L && (is.null(y) || xtx_same_design(x, y)) && xtx_safe_scale(weights)) {
+        if (length(tx) == 2L && (is.null(y) || identical(x, y)) && xtx_safe_scale(weights)) {
             return(list(x = x, y = NULL, w = weights))
         }
         y <- xtx_scale(y %||% x, weights)
@@ -1382,7 +1382,7 @@ xtx_gram_weights <- function(x, y, weights = NULL) {
         if (
             length(tx) == 1L &&
                 length(ty) == 1L &&
-                xtx_same_design(tx[[1L]]$design, ty[[1L]]$design) &&
+                identical(tx[[1L]]$design, ty[[1L]]$design) &&
                 xtx_can_fold(tx[[1L]]$scale, ty[[1L]]$scale)
         ) {
             w <- if (is.null(tx[[1L]]$scale)) {
@@ -1705,14 +1705,6 @@ xtx_all_finite <- function(x) {
         storage.mode(x) <- "double"
     }
     .Call(C_xtx_all_finite, x)
-}
-
-## Are two plain designs the same object (or equal)?
-xtx_same_design <- function(a, b) {
-    if (!is.null(a$cache) && identical(a$cache, b$cache)) {
-        return(TRUE)
-    }
-    identical(a, b)
 }
 
 #' Are all entries of a design matrix finite?

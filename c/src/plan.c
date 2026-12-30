@@ -357,7 +357,6 @@ static int row_program(plan *P, int a, int b)
     A.k = X->cols;
     A.design = d;
     term h = {-1, 0, 0}, g, s = {-1, 0, 0};
-    if (by != NONE && pending(P, by)) P->mark[by] = A.mark; /* (compile() cannot meet it: it is a design) */
     /* a logical vector scales no rows, but a host may take it as weights */
     if (a >= 0 && (!compile(&A, wg, 0, &h) || !h.ndim || (by != NONE && !is_number(h.type)))) return 0;
     if (!compile(&A, y, 0, &g) || !g.ndim || !is_number(g.type)) return 0;
@@ -365,7 +364,9 @@ static int row_program(plan *P, int a, int b)
     if (A.coef == NONE && ((a < 0 && A.nodes == A.inputs) || (P->later && type_of(P, d) == XTX_VALUE_DESIGN))) return 0;
     int sum = related(P, A.mark), n = P->n;
     if (sum >= 0 && (!compile(&A, input(P, sum, 0), 0, &s) || !s.ndim || s.type == XTX_VALUE_INTEGER)) return 0;
-    /* What a program computes is not kept: nothing else may need it. */
+    /* What a program computes is not kept: nothing else may need it. (compile() did not meet diag(w) X, so that one is
+       marked only here.) */
+    if (by != NONE && pending(P, by)) P->mark[by] = A.mark;
     for (int i = 0; i < n; i++) if (P->mark[i] == A.mark) {
         int uses = P->use[i];
         if (has(P, i, XTX_OP_REQUESTED)) return 0;
@@ -410,7 +411,7 @@ static void plan_row_programs(plan *P)
 static int pair_pays(xtx_len n, xtx_len p) { return p * p <= 8 * n; }
 
 /* The right hand side Y of X' diag(w) Y: `y` alone when the product has the weights already, or the other factor
-   of diag(w) Y. NONE when the weights differ. */
+   of diag(w) Y. NONE when the weights differ, or when w * Y is not a product of doubles: it can overflow (int8). */
 static int unweighted(const plan *P, int y, int w, int have)
 {
     if (have != NONE || w == NONE) return have == w ? y : NONE;
@@ -424,7 +425,12 @@ static int unweighted(const plan *P, int y, int w, int have)
         const xtx_value *v = known(P, b), *u = known(P, w);
         if (a != w) continue;
         /* (NumPy multiplies the columns of a matrix by a vector) */
-        if (v && u && !P->recycle && (column ? v->ndim != 2 : v->ndim != u->ndim)) return NONE;
+        if (v && u) {
+            if (v->type != XTX_VALUE_DOUBLE && u->type != XTX_VALUE_DOUBLE) return NONE;
+            /* (nor does R multiply a column by a matrix) */
+            if (P->recycle ? v->ndim == 2 && u->ndim == 2 && v->cols != u->cols
+                           : column ? v->ndim != 2 || u->ndim != 1 : v->ndim != u->ndim) return NONE;
+        }
         return b;
     }
     return NONE;
@@ -436,7 +442,10 @@ static int response_gram(const plan *P, int i, int y, int w)
     int a, b, v;
     if (!crossed(P, i, &a, &b, &v)) return 0;
     if (a != y) return 0;
-    if (b == y) return v == w;
+    if (b == y) {
+        const xtx_value *u = known(P, y);
+        return v == NONE && w == NONE && u && (P->recycle || u->type == XTX_VALUE_DOUBLE);
+    }
     return v == NONE && w != NONE && unweighted(P, b, w, NONE) == y;
 }
 
@@ -511,6 +520,16 @@ static int plan_pairs(plan *P)
 
 /* ---- Copies, constants and counts ---- */
 
+/* Does operation i take w as its argument `weights`? It must have one value per row there, while diag(w) X also takes a
+   number: the first cannot stand on the second unless w is known to be such a vector. */
+static int explicit(const plan *P, int i, int d, int w)
+{
+    int k = kind(P, i);
+    const xtx_value *v = known(P, w), *X = known(P, d);
+    return w != NONE && (k == XTX_OP_GRAM || k == XTX_OP_GRAM_DIAGONAL) &&
+        !(is_column(v, X->rows) && (is_number(v->type) || v->type == XTX_VALUE_LOGICAL));
+}
+
 /* The same Gram matrix twice, or its diagonal: it is computed once. */
 static void plan_copies(plan *P)
 {
@@ -518,11 +537,17 @@ static void plan_copies(plan *P)
         int d, w, by, d2, w2;
         P->copy[i] = -1;
         if (!pending(P, i) || !(P->stage[i] & 1) || has(P, i, XTX_OP_DECLINED) || !gram(P, i, &d, &w, &by)) continue;
-        int diagonal = kind(P, i) == XTX_OP_GRAM_DIAGONAL;
-        for (int j = 0; j < P->n && P->copy[i] < 0; j++) {
-            if (j == i || (j > i && !diagonal) || kind(P, j) == XTX_OP_GRAM_DIAGONAL) continue;
+        int diagonal = kind(P, i) == XTX_OP_GRAM_DIAGONAL, own = explicit(P, i, d, w);
+        /* Of those that are the same, the first that checks the weights is computed, or else the first. */
+        for (int j = 0; j < P->n; j++) {
+            if (j == i || kind(P, j) == XTX_OP_GRAM_DIAGONAL) continue;
             if (pending(P, j) ? P->stage[j] != P->stage[i] : !has(P, j, XTX_OP_FRESH)) continue;
-            if (gram(P, j, &d2, &w2, &by) && d2 == d && w2 == w) P->copy[i] = j;
+            if (!gram(P, j, &d2, &w2, &by) || d2 != d || w2 != w) continue;
+            if (explicit(P, j, d, w)) {
+                if (j < i || !own || diagonal) P->copy[i] = j;
+                break;
+            }
+            if (P->copy[i] < 0 && !own && (j < i || diagonal)) P->copy[i] = j;
         }
     }
 }

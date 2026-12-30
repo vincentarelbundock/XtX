@@ -245,6 +245,31 @@ drop product
 call multiply
 again
 
+## a number as weights
+R: crossprod(D, D * 2); crossprod(D, weights = 2)
+Python: D.T @ (D * 2.); D.crossprod(weights=2.)
+together gram
+copy cross gram
+collect cross gram
+
+## a number as weights, first
+R: crossprod(D, weights = 2); crossprod(D, D * 2); gram_diagonal(D, weights = 2)
+Python: D.crossprod(weights=2.); D.T @ (D * 2.); gram_diagonal(D, weights=2.)
+together gram
+copy cross gram
+copy gram_diagonal gram
+collect gram cross gram_diagonal
+
+## sweeps of one result
+R: e = D %*% V; design_sweep(e, 1); design_sweep(e, 2); design_sweep(e, 2, "*")
+Python: e = D @ V; design_sweep(e, 1.); design_sweep(e, 2.); design_sweep(e, 2., "*")
+call product
+call sweep
+call sweep
+call sweep
+drop product
+collect sweep sweep sweep
+
 ## nothing in common
 R: crossprod(D); crossprod(E, y); sum(y - E %*% b)
 Python: D.crossprod(); E.T @ y; (y - E @ b).sum()

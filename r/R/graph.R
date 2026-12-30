@@ -264,7 +264,7 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
     }
     record <- xtx_plan_record(graph, op, args, scan)
     if (xtx_plan_shared(graph, record)) {
-        key <- paste(record, collapse = " ")
+        key <- paste(c(op, record), collapse = " ")
         old <- graph$shared[[key]]
         if (!is.null(old)) return(old)
     } else {

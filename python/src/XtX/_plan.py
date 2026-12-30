@@ -91,8 +91,8 @@ class Values:
         x = unwrap(x)
         if type(x) in (float, int):
             key = type(x), repr(x)
-        elif isinstance(x, Design):  # (one design has one cache, whatever its row scale is)
-            key = id(x._cache), None if x._scale is None else id(x._scale)
+        elif isinstance(x, Design):  # (one design, whatever its row scale is, has one description and one cache)
+            key = id(x._structure), id(x._dense), id(x._cache), id(x._scale)
         else:
             key = id(x)
         found = self._numbers.get(key)
@@ -147,8 +147,8 @@ def record(values, name, fun, args, kw, scan, refs):
     if len(outside) == len(inputs) or (kind != KIND["lookup"] and
                                        not all(v and v[0] in _NUMBERS and not v[1] for v in outside)):
         return row, None
-    # (x.sum() is np.sum(x) for an array, but not for a design)
-    return row, (fun if kind in (KIND["sum"], KIND["mean"]) else None, *row)
+    # (functions of one kind can differ: x.sum() is np.sum(x) for an array, but not for a design)
+    return row, (fun, *row)
 
 
 # ---- The steps that compute several operations. None when a kernel refuses the data. ----

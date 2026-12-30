@@ -25,7 +25,7 @@ xtx_plan_kind <- function(op, args) {
         "%*%" = {
             if (inherits(x, "xtx_t")) return(list("cross", list(x$design, args[[2L]])))
             if (inherits(x, "xtx_groups") && is.null(x$weights)) {
-                return(list("lookup", list(attr(x, "group_cache") %||% x, args[[2L]])))
+                return(list("lookup", args))
             }
             list("product", args)
         },
@@ -34,7 +34,7 @@ xtx_plan_kind <- function(op, args) {
             if (!all(names(args) %in% c("x", "y", "weights"))) return(NULL)
             w <- args$weights
             if (n == 3L && !identical(args$x, args$y)) return(NULL)
-            if (is.null(w) && n == 2L) list("cross", args) else list("gram", c(args["x"], if (!is.null(w)) list(w)))
+            if (is.null(w) && !is.null(args$y)) list("cross", args[c("x", "y")]) else list("gram", c(args["x"], if (!is.null(w)) list(w)))
         },
         gram_diagonal = list("gram_diagonal", c(args[1L], if (!is.null(args[[2L]])) args[2L])),
         quadratic_diagonal = list("quadratic", args),
@@ -42,11 +42,11 @@ xtx_plan_kind <- function(op, args) {
         mean = if (n == 1L) list("mean", args),
         t = if (n == 1L) list("transpose", args),
         solve = if (n == 1L && is.null(nms)) list("inverse", args),
-        design_sweep = list("sweep", args[1L]),
+        design_sweep = list("sweep", args),
         design_statistic = {
             g <- args[[3L]]
             if (identical(args[[2L]], "varying") && inherits(g, "xtx_deferred_groups") && is.null(g$weights) &&
-                is.null(args[[4L]])) list("varying", list(x, attr(g, "group_cache")))
+                is.null(args[[4L]])) list("varying", list(x, g))
         },
         group_count = list("group_count", NULL),
         remote_dim = list("row_count", NULL)
@@ -57,11 +57,8 @@ xtx_plan_kind <- function(op, args) {
 ## has the same number.
 xtx_plan_number <- function(graph, x) {
     if (xtx_graph_node(x)) return(x$id - 1L)
-    design <- inherits(x, "xtx_matrix")
-    for (i in seq_along(graph$outside)) {
-        old <- graph$outside[[i]]
-        if (if (design && inherits(old, "xtx_matrix")) xtx_same_design(old, x) else identical(old, x)) return(-i)
-    }
+    ## (0 and -0 are two values: 1 / x differs)
+    for (i in seq_along(graph$outside)) if (identical(graph$outside[[i]], x, num.eq = FALSE)) return(-i)
     about <- xtx_plan_value(x, graph) # (numbers the parts of a scaled design)
     i <- length(graph$outside) + 1L
     graph$outside[i] <- list(x)
