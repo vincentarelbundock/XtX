@@ -233,11 +233,10 @@ xtx_stat_columns <- function(x, stat) {
     if (xtx_is_column(x)) {
         ## (NA when a value is NULL, else the sum, NaN with a NaN: as sum();
         ## over the rows for the mean, as mean())
-        s <- xtx_column_sums(list(x), rep(FALSE, xtx_ncols(x)))
-        if (mean) {
-            s <- s / xtx_column_nrows(x)
-        }
-        return(xtx_stat_names(s, cn))
+        s <- xtx_column_aggregates(x, c("sum", "null"))
+        out <- if (mean) s$sum / s$n else s$sum
+        out[s$null > 0] <- NA_real_
+        return(xtx_stat_names(out, cn))
     }
     s <- if (is.matrix(x)) {
         (if (mean) colMeans(x) else colSums(x))

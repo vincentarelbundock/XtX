@@ -46,7 +46,7 @@ two groupings, one by integers of 64 bits | obs | ~ x | cross(D, "big", "f") | 4
 a group mean subtracted in each row | obs | ~ x | rows(within(y, groups(D, "g"))) | 3/2
 the same, by integers of 64 bits | obs | ~ x | rows(within(y, groups(D, "big"))) | 4/2
 the same, by decimals | obs | ~ x | rows(within(y, groups(D, "dec"))) | 3/2
-the mean of no rows | empty | ~ x | mean(y) | 2/1
+the mean of no rows | empty | ~ x | mean(y) | 1
 predictions | obs | ~ f + x | rows(fitted(D)) | 2
 predictions of a scaled design | obs | ~ f + x | rows(fitted(w * D)) | 2
 variances of the predictions | obs | ~ f + x | rows(quad(D)) | 3/2

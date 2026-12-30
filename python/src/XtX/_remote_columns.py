@@ -391,22 +391,14 @@ class RemoteColumn:
         return D._query(self._rows([_sql_column(x) for x in keep] + [_sql_fn(value, e) for e in self._sql], keep + nm))
 
     # -- summaries ----------------------------------------------------------
-    def _aggregates(self, what: str) -> pd.DataFrame:
-        """Only request the statistic we need. Sum and mean share both
-        the raw double sum and the missing-value check with X'y."""
-        items = ["COUNT(*) AS n"]
-        for j, e in enumerate(self._sql):
-            v = f"CAST({e} AS DOUBLE)"
-            items.append(f"COALESCE(SUM(CASE WHEN {v} IS NULL OR isnan({v}) THEN 1 ELSE 0 END), 0) AS m{j}")
-            if what in ("sum", "mean"):
-                items.append(f"COALESCE(SUM({v}), 0) AS s{j}")
-            elif what == "min":
-                items.append(f"MIN({v}) AS a{j}")
-            else:
-                items.append(f"MAX({v}) AS b{j}")
-        sql = "SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), self._relation(" ".join(self._sql)),
-                                                     self._design._filter)
-        return self._design._query(sql)
+    def _aggregates(self, *what: str) -> tuple:
+        """The aggregates `what` (names of xtx_sql_aggregates() in core/xtx_core.h) of each column, and the number of
+        rows, from one query."""
+        sql = _core.sql_text("aggregates", self._relation(" ".join(self._sql)), self._design._filter,
+                             [w for w in what for _ in self._sql], self._sql * len(what))
+        *v, n = self._design._query(sql).to_numpy(dtype=np.float64, na_value=np.nan)[0]
+        self._design._remember_n(n)
+        return (*np.reshape(v, (len(what), self.k)), int(n))
 
     def _summary(self, what: str, axis: Any, dtype: Any, out: Any) -> Any:
         if dtype is not None or out is not None:
@@ -424,25 +416,17 @@ class RemoteColumn:
             # grows linearly with k, where nesting np.maximum would repeat it)
             sql = _sql_fn("greatest" if what == "max" else "least", *self._sql)
             return RemoteColumn(self._design, [sql], self._nodes, vec=True, lgl=self._lgl)
-        res = self._aggregates(what).iloc[0]
-        n = int(res["n"])
-        self._design._remember_n(n)
-        m = np.array([float(res["m%d" % j]) for j in range(self.k)])
-        col = {"sum": "s", "mean": "s", "min": "a", "max": "b"}[what]
-        v = np.array([np.nan if pd.isna(res["%s%d" % (col, j)]) else float(res["%s%d" % (col, j)])
-                      for j in range(self.k)])
+        fold = "sum" if what == "mean" else what
+        v, missing, n = self._aggregates(fold, "missing")
         per = axis == 0 and not self._vec
         cnt = n if per else n * self.k  # (the values each result is over)
         if what in ("min", "max") and cnt == 0:
             raise ValueError("zero-size array to reduction operation %s which has no identity"
                              % ("minimum" if what == "min" else "maximum"))
-        if what in ("sum", "mean"):
-            v = np.where(n == 0, 0.0, v)
-        v = np.where(m > 0, np.nan, v)  # (a missing value makes the result missing, as numpy's sum and min)
+        v = np.where(missing > 0, np.nan, v)  # (a missing value makes the result missing, as numpy's sum and min)
         if not per:
             with np.errstate(invalid="ignore"):
-                v = np.array([np.nan if np.isnan(v).any() else (v.sum() if what in ("sum", "mean")
-                                                               else v.min() if what == "min" else v.max())])
+                v = np.array([np.nan if np.isnan(v).any() else getattr(v, fold)()])
         if what == "mean":
             if cnt == 0:
                 import warnings
@@ -829,6 +813,8 @@ def _product_columns(sql: list) -> tuple:
 
 def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     """X'Y (X'X without y) of columns of a design, k x m, from one query (R's xtx_column_products())."""
+    from ._remote_groups import _row_gram
+
     # Deduplicate each operand independently. Mirroring x_i * (w * x_j)
     # can change which intermediate products overflow.
     left, rows = _product_columns(x._sql)
@@ -837,46 +823,19 @@ def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     original = left + right
     z = RemoteColumn._raw(D, original,
                           x._nodes if y is None else _merge_nodes(x._nodes, y._nodes), False).compute()
-    v = ["CAST(%s AS DOUBLE)" % e for e in z._sql]
-    off = 0 if y is None else k
-    m = len(v) - off
-    ij = [(i, j) for j in range(m) for i in range(k) if y is not None or i <= j]
     # Only exact expressions from the design filter are known present.
     present = {f"({a.sql})" for a in D._vars if a.kind == "numeric"}
     one = f"({_sql_double(1)})"  # (the intercept, in design_columns())
-    unit = [e == one for e in original]
-    nullable = [not u and e not in present for u, e in zip(unit, original)]
-
-    def aggregate(i, j):
-        if unit[i] and unit[j]:
-            return "COUNT(*)"
-        value = v[j] if unit[i] else v[i] if unit[j] else f"{v[i]} * {v[j]}"
-        return f"COALESCE(SUM({value}), 0)"
-
-    items = [f"{aggregate(i, j + off)} AS p{q}" for q, (i, j) in enumerate(ij)]
-    items += ["COUNT(*) - COUNT(%s) AS n%d" % (e, j) for j, e in enumerate(v) if nullable[j]]
-    count_slot = next((f"p{q}" for q, (i, j) in enumerate(ij) if unit[i] and unit[j + off]), None)
-    if count_slot is None and D._n is None:
-        items.append("COUNT(*) AS __xtx_rows")
-        count_slot = "__xtx_rows"
     counts = [nd for nd in z._nodes if nd.count_group is not None]
-    items.extend(f"COALESCE(MAX(s.{nd.id}_ng), 0) AS {nd.id}_ng" for nd in counts)
-    res = D._query("SELECT %s FROM (%s) AS s WHERE %s" % (", ".join(items), z._relation(" ".join(v)),
-                                                          D._filter)).iloc[0]
-
-    if count_slot is not None:
-        D._remember_n(res[count_slot])
-    for nd in counts:
-        nd.count_group._size = int(res[f"{nd.id}_ng"])
-    miss = [nullable[j] and res["n%d" % j] > 0 for j in range(len(v))]
-    out = np.zeros((k, m))
-    for q, (i, j) in enumerate(ij):
-        s = np.nan if miss[i] or miss[j + off] else float(res["p%d" % q])
-        out[i, j] = s
-        if y is None:
-            out[j, i] = s
+    row = D._query(_core.sql_text("products", z._relation(" ".join(z._sql)), D._filter, z._sql,
+                                  [2 if e == one else e in present for e in original], 0 if y is None else k,
+                                  [nd.id for nd in counts]))
+    D._remember_n(row["n"].iloc[0])
+    for i, nd in enumerate(counts):
+        nd.count_group._size = int(row[f"g{i + 1}"].iloc[0])
+    out = _row_gram(row, k, None if y is None else len(right))
     if rows is not None or cols is not None:
-        return out[np.ix_(rows if rows is not None else range(k), cols if cols is not None else range(m))]
+        return out[np.ix_(rows if rows is not None else range(k), cols if cols is not None else range(out.shape[1]))]
     return out
 
 

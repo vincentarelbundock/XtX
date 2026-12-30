@@ -50,7 +50,7 @@ xtx_design_columns <- function(D) {
         all(vapply(base$terms, function(t) length(t$vars) == as.integer(t$index != 0L), NA))) {
         terms <- if (xtx_is_sub(D)) base$terms[xtx_sub_cols(D)] else base$terms
         sql <- vapply(terms, function(t) {
-            if (!t$index) "CAST(1 AS DOUBLE)" else base$vars[[t$vars]]$sql
+            if (!t$index) xtx_sql_double(1) else base$vars[[t$vars]]$sql
         }, "")
         return(xtx_column_name(xtx_column(base, sql, notnull = !identical(base$na, "pass")), colnames(D)))
     }
@@ -193,70 +193,28 @@ xtx_column_products <- function(x, y = NULL) {
     y0 <- if (is.null(right) || is.null(y)) y else xtx_column_pick(y, right$keep)
     k <- xtx_ncols(x0)
     z <- if (is.null(y0)) x0 else xtx_c_cbind(x0, y0)
-    nn <- rep_len(unclass(z)$notnull %||% FALSE, xtx_ncols(z))
+    kind <- as.numeric(rep_len(unclass(z)$notnull %||% FALSE, xtx_ncols(z)))
+    kind[unclass(z)$sql == sprintf("(%s)", xtx_sql_double(1))] <- 2
     ## (each column is in several products: computed once, in a projection)
-    unit <- unclass(z)$sql == "(CAST(1 AS DOUBLE))"
     z <- xtx_c_freeze(z)
-    sql <- sprintf("CAST(%s AS DOUBLE)", unclass(z)$sql)
-    m <- length(sql) - if (is.null(y)) 0L else k
-    ij <- expand.grid(i = seq_len(k), j = seq_len(m))
-    if (is.null(y)) {
-        ij <- ij[ij$i <= ij$j, ]
-    }
-    off <- if (is.null(y)) 0L else k
+    sql <- unclass(z)$sql
+    m <- if (!is.null(y)) length(sql) - k
     fr <- unclass(z)$frame
     if (length(xtx_graph_context$counts) && !length(xtx_frame_root(fr)$carried)) {
         fr$nodes <- lapply(xtx_frame_nodes(fr), function(nd) nd$scalar_count %||% nd)
     }
     fr <- xtx_frame_ready(fr, sql, prune = TRUE)
-    a <- ij$i
-    b <- ij$j + off
-    products <- sprintf("COALESCE(SUM(%s * %s), 0)", sql[a], sql[b])
-    if (any(unit)) {
-        products[unit[a]] <- sprintf("COALESCE(SUM(%s), 0)", sql[b[unit[a]]])
-        products[unit[b]] <- sprintf("COALESCE(SUM(%s), 0)", sql[a[unit[b]]])
-        products[unit[a] & unit[b]] <- "COUNT(*)"
-    }
-    items <- c(
-        sprintf("%s AS p%d", products, seq_along(products)),
-        sprintf("COUNT(*) - COUNT(%s) AS n%d", sql, seq_along(sql))[!nn]
-    )
-    count_rows <- is.null(xtx_nrows(fr))
-    count_slot <- match(TRUE, unit[a] & unit[b])
-    if (count_rows && is.na(count_slot)) items <- c(items, "COUNT(*) AS xtx_rows")
-    counts <- Filter(function(nd) !is.null(nd$count_cache), xtx_frame_nodes(fr))
-    bindings <- character()
-    for (nd in counts) {
-        if (is.null(nd$count_cte)) {
-            item <- sprintf("COALESCE(MAX(s.%s_ng), 0)", nd$id)
-        } else {
-            ## DuckDB reads the same materialized groups for the join and
-            ## the count, even when a view underneath them is volatile.
-            bindings <- c(bindings, sprintf("%s AS MATERIALIZED (%s)", nd$count_cte, nd$count_sql))
-            item <- sprintf("CASE WHEN BOOL_OR(s.%s_ng) THEN (SELECT COUNT(*) FROM %s) ELSE 0 END",
-                            nd$id, nd$count_cte)
-        }
-        items <- c(items, sprintf("%s AS %s_ng", item, nd$id))
-    }
-    query <- sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
-    if (length(bindings)) query <- paste("WITH", paste(bindings, collapse = ", "), query)
-    res <- xtx_query(fr, query)
-    if (count_rows) xtx_remote_set_n(fr, if (is.na(count_slot)) res$xtx_rows else res[[count_slot]])
-    for (nd in counts) {
-        nd$count_cache$G <- as.integer(res[[paste0(nd$id, "_ng")]])
-    }
-    v <- vapply(seq_len(nrow(ij)), function(p) as.double(res[[paste0("p", p)]]), 0)
-    v[is.na(v)] <- NaN # NULL: SQLite has no NaN (a sum of no rows is 0 in SQL)
-    miss <- !nn
-    miss[!nn] <- vapply(which(!nn), function(j) isTRUE(as.numeric(res[[paste0("n", j)]]) > 0), NA)
-    v[miss[ij$i] | miss[ij$j + off]] <- NA_real_
-    out <- matrix(0, k, m)
-    out[cbind(ij$i, ij$j)] <- v
-    if (is.null(y)) {
-        out[cbind(ij$j, ij$i)] <- v
-    }
+    counts <- unname(Filter(function(nd) !is.null(nd$count_cache), xtx_frame_nodes(fr)))
+    text <- function(field) vapply(counts, function(nd) nd[[field]] %||% "", "")
+    row <- xtx_query(fr, xtx_sql_text(
+        fr, "products", fr$src$select, fr$filter, sql, kind, if (!is.null(y)) k,
+        text("id"), text("count_cte"), text("count_sql")
+    ))
+    if (is.null(xtx_nrows(fr))) xtx_remote_set_n(fr, row$n)
+    for (i in seq_along(counts)) counts[[i]]$count_cache$G <- as.integer(row[[paste0("g", i)]])
+    out <- xtx_row_gram(row, k, m = m)
     if (!is.null(left) || !is.null(right)) {
-        out <- out[left$index %||% seq_len(k), right$index %||% seq_len(m), drop = FALSE]
+        out <- out[left$index %||% seq_len(k), right$index %||% seq_len(ncol(out)), drop = FALSE]
     }
     a <- unclass(x)$cn
     b <- if (is.null(y)) a else unclass(y)$cn

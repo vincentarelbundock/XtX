@@ -110,7 +110,7 @@ expect_error(design_matrix(~ poly(mpg, 2), con, table = "cars", engine = "sql"),
 options(old)
 DBI::dbDisconnect(con, shutdown = TRUE)
 
-## The intercept supplies n, and only the extra response needs a NULL check.
+## One statement gives n too, and only the extra response needs a NULL check.
 con <- test_con()
 DBI::dbWriteTable(con, "aug", data.frame(x = c(1, 2, 3, NA), y = c(2, 4, NA, 5)))
 D <- design_matrix(~ x, con, table = "aug")
@@ -121,7 +121,6 @@ out <- design_fuse({list(S = crossprod(cbind(D, y)), n = nrow(D))})
 expect_equal(out$n, 3)
 expect_equal(unname(out$S), crossprod(cbind(1, 1:3, c(2, 4, NA))))
 expect_equal(length(log$sql), 1L)
-expect_equal(length(gregexpr("COUNT(*) AS", log$sql, fixed = TRUE)[[1L]]), 1L)
-expect_equal(length(gregexpr(" - COUNT(", log$sql, fixed = TRUE)[[1L]]), 1L)
+expect_equal(length(gregexpr("COUNT(CAST(", log$sql, fixed = TRUE)[[1L]]), 1L)
 options(old)
 test_con_done(con)

@@ -89,9 +89,7 @@ def test_augmented_intercept_and_nullable_response(relation):
         out.output(gram=z.T @ z, n=d.n)
     assert out["n"] == 3
     np.testing.assert_allclose(out["gram"], [[3, 6, np.nan], [6, 14, np.nan], [np.nan] * 3])
-    sql = d._log[-1]
-    assert sql.count("COUNT(*) AS") == 1
-    assert sql.count(" - COUNT(") == 1
+    assert d._log[-1].count("COUNT(CAST(") == 1  # (only the response can be missing)
 
 
 @pytest.mark.parametrize("include", [["w", "cluster"], "~ w + cluster", "w + cluster"])

@@ -1405,7 +1405,7 @@ char *xtx_sql_joined(int n, const char *const *names, const char *count, int fou
 /* That join with a table of constants, on one key: n levels (SQL), and p numbers for each, level after level. */
 char *xtx_sql_join_values(int n, const char *const *levels, int p, const double *x, const char *key, int text);
 /* The within-group Gram of the columns `x` by one key, in `groups` groups of `n` rows in all (0: not known): p1, ... (its
-   upper triangle by column), valid, nrows.  An empty statement, or a result that is not valid, sends the host to the
+   upper triangle by column), valid, n.  An empty statement, or a result that is not valid, sends the host to the
    ordinary join with the means. */
 char *xtx_sql_within(int dialect, int groups, const char *source, const char *filter, const char *key,
                      int p, const char *const *x, double n);
@@ -1414,6 +1414,18 @@ char *xtx_sql_within(int dialect, int groups, const char *source, const char *fi
    b), and bad: is a key missing?  With `edges`, a row by pair: the ranks i and j of the levels, ncell and bad. */
 char *xtx_sql_cells(int dialect, const char *source, const char *filter, int na, const char *const *a,
                     int nb, const char *const *b, int edges);
+/* One row: the aggregate what[i] of the expression x[i] over the rows used, as a<i>, then n, the rows.  sum: NULL or NaN if a
+   value is NaN, but not if one is NULL, and 0 for no rows; sum_present and prod_present: of the values that are neither; null,
+   missing, present: how many are NULL, are NULL or NaN, are neither; true and false: how many are present and not zero, or
+   zero; min and max: of the values present, min_finite and max_finite of the finite ones (NULL: none).  NULL: an unknown
+   aggregate. */
+char *xtx_sql_aggregates(const char *select, const char *filter, int n, const char *const *what, const char *const *x);
+/* One row: the sums of the products of the first k columns x and the others (k = 0: of all of them and themselves, the upper
+   triangle), by column, as p1, ..., with n<i>, the values present in column i if its kind is 0 (1: it is never missing, 2: it
+   is the constant 1), and n, the rows.  ids: the lookups by group whose number of groups is asked, as g1, ...; names (NULL, or
+   "" for none) and groups: the name and the statement of the groups that the join of a lookup reads by that name. */
+char *xtx_sql_products(const char *select, const char *filter, int n, const char *const *x, const int *kind, int k,
+                       int ng, const char *const *ids, const char *const *names, const char *const *groups);
 /* The Gram of the columns v<cols> of a statement by group (xtx_sql_reduce()): p1, ... (its upper triangle by column), n1, ...,
    the values present in each column, nr, the rows, and n, the groups.  scale > 0: each column divided first by the root of
    v<scale>, whose total and number of values present are here too, and `valid`, the groups where it is positive and finite:

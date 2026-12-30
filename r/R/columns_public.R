@@ -2,8 +2,8 @@
 ## T1 of the pg3k decision): base generics on the public column type
 ## (Summary group, mean, the Math cases round/signif/trunc/gamma/lgamma
 ## that primitives.R does not cover) and col_ifelse(), the ifelse() of
-## with(). The sums of several columns in one query (xtx_column_sums())
-## serve design_statistic() (statistic.R).
+## with(). The aggregates of several columns in one query
+## (xtx_column_aggregates()) serve design_statistic() too (statistic.R).
 ##
 ## In memory a column is a plain numeric vector, so base R applies and the
 ## helpers call base R (or the xtx_c_ function, which in memory computes as
@@ -27,49 +27,28 @@
 
 ## ---- aggregates of columns: one query ----
 
-## The aggregates `what` of every SQL expression of the remote columns in
-## `cols` (a list; same design), from one query: a data frame with one row
-## per expression and columns na (NULL values), nan (NaN values), and as
-## asked: sum, prod, min, max (over the values that are neither; 0, 1,
-## NA, NA over no value), fmin, fmax (over the finite values), n (values
-## that are neither), rows (all rows), ntrue, nfalse (values that are
-## neither, nonzero / zero).
-## For an ordinary sum a missing value overrides the total. Use the
-## same raw double as a cross-product so the planner can reuse its sum.
-xtx_column_aggregates <- function(cols, what, na.rm = TRUE) {
-    x <- do.call(xtx_c_cbind, cols)
+## The aggregates `what` (names of xtx_sql_aggregates() in core/xtx_core.h) of
+## every SQL expression of the remote columns `x`, from one query: a data
+## frame with one row per expression, and a column `n`, the number of rows.
+xtx_column_aggregates <- function(x, what) {
     sql <- unclass(x)$sql
     fr <- xtx_frame_ready(unclass(x)$frame, sql)
     k <- length(sql)
-    nan <- "CAST('NaN' AS DOUBLE)"
-    d <- sprintf("CAST(%s AS DOUBLE)", sql)
-    v <- sprintf("NULLIF(%s, %s)", d, nan)
-    agg <- list(
-        na = sprintf("COALESCE(SUM(CASE WHEN %s IS NULL THEN 1 ELSE 0 END), 0)", d),
-        ## Count all missing values as crossprod does. Subtract NULLs below.
-        nan = sprintf("COALESCE(SUM(CASE WHEN %1$s IS NULL OR isnan(%1$s) THEN 1 ELSE 0 END), 0)", d),
-        sum = sprintf("COALESCE(SUM(%s), 0)", if (na.rm) v else d),
-        prod = sprintf("COALESCE(PRODUCT(%s), 1)", v),
-        min = sprintf("MIN(%s)", v),
-        max = sprintf("MAX(%s)", v),
-        fmin = sprintf("MIN(CASE WHEN isfinite(%1$s) THEN %1$s END)", d),
-        fmax = sprintf("MAX(CASE WHEN isfinite(%1$s) THEN %1$s END)", d),
-        n = sprintf("COUNT(%s)", v),
-        rows = rep("COUNT(*)", k),
-        ntrue = sprintf("SUM(CASE WHEN %s <> 0 THEN 1 ELSE 0 END)", v),
-        nfalse = sprintf("SUM(CASE WHEN %s = 0 THEN 1 ELSE 0 END)", v)
-    )
-    what <- unique(c("na", "nan", what))
-    items <- unlist(lapply(what, function(a) sprintf("%s AS %s_%d", agg[[a]], a, seq_len(k))))
-    res <- xtx_query(
+    ask <- expand.grid(j = seq_len(k), what = what, stringsAsFactors = FALSE)
+    ## (the expressions of a fit are long: no test of those known never NULL)
+    known <- ask$what == "null" & rep_len(unclass(x)$notnull %||% FALSE, k)[ask$j]
+    row <- xtx_query(
         fr,
-        sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
+        xtx_sql_text(fr, "aggregates", fr$src$select, fr$filter, ask$what[!known], sql[ask$j[!known]])
     )
-    out <- lapply(what, function(a) vapply(seq_len(k), function(j) as.double(res[[sprintf("%s_%d", a, j)]]), 0))
-    names(out) <- what
-    if (length(out$sum)) out$sum[is.na(out$sum)] <- NaN # NULL: SQLite has no NaN (a sum of no rows is 0 in SQL)
-    out$nan <- out$nan - out$na
-    as.data.frame(out)
+    if (is.null(xtx_nrows(fr))) xtx_remote_set_n(fr, row$n)
+    out <- matrix(0, k, length(what), dimnames = list(NULL, what))
+    out[!known] <- vapply(row[seq_len(sum(!known))], as.double, 0)
+    out <- as.data.frame(out)
+    ## (NULL: SQLite has no NaN; a sum of no rows is 0 in SQL)
+    if ("sum" %in% what) out$sum[is.na(out$sum)] <- NaN
+    out$n <- as.double(row$n)
+    out
 }
 
 ## The same aggregates of a value in memory (a number or vector passed
@@ -79,33 +58,31 @@ xtx_value_aggregates <- function(x, what) {
         stop("Remote columns combine only with numbers, logical values and other remote columns.", call. = FALSE)
     }
     x <- as.double(x)
-    miss <- is.na(x)
-    ok <- x[!miss]
+    ok <- x[!is.na(x)]
     fin <- x[is.finite(x)]
     out <- list(
-        na = sum(miss & !is.nan(x)),
-        nan = sum(is.nan(x)),
-        sum = sum(ok),
-        prod = prod(ok),
+        sum = sum(x),
+        sum_present = sum(ok),
+        prod_present = prod(ok),
+        null = sum(is.na(x) & !is.nan(x)),
+        missing = sum(is.na(x)),
+        true = sum(ok != 0),
+        false = sum(ok == 0),
         min = if (length(ok)) min(ok) else NA_real_,
         max = if (length(ok)) max(ok) else NA_real_,
-        fmin = if (length(fin)) min(fin) else NA_real_,
-        fmax = if (length(fin)) max(fin) else NA_real_,
-        n = length(ok),
-        rows = length(x),
-        ntrue = sum(ok != 0),
-        nfalse = sum(ok == 0)
+        min_finite = if (length(fin)) min(fin) else NA_real_,
+        max_finite = if (length(fin)) max(fin) else NA_real_
     )
-    as.data.frame(lapply(out[unique(c("na", "nan", what))], as.double))
+    as.data.frame(lapply(c(out[what], n = length(x)), as.double))
 }
 
 ## The aggregates of the arguments of a summary: remote columns in one
 ## query, other values in R; one row per expression or value.
-xtx_summary_aggregates <- function(args, what, na.rm) {
+xtx_summary_aggregates <- function(args, what) {
     remote <- vapply(args, xtx_is_column, NA)
     parts <- list()
     if (any(remote)) {
-        parts[[1L]] <- xtx_column_aggregates(args[remote], what, na.rm)
+        parts[[1L]] <- xtx_column_aggregates(do.call(xtx_c_cbind, args[remote]), what)
     }
     for (a in args[!remote]) {
         parts[[length(parts) + 1L]] <- xtx_value_aggregates(a, what)
@@ -254,20 +231,19 @@ Summary.xtx_column <- function(..., na.rm = FALSE) {
     na.rm <- isTRUE(na.rm) || finite
     what <- switch(
         gen,
-        sum = "sum",
-        prod = "prod",
+        sum = if (na.rm) "sum_present" else "sum",
+        prod = "prod_present",
         min = "min",
         max = "max",
-        range = if (finite) c("fmin", "fmax") else c("min", "max"),
-        any = ,
-        all = c("ntrue", "nfalse")
+        range = if (finite) c("min_finite", "max_finite") else c("min", "max"),
+        any = "true",
+        all = "false"
     )
-    s <- xtx_summary_aggregates(args, what, na.rm)
-    na <- sum(s$na) > 0
-    nan <- sum(s$nan) > 0
-    miss <- !na.rm && (na || nan)
+    ## (a sum is NaN itself where a value is)
+    s <- xtx_summary_aggregates(args, c(what, if (!na.rm) c("null", if (gen != "sum") "missing")))
+    miss <- !na.rm && sum(s$null, s$missing) > 0
     ## (R: NA if a value is NA, else NaN if one is NaN)
-    missing_value <- if (na) NA_real_ else NaN
+    missing_value <- if (miss && sum(s$null) > 0) NA_real_ else NaN
     extreme <- function(v, f, empty) {
         if (miss) {
             return(missing_value)
@@ -285,23 +261,23 @@ Summary.xtx_column <- function(..., na.rm = FALSE) {
     switch(
         gen,
         ## (not na.rm: a sum of Inf and -Inf is a NaN to keep, as in R)
-        sum = if (miss) missing_value else sum(s$sum),
-        prod = if (miss) missing_value else prod(s$prod),
+        sum = if (miss) missing_value else sum(s[[what]]),
+        prod = if (miss) missing_value else prod(s$prod_present),
         min = extreme(s$min, "min", Inf),
         max = extreme(s$max, "max", -Inf),
         range = if (finite) {
-            c(extreme(s$fmin, "min", Inf), extreme(s$fmax, "max", -Inf))
+            c(extreme(s$min_finite, "min", Inf), extreme(s$max_finite, "max", -Inf))
         } else {
             c(extreme(s$min, "min", Inf), extreme(s$max, "max", -Inf))
         },
-        any = if (sum(s$ntrue) > 0) {
+        any = if (sum(s$true) > 0) {
             TRUE
         } else if (miss) {
             NA
         } else {
             FALSE
         },
-        all = if (sum(s$nfalse) > 0) {
+        all = if (sum(s$false) > 0) {
             FALSE
         } else if (miss) {
             NA
@@ -320,17 +296,13 @@ mean.xtx_column <- function(x, trim = 0, na.rm = FALSE, ...) {
     if (!identical(trim, 0) && !identical(trim, 0L)) {
         stop("mean() of a remote column: only `trim = 0` is supported.", call. = FALSE)
     }
-    na.rm <- isTRUE(na.rm)
-    s <- xtx_column_aggregates(list(x), c("sum", if (na.rm) "n" else "rows"), na.rm)
-    if (!isTRUE(na.rm)) {
-        if (sum(s$na) > 0) {
-            return(NA_real_)
-        }
-        if (sum(s$nan) > 0) return(NaN)
-    }
     ## (an empty mean is NaN, as in R: 0 / 0; Inf and -Inf give NaN)
-    total <- sum(s$sum)
-    total / (if (isTRUE(na.rm)) sum(s$n) else sum(s$rows))
+    if (isTRUE(na.rm)) {
+        s <- xtx_column_aggregates(x, c("sum_present", "present"))
+        return(sum(s$sum_present) / sum(s$present))
+    }
+    s <- xtx_column_aggregates(x, c("sum", "null"))
+    if (sum(s$null) > 0) NA_real_ else sum(s$sum) / sum(s$n)
 }
 
 ## Functions that would take a design or a remote column for the list that it
@@ -709,46 +681,6 @@ xtx_ifelse_missing <- function(test, yes, no, missing) {
         sql,
         notnull = all(xtx_operand_notnull(yes)) && all(xtx_operand_notnull(no)) && !is.na(missing),
         lgl = br$lgl
-    )
-}
-
-## The sums of every SQL expression of the remote columns in `cols` (a list;
-## same design), from one query, `narm` one flag per expression: with narm,
-## the sum of the values that are neither NULL nor NaN (0 for none);
-## otherwise NA when a value is NULL, else the sum (NaN when a value is NaN,
-## as in R). Each expression is named once in the SUM, and once more in the
-## count of NULL values unless the column is known never NULL: the
-## expressions of a fit (deviances over inverse links, which DuckDB expands
-## inline) are long.
-xtx_column_sums <- function(cols, narm) {
-    x <- do.call(xtx_c_cbind, cols)
-    sql <- unclass(x)$sql
-    fr <- xtx_frame_ready(unclass(x)$frame, sql)
-    k <- length(sql)
-    nn <- unclass(x)$notnull %||% rep(FALSE, k)
-    nan <- "CAST('NaN' AS DOUBLE)"
-    items <- ifelse(
-        narm,
-        sprintf("COALESCE(SUM(NULLIF(CAST(%s AS DOUBLE), %s)), 0) AS s%d", sql, nan, seq_len(k)),
-        sprintf("COALESCE(SUM(CAST(%s AS DOUBLE)), 0) AS s%d", sql, seq_len(k))
-    )
-    cnt <- !narm & !nn
-    items <- c(items, sprintf("SUM(CASE WHEN (%s) IS NULL THEN 1 ELSE 0 END) AS n%d", sql, seq_len(k))[cnt])
-    res <- xtx_query(
-        fr,
-        sprintf("SELECT %s FROM (%s) AS s WHERE %s", paste(items, collapse = ", "), fr$src$select, fr$filter)
-    )
-    vapply(
-        seq_len(k),
-        function(j) {
-            v <- as.double(res[[paste0("s", j)]])
-            ## (NULL: no rows)
-            if (cnt[j] && isTRUE(as.numeric(res[[paste0("n", j)]]) > 0)) {
-                return(NA_real_)
-            }
-            if (is.na(v)) NaN else v
-        },
-        0
     )
 }
 

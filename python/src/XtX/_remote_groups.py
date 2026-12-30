@@ -579,21 +579,26 @@ def _remote_within(x, g, means):
         if sql:
             row = D._query(sql)
             if row.pop("valid").fillna(False).iloc[0]:
-                D._remember_n(row.pop("nrows").iloc[0])
+                D._remember_n(row["n"].iloc[0])
                 return _row_gram(row, means.k)
     z = x - g @ means
     return z.T @ z
 
 
-def _row_gram(row, k):
-    """The symmetric matrix whose upper triangle, by column, is in the first columns of a row. n1, ..., if any: the
-    values present in each column of the factor, of the row's n."""
-    out = np.empty((k, k))
-    j, i = np.tril_indices(k)
-    out[i, j] = out[j, i] = row.iloc[:, :len(i)].to_numpy(dtype=float, na_value=np.nan)[0]
-    if "n1" in row:
-        missing = np.array([row[f"n{m + 1}"].iloc[0] != row["n"].iloc[0] for m in range(k)])
-        out[missing] = out[:, missing] = np.nan
+def _row_gram(row, k, m=None):
+    """The symmetric matrix whose upper triangle, by column, is in the first columns of a row; with m, the k x m matrix
+    there. n1, ..., if any: the values present in each column of the factor (of the k, then of the m), of the row's n."""
+    v = row.iloc[:, :k * m if m is not None else k * (k + 1) // 2].to_numpy(dtype=float, na_value=np.nan)[0]
+    if m is None:
+        out = np.empty((k, k))
+        j, i = np.tril_indices(k)
+        out[i, j] = out[j, i] = v
+    else:
+        out = v.reshape(m, k).T.copy()
+    present = [row.get(f"n{j + 1}", row["n"]).iloc[0] for j in range(k + (m or 0))]
+    missing = np.array(present, dtype=float) != float(row["n"].iloc[0])
+    out[missing[:k]] = np.nan
+    out[:, missing if m is None else missing[k:]] = np.nan
     return out
 
 

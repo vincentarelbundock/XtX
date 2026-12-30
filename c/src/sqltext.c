@@ -602,7 +602,7 @@ char *xtx_sql_within(int dialect, int groups, const char *source, const char *fi
                 sb_printf(&b, " THEN COALESCE(SUM(v%d * v%d), 0) END AS p%d, ", i, j, ++k);
             }
         }
-        sb_puts(&b, "1 AS valid, COUNT(*) AS nrows FROM (SELECT ");
+        sb_puts(&b, "1 AS valid, COUNT(*) AS n FROM (SELECT ");
         for (i = 1; i <= p; i++) {
             if (i > 1) sb_puts(&b, ", ");
             sb_printf(&b, "x%d - CASE WHEN COUNT(x%d) OVER grp = COUNT(*) OVER grp "
@@ -616,7 +616,7 @@ char *xtx_sql_within(int dialect, int groups, const char *source, const char *fi
         return sb_take(&b);
     sb_puts(&b, "SELECT ");
     for (i = 1; i <= p * (p + 1) / 2; i++) sb_printf(&b, "SUM(m%d) AS p%d, ", i, i);
-    sb_puts(&b, "BOOL_AND(ok) AS valid, SUM(n) AS nrows FROM (SELECT COUNT(*) AS n, ");
+    sb_puts(&b, "BOOL_AND(ok) AS valid, SUM(n) AS n FROM (SELECT COUNT(*) AS n, ");
     for (j = 1; j <= p; j++) {
         for (i = 1; i <= j; i++) {
             if (i == j) sb_printf(&b, "VAR_POP(v%d)", i);
@@ -685,6 +685,70 @@ char *xtx_sql_cells(int dialect, const char *source, const char *filter, int na,
     for (i = 0; i < n; i++) sb_printf(&s, "%s%s", i ? ", " : " GROUP BY ", i < na ? a[i] : b[i - na]);
     sb_puts(&s, ranks ? ") AS t) AS cells" : ") AS cells");
     return sb_take(&s);
+}
+
+#define X1 "CAST($1 AS DOUBLE)"
+#define X2 "CAST($2 AS DOUBLE)"
+#define PRESENT "NULLIF(" X1 ", " NAN_SQL ")"
+static const struct { const char *name, *sql; } aggregates[] = {
+    /* ("null" and "missing" as in the products of a design with a response, whose check xtx_sql_fuse() shares) */
+    {"sum", "COALESCE(SUM(" X1 "), 0)"}, {"sum_present", "COALESCE(SUM(" PRESENT "), 0)"},
+    {"prod_present", "COALESCE(PRODUCT(" PRESENT "), 1)"},
+    {"null", "COALESCE(SUM(CASE WHEN " X1 " IS NULL THEN 1 ELSE 0 END), 0)"}, {"present", "COUNT(" PRESENT ")"},
+    {"missing", "COALESCE(SUM(CASE WHEN " X1 " IS NULL OR isnan(" X1 ") THEN 1 ELSE 0 END), 0)"},
+    {"true", "COUNT(CASE WHEN " PRESENT " <> 0 THEN 1 END)"}, {"false", "COUNT(CASE WHEN " PRESENT " = 0 THEN 1 END)"},
+    {"min", "MIN(" PRESENT ")"}, {"max", "MAX(" PRESENT ")"},
+    {"min_finite", "MIN(CASE WHEN isfinite(" X1 ") THEN " X1 " END)"},
+    {"max_finite", "MAX(CASE WHEN isfinite(" X1 ") THEN " X1 " END)"},
+};
+
+char *xtx_sql_aggregates(const char *select, const char *filter, int n, const char *const *what, const char *const *x)
+{
+    int i;
+    size_t j;
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT ");
+    for (i = 0; i < n; i++) {
+        const char *sql = NULL;
+        for (j = 0; !sql && j < sizeof aggregates / sizeof aggregates[0]; j++)
+            if (!strcmp(what[i], aggregates[j].name)) sql = aggregates[j].sql;
+        if (!sql) {
+            sb_free(&b);
+            return NULL;
+        }
+        fill(&b, sql, x + i);
+        sb_printf(&b, " AS a%d, ", i + 1);
+    }
+    sb_printf(&b, "COUNT(*) AS n FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
+}
+
+char *xtx_sql_products(const char *select, const char *filter, int n, const char *const *x, const int *kind, int k,
+                       int ng, const char *const *ids, const char *const *names, const char *const *groups)
+{
+    int i, j, q = 0, with = 0;
+    sbuf b;
+    sb_init(&b);
+    /* DuckDB reads the same materialized groups for the join and the count, even when a view under them is volatile. */
+    for (i = 0; i < ng; i++)
+        if (names && *names[i]) sb_printf(&b, "%s%s AS MATERIALIZED (%s)", with++ ? ", " : "WITH ", names[i], groups[i]);
+    sb_puts(&b, with ? " SELECT " : "SELECT ");
+    for (j = k; j < n; j++)
+        for (i = 0; i < (k ? k : j + 1); i++) {
+            const char *pair[2] = {x[i], x[j]};
+            fill(&b, kind[i] == 2 && kind[j] == 2 ? "COUNT(*)" : kind[i] == 2 ? "COALESCE(SUM(" X2 "), 0)" :
+                 kind[j] == 2 ? "COALESCE(SUM(" X1 "), 0)" : "COALESCE(SUM(" X1 " * " X2 "), 0)", pair);
+            sb_printf(&b, " AS p%d, ", ++q);
+        }
+    for (i = 0; i < n; i++) if (!kind[i]) sb_printf(&b, "COUNT(CAST(%s AS DOUBLE)) AS n%d, ", x[i], i + 1);
+    for (i = 0; i < ng; i++) {
+        if (names && *names[i]) sb_printf(&b, "CASE WHEN BOOL_OR(s.%s_ng) THEN (SELECT COUNT(*) FROM %s) ELSE 0 END", ids[i], names[i]);
+        else sb_printf(&b, "COALESCE(MAX(s.%s_ng), 0)", ids[i]);
+        sb_printf(&b, " AS g%d, ", i + 1);
+    }
+    sb_printf(&b, "COUNT(*) AS n FROM (%s) AS s WHERE %s", select, filter);
+    return sb_take(&b);
 }
 
 char *xtx_sql_gram(const char *source, int p, const int *cols, int scale)
@@ -786,7 +850,8 @@ static const struct { const char *op, *sig; } builders[] = {
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
     {"definitions", ""}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
-    {"cells", "sssS?S?n"}, {"gram", "sN?n"}, {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
+    {"aggregates", "ssSS"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
+    {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
     {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"},
 };
 enum { MAX_ARGS = 10 };
@@ -870,6 +935,16 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else if (!strcmp(op, "cells")) {
         if (!a[3].n || xtx_sql_dialect(str(a)) < 0) return -2;
         *out = xtx_sql_cells(xtx_sql_dialect(str(a)), str(a + 1), str(a + 2), a[3].n, a[3].s, a[4].n, a[4].s, num(a + 5));
+    }
+    else if (!strcmp(op, "aggregates")) {
+        if (a[2].n != a[3].n) return -2;
+        *out = xtx_sql_aggregates(str(a), str(a + 1), a[2].n, a[2].s, a[3].s);
+    }
+    else if (!strcmp(op, "products")) {
+        if (a[3].n != a[2].n || num(a + 4) < 0 || num(a + 4) > a[2].n || (a[6].n && a[6].n != a[5].n) || a[7].n != a[6].n)
+            return -2;
+        *out = xtx_sql_products(str(a), str(a + 1), a[2].n, a[2].s, ints(a + 3), num(a + 4), a[5].n, a[5].s,
+                                a[6].n ? a[6].s : NULL, a[7].s);
     }
     else if (!strcmp(op, "gram")) *out = xtx_sql_gram(str(a), a[1].n, ints(a + 1), num(a + 2));
     else if (!strcmp(op, "sparse"))

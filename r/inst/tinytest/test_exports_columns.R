@@ -448,4 +448,18 @@ ws_r <- within_slope(Dr, design_groups(Dr, "cl"))
 expect_equal(ws_r, ws_m)
 expect_equal(ws_m, coef(lm(y ~ x + factor(cl), dw))[["x"]])
 
+## a table without rows: any() and all() too, and one query for a mean
+DBI::dbExecute(con, "CREATE TABLE none AS SELECT * FROM dw WHERE FALSE")
+D0 <- design_matrix(~x, con, table = "none")
+x0 <- with(D0, x)
+log <- new.env()
+op <- options(xtx.sql_log = log)
+expect_identical(c(any(x0 > 0), all(x0 > 0), any(x0 > 0, TRUE), all(x0 > 0, FALSE)), c(FALSE, TRUE, TRUE, FALSE))
+expect_identical(c(sum(x0), prod(x0), mean(x0), mean(x0, na.rm = TRUE)), c(0, 1, NaN, NaN))
+expect_identical(length(log$sql), 8L)
+log$sql <- NULL
+expect_equal(design_statistic(with(Dr, cbind(x, y)), "mean"), colMeans(dw[c("x", "y")]))
+expect_identical(length(log$sql), 1L)
+options(op)
+
 test_con_done(con)

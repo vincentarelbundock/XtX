@@ -4,6 +4,9 @@
   such as `year` or `my y` takes the same work as with a plain name.
 * `g %*% values` on a remote design no longer leaves a temporary table on the
   connection for each call: the table goes once nothing refers to it.
+* `any()` and `all()` of a remote column work on a table without rows: they
+  give `FALSE` and `TRUE` as in memory, and used to fail.
+  `design_statistic(x, "mean")` of remote columns takes one query, not two.
 * The designs of Parquet files share one private DuckDB. Each used to start
   its own, with as many threads as the machine has cores.
 * `qr.coef()` on a remote design keeps its accuracy when the design is badly

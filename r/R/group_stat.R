@@ -59,19 +59,27 @@ xtx_remote_within <- function(x, g, m) {
     if (!nzchar(sql)) return(crossprod(centered))
     row <- xtx_query(fr, sql)
     if (!isTRUE(as.logical(row$valid))) return(crossprod(centered))
-    xtx_remote_set_n(fr, row$nrows)
+    xtx_remote_set_n(fr, row$n)
     xtx_row_gram(row, m$k, unclass(centered)$cn)
 }
 
 ## The symmetric matrix whose upper triangle, by column, is in the first
-## columns of a row. n1, ..., if any: the values present in each column of
-## the factor, of the row's n.
-xtx_row_gram <- function(row, k, cn = NULL) {
-    out <- matrix(0, k, k, dimnames = if (!is.null(cn)) list(cn, cn))
-    ij <- which(upper.tri(out, diag = TRUE), arr.ind = TRUE)
-    out[ij] <- out[ij[, 2:1, drop = FALSE]] <- as.numeric(row[1L, seq_len(nrow(ij))])
-    missing <- if ("n1" %in% names(row)) as.numeric(row[1L, paste0("n", seq_len(k))]) != as.numeric(row$n)
-    out[missing, ] <- out[, missing] <- NA_real_
+## columns of a row; with m, the k x m matrix there. n1, ..., if any: the
+## values present in each column of the factor (of the k, then of the m), of
+## the row's n.
+xtx_row_gram <- function(row, k, cn = NULL, m = NULL) {
+    out <- matrix(0, k, m %||% k, dimnames = if (!is.null(cn)) list(cn, cn))
+    ij <- which(if (is.null(m)) upper.tri(out, diag = TRUE) else out == 0, arr.ind = TRUE)
+    v <- vapply(row[seq_len(nrow(ij))], as.double, 0)
+    v[is.na(v)] <- NaN # NULL: SQLite has no NaN (a sum of no rows is 0 in SQL)
+    out[ij] <- v
+    if (is.null(m)) out[ij[, 2:1, drop = FALSE]] <- v
+    missing <- vapply(seq_len(k + (m %||% 0L)), function(j) {
+        n <- row[[paste0("n", j)]]
+        !is.null(n) && as.numeric(n) != as.numeric(row$n)
+    }, NA)
+    out[missing[seq_len(k)], ] <- NA_real_
+    out[, if (is.null(m)) missing else missing[-seq_len(k)]] <- NA_real_
     out
 }
 

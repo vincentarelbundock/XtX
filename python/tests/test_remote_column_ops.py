@@ -266,7 +266,7 @@ def test_summary_reads_no_rows(con):
     r = (D.column("y") - D @ np.ones(D.p)) ** 2
     r.sum()
     sql = D._log[-1]
-    assert sql.startswith("SELECT COUNT(*) AS n") and "SUM(" in sql
+    assert "COUNT(*) AS n FROM" in sql and "SUM(" in sql
     assert len(con.execute(sql).fetchall()) == 1
 
 
