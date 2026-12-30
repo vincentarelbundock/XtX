@@ -1,0 +1,23 @@
+# The servers of the tests of remote designs, for CI and for `make databases` on a laptop. The tests create and drop tables
+# there: the servers listen on this machine only, on ports of their own, and keep their data in memory.
+name: xtx-databases
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_HOST_AUTH_METHOD: trust, PGDATA: /data }
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/data]
+    # (by TCP: the server that prepares the data at first listens on a socket only)
+    healthcheck: { test: pg_isready -h 127.0.0.1, interval: 1s, retries: 90 }
+  mysql:
+    image: mysql:8.0
+    environment: { MYSQL_ALLOW_EMPTY_PASSWORD: "yes", MYSQL_DATABASE: test }
+    ports: ["127.0.0.1:53306:3306"]
+    tmpfs: [/var/lib/mysql]
+    healthcheck: { test: mysqladmin ping -h127.0.0.1 --protocol=tcp --silent, interval: 1s, retries: 90 }
+  mariadb:
+    image: mariadb:10.11
+    environment: { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes", MARIADB_DATABASE: test }
+    ports: ["127.0.0.1:53307:3306"]
+    tmpfs: [/var/lib/mysql]
+    healthcheck: { test: mariadb-admin ping -h127.0.0.1 --protocol=tcp --silent, interval: 1s, retries: 90 }
