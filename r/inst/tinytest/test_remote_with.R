@@ -64,6 +64,16 @@ local({
     expect_equal(sum(with(D, median(x))), sum(d$x + 1))
 })
 
+## ---- statistics of base R that have no method for a column ----
+y <- with(D, x)
+expect_error(mean(D), "colMeans() gives the mean of each column", fixed = TRUE)
+expect_error(mean(design_matrix(~x, d)), "colMeans() gives the mean of each column", fixed = TRUE)
+expect_error(stats::sd(y), "design_statistic(x, \"sd\")", fixed = TRUE)
+expect_error(stats::median(y), "with(D, median(y))", fixed = TRUE)
+expect_equal(quiet(with(D, median(x))), median(d$x))
+expect_equal(design_statistic(y, "sd"), sd(d$x))
+expect_equal(mean(y), mean(d$x))
+
 ## ---- plogis() ----
 M <- model.matrix(~ x + k, d)
 b <- c(-2, .3, .1)

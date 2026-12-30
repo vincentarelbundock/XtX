@@ -85,6 +85,16 @@ q <- qr(D, y = with(D, y))
 b <- sent(qr.qty(q, with(D, y)))
 expect_equal(b$n, 0L)
 expect_equal(as.vector(b$value), as.vector(qr.qty(qr(D), "y")))
+## The response is given to qr() as to qr.coef(): column names or SQL too.
+for (y in list("y", c("y", "x"), DBI::SQL("y * 2"))) {
+    q <- qr(D, y = y)
+    b <- sent(qr.coef(q, y))
+    expect_equal(b$n, 0L)
+    expect_equal(b$value, qr.coef(qr(D), y), tolerance = 1e-10)
+}
+expect_equal(sent(qr.coef(qr(D, y = "y"), with(D, y)))$n, sent(qr(D))$n)
+expect_error(qr(D, y = "yy"), "no column `yy`")
+expect_error(qr(D, y = d$y), "must name columns of its data")
 
 ## Rank 0: no columns of Q.
 q <- qr(design_matrix(~ 0 + zero, con, table = "d"))
