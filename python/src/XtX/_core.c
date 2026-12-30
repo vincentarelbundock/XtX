@@ -364,7 +364,8 @@ static int run_core(void (*job)(void *), void *arg)
     arena_free_to(mark);
     PyEval_RestoreThread(ts);
     if (failed) {
-	if (error_msg[0]) PyErr_SetString(PyExc_RuntimeError, error_msg);
+	if (error_msg[0])
+	    PyErr_SetString(strncmp(error_msg, "cannot allocate", 15) ? PyExc_RuntimeError : PyExc_MemoryError, error_msg);
 	return -1;
     }
     return 0;
