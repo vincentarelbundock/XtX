@@ -129,7 +129,8 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - R: roxygen comments in `r/R`; `r/man` is generated, with `Rscript -e 'roxygen2::roxygenise("r")'`, and committed. R's docs are not to be edited in `r/man`.
 - Python: docstrings (numpydoc sections); examples in them run as doctests in `python/tests/test_docs.py`, with the examples of both READMEs.
 - `README.md` and `python/README.md`: update them in the same commit as a public change.
-- Website: `website/r.typ` and `website/python.typ` are the guides, and `website/operations.typ` the table of equivalents: run both calls of a row before you add it. `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings.
+- Website: `website/r.typ` and `website/python.typ` are the guides, and `website/operations.typ` the table of equivalents: run both calls of a row before you add it. `make website` builds `docs/` (needs calepin, R, and `make py-install`); `make reference` rebuilds the reference pages from `r/man` and the Python docstrings. These pages, in `website/reference`, are not committed. The build runs every example and stops at the first error. It uses typst-doc, calepin, and the R packages callr, DBI, duckdb, ggplot2, MASS, sandwich and scales.
+- calepin keeps the results of the examples in `website/.calepin`, and does not run an example again when only the package has changed: before a release, run `make install py-install`, `./website/reference.sh`, then `CALEPIN_PYTHON="$PWD/python/.venv/bin/python" DUCKDB_R_HOME="$HOME/.duckdb" calepin compile --force website docs` and `touch docs/.nojekyll`.
 
 ## Benchmarks
 
