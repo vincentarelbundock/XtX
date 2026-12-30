@@ -416,12 +416,7 @@ qr.xtx_sub <- function(x, tol = 1e-07, ...) {
     if (is.null(ch)) {
         stop("The squares of some entries of the design underflow.", call. = FALSE)
     }
-    R <- ch$R
-    cn <- colnames(x)
-    if (!is.null(cn)) {
-        colnames(R) <- cn[ch$pivot]
-    }
-    xtx_qr_base(structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol), class = "xtx_qr"))
+    xtx_new_qr(x, ch, tol)
 }
 
 setMethod("colSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {

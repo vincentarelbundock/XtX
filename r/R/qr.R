@@ -20,14 +20,19 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
     if (is.null(ch)) {
         return(xtx_qr_dense(x, tol))
     }
-    ch <- xtx_qr_center_memory(x, G, ch)
-    R <- ch$R
+    xtx_new_qr(x, xtx_qr_center_memory(x, G, ch), tol)
+}
+
+## The factorization of the design x (class "xtx_qr") from its factor `ch`:
+## R (columns in pivoted order), rank, pivot and, when it was centered,
+## `centered` (xtx_qr_centered()). `...`: other fields.
+xtx_new_qr <- function(x, ch, tol, ...) {
+    out <- list(design = x, R = ch$R, rank = ch$rank, pivot = ch$pivot, tol = tol, ...)
+    out$centered <- ch$centered
     cn <- colnames(x)
     if (!is.null(cn)) {
-        colnames(R) <- cn[ch$pivot]
+        colnames(out$R) <- cn[ch$pivot]
     }
-    out <- structure(list(design = x, R = R, rank = ch$rank, pivot = ch$pivot, tol = tol), class = "xtx_qr")
-    out$centered <- ch$centered
     xtx_qr_base(out)
 }
 
@@ -99,7 +104,7 @@ xtx_qr_center_design <- function(x) {
     if (!is.null(hit) && identical(hit$key, key)) {
         ctr <- hit$value
     } else {
-        ctr <- xtx_qr_keep_seed(tryCatch(xtx_p_center(x), error = function(e) NULL))
+        ctr <- tryCatch(xtx_p_center(x), error = function(e) NULL)
         x$cache$qr_center <- list(key = key, value = ctr)
     }
     if (is.null(ctr)) {
@@ -142,20 +147,6 @@ xtx_qr_center_dense <- function(X, sc = NULL) {
     Tm <- diag(p)
     Tm[1L, -1L] <- -mu[-1L]
     list(x = xs, T = Tm)
-}
-
-## The value of expr, leaving .Random.seed as it was.
-xtx_qr_keep_seed <- function(expr) {
-    env <- globalenv()
-    seed <- get0(".Random.seed", envir = env, inherits = FALSE)
-    on.exit(
-        if (is.null(seed)) {
-            if (exists(".Random.seed", envir = env, inherits = FALSE)) rm(".Random.seed", envir = env)
-        } else {
-            assign(".Random.seed", seed, envir = env)
-        }
-    )
-    expr
 }
 
 ## The same factorization for a remote design, from the primitives (see
@@ -212,28 +203,16 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
     if (!is.null(mc)) {
         ch <- xtx_qr_centered(ch, G, ctr$T, xs, mc, Y)
     }
-    R <- ch$R
-    cn <- colnames(x)
-    if (!is.null(cn)) {
-        colnames(R) <- cn[ch$pivot]
-    }
-    out <- structure(
-        list(
-            design = x,
-            R = R,
-            rank = ch$rank,
-            pivot = ch$pivot,
-            tol = tol,
-            G = unname(G),
-            response_ss = if (is.null(mc)) mo$yty else mc$yty,
-            weight_sum = if (is.null(mc)) mo$sumw else mc$sumw,
-            centered = ch$centered,
-            xty = mo$xty,
-            xty_of = if (!is.null(mo$xty)) xtx_column_key(Y)
-        ),
-        class = "xtx_qr"
+    xtx_new_qr(
+        x,
+        ch,
+        tol,
+        G = unname(G),
+        response_ss = if (is.null(mc)) mo$yty else mc$yty,
+        weight_sum = if (is.null(mc)) mo$sumw else mc$sumw,
+        xty = mo$xty,
+        xty_of = if (!is.null(mo$xty)) xtx_column_key(Y)
     )
-    xtx_qr_base(out)
 }
 
 ## The factorization of a design for a least squares fit of the columns Y:
@@ -670,14 +649,7 @@ xtx_qr_dense <- function(x, tol) {
     R <- matrix(0, p, p)
     Rd <- base::qr.R(q)
     R[seq_len(nrow(Rd)), ] <- Rd
-    cn <- colnames(x)
-    if (!is.null(cn)) {
-        colnames(R) <- cn[q$pivot]
-    }
-    xtx_qr_base(structure(
-        list(design = x, R = R, rank = q$rank, pivot = q$pivot, tol = tol, dense = q),
-        class = "xtx_qr"
-    ))
+    xtx_new_qr(x, list(R = R, rank = q$rank, pivot = q$pivot), tol, dense = q)
 }
 
 ## The factorization as a base R QR decomposition (class "qr"), so that base
