@@ -59,3 +59,9 @@ def test_reduction_axes(method):
         reduce(1.0)
     with pytest.raises(ValueError, match="weights"):
         reduce(-1, weights=np.ones(3))
+
+
+def test_type_checkers_read_the_annotations():
+    from importlib.resources import files
+
+    assert files("XtX").joinpath("py.typed").is_file()

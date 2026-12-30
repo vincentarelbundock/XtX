@@ -7,6 +7,7 @@ import threading
 from contextlib import suppress
 from contextvars import ContextVar
 from functools import wraps
+from typing import Any, Callable, TypeVar
 
 import numpy as np
 
@@ -16,6 +17,7 @@ _active = ContextVar("xtx_graph", default=None)
 requested_counts = ContextVar("xtx_requested_counts", default=())
 executing = ContextVar("xtx_executing", default=None)
 _missing = object()
+_F = TypeVar("_F", bound=Callable[..., Any])  # (a type checker sees the function that is decorated)
 
 
 def active():
@@ -25,7 +27,7 @@ def active():
     return graph if graph is not None and not graph.closed and graph.thread == threading.get_ident() else None
 
 
-def record(fun):
+def record(fun: _F) -> _F:
     """Entry points on ordinary XtX objects. Outside a block dispatch as usual."""
     @wraps(fun)
     def call(*args, **kw):
@@ -47,7 +49,7 @@ def record(fun):
     return call
 
 
-def eager(fun):
+def eager(fun: _F) -> _F:
     """An operation that a block computes at once: its own steps are not recorded."""
     @wraps(fun)
     def call(*args, **kw):

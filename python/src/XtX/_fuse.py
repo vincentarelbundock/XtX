@@ -6,7 +6,7 @@ import inspect
 import threading
 from collections.abc import Callable
 from contextvars import copy_context
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, overload
 
 import numpy as np
 
@@ -15,6 +15,7 @@ from ._optional import pd
 from ._remote_dialects import DialectConnection
 
 if TYPE_CHECKING:
+    from ._graph import Scope
     from ._remote import RemoteDesign
 
 _DEPTH = 50  # the most functions evaluated inside of each other
@@ -55,6 +56,10 @@ class _State(threading.local):
 _state = _State()
 
 
+@overload
+def design_fuse(*, compress: bool = ...) -> Scope: ...
+@overload
+def design_fuse(*, compress: bool = ..., **expressions: Callable[..., Any]) -> dict[str, Any]: ...
 def design_fuse(*, compress: bool = False, **expressions: Callable[..., Any]) -> dict[str, Any]:
     """Compute several operations with fewer scans.
 
