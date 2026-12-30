@@ -17,6 +17,7 @@ import numpy as np
 
 from ._numpy import as_row_scale, floats, unwrap
 from . import _core
+from ._optional import F, pd
 
 # Integer keys whose range is at most this many values are coded by direct
 # indexing (levels sorted for free); wider ones by hashing, sorted after.
@@ -194,10 +195,35 @@ def _sorted(levels: list) -> list:
         return (sorted(v for v in levels if not isinstance(v, str)) + sorted(v for v in levels if isinstance(v, str)))
 
 
-def _by_codes(by: Any, n: int) -> tuple[np.ndarray, int, np.ndarray]:
-    """A vector of labels passed directly to an operation: codes, their number and the labels."""
-    v = _values(by)
-    v = v.values() if isinstance(v, _Coded) else np.asarray(v)
+def _variable(x: Any, name: str, what: str) -> Any:
+    """The variable `name` of the data that the design `x` keeps, on its rows, as its data frame holds it (with its
+    categories)."""
+    if hasattr(x, "_parent"):  # (columns of a design)
+        return _variable(x._parent, name, what)
+    if hasattr(x, "_parts"):  # (a combination: the data of its two designs)
+        v, other = (_variable(d, name, what) for d, _ in x._parts)
+        a, b = (pd.Series(_level_values(_values(u))) for u in (v, other))
+        if not a.equals(b):
+            raise ValueError(f"`{what}`: the variable `{name}` differs between the data of the two designs: pass a "
+                             "grouping of one of them, made by `design_groups()`.")
+        return v
+    if x._src is None:
+        raise ValueError(f"`{what}`: this design has no data where `{name}` could be found (it was built from a matrix "
+                         "or blocks): pass the values, one per row.")
+    data, kept, _ = x._src
+    if not hasattr(data, "iloc"):  # (polars and pyarrow)
+        import narwhals as nw
+
+        data = nw.from_native(data, eager_only=True)
+    if name not in data.columns:
+        raise ValueError(f"`{what}`: `{name}` is not a variable of the data of the design.")
+    return F._take(data[name], kept)
+
+
+def _by_codes(by: Any, x: Any) -> tuple[np.ndarray, int, np.ndarray]:
+    """The groups of the rows of `x`, by labels or by the name of a variable of its data: codes, their number and
+    the labels."""
+    v, n = _level_values(_values(_variable(x, by, "by") if isinstance(by, str) else by)), x.n
     if v.shape != (n,):
         raise ValueError(f"`by` must have one value per row of the design ({n}).")
     codes, G, labels = factorize(v, _na_msg("by"))
@@ -230,12 +256,6 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
         cols = [_values(k) for k in key]
         names = [_key_name(k, f"key{j + 1}") for j, k in enumerate(key)]
     else:
-        if isinstance(key, str):
-            raise ValueError("`key` must be values, one per row of the design: a design in Python keeps no "
-                             "named variables, so pass the values (for instance `df['firm']`).")
-        if isinstance(key, (list, tuple)) and key and all(isinstance(k, str) for k in key) and len(key) != n:
-            raise ValueError("`key` must be values, one per row of the design: a design in Python keeps no "
-                             "named variables, so names cannot be looked up.")
         names = [_key_name(key, "key")]
         cols = [_values(key)]
     if not cols:
@@ -417,7 +437,7 @@ class GroupsT:
 
 
 def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = None) -> Groups:
-    """The groups of the rows of a design, from the values of a key.
+    """The groups of the rows of a design, from the variables of a key.
 
     Parameters
     ----------
@@ -427,12 +447,13 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
         table and the result a :class:`RemoteGroups`, whose levels are read
         once on first use. Missing keys raise an error when used.
     key
-        One or more variables whose combinations of values are the groups,
-        given by their values, one per row of ``x``: an array or a pandas
-        (or polars) Series, a DataFrame, a dict of such columns, or a list
-        of them. A design in Python keeps only its terms, not the variables
-        of its formula, so variables cannot be named: pass the values (for
-        instance ``df["firm"]``).
+        One or more variables whose combinations of values are the groups. A
+        string, or a list of strings, names variables of the data of the
+        design, in its formula or not, and takes them on the rows of the design:
+        ``"firm"``, ``["firm", "year"]``. Or their values, one per
+        row of ``x``: an array or a pandas (or polars) Series, a DataFrame, a
+        dict of such columns, or a list of them. The labels of the rows go
+        in an array or a Series, as a list of strings holds names.
     lazy
         By default, defer reading levels and counts until needed. False reads
         and validates them immediately. With True, keep sums and means on a remote grouping in SQL. For
@@ -469,7 +490,7 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
     >>> from formulaic import model_matrix
     >>> d = pd.DataFrame({"y": [1.0, 2, 3, 4], "firm": ["b", "a", "b", "a"]})
     >>> D = model_matrix("~ 1", d, materializer=XtX.FormulaicMaterializer)
-    >>> g = XtX.design_groups(D, d["firm"])
+    >>> g = XtX.design_groups(D, "firm")  # or d["firm"]
     >>> g.codes
     array([2, 1, 2, 1], dtype=int32)
     >>> g.T @ np.array([1.0, 2, 3, 4])
@@ -502,8 +523,11 @@ def design_groups(x: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
         return remote_groups(x, key, levels, lazy=lazy)
     if not isinstance(x, Design):
         raise TypeError("`x` must be a design.")
-    n = x.n
-    names, cols = _key_parts(key, n)
+    if isinstance(key, str):
+        key = [key]
+    if isinstance(key, (list, tuple)) and key and all(isinstance(k, str) for k in key):  # (names, as in R)
+        key = {k: _variable(x, k, "key") for k in key}
+    names, cols = _key_parts(key, x.n)
     if levels is not None:
         return _matched(x, names, cols, levels)
     codes, G, first, lv = None, 0, None, []

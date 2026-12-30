@@ -437,7 +437,8 @@ class Design(MatrixProtocol):
             values, with the dense product's NaN semantics).
         by
             None, or the groups: a :class:`Groups` made by
-            :func:`design_groups` on this design, or one label per row
+            :func:`design_groups` on this design, or the name of a variable
+            of the data or one label per row
             (sorted labels, as :func:`design_statistic`). Then the Gram
             matrices X_g' diag(w_g) Y_g of every group, from one pass over
             the rows (a few large groups of one structured design,
@@ -969,7 +970,8 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         to occupied pairs. ``"components"`` requires ``by`` and counts connected
         components of the bipartite graph linking the two groupings.
     by
-        None, or one group label per row (an array, a pandas Series, a
+        None, or the name of a variable of the data of the design (a string),
+        or one group label per row (an array, a pandas Series, a
         polars Series): then one row of results per group, sorted by value
         (also a categorical; strings with upper case before lower case).
         A missing label is an error. Or a :class:`Groups` made by
@@ -1043,7 +1045,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         by._check_design(x)
         codes, G, levels = by._sum_codes(), by.G, by.levels
     else:
-        codes, G, labels = _by_codes(by, x.n)
+        codes, G, labels = _by_codes(by, x)
         levels = {"by": labels}
     S = _group_sums(x, codes, G, wv)
     if stat == "mean":

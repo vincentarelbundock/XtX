@@ -61,3 +61,100 @@ def test_functions_take_what_from_array_takes():
         np.testing.assert_array_equal(XtX.design_statistic(x, "max"), a.max(0))
         np.testing.assert_allclose(XtX.design_statistic(x, "sum"), a.sum(0))
         np.testing.assert_allclose(XtX.gram_operator(x).mult(np.ones(x.p)), a.T @ a @ np.ones(x.p))
+
+
+# Names of variables in `by` and `key`
+
+
+def _same_groups(a, b):
+    np.testing.assert_array_equal(a.codes, b.codes)
+    assert list(a.levels) == list(b.levels)
+    for k in a.levels:
+        assert a.levels[k].tolist() == b.levels[k].tolist()
+
+
+BACKENDS = {"pandas": lambda d: d, "polars": lambda d: pytest.importorskip("polars").from_pandas(d),
+            "pyarrow": lambda d: pytest.importorskip("pyarrow").Table.from_pandas(d)}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_names_find_the_variables_of_the_data(backend):
+    # `firm` and `year` are not in the formula, and the second row is dropped
+    d = _frame()
+    if backend != "pandas":
+        pytest.importorskip("pyarrow")
+    D = model_matrix("~ x + f", BACKENDS[backend](d), materializer=XtX.FormulaicMaterializer)
+    kept = d[d.x.notna()]
+    _same_groups(XtX.design_groups(D, "year"), XtX.design_groups(D, kept["year"]))
+    _same_groups(XtX.design_groups(D, ["year", "f"]), XtX.design_groups(D, kept[["year", "f"]]))
+    firm = XtX.design_groups(D, "firm")
+    # (the order of the categories; that of polars is their order of appearance)
+    assert firm.levels["firm"].tolist() == (["u", "w", "v"] if backend == "polars" else ["w", "v", "u"])
+    assert firm.levels["firm"][firm.codes - 1].tolist() == kept.firm.tolist()
+    for stat in ("sum", "mean", "max", "sd"):
+        a, b = XtX.design_statistic(D, stat, by="firm"), XtX.design_statistic(D, stat, by=kept.firm)
+        assert a.index.tolist() == b.index.tolist() == ["u", "v", "w"]
+        np.testing.assert_array_equal(a.values, b.values)
+    np.testing.assert_array_equal(D.crossprod(by="firm"), D.crossprod(by=kept.firm))
+
+
+def test_names_follow_the_rows_and_columns_of_the_design():
+    d = _frame()
+    D = XtX.from_array(design_matrix("~ x + f", d))
+    kept = d[d.x.notna()].reset_index()
+    s, i = np.arange(1.0, D.n + 1), [4, 0, 2]
+    _same_groups(XtX.design_groups((s * D)[i], "year"), XtX.design_groups(D[i], kept.year[i]))
+    for x in (s * D, D[:, ["x"]], s * D - D, (s * D - D)[:, ["x"]]):
+        for stat in ("sum", "max"):
+            np.testing.assert_array_equal(XtX.design_statistic(x, stat, by="firm").values,
+                                          XtX.design_statistic(x, stat, by=kept.firm).values)
+    # new data have variables of their own, and take the levels of the first grouping
+    g = XtX.design_groups(D, "firm")
+    new = design_matrix(D, d[::-1].assign(x=1.0))
+    np.testing.assert_array_equal(XtX.design_groups(new, "firm", levels=g.levels).codes, [1, 3, 2, 1, 2, 3])
+
+
+def test_a_name_in_a_difference_means_the_same_in_both_designs():
+    d = _frame().assign(x=1.0)
+    d.loc[2, "year"] = np.nan  # (a missing value is one in both: an error of its own)
+    D0 = design_matrix("~ x + f", d)
+    D1 = design_matrix(D0, d.assign(x=d.x + 1))
+    np.testing.assert_array_equal(XtX.design_statistic(D1 - D0, "sum", by="firm").values[:, 1], [2, 2, 2])
+    with pytest.raises(ValueError, match="missing values"):
+        XtX.design_statistic(D1 - D0, "sum", by="year")
+    D1 = design_matrix(D0, d.assign(firm="u"))
+    with pytest.raises(ValueError, match="`firm` differs between the data of the two designs"):
+        XtX.design_statistic(D1 - D0, "sum", by="firm")
+    assert XtX.design_statistic(D1 - D0, "sum", by=XtX.design_groups(D0, "firm")).values.shape == (3, D0.p)
+
+
+def test_a_name_that_is_not_found():
+    d = _frame()
+    D = design_matrix("~ x", d)
+    X = XtX.from_array(np.eye(3))
+    for f, what in ((lambda x: XtX.design_statistic(x, "sum", by="nope"), "by"),
+                    (lambda x: XtX.design_statistic(x, "max", by="nope"), "by"),
+                    (lambda x: x.crossprod(by="nope"), "by"), (lambda x: XtX.design_groups(x, "nope"), "key"),
+                    (lambda x: XtX.design_groups(x, ["nope", "x"]), "key")):
+        with pytest.raises(ValueError, match=f"`{what}`: `nope` is not a variable of the data"):
+            f(D)
+        with pytest.raises(ValueError, match=f"`{what}`: this design has no data where `nope` could be found"):
+            f(X)
+    # labels as values are in an array: a list of strings has names, whatever the number of rows
+    with pytest.raises(ValueError, match="no data where `a` could be found"):
+        XtX.design_groups(X, ["a", "b", "a"])
+    assert XtX.design_groups(X, np.array(["a", "b", "a"])).codes.tolist() == [1, 2, 1]
+
+
+def test_the_same_names_work_in_memory_and_in_a_database():
+    duckdb = pytest.importorskip("duckdb")
+    d = _frame().assign(firm=list("uvwvuw"))
+    con = duckdb.connect()
+    con.register("t", d)
+    D, R = design_matrix("~ x + f", d), design_matrix("~ x + f", con, table="t")
+    a, b = (XtX.design_statistic(x, "mean", by="firm") for x in (D, R))
+    np.testing.assert_allclose(a.values, b.values)
+    assert a.levels.keys() == b.levels.keys() and a.index.tolist() == b.index.tolist()
+    g, h = (XtX.design_groups(x, "firm") for x in (D, R))
+    assert g.levels.keys() == h.levels.keys()
+    np.testing.assert_allclose(g.T @ D, h.T @ R)

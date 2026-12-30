@@ -80,7 +80,7 @@ yhat = D_new @ beta
 se = np.sqrt(XtX.quadratic_diagonal(D_new, V))
 
 # Column sums by group
-XtX.design_statistic(D, "sum", by=df["g"])
+XtX.design_statistic(D, "sum", by="g")
 
 # Number of threads
 XtX.options(threads=4)

@@ -1037,18 +1037,17 @@ def _sel_pays(x: Any, na: int, nb: int, w: Any, *, symmetric: bool = False) -> b
     return _core.gram_select_plan(pp, na, nb, x.n, na if direct else _row_entries(x))
 
 
-def _group_codes(by: Any, n: int) -> tuple:
-    """(codes int32 1..G, G) of a Groups or of one label per row (the sorted labels)."""
+def _group_codes(by: Any, x: Any) -> tuple:
+    """(codes int32 1..G, G) of a Groups, of one label per row or of a variable of the data (the sorted labels)."""
     from ._groups import Groups, _by_codes
     from ._remote_groups import RemoteGroups
 
     if isinstance(by, RemoteGroups):
         raise TypeError("`by` is a grouping of a remote design: per-group Gram matrices need designs in memory.")
     if isinstance(by, Groups):
-        if by.n != n:
-            raise ValueError(f"`by` groups {by.n} rows, and the design has {n}.")
+        by._check_design(x)
         return by._sum_codes(), by.G
-    codes, G, _ = _by_codes(by, n)
+    codes, G, _ = _by_codes(by, x)
     return codes, G
 
 
@@ -1084,7 +1083,7 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
         return _gram_sel(X, cx, Y, cy, w)
-    codes, G = _group_codes(by, x.n)
+    codes, G = _group_codes(by, x)
     if groups is None:
         m = G
     else:

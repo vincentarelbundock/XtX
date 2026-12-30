@@ -50,7 +50,7 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
   [$X^top Z$, two designs], [`crossprod(D, Z)`], [`D.T @ Z`],
   [$X^top W Z$, two designs], [`crossprod(D, Z, weights = w)`], [`D.crossprod(Z, weights=w)`],
   [Block of $X^top X$], [`crossprod(D[, 1:2], D[, 3:4])`], [`D[:, 0:2].crossprod(D[:, 2:4])`],
-  [$X^top X$ of each group], [`crossprod(D, by = d$firm)`], [`D.crossprod(by=d.firm)`],
+  [$X^top X$ of each group], [`crossprod(D, by = d$firm)`], [`D.crossprod(by="firm")`],
   [Column sums], [`colSums(D)`], [`D.sum()`],
   [Column means], [`colMeans(D)`], [`D.mean()`],
   [Weighted column sums], [`colSums(w * D)`], [`D.sum(weights=w)`],
@@ -76,10 +76,10 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
 = Groups
 
 #equivalents(
-  [Sums by group], [`design_statistic(D, "sum", by = d$firm)`], [`XtX.design_statistic(D, "sum", by=d.firm)`],
-  [Weighted means by group], [`design_statistic(D, "mean", by = d$firm, weights = w)`], [`XtX.design_statistic(D, "mean", by=d.firm, weights=w)`],
-  [Grouping], [`design_groups(D, d["firm"])`], [`XtX.design_groups(D, d["firm"])`],
-  [Grouping by two variables], [`design_groups(D, d[c("firm", "year")])`], [`XtX.design_groups(D, d[["firm", "year"]])`],
+  [Sums by group], [`design_statistic(D, "sum", by = d$firm)`], [`XtX.design_statistic(D, "sum", by="firm")`],
+  [Weighted means by group], [`design_statistic(D, "mean", by = d$firm, weights = w)`], [`XtX.design_statistic(D, "mean", by="firm", weights=w)`],
+  [Grouping], [`design_groups(D, d["firm"])`], [`XtX.design_groups(D, "firm")`],
+  [Grouping by two variables], [`design_groups(D, d[c("firm", "year")])`], [`XtX.design_groups(D, ["firm", "year"])`],
   [Sums from a grouping], [`crossprod(g, D)`], [`g.T @ D`],
   [Weighted sums], [`crossprod(w * g, D)`], [`g.T @ (w * D)`],
   [Rows per group], [`design_statistic(g, "counts")`], [`g.counts`],
@@ -172,6 +172,7 @@ Neither language has these for a remote design: rows by number, new values of va
 - *Counting.* Batches, columns and the argument `groups` count from 1 in R and from 0 in Python. The `codes` of a grouping start at 1 in both.
 - *Missing results.* `NA` in R is `nan` in Python.
 - *Arrays by group.* `crossprod()` with `by` gives a $p times p times G$ array in R and a $(G, p, p)$ array in Python.
+- *Names of groups.* For a design in memory, Python finds the names in `by` and in the key of `design_groups()` among all the variables of the data. R finds those of the key among the variables of the formula, and `by` holds values or a grouping.
 - *Results by group.* `design_statistic()` gives a matrix with named rows in R. In Python it gives an object with `values`, `index` and `columns`.
 
 The products use the same C code in both languages: see #link("architecture.html#shared-c-core")[Architecture].

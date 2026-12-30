@@ -120,7 +120,7 @@ The dense matrix is `X = np.asarray(D)`, identical to formulaic's `model_matrix(
   [`XtX.design_finite(D)`], [`np.isfinite(X).all()`],
   [`XtX.qr(D)`], [`np.linalg.qr(X)`],
   [`D.column("np.log(y)")`], [`np.log(d["y"])`],
-  [`G = XtX.design_groups(D, d["cl"])`], [the n x G indicator matrix of `d["cl"]`],
+  [`G = XtX.design_groups(D, "cl")`], [the n x G indicator matrix of `d["cl"]`],
   [`G.T @ D`], [`pd.DataFrame(X).groupby(d["cl"]).sum()`],
   [`G @ v`], [`v[G.codes - 1]`],
   [`G1.T @ G2`], [`pd.crosstab(k1, k2)`, SciPy sparse],

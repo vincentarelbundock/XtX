@@ -246,8 +246,8 @@ def test_errors(d, D):
         XtX.design_groups(D, {"a": d["i"], "b": np.where(np.arange(n) == 0, np.nan, 1.0)})
     with pytest.raises(ValueError, match="one value per row"):
         XtX.design_groups(D, np.arange(n - 1))
-    with pytest.raises(ValueError, match="named variables"):
-        XtX.design_groups(D, "f")
+    with pytest.raises(ValueError, match="`nope` is not a variable of the data"):
+        XtX.design_groups(D, "nope")
     with pytest.raises(TypeError, match="`x` must be a design"):
         XtX.design_groups(np.zeros((n, 2)), d["f"])
     # (the design is `x`, as in the other functions and in R: `D` is no argument)

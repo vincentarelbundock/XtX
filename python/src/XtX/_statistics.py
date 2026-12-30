@@ -55,7 +55,7 @@ def _local(x, stat, by, weights):
         by._check_design(x)
         codes, G, levels = by._sum_codes(), by.G, by.levels
     elif by is not None:
-        codes, G, labels = _by_codes(by, x.n)
+        codes, G, labels = _by_codes(by, x)
         levels = {"by": labels}
     else:
         codes, G, levels = None, 1, None

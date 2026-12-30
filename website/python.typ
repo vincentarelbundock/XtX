@@ -172,28 +172,28 @@ See #link("recipes/prediction.html")[Predictions] for average effects.
 
 = Sums by group
 
-#link("reference/python/XtX.design_statistic.html")[`XtX.design_statistic()`] gives one number per column, or per group and column. The statistics are `"sum"`, `"mean"`, `"var"`, `"sd"`, `"min"`, `"max"`, `"nobs"` (values that are not missing) and `"varying"` (whether the column varies within groups). `by` has one value per row. The result has the groups in `index`, the names in `columns` and the numbers in `values`:
+#link("reference/python/XtX.design_statistic.html")[`XtX.design_statistic()`] gives one number per column, or per group and column. The statistics are `"sum"`, `"mean"`, `"var"`, `"sd"`, `"min"`, `"max"`, `"nobs"` (values that are not missing) and `"varying"` (whether the column varies within groups). `by` names a variable of the data, or holds one value per row of the design. The result has the groups in `index`, the names in `columns` and the numbers in `values`:
 
 ```python
-XtX.design_statistic(D, "mean", by=d.educ, weights=w)
+XtX.design_statistic(D, "mean", by="educ", weights=w)
 ```
 
 The sums of the scores $e_i x_i$ by firm give the standard errors clustered by firm:
 
 ```python
-scores = XtX.design_statistic(e * D, "sum", by=d.firm).values
+scores = XtX.design_statistic(e * D, "sum", by="firm").values
 np.sqrt(np.diag(bread @ (scores.T @ scores) @ bread)).round(4)
 ```
 
 *Groupings.* #link("reference/python/XtX.design_groups.html")[`XtX.design_groups()`] sorts the rows into groups once, for several uses. It stands for the matrix with one indicator column per group:
 
 ```python
-g = XtX.design_groups(D, d["firm"])
+g = XtX.design_groups(D, "firm")
 g
 np.allclose(g.T @ D, XtX.design_statistic(D, "sum", by=g).values)
 ```
 
-The key holds one value per row: an array, a Series, or a data frame or list for several variables. A grouping has these operations:
+The key names one variable of the data or several, as `["firm", "educ"]`, or holds their values: an array, a Series, a data frame, or a list of arrays. In `by` and in a key, a name finds any variable of the data, in the formula or not, on the rows of the design. In a database, a name is a column of the table. A grouping has these operations:
 
 #table(
   columns: (1fr, 1fr),
