@@ -217,6 +217,28 @@ expect_equal(sum(a > b, na.rm = TRUE), sum(d$a > d$b, na.rm = TRUE))
 expect_equal(sum(a != 0, na.rm = TRUE), sum(d$a != 0, na.rm = TRUE))
 expect_equal(sum(is.na(a)), sum(is.na(d$a)))
 
+## a formula without `na.action` follows the option, as a design in memory
+local({
+    d <- data.frame(y = 1:4, x = c(1, 2, NA, 4))
+    DBI::dbWriteTable(con, "opt", d)
+    old <- options(na.action = "na.omit")
+    on.exit(options(old))
+    f <- design_matrix(~x, output = "plan")
+    for (kind in list("na.omit", "na.exclude", stats::na.omit, "na.pass", stats::na.pass)) {
+        options(na.action = kind)
+        for (object in list(~x, f)) {
+            expect_equal(dim(design_matrix(object, con, table = "opt")), dim(design_matrix(object, d)), info = deparse1(kind))
+        }
+    }
+    for (kind in list("na.fail", NULL)) {
+        options(na.action = kind)
+        expect_error(design_matrix(~x, d), "missing values")
+        expect_error(design_matrix(~x, con, table = "opt"), "missing values")
+        expect_equal(dim(design_matrix(~y, con, table = "opt")), c(4L, 2L))
+        expect_equal(nrow(design_matrix(~x, con, table = "opt", na.action = na.omit)), 3L)
+    }
+})
+
 ## complete keys: NaN is missing in both (complete.cases); a text or
 ## integer key only NA
 for (vars in list("a", c("a", "b"), "f", c("f", "i"), c("f", "b"))) {

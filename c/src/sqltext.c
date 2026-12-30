@@ -89,6 +89,9 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"&", 2, "($1 AND $2)"}, {"|", 2, "($1 OR $2)"}, {"!", 1, "(NOT $1)"},
     {"ifelse", 3, "(CASE WHEN $1 THEN $2 ELSE $3 END)"},
     {"ifelse_na", 3, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 END)"},  /* NULL where $1 is */
+    /* the replacement of a table in one transaction, or in a part of that of the user */
+    {"begin", 0, "BEGIN"}, {"commit", 0, "COMMIT"}, {"rollback", 0, "ROLLBACK"}, {"savepoint", 0, "SAVEPOINT xtx_replace"},
+    {"rollback_to", 0, "ROLLBACK TO SAVEPOINT xtx_replace"}, {"release", 0, "RELEASE SAVEPOINT xtx_replace"},
     {"round_even", 1, "round_even($1, 0)"}, {"itself", 1, "$1"},
     {"zero", 1, "(CASE WHEN $1 IS NULL OR isnan($1) OR isinf($1) OR $1 = 0 THEN $1 ELSE CAST(0 AS DOUBLE) END)"},
     {"gamma", 1, "(CASE WHEN isnan($1) THEN " NAN_SQL " WHEN $1 = " INF_SQL " THEN " INF_SQL " WHEN $1 = 0 OR ($1 < 0 AND $1 = "
@@ -1056,7 +1059,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
     {"cell_sums", "ssSS?N?N?Nn"},
-    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"}, {"store", "nsss?S"}, {"rename_table", "ss"}, {"code_sums", "ssSS"}, {"macro", "s"}, {"round", "sN"}, {"signif", "sN"},
+    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"}, {"store", "nsss?S"}, {"rename_table", "ss"}, {"swap_table", "sss"}, {"delete_table", "s"}, {"code_sums", "ssSS"}, {"macro", "s"}, {"round", "sN"}, {"signif", "sN"},
 };
 enum { MAX_ARGS = 10 };
 
@@ -1190,6 +1193,8 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = (op[0] == 'r' ? xtx_sql_round : xtx_sql_signif)(str(a), a[1].x[0]);
     }
     else if (!strcmp(op, "rename_table")) *out = xtx_sql_rename_table(str(a), str(a + 1));
+    else if (!strcmp(op, "swap_table")) *out = xtx_sql_swap_table(str(a), str(a + 1), str(a + 2));
+    else if (!strcmp(op, "delete_table")) *out = xtx_sql_delete_table(str(a));
     else if (!strcmp(op, "drop_table")) *out = xtx_sql_drop_table(str(a));
     else if (!strcmp(op, "distinct")) {
         if (a[4].n && a[4].n != a[2].n) return -2;

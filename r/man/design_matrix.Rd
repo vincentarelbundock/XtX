@@ -269,7 +269,7 @@ used, sorted as \code{\link[=factor]{factor()}} sorts them in R (not by SQL coll
 Logical columns are factors with levels \code{FALSE} and \code{TRUE}.
 \item Rows: rows with a missing value (SQL \code{NULL}, or \code{NaN}) in any model
 variable, response included, are dropped, as \code{\link[stats:na.omit]{stats::na.omit()}} drops
-them.
+them, unless \code{na.action} or \code{getOption("na.action")} says otherwise.
 \item Transformations whose parameters depend on the data, such as
 \code{\link[stats:poly]{stats::poly()}}, \code{\link[splines:ns]{splines::ns()}} or \code{\link[=scale]{scale()}}, are fitted as
 \code{\link[stats:model.frame]{stats::model.frame()}} fits them, on the whole of their input columns:

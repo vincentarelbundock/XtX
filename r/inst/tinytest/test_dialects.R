@@ -173,6 +173,62 @@ for (db in names(cons)) {
         expect_identical(names(DBI::dbReadTable(con, "xtx_kept")), c(names(d), "value"), info = paste(db, "overwrite"))
     }
     expect_error(with(R, y, compute = "xtx_kept"), "already exists", info = db)
+    ## A replacement that fails at any step leaves the table, and nothing else.
+    ## A view on the table: SQLite does not rename the new one, PostgreSQL
+    ## does not drop the old one.
+    old <- DBI::dbReadTable(con, "xtx_kept")
+    tables <- sort(DBI::dbListTables(con))
+    again <- function(D, to = "xtx_kept") with(D, y * 3, compute = to, overwrite = TRUE, nm = "value")
+    same <- function(step) {
+        expect_equal(DBI::dbReadTable(con, "xtx_kept"), old, info = paste(db, step))
+        expect_identical(sort(DBI::dbListTables(con)), tables, info = paste(db, step))
+    }
+    transactions <- db %in% c("sqlite", "postgres")
+    DBI::dbExecute(con, "CREATE VIEW xtx_view AS SELECT * FROM xtx_kept")
+    tables <- sort(DBI::dbListTables(con))
+    if (transactions) {
+        expect_error(again(R), "xtx_view", info = db)
+        same("view")
+        DBI::dbExecute(con, "CREATE TABLE xtx_other (a INTEGER)")
+        DBI::dbExecute(con, "DROP TABLE xtx_other")
+        ## in a transaction of the user, which goes on
+        DBI::dbBegin(con)
+        DBI::dbExecute(con, "CREATE TABLE xtx_other (a INTEGER)")
+        expect_error(again(R), "xtx_view", info = db)
+        DBI::dbExecute(con, "INSERT INTO xtx_other VALUES (1)")
+        DBI::dbCommit(con)
+        expect_equal(DBI::dbReadTable(con, "xtx_other")$a, 1, info = db)
+        DBI::dbRemoveTable(con, "xtx_other")
+        same("view in a transaction")
+        DBI::dbExecute(con, "DROP VIEW xtx_view")
+        tables <- sort(DBI::dbListTables(con))
+        DBI::dbBegin(con)
+        expect_equal(sum(again(R)), 3 * sum(k$y), info = db)
+        DBI::dbRollback(con)
+        same("rollback of the user")
+    } else {
+        ## (a view is renamed like a table, and then not dropped as one)
+        expect_error(again(R, "xtx_view"), info = db)
+        expect_equal(DBI::dbReadTable(con, "xtx_view"), old, info = db)
+        same("view")
+        DBI::dbExecute(con, "DROP VIEW xtx_view")
+        tables <- sort(DBI::dbListTables(con))
+    }
+    ## each step, by the statement that starts with a text
+    steps <- if (transactions) c("CREATE TABLE", "DROP TABLE", "ALTER TABLE") else c("CREATE TABLE", "RENAME TABLE", "DROP TABLE")
+    execute <- XtX:::xtx_db_execute
+    fail <- function(con, sql) {
+        if (startsWith(sql, step) && !grepl("IF EXISTS", sql)) stop("stopped at ", step)
+        execute(con, sql)
+    }
+    for (step in steps) {
+        utils::assignInNamespace("xtx_db_execute", fail, "XtX")
+        tryCatch(expect_error(again(R), "stopped at", info = paste(db, step)),
+                 finally = utils::assignInNamespace("xtx_db_execute", execute, "XtX"))
+        same(step)
+    }
+    expect_equal(sum(again(R)), 3 * sum(k$y), info = db)
+    expect_identical(sort(DBI::dbListTables(con)), tables, info = db)
     DBI::dbRemoveTable(con, "xtx_kept")
     ## the sum of no rows, and a sum that is not a number (an error without infinity)
     none <- R[with(R, y > 1e6), ]
@@ -275,7 +331,8 @@ if (requireNamespace("RSQLite", quietly = TRUE)) local({
     ## user compares with a text first is a number again.
     D <- fill("y", "NA")
     for (sql in c("y * 2", "w - Y", "-y", "(y) / 2", "exp(\"y\")", "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
-                  "CAST(y AS REAL)", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2")) {
+                  "CAST(y AS REAL)", "s.\"y\" * 2", "\"s\".\"Y\" + w", "abs(s.\"y\")", "s.\"y\" > 2",
+                  "CASE WHEN s.\"w\" > 0 THEN s.\"y\" ELSE 0 END * 2", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2")) {
         expect_error(crossprod(D, DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
         expect_error(crossprod(D, weights = DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
     }

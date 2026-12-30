@@ -1352,6 +1352,9 @@ char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int
 			const char *values, const char *id, int ncols, const char *const *cols);
 char *xtx_sql_drop_table(const char *name);
 char *xtx_sql_rename_table(const char *from, const char *to);
+/* MySQL and MariaDB, all or nothing: `name` becomes `old`, and the table `with` becomes `name`. */
+char *xtx_sql_swap_table(const char *name, const char *old, const char *with);
+char *xtx_sql_delete_table(const char *name);		/* (an error where there is no such table, or a view) */
 char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols);
 /* The rows of `select` where `cond` is true. */
 char *xtx_sql_where(const char *select, const char *cond);

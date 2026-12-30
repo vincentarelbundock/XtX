@@ -1732,6 +1732,30 @@ char *xtx_sql_rename_table(const char *from, const char *to)
     return sb_take(&b);
 }
 
+char *xtx_sql_swap_table(const char *name, const char *old, const char *with)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "RENAME TABLE ");
+    quote_into(&b, name);
+    sb_puts(&b, " TO ");
+    quote_into(&b, old);
+    sb_puts(&b, ", ");
+    quote_into(&b, with);
+    sb_puts(&b, " TO ");
+    quote_into(&b, name);
+    return sb_take(&b);
+}
+
+char *xtx_sql_delete_table(const char *name)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "DROP TABLE ");
+    quote_into(&b, name);
+    return sb_take(&b);
+}
+
 char *xtx_sql_drop_table(const char *name)
 {
     sbuf b;
@@ -1829,7 +1853,7 @@ static int read_names(const char *sql, int n, const char *const *names, const ch
 
 /* The rows of a view or a query: they come from the tables that it names, and DuckDB looks these names up again in each
    statement.  A temporary table or view made after the design would take the place of one, without a word: so the rows
-   come with a condition that stops when the number of temporary ones with these names has changed.  USE does the same to
+   come with a condition that stops unless the temporary ones with these names are those of then.  USE does the same to
    the names of a query, but not to those of a view.  The rows of a source without such a name come as they are.
    (names, texts, temporary, place: the rows of xtx_sql_definitions().) */
 char *xtx_sql_source(const char *select, const char *text, int n, const char *const *names, const char *const *texts,
@@ -1837,14 +1861,19 @@ char *xtx_sql_source(const char *select, const char *text, int n, const char *co
 {
     char *used = (char *) calloc((size_t) n + 1, 1);
     int i, j, k = 0, now = 0, query = 0, ok = used && read_names(text, n, names, NULL, used);
-    sbuf b, all;
+    sbuf b, all, made;
     for (i = 0; ok && i < n; i++) query |= used[i] == 2;
     if (ok) memset(used, 0, (size_t) n);
     if (!ok || !read_names(text, n, names, texts, used)) { free(used); return NULL; }
     sb_init(&all);
     sb_init(&b);
+    sb_init(&made);
     for (i = 0; i < n; i++) if (used[i] == 2) {
-        now += temporary[i] != 0;
+        if (temporary[i] != 0) {
+            sb_puts(&made, now++ ? ", lower(" : "lower(");
+            string_into(&made, names[i]);
+            sb_puts(&made, ")");
+        }
         for (j = 0; j < i && !(used[j] == 2 && same_name(names[i], names[j])); j++) {}
         if (j < i) continue;				/* (the table and the temporary one that hides it) */
         sb_puts(&b, k ? ", lower(" : "lower(");
@@ -1855,8 +1884,8 @@ char *xtx_sql_source(const char *select, const char *text, int n, const char *co
     }
     free(used);
     if (k) {
-        char *in = sb_take(&b), *list = sb_take(&all);
-        if (!in || !list) return NULL;
+        char *in = sb_take(&b), *list = sb_take(&all), *then = now ? sb_take(&made) : NULL;
+        if (!in || !list || (now && !then)) return NULL;
         sb_init(&all);
         sb_printf(&all, "The design reads a view or a query that names these tables: %s. A temporary table or view of "
                   "such a name was made or dropped after the design, or USE changed the schema: make the design again.", list);
@@ -1864,6 +1893,7 @@ char *xtx_sql_source(const char *select, const char *text, int n, const char *co
         if (!list) return NULL;
         sb_init(&b);
         sb_printf(&b, "SELECT * FROM (%s) AS src WHERE (SELECT CASE WHEN COUNT(*) = %d", select, now);
+        if (now) sb_printf(&b, " AND COUNT(CASE WHEN lower(name) IN (%s) THEN 1 END) = %d", then, now);
         if (query) {
             sb_puts(&b, " AND concat(current_database(), '.', current_schema()) = ");
             string_into(&b, place);
@@ -1874,6 +1904,7 @@ char *xtx_sql_source(const char *select, const char *text, int n, const char *co
                   "view_name FROM duckdb_views() WHERE temporary) AS made WHERE lower(name) IN (%s))", in);
     } else {
         sb_free(&all);
+        sb_free(&made);
         sb_puts(&b, select);
     }
     return sb_take(&b);

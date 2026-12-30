@@ -124,6 +124,16 @@ def test_the_name_of_a_relation(con):
     assert _total(design_matrix("~ x", con.table("d").filter("x > 9"))) == 0
 
 
+def test_a_temporary_table_in_place_of_another_one(con):
+    con.execute("CREATE TABLE one AS SELECT 1.0 AS x; CREATE TABLE two AS SELECT 2.0 AS x")
+    con.execute("CREATE VIEW pair AS SELECT one.x + 100 * two.x AS x FROM one, two; CREATE TEMP TABLE one AS SELECT 10.0 AS x")
+    D = design_matrix("~ x", con, table="pair")
+    assert _total(D) == 210
+    con.execute("DROP TABLE temp.one; CREATE TEMP TABLE two AS SELECT 20.0 AS x")
+    with pytest.raises(Exception, match="make the design again"):
+        _total(D)
+
+
 def test_the_catalog_has_the_table_that_duckdb_reads(con):
     con.execute("ATTACH ':memory:' AS db2; CREATE SCHEMA s1; CREATE SCHEMA db2.s1")
     places = ["memory.main", "memory.s1", "db2.main", "db2.s1"]
