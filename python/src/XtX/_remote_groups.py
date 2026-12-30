@@ -274,8 +274,8 @@ class RemoteGroupsT:
         return out[:, 0] if vec else out
 
 
-def _literal(v: Any) -> str:
-    """A level of a key as SQL."""
+def _literal(v: Any, dialect: str = "duckdb") -> str:
+    """A level of a key as SQL, times to the last digit."""
     if isinstance(v, (bool, np.bool_)):
         return str(v).upper()
     if isinstance(v, (int, np.integer)):
@@ -284,7 +284,19 @@ def _literal(v: Any) -> str:
         return format(v, "f")
     if isinstance(v, (float, np.floating)):
         return _core.sql_text("constants", None, float(v))
-    kind = "TIMESTAMP" if isinstance(v, datetime.datetime) else "DATE" if isinstance(v, datetime.date) else None
+    kind = None
+    if isinstance(v, datetime.datetime):
+        # (PostgreSQL ignores the time zone of the other literal)
+        kind = "TIMESTAMP WITH TIME ZONE" if v.tzinfo is not None and dialect == "postgres" else "TIMESTAMP"
+    elif isinstance(v, datetime.date):
+        kind = "DATE"
+    elif isinstance(v, datetime.time):
+        kind = "TIME"
+    elif isinstance(v, datetime.timedelta) and dialect in ("mysql", "mariadb"):  # (their drivers read TIME so)
+        us = v // datetime.timedelta(microseconds=1)
+        sign, us = "-" if us < 0 else "", abs(us)
+        v = f"{sign}{us // 3600000000:02d}:{us // 60000000 % 60:02d}:{us // 1000000 % 60:02d}.{us % 1000000:06d}"
+        kind = "TIME"
     return _core.sql_text("constants", str(v), None, kind)
 
 
@@ -303,7 +315,7 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     names = ["v%d" % (j + 1) for j in range(v.shape[1])]
     stem = _stem("lk", D._types)
     if isinstance(D._con, DialectConnection):
-        join = _core.sql_text("join_values", [_literal(x) for x in levels], v.ravel(), key, conv is not None)
+        join = _core.sql_text("join_values", [_literal(x, D._con.dialect) for x in levels], v.ravel(), key, conv is not None)
     else:
         frame = pd.DataFrame({"k1": levels, **dict(zip(names, v.T))})
         with in_turn(D._con):

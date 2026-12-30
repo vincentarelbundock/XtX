@@ -479,6 +479,7 @@ typedef struct {
     sctx S;
     char *store;      /* the terms' component arrays (xtx_core_term_store()) */
     PyObject *keep;   /* list of the arrays the terms point to */
+    PyObject *terms;  /* the terms with these arrays, in tuples: a change of what the design was made from is none here */
     int nvar;         /* the variables are 0 .. nvar - 1 */
 } design;
 
@@ -488,8 +489,8 @@ static void design_free(design *D)
     D->S.t = NULL;
     PyMem_Free(D->store);
     D->store = NULL;
-    Py_XDECREF(D->keep);
-    D->keep = NULL;
+    Py_CLEAR(D->keep);
+    Py_CLEAR(D->terms);
 }
 
 /* A contiguous array of the given type and order (a new reference). */
@@ -506,11 +507,20 @@ static PyArrayObject *as_array(PyObject *o, int type, int fortran, int ndmin)
     return a;
 }
 
+/* (the design holds the array from here on: `a` stays valid) */
 static int keep(design *D, PyArrayObject *a)
 {
     int r = PyList_Append(D->keep, (PyObject *) a);
     Py_DECREF(a);
     return r;
+}
+
+/* Steals `item`, NULL after an error. */
+static int put(PyObject *tuple, Py_ssize_t i, PyObject *item)
+{
+    if (!item) return -1;
+    PyTuple_SET_ITEM(tuple, i, item);
+    return 0;
 }
 
 static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
@@ -532,6 +542,8 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
     D->S.p = p;
     D->S.nt = 0;
     int next = 0;
+    D->terms = PyTuple_New(nt);
+    if (!D->terms) return -1;
     D->S.t = (sterm *) PyMem_Calloc(nt > 0 ? nt : 1, sizeof(sterm));
     if (!D->S.t) { PyErr_NoMemory(); return -1; }
     /* one block for the components of all terms, each term's part sized
@@ -563,6 +575,8 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	    return -1;
 	}
 	next += count;
+	PyObject *kept = PyTuple_New(nc);
+	if (put(D->terms, k, kept ? Py_BuildValue("iiN", off, count, kept) : NULL) < 0) return -1;
 	if (nc == 0) { xtx_core_term_intercept(T, off); continue; }
 	if (nc >= SMAXC) {
 	    PyErr_SetString(PyExc_ValueError, "a term has too many variables");
@@ -621,7 +635,9 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 			    PyErr_SetString(PyExc_ValueError, "invalid contrast map");
 			    return -1;
 			}
-		    if (keep(D, map) < 0) return -1;
+		    PyArray_CLEARFLAGS(map, NPY_ARRAY_WRITEABLE);
+		    if (keep(D, map) < 0 ||
+			put(kept, c, Py_BuildValue("siO(Oi)", "f", var, (PyObject *) codes, (PyObject *) map, fnc)) < 0) return -1;
 		    xtx_core_term_factor_map(T, var, 1, cp, 0, mp, nrc, fnc);
 		    continue;
 		}
@@ -634,7 +650,8 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 		}
 		int nrc = (int) PyArray_DIM(cm, 0), fnc = (int) PyArray_DIM(cm, 1);
 		const double *cmp = (const double *) PyArray_DATA(cm);
-		if (keep(D, cm) < 0) return -1;
+		if (keep(D, cm) < 0 ||
+		    put(kept, c, Py_BuildValue("siOO", "f", var, (PyObject *) codes, (PyObject *) cm)) < 0) return -1;
 		xtx_core_term_factor(T, var, 1, cp, 0, cmp, nrc, fnc);
 	    } else {
 		PyArrayObject *x = as_array(PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, 1, 2);
@@ -646,7 +663,7 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 		    return -1;
 		}
 		const double *xp = (const double *) PyArray_DATA(x);
-		if (keep(D, x) < 0) return -1;
+		if (keep(D, x) < 0 || put(kept, c, Py_BuildValue("siO", "n", var, (PyObject *) x)) < 0) return -1;
 		xtx_core_term_numeric(T, var, xp, nnc);
 	    }
 	}
@@ -664,13 +681,11 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 typedef struct {
     PyObject_HEAD
     design D;
-    PyObject *terms;
 } py_design;
 
 static void design_dealloc(PyObject *self)
 {
     design_free(&((py_design *) self)->D);
-    Py_XDECREF(((py_design *) self)->terms);
     Py_TYPE(self)->tp_free(self);
 }
 
@@ -683,9 +698,22 @@ static PyObject *design_new(PyTypeObject *type, PyObject *args, PyObject *kwargs
     if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
     py_design *self = (py_design *) type->tp_alloc(type, 0);
     if (!self) return NULL;
-    self->terms = Py_NewRef(terms);
     if (design_build(&self->D, n, p, terms) < 0) { Py_DECREF(self); return NULL; }
     return (PyObject *) self;
+}
+
+/* The terms as Design() takes them, in lists of their own. */
+static PyObject *design_terms(PyObject *self, void *closure)
+{
+    PyObject *terms = PySequence_List(((py_design *) self)->D.terms);
+    (void) closure;
+    for (Py_ssize_t k = 0; terms && k < PyList_GET_SIZE(terms); k++) {
+	PyObject *term = PyList_GET_ITEM(terms, k), *comps = PySequence_List(PyTuple_GET_ITEM(term, 2));
+	PyObject *copy = comps ? Py_BuildValue("OON", PyTuple_GET_ITEM(term, 0), PyTuple_GET_ITEM(term, 1), comps) : NULL;
+	if (copy) PyList_SetItem(terms, k, copy);
+	else Py_CLEAR(terms);
+    }
+    return terms;
 }
 
 /* (copied and pickled by its terms) */
@@ -693,13 +721,8 @@ static PyObject *design_reduce(PyObject *self, PyObject *noargs)
 {
     const py_design *x = (const py_design *) self;
     (void) noargs;
-    return Py_BuildValue("O(niO)", Py_TYPE(self), (Py_ssize_t) x->D.S.n, x->D.S.p, x->terms);
-}
-
-static PyObject *design_terms(PyObject *self, void *closure)
-{
-    (void) closure;
-    return Py_NewRef(((py_design *) self)->terms);
+    PyObject *terms = design_terms(self, NULL);
+    return terms ? Py_BuildValue("O(niN)", Py_TYPE(self), (Py_ssize_t) x->D.S.n, x->D.S.p, terms) : NULL;
 }
 
 static PyMethodDef design_methods[] = {
@@ -708,7 +731,7 @@ static PyMethodDef design_methods[] = {
 };
 
 static PyGetSetDef design_fields[] = {
-    {"terms", design_terms, NULL, "The list of terms that the design was made from.", NULL},
+    {"terms", design_terms, NULL, "The terms, a new list of them: a change of it is none of the design.", NULL},
     {NULL, NULL, NULL, NULL, NULL}
 };
 
@@ -1784,6 +1807,11 @@ static xtx_key *key_variables(PyObject *vars, PyObject *keep, npy_intp *n)
 	} else if (kind == 'm' || kind == 'M') {
 	    k[j].kind = XTX_KEY_INT64;
 	    k[j].na = 1;
+	} else if (kind == 'f' && size > 8) {
+	    PyErr_Format(PyExc_TypeError, "a key variable of type %S has more digits than float64, which would make one group "
+			 "of distinct values: convert it first", (PyObject *) PyArray_DESCR(x));
+	    Py_DECREF(x);
+	    goto fail;
 	} else if (kind == 'f') {
 	    k[j].kind = XTX_KEY_DOUBLE;
 	    type = NPY_FLOAT64;
@@ -1801,13 +1829,13 @@ static xtx_key *key_variables(PyObject *vars, PyObject *keep, npy_intp *n)
 	    goto fail;
 	}
 	if (kind == 'm' || kind == 'M') {
-	    descr = PyArray_DESCR(x);
-	    Py_INCREF(descr);
+	    descr = PyArray_DescrNewByteorder(PyArray_DESCR(x), NPY_NATIVE);   /* (with its unit) */
+	    if (!descr) { Py_DECREF(x); goto fail; }
 	} else {
 	    descr = PyArray_DescrFromType(type);
 	}
 	PyArrayObject *y = (PyArrayObject *) PyArray_FromAny((PyObject *) x, descr, 1, 1,
-	    NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_NOTSWAPPED | (kind == 'f' ? NPY_ARRAY_FORCECAST : 0), NULL);
+	    NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_NOTSWAPPED, NULL);
 	Py_DECREF(x);
 	if (!y) goto fail;
 	int kept = PyList_Append(keep, (PyObject *) y);

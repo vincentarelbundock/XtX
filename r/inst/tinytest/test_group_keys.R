@@ -78,5 +78,38 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     DBI::dbWriteTable(con, "d", data.frame(x = 1:3, k = c("a", "b", "c")))
     R <- design_matrix(~x, con, table = "d")
     expect_error(design_groups(R, "k", levels = data.frame(k = c("a", "a"))), "no repeated rows")
+    # times to the microsecond, more digits than R writes
+    DBI::dbExecute(con, paste(
+        "CREATE TABLE t AS SELECT i % 7 AS x, TIMESTAMP '2024-03-01 10:00:00' + (i % 300) * INTERVAL 1 MICROSECOND AS s,",
+        "DATE '2024-03-01' + (i % 4)::INT AS d, make_timestamp_ns(1709287200000000000 + i % 3) AS ns FROM range(3000) r(i)"
+    ))
+    R <- design_matrix(~x, con, table = "t")
+    for (k in c("s", "d")) {
+        g <- design_groups(R, k)
+        again <- design_groups(R, k, levels = g$levels)
+        expect_equal(crossprod(R, again %*% seq_len(g$G)), crossprod(R, g %*% seq_len(g$G)), info = k)
+        expect_equal(crossprod(R, again %*% seq_len(g$G))[1L], 1500 * (g$G + 1), info = k)
+        expect_error(design_groups(R, k, levels = g$levels[c(1L, 1L), , drop = FALSE]), "no repeated rows", info = k)
+    }
+    expect_error(suppressWarnings(design_groups(R, "ns", lazy = FALSE)), "less than R can hold")
     DBI::dbDisconnect(con, shutdown = TRUE)
 }
+
+# two times, dates or time differences are compared by their values
+start <- as.POSIXct("2024-03-01 10:00:00", tz = "UTC")
+D <- as_design(matrix(1, 4L))
+for (v in list(start + c(1, 3, 2, 3) / 1e6, as.Date("2024-01-01") + c(1, 3, 2, 3), as.difftime(c(1, 3, 2, 3) / 1e6, units = "mins"))) {
+    expect_identical(design_groups(D, data.frame(k = v), levels = data.frame(k = v[c(2L, 1L)]))$codes, c(2L, 1L, NA, 1L))
+}
+expect_identical(
+    XtX:::xtx_key_match(list(as.difftime(c(60, 90), units = "secs")), list(as.difftime(c(1.5, 1), units = "mins")))$codes, 2:1
+)
+
+# the scratch memory does not grow with the number of variables (67 MB when it did)
+peak <- function(expr) {
+    before <- gc(reset = TRUE)[2L, 2L]
+    force(expr)
+    gc()[2L, ncol(gc())] - before
+}
+v <- rep(list(seq_len(2e5L)), 8L)
+expect_true(peak(.Call(XtX:::C_xtx_key_match, v, v)) < 35)

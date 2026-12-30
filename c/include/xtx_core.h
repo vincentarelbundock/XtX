@@ -303,6 +303,7 @@ typedef struct {
     const double **cm;   /* dense contrasts, nrc x fnc; NULL with an index map */
     const int **cmap;    /* the index map (nrc ints), or NULL */
     const double **num;
+    const int **inum;    /* the values when they are integers (num is NULL), for xtx_core_fill() alone */
     int *nvar;           /* index of each numeric's variable */
     int *nnc, *nstride;
     /* the components in the order they were added (the formula's): kind
@@ -339,6 +340,8 @@ void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int l
    dense algorithm). */
 const double *xtx_core_factor_dense(const sterm *T, int f);
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc);
+/* The same with integers, INT_MIN for a missing one: xtx_core_fill() alone reads them. */
+void xtx_core_term_integer(sterm *T, int var, const int *x, int nnc);
 void xtx_core_term_end(sterm *T);
 /* The intercept: a term with no component. */
 void xtx_core_term_intercept(sterm *T, int off);
@@ -585,7 +588,8 @@ void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int
    X[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k], each entry
    the product of its components' values (numeric values and contrast
    entries) in the order of the host (XTX_ROWS_SEQUENTIAL or
-   XTX_ROWS_FORMULAIC, below).  na: the value of a code without a level. */
+   XTX_ROWS_FORMULAIC, below).  na: the value of a code without a level and of
+   a missing integer. */
 void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, int nthreads, double *X);
 
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
@@ -1556,7 +1560,7 @@ typedef struct {
     const int *text;            /* by key: return it as the text of the database (NULL: none) */
 } xtx_sql_reduce_req;
 char *xtx_sql_reduce(const xtx_sql_reduce_req *q);
-/* The constants s, as text (of the type `type`, NULL: none), then x, as doubles, with ", " between them. */
+/* The constants s, as text (or literals of the type `type`: DATE, TIME, TIMESTAMP), then x, as doubles, with ", " between them. */
 char *xtx_sql_constants(int ns, const char *const *s, int nx, const double *x, const char *type);
 /* n expressions with their (raw) names, for a SELECT; or, with `select`, the SELECT that adds them to its columns. */
 char *xtx_sql_items(const char *select, int n, const char *const *exprs, const char *const *names);
