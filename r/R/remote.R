@@ -128,8 +128,8 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
         if (!is.null(table)) {
             stop("Give `table` only with a connection.", call. = FALSE)
         }
-        holder$con <- DBI::dbConnect(duckdb::duckdb())
-        holder$own <- TRUE
+        local <- all(file.exists(source)) && !any(dir.exists(source))
+        holder$con <- xtx_parquet_connect(local)
         reg.finalizer(
             holder,
             function(e) {
@@ -140,12 +140,9 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
         con <- holder$con
         select <- xtx_sql_text(NULL, "parquet", source)
         label <- sprintf("parquet %s", paste(source, collapse = ", "))
-        if (all(file.exists(source)) && !any(dir.exists(source))) {
-            holder$parquet <- TRUE
-        }
+        if (local) holder$parquet <- TRUE
     } else {
         con <- holder$con <- xtx_db(source)
-        holder$own <- FALSE
         if (is.null(table)) {
             stop("A connection needs `table`, the name of a table or view.", call. = FALSE)
         }
@@ -165,7 +162,7 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
         xtx_db_get(con, xtx_sql_fn("schema", select))
     }
     if (!is.null(holder$parquet)) {
-        ## Only our private connection. Planning can otherwise cache most
+        ## Only our private instance, of local files. Planning can otherwise cache most
         ## of a local file during the complete-case count before a reduction.
         xtx_db_execute(con, sprintf("SET threads = %d", design_threads()))
         settings <- xtx_db_get(con, xtx_sql_text(NULL, "fn", "settings", NULL))$name
@@ -179,6 +176,18 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
         list(holder = holder, select = select, base_table = base_table, label = label, proto = proto, types = types),
         class = "xtx_src"
     )
+}
+
+## A private connection for Parquet files. The designs of a session share one
+## DuckDB, whose threads and buffers would otherwise be there once per
+## design, and one for local files, which has other settings. Temporary
+## tables, macros and open results belong to the connection, and each design
+## has its own. DuckDB stops with the last connection, and a process that was
+## forked has none of its threads: it starts its own.
+xtx_parquet_connect <- function(local) {
+    key <- paste(Sys.getpid(), local)
+    if (is.null(xtx_tmp$parquet[[key]])) xtx_tmp$parquet[[key]] <- duckdb::duckdb()
+    DBI::dbConnect(xtx_tmp$parquet[[key]])
 }
 
 ## Each product reads the source again: a sample, or a random function,

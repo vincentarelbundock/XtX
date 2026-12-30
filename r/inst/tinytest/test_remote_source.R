@@ -30,3 +30,33 @@ expect_error(crossprod(D, "y"), "gave 62 rows, and 60 before")
 expect_equal(nrow(design_matrix(~ x, con, table = "d")), n + 2)
 
 DBI::dbDisconnect(con, shutdown = TRUE)
+
+## The designs of Parquet files share one DuckDB, whose threads are there
+## once, and nothing else: each has its own connection. (Each DuckDB numbers
+## its connections: two of them would give the same number twice.)
+if (requireNamespace("duckdb", quietly = TRUE)) local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    files <- file.path(tempdir(), sprintf("shared_%d.parquet", 1:6))
+    for (i in seq_along(files)) {
+        DBI::dbWriteTable(con, "d", data.frame(x = i * c(0.5, 1, 2), k = 1:3), overwrite = TRUE)
+        DBI::dbExecute(con, sprintf("COPY d TO '%s' (FORMAT parquet)", files[i]))
+    }
+    DBI::dbDisconnect(con, shutdown = TRUE)
+    designs <- lapply(files, function(f) design_matrix(~ x, f))
+    ids <- vapply(designs, function(D) as.numeric(DBI::dbGetQuery(XtX:::xtx_con(D), "SELECT current_connection_id() AS id")$id), 0)
+    expect_identical(anyDuplicated(ids), 0L)
+    for (i in seq_along(files)) {
+        x <- i * c(0.5, 1, 2)
+        expect_equal(unname(crossprod(designs[[i]])), crossprod(cbind(1, x)), check.attributes = FALSE)
+        ## (macros and the tables of lookups are those of one connection)
+        expect_equal(design_statistic(with(designs[[i]], pnorm(x)), "sum"), sum(pnorm(x)), check.attributes = FALSE)
+        g <- design_groups(designs[[i]], "k")
+        expect_equal(design_statistic(g %*% c(1, i, 3), "sum"), 4 + i, check.attributes = FALSE)
+    }
+    ## one closed: the others go on
+    rm(g)
+    designs[[1L]] <- NULL
+    invisible(gc())
+    expect_equal(nrow(designs[[1L]]), 3L)
+    unlink(files)
+})

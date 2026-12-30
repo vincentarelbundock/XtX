@@ -4,6 +4,8 @@
   such as `year` or `my y` takes the same work as with a plain name.
 * `g %*% values` on a remote design no longer leaves a temporary table on the
   connection for each call: the table goes once nothing refers to it.
+* The designs of Parquet files share one private DuckDB. Each used to start
+  its own, with as many threads as the machine has cores.
 * `qr.coef()` on a remote design keeps its accuracy when the design is badly
   conditioned: nearly collinear columns, or variables far from zero that
   cannot be centered, such as `~ z + f:x`. The coefficients could be wrong by
