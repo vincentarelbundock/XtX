@@ -24,6 +24,8 @@ from XtX import _core
 from XtX._remote_dialects import DialectConnection
 
 M = XtX.FormulaicMaterializer
+# (the workers of pytest-xdist share the server)
+DATA, OTHER = (t + os.environ.get("PYTEST_XDIST_WORKER", "") for t in ("xtx_d", "xtx_e"))
 
 
 def _rows(d):
@@ -47,9 +49,9 @@ def _create(run, many, types, quote, mark):
     d = _data()
     dbl, integer, boolean, text = types
     kinds = dict(id=integer, y=dbl, x=dbl, w=dbl, Big=dbl, i=integer, b=boolean, f=text, g=text)
-    run("DROP TABLE IF EXISTS xtx_d")
-    run("CREATE TABLE xtx_d (%s)" % ", ".join(f"{quote}{c}{quote} {t}" for c, t in kinds.items()))
-    many("INSERT INTO xtx_d VALUES (%s)" % ", ".join([mark] * len(kinds)), _rows(d))
+    run(f"DROP TABLE IF EXISTS {DATA}")
+    run(f"CREATE TABLE {DATA} (%s)" % ", ".join(f"{quote}{c}{quote} {t}" for c, t in kinds.items()))
+    many(f"INSERT INTO {DATA} VALUES (%s)" % ", ".join([mark] * len(kinds)), _rows(d))
     return d
 
 
@@ -98,7 +100,7 @@ def _spark():
         "spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "2").getOrCreate()
     d = _data()
     names = "id long, y double, x double, w double, Big double, i int, b boolean, f string, g string"
-    session.createDataFrame(_rows(d), names).createOrReplaceTempView("xtx_d")
+    session.createDataFrame(_rows(d), names).createOrReplaceTempView(DATA)
     return session
 
 
@@ -124,7 +126,7 @@ def _big(con):
 
 def _pair(con, formula):
     formula = formula.replace("Big", _big(con))
-    r = model_matrix(formula, con, materializer=M, materializer_params={"table": "xtx_d"})
+    r = model_matrix(formula, con, materializer=M, materializer_params={"table": DATA})
     m = model_matrix(formula, _data().rename(columns={"Big": _big(con)}), materializer=M)
     assert list(r.rhs.columns) == list(m.rhs.columns)
     assert r.rhs.shape == m.rhs.shape
@@ -225,7 +227,7 @@ def test_a_column_with_a_missing_value_is_missing(con):
 
 
 def test_dot_and_unknown_tables(con):
-    names = model_matrix("~ .", con, materializer=M, materializer_params={"table": "xtx_d"}).columns
+    names = model_matrix("~ .", con, materializer=M, materializer_params={"table": DATA}).columns
     assert {"x", _big(con), "i"} <= set(names)
     with pytest.raises(Exception):
         model_matrix("~ x", con, materializer=M, materializer_params={"table": "xtx_nothing"})
@@ -234,7 +236,7 @@ def test_dot_and_unknown_tables(con):
 def test_infinity_is_never_a_missing_value(con):
     with np.errstate(all="ignore"):
         try:
-            R = model_matrix("~ np.log(i)", con, materializer=M, materializer_params={"table": "xtx_d"})
+            R = model_matrix("~ np.log(i)", con, materializer=M, materializer_params={"table": DATA})
             XX = R.crossprod()
         except Exception:
             return  # a database without infinity
@@ -247,19 +249,19 @@ def _name(con):
 
 
 def _table(con, columns, rows):
-    """The table xtx_e, on the databases that make one with these words."""
+    """The table OTHER, on the databases that make one with these words."""
     if _name(con) in ("spark", "trino"):
         pytest.skip("no table of these types")
     run = getattr(con, "exec_driver_sql", None) or con.cursor().execute
-    run("DROP TABLE IF EXISTS xtx_e")
-    run(f"CREATE TABLE xtx_e ({columns})")
-    run("INSERT INTO xtx_e VALUES " + ", ".join(rows))
+    run(f"DROP TABLE IF EXISTS {OTHER}")
+    run(f"CREATE TABLE {OTHER} ({columns})")
+    run(f"INSERT INTO {OTHER} VALUES " + ", ".join(rows))
     if hasattr(con, "exec_driver_sql"):
         con.commit()
 
 
 def _design(con, formula):
-    return model_matrix(formula, con, materializer=M, materializer_params={"table": "xtx_e"})
+    return model_matrix(formula, con, materializer=M, materializer_params={"table": OTHER})
 
 
 U1, U2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"
@@ -296,7 +298,7 @@ def test_text_types_with_a_comparison_of_their_own(con, database, kind, keys):
     ("w / CASE WHEN i = 0 THEN 4 ELSE i END", lambda d: d["w"] / d["i"].replace(0, 4)),
     ("CASE WHEN i > 1 THEN (w)::DOUBLE ELSE (2.5)::DOUBLE END", lambda d: d["w"].where(d["i"] > 1, 2.5))])
 def test_expressions_of_duckdb(con, sql, value):
-    R = model_matrix("~ 1", con, materializer=M, materializer_params={"table": "xtx_d"})
+    R = model_matrix("~ 1", con, materializer=M, materializer_params={"table": DATA})
     np.testing.assert_allclose(R.T @ sql, [value(_data()).sum()])
 
 
@@ -374,7 +376,7 @@ def test_a_level_that_appears_after_the_levels_were_read(con):
     R = _design(con, "~ k")
     np.testing.assert_array_equal(R.crossprod(), [[3, 1], [1, 1]])
     run = getattr(con, "exec_driver_sql", None) or con.cursor().execute
-    run("INSERT INTO xtx_e VALUES (4, 'new')")
+    run(f"INSERT INTO {OTHER} VALUES (4, 'new')")
     if hasattr(con, "exec_driver_sql"):
         con.commit()
     for f in (lambda: R.T @ "y", lambda: R.crossprod(weights="y"), lambda: XtX.design_statistic(R, "sum", by="y")):
@@ -384,7 +386,7 @@ def test_a_level_that_appears_after_the_levels_were_read(con):
 
 def test_a_query_reads_a_truth_value_of_another_query(con):
     sql = ("SELECT SUM(CAST(s.f AS DOUBLE)) AS a, SUM(CAST(s.g AS DOUBLE) * s.w) AS b FROM "
-           "(SELECT t.f AS f, t.w, NOT t.f AS g FROM (SELECT w, i > 1 AS f FROM xtx_d) AS t) AS s")
+           f"(SELECT t.f AS f, t.w, NOT t.f AS g FROM (SELECT w, i > 1 AS f FROM {DATA}) AS t) AS s")
     d, got = _data(), DialectConnection(con).execute(sql).fetchall()[0]
     np.testing.assert_allclose(np.array(got, dtype=float), [(d["i"] > 1).sum(), d["w"][d["i"] <= 1].sum()])
 
@@ -396,7 +398,7 @@ def test_an_engine_leaves_no_transaction_open():
     engine = pytest.importorskip("sqlalchemy").create_engine(
         "postgresql+psycopg://", creator=lambda: psycopg.connect(os.environ["XTX_TEST_POSTGRES"]))
     _postgres().close()
-    R = model_matrix("~ x", engine, materializer=M, materializer_params={"table": "xtx_d"})
+    R = model_matrix("~ x", engine, materializer=M, materializer_params={"table": DATA})
     XX = R.crossprod()
     with psycopg.connect(os.environ["XTX_TEST_POSTGRES"], autocommit=True) as other:
         assert other.execute("SELECT COUNT(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'").fetchone() == (0,)
@@ -407,8 +409,8 @@ def test_an_engine_leaves_no_transaction_open():
 
 def test_sqlite_reads_every_column_and_joins_by_an_index():
     con = sqlite3.connect(":memory:")
-    con.execute('CREATE TABLE xtx_e (y REAL, "#n" REAL, k TEXT)')
-    con.executemany("INSERT INTO xtx_e VALUES (?, ?, ?)", [(float(i), float(i % 3), f"g{i % 700}") for i in range(1400)])
+    con.execute(f'CREATE TABLE {OTHER} (y REAL, "#n" REAL, k TEXT)')
+    con.executemany(f"INSERT INTO {OTHER} VALUES (?, ?, ?)", [(float(i), float(i % 3), f"g{i % 700}") for i in range(1400)])
     assert list(_design(con, "~ .").columns)[:3] == ["Intercept", "y", "#n"]
     R = _design(con, "~ y")
     g = XtX.design_groups(R, "k", lazy=False)
@@ -436,7 +438,7 @@ def test_the_locale_does_not_change_the_sql(category, names):
     try:
         np.testing.assert_allclose((r.rhs @ b).sum(), (m.rhs @ b).sum())
         np.testing.assert_allclose(r.rhs.crossprod(weights="w"), m.rhs.crossprod(weights=_data().loc[m.rhs.index, "w"]))
-        sets = "SELECT i, SUM(w) FROM xtx_d GROUP BY GROUPING SETS ((i), ())"
+        sets = f"SELECT i, SUM(w) FROM {DATA} GROUP BY GROUPING SETS ((i), ())"
         assert len(DialectConnection(con).execute(sets).fetchall()) == 5
     finally:
         locale.setlocale(category, old)
