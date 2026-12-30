@@ -1,5 +1,6 @@
 """Compare fused algebra and loss derivatives with dense NumPy and eager evaluation."""
 
+import copy
 from unittest.mock import patch
 
 import numpy as np
@@ -342,3 +343,76 @@ def test_diagonal_reuse_observes_weights_and_range(data):
             if weights is other:
                 diagonal.assert_called_once()
         np.testing.assert_allclose(out["diag"], expected)
+
+
+def test_graph_keeps_different_operations_apart(data):
+    D = design_matrix("~ f + x", data)
+    X, y, w = np.asarray(D), data.y.to_numpy(), data.w.to_numpy()
+    b = np.arange(D.p) / 10
+    with XtX.design_fuse() as out:  # the sum of a scaled design is not a part of the pass for its products
+        S = np.exp(out.input(w)) * D
+        out.output(a=D.T @ S, b=D.T @ y, c=S.sum())
+    v = np.exp(w)[:, None]
+    np.testing.assert_allclose(out["a"], X.T @ (v * X), rtol=1e-10)
+    np.testing.assert_allclose(out["b"], X.T @ y, atol=1e-10)
+    np.testing.assert_allclose(out["c"], (v * X).sum(axis=0), rtol=1e-10)
+    with XtX.design_fuse() as out:
+        e = D @ b[:, None]
+        s = e.sum() * 0.
+        with np.errstate(divide="ignore"):
+            out.output(one=XtX.design_sweep(e, 1.), two=XtX.design_sweep(e, 2.), times=XtX.design_sweep(e, 2., "*"),
+                       up=1. / out.compute(s * 0.), down=1. / out.compute(s * -0.))
+    e = X @ b[:, None]
+    for name, value in dict(one=e - 1, two=e - 2, times=e * 2, up=np.inf, down=-np.inf).items():
+        np.testing.assert_allclose(out[name], value, atol=1e-12, err_msg=name)
+    np.testing.assert_allclose(D.crossprod(weights=w), X.T @ (w[:, None] * X), atol=1e-10)
+
+
+def test_number_is_not_a_vector_of_weights(data):
+    D = design_matrix("~ f + x", data)
+    products = dict(scaled=lambda: D.T @ (D * 2), weights=lambda: D.crossprod(weights=2),
+                    diagonal=lambda: XtX.gram_diagonal(D, weights=2))
+    for order in (("scaled", "weights"), ("weights", "scaled"), ("scaled", "diagonal"), ("diagonal", "scaled")):
+        with pytest.raises(ValueError, match="one value per row"):
+            with XtX.design_fuse() as out:
+                out.output(**{name: products[name]() for name in order})
+
+
+def test_integer_products_overflow_as_in_numpy(data):
+    D = design_matrix("~ f + x", data)
+    w, y = np.full(D.n, 100, dtype=np.int8), np.full(D.n, 2, dtype=np.int8)
+    Y = np.column_stack([y, y + np.int8(1)])
+    for u in (y, Y):
+        with XtX.design_fuse() as out:
+            a, z = out.input(w), out.input(u)
+            az = a * z if u.ndim == 1 else a[:, None] * z
+            out.output(gram=D.crossprod(weights=a), rhs=D.T @ az, own=z.T @ az)
+        wu = w * u if u.ndim == 1 else w[:, None] * u
+        np.testing.assert_allclose(out["rhs"], D.T @ wu, atol=1e-10)
+        np.testing.assert_array_equal(out["own"], u.T @ wu)
+        assert np.asarray(out["own"]).dtype == (u.T @ wu).dtype
+        with XtX.design_fuse() as out:
+            z = out.input(u)
+            out.output(gram=D.crossprod(), rhs=D.T @ z, own=z.T @ z)
+        np.testing.assert_array_equal(out["own"], u.T @ u)
+        assert np.asarray(out["own"]).dtype == (u.T @ u).dtype
+
+
+def test_input_and_values_are_two_operations(data):
+    D = design_matrix("~ f + x", data)
+    with XtX.design_fuse() as out:
+        s = XtX.design_statistic(D, "mean", by=data["g"])
+        out.output(same=out.input(s), values=s.values)
+    assert type(out["same"]) is not type(out["values"])
+
+
+def test_edited_copy_is_another_design(data):
+    D = design_matrix("~ f + x", data)
+    X = np.asarray(D)
+    E = XtX.from_array(X)
+    E2 = copy.copy(E)
+    E2._dense = 2 * X
+    with XtX.design_fuse() as out:
+        out.output(first=E.crossprod(), second=E2.crossprod())
+    np.testing.assert_allclose(out["first"], X.T @ X, atol=1e-10)
+    np.testing.assert_allclose(out["second"], 4 * (X.T @ X), atol=1e-10)

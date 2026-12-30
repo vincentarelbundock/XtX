@@ -163,6 +163,10 @@ def _mean(x, *args, **kw):
     return x.mean(*args, **kw)
 
 
+def _crossprod(x, *args, **kw):
+    return x.crossprod(*args, **kw)
+
+
 # Methods that change an array in place. Operations recorded before the call would read the changed value.
 _MUTATORS = frozenset(("fill", "partition", "put", "resize", "setfield", "sort"))
 
@@ -318,7 +322,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
         return self.graph.add("mean", _mean, (self, *args), kw, scan=True)
 
     def crossprod(self, *args, **kw):
-        return self.graph.add("crossprod", lambda x, *a, **k: x.crossprod(*a, **k), (self, *args), kw, scan=True)
+        return self.graph.add("crossprod", _crossprod, (self, *args), kw, scan=True)
 
     def run(self):
         def read(node):

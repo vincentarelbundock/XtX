@@ -64,6 +64,8 @@
   others stopped. A function that XtX does not know now gets ordinary values.
   Functions of other packages no longer defer their operations: their results
   are the same, with more queries. A block can contain another block.
+* `crossprod(D, E)`, with `E` a copy of the design `D` whose variables were changed
+  (`E$vars$x <- z`), uses the new values. It returned `crossprod(D)`.
 * In `design_fuse(a = , b = )`, an expression no longer depends on those beside
   it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
   on a table of 2,000 rows or more stopped with "promise already under

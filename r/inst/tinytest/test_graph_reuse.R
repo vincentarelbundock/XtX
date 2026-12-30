@@ -21,3 +21,43 @@ for (X in list(D, design_matrix(as.matrix(D)), D[, c(3, 1, 2)], D[, 1, drop = FA
         list(X %*% beta, quadratic_diagonal(X, solve(a)))
     }), list(X %*% solve(crossprod(X), crossprod(X, y)), quadratic_diagonal(X, solve(crossprod(X)))))
 }
+
+## Operations that differ in one argument, or in a value that `==` takes for
+## equal, are not one operation.
+D <- design_matrix(~ wt + factor(cyl), mtcars)
+b <- seq_len(ncol(D)) / 10
+e <- D %*% b
+got <- design_fuse({
+    e <- D %*% b
+    s <- sum(e) * 0
+    list(design_sweep(e, 1), design_sweep(e, 2), design_sweep(e, 2, "*"), 1 / (s * 0), 1 / (s * -0),
+         crossprod(y = e, x = D), crossprod(e, D))
+})
+expect_equal(got, list(design_sweep(e, 1), design_sweep(e, 2), design_sweep(e, 2, "*"), Inf, -Inf,
+                       crossprod(D, e), crossprod(e, D)))
+
+## A copy of a design with other data is another design.
+D2 <- D
+D2$vars$wt <- mtcars$wt * 10
+ref <- lapply(list(D, D2), function(x) crossprod(as.matrix(x)))
+expect_equal(design_fuse({list(crossprod(D), crossprod(D2))}), ref)
+expect_equal(design_fuse({list(gram_diagonal(D2), crossprod(D))}), list(diag(ref[[2L]]), ref[[1L]]))
+expect_equal(crossprod(D, D2), crossprod(as.matrix(D), as.matrix(D2)))
+
+## A number scales a design, but it is not a vector of weights.
+expect_error(design_fuse({list(crossprod(D, D * 2), crossprod(D, weights = 2))}), "one value per row")
+expect_error(design_fuse({list(crossprod(D, weights = 2), crossprod(D, D * 2))}), "one value per row")
+expect_error(design_fuse({list(crossprod(D, D * 2), gram_diagonal(D, weights = 2))}), "length")
+w <- mtcars$qsec
+expect_equal(design_fuse({list(crossprod(D, w * D), crossprod(D, weights = w), gram_diagonal(D, weights = w))}),
+             list(crossprod(D, w * D), crossprod(D, weights = w), gram_diagonal(D, weights = w)))
+
+## The product of two integers can overflow, and a sum of doubles does not.
+big <- rep(2L, nrow(D))
+twice <- function() design_fuse({
+    k <- (D %*% b > -Inf) * 2000000000L
+    list(crossprod(D, weights = k), crossprod(D, k * big))
+})
+expect_warning(got <- twice(), "integer overflow")
+expect_true(all(is.na(got[[2L]])))
+expect_false(anyNA(got[[1L]]))
