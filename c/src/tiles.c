@@ -332,7 +332,7 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
             }
         } else {
             const double *x = t->nn ? t->num[0]+first : NULL;
-            if (!grad && a->level) {
+            if (!grad) {
                 const double *v = a->level[j];
                 const int *code = t->code[0]+first;
                 unsigned lo = (unsigned) (1 - t->adj[0]), top = (unsigned) t->nrc[0], bad = 0;
@@ -353,11 +353,7 @@ static int terms(const plan *a, xtx_len first, int m, double *e, double *grad)
             for (int r = 0; r < m; r++) {
                 int k = group_index(t,first+r);
                 if (k < 0 || (x && !isfinite(x[r]))) return 0;
-                if (k) {
-                    int col = t->off+k-1;
-                    if (grad) grad[col] += x ? e[r]*x[r] : e[r];
-                    else e[r] += x ? x[r]*a->beta[col] : a->beta[col];
-                }
+                if (k) grad[t->off+k-1] += x ? e[r]*x[r] : e[r];
             }
         }
     }
