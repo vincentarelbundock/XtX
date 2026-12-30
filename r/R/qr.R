@@ -104,7 +104,7 @@ xtx_qr_center_design <- function(x) {
     if (!is.null(hit) && identical(hit$key, key)) {
         ctr <- hit$value
     } else {
-        ctr <- tryCatch(xtx_p_center(x), error = function(e) NULL)
+        ctr <- tryCatch(xtx_p_center(x), xtx_core_error = stop, error = function(e) NULL)
         x$cache$qr_center <- list(key = key, value = ctr)
     }
     if (is.null(ctr)) {

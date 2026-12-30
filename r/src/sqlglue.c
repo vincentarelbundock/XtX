@@ -8,11 +8,33 @@
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <R.h>
 #include <Rinternals.h>
 #include "xtx.h"
+
+/* An error of the core, of class "xtx_core_error": R code that catches the errors of a user's expression to take another
+   path (xtx_with_remote()) raises this one again. */
+NORET static void core_error(const char *fmt, ...)
+{
+    char msg[512];
+    const char *names[] = {"message", "call", ""}, *classes[] = {"xtx_core_error", "error", "condition"};
+    va_list ap;
+    SEXP cond, cls;
+    int i;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    cond = PROTECT(Rf_mkNamed(VECSXP, names));
+    SET_VECTOR_ELT(cond, 0, mkString(msg));
+    setAttrib(cond, R_ClassSymbol, cls = allocVector(STRSXP, 3));
+    for (i = 0; i < 3; i++) SET_STRING_ELT(cls, i, mkChar(classes[i]));
+    eval(PROTECT(lang2(install("stop"), cond)), R_BaseEnv);
+    Rf_error("%s", msg);        /* (not reached) */
+}
 
 static const char *cstr(SEXP x, int i) { return CHAR(STRING_ELT(x, i)); }
 
@@ -31,17 +53,17 @@ SEXP xtx_c_sql_translate(SEXP dialect, SEXP sql, SEXP cols, SEXP kinds)
     int i, n = LENGTH(cols), d = xtx_sql_dialect(cstr(dialect, 0));
     const char **b = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
     char *s;
-    if (d < 0) Rf_error("unknown SQL dialect '%s'", cstr(dialect, 0));
+    if (d < 0) core_error("unknown SQL dialect '%s'", cstr(dialect, 0));
     for (i = 0; i < n; i++) b[i] = cstr(cols, i);
     s = xtx_sql_translate(d, cstr(sql, 0), n, b, cstr(kinds, 0));
-    if (!s) Rf_error("out of memory");
+    if (!s) core_error("out of memory");
     return Rf_ScalarString(Rf_mkCharCE(s, CE_UTF8));
 }
 
 SEXP xtx_c_sql_repeatable(SEXP sql)
 {
     int ok = xtx_sql_repeatable(cstr(sql, 0));
-    if (ok < 0) Rf_error("out of memory");
+    if (ok < 0) core_error("out of memory");
     return ScalarLogical(ok);
 }
 
@@ -53,7 +75,7 @@ SEXP xtx_c_sql_volatile(SEXP sql, SEXP names, SEXP texts)
     nm = cstrs(names, &n);
     tx = cstrs(texts, &n);
     out = xtx_sql_volatile(cstr(sql, 0), n, nm, tx);
-    if (out < 0) Rf_error("out of memory");
+    if (out < 0) core_error("out of memory");
     return ScalarLogical(out);
 }
 
@@ -61,7 +83,7 @@ SEXP xtx_c_sql_volatile(SEXP sql, SEXP names, SEXP texts)
 SEXP xtx_c_sql_fusible(SEXP sql, SEXP base_only)
 {
     int ok = xtx_sql_fusible(cstr(sql, 0), asLogical(base_only));
-    if (ok < 0) Rf_error("out of memory");
+    if (ok < 0) core_error("out of memory");
     return ScalarLogical(ok);
 }
 
@@ -89,7 +111,7 @@ SEXP xtx_c_sql_fuse(SEXP sql, SEXP levels, SEXP dialect)
 	lev[i] = INTEGER(VECTOR_ELT(levels, i));
     }
     f = xtx_sql_fuse(n, q, nlev, lev, isNull(dialect) ? NULL : cstr(dialect, 0));
-    if (!f) Rf_error("out of memory");
+    if (!f) core_error("out of memory");
     p = PROTECT(R_MakeExternalPtr(f, R_NilValue, R_NilValue));
     R_RegisterCFinalizerEx(p, fusion_finalize, TRUE);
     out = PROTECT(allocVector(VECSXP, 2));
@@ -132,7 +154,7 @@ SEXP xtx_c_sql_quote(SEXP x)
     SEXP out = PROTECT(allocVector(STRSXP, n));
     for (i = 0; i < n; i++) {
 	char *q = xtx_sql_quote(cstr(x, i));
-	if (!q) Rf_error("out of memory");
+	if (!q) core_error("out of memory");
 	SET_STRING_ELT(out, i, mkChar(q));
     }
     UNPROTECT(1);
@@ -153,7 +175,7 @@ SEXP xtx_c_sql_vnames(SEXP j, SEXP k, SEXP u)
     SEXP out = PROTECT(allocVector(STRSXP, n));
     for (i = 0; i < n; i++) {
 	char *s = xtx_sql_vname(INTEGER(j)[i], INTEGER(k)[i], INTEGER(u)[i]);
-	if (!s) Rf_error("out of memory");
+	if (!s) core_error("out of memory");
 	SET_STRING_ELT(out, i, mkChar(s));
     }
     UNPROTECT(1);
@@ -202,7 +224,7 @@ SEXP xtx_c_sql_base(SEXP a, SEXP names, SEXP exprs, SEXP asis)
     for (i = 0; i < n; i++) { nm[i] = cstr(names, i); ex[i] = cstr(exprs, i); as[i] = LOGICAL(asis)[i] == TRUE; }
     if (g) s = xtx_sql_base(g, n, nm, ex, as, 0);
     xtx_sql_free(g);
-    if (!s) Rf_error("out of memory");
+    if (!s) core_error("out of memory");
     return ScalarString(mkChar(s));
 }
 
@@ -216,7 +238,7 @@ static SEXP scan_result(xtx_sqlscan *sc, SEXP a)
     if (a != R_NilValue)
         xtx_sqlscan_configure(sc, cstr(VECTOR_ELT(a, 11), 0));
     nst = xtx_sqlscan_plan(sc);
-    if (nst < 0) { xtx_sqlscan_free(sc); Rf_error("out of memory"); }
+    if (nst < 0) { xtx_sqlscan_free(sc); core_error("out of memory"); }
     ni = xtx_sqlscan_nitems(sc);
     /* copy into scratch before freeing */
     {
@@ -299,11 +321,11 @@ SEXP xtx_c_sql_scan(SEXP base, SEXP cells, SEXP by, SEXP U, SEXP expr)
     xtx_sqlscan *sc;
     for (i = 0; i < nby; i++) b[i] = cstr(by, i);
     sc = xtx_sqlscan_new(cstr(base, 0), LENGTH(cells), INTEGER(cells), nby, b);
-    if (!sc) Rf_error("out of memory");
+    if (!sc) core_error("out of memory");
     for (i = 0; i < ni; i++)
 	if (!xtx_sqlscan_add(sc, LENGTH(VECTOR_ELT(U, i)), INTEGER(VECTOR_ELT(U, i)), cstr(expr, i))) {
 	    xtx_sqlscan_free(sc);
-	    Rf_error("out of memory");
+	    core_error("out of memory");
 	}
     return scan_result(sc, R_NilValue);
 }
@@ -313,7 +335,7 @@ SEXP xtx_c_sql_request(SEXP a, SEXP req)
 {
     xtx_sql *g = gen_from(a);
     xtx_sqlscan *sc = NULL;
-    if (!g) Rf_error("out of memory");
+    if (!g) core_error("out of memory");
     SEXP ys = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1), wy = VECTOR_ELT(req, 2);
     xtx_sql_moments_req q;
     int K = LENGTH(ys), k;
@@ -335,7 +357,7 @@ SEXP xtx_c_sql_request(SEXP a, SEXP req)
 	/* na.pass: the parts with a missing value (logical, one per part) */
 	SEXP bad = VECTOR_ELT(req, 5);
 	int np = LENGTH(bad), t;
-	if (np != xtx_sql_nparts(g)) { xtx_sql_free(g); Rf_error("invalid number of missing-value flags"); }
+	if (np != xtx_sql_nparts(g)) { xtx_sql_free(g); core_error("invalid number of missing-value flags"); }
 	int *b = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
 	for (t = 0; t < np; t++) b[t] = LOGICAL(bad)[t] == TRUE;
 	sc = xtx_sql_moments_scan_na(g, &q, b);
@@ -343,7 +365,7 @@ SEXP xtx_c_sql_request(SEXP a, SEXP req)
 	sc = xtx_sql_moments_scan(g, &q);
     }
     xtx_sql_free(g);
-    if (!sc) Rf_error("out of memory");
+    if (!sc) core_error("out of memory");
     return scan_result(sc, a);
 }
 
@@ -409,8 +431,8 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
     }
     xtx_sqlpred_free(q);
     xtx_sql_free(g);
-    if (rc == -2) Rf_error("incomplete description of the design for the predictions");
-    if (rc != 0) Rf_error("out of memory");
+    if (rc == -2) core_error("incomplete description of the design for the predictions");
+    if (rc != 0) core_error("out of memory");
     out = PROTECT(allocVector(VECSXP, 2));
     preds = allocVector(STRSXP, K);
     SET_VECTOR_ELT(out, 0, preds);
@@ -452,8 +474,8 @@ SEXP xtx_c_sql_text(SEXP op, SEXP args)
 	}
     }
     rc = xtx_sql_text(cstr(op, 0), n, a, &s);
-    if (rc == -2) Rf_error("unknown statement '%s', or arguments that do not fit it", cstr(op, 0));
-    if (rc) Rf_error("out of memory");
+    if (rc == -2) core_error("unknown statement '%s', or arguments that do not fit it", cstr(op, 0));
+    if (rc) core_error("out of memory");
     return ScalarString(mkCharCE(s, CE_UTF8));
 }
 
@@ -472,7 +494,7 @@ SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP req)
     const char **t = (const char **) R_alloc((size_t) (nt > 0 ? nt : 1), sizeof(char *));
     const char **o = (const char **) R_alloc((size_t) (nb > 0 ? nb : 1), sizeof(char *));
     int *u = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
-    if (!g) Rf_error("out of memory");
+    if (!g) core_error("out of memory");
     for (i = 0; i < nt; i++) t[i] = cstr(tot, i);
     for (i = 0; i < nb; i++) o[i] = cstr(ok, i);
     for (i = 0; i < np; i++) u[i] = LOGICAL(use)[i] == TRUE;
@@ -482,6 +504,6 @@ SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP req)
     q.use = np ? u : NULL;
     sc = xtx_sql_colsums_scan_ex(g, &q);
     xtx_sql_free(g);
-    if (!sc) Rf_error("out of memory");
+    if (!sc) core_error("out of memory");
     return scan_result(sc, a);
 }

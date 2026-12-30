@@ -234,3 +234,18 @@ expect_equal(nrow(D), n)
 expect_identical(copies(), character())
 
 DBI::dbDisconnect(con, shutdown = TRUE)
+
+## A failure of the core is an error, never a reason to evaluate in R.
+local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    DBI::dbWriteTable(con, "d", data.frame(x = c(1, 2, 4)))
+    D <- design_matrix(~ x, con, table = "d")
+    broken <- function(x) XtX:::xtx_sql_fn("nosuch", "s.x")
+    plain <- function(x) stop("not for a column")
+    err <- tryCatch(with(D, broken(x)), error = function(e) e)
+    expect_inherits(err, "xtx_core_error")
+    expect_true(grepl("unknown statement 'fn'", conditionMessage(err)))
+    twice <- function(x) if (inherits(x, "xtx_column")) plain(x) else 2 * x
+    expect_equal(sort(as.numeric(as.data.frame(suppressMessages(with(D, twice(x))))[[1L]])), c(2, 4, 8))
+})

@@ -222,6 +222,7 @@ xtx_with_remote <- function(x, e, env) {
         }),
         error = function(err) err
     )
+    if (inherits(out, "xtx_core_error")) stop(out)
     if (!inherits(out, "error")) {
         for (w in warned) warning(w)
         if (inherits(out, "SQL")) {
