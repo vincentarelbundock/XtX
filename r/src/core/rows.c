@@ -391,14 +391,6 @@ static int entries_range(const xtx_rows *K, xtx_len i, int force, int t0, int t1
     return m;
 }
 
-/* The columns of row i that can be non-zero, with their values, in
-   increasing order of column; returns how many.  With `force`, every
-   column.  cols and vals hold p entries. */
-static int row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
-{
-    return entries_range(K, i, force, 0, K->nterm, cols, vals);
-}
-
 /* The entries of row i of a term of one factor and one-column numeric
    variables when its zero contrast entries can be skipped, as
    entries_range() lists them (the same checks, bound and products, in the
@@ -473,6 +465,16 @@ static inline int term_entries(const xtx_rows *K, int t, xtx_len i, int force, i
     cols[0] = T->off;
     vals[0] = val;
     return 1;
+}
+
+/* The columns of row i that can be non-zero, with their values, in
+   increasing order of column; returns how many.  With `force`, every
+   column.  cols and vals hold p entries. */
+static int row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
+{
+    int m = 0;
+    for (int t = 0; t < K->nterm; t++) m += term_entries(K, t, i, force, cols + m, vals + m);
+    return m;
 }
 
 /* ------------------------------------------------------------------------
@@ -1264,23 +1266,6 @@ struct xtx_sparse {
     int64_t *cnt;   /* T x p: chunk t's counts at cnt + t p, then its cursors */
 };
 
-/* jac_entries() for the sparse form: a single design term by term, with
-   the fast paths of term_entries() (the same entries, in the same order,
-   with the same arithmetic). */
-static int sparse_entries(const xtx_jrows *J, xtx_len i, scratch *S)
-{
-    if (J->nd != 1) return jac_entries(J, i, 0, S);
-    const xtx_rows *K = J->d[0];
-    const double *s0 = J->s[0];
-    double scale0 = s0 ? s0[J->scalar[0] ? 0 : i] : 1.0;
-    int f0 = !isfinite(scale0), m = 0;
-    for (int t = 0; t < K->nterm; t++) m += term_entries(K, t, i, f0, S->cols + m, S->vals + m);
-    if (s0) {
-	for (int u = 0; u < m; u++) S->vals[u] = scale0 * S->vals[u];
-    }
-    return m;
-}
-
 xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t *cp)
 {
     xtx_len n = J->n;
@@ -1305,7 +1290,7 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
 	for (int j = 0; j < p; j++) c[j] = 0;
 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
-	    int m = sparse_entries(J, i, St);
+	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++)
 		if (!(St->vals[u] == 0.0)) c[St->cols[u]]++;
 	}
@@ -1347,7 +1332,7 @@ void xtx_rows_sparse_fill(xtx_sparse *P, const int64_t *cp, int wide, void *ii, 
 	scratch *St = &S[t];
 	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
 	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
-	    int m = sparse_entries(J, i, St);
+	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++) {
 		double v = St->vals[u];
 		if (v == 0.0) continue;
