@@ -738,34 +738,38 @@ xtx_sql_colsums <- function(D, group, w, mean, cap = NULL, group_totals = NULL, 
 ## comparisons, &, |, !, %in% with constants, is.na(), logical columns and
 ## constants; numeric operands as in xtx_sql_num(). R's three-valued logic
 ## with NA is SQL's with NULL, and rows where the condition is NULL are
-## dropped, as subset() drops rows where it is NA. Returns list(sql = ) or
+## dropped, as subset() drops rows where it is NA. With `filter`, the
+## condition only selects rows and can be false where it is NA: the scan
+## then skips rows by the range of a column. Returns list(sql = ) or
 ## list(reason = ).
-xtx_sql_bool <- function(expr, types, con, env = NULL) {
+xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
     fail <- function(msg) {
         stop(structure(class = c("xtx_untranslatable", "error", "condition"), list(message = msg, call = NULL)))
     }
     col <- function(nm) sprintf("s.%s", xtx_db_quote(con, nm))
     text <- function(e) is.character(e) ||
         (is.name(e) && types[as.character(e)] %in% c("character", "factor"))
-    ## an operand of a comparison: a string, a text column, or a number
+    ## an operand of a comparison: a string, a text column, or a number, and
+    ## whether it can be NaN
     operand <- function(e) {
         if (is.character(e) && length(e) == 1L && !is.na(e)) {
-            return(as.character(xtx_db_string(con, e)))
+            return(list(sql = as.character(xtx_db_string(con, e)), nan = FALSE))
         }
         if (is.name(e) && isTRUE(types[as.character(e)] %in% c("character", "factor"))) {
-            return(sprintf("CAST(%s AS VARCHAR)", col(as.character(e))))
+            return(list(sql = sprintf("CAST(%s AS VARCHAR)", col(as.character(e))), nan = FALSE))
         }
         tr <- xtx_sql_num(e, types, con, env)
         if (is.null(tr$sql)) {
             fail(tr$reason)
         }
-        ## As for comparisons of lazy columns, NaN must compare as NULL.
-        if (is.call(e) || (is.name(e) && types[[as.character(e)]] == "double")) {
-            return(sprintf("NULLIF(%s, CAST('NaN' AS DOUBLE))", tr$sql))
-        }
-        tr$sql
+        list(sql = tr$sql, nan = is.call(e) || (is.name(e) && types[[as.character(e)]] == "double"))
     }
-    tr <- function(e) {
+    ## (the core writes the condition; see xtx_sql_condition() in C)
+    condition <- function(op, a, b = list(sql = "", nan = FALSE), filter = FALSE) {
+        .Call(C_xtx_c_sql_text, "condition", NULL, list(op, a$sql, a$nan, b$sql, b$nan, filter))
+    }
+    ## `filter`: false and missing are the same here (not under a `!`)
+    tr <- function(e, filter) {
         if (is.logical(e) && length(e) == 1L && !is.na(e)) {
             return(if (e) "TRUE" else "FALSE")
         }
@@ -783,21 +787,20 @@ xtx_sql_bool <- function(expr, types, con, env = NULL) {
         if (!xtx_base_call(fn, env)) fail(sprintf("%s() has no SQL translation", fn))
         args <- as.list(e)[-1L]
         if (fn == "(" && length(args) == 1L) {
-            return(sprintf("(%s)", tr(args[[1L]])))
+            return(sprintf("(%s)", tr(args[[1L]], filter)))
         }
         if (fn == "!" && length(args) == 1L) {
-            return(sprintf("(NOT %s)", tr(args[[1L]])))
+            return(sprintf("(NOT %s)", tr(args[[1L]], FALSE)))
         }
         if (fn == "&" && length(args) == 2L) {
-            return(sprintf("(%s AND %s)", tr(args[[1L]]), tr(args[[2L]])))
+            return(sprintf("(%s AND %s)", tr(args[[1L]], filter), tr(args[[2L]], filter)))
         }
         if (fn == "|" && length(args) == 2L) {
-            return(sprintf("(%s OR %s)", tr(args[[1L]]), tr(args[[2L]])))
+            return(sprintf("(%s OR %s)", tr(args[[1L]], filter), tr(args[[2L]], filter)))
         }
-        ops <- c("==" = "=", "!=" = "<>", "<" = "<", ">" = ">", "<=" = "<=", ">=" = ">=")
-        if (fn %in% names(ops) && length(args) == 2L) {
+        if (fn %in% c("==", "!=", "<", ">", "<=", ">=") && length(args) == 2L) {
             if (text(args[[1L]]) != text(args[[2L]])) fail("mixed text and numeric comparison")
-            return(sprintf("(%s %s %s)", operand(args[[1L]]), ops[[fn]], operand(args[[2L]])))
+            return(condition(fn, operand(args[[1L]]), operand(args[[2L]]), filter))
         }
         if (fn == "%in%" && length(args) == 2L) {
             v <- args[[2L]]
@@ -809,18 +812,18 @@ xtx_sql_bool <- function(expr, types, con, env = NULL) {
             }
             if (text(args[[1L]]) != is.character(v)) fail("mixed text and numeric membership")
             vals <- if (is.character(v)) xtx_db_string(con, v) else xtx_sql_double(v)
-            return(sprintf("COALESCE(%s IN (%s), FALSE)", operand(args[[1L]]), paste(vals, collapse = ", ")))
+            return(condition(fn, operand(args[[1L]]), list(sql = paste(vals, collapse = ", "), nan = FALSE), filter))
         }
         if (fn == "is.na" && length(args) == 1L) {
             a <- args[[1L]]
             if (is.name(a) && isTRUE(types[as.character(a)] %in% c("character", "factor", "logical", "integer"))) {
-                return(sprintf("(%s IS NULL)", col(as.character(a))))
+                return(condition(fn, list(sql = col(as.character(a)), nan = FALSE)))
             }
-            return(sprintf("(%s IS NULL)", operand(a)))
+            return(condition(fn, operand(a)))
         }
         fail(sprintf("%s() has no SQL translation", fn))
     }
-    tryCatch(list(sql = tr(expr)), xtx_untranslatable = function(e) list(reason = conditionMessage(e)))
+    tryCatch(list(sql = tr(expr, filter)), xtx_untranslatable = function(e) list(reason = conditionMessage(e)))
 }
 
 ## A `weights`, `offset` or `subset` argument for remote data, as SQL over
@@ -828,9 +831,10 @@ xtx_sql_bool <- function(expr, types, con, env = NULL) {
 ## a bare name that is a column); a DBI::SQL() expression; or an R
 ## expression with a SQL translation (xtx_sql_num(), or xtx_sql_bool() for
 ## `subset`). A bare name that is not a column is evaluated in `env`, and
-## its value resolved in turn (a string, DBI::SQL()). Returns NULL or
+## its value resolved in turn (a string, DBI::SQL()). `filter`: a logical
+## argument only selects rows (see xtx_sql_bool()). Returns NULL or
 ## list(sql, inputs), or list(expr, reason) for a call evaluated in R.
-xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE) {
+xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE, filter = FALSE) {
     if (is.null(x)) {
         return(NULL)
     }
@@ -857,7 +861,7 @@ xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE) {
     if (is.name(x) && !as.character(x) %in% names(types)) {
         val <- tryCatch(eval(x, env), error = function(e) NULL)
         if (inherits(val, "SQL") || is.character(val)) {
-            return(xtx_resolve_or_eval(val, env, types, con, what, bool))
+            return(xtx_resolve_or_eval(val, env, types, con, what, bool, filter))
         }
         stop(
             sprintf(
@@ -868,7 +872,7 @@ xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE) {
         )
     }
     if (is.call(x) && deparse2(x[[1L]]) %in% c("SQL", "DBI::SQL")) {
-        return(xtx_resolve_or_eval(eval(x, env), env, types, con, what, bool))
+        return(xtx_resolve_or_eval(eval(x, env), env, types, con, what, bool, filter))
     }
     if (!is.language(x)) {
         stop(
@@ -879,7 +883,7 @@ xtx_resolve_or_eval <- function(x, env, types, con, what, bool = FALSE) {
             call. = FALSE
         )
     }
-    tr <- if (bool) xtx_sql_bool(x, types, con, env) else xtx_sql_num(x, types, con, env)
+    tr <- if (bool) xtx_sql_bool(x, types, con, env, filter) else xtx_sql_num(x, types, con, env)
     if (is.null(tr$sql)) {
         if (is.call(x)) return(list(expr = x, reason = tr$reason))
         stop(sprintf("`%s` has no SQL translation: %s.", what, tr$reason), call. = FALSE)

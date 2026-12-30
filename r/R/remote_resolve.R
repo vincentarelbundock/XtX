@@ -343,7 +343,7 @@ xtx_remote_frame <- function(
     exprs <- list()
     mat <- list()
     for (nm in names(all)) {
-        a <- xtx_resolve_or_eval(all[[nm]], env, src$types, con, label(nm), bool = nm %in% logical)
+        a <- xtx_resolve_or_eval(all[[nm]], env, src$types, con, label(nm), bool = nm %in% logical, filter = TRUE)
         if (is.null(a$expr)) {
             res[[nm]] <- a
             next

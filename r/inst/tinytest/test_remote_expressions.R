@@ -43,6 +43,34 @@ expect_equal(nrow(suppressMessages(frame(~ x, con, table = "exprs", subset = b =
 expect_equal(nrow(suppressMessages(frame(~ x, con, table = "exprs", subset = b %in% c(1, 3)))$x), 1)
 expect_error(frame(~ x, con, table = "exprs", subset = x > 1 && x < 4, engine = "sql"), "cannot compute")
 
+## A condition selects the rows of subset(), and as a column has the values
+## of R, whichever side of a comparison is NaN, NA or infinite.
+v <- c(-Inf, 1, 2, NaN, NA, Inf)
+cd <- expand.grid(a = v, b = v)
+cd$id <- seq_len(nrow(cd))
+cd$k <- c(NA, 1:4)[cd$id %% 5 + 1]
+cd$l <- c(TRUE, FALSE, NA)[cd$id %% 3 + 1]
+DBI::dbWriteTable(con, "conditions", cd)
+types <- XtX:::xtx_source(con, "conditions")$types
+leaf <- c(
+    outer(c("a %s b", "a %s 1", "1 %s b", "a * 0 %s b", "k %s 2", "a %s k"), c("==", "!=", "<", "<=", ">", ">="),
+          function(x, op) sprintf(x, op)),
+    "a %in% c(1, 2)", "is.na(a)", "is.na(k)", "l"
+)
+pairs <- sprintf(c("(%s) & (%s)", "(%s) | !(%s)", "!((%s) & (%s))", "!((%s) | !(%s))"), leaf, rev(leaf))
+for (s in c(leaf, sprintf("!(%s)", leaf), pairs)) {
+    e <- str2lang(s)
+    r <- eval(e, cd)
+    f <- XtX:::xtx_sql_bool(e, types, con, filter = TRUE)$sql
+    expect_identical(DBI::dbGetQuery(con, sprintf("SELECT id FROM conditions AS s WHERE %s ORDER BY id", f))$id, which(r), info = s)
+    f <- XtX:::xtx_sql_bool(e, types, con)$sql
+    expect_identical(DBI::dbGetQuery(con, sprintf("SELECT %s AS v FROM conditions AS s ORDER BY id", f))$v, r, info = s)
+}
+## DuckDB compares the column of a filter itself, whose range it knows for
+## each block of rows, not an expression of it.
+D <- frame(~ x, con, table = "exprs", subset = a > 0)$x
+expect_false(any(grepl("END\\s*>", DBI::dbGetQuery(con, paste("EXPLAIN", D$src$select))$explain_value)))
+
 e <- quote(x)
 for (i in seq_len(6)) e <- call("log1p", e)
 sql <- XtX:::xtx_sql_num(e, c(x = "integer"), con)$sql
