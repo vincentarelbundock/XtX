@@ -1776,7 +1776,7 @@ static void gram_sum_workers(xtx_gram_sum *q, int T)
     double *own = (double *) xtx_alloc(G->len > 0 ? (size_t) G->len : 1, sizeof(double));
     xtx_clear_output(own, G->len);
     ws[0].acc[0] = own;
-    if (qd > 0) {
+    if (q->lg > 0) {
 	ws[0].Gd = (double *) xtx_alloc((size_t) q->lg, sizeof(double));
 	memset(ws[0].Gd, 0, sizeof(double) * (size_t) q->lg);
     }
