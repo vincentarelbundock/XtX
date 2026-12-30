@@ -357,11 +357,22 @@ def _shared(cells: list[_Cell]):
             yield statement, own
 
 
+def _stopped(e: BaseException) -> bool:
+    """Was a query stopped (Ctrl+C, an interrupt, a timeout), or its connection lost? It must not be sent again."""
+    seen = f"{type(e).__name__} {type(getattr(e, 'orig', None)).__name__} {e}".lower()
+    return any(w in seen for w in ("interrupt", "cancel", "timeout", "timed out", "connection", "shutdown"))
+
+
 def _send(cells: list[_Cell]) -> None:
+    first: Exception | None = None  # the error of a shared statement
     for statement, own in _shared(cells):
         try:
             res = own[0][0].design._query_now(statement)
-        except Exception:  # (each runs alone and reports its own error)
+        except Exception as e:  # (each runs alone and reports its own error, unless the query was stopped)
+            first = e
+            if _stopped(e):
+                for c, _ in own:
+                    c.error, c.done = e, True
             continue
         if len(own) > 1:
             _explain.fused()
@@ -373,6 +384,7 @@ def _send(cells: list[_Cell]) -> None:
                 c.value = c.design._query_now(c.sql)
             except Exception as e:
                 c.error = e
+                e.__cause__ = e.__cause__ or first  # (in a transaction, this one only says that it was aborted)
             c.done = True
 
 

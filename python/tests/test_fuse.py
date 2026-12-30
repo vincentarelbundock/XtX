@@ -299,3 +299,37 @@ def test_volatile_column_summary_draws_once_per_row():
         assert con.execute("SELECT currval('seq')").fetchall()[0][0] == 3
         assert XtX.column_stack([z, z]).sum() == sum(range(4, 10))
         assert con.execute("SELECT currval('seq')").fetchall()[0][0] == 9
+
+
+@pytest.mark.parametrize("error", [RuntimeError("Query interrupted"), TimeoutError("statement timeout")])
+def test_a_stopped_query_is_not_sent_again(error, monkeypatch):
+    sent = []
+
+    def stop(D, sql):
+        sent.append(sql)
+        raise error
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT range x, range % 3 g FROM range(9)")
+    D = model_matrix("x", con, materializer=M, materializer_params={"table": "d"}).__wrapped__
+    y = D.column("g")
+    monkeypatch.setattr(type(D), "_query_now", stop)
+    with pytest.raises(type(error)):
+        XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ y, c=lambda: y.sum())
+    assert len(sent) == 1
+
+
+def test_the_error_of_a_shared_statement_is_the_cause(monkeypatch):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE d AS SELECT range x, range % 3 g FROM range(9)")
+    D = model_matrix("x", con, materializer=M, materializer_params={"table": "d"}).__wrapped__
+    y = D.column("g")
+    errors = iter([ValueError("the reason"), ValueError("current transaction is aborted"), ValueError("aborted")])
+
+    def fail(D, sql):
+        raise next(errors)
+
+    monkeypatch.setattr(type(D), "_query_now", fail)
+    with pytest.raises(ValueError, match="aborted") as e:
+        XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ y)
+    assert "the reason" in str(e.value.__cause__)
