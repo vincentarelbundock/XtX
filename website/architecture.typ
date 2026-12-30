@@ -33,7 +33,7 @@ Three choices follow:
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`, `r/R/primitives_fused.R`],
   [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
   [Remote], [Designs over database tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `r/R/dialects.R`, `c/src/sql.c`, `c/src/dialect.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`, `_remote_dialects.py`],
-  [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`],
+  [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `r/R/center.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`, `_qr_remote.py`],
 )
 
 = Designs
@@ -172,7 +172,7 @@ What comes back is bounded by the cells of the terms involved. It does not grow 
 
 The scan also counts the rows with a value too large or too small for a plain product of doubles. When there are any, the statement runs again with slower products that keep these values.
 
-A variable that SQL cannot compute, such as a call to an R function with no translation, is evaluated in R once, into a column of a temporary table. It is then a column like any other. Only the R package does this, and only with DuckDB.
+A variable that SQL cannot compute, such as a call to an R function with no translation, is evaluated in R once, on whole columns, into a temporary table. It is then a column like any other. Only the R package does this, and only with DuckDB.
 
 == Compression
 
@@ -204,10 +204,10 @@ XtX adds columns of its own to the queries it writes, with names that start with
 
 - $R$ is the Cholesky factor of $X'X$, from `crossprod()`.
 - Columns are pivoted with the rule of `lm()`. Columns close to the tolerance are checked against the data, because $X'X$ alone is not accurate enough to judge them.
-- Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$.
-- Numeric variables far from zero are centered when that is an exact linear transform of the design (`r/R/center.R`). This keeps $X'X$ accurate. Remote designs are centered whenever possible. Designs in memory are centered only when $X'X$ is badly conditioned. In Python, a design made from a numeric matrix with a first column of ones is centered too, which R does not do.
+- Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$. For a remote design, $X' r$ comes from the sums already computed, $X' y - X' X b$. When the estimated $kappa^2$ exceeds $10^6$, these sums have lost too many digits, and each step reads the rows, usually once or twice.
+- Numeric variables far from zero are centered when that is an exact linear transform of the design (`r/R/center.R`). This keeps $X'X$ accurate. Remote designs are centered whenever possible, with constants from a sample of 2,000 rows. Designs in memory are centered only when $X'X$ is badly conditioned. In Python, a design made from a numeric matrix with a first column of ones is centered too, which R does not do.
 
-The cost is a few passes over the rows, and memory of order $p^2$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
+The cost is a few passes over the rows, and memory of order $p^2$. On a database, `qr()` sends one query for the sample of the numeric variables, one for $X'X$, and two when columns are close to the tolerance. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
 
 = Operations and representations
 
@@ -256,7 +256,6 @@ Abbreviations:
   [`gram_diagonal`], [SQL `GROUP BY` (the column sums of the squared parts and contrasts)], [weights $s^2 w$], [as plain],
   [`design_statistic(by =)`], [SQL `GROUP BY`. `by` is a column name, SQL or a grouping. A vector of values is an error], [R: yes. Py: —, use `weights=`], [as plain],
   [Least squares moments], [`design_fuse()` with SQL for the requested crossproducts], [R applies the scale once in $X' W y$, twice in $X' W X$ and never in $y' W y$], [as plain],
-  // PENDING qr
   [`qr`], [$X'X$ from SQL, centered by a sample mean], [the scale as a weight], [as plain],
   [dense, sparse], [R: the rows are read, up to `xtx.remote_max_rows`. Py: — (`np.asarray()` and `to_sparse()` raise)], [R: scale applied after reading], [as plain],
   [row subset], [by a predicate only: R `D[SQL, ]`, Py `D.filter()`], [R: keeps the scale. Py: —], [composes],
@@ -266,7 +265,7 @@ Abbreviations:
   [`design_finite`], [— in both, also for a column subset (R: the internal `finite_rows()` gives a SQL column)], [], [],
 )
 
-The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. Cells with no such test:
+The shared fixtures (`r/inst/golden`) give both packages the same cases. They cover repeated column selections, centered QR, QR rank and response scaling, grouped Gram blocks, and the structured column on its plain products, including $X$, $X'X$, $X'y$, $X b$, `quadratic_diagonal`, column sums, moments and grouped sums. The other cells are tested separately in each language. `test_differential.R` and `test_differential.py` compare every in-memory cell of the first table with a dense reference, on random data. On remote designs they compare $X'X$, $X'W X$, $X'y$, sums, $X b$, `quadratic_diagonal`, `gram_diagonal`, grouped sums, moments and (R) `qr` in three modes: plain, scaled and filtered. `test_remote_qr` compares `qr` on remote designs in both languages with exact solutions (`r/inst/golden/qr_remote.csv`). Cells with no such test:
 
 - the remote dense and sparse conversions (R);
 - remote column subsets (R);
@@ -277,7 +276,7 @@ The shared fixtures (`r/inst/golden`) give both packages the same cases. They co
 = Costs
 
 - Only the dense matrix is exact. Products and `qr()` agree with the dense computation up to rounding, not bit for bit.
-- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. A database adds the products of $X'X$ row by row, so there the loss is larger: for nearly collinear columns, such as a year and its square, use `qr()` instead of solving with `crossprod()`, or center the variable. // PENDING qr
+- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. A database adds the products of $X'X$ row by row, so there the loss is larger: for nearly collinear columns, such as a year and its square, use `qr()` instead of solving with `crossprod()`, or center the variable.
   In memory, R's `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns; Python's rescales the columns by powers of two instead, and undoes the scaling in the results.
 - Memory is of order $p^2$ for $X'X$. A design with very many columns is not the intended use.
 - Data out of core must be in a #link("out-of-core.html#other-databases")[database that XtX knows], or in Parquet files.

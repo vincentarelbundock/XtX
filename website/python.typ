@@ -307,12 +307,9 @@ Such a column is lazy: the database computes it when a sum, a product or its val
   [`XtX.design_groups(R, "firm")`], [a grouping by one column of the table],
 )
 
-// PENDING qr
 Least squares with `qr()` stays in the database too. `coef()` and `qty()` return arrays, while `fitted()`, `resid()`, `qy()` and `Q()` return columns. Naming the response in `qr()` saves a query:
 
-// PENDING qr
 ```python
-#| eval: false
 q = XtX.qr(R, y="wage")
 np.allclose(q.coef("wage"), beta)
 q.resid("wage").to_frame(keep="id").head(3)
@@ -324,7 +321,7 @@ What differs from a data frame:
 - The response must be numeric.
 - These need a design in memory: rows by position, columns `D[:, j]`, `D1 - D0`, `D.T @ Z` of two designs, `crossprod(by=)`, `np.asarray(D)`, `gram_operator()`, `design_finite()`, and a grouping by several keys.
 - A design codes new data in a data frame, not in a database.
-- The table must not change while the design is in use. A new level of a factor is an error.
+- The table must #link("out-of-core.html#what-to-know-about-remote-rows")[stay the same] while the design is in use.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```python

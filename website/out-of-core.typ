@@ -99,9 +99,9 @@ What differs from DuckDB:
 - *Order.* The rows of a table have no order. Results with one value per row are therefore columns of the design, and not vectors. To read them, ask for columns that identify the rows with `keep`.
 - *Missing values.* Rows with a missing value in a variable of the formula are left out, as in memory. In a column of the table, a missing value makes a sum `NA` in R and `nan` in Python.
 - *Strings.* Where a column is expected, a string is its name in R, and SQL is marked with `DBI::SQL()`. In Python, a string is a column if one has exactly that name, and SQL otherwise. In such SQL, `log()` has base 10: write `ln()`. Formulas and SQL are code that runs with your rights: see #link("architecture.html#trusted-input")[Trusted input].
-- *Changes.* Each product reads the table again, so its rows must stay the same while the design is in use. A new level of a factor is an error.
+- *Changes.* Each product reads the table again, so its rows must stay the same while the design is in use. A product that counts another number of rows than an earlier one is an error, and so is a new level of a factor. Changes that keep the number of rows are not seen. A DuckDB view or query that draws a sample or calls a random function is an error: store its rows in a table first.
 - *Connections.* Designs and columns are valid while the connection is open. In R, `with(D, expr, compute = "name")` stores a column in a permanent table.
-- *Rounding.* Results agree with those in memory up to rounding. With infinite values in the data, `NaN` and infinity can appear in other places than in memory. For nearly collinear columns, use `qr()` instead of solving with $X^top X$. // PENDING qr
+- *Rounding.* Results agree with those in memory up to rounding. With infinite values in the data, `NaN` and infinity can appear in other places than in memory. For nearly collinear columns, use `qr()` instead of solving with $X^top X$.
 
 = Larger data
 

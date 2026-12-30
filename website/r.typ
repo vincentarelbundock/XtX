@@ -8,7 +8,7 @@
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
-options(width = 76)
+options(width = 82)
 ```
 ]
 
@@ -246,7 +246,7 @@ z$rss
 head(design_statistic(R, "mean", by = "firm", weights = "w"), 3)
 ```
 
-Such a column is lazy: the database computes it when a sum, a product or its values are needed. Columns have arithmetic, comparisons, `log()`, `exp()`, `ifelse()`, `pmin()`, `pmax()`, `pnorm()` and other functions, `sum()`, `mean()`, `min()` and `max()`. In memory, `with(D, wage)` is an ordinary vector, so that the same code runs on both. There it finds the variables of the formula only: take others from the data frame.
+Such a column is lazy: the database computes it when a sum, a product or its values are needed. Columns have arithmetic, comparisons, `log()`, `exp()`, `ifelse()`, `pmin()`, `pmax()`, `pnorm()`, `plogis()`, `%in%` and other functions, comparisons of dates, `sum()`, `mean()`, `min()` and `max()`. In memory, `with(D, wage)` is an ordinary vector, so that the same code runs on both. There it finds the variables of the formula only: take others from the data frame.
 
 #table(
   columns: (1fr, 1fr),
@@ -265,10 +265,10 @@ Such a column is lazy: the database computes it when a sum, a product or its val
 
 What differs from a data frame:
 
-- SQL computes numeric columns, factors, `factor()` of whole numbers, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()`, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error.
-- `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads.
+- SQL computes numeric columns, factors, `factor()` of whole numbers, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()` or `cut()`, on every row, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error. `addNA()` is always an error.
+- `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads. `qr(R, y = with(R, wage))` saves the query of `qr.coef()`.
 - These need a design in memory: rows by number, `within()`, `D1 - D0`, `crossprod()` of two designs or with `by`, `gram_operator()` and `design_finite()`.
-- The table must not change while the design is in use. A new level of a factor is an error.
+- The table must #link("out-of-core.html#what-to-know-about-remote-rows")[stay the same] while the design is in use.
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
@@ -287,7 +287,7 @@ DBI::dbDisconnect(con, shutdown = TRUE)
   [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. See #link("performance.html#threads")[Threads].],
   [`xtx.dedup`], [`"auto"`], [Whether products are computed once for equal rows: `"auto"`, `TRUE` or `FALSE`. The results are the same.],
   [`xtx.structured`], [`TRUE`], [`FALSE` computes products row by row, without the methods that use the structure of the columns.],
-  [`xtx.chunk_size`], [`250000`], [Rows per batch when R evaluates variables of a database.],
+  [`xtx.chunk_size`], [`250000`], [Rows per batch when R evaluates variables of a database in batches.],
   [`xtx.remote_max_rows`], [`1e5`], [The most rows that `as.matrix()` reads from a database without `force = TRUE`.],
   [`xtx.remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.],
 )

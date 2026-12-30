@@ -133,7 +133,7 @@ fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 
 = Coefficients
 
-`qr()` on a design, `XtX.qr()` in Python, is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns. Its coefficients are refined from the residuals. The normal equations need the two products $X^top X$ and $X^top y$ only, and no column can be redundant.
+`qr()` on a design, `XtX.qr()` in Python, is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns. Its coefficients are refined from the residuals. It also takes a design whose rows are in a database. The normal equations need the two products $X^top X$ and $X^top y$ only, and no column can be redundant.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

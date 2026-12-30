@@ -145,8 +145,8 @@ Here `s` is the design of data in pieces.
   [Values of a column], [`as.data.frame(with(R, y), keep = "id")`], [`R.column("y").to_frame(keep="id")`],
   [Column stored in a table], [`with(R, y^2, compute = TRUE)`], [none],
   [Rows of the matrix], [`as.matrix(R)`], [none],
-  // PENDING qr
   [Coefficients], [`qr.coef(qr(R), "y")`], [`XtX.qr(R).coef("y")`],
+  [Coefficients, with one query less], [`qr.coef(qr(R, y = with(R, y)), "y")`], [`XtX.qr(R, y="y").coef("y")`],
   [Compressed block], [`design_fuse({ crossprod(R) }, compress = TRUE)`], [`with XtX.design_fuse(compress=True) as out: out.output(a=R.crossprod())`],
   [Sum over batches], [`design_reduce(R, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(R, lambda X, y: X.T @ y, "y")`],
   [Design of a fitted model], [`design_matrix(fit, con, table = "t")`], [none],
@@ -162,7 +162,7 @@ Neither language has these for a remote design: rows by number, new values of va
   [Most distinct rows of a compressed block], [`options(xtx.remote_compress_max = 1e6)`], [`XtX.options(remote_compress_max=1e6)`],
   [Compute once for equal rows], [`options(xtx.dedup = "auto")`], [none],
   [Use the structure of the columns], [`options(xtx.structured = TRUE)`], [none],
-  [Rows per batch, for variables evaluated in R], [`options(xtx.chunk_size = 250000)`], [none],
+  [Rows per batch, for variables evaluated in R in batches], [`options(xtx.chunk_size = 250000)`], [none],
   [Most rows that `as.matrix()` reads from a database], [`options(xtx.remote_max_rows = 1e5)`], [none],
 )
 
