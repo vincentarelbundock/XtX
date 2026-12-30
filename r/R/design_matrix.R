@@ -30,7 +30,8 @@
 #'   new data to apply it to: `design_matrix(D, data)`. For a fitted model
 #'   it is passed to [stats::model.matrix()] unchanged: new rows to encode
 #'   as the model does are `newdata`. A database connection (with
-#'   `table`) or Parquet paths give a remote design: see [design_matrix()].
+#'   `table`) or Parquet paths give a remote design: see the section
+#'   *Remote data*.
 #' @param newdata For a fitted model only, a new batch of observations:
 #'   `design_matrix(fit, newdata = batch)` uses its training encoding, as
 #'   [stats::predict()] does. With a formula, a design or a plan it is an
@@ -61,7 +62,7 @@
 #'   component, such as `component = "precision"` for a beta regression.
 #'   Without `newdata`, passed to [stats::model.matrix()] for non-formula objects;
 #'   otherwise ignored, as in `model.matrix.default()`. For remote data,
-#'   `engine` and `chunk_size` (see [design_matrix()]); any other argument
+#'   `engine` and `chunk_size` (see the section *Remote data*); any other argument
 #'   is then an error, unless `object` is a fitted model.
 #'
 #' @return With a reader or Arrow input, a replayable stream for [design_reduce()].
@@ -287,7 +288,7 @@
 #' M <- design_matrix(X)
 #' M %*% c(1, 2, 3, 4)
 #'
-#' # a remote design: the rows stay in DuckDB
+#' # a remote design: the rows stay in the database
 #' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
 #'     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 #'     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))

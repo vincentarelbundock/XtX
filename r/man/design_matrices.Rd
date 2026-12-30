@@ -21,7 +21,7 @@ design_matrices(
 \arguments{
 \item{formula}{A model formula.}
 
-\item{data}{A data frame, a DuckDB connection, or Parquet paths. It can be
+\item{data}{A data frame, a database connection, or Parquet paths. It can be
 missing, as in \code{\link[stats:model.frame]{stats::model.frame()}}.}
 
 \item{weights, offset, subset, na.action}{As in \code{\link[stats:lm]{stats::lm()}}. With remote
@@ -73,7 +73,7 @@ environment of the formula. Unused factor levels are dropped. No model
 frame is returned, and in memory no column is copied when no row is
 omitted.
 
-With remote data (a DuckDB connection with \code{table}, or Parquet paths), the
+With remote data (a database connection with \code{table}, or Parquet paths), the
 rows stay in the database: \code{x} is a remote design, and \code{y}, \code{weights} and
 \code{offset} are columns over its rows. \code{weights}, \code{offset} and \code{subset} are
 the name of a column, a \code{DBI::SQL()} expression or an R expression over the

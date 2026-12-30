@@ -17,7 +17,7 @@
 #' frame is returned, and in memory no column is copied when no row is
 #' omitted.
 #'
-#' With remote data (a DuckDB connection with `table`, or Parquet paths), the
+#' With remote data (a database connection with `table`, or Parquet paths), the
 #' rows stay in the database: `x` is a remote design, and `y`, `weights` and
 #' `offset` are columns over its rows. `weights`, `offset` and `subset` are
 #' the name of a column, a `DBI::SQL()` expression or an R expression over the
@@ -25,7 +25,7 @@
 #' row, into a temporary table (with a message; `engine = "sql"` refuses).
 #'
 #' @param formula A model formula.
-#' @param data A data frame, a DuckDB connection, or Parquet paths. It can be
+#' @param data A data frame, a database connection, or Parquet paths. It can be
 #'   missing, as in [stats::model.frame()].
 #' @param weights,offset,subset,na.action As in [stats::lm()]. With remote
 #'   data, `na.action` is [stats::na.omit()] (the default),

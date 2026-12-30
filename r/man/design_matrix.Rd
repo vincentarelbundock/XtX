@@ -33,7 +33,8 @@ reader function (see \code{n_chunks}), or a data frame as in
 new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
 it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
 as the model does are \code{newdata}. A database connection (with
-\code{table}) or Parquet paths give a remote design: see \code{\link[=design_matrix]{design_matrix()}}.}
+\code{table}) or Parquet paths give a remote design: see the section
+\emph{Remote data}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
@@ -45,7 +46,7 @@ has one row per row of \code{data}.}
 component, such as \code{component = "precision"} for a beta regression.
 Without \code{newdata}, passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} for non-formula objects;
 otherwise ignored, as in \code{model.matrix.default()}. For remote data,
-\code{engine} and \code{chunk_size} (see \code{\link[=design_matrix]{design_matrix()}}); any other argument
+\code{engine} and \code{chunk_size} (see the section \emph{Remote data}); any other argument
 is then an error, unless \code{object} is a fitted model.}
 
 \item{newdata}{For a fitted model only, a new batch of observations:
@@ -332,7 +333,7 @@ as.matrix(D_new)
 M <- design_matrix(X)
 M \%*\% c(1, 2, 3, 4)
 
-# a remote design: the rows stay in DuckDB
+# a remote design: the rows stay in the database
 if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     d <- data.frame(y = rnorm(100), x = rnorm(100), f = gl(4, 25))
