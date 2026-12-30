@@ -130,4 +130,6 @@ def _center(D: RemoteDesign):
         return None
     moved = [replace(v, sql=_core.sql_text("shift", v.sql, shift[i])) if i in shift else v
              for i, v in enumerate(variables, start=1)]
-    return T, RemoteDesign(D._con, D._source, D._types, lambda: (structure, moved, ids, D._n), D._filter, D._log, False)
+    out = RemoteDesign(D._con, D._source, D._types, lambda: (structure, moved, ids, D._n), D._filter, D._log, False)
+    out._held = D._held
+    return T, out

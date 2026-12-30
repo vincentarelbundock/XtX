@@ -670,8 +670,8 @@ xtx_call_args <- function(e) {
 
 ## Drop temporary table `name` once nothing refers to `holder`. A finalizer
 ## runs at any time, also while a result is being read from the connection:
-## it only lists the table, and the next source read on the connection, as
-## that of a new design, drops it (xtx_drop_unused()).
+## it only lists the table, and the next new design or table of values on
+## the connection drops it (xtx_drop_unused()).
 xtx_drop_later <- function(holder, name) {
     holder$table <- name
     reg.finalizer(holder, function(e) {
@@ -685,8 +685,9 @@ xtx_drop_unused <- function(con) {
     xtx_tmp$unused <- NULL
     for (u in unused) {
         if (identical(u$con, con)) {
-            try(DBI::dbExecute(con, .Call(C_xtx_c_sql_text, "drop_table", list(u$name))), silent = TRUE)
-        } else if (DBI::dbIsValid(u$con)) {
+            sql <- xtx_db_sql(con, xtx_sql_text(NULL, "drop_table", u$name))
+            try(DBI::dbExecute(xtx_db_raw(con), sql), silent = TRUE)
+        } else if (DBI::dbIsValid(xtx_db_raw(u$con))) {
             xtx_tmp$unused <- c(xtx_tmp$unused, list(u))
         }
     }

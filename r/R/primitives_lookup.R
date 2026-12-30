@@ -97,10 +97,14 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     for (j in seq_along(vcols)) {
         tab[[vcols[j]]] <- if (int) as.integer(vm[, j]) else vm[, j]
     }
-    ## (the table of values belongs to the session of the connection, as
-    ## any temporary table: it lives until the connection is closed)
+    ## (a temporary table, which goes once nothing refers to `holder`, that
+    ## is to the node)
     tn <- xtx_tmp_name("xtx_lookup")
+    xtx_drop_unused(con)
     xtx_write_temp(con, tn, tab)
+    holder <- new.env(parent = emptyenv())
+    holder$con <- con
+    xtx_drop_later(holder, tn)
     stem <- xtx_node_stem("lk", frame)
     col <- paste0(stem, if (mat) paste0("_", seq_along(vcols)))
     ## (a node: each read that names the column joins the table to its
@@ -112,7 +116,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
         xtx_frame_nodes(frame),
         xtx_sql_text(frame, "joined", col),
         xtx_sql_text(frame, "join", xtx_qi(frame, tn), ksql, text),
-        ref = list(table = tn, key = ksql, type = if (int) "integer" else "double")
+        ref = list(table = tn, key = ksql, type = if (int) "integer" else "double", holder = holder)
     )
     xtx_column(xtx_frame_add(xtx_remote_unscaled(frame), node), xtx_sql_fn("column", col))
 }

@@ -111,6 +111,8 @@ xtx_group_join <- function(x) {
     ## Repeating a factor lookup costs a second join. Restrict the
     ## extra CTE to one prediction column, leaving wide inputs inline.
     producers <- xtx_frame_nodes(x$frame)
+    ## (their SQL is in the join, with the temporary tables that it names)
+    nd$held <- producers
     if (length(producers) == 1L) {
         p <- producers[[1L]]
         if (p$kind == "mult" && is.null(p$ref$scale) && nzchar(p$join) && length(p$cols) == 1L) {

@@ -461,3 +461,39 @@ def test_labels_of_a_logical_key(con):
         _same(a, b)
     g = XtX.design_groups(D, "l")
     np.testing.assert_array_equal((g @ np.array([5.0, 7.0])).to_frame().iloc[:, -1].sort_values(), [5] * 6 + [7] * 4)
+
+
+@pytest.mark.parametrize("relation", [False, True])
+def test_the_table_of_a_lookup_goes_once_nothing_refers_to_it(relation):
+    """And not before: a filtered design and a grouped lookup still read it.  Only the tables of lookups are counted."""
+    import gc
+
+    x, g = np.array([1., 2., 4., 7., 9., 3.]), np.array([1, 1, 2, 2, 3, 3])
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE d(x DOUBLE, g INTEGER)")
+        con.executemany("INSERT INTO d VALUES (?, ?)", list(zip(x.tolist(), g.tolist())))
+        make = (lambda: design_matrix("~ x", con.table("d"))) if relation else (lambda: design_matrix("~ x", con, table="d"))
+
+        def count():
+            gc.collect()
+            return con.execute("SELECT COUNT(*) FROM duckdb_tables() WHERE temporary AND table_name LIKE '\\_\\_xtx\\_lk%' "
+                               "ESCAPE '\\'").fetchall()[0][0]
+
+        D = make()
+        G = XtX.design_groups(D, "g")
+        kept = D.filter(G @ np.array([0., 5., 6.]) > 1)
+        H = XtX.design_groups(D, "g", lazy=True)
+        means = H @ XtX.design_statistic(D.column("x") * (G @ np.array([1., 2., 3.])), "mean", by=H)
+        for i in range(30):
+            np.asarray(G @ np.array([i, 2., 3.]))
+        last = G @ np.array([1., 2., 3.])
+        assert count() <= 3
+        X = np.column_stack([np.ones(6), x])
+        np.testing.assert_allclose(kept.crossprod(), X[g > 1].T @ X[g > 1])
+        np.testing.assert_allclose(np.sort(np.asarray(last)), np.sort(g))
+        np.testing.assert_allclose(np.asarray(means).sum(), (x * g).sum())
+        # those of a design that is gone go with the next statement of another on the connection
+        del D, G, H, kept, means, last
+        gc.collect()
+        assert make().n == 6
+        assert count() == 0

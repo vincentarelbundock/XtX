@@ -5,8 +5,12 @@ Kata e711.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import uuid
+import weakref
+from collections import deque
+from functools import cached_property
 from typing import Any
 
 from . import _core
@@ -24,17 +28,13 @@ def is_parquet_source(data: Any) -> bool:
     return one(data)
 
 
-def _quote_string(s: str) -> str:
-    return "'%s'" % s.replace("'", "''")
-
-
 def _parquet_select(paths: Any) -> str:
     ps = list(paths) if isinstance(paths, (list, tuple)) else [paths]
     ps = [os.fspath(p) for p in ps]
     for p in ps:
         if "\0" in p:
             raise ValueError("A Parquet path has an embedded null character.")
-    return "SELECT * FROM read_parquet([%s])" % ", ".join(_quote_string(p) for p in ps)
+    return _core.sql_text("parquet", ps)
 
 
 def parquet_design(spec: Any, paths: Any, *, table: str | None = None, **kw: Any):
@@ -81,12 +81,45 @@ class RelationConnection:
     def execute(self, sql: str) -> Any:
         return self._relation.query(self.NAME, sql)
 
+    @cached_property
+    def id(self) -> int:
+        """The number of the connection, which other relations of it have too."""
+        return self.execute(_core.sql_text("fn", "connection", [])).fetchall()[0][0]
+
     def write(self, name: str, frame: Any) -> None:
         """Copy a data frame to the temporary table `name`. A relation has no register(): duckdb finds a frame by the
         name of a Python variable, but reads a table of that name first. So the variable has a random name."""
         variable = f"{name}_{uuid.uuid4().hex}"
         eval("query(NAME, sql)", {variable: frame, "query": self._relation.query, "NAME": self.NAME,
                                   "sql": _core.sql_text("copy", name, variable)})
+
+
+# The temporary tables that nothing refers to, with their connections: a weak reference, or the number of that of a relation.
+_unused: deque = deque()
+
+
+def _drop_later(owner: Any, con: Any, name: str) -> None:
+    """Drop temporary table `name` once `owner` is gone.  That can be at any time, also while a result is read from the
+    connection: the table is only listed here, and the next statement of XtX on the connection drops it."""
+    where = con.id if isinstance(con, RelationConnection) else weakref.ref(con)
+    weakref.finalize(owner, _unused.append, (where, name)).atexit = False
+
+
+def _drop_unused(con: Any) -> None:
+    for _ in range(len(_unused)):
+        try:
+            where, name = _unused.popleft()
+        except IndexError:  # (another thread)
+            return
+        if isinstance(where, int):
+            here, alive = isinstance(con, RelationConnection) and con.id == where, True
+        else:
+            here, alive = where() is con, where() is not None
+        if here:
+            with contextlib.suppress(Exception):
+                con.execute(_core.sql_text("drop_table", name))
+        elif alive:
+            _unused.append((where, name))
 
 
 def check_stable(con: Any, select: str, table: str | None) -> None:
@@ -105,7 +138,8 @@ def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw:
 
     if table is not None:
         raise ValueError("Give `table` only with a connection.")
-    return remote_design(spec, RelationConnection(relation), _select=f"SELECT * FROM {RelationConnection.NAME}", **kw)
+    return remote_design(spec, RelationConnection(relation), _select=_core.sql_text("fn", "table", [RelationConnection.NAME]),
+                         **kw)
 
 
 def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: str | None = None, **kw: Any):

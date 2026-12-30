@@ -295,7 +295,7 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     from ._remote import _sql_column
     from ._remote_columns import RemoteColumn, _Node, _stem
     from ._remote_dialects import DialectConnection
-    from ._remote_source import RelationConnection
+    from ._remote_source import RelationConnection, _drop_later, _drop_unused
 
     D = g.design
     levels = g._index
@@ -307,6 +307,7 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     if isinstance(D._con, DialectConnection):
         join = _core.sql_text("join_values", [_literal(x) for x in levels], v.ravel(), key, conv is not None)
     else:
+        _drop_unused(D._con)
         frame = pd.DataFrame({"k1": levels, **dict(zip(names, v.T))})
         if isinstance(D._con, RelationConnection):
             D._con.write(stem, frame)
@@ -319,6 +320,8 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
         join = _core.sql_text("join", stem, key, conv is not None)
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
     node = _Node(stem, _core.sql_text("joined", out), join, columns=tuple(out))
+    if not isinstance(D._con, DialectConnection):
+        _drop_later(node, D._con, stem)
     return RemoteColumn(D, [_sql_column(c) for c in out], (node,), vec=vec)
 
 
@@ -534,7 +537,8 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
             if p.id.startswith("__xtx_p") and p.join and len(p.columns) == 1:
                 name = f"{stem}_rows"
                 shared = (p.id, name, lookup_join(self.query(name)))
-        nd = _Node(stem, items, join, tuple(n.id for n in nodes), cte, count, tuple(names), shared)
+        nd = _Node(stem, items, join, tuple(n.id for n in nodes), cte, count, tuple(names), shared,
+                   self.nodes)
         return RemoteColumn(D, [f"s.{name}" for name in names], nodes + (nd,), vec=self.vec)
 
     @property

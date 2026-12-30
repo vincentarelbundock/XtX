@@ -296,3 +296,32 @@ local({
         c(2L, 1L)
     )
 })
+
+## The temporary table of a lookup goes once nothing refers to it, and not
+## before: a filtered design still reads it. (Only the tables of lookups are
+## counted: others can go at any time.)
+local({
+    if (!requireNamespace("duckdb", quietly = TRUE)) return()
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    d <- data.frame(x = c(1, 2, 4, 7, 9, 3), g = c(1, 1, 2, 2, 3, 3))
+    DBI::dbWriteTable(con, "d", d)
+    D <- design_matrix(~ x, con, table = "d")
+    g <- design_groups(D, "g")
+    count <- function() {
+        DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM duckdb_tables() WHERE temporary AND table_name LIKE 'xtx_lookup%'")$n
+    }
+    kept <- D[(g %*% c(0, 5, 6)) > 1, ]
+    ## (a grouped lookup, whose join reads the first one)
+    h <- design_groups(D, "g", lazy = TRUE)
+    means <- h %*% design_statistic(with(D, x) * (g %*% c(1, 2, 3)), "mean", by = h)
+    for (i in 1:30) design_statistic(g %*% c(i, 2, 3), "sum")
+    invisible(gc())
+    last <- g %*% c(1, 2, 3)
+    expect_true(count() <= 5)
+    invisible(gc())
+    X <- cbind(1, d$x)
+    expect_equal(unname(crossprod(kept)), crossprod(X[d$g > 1, ]))
+    expect_equal(design_statistic(last, "sum"), 12, check.attributes = FALSE)
+    expect_equal(design_statistic(means, "sum"), sum(d$x * d$g), check.attributes = FALSE)
+})

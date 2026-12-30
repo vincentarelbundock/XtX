@@ -52,6 +52,7 @@ import numpy as np
 from . import _core, _explain, _fuse
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
+from ._remote_source import _drop_unused
 from ._numpy import unwrap
 from ._optional import F, pd
 from ._structure import Structure
@@ -385,6 +386,7 @@ class RemoteDesign(_RemoteRows):
     def __init__(self, con: Any, source: str, types: dict[str, str], layout: Callable,
                  filt: str, log: list, pending_levels: bool):
         self._extra: tuple = ()
+        self._held: tuple = ()  # what has the temporary tables that the source reads
         self._con, self._source, self._types = con, source, types
         self._duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
         self._filter, self._log = filt, log
@@ -518,6 +520,7 @@ class RemoteDesign(_RemoteRows):
         if _explain.previewing.get():
             raise _explain.Pending()
         self._log.append(sql)
+        _drop_unused(self._con)
         try:
             frame = self._con.execute(sql).df()
         except Exception as e:
@@ -875,8 +878,10 @@ class RemoteDesign(_RemoteRows):
         src = _render_nodes(self._source, nodes)
         filt = _sql_fn("&", f"({self._filter})", _sql_fn("true", cond))
         # A filtered design has the original levels, even if some disappear.
-        return RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._log,
-                            self._pending_levels)
+        out = RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._log,
+                           self._pending_levels)
+        out._held = (self._held, nodes)
+        return out
 
     @record
     def __matmul__(self, B: Any):

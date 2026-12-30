@@ -94,6 +94,7 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"table", 1, "SELECT * FROM $1"}, {"schema", 1, "SELECT * FROM ($1) AS s LIMIT 0"},
     {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"rowid", 1, "SELECT rowid FROM $1 LIMIT 0"},
     {"enum", 2, "SELECT enum_range($1) FROM ($2) AS s LIMIT 1"}, {"settings", 0, "SELECT name FROM duckdb_settings()"},
+    {"connection", 0, "SELECT current_connection_id() AS id"},
     /* the sum of the weights of the rows $1, in all or by group */
     {"total", 1, "WITH b AS ($1) SELECT SUM(__xtx_w) AS t FROM b"},
     {"totals", 1, "WITH b AS ($1) SELECT __xtx_g, SUM(__xtx_w) AS t FROM b GROUP BY __xtx_g"},

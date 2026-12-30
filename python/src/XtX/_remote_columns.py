@@ -16,7 +16,7 @@ from __future__ import annotations
 from ._graph import record
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -60,6 +60,7 @@ class _Node:
     count_group: Any = None
     columns: tuple = ()  # generated output names, excluding group count markers
     shared_input: tuple | None = None  # optional (producer id, CTE name, join)
+    held: tuple = field(default=(), compare=False, repr=False)  # nodes whose SQL is in `join`: their tables stay
 
 
 def _render_nodes(source, nodes, required=None):
