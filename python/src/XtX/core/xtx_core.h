@@ -279,6 +279,7 @@ typedef struct {
     /* the components in the order they were added (the formula's): kind
        (0 factor, 1 numeric) and index among the factors or numerics */
     int *ckind, *cidx;
+    const void *dummy;   /* NULL, or the term with factors whose one column this numeric term is (X'WX) */
 } sterm;
 
 typedef struct {
