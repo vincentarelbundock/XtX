@@ -124,7 +124,7 @@ static void plan_read(const int *v, xtx_len len, int check, gplan *P)
 	    const int *s = take(&r, 4, 0, INT_MAX);
 	    g->l = s[0]; g->m = s[1]; g->groups = s[2]; g->count = s[3];
 	    double size = (double) g->l * g->m;
-	    if (size > p || g->groups > P->m) invalid_plan();
+	    if (size > p || g->groups < 0 || g->groups > P->m) invalid_plan();
 	    g->local = take(&r, g->l, 0, P->q - 1);
 	    g->dest = take(&r, size, 0, last);
 	    g->cell = take(&r, g->m, 0, (g->groups ? g->groups : P->m) - 1);
