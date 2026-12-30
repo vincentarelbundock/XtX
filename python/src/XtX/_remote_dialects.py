@@ -126,9 +126,15 @@ class DialectConnection:
         self._con, self._kind = con, _driver(con) or "dbapi"
         self._names: list[str] = []  # the Boolean and text columns, and "b" or "t" for each
         self._kinds = ""
-        if self._kind == "alchemy" and not hasattr(con, "exec_driver_sql"):  # an engine
+        self._engine = self._kind == "alchemy" and not hasattr(con, "exec_driver_sql")
+        if self._engine:
             self._con = con.connect()
         self.dialect = dialect or self._find()
+
+    def close(self) -> None:
+        """Give a connection back to its engine. That of the user stays open."""
+        if self._engine:
+            self._con.close()
 
     def _find(self) -> str:
         con = self._con

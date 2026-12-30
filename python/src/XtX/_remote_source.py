@@ -110,5 +110,8 @@ def column_names(data: Any, table: str | None) -> list[str]:
     if table is None:
         return []  # (an error of remote_design())
     if isinstance(data, DialectConnection):
-        return list(data.source(table)[1])
+        try:
+            return list(data.source(table)[1])
+        finally:
+            data.close()
     return list(data.table('"%s"' % table.replace('"', '""')).columns)

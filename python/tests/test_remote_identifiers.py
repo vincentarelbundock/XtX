@@ -111,6 +111,17 @@ def test_a_formula_without_a_dot_reads_the_columns_once():
         assert sum("pragma_table_info(" in sql for sql in statements) == 1
 
 
+def test_a_dot_takes_one_connection_of_an_engine(tmp_path):
+    sa = pytest.importorskip("sqlalchemy")
+    engine = sa.create_engine(f"sqlite:///{tmp_path}/d.db", poolclass=sa.QueuePool, pool_size=1, max_overflow=0,
+                              pool_timeout=1)
+    with engine.begin() as con:
+        con.exec_driver_sql("CREATE TABLE d(x REAL)")
+        con.exec_driver_sql("INSERT INTO d VALUES (3)")
+    D = model_matrix("~ .", engine, materializer=XtX.FormulaicMaterializer, materializer_params={"table": "d"})
+    np.testing.assert_array_equal(D.crossprod(), [[1, 3], [3, 9]])
+
+
 def test_postgres_metadata_and_execution_agree(monkeypatch):
     con = DialectConnection(object(), "postgres")
     queries = []
