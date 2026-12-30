@@ -14,7 +14,7 @@ options(width = 200)
 
 #title()
 
-Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row's group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the #link("../operations.html#groupings")[groupings] of `XtX`, the group means are grouped sums, and the transformation is written once for a data frame and for a database table. The remote examples need the duckdb package (and DBI in R).
+Fixed-effect estimators remove group means: the within transformation subtracts from each variable its mean in the row's group, and least squares on the demeaned variables gives the fixed-effect slopes, without one dummy column per group. With the #link("../operations.html#groups")[groupings] of `XtX`, the group means are grouped sums, and the transformation is written once for a data frame and for a database table. The remote examples need the duckdb package (and DBI in R).
 
 = Data
 
@@ -120,7 +120,7 @@ Keep the table unchanged while using a lazy grouping. By default, XtX records th
 
 = The within transformation
 
-A column minus its group means is `v - g %*% design_statistic(v, "mean", by = g)` in R. The within (one-way fixed effect) slope of `y` on `x` demeans both and regresses one on the other; `design_statistic(list(...), "sum")` reads the two sums it needs in one query remotely. In Python, `design_statistic()` takes a design, so the group means of a vector are `g.T @ v` divided by the group sizes `g.counts`, and `D.column()` gives the variables.
+A column minus its group means is `v - g %*% design_statistic(v, "mean", by = g)` in R. The within (one-way fixed effect) slope of `y` on `x` demeans both and regresses one on the other; `design_statistic(list(...), "sum")` reads the two sums it needs in one query remotely. In Python, the group means of a vector are `g.T @ v` divided by the group sizes `g.counts`, and `D.column()` gives the variables.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[

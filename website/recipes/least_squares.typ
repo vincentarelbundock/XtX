@@ -133,7 +133,7 @@ fo = "y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2"
 
 = Coefficients
 
-In R, `qr()` on a design is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns, and `qr.coef()` solves for the coefficients. The normal equations use `design_fuse()` to request both crossproducts together. In Python, `D.crossprod()` and `D.T @ y` give the two products.
+`qr()` on a design, `XtX.qr()` in Python, is the Cholesky factor of $X^top X$, with the pivoting of `lm()` for aliased columns. Its coefficients are refined from the residuals. The normal equations need the two products $X^top X$ and $X^top y$ only, and no column can be redundant.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
@@ -152,9 +152,10 @@ c(qr = all.equal(b_qr, coef(fit)),
 ```python
 D = model_matrix(fo, d, materializer=XtX.FormulaicMaterializer).rhs
 y = d["y"].to_numpy()
-b = np.linalg.solve(D.crossprod(), D.T @ y)
-X = np.asarray(D)
-np.allclose(b, np.linalg.lstsq(X, y, rcond=None)[0])
+b_qr = XtX.qr(D).coef(y)
+b_ne = np.linalg.solve(D.crossprod(), D.T @ y)
+b = np.linalg.lstsq(np.asarray(D), y, rcond=None)[0]
+np.allclose(b_qr, b), np.allclose(b_ne, b)
 ```
   ]
 ]
@@ -188,7 +189,7 @@ np.allclose(b, np.linalg.lstsq(np.asarray(D), y, rcond=None)[0])
   ]
 ]
 
-Without missing values, `design_matrix()` builds the model frame without the copy of the whole data that `na.omit()` makes when it drops nothing. With missing values, the rows must be subset, so that part of the gain disappears: see the last task of the #link("../index.html")[introduction].
+Without missing values, `design_matrix()` builds the model frame without the copy of the whole data that `na.omit()` makes when it drops nothing. With missing values, the rows must be subset, so that part of the gain disappears.
 
 = Weights
 
@@ -271,7 +272,7 @@ np.abs(S.T @ (w * (y - S @ bw))).max()
   ]
 ]
 
-Measured on 1,000,000 rows with 20,000 firms and 30 years (20,030 columns), on an AMD Ryzen AI 7 PRO 450 with 8 threads: the sparse matrix takes 0.03 s in R and 0.02 s in Python, its Gram 0.25 s and 0.19 s, and the whole fit (matrix, Gram and sparse solve) 0.8 s in R and 0.3 s in Python. The dense $X^top X$ from `crossprod(D)` takes 2.0 s and 0.7 s and holds 3.2 GB, and solving it took 25 s with NumPy's OpenBLAS (on one thread). Before `XtX` built the sparse matrix from the rows' entries, the conversion alone took 48 s in R and 49 s in Python on this design.
+Measured on 1,000,000 rows with 20,000 firms and 30 years (20,030 columns), on an AMD Ryzen AI 7 PRO 450 with 8 threads: the sparse matrix takes 0.03 s in R and 0.02 s in Python, its Gram 0.25 s and 0.19 s, and the whole fit (matrix, Gram and sparse solve) 0.8 s in R and 0.3 s in Python. The dense $X^top X$ from `crossprod(D)` takes 2.0 s and 0.7 s and holds 3.2 GB, and solving it took 25 s with NumPy's OpenBLAS (on one thread).
 
 = On a database
 

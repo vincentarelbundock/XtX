@@ -16,7 +16,7 @@ options(width = 200)
 
 #title()
 
-A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `XtX` handles repeated rows. It goes with the #link("../operations.html")[Operations] page.
+A design behaves like the dense model matrix: each operation on it gives the result of the same operation on the matrix. This page lists those equivalents, for base R and for NumPy and pandas, then shows how to get a sparse matrix and how `XtX` handles repeated rows. The guides for #link("../r.html")[R] and #link("../python.html")[Python] explain the calls.
 
 The examples use the data of the benchmarks: 200,000 rows with five numeric variables and two factors, of 10 and 5 levels, and the model `y ~ x1 * f1 + x2 + x3 + x4 + x5 + f2` (28 columns: an intercept, the five numeric variables, and 22 factor dummies and interactions). The benchmarks time R, on one thread, in a fresh R process each.
 
@@ -160,7 +160,7 @@ b = D.to_formulaic("sparse")
 
 = Repeated rows
 
-When rows have identical predictor values, `XtX` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. This is R only (see #link("../operations.html#r-and-python")[R and Python]). The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
+When rows have identical predictor values, `XtX` can compute the result once per distinct row and reuse it for every matching row. Row-wise results stay identical bit for bit. This pays on combinations of designs, such as the Jacobians of comparisons, `s1 * D1 - s0 * D0`; designs built from a formula cost so little per row that they rarely need it. This is R only. The option `xtx.dedup` controls this: `"auto"` (default), `TRUE` (always) or `FALSE` (never).
 
 Repeated rows are found once per design matrix and remembered, so the first call pays for the search. The first two timings include design construction. The cached timing reuses both the design and its groups. Here, the quadratic form of `D1 - D0`, the difference of two designs with a factor set to two levels, has 1,000 patterns over 200,000 rows.
 
