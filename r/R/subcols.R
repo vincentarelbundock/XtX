@@ -79,7 +79,7 @@ xtx_sub_bad <- function(x) {
     P <- xtx_sub_of(x)
     cols <- xtx_sub_cols(x)
     other <- setdiff(seq_len(ncol(P)), cols)
-    cand <- if (length(other)) which(!finite_rows(P)) else integer()
+    cand <- if (length(other) && !xtx_design_bounded(P)) which(!finite_rows(P)) else integer()
     hit <- logical(length(cand))
     xtx_sub_blocks(x, cand, function(r, Xc, pos) {
         hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
@@ -231,7 +231,7 @@ print.xtx_sub <- function(x, ...) {
         ncol(xtx_sub_of(x)),
         if (xtx_is_remote(x)) "remote " else ""
     ))
-    xtx_print_columns(dimnames(x)[[2L]])
+    xtx_print_columns(colnames(x))
     invisible(x)
 }
 

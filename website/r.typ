@@ -61,7 +61,7 @@ dim(m$x)
 length(m$y)
 ```
 
-*New data.* Give a design in place of the formula. The new rows are coded with the levels, the contrasts and the parameters of transformations, such as those of `poly()`, of the first data. A fitted model works too:
+*New data.* Give a design in place of the formula. The new rows are coded with the levels, the contrasts and the parameters of transformations, such as those of `poly()`, of the first data. A fitted model of a class listed in `?design_parts` works too, such as `lm`, `glm` or `lmer`; for any other, start from the training data. For a supported model:
 
 ```r
 new <- data.frame(hours = c(30, 40), educ = "school")

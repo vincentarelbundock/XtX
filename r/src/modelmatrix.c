@@ -481,6 +481,30 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     return out;
 }
 
+/* The variables `vars` must have the sizes that `setup` has for them: the
+   fill and the kernels read as many cells without looking. */
+static void check_vars(SEXP setup, SEXP vars)
+{
+    int nVar = asInteger(VECTOR_ELT(setup, XTX_SETUP_NVAR));
+    const int *nlevs = INTEGER(VECTOR_ELT(setup, XTX_SETUP_NLEVS));
+    const int *columns = INTEGER(VECTOR_ELT(setup, XTX_SETUP_COLUMNS));
+    const int *count = INTEGER(VECTOR_ELT(setup, XTX_SETUP_COUNT));
+    int nterms = asInteger(VECTOR_ELT(setup, XTX_SETUP_NTERMS));
+    const int *fac = nterms > 0 ? INTEGER(VECTOR_ELT(setup, XTX_SETUP_FACTORS)) : NULL;
+    if (TYPEOF(vars) != VECSXP || XLENGTH(vars) < nVar)
+	error("internal error: the design lacks a variable of its terms");
+    for (int i = 0; i < nVar; i++) {
+	SEXP v = VECTOR_ELT(vars, i);
+	int used = 0;
+	for (int k = 0; k < nterms && !used; k++)
+	    if (count[k] > 0 && fac[i + (R_xlen_t) k * nVar]) used = 1;
+	if (used && columns[i] > 0 &&
+	    (nrows(v) != nrows(VECTOR_ELT(vars, 0)) ||
+	     (nlevs[i] ? TYPEOF(v) != INTSXP && TYPEOF(v) != LGLSXP : ncols(v) != columns[i])))
+	    error("internal error: a variable does not have the size of its design");
+    }
+}
+
 /* The variables as the fill and the kernels read them: numeric (non-factor
    integer or double) variables coerced to double, exactly as R does.  A
    variable that no term uses (the response) is not read: it is left as it
@@ -493,6 +517,7 @@ SEXP xtx_vars(SEXP setup, SEXP vars)
     int rhs_response = asInteger(VECTOR_ELT(setup, XTX_SETUP_RHS_RESPONSE)),
 	nterms = asInteger(VECTOR_ELT(setup, XTX_SETUP_NTERMS));
     const int *fac = nterms > 0 ? INTEGER(VECTOR_ELT(setup, XTX_SETUP_FACTORS)) : NULL;
+    check_vars(setup, vars);
     SEXP variable = PROTECT(allocVector(VECSXP, nVar));
     for (int i = 0; i < nVar; i++) {
 	SEXP v = VECTOR_ELT(vars, i);
@@ -519,6 +544,11 @@ SEXP xtx_vars(SEXP setup, SEXP vars)
    leading dimension so that they can work on a block of rows.  Each cell
    gets the same operations as in R. */
 
+/* The 0-based level of a code. NA and the codes outside the levels, which only
+   a malformed factor has, wrap to values above any level: one comparison finds
+   both, and the cell is NA, as in the row kernels (level_of() in core/rows.c). */
+#define LEVEL(code, adj) ((unsigned) (code) - 1u + (unsigned) (adj))
+
 static void firstfactor(double *x, R_xlen_t ldx, int nr, int ncx,
 			const double *c, int nrc, int ncc, const int *v, int adj)
 {
@@ -527,8 +557,7 @@ static void firstfactor(double *x, R_xlen_t ldx, int nr, int ncx,
 	const double *cj = &c[j * (R_xlen_t)nrc];
 	XTX_UNROLL
 	for (int i = 0; i < nr; i++)
-	    if (v[i] == NA_INTEGER) xj[i] = NA_REAL;
-	    else xj[i] = cj[v[i] - 1 + adj];
+	    xj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? cj[LEVEL(v[i], adj)] : NA_REAL;
     }
 }
 
@@ -542,8 +571,7 @@ static void addfactor(double *x, R_xlen_t ldx, int nr, int ncx,
 	    const double *ck = &c[k * (R_xlen_t)nrc];
 	    XTX_UNROLL
 	    for (int i = 0; i < nr; i++)
-		if (v[i] == NA_INTEGER) yj[i] = NA_REAL;
-		else yj[i] = ck[v[i] - 1 + adj] * xj[i];
+		yj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? ck[LEVEL(v[i], adj)] * xj[i] : NA_REAL;
 	}
     }
 }
@@ -579,12 +607,10 @@ static void firstfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
 	    map_column(tab, map, nrc, j0 + j);
 	    XTX_UNROLL
 	    for (int i = 0; i < nr; i++)
-		if (v[i] == NA_INTEGER) xj[i] = NA_REAL;
-		else xj[i] = tab[v[i] - 1 + adj];
+		xj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? tab[LEVEL(v[i], adj)] : NA_REAL;
 	} else {
 	    for (int i = 0; i < nr; i++)
-		if (v[i] == NA_INTEGER) xj[i] = NA_REAL;
-		else xj[i] = map[v[i] - 1 + adj] == j0 + j ? 1.0 : 0.0;
+		xj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? (map[LEVEL(v[i], adj)] == j0 + j ? 1.0 : 0.0) : NA_REAL;
 	}
     }
     free(tab);
@@ -602,12 +628,10 @@ static void addfactor_map(double *x, R_xlen_t ldx, int nr, int ncx,
 	    if (tab) {
 		XTX_UNROLL
 		for (int i = 0; i < nr; i++)
-		    if (v[i] == NA_INTEGER) yj[i] = NA_REAL;
-		    else yj[i] = tab[v[i] - 1 + adj] * xj[i];
+		    yj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? tab[LEVEL(v[i], adj)] * xj[i] : NA_REAL;
 	    } else {
 		for (int i = 0; i < nr; i++)
-		    if (v[i] == NA_INTEGER) yj[i] = NA_REAL;
-		    else yj[i] = (map[v[i] - 1 + adj] == j0 + k ? 1.0 : 0.0) * xj[i];
+		    yj[i] = LEVEL(v[i], adj) < (unsigned) nrc ? (map[LEVEL(v[i], adj)] == j0 + k ? 1.0 : 0.0) * xj[i] : NA_REAL;
 	    }
 	}
     }
@@ -656,6 +680,7 @@ typedef struct {
 
 static void colfill_init(colfill *F, SEXP setup, SEXP vars)
 {
+    check_vars(setup, vars);
     F->setup = setup;
     F->vars = vars;
     F->n = nrows(VECTOR_ELT(vars, 0));

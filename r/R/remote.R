@@ -907,6 +907,9 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
             next
         }
         lv <- xl[[v$name]]
+        if (is.null(lv) && !is.null(D$plan$model)) {
+            xtx_stop_levels(v$name)
+        }
         D$vars[[j]]$levels <- lv
         ## No second DISTINCT when the plan kept exactly the levels just
         ## read from these complete rows. Scoring new data still validates.
@@ -1587,10 +1590,14 @@ xtx_chunk_design <- function(D, chunk) {
     if (!is.null(plan$data_classes)) {
         stats::.checkMFClasses(plan$data_classes, mf)
     }
+    if (!is.null(plan$model)) {
+        xtx_check_levels(plan, mf)
+    }
     design <- design_matrix(plan$terms, mf, contrasts.arg = plan$contrasts)
     if (isTRUE(plan$drop_intercept)) {
         design <- xtx_drop_intercept(design)
     }
+    xtx_check_columns(plan, design)
     omit <- attr(mf, "na.action")
     keep <- seq_len(nrow(chunk))
     if (length(omit)) {

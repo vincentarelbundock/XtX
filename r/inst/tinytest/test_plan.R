@@ -162,7 +162,7 @@ expect_error(design_matrix(Db, train, newdata = b), "`newdata` is for a fitted m
 expect_error(design_matrix(fit, train, newdata = b), "only one of `data` and `newdata`", fixed = TRUE)
 expect_identical(as.matrix(design_matrix(fit)), model.matrix(fit))
 ## (exported for package developers since jf7f)
-expect_false("design_parts" %in% getNamespaceExports("XtX"))
+expect_true("design_parts" %in% getNamespaceExports("XtX"))
 expect_false("design_plan" %in% getNamespaceExports("XtX"))
 
 ## output = : the design of a fitted model's training rows, plans, matrices
@@ -215,4 +215,53 @@ local({
         design_matrix(fl, newdata = d[1:5, ], output = "matrix"),
         as.matrix(design_matrix(fl, newdata = d[1:5, ]))
     )
+})
+
+## na.action with a formula: as in model.frame(), and as model.matrix()
+## without it
+local({
+    d <- data.frame(y = c(1, 2, 3, 4), x = c(1, NA, 3, 5), f = c("a", "b", "c", "a"))
+    f <- y ~ log(x) + f
+    for (na in list(na.omit, na.exclude, na.pass, "na.omit", "na.pass", NULL)) {
+        ref <- model.matrix(f, model.frame(f, d, na.action = na))
+        expect_true(strict_identical(as.matrix(design_matrix(f, d, na.action = na)), ref))
+        expect_true(strict_identical(as.matrix(design_matrix(f, d, na.action = na, fallback = TRUE)), ref))
+        expect_true(strict_identical(design_matrix(f, d, na.action = na, output = "matrix"), ref))
+        expect_true(strict_identical(as.matrix(design_matrix(design_matrix(f, output = "plan"), d, na.action = na)), ref))
+        ## a model frame is evaluated already
+        frame <- model.frame(f, d, na.action = NULL)
+        expect_true(strict_identical(as.matrix(design_matrix(f, frame, na.action = na)), ref))
+        ## without `data`
+        y <- d$y
+        x <- d$x
+        g <- d$f
+        expect_true(strict_identical(as.matrix(design_matrix(y ~ x + g, na.action = na)),
+                                     model.matrix(y ~ x + g, model.frame(y ~ x + g, na.action = na))))
+        ## the design is reused as any other
+        D <- design_matrix(y ~ x + f, d, na.action = na)
+        plan <- design_matrix(y ~ x + f, d, na.action = na, output = "plan")
+        same <- d[c(4, 1), ]
+        expect_identical(as.matrix(design_matrix(D, same)), as.matrix(design_matrix(plan, same)))
+        expect_equal(as.vector(as.matrix(within(D, x <- 2))[, "x"]), rep(2, nrow(D)))
+    }
+    for (args in list(list(), list(fallback = TRUE), list(output = "matrix"), list(output = "plan"))) {
+        expect_error(do.call(design_matrix, c(list(f, d, na.action = na.fail), args)), "missing values")
+    }
+    expect_equal(nrow(design_matrix(y ~ ., d, na.action = na.pass)), 4L)
+    ## (without it, options("na.action") as in model.matrix())
+    expect_equal(nrow(design_matrix(f, d)), 3L)
+    if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
+        con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
+        DBI::dbWriteTable(con, "d", d)
+        for (na in list(na.omit, na.exclude, na.pass, NULL)) {
+            R <- as.matrix(design_matrix(y ~ x + (f == "a"), con, table = "d", na.action = na))
+            M <- as.matrix(design_matrix(y ~ x + (f == "a"), d, na.action = na))
+            expect_equal(unname(R)[, ], unname(M)[, ])
+        }
+        ## (the levels are learned from the complete rows)
+        expect_error(as.matrix(design_matrix(y ~ x + f, con, table = "d", na.action = na.pass)), "new level")
+        expect_error(crossprod(design_matrix(y ~ x + f, con, table = "d", na.action = na.fail)), "missing values")
+        expect_equal(nrow(design_matrix(y ~ x + f, con, table = "d")), 3L)
+        DBI::dbDisconnect(con, shutdown = TRUE)
+    }
 })

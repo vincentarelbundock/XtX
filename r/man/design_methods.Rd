@@ -42,6 +42,9 @@
 \alias{print.xtx_column}
 \alias{cbind.xtx_matrix}
 \alias{cbind.xtx_column}
+\alias{rbind.xtx_matrix}
+\alias{is.na.xtx_matrix}
+\alias{anyNA.xtx_matrix}
 \alias{crossprod.xtx_column}
 \alias{\%*\%.xtx_column}
 \alias{t.xtx_column}
@@ -117,6 +120,12 @@
 \method{cbind}{xtx_matrix}(..., deparse.level = 1)
 
 \method{cbind}{xtx_column}(..., deparse.level = 1)
+
+\method{rbind}{xtx_matrix}(..., deparse.level = 1)
+
+\method{is.na}{xtx_matrix}(x)
+
+\method{anyNA}{xtx_matrix}(x, recursive = FALSE)
 
 \method{crossprod}{xtx_column}(x, y = NULL, ...)
 
@@ -719,7 +728,8 @@ groups and weighted, in one query.
 is a column with several columns, and no query is run. A design enters by
 its columns, one per factor level (in memory, by its dense matrix), so
 \code{crossprod(D)} remains the faster product for a design with many levels.
-\code{cbind()} of a grouping is an error.
+\code{cbind()} of a grouping is an error. \code{rbind()} of designs in memory is the
+matrix of their rows; it is an error for remote ones.
 
 A remote \code{Z} has the algebra of the matrix in memory, with the same names:
 \itemize{

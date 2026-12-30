@@ -208,6 +208,9 @@ Ops.xtx_group_stat <- function(e1, e2) {
 length.xtx_group_stat <- function(x) prod(dim(x))
 
 #' @export
+mean.xtx_group_stat <- function(x, ...) mean(as.matrix(x), ...)
+
+#' @export
 t.xtx_group_stat <- function(x) t(as.matrix(x))
 
 #' @export

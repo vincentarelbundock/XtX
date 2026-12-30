@@ -20,7 +20,9 @@ design_matrix(
 )
 }
 \arguments{
-\item{object}{A model formula or \code{terms} object, a reusable design, or a fitted model.
+\item{object}{A model formula or \code{terms} object, a reusable design, or a
+fitted model of a class that has a \code{\link[=design_parts]{design_parts()}} method: any other
+model is an error.
 A numeric matrix (its column names, if any, unique) is wrapped as a
 design backed by that dense matrix: every operation of a design works on
 it, through the dense computation, so that code can hold a design in
@@ -30,22 +32,21 @@ every case, structured when a formula allows it and dense otherwise.}
 \code{\link[=design_reduce]{design_reduce()}} (optionally set \code{chunk_size} in \code{...}), a replayable
 reader function (see \code{n_chunks}), or a data frame as in
 \code{\link[stats:model.matrix]{stats::model.matrix()}}. For a design or plan, the
-new data to apply it to: \code{design_matrix(D, data)}. For a fitted model
-it is passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} unchanged: new rows to encode
-as the model does are \code{newdata}. A database connection (with
+new data to apply it to: \code{design_matrix(D, data)}. For a fitted model,
+the same as \code{newdata}. A database connection (with
 \code{table}) or Parquet paths give a remote design: see the section
 \emph{Remote data}.}
 
 \item{contrasts.arg, xlev}{As in \code{\link[stats:model.matrix]{stats::model.matrix()}}.}
 
-\item{na.action}{Only used when reusing a design or plan: how the model frame
-treats missing values. Defaults to \code{\link[stats:na.pass]{stats::na.pass()}}, so the output
-has one row per row of \code{data}.}
+\item{na.action}{How the model frame treats missing values, as in
+\code{\link[stats:model.frame]{stats::model.frame()}}. For new data (a design, a plan or a fitted
+model), the default is \code{\link[stats:na.pass]{stats::na.pass()}}, so the output has one row per
+row of \code{data}. For a formula, the default is \code{getOption("na.action")},
+as in \code{\link[stats:model.matrix]{stats::model.matrix()}}, usually \code{\link[stats:na.omit]{stats::na.omit()}}.}
 
-\item{...}{With a fitted model and \code{newdata}, arguments selecting the model
-component, such as \code{component = "precision"} for a beta regression.
-Without \code{newdata}, passed to \code{\link[stats:model.matrix]{stats::model.matrix()}} for non-formula objects;
-otherwise ignored, as in \code{model.matrix.default()}. For remote data,
+\item{...}{With a fitted model, arguments of its \code{\link[=design_parts]{design_parts()}} method,
+such as \code{component = "precision"} for a beta regression; otherwise ignored, as in \code{model.matrix.default()}. For remote data,
 \code{engine} and \code{chunk_size} (see the section \emph{Remote data}); any other argument
 is then an error, unless \code{object} is a fitted model.}
 
@@ -72,8 +73,9 @@ matrix, a base R matrix.}
 \code{output = "design"}), return the dense model matrix that stats builds
 for the same request, wrapped as a design (as \code{design_matrix()} wraps a
 numeric matrix), instead of an error. A
-fitted model with \code{newdata} follows \code{\link[stats:predict.lm]{stats::predict.lm()}}. The error is
-raised if stats fails as well.}
+design, a plan or a fitted model with new data follows
+\code{\link[stats:predict.lm]{stats::predict.lm()}}. The error is raised if stats fails as well. A new
+level of a factor and an unsupported model remain errors.}
 
 \item{n_chunks}{For a replayable reader supplied as \code{data}, the number of
 batches. With a one-sided formula, \code{\link[=design_reduce]{design_reduce()}} calls the reader
@@ -156,6 +158,11 @@ does not store its frame (fitted with \code{model = FALSE}, say) is an error:
 give the data with \code{newdata}. The design keeps its plan, so that it can
 be reused on new data and given new values of its variables with
 \code{within()} (see \link{design_methods}).
+
+Only the models of the classes listed in \code{\link[=design_parts]{design_parts()}} are supported. For
+any other model, such as a \code{gam} or a \code{fixest}, and for the variables whose
+levels a model does not store, start from the training data:
+\code{design_matrix(design_matrix(formula, train), batch)}.
 }
 
 \section{Remote data}{

@@ -1,5 +1,40 @@
 # XtX 0.0.1.8
 
+* **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept
+  only the classes of models listed in `?design_parts`, each tested against its
+  own `model.matrix()` and `predict()`. Any other model is an error, also with
+  `fallback = TRUE` and on remote data, even if it inherits from `lm` or `glm`.
+  The matrix of new data could be wrong without a warning: `fixest::feols()` and
+  `rms::ols()` took the factor levels of the new data, which swaps categories
+  when their order differs, and a `gam` lost the columns of its smooth terms.
+  Use `design_matrix(design_matrix(formula, train), new)`, or write a method.
+* `design_parts()` is exported: a package, or a user, supports a class of models
+  with a method. A design whose columns are not the coefficients of the fit is an
+  error, and so is a variable whose levels or contrasts the fit does not store,
+  such as a character variable with `nlme::gls()`.
+* `design_matrix(fit, new)` is `design_matrix(fit, newdata = new)`. It went to
+  `model.matrix()`, which needs the response in the new data. `contrasts.arg` and
+  `xlev` with a fitted model are errors.
+* `design_matrix(plan, data, fallback = TRUE)` is an error when `data` has a new
+  factor level, as without `fallback`. It returned a matrix with other columns
+  than those of the plan.
+* `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
+  a database. It was ignored: with `na.fail`, rows with missing values were
+  dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.
+* `rbind()` of designs gives the matrix of their rows, as `cbind()` does of their
+  columns; it gave a matrix of internal pieces. `anyNA()` and `is.na()` see the
+  missing values of a design, and `cbind()`, `rbind()` and `mean()` read the values of
+  a grouped statistic that `design_fuse()` or `lazy = TRUE` has deferred.
+* A factor made by hand with codes outside its levels gives missing values in
+  `as.matrix()` of a design, as in its products; memory beside the contrasts was read.
+* A rewording of `model.matrix.default()` in a new version of R no longer turns
+  designs into dense matrices without a word: XtX runs the function of R whatever
+  its text, and warns if it cannot.
+* Loading the package takes a third of the time; the first design does that work.
+* Rows of a design (`D[boot, ]`, 50 times) and products of some of its columns
+  (`D[, j] %*% b`, 15 times) are faster on large data.
+* A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with
+  contrasts no longer makes the design copy every other variable of the data (#25).
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%

@@ -22,6 +22,7 @@ expect_equal(
         "design_groups",
         "design_matrices",
         "design_matrix",
+        "design_parts",
         "design_statistic",
         "design_sweep",
         "design_reduce",
@@ -504,4 +505,47 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(tcrossprod(t(R_m), "x"), crossprod(X_m, d_m$x), check.attributes = FALSE)
     expect_error(tcrossprod(B_m, R_m), "remote")
     test_con_done(con)
+}
+
+## rbind(), anyNA(), is.na() and mean() answer for the matrix of the design
+db <- data.frame(y = c(1, 2, 3, 4), x = c(1, NA, 3, Inf), f = factor(c("a", "b", "b", NA)))
+Db <- design_matrix(design_matrix(y ~ x + f, data.frame(y = 1:3, x = 1:3 / 2, f = factor(c("a", "b", "b")))), db)
+Mb <- as.matrix(Db)
+for (X in list(Db, 2 * Db, 2 * Db - Db, Db[, 2:3], Db[c(4, 1, 1, 2), ], XtX:::as_design(Mb))) {
+    M <- as.matrix(X)
+    expect_identical(rbind(X, X), rbind(M, M))
+    expect_identical(rbind(1, X, last = seq_len(ncol(M))), rbind(1, M, last = seq_len(ncol(M))))
+    expect_identical(anyNA(X), TRUE)
+    expect_identical(is.na(X), is.na(M))
+    expect_error(mean(X), "colMeans")
+}
+expect_identical(rbind(Db, 1 * Db, Db[, 1:3]), rbind(Mb, 1 * Mb, Mb))
+last <- c(1, 2, 3)
+expect_identical(rbind(Db, last), rbind(Mb, last))
+expect_identical(rbind(Db, last, deparse.level = 0), rbind(Mb, last, deparse.level = 0))
+# an infinite value is not a missing one; a column without missing values
+expect_false(anyNA(Db[c(1, 3), ]))
+expect_false(anyNA(design_matrix(~x, data.frame(x = c(1, Inf)))))
+expect_true(anyNA(0 * design_matrix(~x, data.frame(x = c(1, Inf)))))
+expect_false(anyNA(Db[, 1]))
+expect_false(anyNA(Db[0, ]))
+expect_identical(design_fuse({
+    E <- 2 * Db
+    rbind(E, Db)
+}), rbind(2 * Mb, Mb))
+expect_error(rbind(design_groups(Db, c(1, 1, 2, 2)), 1), "grouping")
+if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
+    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
+    DBI::dbWriteTable(con, "db", db[1:3, ])
+    R <- design_matrix(~x, con, table = "db")
+    expect_false(anyNA(R))
+    expect_error(rbind(R, R), "stay in the database")
+    R <- design_matrix(design_matrix(~x, data.frame(x = 1:3 / 2)), con, table = "db")
+    expect_true(anyNA(R))
+    expect_true(anyNA(R[, 2]))
+    expect_false(anyNA(R[, 1]))
+    expect_true(anyNA(with(R, x)))
+    expect_equal(sum(is.na(R)), 1)
+    expect_error(mean(R[, 2]), "colMeans")
+    DBI::dbDisconnect(con, shutdown = TRUE)
 }
