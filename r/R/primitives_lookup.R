@@ -86,7 +86,6 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     ## (the key's frame, with its nodes: the lookup reads them)
     frame <- unclass(key)$frame
     con <- xtx_con(frame)
-    q <- function(x) xtx_qi(frame, x)
     ksql <- unclass(key)$sql
     tab <- if (is.null(levels)) data.frame(code = seq_len(nrow(vm))) else as.data.frame(levels, stringsAsFactors = FALSE)
     if (length(ksql) != ncol(tab)) {
@@ -94,7 +93,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     }
     names(tab) <- paste0("k", seq_along(ksql))
     tab[] <- lapply(tab, function(x) if (is.factor(x)) as.character(x) else x)
-    on <- xtx_sql_text(frame, "on", ksql, vapply(tab, is.character, NA))
+    text <- vapply(tab, is.character, NA)
     for (j in seq_along(vcols)) {
         tab[[vcols[j]]] <- if (int) as.integer(vm[, j]) else vm[, j]
     }
@@ -111,11 +110,11 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
         stem,
         col,
         xtx_frame_nodes(frame),
-        sprintf("l.%s AS %s", vcols, q(col)),
-        sprintf(" LEFT JOIN %s AS l ON %s", q(tn), on),
+        xtx_sql_text(frame, "joined", col),
+        xtx_sql_text(frame, "join", xtx_qi(frame, tn), ksql, text),
         ref = list(table = tn, key = ksql, type = if (int) "integer" else "double")
     )
-    xtx_column(xtx_frame_add(xtx_remote_unscaled(frame), node), sprintf("s.%s", q(col)))
+    xtx_column(xtx_frame_add(xtx_remote_unscaled(frame), node), xtx_sql_fn("column", col))
 }
 
 ## A data frame written to the temporary table `name`: registered with
@@ -192,7 +191,7 @@ xtx_c_key <- function(x, vars, data = NULL) {
         if (length(miss)) {
             stop(sprintf("No column `%s` in the remote data.", miss[1L]), call. = FALSE)
         }
-        return(xtx_column(x, sprintf("s.%s", xtx_qi(x, vars)), type = unname(x$src$types[vars])))
+        return(xtx_column(x, xtx_sql_fn("column", vars), type = unname(x$src$types[vars])))
     }
     d <- data %||% x$vars
     miss <- setdiff(vars, names(d))

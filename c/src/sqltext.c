@@ -45,6 +45,10 @@ static int literal(const char *s, double *x)
 #define KEY(k) "CASE WHEN " KEY_MISSING(k) " THEN error('the grouping variable has missing values') ELSE (" k ") END"
 #define KEY_MISSING(k) "(" k ") IS NULL OR (typeof(" k ") IN ('FLOAT','DOUBLE') AND isnan(TRY_CAST((" k ") AS DOUBLE)))"
 
+#define Z "(($1 - $2) / $3)"
+#define PNORM(z, below, above) "CASE WHEN $3 > 0 AND isfinite(" Z ") THEN xtx_pnorm(" z ") WHEN $3 < 0 OR isnan($3) OR " \
+    "isnan($1 - $2) THEN " Z " * " NAN_SQL " WHEN " Z " IS NULL THEN NULL WHEN $1 < $2 THEN " below " ELSE " above " END"
+
 /* Where the rules of DuckDB for NULL, NaN and the infinities differ from those that the hosts promise. */
 static const struct { const char *name; int n; const char *sql; } functions[] = {
     {"log", 1, LOG("ln", "$1")}, {"log2", 1, LOG("log2", "$1")}, {"log10", 1, LOG("log10", "$1")},
@@ -64,11 +68,32 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"isnan", 1, "COALESCE(isnan(CAST($1 AS DOUBLE)), FALSE)"}, {"isinf", 1, "COALESCE(isinf(CAST($1 AS DOUBLE)), FALSE)"},
     {"isfinite", 1, "COALESCE(isfinite(CAST($1 AS DOUBLE)), FALSE)"},
     {"missing", 1, "COALESCE(isnan(CAST($1 AS DOUBLE)), TRUE)"},
+    /* conditions of a WHERE on a column as it is stored, which skip rows by its range (the second drops NULL too) */
+    {"not_null", 1, "$1 IS NOT NULL"}, {"not_nan", 1, "$1 <> 'NaN'::DOUBLE"},
     {"*", 2, "CAST(($1) AS DOUBLE) * CAST(($2) AS DOUBLE)"},
-    {"text", 1, "CAST($1 AS VARCHAR)"},
+    {"double", 1, "CAST($1 AS DOUBLE)"}, {"text", 1, "CAST($1 AS VARCHAR)"},
+    {"exp", 1, "exp($1)"}, {"sqrt", 1, "sqrt($1)"}, {"abs", 1, "abs($1)"},
+    {"&", 2, "($1 AND $2)"}, {"|", 2, "($1 OR $2)"}, {"!", 1, "(NOT $1)"},
+    {"ifelse", 3, "(CASE WHEN $1 THEN $2 ELSE $3 END)"},
     /* a group key: is it missing; the key, and an error where it is (DuckDB) */
     {"key_missing", 1, KEY_MISSING("$1")},
     {"key", 1, KEY("$1")},
+    /* the distributions of R at x = $1 with location $2 and scale $3, where one of these is a column, or not a finite number
+       (a positive one for the scale): the macros take only z.  A scale of zero is a point mass, a negative one gives NaN. */
+    {"pnorm", 3, PNORM(Z, "0.0", "1.0")}, {"pnorm_upper", 3, PNORM("-" Z, "1.0", "0.0")},
+    {"dnorm", 3, "CASE WHEN $3 > 0 AND isfinite(" Z ") THEN xtx_dnorm(" Z ") / $3 WHEN $3 < 0 OR isnan($3) OR isnan($1) OR "
+                 "isnan($2) THEN " Z " * " NAN_SQL " WHEN " Z " IS NULL THEN NULL WHEN isinf($3) THEN 0.0 "
+                 "WHEN isnan($1 - $2) THEN " NAN_SQL " WHEN $3 = 0 AND $1 = $2 THEN CAST('Infinity' AS DOUBLE) ELSE 0.0 END"},
+    /* (here $1 is the quantile of the standard distribution, infinite at 0 and 1 whatever the scale) */
+    {"qnorm", 3, "CASE WHEN $3 > 0 AND isfinite($1) THEN $2 + $3 * $1 WHEN ($1 + $2 + $3) IS NULL THEN NULL "
+                 "WHEN isnan($1) OR isnan($2) OR isnan($3) OR ($3 < 0 AND isfinite($1)) THEN " NAN_SQL
+                 " WHEN isinf($1) THEN $1 ELSE $2 END"},
+    {"pcauchy", 3, "CASE WHEN $3 > 0 THEN xtx_pcauchy(" Z ") ELSE " Z " * " NAN_SQL " END"},
+    {"pcauchy_upper", 3, "CASE WHEN $3 > 0 THEN xtx_pcauchy(-" Z ") ELSE " Z " * " NAN_SQL " END"},
+    /* statements about a source: a table (its name in SQL), or the SELECT that reads it */
+    {"table", 1, "SELECT * FROM $1"}, {"schema", 1, "SELECT * FROM ($1) AS s LIMIT 0"},
+    {"describe", 1, "DESCRIBE SELECT * FROM ($1) AS s"}, {"rowid", 1, "SELECT rowid FROM $1 LIMIT 0"},
+    {"enum", 2, "SELECT enum_range($1) FROM ($2) AS s LIMIT 1"}, {"settings", 0, "SELECT name FROM duckdb_settings()"},
 };
 
 /* The largest (or smallest) of n values: NULL or NaN where one is (that of the last missing one, as pmax()). */
@@ -110,6 +135,11 @@ char *xtx_sql_fn(const char *name, int n, const char *const *a)
     sb_init(&b);
     if (n > 0 && (!strcmp(name, "greatest") || !strcmp(name, "least"))) {
         extreme_into(&b, name, n, a);
+        return sb_take(&b);
+    }
+    if (n == 1 && !strcmp(name, "column")) {
+        sb_puts(&b, "s.");
+        quote_into(&b, a[0]);
         return sb_take(&b);
     }
     if (n == 2 && !strcmp(name, "logb") && literal(a[1], &x)) {	/* a number: its log is one too */
@@ -374,15 +404,105 @@ char *xtx_sql_reduce(const xtx_sql_reduce_req *q)
     return sb_take(&b);
 }
 
-char *xtx_sql_on(int n, const char *const *keys, const int *text)
+char *xtx_sql_constants(int ns, const char *const *s, int nx, const double *x, const char *type)
+{
+    int i;
+    sbuf b;
+    sb_init(&b);
+    for (i = 0; i < ns + nx; i++) {
+        if (i) sb_puts(&b, ", ");
+        if (i >= ns) { double_into(&b, x[i - ns]); continue; }
+        if (type) sb_puts(&b, "CAST(");
+        string_into(&b, s[i]);
+        if (type) sb_printf(&b, " AS %s)", type);
+    }
+    return sb_take(&b);
+}
+
+char *xtx_sql_items(const char *select, int n, const char *const *exprs, const char *const *names)
+{
+    int i;
+    sbuf b;
+    sb_init(&b);
+    if (select) sb_puts(&b, "SELECT s.*");
+    for (i = 0; i < n; i++) {
+        sb_printf(&b, "%s%s AS ", i || select ? ", " : "", exprs[i]);
+        quote_into(&b, names[i]);
+    }
+    if (select) sb_printf(&b, " FROM (%s) AS s", select);
+    return sb_take(&b);
+}
+
+/* ------------------------------------------------------------------------
+   Tables with a row by group
+   ------------------------------------------------------------------------ */
+static void on_into(sbuf *b, int n, const char *const *keys, const int *text)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        sb_puts(b, i ? " AND " : " ON ");
+        sb_printf(b, text && text[i] ? "CAST(%s AS VARCHAR) = l.k%d" : "%s = l.k%d", keys[i], i + 1);
+    }
+}
+
+char *xtx_sql_join(const char *table, int n, const char *const *keys, const int *text, int count)
+{
+    sbuf b;
+    sb_init(&b);
+    /* the groups are counted before the join repeats their rows */
+    sb_printf(&b, count ? " LEFT JOIN (SELECT *, COUNT(*) OVER () AS ng FROM %s AS t) AS l" : " LEFT JOIN %s AS l", table);
+    on_into(&b, n, keys, text);
+    return sb_take(&b);
+}
+
+char *xtx_sql_joined(int n, const char *const *names, const char *count, int found)
 {
     int i;
     sbuf b;
     sb_init(&b);
     for (i = 0; i < n; i++) {
-        sb_puts(&b, i ? " AND " : "");
-        sb_printf(&b, text && text[i] ? "CAST(%s AS VARCHAR) = l.k%d" : "%s = l.k%d", keys[i], i + 1);
+        sb_printf(&b, "%sl.v%d AS ", i ? ", " : "", i + 1);
+        quote_into(&b, names[i]);
     }
+    if (count) {        /* (a key that is NULL matches nothing) */
+        sb_puts(&b, found ? ", l.k1 IS NOT NULL AS " : ", l.ng AS ");
+        quote_into(&b, count);
+    }
+    return sb_take(&b);
+}
+
+char *xtx_sql_join_values(int n, const char *const *levels, int p, const double *x, const char *key, int text)
+{
+    int i, j;
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, " LEFT JOIN (VALUES ");
+    for (i = 0; i < n; i++) {
+        sb_printf(&b, "%s(%s", i ? ", " : "", levels[i]);
+        for (j = 0; j < p; j++) {
+            sb_puts(&b, ", ");
+            double_into(&b, x[(size_t) i * p + j]);
+        }
+        sb_puts(&b, ")");
+    }
+    sb_puts(&b, ") AS l(k1, ");
+    names_into(&b, p, "v");
+    sb_puts(&b, ")");
+    on_into(&b, 1, &key, &text);
+    return sb_take(&b);
+}
+
+char *xtx_sql_parquet(int n, const char *const *files)
+{
+    int i;
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "SELECT * FROM read_parquet([");
+    for (i = 0; i < n; i++) {
+        if (i) sb_puts(&b, ", ");
+        string_into(&b, files[i]);
+    }
+    sb_puts(&b, "])");
     return sb_take(&b);
 }
 
@@ -598,9 +718,10 @@ char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const
 static const struct { const char *op, *sig; } builders[] = {
     {"fn", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
-    {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"on", "S?N"}, {"types", "sS"},
+    {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
-    {"definitions", ""}, {"date", "s"}, {"where", "ss"},
+    {"definitions", ""}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
+    {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"cells", "sssS?S?n"}, {"gram", "sN?n"}, {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
     {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"},
 };
@@ -705,9 +826,20 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         if (a[4].n && a[4].n != a[2].n) return -2;
         *out = xtx_sql_distinct(str(a), str(a + 1), a[2].n, a[2].s, ints(a + 4), str(a + 3));
     }
-    else if (!strcmp(op, "on")) {
-        if (a[1].n && a[1].n != a[0].n) return -2;
-        *out = xtx_sql_on(a[0].n, a[0].s, ints(a + 1));
+    else if (!strcmp(op, "constants")) *out = xtx_sql_constants(a[0].n, a[0].s, a[1].n, a[1].x, str(a + 2));
+    else if (!strcmp(op, "items")) {
+        if (a[1].n != a[2].n) return -2;
+        *out = xtx_sql_items(str(a), a[1].n, a[1].s, a[2].s);
+    }
+    else if (!strcmp(op, "parquet")) *out = xtx_sql_parquet(a[0].n, a[0].s);
+    else if (!strcmp(op, "join")) {
+        if (a[2].n && a[2].n != a[1].n) return -2;
+        *out = xtx_sql_join(str(a), a[1].n, a[1].s, ints(a + 2), num(a + 3));
+    }
+    else if (!strcmp(op, "joined")) *out = xtx_sql_joined(a[0].n, a[0].s, str(a + 1), num(a + 2));
+    else if (!strcmp(op, "join_values")) {
+        if (!a[0].n || a[1].n % a[0].n) return -2;
+        *out = xtx_sql_join_values(a[0].n, a[0].s, a[1].n / a[0].n, a[1].x, str(a + 2), num(a + 3));
     }
     else *out = xtx_sql_types(str(a), a[1].n, a[1].s);
     return *out ? 0 : !strcmp(op, "fn") || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ? -2 : -1;

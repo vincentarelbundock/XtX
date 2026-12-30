@@ -92,7 +92,6 @@ xtx_group_join <- function(x) {
     fr <- unclass(key)$frame
     stem <- xtx_node_stem("grp", fr)
     cols <- paste0(stem, "_", seq_len(x$k))
-    on <- xtx_sql_text(fr, "on", keys)
     ## A later sweep reads the previous rows twice. Bind them once
     ## when rendering the frame, after combining all input nodes.
     cte <- NULL
@@ -102,16 +101,12 @@ xtx_group_join <- function(x) {
         cte <- paste0(stem, "_rows")
         sql <- x$query(cte)
     }
-    items <- sprintf("l.v%d AS %s", seq_len(x$k), cols)
     cache <- attr(x$group, "group_cache")
     requested <- !is.null(cache) && is.null(cache$G) && !xtx_is_db(xtx_con(x$group$design)) &&
         any(vapply(xtx_graph_context$counts, identical, NA, cache))
-    if (requested) items <- c(items, sprintf("l.ng AS %s_ng", stem))
-    lookup_join <- function(sql) {
-        ## Count the grouped rows before the join expands them again.
-        if (requested) sql <- sprintf("SELECT *, COUNT(*) OVER () AS ng FROM (%s) AS grouped_rows", sql)
-        sprintf(" LEFT JOIN (%s) AS l ON %s", sql, on)
-    }
+    count <- if (requested) paste0(stem, "_ng")
+    items <- xtx_sql_text(fr, "joined", cols, count)
+    lookup_join <- function(sql) xtx_sql_text(fr, "join", sprintf("(%s)", sql), keys, NULL, requested)
     nd <- xtx_node("group", stem, cols, xtx_frame_nodes(fr), items, lookup_join(sql))
     ## Repeating a factor lookup costs a second join. Restrict the
     ## extra CTE to one prediction column, leaving wide inputs inline.
@@ -136,11 +131,10 @@ xtx_group_join <- function(x) {
             alt <- nd
             alt$count_cte <- name
             alt$count_sql <- sql
-            alt$join <- sprintf(" LEFT JOIN %s AS l ON %s", name, on)
+            alt$join <- xtx_sql_text(fr, "join", name, keys)
             ## A key participating in an equality match cannot be NULL.
             ## Carry only a hit flag to preserve zero on an unmatched join.
-            items[length(items)] <- sprintf("l.k1 IS NOT NULL AS %s_ng", stem)
-            alt$items <- paste(items, collapse = ", ")
+            alt$items <- xtx_sql_text(fr, "joined", cols, count, TRUE)
             nd$scalar_count <- alt
         }
     }

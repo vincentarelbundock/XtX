@@ -175,11 +175,6 @@ class RemoteGroups:
         """The SQL of the key and the conversion of its values (exact keys, see RemoteDesign._group_key)."""
         return self.design._group_key(self.key)
 
-    def _on(self) -> str:
-        """The condition that joins the rows of the design to a table `l` of the levels, or of _reduce()."""
-        key, conv = self._sql_key()
-        return _core.sql_text("on", [key], [conv is not None])
-
     def _positions(self, values: Any, conv: Any = None) -> np.ndarray:
         """The level of each key value returned by the database (0-based); `conv` converts the text of an exact
         key."""
@@ -283,40 +278,33 @@ class RemoteGroupsT:
 
 def _literal(v: Any) -> str:
     """A level of a key as SQL."""
-    from ._remote import _sql_double
-
     if isinstance(v, (bool, np.bool_)):
-        return "TRUE" if v else "FALSE"
+        return str(v).upper()
     if isinstance(v, (int, np.integer)):
         return str(int(v))
     if isinstance(v, Decimal) and v.is_finite():
         return format(v, "f")
     if isinstance(v, (float, np.floating)):
-        return _sql_double(float(v))
-    text = "'%s'" % str(v).replace("'", "''")
-    if isinstance(v, datetime.datetime):
-        return f"CAST({text} AS TIMESTAMP)"
-    return f"CAST({text} AS DATE)" if isinstance(v, datetime.date) else text
+        return _core.sql_text("constants", None, float(v))
+    kind = "TIMESTAMP" if isinstance(v, datetime.datetime) else "DATE" if isinstance(v, datetime.date) else None
+    return _core.sql_text("constants", str(v), None, kind)
 
 
 def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     """Join the values by level: a temporary table in DuckDB, a list of values in another database."""
-    from . import _core
-    from ._remote import _sql_double
     from ._remote_columns import RemoteColumn, _Node, _stem
     from ._remote_dialects import DialectConnection
     from ._remote_source import RelationConnection
 
     D = g.design
     levels = g._index
-    if g._sql_key()[1] is not None:
+    key, conv = g._sql_key()
+    if conv is not None:
         levels = [format(x, "f") if isinstance(x, Decimal) else str(x) for x in levels]
     names = ["v%d" % (j + 1) for j in range(v.shape[1])]
     stem = _stem("lk", D._types)
     if isinstance(D._con, DialectConnection):
-        rows = ", ".join("(%s, %s)" % (_literal(lv), ", ".join(_sql_double(float(x)) for x in r))
-                         for lv, r in zip(levels, v))
-        table = "(VALUES %s) AS l(k1, %s)" % (rows, ", ".join(names))
+        join = _core.sql_text("join_values", [_literal(x) for x in levels], v.ravel(), key, conv is not None)
     else:
         frame = pd.DataFrame({"k1": levels, **dict(zip(names, v.T))})
         if isinstance(D._con, RelationConnection):
@@ -327,10 +315,9 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
                 D._con.execute(_core.sql_text("copy", stem, stem + "_r"))
             finally:
                 D._con.unregister(stem + "_r")
-        table = f"{stem} AS l"
+        join = _core.sql_text("join", stem, key, conv is not None)
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
-    node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {g._on()}",
-                 columns=tuple(out))
+    node = _Node(stem, _core.sql_text("joined", out), join, columns=tuple(out))
     return RemoteColumn(D, ["s.%s" % c for c in out], (node,), vec=vec)
 
 
@@ -528,18 +515,14 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         D = self.g.design
         stem = _stem("grp", D._types)
         names = [f"{stem}_{j}" for j in range(self.k)]
-        items = ", ".join(f"l.v{j} AS {name}" for j, name in enumerate(names, 1))
         cte = f"{stem}_rows" if self.nested else None
         nodes = self.nodes if self.nested else ()
-        count = None
-        if self.g in requested_counts.get() and "_metadata" not in self.g.__dict__:
-            items += f", l.ng AS {stem}_ng"
-            count = self.g
+        count = self.g if self.g in requested_counts.get() and "_metadata" not in self.g.__dict__ else None
+        items = _core.sql_text("joined", names, None if count is None else f"{stem}_ng")
+        key, conv = self.g._sql_key()
 
         def lookup_join(sql):
-            if count is not None:
-                sql = f"SELECT *, COUNT(*) OVER () AS ng FROM ({sql}) AS grouped_rows"
-            return f" LEFT JOIN ({sql}) AS l ON {self.g._on()}"
+            return _core.sql_text("join", f"({sql})", key, conv is not None, count is not None)
 
         join = lookup_join(self.query(cte) if cte else self.sql)
         shared = None

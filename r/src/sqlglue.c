@@ -428,7 +428,7 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
 }
 
 /* A text of the core by name (xtx_sql_text() in core/sqltext.c): `op`, and the list of its arguments, each character,
-   numeric, logical or NULL. */
+   numeric, logical or NULL.  Its strings are UTF-8, whatever the encoding of the arguments. */
 SEXP xtx_c_sql_text(SEXP op, SEXP args)
 {
     int i, j, rc, n = LENGTH(args);
@@ -441,7 +441,7 @@ SEXP xtx_c_sql_text(SEXP op, SEXP args)
 	a[i].x = NULL;
 	if (TYPEOF(e) == STRSXP) {
 	    const char **q = (const char **) R_alloc((size_t) (a[i].n + 1), sizeof(char *));
-	    for (j = 0; j < a[i].n; j++) q[j] = cstr(e, j);
+	    for (j = 0; j < a[i].n; j++) q[j] = Rf_translateCharUTF8(STRING_ELT(e, j));
 	    a[i].s = q;
 	} else if (e != R_NilValue) {
 	    double *x = (double *) R_alloc((size_t) (a[i].n + 1), sizeof(double));
@@ -454,7 +454,7 @@ SEXP xtx_c_sql_text(SEXP op, SEXP args)
     rc = xtx_sql_text(cstr(op, 0), n, a, &s);
     if (rc == -2) Rf_error("unknown statement '%s', or arguments that do not fit it", cstr(op, 0));
     if (rc) Rf_error("out of memory");
-    return ScalarString(mkChar(s));
+    return ScalarString(mkCharCE(s, CE_UTF8));
 }
 
 /* ---- y0cf ---- */

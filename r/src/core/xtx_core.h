@@ -1353,9 +1353,11 @@ typedef struct {
 xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req *q);
 /* ---- the SQL of columns and statistics, for both hosts (sqltext.c) ---- */
 /* A function of SQL expressions, with the rules for NULL, NaN and the infinities that the hosts promise: log, log2, log10,
-   logb (x, base), log1p, plogis, pow (R's), power (NumPy's), greatest and least (of any number), * (as doubles), isnan, isinf,
-   isfinite and missing (never NULL), and of a group key: key (an error where it is missing) and key_missing.  A number is
-   written CAST('...' AS DOUBLE).  NULL: another name or number of arguments. */
+   logb (x, base), log1p, plogis, pow (R's), power (NumPy's), greatest and least (of any number), * (as doubles), exp, sqrt, abs,
+   the distributions of R with a location and a scale, isnan, isinf, isfinite and missing (never NULL), &, |, ! and ifelse of
+   conditions, casts to double and text, column (a raw name: the column of the source `s`), and of a group key: key (an error
+   where it is missing) and key_missing.  Also the statements of one line about a source: table, schema, describe, rowid, enum
+   and settings.  A number is written CAST('...' AS DOUBLE).  NULL: another name or number of arguments. */
 char *xtx_sql_fn(const char *name, int n, const char *const *args);
 /* A condition on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
    `a` and `b`, "%in%" with `b` the list of constants (it can be empty; nan_b: a missing value is one of them), or
@@ -1386,9 +1388,20 @@ typedef struct {
     const int *text;            /* by key: return it as the text of the database (NULL: none) */
 } xtx_sql_reduce_req;
 char *xtx_sql_reduce(const xtx_sql_reduce_req *q);
-/* The condition that joins the rows `s` to a table `l` with a row by group, on its keys k1, ..., which hold the text of
-   the database for the keys of `text` (NULL: none). */
-char *xtx_sql_on(int n, const char *const *keys, const int *text);
+/* The constants s, as text (of the type `type`, NULL: none), then x, as doubles, with ", " between them. */
+char *xtx_sql_constants(int ns, const char *const *s, int nx, const double *x, const char *type);
+/* n expressions with their (raw) names, for a SELECT; or, with `select`, the SELECT that adds them to its columns. */
+char *xtx_sql_items(const char *select, int n, const char *const *exprs, const char *const *names);
+/* The SELECT that reads Parquet files (DuckDB). */
+char *xtx_sql_parquet(int n, const char *const *files);
+/* The join of the rows `s` to `table` (a name, or a SELECT in brackets), which has a row by group, on its keys k1, ....  They
+   hold the text of the database for the keys of `text` (NULL: none).  `count`: with the column ng, its number of rows. */
+char *xtx_sql_join(const char *table, int n, const char *const *keys, const int *text, int count);
+/* The items of a SELECT that read the columns v1, ... of that table, with their (raw) names, and with `count`, under that
+   name, ng, or `found`: does the row have a group? */
+char *xtx_sql_joined(int n, const char *const *names, const char *count, int found);
+/* That join with a table of constants, on one key: n levels (SQL), and p numbers for each, level after level. */
+char *xtx_sql_join_values(int n, const char *const *levels, int p, const double *x, const char *key, int text);
 /* The within-group Gram of the columns `x` by one key, in `groups` groups of `n` rows in all (0: not known): p1, ... (its
    upper triangle by column), valid, nrows.  An empty statement, or a result that is not valid, sends the host to the
    ordinary join with the means. */
