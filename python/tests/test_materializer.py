@@ -438,3 +438,12 @@ def test_the_data_of_a_design_are_not_kept_twice():
         gc.enable()
     assert m.rhs.shape == (20000, 3)
     assert held < 1.5 * 3 * d["x"].nbytes  # (y, x and the logarithm; no positions of the rows, no evaluated factors)
+
+
+def test_products_of_a_model_matrix_do_not_need_the_proxy():
+    """The proxies of wrapt, from which formulaic makes its ModelMatrix, have no `@` before 2.0."""
+    d = pd.DataFrame({"x": [1.0, 2.0, 4.0], "y": [3.0, 1.0, 2.0]})
+    D, X = model_matrix("~ x", d, materializer=XtX.FormulaicMaterializer), np.array([[1.0, 1.0], [1.0, 2.0], [1.0, 4.0]])
+    assert {"__matmul__", "__rmatmul__"} <= vars(type(D)).keys()
+    np.testing.assert_allclose(D @ np.array([1.0, 2.0]), X @ np.array([1.0, 2.0]))
+    np.testing.assert_allclose(d["y"].to_numpy() @ D, d["y"].to_numpy() @ X)

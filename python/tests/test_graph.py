@@ -210,3 +210,28 @@ def test_a_block_belongs_to_its_thread_and_ends_everywhere():
     np.testing.assert_array_equal(seen[0], expected)
     seen = context.run(d.crossprod)  # (a task that started in the block and runs after it)
     np.testing.assert_array_equal(seen, expected)
+
+
+def test_operations_with_one_name_stay_apart():
+    """np.add.reduce and np.add.accumulate are both `add`, J.sum() and np.sum(J) are both `sum`: each has its value."""
+    pd, model_matrix = pytest.importorskip("pandas"), pytest.importorskip("formulaic").model_matrix
+    rng = np.random.default_rng(3)
+    d = pd.DataFrame({"x": rng.normal(size=20), "f": rng.choice(list("ab"), 20)})
+    D = model_matrix("~ x + f", d, materializer=XtX.FormulaicMaterializer).__wrapped__
+    D0 = D.model_spec.get_model_matrix(d.assign(x=d.x + 1)).__wrapped__
+    b, A = np.array([1.0, 2.0, 3.0]), rng.normal(size=(3, 3))
+
+    def values(lazy):
+        e, J, M = D @ b, D - D0, lazy(A)
+        return dict(reduce=np.add.reduce(e), accumulate=np.add.accumulate(e), square=e * e,
+                    outer=np.multiply.outer(e, e), columns=J.sum(), total=np.sum(J), means=J.mean(), mean=np.mean(J),
+                    same=np.transpose(M, (0, 1)) @ M, cross=np.transpose(M) @ M,
+                    axes=np.transpose(M, axes=(0, 1)) @ M)
+
+    expected = values(lambda x: x)
+    with XtX.design_fuse() as out:
+        out.output(**values(out.input))
+        M = out.input(np.ones((2, 3)))
+        assert np.transpose(M, (0, 1)).shape == (2, 3) and np.transpose(M).shape == (3, 2)
+    for name, value in expected.items():
+        np.testing.assert_allclose(out[name], value, rtol=1e-12, err_msg=name)

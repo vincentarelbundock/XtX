@@ -559,3 +559,23 @@ def test_within_a_fused_block(d, formula):
         out.output(coef=p.coef(y), resid=p.resid(y - D @ b), xtx=D.crossprod())
     np.testing.assert_array_equal(out["coef"], q.coef(y))
     np.testing.assert_array_equal(out["resid"], q.resid(y - D @ b))
+
+
+@pytest.mark.parametrize("shift", [0.0, 1e6])
+@pytest.mark.parametrize("dense", [False, True])
+def test_pickle(shift, dense):
+    import copy
+    import pickle
+
+    rng = np.random.default_rng(3)
+    x = shift + rng.normal(size=40)
+    D = XtX.from_blocks([dict(names=["1"]), dict(names=["x"], values=[x]),
+                         dict(names=["b"], positions=[1], codes=rng.integers(0, 2, 40))], n=40)
+    if dense:
+        D = XtX.from_array(np.asarray(D))
+    y = rng.normal(size=40)
+    q = XtX.qr(D)
+    assert (q._centered is not None) == (shift > 0)
+    for q2 in (pickle.loads(pickle.dumps(q)), copy.deepcopy(q)):
+        np.testing.assert_array_equal(q2.coef(y), q.coef(y))
+        np.testing.assert_array_equal(q2.fitted(y), q.fitted(y))
