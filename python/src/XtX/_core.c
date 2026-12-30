@@ -3911,6 +3911,70 @@ static PyObject *py_patterns_totals(PyObject *self, PyObject *args)
     return out;
 }
 
+/* stat_new(stat, G, p): a reduction within groups over blocks of rows
+   (xtx_stat_start() in core/xtx_core.h).  stat_add(state, m, codes, X, w): one
+   block of m rows (codes and w may be None).  stat_next(state): None when the
+   same blocks are needed again, else the results (G x p). */
+typedef struct { xtx_stat *A; PyObject *out; } stat_state;
+
+static void stat_free(PyObject *cap)
+{
+    stat_state *s = (stat_state *) PyCapsule_GetPointer(cap, "XtX.stat");
+    PyMem_Free(s->A);
+    Py_XDECREF(s->out);
+    PyMem_Free(s);
+}
+
+static PyObject *py_stat_new(PyObject *self, PyObject *args)
+{
+    const char *name;
+    int G, p;
+    if (!PyArg_ParseTuple(args, "sii", &name, &G, &p)) return NULL;
+    int op = xtx_stat_code(name);
+    if (op < 0 || G < 0 || p < 0) { PyErr_SetString(PyExc_ValueError, "invalid statistic"); return NULL; }
+    npy_intp dims[2] = {G, p};
+    stat_state *s = (stat_state *) PyMem_Calloc(1, sizeof(stat_state));
+    if (!s) return PyErr_NoMemory();
+    PyObject *cap = PyCapsule_New(s, "XtX.stat", stat_free);
+    if (!cap) { PyMem_Free(s); return NULL; }
+    void *memory = PyMem_Malloc(xtx_stat_size(op, G, p));
+    s->A = (xtx_stat *) memory;
+    s->out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!memory || !s->out) { Py_DECREF(cap); return PyErr_Occurred() ? NULL : PyErr_NoMemory(); }
+    xtx_stat_start(memory, op, G, p, NAN, (double *) PyArray_DATA((PyArrayObject *) s->out));
+    return cap;
+}
+
+typedef struct { xtx_stat *A; const int *codes; npy_intp m; const double *X, *w; } stat_job;
+static void do_stat_add(void *v) { stat_job *a = v; xtx_stat_add(a->A, a->codes, a->m, a->X, a->m, a->w); }
+
+static PyObject *py_stat_add(PyObject *self, PyObject *args)
+{
+    PyObject *cap, *codes, *X_o, *w, *out = NULL;
+    held h = {0};
+    stat_job job = {0};
+    int p;
+    if (!PyArg_ParseTuple(args, "OnOOO", &cap, &job.m, &codes, &X_o, &w)) return NULL;
+    stat_state *s = (stat_state *) PyCapsule_GetPointer(cap, "XtX.stat");
+    if (!s) return NULL;
+    job.A = s->A;
+    if (integers(&h, codes, job.m, "codes", &job.codes, NULL) == 0 &&
+	doubles(&h, w, job.m, NULL, "weights", &job.w) == 0 && doubles(&h, X_o, job.m, &p, "X", &job.X) == 0) {
+	if (!job.X || p != PyArray_DIM((PyArrayObject *) s->out, 1))
+	    PyErr_SetString(PyExc_ValueError, "`X` has the wrong dimensions");
+	else if (run_core(do_stat_add, &job) == 0) out = Py_NewRef(Py_None);
+    }
+    release(&h);
+    return out;
+}
+
+static PyObject *py_stat_next(PyObject *self, PyObject *cap)
+{
+    stat_state *s = (stat_state *) PyCapsule_GetPointer(cap, "XtX.stat");
+    if (!s) return NULL;
+    return Py_NewRef(xtx_stat_next(s->A) ? Py_None : s->out);
+}
+
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
@@ -3996,6 +4060,9 @@ static PyMethodDef methods[] = {
     {"remote_gram", py_remote_gram, METH_VARARGS, "X'WX of a remote design from the sums by cell."},
     {"remote_xty", py_remote_xty, METH_VARARGS, "X'WY of a remote design from the sums by cell."},
     {"remote_gsum", py_remote_gsum, METH_VARARGS, "Sums of the columns by group of a remote design."},
+    {"stat_new", py_stat_new, METH_VARARGS, "Start a reduction within groups over blocks of rows."},
+    {"stat_add", py_stat_add, METH_VARARGS, "Add a block of rows."},
+    {"stat_next", py_stat_next, METH_O, "The results, or None when the same blocks are needed again."},
     {NULL, NULL, 0, NULL}
 };
 

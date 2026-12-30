@@ -752,6 +752,32 @@ void xtx_codes_check(const int *codes, xtx_len n, int G);
    G x k, column-major, filled here. */
 void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *W, int row_major, int nthreads, double *out);
 
+/* Reductions of columns within groups that need more than sums.  Rows arrive
+   in blocks of any size, so that a host never forms the whole matrix, and the
+   results do not depend on the blocks:
+
+     A = xtx_stat_start(memory, op, G, p, na, out);
+     do { for each block of rows: xtx_stat_add(A, ...); } while (xtx_stat_next(A));
+
+   xtx_stat_next() is 1 when the statistic needs another pass over the same
+   blocks (var and sd: two, a third when the squares of a group leave the range
+   of a double), and 0 once out (G x p) holds the results, `na` where a group
+   has a missing value or too few rows.  "varying" gives 0 or 1 per group; the
+   minimum or maximum of 0 and -0 is the first of them.  codes: 1..G, or NULL
+   for one group; X: m x p, columns ld apart; w: NULL, or whole nonnegative
+   frequencies ("var" and "sd" only; a row of frequency 0 is skipped).
+   memory: xtx_stat_size() bytes, aligned for a double. */
+enum { XTX_STAT_MIN, XTX_STAT_MAX, XTX_STAT_VARYING, XTX_STAT_NOBS, XTX_STAT_VAR, XTX_STAT_SD };
+typedef struct xtx_stat xtx_stat;
+int xtx_stat_code(const char *name);  /* the op of a name, or -1 */
+size_t xtx_stat_size(int op, int G, int p);
+xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out);
+void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w);
+int xtx_stat_next(xtx_stat *A);
+/* After the results: the same rows and groups again, for p other columns (at
+   most those of the start). */
+void xtx_stat_columns(xtx_stat *A, int p, double *out);
+
 /* Weighted crosstabs of the codes a (1..Ga) with each of K code vectors
    b[k] (1..Gb[k]), as compressed sparse rows (by a) of the Ga x Gb[k]
    matrices of the sums of w (NULL for 1), the columns 0-based and sorted

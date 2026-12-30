@@ -231,6 +231,7 @@
 * `crossprod(D, weights = w)` is exactly symmetric for weights near `1e200`, and
   an entry is no longer infinite where only `w * x` is too large.
 `crossprod(X, Y)` for two different designs, with or without weights or scales, sums by cell as `crossprod(X)` does: 3 to 10 times faster at 200,000 rows.
+`design_statistic()` computes `"var"` and `"sd"` in double arithmetic with compensated sums, the same on every platform and in Python, up to 1.7 times faster on sorted rows. `"sd"` no longer overflows or underflows when the squares of the values do.
 
 # XtX 0.0.1.7
 
