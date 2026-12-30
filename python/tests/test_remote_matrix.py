@@ -6,12 +6,10 @@ import datetime
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 from formulaic import model_matrix
 
 import XtX
-
-duckdb = pytest.importorskip("duckdb")
 
 
 def _data(n=500):
@@ -172,8 +170,8 @@ def test_literals_of_other_databases():
     from XtX._remote_groups import _literal
 
     assert [_literal(v) for v in (True, np.int64(3), "it's", datetime.date(2020, 1, 2))] == [
-        "TRUE", "3", "'it''s'", "CAST('2020-01-02' AS DATE)"]
-    assert _literal(pd.Timestamp("2020-01-02")) == "CAST('2020-01-02 00:00:00' AS TIMESTAMP)"
+        "TRUE", "3", "'it''s'", "DATE '2020-01-02'"]
+    assert _literal(pd.Timestamp("2020-01-02")) == "TIMESTAMP '2020-01-02 00:00:00'"
 
 
 @pytest.mark.parametrize("f, error", [

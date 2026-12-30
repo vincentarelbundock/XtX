@@ -10,12 +10,12 @@
 ## Working on the core
 
 ```bash
-make sync         # copy c/ into r/src/core and python/src/XtX/core
+make sync         # copy the files of c/ that changed into r/src/core and python/src/XtX/core
 make sync-check   # fail if a copy differs from c/
 make hooks        # once per clone: git refuses a commit whose staged core copies differ from c/
 ```
 
-After editing `c/`, run `make sync` and commit the copies with the change. `make py-test` runs `make sync-check` first. After a change to a header (`*.h`), delete the stale objects before reinstalling the R package: `find r/src -name '*.o' -delete -o -name '*.so' -delete`.
+After editing `c/`, run `make sync` and commit the copies with the change. `make py-test` runs `make sync-check` first. The next installation compiles only what changed, and everything after a change to a header (`*.h`).
 
 A host (R: `r/src/host.c`, `r/src/structured.c`, `r/src/kernels.c`; Python: `python/src/XtX/_core.c`) provides scratch memory, errors and BLAS, and describes a design to the core as a list of terms. The files of the core and what they hold are listed on the architecture page of the website.
 
@@ -30,6 +30,8 @@ XTX_TESTS=full make py-test  # include all in-memory and remote differential see
 
 make test         # install the R package, run tinytest in parallel workers (tools/test-r.R, the fast tier)
 XTX_TESTS=full make test   # the full tier (Parquet, parity loops, slow regressions)
+make databases    # the tests of both packages on PostgreSQL, MySQL and MariaDB, in containers that are removed after
+python tools/compare-languages.py 0:20   # the same random data and operations in R and Python
 R_NOT_CRAN=true R CMD check r    # with the fast tier
 env -u R_NOT_CRAN -u NOT_CRAN -u XTX_TESTS R CMD check r   # as CRAN: only r/inst/tinytest/test_cran.R, on one thread
 ```
@@ -48,7 +50,7 @@ In R, a variable with no SQL translation is evaluated by `xtx_materialize()` (`r
 
 `r/inst/tinytest/test_routes.R` checks that every operation gives the same answer by every route: in memory, on DuckDB, inside a `design_fuse()` block, as a named argument of it, by another way to write the grouping or the weights, and on a design reused with new data. The oracle is base R on `model.matrix()`. A new operation is one line of `ops`. The list `known` holds the wrong answers of today, and `unsupported` the errors by design. The test fails when an entry is no longer true: remove the entry with the fix.
 
-Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). The `databases` job of `python.yml` runs PostgreSQL, MySQL and MariaDB. BigQuery is not tested.
+Every statement is written for DuckDB. `c/src/dialect.c` translates it for other databases just before it is sent (`r/R/dialects.R`, `python/src/XtX/_remote_dialects.py`), so a new statement needs a test on them: `r/inst/tinytest/test_dialects.R` and `python/tests/test_dialects.py` always run on SQLite, and on the servers that the environment variables listed at the top of each file name (PostgreSQL, MySQL, MariaDB; in Python also Spark and Trino). `make databases` starts PostgreSQL, MySQL and MariaDB (`tools/databases.yml`, with docker compose), runs these tests in both languages and removes the servers; `make databases-up`, `test-databases`, `py-test-databases` and `databases-down` are its steps, which the `databases` jobs of CI use too. A server or a driver that is missing is a failure there, and a skip in an ordinary run. Spark, Trino and BigQuery are not in CI: `test_sql_corpus.py` has sqlglot translate the statements for them back to DuckDB and compares the results.
 
 Write SQL in the core, not in R or Python. `c/src/sqltext.c` has the functions, conditions and statistics of columns; both packages ask for a text by name (`xtx_sql_text()` in R, `_core.sql_text()` in Python), so a new one needs an entry in its table and no other C code. Where R and NumPy have different rules, such as for a power or a comparison with a missing value, the core has both and the package names the one it wants.
 
@@ -90,8 +92,8 @@ After each interrupt, check that the session can still compute a small result wi
 GitHub Actions (`.github/workflows`) runs on every push and pull request, and `R.yml` every Monday too, for changes in R-devel and in the packages of CRAN:
 
 - `sync.yml`: `make sync-check`.
-- `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`); `test_dialects.R` and `test_sql_corpus.R` on PostgreSQL, MySQL and MariaDB.
-- `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2), and with the full tier on Python 3.13 on Linux; on Linux, the oldest version of every dependency that `pyproject.toml` allows, the latest without the optional backends (their tests skip), polars without pyarrow, and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`). On macOS, OpenMP is R's runtime, installed by `tools/install-libomp-macos.sh`; the other jobs check that the package runs on several threads.
+- `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`); `make test-databases` on PostgreSQL, MySQL and MariaDB.
+- `python.yml`: `python -m build` (sdist, then the wheel from it), the wheel installed in a fresh virtual environment and `pytest python/tests` run from `python/`, on Linux, macOS and Windows and every supported Python, with polars, pyarrow and duckdb (>= 2), and with the full tier on Python 3.13 on Linux; on Linux, the oldest version of every dependency that `pyproject.toml` allows, the latest without the optional backends (their tests skip), polars without pyarrow, and a build without OpenMP (`-Csetup-args=-Dopenmp=disabled`); `make py-test-databases` on PostgreSQL, MySQL and MariaDB; `tools/compare-languages.py`, which compares the numbers of the two packages. On macOS, OpenMP is R's runtime, installed by `tools/install-libomp-macos.sh`; the other jobs check that the package runs on several threads.
 - `sanitizers.yml`: both packages built with ASan and UBSan, default tier (allowed to fail for now).
 - `wheels.yml` (on pull requests that touch `c/` or `python/`, on tags `py-v*` and by hand): the sdist and the PyPI wheels built with cibuildwheel, for CPython 3.11 to 3.14 on Linux (x86_64 and aarch64, manylinux and musllinux), macOS (x86_64 and arm64, for macOS 11 and later) and Windows (AMD64), all with OpenMP (bundled in the wheel), each tested in a fresh environment (3.11 and 3.14 only); publishes on PyPI on a tag (see Releasing the Python package).
 

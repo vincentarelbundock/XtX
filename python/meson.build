@@ -16,7 +16,7 @@ add_project_arguments(meson.get_compiler('c').get_supported_arguments('-ffp-cont
 # repository (`make sync` there), so that the sdist builds on its own.
 py.extension_module('_core',
   ['src/XtX/_core.c', 'src/XtX/core/tiles.c', 'src/XtX/core/cells.c', 'src/XtX/core/structured.c', 'src/XtX/core/gsum.c',
-   'src/XtX/core/contract.c', 'src/XtX/core/rows.c', 'src/XtX/core/groups.c', 'src/XtX/core/chol.c',
+   'src/XtX/core/contract.c', 'src/XtX/core/rows.c', 'src/XtX/core/groups.c', 'src/XtX/core/keys.c', 'src/XtX/core/chol.c',
    'src/XtX/core/assemble.c', 'src/XtX/core/sql.c', 'src/XtX/core/sqltext.c',
    'src/XtX/core/dialect.c', 'src/XtX/core/fuse.c', 'src/XtX/core/plan.c'],
   include_directories: include_directories('src/XtX'),

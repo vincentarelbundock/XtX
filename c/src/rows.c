@@ -65,11 +65,18 @@ int xtx_thread_id(void)
 #endif
 }
 
+/* Not OpenMP's present maximum alone: a package that sets it to one for the
+   whole process (mgcv::gam() does) must not undo a number that the user gave.
+   The default of xtx_threads() follows it. */
 int xtx_max_threads(void)
 {
     int most = 1;
 #ifdef _OPENMP
+    const char *set = getenv("OMP_NUM_THREADS");
+    long given = set ? strtol(set, NULL, 10) : 0; /* (the first of a list: the outer level) */
+    if (given < 1 || given > INT_MAX) given = omp_get_num_procs();
     most = omp_get_max_threads();
+    if (given > most) most = (int) given;
 #endif
     const char *limit = getenv("OMP_THREAD_LIMIT");
     long m = limit ? strtol(limit, NULL, 10) : 0;
@@ -155,6 +162,9 @@ int xtx_threads(double n, int most)
     if (isnan(n)) {
 	static double quota = 0;  /* (read once, by the host's main thread) */
 	const char *set = getenv("OMP_NUM_THREADS");
+#ifdef _OPENMP
+	if (omp_get_max_threads() < m) m = omp_get_max_threads();
+#endif
 	m = ceil(m / 2);
 	if (m > 1 && !(set && *set)) {
 	    if (quota == 0) quota = xtx_cpu_quota("/proc/self/cgroup", "/sys/fs/cgroup");

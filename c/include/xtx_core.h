@@ -100,7 +100,8 @@ static inline xtx_len xtx_block_count(xtx_len rows, xtx_len size)
 /* The number of the calling thread in its team (0 without OpenMP). */
 int xtx_thread_id(void);
 
-/* The threads available: OpenMP's maximum, capped by OMP_THREAD_LIMIT (1
+/* The threads available: the processors, or OpenMP's maximum when that is larger or
+   OMP_NUM_THREADS is set, capped by OMP_THREAD_LIMIT (1
    without OpenMP).  The hosts give one in a forked process. */
 int xtx_max_threads(void);
 /* The threads to use of the `most` available: n of them (capped), all when n
@@ -290,7 +291,7 @@ void xtx_sums_end(xtx_sums *S);
 xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len);
 
 /* The per-component arrays of a term have ncap entries (its number of
-   components, at most SMAXC - 1), in storage the host provides
+   components; more than SMAXC - 1 for xtx_core_fill() alone), in storage the host provides
    (xtx_core_term_store()), so that a term takes the memory of the
    components it has rather than of SMAXC. */
 typedef struct {
@@ -302,6 +303,7 @@ typedef struct {
     const double **cm;   /* dense contrasts, nrc x fnc; NULL with an index map */
     const int **cmap;    /* the index map (nrc ints), or NULL */
     const double **num;
+    const int **inum;    /* the values when they are integers (num is NULL), for xtx_core_fill() alone */
     int *nvar;           /* index of each numeric's variable */
     int *nnc, *nstride;
     /* the components in the order they were added (the formula's): kind
@@ -320,8 +322,9 @@ typedef struct {
    column `off` with `count` columns, then each component is added in the
    order of the formula's variables.  xtx_core_term_end() sets the counts
    (or marks the term too large for the structured kernels: L = -1).
-   `store` holds the arrays of the term's `ncomp` components (at most
-   SMAXC - 1): xtx_core_term_store(ncomp) bytes, aligned for a pointer,
+   `store` holds the arrays of the term's `ncomp` components (the host
+   checks that there are fewer than SMAXC, except for xtx_core_fill()):
+   xtx_core_term_store(ncomp) bytes, aligned for a pointer,
    that must outlive the term (a multiple of 16 bytes, so that the stores
    of several terms can follow one another in one block). */
 size_t xtx_core_term_store(int ncomp);
@@ -337,6 +340,8 @@ void xtx_core_term_factor_map(sterm *T, int var, int sel, const int *code, int l
    dense algorithm). */
 const double *xtx_core_factor_dense(const sterm *T, int f);
 void xtx_core_term_numeric(sterm *T, int var, const double *x, int nnc);
+/* The same with integers, INT_MIN for a missing one: xtx_core_fill() alone reads them. */
+void xtx_core_term_integer(sterm *T, int var, const int *x, int nnc);
 void xtx_core_term_end(sterm *T);
 /* The intercept: a term with no component. */
 void xtx_core_term_intercept(sterm *T, int off);
@@ -578,15 +583,14 @@ int xtx_core_selection(const double *A, const int *map, int l, int k, int *col, 
 void xtx_core_selection_mode(const double *X, xtx_len R, int k, int l, const int *col,
 			     const double *val, double *o);
 
-/* The dense model matrix X (n x p, column-major; every entry is written):
+/* The dense model matrix X (n x k, column-major; every entry is written): the
+   columns `cols` (k of them, 1-based), or all of them (NULL, k = p).
    X[i, off_t + colmap_t[u, k]] = N_t(i)[u] * C_t[F_t(i), k], each entry
    the product of its components' values (numeric values and contrast
-   entries) in the order formulaic multiplies them: the product of the
-   components with several columns, in the order they were added, times
-   the product of the components with one column, in that order:
-   ((m_1 m_2) ...) ((s_1 s_2) ...). (The R package has its own fill, in
-   the order of R's model.matrix().) */
-void xtx_core_fill(const sctx *S, int nthreads, double *X);
+   entries) in the order of the host (XTX_ROWS_SEQUENTIAL or
+   XTX_ROWS_FORMULAIC, below).  na: the value of a code without a level and of
+   a missing integer. */
+void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, int nthreads, double *X);
 
 /* Sums by group.  For each of nk groupings (codes[k], 1..G[k], no missing
    code), the Q x G[k] matrix mats[k] (zeroed by the caller) of weighted
@@ -781,7 +785,7 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads, int *o);
 /* end xrtg */
 
 /* ------------------------------------------------------------------------
-   Groupings: codes, grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
+   Groupings: keys (keys.c), grouped sums, crosstabs, lookups, nesting (groups.c) (a2yq).
    ------------------------------------------------------------------------ */
 /* begin a2yq */
 /* Codes are int32 vectors with values 1..G; the integer NA is INT_MIN (R's
@@ -848,35 +852,44 @@ int xtx_group_nested(const int *a, const int *b, xtx_len n, int Gb);
    is G x K (column-major), out n x K. */
 void xtx_group_lookup(const double *values, xtx_len G, int K, const int *codes, xtx_len n, double na, double *out);
 
-/* Codes of a grouping variable without missing values: kinds of input. */
-#define XTX_KIND_INT 0     /* int32 */
-#define XTX_KIND_DOUBLE 1  /* double */
-#define XTX_KIND_PTR 2     /* an array of pointers (interned strings), equal by address */
+/* The keys of groupings (keys.c).  A key is one or more variables with a value
+   per row, each of a kind that says what x points to.  For XTX_KEY_INT and
+   XTX_KEY_INT64, na: is the least value of the type a missing one?  A NaN is
+   missing.  XTX_KEY_TEXT: pointers to interned texts, equal when the pointers
+   are, `missing` that of a missing one, and text() gives the bytes, UTF-8 and
+   ending in 0.  XTX_KEY_CODES: positions 1..G in values that the host has put
+   in order (a factor), any other number missing. */
+enum { XTX_KEY_INT, XTX_KEY_INT64, XTX_KEY_UINT64, XTX_KEY_DOUBLE, XTX_KEY_TEXT, XTX_KEY_CODES };
+typedef struct {
+    int kind;
+    const void *x;
+    int na;
+    int G;
+    const void *missing;
+    const char *(*text)(const void *);
+} xtx_key;
 
-/* The way to code x (n values): 0 when n == 0, or x has a missing value or is
-   of a kind that cannot be coded directly (NA for ints, NaN for doubles); 1
-   for direct indexing (integer-valued, range R = max - min + 1 no larger than
-   maxrange, 0 for the limit of the core: lo and R are set); 2 for hashing. */
-int xtx_code_scan(int kind, const void *x, xtx_len n, double maxrange, double *lo, int *R);
-/* Direct indexing (scan returned 1): fills map (R ints) with the rows per
-   value and returns the number of levels G. */
-int xtx_code_direct_count(int kind, const void *x, xtx_len n, double lo, int R, int *map);
-/* Then the G values (ints, or doubles for XTX_KIND_DOUBLE) and rows per level
-   in increasing order of the values; map becomes value -> level (1-based). */
-void xtx_code_direct_levels(int kind, double lo, int R, int *map, int *counts, void *vals);
-/* The n codes (when G == R the map is not read). */
-void xtx_code_direct_fill(int kind, const void *x, xtx_len n, double lo, int R, int G, const int *map, int *codes);
-/* Hashing: the n codes in order of first appearance; returns G, with the row
-   (0-based) where each level first appears and its number of rows (scratch),
-   or -1 when a value is missing (na: the missing pointer for XTX_KIND_PTR).
-   Doubles are equal when == (0 and -0). */
-int xtx_code_hash(int kind, const void *x, xtx_len n, const void *na, int *codes, xtx_len **first, int **counts);
-/* out = rank[codes] (rank: Gr ints). */
-void xtx_code_recode(const int *codes, xtx_len n, const int *rank, int Gr, int *out);
-/* Combined codes of the pairs (a, b) that occur, in lexicographic order:
-   fills codes (n ints), returns G, with the first row (1-based) of each level
-   and its number of rows (scratch). */
-int xtx_code_pair(const int *a, int Ga, const int *b, int Gb, xtx_len n, int *codes, int **first, int **counts);
+/* The groups of the rows: the combinations of values that occur, sorted by the
+   first variable, then the second and so on, numbers by value, texts by their
+   bytes, codes as they are.  Fills codes (n ints, 1..G) and g, all scratch:
+   the rows of each group, and levels[j], the value of variable j in each: ints
+   (XTX_KEY_INT, XTX_KEY_CODES), int64_t, uint64_t, double, or the row
+   (xtx_len, 0-based) where a text first occurs.  When g->same, the only
+   variable holds the codes already, and `codes` is not written.  Returns 0, or
+   the number (from 1) of the first variable with a missing value. */
+typedef struct { int G, same; const int *counts; const void *const *levels; } xtx_groups;
+int xtx_key_groups(int K, const xtx_key *key, xtx_len n, int *codes, xtx_groups *g);
+
+/* The rows of new data among G known groups, given by the values of each
+   variable in them: codes[i] (n ints) is the first group with the values of
+   row i, or `none` when there is none or a value is missing.  Numbers of any
+   two types are equal when their values are; texts and codes compare only with
+   their own kind (codes: positions in the same values).  Returns the sum of
+   XTX_KEY_MISSING when a known group has a missing value, and XTX_KEY_REPEATED
+   when two are the same. */
+enum { XTX_KEY_MISSING = 1, XTX_KEY_REPEATED = 2 };
+int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, int G, int none, int *codes);
+
 /* Groups of identical rows.  The key columns are nint int32 columns ic[j] and
    ndbl double columns dc[j], n values each: two rows are identical when all
    their key columns have the same bits.  Returns the number U of distinct
@@ -1549,7 +1562,7 @@ typedef struct {
     const int *text;            /* by key: return it as the text of the database (NULL: none) */
 } xtx_sql_reduce_req;
 char *xtx_sql_reduce(const xtx_sql_reduce_req *q);
-/* The constants s, as text (of the type `type`, NULL: none), then x, as doubles, with ", " between them. */
+/* The constants s, as text (or literals of the type `type`: DATE, TIME, TIMESTAMP), then x, as doubles, with ", " between them. */
 char *xtx_sql_constants(int ns, const char *const *s, int nx, const double *x, const char *type);
 /* n expressions with their (raw) names, for a SELECT; or, with `select`, the SELECT that adds them to its columns. */
 char *xtx_sql_items(const char *select, int n, const char *const *exprs, const char *const *names);

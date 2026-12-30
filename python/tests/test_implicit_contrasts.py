@@ -4,14 +4,13 @@ with the dense contrast tables, for local and remote designs."""
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 
 import XtX
 from XtX import quadratic_diagonal
 from XtX import _formulaic as F
 from XtX import _remote_columns as RCOL
 
-duckdb = pytest.importorskip("duckdb")
 
 FORMULAS = [
     "y ~ x + f",

@@ -50,6 +50,11 @@ D <- design_matrix(~ x * f, data.frame(x = runif(1e6), f = gl(160, 6250)))
 probe("matrix fill", as.matrix(D))
 rm(D)
 
+# One block of rows.
+D <- design_matrix(~ 0 + f, data.frame(f = factor(1:2048, 1:200000)))
+probe("wide matrix fill", as.matrix(D))
+rm(D)
+
 # The first 64 rows have one entry each. Non-finite scales force all
 # subsequent rows to enumerate every column in the row kernel.
 saved <- options(xtx.structured = FALSE, xtx.dedup = FALSE)
@@ -147,7 +152,7 @@ rm(X, d, Y)
 a <- matrix(runif(2048L * 1024L), 2048L)
 X <- design_matrix(~ 0 + a)
 codes <- replicate(200L, sample.int(2L, 2048L, TRUE), simplify = FALSE)
-probe("many groupings", .Call(XtX:::C_xtx_fe_struct_gsum, X$setup, X$vars, NULL,
+probe("many groupings", .Call(XtX:::C_xtx_fe_struct_gsum, X, NULL,
     codes, rep(2L, length(codes)), actual))
 rm(X, a, codes)
 

@@ -56,7 +56,7 @@
 ## NULL, and NaN when a value is NaN. Comparisons with NULL are NULL (R:
 ## NA).
 ##
-## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_c_dense_codes)
+## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_key_groups)
 ## and projections (xtx_c_freeze) are *nodes*
 ## of the frame of their column: immutable values (the SQL of a product
 ## over the rows of its design; the join of a lookup table, already
@@ -1159,15 +1159,7 @@ xtx_p_columns <- function(x, cols) {
         dimnames(out) <- dn
         return(out)
     }
-    out <- .Call(C_xtx_fill_columns, x$setup, x$vars, cols)
-    ## Two NaN operands can propagate different payloads in the full
-    ## interaction fill, which expands successive columns in place.
-    if (anyNA(out)) {
-        terms <- unique(x$setup$assign[cols])
-        if (any(base::colSums(x$setup$factors[, terms[terms > 0L], drop = FALSE] != 0L) > 1L)) {
-            return(as.matrix(x)[, cols, drop = FALSE])
-        }
-    }
+    out <- .Call(C_xtx_fill, x, cols, 1L)
     dimnames(out) <- list(rownames(x), colnames(x)[cols])
     out
 }
@@ -1204,10 +1196,7 @@ xtx_p_quad <- function(x, V) {
             }
         }
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
-        q <- do.call(
-            .Call,
-            c(list(C_xtx_jac_predict), jac_args(J), list(NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads()))
-        )$diag_xvxt
+        q <- .Call(C_xtx_jac_predict, J, NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads())$diag_xvxt
         return(if (is.null(g)) q else q[g$map])
     }
     xtx_remote_quad(x, V)
@@ -1457,8 +1446,8 @@ xtx_gsums_memory <- function(D, w, groups) {
     G <- vapply(groups, function(g) g$G, 1L)
     codes <- lapply(groups, function(g) g$codes)
     if (xtx_colsums_struct_ok(D, G)) {
-        M <- .Call(C_xtx_fe_struct_gsum, D$setup, D$vars, w, codes, as.integer(G), design_threads())
-        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D$setup, D$vars, m)))
+        M <- .Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads())
+        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D, m)))
     }
     one <- w %||% rep(1, nrow(D))
     J <- as_jac(D)
@@ -1472,7 +1461,7 @@ xtx_gsums_memory <- function(D, w, groups) {
 }
 
 xtx_colsums_struct_ok <- function(D, G) {
-    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D$setup, D$vars, as.integer(G))
+    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D, as.integer(G))
 }
 
 ## ---- more column functions (requested by the GLM work) ----
@@ -1634,7 +1623,9 @@ xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE, k
 ## Replace the table `name` of a database other than DuckDB, which has one
 ## statement for that, by the one that `write` makes under another name (its
 ## rows can come from the table replaced). After a failure or an interrupt at
-## any step the table is there as it was, and the new one is not.
+## any step the table is there as it was, and the new one is not. (Outside of
+## a transaction, a statement that the server ends after the interrupt can
+## leave the new one.)
 xtx_replace_table <- function(x, name, write) {
     con <- xtx_con(x)
     run <- function(...) xtx_execute(x, xtx_sql_text(x, ...))
@@ -1659,7 +1650,7 @@ xtx_replace_table <- function(x, name, write) {
     ## (each of these statements is a transaction there)
     old <- xtx_tmp_name("xtx_old")
     swaps <- con$dialect %in% c("mysql", "mariadb")
-    moved <- FALSE
+    made <- moved <- FALSE
     on.exit(if (!done) {
         if (moved && swaps) {
             try(run("swap_table", name, new, old), silent = TRUE)
@@ -1667,9 +1658,11 @@ xtx_replace_table <- function(x, name, write) {
             try(run("rename_table", name, new), silent = TRUE)
             try(run("rename_table", old, name), silent = TRUE)
         }
-        try(run("drop_table", new), silent = TRUE)
+        ## (a table of this name that the statement did not make is not ours)
+        if (made) try(run("drop_table", new), silent = TRUE)
     })
     write(new)
+    made <- TRUE
     if (exists && swaps) {
         run("swap_table", name, old, new)
         moved <- TRUE
@@ -1705,7 +1698,7 @@ finite_rows <- function(x) {
     if (!jac_kernel_ok(J)) {
         return(unname(rowSums(!is.finite(as.matrix(x))) == 0))
     }
-    do.call(.Call, c(list(C_xtx_jac_finite), jac_args(J), list(design_threads())))
+    .Call(C_xtx_jac_finite, J, design_threads())
 }
 
 ## The rows of a remote design where its columns `cols` are finite.
@@ -1727,7 +1720,7 @@ xtx_p_min_nonzero <- function(x) {
     for (t in terms) {
         d <- t$design
         b <- if (kernel_ok(d)) {
-            .Call(C_xtx_min_nonzero, d$setup, d$vars)
+            .Call(C_xtx_min_nonzero, d)
         } else {
             X <- as.matrix(d)
             a <- abs(X[X != 0 & is.finite(X)])

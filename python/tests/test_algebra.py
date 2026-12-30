@@ -560,14 +560,15 @@ def test_direct_construction_checked():
     close(np.asarray(J), np.asarray(narrow))
     # the binding refuses terms whose columns fall outside p, or that make another count of columns
     X2, X5 = np.asfortranarray(np.ones((4, 2))), np.asfortranarray(np.ones((4, 5)))
-    t2 = [(0, 2, [("n", 0, X2)])]
+    D2 = _core.Design(4, 2, [(0, 2, [("n", 0, X2)])])
     for bad in ([(0, 5, [("n", 0, X5)])], [(1, 2, [("n", 0, X2)])], [(0, 2, [("n", 0, X5)])],
                 [(-1, 2, [("n", 0, X2)])], [(2, 1, [])]):
         with pytest.raises(ValueError):
-            _core.rows(0, 4, 2, t2, np.ones((2, 1)), None, 1, 1, None, bad, None)
-        with pytest.raises(ValueError):
-            _core.rows(0, 4, 2, bad, np.ones((2, 1)), None, 1, 1)
-    same(_core.rows(0, 4, 2, t2, np.ones((2, 1)), None, 1, 1, None, t2, -np.ones(4)), np.zeros((4, 1)))
+            _core.Design(4, 2, bad)
+    for other in (_core.Design(3, 1, [(0, 1, [])]), _core.Design(4, 1, [(0, 1, [])])):
+        with pytest.raises(ValueError, match="different sizes"):
+            _core.rows(0, (D2, None, other, None, None), np.ones((2, 1)), None, 1, 1)
+    same(_core.rows(0, (D2, None, D2, -np.ones(4), None), np.ones((2, 1)), None, 1, 1), np.zeros((4, 1)))
 
 
 def test_outer_scale_overflow_and_finite():
@@ -682,15 +683,11 @@ def test_selected_final_product_overflow():
     same(quadratic_diagonal(D[:, [0, 1, 0]], V), [np.inf, np.inf])
 
 
-@pytest.mark.parametrize("second", [False, True])
 @pytest.mark.parametrize("offsets", [[0], [0, 0]])
-def test_selected_invalid_terms(second, offsets):
+def test_selected_invalid_terms(offsets):
     from XtX import _core
-    valid = [(0, 1, []), (1, 1, [])]
-    bad = [(j, 1, []) for j in offsets]
-    spec = (2, valid if second else bad, None, bad if second else None, None, np.arange(2, dtype=np.int32))
     with pytest.raises(ValueError, match="cover each column"):
-        _core.quad_sel(2, spec, np.eye(2), None, 1)
+        _core.Design(2, 2, [(j, 1, []) for j in offsets])
 
 
 @pytest.mark.parametrize("large", [1e16, 1e110])
@@ -701,13 +698,10 @@ def test_selected_finite_cancellation(large):
     same(quadratic_diagonal(D[:, [0, 1, 0]], V), [1., 1.])
 
 
-@pytest.mark.parametrize("second", [False, True])
-def test_selected_scalar_component(second):
+def test_selected_scalar_component():
     from XtX import _core
-    bad = [(0, 1, [("n", 0, np.array(1.))])]
-    spec = (1, [(0, 1, [])] if second else bad, None, bad if second else None, None, np.array([0], dtype=np.int32))
     with pytest.raises(ValueError, match="vector or a matrix"):
-        _core.quad_sel(2, spec, np.eye(1), None, 1)
+        _core.Design(1, 1, [(0, 1, [("n", 0, np.array(1.))])])
 
 
 def test_selected_permuted_cancellation():

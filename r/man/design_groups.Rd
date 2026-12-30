@@ -42,7 +42,8 @@ variable). A list combines several of these.}
 \item{levels}{\code{NULL}, or the levels of a grouping made before (its
 \code{levels}, a data frame with one column per key variable): the rows of
 \code{x} are then coded against those levels, as new data against the levels
-of a fit, instead of the levels that occur in \code{x}. Rows whose key is
+of a fit, instead of the levels that occur in \code{x}. A missing value or a
+repeated row in \code{levels} is an error. Rows whose key is
 missing or not among \code{levels} get the code \code{NA} (no error): such a
 grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
 \code{\link[=design_statistic]{design_statistic()}} or \code{crossprod()}.}

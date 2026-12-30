@@ -38,7 +38,7 @@ J <- stats::dlogis(e1) * X1 - stats::dlogis(e0) * X0
 derived <- XtX:::xtx_groups_from_designs(J)
 expect_false(is.null(derived))
 J_hash <- stats::dlogis(e1) * X1 - stats::dlogis(e0) * X0
-direct <- do.call(.Call, c(list(XtX:::C_xtx_row_groups), XtX:::jac_args(J_hash)))
+direct <- .Call(XtX:::C_xtx_row_groups, J_hash)
 names(direct) <- c("map", "first")
 expect_true(same_partition(derived, direct))
 V <- crossprod(matrix(rnorm(ncol(X0)^2), ncol(X0)))

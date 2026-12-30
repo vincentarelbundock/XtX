@@ -315,6 +315,30 @@ def test_text_types_with_a_comparison_of_their_own(con, database, kind, keys):
         np.testing.assert_allclose((z**2).sum(), ((y - np.asarray(D) @ ((D.T @ y) / np.diag(D.crossprod())))**2).sum())
 
 
+@pytest.mark.parametrize("zone", [False, True])
+def test_groups_by_a_time(con, zone):
+    """Times to the microsecond, dates and times of day, whose values go back to the database."""
+    name = _name(con)
+    if name not in ("postgres", "mysql", "mariadb") or (zone and name != "postgres"):
+        pytest.skip("another database")
+    i = np.arange(300)
+    kind = "TIMESTAMP WITH TIME ZONE" if zone else "TIMESTAMP" if name == "postgres" else "DATETIME(6)"
+    _table(con, f"x INTEGER, s {kind}, d DATE, h TIME(6)", [
+        f"({k % 7}, '2024-03-01 10:00:00.{k % 150:06d}', '2024-03-0{k % 5 + 1}', '10:00:00.{k % 3:06d}')"
+        for k in i])
+    if zone:
+        con.execute("SET TIME ZONE 'America/New_York'")
+    try:
+        R = _design(con, "~ x")
+        for key, G in (("s", 150), ("d", 5), ("h", 3)):
+            g = XtX.design_groups(R, key)
+            assert g.G == G
+            np.testing.assert_allclose(R.T @ (g @ np.arange(1.0, G + 1)), np.column_stack([i**0, i % 7]).T @ (i % G + 1))
+    finally:
+        if zone:
+            con.execute("RESET TIME ZONE")
+
+
 @pytest.mark.parametrize("sql, value", [
     ("i / 2", lambda d: d["i"] / 2), ("2 * i / 3", lambda d: 2 * d["i"] / 3), ("i/(1 + i)/2", lambda d: d["i"] / (1 + d["i"]) / 2),
     ("w / -w", lambda d: -np.ones(len(d))), ("i /* a / b */ / 4", lambda d: d["i"] / 4), ("log(w)", lambda d: np.log10(d["w"])),

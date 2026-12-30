@@ -53,8 +53,11 @@
 #'   `OMP_NUM_THREADS` is set; one thread during `R CMD check`): the number of threads of
 #'   the dense fill and of the kernels: an integer, `0` for all available
 #'   threads, or a number strictly between 0 and 1 for that fraction of
-#'   them (rounded up). The available threads are those OpenMP reports,
-#'   capped by the environment variable `OMP_THREAD_LIMIT`; without OpenMP,
+#'   them (rounded up). The available threads are the processors, or
+#'   `OMP_NUM_THREADS` when it is set,
+#'   capped by the environment variable `OMP_THREAD_LIMIT`. Some packages
+#'   (`mgcv::gam()`) put OpenMP on one thread for the rest of the session: the
+#'   default follows, and a number given here does not. Without OpenMP,
 #'   or in a forked process (a worker of `parallel::mclapply()`), one. A
 #'   larger number is capped, and an invalid value is an error at the next
 #'   operation. This is not the number of threads of the BLAS. While

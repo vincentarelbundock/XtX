@@ -138,7 +138,8 @@ expect_identical(gsub("`", "", colnames(D)), words)
 ## xtx_sql_translate(): DuckDB and another database give the same rows (the servers: see test_dialects.R)
 server <- function(package, driver, variable) {
     args <- Sys.getenv(variable)
-    if (nzchar(args) && requireNamespace(package, quietly = TRUE)) {
+    if (nzchar(args)) {
+        ## (a server that is named must be tested: without its driver, an error)
         eval(str2lang(sprintf("DBI::dbConnect(getExportedValue(\"%s\", \"%s\")(), %s)", package, driver, args)))
     }
 }

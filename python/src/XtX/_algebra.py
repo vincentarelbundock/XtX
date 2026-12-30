@@ -33,6 +33,7 @@ from . import _core
 from ._design import Design, _as_coefficients, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
 from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, length_error, unwrap
 from ._options import n_threads
+from ._rows import dense_core
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _DENSE = range(6)
 # The default largest result of the Gram matrices per group (values).
@@ -44,16 +45,15 @@ _MAX_SIZE = float(_core.GROUP_MAX)
 # ----------------------------------------------------------------------
 
 
-def _terms(D: Design) -> list:
-    """The core terms of an unscaled design; a dense design is one numeric term."""
+def _core_design(D: Design) -> Any:
+    """An unscaled design as the kernels read it; a dense design is one numeric term."""
     if D._structure is not None:
-        return D._core_terms()
-    t = D._cache.get("dense_terms")
+        return D._core_design()
+    t = D._cache.get("core")
     if t is None:
-        X = np.asfortranarray(D._dense, dtype=np.float64)
-        t = [(0, D.p, [("n", 0, X)])] if D.p else []
+        t = dense_core(D._dense)
         if not D._shared:  # (storage the caller can change is read again)
-            D._cache["dense_terms"] = t
+            D._cache["core"] = t
     return t
 
 
@@ -530,7 +530,7 @@ class DesignCombination(_Algebra):
 
     def _call(self, op: int, A: Any = None, grp: Any = None, G: int = 1) -> np.ndarray:
         (d1, s1), (d2, s2) = self._parts
-        return _core.rows(op, self.n, self.p, _terms(d1), A, grp, G, n_threads(), s1, _terms(d2), s2)
+        return _core.rows(op, (_core_design(d1), s1, _core_design(d2), s2, None), A, grp, G, n_threads())
 
     @record
     def __matmul__(self, B: Any) -> np.ndarray:
@@ -633,8 +633,7 @@ def _rows_finite(x: Any) -> np.ndarray:
         return np.ones(x.n, dtype=bool)
     if isinstance(x, DesignCombination):
         return x._finite()
-    d = x._unscaled()
-    return _core.rows(_FINITE, x.n, x.p, _terms(d), None, None, 1, n_threads(), x._scale).astype(bool)
+    return _core.rows(_FINITE, _jspec(x, None), None, None, 1, n_threads()).astype(bool)
 
 
 class DesignColumns(_Algebra):
@@ -782,7 +781,7 @@ class DesignColumns(_Algebra):
                 outer = parent._outer
             else:
                 parent = parent._distributed()
-        return _core.quad_sel(self.n, _jspec(parent, cols), V, outer, n_threads())
+        return _core.quad_sel(_jspec(parent, cols), V, outer, n_threads())
 
     def _finite(self) -> np.ndarray:
         fin = _rows_finite(self._parent)
@@ -822,13 +821,14 @@ def _in_memory(x: Any) -> bool:
 
 
 def _jspec(x: Any, cols: Any) -> tuple:
-    """The joint rows of a design or a combination (without its outer scale) for ``_core.gram_sel``."""
+    """The joint rows of a design or a combination (without its outer scale) as the kernels of the rows
+    take them: (design, scale, second design, its scale, columns)."""
     c = None if cols is None else np.ascontiguousarray(cols, dtype=np.int32)
     if isinstance(x, DesignCombination):
         (d1, s1), (d2, s2) = x._parts
-        return (x.p, _terms(d1), s1, _terms(d2), s2, c)
+        return (_core_design(d1), s1, _core_design(d2), s2, c)
     (d, s), = _parts(x)
-    return (x.p, _terms(d), s, None, None, c)
+    return (_core_design(d), s, None, None, c)
 
 
 def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, codes: Any = None,
@@ -863,7 +863,7 @@ def _gram_sel(x: Any, cx: Any, y: Any = None, cy: Any = None, w: Any = None, cod
         cb = np.arange(x.p, dtype=np.int32)
     wv = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
     grp = None if codes is None else np.ascontiguousarray(codes, dtype=np.int32)
-    out = _core.gram_sel(x.n, a, b, wv, grp, int(G), n_threads(), cb)
+    out = _core.gram_sel(a, b, wv, grp, int(G), n_threads(), cb)
     return out.transpose(0, 2, 1) if grp is not None else out.T
 
 
@@ -878,14 +878,14 @@ def _cross(x: Any, y: Any, w: Any) -> np.ndarray | None:
         w = _core.scale_product(one if x._scale is None else x._scale, one if y._scale is None else y._scale, w)
     if w is not None:
         w = np.ascontiguousarray(np.broadcast_to(w, (x.n,)))
-    return _core.cross(x.n, x.p, _terms(x), y.p, _terms(y), w, n_threads())
+    return _core.cross(_core_design(x), _core_design(y), w, n_threads())
 
 
 def _row_entries(D: Design) -> float:
     """The entries of a row of a structured design: per term, the product of its components' columns (one for a
     factor whose contrasts are an index map)."""
     a = 0.0
-    for _off, _count, comps in D._core_terms():
+    for _off, _count, comps in D._core_design().terms:
         e = 1.0
         for c in comps:
             if c[0] == "f":
@@ -908,7 +908,7 @@ def _sel_pays(x: Any, na: int, nb: int, w: Any, *, symmetric: bool = False) -> b
         return plan
     # A symmetric numeric selection reads only its own columns.
     direct = symmetric and all(not c or (len(c) == 1 and c[0][0] == "n")
-                               for _, _, c in x._core_terms())
+                               for _, _, c in x._core_design().terms)
     return _core.gram_select_plan(pp, na, nb, x.n, na if direct else _row_entries(x))
 
 

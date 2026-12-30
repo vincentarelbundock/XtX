@@ -7,7 +7,12 @@ source("helpers.R")
 library(XtX)
 ns <- asNamespace("XtX")
 
-# ---- FE codes (xtx_fe_code()): direct indexing or hashing, rows per level
+# ---- the groups of a key (xtx_key_groups()): by a table or hashing, rows per level
+key_groups <- function(v) {
+    out <- ns$xtx_key_groups(list(v = v))
+    out$levels <- out$levels$v
+    out
+}
 # the codes as sort(unique()) and match() give them (factors: level order)
 code_ref <- function(v) {
     if (is.factor(v)) {
@@ -42,7 +47,7 @@ cases <- list(
 )
 for (nm in names(cases)) {
     v <- cases[[nm]]
-    a <- ns$xtx_fe_code(v)
+    a <- key_groups(v)
     b <- code_ref(v)
     expect_identical(a$codes, b$codes, info = nm)
     expect_identical(a$G, b$G, info = nm)
@@ -53,21 +58,28 @@ for (nm in names(cases)) {
 # is unchanged, and so is the result when the input is later modified
 v <- c(1:60, sample(1:60, n - 60, TRUE))
 v0 <- v + 0L
-a <- ns$xtx_fe_code(v)
+a <- key_groups(v)
 expect_identical(v, v0)
 v[1] <- 2L
 expect_identical(a$codes, v0)
 fv <- factor(sample(letters, n, TRUE), levels = letters)
 fv[1:26] <- letters
-expect_identical(ns$xtx_fe_code(fv)$codes, as.integer(fv))
+expect_identical(key_groups(fv)$codes, as.integer(fv))
 # a string in two encodings: one level, as match() has it
 lat <- rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9)))
 Encoding(lat) <- "latin1"
 enc <- c(enc2utf8(lat), lat, "tea")[sample(3, 300, TRUE)]
-expect_identical(ns$xtx_fe_code(enc)[c("codes", "G", "levels")], code_ref(enc))
+expect_identical(key_groups(enc)[c("codes", "G", "levels")], code_ref(enc))
+# without a mark too: the bytes of UTF-8, alone and with a marked string
+raw8 <- enc2utf8(lat)
+Encoding(raw8) <- "unknown"
+if (l10n_info()[["UTF-8"]]) {
+    expect_identical(key_groups(c("tea", raw8, "z", raw8))$codes, c(2L, 1L, 3L, 1L))
+    expect_identical(key_groups(c("tea", raw8, enc2utf8(lat), lat))$codes, c(2L, 1L, 1L, 1L))
+}
 # interactions: the combined codes and their levels
 d <- data.frame(a = sample(c("u", "v", "w"), n, TRUE), b = sample(c(10.5, 2, 3), n, TRUE))
-ct <- ns$xtx_fe_code_term(d, c("a", "b"))
+ct <- ns$xtx_key_groups(d[c("a", "b")])
 key <- paste(d$a, d$b)
 lv <- unique(d[order(d$a, d$b, method = "radix"), ])
 expect_identical(ct$levels$a[ct$codes], d$a)

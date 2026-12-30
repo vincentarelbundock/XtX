@@ -10,7 +10,8 @@
  *  xtx_fe_struct_gsum(): grouped sums of the design's structured moments
  *                      and of the weights, for every grouping at once, in
  *                      one pass;
- *  xtx_fe_code():       codes of a grouping variable and rows per level.
+ *  xtx_c_key_groups(), xtx_c_key_match(): the groups of the rows from the
+ *                      values of a key (the core's keys.c).
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
@@ -122,10 +123,10 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
 
 /* Structured grouped sums (the kernel is xtx_core_struct_gsum(),
    core/gsum.c): one Q x G matrix per code vector. */
-SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
+SEXP xtx_fe_struct_gsum(SEXP x, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
 {
     sctx S;
-    PROTECT(build_sctx(&S, setup, vars));
+    PROTECT(build_sctx(&S, x));
     R_xlen_t n = S.n;
     int nk = LENGTH(codes_);
     if (LENGTH(G_) != nk) error("internal error: one G per code vector");
@@ -152,128 +153,124 @@ SEXP xtx_fe_struct_gsum(SEXP setup, SEXP vars, SEXP w_, SEXP codes_, SEXP G_, SE
     return out;
 }
 
-/* Codes of the values of an FE variable (no missing values), and the rows
-   per level (for the removal of singletons), in one pass over the rows
-   (the loops are in the core, groups.c):
+/* Equal strings are the same CHARSXP when they are in the same encoding, and
+   the core reads UTF-8: key_translate is set when that is not so. */
+static int key_translate, key_marks;
 
-   xtx_fe_code(v, maxrange): v integer, logical or double.  When v is
-   integer valued with a range below maxrange, by direct indexing: codes
-   1..G in increasing order of the values; returns list(codes, G, values,
-   counts).  Otherwise, and for character vectors, by hashing:
-   codes in order of first appearance; returns list(codes, G, values,
-   counts, FALSE), the values in order of first appearance, which the
-   caller sorts and passes to xtx_fe_recode().  NULL for a vector with
-   missing values or of another type.  Doubles are equal when ==
-   (0 and -0), as for unique() and match(); strings by their cached
-   CHARSXP (the caller checks that the values are unique as strings,
-   which they are unless the same string comes in two encodings).
-
-   xtx_fe_recode(codes, rank): rank[codes], in place on a fresh copy. */
-
-static SEXP fe_code_hash(SEXP v)
+static const char *key_text(const void *s_)
 {
-    R_xlen_t n = XLENGTH(v);
-    int str = TYPEOF(v) == STRSXP, isi = TYPEOF(v) == INTSXP || TYPEOF(v) == LGLSXP;
-    const void *x = str ? (const void *) STRING_PTR_RO(v)
-	: isi ? (const void *) INTEGER_RO(v) : (const void *) REAL_RO(v);
+    SEXP s = (SEXP) s_;
+    const char *c = CHAR(s), *b = c;
+    cetype_t ce = getCharCE(s);
+    while (*b && (unsigned char) *b < 128) b++;
+    if (*b && ce != CE_BYTES) {
+	key_marks |= ce == CE_UTF8 ? 1 : 2;
+	/* (a string of the session is UTF-8, without the mark, in most locales) */
+	if (key_marks == 3 || (ce != CE_UTF8 && translateCharUTF8(s) != c)) key_translate = 1;
+    }
+    return c;
+}
+
+/* A list of key variables for the core (xtx_key): factors as codes,
+   integers and logical values, doubles and strings. */
+
+static const xtx_key *key_variables(SEXP key, R_xlen_t *n)
+{
+    int K = TYPEOF(key) == VECSXP ? LENGTH(key) : 0;
+    if (K < 1) error("internal error: a key is a list of variables");
+    xtx_key *k = (xtx_key *) R_alloc(K, sizeof(xtx_key));
+    *n = XLENGTH(VECTOR_ELT(key, 0));
+    for (int j = 0; j < K; j++) {
+	SEXP v = VECTOR_ELT(key, j);
+	if (XLENGTH(v) != *n) error("internal error: key variables of different lengths");
+	xtx_key kj = {XTX_KEY_INT, NULL, 1, 0, NULL, key_text};
+	switch (TYPEOF(v)) {
+	case INTSXP:
+	    if (isFactor(v)) {
+		kj.kind = XTX_KEY_CODES;
+		kj.G = nlevels(v);
+	    }
+	    kj.x = INTEGER_RO(v);
+	    break;
+	case LGLSXP: kj.x = LOGICAL_RO(v); break;
+	case REALSXP: kj.kind = XTX_KEY_DOUBLE; kj.x = REAL_RO(v); break;
+	case STRSXP: kj.kind = XTX_KEY_TEXT; kj.x = STRING_PTR_RO(v); kj.missing = NA_STRING; break;
+	default: error("internal error: a key variable of type %s", type2char(TYPEOF(v)));
+	}
+	k[j] = kj;
+    }
+    return k;
+}
+
+/* .Call(C_xtx_key_groups, key): the groups of the rows, list(codes, G,
+   levels, n), with the values of each variable in each group and its number
+   of rows; or the number of the first variable with a missing value, or NULL
+   when the strings must be translated to UTF-8 first. */
+SEXP xtx_c_key_groups(SEXP key)
+{
+    R_xlen_t n;
+    const xtx_key *k = key_variables(key, &n);
+    int K = LENGTH(key);
     SEXP codes = PROTECT(allocVector(INTSXP, n));
-    xtx_len *first;
-    int *cnt;
-    int G = xtx_code_hash(str ? XTX_KIND_PTR : isi ? XTX_KIND_INT : XTX_KIND_DOUBLE, x, n,
-			  (const void *) NA_STRING, INTEGER(codes), &first, &cnt);
-    if (G < 0) {
+    xtx_groups g;
+    key_translate = key_marks = 0;
+    int missing = xtx_key_groups(K, k, n, INTEGER(codes), &g);
+    if (missing || key_translate) {
 	UNPROTECT(1);
-	return R_NilValue;
+	return missing ? ScalarInteger(missing) : R_NilValue;
     }
-    SEXP vals = PROTECT(allocVector(str ? STRSXP : isi ? INTSXP : REALSXP, G));
-    SEXP counts = PROTECT(allocVector(INTSXP, G));
-    for (int g = 0; g < G; g++) {
-	if (str) SET_STRING_ELT(vals, g, STRING_ELT(v, first[g]));
-	else if (isi) INTEGER(vals)[g] = INTEGER_RO(v)[first[g]];
-	else REAL(vals)[g] = REAL_RO(v)[first[g]];
-	INTEGER(counts)[g] = cnt[g];
+    SEXP out = PROTECT(allocVector(VECSXP, 4)), names = PROTECT(allocVector(STRSXP, 4));
+    const char *nms[] = {"codes", "G", "levels", "n"};
+    for (int i = 0; i < 4; i++) SET_STRING_ELT(names, i, mkChar(nms[i]));
+    setAttrib(out, R_NamesSymbol, names);
+    /* An integer variable that is its own codes is shared, not copied: codes
+       are never modified in place. */
+    if (g.same) {
+	SEXP v = VECTOR_ELT(key, 0);
+	if (TYPEOF(v) == INTSXP && !ANY_ATTRIB(v)) SET_VECTOR_ELT(out, 0, v);
+	else memcpy(INTEGER(codes), k[0].x, sizeof(int) * (size_t) n);
     }
-    SEXP out = PROTECT(allocVector(VECSXP, 5));
-    SET_VECTOR_ELT(out, 0, codes);
-    SET_VECTOR_ELT(out, 1, ScalarInteger(G));
-    SET_VECTOR_ELT(out, 2, vals);
-    SET_VECTOR_ELT(out, 3, counts);
-    SET_VECTOR_ELT(out, 4, ScalarLogical(0));
-    UNPROTECT(4);
+    if (VECTOR_ELT(out, 0) == R_NilValue) SET_VECTOR_ELT(out, 0, codes);
+    SET_VECTOR_ELT(out, 1, ScalarInteger(g.G));
+    SEXP levels = SET_VECTOR_ELT(out, 2, allocVector(VECSXP, K));
+    setAttrib(levels, R_NamesSymbol, getAttrib(key, R_NamesSymbol));
+    for (int j = 0; j < K; j++) {
+	SEXP v = VECTOR_ELT(key, j);
+	int text = k[j].kind == XTX_KEY_TEXT, dbl = k[j].kind == XTX_KEY_DOUBLE, factor = k[j].kind == XTX_KEY_CODES;
+	SEXP lj = SET_VECTOR_ELT(levels, j, allocVector(text || factor ? STRSXP : dbl ? REALSXP : INTSXP, g.G));
+	if (text) {
+	    const xtx_len *row = (const xtx_len *) g.levels[j];
+	    for (int l = 0; l < g.G; l++) SET_STRING_ELT(lj, l, STRING_ELT(v, row[l]));
+	} else if (factor) {
+	    SEXP of = PROTECT(getAttrib(v, R_LevelsSymbol));
+	    const int *at = (const int *) g.levels[j];
+	    for (int l = 0; l < g.G; l++) SET_STRING_ELT(lj, l, STRING_ELT(of, at[l] - 1));
+	    UNPROTECT(1);
+	} else if (dbl) {
+	    memcpy(REAL(lj), g.levels[j], sizeof(double) * (size_t) g.G);
+	} else {
+	    memcpy(INTEGER(lj), g.levels[j], sizeof(int) * (size_t) g.G);
+	}
+    }
+    SEXP counts = SET_VECTOR_ELT(out, 3, allocVector(INTSXP, g.G));
+    memcpy(INTEGER(counts), g.counts, sizeof(int) * (size_t) g.G);
+    UNPROTECT(3);
     return out;
 }
 
-SEXP xtx_fe_code(SEXP v, SEXP maxrange_)
+/* .Call(C_xtx_key_match, key, levels): the group of each row among those
+   whose values are `levels` (NA for none; strings in UTF-8), and whether a level is missing
+   (1) or repeated (2). */
+SEXP xtx_c_key_match(SEXP key, SEXP levels)
 {
-    R_xlen_t n = XLENGTH(v);
-    double maxrange = asReal(maxrange_);
-    if (n == 0) return R_NilValue;
-    if (TYPEOF(v) == STRSXP) return fe_code_hash(v);
-    int isint = TYPEOF(v) == INTSXP || TYPEOF(v) == LGLSXP;
-    if (!isint && TYPEOF(v) != REALSXP) return R_NilValue;
-    int kind = isint ? XTX_KIND_INT : XTX_KIND_DOUBLE;
-    const void *x = isint ? (const void *) INTEGER_RO(v) : (const void *) REAL_RO(v);
-    double lo = 0;
-    int R = 0;
-    int mode = xtx_code_scan(kind, x, n, maxrange, &lo, &R);
-    if (mode == 0) return R_NilValue;
-    if (mode == 2) return fe_code_hash(v);
-    int *map = (int *) R_alloc((size_t) R, sizeof(int));
-    int G = xtx_code_direct_count(kind, x, n, lo, R, map);
-    SEXP vals = PROTECT(allocVector(TYPEOF(v) == REALSXP ? REALSXP : INTSXP, G));
-    SEXP counts = PROTECT(allocVector(INTSXP, G));
-    xtx_code_direct_levels(kind, lo, R, map, INTEGER(counts),
-			   TYPEOF(v) == REALSXP ? (void *) REAL(vals) : (void *) INTEGER(vals));
-    /* The input already is the code vector for a dense range from 1: it is
-       returned as the codes, shared with the caller's data, so the codes
-       must never be modified in place (xtx_fe_recode() copies). */
-    int reuse = G == R && lo == 1 && TYPEOF(v) == INTSXP && !ANY_ATTRIB(v);
-    SEXP codes = PROTECT(reuse ? v : allocVector(INTSXP, n));
-    if (!reuse) xtx_code_direct_fill(kind, x, n, lo, R, G, map, INTEGER(codes));
-    SEXP out = PROTECT(allocVector(VECSXP, 4));
-    SET_VECTOR_ELT(out, 0, codes);
-    SET_VECTOR_ELT(out, 1, ScalarInteger(G));
-    SET_VECTOR_ELT(out, 2, vals);
-    SET_VECTOR_ELT(out, 3, counts);
-    UNPROTECT(4);
-    return out;
-}
-
-SEXP xtx_fe_recode(SEXP codes_, SEXP rank_)
-{
-    R_xlen_t n = XLENGTH(codes_);
-    if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
-    SEXP out = PROTECT(allocVector(INTSXP, n));
-    xtx_code_recode(INTEGER_RO(codes_), n, INTEGER_RO(rank_), LENGTH(rank_), INTEGER(out));
+    R_xlen_t n, G;
+    const xtx_key *k = key_variables(key, &n), *l = key_variables(levels, &G);
+    if (LENGTH(key) != LENGTH(levels)) error("internal error: a key and levels of different lengths");
+    if (G >= INT_MAX) error("too many groups");
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SEXP codes = SET_VECTOR_ELT(out, 0, allocVector(INTSXP, n));
+    int problem = xtx_key_match(LENGTH(key), k, n, l, (int) G, NA_INTEGER, INTEGER(codes));
+    SET_VECTOR_ELT(out, 1, ScalarInteger(problem));
     UNPROTECT(1);
     return out;
 }
-
-/* Combined codes of two codings, a (1..Ga) and b (1..Gb), as the levels of
-   the pairs (a, b) that occur (see xtx_code_pair() in the core): codes
-   1..G, G, the first row of each level (1-based) and its number of rows.
-
-   .Call(C_xtx_fe_code_pair, a, Ga, b, Gb) */
-SEXP xtx_fe_code_pair(SEXP a_, SEXP Ga_, SEXP b_, SEXP Gb_)
-{
-    R_xlen_t n = XLENGTH(a_);
-    if (XLENGTH(b_) != n) error("internal error: one code per row");
-    if (n > INT_MAX) error("too many rows");
-    if (TYPEOF(a_) != INTSXP || TYPEOF(b_) != INTSXP) error("internal error: codes must be integer");
-    SEXP codes = PROTECT(allocVector(INTSXP, n));
-    int *first, *cnt;
-    int G = xtx_code_pair(INTEGER_RO(a_), asInteger(Ga_), INTEGER_RO(b_), asInteger(Gb_), n,
-			  INTEGER(codes), &first, &cnt);
-    SEXP fst = PROTECT(allocVector(INTSXP, G));
-    SEXP counts = PROTECT(allocVector(INTSXP, G));
-    memcpy(INTEGER(fst), first, sizeof(int) * (size_t) G);
-    memcpy(INTEGER(counts), cnt, sizeof(int) * (size_t) G);
-    SEXP out = PROTECT(allocVector(VECSXP, 4));
-    SET_VECTOR_ELT(out, 0, codes);
-    SET_VECTOR_ELT(out, 1, ScalarInteger(G));
-    SET_VECTOR_ELT(out, 2, fst);
-    SET_VECTOR_ELT(out, 3, counts);
-    UNPROTECT(4);
-    return out;
-}
-

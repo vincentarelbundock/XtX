@@ -18,8 +18,14 @@ from . import _core
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE = range(5)
 
 
+def dense_core(X):
+    """A matrix as the kernels read a design: one numeric term."""
+    n, p = X.shape
+    return _core.Design(n, p, [(0, p, [("n", 0, np.asfortranarray(X, dtype=np.float64))])] if p else [])
+
+
 def _call(D, op, a=None, grp=None, G=1):
-    return _core.rows(op, D.n, D.p, D._core_terms(), a, grp, G, D._threads(), D._scale)
+    return _core.rows(op, (D._core_design(), D._scale, None, None, None), a, grp, G, D._threads())
 
 
 def mult(D, B):
@@ -53,5 +59,4 @@ def dense_weighted_gram(X, w, threads):
     n, p = X.shape
     if not n or not p:
         return np.zeros((p, p))
-    terms = [(0, p, [("n", 0, np.asfortranarray(X))])]
-    return _core.rows(_GRAM, n, p, terms, w, None, 1, threads)
+    return _core.rows(_GRAM, dense_core(X), w, None, 1, threads)

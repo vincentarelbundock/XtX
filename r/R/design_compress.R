@@ -61,7 +61,7 @@ xtx_compress_reduce <- function(x, FUN, args, compress, merge) {
                       contrasts = setup[c("contr1", "contr2", "factors", "columns")])
         if (is.null(schema)) schema <<- shape
         else if (!identical(schema, shape)) stop("Pattern columns changed between batches.")
-        first <- .Call(C_xtx_c_patterns_add, ptr, setup, vars, keys, sums, max_groups, max_bytes, indices)
+        first <- .Call(C_xtx_c_patterns_add, ptr, if (dense) vars else D, keys, sums, max_groups, max_bytes, indices)
         if (is.null(first)) {
             reason <<- "limit exceeded"
             parts <<- NULL

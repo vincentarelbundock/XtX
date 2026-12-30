@@ -31,7 +31,7 @@ Three choices follow:
   [Kernels], [Products with a design in memory, from codes and numbers. The C core is shared with Python; the R files wrap it.], [`r/R/algebra.R`, `r/R/structured.R`, `c/src/structured.c`, `c/src/gsum.c`, `c/src/contract.c`, `c/src/rows.c`, `r/src/structured.c`, `r/src/kernels.c`],
   [Fused operations], [Graph evaluation, row losses and tiled reductions], [`r/R/graph.R`, `r/R/graph_plan.R`, `r/R/reduce.R`, `r/R/gram_operator.R`, `r/src/tiles.c`, `c/src/plan.c`, `c/src/tiles.c`, `c/src/cells.c`; Python: `python/src/XtX/_graph.py`, `_plan.py`, `_reduce.py`, `_gram_operator.py`],
   [Primitives], [The operations on designs and columns, with a method in memory and a remote method], [`r/R/primitives.R`, `r/R/primitives_lookup.R`],
-  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/groups.c`, `r/src/fe.c`],
+  [Columns and groupings], [`with()`, `within()`, the column type, groupings and their algebra], [`r/R/with.R`, `r/R/column.R`, `r/R/columns_public.R`, `r/R/replace.R`, `r/R/groups_public.R`, `r/R/group_codes.R`, `c/src/keys.c`, `c/src/groups.c`, `r/src/fe.c`],
   [Remote], [Designs over database tables, views and Parquet files. The SQL engine.], [`r/R/remote.R`, `r/R/remote_sql.R`, `r/R/remote_generate.R`, `r/R/remote_resolve.R`, `r/R/dialects.R`, `c/src/sql.c`, `c/src/dialect.c`, `c/src/assemble.c`, `r/src/sqlglue.c`, `r/src/remote.c`; Python: `python/src/XtX/_remote.py`, `_remote_columns.py`, `_remote_source.py`, `_remote_dialects.py`],
   [Least squares], [`qr()` of a design, and exact centering], [`r/R/qr.R`, `c/src/chol.c`; Python: `python/src/XtX/_qr.py`, `_qr_remote.py`],
 )
@@ -40,7 +40,7 @@ Three choices follow:
 
 *Preparation.* `model.matrix()` and `model.frame()` do a good deal of work in R before they reach C: non-standard evaluation, character columns turned into factors, contrasts, `xlev`, `na.action`. The package does not copy this code. The first design runs the installed `stats:::model.matrix.default()`, whatever its text, in an environment where its call to C returns what the C routine would have received (`r/R/prep.R`). A check on a small example confirms this. If it fails, a warning says so, and a design made from a formula is a dense matrix. `model.frame.default()` is patched at its first use, to avoid copies of the data (`r/R/frame.R`). If the installed code is not the code the patch was written for, the function of stats is used instead.
 
-*Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`r/src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix and fills it. A design is the result of the setup plus the variables.
+*Setup and fill.* R's C routine `modelmatrix()` is ported and split in two (`r/src/modelmatrix.c`). `xtx_setup()` performs every check, evaluates the contrasts, emits the warnings and computes the column names, in the order of R. `xtx_fill()` allocates the matrix, and `xtx_core_fill()`, which Python uses too, fills it in R's order of multiplication. A design is the result of the setup plus the variables. Every kernel takes that object, and one function reads and checks it (`xtx_read_design()` in R, `_core.Design` in Python).
 
 The fill performs the same floating point operations as R, cell by cell. Only the order in which rows are visited changes. This is why `as.matrix(D)` is identical to `model.matrix()`, including `NA`, `NaN`, `Inf` and the sign of zero.
 
@@ -103,6 +103,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`contract.c`], [Contraction of the moments with the contrasts, one Kronecker mode at a time: $X' Y$, $X B$, $"diag"(X V X')$ and grouped sums as finished products],
   [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; selected quadratic forms, repeated coefficient sums, Gram block selection, stable grouping of row positions, and the Gram diagonal (`xtx_rows_gram_diag()`)],
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
+  [`keys.c`], [The groups of a key: how each variable is coded, the order of the levels, and new data among known levels],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks, the factor of badly conditioned columns, and coefficient refinement],
   [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],

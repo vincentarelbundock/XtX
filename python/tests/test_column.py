@@ -3,12 +3,10 @@
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 
 import XtX
 from test_remote import _frame, _load, _same
-
-duckdb = pytest.importorskip("duckdb")
 
 
 @pytest.fixture

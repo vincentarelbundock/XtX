@@ -6,11 +6,9 @@ import sqlite3
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 
 import XtX
-
-duckdb = pytest.importorskip("duckdb")
 
 
 def _frame(n=300, seed=3):
@@ -194,7 +192,6 @@ def test_changed_table(con):
 
 def test_grouping_with_scaled_or_filtered_design():
     # a scaled design has the groups of the design; a filtered design is another design
-    import duckdb
     con = duckdb.connect()
     d = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "g": ["a", "b", "a", "b"]})
     con.execute("CREATE TABLE d AS SELECT * FROM d")

@@ -8,12 +8,12 @@ import sqlite3
 import numpy as np
 import pandas as pd
 import pytest
+from _frames import duckdb
 from formulaic import model_matrix
 
 import XtX
 from XtX import _core, _fuse
 
-duckdb = pytest.importorskip("duckdb")
 
 M = XtX.FormulaicMaterializer
 

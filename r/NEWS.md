@@ -18,6 +18,16 @@
 * `design_matrix(plan, data, fallback = TRUE)` is an error when `data` has a new
   factor level, as without `fallback`. It returned a matrix with other columns
   than those of the plan.
+* `design_groups(D, key, levels = )` is an error when `levels` has a missing value
+  or two equal rows, as in Python. The first of the two was taken in memory, and
+  a database repeated the rows of `D`. Groups are now coded and matched by the
+  same C code as in Python; matching new rows to levels takes less time.
+* Times in `levels`, and in the lookups `g %*% v` of a design on a database, are
+  compared to the microsecond, not by their text, which has no fractions of a second:
+  the levels of a `TIMESTAMP` column gave an error, or missing values. Times of a
+  database that R cannot tell apart, in nanoseconds, are an error.
+* `as.matrix()` of a design with a large factor or an interaction of factors, and of
+  some columns of a design, takes less time.
 * `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
   a database. It was ignored: with `na.fail`, rows with missing values were
   dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.
@@ -57,7 +67,9 @@
   object, and `if`, `ifelse()`, `order()`, `data.frame()`, `qr()` and many
   others stopped. A function that XtX does not know now gets ordinary values.
   Functions of other packages no longer defer their operations: their results
-  are the same, with more queries. A block can contain another block.
+  are the same, with more queries. A block can contain another block. An argument
+  of a function that nothing uses is not evaluated, as elsewhere in R, and a
+  function that the block returns finds the values that it needs.
 * `crossprod(D, E)`, with `E` a copy of the design `D` whose variables were changed
   (`E$vars$x <- z`), uses the new values. It returned `crossprod(D)`.
 * In `design_fuse(a = , b = )`, an expression no longer depends on those beside
@@ -124,7 +136,7 @@
 * The table that `with(D, expr, compute = "name")` makes holds only the columns
   of the data and the values. It also had internal columns, `__xtx_...`.
 * On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
-  with `overwrite = TRUE`, which leaves the old table if it fails, and temporary lookup tables are dropped once nothing
+  with `overwrite = TRUE`, which leaves the old table if it fails (and drops no table that it did not make), and temporary lookup tables are dropped once nothing
   uses them.
 * On MySQL, products and sums by several groupings work on a design that reads a
   temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On
@@ -332,6 +344,8 @@ By default, XtX uses no more threads than the CPU limit of a container allows (L
 `quadratic_diagonal()` of a matrix, or of a design made from one, is about 1.6 times faster.
 `crossprod()` is 3 to 6 times faster with many factors of two levels or logical variables, about 3 times faster on rows sorted by a factor, and 1.3 to 3 times faster for up to 32 numeric columns, alone or with factors, without weights.
 `design_statistic()` computes `"var"` and `"sd"` of values near the largest double in any order of the rows: `sd` of 0, 1e308 and 1e308 could be `Inf`.
+* `options(xtx.threads = )` keeps its number after a call that puts OpenMP on one thread for the
+  rest of the session, as `mgcv::gam()` does. The default still follows that limit.
 
 # XtX 0.0.1.7
 

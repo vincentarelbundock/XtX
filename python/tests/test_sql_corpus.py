@@ -9,12 +9,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 
 import XtX
 from XtX import _core, _fuse
 
-duckdb = pytest.importorskip("duckdb")
 CORPUS = Path(__file__).resolve().parents[2] / "r" / "inst" / "sql-corpus"
 if not CORPUS.exists():
     pytest.skip("the corpus is not in this tree", allow_module_level=True)
@@ -201,3 +200,15 @@ def test_translated_is_the_same(con, other, what, sql):
         pytest.skip("no infinity")
     text = _core.sql_translate(db, sql.replace("xtx_t", table), ["b", "f", "flag"], "btb")
     assert rows(run(text)) == rows(con.execute(sql).fetchall()), text
+
+
+@pytest.mark.parametrize("db", ["postgres", "spark", "trino", "bigquery"])
+@pytest.mark.parametrize("what, sql", cases("translate.txt"))
+def test_translated_and_back(con, db, what, sql):
+    """No job has Spark, Trino or BigQuery. sqlglot, which knows the SQL of each, writes the translation for DuckDB again."""
+    sqlglot = pytest.importorskip("sqlglot")
+    text = _core.sql_translate(db, sql, ["b", "f", "flag"], "btb")
+    back = sqlglot.transpile(text, read=db, write="duckdb")[0]
+    # (functions of Trino that sqlglot leaves)
+    con.execute("CREATE OR REPLACE TEMP MACRO is_finite(x) AS isfinite(x); CREATE OR REPLACE TEMP MACRO is_infinite(x) AS isinf(x)")
+    assert rows(con.execute(back).fetchall()) == rows(con.execute(sql).fetchall()), text
