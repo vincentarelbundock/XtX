@@ -692,32 +692,6 @@ fail:
     return NULL;
 }
 
-static PyObject *py_colmaps(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int p;
-    PyObject *terms, *out = NULL;
-    design D = {0};
-    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
-    if (design_build(&D, n, p, terms) < 0) goto fail;
-    out = PyList_New(D.S.nt);
-    if (!out) goto fail;
-    for (int t = 0; t < D.S.nt; t++) {
-	const sterm *T = &D.S.t[t];
-	npy_intp dims[2] = {T->ns, T->kc};
-	PyObject *m = PyArray_EMPTY(2, dims, NPY_INT32, 1);
-	if (!m) goto fail;
-	xtx_core_colmap(T, (int *) PyArray_DATA((PyArrayObject *) m));
-	PyList_SET_ITEM(out, t, m);
-    }
-    design_free(&D);
-    return out;
-fail:
-    design_free(&D);
-    Py_XDECREF(out);
-    return NULL;
-}
-
 static PyObject *py_gram(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
@@ -4226,7 +4200,6 @@ static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
-    {"colmaps", py_colmaps, METH_VARARGS, "The column map of each term."},
     {"gram", py_gram, METH_VARARGS, "[X Y]' diag(w) [X Y]."},
     /* 3fya */
     {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},

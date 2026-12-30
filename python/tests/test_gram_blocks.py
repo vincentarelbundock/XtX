@@ -109,8 +109,8 @@ def test_wide_design_block():
     d = pd.DataFrame({"x": rng.normal(size=m), "f": pd.Categorical(rng.integers(0, L, m), categories=range(L)),
                       "h": rng.integers(0, 5, m).astype(str)})
     W = design_matrix("~ x + h + f", d)
-    assert _sel_pays(W, None, 8, 8, None)
-    assert not _sel_pays(W, None, W.p, W.p, None)
+    assert _sel_pays(W, 8, 8, None)
+    assert not _sel_pays(W, W.p, W.p, None)
     K = np.array([0, 1, 2, W.p - 1, 100, 1, 1500])
     XK = np.asarray(W[:, K])
     near(W[:, K].crossprod(), XK.T @ XK)

@@ -193,14 +193,6 @@ class Design(MatrixProtocol):
             self._cache["core_terms"] = terms
         return terms
 
-    def _info(self) -> list[_ops.TermInfo]:
-        info = self._cache.get("info")
-        if info is None:
-            colmaps = _core.colmaps(self.n, self.p, self._core_terms())
-            info = [_ops.TermInfo(t, m) for t, m in zip(self._structure.terms, colmaps)]
-            self._cache["info"] = info
-        return info
-
     @property
     def structured(self) -> bool:
         """Do the products use the structured kernels? False for a dense

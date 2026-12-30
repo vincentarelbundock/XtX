@@ -194,13 +194,13 @@ def _sorted(levels: list) -> list:
         return (sorted(v for v in levels if not isinstance(v, str)) + sorted(v for v in levels if isinstance(v, str)))
 
 
-def _by_codes(by: Any, n: int, sort: bool = True) -> tuple[np.ndarray, int, np.ndarray]:
+def _by_codes(by: Any, n: int) -> tuple[np.ndarray, int, np.ndarray]:
     """A vector of labels passed directly to an operation: codes, their number and the labels."""
     v = _values(by)
     v = v.values() if isinstance(v, _Coded) else np.asarray(v)
     if v.shape != (n,):
         raise ValueError(f"`by` must have one value per row of the design ({n}).")
-    codes, G, labels = factorize(v, "`by` has missing values.", sort)
+    codes, G, labels = factorize(v, "`by` has missing values.")
     return codes, G, labels.astype(bool) if v.dtype.kind == "b" else labels
 
 

@@ -1046,13 +1046,13 @@ def _row_entries(D: Design) -> float:
     return a
 
 
-def _sel_pays(x: Any, y: Any, na: int, nb: int, w: Any, *, symmetric: bool = False) -> bool:
+def _sel_pays(x: Any, na: int, nb: int, w: Any, *, symmetric: bool = False) -> bool:
     """Ask the core whether to use the selected columns, estimating row cost only on demand."""
-    full_fast = (y is None and isinstance(x, Design) and x._scale is None and x.structured
+    full_fast = (isinstance(x, Design) and x._scale is None and x.structured
                  and (w is None or _core.all_finite(w)))
     if not full_fast:
         return True
-    pp = float(x.p) * float(x.p if y is None else y.p)
+    pp = float(x.p) * float(x.p)
     plan = _core.gram_select_plan(pp, na, nb, x.n, -1)
     if plan is not None:
         return plan
@@ -1105,7 +1105,7 @@ def crossprod(x: Any, other: Any = None, *, weights: Any = None, by: Any = None,
     if by is None:
         if Y is None and cx is None and cy is None:
             return X.crossprod(weights=w)
-        if Y is None and not _sel_pays(X, None, nx, ny, w, symmetric=cx is cy):
+        if Y is None and not _sel_pays(X, nx, ny, w, symmetric=cx is cy):
             G = X.crossprod(weights=w)
             return G[np.ix_(np.arange(X.p) if cx is None else cx, np.arange(X.p) if cy is None else cy)]
         return _gram_sel(X, cx, Y, cy, w)

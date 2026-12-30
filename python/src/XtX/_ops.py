@@ -14,8 +14,6 @@ vector with L varying fastest.
 
 from __future__ import annotations
 
-import numpy as np
-
 from . import _core
 
 # The tables of the quadratic kernel above this many doubles: the dense path.
@@ -23,23 +21,6 @@ QUAD_CAP = _core.TABLE_CAP
 # Rows per chunk of the dense path (products of designs that the structured
 # kernels decline: a non-finite value, a magnitude that could overflow).
 CHUNK = _core.DENSE_CHUNK
-
-
-class TermInfo:
-    """What the products need to know of one term."""
-
-    __slots__ = ("cols", "fcm", "L", "ns", "kc", "nf", "kf")
-
-    def __init__(self, term, colmap):
-        self.cols = term.off + np.asarray(colmap, dtype=np.int64)  # ns x kc
-        self.fcm = [c for c in term.components if c.kind == "f"]
-        self.L = int(np.prod([c.nrc for c in self.fcm])) if self.fcm else 1
-        self.ns, self.kc = self.cols.shape
-        self.nf = len(self.fcm)
-        self.kf = [len(c.names) for c in self.fcm]
-
-    def flat_cols(self):
-        return self.cols.ravel(order="F")
 
 
 def xty(D, Y):
