@@ -127,6 +127,13 @@ class _Untranslatable(NotImplementedError):
     pass
 
 
+class _NoColumn(_Untranslatable):
+    """A name that is not a column, most often misspelt: the message says only that."""
+
+    def __init__(self, name: str):
+        super().__init__(f"The remote data has no column `{name}`.")
+
+
 def _in_memory(what: str) -> NotImplementedError:
     return NotImplementedError(f"{what} needs the rows in memory, and a remote design keeps them in the database; "
                                "build the design from a data frame instead.")
@@ -208,6 +215,8 @@ class _Translator:
             raise _Untranslatable(f"`{expr}` is not a Python expression: {e}") from None
         try:
             return self.tr(tree.body)
+        except _NoColumn:
+            raise
         except _Untranslatable as e:
             raise NotImplementedError(
                 f"`{expr}` has no SQL translation for a remote design: {e}. Remote designs support "
@@ -217,7 +226,7 @@ class _Translator:
     def numeric_column(self, name: str) -> str:
         ty = self.types.get(name)
         if ty is None:
-            raise _Untranslatable(f"`{name}` is not a column of the remote data")
+            raise _NoColumn(name)
         if not (ty.split("(")[0] in _INT_NUMERIC + _FLOAT_NUMERIC or ty == "BOOLEAN"):
             raise _Untranslatable(f"column `{name}` is not numeric ({ty})")
         if name not in self.columns:
@@ -1005,7 +1014,7 @@ def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = Fal
     a backticked one such as `my col`)."""
     e = expr if lookup else expr.strip()
     if lookup and not e.isidentifier() and e not in types:
-        raise NotImplementedError(f"`{e}` is not a column of the remote data")
+        raise _NoColumn(e)
     if (lookup or e.isidentifier()) and e in types:
         k = _colkind(types[e])
         if k == "text":
@@ -1022,7 +1031,7 @@ def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = Fal
             and not tree.keywords and isinstance(tree.args[0], ast.Name)):
         col = aliases.get(tree.args[0].id, tree.args[0].id)
         if col not in types:
-            raise NotImplementedError(f"`{col}` is not a column of the remote data")
+            raise _NoColumn(col)
         k = _colkind(types[col])
         if k not in ("text", "bool", "int"):
             raise NotImplementedError(f"C({col}): column `{col}` has type {types[col]}; remote designs make "

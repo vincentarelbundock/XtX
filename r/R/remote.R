@@ -456,6 +456,12 @@ xtx_remote_formula <- function(
     types <- src$types
     D$vars <- Map(function(nm, e) xtx_remote_var(nm, e, types, D, NULL, TRUE, environment(tt)), tv$names, tv$exprs)
     names(D$vars) <- tv$names
+    ## (a misspelt name, before anything is read)
+    for (v in D$vars) {
+        if (v$kind == "other" && is.name(v$expr) && !length(v$inputs) && !exists(v$expr, envir = environment(tt))) {
+            stop(sprintf("object '%s' not found", as.character(v$expr)), call. = FALSE)
+        }
+    }
     ## variables computed in R into columns of the source
     for (nm in names(override)) {
         D$vars[[nm]]$kind <- "numeric"

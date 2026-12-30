@@ -29,6 +29,8 @@
 * A DuckDB view that draws a sample or calls a random function is now an
   error for a remote design, because each product would read other rows. So is
   a product that counts another number of rows than an earlier one.
+* A misspelt variable in the formula of a remote design gives "object 'x' not
+  found" instead of an error of the SQL parser.
 * DuckDB and SQLite now distinguish text factor levels and named group keys
   by value even when the source column has case-insensitive collation.
 * `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once. An expression can use the results of earlier ones by name, such as `b = solve(xtx, xty)`.
