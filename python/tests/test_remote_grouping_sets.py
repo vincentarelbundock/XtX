@@ -6,11 +6,9 @@ from contextlib import closing
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 
 import XtX
-
-duckdb = pytest.importorskip("duckdb")
 
 
 def test_sparse_grouping_sets():

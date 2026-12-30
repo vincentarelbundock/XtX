@@ -6,12 +6,10 @@ import datetime
 import numpy as np
 import pandas as pd
 import pytest
-from _frames import design_matrix
+from _frames import design_matrix, duckdb
 from formulaic import model_matrix
 
 import XtX
-
-duckdb = pytest.importorskip("duckdb")
 
 
 def _data(n=500):

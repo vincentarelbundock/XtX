@@ -39,6 +39,7 @@ def test_a_signal_handler_runs_inside_a_kernel():
         def handler(*_):  # it computes with XtX inside of the kernel that it interrupts, then stops it
             calls.append(np.array_equal(small.crossprod(), expected))
             if len(calls) == 3:  # (after a kernel that does not look for signals, there is one call)
+                signal.setitimer(signal.ITIMER_REAL, 0)  # (or a slow machine has another signal before pytest.raises() ends)
                 raise Stop
 
         before = signal.signal(signal.SIGALRM, handler)
