@@ -255,3 +255,16 @@ def test_combination_of_nearly_equal_columns_is_dropped(con):
         con.execute("CREATE OR REPLACE TABLE dn AS SELECT * FROM d")
         for formula, p in (("~ price + lagged + change", 4), ("~ 0 + lagged + change + price", 3)):
             assert XtX.qr(design_matrix(formula, con, table="dn")).rank == p - 1, (k, formula)
+
+
+@pytest.mark.parametrize("degree", [5, 6, 7])
+def test_powers_of_a_variable(con, degree):
+    # X'X has few digits left, or none (in memory, against exact arithmetic: test_qr.py)
+    r = np.random.default_rng(1)
+    d = pd.DataFrame({"x": r.uniform(3, 4, 200), "y": r.normal(size=200)})
+    D, E = _pair(con, "~ x + " + " + ".join(f"I(x**{k})" for k in range(2, degree + 1)), d)
+    p, q = XtX.qr(D), XtX.qr(E)
+    assert p.pivot.tolist() == q.pivot.tolist() and p.rank == q.rank
+    np.testing.assert_allclose(np.diag(p.R())[:p.rank], np.diag(q.R())[:p.rank], rtol=1e-6)
+    e = d.y - np.asarray(E) @ np.nan_to_num(p.coef("y"))
+    np.testing.assert_allclose(e @ e, np.sum(q.resid(d.y)**2), rtol=1e-8)

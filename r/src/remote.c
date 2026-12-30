@@ -242,13 +242,15 @@ SEXP xtx_group_values(SEXP groups, SEXP p, SEXP q)
 
 SEXP xtx_core_defaults(void)
 {
-    SEXP out = PROTECT(allocVector(REALSXP, 6));
+    SEXP out = PROTECT(allocVector(REALSXP, 8));
     REAL(out)[0] = XTX_TABLE_CAP;
     REAL(out)[1] = XTX_COMPRESS_MAX;
     REAL(out)[2] = XTX_QR_STEPS;
     REAL(out)[3] = XTX_QR_REFINE;
     REAL(out)[4] = XTX_QR_CENTER;
     REAL(out)[5] = XTX_GROUP_MAX;
+    REAL(out)[6] = XTX_QR_AGAIN;
+    REAL(out)[7] = XTX_QR_PASSES;
     UNPROTECT(1);
     return out;
 }

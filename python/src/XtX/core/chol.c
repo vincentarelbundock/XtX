@@ -157,22 +157,17 @@ int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double mina
     return 2;
 }
 
-int xtx_qr_recheck(xtx_len p, const double *diag, xtx_len k, const int *suspects,
-                   const double *res, const double *norm, double tol, double *dres)
+int xtx_qr_recheck(const double *diag, xtx_len k, const int *suspects, const double *res,
+                   const double *norm, double tol)
 {
-    xtx_len first = p;
+    int out = 1;
     for (xtx_len i = 0; i < k; i++) {
-        xtx_len j = suspects[i] - 1;
-        if (norm[i] > 0 && !(diag[j] > 0)) return 0;
-        double ratio = norm[i] > 0 ? res[i] / norm[i] : 0;
-        dres[j] = ratio * ratio * diag[j];
+        if (norm[i] > 0 && !(diag[suspects[i] - 1] > 0)) return 0;
         /* dqrdc2 keeps a tie, but a zero residual never adds rank. */
-        if (ratio > 0 && ratio >= tol && j < first) first = j;
+        double ratio = norm[i] > 0 ? res[i] / norm[i] : 0;
+        if (ratio > 0 && ratio >= tol) out = 2;
     }
-    if (first == p) return 1;
-    /* Every later column, suspects included, was judged without this one. */
-    for (xtx_len j = first + 1; j < p; j++) dres[j] = NAN;
-    return 2;
+    return out;
 }
 
 int xtx_qr_settled(xtx_len k, const double *res, const double *norm, const double *step,
@@ -219,26 +214,53 @@ double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
     return size > 64 * DBL_EPSILON && size <= 0.25 * last ? size : 0;
 }
 
+/* (four sums, which the compiler puts in registers side by side) */
+static double dot(int n, const double *x, const double *y)
+{
+    double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    int i = 0;
+    for (; i + 4 <= n; i += 4) {
+	s0 += x[i] * y[i];
+	s1 += x[i + 1] * y[i + 1];
+	s2 += x[i + 2] * y[i + 2];
+	s3 += x[i + 3] * y[i + 3];
+    }
+    for (; i < n; i++) s0 += x[i] * y[i];
+    return s0 + s1 + s2 + s3;
+}
+
+/* R'x = b and R x = b, in place, for the leading e columns of R (k rows). */
+static void solve_trans(int e, int k, const double *R, double *x)
+{
+    for (int a = 0; a < e; a++) {
+	const double *ra = R + (size_t) a * k;
+	x[a] = (x[a] - dot(a, ra, x)) / ra[a];
+    }
+}
+
+static void solve_upper(int e, int k, const double *R, double *x)
+{
+    for (int a = e - 1; a >= 0; a--) {
+	const double *ra = R + (size_t) a * k;
+	x[a] = ra[a] != 0 ? x[a] / ra[a] : 0; /* (zero: a column found dependent, without a part in Z) */
+	for (int i = 0; i < a; i++) x[i] -= ra[i] * x[a];
+    }
+}
+
 /* The rounding error of d = G[j, j] - x'x, where x = R11^-T G[acc, j]. With b
    = R11^-1 x the coefficients of column j on those taken, d = G[j, j] - 2
    b'G[acc, j] + b'G[acc, acc] b, whose terms have the size of (|x_j| + sum_a
    |b_a| |x_a|)^2. After two columns that differ by 1e-4 of their size, b is
    about 1e4, and rounding passes for a residual above suspect_band().
-   off[a]: what the caller's residual norm changed in the pivot of column a,
-   which changes d by b_a^2 off[a]. b (k values): scratch. */
+   b (k values): scratch. */
 static double judge_error(int p, int k, double n, const double *G, int j, const int *acc,
-			  const double *Rw, const double *x, const double *off, double *b)
+			  const double *Rw, const double *x, double *b)
 {
-    double size = sqrt(G[j + (xtx_len) j * p]), moved = 0.0;
+    double size = sqrt(G[j + (xtx_len) j * p]);
     memcpy(b, x, sizeof(double) * (size_t) k);
-    for (int a = k - 1; a >= 0; a--) {
-	const double *ra = Rw + (size_t) a * p;
-	b[a] /= ra[a];
-	for (int i = 0; i < a; i++) b[i] -= ra[i] * b[a];
-	size += fabs(b[a]) * sqrt(G[acc[a] + (xtx_len) acc[a] * p]);
-	moved += b[a] * b[a] * off[a];
-    }
-    return gram_error(n) * size * size + moved;
+    solve_upper(k, p, Rw, b);
+    for (int a = 0; a < k; a++) size += fabs(b[a]) * sqrt(G[acc[a] + (xtx_len) acc[a] * p]);
+    return gram_error(n) * size * size;
 }
 
 /* Pivoted Cholesky factor of G = X'X (p x p) with the limited column
@@ -253,11 +275,9 @@ static double judge_error(int p, int k, double n, const double *G, int j, const 
 
    Suspects: a column with d <= suspect_band() * G[j, j], or d within its
    rounding error (judge_error()), cannot be judged from G (nor can a zero
-   norm in G, which can be underflow).  Unless
-   `dres[j]` (its squared residual norm, computed from the data by the
-   caller) is given, such a column is provisionally moved and listed in the
-   result for the caller to check, with xtx_qr_recheck().  With dres[j],
-   d = dres[j], a column with d = 0 is not taken, and R[j, j] = sqrt(d).
+   norm in G, which can be underflow).  Such a column is provisionally moved
+   and listed in the result for the caller to check, with xtx_qr_recheck(),
+   but for one with dres[j] = 0, known to be zero (the others: NaN).
 
    Output: R (p x p, column-major) is upper triangular in pivoted order, with
    zeros below the diagonal and in the block of the moved columns' residuals;
@@ -275,7 +295,6 @@ int xtx_core_chol_pivot(int p, const double *G, double tol, double n, const doub
     double *Rw = (double *) xtx_alloc((size_t) p * p1, sizeof(double));
     double *x = (double *) xtx_alloc(p1, sizeof(double));
     double *coef = (double *) xtx_alloc(p1, sizeof(double));
-    double *off = (double *) xtx_alloc(p1, sizeof(double)); /* of each column taken: judge_error() */
     int k = 0, nrej = 0, ns = 0, nrest = 0;
 
     /* Both triangular solves can take cubic time. Poll between columns,
@@ -288,34 +307,20 @@ int xtx_core_chol_pivot(int p, const double *G, double tol, double n, const doub
 	}
 	double gjj = G[j + (xtx_len) j * p];
 	/* forward substitution: x = R11^-T G[acc, j] */
-	double ss = 0.0;
-	for (int a = 0; a < k; a++) {
-	    double s = G[acc[a] + (xtx_len) j * p];
-	    const double *ra = Rw + (size_t) a * p;
-	    for (int b = 0; b < a; b++) s -= ra[b] * x[b];
-	    x[a] = s / ra[a];
-	    ss += x[a] * x[a];
-	}
-	double d = gjj - ss, given = d;
-	int take;
-	if (!isnan(dres[j])) {
-	    /* judged from the data by the caller (a zero residual never
-	       counts) */
-	    d = dres[j];
-	    take = gjj > 0.0 && d > 0.0 && isfinite(d) && d >= tol * tol * gjj;
-	} else if (d <= band * gjj || d <= judge_error(p, k, n, G, j, acc, Rw, x, off, coef)) {
+	for (int a = 0; a < k; a++) x[a] = G[acc[a] + (xtx_len) j * p];
+	solve_trans(k, p, Rw, x);
+	double d = gjj - dot(k, x, x);
+	if (dres[j] == 0) {
+	    rej[nrej++] = j;
+	} else if (d <= band * gjj || d <= judge_error(p, k, n, G, j, acc, Rw, x, coef)) {
 	    /* within rounding of the rule: the caller checks it against the
 	       data */
-	    take = 0;
 	    sus[ns++] = j;
-	} else {
-	    take = gjj > 0.0 && isfinite(d); /* (the band is above the rule) */
-	}
-	if (take) {
+	    rej[nrej++] = j;
+	} else if (gjj > 0.0 && isfinite(d)) { /* (the band is above the rule) */
 	    double *rk = Rw + (size_t) k * p;
-	    for (int a = 0; a < k; a++) rk[a] = x[a];
+	    memcpy(rk, x, sizeof(double) * (size_t) k);
 	    rk[k] = sqrt(d);
-	    off[k] = fabs(d - given);
 	    acc[k++] = j;
 	} else {
 	    rej[nrej++] = j;
@@ -338,14 +343,208 @@ int xtx_core_chol_pivot(int p, const double *G, double tol, double n, const doub
 	int j = pivot[q] - 1;
 	double *col = R + (xtx_len) q * p;
 	memset(col + k, 0, sizeof(double) * (p - k));
-	for (int a = 0; a < k; a++) {
-	    double s = G[acc[a] + (xtx_len) j * p];
-	    const double *ra = Rw + (size_t) a * p;
-	    for (int b = 0; b < a; b++) s -= ra[b] * col[b];
-	    col[a] = s / ra[a];
-	}
+	for (int a = 0; a < k; a++) col[a] = G[acc[a] + (xtx_len) j * p];
+	solve_trans(k, p, Rw, col);
     }
     for (int q = 0; q < ns; q++) suspects[q]++;
     *nsus = ns;
     return k;
+}
+
+/* ------------------------------------------------------------------------
+   The factor of badly conditioned columns.  X'X loses kappa^2 * eps of their
+   factor R (kappa: the condition number of the columns scaled to unit norm),
+   a QR of the rows kappa * eps.  The normal equations of Z = X R^-1, whose
+   columns are nearly orthonormal, lose eps only: with Z'Z = C'C, X = Z C^-1
+   (C R) has the factor C R (Cholesky QR done twice: Yamamoto et al. 2015,
+   "Roundoff error analysis of the CholeskyQR2 algorithm").
+
+   Only the columns that need it get a column of Z.  The k columns are put in
+   the order easy, hard (xtx_qr_split()); X'X gives the factor E'E of the easy
+   ones, whatever their number (the indicators of a factor), and
+
+       X_easy = Q E,   X_hard = Q F + Z T,   R = [E F; 0 T],
+
+   where each pass measures Z = X W in the data, W the last columns of R^-1,
+   and takes from it what X'X had lost: Q'Z, which should be 0, and Z'Z, which
+   should be I (xtx_qr_pass()).
+   ------------------------------------------------------------------------ */
+
+/* The upper Cholesky factor of S (h x h, in place).  A pivot within its
+   rounding error low[j] takes this value instead, and its row, which is
+   rounding too, is zero: any factor will do before the next pass.  (low is
+   overwritten: negative for the other pivots.) */
+static void chol_low(int h, double *S, double *low)
+{
+    for (int j = 0; j < h; j++) {
+	double *sj = S + (size_t) j * h;
+	for (int i = 0; i < j; i++) {
+	    const double *si = S + (size_t) i * h;
+	    sj[i] = low[i] < 0 ? (sj[i] - dot(i, si, sj)) / si[i] : 0;
+	}
+	double d = sj[j] - dot(j, sj, sj);
+	sj[j] = sqrt(d > low[j] ? d : low[j]);
+	if (d > low[j]) low[j] = -1;
+	for (int i = j + 1; i < h; i++) sj[i] = 0;
+    }
+}
+
+/* W (k x h, rows in the order of G): the last h columns of R^-1. */
+static void hard_basis(int k, int h, const double *R, const int *order, double *W, double *x)
+{
+    int e = k - h;
+    for (int j = 0; j < h; j++) {
+	memset(x, 0, sizeof(double) * (size_t) k);
+	x[e + j] = 1;
+	solve_upper(e + j + 1, k, R, x);
+	for (int a = 0; a < k; a++) W[order[a] - 1 + (size_t) j * k] = x[a];
+    }
+}
+
+int xtx_qr_split(int k, const double *G, double *R, int *order, double *W)
+{
+    size_t k1 = k;
+    double *norm = (double *) xtx_alloc(k + 1, sizeof(double));
+    double *x = (double *) xtx_alloc(k + 1, sizeof(double)), *b = (double *) xtx_alloc(k + 1, sizeof(double));
+    int *hard = (int *) xtx_alloc(k + 1, sizeof(int));
+    int e = 0, h = 0;
+    for (int j = 0; j < k; j++) {
+	norm[j] = sqrt(G[j * (k1 + 1)]);
+	if (!(norm[j] > 0) || !isfinite(norm[j])) return -1;
+    }
+    memset(R, 0, sizeof(double) * k1 * k);
+    /* A column is easy when its column of E^-1, (-b, 1) / sqrt(d) with b its
+       coefficients on the easy ones before it, is not large.  E^-1 is then
+       not either, and X'X gives E. */
+    for (int j = 0; j < k; j++) {
+	if (xtx_check_interrupt && j % 8 == 0) xtx_check_interrupt();
+	for (int a = 0; a < e; a++) x[a] = G[order[a] - 1 + j * k1] / norm[order[a] - 1] / norm[j];
+	solve_trans(e, k, R, x);
+	double d = 1 - dot(e, x, x);
+	memcpy(b, x, sizeof(double) * (size_t) e);
+	solve_upper(e, k, R, b);
+	if (d > 0 && 1 + dot(e, b, b) <= XTX_QR_CENTER * d) {
+	    memcpy(R + e * k1, x, sizeof(double) * (size_t) e);
+	    R[e * (k1 + 1)] = sqrt(d);
+	    order[e++] = j + 1;
+	} else {
+	    hard[h++] = j;
+	}
+    }
+    double *S = (double *) xtx_alloc((size_t) h * h + 1, sizeof(double)), *low = (double *) xtx_alloc(h + 1, sizeof(double));
+    for (int i = 0; i < h; i++) {
+	int j = hard[i];
+	double *f = R + (e + i) * k1, size = 1;
+	order[e + i] = j + 1;
+	for (int a = 0; a < e; a++) f[a] = G[order[a] - 1 + j * k1] / norm[order[a] - 1] / norm[j];
+	solve_trans(e, k, R, f);
+	memcpy(b, f, sizeof(double) * (size_t) e);
+	solve_upper(e, k, R, b);
+	for (int a = 0; a < e; a++) size += fabs(b[a]);
+	low[i] = DBL_EPSILON * size * size;
+	for (int l = 0; l <= i; l++)
+	    S[l + (size_t) i * h] = G[hard[l] + j * k1] / norm[hard[l]] / norm[j] - dot(e, R + (e + l) * k1, f);
+    }
+    chol_low(h, S, low);
+    for (int i = 0; i < h; i++) memcpy(R + (e + i) * k1 + e, S + (size_t) i * h, sizeof(double) * (size_t) h);
+    for (int c = 0; c < k; c++)
+	for (int a = 0; a <= c; a++) R[a + c * k1] *= norm[order[c] - 1];
+    hard_basis(k, h, R, order, W, x);
+    return h;
+}
+
+int xtx_qr_pass(int k, int h, double tol, const int *order, const double *P, double *W, double *R)
+{
+    int e = k - h, again = 0;
+    size_t k1 = k, h1 = h;
+    double *x = (double *) xtx_alloc(k + 1, sizeof(double));
+    double *D = (double *) xtx_alloc(e * h1 + 1, sizeof(double));
+    double *S = (double *) xtx_alloc(h1 * h1 + 1, sizeof(double)), *low = (double *) xtx_alloc(h1 + 1, sizeof(double));
+    double *norm = (double *) xtx_alloc(k1 + 1, sizeof(double));
+    for (int a = 0; a < k; a++) norm[a] = sqrt(dot(a + 1, R + a * k1, R + a * k1));
+    /* D = Q'Z and S = Z'Z - D'D, from X'Z = P: Q'Z = E^-T X_easy'Z and
+       Z'Z = W'X'Z (whose rounding error, of the size of W, is that of Z) */
+    for (int j = 0; j < h; j++) {
+	double *d = D + (size_t) j * e;
+	if (xtx_check_interrupt && j % 8 == 0) xtx_check_interrupt();
+	for (int a = 0; a < e; a++) d[a] = P[order[a] - 1 + j * k1];
+	solve_trans(e, k, R, d);
+    }
+    for (int j = 0; j < h; j++) {
+	int dead = R[(e + j) * (k1 + 1)] == 0;
+	double size = 0;
+	for (int i = 0; i <= j; i++) {
+	    double s = (dot(k, W + i * k1, P + j * k1) + dot(k, W + j * k1, P + i * k1)) / 2;
+	    s -= dot(e, D + (size_t) i * e, D + (size_t) j * e);
+	    S[i + j * h1] = s;
+	    if (!isfinite(s)) return -1;
+	    if (!dead && fabs(s - (i == j)) > 0.1) again = 1;
+	}
+	for (int a = 0; a < e; a++) if (fabs(D[a + (size_t) j * e]) > 0.1) again = 1;
+	for (int a = 0; a < k; a++) size += fabs(W[order[a] - 1 + j * k1]) * norm[a];
+	low[j] = dead ? 0 : DBL_EPSILON * size * fmax(1, sqrt(fabs(S[j + j * h1])));
+    }
+    chol_low(h, S, low);
+    /* F + D T and C T, from the last column (T is upper triangular) */
+    for (int j = h - 1; j >= 0; j--) {
+	double *f = R + (e + j) * k1, *t = f + e;
+	for (int a = 0; a <= j; a++) {
+	    const double *d = D + (size_t) a * e;
+	    for (int i = 0; i < e; i++) f[i] += d[i] * t[a];
+	}
+	for (int i = 0; i <= j; i++) {
+	    double s = 0;
+	    for (int a = i; a <= j; a++) s += S[i + a * h1] * t[a];
+	    x[i] = s;
+	}
+	memcpy(t, x, sizeof(double) * (size_t) (j + 1));
+	/* A residual that counts as zero: the column has no part in Z, and
+	   those after it lose what they had on it. */
+	if (t[j] != 0 && t[j] <= norm[e + j] * fmax(1e-4 * tol, 64 * DBL_EPSILON)) {
+	    for (int i = j; i < h; i++) R[e + j + (e + i) * k1] = 0;
+	    if (j < h - 1) again = 1;
+	}
+    }
+    hard_basis(k, h, R, order, W, x);
+    return again;
+}
+
+/* The rule of lm() on the m columns of the k x m factor A (which have the
+   inner products of those of X), by the Householder steps of dqrdc2. */
+int xtx_qr_rule(int k, int m, int p, const int *cols, double n, double tol, double *A, int *pivot)
+{
+    size_t k1 = k;
+    int lup = n < p ? (int) n : p, r = 0;
+    double *norm = (double *) xtx_alloc(m + 1, sizeof(double));
+    int *kept = (int *) xtx_alloc(p + 1, sizeof(int));
+    for (int j = 0; j < m; j++) norm[j] = sqrt(dot(k, A + j * k1, A + j * k1));
+    memset(kept, 0, sizeof(int) * (size_t) p);
+    for (int j = 0; j < m && r < lup; j++) {
+	if (xtx_check_interrupt && j % 8 == 0) xtx_check_interrupt();
+	double *v = A + j * k1, size = r < k ? sqrt(dot(k - r, v + r, v + r)) : 0;
+	/* (dqrdc2 keeps a tie, here one to rounding) */
+	if (!(size > 0 && size >= tol * (1 - 64 * DBL_EPSILON) * norm[j])) continue;
+	double d = v[r] > 0 ? -size : size; /* (H v = d e_r) */
+	v[r] -= d;
+	double scale = dot(k - r, v + r, v + r) / 2;
+	for (int c = j + 1; c < m; c++) {
+	    double *w = A + c * k1, f = dot(k - r, v + r, w + r) / scale;
+	    for (int i = r; i < k; i++) w[i] -= f * v[i];
+	    if (d < 0) w[r] = -w[r]; /* (a positive diagonal) */
+	}
+	/* The column of the factor, in the place of one done with (r <= j). */
+	double *u = A + r * k1;
+	if (u != v) memcpy(u, v, sizeof(double) * (size_t) r);
+	u[r] = size;
+	for (int i = r + 1; i < k; i++) u[i] = 0;
+	pivot[r] = cols ? cols[j] : j + 1;
+	kept[pivot[r++] - 1] = 1;
+    }
+    /* Then the columns not tested, after the last of min(n, p) taken, and
+       those moved. */
+    int last = r == lup ? (r ? pivot[r - 1] : 0) : p, at = r;
+    for (int j = last; j < p; j++) pivot[at++] = j + 1;
+    for (int j = 0; j < last; j++)
+	if (!kept[j]) pivot[at++] = j + 1;
+    return r;
 }

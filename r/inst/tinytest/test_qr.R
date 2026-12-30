@@ -172,6 +172,56 @@ W[, 129] <- W[, 128] + 2e-2 * W[, 129]
 W[, 130] <- W[, 127] - 2 * W[, 128] + W[, 129]
 expect_equal(qr(design_matrix(~ 0 + W))$rank, 129L)
 
+# X'X leaves few digits, or none, to the factor of these designs: passes over
+# the rows give those of lm() to the rank, R and the residuals (errors up to
+# 1e10 times lm()'s sum of squares, without them).
+same_lm <- function(D, y, tol = 1e-6, info = NULL) {
+    q <- qr(D)
+    q0 <- qr(as.matrix(D))
+    k <- seq_len(q0$rank)
+    expect_identical(q$rank, q0$rank, info = info)
+    expect_identical(q$pivot, q0$pivot, info = info)
+    expect_equal(abs(diag(qr.R(q)))[k], abs(diag(qr.R(q0)))[k], tolerance = tol, info = info)
+    se <- function(q) sqrt(diag(chol2inv(qr.R(q)[k, k])))
+    expect_equal(se(q), se(q0), tolerance = tol, info = info)
+    expect_equal(sum(qr.resid(q, y)^2), sum(qr.resid(q0, y)^2), tolerance = tol, info = info)
+}
+set.seed(1)
+powers <- function(k) reformulate(c("x", sprintf("I(x^%d)", 2:k)))
+x <- seq(-9, -3, length.out = 400)
+y <- sin(x) + rnorm(400)
+for (k in c(5, 7, 9)) {
+    D <- design_matrix(powers(k), data.frame(x))
+    same_lm(D, y, info = paste("powers to", k))
+    same_lm(runif(400) * D, y, info = paste("weighted powers to", k))
+    same_lm(as_design(as.matrix(D)), y, info = paste("dense powers to", k))
+}
+x <- seq(3, 4, length.out = 100) # here the last power is dropped
+same_lm(design_matrix(powers(7), data.frame(x)), rnorm(100), info = "powers on [3, 4]")
+# nearly equal columns beside a factor, before or after it
+d <- data.frame(x = rnorm(500), f = gl(50, 10))
+d$z <- d$x + 1e-6 * rnorm(500)
+for (f in c(~ x + z + f, ~ f + z + x, ~ 0 + f * x + z)) {
+    same_lm(design_matrix(f, d), rnorm(500), info = deparse(f))
+}
+# no intercept, so no centering: numeric variables far from zero
+d <- data.frame(f = gl(4, 250), x = 5e5 + rnorm(1000), z = 5e5 + rnorm(1000))
+same_lm(design_matrix(~ 0 + f + x + z, d), rnorm(1000), 1e-9, "no intercept")
+# seconds since 1970: every column that uses t is a suspect
+d <- data.frame(x = rnorm(300), t = 1.7e9 + runif(300, 0, 3600), unit = gl(15, 20))
+for (f in c(~ 0 + poly(x, 2) * x * t, ~ unit * t, ~ splines::ns(x, 3) * t)) {
+    same_lm(design_matrix(f, d), rnorm(300), info = deparse(f))
+}
+# more columns than rows
+set.seed(4)
+for (i in 1:20) {
+    X <- cbind(1, matrix(rnorm(35), 5))
+    X[, 3] <- X[, 2] + 1e-6 * X[, 3]
+    X[, 5] <- X[, 2] - X[, 4]
+    expect_identical(qr(as_design(X))$pivot, qr(X)$pivot)
+    expect_equal(qr.fitted(qr(as_design(X)), X[, 8]), X[, 8])
+}
+
 # 3. A column above the suspect cutoff but below `tol` is aliased
 d3 <- data.frame(y = rnorm(100), x1 = a, x2 = a + 5e-4 * z)
 D3 <- design_matrix(y ~ 0 + x1 + x2, d3)

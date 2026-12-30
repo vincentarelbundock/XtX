@@ -86,65 +86,54 @@ def _min_nonzero(x: Design) -> float:
 
 
 def _resid2(x, G, R, rank, pivot, cols, tol):
-    """Residual and column norms for the shared recheck rule. Project in
-    blocks on the columns accepted before each suspect, and correct the
+    """Residual and column norms of the suspects `cols` for the shared recheck
+    rule. Project them on the columns accepted before each, and correct the
     projection from the data until the residuals are settled (once, but for
-    columns that X'X barely tells apart); None when they never are."""
+    columns that X'X barely tells apart); infinite when they never are."""
     acc = pivot[:rank]
-    p = G.shape[0]
-    dg = np.diag(G)
-    residual = np.empty(len(cols))
-    norm = np.empty(len(cols))
-    for b0 in range(0, len(cols), 32):
-        blk = np.arange(b0, min(b0 + 32, len(cols)))
-        k = len(blk)
-        M = np.zeros((p, k), order="F")
-        E = np.zeros((p, k), order="F")
-        A = []
+    p, k = G.shape[0], len(cols)
+    dg = np.diag(G)[cols]
+    M = np.zeros((p, k), order="F")
+    A = []
+    for u, j in enumerate(cols):
+        Au = acc[:int(np.sum(acc < j))]
+        A.append(Au)
+        Ra = R[:len(Au), :len(Au)]
+        M[j, u] = 1.0
+        M[Au, u] = -_solve_normal(Ra, G[Au, j].reshape(-1, 1))[:, 0]
+    # a column's norm is sqrt(G[j, j]), accurate to rounding, unless
+    # G[j, j] is zero (possibly underflow): then it comes from the data
+    dz = dg == 0
+    E = np.zeros((p, k), order="F")
+    E[cols, np.arange(k)] = 1.0
+    last = None
+    while True:
+        h = x.T @ (x @ M)
+        step = np.zeros(k)
         for u in range(k):
-            j = cols[blk[u]]
-            a = int(np.sum(acc < j))
-            Au = acc[:a]
-            A.append(Au)
-            Ra = R[:a, :a]
-            cf = _solve_normal(Ra, G[Au, j].reshape(-1, 1))[:, 0]
-            M[j, u] = 1.0
-            M[Au, u] = -cf
-            E[j, u] = 1.0
-        # a column's norm is sqrt(G[j, j]), accurate to rounding, unless
-        # G[j, j] is zero (possibly underflow): then it comes from the data
-        dz = dg[cols[blk]] == 0
-        last = None
-        while True:
-            h = x.T @ (x @ M)
-            step = np.zeros(k)
-            for u in range(k):
-                a = len(A[u])
-                cf = _solve_normal(R[:a, :a], h[A[u], u].reshape(-1, 1))[:, 0]
-                M[A[u], u] -= cf
-                step[u] = np.sqrt(abs(h[A[u], u] @ cf))
-            nrm = _norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
-            residual[blk] = nrm[:k]
-            norm[blk] = np.sqrt(dg[cols[blk]])
-            norm[blk[dz]] = nrm[k:]
-            settled = _core.qr_settled(residual[blk], norm[blk], step, norm[blk] if last is None else last, tol)
-            if settled < 0:
-                return None
-            if settled:
-                break
-            last = step
-    return residual, norm
+            a = len(A[u])
+            cf = _solve_normal(R[:a, :a], h[A[u], u].reshape(-1, 1))[:, 0]
+            M[A[u], u] -= cf
+            step[u] = np.sqrt(abs(h[A[u], u] @ cf))
+        nrm = _norms(x @ np.asfortranarray(np.column_stack([M, E[:, dz]])))
+        residual = nrm[:k]
+        norm = np.sqrt(dg)
+        norm[dz] = nrm[k:]
+        settled = _core.qr_settled(residual, norm, step, norm if last is None else last, tol)
+        if settled:
+            return (residual if settled > 0 else np.full(k, np.inf)), norm
+        last = step
 
 
 def _chol(x, G, tol):
     """Pivoted Cholesky factor of G = X'X with lm()'s rule (the C core's
     loop). Columns whose residual norm is too small to judge from G, by its
     own size or by the coefficients on the other columns, or whose norm in G
-    is zero, are suspects: their residual norms are computed from the data, and the factorization repeated until each was judged
-    against the columns actually taken before it. Returns (R, rank, pivot)
-    (pivot 0-based), or None when a column with a zero norm in G is not zero
-    in the data (its square underflowed), or when the columns are too nearly
-    collinear to be judged with a factor of X'X."""
+    is zero, are suspects: their residual norms are computed from the data.
+    Returns (R, rank, pivot, sure) (pivot 0-based), where `sure` is False when
+    one of them is independent, so that X'X does not tell the rank
+    (_again()), or None when a column with a zero norm in G is not zero in the
+    data (its square underflowed)."""
     p = G.shape[0]
     dg = np.diag(G).copy()
     remote = not isinstance(x, Design)
@@ -160,20 +149,18 @@ def _chol(x, G, tol):
             Rw = None
         sure = Rw is not None and np.all(np.isfinite(np.diag(Rw))) and np.all(np.diag(Rw) > lower)
         if sure and _kappa2(Rw) < kappa2:
-            return np.ascontiguousarray(Rw), p, np.arange(p)
-    while True:
-        R, rank, pivot, suspects = _core.chol_pivot(G, tol, x.n, dres)
-        pivot = pivot.astype(np.intp) - 1
-        if not suspects.size:
-            return R, rank, pivot
-        v = _resid2(x, G, R, rank, pivot, suspects.astype(np.intp) - 1, tol)
-        if v is None:
-            return None
-        dres = _core.qr_recheck(dg, suspects, *v, tol, dres)
-        if dres is None:
-            return None
-        if not dres.size:  # (no suspect is independent)
-            return R, rank, pivot
+            return np.ascontiguousarray(Rw), p, np.arange(p), True
+    R, rank, pivot, suspects = _core.chol_pivot(G, tol, x.n, dres)
+    pivot = pivot.astype(np.intp) - 1
+    # (blocks of suspects, those with a zero norm first, until one is independent)
+    suspects = suspects[np.argsort(dg[suspects - 1] > 0, kind="stable")]
+    for i in range(0, len(suspects), 32):
+        some = suspects[i:i + 32]
+        res, norm = _resid2(x, G, R, rank, pivot, some.astype(np.intp) - 1, tol)
+        verdict = _core.qr_recheck(dg, some, res, norm, tol)
+        if verdict != 1:
+            return (R, rank, pivot, False) if verdict else None
+    return R, rank, pivot, True
 
 
 # ----------------------------------------------------------------------
@@ -336,52 +323,88 @@ def _centering(x: Design):
     return T, ctr.mult, ctr.xty, Gs
 
 
-def _center(x: Design, G: np.ndarray, R: np.ndarray, rank: int, pivot: np.ndarray):
-    """In memory, the factor of a badly conditioned X'X takes the values of
-    the centered design, as in R: the columns kept and their order still
-    come from the uncentered X'X, as in lm(). The normal equations lose
-    about kappa^2 * eps (kappa: the condition number of X with columns
-    scaled to unit norm, see DesignQR._coef()): refinement recovers the
-    coefficients but not R, hence the covariance matrix of a fit. Centering
-    costs a shifted copy of the numeric variables and one more
-    cross-product, so it is done only when kappa^2 > 1e6, where that loss
-    could exceed about 2e-10 (with a margin for the estimate of kappa).
-    Returns (R, centered) with the factor of the shifted design in R, or
-    None."""
-    if rank < 2 or not (_kappa2(R[:rank, :rank]) > _core.QR_CENTER):
+def _passes(S, gram, tol):
+    """The k x k factor of k columns, not triangular, from their
+    cross-product S and passes over the data (xtx_qr_pass() of the C core):
+    gram(W) gives their product with X W, for the k x h coefficients W."""
+    start = _core.qr_split(S)
+    if start is None:
         return None
-    ctr = _centering(x)
+    R, W, order = start
+    again = W.shape[1] > 0
+    for _ in range(_core.QR_PASSES):
+        if not again:
+            break
+        out = _core.qr_pass(R, W, gram(W), order, tol)
+        if out is None:
+            return None
+        R, W, again = out
+    A = np.empty_like(R)
+    A[:, order - 1] = R
+    return A
+
+
+def _again(x, G, ch, ctr, tol):
+    """The factor of a badly conditioned X'X (`ch`: _chol()) from better
+    sources: the centered design X~ = X T (`ctr`: T, its products and its
+    cross-product, or None), then passes over the rows (_passes()). Returns (R,
+    rank, pivot, centered), or None.
+
+    The normal equations lose about kappa^2 * eps (kappa: the condition number
+    of X with columns scaled to unit norm, see DesignQR._coef()): refinement
+    recovers the coefficients but not R, hence the covariance matrix of a fit.
+    The passes run where the loss could exceed about 1e-8, or when X'X could
+    not tell the rank: they then give the factor of all columns, and lm()'s
+    rule is applied to it."""
+    R, rank, pivot, sure = ch
+    p = G.shape[0]
+    cols = pivot[:rank] if sure else np.flatnonzero(np.diag(G) > 0)
+    # (not when one of these columns of X~ uses another column of X)
+    if ctr is not None and np.any(np.delete(ctr[0], cols, axis=0)[:, cols] != 0):
+        ctr = None
+    at = np.ix_(cols, cols)
+    A = None
+    if ctr is None and sure:
+        A = R[:rank, :rank]
+        if _kappa2(A) <= _core.QR_AGAIN:
+            return R, rank, pivot, None
     if ctr is None:
-        return None
-    T, mult, xty, Gs = ctr
-    if not np.all(np.isfinite(Gs)):
-        return None
-    return _centered(G, R, rank, pivot, T, Gs, xty, mult)
+        mult, xty, S = x.__matmul__, x.T.__matmul__, G[at]
+    else:
+        T, mult, xty, Gs = ctr
+        S = Gs[at]
+        Ti = solve_triangular(T[at], np.eye(len(cols)), lower=False)
+        try:
+            A = np.linalg.cholesky(S).T
+        except np.linalg.LinAlgError:
+            pass
 
+    def gram(W):
+        out = np.empty_like(W)
+        for i in range(0, W.shape[1], 32):
+            M = np.zeros((p, min(32, W.shape[1] - i)), order="F")
+            M[cols] = W[:, i:i + 32]
+            out[:, i:i + 32] = np.asarray(xty(mult(M)))[cols]
+        return out
 
-def _centered(G, R, rank, pivot, T, Gs, xty, mult):
-    """The factor of X (R, whose columns kept and their order stay) from
-    that of the centered design X~ = X T, Gs = X~'X~: (R, centered), or None
-    when X~ cannot give it."""
-    k = rank
-    keep = pivot[:k]
-    al = pivot[k:]
-    # a kept column of X~ that uses an aliased column of X
-    if len(al) and np.any(T[np.ix_(al, keep)] != 0):
-        return None
-    # (the kept columns are in increasing order, so that T[keep, keep] is
-    # upper triangular and Rt T^-1 a triangular factor)
-    Tk = T[np.ix_(keep, keep)]
-    try:
-        Rt = np.linalg.cholesky(Gs[np.ix_(keep, keep)]).T
-    except np.linalg.LinAlgError:
-        return None
-    R11 = Rt @ solve_triangular(Tk, np.eye(k), lower=False)
-    out = R.copy()
-    out[:k, :k] = R11
-    if len(al):
-        out[:k, k:] = _bs(R11, G[np.ix_(keep, al)], True)
-    return out, {"T": Tk, "Rt": Rt, "G": Gs, "mult": mult, "xty": xty}
+    if sure and ctr is not None and A is not None and _kappa2(A) <= _core.QR_AGAIN:
+        R11 = A @ Ti
+    else:
+        A = _passes(S, gram, tol)
+        if A is None:
+            return None
+        R11, rank, pivot = _core.qr_rule(A if ctr is None else A @ Ti, x.n, 0.0 if sure else tol,
+                                         (cols + 1).astype(np.int32), p)
+        pivot = pivot.astype(np.intp) - 1
+        if ctr is not None:
+            A = _core.qr_rule(A[:, np.isin(cols, pivot[:rank])], x.n, 0.0)[0]
+    keep, al = pivot[:rank], pivot[rank:]
+    R = np.zeros_like(R)
+    R[:rank, :rank] = R11 = R11[:rank, :rank]
+    R[:rank, rank:] = _bs(R11, G[np.ix_(keep, al)], True)
+    if ctr is None or np.any(T[np.ix_(al, keep)] != 0):
+        return R, rank, pivot, None
+    return R, rank, pivot, {"T": T[np.ix_(keep, keep)], "Rt": A[:rank, :rank], "G": Gs, "mult": mult, "xty": xty}
 
 
 # ----------------------------------------------------------------------
@@ -617,11 +640,19 @@ def _factor(D: Design, tol: float, colexp: np.ndarray | None = None) -> DesignQR
     ch = _chol(D, G, tol)
     if ch is None:
         return None
-    R, rank, pivot = ch
-    ctr = _center(D, G, R, rank, pivot)
+    R, rank, pivot, sure = ch
     centered = None
-    if ctr is not None:
-        R, centered = ctr
+    # Centering costs a shifted copy of the numeric variables and one more
+    # cross-product, so it is done only where X'X could lose about 2e-10
+    # (with a margin for the estimate of kappa).
+    if not sure or (rank > 1 and _kappa2(R[:rank, :rank]) > _core.QR_CENTER):
+        ctr = _centering(D)
+        if ctr is not None and not np.all(np.isfinite(ctr[3])):
+            ctr = None
+        out = _again(D, G, ch, ctr, tol)
+        if out is None:
+            return None
+        R, rank, pivot, centered = out
     return DesignQR(D, D, R, rank, pivot, tol, colexp, centered)
 
 
@@ -649,14 +680,16 @@ def _factor_remote(x: Any, tol: float, y: Any) -> DesignQR:
     if not np.all(np.isfinite(G)):
         raise ValueError("NA/NaN/Inf in 'x'")
     ch = _chol(x, G, tol)
+    if ch is not None:
+        R, rank, pivot, sure = ch
+        if not sure or (rank > 0 and (T is not None or _kappa2(R[:rank, :rank]) > _core.QR_AGAIN)):
+            ctr = None if T is None else (T, _qr_remote.mult(x, xs), _qr_remote.xty(xs, Y, hs), Gs)
+            ch = _again(x, G, ch, ctr, tol)
+        else:
+            ch = R, rank, pivot, None
     if ch is None:
         raise ValueError("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.")
-    R, rank, pivot = ch
-    centered = None
-    if T is not None and rank > 0:
-        out = _centered(G, R, rank, pivot, T, Gs, _qr_remote.xty(xs, Y, hs), _qr_remote.mult(x, xs))
-        if out is not None:
-            R, centered = out
+    R, rank, pivot, centered = ch
     return DesignQR(x, x, R, rank, pivot, tol, centered=centered, G=G, xty=_qr_remote.xty(x, Y, h))
 
 

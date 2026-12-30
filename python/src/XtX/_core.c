@@ -1882,29 +1882,163 @@ done:
     return out;
 }
 
-/* qr_recheck(dg, suspects, res, norm, tol, dres): the residuals `dres` to factor
-   again with, an empty array when the factorization stands, or None (underflow). */
+/* qr_recheck(dg, suspects, res, norm, tol): 0 for underflow, 1 when no
+   suspect is independent, 2 when one is. */
 static PyObject *py_qr_recheck(PyObject *self, PyObject *args)
 {
-    PyObject *d, *s, *r, *v, *dr_o, *out = NULL;
+    PyObject *d, *s, *r, *v, *out = NULL;
     double tol;
-    npy_intp none = 0;
-    if (!PyArg_ParseTuple(args, "OOOOdO", &d, &s, &r, &v, &tol, &dr_o)) return NULL;
+    if (!PyArg_ParseTuple(args, "OOOOd", &d, &s, &r, &v, &tol)) return NULL;
     PyArrayObject *dg = as_array(d, NPY_FLOAT64, 0, 1), *sus = as_array(s, NPY_INT32, 0, 1);
     PyArrayObject *res = as_array(r, NPY_FLOAT64, 0, 1), *norm = as_array(v, NPY_FLOAT64, 0, 1);
-    PyArrayObject *dr = (PyArrayObject *) PyArray_FROM_OTF(dr_o, NPY_FLOAT64, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY);
-    if (!dg || !sus || !res || !norm || !dr) goto done;
+    if (!dg || !sus || !res || !norm) goto done;
     npy_intp k = PyArray_SIZE(sus);
-    if (PyArray_SIZE(res) != k || PyArray_SIZE(norm) != k || PyArray_SIZE(dr) != PyArray_SIZE(dg)) {
+    if (PyArray_SIZE(res) != k || PyArray_SIZE(norm) != k) {
         PyErr_SetString(PyExc_ValueError, "inconsistent QR norm lengths");
         goto done;
     }
-    int again = xtx_qr_recheck(PyArray_SIZE(dg), PyArray_DATA(dg), k, PyArray_DATA(sus), PyArray_DATA(res),
-                               PyArray_DATA(norm), tol, PyArray_DATA(dr));
-    out = again == 2 ? Py_NewRef((PyObject *) dr) : again ? grp_new_array(1, &none, NPY_FLOAT64, 0) : Py_NewRef(Py_None);
+    out = PyLong_FromLong(xtx_qr_recheck(PyArray_DATA(dg), k, PyArray_DATA(sus), PyArray_DATA(res),
+                                         PyArray_DATA(norm), tol));
 done:
-    Py_XDECREF(dg); Py_XDECREF(sus); Py_XDECREF(res); Py_XDECREF(norm); Py_XDECREF(dr);
+    Py_XDECREF(dg); Py_XDECREF(sus); Py_XDECREF(res); Py_XDECREF(norm);
     return out;
+}
+
+/* A k x k matrix of doubles, or NULL with an error. */
+static PyArrayObject *square(PyObject *o)
+{
+    PyArrayObject *a = as_array(o, NPY_FLOAT64, 1, 2);
+    if (a && (PyArray_NDIM(a) != 2 || PyArray_DIM(a, 0) != PyArray_DIM(a, 1) || PyArray_DIM(a, 0) > INT_MAX)) {
+        PyErr_SetString(PyExc_ValueError, "the matrix must be square");
+        Py_CLEAR(a);
+    }
+    return a;
+}
+
+typedef struct {
+    int k, h, out; /* (qr_rule(): h columns) */
+    double n, tol;
+    const double *G;
+    double *R, *W;
+    int *order;
+    int p;
+    const int *cols;
+} factor_job;
+
+static void do_qr_split(void *v)
+{
+    factor_job *a = v;
+    a->out = xtx_qr_split(a->k, a->G, a->R, a->order, a->W);
+}
+
+static void do_qr_pass(void *v)
+{
+    factor_job *a = v;
+    a->out = xtx_qr_pass(a->k, a->h, a->tol, a->order, a->G, a->W, a->R);
+}
+
+static void do_qr_rule(void *v)
+{
+    factor_job *a = v;
+    a->out = xtx_qr_rule(a->k, a->h, a->p, a->cols, a->n, a->tol, a->R, a->order);
+}
+
+/* qr_split(G): (R, W, order) of the passes over badly conditioned columns
+   (core/chol.c), order 1-based, or None. */
+static PyObject *py_qr_split(PyObject *self, PyObject *args)
+{
+    PyObject *G_o, *res = NULL;
+    if (!PyArg_ParseTuple(args, "O", &G_o)) return NULL;
+    PyArrayObject *G = square(G_o);
+    if (!G) return NULL;
+    npy_intp k = PyArray_DIM(G, 0), d[2] = {k, k};
+    PyObject *R = grp_new_array(2, d, NPY_FLOAT64, 1), *order = grp_new_array(1, &k, NPY_INT32, 0), *W = NULL;
+    double *w = malloc(sizeof(double) * (size_t) (k * k + 1));
+    if (!w) PyErr_NoMemory();
+    if (!R || !order || !w) goto done;
+    factor_job job = {(int) k, 0, 0, 0, 0, PyArray_DATA(G), grp_ARR_DATA(R), w, grp_ARR_DATA(order)};
+    if (run_core(do_qr_split, &job) < 0) goto done;
+    if (job.out < 0) {
+        res = Py_NewRef(Py_None);
+        goto done;
+    }
+    d[1] = job.out;
+    W = grp_new_array(2, d, NPY_FLOAT64, 1);
+    if (!W) goto done;
+    memcpy(grp_ARR_DATA(W), w, sizeof(double) * (size_t) (k * job.out));
+    res = PyTuple_Pack(3, R, W, order);
+done:
+    free(w);
+    Py_DECREF(G); Py_XDECREF(R); Py_XDECREF(W); Py_XDECREF(order);
+    return res;
+}
+
+/* qr_pass(R, W, P, order, tol): (R, W, whether another pass is needed)
+   after a pass that measured P = X'(X W), or None. */
+static PyObject *py_qr_pass(PyObject *self, PyObject *args)
+{
+    PyObject *o[4], *res = NULL;
+    double tol;
+    if (!PyArg_ParseTuple(args, "OOOOd", &o[0], &o[1], &o[2], &o[3], &tol)) return NULL;
+    PyArrayObject *R0 = square(o[0]), *W0 = as_array(o[1], NPY_FLOAT64, 1, 2), *P = as_array(o[2], NPY_FLOAT64, 1, 2);
+    PyArrayObject *order = as_array(o[3], NPY_INT32, 0, 1);
+    PyObject *R = NULL, *W = NULL;
+    if (!R0 || !W0 || !P || !order) goto done;
+    npy_intp k = PyArray_DIM(R0, 0);
+    if (PyArray_NDIM(W0) != 2 || PyArray_NDIM(P) != 2 || PyArray_DIM(W0, 0) != k || PyArray_DIM(P, 0) != k ||
+        PyArray_DIM(W0, 1) > k || PyArray_DIM(P, 1) != PyArray_DIM(W0, 1) || PyArray_SIZE(order) != k) {
+        PyErr_SetString(PyExc_ValueError, "inconsistent QR pass dimensions");
+        goto done;
+    }
+    R = grp_new_array(2, PyArray_DIMS(R0), NPY_FLOAT64, 1);
+    W = grp_new_array(2, PyArray_DIMS(W0), NPY_FLOAT64, 1);
+    if (!R || !W) goto done;
+    memcpy(grp_ARR_DATA(R), PyArray_DATA(R0), sizeof(double) * (size_t) PyArray_SIZE(R0));
+    memcpy(grp_ARR_DATA(W), PyArray_DATA(W0), sizeof(double) * (size_t) PyArray_SIZE(W0));
+    factor_job job = {(int) k, (int) PyArray_DIM(W0, 1), 0, 0, tol, PyArray_DATA(P),
+                      grp_ARR_DATA(R), grp_ARR_DATA(W), PyArray_DATA(order)};
+    if (run_core(do_qr_pass, &job) < 0) goto done;
+    res = job.out < 0 ? Py_NewRef(Py_None) : Py_BuildValue("(OOO)", R, W, job.out ? Py_True : Py_False);
+done:
+    Py_XDECREF(R0); Py_XDECREF(W0); Py_XDECREF(P); Py_XDECREF(order); Py_XDECREF(R); Py_XDECREF(W);
+    return res;
+}
+
+/* qr_rule(A, n, tol[, cols, p]): lm()'s rule on the columns cols (1-based) of
+   p from their factor A, the others zero: (A, with the factor of the columns
+   kept in its first columns, rank, pivot, 1-based). */
+static PyObject *py_qr_rule(PyObject *self, PyObject *args)
+{
+    PyObject *A_o, *c_o = NULL, *R = NULL, *pivot = NULL, *res = NULL;
+    PyArrayObject *cols = NULL;
+    double n, tol;
+    int p = 0;
+    if (!PyArg_ParseTuple(args, "Odd|Oi", &A_o, &n, &tol, &c_o, &p)) return NULL;
+    PyArrayObject *A = as_array(A_o, NPY_FLOAT64, 1, 2);
+    if (!A || (c_o && !(cols = as_array(c_o, NPY_INT32, 0, 1)))) goto done;
+    npy_intp m = PyArray_NDIM(A) == 2 ? PyArray_DIM(A, 1) : -1, np = c_o ? p : m;
+    if (m < 0 || np > INT_MAX || PyArray_DIM(A, 0) > INT_MAX || np < m || (cols && PyArray_SIZE(cols) != m)) {
+        PyErr_SetString(PyExc_ValueError, "inconsistent QR factor dimensions");
+        goto done;
+    }
+    for (npy_intp j = 0; cols && j < m; j++) {
+        const int *c = PyArray_DATA(cols);
+        if (c[j] <= (j ? c[j - 1] : 0) || c[j] > p) {
+            PyErr_SetString(PyExc_ValueError, "the columns must be increasing");
+            goto done;
+        }
+    }
+    R = grp_new_array(2, PyArray_DIMS(A), NPY_FLOAT64, 1);
+    pivot = grp_new_array(1, &np, NPY_INT32, 0);
+    if (!R || !pivot) goto done;
+    memcpy(grp_ARR_DATA(R), PyArray_DATA(A), sizeof(double) * (size_t) PyArray_SIZE(A));
+    factor_job job = {(int) PyArray_DIM(A, 0), (int) m, 0, n, tol, NULL, grp_ARR_DATA(R), NULL, grp_ARR_DATA(pivot),
+                      (int) np, cols ? PyArray_DATA(cols) : NULL};
+    if (run_core(do_qr_rule, &job) < 0) goto done;
+    res = Py_BuildValue("(OiO)", R, job.out, pivot);
+done:
+    Py_XDECREF(A); Py_XDECREF(cols); Py_XDECREF(R); Py_XDECREF(pivot);
+    return res;
 }
 
 static PyObject *py_qr_update(PyObject *self, PyObject *args)
@@ -4061,6 +4195,9 @@ static PyMethodDef methods[] = {
     {"center_closed", py_center_closed, METH_VARARGS, "Construct the closed shift transform."},
     {"qr_plan", py_qr_plan, METH_VARARGS, "Prepare a design QR rank decision."},
     {"qr_recheck", py_qr_recheck, METH_VARARGS, "Recheck suspect columns using observed norms."},
+    {"qr_split", py_qr_split, METH_VARARGS, "Start the passes over the data that factor badly conditioned columns."},
+    {"qr_pass", py_qr_pass, METH_VARARGS, "Update a factor from a pass over the data."},
+    {"qr_rule", py_qr_rule, METH_VARARGS, "Rank and pivots of lm() from the factor of some columns."},
     {"qr_settled", py_qr_settled, METH_VARARGS, "Whether observed residual norms judge suspect columns."},
     {"qr_update", py_qr_update, METH_VARARGS, "Apply a QR coefficient correction and check convergence."},
     {"chol_pivot", py_chol_pivot, METH_VARARGS, "Pivoted Cholesky factor with limited pivoting."},
@@ -4118,6 +4255,8 @@ PyMODINIT_FUNC PyInit__core(void)
         PyModule_AddIntConstant(m, "QR_STEPS", XTX_QR_STEPS) < 0 ||
         PyModule_AddIntConstant(m, "QR_REFINE", XTX_QR_REFINE) < 0 ||
         PyModule_AddIntConstant(m, "QR_CENTER", XTX_QR_CENTER) < 0 ||
+        PyModule_AddIntConstant(m, "QR_AGAIN", (long) XTX_QR_AGAIN) < 0 ||
+        PyModule_AddIntConstant(m, "QR_PASSES", XTX_QR_PASSES) < 0 ||
         PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0) {
         Py_CLEAR(m);
     }

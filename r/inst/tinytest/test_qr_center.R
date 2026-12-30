@@ -212,7 +212,7 @@ expect_false(isTRUE(all.equal(as.matrix(c3$x), as.matrix(c1$x))))
 # column.
 verr <- function(V, V0) max(abs(V - V0) / tcrossprod(sqrt(diag(V0))))
 rerr <- function(R, R0) max(sqrt(colSums((R - R0)^2) / colSums(R0^2)))
-dense_check <- function(X, Y, s = NULL, info, worse = TRUE) {
+dense_check <- function(X, Y, s = NULL, info) {
     D <- as_design(X)
     Xs <- X
     if (!is.null(s)) {
@@ -233,19 +233,14 @@ dense_check <- function(X, Y, s = NULL, info, worse = TRUE) {
     b <- as.matrix(qr.coef(q, Y))[q$pivot[i], , drop = FALSE]
     b0 <- as.matrix(qr.coef(q0, Y))[q0$pivot[i], , drop = FALSE]
     expect_true(max(abs(b - b0) / abs(b0)) < 1e-7, info = paste(info, "coef"))
-    ## without centering (the option), the same rank and pivot, a worse
-    ## factor (`worse`: by more than the tolerance above)
+    ## without centering (the option), the same rank and pivot, and a factor
+    ## as accurate, from passes over the rows
     op <- options(xtx.qr_center = FALSE)
     on.exit(options(op))
     qn <- qr(D)
     expect_null(qn$centered, info = paste(info, "option"))
     expect_identical(qn$pivot, q$pivot, info = paste(info, "option pivot"))
-    if (worse) {
-        expect_true(
-            verr(chol2inv(qr.R(qn)[i, i, drop = FALSE]), chol2inv(R0)) > 1e-8,
-            info = paste(info, "option (R'R)^-1")
-        )
-    }
+    expect_true(verr(chol2inv(qr.R(qn)[i, i, drop = FALSE]), chol2inv(R0)) < 1e-9, info = paste(info, "option (R'R)^-1"))
 }
 set.seed(11)
 n <- 300
@@ -263,7 +258,7 @@ x1r <- 1e5 + round(rnorm(n) * 1024) / 1024
 Xa <- cbind(a = 1, x1 = x1r, x1b = 2 * x1r, x2 = x2)
 dense_check(Xa, 1 + x1r + x2 + rnorm(n), info = "aliased")
 g <- gl(3, 1, n)
-dense_check(cbind(a = 1, g2 = g == "2", g3 = g == "3", x1 = x1), y, info = "dummies", worse = FALSE)
+dense_check(cbind(a = 1, g2 = g == "2", g3 = g == "3", x1 = x1), y, info = "dummies")
 
 # the weighted means: X T with T[1, -1] minus the means, weights s^2
 ctr <- ns$xtx_qr_center_dense(Xd, sqrt(w))

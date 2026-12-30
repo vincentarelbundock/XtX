@@ -868,9 +868,9 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
 /* begin w0a0 */
 /* Pivoted Cholesky factor of G = X'X (p x p, column-major) with the limited
    pivoting of LINPACK's dqrdc2; the rule, the suspects and the results are
-   described in chol.c.  tol: that of qr(); n: the rows of X; dres: p values
-   (NaN: not known).  Output: R (p x p), pivot (p) and suspects (p; the first
-   *nsus are set), the last two 1-based.  Returns the rank. */
+   described in chol.c.  tol: that of qr(); n: the rows of X; dres: the p
+   values of xtx_qr_plan().  Output: R (p x p), pivot (p) and suspects (p; the
+   first *nsus are set), the last two 1-based.  Returns the rank. */
 int xtx_core_chol_pivot(int p, const double *G, double tol, double n, const double *dres,
 			double *R, int *pivot, int *suspects, int *nsus);
 
@@ -894,12 +894,13 @@ int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *
 int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
                       const double *shift, const double *T, double *out);
 
-/* QR of a design. Prepare the p initial residuals of
-   xtx_core_chol_pivot(). Return 0 for a dense fallback, 1 for pivoting, 2
-   to try LAPACK first (then lower holds strict diagonal lower bounds, and
-   *kappa2 the strict upper bound of the squared condition number of the
-   factor with its columns scaled to unit norm; a factor outside of them is
-   for pivoting). minabs bounds nonzero entries from below when a squared norm is zero. */
+/* QR of a design. Prepare the p values dres of xtx_core_chol_pivot(): 0 for a
+   column known to be zero, else NaN. Return 0 for a dense fallback, 1 for
+   pivoting, 2 to try LAPACK first (then lower holds strict diagonal lower
+   bounds, and *kappa2 the strict upper bound of the squared condition number of
+   the factor with its columns scaled to unit norm; a factor outside of them is
+   for pivoting). minabs bounds nonzero entries from below when a squared norm
+   is zero. */
 int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double minabs,
                 int remote, double *dres, double *lower, double *kappa2);
 /* Do these residual norms judge k suspects? The host projects a suspect on
@@ -911,10 +912,27 @@ int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double mina
 int xtx_qr_settled(xtx_len k, const double *res, const double *norm, const double *step,
                    const double *last, double tol);
 /* Judge k suspects (1-based) from their residual and column norms measured in
-   the data, and set their dres. Return 0 for underflow, 1 when none is
-   independent (the factorization stands), 2 to factor again with dres. */
-int xtx_qr_recheck(xtx_len p, const double *diag, xtx_len k, const int *suspects,
-                   const double *res, const double *norm, double tol, double *dres);
+   the data. Return 0 for underflow, 1 when none is independent (the
+   factorization stands), 2 when one is: xtx_qr_rule() then decides, on the
+   factor that xtx_qr_pass() gives. */
+int xtx_qr_recheck(const double *diag, xtx_len k, const int *suspects, const double *res,
+                   const double *norm, double tol);
+/* The factor of k badly conditioned columns, whose cross-product G has lost
+   its digits, from passes over the data (described in chol.c). `order` puts
+   the columns that X'X can factor first, and the h others, which the passes
+   measure, last (1-based); R (k x k) is the factor in this order. Return h,
+   or -1 (a norm is zero or not finite). Then, for at most XTX_QR_PASSES
+   times, the host gives xtx_qr_pass() P = X'(X W), k x h (as W, with rows in
+   the order of G), which updates R and W: it returns 1 for another pass, 0
+   when R is final, -1 when P is not finite. */
+int xtx_qr_split(int k, const double *G, double *R, int *order, double *W);
+int xtx_qr_pass(int k, int h, double tol, const int *order, const double *P, double *W, double *R);
+/* The rule of xtx_core_chol_pivot() on m of the p columns of X (cols,
+   increasing and 1-based; NULL: all), the others zero, from a k x m factor A
+   of them, not necessarily triangular. pivot (p values, 1-based) and the
+   rank, returned, are those of all columns; the first `rank` columns of A
+   become the triangular factor of those kept. */
+int xtx_qr_rule(int k, int m, int p, const int *cols, double n, double tol, double *A, int *pivot);
 /* One refinement update on column-major p x k coefficients. Return the
    relative correction for the next step, or zero when finished. */
 double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,
@@ -1030,6 +1048,9 @@ static inline double xtx_group_size(int groups, int p, int q)
 #define XTX_QR_STEPS 3
 #define XTX_QR_REFINE 64
 #define XTX_QR_CENTER 1000000
+/* Above this kappa^2, X'X leaves fewer than about eight digits to a factor: passes over the data give the others. */
+#define XTX_QR_AGAIN 1e8
+#define XTX_QR_PASSES 6
 /* ---- y0cf: the design of the cells of a grouped scan ---- */
 /* A part of a term for the cells of a grouped scan: the design columns it
    fills (col, 0-based, ncol of them), its factors' codes (code[i], per cell,

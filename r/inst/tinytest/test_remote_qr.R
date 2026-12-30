@@ -117,5 +117,26 @@ for (k in c(104729, 57, 31)) {
     }
 }
 
+## Powers of a variable, whose X'X has few digits left, or none: the rank, the
+## standard errors and the residuals are those of lm().
+set.seed(5)
+dp <- data.frame(x = runif(300, 3, 4), y = rnorm(300))
+DBI::dbWriteTable(con, "dp", dp)
+for (k in 5:7) {
+    f <- reformulate(c("x", sprintf("I(x^%d)", 2:k)), "y")
+    X <- model.matrix(f, dp)
+    q0 <- qr(X)
+    i <- seq_len(q0$rank)
+    D <- design_matrix(f, con, table = "dp")
+    for (q in list(qr(D), qr(D[, seq_len(ncol(D))]))) {
+        expect_equal(q$pivot, q0$pivot, info = k)
+        expect_equal(q$rank, q0$rank, info = k)
+        expect_equal(chol2inv(qr.R(q)[i, i]), chol2inv(qr.R(q0)[i, i]), tolerance = 1e-6, info = k)
+        b <- qr.coef(q, "y")
+        b[is.na(b)] <- 0
+        expect_equal(sum((dp$y - X %*% b)^2), sum(qr.resid(q0, dp$y)^2), tolerance = 1e-8, info = k)
+    }
+}
+
 options(op)
 test_con_done(con)

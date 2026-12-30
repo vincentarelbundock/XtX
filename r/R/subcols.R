@@ -413,6 +413,9 @@ qr.xtx_sub <- function(x, tol = 1e-07, ...) {
         stop("NA/NaN/Inf in 'x'", call. = FALSE)
     }
     ch <- xtx_qr_chol(x, G, tol)
+    if (!is.null(ch)) {
+        ch <- xtx_qr_again(x, G, ch, tol)
+    }
     if (is.null(ch)) {
         stop("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.", call. = FALSE)
     }

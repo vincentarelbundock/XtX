@@ -537,17 +537,60 @@ SEXP xtx_call_qr_settled(SEXP res, SEXP norm, SEXP step, SEXP last, SEXP tol)
     return ScalarInteger(xtx_qr_settled(k, REAL_RO(res), REAL_RO(norm), REAL_RO(step), REAL_RO(last), asReal(tol)));
 }
 
-/* The residuals `dres` to factor again with, no value when the factorization
-   stands, or NULL (underflow). */
-SEXP xtx_call_qr_recheck(SEXP dg, SEXP suspects, SEXP res, SEXP norm, SEXP tol, SEXP dres)
+/* 0 for underflow, 1 when no suspect is independent, 2 when one is. */
+SEXP xtx_call_qr_recheck(SEXP dg, SEXP suspects, SEXP res, SEXP norm, SEXP tol)
 {
     R_xlen_t k = XLENGTH(suspects);
     if (XLENGTH(res) != k || XLENGTH(norm) != k) error("inconsistent QR norm lengths");
-    SEXP out = PROTECT(duplicate(dres));
-    int again = xtx_qr_recheck(XLENGTH(dg), REAL_RO(dg), k, INTEGER_RO(suspects), REAL_RO(res),
-                               REAL_RO(norm), asReal(tol), REAL(out));
+    return ScalarInteger(xtx_qr_recheck(REAL_RO(dg), k, INTEGER_RO(suspects), REAL_RO(res), REAL_RO(norm), asReal(tol)));
+}
+
+/* The passes over the data that factor badly conditioned columns
+   (core/chol.c): list(R, W, order) to start from their cross-product G, or
+   NULL. */
+SEXP xtx_call_qr_split(SEXP G)
+{
+    int k = nrows(G);
+    if (!isMatrix(G) || ncols(G) != k) error("the matrix must be square");
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    SEXP R = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, k, k));
+    SEXP order = SET_VECTOR_ELT(out, 2, allocVector(INTSXP, k));
+    double *w = (double *) R_alloc((size_t) k * k + 1, sizeof(double));
+    int h = xtx_qr_split(k, REAL_RO(G), REAL(R), INTEGER(order), w);
+    if (h >= 0) memcpy(REAL(SET_VECTOR_ELT(out, 1, allocMatrix(REALSXP, k, h))), w, sizeof(double) * (size_t) k * h);
     UNPROTECT(1);
-    return again == 2 ? out : again ? allocVector(REALSXP, 0) : R_NilValue;
+    return h < 0 ? R_NilValue : out;
+}
+
+/* list(R, W, again) after a pass that measured P = X'(X W), or NULL. */
+SEXP xtx_call_qr_pass(SEXP R, SEXP W, SEXP P, SEXP order, SEXP tol)
+{
+    int k = nrows(R), h = ncols(W);
+    if (ncols(R) != k || nrows(W) != k || h > k || nrows(P) != k || ncols(P) != h || XLENGTH(order) != k)
+        error("inconsistent QR pass dimensions");
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    R = SET_VECTOR_ELT(out, 0, duplicate(R));
+    W = SET_VECTOR_ELT(out, 1, duplicate(W));
+    int again = xtx_qr_pass(k, h, asReal(tol), INTEGER_RO(order), REAL_RO(P), REAL(W), REAL(R));
+    SET_VECTOR_ELT(out, 2, ScalarLogical(again));
+    UNPROTECT(1);
+    return again < 0 ? R_NilValue : out;
+}
+
+/* lm()'s rule on the columns `cols` of p from their factor A, the others
+   zero: list(A, with the factor of the columns kept in its first columns,
+   rank, pivot). */
+SEXP xtx_call_qr_rule(SEXP A, SEXP n, SEXP tol, SEXP cols, SEXP p)
+{
+    int k = nrows(A), m = ncols(A), np = asInteger(p);
+    if (XLENGTH(cols) != m || np < m) error("inconsistent QR factor dimensions");
+    SEXP out = PROTECT(allocVector(VECSXP, 3));
+    A = SET_VECTOR_ELT(out, 0, duplicate(A));
+    SEXP pivot = SET_VECTOR_ELT(out, 2, allocVector(INTSXP, np));
+    SET_VECTOR_ELT(out, 1, ScalarInteger(xtx_qr_rule(k, m, np, INTEGER_RO(cols), asReal(n), asReal(tol), REAL(A),
+                                                     INTEGER(pivot))));
+    UNPROTECT(1);
+    return out;
 }
 
 SEXP xtx_call_qr_update(SEXP b, SEXP db, SEXP last)

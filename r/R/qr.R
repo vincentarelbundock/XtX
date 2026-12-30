@@ -17,15 +17,18 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
         return(xtx_qr_dense(x, tol))
     }
     ch <- xtx_qr_chol(x, G, tol)
+    if (!is.null(ch)) {
+        ch <- xtx_qr_center_memory(x, G, ch, tol)
+    }
     if (is.null(ch)) {
         return(xtx_qr_dense(x, tol))
     }
-    xtx_new_qr(x, xtx_qr_center_memory(x, G, ch), tol)
+    xtx_new_qr(x, ch, tol)
 }
 
 ## The factorization of the design x (class "xtx_qr") from its factor `ch`:
 ## R (columns in pivoted order), rank, pivot and, when it was centered,
-## `centered` (xtx_qr_centered()). `...`: other fields.
+## `centered` (xtx_qr_again()). `...`: other fields.
 xtx_new_qr <- function(x, ch, tol, ...) {
     out <- list(design = x, R = ch$R, rank = ch$rank, pivot = ch$pivot, tol = tol, ...)
     out$centered <- ch$centered
@@ -37,33 +40,24 @@ xtx_new_qr <- function(x, ch, tol, ...) {
 }
 
 ## In memory, the factor of a badly conditioned X'X takes the values of the
-## centered design, as remotely (xtx_qr_remote(), xtx_qr_centered()); the
-## columns kept and their order still come from the uncentered X'X, as in
-## lm(). The normal equations lose about kappa^2 * eps (kappa: the
-## condition number of X with columns scaled to unit norm, see xtx_qr_coef()):
-## refinement recovers the coefficients but not R, hence vcov(). Centering
+## centered design, as remotely (xtx_qr_remote(), xtx_qr_again()). Centering
 ## costs a shifted copy of the numeric variables and one more crossprod(),
-## so it is done only when kappa^2 > 1e6, where that loss could exceed
+## so it is done only when kappa^2 > 1e6, where X'X could lose more than
 ## about 2e-10 (with a margin for the estimate of kappa from rcond());
 ## below, the factor is that of X'X, unchanged.
-xtx_qr_center_memory <- function(x, G, ch) {
+xtx_qr_center_memory <- function(x, G, ch, tol) {
     k <- ch$rank
-    if (k < 2L || !isTRUE(getOption("xtx.qr_center", TRUE))) {
+    if (ch$sure && (k < 2L || !(xtx_qr_kappa2(ch$R[seq_len(k), seq_len(k), drop = FALSE]) > the$qr_center))) {
         return(ch)
     }
-    if (!(xtx_qr_kappa2(ch$R[seq_len(k), seq_len(k), drop = FALSE]) > the$qr_center)) {
-        return(ch)
+    ctr <- if (isTRUE(getOption("xtx.qr_center", TRUE))) xtx_qr_center_design(x)
+    mc <- NULL
+    if (!is.null(ctr)) {
+        Gs <- crossprod(ctr$x)
+        storage.mode(Gs) <- "double"
+        if (all(is.finite(Gs))) mc <- list(xtx = Gs)
     }
-    ctr <- xtx_qr_center_design(x)
-    if (is.null(ctr)) {
-        return(ch)
-    }
-    Gs <- crossprod(ctr$x)
-    storage.mode(Gs) <- "double"
-    if (!all(is.finite(Gs))) {
-        return(ch)
-    }
-    xtx_qr_centered(ch, G, ctr$T, ctr$x, list(xtx = Gs))
+    xtx_qr_again(x, G, ch, tol, ctr$T, ctr$x, mc)
 }
 
 ## kappa^2 of the columns of a triangular factor scaled to unit norm (an
@@ -196,11 +190,11 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
         stop("NA/NaN/Inf in 'x'", call. = FALSE)
     }
     ch <- xtx_qr_chol(x, G, tol)
+    if (!is.null(ch) && (ch$rank > 0L || !ch$sure)) {
+        ch <- xtx_qr_again(x, G, ch, tol, ctr$T, xs, mc, Y)
+    }
     if (is.null(ch)) {
         stop("The columns of the design are too nearly collinear for a factor of X'X, or the squares of some entries underflow.", call. = FALSE)
-    }
-    if (!is.null(mc)) {
-        ch <- xtx_qr_centered(ch, G, ctr$T, xs, mc, Y)
     }
     xtx_new_qr(
         x,
@@ -223,51 +217,106 @@ xtx_qr_xty <- function(q, D, Y) {
     xtx_p_crossprod(D, Y)
 }
 
-## The factor of a design with the values of the shifted design (see
-## xtx_qr_remote(); in memory, xtx_qr_center_memory()): `xs` the shifted
-## design, `mc` its X'X and (remotely) X'Y, `Tm` with X~ = X T. Unchanged
-## when the kept columns do not allow it (a kept column of X~ uses an
-## aliased column of X).
-xtx_qr_centered <- function(ch, G, Tm, xs, mc, Y = NULL) {
-    if (ch$rank == 0L) {
-        return(ch)
-    }
-    k <- ch$rank
-    p <- length(ch$pivot)
-    keep <- ch$pivot[seq_len(k)]
-    al <- ch$pivot[seq_len(p) > k]
-    ## The kept columns are in increasing order, so that T[keep, keep] is
-    ## upper triangular and R~ T^-1 a triangular factor: lm()'s pivoting
-    ## (xtx_qr_chol()) takes columns in order and moves only the others
-    ## to the end. Anything else would be a bug, not a design to fall back
-    ## on silently.
-    if (is.unsorted(keep)) {
+## The factor of a badly conditioned X'X (`ch`: xtx_qr_chol()) from better
+## sources: the design with its numeric variables shifted (`xs`, X~ = X T with
+## `Tm` = T; `mc`: its X'X and, remotely, X'Y; NULL: none), then passes over
+## the rows (xtx_qr_passes()). NULL when neither can give it.
+## The normal equations lose about kappa^2 * eps (kappa: the condition number
+## of X with columns scaled to unit norm, see xtx_qr_coef()): refinement
+## recovers the coefficients but not R, hence vcov(). The passes run where the
+## loss could exceed about 1e-8, or when X'X could not tell the rank: they
+## then give the factor of all columns, and lm()'s rule is applied to it.
+xtx_qr_again <- function(x, G, ch, tol, Tm = NULL, xs = NULL, mc = NULL, Y = NULL) {
+    p <- ncol(G)
+    cols <- if (ch$sure) ch$pivot[seq_len(ch$rank)] else which(unname(diag(G)) > 0)
+    k <- length(cols)
+    ## lm()'s pivoting takes columns in order and moves only the others to
+    ## the end, so that T[cols, cols] is upper triangular and R~ T^-1 a
+    ## triangular factor. Anything else would be a bug, not a design to
+    ## fall back on silently.
+    if (is.unsorted(cols)) {
         stop("internal error: the kept columns are not in order", call. = FALSE)
     }
-    ## (not when a kept column of X~ uses an aliased column of X)
-    if (length(al) && any(Tm[al, keep] != 0)) {
-        return(ch)
+    ## (not when one of these columns of X~ uses another column of X)
+    shifted <- !is.null(mc) && !any(Tm[-cols, cols] != 0)
+    if (!shifted && ch$sure) {
+        A <- ch$R[seq_len(k), seq_len(k), drop = FALSE]
+        if (k < 2L || xtx_qr_kappa2(A) <= the$qr_again) {
+            return(ch)
+        }
     }
-    Rt <- tryCatch(chol(unname(mc$xtx[keep, keep, drop = FALSE])), error = function(e) NULL)
-    if (is.null(Rt)) {
-        return(ch)
+    S <- unname((if (shifted) mc$xtx else G)[cols, cols, drop = FALSE])
+    A <- if (shifted) tryCatch(chol(S), error = function(e) NULL)
+    Ti <- if (shifted) backsolve(Tm[cols, cols, drop = FALSE], diag(k)) else diag(k)
+    fine <- ch$sure && !is.null(A) && xtx_qr_kappa2(A) <= the$qr_again
+    if (fine) {
+        R11 <- A %*% Ti
+    } else {
+        A <- xtx_qr_passes(if (shifted) xs else x, S, cols, tol)
+        if (is.null(A)) {
+            return(NULL)
+        }
+        out <- .Call(C_xtx_qr_rule, A %*% Ti, nrow(x), if (ch$sure) 0 else tol, cols, p)
+        R11 <- out[[1L]]
+        ch$rank <- out[[2L]]
+        ch$pivot <- out[[3L]]
+        if (shifted) {
+            kept <- which(cols %in% ch$pivot[seq_len(ch$rank)])
+            A <- .Call(C_xtx_qr_rule, A[, kept, drop = FALSE], nrow(x), 0, seq_along(kept), length(kept))[[1L]]
+        }
     }
-    R11 <- Rt %*% backsolve(Tm[keep, keep, drop = FALSE], diag(k))
-    R <- ch$R
-    R[seq_len(k), seq_len(k)] <- R11
-    if (length(al)) {
-        R[seq_len(k), k + seq_along(al)] <- backsolve(R11, unname(G[keep, al, drop = FALSE]), transpose = TRUE)
+    top <- seq_len(ch$rank)
+    keep <- ch$pivot[top]
+    al <- ch$pivot[seq_len(p) > ch$rank]
+    R11 <- R11[top, top, drop = FALSE]
+    ch$R <- matrix(0, p, p)
+    ch$R[top, top] <- R11
+    ch$R[top, ch$rank + seq_along(al)] <- xtx_qr_bs(R11, unname(G[keep, al, drop = FALSE]), transpose = TRUE)
+    ch$centered <- if (shifted && !any(Tm[al, keep] != 0)) {
+        list(
+            design = xs,
+            T = Tm[keep, keep, drop = FALSE],
+            Rt = A[top, top, drop = FALSE],
+            G = mc$xtx,
+            xty = mc$xty,
+            xty_of = if (!is.null(mc$xty)) xtx_column_key(Y)
+        )
     }
-    ch$R <- R
-    ch$centered <- list(
-        design = xs,
-        T = Tm[keep, keep, drop = FALSE],
-        Rt = Rt,
-        G = mc$xtx,
-        xty = mc$xty,
-        xty_of = if (!is.null(mc$xty)) xtx_column_key(Y)
-    )
     ch
+}
+
+## The k x k factor of the columns `cols` of the design D, not triangular, from
+## their cross-product S and passes over the data (xtx_qr_pass() of the C
+## core), or NULL. A pass computes X'(X W) for the coefficients W, 32 columns
+## at a time.
+xtx_qr_passes <- function(D, S, cols, tol) {
+    st <- .Call(C_xtx_qr_split, S)
+    if (is.null(st)) {
+        return(NULL)
+    }
+    names(st) <- c("R", "W", "order")
+    order <- st$order
+    again <- ncol(st$W) > 0L
+    for (it in seq_len(the$qr_passes)) {
+        if (!again) {
+            break
+        }
+        P <- st$W
+        for (blk in split(seq_len(ncol(P)), (seq_len(ncol(P)) - 1L) %/% 32L)) {
+            M <- matrix(0, ncol(D), length(blk))
+            M[cols, ] <- st$W[, blk]
+            P[, blk] <- as.matrix(crossprod(D, xtx_p_mult(D, M)))[cols, ]
+        }
+        st <- .Call(C_xtx_qr_pass, st$R, st$W, P, order, tol)
+        if (is.null(st)) {
+            return(NULL)
+        }
+        names(st) <- c("R", "W", "again")
+        again <- st$again
+    }
+    A <- st$R
+    A[, order] <- st$R
+    A
 }
 
 ## The remote design with numeric variables shifted (their SQL).
@@ -753,14 +802,12 @@ print.xtx_qr_aux <- function(x, ...) {
 
 ## Pivoted Cholesky factor of G = X'X with lm()'s rule (the loop of the C
 ## core, src/core/chol.c): list(R (columns in pivoted order), rank, pivot,
-## suspects). Columns whose residual norm is too small to judge from G, by
-## its own size or by the coefficients on the other columns, or whose norm in
-## G is zero, are suspects: their residual norms are computed
-## from the data (xtx_qr_resid2()), and the factorization repeated until each
-## was judged against the columns actually taken before it. Returns NULL when
-## a column with a zero norm in G is not zero in the data (its square
-## underflowed), or when the columns are too nearly collinear to be judged
-## with a factor of X'X.
+## suspects, sure). Columns whose residual norm is too small to judge from G,
+## by its own size or by the coefficients on the other columns, or whose norm
+## in G is zero, are suspects: their residual norms are computed from the data
+## (xtx_qr_resid2()). `sure` is FALSE when one of them is independent, so that
+## X'X does not tell the rank (xtx_qr_again()). Returns NULL when a column with
+## a zero norm in G is not zero in the data (its square underflowed).
 xtx_qr_chol <- function(x, G, tol) {
     p <- ncol(G)
     dg <- diag(G)
@@ -774,85 +821,75 @@ xtx_qr_chol <- function(x, G, tol) {
         R <- tryCatch(chol(unname(G)), error = function(e) NULL)
         sure <- !is.null(R) && all(is.finite(diag(R))) && all(diag(R) > plan$lower)
         if (sure && xtx_qr_kappa2(R) < plan$kappa2) {
-            return(list(R = R, rank = p, pivot = seq_len(p)))
+            return(list(R = R, rank = p, pivot = seq_len(p), sure = TRUE))
         }
     }
-    dres <- plan$dres
-    repeat {
-        ch <- .Call(C_xtx_chol_pivot, G, tol, nrow(x), dres)
-        names(ch) <- c("R", "rank", "pivot", "suspects")
-        if (!length(ch$suspects)) {
-            return(ch)
-        }
-        v <- xtx_qr_resid2(x, G, ch, tol)
-        if (is.null(v)) {
+    ch <- .Call(C_xtx_chol_pivot, G, tol, nrow(x), plan$dres)
+    names(ch) <- c("R", "rank", "pivot", "suspects")
+    ch$sure <- TRUE
+    ## (blocks of suspects, those with a zero norm first, until one is
+    ## independent)
+    sus <- ch$suspects[order(dg[ch$suspects] > 0)]
+    for (some in split(sus, (seq_along(sus) - 1L) %/% 32L)) {
+        v <- xtx_qr_resid2(x, G, ch, some, tol)
+        verdict <- .Call(C_xtx_qr_recheck, dg, some, v$res, v$norm, tol)
+        if (verdict == 0L) {
             return(NULL)
         }
-        dres <- .Call(C_xtx_qr_recheck, dg, ch$suspects, v$res, v$norm, tol, dres)
-        if (is.null(dres)) {
-            return(NULL)
-        }
-        if (!length(dres)) { # (no suspect is independent)
-            return(ch)
+        if (verdict == 2L) {
+            ch$sure <- FALSE
+            break
         }
     }
+    ch
 }
 
-## Residual and column norms for the shared recheck rule. Project in
-## blocks on the columns accepted before each suspect, and correct the
+## Residual and column norms of the suspects `cols` for the shared recheck
+## rule. Project them on the columns accepted before each, and correct the
 ## projection from the data until the residuals are settled (once, but for
-## columns that X'X barely tells apart); NULL when they never are.
-xtx_qr_resid2 <- function(x, G, ch, tol) {
-    cols <- ch$suspects
+## columns that X'X barely tells apart); infinite when they never are.
+xtx_qr_resid2 <- function(x, G, ch, cols, tol) {
     acc <- ch$pivot[seq_len(ch$rank)]
     R <- ch$R
     p <- ncol(G)
-    res_norm <- col_norm <- numeric(length(cols))
-    for (blk in split(seq_along(cols), (seq_along(cols) - 1L) %/% 32L)) {
-        k <- length(blk)
-        M <- matrix(0, p, k)
-        E <- matrix(0, p, k)
-        A <- vector("list", k)
-        for (u in seq_len(k)) {
-            j <- cols[blk[u]]
-            a <- sum(acc < j)
-            A[[u]] <- acc[seq_len(a)]
-            Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
-            cf <- xtx_qr_solve(Ra, G[A[[u]], j, drop = FALSE])
-            M[j, u] <- 1
-            M[A[[u]], u] <- -cf
-            E[j, u] <- 1
-        }
-        ## a column's norm is sqrt(G[j, j]), accurate to rounding, unless
-        ## G[j, j] is zero (possibly underflow): then it comes from the data
-        dz <- diag(G)[cols[blk]] == 0
-        last <- NULL
-        repeat {
-            h <- crossprod(x, xtx_p_mult(x, M))
-            step <- numeric(k)
-            for (u in seq_len(k)) {
-                a <- length(A[[u]])
-                Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
-                hu <- h[A[[u]], u, drop = FALSE]
-                cf <- xtx_qr_solve(Ra, hu)
-                M[A[[u]], u] <- M[A[[u]], u] - cf
-                step[u] <- sqrt(abs(sum(hu * cf)))
-            }
-            nrm <- xtx_p_colnorms(xtx_p_mult(x, cbind(M, E[, dz, drop = FALSE])))
-            res_norm[blk] <- nrm[seq_len(k)]
-            col_norm[blk] <- sqrt(diag(G)[cols[blk]])
-            col_norm[blk[dz]] <- nrm[k + seq_len(sum(dz))]
-            settled <- .Call(C_xtx_qr_settled, res_norm[blk], col_norm[blk], step, last %||% col_norm[blk], tol)
-            if (settled < 0L) {
-                return(NULL)
-            }
-            if (settled > 0L) {
-                break
-            }
-            last <- step
-        }
+    k <- length(cols)
+    dg <- unname(diag(G))[cols]
+    M <- E <- matrix(0, p, k)
+    A <- vector("list", k)
+    for (u in seq_len(k)) {
+        j <- cols[u]
+        a <- sum(acc < j)
+        A[[u]] <- acc[seq_len(a)]
+        Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
+        M[j, u] <- 1
+        M[A[[u]], u] <- -xtx_qr_solve(Ra, G[A[[u]], j, drop = FALSE])
+        E[j, u] <- 1
     }
-    list(res = res_norm, norm = col_norm)
+    ## a column's norm is sqrt(G[j, j]), accurate to rounding, unless
+    ## G[j, j] is zero (possibly underflow): then it comes from the data
+    dz <- dg == 0
+    last <- NULL
+    repeat {
+        h <- crossprod(x, xtx_p_mult(x, M))
+        step <- numeric(k)
+        for (u in seq_len(k)) {
+            a <- length(A[[u]])
+            Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
+            hu <- h[A[[u]], u, drop = FALSE]
+            cf <- xtx_qr_solve(Ra, hu)
+            M[A[[u]], u] <- M[A[[u]], u] - cf
+            step[u] <- sqrt(abs(sum(hu * cf)))
+        }
+        nrm <- xtx_p_colnorms(xtx_p_mult(x, cbind(M, E[, dz, drop = FALSE])))
+        res <- nrm[seq_len(k)]
+        norm <- sqrt(dg)
+        norm[dz] <- nrm[k + seq_len(sum(dz))]
+        settled <- .Call(C_xtx_qr_settled, res, norm, step, last %||% norm, tol)
+        if (settled != 0L) {
+            return(list(res = if (settled > 0L) res else rep(Inf, k), norm = norm))
+        }
+        last <- step
+    }
 }
 
 #' @export
@@ -935,7 +972,7 @@ xtx_qr_coef <- function(qr, Y) {
     if (!is.null(qr$dense)) {
         return(base::qr.coef(qr$dense, as.matrix(Y))[keep, , drop = FALSE])
     }
-    ## With numeric variables shifted (xtx_qr_centered()): X~'Y on the shifted
+    ## With numeric variables shifted (xtx_qr_again()): X~'Y on the shifted
     ## design, solved with its well-conditioned factor, and mapped back
     ## (beta = T beta~).
     cc <- qr$centered

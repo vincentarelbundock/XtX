@@ -16,14 +16,12 @@ def test_rank_policy_boundaries():
     assert lower is None and dres[0] == 0 and np.isnan(dres[1:]).all()
     assert _core.qr_plan(np.array([1e-281]), 1, 1e-7, 0.) is None
     assert _core.qr_plan(np.ones(128), 128, 1e-7, 0.)[1] is not None
-    nan = np.full(3, np.nan)
-    assert _core.qr_recheck(np.zeros(3), [1], np.ones(1), np.ones(1), .5, nan) is None
-    # a tie is kept, and the columns after it are judged again
-    dres = _core.qr_recheck(np.ones(3), [1, 3], np.array([.5, 0.]), np.ones(2), .5, nan)
-    np.testing.assert_array_equal(dres, [.25, np.nan, np.nan])
-    assert np.isnan(nan).all()
-    # no suspect is independent
-    assert _core.qr_recheck(np.ones(3), [2, 3], np.array([.4, 0.]), np.ones(2), .5, nan).size == 0
+    # a column whose square underflowed
+    assert _core.qr_recheck(np.zeros(3), [1], np.ones(1), np.ones(1), .5) == 0
+    # a tie is kept, and a zero residual never is
+    assert _core.qr_recheck(np.ones(3), [1, 3], np.array([.5, 0.]), np.ones(2), .5) == 2
+    assert _core.qr_recheck(np.ones(3), [2, 3], np.array([.4, 0.]), np.ones(2), .5) == 1
+    assert _core.qr_recheck(np.ones(3), [2], np.zeros(1), np.ones(1), 0.) == 1
 
 
 def test_refine_rejects_whole_response():
@@ -409,11 +407,12 @@ def test_core_chol_pivot_matches_rule():
     R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 30, nan)
     assert rank == 4 and list(pv) == [1, 2, 3, 5, 4] and list(sus) == [4]
     np.testing.assert_allclose(R[:3, :3].T @ R[:3, :3], G[:3, :3])
-    # judged from the data by the caller: dropped, or taken with this residual
-    for d, r in ((0.0, 4), (1e-20, 4), (1.0, 5)):
-        dres = np.array([np.nan, np.nan, np.nan, d, np.nan])
-        R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 30, dres)
-        assert rank == r and len(sus) == 0 and (r == 4 or R[3, 3] == 1.0)
+    # known to be zero: not a suspect
+    G0 = G.copy()
+    G0[3] = G0[:, 3] = 0
+    for dres, k in ((nan, 1), (np.array([np.nan, np.nan, np.nan, 0, np.nan]), 0)):
+        R, rank, pv, sus = _core.chol_pivot(G0, 1e-7, 30, dres)
+        assert rank == 4 and list(pv) == [1, 2, 3, 5, 4] and len(sus) == k
     # with two rows, the columns after the first two taken are not tested
     R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 2, nan)
     assert rank == 2 and list(pv) == [1, 2, 3, 4, 5]
@@ -429,6 +428,104 @@ def test_combination_of_nearly_equal_columns_is_dropped():
         for D in (XtX.from_array(X), 2.0 * XtX.from_array(X), XtX.from_array(X[:, 1:])):
             f = XtX.qr(D)
             assert f.rank == D.shape[1] - 1 and f.pivot[-1] == np.max(f.pivot), (k, q, s)
+
+
+def _lm(X, tol=1e-7):
+    """The columns kept by lm() and their residual norms, in rational arithmetic."""
+    from fractions import Fraction
+
+    keep, ortho = [], []
+    for j, a in enumerate([Fraction(float(v)) for v in col] for col in X.T):
+        r = a
+        for q, qq in ortho:
+            c = sum(u * v for u, v in zip(q, a)) / qq
+            r = [u - c * v for u, v in zip(r, q)]
+        rr = sum(u * u for u in r)
+        if rr > 0 and rr >= Fraction(tol)**2 * sum(u * u for u in a):
+            keep.append(j)
+            ortho.append((r, rr))
+    return keep, np.array([float(qq) for _, qq in ortho])**.5
+
+
+def _check(D, y, keep=None, r=None):
+    """qr(D): the residuals and the diagonal of R of a Householder QR of the columns kept, and Q'Q = I."""
+    X = np.asarray(D)
+    q = XtX.qr(D)
+    if keep is not None:
+        assert q.pivot[:q.rank].tolist() == list(keep)
+    X = X[:, q.pivot[:q.rank]]
+    Q, R = np.linalg.qr(X)
+    e = y - Q @ (Q.T @ y)
+    np.testing.assert_allclose(np.diag(q.R())[:q.rank], np.abs(np.diag(R)) if r is None else r, rtol=1e-6)
+    np.testing.assert_allclose(np.linalg.norm(q.resid(y)), np.linalg.norm(e), rtol=1e-6)
+    np.testing.assert_allclose(q.Q().T @ q.Q(), np.eye(q.rank), atol=1e-6)
+    return q
+
+
+@pytest.mark.parametrize("low,high,degree", [(3, 4, 5), (3, 4, 6), (3, 4, 8), (1, 2, 9), (-9, -3, 9)])
+@pytest.mark.parametrize("formula", [False, True])
+def test_powers_of_a_variable(low, high, degree, formula):
+    # X'X has few digits left, or none
+    d = pd.DataFrame({"x": np.linspace(low, high, 40)})
+    X = np.vander(d.x, degree + 1, increasing=True)
+    if formula:
+        X = design_matrix("~ x + " + " + ".join(f"I(x**{k})" for k in range(2, degree + 1)), d)
+    _check(X, np.sin(3 * d.x.to_numpy()), *_lm(np.asarray(X)))
+
+
+def test_trends_by_unit(monkeypatch):
+    # (seconds since 1970) X'X can judge no trend, but the data judge them together, not one after the other
+    calls, resid2 = [], XtX._qr._resid2
+    monkeypatch.setattr(XtX._qr, "_resid2", lambda *a: calls.append(a) or resid2(*a))
+    r = np.random.default_rng(1)
+    d = pd.DataFrame({"unit": pd.Categorical(np.repeat(np.arange(40), 20)), "t": 1.7e9 + r.uniform(0, 3600, 800)})
+    D = design_matrix("~ unit * t", d)
+    X = np.asarray(D).copy()
+    X[:, 40:] -= 1.7e9 * (X[:, 40:] != 0)
+    e = d.t.to_numpy() * r.normal(size=800)
+    e -= X @ np.linalg.lstsq(X, e, rcond=None)[0]
+    for A in (D, np.asarray(D)):
+        calls.clear()
+        q = XtX.qr(A)
+        assert q.rank == 80 and len(calls) == 1
+        np.testing.assert_allclose(q.resid(e), e, atol=1e-6 * np.abs(e).max())
+
+
+def test_core_qr_passes():
+    # one of two nearly equal columns beside a factor is measured in the data, whatever the number of levels
+    r = np.random.default_rng(2)
+    x = r.normal(size=600)
+    X = np.column_stack([np.ones(600), x, x + 1e-6 * r.normal(size=600), np.eye(30)[r.integers(0, 30, 600)][:, 1:]])
+    R, W, order = _core.qr_split(X.T @ X)
+    assert W.shape == (32, 1) and order.tolist() == [1, 2, *range(4, 33), 3]
+    R, W, again = _core.qr_pass(R, W, X.T @ (X @ W), order, 1e-7)
+    if again:
+        R, W, again = _core.qr_pass(R, W, X.T @ (X @ W), order, 1e-7)
+    assert not again
+    A = np.empty_like(R)
+    A[:, order - 1] = R
+    R, rank, pivot = _core.qr_rule(A, 600, 1e-7)
+    assert rank == 32 and pivot.tolist() == list(range(1, 33))
+    np.testing.assert_allclose(np.diag(R), np.abs(np.diag(np.linalg.qr(X)[1])), rtol=1e-9)
+    assert _core.qr_split(np.zeros((1, 1))) is None
+    assert _core.qr_pass(A, W, np.full_like(W, np.nan), order, 1e-7) is None
+    with pytest.raises(ValueError):
+        _core.qr_pass(R, W[:3], W, order, 1e-7)
+
+
+def test_core_qr_rule():
+    X = np.array([[3., 6., 0., 1.], [4., 8., 1., 0.], [0., 0., 0., 1.]])
+    rule = lambda *a: [v.tolist() if isinstance(v, np.ndarray) else v for v in _core.qr_rule(*a)[1:]]
+    # as dqrdc2: a column that fails is moved to the end, and so are the zero ones (here 2 and 6)
+    assert rule(X, 10, 1e-7, np.int32([1, 3, 4, 5]), 6) == [3, [1, 4, 5, 2, 3, 6]]
+    R = _core.qr_rule(X, 10, 1e-7)[0][:, :3]
+    np.testing.assert_allclose(R.T @ R, X[:, [0, 2, 3]].T @ X[:, [0, 2, 3]], atol=1e-14)
+    assert np.all(np.diag(R) > 0) and np.all(np.tril(R, -1) == 0)
+    # no test after min(n, p) columns, and a tie is kept
+    assert rule(X, 2, 1e-7) == [2, [1, 3, 4, 2]]
+    assert rule(np.array([[1., 1.], [0., 1.]]), 9, np.sqrt(.5)) == [2, [1, 2]]
+    with pytest.raises(ValueError):
+        rule(X, 2, 1e-7, np.int32([2, 1, 3, 4]), 4)
 
 
 def test_core_qr_settled():
