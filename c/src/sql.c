@@ -22,8 +22,6 @@
    ------------------------------------------------------------------------ */
 typedef struct { char *p; size_t n, cap; int bad; } sbuf;
 
-#define SQL_DBL_MIN "CAST('2.2250738585072014e-308' AS DOUBLE)"
-
 static void sb_init(sbuf *b) { b->p = NULL; b->n = b->cap = 0; b->bad = 0; }
 static void sb_free(sbuf *b) { free(b->p); sb_init(b); }
 
@@ -102,6 +100,23 @@ static char *dupstr(const char *s)
 
 static int cmp_bytes(const void *a, const void *b) { return strcmp(*(const char *const *) a, *(const char *const *) b); }
 static int cmp_int(const void *a, const void *b) { int x = *(const int *) a, y = *(const int *) b; return (x > y) - (x < y); }
+
+/* A numeric constant, exactly (the string is parsed with correct rounding), with a point in every locale. */
+static void double_into(sbuf *b, double x)
+{
+    char num[40], *p, *q;
+    if (isnan(x)) sb_puts(b, "CAST('NaN' AS DOUBLE)");
+    else if (x == INFINITY) sb_puts(b, "CAST('Infinity' AS DOUBLE)");
+    else if (x == -INFINITY) sb_puts(b, "CAST('-Infinity' AS DOUBLE)");
+    else {
+	snprintf(num, sizeof num, "%.17g", x);
+	for (p = q = num; *p; p++)			/* (a separator can take several bytes) */
+	    if (strchr("0123456789+-e", *p)) *q++ = *p;
+	    else if (q == num || q[-1] != '.') *q++ = '.';
+	*q = '\0';
+	sb_printf(b, "CAST('%s' AS DOUBLE)", num);
+    }
+}
 
 /* ------------------------------------------------------------------------
    Quoting identifiers
@@ -320,17 +335,16 @@ char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
     return sb_take(&b);
 }
 
-char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, int w)
+/* The product of n factors and the weights w (NULL: none). Only a pair is
+   sorted: the order of more changes the rounding. */
+static char *product(int n, const char *const *f, const char *w)
 {
     sbuf b;
-    int i, any = 0;
-    int swap = nM == 2 && strcmp(M[0], M[1]) > 0;
+    int i, swap = n == 2 && strcmp(f[0], f[1]) > 0;
     sb_init(&b);
-    /* Only pairs commute without changing intermediate rounding. */
-    for (i = 0; i < nM; i++) { if (any++) sb_puts(&b, " * "); sb_puts(&b, M[swap ? 1 - i : i]); }
-    for (i = 0; i < nY; i++) { if (any++) sb_puts(&b, " * "); sb_puts(&b, y[i]); }
-    if (w) { if (any++) sb_puts(&b, " * "); sb_puts(&b, "__xtx_w"); }
-    if (!any) sb_puts(&b, "CAST(1 AS DOUBLE)");
+    for (i = 0; i < n; i++) sb_printf(&b, "%s%s", i ? " * " : "", f[swap ? 1 - i : i]);
+    if (w) sb_printf(&b, "%s%s", n ? " * " : "", w);
+    if (!n && !w) sb_puts(&b, "CAST(1 AS DOUBLE)");
     return sb_take(&b);
 }
 
@@ -771,83 +785,84 @@ static int add_role(xtx_sqlscan *sc, int nU, const int *U, const char *expr, int
 }
 #define ADD(nU, U, expr, role, a, b) do { if (!add_role(sc, nU, U, expr, role, a, b)) goto fail; } while (0)
 
-/* Fixed binary shifts keep the product w a b in range. The caller has
-   already handled normal a*b. Round once at the final subnormal boundary. */
-static void weighted_pair_tail(sbuf *s, const char *a, const char *b, const char *w)
-{
-    if (!strcmp(a, b)) {
-        /* Tiny square: |a| <= 2^-511, so w*a cannot overflow. If w*a
-           underflows the final product is already below half a subnormal.
-           Huge square: |a| >= 2^512, so w*a cannot underflow. */
-        sb_printf(s, " WHEN abs(%s) < 1 THEN (%s * %s) * (%s * pow(2, 128)) * pow(2, -128)"
-                     " ELSE (%s * %s) * %s END", a, w, a, a, w, a, a);
-        return;
-    }
-    sb_printf(s, " WHEN %s = 0 OR %s = 0 OR NOT (isfinite(%s) AND isfinite(%s)) THEN %s * %s * %s",
-              a, b, a, b, a, b, w);
-    /* Tiny a*b: nonzero binary64 inputs have magnitude >= 2^-1074,
-       so neither exceeds 2^52. Scale the result up by 2^128 until the
-       last multiply. For large weights shift some of w into b to avoid
-       overflowing w*a. Otherwise even the smallest w*a relevant to a
-       nonzero result becomes normal (2^(-1075-52+128) > DBL_MIN). */
-    sb_printf(s, " WHEN isfinite(%s * %s) THEN CASE WHEN abs(%s) > pow(2, 256)"
-                 " THEN (%s * pow(2, -128) * %s) * (%s * pow(2, 256)) * pow(2, -128)"
-                 " ELSE (%s * pow(2, 128) * %s) * %s * pow(2, -128) END",
-              a, b, w, w, a, b, w, a, b);
-    /* Overflow of a*b implies both magnitudes exceed one. Only tiny
-       weights can underflow w*a. Shift 128 bits from b to w there. */
-    sb_printf(s, " WHEN abs(%s) < pow(2, -128) THEN (%s * pow(2, 128) * %s) * (%s * pow(2, -128))"
-                 " ELSE (%s * %s) * %s END", w, w, a, b, w, a, b);
-}
-
-/* As the core's moments (xtx_core_moments()), over at most two operands: the columns of the design, the first nM1
-   columns M the numeric factors of one and the others those of another (a column of two factors or more is their
-   product, as in memory, in parentheses), sorted, then each y.  With a b their product: a b w where it is normal,
-   else (it overflows or underflows) see weighted_pair_tail(). */
-char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *const *y, const char *w)
+/* The product of n factors as one operand: a name, or (x * z). */
+static char *operand(int n, const char *const *f)
 {
     sbuf b;
-    const char **f;
-    char *p;
-    int i, g, nf = 0;
-    if (nM1 < 0 || nM1 > nM) nM1 = nM;
-    /* A single term or two simple factors need no operand buffers. */
-    if (!w && (!nM1 || nM1 == nM || nM <= 2)) return xtx_sql_prod(nM, M, nY, y, 0);
-    f = (const char **) xtx_alloc((size_t) nY + 2, sizeof(char *));
-    for (g = 0; g < 2; g++) {
-	int a = g ? nM1 : 0, n = g ? nM - nM1 : nM1;
-	char *q;
-	if (n <= 0) continue;
-	if (n == 1) { f[nf++] = M[a]; continue; }
-	if (!(q = xtx_sql_prod(n, M + a, 0, NULL, 0))) return NULL;
-	sb_init(&b);
-	sb_printf(&b, "(%s)", q);
-	if (!(f[nf++] = sb_take(&b))) return NULL;
-    }
-    /* Squaring x:z must evaluate (x*z)*(x*z), even without weights. */
-    if (!w) return xtx_sql_prod(nf, f, nY, y, 0);
-    if (nf == 2) qsort(f, 2, sizeof(char *), cmp_bytes);
-    for (i = 0; i < nY; i++) f[nf++] = y[i];
-    if (nf < 2) {
-	const char **yw;
-	if (!strcmp(w, "__xtx_w")) return xtx_sql_prod(nM, M, nY, y, 1);
-	yw = (const char **) xtx_alloc((size_t) nY + 1, sizeof(char *));
-	for (i = 0; i < nY; i++) yw[i] = y[i];
-	yw[nY] = w;
-	return xtx_sql_prod(nM, M, nY + 1, yw, 0);
-    }
+    char *p = product(n, f, NULL);
+    if (!p || n == 1) return p;
     sb_init(&b);
-    for (i = 0; i < nf; i++) sb_printf(&b, "%s%s", i ? " * " : "", f[i]);
-    if (!(p = sb_take(&b))) return NULL;
-    /* (the usual case first: a normal product, times w) */
-    sb_printf(&b, "CASE WHEN isfinite(%s) AND abs(%s) >= " SQL_DBL_MIN " THEN %s * %s", p, p, p, w);
-    weighted_pair_tail(&b, f[0], f[1], w);
+    sb_printf(&b, "(%s)", p);
     return sb_take(&b);
 }
 
-/* A pair of bounded columns has a normal product or an exact zero.
-   Keep the general scaling path for interactions and unknown ranges. */
-static int bounded_column(const xtx_sql *g, const char *name)
+/* Is |x| (or |x * y|) from lo to hi? */
+static void within_range(sbuf *b, const char *x, const char *y, double lo, double hi)
+{
+    if (y) sb_printf(b, "abs(%s * %s) BETWEEN ", x, y); else sb_printf(b, "abs(%s) BETWEEN ", x);
+    double_into(b, lo);
+    sb_puts(b, " AND ");
+    double_into(b, hi);
+}
+
+/* The product of two columns, each a product of factors (none: 1), and the
+   weights w (NULL: none). A plain product is a * b * w. A guarded one also
+   holds where a * b overflows or underflows: if the result is a normal
+   number, so is at least one of a * b, a * w and b * w, and that one comes
+   first. (Where a is 0 or infinite, b * w may not come first: it may be
+   infinite or 0.) */
+static char *pair_product(int na, const char *const *a, int nb, const char *const *b, const char *w, int guard)
+{
+    sbuf s;
+    const char *f[2], *x, *y;
+    if (!na || !nb) return product(na + nb, na ? a : b, w);
+    if (!(f[0] = operand(na, a)) || !(f[1] = operand(nb, b))) return NULL;
+    if (!w || !guard) return product(2, f, w);
+    qsort(f, 2, sizeof(char *), cmp_bytes);
+    x = f[0]; y = f[1];
+    sb_init(&s);
+    sb_puts(&s, "CASE WHEN ");
+    if (strcmp(x, y)) {
+	sb_printf(&s, "%s = 0 OR abs(%s) > ", x, x);
+	double_into(&s, DBL_MAX);
+	sb_puts(&s, " OR ");
+    }
+    within_range(&s, x, y, DBL_MIN, DBL_MAX);
+    sb_printf(&s, " THEN %s * %s * %s", x, y, w);
+    if (strcmp(x, y)) {
+	sb_puts(&s, " WHEN ");
+	within_range(&s, x, w, DBL_MIN, DBL_MAX);
+	sb_printf(&s, " THEN %s * %s * %s", x, w, y);
+    }
+    sb_printf(&s, " ELSE %s * %s * %s END", y, w, x);
+    return sb_take(&s);
+}
+
+/* The product of columns s and t of the design, with their row scales and
+   the weights. A guarded one multiplies the factors of each column first,
+   as in memory. A plain one deals them, sorted, to its two operands: then
+   x1:x2 by x3:x4 and x1:x3 by x2:x4 are one sum. */
+static char *gram_product(const sqlpart *s, const sqlpart *t, const char *left, const char *right, const char *w,
+			  int guard)
+{
+    int n = s->nM + t->nM, na = 0, nb = 0, i;
+    const char **f = (const char **) xtx_alloc((size_t) n + 2, sizeof(char *));
+    const char **a = (const char **) xtx_alloc((size_t) n + 2, sizeof(char *));
+    const char **b = (const char **) xtx_alloc((size_t) n + 2, sizeof(char *));
+    for (i = 0; i < n; i++) f[i] = i < s->nM ? s->M[i] : t->M[i - s->nM];
+    if (guard) {
+	for (i = 0; i < n; i++) if (i < s->nM) a[na++] = f[i]; else b[nb++] = f[i];
+	if (left) { a[na++] = left; b[nb++] = right; }
+    } else {
+	qsort(f, (size_t) n, sizeof(char *), cmp_bytes);
+	if (left) { f[n++] = left; f[n++] = right; }
+	for (i = 0; i < n; i++) if (i % 2) b[nb++] = f[i]; else a[na++] = f[i];
+    }
+    return pair_product(na, a, nb, b, w, guard);
+}
+
+/* Whether column u of variable j needs no test in range_count(). */
+static int is_bounded(const xtx_sql *g, const char *name)
 {
     int j, n;
     const sqlvar *v;
@@ -856,36 +871,24 @@ static int bounded_column(const xtx_sql *g, const char *name)
     return v->kind == XTX_SQL_NUMERIC && v->nsql == 1 && v->coltype == XTX_SQL_COL_BOUNDED;
 }
 
-/* Multiply each design column by its own row scale before multiplying the
-   two columns. Squaring the scale first can lose a finite scaled product. */
-static char *scaled_column(int n, const char *const *M, const char *scale)
+/* The test of range_count() for the n factors f. If each is 0, not finite or
+   within [2^-e, 2^e], e = 1022 / m, then every product of at most m of them
+   is 0, not finite or normal, in whatever order it is formed. */
+static char *out_of_range(const xtx_sql *g, int n, const char **f, int m)
 {
     sbuf b;
-    char *x = xtx_sql_prod(n, M, 0, NULL, 0);
-    if (!x) return NULL;
+    int i, any = 0, e = 1022 / m;
     sb_init(&b);
-    sb_printf(&b, "(%s * %s)", x, scale);
-    return sb_take(&b);
-}
-
-static char *gram_product(const xtx_sql *g, int nM, const char *const *M, int nM1, int hasw, const char *right)
-{
-    if (right) {
-        const char *cols[2];
-        cols[0] = scaled_column(nM1, M, "__xtx_left");
-        cols[1] = scaled_column(nM - nM1, M + nM1, right);
-        if (!cols[0] || !cols[1]) return NULL;
-        return xtx_sql_wprod(2, cols, 1, 0, NULL, hasw ? "__xtx_w" : NULL);
+    qsort(f, (size_t) n, sizeof(char *), cmp_bytes);
+    for (i = 0; i < n; i++) {
+	if ((i && !strcmp(f[i], f[i - 1])) || (e >= 128 && is_bounded(g, f[i]))) continue;
+	sb_printf(&b, "%s%s <> 0 AND NOT (", any++ ? " OR " : "CASE WHEN ", f[i]);
+	within_range(&b, f[i], NULL, ldexp(1, -e), ldexp(1, e));
+	sb_printf(&b, ") AND abs(%s) <= ", f[i]);
+	double_into(&b, DBL_MAX);
     }
-    if (hasw && nM == 2 && nM1 == 1 && bounded_column(g, M[0]) && bounded_column(g, M[1]))
-        return xtx_sql_prod(nM, M, 0, NULL, 1);
-    return xtx_sql_wprod(nM, M, nM1, 0, NULL, hasw ? "__xtx_w" : NULL);
-}
-
-/* The sum of a product with response y: the weights, or with response weights `wy` those only. */
-static char *yprod(int nM, const char *const *M, const char *y, int hasw, int haswy)
-{
-    return xtx_sql_wprod(nM, M, nM, 1, &y, haswy ? "__xtx_wy" : hasw ? "__xtx_w" : NULL);
+    if (any) sb_puts(&b, " THEN 1 ELSE 0 END");
+    return sb_take(&b);
 }
 
 static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad)
@@ -894,12 +897,13 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
     const char **names = NULL, **exprs = NULL;
     char **ye = NULL;
     int nx = 0, K = q->nys, hasw = q->w != NULL, hasy = q->wy != NULL;
-    int k, l, s, t, *live = NULL, nlive = 0, i, j;
+    int k, l, s, t, *live = NULL, nlive = 0, i, j, top = 0;
     int scaled = q->left && q->right;
     /* One alias for equal scales so the two orders of a product share
        one aggregate, e.g. x:f and x paired with the intercept. */
     const char *right = scaled ? (strcmp(q->left, q->right) ? "__xtx_right" : "__xtx_left") : NULL;
-    const char *wf = hasw ? " * __xtx_w" : "";
+    const char *left = scaled ? "__xtx_left" : NULL;
+    const char *w = hasw ? "__xtx_w" : NULL, *wy = hasy ? "__xtx_wy" : w;
     void *mark = xtx_mark();
     live = (int *) malloc((size_t) (g->npart > 0 ? g->npart : 1) * sizeof(int));
     names = (const char **) malloc((size_t) (K + 4) * sizeof(char *));
@@ -928,8 +932,7 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
     {
 	char buf[256];
 	ADD(0, NULL, "1", XTX_SQL_ROLE_N, 0, 0);
-	snprintf(buf, sizeof buf, "%s%s", scaled && !hasw ? "1" : "CAST(1 AS DOUBLE)", wf);
-	ADD(0, NULL, buf, XTX_SQL_ROLE_SW, 0, 0);
+	ADD(0, NULL, scaled && !hasw ? "1" : product(0, NULL, w), XTX_SQL_ROLE_SW, 0, 0);
 	if (scaled) {
 	    snprintf(buf, sizeof buf, "CASE WHEN __xtx_left IS NULL OR isnan(__xtx_left)%s%s THEN 1 ELSE 0 END",
 		     strcmp(q->left, q->right) ? " OR __xtx_right IS NULL OR isnan(__xtx_right)" : "",
@@ -937,39 +940,48 @@ static xtx_sqlscan *moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q,
 	    ADD(0, NULL, buf, XTX_SQL_ROLE_NAW, 0, 0);
 	} else if (hasw) ADD(0, NULL, xtx_sql_missing("__xtx_w"), XTX_SQL_ROLE_NAW, 0, 0);
 	for (k = 0; k < K; k++) ADD(0, NULL, xtx_sql_missing(ye[k]), XTX_SQL_ROLE_NAY, k + 1, 0);
-	if (q->sum_y && K) ADD(0, NULL, yprod(0, NULL, ye[0], hasw, hasy), XTX_SQL_ROLE_SY, 0, 0);
-	    if (q->gram)
-		for (i = 0; i < nlive; i++)
-		    for (j = q->diagonal ? i : 0; j <= i; j++) {
-			const sqlpart *ps = &g->part[live[j]], *pt = &g->part[live[i]];
-			int nU = ps->nS + pt->nS, nM = ps->nM + pt->nM;
-			int *U = (int *) malloc((size_t) (nU > 0 ? nU : 1) * sizeof(int));
-			const char **M = (const char **) malloc((size_t) (nM > 0 ? nM : 1) * sizeof(char *));
-			int ok = U && M;
-			if (ok) {
-			    for (s = 0; s < ps->nS; s++) U[s] = ps->S[s];
-			    for (s = 0; s < pt->nS; s++) U[ps->nS + s] = pt->S[s];
-			    for (s = 0; s < ps->nM; s++) M[s] = ps->M[s];
-			    for (s = 0; s < pt->nM; s++) M[ps->nM + s] = pt->M[s];
-			    ok = add_role(sc, nU, U, gram_product(g, nM, M, ps->nM, hasw, right),
-                                          q->diagonal ? XTX_SQL_ROLE_TERM : XTX_SQL_ROLE_GRAM,
-                                          live[j] + 1, q->diagonal ? 0 : live[i] + 1);
-			}
-			free(U); free(M);
-			if (!ok) goto fail;
-		    }
-	    if (q->transpose) for (i = 0; i < nlive; i++)
+	if (q->sum_y && K) ADD(0, NULL, product(1, (const char *const *) ye, wy), XTX_SQL_ROLE_SY, 0, 0);
+	if (q->gram)
+	    for (i = 0; i < nlive; i++)
+		for (j = q->diagonal ? i : 0; j <= i; j++) {
+		    const sqlpart *ps = &g->part[live[j]], *pt = &g->part[live[i]];
+		    int nU = ps->nS + pt->nS;
+		    void *item = xtx_mark();
+		    int *U = (int *) xtx_alloc((size_t) nU + 1, sizeof(int));
+		    for (s = 0; s < nU; s++) U[s] = s < ps->nS ? ps->S[s] : pt->S[s - ps->nS];
+		    ADD(nU, U, gram_product(ps, pt, left, right, w, q->guard),
+			q->diagonal ? XTX_SQL_ROLE_TERM : XTX_SQL_ROLE_GRAM, live[j] + 1, q->diagonal ? 0 : live[i] + 1);
+		    xtx_release(item);
+		}
+	if (q->transpose)
+	    for (i = 0; i < nlive; i++)
 		for (k = 0; k < K; k++) {
 		    const sqlpart *pt = &g->part[live[i]];
-		    ADD(pt->nS, pt->S, yprod(pt->nM, (const char *const *) pt->M, ye[k], hasw, hasy), XTX_SQL_ROLE_XTY, live[i] + 1, k + 1);
+		    ADD(pt->nS, pt->S, pair_product(pt->nM, (const char *const *) pt->M, 1, (const char *const *) ye + k,
+						    wy, q->guard), XTX_SQL_ROLE_XTY, live[i] + 1, k + 1);
 		}
-	if (q->response_gram) {
+	if (q->response_gram)
 	    for (k = 0; k < K; k++)
-		for (l = 0; l <= k; l++) {
-		    const char *yy[2];
-		    yy[0] = ye[l]; yy[1] = ye[k];
-		    ADD(0, NULL, xtx_sql_wprod(0, NULL, 0, 2, yy, hasw ? "__xtx_w" : NULL), XTX_SQL_ROLE_YTY, k + 1, l + 1);
-		}
+		for (l = 0; l <= k; l++)
+		    ADD(0, NULL, pair_product(1, (const char *const *) ye + l, 1, (const char *const *) ye + k, w, q->guard),
+			XTX_SQL_ROLE_YTY, k + 1, l + 1);
+    }
+    /* Plain products of three factors or more, or of two and the weights,
+       need the test of their range. */
+    for (i = 0; i < nlive; i++) if (g->part[live[i]].nM > top) top = g->part[live[i]].nM;
+    if (!q->guard) {
+	int pair = q->gram ? 2 * (top + scaled) : 0, most = pair, n = 0;
+	if (K && q->transpose && most < top + 1) most = top + 1;
+	if (K && q->response_gram && most < 2) most = 2;
+	if (pair > 2 || (most > 1 && (hasw || hasy))) {
+	    const char **f = (const char **) xtx_alloc((size_t) nlive * (size_t) top + (size_t) K + 2, sizeof(char *));
+	    char *test;
+	    for (i = 0; i < nlive; i++)
+		for (s = 0; s < g->part[live[i]].nM; s++) f[n++] = g->part[live[i]].M[s];
+	    for (k = 0; k < K; k++) f[n++] = ye[k];
+	    if (scaled) { f[n++] = left; f[n++] = right; }
+	    if (!(test = out_of_range(g, n, f, most))) goto fail;
+	    if (*test) ADD(0, NULL, test, XTX_SQL_ROLE_RANGE, 0, 0);
 	}
     }
     xtx_release(mark);
@@ -1161,23 +1173,6 @@ static const char *pred_code(predctx *c, int j)
     return c->code[j - 1];
 }
 
-/* A numeric constant, exactly (the string is parsed with correct rounding), with a point in every locale. */
-static void pred_double(sbuf *b, double x)
-{
-    char num[40], *p, *q;
-    if (isnan(x)) sb_puts(b, "CAST('NaN' AS DOUBLE)");
-    else if (x == INFINITY) sb_puts(b, "CAST('Infinity' AS DOUBLE)");
-    else if (x == -INFINITY) sb_puts(b, "CAST('-Infinity' AS DOUBLE)");
-    else {
-	snprintf(num, sizeof num, "%.17g", x);
-	for (p = q = num; *p; p++)			/* (a separator can take several bytes) */
-	    if (strchr("0123456789+-e", *p)) *q++ = *p;
-	    else if (q == num || q[-1] != '.') *q++ = '.';
-	*q = '\0';
-	sb_printf(b, "CAST('%s' AS DOUBLE)", num);
-    }
-}
-
 /* A text constant: single quotes, doubled inside. */
 static void pred_string(sbuf *b, const char *s)
 {
@@ -1336,7 +1331,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		o = &c.pred[j];
 		pred_piece(&c, j);
 		if (q->select && N.n > 0 && V[j] == 1) sb_add(o, N.p, N.n - 3);
-		else { if (N.n) sb_add(o, N.p, N.n); pred_double(o, V[j]); }
+		else { if (N.n) sb_add(o, N.p, N.n); double_into(o, V[j]); }
 	    }
 	    goto term_done;
 	}
@@ -1361,7 +1356,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		    if (Vj[a] == 0) continue;
 		    if (!first) sb_puts(&c.pred[j], " + ");
 		    first = 0;
-		    if (Vj[a] != 1) { pred_double(&c.pred[j], Vj[a]); sb_puts(&c.pred[j], " * "); }
+		    if (Vj[a] != 1) { double_into(&c.pred[j], Vj[a]); sb_puts(&c.pred[j], " * "); }
 		    for (s = 0; s < P->nS; s++) {
 			int level = (int) ((a / pred_stride(P, T, s)) % (size_t) T->L[s]) + 1;
 			if (s) sb_puts(&c.pred[j], " * ");
@@ -1396,7 +1391,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		    pred_piece(&c, rest[i]);
 		    if (N.n) sb_add(o, N.p, N.n);
 		    sb_puts(o, "list_extract([");
-		    for (a = 0; a < Lt; a++) { if (a) sb_puts(o, ", "); pred_double(o, Vj[a]); }
+		    for (a = 0; a < Lt; a++) { if (a) sb_puts(o, ", "); double_into(o, Vj[a]); }
 		    sb_printf(o, "], %s + 1)", lev.p ? lev.p : "");
 		}
 		if (lev.bad) rc = -1;
@@ -1461,7 +1456,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		stride *= (size_t) tb->L[i];
 	    }
 	    if (rc) break;
-	    for (j = 0; j < tb->nvals; j++) { sb_puts(&joins, ", "); pred_double(&joins, tb->vals[j][r]); }
+	    for (j = 0; j < tb->nvals; j++) { sb_puts(&joins, ", "); double_into(&joins, tb->vals[j][r]); }
 	    sb_puts(&joins, ")");
 	}
 	if (rc) break;
@@ -1875,7 +1870,7 @@ xtx_sqlscan *xtx_sql_colsums_scan_ex(const xtx_sql *g, const xtx_sql_colsums_req
     for (t = 0; t < g->npart; t++) {
         const sqlpart *p = &g->part[t];
         if (p->ncols > 0 && (!q->use || q->use[t]))
-    	ADD(p->nS, p->S, xtx_sql_prod(p->nM, (const char *const *) p->M, 0, NULL, hasw), XTX_SQL_ROLE_TERM, t + 1, 0);
+            ADD(p->nS, p->S, product(p->nM, (const char *const *) p->M, hasw ? "__xtx_w" : NULL), XTX_SQL_ROLE_TERM, t + 1, 0);
     }
     xtx_release(mark);
     free(names); free(exprs); free(asis);

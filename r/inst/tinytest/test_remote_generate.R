@@ -1,5 +1,5 @@
-## The SQL generator of the C core (core/sql.c, Kata m6nd): identifier quoting,
-## the byte order of products and the plan of a scan.
+## The SQL generator of the C core (core/sql.c, Kata m6nd): identifier quoting
+## and the plan of a scan.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -14,27 +14,6 @@ con <- test_con()
 x <- c("a", "Group", "a b", "1a", "\u00e9", "a\"b", "a.b", "")
 expect_identical(XtX:::xtx_qi(NULL, x), paste0('"', gsub('"', '""', enc2utf8(x), fixed = TRUE), '"'))
 
-## products: keep the order of long interactions; responses and weights after them
-expect_identical(
-    XtX:::xtx_sql_prod(c("__xtx_v3_1", "__xtx_v21", "__xtx_v2_1", "__xtx_v3"), NULL, "__xtx_y1"),
-    "__xtx_v3_1 * __xtx_v21 * __xtx_v2_1 * __xtx_v3 * __xtx_y1"
-)
-expect_identical(XtX:::xtx_sql_prod(character()), "CAST(1 AS DOUBLE)")
-expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_w"), "__xtx_w")
-expect_identical(XtX:::xtx_sql_prod(character(), "__xtx_wy", "y"), "y * __xtx_wy")
-## Weighted pairs keep normal products in the original order. Fixed
-## binary shifts protect the two exceptional ranges without per-row logs.
-pair <- XtX:::xtx_sql_prod("b", "__xtx_w", "a")
-expect_true(startsWith(pair,
-    "CASE WHEN isfinite(b * a) AND abs(b * a) >= CAST('2.2250738585072014e-308' AS DOUBLE) THEN b * a * __xtx_w"))
-expect_false(grepl("log2", pair, fixed = TRUE))
-## An interaction remains a single operand even if it rounds to zero.
-square <- XtX:::xtx_sql_prod(c("x", "u", "x", "u"), "__xtx_w", n1 = 2L)
-expect_true(startsWith(square,
-    "CASE WHEN isfinite((u * x) * (u * x)) AND abs((u * x) * (u * x)) >= CAST('2.2250738585072014e-308' AS DOUBLE)"))
-expect_true(grepl("ELSE (__xtx_w * (u * x)) * (u * x) END", square, fixed = TRUE))
-## one operand: the plain product
-expect_identical(XtX:::xtx_sql_prod(c("x", "u"), "__xtx_w", n1 = 2L), "u * x * __xtx_w")
 expect_identical(
     XtX:::xtx_sql_vnames(c(2L, 3L, 3L), c(1L, 2L, 2L), c(1L, 1L, 2L)),
     c("__xtx_v2", "__xtx_v3_1", "__xtx_v3_2")

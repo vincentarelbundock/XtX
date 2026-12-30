@@ -9,8 +9,11 @@
 * Remote `crossprod(D, Y)` skips the unused response crossproducts. Wide
   queries respect database column limits and `design_fuse()` checks the
   combined group size before merging scans.
-* Remote products preserve interaction order and handle extreme row scales
-  and weights more accurately. With `na.pass`, a missing value in one column
+* Remote products handle extreme row scales and weights more accurately. The
+  scan computes plain products and counts the rows with a value too large or
+  too small for them. Only then is it sent again with slower, guarded ones.
+  Weighted `crossprod()` of many numeric variables takes less than half the
+  time. With `na.pass`, a missing value in one column
   of a matrix transform leaves the other columns usable.
 * Expressions evaluated in R over a table attached to DuckDB, such as one of
   SQLite, no longer run a query for each gap in its row numbers.

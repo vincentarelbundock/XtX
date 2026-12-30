@@ -137,7 +137,6 @@ SEXP xtx_c_sql_repeatable(SEXP);
 SEXP xtx_c_sql_fusible(SEXP, SEXP);
 SEXP xtx_c_sql_fuse(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_prod(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_is_column(SEXP);
 SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP);

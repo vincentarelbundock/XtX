@@ -97,19 +97,10 @@ xtx_sql_base <- function(D, extra = character(), asis = character()) {
     .Call(C_xtx_c_sql_base, xtx_sql_args(D, parts = FALSE), nm, as.character(extra), nm %in% asis)
 }
 
-## Product of numeric columns, responses y and the weights in column w (NULL:
-## none), as SQL over the base query (xtx_sql_wprod() of the core: zero
-## weights and extreme products as the moments in memory); pairs in byte order,
-## longer products in term order to preserve intermediate rounding. The first n1 columns M are the factors of one column of the
-## design, the others those of another.
-xtx_sql_prod <- function(M, w = NULL, y = NULL, n1 = length(M)) {
-    .Call(C_xtx_c_sql_prod, as.character(M), as.character(y), w, as.integer(n1))
-}
-
 ## The core plans the aggregates for both hosts, combining factor sets
 ## when they fit in one query. Each item has an address (statement, column,
 ## owner set) and a role (which product and its part or response indices).
-xtx_sql_request <- function(D, op, req) {
+xtx_sql_request <- function(D, op, req, guard = FALSE) {
     r <- if (op == "moments") {
         list(
             as.character(req$ys %||% character()),
@@ -121,7 +112,8 @@ xtx_sql_request <- function(D, op, req) {
             isTRUE(req$transpose %||% TRUE),
             isTRUE(req$response_gram %||% is.null(req$wy)),
             req$scales,
-            isTRUE(req$diagonal)
+            isTRUE(req$diagonal),
+            guard
         )
     } else {
         list(req$group, req$w)
@@ -215,11 +207,11 @@ xtx_sql_roles <- c(
     NAW = 3L,
     NAY = 4L,
     SY = 5L,
-    CY = 6L,
     GRAM = 7L,
     XTY = 8L,
     YTY = 9L,
     TERM = 10L,
+    RANGE = 11L,
     TOTAL = 20L,
     TOTALNULL = 21L,
     BAD = 22L
@@ -268,4 +260,19 @@ xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use) {
             as.logical(use)
         )
     )
+}
+
+## Run a "moments" request. Its products are plain. When the scan counts a
+## row with a value too large or too small for these, the request is sent
+## again with guarded products.
+xtx_sql_products <- function(D, req) {
+    for (guard in c(FALSE, TRUE)) {
+        p <- xtx_sql_request(D, "moments", req, guard)
+        sc <- xtx_sql_run(D, p)
+        range <- xtx_sql_item_of(p, "RANGE")
+        if (!length(range) || sc$total(range) == 0) {
+            break
+        }
+    }
+    c(p, sc)
 }

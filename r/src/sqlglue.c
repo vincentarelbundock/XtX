@@ -139,21 +139,6 @@ SEXP xtx_c_sql_vnames(SEXP j, SEXP k, SEXP u)
     return out;
 }
 
-/* y, if any, are the responses; w: the column of the weights, or NULL; the first n1 columns M are one column of
-   the design (xtx_sql_wprod()). */
-SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w, SEXP n1)
-{
-    int nM = LENGTH(M), nY = LENGTH(y), i;
-    const char **m = (const char **) R_alloc((size_t) (nM > 0 ? nM : 1), sizeof(char *));
-    const char **yy = (const char **) R_alloc((size_t) (nY > 0 ? nY : 1), sizeof(char *));
-    char *s;
-    for (i = 0; i < nM; i++) m[i] = cstr(M, i);
-    for (i = 0; i < nY; i++) yy[i] = cstr(y, i);
-    s = xtx_sql_wprod(nM, m, asInteger(n1), nY, yy, isNull(w) ? NULL : cstr(w, 0));
-    if (!s) Rf_error("out of memory");
-    return ScalarString(mkChar(s));
-}
-
 /* The description from the list of vectors made by xtx_sql_args(); NULL on failure. */
 static xtx_sql *gen_from(SEXP a)
 {
@@ -303,7 +288,7 @@ SEXP xtx_c_sql_scan(SEXP base, SEXP cells, SEXP by, SEXP U, SEXP expr)
 }
 
 /* A request of the generator.  op "moments": req = list(ys, w, wy, gram, sum_y, bad, transpose, response_gram, scales,
-   diagonal); "colsums": list(group, w). */
+   diagonal, guard); "colsums": list(group, w). */
 SEXP xtx_c_sql_request(SEXP a, SEXP op, SEXP req)
 {
     xtx_sql *g = gen_from(a);
@@ -326,6 +311,7 @@ SEXP xtx_c_sql_request(SEXP a, SEXP op, SEXP req)
         q.left = LENGTH(scales) == 2 ? cstr(scales, 0) : NULL;
         q.right = LENGTH(scales) == 2 ? cstr(scales, 1) : NULL;
         q.diagonal = asLogical(VECTOR_ELT(req, 9)) == TRUE;
+	q.guard = asLogical(VECTOR_ELT(req, 10)) == TRUE;
 	if (VECTOR_ELT(req, 5) != R_NilValue) {
 	    /* na.pass: the parts with a missing value (logical, one per part) */
 	    SEXP bad = VECTOR_ELT(req, 5);

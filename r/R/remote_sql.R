@@ -486,15 +486,15 @@ xtx_sql_moments <- function(
 ) {
     K <- length(ys)
     hasw <- !is.null(w) || !is.null(scales)
-    plan <- xtx_sql_request(D, "moments", list(
+    req <- list(
         ys = ys, w = w, wy = wy, gram = gram, sum_y = sum_y,
         bad = xtx_sql_na_parts(D), transpose = transpose, response_gram = response_gram, scales = scales
-    ))
+    )
     if (sql_only) {
-        return(plan$sql)
+        return(xtx_sql_request(D, "moments", req)$sql)
     }
-    sc <- xtx_sql_run(D, plan)
-    roles <- plan$roles
+    sc <- xtx_sql_products(D, req)
+    roles <- sc$roles
     ## Group item ids once. Per-response roles are emitted in response order.
     id <- split(seq_len(nrow(roles)), factor(roles[, 1L], levels = xtx_sql_roles, labels = names(xtx_sql_roles)))
     xtx <- xty <- yty <- NULL
@@ -551,13 +551,13 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
     bad <- if (grouped) which(pbad) else integer()
     ntot <- length(group_totals)
     ## (within groups, a term with missing values is summed where it has none)
-    p <- if (diagonal) {
-        xtx_sql_request(D, "moments", list(diagonal = TRUE, w = w, bad = pbad, scales = c(D$scale, D$scale)))
+    r <- if (diagonal) {
+        xtx_sql_products(D, list(diagonal = TRUE, w = w, bad = pbad, scales = c(D$scale, D$scale)))
     } else {
-        xtx_sql_colsums_plan(D, group, w, group_totals, bad, grouped | !pbad)
+        p <- xtx_sql_colsums_plan(D, group, w, group_totals, bad, grouped | !pbad)
+        c(p, xtx_sql_run(D, p))
     }
-    r <- xtx_sql_run(D, p)
-    item <- function(role, a = 0L) xtx_sql_item_of(p, role, a)
+    item <- function(role, a = 0L) xtx_sql_item_of(r, role, a)
     total_ids <- vapply(seq_len(ntot), function(j) item("TOTAL", j), 1L)
     null_ids <- vapply(seq_len(ntot), function(j) item("TOTALNULL", j), 1L)
     idn <- item("N")

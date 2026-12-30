@@ -2932,7 +2932,7 @@ done:
     return out;
 }
 
-/* sql_request(description, op, request): the plan of the scan of
+/* sql_request(description, op, request[, dialect, independent, guard]): the plan of the scan of
    a request of the generator.  op "moments": request (ys, w, wy, gram,
    sum_y[, response_gram, scale, diagonal]); "colsums": (group, w).  w, wy and group may be None.
    See scan_plan() for the result. */
@@ -2944,7 +2944,7 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
     sqldesc d = {0};
     sql_job job = {0};
     if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OsO|sp", &desc_o, &op, &req_o, &job.dialect, &job.independent)) goto done;
+    if (!PyArg_ParseTuple(args, "OsO|spp", &desc_o, &op, &req_o, &job.dialect, &job.independent, &job.q.guard)) goto done;
     if (sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
     job.d = &d;
     job.moments = strcmp(op, "moments") == 0;

@@ -1146,7 +1146,7 @@ int xtx_sql_is_column(const char *e);
 /* Kinds of variable and types of their source column. */
 enum { XTX_SQL_FACTOR = 1, XTX_SQL_LOGICAL = 2, XTX_SQL_NUMERIC = 3 };
 enum { XTX_SQL_COL_OTHER = 0, XTX_SQL_COL_LOGICAL = 1, XTX_SQL_COL_TEXT = 2 /* character or ENUM */,
-       XTX_SQL_COL_BOUNDED = 3 /* numeric, zero or 1e-100 <= abs(x) <= 1e100 */,
+       XTX_SQL_COL_BOUNDED = 3 /* numeric, zero or 2^-128 <= abs(x) <= 2^128 */,
        XTX_SQL_COL_BINARY = 4 /* DuckDB VARCHAR, compare by bytes regardless of the source collation */ };
 
 /* The description. */
@@ -1176,18 +1176,6 @@ char *xtx_sql_vname(int j, int k, int u);
    source (doubles, except those with asis[i] != 0). */
 char *xtx_sql_base(const xtx_sql *g, int nextra, const char *const *names,
 		   const char *const *exprs, const int *asis);
-/* SUM operand: the product of the columns M (pairs sorted by bytes), the
-   responses y and the weights __xtx_w; CAST(1 AS DOUBLE) when empty. */
-char *xtx_sql_prod(int nM, const char *const *M, int nY, const char *const *y, int w);
-/* The same with the weights in column w (NULL: none), as the sums of the
-   moments, over the columns of the design (the first nM1 columns M are the
-   factors of one, the others those of another; a column of two factors or
-   more is their product, as in memory) and the responses: with two of
-   these or more, where their product overflows or underflows and they are
-   finite and nonzero, a zero weight adds nothing, a weight that is not
-   finite (w o1) o2 ..., and another weight their product in range
-   (exponents scaled); o1 o2 ... w otherwise (see xtx_core_moments()). */
-char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *const *y, const char *w);
 /* 1 where expression e is NULL or NaN, else 0, as SQL. */
 char *xtx_sql_missing(const char *e);
 
@@ -1241,7 +1229,8 @@ enum { XTX_SQL_ROLE_N = 1,    /* rows */
        XTX_SQL_ROLE_GRAM = 7, /* a = s, b = t, s <= t */
        XTX_SQL_ROLE_XTY,      /* a = t, b = k */
        XTX_SQL_ROLE_YTY,      /* a = k, b = l */
-       XTX_SQL_ROLE_TERM };   /* column sums of part a */
+       XTX_SQL_ROLE_TERM,     /* column sums of part a */
+       XTX_SQL_ROLE_RANGE };  /* rows with a factor too large or small for plain products */
 typedef struct {
     int nys;                  /* responses: SQL over the source, columns __xtx_y<k> */
     const char *const *ys;
@@ -1250,6 +1239,9 @@ typedef struct {
     int transpose, response_gram; /* request X'Y and Y'Y independently */
     const char *left, *right; /* optional pair of row scales for the Gram product */
     int diagonal;             /* emit only each part's square as a TERM item */
+    int guard;                /* products that hold at the ends of the range of a double, one by one. Without it
+				 they are plain, and where that could matter an item ROLE_RANGE counts the rows
+				 that need the guard: unless it is 0, send the request again with the guard. */
 } xtx_sql_moments_req;
 xtx_sqlscan *xtx_sql_moments_scan(const xtx_sql *g, const xtx_sql_moments_req *q);
 /* Column sums within the values of `group` (SQL over the source; NULL: none),

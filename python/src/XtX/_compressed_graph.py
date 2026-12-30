@@ -51,7 +51,7 @@ def _cell_design(D, df):
     """The design of the cells (the rows of the result `df` of the scan)."""
     parts = []
     for cols, S, strides, M, C in _parts(D):
-        _, codes = D._cells(df, S)
+        codes = [D._codes(j, df[f"__xtx_c{j}"]) for j in S]
         parts.append((cols, codes, strides, [np.ascontiguousarray(df[m].to_numpy(dtype=np.float64)) for m in M], C))
     return _core.cell_design(len(df), D.p, parts)
 

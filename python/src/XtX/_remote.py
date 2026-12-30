@@ -75,10 +75,10 @@ def _quote(names: list[str]) -> list[str]:
     return _core.sql_quote(names)
 
 
-def _group_sums(ug: Any, df: Any, m: np.ndarray) -> np.ndarray:
-    """The sums of `m` within the groups `ug`, by the __xtx_g column of `df`."""
+def _group_sums(ug: Any, keys: Any, m: np.ndarray) -> np.ndarray:
+    """The sums of `m` within the groups `ug`, by the keys of its rows."""
     out = np.zeros(len(ug))
-    np.add.at(out, ug.get_indexer(df["__xtx_g"]), m)
+    np.add.at(out, ug.get_indexer(keys), m)
     return out
 
 
@@ -281,6 +281,15 @@ class _Var:
     levels: list = field(default_factory=list)
     texts: list = field(default_factory=list)  # the key of each level, as the database prints it
     inputs: list = field(default_factory=list)  # the columns a numeric variable reads (as translated)
+
+
+@dataclass
+class _Cells:
+    """The rows of one grouping set of a result: their keys, their positions, and the codes of their factors."""
+
+    keys: Any
+    rows: Any
+    codes: dict = field(default_factory=dict)
 
 
 def _binary_key(duckdb: bool, ty: str) -> bool:
@@ -571,49 +580,49 @@ class RemoteDesign(_RemoteRows):
             df[col] = pd.Series([conv(v) for v in df[col]], index=df.index, dtype=object)
         return df
 
-    def _scan(self, op: str, req: tuple):
+    def _scan(self, op: str, req: tuple, guard: bool = False):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         independent = _fuse._state.todo is None and not _explain.previewing.get()
         base, sqls, masks, items, roles, sets = _core.sql_request(
-            self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), independent)
-        results = [self._keys_exact(df) for df in _fuse.queries(self, sqls, base)]
-        for df in results:
-            for nm in df.columns:
-                if nm.startswith("__xtx_m"):
-                    # (not filled with 0: a NaN sum stays NaN; a sum of no rows is already 0 in SQL, COALESCE)
-                    df[nm] = pd.to_numeric(df[nm]).astype(float)
-        cache: dict[tuple[int, int], pd.DataFrame] = {}
+            self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), independent, guard)
+        results = []
+        for df in _fuse.queries(self, sqls, base):
+            # The keys, then the sums. (A NaN sum stays NaN; that of no rows is already 0 in SQL.)
+            keys = [nm for nm in df.columns if not nm.startswith("__xtx_m")]
+            sums = df.iloc[:, len(keys):].to_numpy(dtype=np.float64, na_value=np.nan)
+            results.append((self._keys_exact(df[keys]), sums.T))
+        cache: dict[tuple[int, int], _Cells] = {}
 
         def get(i: int):
             stmt, col, owner = items[i]
-            df = results[stmt]
-            if masks[stmt]:
-                key = (stmt, owner)
-                if key not in cache:
-                    cache[key] = df[df["__xtx_gs"] == masks[stmt][owner - 1]]
-                df = cache[key]
-            return df, df[f"__xtx_m{col}"].to_numpy(dtype=np.float64)
+            keys, sums = results[stmt]
+            if (stmt, owner) not in cache:
+                rows = keys["__xtx_gs"].to_numpy() == masks[stmt][owner - 1] if masks[stmt] else slice(None)
+                cache[stmt, owner] = _Cells(keys[rows], rows)
+            cells = cache[stmt, owner]
+            return cells, np.ascontiguousarray(sums[col - 1][cells.rows])
 
+        for i, (role, _, _) in enumerate(roles):
+            if role == 11 and get(i)[1].sum() > 0:  # (a value too large or too small for plain products)
+                return self._scan(op, req, guard=True)
         return base, roles, sets, get
 
-    def _cells(self, df: pd.DataFrame, U: list[int]):
-        """The variables U (ids from 1) of a result as codes (1-based; 0: missing)."""
-        vars_, codes = [], []
-        for j in U:
-            v = self._vars[j - 1]
-            keys = df[f"__xtx_c{j}"]
-            code = pd.Index(v.texts, dtype=object).get_indexer(keys.astype(object))
-            unknown = (code < 0) & keys.notna().to_numpy()
-            if unknown.any():
-                raise ValueError(f"`{v.col}` has the value {keys[unknown].iloc[0]!r}, which is not one of its levels: "
-                                 "the data changed after the design read them. Make the design again.")
-            vars_.append(j - 1)
-            codes.append(np.ascontiguousarray(code.astype(np.int32) + 1))
-        return vars_, codes
+    def _codes(self, j: int, keys: pd.Series) -> np.ndarray:
+        """The keys of variable j (from 1) as codes (1-based; 0: missing)."""
+        v = self._vars[j - 1]
+        codes = pd.Index(v.texts, dtype=object).get_indexer(keys.astype(object))
+        unknown = (codes < 0) & keys.notna().to_numpy()
+        if unknown.any():
+            raise ValueError(f"`{v.col}` has the value {keys[unknown].iloc[0]!r}, which is not one of its levels: "
+                             "the data changed after the design read them. Make the design again.")
+        return np.ascontiguousarray(codes.astype(np.int32) + 1)
 
-    def _item(self, df, U, m, t1, t2=-1, k=0, grp=None):
-        vars_, codes = self._cells(df, U)
-        return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, np.ascontiguousarray(m))
+    def _item(self, cells, U, m, t1, t2=-1, k=0, grp=None):
+        for j in U:
+            if j not in cells.codes:
+                cells.codes[j] = self._codes(j, cells.keys[f"__xtx_c{j}"])
+        vars_, codes = [j - 1 for j in U], [cells.codes[j] for j in U]
+        return (t1, 0, max(t2, 0), 0, k, vars_, codes, grp, m)
 
     # -- products ---------------------------------------------------------------
     def _moments(self, ys: list, w: Any, gram: bool, *, response_gram: bool = True, scale: Any = None):
@@ -632,7 +641,7 @@ class RemoteDesign(_RemoteRows):
         ymiss = [False] * K
         naw = False
         for i, (role, a, b) in enumerate(roles):
-            df, m = get(i)
+            cells, m = get(i)
             if role == 1:
                 n = m.sum()
                 self._remember_n(n)
@@ -643,9 +652,9 @@ class RemoteDesign(_RemoteRows):
             elif role == 4:
                 ymiss[a - 1] = m.sum() > 0
             elif role == 7:
-                gitems.append(self._item(df, sets[i], m, a - 1, b - 1))
+                gitems.append(self._item(cells, sets[i], m, a - 1, b - 1))
             elif role == 8:
-                xitems.append(self._item(df, sets[i], m, a - 1, k=b - 1))
+                xitems.append(self._item(cells, sets[i], m, a - 1, k=b - 1))
             elif role == 9:
                 yty[a - 1, b - 1] = yty[b - 1, a - 1] = m.sum()
         xtx = xty = None
@@ -714,8 +723,8 @@ class RemoteDesign(_RemoteRows):
         if not grouped:
             items = []
             for t, i in titems:
-                df, m = get(i)
-                items.append(self._item(df, sets[i], m, t, grp=np.zeros(len(m), dtype=np.int32)))
+                cells, m = get(i)
+                items.append(self._item(cells, sets[i], m, t, grp=np.zeros(len(m), dtype=np.int32)))
             out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), 1, _CELL_CAP)
             self._paths = (nd, ni)
             out = _core.remote_na_gsum(out, [], None, wna is not None and wna[1].sum() > 0)[0]
@@ -723,24 +732,23 @@ class RemoteDesign(_RemoteRows):
                 den = (self._weight_total(base, w) if w is not None else float(self.n))
                 out = out / den
             return out
-        gdf, nm = nrows
-        if gdf["__xtx_g"].isna().any():
+        g, nm = nrows[0].keys["__xtx_g"], nrows[1]
+        if g.isna().any():
             raise ValueError("`by` has missing values.")
-        ug = pd.Index(sorted(gdf["__xtx_g"].unique()))
+        ug = pd.Index(sorted(g.unique()))
         G = len(ug)
         items = []
         for t, i in titems:
-            df, m = get(i)
-            grp = np.ascontiguousarray(ug.get_indexer(df["__xtx_g"]).astype(np.int32))
-            items.append(self._item(df, sets[i], m, t, grp=grp))
+            cells, m = get(i)
+            grp = np.ascontiguousarray(ug.get_indexer(cells.keys["__xtx_g"]).astype(np.int32))
+            items.append(self._item(cells, sets[i], m, t, grp=grp))
         out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), G, _CELL_CAP)
         self._paths = (nd, ni)
         if wna is not None:  # (a missing weight makes the sums of its group missing)
-            out[_group_sums(ug, *wna) > 0] = np.nan
+            out[_group_sums(ug, wna[0].keys["__xtx_g"], wna[1]) > 0] = np.nan
         if mean:
             if w is None:
-                den = np.zeros(G)
-                np.add.at(den, ug.get_indexer(gdf["__xtx_g"]), nm)
+                den = _group_sums(ug, g, nm)
             else:
                 den = self._weight_total(base, w, ug)
             out = out / den[:, None]
