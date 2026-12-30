@@ -165,3 +165,48 @@ def test_group_sums_memory_order(threads, width):
     expected = _core.group_sum(codes, 49, np.asfortranarray(x), threads)
     np.testing.assert_array_equal(_core.group_sum(codes, 49, x, threads), expected)
     np.testing.assert_array_equal(_core.group_sum(codes, 49, x[:, ::-1], threads), expected[:, ::-1])
+
+
+def test_a_block_belongs_to_its_thread_and_ends_everywhere():
+    import contextvars
+    import gc
+    import threading
+
+    d = XtX.from_array(np.arange(6.0).reshape(3, 2))
+    expected = d.crossprod()
+
+    def block(results):
+        with XtX.design_fuse() as out:
+            out.output(a=d.crossprod())
+            results.append(out)
+            yield
+
+    def in_thread(f):
+        t = threading.Thread(target=f)
+        t.start()
+        t.join()
+
+    def finish_elsewhere():
+        results = []
+        g = block(results)
+        next(g)
+        contextvars.copy_context().run(lambda: next(g, None))
+        np.testing.assert_array_equal(results[0]["a"], expected)
+        assert type(d.crossprod()) is np.ndarray
+
+    def collect_elsewhere():
+        held = [block([])]
+        next(held[0])
+        in_thread(lambda: (held.clear(), gc.collect()))
+        assert type(d.crossprod()) is np.ndarray
+
+    for f in (finish_elsewhere, collect_elsewhere):
+        contextvars.copy_context().run(f)
+
+    seen = []
+    with XtX.design_fuse():
+        context = contextvars.copy_context()  # (as asyncio.to_thread(), and the threads of free-threaded Python)
+        in_thread(lambda: context.run(lambda: seen.append(d.crossprod())))
+    np.testing.assert_array_equal(seen[0], expected)
+    seen = context.run(d.crossprod)  # (a task that started in the block and runs after it)
+    np.testing.assert_array_equal(seen, expected)

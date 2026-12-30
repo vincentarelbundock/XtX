@@ -7,7 +7,7 @@ those levels.  No row-level key comes to Python, and nothing depends on the orde
 
 from __future__ import annotations
 
-from ._graph import record, executing, _active, requested_counts
+from ._graph import record, executing, active, requested_counts
 from functools import cached_property
 
 import datetime
@@ -99,7 +99,7 @@ class RemoteGroups:
     def G(self):
         if hasattr(self, "_size"):
             return self._size
-        graph = _active.get()
+        graph = active()
         if graph is not None and "_metadata" not in self.__dict__:
             return graph.add("group_count", RemoteGroups._group_count, (self,), {}, scan=True)
         return len(self._index)
@@ -115,7 +115,7 @@ class RemoteGroups:
 
     @property
     def counts(self):
-        graph = _active.get()
+        graph = active()
         if graph is not None:
             return graph.add("counts", _Counts, (self,), {})
         if self.lazy and "_metadata" not in self.__dict__:

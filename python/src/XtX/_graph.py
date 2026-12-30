@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import operator
+import threading
+from contextlib import suppress
 from contextvars import ContextVar
 from functools import wraps
 
@@ -16,11 +18,18 @@ executing = ContextVar("xtx_executing", default=None)
 _missing = object()
 
 
+def active():
+    """The open block that records the operations of this thread, or None. A task or a thread that started inside a
+    block has a copy of its context, and a generator can leave a block open there: neither belongs to the block."""
+    graph = _active.get()
+    return graph if graph is not None and not graph.closed and graph.thread == threading.get_ident() else None
+
+
 def record(fun):
     """Entry points on ordinary XtX objects. Outside a block dispatch as usual."""
     @wraps(fun)
     def call(*args, **kw):
-        graph = _active.get()
+        graph = active()
         if graph is None:
             return fun(*args, **kw)
         name = fun.__name__
@@ -286,16 +295,19 @@ class Scope(dict):
         self.outputs = {}
         self.shared = {}
         self.closed = False
+        self.thread = None
 
     def __enter__(self):
-        if self.closed or _active.get() is not None:
+        if self.closed or active() is not None:
             raise RuntimeError("Use a fresh design_fuse() scope and do not nest scopes.")
+        self.thread = threading.get_ident()
         self.token = _active.set(self)
         return self
 
     def __exit__(self, kind, error, tb):
-        _active.reset(self.token)
         try:
+            with suppress(ValueError):  # (a generator that opened the block in another context: `closed` ends it there)
+                _active.reset(self.token)
             if kind is None:
                 self.update(self.compute(self.outputs))
         finally:
@@ -308,7 +320,7 @@ class Scope(dict):
 
     def output(self, **values):
         """Request these named results at context exit."""
-        if _active.get() is not self or self.outputs.keys() & values.keys():
+        if active() is not self or self.outputs.keys() & values.keys():
             raise ValueError("Give each output a unique name inside its design_fuse() block.")
         self.outputs.update(values)
 

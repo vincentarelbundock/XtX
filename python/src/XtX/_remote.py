@@ -37,7 +37,7 @@ duckdb is an optional dependency (``pip install XtX[remote]``).
 
 from __future__ import annotations
 
-from ._graph import _active, record
+from ._graph import active, record
 
 import ast
 import contextlib
@@ -508,7 +508,7 @@ class RemoteDesign(_RemoteRows):
 
     @property
     def n(self):
-        graph = _active.get()
+        graph = active()
         if graph is not None and self._n is None:
             return graph.add("row_count", RemoteDesign._row_count, (self,), {}, scan=True)
         return self._row_count()
