@@ -4,6 +4,7 @@ The expressions are those that users write on designs, products and arrays. A bl
 it, so it must behave as the array that it stands for: its methods, its attributes, and what NumPy and SciPy do to it.
 """
 
+import copy
 import math
 import warnings
 
@@ -147,3 +148,16 @@ def test_methods_of_a_remote_group_statistic():
             out.output(sum=means.sum(axis=0), largest=means.max())
     np.testing.assert_allclose(out["sum"], [3, 43.5])
     assert out["largest"] == 15.5
+
+
+def test_copy_of_an_operation(names):
+    M, y = names["M"], names["y"]
+    expected = M.T @ y
+    with XtX.design_fuse() as out:
+        b = M.T @ y
+        first, second = copy.copy(b), copy.deepcopy(b)
+        first[0] = 0
+        out.output(b=b, first=first, second=second)
+    np.testing.assert_allclose(out["b"], expected)
+    np.testing.assert_allclose(out["second"], expected)
+    np.testing.assert_allclose(out["first"], np.r_[0, expected[1:]])

@@ -6,6 +6,7 @@ import operator
 import threading
 from contextlib import suppress
 from contextvars import ContextVar
+from copy import copy, deepcopy
 from functools import wraps
 from typing import Any, Callable, TypeVar
 
@@ -266,6 +267,12 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
 
     def __format__(self, spec):
         return format(self.graph.compute(self), spec)
+
+    def __copy__(self):
+        return copy(self.graph.compute(self))
+
+    def __deepcopy__(self, memo):
+        return deepcopy(self.graph.compute(self), memo)
 
     def __getattr__(self, name):
         """Any other attribute or method is that of the value, computed now: x.std(), x.dtype, x.tolist()."""
