@@ -1,4 +1,4 @@
-.PHONY: sync sync-check hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
+.PHONY: sync sync-check fuzz-plan hooks install test py-install py-test databases databases-up databases-down test-databases py-test-databases bench-py bench-py-quick install-fit reference website serve bench bench-ols bench-quick
 
 # The C core is edited in c/ only: r/src/core and python/src/XtX/core are
 # copies (committed, so that each package builds from its own directory).
@@ -18,6 +18,14 @@ sync-check: ## Fail if a copy of the C core differs from c/
 	@# MSVC's OpenMP 2.0 (the Windows wheel) rejects a declaration in an omp for's init (C3015)
 	@! grep -n -A3 'pragma omp .*for' $(CORE_FILES) | grep -E '^[^ ]+-[0-9]+-[[:space:]]*for \([A-Za-z_]+ [A-Za-z_]+ =' \
 	  || { echo "declare the loop variable of each omp for before the loop (MSVC OpenMP 2.0)"; exit 1; }
+
+# About a minute; FUZZ_GRAPHS=100000 for less.
+FUZZ_GRAPHS ?= 5000000
+FUZZ_PLAN = $(or $(TMPDIR),/tmp)/xtx-fuzz-plan
+
+fuzz-plan: ## Random graphs for the planner of design_fuse(), with ASan and UBSan
+	$(CC) -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ic/include tools/fuzz-plan.c c/src/plan.c -o $(FUZZ_PLAN)
+	ASAN_OPTIONS=detect_leaks=0 $(FUZZ_PLAN) $(FUZZ_GRAPHS)
 
 hooks: ## Use tools/hooks as git hooks (core.hooksPath; shared by all worktrees of the repo)
 	git config core.hooksPath tools/hooks
