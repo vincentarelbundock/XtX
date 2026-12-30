@@ -83,6 +83,10 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     }
     names(tab) <- paste0("k", seq_along(ksql))
     tab[] <- lapply(tab, function(x) if (is.factor(x)) as.character(x) else x)
+    if (xtx_is_db(con) && con$dialect != "sqlite") {
+        ## (the drivers cut a time, a number of seconds that can be just below its microsecond, after 6 digits)
+        tab[] <- lapply(tab, function(x) if (inherits(x, "POSIXct")) x + 2.5e-7 else x)
+    }
     text <- vapply(tab, is.character, NA)
     for (j in seq_along(vcols)) {
         tab[[vcols[j]]] <- if (int) as.integer(vm[, j]) else vm[, j]
@@ -129,13 +133,21 @@ xtx_write_temp <- function(con, name, df) {
 ## The row of `levels` with the same values as each row of `key` (lists of
 ## variables; NA for none, or for a missing value), and `problem`, which is not
 ## 0 when a level has a missing value or is there twice. Numbers and logical
-## values are compared by their value (in C), any other pair of types as text
-## (as lookup tables compare them).
+## values are compared by their value (in C), as two dates, two times or two
+## time differences, whose text drops digits; any other pair of types as text (as
+## lookup tables compare them).
 xtx_key_match <- function(key, levels) {
     number <- function(v) !is.object(v) && is.null(dim(v)) && (is.numeric(v) || is.logical(v))
     key <- unname(as.list(key))
     levels <- unname(as.list(levels))
     for (j in seq_along(key)) {
+        for (class in c("Date", "POSIXct", "difftime")) {
+            if (inherits(key[[j]], class) && inherits(levels[[j]], class)) {
+                seconds <- function(v) if (class == "difftime") as.double(v, units = "secs") else as.double(unclass(v))
+                key[[j]] <- seconds(key[[j]])
+                levels[[j]] <- seconds(levels[[j]])
+            }
+        }
         if (!number(key[[j]]) || !number(levels[[j]])) {
             key[[j]] <- xtx_key_text(key[[j]])
             levels[[j]] <- xtx_key_text(levels[[j]])
@@ -171,6 +183,13 @@ xtx_group_rows <- function(D, keys, cache, query) {
         if (any(vapply(exact[at][text], function(k) is.character(xtx_key_numbers(k)), NA))) rows <- exact else text <- none
     }
     levels <- stats::setNames(rows[at], cache$names)
+    if (any(vapply(levels, inherits, NA, "POSIXct")) && anyDuplicated(levels)) {
+        stop(
+            sprintf("The times of the key `%s` differ by less than R can hold: ", paste(cache$names, collapse = "`, `")),
+            "round them in the database, for instance to microseconds.",
+            call. = FALSE
+        )
+    }
     ord <- xtx_key_order(levels, text)
     list(rows = rows[ord, , drop = FALSE], levels = xtx_key_levels(levels[ord, , drop = FALSE], cache$bare))
 }

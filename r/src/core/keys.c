@@ -512,7 +512,10 @@ int xtx_key_groups(int K, const xtx_key *key, xtx_len n, int *codes, xtx_groups 
     int *first = NULL, *counts = NULL;
     const int *a = part[0].codes;
     for (int j = 1; j < K; j++) {
+	/* (of the variables but the last, only the codes are needed) */
+	void *mark = xtx_mark();
 	g->G = code_pair(a, g->G, part[j].codes, part[j].G, n, codes, &first, &counts);
+	if (j < K - 1) xtx_release(mark);
 	a = codes;
     }
     g->counts = counts;
@@ -601,7 +604,7 @@ int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, in
     int problem = 0;
     size_t cap = 16;
     while (cap < (size_t) G * 2) cap *= 2;
-    known *t = (known *) xtx_alloc(cap, sizeof(known));
+    known *t = (known *) xtx_alloc(cap, sizeof(known)), *pairs = K > 1 ? (known *) xtx_alloc(cap, sizeof(known)) : NULL;
     /* of[l]: the number of the values of the variables so far in level l,
        and codes[i] that of the same values in row i; 0 for none */
     int *of = (int *) xtx_alloc((size_t) G + 1, sizeof(int)), *of1 = (int *) xtx_alloc((size_t) G + 1, sizeof(int));
@@ -620,9 +623,7 @@ int xtx_key_match(int K, const xtx_key *key, xtx_len n, const xtx_key *level, in
 	    of1[g] = t[h].id;
 	}
 	/* pairs of (the values so far, this one), numbered in turn */
-	known *pairs = NULL;
 	if (j) {
-	    pairs = (known *) xtx_alloc(cap, sizeof(known));
 	    memset(pairs, 0, cap * sizeof(known));
 	    U = 0;
 	    for (int g = 0; g < G; g++) {

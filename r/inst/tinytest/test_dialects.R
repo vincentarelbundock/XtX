@@ -153,6 +153,26 @@ for (db in names(cons)) {
             info = paste(db, key)
         )
     }
+    ## groups by a time, to the microsecond
+    if (db != "sqlite") {
+        if (DBI::dbExistsTable(con, "xtx_t")) DBI::dbRemoveTable(con, "xtx_t")
+        DBI::dbExecute(con, sprintf(
+            "CREATE TABLE xtx_t (x INTEGER, s %s, d DATE, h TIME(6))", if (db == "postgres") "TIMESTAMP" else "DATETIME(6)"
+        ))
+        i <- 0:299
+        DBI::dbExecute(con, paste("INSERT INTO xtx_t VALUES", paste(sprintf(
+            "(%d, '2024-03-01 10:00:00.%06d', '2024-03-0%d', '10:00:00.%06d')", i %% 7L, i %% 150L, i %% 5L + 1L, i %% 3L
+        ), collapse = ", ")))
+        Rt <- design_matrix(~x, con, table = "xtx_t")
+        for (key in c("s", "d", "h")) {
+            g <- design_groups(Rt, key)
+            codes <- i %% c(s = 150L, d = 5L, h = 3L)[[key]] + 1
+            want <- c(crossprod(cbind(1, i %% 7), codes))
+            expect_equal(c(crossprod(Rt, g %*% seq_len(g$G))), want, info = paste(db, key))
+            expect_equal(c(crossprod(Rt, design_groups(Rt, key, levels = g$levels) %*% seq_len(g$G))), want, info = paste(db, key))
+        }
+        DBI::dbRemoveTable(con, "xtx_t")
+    }
     expect_true(is.na(crossprod(design_column(R, "w"), with(R, ifelse(y > 0, y, NA)))[1L]), info = db)
     expect_equal(crossprod(cbind(a = y > 0, b = y)), crossprod(cbind(a = k$y > 0, b = k$y)), info = db)
     ## Tables that XtX makes: MySQL refuses a statement that names a temporary

@@ -103,3 +103,39 @@ def test_whole_numbers_of_any_type_are_compared_exactly():
     for bad in ([], [np.array(["a"])], [np.arange(2), np.arange(3)], np.arange(3)):
         with pytest.raises((TypeError, ValueError)):
             _core.key_groups(bad)
+
+
+@pytest.mark.parametrize("dtype", ["M8[ns]", "M8[us]", "M8[D]", "m8[s]"])
+def test_times_of_another_byte_order(dtype):
+    v = np.array([300, 1, 256, 300], dtype=np.int64).astype(dtype)
+    swapped = v.astype(v.dtype.newbyteorder("S"))
+    codes, G, (levels,) = factorize(["v"], [swapped])
+    assert G == 3 and codes.tolist() == [3, 1, 2, 3]
+    np.testing.assert_array_equal(levels, np.unique(v))
+    for known in (levels, np.unique(v)):
+        assert _core.key_match([swapped], [known])[0].tolist() == [3, 1, 2, 3]
+    D = XtX.from_array(np.ones((4, 1)))
+    swapped[1] = "NaT"
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_groups(D, swapped)
+    assert XtX.design_groups(D, swapped, levels={"k": np.unique(v)}).codes.tolist() == [3, 0, 2, 3]
+
+
+def test_numbers_of_another_byte_order():
+    for v in (np.array([300, 1, 256]), np.array([300, 1, 256], dtype=np.uint64), np.array([1.5, -2, 1e10]), np.array([3, 1, 2], dtype=np.int16)):
+        swapped = v.astype(v.dtype.newbyteorder("S"))
+        codes, _, (levels,) = factorize(["v"], [swapped])
+        np.testing.assert_array_equal(levels[codes - 1], v)
+
+
+@pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="long double is double here")
+def test_a_type_with_more_digits_than_double_is_an_error():
+    one = np.longdouble(1)
+    v = np.array([one, np.nextafter(one, one + 1)])
+    assert v[0] != v[1]
+    D = XtX.from_array(np.ones((2, 1)))
+    with pytest.raises(TypeError, match="more digits than float64"):
+        XtX.design_groups(D, v)
+    with pytest.raises(TypeError, match="more digits than float64"):
+        XtX.design_groups(D, np.ones(2), levels={"k": v})
+    assert factorize(["v"], [np.array([2, 1], dtype=np.float16)])[0].tolist() == [2, 1]

@@ -689,9 +689,9 @@ char *xtx_sql_constants(int ns, const char *const *s, int nx, const double *x, c
     for (i = 0; i < ns + nx; i++) {
         if (i) sb_puts(&b, ", ");
         if (i >= ns) { double_into(&b, x[i - ns]); continue; }
-        if (type) sb_puts(&b, "CAST(");
+        /* (not a CAST: MySQL has none to TIMESTAMP, and that of Trino rounds to 1 ms) */
+        if (type) sb_printf(&b, "%s ", type);
         string_into(&b, s[i]);
-        if (type) sb_printf(&b, " AS %s)", type);
     }
     return sb_take(&b);
 }

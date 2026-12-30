@@ -22,6 +22,10 @@
   or two equal rows, as in Python. The first of the two was taken in memory, and
   a database repeated the rows of `D`. Groups are now coded and matched by the
   same C code as in Python; matching new rows to levels takes less time.
+* Times in `levels`, and in the lookups `g %*% v` of a design on a database, are
+  compared to the microsecond, not by their text, which has no fractions of a second:
+  the levels of a `TIMESTAMP` column gave an error, or missing values. Times of a
+  database that R cannot tell apart, in nanoseconds, are an error.
 * `as.matrix()` of a design with a large factor or an interaction of factors, and of
   some columns of a design, takes less time.
 * `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
