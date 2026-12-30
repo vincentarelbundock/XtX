@@ -109,7 +109,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
 xtx_c_codes <- XtX:::xtx_c_codes
 xtx_p_colsums_groups <- XtX:::xtx_p_colsums_groups
 xtx_p_subset <- XtX:::xtx_p_subset
-xtx_p_resolve <- design_resolve
+xtx_p_resolve <- XtX:::xtx_p_resolve
 xtx_c_cbind <- XtX:::xtx_c_cbind
 cg <- xtx_c_codes(d$g, 7L)
 cf <- xtx_c_codes(match(d$f, c("a", "b", "c")), 3L)

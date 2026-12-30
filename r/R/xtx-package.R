@@ -31,8 +31,8 @@
 ## the fits) are in xtx.fit, internals xf_*. XtX keeps the designs, their
 ## products and decompositions, columns, groupings and remote designs, and
 ## has an internal function for each operation xtx.fit is written with:
-## bare group codes and keys (group_codes.R), col_math(), and the remote
-## path of design_frame() (remote_resolve.R). See NAMESPACE for the public API.
+## bare group codes and keys (group_codes.R), and col_math(). See NAMESPACE
+## for the public API.
 
 #' XtX: Fast and Memory-Efficient Algebra on Model Matrices
 #'

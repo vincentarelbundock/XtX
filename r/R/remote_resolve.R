@@ -2,17 +2,15 @@
 ## with weights, an offset and a subset, turned into the remote design of
 ## the rows used, the response and the arguments as columns over them (in
 ## SQL, or evaluated in R, batch by batch, into a temporary table):
-## xtx_frame_remote(), the remote path of design_frame(), on which the
-## input stage of the fits is built (xtx.fit). Also design_resolve()
-## (arguments, and a response, as columns of an existing design).
+## xtx_frame_remote(), the remote path of design_matrices().
 
-## The arguments of remote data that design_matrix() and design_frame() take.
+## The arguments of remote data that design_matrix() takes.
 xtx_remote_keys <- c("table", "engine", "chunk_size")
 
-## The remote path of design_frame() (its arguments, documented there).
+## The remote path of design_matrices() (its arguments, documented there).
 ## `weights`, `offset` and `subset` are taken unevaluated; the other
 ## arguments in `...` are bare names of columns that must be present on the
-## rows used. `.caller`: the frame design_frame() was called from, where R
+## rows used. `.caller`: the frame design_matrices() was called from, where R
 ## expressions are evaluated when the formula has no environment.
 ## The steps, in order (the errors of each are those of lm() and glm() on a
 ## data frame where they have one): `na.action`; unknown arguments; the
@@ -199,7 +197,7 @@ xtx_response_spec <- function(lhs, types, con, env = NULL) {
 ##   matrix: `cols`, the columns resolved (the first two, when `ncol` is at
 ##     least 2; the codes of cbind() of one factor column);
 ##   other, none: nothing.
-xtx_response_result <- function(D, spec, cols, yk = 1L) {
+xtx_response_result <- function(D, spec, cols, yk) {
     out <- list(kind = spec$kind, ncol = spec$ncol)
     if (spec$kind %in% c("numeric", "logical")) {
         out$y <- cols$y
@@ -779,59 +777,4 @@ xtx_untranslated_engine <- function(items, dots) {
     }
     message("Evaluated in R: ", why, ".")
     dots
-}
-
-#' Arguments of a model as columns of a design
-#'
-#' `design_resolve()` turns arguments of a model, given unevaluated, into
-#' columns over the rows of a design: for a remote design, column names,
-#' `DBI::SQL()` expressions, or R expressions over the columns (those with a
-#' SQL translation run in the database; the others are evaluated in R, on
-#' every row, into a temporary table, which becomes the source of the
-#' design returned); in memory, the arguments are evaluated in `data`.
-#' The remote path of `design_frame()` does the same for a formula and
-#' remote data, and builds the design too.
-#'
-#' Names may change before the first release.
-#'
-#' @param x A design: a `design_matrix` or a remote design.
-#' @param exprs A named list of unevaluated arguments (a column name, a
-#'   `DBI::SQL()` expression, an R expression), `NULL` for an absent one.
-#' @param env The environment in which R expressions are evaluated.
-#' @param logical The names of the arguments that are logical (such as a
-#'   subset); the others are numeric.
-#' @param data In memory, the data frame of the rows of `x` in which the
-#'   arguments are evaluated.
-#' @param response For a remote design, `NULL` or the unevaluated left-hand
-#'   side of a formula (a column name, `cbind()` of two, an expression):
-#'   it is resolved by the types of its columns and returned as `response`,
-#'   as the remote path of `design_frame()` returns it. No rows are dropped:
-#'   the rows are those of `x`.
-#' @return A list with `x` (the design, on a new source when an argument
-#'   was evaluated in R), `cols` (a named list of columns: vectors in
-#'   memory, `design_column()`s remotely; `NULL` for absent arguments),
-#'   `evaluated` (the arguments evaluated in R, with the reason) and, with
-#'   `response`, `response` (see `design_frame()`).
-#' @examples
-#' d <- data.frame(y = rnorm(5), x = 1:5)
-#' D <- design_matrix(y ~ x, d)
-#' design_resolve(D, list(w = quote(x / 2)), environment(), data = d)$cols$w
-#' @noRd
-design_resolve <- function(x, exprs, env = parent.frame(), logical = character(), data = NULL, response = NULL) {
-    checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
-    checkmate::assert_list(exprs, names = "unique")
-    if (is.null(response)) {
-        return(xtx_p_resolve(x, exprs, env, logical = logical, data = data))
-    }
-    if (!inherits(x, "xtx_remote")) {
-        stop("`response` applies only to a remote design.", call. = FALSE)
-    }
-    spec <- xtx_response_spec(response, x$src$types, xtx_con(x), env)
-    if (any(names(spec$args) %in% names(exprs))) {
-        stop("With `response`, `exprs` cannot be named `y`, `a` or `b`.", call. = FALSE)
-    }
-    r <- xtx_p_resolve(x, c(spec$args, exprs), env, logical = logical)
-    r$response <- xtx_response_result(r$x, spec, r$cols)
-    r$cols <- r$cols[names(exprs)]
-    r
 }

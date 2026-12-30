@@ -4,8 +4,7 @@
 ## xtx_c_key(), is.na() of a key,
 ## key_codes(), design_statistic() and the group functions on bare codes,
 ## the unexported design_group_sums() (bare codes and groupings), and the
-## remote frame with
-## design_resolve(response =). In memory and on DuckDB, against base R.
+## remote frame. In memory and on DuckDB, against base R.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -394,16 +393,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(fp$weights), sum(d$w)))
     unlink(pq)
 
-    ## ---- design_resolve(response =): the response on an existing design ----
-    R2 <- design_matrix(~x, con, table = "d2")
-    rr <- design_resolve(R2, list(weights = quote(w)), environment(), response = quote(cbind(s1, s2)))
-    expect_identical(rr$response$kind, "matrix")
-    expect_equal(sum(rr$response$cols[[2L]]), sum(d$s2))
-    expect_true(same(sum(rr$cols$weights), sum(d$w)))
-    expect_identical(names(rr$cols), "weights")
-    rr <- design_resolve(R2, list(), environment(), response = quote(fz))
-    expect_identical(rr$response$levels, c("no", "yes"))
-    expect_error(design_resolve(D, list(), response = quote(y)), "remote design")
     test_con_done(con)
 }
 

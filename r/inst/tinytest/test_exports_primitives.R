@@ -1,6 +1,5 @@
 ## The exported functions that fitting code builds on (the fits themselves
-## are in xtx.fit, which tests its own API): design_resolve(),
-## design_output(),
+## are in xtx.fit, which tests its own API): design_output(),
 ## col_const(), cbind() and rowSums() of columns, col_compute(table =
 ## FALSE), design_statistic() of a list of columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
@@ -30,9 +29,7 @@ d$yp <- rpois(n, exp(0.3 * d$x))
 ## a singleton level of a
 d$a[1] <- 99L
 
-## ---- design_resolve() ----
 M <- design_matrix(y ~ x + f, d)
-expect_equal(design_resolve(M, list(w = quote(2 * w), z = NULL), environment(), data = d)$cols$w, 2 * d$w)
 
 ## ---- columns: col_const(), cbind(), rowSums(), col_compute(table = FALSE) ----
 expect_identical(col_const(M, 2), rep(2, n))
@@ -103,12 +100,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_inherits(tab, "xtx_remote_table")
     got <- DBI::dbGetQuery(con, sprintf("SELECT id, \".fitted\" AS v FROM %s ORDER BY id", tab))
     expect_true(same(got$v, fitted(lm(y ~ x + f, d))))
-    ## design_resolve(): SQL, and an expression evaluated in R
-    myf <- function(v) v * 3
-    rr <- design_resolve(R, list(a = quote(2 * w), b = quote(myf(w))), environment())
-    expect_true(same(sum(rr$cols$a), 2 * sum(d$w)))
-    expect_true(same(sum(rr$cols$b), 3 * sum(d$w)))
-    expect_identical(names(rr$evaluated), "b")
     ## design_groups(levels =) remotely
     gr <- design_groups(R, "a")
     DBI::dbWriteTable(con, "nd", nd)
