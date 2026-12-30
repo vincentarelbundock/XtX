@@ -271,6 +271,6 @@ The shared fixtures (`r/inst/golden`) give both packages the same cases. They co
 = Costs
 
 - Only the dense matrix is exact. Products and `qr()` agree with the dense computation up to rounding, not bit for bit.
-- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. In memory, R's `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns; Python's rescales the columns by powers of two instead, and undoes the scaling in the results.
+- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. A database adds the products of $X'X$ row by row, so there the loss is larger: for nearly collinear columns, such as a year and its square, center the variable or, in R, use `qr()` instead of solving with `crossprod()`. In memory, R's `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns; Python's rescales the columns by powers of two instead, and undoes the scaling in the results.
 - Memory is of order $p^2$ for $X'X$. A design with very many columns is not the intended use.
 - Out-of-core data must be in DuckDB, or in Parquet files that DuckDB reads.

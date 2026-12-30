@@ -278,7 +278,10 @@
 #' @section Remote designs:
 #' The operations of a design in memory (see [design_methods]), computed in the database:
 #' * `crossprod(D)`: `X'X`; `crossprod(D, "y")`: `X'y` for one or more
-#'   columns of the remote data (or a `DBI::SQL()` expression).
+#'   columns of the remote data (or a `DBI::SQL()` expression). Do not solve
+#'   with `X'X` for columns that are nearly collinear, such as a year and its
+#'   square: the coefficients keep few digits, fewer on more rows. Use
+#'   `qr.coef(qr(D), "y")`, which centers the variables in the database.
 #' * Scaled rows: `"w" * D` (a column name), `DBI::SQL("1 / v") * D` (an
 #'   expression over the columns), `2 * D`, `D / "w"` and `-D` scale each
 #'   row, as `w * D` with a numeric vector in memory. So `crossprod(D, "w" *

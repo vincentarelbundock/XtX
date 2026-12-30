@@ -669,6 +669,9 @@ class RemoteDesign(_RemoteRows):
         R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, weights = "w")`` is
         ``D.crossprod(weights=w)``. The cross-Gram of two remote designs (``other``) and the Gram matrices per
         group (``by``) are available for designs in memory only: they raise ``NotImplementedError``.
+
+        Do not solve with X'X for columns that are nearly collinear, such as a year and its square: the coefficients
+        keep few digits, fewer on more rows. Center the variable first (the year less 2000, and the square of that).
         """
         _remote_gram_args(self, other, by)
         return self._moments([], weights, True)["xtx"]

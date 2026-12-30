@@ -600,7 +600,10 @@ variables (see \emph{Replacing variables}).
 The operations of a design in memory (see \link{design_methods}), computed in the database:
 \itemize{
 \item \code{crossprod(D)}: \verb{X'X}; \code{crossprod(D, "y")}: \verb{X'y} for one or more
-columns of the remote data (or a \code{DBI::SQL()} expression).
+columns of the remote data (or a \code{DBI::SQL()} expression). Do not solve
+with \verb{X'X} for columns that are nearly collinear, such as a year and its
+square: the coefficients keep few digits, fewer on more rows. Use
+\code{qr.coef(qr(D), "y")}, which centers the variables in the database.
 \item Scaled rows: \code{"w" * D} (a column name), \code{DBI::SQL("1 / v") * D} (an
 expression over the columns), \code{2 * D}, \code{D / "w"} and \code{-D} scale each
 row, as \code{w * D} with a numeric vector in memory. So \code{crossprod(D, "w" * D)} is \verb{X'WX}, \code{crossprod("w" * D, "y")} is \verb{X'Wy} and
