@@ -1065,8 +1065,7 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
         if isinstance(by, RemoteGroups):
             from ._remote_groups import _Grouped
 
-            D, scale = (x._base, x._s) if isinstance(x, RemoteScaled) else (x, None)
-            values = by._statistic(D, stat, weights, scale)
+            values = by._statistic(x._base, stat, weights, x._s)
             return GroupStatistics(values, x.columns, None if isinstance(values, _Grouped) else by.levels)
         return x._statistic(stat, by, weights)
     x = from_array(x)

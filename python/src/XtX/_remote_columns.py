@@ -25,7 +25,7 @@ from . import _core
 from ._numpy import floats
 from ._optional import pd
 from ._structure import kron_contrasts
-from ._remote import _exact_key, _sql_column, _sql_compare, _sql_double, _sql_fn
+from ._remote import _exact_key, _RemoteRows, _sql_column, _sql_compare, _sql_double, _sql_fn
 from ._remote_source import in_turn
 
 _counter = itertools.count(1)
@@ -193,15 +193,15 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
 
 def design_columns(D: Any) -> "RemoteColumn":
     """The p columns of a remote design (scaled or not) as a matrix column."""
-    base = getattr(D, "_base", D)
+    base = D._base
     # A simple selector needs no p-by-p identity or prediction projection.
-    if base is D and base.p and all(v.kind == "numeric" for v in base._vars) and all(
+    if D._s is None and base.p and all(v.kind == "numeric" for v in base._vars) and all(
             len(t.components) <= 1 and t.count == 1 for t in base._structure.terms):
         exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else _sql_double(1)
                  for t in base._structure.terms]
         return RemoteColumn(base, exprs, vec=False)
     X = design_mult(base, np.eye(base.p, order="F"), None, select=True)
-    return X if base is D else D._s * X
+    return X if D._s is None else D._s * X
 
 
 # ----------------------------------------------------------------------------
@@ -211,10 +211,7 @@ def design_columns(D: Any) -> "RemoteColumn":
 
 def _is_design(x: Any) -> bool:
     """A remote design, scaled or not (`col * D` scales its rows)."""
-    from ._remote import RemoteDesign
-    from ._remote_scaled import RemoteScaled
-
-    return isinstance(x, (RemoteDesign, RemoteScaled))
+    return isinstance(x, _RemoteRows)
 
 
 def _is_number(x: Any) -> bool:
@@ -336,10 +333,8 @@ class RemoteColumn:
         """The source of the design with the nodes that `sql` (and the filter) name on top, one projection or join
         each, in order."""
         D = self._design
-        from ._remote_dialects import DialectConnection
-
         reads = sql + " " + D._filter
-        required = None if isinstance(D._con, DialectConnection) else reads
+        required = reads if D._duckdb else None
         return _render_nodes(D._source, _nodes_used(self._nodes, reads), required)
 
     def _names(self, nm: Any) -> list:
@@ -916,7 +911,7 @@ def column_stack(tup: Any) -> Any:
     cols = []
     for x in xs:
         if _is_design(x):
-            if id(x) not in projected or hasattr(x, "_base"):
+            if id(x) not in projected or x._s is not None:
                 projected[id(x)] = design_columns(x)
             x = projected[id(x)]
         cols.append(x)

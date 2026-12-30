@@ -402,7 +402,6 @@ class Scope(dict):
         from ._remote import RemoteTransposed
         from ._remote_columns import RemoteColumn, RemoteColumnT
         from ._remote_groups import RemoteGroups
-        from ._remote_scaled import RemoteScaledTransposed
 
         if (isinstance(a, _Node) and a.name == "transpose" and a.args[0] is b
                 and b.name == "divide" and a.graph is self and not self.closed):
@@ -425,7 +424,7 @@ class Scope(dict):
                                               (type(x) is np.ndarray and x.ndim == 2 and x.dtype.kind in "fiu")):
                     return self.add("within_gram", _within, (x, g, means), {}, scan=True)
         lookup = isinstance(a, (Groups, RemoteGroups))
-        scan = isinstance(a, (TransposedMatrix, RemoteTransposed, RemoteScaledTransposed, RemoteColumnT))
+        scan = isinstance(a, (TransposedMatrix, RemoteTransposed, RemoteColumnT))
         scan = scan or (isinstance(a, RemoteColumn) and a._vec) or (isinstance(a, _Node) and a.name == "transpose")
         return self.add("lookup" if lookup else "matmul", operator.matmul, (a, b), {}, scan=scan)
 

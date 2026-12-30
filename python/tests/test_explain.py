@@ -45,6 +45,20 @@ def test_explain_translated_and_cached():
         np.testing.assert_allclose(out["beta"], [0, 2], atol=1e-12)
 
 
+def test_explain_shows_the_product_of_a_scaled_design():
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.executescript("CREATE TABLE d(x REAL, y REAL); INSERT INTO d VALUES (1, 2), (2, 4), (3, 6)")
+        d = _design(con, "~ x")
+        scaled, y = d.column("x") * d, d.column("y")
+        with XtX.design_fuse() as out:
+            product = scaled.T @ y
+            out.output(product=product)
+            plan, n = out.explain(product, details=True), len(d._log)
+            assert not plan["pending"]
+        assert [s["sql"] for s in plan["statements"]] == [d._con.translate(q) for q in d._log[n:]]
+        np.testing.assert_allclose(out["product"], [28, 72])
+
+
 def test_explain_waits_for_levels():
     duckdb = pytest.importorskip("duckdb")
     with duckdb.connect() as con:

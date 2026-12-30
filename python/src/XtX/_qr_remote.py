@@ -21,10 +21,6 @@ from ._remote_scaled import RemoteScaled, _double
 _SAMPLE = 2000  # rows
 
 
-def _base(x: Any) -> RemoteDesign:
-    return x._base if isinstance(x, RemoteScaled) else x
-
-
 def _on(D: RemoteDesign, col: RemoteColumn) -> RemoteColumn:
     """A column on another design of the same rows."""
     return RemoteColumn._raw(D, col._sql, col._nodes, col._vec, col._label, col._lgl)
@@ -33,7 +29,7 @@ def _on(D: RemoteDesign, col: RemoteColumn) -> RemoteColumn:
 def response(x: Any, y: Any) -> tuple[RemoteColumn, bool]:
     """The responses `y` as a matrix column of doubles, and whether `y` is a single one. As in ``D.T @ y``: a column
     of the table or SQL text, a column of the design, or a list of them."""
-    D = _base(x)
+    D = x._base
     items = list(y) if isinstance(y, (list, tuple)) else [y]
     sql: list = []
     nodes: tuple = ()
@@ -77,8 +73,7 @@ def norms(Z: RemoteColumn) -> np.ndarray:
 
 def moments(x: Any, Y: RemoteColumn | None) -> tuple[np.ndarray, np.ndarray | None]:
     """X'X and X'Y, from one scan."""
-    D = _base(x)
-    s = x._s if isinstance(x, RemoteScaled) else None
+    D, s = x._base, x._s
     ys = [] if Y is None else [_on(D, Y)[:, j] for j in range(Y.k)]
     out = D._moments(ys, None, True, response_gram=False, scale=s, wy=s if ys else None)
     return out["xtx"], out["xty"]
@@ -86,30 +81,30 @@ def moments(x: Any, Y: RemoteColumn | None) -> tuple[np.ndarray, np.ndarray | No
 
 def remember_rows(x: Any, xs: Any) -> None:
     """The number of rows of x is that of the shifted design."""
-    if _base(xs)._n is not None:
-        _base(x)._remember_n(_base(xs)._n)
+    if xs._base._n is not None:
+        x._base._remember_n(xs._base._n)
 
 
 def xty(x: Any, Y: RemoteColumn | None, known: np.ndarray | None):
     """The function Z -> X'Z, when X'Y is known."""
-    return lambda Z: known if known is not None and same(Y, Z) else x.T @ _on(_base(x), Z)
+    return lambda Z: known if known is not None and same(Y, Z) else x.T @ _on(x._base, Z)
 
 
 def mult(x: Any, xs: Any):
     """The function B -> X~ B of the shifted design, as columns of x."""
-    return lambda B: _on(_base(x), xs @ B)
+    return lambda B: _on(x._base, xs @ B)
 
 
 def centering(x: Any):
     """(T, the design X~ = X T with its numeric variables shifted), or None when no variable is to be shifted or no
     such T exists (as :func:`XtX._qr._centering`, but the constants come from a sample of the rows)."""
-    D = _base(x)
+    D = x._base
     if "_centering" not in D.__dict__:  # (one sample for a design and its scaled copies)
         D._centering = _center(D)
     if D._centering is None:
         return None
     T, Ds = D._centering
-    return T, Ds if x is D else RemoteScaled(Ds, _on(Ds, x._s))
+    return T, Ds if x._s is None else RemoteScaled(Ds, _on(Ds, x._s))
 
 
 def _center(D: RemoteDesign):

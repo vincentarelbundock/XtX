@@ -53,7 +53,7 @@ import numpy as np
 from . import _core, _explain, _fuse
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
-from ._remote_dialects import driver_error
+from ._remote_dialects import dialect_of, driver_error
 from ._remote_source import _drop_unused, in_turn
 from ._numpy import unwrap
 from ._optional import F, pd
@@ -146,10 +146,74 @@ def _in_memory(what: str) -> NotImplementedError:
 
 
 class _RemoteRows:
-    """What a remote design (plain or scaled) does not support, with errors of its own (xtx#jqyb): the dense
-    matrix, positional subsets, sparse conversion and arithmetic between designs."""
+    """What the remote designs share: RemoteDesign, and RemoteScaled for one whose rows are scaled.
+
+    Every other module reads a remote design, whichever it is, by `_base`, the RemoteDesign that holds the data and
+    runs the queries, and `_s`, the scale of its rows (a column of `_base`), or None.  What neither supports has
+    errors of its own (xtx#jqyb): the dense matrix, positional subsets, sparse conversion and arithmetic between
+    designs."""
+
+    _base: "RemoteDesign"
+    _s: Any = None
 
     __iter__ = None
+    __array_ufunc__ = None  # (`arr * D` raises: an array has no row alignment with the remote rows)
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return (self.n, self.p)
+
+    @property
+    def T(self) -> "RemoteTransposed":
+        """The transposed design: ``D.T @ y`` is X'y."""
+        return RemoteTransposed(self)
+
+    @record
+    def __mul__(self, s: Any):
+        """``D * s`` (and ``s * D``): the design with row i scaled by ``s[i]``, ``s`` a number or a one-column
+        :class:`~XtX._remote_columns.RemoteColumn` of this design: a :class:`~XtX._remote_scaled.RemoteScaled`,
+        whose products are those of the scaled matrix (nothing is read here)."""
+        from ._remote_scaled import scaled
+
+        return scaled(self, s, "*")
+
+    __rmul__ = __mul__
+
+    @record
+    def __truediv__(self, s: Any):
+        """``D / s``: rows scaled by ``1 / s``."""
+        from ._remote_scaled import scaled
+
+        return scaled(self, s, "/")
+
+    def __neg__(self):
+        from ._remote_scaled import scaled
+
+        return scaled(self, -1.0, "*")
+
+    def __pos__(self):
+        return self
+
+    @record
+    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
+        """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
+        design): p x p. On scaled rows, ``s * D``, that is X' diag(s^2 weights) X.
+
+        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, weights = "w")`` is
+        ``D.crossprod(weights=w)``. The cross-Gram of two remote designs (``other``) and the Gram matrices per
+        group (``by``) are available for designs in memory only: they raise ``NotImplementedError``.
+
+        Do not solve with X'X for columns that are nearly collinear, such as a year and its square: the coefficients
+        keep few digits, fewer on more rows. Use ``XtX.qr(D).coef(y)``, which centers the variables in the database, or
+        center the variable first (the year less 2000, and the square of that).
+        """
+        _remote_gram_args(self, other, by)
+        return self._base._moments([], self._weights(weights), True, scale=self._s)["xtx"]
+
+    def _remote_quad(self, V: Any):
+        from ._remote_columns import quadratic_column
+
+        return quadratic_column(self._base, V, self._s)
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
         raise _in_memory("np.asarray()")
@@ -187,6 +251,41 @@ class _RemoteRows:
 
     def __rsub__(self, other: Any) -> Any:
         return self._arithmetic("-", other, True)
+
+
+def _responses(y: Any) -> tuple[list, bool]:
+    """The columns that `y` names, one by one, and whether it is a single one: a column of the table or SQL text (a
+    string), a column of the design (each column of a matrix column), or a list of them."""
+    from ._remote_columns import RemoteColumn
+
+    if isinstance(y, RemoteColumn):
+        return [y[:, j] for j in range(y.k)], y._vec
+    return ([y], True) if isinstance(y, str) else (list(y), False)
+
+
+class RemoteTransposed:
+    """X' of a remote design, scaled or not: ``D.T @ y``."""
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        raise _in_memory("np.asarray()")
+
+    def __init__(self, design: _RemoteRows):
+        self.design = design
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return self.design.shape[::-1]
+
+    @record
+    def __matmul__(self, y: Any) -> np.ndarray:
+        D = self.design
+        if unwrap(y) is D:
+            return D.crossprod()
+        ys, vec = _responses(y)
+        if not ys:
+            raise ValueError("`y` must name at least one column or SQL expression.")
+        out = D._base._moments(ys, D._s, False, response_gram=False)["xty"]
+        return out[:, 0] if vec else out
 
 
 def _unquote(expr: str, types: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -399,7 +498,8 @@ class RemoteDesign(_RemoteRows):
         self._held: tuple = ()  # what has the temporary tables that the source reads
         self._con, self._source, self._types = con, source, types
         self._lock = threading.RLock()  # (of the layout: an engine serves several threads at a time)
-        self._duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
+        self._dialect = dialect_of(con)
+        self._duckdb = self._dialect == "duckdb"
         self._filter, self._log = filt, log
         self._load_layout = layout
         self._pending_levels = pending_levels
@@ -630,7 +730,7 @@ class RemoteDesign(_RemoteRows):
     def _scan(self, op: str, req: tuple, nodes: tuple = (), conv: Any = None, guard: bool = False):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         base, sqls, masks, items, roles, sets = _core.sql_request(
-            self._desc_for(repr(req), nodes), op, req, getattr(self._con, "dialect", "duckdb"), guard)
+            self._desc_for(repr(req), nodes), op, req, self._dialect, guard)
         if (len(sqls) > 1 or guard) and _core.sql_volatile(base, []):
             raise ValueError("This operation needs several scans and a SQL expression can change between them. "
                              "Store its values in a column first.")
@@ -713,27 +813,6 @@ class RemoteDesign(_RemoteRows):
                 if a is not None:
                     a[:] = np.nan
         return out | {"sumw": np.nan if naw else sw}
-
-    @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
-        """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
-        design): p x p.
-
-        R's ``crossprod(D, w)`` (X'w, p values) is ``D.T @ w`` here; R's ``crossprod(D, weights = "w")`` is
-        ``D.crossprod(weights=w)``. The cross-Gram of two remote designs (``other``) and the Gram matrices per
-        group (``by``) are available for designs in memory only: they raise ``NotImplementedError``.
-
-        Do not solve with X'X for columns that are nearly collinear, such as a year and its square: the coefficients
-        keep few digits, fewer on more rows. Use ``XtX.qr(D).coef(y)``, which centers the variables in the database, or
-        center the variable first (the year less 2000, and the square of that).
-        """
-        _remote_gram_args(self, other, by)
-        return self._moments([], weights, True)["xtx"]
-
-    @property
-    def T(self) -> "RemoteTransposed":
-        """The transposed design: ``D.T @ y`` is X'y."""
-        return RemoteTransposed(self)
 
     def _colsums(self, group: Any, w: Any, mean: bool, scale: Any = None):
         """Sums or means of the columns, with the weights `w` and the rows multiplied by `scale`."""
@@ -820,35 +899,6 @@ class RemoteDesign(_RemoteRows):
             return row_sums(self, mean=True)
         return self._colsums(None, weights, True)
 
-    # -- scaled rows (xtx#8hpj) ---------------------------------------------------
-    __array_ufunc__ = None  # (`arr * D` raises: an array has no row alignment with the remote rows)
-
-    @record
-    def __mul__(self, s: Any):
-        """``D * s`` (and ``s * D``): the design with row i scaled by ``s[i]``, ``s`` a number or a one-column
-        :class:`~XtX._remote_columns.RemoteColumn` of this design: a :class:`~XtX._remote_scaled.RemoteScaled`,
-        whose products are those of the scaled matrix (nothing is read here)."""
-        from ._remote_scaled import scaled
-
-        return scaled(self, s, "*")
-
-    __rmul__ = __mul__
-
-    @record
-    def __truediv__(self, s: Any):
-        """``D / s``: rows scaled by ``1 / s``."""
-        from ._remote_scaled import scaled
-
-        return scaled(self, s, "/")
-
-    def __neg__(self):
-        from ._remote_scaled import scaled
-
-        return scaled(self, -1.0, "*")
-
-    def __pos__(self) -> "RemoteDesign":
-        return self
-
     def filter(self, predicate: Any) -> "RemoteDesign":
         """The rows where ``predicate`` holds: a new remote design, with the same columns.
 
@@ -907,11 +957,6 @@ class RemoteDesign(_RemoteRows):
 
         return design_mult(self, B)
 
-    def _remote_quad(self, V: Any):
-        from ._remote_columns import quadratic_column
-
-        return quadratic_column(self, V)
-
     def column(self, column: str):
         """A column of the remote data, or an expression of its columns, as a lazy column over the rows of the
         design (R's ``with(D, expr)``; for ``y - D @ b``).
@@ -942,8 +987,13 @@ class RemoteDesign(_RemoteRows):
         return design_column(self, column)
 
     @property
-    def shape(self) -> tuple[int, int]:
-        return (self.n, self.p)
+    def _base(self) -> "RemoteDesign":
+        return self
+
+    def _weights(self, w: Any) -> Any:
+        """`weights` as the scans of the design read them (RemoteScaled: as a column, for its product with the
+        scale)."""
+        return w
 
     def __len__(self) -> int:
         return self._row_count()
@@ -972,44 +1022,10 @@ def _remote_gram_args(D: Any, other: Any, by: Any) -> None:
                                   "compute each group's Gram matrix from its rows: `D.filter(\"g = 1\").crossprod()`.")
     if other is None or unwrap(other) is D:
         return
-    from ._remote_scaled import RemoteScaled
-
-    if not isinstance(other, (RemoteDesign, RemoteScaled)):
+    if not isinstance(other, _RemoteRows):
         raise TypeError("`other` must be a remote design; weights are given by keyword: `crossprod(weights=w)`.")
     raise NotImplementedError("The cross-Gram of two remote designs is not available: build one design whose "
                                   "formula has the columns of both, and take the block of its Gram matrix.")
-
-
-class RemoteTransposed:
-    """X' of a remote design: ``D.T @ y``."""
-
-    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
-        raise _in_memory("np.asarray()")
-
-    def __init__(self, design: RemoteDesign):
-        self.design = design
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        return (self.design.p, self.design.n)
-
-    @record
-    def __matmul__(self, y: Any) -> np.ndarray:
-        D = self.design
-        if unwrap(y) is D:
-            return D.crossprod()
-        from ._remote_columns import RemoteColumn
-
-        if isinstance(y, RemoteColumn):  # (a column of the design: one response, or one per column of a matrix column)
-            vec = y._vec
-            ys = [y[:, j] for j in range(y.k)]
-        else:
-            vec = isinstance(y, str)
-            ys = [y] if vec else list(y)
-        if not ys:
-            raise ValueError("`y` must name at least one column or SQL expression.")
-        out = D._moments(ys, None, False, response_gram=False)["xty"]
-        return out[:, 0] if vec else out
 
 
 # ----------------------------------------------------------------------------
@@ -1103,7 +1119,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         _explain.observe(con, None, q)
         return rows
 
-    duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
+    duckdb = dialect_of(con) == "duckdb"
     from ._remote_source import RelationConnection, check_stable
 
     if not duckdb:

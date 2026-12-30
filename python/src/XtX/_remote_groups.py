@@ -105,9 +105,7 @@ class RemoteGroups:
         return len(self._index)
 
     def _group_count(self):
-        from ._remote_dialects import DialectConnection
-
-        if hasattr(self, "_size") or "_metadata" in self.__dict__ or isinstance(self.design._con, DialectConnection):
+        if hasattr(self, "_size") or "_metadata" in self.__dict__ or not self.design._duckdb:
             return self.G
         grouped = _grouped(self, ["1"], True, "sum", None)
         self._size = int(self.design._query(_core.sql_text("count", grouped.sql))["n"].iloc[0])
@@ -238,7 +236,7 @@ class RemoteGroupsT:
     @record
     def __matmul__(self, other: Any) -> Any:
         from ._groups import Groups
-        from ._remote import RemoteDesign
+        from ._remote import RemoteDesign, _responses
         from ._remote_scaled import RemoteScaled
         from ._remote_columns import RemoteColumn
         from ._sparse import WeightedGroups
@@ -257,16 +255,10 @@ class RemoteGroupsT:
             return _crosstab(g, other)
         if isinstance(other, (RemoteGroupsT, Groups)):
             raise TypeError("Use `g1.T @ g2` with two groupings of the same remote design.")
-        if isinstance(other, RemoteColumn):
-            vec = other._vec
-            ys = [other[:, j] for j in range(other.k)]
-        elif isinstance(other, str):
-            vec, ys = True, [other]
-        elif isinstance(other, (list, tuple)) and other:
-            vec, ys = False, list(other)
-        else:
+        if not isinstance(other, (RemoteColumn, str)) and not (isinstance(other, (list, tuple)) and other):
             raise TypeError("`g.T @ y`: y must be a remote design, a grouping of it, a column or SQL expression of "
                             "the table (a string), a column of the design, or a list of them.")
+        ys, vec = _responses(other)
         if g.lazy or executing.get() is not None:
             lazy = _grouped(g, ys, vec, "sum", None)
             if lazy is not None:
@@ -396,15 +388,13 @@ def _reduce(D, stat, source, keys, exprs, w=None, strict=False, constant=False):
     core/sqltext.c).  `keys`: pairs of _group_key().  `strict`: for a join or another statement to read, where the database itself refuses a missing
     key and an invalid weight."""
     return _core.sql_text("reduce", stat, source, D._filter, [k for k, _ in keys], exprs, w,
-                          getattr(D._con, "dialect", "duckdb"), strict, constant, [c is not None for _, c in keys])
+                          D._dialect, strict, constant, [c is not None for _, c in keys])
 
 
 def _grouped(g, ys, vec, stat, weights):
     """Group over the filtered source, retaining the key in its database type."""
-    from ._remote_dialects import DialectConnection
-
     D = g.design
-    if weights is not None and stat == "mean" and isinstance(D._con, DialectConnection):
+    if weights is not None and stat == "mean" and not D._duckdb:
         return None  # division by zero differs across engines
     from ._remote_columns import _nodes_used
     nodes = D._nodes(*ys, weights)
@@ -413,7 +403,7 @@ def _grouped(g, ys, vec, stat, weights):
     nodes = _nodes_used(nodes, " ".join([*exprs, w or ""]))
     if w is not None and stat == "sum":
         exprs, w = [_core.sql_text("fn", "*", [e, w]) for e in exprs], None
-    if isinstance(D._con, DialectConnection):
+    if not D._duckdb:
         # Portable fallback where SQL cannot raise an error for a missing key.
         g._metadata
     return _Grouped(g, exprs, vec, stat, nodes, w)
@@ -474,10 +464,9 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
 
     def _statement(self, strict):
         from ._remote_columns import _render_nodes
-        from ._remote_dialects import DialectConnection
 
         D = self.g.design
-        required = None if isinstance(D._con, DialectConnection) else self.query("")
+        required = self.query("") if D._duckdb else None
         return self.query(f"({_render_nodes(D._source, self.nodes, required)})", strict)
 
     def __len__(self):
@@ -578,7 +567,7 @@ def _remote_within(x, g, means):
     if isinstance(means, _Grouped) and means.stat == "mean" and not means.vec and not means.nested:
         D = g.design
         src = _render_nodes(D._source, means.nodes)
-        sql = _core.sql_text("within", getattr(D._con, "dialect", "duckdb"), g.G, f"({src})", D._filter,
+        sql = _core.sql_text("within", D._dialect, g.G, f"({src})", D._filter,
                              g._sql_key()[0], means.exprs, D._n or 0)
         if sql:
             row = D._query(sql)
@@ -637,7 +626,7 @@ def _remote_group_diagnostic(g, stat, h):
     if h is None and "_metadata" in g.__dict__:
         g._summaries[key] = _group_sizes(g._metadata[1])
         return g._summaries[key][stat]
-    df = d._query(_core.sql_text("cells", getattr(d._con, "dialect", "duckdb"), f"({d._source})", d._filter,
+    df = d._query(_core.sql_text("cells", d._dialect, f"({d._source})", d._filter,
                                  g._sql_key()[0], None if h is None else h._sql_key()[0], stat == "components"))
     if df["bad"].fillna(0).any():
         raise ValueError(_na_msg(g.key if h is None else f"{g.key}` or `{h.key}"))

@@ -336,7 +336,7 @@ def _shared(cells: list[_Cell]):
     if len(cells) > 1:
         # Estimating a merge must never trigger level discovery.
         levels = [[] if c.design._pending_levels else [len(v.levels) for v in c.design._vars] for c in cells]
-        sql, parts = _core.sql_fuse([c.sql for c in cells], levels, getattr(cells[0].design._con, "dialect", None))
+        sql, parts = _core.sql_fuse([c.sql for c in cells], levels, cells[0].design._dialect)
         for k, statement in enumerate(sql):
             if statement is None:
                 continue

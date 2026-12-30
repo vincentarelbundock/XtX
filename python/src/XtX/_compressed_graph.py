@@ -14,7 +14,7 @@ from ._numpy import unwrap
 from ._remote import RemoteDesign, RemoteTransposed, _quote
 from ._remote_columns import RemoteColumn, RemoteColumnT
 from ._remote_groups import RemoteGroups, RemoteGroupsT
-from ._remote_scaled import RemoteScaled, RemoteScaledTransposed
+from ._remote_scaled import RemoteScaled
 from ._structure import kron_contrasts
 
 
@@ -140,7 +140,7 @@ class _Cells:
 
     def scan(self):
         d = self.design
-        if d is None or getattr(d._con, "dialect", "duckdb") != "duckdb":
+        if d is None or not d._duckdb:
             _fail("this source (a DuckDB remote design is required)")
         # A frontend may expose unencoded predictors so levels can be learned
         # from this scan instead of a separate distinct query per factor.
@@ -210,7 +210,8 @@ class _Cells:
         op = node.name.strip("_")
         a = args[0] if args else None
         b = args[1] if len(args) > 1 else None
-        if any(isinstance(x, (RemoteScaled, RemoteScaledTransposed, RemoteGroups)) for x in args):
+        if any(isinstance(x, (RemoteScaled, RemoteGroups)) or
+               (isinstance(x, RemoteTransposed) and x.design._s is not None) for x in args):
             _fail(op)
         if op == "row_count":
             self.bind(a)

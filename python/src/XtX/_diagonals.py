@@ -61,14 +61,11 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     numeric variables, then the squared contrasts; ``weights`` is a column or SQL expression of the table, or a
     column of the design, and the scale of a :class:`RemoteScaled` multiplies it by ``s**2``.
     """
-    from ._remote import RemoteDesign
-    from ._remote_scaled import RemoteScaled
+    from ._remote import _RemoteRows
 
     x = unwrap(x)
-    if isinstance(x, RemoteScaled):
+    if isinstance(x, _RemoteRows):
         return _remote_gram_diag(x._base, x._weights(weights), x._s)
-    if isinstance(x, RemoteDesign):
-        return _remote_gram_diag(x, weights)
     if isinstance(x, DesignColumns):
         return gram_diagonal(x._parent, weights=weights)[x._cols]
     if not _is_design(x):
@@ -134,7 +131,7 @@ def _struct_gram_diag(x: Design, w: np.ndarray | None) -> np.ndarray | None:
     return out if _core.all_finite(out) else None
 
 
-def _remote_gram_diag(D: Any, w: Any, scale: Any = None) -> np.ndarray:
+def _remote_gram_diag(D: Any, w: Any, scale: Any) -> np.ndarray:
     """The column sums of the "squared" design, whose parts have their numeric products squared
     and their contrasts squared entry by entry. Two parts of a term never share a column (each writes the columns of
     its own numeric product), so the square of a column is the square of its one part: no cross terms."""

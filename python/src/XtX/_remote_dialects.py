@@ -53,6 +53,11 @@ def _driver(con: Any) -> str | None:
     return None
 
 
+def dialect_of(con: Any) -> str:
+    """The name of the SQL that the connection of a design reads."""
+    return getattr(con, "dialect", "duckdb")
+
+
 def is_database(x: Any) -> bool:
     """Is `x` a connection to a database other than DuckDB that remote designs know?"""
     return _driver(x) is not None

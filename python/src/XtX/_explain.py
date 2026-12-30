@@ -63,7 +63,7 @@ def _ready(node):
         # In particular, never consume a one-shot iterator of responses.
         if not isinstance(node.args[1], (RemoteDesign, RemoteColumn, str, list, tuple)):
             return False
-        d = x.design if type(x) is RemoteTransposed else x.T._design
+        d = x.design._base if type(x) is RemoteTransposed else x.T._design
     elif type(x) is RemoteDesign and node.name in ("crossprod", "sum", "mean"):
         d = x
     elif type(x) is RemoteColumn and node.name in ("sum", "mean", "min", "max"):

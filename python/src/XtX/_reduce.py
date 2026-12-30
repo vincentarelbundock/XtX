@@ -263,28 +263,21 @@ def _batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
 
 def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
     """One query for the variables of the design and the inputs: two would not have the same order of the rows."""
-    from ._remote import _sql_column, _sql_fn
+    from ._remote import _responses, _sql_column, _sql_fn
     from ._remote_columns import RemoteColumn, _stem
-    from ._remote_scaled import RemoteScaled
     from ._remote_source import in_turn
 
-    D = x._base if isinstance(x, RemoteScaled) else x
-    lazy = [x._s] if D is not x else []
+    D = x._base
+    lazy = [x._s]
     parts: list = []  # the columns of each input, and whether it is a vector
     for v in inputs:
-        if isinstance(v, RemoteColumn):
-            lazy.append(v)
-            parts.append(([v] if v.k == 1 else [v[:, j] for j in range(v.k)], v._vec))
-        elif isinstance(v, (list, tuple)):
-            lazy += [c for c in v if isinstance(c, RemoteColumn)]
-            parts.append((list(v), False))
-        else:
-            parts.append(([] if v is None else [v], True))
+        parts.append(_responses(v) if isinstance(v, (RemoteColumn, list, tuple)) else ([] if v is None else [v], True))
+        lazy += parts[-1][0]
     nodes = D._nodes(*lazy)
     exprs = [_sql_fn("text", _sql_column(v.col)) if v.kind == "factor" else v.sql for v in D._vars]
     nv = len(exprs)
     exprs += [D._expr(c, "input") for cols, _ in parts for c in cols]
-    if D is not x:
+    if x._s is not None:
         exprs.append(D._expr(x._s, "scale"))
     source = D._desc_for(" ".join(exprs), nodes)[0]
     exprs = exprs or ["1"]
@@ -305,7 +298,7 @@ def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
             else:
                 arrays[var] = np.asfortranarray(a.to_numpy(dtype=np.float64).reshape(-1, 1))
         design = _with_arrays(D._structure, {k: arrays[k[0]] for k in _array_keys(D._structure)}, n)
-        if D is not x:
+        if x._s is not None:
             design = design * column[-1].to_numpy(dtype=np.float64)
         values, at = [], nv
         for (cols, vec), v in zip(parts, inputs):

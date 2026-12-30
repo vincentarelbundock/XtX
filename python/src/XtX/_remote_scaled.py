@@ -15,7 +15,7 @@ import numpy as np
 
 from ._design import _reduction_axis
 from ._remote_columns import RemoteColumn, _is_number
-from ._remote import _in_memory, _RemoteRows, _sql_double, _sql_fn
+from ._remote import _RemoteRows, _sql_double, _sql_fn
 
 
 def _double(col: RemoteColumn) -> RemoteColumn:
@@ -44,9 +44,8 @@ def _scale_column(D: Any, s: Any, op: str) -> RemoteColumn:
 
 def scaled(D: Any, s: Any, op: str) -> "RemoteScaled":
     """``s * D`` or ``D / s``, D a RemoteDesign or a RemoteScaled (scales multiply)."""
-    if isinstance(D, RemoteScaled):
-        return RemoteScaled(D._base, D._s * _scale_column(D._base, s, op))
-    return RemoteScaled(D, _scale_column(D, s, op))
+    col = _scale_column(D._base, s, op)
+    return RemoteScaled(D._base, col if D._s is None else D._s * col)
 
 
 class RemoteScaled(_RemoteRows):
@@ -91,8 +90,6 @@ class RemoteScaled(_RemoteRows):
     True
     """
 
-    __array_ufunc__ = None  # (`arr * S` raises: an array has no row alignment with the remote rows)
-
     def __init__(self, base: Any, s: RemoteColumn):
         self._base, self._s = base, s
         self.p, self.columns = base.p, base.columns
@@ -101,32 +98,11 @@ class RemoteScaled(_RemoteRows):
     def n(self):
         return self._base.n
 
-    @property
-    def shape(self) -> tuple[int, int]:
-        return (self.n, self.p)
-
     def __len__(self) -> int:
         return len(self._base)
 
     def __repr__(self) -> str:
         return f"<RemoteScaled {self.n} x {self.p}: rows of {self._base!r} scaled by {self._s._sql[0]}>"
-
-    # -- scales ------------------------------------------------------------
-    @record
-    def __mul__(self, s: Any) -> "RemoteScaled":
-        return scaled(self, s, "*")
-
-    __rmul__ = __mul__
-
-    @record
-    def __truediv__(self, s: Any) -> "RemoteScaled":
-        return scaled(self, s, "/")
-
-    def __neg__(self) -> "RemoteScaled":
-        return scaled(self, -1.0, "*")
-
-    def __pos__(self) -> "RemoteScaled":
-        return self
 
     # -- products ----------------------------------------------------------
     def _weights(self, w: Any) -> RemoteColumn | None:
@@ -139,19 +115,6 @@ class RemoteScaled(_RemoteRows):
             return w
         # (as DOUBLE: a SQL condition or a BOOLEAN column is 0 or 1, and multiplies the scale)
         return RemoteColumn(self._base, [_sql_fn("double", "(%s)" % self._base._expr(w, "weights"))], (), vec=True)
-
-    @record
-    def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
-        """X' diag(s^2 weights) X: p x p (``other`` and ``by``: as :meth:`RemoteDesign.crossprod`)."""
-        from ._remote import _remote_gram_args
-
-        _remote_gram_args(self, other, by)
-        return self._base._moments([], self._weights(weights), True, scale=self._s)["xtx"]
-
-    @property
-    def T(self) -> "RemoteScaledTransposed":
-        """The transposed design: ``S.T @ y`` is X' diag(s) y."""
-        return RemoteScaledTransposed(self)
 
     @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> Any:
@@ -185,11 +148,6 @@ class RemoteScaled(_RemoteRows):
         """``S @ b``: the lazy column ``s * (D @ b)``."""
         return self._label(self._s * (self._base @ B), ".fitted")
 
-    def _remote_quad(self, V: Any) -> RemoteColumn:
-        from ._remote_columns import quadratic_column
-
-        return quadratic_column(self._base, V, self._s)
-
     def column(self, column: str) -> RemoteColumn:
         """A column of the remote data, or an expression of its columns (see :meth:`RemoteDesign.column`): a column
         of the unscaled design, whose rows are the same."""
@@ -201,33 +159,3 @@ class RemoteScaled(_RemoteRows):
     def filter(self, predicate: Any):
         raise NotImplementedError("filter() is not available on a scaled remote design: filter the design, then scale "
                                   "it (columns of the design do not carry over to the filtered one).")
-
-
-class RemoteScaledTransposed:
-    """X'S of a scaled remote design: ``S.T @ y``."""
-
-    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
-        raise _in_memory("np.asarray()")
-
-    def __init__(self, design: RemoteScaled):
-        self.design = design
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        return (self.design.p, self.design.n)
-
-    @record
-    def __matmul__(self, y: Any) -> np.ndarray:
-        S = self.design
-        if y is S:
-            return S.crossprod()
-        if isinstance(y, RemoteColumn):
-            vec = y._vec
-            ys = [y[:, j] for j in range(y.k)]
-        else:
-            vec = isinstance(y, str)
-            ys = [y] if vec else list(y)
-        if not ys:
-            raise ValueError("`y` must name at least one column or SQL expression.")
-        out = S._base._moments(ys, S._s, False, response_gram=False)["xty"]
-        return out[:, 0] if vec else out
