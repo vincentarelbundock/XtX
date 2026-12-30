@@ -590,11 +590,11 @@ class RemoteDesign(_RemoteRows):
             return f'{sql} COLLATE "binary"', None
         return sql, _exact_key(ty)
 
-    def _keys_exact(self, df: pd.DataFrame, col: str = "__xtx_g") -> pd.DataFrame:
+    def _keys_exact(self, df: pd.DataFrame) -> pd.DataFrame:
         """The group keys of a result as exact values, when the key is grouped by its text."""
         conv = getattr(self, "_gconv", None)
-        if conv is not None and col in df.columns:
-            df[col] = pd.Series([conv(v) for v in df[col]], index=df.index, dtype=object)
+        if conv is not None and "__xtx_g" in df.columns:
+            df["__xtx_g"] = pd.Series([conv(v) for v in df["__xtx_g"]], index=df.index, dtype=object)
         return df
 
     def _scan(self, op: str, req: tuple, guard: bool = False):

@@ -153,11 +153,11 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_equal(byrow(s15 + p5), 2 * d$x + 2)
     ## two projections made separately combine (they were refused before:
     ## each stood on its own view)
-    f1 <- col_compute(rc("s.x") + 1, table = FALSE)
-    f2 <- col_compute(rc("s.x") + 2, table = FALSE)
+    f1 <- xtx_c_freeze(rc("s.x") + 1)
+    f2 <- xtx_c_freeze(rc("s.x") + 2)
     expect_equal(byrow(f1 + f2), 2 * d$x + 3)
     expect_equal(byrow(f1 + lk2), d$x + 1 + ref_lv)
-    f12 <- col_compute(cbind(rc("s.x") + 1, rc("s.x") + 2), table = FALSE)
+    f12 <- xtx_c_freeze(cbind(rc("s.x") + 1, rc("s.x") + 2))
     expect_equal(xtx_p_collect(f12[, 2] - f12[, 1]), rep(1, n))
     ## no read made a view or a table, and the columns read are unchanged
     expect_equal(nviews(), v0)
@@ -165,7 +165,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_identical(list(lk, lk2), before)
 
     ## ---- nodes: products, lookups and projections ----
-    xtx_c_freeze <- XtX:::xtx_c_freeze
     nodes <- function(v) names(XtX:::xtx_frame_nodes(unclass(v)$frame))
     ## a product is a node of its column; arithmetic keeps it; reading
     ## changes neither

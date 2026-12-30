@@ -57,7 +57,7 @@
 ## NA).
 ##
 ## Products (xtx_p_mult, xtx_p_quad), lookups (xtx_c_lookup, xtx_c_dense_codes)
-## and projections (xtx_c_freeze, col_compute(table = FALSE)) are *nodes*
+## and projections (xtx_c_freeze) are *nodes*
 ## of the frame of their column: immutable values (the SQL of a product
 ## over the rows of its design; the join of a lookup table, already
 ## written; the expressions of a projection) that every column made from
@@ -127,7 +127,7 @@
 ##   xtx_p_subset(x, keep)      the design of the rows where the logical column
 ##                            keep is TRUE (remotely also a DBI::SQL()
 ##                            predicate); a new remote design
-##   xtx_p_resolve(x, exprs, env, logical)
+##   xtx_p_resolve(x, exprs, env)
 ##                            columns for the arguments of a fit (response,
 ##                            weights, offset, subset): column names, SQL(),
 ##                            R expressions (in SQL when translatable, else
@@ -287,7 +287,7 @@ length.xtx_column <- function(x) prod(dim.xtx_column(x))
 ## it reads (`deps`). The kinds are "mult" (a product X B: its SQL is that
 ## of xtx_sql_predict(), written when the product is made), "lookup" (a
 ## table of values joined on a key) and "proj" (expressions computed once:
-## col_compute(table = FALSE)). Nothing is created in the database for a
+## xtx_c_freeze()). Nothing is created in the database for a
 ## node, except the table of values of a lookup, written when it is made.
 ##
 ## A read renders the relation of its frame (xtx_frame_ready()): the root,
@@ -890,7 +890,7 @@ xtx_c_ifelse <- function(test, yes, no) {
     br <- xtx_branches(yes, no)
     xtx_column(
         f,
-        xtx_sql_fn("choose", xtx_column_test(test), br$yes, br$no),
+        xtx_sql_fn("ifelse_na", xtx_column_test(test), br$yes, br$no),
         notnull = nn,
         lgl = br$lgl
     )
@@ -1738,7 +1738,7 @@ xtx_c_is_finite <- function(x) {
 ## in tapx: it never tested NaN alone.) Never NA, so that !xtx_c_present(x)
 ## counts the missing values. (In memory one pass in C for a plain vector.)
 ## Remotely, a column of the data as it is stored (s."v", a column of a
-## key: xtx_c_key()) that is not double cannot be NaN, and may not be
+## key) that is not double cannot be NaN, and may not be
 ## numeric at all: only IS NOT NULL (isnan() would not take text). A double
 ## column, or any other expression, is NaN-checked as well.
 xtx_c_present <- function(x) {
@@ -1960,25 +1960,25 @@ xtx_p_subset <- function(x, keep) {
 ## Columns for the arguments of a fit over the rows of a remote design:
 ## exprs, a named list of unevaluated arguments (each a column name, a
 ## DBI::SQL() expression, or an R expression over the columns, evaluated in
-## env); logical: the names of logical arguments (a subset), or NA: those
-## to which R gives logical values. R expressions with a SQL translation run
+## env). R expressions with a SQL translation run
 ## in the database; others are evaluated in R, on the rows of the design,
 ## into a temporary table (xtx_materialize()), which then is the source of
 ## the design. Returns list(x = the design (possibly on that
 ## new source), cols = named list of columns (NULL for NULL arguments),
 ## evaluated = names evaluated in R, with their reasons).
-xtx_p_resolve <- function(x, exprs, env, logical = character()) {
+xtx_p_resolve <- function(x, exprs, env) {
     con <- xtx_con(x)
     pre <- xtx_free_prefix(x$src, "__xtx_eval_")
     items <- list()
     later <- list()
     sqls <- list()
+    logical <- character()
     for (nm in names(exprs)) {
         e <- exprs[[nm]]
         if (is.null(e)) {
             next
         }
-        a <- xtx_resolve_or_eval(e, env, x$src$types, con, nm, bool = nm %in% logical)
+        a <- xtx_resolve_or_eval(e, env, x$src$types, con, nm)
         if (!is.null(a$expr)) {
             items[[nm]] <- a
             later[[paste0(pre, nm)]] <- a$expr
@@ -1990,13 +1990,10 @@ xtx_p_resolve <- function(x, exprs, env, logical = character()) {
         ## (a table of the data with the values: a relation stored from the
         ## source, which holds every column of it)
         x$src <- xtx_root_child(
-            xtx_materialize(
-                x$src, later, env,
-                logical = if (anyNA(logical)) NA else paste0(pre, logical), chunk_size = x$chunk_size, filter = x$filter
-            ),
+            xtx_materialize(x$src, later, env, logical = NA, chunk_size = x$chunk_size, filter = x$filter),
             x$src
         )
-        if (anyNA(logical)) logical <- sub(pre, "", attr(x$src, "logical"), fixed = TRUE)
+        logical <- sub(pre, "", attr(x$src, "logical"), fixed = TRUE)
         for (nm in names(items)) {
             col <- xtx_sql_fn("column", paste0(pre, nm))
             sqls[[nm]] <- if (nm %in% logical) col else xtx_sql_fn("double", col)

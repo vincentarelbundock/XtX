@@ -96,14 +96,6 @@
 #'   transaction, as for any failed statement). To match the values with other data outside the
 #'   package, join on a key column of the data (such as `id`). In memory
 #'   `col_compute()` returns `x` (there is no table).
-#'   `col_compute(x, table = FALSE)`: the column computed once in a
-#'   projection instead of a table: later expressions refer to its values
-#'   by name instead of repeating its expressions (an iterative fit keeps
-#'   its SQL small this way), and each query that reads them computes them
-#'   once per row. Nothing is created in the database and no statement is
-#'   run. Columns computed separately this way combine with each other and
-#'   with the other columns of their design:
-#'   `col_compute(a, table = FALSE) + col_compute(b, table = FALSE)`.
 #'   (Names may change before the first release.)
 #' * `x[, j]`: the columns `j` of a column with several columns (as for the
 #'   matrix in memory), for instance of `D %*% cbind(b1, b2)`. Rows cannot
@@ -157,9 +149,6 @@
 #'   string, quoted as an identifier).
 #' @param overwrite For `col_compute()` with a `name`: replace a table of
 #'   that name if it exists (otherwise that is an error).
-#' @param table For `col_compute()`: `TRUE` (default) to store the values in
-#'   a table, `FALSE` for a projection (see *Getting values*; not with a
-#'   `name`).
 #' @param mode As in [as.vector()].
 #' @param ... Not used.
 #' @return `design_column()`: a double vector in memory, a `design_column`
@@ -281,23 +270,13 @@ as.matrix.xtx_column <- function(x, ...) {
 }
 
 #' @noRd
-col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL, table = TRUE) {
+col_compute <- function(x, name = NULL, overwrite = FALSE, nm = NULL) {
     ## (in memory a column is the vector itself: nothing to store)
     if (!xtx_is_column(x)) {
         return(x)
     }
     checkmate::assert_flag(overwrite, .var.name = "overwrite")
-    checkmate::assert_flag(table, .var.name = "table")
-    if (!table && !is.null(name)) {
-        stop("`name` applies only with `table = TRUE`.", call. = FALSE)
-    }
     lab <- unclass(x)$label
-    ## (a projection runs no statement: the connection is checked by the
-    ## query that reads it)
-    if (!table) {
-        out <- xtx_c_freeze(x)
-        return(if (is.null(lab)) out else xtx_column_label(out, lab))
-    }
     con <- xtx_column_valid(x)
     if (is.null(name)) {
         out <- xtx_c_freeze(x, table = TRUE)

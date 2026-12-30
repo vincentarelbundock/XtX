@@ -165,9 +165,6 @@ xtx_summary_aggregates <- function(args, what) {
 #' their first argument: put a column first (`sum(r, 1)`, not `sum(1, r)`).
 #'
 #' @param test A logical column (in memory a logical vector).
-#' @param missing For `col_ifelse()`: `NULL` (default: a missing `test` gives a
-#'   missing value, as [ifelse()]), or one number, the value where `test` is
-#'   missing.
 #' @param yes,no Columns (vectors in memory, `design_column`s remotely)
 #'   or numbers.
 #' @param ... For `cbind()`, columns or numbers. For the methods, as in base
@@ -595,11 +592,7 @@ xtx_math_sql <- function(x, generic, ...) {
 ## ---- ifelse() of columns ----
 
 #' @noRd
-col_ifelse <- function(test, yes, no, missing = NULL) {
-    if (!is.null(missing)) {
-        checkmate::assert_number(missing, na.ok = TRUE)
-        return(xtx_ifelse_missing(test, yes, no, missing))
-    }
+col_ifelse <- function(test, yes, no) {
     if (is.null(xtx_column_frame(test, yes, no))) {
         if (!is.logical(test)) {
             if (!is.numeric(test)) {
@@ -618,66 +611,6 @@ col_ifelse <- function(test, yes, no, missing = NULL) {
     xtx_col_check(yes, "yes")
     xtx_col_check(no, "no")
     xtx_c_ifelse(test, yes, no)
-}
-
-## col_ifelse() with a value where the test is missing. In memory, the
-## values of col_ifelse() with `missing` on the rows of a missing test;
-## remotely one CASE: WHEN test THEN yes ELSE no when `missing` is `no`
-## (the test named once, the shortest form: counts of rows), otherwise a
-## third branch.
-xtx_ifelse_missing <- function(test, yes, no, missing) {
-    if (is.null(xtx_column_frame(test, yes, no))) {
-        out <- col_ifelse(test, yes, no)
-        na <- is.na(test)
-        if (any(na)) {
-            out[na] <- missing
-        }
-        return(out)
-    }
-    xtx_col_check(test, "test")
-    xtx_col_check(yes, "yes")
-    xtx_col_check(no, "no")
-    f <- xtx_column_frame(test, yes, no)
-    if (!xtx_is_column(test)) {
-        ## (a value in R as the test of remote columns: `missing` where it
-        ## is NA)
-        if (length(test) != 1L) {
-            stop("`test` must be a column, or one value.", call. = FALSE)
-        }
-        if (is.na(test)) {
-            return(xtx_column(f, xtx_column_operand(missing), notnull = !is.na(missing)))
-        }
-        return(col_ifelse(test, yes, no))
-    }
-    ## (branches of one type: logical when both are, and `missing` too; else
-    ## numbers, a logical branch as 0/1)
-    br <- xtx_branches(yes, no)
-    if (br$lgl && !(is.logical(missing) || is.na(missing))) {
-        br <- list(yes = xtx_column_arith(yes), no = xtx_column_arith(no), lgl = FALSE)
-    }
-    y <- br$yes
-    n <- br$no
-    ## (a numeric test is TRUE where it is not zero; NaN is missing, where
-    ## DuckDB would take it as true: xtx_column_test())
-    tsql <- xtx_column_test(test)
-    same <- !xtx_is_column(no) && length(no) == 1L && identical(as.double(no), as.double(missing))
-    sql <- if (same) {
-        sprintf("(CASE WHEN %s THEN %s ELSE %s END)", tsql, y, n)
-    } else {
-        sprintf(
-            "(CASE %s WHEN TRUE THEN %s WHEN FALSE THEN %s ELSE %s END)",
-            tsql,
-            y,
-            n,
-            if (br$lgl) xtx_column_operand(missing) else xtx_column_arith(missing)
-        )
-    }
-    xtx_column(
-        f,
-        sql,
-        notnull = all(xtx_operand_notnull(yes)) && all(xtx_operand_notnull(no)) && !is.na(missing),
-        lgl = br$lgl
-    )
 }
 
 ## An argument of the helpers: a remote column, or a numeric or logical

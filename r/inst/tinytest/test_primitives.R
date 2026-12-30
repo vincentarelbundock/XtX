@@ -132,15 +132,15 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(crossprod(Rs), crossprod(Xr[dd$x > 0, ])))
     expect_true(same(crossprod(xtx_p_subset(R, DBI::SQL("x > 0"))), crossprod(Xr[dd$x > 0, ])))
     expect_true(same(sum(design_column(Rs, "y")), sum(dd$y[dd$x > 0])))
-    ## arguments: SQL, translatable R, and R evaluated in batches
+    ## arguments: SQL, translatable R, and R evaluated in batches (its
+    ## logical values stay logical)
     myf <- function(v) v^2 + 1
     rr <- xtx_p_resolve(
         R,
         list(a = quote(2 * w), b = DBI::SQL("x + 1"), c = quote(myf(x)), s = quote(x > 0)),
-        environment(),
-        logical = "s"
+        environment()
     )
-    expect_identical(names(rr$evaluated), "c")
+    expect_identical(names(rr$evaluated), c("c", "s"))
     expect_true(same(sum(rr$cols$a), sum(2 * dd$w)))
     expect_true(same(sum(rr$cols$b), sum(dd$x + 1)))
     expect_true(same(sum(rr$cols$c), sum(dd$x^2 + 1)))

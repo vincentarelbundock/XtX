@@ -1,6 +1,6 @@
 ## The exported functions that fitting code builds on (the fits themselves
 ## are in xtx.fit, which tests its own API): cbind() and rowSums() of
-## columns, col_compute(table = FALSE), design_statistic() of a list of
+## columns, xtx_c_freeze(), design_statistic() of a list of
 ## columns, design_groups(levels =).
 ## In memory and on DuckDB, against base R. Only exported functions.
 if (!at_home()) {
@@ -31,8 +31,8 @@ d$a[1] <- 99L
 
 M <- design_matrix(y ~ x + f, d)
 
-## ---- columns: cbind(), rowSums(), col_compute(table = FALSE) ----
-expect_identical(col_compute(d$y, table = FALSE), d$y)
+## ---- columns: cbind(), rowSums(), xtx_c_freeze() ----
+expect_identical(xtx_c_freeze(d$y), d$y)
 ## missing values propagate; col_ifelse(is.na(v), 0, v) drops them, per column
 yn <- d$y
 yn[3] <- NA
@@ -68,9 +68,8 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     cb <- cbind(yr, 1, wr)
     expect_equal(dim(cb), c(n, 3L))
     expect_true(same(sum(rowSums(cb)), sum(d$y + 1 + d$w)))
-    pc <- col_compute(yr * 2, table = FALSE)
+    pc <- xtx_c_freeze(yr * 2)
     expect_true(same(sum(pc), 2 * sum(d$y)))
-    expect_error(col_compute(yr, name = "t", table = FALSE), "only with")
     ynr <- col_ifelse(design_column(R, "id") == 3, NA, yr)
     expect_equal(
         unname(design_statistic(list(ynr, col_ifelse(is.na(ynr), 0, ynr), yr), "sum")),

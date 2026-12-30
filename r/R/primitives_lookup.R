@@ -20,11 +20,6 @@
 ##       names it joins the table (LEFT JOIN) to the source relation of the
 ##       read, once, after the nodes its key reads; integer `values`
 ##       (codes) give an integer column.
-##   xtx_c_key(x, vars, data = NULL)
-##       the values of variables (columns of the data, of any type) as a key
-##       over the rows of design x: in memory a data frame (from `data`, or
-##       from the model frame the design keeps); remotely one SQL column per
-##       variable.
 ##   (is.na(key): xtx_c_present(), which takes the columns of a key of
 ##       any type)
 ##   xtx_group_rows(D, keys, cache, query)
@@ -33,11 +28,9 @@
 ##   xtx_p_nested(a, b)
 ##       for two xtx_c_codes() groupings: is each level of b in one level of
 ##       a? (In memory one pass in C; remotely from the crosstab.)
-##   xtx_p_center(x, moments = NULL)
+##   xtx_p_center(x)
 ##       the design with numeric variables shifted by their mean (in a
-##       sample of rows; with `moments`, a function that returns the X'WX
-##       of the fit, from its sums for the variables that are columns, see
-##       xtx_center_sums(); not called remotely), when that design is X T with T unit upper
+##       sample of rows), when that design is X T with T unit upper
 ##       triangular: list(x = the shifted design, T), or NULL. In memory the
 ##       design is rebuilt from its model frame, its columns as stored (a
 ##       column I(x^2) or log(x) is shifted on its own, not rebuilt from a
@@ -187,35 +180,6 @@ xtx_lookup_keys <- function(d) {
         return(v[[1L]])
     }
     do.call(paste, c(v, sep = "\r"))
-}
-
-xtx_c_key <- function(x, vars, data = NULL) {
-    if (inherits(x, "xtx_remote")) {
-        miss <- setdiff(vars, names(x$src$types))
-        if (length(miss)) {
-            stop(sprintf("No column `%s` in the remote data.", miss[1L]), call. = FALSE)
-        }
-        return(xtx_column(x, xtx_sql_fn("column", vars), type = unname(x$src$types[vars])))
-    }
-    d <- data %||% x$vars
-    miss <- setdiff(vars, names(d))
-    if (length(miss)) {
-        stop(sprintf("No variable `%s` in the data.", miss[1L]), call. = FALSE)
-    }
-    cols <- lapply(vars, function(v) d[[v]])
-    ## (vectors of one length without names, the usual key: the data frame
-    ## that as.data.frame() makes of them, without its checks, a third of a
-    ## millisecond for three keys)
-    n <- length(cols[[1L]])
-    if (
-        n > 0L &&
-            all(vapply(cols, function(v) is.atomic(v) && is.null(dim(v)) && is.null(names(v)) && length(v) == n, NA))
-    ) {
-        return(structure(cols, names = vars, class = "data.frame", row.names = .set_row_names(n)))
-    }
-    out <- as.data.frame(cols, stringsAsFactors = FALSE)
-    names(out) <- vars
-    out
 }
 
 ## ---- the keys of remote groups ----
@@ -388,7 +352,7 @@ xtx_p_nested <- function(a, b) {
     all(diff(ct@p) == 1L)
 }
 
-xtx_p_center <- function(x, moments = NULL) {
+xtx_p_center <- function(x) {
     if (inherits(x, "xtx_remote")) {
         if (!isTRUE(getOption("xtx.remote_center", TRUE))) {
             return(NULL)
@@ -407,10 +371,7 @@ xtx_p_center <- function(x, moments = NULL) {
     if (is.null(mt) || is.null(mf)) {
         return(NULL)
     }
-    ## (the sums of the cross-product of the fit, when it gives one: the
-    ## fit computes it anyway, and reuses it when no centering applies)
-    sums <- if (is.function(moments)) xtx_center_sums(x$setup, moments(), nrow(x))
-    ctr <- xtx_center_memory(mt, mf, x$contrasts, sums, cache = attr(x$setup, "xtx_shared"))
+    ctr <- xtx_center_memory(mt, mf, x$contrasts, cache = attr(x$setup, "xtx_shared"))
     if (is.null(ctr)) {
         return(NULL)
     }

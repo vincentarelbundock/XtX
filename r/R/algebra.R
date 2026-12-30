@@ -1604,29 +1604,20 @@ xtx_response_gram <- function(x, z, w = NULL) {
     NULL
 }
 
-## Extract requested blocks of the symmetric product of [X Y].
-xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE, decline = FALSE) {
+## Extract requested blocks of the symmetric product of [X Y]. NULL: the
+## caller evaluates the original expressions in their original order, as
+## (w * X)'Y and X'(w * Y) can overflow differently.
+xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
     G <- xtx_response_gram(x, z, w)
-    if (!is.null(G)) {
-        ix <- seq_len(ncol(x))
-        iy <- ncol(x) + seq_len(NCOL(z))
-        cn <- colnames(x)
-        yn <- colnames(z)
-        out <- list(xtx = G[ix, ix, drop = FALSE], xty = G[ix, iy, drop = FALSE])
-        dimnames(out$xtx) <- list(cn, cn)
-        dimnames(out$xty) <- list(cn, yn)
-        if (response_gram) out$yty <- G[iy, iy, drop = FALSE]
-        return(out)
-    }
-    # A graph can fall back to the original expressions in their original
-    # order. (w * X)'Y and X'(w * Y) can overflow differently.
-    if (decline) return(NULL)
-    wz <- if (is.null(w)) z else w * z
-    out <- list(
-        xtx = if (is.null(w)) xtx_p_crossprod(x) else xtx_p_crossprod(x, xtx_p_scale(x, w)),
-        xty = xtx_p_crossprod(x, wz)
-    )
-    if (response_gram) out$yty <- crossprod(z, wz)
+    if (is.null(G)) return(NULL)
+    ix <- seq_len(ncol(x))
+    iy <- ncol(x) + seq_len(NCOL(z))
+    cn <- colnames(x)
+    yn <- colnames(z)
+    out <- list(xtx = G[ix, ix, drop = FALSE], xty = G[ix, iy, drop = FALSE])
+    dimnames(out$xtx) <- list(cn, cn)
+    dimnames(out$xty) <- list(cn, yn)
+    if (response_gram) out$yty <- G[iy, iy, drop = FALSE]
     out
 }
 

@@ -156,8 +156,9 @@ for (k in seq_len(nrow(cs))) {
     expect_golden("colsums", colSums(D), r, bounds, info)
     expect_golden("gsum", design_statistic(D, "sum", by = dat$by), r, bounds, info)
     for (pre in c("", "w_")) {
-        ## (the Gram matrix of [X y]; `mo_yty` is for Python)
+        ## (the Gram matrix of [X y], if the kernels take the design; `mo_yty` is for Python)
         mo <- XtX:::xtx_gram_xty(D, dat$y, if (pre == "w_") dat$w)
+        if (is.null(mo)) next
         for (key in c("xtx", "xty")) {
             expect_golden(paste0(pre, "mo_", key), mo[[key]], r, bounds, info)
         }

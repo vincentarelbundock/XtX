@@ -335,7 +335,7 @@ for (.xtx_nm in c(
     "design_column",
     "design_frame",
     "design_replace",
-    "xtx_c_key",
+    "xtx_c_freeze",
     "xtx_design_columns",
     "xtx_frame_remote",
     "xtx_p_center",
@@ -348,3 +348,8 @@ for (.xtx_nm in c(
     assign(.xtx_nm, getFromNamespace(.xtx_nm, "XtX"))
 }
 rm(.xtx_nm)
+
+# Columns of the data of a remote design, of any type, side by side.
+key_columns <- function(D, vars) {
+    XtX:::xtx_column(D, XtX:::xtx_sql_fn("column", vars), type = unname(D$src$types[vars]))
+}

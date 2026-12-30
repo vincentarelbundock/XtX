@@ -77,9 +77,7 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"sign", 1, "CASE WHEN isnan(CAST($1 AS DOUBLE)) THEN " NAN_SQL " ELSE sign($1) END"},
     {"&", 2, "($1 AND $2)"}, {"|", 2, "($1 OR $2)"}, {"!", 1, "(NOT $1)"},
     {"ifelse", 3, "(CASE WHEN $1 THEN $2 ELSE $3 END)"},
-    /* the same where a missing condition gives NULL, or a value of its own */
-    {"choose", 3, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 END)"},
-    {"choose", 4, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 ELSE $4 END)"},
+    {"ifelse_na", 3, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 END)"},  /* NULL where $1 is */
     /* a number that stands for a condition (never missing), and the larger of two of them */
     {"true", 1, "($1 <> 0)"}, {"larger", 2, "greatest($1, $2)"},
     /* is a group key missing (DuckDB) */

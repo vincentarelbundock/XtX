@@ -614,7 +614,7 @@ xtx_graph_pairs <- function(batch) {
             }
             if (!is.double(y)) storage.mode(y) <- "double"
             if (joint) {
-                pair <- xtx_gram_xty(D, y, a$w, response_gram = length(yy) > 0L, decline = TRUE)
+                pair <- xtx_gram_xty(D, y, a$w, response_gram = length(yy) > 0L)
                 if (is.null(pair)) next
             } else {
                 if (!xtx_struct_ok(D) || !xtx_can_fold(a$w, operand = y)) next

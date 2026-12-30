@@ -1,6 +1,6 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
 ## no internal function of XtX): the functions of with(), crossprod() with weights and a response, qr(D, y =),
-## xtx_c_key(), is.na() of a key, and the remote frame. In memory and on DuckDB, against base R.
+## is.na() of a key, and the remote frame. In memory and on DuckDB, against base R.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -23,9 +23,6 @@ d <- data.frame(
 )
 d$a[c(3, 50)] <- NA
 D <- design_matrix(y ~ x + f, d)
-
-expect_identical(col_ifelse(c(TRUE, NA, FALSE), 1, 2, missing = 9), c(1, 9, 2))
-expect_error(col_ifelse(D, 1, 2, missing = 9))
 
 ## ---- X'WX, X'Wy and y'Wy together (moments(), in helpers.R) ----
 m <- moments(D, d$y, d$w)
@@ -117,10 +114,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(-expm1(-exp(xr))), sum(-expm1(-exp(d$x)))))
     expect_true(same(sum(2 * (xr > 0) + is.na(xr)), 2 * sum(d$x > 0)))
     expect_true(same(sum((xr > 0) + (xr < 1)), sum((d$x > 0) + (d$x < 1))))
-    ## col_ifelse(missing =): a value where the test is missing
-    tn <- col_ifelse(xr > 0, NA, xr) > -1
-    expect_true(same(sum(col_ifelse(tn, 1, 0, missing = 0)), sum(d$x <= 0 & d$x > -1)))
-    expect_true(same(sum(col_ifelse(tn, 1, 0, missing = 5)), sum(d$x <= 0 & d$x > -1) + 5 * sum(d$x > 0)))
     expect_true(same(sum(with(R, pmax(x, 0))), sum(pmax(d$x, 0))))
     expect_true(same(sum(with(R, pmin(x, 0))), sum(pmin(d$x, 0))))
     ## the moments
@@ -213,10 +206,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(qr.coef(qr(R, y = "y"), yr), coef(lm(y ~ x + f, d)), 1e-8))
     expect_true(same(qr.coef(qr(R, y = with(R, y)), yr), coef(lm(y ~ x + f, d)), 1e-8))
     ## is.na() of a key takes columns of any type, variable by variable
-    kr <- xtx_c_key(R, "a")
+    kr <- key_columns(R, "a")
     okr <- !is.na(kr)
     expect_equal(sum(okr), sum(ok))
-    kb <- xtx_c_key(R, c("b", "a", "x"))
+    kb <- key_columns(R, c("b", "a", "x"))
     nab <- is.na(kb)
     expect_identical(dim(nab)[2L], 3)
     expect_equal(sum(nab[, 1L]), 0)
@@ -358,8 +351,8 @@ expect_identical(design_frame(y ~ x, dat = dm, weights = w), model.frame(y ~ x, 
 model.frame.xtx_test_cls <- function(formula, ...) "method"
 obj <- structure(list(), class = "xtx_test_cls")
 expect_identical(design_frame(obj, undefined_symbol_xtx), "method")
-## col_ifelse(missing =) in memory with a numeric test
-expect_identical(col_ifelse(c(1, -1, NA, NaN, 0), 1, 0, missing = 0), c(1, 1, 0, 0, 0))
+## col_ifelse() in memory with a numeric test
+expect_identical(col_ifelse(c(1, -1, NA, NaN, 0), 1, 0), c(1, 1, NA, NA, 0))
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()
     DBI::dbWriteTable(con, "dm", cbind(id = 1:5, data.frame(v = c(1, -1, NA, NaN, 0), u = 1:5)))
@@ -370,12 +363,10 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     }
     v <- design_column(Rm, DBI::SQL("s.v"))
     ## a numeric remote test: NaN is missing, as in memory
-    expect_equal(rows(col_ifelse(v, 1, 0, missing = 0)), c(1, 1, 0, 0, 0))
-    expect_equal(rows(col_ifelse(v, 1, 0, missing = 7)), c(1, 1, 7, 7, 0))
-    ## a test in R with remote yes/no: `missing` where it is NA
+    expect_equal(rows(col_ifelse(v, 1, 0)), c(1, 1, NA, NA, 0))
+    ## a test in R with remote yes/no
     u <- design_column(Rm, "u")
-    expect_equal(rows(col_ifelse(NA, u, 0, missing = 5)), rep(5, 5))
-    expect_equal(rows(col_ifelse(TRUE, u, 0, missing = 5)), as.numeric(1:5))
+    expect_equal(rows(col_ifelse(TRUE, u, 0)), as.numeric(1:5))
     ## remotely: partial `dat =`; a misspelt argument is an error
     DBI::dbWriteTable(con, "dmm", dm)
     expect_inherits(xtx_frame_remote(y ~ x, dat = con, table = "dmm"), "xtx_remote_frame")

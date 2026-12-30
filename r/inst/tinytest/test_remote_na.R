@@ -17,7 +17,6 @@ xtx_c_cbind <- XtX:::xtx_c_cbind
 xtx_c_ifelse <- XtX:::xtx_c_ifelse
 xtx_c_present <- XtX:::xtx_c_present
 xtx_c_is_finite <- XtX:::xtx_c_is_finite
-xtx_c_key <- XtX:::xtx_c_key
 ## a complete key, from is.na() of its variables (as xtx.fit computes it)
 key_complete <- function(key) {
     if (!inherits(key, "xtx_column")) {
@@ -221,8 +220,8 @@ expect_equal(sum(is.na(a)), sum(is.na(d$a)))
 ## complete keys: NaN is missing in both (complete.cases); a text or
 ## integer key only NA
 for (vars in list("a", c("a", "b"), "f", c("f", "i"), c("f", "b"))) {
-    kl <- xtx_c_key(NULL, vars, data = d)
-    kr <- xtx_c_key(R, vars)
+    kl <- d[vars]
+    kr <- key_columns(R, vars)
     check(key_complete(kr), key_complete(kl), paste("not_na", paste(vars, collapse = ",")))
 }
 

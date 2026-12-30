@@ -197,7 +197,7 @@ xtx_with_remote <- function(x, e, env) {
     present <- if (identical(D$na, "omit") || identical(D$na, "exclude")) names(schema$vars) else character()
     cols <- lapply(used, function(nm) {
         if (!types[[nm]] %in% c("double", "integer", "logical")) {
-            return(xtx_column_label(xtx_c_key(D, nm, NULL), nm))
+            return(xtx_column_label(xtx_column(D, xtx_sql_fn("column", nm), type = types[[nm]]), nm))
         }
         col <- design_column(D, nm)
         if (nm %in% present) {
@@ -251,7 +251,7 @@ xtx_with_remote <- function(x, e, env) {
     why <- paste(deparse(e, width.cutoff = 500L), collapse = " ")
     xtx_evaluate_in_r(list(e), D$src, env, sprintf("`%s` (no SQL translation: %s)", why, conditionMessage(out)))
     ## (one value, as median(x): that value, as in memory)
-    tryCatch(xtx_p_resolve(D, list(value = e), env, logical = NA)$cols$value, xtx_scalar = function(s) s$value)
+    tryCatch(xtx_p_resolve(D, list(value = e), env)$cols$value, xtx_scalar = function(s) s$value)
 }
 
 #' @rdname design_methods
