@@ -817,19 +817,23 @@ static xtx_len part_size(const gplan *P, const gpart *g)
     return lm * g->l + lm * P->q + (xtx_len) P->q * P->q;
 }
 
+/* The parts of the numbers at v; with v NULL, only their size. */
 static numbers layout_numbers(const gplan *P, int solver, double *v)
 {
     numbers N;
     xtx_len p = P->p, q2 = (xtx_len) P->q * P->q;
+    xtx_len ridge = 2, d = ridge + p, D = d + p, pivot = D + p, values = pivot + P->nblock;
+    xtx_len at = values + (P->kind == CELLS ? q2 * P->m : P->kind == PAIRS ? P->nnz : 0);
+#define PLACE(at) (v ? v + (at) : NULL)
     N.solver = v;
-    N.ridge = v + 2;
-    N.d = N.ridge + p;
-    N.D = N.d + p;
-    N.pivot = N.D + p;
-    N.values = N.pivot + P->nblock;
-    xtx_len at = 2 + 3 * p + P->nblock + (P->kind == CELLS ? q2 * P->m : P->kind == PAIRS ? P->nnz : 0);
-    N.common = v + at;
-    N.part = N.common + q2;
+    N.ridge = PLACE(ridge);
+    N.d = PLACE(d);
+    N.D = PLACE(D);
+    N.pivot = PLACE(pivot);
+    N.values = PLACE(values);
+    N.common = PLACE(at);
+    N.part = PLACE(at + q2);
+#undef PLACE
     if (solver == XTX_GOP_FACTORS && P->kind == CELLS && P->npart) {
 	at += q2;
 	for (int j = 0; j < P->npart; j++) at += part_size(P, P->part + j);
@@ -841,9 +845,8 @@ static numbers layout_numbers(const gplan *P, int solver, double *v)
 xtx_len xtx_core_gop_size(const int *plan, xtx_len len, int solver)
 {
     gplan P;
-    double none[1];
     plan_read(plan, len, 0, &P);
-    return (xtx_len) layout_numbers(&P, solver, none).size;
+    return (xtx_len) layout_numbers(&P, solver, NULL).size;
 }
 
 /* mom: the q x q moments of each cell; diag (p): diag(X'WX); prod (p x
