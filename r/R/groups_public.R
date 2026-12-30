@@ -404,8 +404,7 @@ group_lookup <- function(values, g) {
     }
     if (inherits(values, "xtx_group_stat")) {
         if (identical(g, values$group)) {
-            con <- xtx_con(g$design)
-            if (!values$nested || !xtx_is_db(con) || con$dialect != "sqlserver") return(xtx_group_join(values))
+            return(xtx_group_join(values))
         }
         values <- as.matrix(values)
     }

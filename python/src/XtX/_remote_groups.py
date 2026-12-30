@@ -154,8 +154,7 @@ class RemoteGroups:
         if isinstance(values, GroupStatistics):
             values = values.values
         if isinstance(values, _Grouped) and values.g is self:
-            if not values.nested or getattr(self.design._con, "dialect", None) != "sqlserver":
-                return values.lookup()
+            return values.lookup()
         values = unwrap(values)
         if isinstance(values, (RemoteGroups, RemoteGroupsT)) or not hasattr(values, "__len__"):
             raise TypeError("`g @ values`: values must be an array with one value (row) per group.")

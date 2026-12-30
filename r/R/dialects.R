@@ -27,8 +27,11 @@ xtx_db_dialect <- function(con) {
     ## odbc and others give the name of the database
     info <- tryCatch(DBI::dbGetInfo(con), error = function(e) NULL)
     dbms <- tolower(paste(info[["dbms.name"]], collapse = " "))
+    if (grepl("sql server", dbms, fixed = TRUE)) {
+        stop("Remote designs do not support SQL Server.", call. = FALSE)
+    }
     names <- c(
-        "sql server" = "sqlserver", postgres = "postgres", redshift = "postgres", sqlite = "sqlite",
+        postgres = "postgres", redshift = "postgres", sqlite = "sqlite",
         mariadb = "mariadb", mysql = "mysql", spark = "spark", databricks = "spark", athena = "trino",
         trino = "trino", presto = "trino", bigquery = "bigquery"
     )

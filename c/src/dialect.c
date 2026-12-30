@@ -6,9 +6,9 @@
  *  between databases is in this file.  It reads the SQL that the package writes (and simple expressions of users), not
  *  all of DuckDB's SQL: what it does not know it copies.
  *
- *  Values that a database does not have: SQLite, MySQL, MariaDB and SQL Server have no NaN (it is NULL there, as it
- *  is a missing value of a design), and the last three no infinity (an expression that gives one is an error, never
- *  a missing value: see INF_ERROR).
+ *  Values that a database does not have: SQLite, MySQL and MariaDB have no NaN (it is NULL there, as it is a
+ *  missing value of a design), and the last two no infinity (an expression that gives one is an error, never a
+ *  missing value: see INF_ERROR).
  */
 
 #include <ctype.h>
@@ -17,23 +17,21 @@
 #include <string.h>
 #include "xtx_core.h"
 
-enum { DUCKDB, POSTGRES, SQLITE, MYSQL, MARIADB, SQLSERVER, SPARK, TRINO, BIGQUERY, NDIALECT };
-static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mysql", "mariadb", "sqlserver", "spark",
-					    "trino", "bigquery"};
+enum { DUCKDB, POSTGRES, SQLITE, MYSQL, MARIADB, SPARK, TRINO, BIGQUERY, NDIALECT };
+static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mysql", "mariadb", "spark", "trino",
+					    "bigquery"};
 
 /* Overflow raises an error in MySQL and MariaDB; the column-free argument is folded only when it is read. */
 #define INF_ERROR "EXP(1000)"
 
 #define BIT(d) (1u << (d))
 #define MYSQLS (BIT(MYSQL) | BIT(MARIADB))
-#define TEXT_COLLATION (MYSQLS | BIT(SQLSERVER) | BIT(SQLITE))
-#define NO_NAN (BIT(SQLITE) | MYSQLS | BIT(SQLSERVER))
-#define NO_INF (MYSQLS | BIT(SQLSERVER))
+#define TEXT_COLLATION (MYSQLS | BIT(SQLITE))
+#define NO_NAN (BIT(SQLITE) | MYSQLS)
 #define BACKTICK (MYSQLS | BIT(SPARK) | BIT(BIGQUERY))
 #define BOOL_TYPE (BIT(POSTGRES) | BIT(BIGQUERY))	/* has Booleans, without a cast to numbers */
-#define NO_CASTBOOL (BOOL_TYPE | BIT(SQLSERVER))
 #define NO_SETS (BIT(SQLITE) | MYSQLS)			/* no GROUPING SETS */
-#define ONE_GROUPING (BIT(SPARK) | BIT(BIGQUERY) | BIT(SQLSERVER))	/* GROUPING() of one column */
+#define ONE_GROUPING (BIT(SPARK) | BIT(BIGQUERY))	/* GROUPING() of one column */
 
 typedef struct { char *p; size_t n, cap; int bad; } sbuf;
 typedef xtx_sql_token token;
@@ -201,10 +199,9 @@ static void put_string(trans *x, int i)
 
 static const char *type_of(const trans *x, int i)
 {
-    static const char *const dbl[] = {"DOUBLE", "DOUBLE PRECISION", "REAL", "DOUBLE", "DOUBLE", "FLOAT", "DOUBLE",
-				      "DOUBLE", "FLOAT64"};
-    static const char *const big[] = {"BIGINT", "BIGINT", "INTEGER", "SIGNED", "SIGNED", "BIGINT", "BIGINT", "BIGINT",
-				      "INT64"};
+    static const char *const dbl[] = {"DOUBLE", "DOUBLE PRECISION", "REAL", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE",
+				      "FLOAT64"};
+    static const char *const big[] = {"BIGINT", "BIGINT", "INTEGER", "SIGNED", "SIGNED", "BIGINT", "BIGINT", "INT64"};
     if (is(x, i, "double")) return dbl[x->d];
     if (is(x, i, "varchar")) return "VARCHAR";	/* (see put_text()) */
     if (is(x, i, "bigint") || is(x, i, "integer")) return big[x->d];
@@ -214,7 +211,7 @@ static const char *type_of(const trans *x, int i)
 static void emit(trans *x, int lo, int hi);
 static void wrap(trans *x, const char *before, int lo, int hi, const char *behind);
 static void put_double(trans *x) { put(x, in(x, BIT(POSTGRES)) ? "DOUBLE PRECISION" : x->d == SQLITE ? "REAL" :
-				       x->d == SQLSERVER ? "FLOAT" : x->d == BIGQUERY ? "FLOAT64" : "DOUBLE"); }
+				       x->d == BIGQUERY ? "FLOAT64" : "DOUBLE"); }
 
 /* The kind of the column that name i is: 'b' Boolean, 't' text; 0 for another. */
 static int column_kind(const trans *x, int i)
@@ -272,8 +269,7 @@ static void put_nan(trans *x)
 static void put_inf(trans *x, int minus)
 {
     if (x->d == SQLITE) { put(x, minus ? "(-9e999)" : "9e999"); return; }
-    if (x->d == SQLSERVER) { put(x, "EXP(CAST(1000 AS FLOAT))"); return; }
-    if (in(x, NO_INF)) { put(x, INF_ERROR); return; }
+    if (in(x, MYSQLS)) { put(x, INF_ERROR); return; }
     put(x, minus ? "CAST('-Infinity' AS " : "CAST('Infinity' AS ");
     put_double(x);
     put(x, ")");
@@ -285,7 +281,6 @@ static void put_text(trans *x, int lo, int hi)
     wrap(x, "CAST(", lo, hi, x->d == POSTGRES || x->d == SQLITE ? " AS TEXT)" :
 	 x->d == MYSQL ? " AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_bin" :
 	 x->d == MARIADB ? " AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_nopad_bin" :
-	 x->d == SQLSERVER ? " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2" :
 	 in(x, BIT(SPARK) | BIT(BIGQUERY)) ? " AS STRING)" : " AS VARCHAR)");
 }
 
@@ -298,7 +293,7 @@ static void put_cast(trans *x, int lo, int hi, int type)
 	v = h == l + 1 ? special(x, l) : 0;
 	if (v == 1) { put_nan(x); return; }
 	if (v == 2 || v == 3) { put_inf(x, v == 3); return; }
-	if (v == 4 && in(x, NO_INF)) {		/* a literal: no rounding by a decimal type */
+	if (v == 4 && in(x, MYSQLS)) {		/* a literal: no rounding by a decimal type */
 	    const char *s = x->sql + x->t[l].s + 1;
 	    int n = x->t[l].e - x->t[l].s - 2, k, e = 0;
 	    for (k = 0; k < n; k++) e |= s[k] == 'e' || s[k] == 'E';
@@ -308,7 +303,7 @@ static void put_cast(trans *x, int lo, int hi, int type)
 	    return;
 	}
     }
-    if (!is(x, type, "varchar") && in(x, NO_CASTBOOL) && is_bool(x, l, h) && !(x->d == SQLSERVER && h - l <= 3)) {
+    if (!is(x, type, "varchar") && in(x, BOOL_TYPE) && is_bool(x, l, h)) {
 	int dbl = is(x, type, "double");
 	wrap(x, "(CASE WHEN ", l, h, dbl ? " THEN 1e0 WHEN NOT (" : " THEN 1 WHEN NOT (");
 	wrap(x, "", l, h, dbl ? ") THEN 0e0 END)" : ") THEN 0 END)");
@@ -362,7 +357,7 @@ static int put_function(trans *x, int i, int lo, int hi)
 	return 1;
     }
     if (is(x, i, "isfinite")) {
-	if (in(x, NO_INF)) self(x, lo, hi, "=");
+	if (in(x, MYSQLS)) self(x, lo, hi, "=");
 	else if (d == SQLITE) wrap(x, "(abs(", lo, hi, ") < 9e999)");
 	else if (d == TRINO) wrap(x, "is_finite(", lo, hi, ")");
 	else if (d == BIGQUERY) { wrap(x, "(NOT (IS_INF(", lo, hi, ") OR "); wrap(x, "IS_NAN(", lo, hi, ")))"); }
@@ -370,13 +365,13 @@ static int put_function(trans *x, int i, int lo, int hi)
 	return 1;
     }
     if (is(x, i, "isinf")) {
-	if (in(x, NO_INF)) self(x, lo, hi, "<>");
+	if (in(x, MYSQLS)) self(x, lo, hi, "<>");
 	else if (d == TRINO) wrap(x, "is_infinite(", lo, hi, ")");
 	else if (d == BIGQUERY) wrap(x, "IS_INF(", lo, hi, ")");
 	else { wrap(x, "(abs(", lo, hi, ") = "); put_inf(x, 0); put(x, ")"); }
 	return 1;
     }
-    if (is(x, i, "log2") && in(x, BIT(POSTGRES) | BIT(BIGQUERY) | BIT(SQLSERVER))) {
+    if (is(x, i, "log2") && in(x, BIT(POSTGRES) | BIT(BIGQUERY))) {
 	if (d == POSTGRES) wrap(x, "(ln(", lo, hi, ") / 0.6931471805599453094e0)");
 	else wrap(x, "LOG(", lo, hi, ", 2)");
 	return 1;
@@ -385,15 +380,12 @@ static int put_function(trans *x, int i, int lo, int hi)
 	wrap(x, "(log(", lo, hi, is(x, i, "ln") ? ") / log(2.718281828459045235))" : ") / log(2.0))");
 	return 1;
     }
-    if (is(x, i, "ln") && d == SQLSERVER) { wrap(x, "LOG(", lo, hi, ")"); return 1; }
     if (is(x, i, "pow") && c < hi) {
-	if (d == SQLSERVER) wrap(x, "POWER(CAST(", lo, c, " AS FLOAT), ");	/* (the type of the base) */
-	else wrap(x, "POWER(", lo, c, ", ");
+	wrap(x, "POWER(", lo, c, ", ");
 	emit(x, c + 1, hi);
 	put(x, ")");
 	return 1;
     }
-    if (is(x, i, "round") && c == hi && d == SQLSERVER) { wrap(x, "ROUND(", lo, hi, ", 0)"); return 1; }
     if (is(x, i, "greatest") && d == SQLITE) { wrap(x, "max(", lo, hi, ")"); return 1; }
     if (is(x, i, "least") && d == SQLITE) { wrap(x, "min(", lo, hi, ")"); return 1; }
     if (is(x, i, "nullif") && c < hi && in(x, BIT(TRINO) | BIT(BIGQUERY)) && is_nan_cast(x, c + 1, hi)) {
@@ -403,12 +395,6 @@ static int put_function(trans *x, int i, int lo, int hi)
     }
     if (is(x, i, "nullif") && c < hi && in(x, NO_NAN) && is_nan_cast(x, c + 1, hi)) {
 	wrap(x, "(", lo, c, ")");
-	return 1;
-    }
-    if (is(x, i, "coalesce") && d == SQLSERVER && c < hi && is_bool(x, lo, c)) {	/* (no truth values) */
-	int yes = is(x, c + 1, "true");
-	wrap(x, yes ? "(CASE WHEN NOT (" : "(CASE WHEN (", lo, c,
-	     yes ? ") THEN 0 ELSE 1 END = 1)" : ") THEN 1 ELSE 0 END = 1)");
 	return 1;
     }
     if (is(x, i, "grouping") && in(x, ONE_GROUPING) && c < hi) {
@@ -493,10 +479,6 @@ static void put_items(trans *x, int lo, int hi, int slo, int shi)
 	    snprintf(num, sizeof num, "%lld", mask_of(x, a + 4, x->t[a + 3].m, slo, shi));
 	    put(x, num);
 	    wrap(x, " ", as, b, NULL);
-	} else if (x->d == SQLSERVER && is_bool(x, a, as)) {
-	    wrap(x, "CASE WHEN ", a, as, " THEN 1 WHEN NOT (");
-	    wrap(x, "", a, as, ") THEN 0 END ");
-	    emit(x, as, b);
 	} else emit(x, a, b);
 	if (b == a + 3 && is(x, a, "s") && x->t[a + 1].k == '.' && in(x, TEXT_COLLATION) && column_kind(x, a + 2) == 't') {
 	    put(x, " AS ");				/* (the name that the cast hides) */
@@ -519,7 +501,6 @@ static void put_select(trans *x, int lo, int hi)
 	put(x, first ? "SELECT " : " UNION ALL SELECT ");
 	first = 0;
 	if (distinct) put(x, "DISTINCT ");
-	if (limit < hi && x->d == SQLSERVER) wrap(x, "TOP (", limit + 1, hi, ") ");
 	put_items(x, items, min2(from, min2(group, end)), slo, shi);
 	if (from < hi) { put(x, " "); emit(x, from, min2(group, end)); }
 	if (split) {
@@ -535,7 +516,7 @@ static void put_select(trans *x, int lo, int hi)
 	if (!split || after(x, s) >= sets_hi) break;
     }
     if (order < hi) { put(x, " "); emit(x, order, min2(limit, hi)); }
-    if (limit < hi && x->d != SQLSERVER) { put(x, " "); emit(x, limit, hi); }
+    if (limit < hi) { put(x, " "); emit(x, limit, hi); }
 }
 
 /* (VALUES (a, b), ...) AS t(k, v), from the bracket i: the token after it. */
@@ -617,11 +598,6 @@ static void emit(trans *x, int lo, int hi)
 		continue;
 	    }
 	    if (is(x, i, "materialized") && is(x, i - 1, "as")) { i++; continue; }
-	    if (x->d == SQLSERVER && (is(x, i, "true") || is(x, i, "false"))) {
-		put(x, is(x, i, "true") ? "(1 = 1)" : "(1 = 0)");
-		i++;
-		continue;
-	    }
 	    if (i > 0 && x->t[i - 1].k == '.') put_name(x, i);
 	    else add(x, x->sql + t->s, (size_t) (t->e - t->s));
 	    i++;

@@ -141,3 +141,10 @@ for (db in names(cons)) {
 }
 
 expect_error(design_matrix(~x, structure(list(), class = "nothing"), table = "d"), info = "no connection")
+
+## SQL Server, as odbc describes it
+methods::setClass("XtXFakeOdbc", contains = "DBIConnection")
+methods::setMethod(DBI::dbGetInfo, "XtXFakeOdbc", function(dbObj, ...) list(dbms.name = "Microsoft SQL Server"))
+expect_error(design_matrix(~x, methods::new("XtXFakeOdbc"), table = "d"), "do not support SQL Server")
+methods::removeMethod(DBI::dbGetInfo, "XtXFakeOdbc")
+methods::removeClass("XtXFakeOdbc")

@@ -158,16 +158,15 @@ DuckDB is the fastest choice for files and for data on your own machine. When th
   [SQLite], [RSQLite], [sqlite3], [R and Python],
   [Spark, Databricks], [sparklyr, odbc], [a PySpark session, databricks-sql], [Python, on Spark],
   [Trino, Presto, Athena], [noctua, RPresto], [trino, pyathena], [Python, on Trino],
-  [SQL Server], [odbc], [pyodbc, SQLAlchemy], [Syntax only],
   [BigQuery], [bigrquery], [google-cloud-bigquery], [Syntax only],
 )
 
-Tested means that the results are those of the same rows in memory. For the last two rows only the syntax of the SQL is checked: compare a first result with the same computation in memory.
+Tested means that the results are those of the same rows in memory. For BigQuery only the syntax of the SQL is checked: compare a first result with the same computation in memory. SQL Server is not supported.
 
 Some things differ from DuckDB:
 
 - Functions that SQL does not compute, such as `poly()`, are an error. From DuckDB, R evaluates them.
-- MySQL, MariaDB and SQL Server have no infinity: a term that is infinite is an error there.
+- MySQL and MariaDB have no infinity: a term that is infinite is an error there.
 - SQLite, MySQL and MariaDB have no Boolean columns: true is the number 1.
 - SQL expressions that you write are read as DuckDB's, then translated.
 

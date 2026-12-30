@@ -328,9 +328,9 @@ class FormulaicMaterializer(FormulaMaterializer):
     for a product, column layout or model spec.
 
     A connection to another database works in the same way, with the name of a table or view in
-    ``materializer_params={"table": name}``: PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena or
-    BigQuery, as a DB-API connection, an engine or connection of SQLAlchemy, or a session of PySpark. The SQL for SQL
-    Server and BigQuery is only checked for its syntax.
+    ``materializer_params={"table": name}``: PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena or BigQuery, as a
+    DB-API connection, an engine or connection of SQLAlchemy, or a session of PySpark. The SQL for BigQuery is only
+    checked for its syntax. SQL Server is not supported.
 
     The result is formulaic's ``ModelMatrix`` around the design, or one for each part of the formula (``m.lhs``,
     ``m.rhs``). Its ``model_spec`` makes the same design of new data in a data frame, with the levels, contrasts and

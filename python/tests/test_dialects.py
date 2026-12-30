@@ -241,8 +241,7 @@ def test_infinity_is_never_a_missing_value(con):
 
 
 # The text of the statements: no server needed
-@pytest.mark.parametrize("dialect", ["postgres", "sqlite", "mysql", "mariadb", "sqlserver", "spark", "trino",
-                                     "bigquery"])
+@pytest.mark.parametrize("dialect", ["postgres", "sqlite", "mysql", "mariadb", "spark", "trino", "bigquery"])
 def test_strings_and_names_are_quoted(dialect):
     sql = _core.sql_translate(dialect, """SELECT s."a""b`" AS k FROM "sch"."Tab" AS s WHERE s.f = 'it''s \\'""", [], "")
     back = dialect in ("mysql", "mariadb", "spark", "bigquery")
@@ -258,6 +257,21 @@ def test_duckdb_and_unknown_dialects():
     assert _core.sql_translate("sqlite", "SELECT 'open", [], "") == "SELECT 'open"
     with pytest.raises(ValueError, match="unknown SQL dialect"):
         _core.sql_translate("oracle", sql, [], "")
+
+
+def _stand_in(module, name="Connection", **attributes):
+    """A connection that a remote design recognises by the name of its class and module, without its driver."""
+    return type(name, (), {"__module__": module, "cursor": lambda self: None, **attributes})()
+
+
+@pytest.mark.parametrize("con", [
+    _stand_in("pymssql._pymssql"),
+    _stand_in("pyodbc", getinfo=lambda self, key: "Microsoft SQL Server"),
+    _stand_in("sqlalchemy.engine.base", exec_driver_sql=None, dialect=type("mssql", (), {"name": "mssql"})),
+], ids=["pymssql", "pyodbc", "sqlalchemy"])
+def test_sql_server_is_not_supported(con):
+    with pytest.raises(ValueError, match="do not support SQL Server"):
+        model_matrix("~ x", con, materializer=M, materializer_params={"table": "t"})
 
 
 def test_fuse(con):

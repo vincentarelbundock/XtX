@@ -95,18 +95,17 @@ def _type(name: str) -> str:
         return "BOOLEAN"
     if base in ("date",):
         return "DATE"
-    if base.startswith(("timestamp", "datetime", "smalldatetime")):
+    if base.startswith(("timestamp", "datetime")):
         return "TIMESTAMP"
     if base.startswith("interval") or base in ("point", "year"):
         return base.upper()
-    if base.startswith(("float", "double", "real", "numeric", "decimal", "number", "bignumeric", "money",
-                        "smallmoney")):
+    if base.startswith(("float", "double", "real", "numeric", "decimal", "number", "bignumeric", "money")):
         return "DOUBLE"
     if base in ("bigint", "int8", "int64", "long"):
         return "BIGINT"
     if "int" in base or base in ("short", "byte", "smallserial", "serial", "bigserial"):
         return "INTEGER"
-    if any(w in base for w in ("char", "text", "string", "clob", "uuid", "uniqueidentifier", "enum", "bpchar")):
+    if any(w in base for w in ("char", "text", "string", "clob", "uuid", "enum", "bpchar")):
         return "VARCHAR"
     return name.upper()
 
@@ -130,6 +129,8 @@ class DialectConnection:
         if self._engine:
             self._con = con.connect()
         self.dialect = dialect or self._find()
+        if self.dialect == "sqlserver":
+            raise ValueError("Remote designs do not support SQL Server.")
 
     def close(self) -> None:
         """Give a connection back to its engine. That of the user stays open."""
@@ -222,9 +223,6 @@ class DialectConnection:
             sql = f"DESCRIBE TABLE {quoted}"
         elif self.dialect == "trino":
             sql = f"DESCRIBE {quoted}"
-        elif self.dialect == "sqlserver":
-            sql = ("SELECT c.name, t.name FROM sys.columns c JOIN sys.types t ON c.user_type_id = t.user_type_id "
-                   f"WHERE c.object_id = OBJECT_ID({_text(quoted)}) ORDER BY c.column_id")
         else:
             schema = ref[:-len(_identifier(name))]
             sql = self.translate(f"SELECT column_name, data_type FROM {schema}INFORMATION_SCHEMA.COLUMNS "

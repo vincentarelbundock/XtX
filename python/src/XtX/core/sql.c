@@ -382,7 +382,7 @@ int xtx_sql_column_limit(const char *dialect)
     if (!dialect) return INT_MAX;
     if (!strcmp(dialect, "sqlite")) return 2000;
     if (!strcmp(dialect, "postgres")) return 1664;
-    if (!strcmp(dialect, "mysql") || !strcmp(dialect, "mariadb") || !strcmp(dialect, "sqlserver")) return 4096;
+    if (!strcmp(dialect, "mysql") || !strcmp(dialect, "mariadb")) return 4096;
     return INT_MAX;
 }
 

@@ -19,9 +19,9 @@
 * `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once. An expression can use the results of earlier ones by name, such as `b = solve(xtx, xty)`.
 * `design_statistic(x, "mean", by = g)` of remote columns is one query instead of two, 10 to 20% faster on 10 million rows.
 * `design_matrix(formula, con, table = )` accepts DBI connections to
-  PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Spark, Trino, Athena and
-  BigQuery, in addition to DuckDB. The SQL for SQL Server and BigQuery has
-  not been run on a server.
+  PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena and BigQuery, in
+  addition to DuckDB. The SQL for BigQuery has not been run on a server. SQL
+  Server is not supported.
 * The columns of a remote design have the matrix algebra of a matrix in
   memory: `crossprod(Z)`, `crossprod(Z, w * Z)`, `crossprod(Z, D)`,
   `Z %*% B`, `t(Z) %*% X`, `tcrossprod(Z, B)`, `colSums(Z)`, `colMeans(Z)`

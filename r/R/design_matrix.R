@@ -171,18 +171,18 @@
 #'
 #' @section Other databases:
 #' Besides DuckDB, `con` can be a DBI connection to PostgreSQL or Redshift,
-#' MySQL, MariaDB, SQLite, SQL Server, Spark or Databricks, Trino, Presto or
-#' Athena, or BigQuery. XtX writes its statements for DuckDB and translates
-#' them. The results are tested on SQLite, PostgreSQL, MySQL and MariaDB
-#' from R, and also on Spark and Trino from the Python package, which shares the
-#' translator. The SQL for SQL Server and BigQuery is only checked for its
-#' syntax: compare a first result with the same rows in memory.
+#' MySQL, MariaDB, SQLite, Spark or Databricks, Trino, Presto or Athena, or
+#' BigQuery. SQL Server is not supported. XtX writes its statements for
+#' DuckDB and translates them. The results are tested on SQLite, PostgreSQL,
+#' MySQL and MariaDB from R, and also on Spark and Trino from the Python
+#' package, which shares the translator. The SQL for BigQuery is only checked
+#' for its syntax: compare a first result with the same rows in memory.
 #'
 #' What differs from DuckDB:
 #' * A variable that SQL does not compute, such as [stats::poly()], is an
 #'   error: R evaluates it only for DuckDB data.
-#' * SQLite, MySQL, MariaDB and SQL Server have no `NaN`, and all but SQLite
-#'   no infinity: a column of a design that is infinite is an error there.
+#' * SQLite, MySQL and MariaDB have no `NaN`, and MySQL and MariaDB have no
+#'   infinity: a column of a design that is infinite is an error there.
 #' * SQLite, MySQL and MariaDB have no logical columns: `TRUE` is the number 1.
 #' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'

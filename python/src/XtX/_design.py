@@ -1011,8 +1011,8 @@ def design_statistic(x: Any, stat: str = "sum", by: Any = None, *, weights: Any 
     made with ``lazy=True``, its ``.values`` can be lazy. Use ``g @ result``
     or ``s = result.values; s.T @ s`` to stay in SQL, or ``result.to_numpy()``
     to read the matrix. Frequency-weighted variances and standard deviations
-    return arrays of group results. Repeated sweeps on SQL Server and weighted
-    means outside DuckDB can also use the ordinary array path.
+    return arrays of group results. Weighted means outside DuckDB
+    can also use the ordinary array path.
     """
     x = unwrap(x)
     from ._groups import Groups, GroupStatistics, _by_codes, _group_diagnostic
