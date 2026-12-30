@@ -379,6 +379,16 @@ def test_threads_share_a_connection_and_a_design():
     assert not errors
 
 
+def test_a_design_does_not_keep_its_statements(monkeypatch):
+    con = duckdb.connect()
+    con.register("frame", _frame())
+    con.execute("CREATE TABLE d AS SELECT * FROM frame")
+    monkeypatch.setattr(_remote, "_LOG_SQL", False)
+    D = design_matrix("x + f", con, table="d")
+    D.crossprod()
+    assert len(D._log) == 0
+
+
 def _designs(con, source):
     """A design of each of two tables, whose X'X differ, on the connection `con`."""
     for k in (1, 2):

@@ -42,6 +42,7 @@ from ._graph import active, record
 import ast
 import itertools
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, Callable
@@ -63,6 +64,9 @@ _FLOAT_NUMERIC = ("FLOAT", "DOUBLE", "DECIMAL", "REAL")
 # The most cells of a table the core builds before adding cell by cell
 # (0: the core's own cap, that of the in-memory kernels).
 _CELL_CAP = 0.0
+
+# Does a design keep the statements it sends? For the tests: a design that lives long would keep them all.
+_LOG_SQL = False
 
 
 def is_connection(x: Any) -> bool:
@@ -383,7 +387,7 @@ class RemoteDesign(_RemoteRows):
     """
 
     def __init__(self, con: Any, source: str, types: dict[str, str], layout: Callable,
-                 filt: str, log: list, pending_levels: bool):
+                 filt: str, log: Any, pending_levels: bool):
         self._held: tuple = ()  # what has the temporary tables that the source reads
         self._con, self._source, self._types = con, source, types
         self._duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
@@ -1063,7 +1067,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         raise ValueError("A connection needs the name of a table or view: give `materializer_params={\"table\": name}`, "
                          "or `con.table(name)` with DuckDB.")
     _no_nul(table, "table")
-    log: list[str] = []
+    log: Any = [] if _LOG_SQL else deque(maxlen=0)
 
     def run(q: str):
         if _explain.previewing.get():
