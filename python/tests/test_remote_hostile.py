@@ -21,7 +21,7 @@ def con():
 def test_embedded_nul_is_refused(con):
     # a C string ends at the NUL: "a\0b" would be quoted as a, another column
     with pytest.raises(ValueError, match="null character"):
-        _core.sql_quote(None, ["a\0b"])
+        _core.sql_quote(["a\0b"])
     d = pd.DataFrame({"y": [1.0, 2.0, 3.0, 4.0], "x": [1.0, 3.0, 2.0, 5.0], "a": [9.0, 9.0, 9.0, 9.0]})
     con.register("d", d)
     con.execute('CREATE TABLE t AS SELECT *, x * 2 AS "a\0b" FROM d')

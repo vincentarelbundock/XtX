@@ -7,7 +7,6 @@
  *  types, no JSON.
  */
 
-#include <ctype.h>
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -105,141 +104,33 @@ static int cmp_int(const void *a, const void *b) { int x = *(const int *) a, y =
 /* ------------------------------------------------------------------------
    Quoting identifiers
    ------------------------------------------------------------------------ */
-struct xtx_sql_kw { int n; char **w; };
-
-/* The keywords of DuckDB 1.x (duckdb_keywords(), every category), lower case, sorted by bytes: what DuckDB's R
-   driver quotes beside names that are not plain words. */
-static const char *const default_kw[] = {
-	"abort", "absolute", "access", "action", "add", "admin", "after", "aggregate", "all", "also",
-	"alter", "always", "analyse", "analyze", "and", "anti", "any", "approx", "array", "as", "asc",
-	"asof", "assertion", "assignment", "asymmetric", "at", "attach", "attribute", "authorization",
-	"backward", "before", "begin", "between", "bigint", "binary", "bit", "boolean", "both", "by",
-	"cache", "call", "called", "cascade", "cascaded", "case", "cast", "catalog", "centuries",
-	"century", "chain", "char", "character", "characteristics", "check", "checkpoint", "class",
-	"close", "cluster", "coalesce", "collate", "collation", "column", "columns", "columns",
-	"comment", "comments", "commit", "committed", "compression", "concurrently", "configuration",
-	"conflict", "connect", "connection", "constraint", "constraints", "content", "continue",
-	"conversion", "copy", "cost", "create", "cross", "csv", "cube", "current", "cursor", "cycle",
-	"data", "database", "day", "days", "deallocate", "dec", "decade", "decades", "decimal",
-	"declare", "default", "defaults", "deferrable", "deferred", "definer", "delete", "delimiter",
-	"delimiters", "depends", "desc", "describe", "destroy", "detach", "dictionary", "disable",
-	"discard", "disconnect", "distance", "distinct", "do", "document", "domain", "double", "drop",
-	"each", "else", "enable", "encoding", "encrypted", "end", "enum", "error", "escape", "event",
-	"exact", "except", "exclude", "excluding", "exclusive", "execute", "exists", "explain",
-	"export", "export_state", "extension", "extensions", "external", "extract", "false", "family",
-	"fetch", "filter", "first", "float", "following", "for", "force", "foreign", "forward",
-	"freeze", "from", "full", "function", "functions", "generated", "generated", "glob", "global",
-	"grant", "granted", "group", "grouping", "grouping_id", "groups", "handler", "having",
-	"header", "hold", "hour", "hours", "identity", "if", "ignore", "ilike", "immediate",
-	"immutable", "implicit", "import", "in", "include", "including", "increment", "index",
-	"indexes", "inherit", "inherits", "initially", "inline", "inner", "inout", "input",
-	"insensitive", "insert", "install", "instead", "int", "integer", "intersect", "interval",
-	"into", "invoker", "is", "isnull", "isolation", "join", "json", "key", "label", "lambda",
-	"language", "large", "last", "lateral", "leading", "leakproof", "left", "level", "like",
-	"limit", "listen", "load", "local", "location", "lock", "locked", "logged", "macro", "map",
-	"map", "mapping", "match", "matched", "materialized", "maxvalue", "merge", "method",
-	"microsecond", "microseconds", "millennia", "millennium", "millisecond", "milliseconds",
-	"minute", "minutes", "minvalue", "mode", "month", "months", "move", "name", "names",
-	"national", "natural", "nchar", "nearest", "new", "next", "no", "none", "not", "nothing",
-	"notify", "notnull", "nowait", "null", "nullif", "nulls", "numeric", "object", "of", "off",
-	"offset", "oids", "old", "on", "only", "operator", "option", "options", "or", "order",
-	"ordinality", "others", "out", "outer", "over", "overlaps", "overlay", "overriding", "owned",
-	"owner", "parallel", "parser", "partial", "partition", "partitioned", "passing", "password",
-	"percent", "persistent", "pivot", "pivot_longer", "pivot_wider", "placing", "plans", "policy",
-	"position", "positional", "pragma", "preceding", "precision", "prepare", "prepared",
-	"preserve", "primary", "prior", "privileges", "procedural", "procedure", "program",
-	"publication", "qualify", "quarter", "quarters", "quote", "range", "read", "real", "reassign",
-	"recheck", "recursive", "ref", "references", "referencing", "refresh", "register", "reindex",
-	"relative", "release", "rename", "repeatable", "replace", "replica", "reset", "resource",
-	"resources", "respect", "restart", "restrict", "returning", "returns", "revoke", "right",
-	"role", "rollback", "rollup", "row", "rows", "rule", "sample", "savepoint", "schema",
-	"schemas", "scope", "scroll", "search", "second", "seconds", "secret", "secure", "security",
-	"select", "semi", "sequence", "sequences", "serializable", "server", "session", "set",
-	"setof", "sets", "share", "show", "similar", "similarity", "simple", "skip", "smallint",
-	"snapshot", "some", "sorted", "source", "sql", "stable", "standalone", "start", "statement",
-	"statistics", "stdin", "stdout", "storage", "stored", "strict", "strip", "struct", "struct",
-	"subscription", "substring", "summarize", "symmetric", "sysid", "system", "table", "tables",
-	"tablesample", "tablespace", "target", "temp", "template", "temporary", "text", "then",
-	"ties", "time", "timestamp", "to", "trailing", "transaction", "transform", "treat", "trigger",
-	"trim", "true", "truncate", "trusted", "try_cast", "try_cast", "tuple", "tuple", "type",
-	"types", "unbounded", "uncommitted", "unencrypted", "union", "unique", "unknown", "unlisten",
-	"unlogged", "unpack", "unpivot", "until", "update", "use", "user", "using", "vacuum", "valid",
-	"validate", "validator", "value", "values", "varchar", "variable", "variadic", "varying",
-	"verbose", "version", "view", "views", "virtual", "volatile", "week", "weeks", "when",
-	"where", "whitespace", "window", "with", "within", "without", "work", "wrapper", "write",
-	"xml", "xmlattributes", "xmlconcat", "xmlelement", "xmlexists", "xmlforest", "xmlnamespaces",
-	"xmlparse", "xmlpi", "xmlroot", "xmlserialize", "xmltable", "year", "years", "yes", "zone",
-};
-#define N_DEFAULT_KW ((int) (sizeof default_kw / sizeof default_kw[0]))
-
-xtx_sql_kw *xtx_sql_kw_new(int n, const char *const *words)
+/* Always quoted: a plain word may be a keyword of the database or of a later version, or be folded to another case. */
+static void quote_into(sbuf *b, const char *name)
 {
-    xtx_sql_kw *kw = (xtx_sql_kw *) calloc(1, sizeof *kw);
-    int i, j;
-    if (!kw) return NULL;
-    kw->w = (char **) calloc(n > 0 ? (size_t) n : 1, sizeof(char *));
-    if (!kw->w) { free(kw); return NULL; }
-    for (i = 0; i < n; i++) {
-	char *c = dupstr(words[i]);
-	if (!c) { xtx_sql_kw_free(kw); return NULL; }
-	for (j = 0; c[j]; j++) c[j] = (char) tolower((unsigned char) c[j]);
-	kw->w[kw->n++] = c;
+    sb_puts(b, "\"");
+    for (; *name; name++) {
+	if (*name == '"') sb_puts(b, "\"\"");
+	else sb_add(b, name, 1);
     }
-    qsort(kw->w, (size_t) kw->n, sizeof(char *), cmp_bytes);
-    return kw;
+    sb_puts(b, "\"");
 }
 
-void xtx_sql_kw_free(xtx_sql_kw *kw)
-{
-    int i;
-    if (!kw) return;
-    for (i = 0; i < kw->n; i++) free(kw->w[i]);
-    free(kw->w);
-    free(kw);
-}
-
-static int is_keyword(const xtx_sql_kw *kw, const char *low)
-{
-    int lo = 0, hi = kw ? kw->n : N_DEFAULT_KW;
-    while (lo < hi) {
-	int mid = lo + (hi - lo) / 2;
-	int c = strcmp(low, kw ? kw->w[mid] : default_kw[mid]);
-	if (c == 0) return 1;
-	if (c < 0) hi = mid; else lo = mid + 1;
-    }
-    return 0;
-}
-
-static void quote_into(sbuf *b, const xtx_sql_kw *kw, const char *name)
-{
-    size_t i, n = strlen(name);
-    int plain = n > 0 && (isalpha((unsigned char) name[0]) || name[0] == '_') && (unsigned char) name[0] < 128;
-    for (i = 0; plain && i < n; i++) {
-	unsigned char c = (unsigned char) name[i];
-	plain = c < 128 && (isalnum(c) || c == '_');
-    }
-    if (plain) {
-	char *low = dupstr(name);
-	if (!low) { b->bad = 1; return; }
-	for (i = 0; i < n; i++) low[i] = (char) tolower((unsigned char) low[i]);
-	plain = !is_keyword(kw, low);
-	free(low);
-    }
-    if (plain) { sb_add(b, name, n); return; }
-    sb_add(b, "\"", 1);
-    for (i = 0; i < n; i++) {
-	if (name[i] == '"') sb_add(b, "\"\"", 2);
-	else sb_add(b, name + i, 1);
-    }
-    sb_add(b, "\"", 1);
-}
-
-char *xtx_sql_quote(const xtx_sql_kw *kw, const char *name)
+char *xtx_sql_quote(const char *name)
 {
     sbuf b;
     sb_init(&b);
-    quote_into(&b, kw, name);
+    quote_into(&b, name);
     return sb_take(&b);
+}
+
+int xtx_sql_is_column(const char *e)
+{
+    e += strspn(e, "(");
+    if (strncmp(e, "CAST(s.\"", 8) != 0) return 0;
+    for (e += 8; *e && (*e != '"' || e[1] == '"'); e++) if (*e == '"') e++;
+    if (strncmp(e, "\" AS DOUBLE)", 12) != 0) return 0;
+    e += 12;
+    return e[strspn(e, ")")] == '\0';
 }
 
 /* ------------------------------------------------------------------------
@@ -249,18 +140,16 @@ typedef struct { int kind, coltype, nlevels, nsql; char *col; char **sql; } sqlv
 typedef struct { int nS, nM, ncols; int *S; char **M; double *strides; } sqlpart;
 
 struct xtx_sql {
-    const xtx_sql_kw *kw;
     char *select, *filter;
     int nvar, nvar_cap, npart, npart_cap;
     sqlvar *var;
     sqlpart *part;
 };
 
-xtx_sql *xtx_sql_new(const xtx_sql_kw *kw, const char *select, const char *filter)
+xtx_sql *xtx_sql_new(const char *select, const char *filter)
 {
     xtx_sql *g = (xtx_sql *) calloc(1, sizeof *g);
     if (!g) return NULL;
-    g->kw = kw;
     g->select = dupstr(select);
     g->filter = dupstr(filter);
     if (!g->select || !g->filter) { xtx_sql_free(g); return NULL; }
@@ -370,12 +259,12 @@ char *xtx_sql_vname(int j, int k, int u)
     return sb_take(&b);
 }
 
-static void key_into(sbuf *b, const xtx_sql *g, const sqlvar *v)
+static void key_into(sbuf *b, const sqlvar *v)
 {
     sbuf q;
     sb_init(&q);
     sb_puts(&q, "s.");
-    quote_into(&q, g->kw, v->col);
+    quote_into(&q, v->col);
     if (q.bad) { b->bad = 1; sb_free(&q); return; }
     if (v->kind == XTX_SQL_LOGICAL) {
 	if (v->coltype == XTX_SQL_COL_LOGICAL) sb_puts(b, q.p);
@@ -405,7 +294,7 @@ static void base_into(sbuf *b, const xtx_sql *g, int nextra, const char *const *
 	const sqlvar *v = &g->var[i];
 	if (v->kind == XTX_SQL_FACTOR || v->kind == XTX_SQL_LOGICAL) {
 	    SEP();
-	    key_into(b, g, v);
+	    key_into(b, v);
 	    sb_printf(b, " AS __xtx_c%d", i + 1);
 	} else if (v->kind == XTX_SQL_NUMERIC) {
 	    for (u = 0; u < v->nsql; u++) {
@@ -1203,7 +1092,7 @@ static const char *pred_key(predctx *c, int j)
     if (c->key[j - 1]) return c->key[j - 1];
     sb_init(&b);
     sb_puts(&b, "(");
-    key_into(&b, c->g, &c->g->var[j - 1]);
+    key_into(&b, &c->g->var[j - 1]);
     sb_puts(&b, ")");
     c->key[j - 1] = sb_keep(&b);
     if (!c->key[j - 1]) c->bad = 1;
@@ -1628,17 +1517,17 @@ static void join_into(sbuf *b, int n, const char *const *x, const char *sep, int
 }
 
 /* "s.<quoted col>" for each of the columns, joined by ", ". */
-static void scols_into(sbuf *b, const xtx_sql_kw *kw, int n, const char *const *cols)
+static void scols_into(sbuf *b, int n, const char *const *cols)
 {
     int i;
     for (i = 0; i < n; i++) {
 	if (i) sb_puts(b, ", ");
 	sb_puts(b, "s.");
-	quote_into(b, kw, cols[i]);
+	quote_into(b, cols[i]);
     }
 }
 
-char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, const char *const *sql,
+char *xtx_sql_var_ok(int kind, const char *col, int nsql, const char *const *sql,
 		     int nin, const char *const *inputs, const int *isdbl)
 {
     sbuf b;
@@ -1660,11 +1549,11 @@ char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, 
 	    const char *name = kind == XTX_SQL_FACTOR || kind == XTX_SQL_LOGICAL ? col : inputs[i];
 	    int dbl = kind != XTX_SQL_FACTOR && kind != XTX_SQL_LOGICAL && isdbl && isdbl[i];
 	    sb_puts(&c, "s.");
-	    quote_into(&c, kw, name);
+	    quote_into(&c, name);
 	    sb_puts(&c, " IS NOT NULL");
 	    if (dbl) {
 		sb_puts(&c, " AND NOT isnan(s.");
-		quote_into(&c, kw, name);
+		quote_into(&c, name);
 		sb_puts(&c, ")");
 	    }
 	}
@@ -1856,18 +1745,18 @@ char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b,
     return sb_take(&s);
 }
 
-char *xtx_sql_copy(const xtx_sql_kw *kw, const char *name, const char *from)
+char *xtx_sql_copy(const char *name, const char *from)
 {
     sbuf b;
     sb_init(&b);
     sb_puts(&b, "CREATE TEMPORARY TABLE ");
-    quote_into(&b, kw, name);
+    quote_into(&b, name);
     sb_puts(&b, " AS SELECT * FROM ");
-    quote_into(&b, kw, from);
+    quote_into(&b, from);
     return sb_take(&b);
 }
 
-char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
+char *xtx_sql_distinct(const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias)
 {
     sbuf b;
@@ -1876,10 +1765,10 @@ char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *fil
     sb_puts(&b, "SELECT DISTINCT ");
     for (i = 0; i < ncols; i++) {
 	if (i) sb_puts(&b, ", ");
-	scols_into(&b, kw, 1, cols + i);
+	scols_into(&b, 1, cols + i);
 	if (binary && binary[i]) {
 	    sb_puts(&b, " COLLATE \"binary\"");
-	    if (!alias) { sb_puts(&b, " AS "); quote_into(&b, kw, cols[i]); }
+	    if (!alias) { sb_puts(&b, " AS "); quote_into(&b, cols[i]); }
 	}
     }
     if (alias) sb_printf(&b, " AS %s", alias);

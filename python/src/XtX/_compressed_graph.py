@@ -153,7 +153,7 @@ class _Cells:
             elif layout:
                 # The adapter guarantees direct numeric references. Preserve
                 # integer keys for grouping, cast only after downloading cells.
-                keys.append("s." + _quote(d._kw, v.inputs)[0])
+                keys.append("s." + _quote(v.inputs)[0])
             else:
                 keys.append(v.sql)
         keys.extend(self.keys)

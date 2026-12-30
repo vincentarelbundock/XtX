@@ -170,22 +170,22 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_core_defaults", (DL_FUNC) &xtx_core_defaults, 0},
     {"xtx_remote_cell_design", (DL_FUNC) &xtx_remote_cell_design, 3},
     /* m6nd */
-    {"xtx_c_sql_kw", (DL_FUNC) &xtx_c_sql_kw, 1},
     {"xtx_c_sql_translate", (DL_FUNC) &xtx_c_sql_translate, 4},
     {"xtx_c_sql_repeatable", (DL_FUNC) &xtx_c_sql_repeatable, 1},
     {"xtx_c_sql_fusible", (DL_FUNC) &xtx_c_sql_fusible, 2},
     {"xtx_c_sql_fuse", (DL_FUNC) &xtx_c_sql_fuse, 3},
-    {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 2},
+    {"xtx_c_sql_quote", (DL_FUNC) &xtx_c_sql_quote, 1},
+    {"xtx_c_sql_is_column", (DL_FUNC) &xtx_c_sql_is_column, 1},
     {"xtx_c_sql_vnames", (DL_FUNC) &xtx_c_sql_vnames, 3},
     {"xtx_c_sql_prod", (DL_FUNC) &xtx_c_sql_prod, 4},
-    {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 5},
+    {"xtx_c_sql_base", (DL_FUNC) &xtx_c_sql_base, 4},
     {"xtx_c_sql_scan", (DL_FUNC) &xtx_c_sql_scan, 5},
-    {"xtx_c_sql_request", (DL_FUNC) &xtx_c_sql_request, 4},
-    {"xtx_c_sql_predict", (DL_FUNC) &xtx_c_sql_predict, 10},
+    {"xtx_c_sql_request", (DL_FUNC) &xtx_c_sql_request, 3},
+    {"xtx_c_sql_predict", (DL_FUNC) &xtx_c_sql_predict, 9},
 
 
-    {"xtx_c_sql_text", (DL_FUNC) &xtx_c_sql_text, 3},
-    {"xtx_c_sql_colsums_ex", (DL_FUNC) &xtx_c_sql_colsums_ex, 3},
+    {"xtx_c_sql_text", (DL_FUNC) &xtx_c_sql_text, 2},
+    {"xtx_c_sql_colsums_ex", (DL_FUNC) &xtx_c_sql_colsums_ex, 2},
     {NULL, NULL, 0}
 };
 

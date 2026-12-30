@@ -45,19 +45,19 @@ golden_table <- function(con, dir) {
 ## (xtx_sql_moments(): ys, w, wy) and "colsums" (xtx_sql_colsums():
 ## group, w, mean).
 golden_cases <- list(
-    list(name = "numeric", formula = y ~ x1 + x2, op = "moments", ys = "s.y"),
-    list(name = "one_factor", formula = y ~ f1 + x1, op = "moments", ys = "s.y"),
-    list(name = "interaction", formula = y ~ f1 * f2, op = "moments", ys = "s.y"),
-    list(name = "three_factors", formula = y ~ f1 + f2 + f3 + x1, op = "moments", ys = "s.y"),
-    list(name = "grouping_sets", formula = y ~ f1 + f2 + f3 + f4, op = "moments", ys = "s.y"),
-    list(name = "factor_x_num", formula = y ~ f1 * x1, op = "moments", ys = "s.y"),
-    list(name = "logical", formula = y ~ lg + x2, op = "moments", ys = "s.y"),
-    list(name = "expressions", formula = y ~ log(x2) + I(x1^2) + sqrt(x2), op = "moments", ys = "s.y"),
-    list(name = "weights", formula = y ~ f1 + x1, op = "moments", ys = "s.y", w = "s.w"),
-    list(name = "two_responses", formula = y ~ f1 + x1, op = "moments", ys = c("s.y", "s.y2")),
-    list(name = "wy", formula = y ~ f1 * x1, op = "moments", ys = "s.y", w = "s.w", wy = "s.w"),
-    list(name = "colsums_group", formula = y ~ f1 + x1, op = "colsums", group = "s.g"),
-    list(name = "colsums_mean_w", formula = y ~ f1 * x1, op = "colsums", w = "s.w", mean = TRUE)
+    list(name = "numeric", formula = y ~ x1 + x2, op = "moments", ys = 's."y"'),
+    list(name = "one_factor", formula = y ~ f1 + x1, op = "moments", ys = 's."y"'),
+    list(name = "interaction", formula = y ~ f1 * f2, op = "moments", ys = 's."y"'),
+    list(name = "three_factors", formula = y ~ f1 + f2 + f3 + x1, op = "moments", ys = 's."y"'),
+    list(name = "grouping_sets", formula = y ~ f1 + f2 + f3 + f4, op = "moments", ys = 's."y"'),
+    list(name = "factor_x_num", formula = y ~ f1 * x1, op = "moments", ys = 's."y"'),
+    list(name = "logical", formula = y ~ lg + x2, op = "moments", ys = 's."y"'),
+    list(name = "expressions", formula = y ~ log(x2) + I(x1^2) + sqrt(x2), op = "moments", ys = 's."y"'),
+    list(name = "weights", formula = y ~ f1 + x1, op = "moments", ys = 's."y"', w = 's."w"'),
+    list(name = "two_responses", formula = y ~ f1 + x1, op = "moments", ys = c('s."y"', 's."y2"')),
+    list(name = "wy", formula = y ~ f1 * x1, op = "moments", ys = 's."y"', w = 's."w"', wy = 's."w"'),
+    list(name = "colsums_group", formula = y ~ f1 + x1, op = "colsums", group = 's."g"'),
+    list(name = "colsums_mean_w", formula = y ~ f1 * x1, op = "colsums", w = 's."w"', mean = TRUE)
 )
 
 ## Runs a case on `con` (the table d loaded): returns the spec and request

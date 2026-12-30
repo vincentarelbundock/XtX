@@ -91,7 +91,7 @@ node <- function(col) names(XtX:::xtx_frame_nodes(unclass(col)$frame))
 count <- function(pattern, x) lengths(regmatches(x, gregexpr(pattern, x)))
 expect_equal(count(paste0(" AS \"?", node(pp), "_1"), sql), 1L)
 expect_equal(count(paste0(" AS \"?", node(qq), "_1"), sql), 1L)
-expect_equal(count("FROM d\\b", sql), 1L)
+expect_equal(count("FROM \"d\"", sql), 1L)
 
 ## ---- p - p, p - q, exceptional values ----
 expect_true(all(by_id(pp - pp) == 0))

@@ -131,21 +131,21 @@ SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);
 SEXP xtx_remote_cell_design(SEXP, SEXP, SEXP);
 /* m6nd */
-SEXP xtx_c_sql_kw(SEXP);
-SEXP xtx_c_sql_quote(SEXP, SEXP);
+SEXP xtx_c_sql_quote(SEXP);
 SEXP xtx_c_sql_translate(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_repeatable(SEXP);
 SEXP xtx_c_sql_fusible(SEXP, SEXP);
 SEXP xtx_c_sql_fuse(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_prod(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_is_column(SEXP);
+SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_request(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_request(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 
 
-SEXP xtx_c_sql_text(SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_colsums_ex(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_text(SEXP, SEXP);
+SEXP xtx_c_sql_colsums_ex(SEXP, SEXP);
 
 #endif

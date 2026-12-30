@@ -1,5 +1,5 @@
-## The SQL generator of the C core (core/sql.c, Kata m6nd): identifier quoting
-## as the driver does it, the byte order of products and the plan of a scan.
+## The SQL generator of the C core (core/sql.c, Kata m6nd): identifier quoting,
+## the byte order of products and the plan of a scan.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -10,39 +10,9 @@ library(XtX)
 source("helpers.R")
 con <- test_con()
 
-## quoting: the same as DBI's on plain words, odd names and every keyword in every case
-words <- con@reserved_words
-x <- c(
-    "a",
-    "A",
-    "a b",
-    "group",
-    "Group",
-    "SELECT",
-    "_x",
-    "1a",
-    "x1",
-    "é",
-    "a\"b",
-    "__xtx_v1",
-    "order",
-    "type",
-    "left",
-    "default",
-    "year",
-    "name",
-    "a.b",
-    "",
-    "x y\"z",
-    toupper(words),
-    tools::toTitleCase(words),
-    words
-)
-D0 <- list(src = list(holder = list2env(list(con = con))))
-expect_identical(XtX:::xtx_qi(D0, x), as.character(DBI::dbQuoteIdentifier(con, x)))
-## the table compiled in does the same (on this DuckDB)
-q0 <- .Call(XtX:::C_xtx_c_sql_quote, NULL, enc2utf8(x))
-expect_identical(q0, as.character(DBI::dbQuoteIdentifier(con, x)))
+## identifiers are always quoted
+x <- c("a", "Group", "a b", "1a", "\u00e9", "a\"b", "a.b", "")
+expect_identical(XtX:::xtx_qi(NULL, x), paste0('"', gsub('"', '""', enc2utf8(x), fixed = TRUE), '"'))
 
 ## products: keep the order of long interactions; responses and weights after them
 expect_identical(
@@ -172,13 +142,13 @@ expect_true(grepl("^CAST\\(\\(enum_code\\(.*\\) \\+ 1\\) = [0-9]+ AS DOUBLE\\)$"
 expect_identical(one$joins, "")
 dense <- XtX:::xtx_sql_predict(D1, matrix(rnorm(ncol(D1)), ncol = 1L))
 expect_true(grepl("list_extract([", dense$preds, fixed = TRUE)) # a list of the values by the code
-expect_true(grepl('CAST((s.h COLLATE "binary") AS VARCHAR) = xtx_p1.k1', dense$joins, fixed = TRUE))
+expect_true(grepl('CAST((s."h" COLLATE "binary") AS VARCHAR) = xtx_p1.k1', dense$joins, fixed = TRUE))
 Dt <- design_matrix(~tf, con, table = "pd")
 pt <- XtX:::xtx_sql_predict(Dt, matrix(rnorm(ncol(Dt)), ncol = 1L))
 expect_true(grepl("^ LEFT JOIN \\(VALUES \\(", pt$joins)) # text: a joined table of the values
 expect_true(grepl("'it''s'", pt$joins, fixed = TRUE)) # quoted as the driver does
 expect_true(grepl("xtx_p1.v1", pt$preds, fixed = TRUE))
-expect_true(grepl('CAST((s.tf COLLATE "binary") AS VARCHAR) = xtx_p1.k1', pt$joins, fixed = TRUE))
+expect_true(grepl('CAST((s."tf" COLLATE "binary") AS VARCHAR) = xtx_p1.k1', pt$joins, fixed = TRUE))
 ## a column of zeros, and the selection of no term
 expect_identical(XtX:::xtx_sql_predict(D1, matrix(0, ncol(D1), 2L))$preds[1L] != "", TRUE)
 
@@ -206,7 +176,6 @@ expect_error(
     .Call(
         XtX:::C_xtx_c_sql_predict,
         args,
-        XtX:::xtx_sql_kw(D1),
         vector("list", length(D1$vars)),
         rep(FALSE, length(D1$vars)),
         vector("list", length(D1$vars)),
@@ -231,7 +200,7 @@ D0 <- list(src = list(holder = list2env(list(con = con))))
 
 ## conditions: a factor, a numeric expression, host-evaluated inputs (doubles also tested for NaN)
 expect_identical(txt(D0, "var_ok", 1L, "a b", NULL, NULL, logical()), "(s.\"a b\" IS NOT NULL)")
-expect_identical(txt(D0, "var_ok", 2L, "l", NULL, NULL, logical()), "(s.l IS NOT NULL)")
+expect_identical(txt(D0, "var_ok", 2L, "l", NULL, NULL, logical()), '(s."l" IS NOT NULL)')
 expect_identical(txt(D0, "var_ok", 3L, NULL, "x + 1", NULL, logical()), "((x + 1) IS NOT NULL AND NOT isnan(x + 1))")
 expect_identical(
     txt(D0, "var_ok", 3L, NULL, c("p1", "p2", "p1"), NULL, logical()),
@@ -239,7 +208,7 @@ expect_identical(
 )
 expect_identical(
     txt(D0, "var_ok", 4L, NULL, NULL, c("u", "group", "u", "v"), c(TRUE, FALSE, TRUE, FALSE)),
-    "(s.u IS NOT NULL AND NOT isnan(s.u)) AND (s.\"group\" IS NOT NULL) AND (s.v IS NOT NULL)"
+    "(s.\"u\" IS NOT NULL AND NOT isnan(s.\"u\")) AND (s.\"group\" IS NOT NULL) AND (s.\"v\" IS NOT NULL)"
 )
 expect_identical(txt(D0, "var_ok", 4L, NULL, NULL, NULL, logical()), "TRUE")
 expect_identical(txt(D0, "all_ok", c("a", "TRUE", "b")), "(a) AND (TRUE) AND (b)")
@@ -266,11 +235,11 @@ expect_identical(
 ## DISTINCT and the levels
 expect_identical(
     txt(D0, "distinct", "SELECT 1", "TRUE", c("a", "order"), NULL),
-    "SELECT DISTINCT s.a, s.\"order\" FROM (SELECT 1) AS s WHERE TRUE"
+    "SELECT DISTINCT s.\"a\", s.\"order\" FROM (SELECT 1) AS s WHERE TRUE"
 )
 expect_identical(
     txt(D0, "distinct", "SELECT 1", "TRUE", "a", "v"),
-    "SELECT DISTINCT s.a AS v FROM (SELECT 1) AS s WHERE TRUE"
+    "SELECT DISTINCT s.\"a\" AS v FROM (SELECT 1) AS s WHERE TRUE"
 )
 expect_identical(
     txt(D0, "levels", "SELECT 1", "TRUE", c("s.a", "s.b"), FALSE),

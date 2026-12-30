@@ -674,7 +674,7 @@ xtx_sql_bool <- function(expr, types, con, env = NULL, filter = FALSE) {
     }
     ## (the core writes the condition; see xtx_sql_condition() in C)
     condition <- function(op, a, b = list(sql = "", nan = FALSE), filter = FALSE) {
-        .Call(C_xtx_c_sql_text, "condition", NULL, list(op, a$sql, a$nan, b$sql, b$nan, filter))
+        .Call(C_xtx_c_sql_text, "condition", list(op, a$sql, a$nan, b$sql, b$nan, filter))
     }
     ## `filter`: false and missing are the same here (not under a `!`)
     tr <- function(e, filter) {

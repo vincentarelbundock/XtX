@@ -71,8 +71,8 @@ def is_connection(x: Any) -> bool:
     return t.__name__ == "DuckDBPyConnection" and hasattr(x, "execute") and hasattr(x, "cursor")
 
 
-def _quote(kw: list | None, names: list[str]) -> list[str]:
-    return _core.sql_quote(kw, names)
+def _quote(names: list[str]) -> list[str]:
+    return _core.sql_quote(names)
 
 
 def _group_sums(ug: Any, df: Any, m: np.ndarray) -> np.ndarray:
@@ -190,8 +190,8 @@ def _unquote(expr: str, types: dict[str, str]) -> tuple[str, dict[str, str]]:
 class _Translator:
     """A numeric expression of the formula as SQL over the columns of `s`."""
 
-    def __init__(self, types: dict[str, str], kw: list | None):
-        self.types, self.kw = types, kw
+    def __init__(self, types: dict[str, str], duckdb: bool):
+        self.types, self.duckdb = types, duckdb
         self.columns: list[str] = []  # the columns the expression reads
         self.aliases: dict[str, str] = {}  # backticked names (_unquote())
 
@@ -217,7 +217,7 @@ class _Translator:
             raise _Untranslatable(f"column `{name}` is not numeric ({ty})")
         if name not in self.columns:
             self.columns.append(name)
-        return "CAST(s.%s AS DOUBLE)" % _quote(self.kw, [name])[0]
+        return "CAST(s.%s AS DOUBLE)" % _quote([name])[0]
 
     def tr(self, e: ast.AST) -> str:
         if isinstance(e, ast.Name):
@@ -256,7 +256,7 @@ class _Translator:
                 return "(%s)" % self.tr(e.args[0])
             if name == "log":
                 arg = self.tr(e.args[0])
-                if self.kw is not None and "CASE WHEN" in arg:
+                if self.duckdb and "CASE WHEN" in arg:
                     # Keep nested domain guards linear in DuckDB.
                     return f"list_transform([{arg}], lambda xtx_arg: {_sql_rlog('xtx_arg')})[1]"
                 return _sql_rlog(arg)
@@ -283,9 +283,9 @@ class _Var:
     inputs: list = field(default_factory=list)  # the columns a numeric variable reads (as translated)
 
 
-def _binary_key(kw: list | None, ty: str) -> bool:
+def _binary_key(duckdb: bool, ty: str) -> bool:
     """Only DuckDB VARCHAR takes COLLATE. SQLite and other dialects handle text in dialect.c."""
-    return kw is not None and ty == "VARCHAR"
+    return duckdb and ty == "VARCHAR"
 
 
 def _exact_key(ty: str):
@@ -372,9 +372,10 @@ class RemoteDesign(_RemoteRows):
     """
 
     def __init__(self, con: Any, source: str, types: dict[str, str], layout: Callable,
-                 filt: str, kw: list | None, log: list, pending_levels: bool):
+                 filt: str, log: list, pending_levels: bool):
         self._extra: tuple = ()
-        self._con, self._source, self._types, self._kw = con, source, types, kw
+        self._con, self._source, self._types = con, source, types
+        self._duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
         self._filter, self._log = filt, log
         self._load_layout = layout
         self._pending_levels = pending_levels
@@ -419,14 +420,14 @@ class RemoteDesign(_RemoteRows):
         # DuckDB fixed-point values have at most 38 digits. Only a direct
         # cast carries this range guarantee through to a pairwise product.
         from ._remote_source import RelationConnection
-        if v.kind == "factor" and _binary_key(self._kw, self._types[v.col]):
+        if v.kind == "factor" and _binary_key(self._duckdb, self._types[v.col]):
             return 4  # XTX_SQL_COL_BINARY
         if (v.kind == "numeric" and len(v.inputs) == 1 and
                 (is_connection(self._con) or isinstance(self._con, RelationConnection))):
             name = v.inputs[0]
             ty = self._types.get(name, "")
             if ty in _INT_NUMERIC or ty == "BOOLEAN" or ty.startswith("DECIMAL("):
-                if v.sql == _Translator(self._types, self._kw).numeric_column(name):
+                if v.sql == _Translator(self._types, self._duckdb).numeric_column(name):
                     return 3  # XTX_SQL_COL_BOUNDED
         return v.coltype
 
@@ -550,7 +551,7 @@ class RemoteDesign(_RemoteRows):
                             "column of the design.")
         _no_nul(x, what)
         if x in self._types:
-            return "s." + _quote(self._kw, [x])[0]
+            return "s." + _quote([x])[0]
         return x
 
     def _group_key(self, x: Any) -> tuple[str, Any]:
@@ -558,7 +559,7 @@ class RemoteDesign(_RemoteRows):
         cannot hold exactly is grouped by its text, converted back to exact values in Python."""
         sql = self._expr(x, "by")
         ty = self._types.get(x, "") if isinstance(x, str) else ""
-        if _binary_key(self._kw, ty):
+        if _binary_key(self._duckdb, ty):
             return f'{sql} COLLATE "binary"', None
         conv = _exact_key(ty)
         return (sql, None) if conv is None else (f"CAST({sql} AS VARCHAR)", conv)
@@ -574,7 +575,7 @@ class RemoteDesign(_RemoteRows):
         """Plan and run the statements of a request: returns a getter of (cells, sums) by item id (0-based)."""
         independent = _fuse._state.todo is None and not _explain.previewing.get()
         base, sqls, masks, items, roles, sets = _core.sql_request(
-            self._kw, self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), independent)
+            self._desc_for(repr(req)), op, req, getattr(self._con, "dialect", "duckdb"), independent)
         results = [self._keys_exact(df) for df in _fuse.queries(self, sqls, base)]
         for df in results:
             for nm in df.columns:
@@ -842,7 +843,7 @@ class RemoteDesign(_RemoteRows):
         src = _render_nodes(self._source, nodes)
         filt = "(%s) AND (%s <> 0)" % (self._filter, cond)
         # A filtered design has the original levels, even if some disappear.
-        return RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._kw, self._log,
+        return RemoteDesign(self._con, src, self._types, lambda: (*self._layout, None), filt, self._log,
                             self._pending_levels)
 
     @record
@@ -968,11 +969,11 @@ def _factors(formula: Any) -> list:
     return [(fa.expr, fa.eval_method.value == "lookup") for fa in out.values()]
 
 
-def _response(formula: Any, types: dict[str, str], kw: list | None) -> list:
+def _response(formula: Any, types: dict[str, str], duckdb: bool) -> list:
     """The columns of a response: numeric expressions."""
     out = []
     for t in formula:
-        v = _classify(t.factors[0].expr, types, kw, t.factors[0].eval_method.value == "lookup")
+        v = _classify(t.factors[0].expr, types, duckdb, t.factors[0].eval_method.value == "lookup")
         if len(t.factors) != 1 or v.kind != "numeric":
             raise NotImplementedError(f"The response of a remote design must be numeric: `{t}` is not. For a text column, "
                                       "make a numeric one in a view.")
@@ -980,7 +981,7 @@ def _response(formula: Any, types: dict[str, str], kw: list | None) -> list:
     return out
 
 
-def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = False) -> _Var:
+def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = False) -> _Var:
     """What a factor of the formula is: a categorical variable (a bare column that is text or an ENUM,
     or C(column)), or a numeric expression. `lookup`: formulaic looks the factor up by name (a bare name, or
     a backticked one such as `my col`)."""
@@ -992,7 +993,7 @@ def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = 
         if k == "text":
             return _Var("factor", expr, col=e, coltype=2)
         if k in ("int", "float", "bool"):  # (formulaic reads a boolean column as 0/1)
-            return _Var("numeric", expr, sql=_Translator(types, kw).numeric_column(e), inputs=[e])
+            return _Var("numeric", expr, sql=_Translator(types, duckdb).numeric_column(e), inputs=[e])
         raise NotImplementedError(f"column `{e}` has type {types[e]}, which remote designs do not support.")
     ue, aliases = _unquote(e, types)
     try:
@@ -1009,31 +1010,27 @@ def _classify(expr: str, types: dict[str, str], kw: list | None, lookup: bool = 
             raise NotImplementedError(f"C({col}): column `{col}` has type {types[col]}; remote designs make "
                                       "factors of text, boolean and integer columns.")
         return _Var("factor", expr, col=col, coltype=2 if k == "text" else 0)
-    tr = _Translator(types, kw)
+    tr = _Translator(types, duckdb)
     sql = tr(e)
     return _Var("numeric", expr, sql=sql, inputs=tr.columns)
 
 
-def _var_ok(v: _Var, kw: list | None) -> str:
+def _var_ok(v: _Var) -> str:
     """The condition that variable v is present in a row, as the R package writes it."""
     if v.kind == "factor":
-        cond = "s.%s IS NOT NULL" % _quote(kw, [v.col])[0]
+        cond = "s.%s IS NOT NULL" % _quote([v.col])[0]
     else:
         cond = "(%s) IS NOT NULL AND NOT isnan(%s)" % (v.sql, v.sql)
     return "(%s)" % cond
 
 
-def _filter(vars_: list[_Var], kw: list | None) -> str:
+def _filter(vars_: list[_Var]) -> str:
     cond = []
     for v in vars_:
-        c = _var_ok(v, kw)
+        c = _var_ok(v)
         if c not in cond:
             cond.append(c)
     return " AND ".join("(%s)" % c for c in cond) if cond else "TRUE"
-
-
-# The keywords are a property of the loaded DuckDB engine, independent of the connection.
-_duckdb_keywords: list[str] | None = None
 
 
 def remote_design(spec: Any, con: Any, table: str | None = None, *, response: Any = None,
@@ -1055,31 +1052,27 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
         _explain.observe(con, None, q)
         return result
 
-    database = getattr(con, "dialect", "duckdb") != "duckdb"  # (translated: any set of keywords does)
-    global _duckdb_keywords
-    if not database and _duckdb_keywords is None:
-        _duckdb_keywords = [r[0] for r in run("SELECT keyword_name FROM duckdb_keywords()").fetchall()]
-    kw = None if database else _duckdb_keywords
+    duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
     from ._remote_source import RelationConnection
 
-    if database:
+    if not duckdb:
         select, types = con.source(table)
     else:
-        select = "SELECT * FROM %s" % _quote(kw, [table])[0] if table is not None else _select
+        select = "SELECT * FROM %s" % _quote([table])[0] if table is not None else _select
         if isinstance(con, RelationConnection):
             types = con.types()
         else:
             types = {r[0]: r[1] for r in run(f"DESCRIBE SELECT * FROM ({select}) AS s").fetchall()}
 
-    variables = [_classify(e, types, kw, lk) for e, lk in _factors(spec.formula)]
-    ys = [] if response is None else _response(response, types, kw)
-    extra = _included(include, types, kw)
-    filt = _filter((ys[:1] if _lhs else []) + variables + ys + extra, kw)
+    variables = [_classify(e, types, duckdb, lk) for e, lk in _factors(spec.formula)]
+    ys = [] if response is None else _response(response, types, duckdb)
+    extra = _included(include, types, duckdb)
+    filt = _filter((ys[:1] if _lhs else []) + variables + ys + extra)
 
     def load():
-        return _layout(spec, variables, ys, _lhs, types, kw, select, filt, run)
+        return _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run)
 
-    D = RemoteDesign(con, select, types, load, filt, kw, log, any(v.kind == "factor" for v in variables))
+    D = RemoteDesign(con, select, types, load, filt, log, any(v.kind == "factor" for v in variables))
     if response is None:
         return D, None
     from ._remote_columns import RemoteColumn
@@ -1087,7 +1080,7 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     return D, RemoteColumn(D, [v.sql for v in ys], (), vec=False, label=[v.expr for v in ys])
 
 
-def _included(include, types, kw):
+def _included(include, types, duckdb):
     """Extra variables in the complete-case filter, independent of the design's terms."""
     if include is None:
         return []
@@ -1097,13 +1090,13 @@ def _included(include, types, kw):
         formula = Formula(include)
         if hasattr(formula, "lhs"):
             raise ValueError("`include` must be one-sided.")
-        return [_classify(e, types, kw, lookup) for e, lookup in _factors(formula)]
+        return [_classify(e, types, duckdb, lookup) for e, lookup in _factors(formula)]
     if not isinstance(include, (list, tuple)) or not all(isinstance(x, str) for x in include):
         raise TypeError("`include` must be a one-sided formula string or a list of column names.")
-    return [_classify(name, types, kw, True) for name in include]
+    return [_classify(name, types, duckdb, True) for name in include]
 
 
-def _layout(spec, variables, ys, _lhs, types, kw, select, filt, run):
+def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);
     # the numeric variables are not evaluated (their SQL is): F.design() gives them columns of ones
     n = None
@@ -1112,14 +1105,14 @@ def _layout(spec, variables, ys, _lhs, types, kw, select, filt, run):
     for v in variables:
         if v.kind != "factor" or v.col in proto:
             continue
-        q = _quote(kw, [v.col])[0]
+        q = _quote([v.col])[0]
         if types[v.col].startswith("ENUM"):
             rng = run(f"SELECT enum_range(s.{q}) FROM ({select}) AS s LIMIT 1").fetchall()
             cats = [str(x) for x in rng[0][0]] if rng else []
             proto[v.col] = pd.Categorical(cats, categories=cats)
             texts[v.col] = (cats, cats)
             continue
-        key = f's.{q} COLLATE "binary"' if _binary_key(kw, types[v.col]) else f"s.{q}"
+        key = f's.{q} COLLATE "binary"' if _binary_key(duckdb, types[v.col]) else f"s.{q}"
         cols = f"{key}, CAST({key} AS VARCHAR)"
         if n is None:
             # The first level scan can also give us the number of complete rows.

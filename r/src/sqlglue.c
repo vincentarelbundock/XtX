@@ -14,36 +14,6 @@
 #include <Rinternals.h>
 #include "xtx.h"
 
-static void kw_finalize(SEXP p)
-{
-    xtx_sql_kw *kw = (xtx_sql_kw *) R_ExternalPtrAddr(p);
-    if (kw) xtx_sql_kw_free(kw);
-    R_ClearExternalPtr(p);
-}
-
-/* A set of keywords (character vector) as an external pointer. */
-SEXP xtx_c_sql_kw(SEXP words)
-{
-    int n = LENGTH(words), i;
-    const char **w = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
-    xtx_sql_kw *kw;
-    SEXP p;
-    for (i = 0; i < n; i++) w[i] = CHAR(STRING_ELT(words, i));
-    kw = xtx_sql_kw_new(n, w);
-    if (!kw) Rf_error("out of memory");
-    p = PROTECT(R_MakeExternalPtr(kw, R_NilValue, R_NilValue));
-    R_RegisterCFinalizerEx(p, kw_finalize, TRUE);
-    UNPROTECT(1);
-    return p;
-}
-
-static const xtx_sql_kw *get_kw(SEXP p)
-{
-    if (p == R_NilValue) return NULL;
-    if (TYPEOF(p) != EXTPTRSXP) Rf_error("invalid set of keywords");
-    return (const xtx_sql_kw *) R_ExternalPtrAddr(p);
-}
-
 static const char *cstr(SEXP x, int i) { return CHAR(STRING_ELT(x, i)); }
 
 /* A statement in the SQL of another database (dialect: its name; cols, kinds: see xtx_sql_translate()). */
@@ -135,16 +105,23 @@ SEXP xtx_c_sql_fuse(SEXP sql, SEXP levels, SEXP dialect)
     return out;
 }
 
-SEXP xtx_c_sql_quote(SEXP kwp, SEXP x)
+SEXP xtx_c_sql_quote(SEXP x)
 {
-    const xtx_sql_kw *kw = get_kw(kwp);
     int n = LENGTH(x), i;
     SEXP out = PROTECT(allocVector(STRSXP, n));
     for (i = 0; i < n; i++) {
-	char *q = xtx_sql_quote(kw, cstr(x, i));
+	char *q = xtx_sql_quote(cstr(x, i));
 	if (!q) Rf_error("out of memory");
 	SET_STRING_ELT(out, i, mkChar(q));
     }
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP xtx_c_sql_is_column(SEXP x)
+{
+    SEXP out = PROTECT(allocVector(LGLSXP, XLENGTH(x)));
+    for (R_xlen_t i = 0; i < XLENGTH(x); i++) LOGICAL(out)[i] = xtx_sql_is_column(cstr(x, (int) i));
     UNPROTECT(1);
     return out;
 }
@@ -178,12 +155,12 @@ SEXP xtx_c_sql_prod(SEXP M, SEXP y, SEXP w, SEXP n1)
 }
 
 /* The description from the list of vectors made by xtx_sql_args(); NULL on failure. */
-static xtx_sql *gen_from(SEXP a, SEXP kwp)
+static xtx_sql *gen_from(SEXP a)
 {
     SEXP kinds = VECTOR_ELT(a, 2), cols = VECTOR_ELT(a, 3), coltypes = VECTOR_ELT(a, 4), nlev = VECTOR_ELT(a, 5),
 	 vsql = VECTOR_ELT(a, 6), pS = VECTOR_ELT(a, 7), pM = VECTOR_ELT(a, 8), pstr = VECTOR_ELT(a, 9),
 	 pcols = VECTOR_ELT(a, 10);
-    xtx_sql *g = xtx_sql_new(get_kw(kwp), cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
+    xtx_sql *g = xtx_sql_new(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
     int i, u;
     if (!g) return NULL;
     for (i = 0; i < LENGTH(kinds); i++) {
@@ -208,13 +185,13 @@ static xtx_sql *gen_from(SEXP a, SEXP kwp)
 }
 
 /* base: the statement; extra: names, exprs and asis flags of the extra columns. */
-SEXP xtx_c_sql_base(SEXP a, SEXP kwp, SEXP names, SEXP exprs, SEXP asis)
+SEXP xtx_c_sql_base(SEXP a, SEXP names, SEXP exprs, SEXP asis)
 {
     int n = LENGTH(names), i;
     const char **nm = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
     const char **ex = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
     int *as = (int *) R_alloc((size_t) (n > 0 ? n : 1), sizeof(int));
-    xtx_sql *g = gen_from(a, kwp);
+    xtx_sql *g = gen_from(a);
     char *s = NULL;
     for (i = 0; i < n; i++) { nm[i] = cstr(names, i); ex[i] = cstr(exprs, i); as[i] = LOGICAL(asis)[i] == TRUE; }
     if (g) s = xtx_sql_base(g, n, nm, ex, as);
@@ -327,9 +304,9 @@ SEXP xtx_c_sql_scan(SEXP base, SEXP cells, SEXP by, SEXP U, SEXP expr)
 
 /* A request of the generator.  op "moments": req = list(ys, w, wy, gram, sum_y, bad, transpose, response_gram, scales,
    diagonal); "colsums": list(group, w). */
-SEXP xtx_c_sql_request(SEXP a, SEXP kwp, SEXP op, SEXP req)
+SEXP xtx_c_sql_request(SEXP a, SEXP op, SEXP req)
 {
-    xtx_sql *g = gen_from(a, kwp);
+    xtx_sql *g = gen_from(a);
     xtx_sqlscan *sc = NULL;
     if (!g) Rf_error("out of memory");
     if (strcmp(cstr(op, 0), "moments") == 0) {
@@ -387,10 +364,10 @@ static const char **ustrs(SEXP x, int *n)
 /* X B as SQL: list(preds, joins).  a: the description (xtx_sql_args()); levels (list of character or NULL per
    variable), is_enum, dict (list), then per part (NULL where it has no columns) L, C (matrix) and cols; B a numeric
    matrix; select a flag. */
-SEXP xtx_c_sql_predict(SEXP a, SEXP kwp, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SEXP Cs, SEXP cols, SEXP B,
+SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SEXP Cs, SEXP cols, SEXP B,
 		       SEXP select)
 {
-    xtx_sql *g = gen_from(a, kwp);
+    xtx_sql *g = gen_from(a);
     xtx_sqlpred *q = NULL;
     int nv = LENGTH(levels), np = LENGTH(Ls), K = ncols(B), p = nrows(B), j, rc = -1, ok = 1;
     const char **ex = NULL;
@@ -463,16 +440,15 @@ static const char **cstrs(SEXP x, int *n)
 
 static const char *cstr0(SEXP x) { return x == R_NilValue ? NULL : cstr(x, 0); }
 
-SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
+SEXP xtx_c_sql_text(SEXP op, SEXP a)
 {
     const char *o = cstr(op, 0);
-    const xtx_sql_kw *kw = get_kw(kwp);
     int n1, n2;
     char *s = NULL;
     if (strcmp(o, "var_ok") == 0) {
 	const char **sq = cstrs(VECTOR_ELT(a, 2), &n2);
 	const char **in = cstrs(VECTOR_ELT(a, 3), &n1);
-	s = xtx_sql_var_ok(kw, asInteger(VECTOR_ELT(a, 0)), cstr0(VECTOR_ELT(a, 1)), n2, sq,
+	s = xtx_sql_var_ok(asInteger(VECTOR_ELT(a, 0)), cstr0(VECTOR_ELT(a, 1)), n2, sq,
 			   n1, in, n1 ? LOGICAL(VECTOR_ELT(a, 4)) : NULL);
     } else if (strcmp(o, "within") == 0) {
         s = xtx_sql_within(xtx_sql_dialect(cstr(VECTOR_ELT(a, 0), 0)), asInteger(VECTOR_ELT(a, 1)),
@@ -494,12 +470,12 @@ SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
     } else if (strcmp(o, "key_range") == 0) {
 	s = xtx_sql_key_range(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
     } else if (strcmp(o, "copy") == 0) {
-	s = xtx_sql_copy(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
+	s = xtx_sql_copy(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0));
     } else if (strcmp(o, "distinct") == 0) {
 	const char **c = cstrs(VECTOR_ELT(a, 2), &n1);
 	SEXP binary = LENGTH(a) > 4 ? VECTOR_ELT(a, 4) : R_NilValue;
 	if (binary != R_NilValue && LENGTH(binary) != n1) Rf_error("Expected one collation flag per column.");
-	s = xtx_sql_distinct(kw, cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, c,
+	s = xtx_sql_distinct(cstr(VECTOR_ELT(a, 0), 0), cstr(VECTOR_ELT(a, 1), 0), n1, c,
 			     binary == R_NilValue ? NULL : LOGICAL(binary),
 			     cstr0(VECTOR_ELT(a, 3)));
     } else if (strcmp(o, "tuple") == 0) {
@@ -519,9 +495,9 @@ SEXP xtx_c_sql_text(SEXP op, SEXP kwp, SEXP a)
 
 /* Column sums with totals and missing-value terms: req = list(group, w, totals, bad (term numbers),
    bad_ok (SQL), use (per part: logical, or NULL)). */
-SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP kwp, SEXP req)
+SEXP xtx_c_sql_colsums_ex(SEXP a, SEXP req)
 {
-    xtx_sql *g = gen_from(a, kwp);
+    xtx_sql *g = gen_from(a);
     xtx_sqlscan *sc;
     xtx_sql_colsums_req q;
     SEXP gr = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1), tot = VECTOR_ELT(req, 2), bad = VECTOR_ELT(req, 3),

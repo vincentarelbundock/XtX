@@ -153,7 +153,7 @@ xtx_write_temp <- function(con, name, df) {
     reg <- paste0(name, "_r")
     duckdb::duckdb_register(con, reg, df)
     on.exit(duckdb::duckdb_unregister(con, reg))
-    xtx_db_execute(con, .Call(C_xtx_c_sql_text, "copy", NULL, list(name, reg)))
+    xtx_db_execute(con, .Call(C_xtx_c_sql_text, "copy", list(name, reg)))
     invisible(name)
 }
 

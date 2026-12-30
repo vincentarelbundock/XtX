@@ -187,7 +187,7 @@ Some inputs are code, run with the rights of the R or Python session and of the 
   [Data], [Values and levels], [Values and levels],
 )
 
-Names are always quoted as SQL identifiers (`c/src/sql.c`, `quote_into()`; `DBI::dbQuoteIdentifier()` in R): a name with double quotes, semicolons, spaces, keywords, backticks or non-ASCII characters refers to that column and is never read as SQL. In a formula such a name is written in backticks, in R and in Python. Python refuses a name or SQL text with an embedded NUL character, which the C core cannot pass on. Levels become SQL string constants, with single quotes doubled. Parquet paths become string constants in the same way.
+Names are always quoted as SQL identifiers (`c/src/sql.c`, `quote_into()`): a name with double quotes, semicolons, spaces, keywords, backticks or non-ASCII characters refers to that column and is never read as SQL. In a formula such a name is written in backticks, in R and in Python. Python refuses a name or SQL text with an embedded NUL character, which the C core cannot pass on. Levels become SQL string constants, with single quotes doubled. Parquet paths become string constants in the same way.
 
 In Python a string is a column if a column has exactly that name, and SQL otherwise. A misspelt column name is therefore run as SQL, and usually fails. In R a string is always a name, and SQL must be marked with `DBI::SQL()`.
 

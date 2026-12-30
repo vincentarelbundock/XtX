@@ -7,29 +7,13 @@
 ## expressions and the filter's variables stay in R (predictions are the core's
 ## too, Kata h7xr: xtx_sql_predict()).
 
-## The set of keywords that DuckDB's R driver quotes (conn@reserved_words,
-## what DBI::dbQuoteIdentifier() uses), as the generator's own table,
-## kept with the connection. Without one, the list compiled into the core.
-xtx_sql_kw <- function(D) {
-    holder <- D$src$holder
-    if (is.null(holder)) {
-        return(NULL)
-    }
-    kw <- holder$kw
-    if (is.null(kw)) {
-        words <- tryCatch(xtx_db_raw(xtx_con(D))@reserved_words, error = function(e) NULL)
-        kw <- holder$kw <- if (is.character(words) && length(words)) .Call(C_xtx_c_sql_kw, words) else FALSE
-    }
-    if (isFALSE(kw)) NULL else kw
-}
-
-## Quote identifiers as the driver does: unless a plain word that is no keyword.
+## Identifiers, always quoted.
 xtx_qi <- function(D, x) {
     x <- as.character(x)
     if (anyNA(x)) {
-        stop("Cannot pass NA to dbQuoteIdentifier()", call. = FALSE)
+        stop("Cannot quote a missing name", call. = FALSE)
     }
-    .Call(C_xtx_c_sql_quote, xtx_sql_kw(D), enc2utf8(x))
+    .Call(C_xtx_c_sql_quote, enc2utf8(x))
 }
 
 xtx_sql_kind <- function(kind) match(kind, c("factor", "logical", "numeric"), 4L)
@@ -110,7 +94,7 @@ xtx_sql_vnames <- function(j, k, u) {
 ## the code of a variable as SQL, where a row needs it, is the core's (xtx_sqlpred_*()).
 xtx_sql_base <- function(D, extra = character(), asis = character()) {
     nm <- names(extra) %||% character()
-    .Call(C_xtx_c_sql_base, xtx_sql_args(D, parts = FALSE), xtx_sql_kw(D), nm, as.character(extra), nm %in% asis)
+    .Call(C_xtx_c_sql_base, xtx_sql_args(D, parts = FALSE), nm, as.character(extra), nm %in% asis)
 }
 
 ## Product of numeric columns, responses y and the weights in column w (NULL:
@@ -142,7 +126,7 @@ xtx_sql_request <- function(D, op, req) {
     } else {
         list(req$group, req$w)
     }
-    .Call(C_xtx_c_sql_request, xtx_sql_args(D), xtx_sql_kw(D), op, r)
+    .Call(C_xtx_c_sql_request, xtx_sql_args(D), op, r)
 }
 
 ## X B for the rows of the source `s` of the design, as SQL: list(preds, one
@@ -184,7 +168,6 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
     .Call(
         C_xtx_c_sql_predict,
         xtx_sql_args(D),
-        xtx_sql_kw(D),
         levs,
         enum,
         dict,
@@ -206,7 +189,7 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
 ## The statements about missing values and DISTINCT/count queries, written by
 ## the core (Kata wby8): `op` names the builder of c/src/sql.c, `...` its
 ## arguments (see xtx_core.h).
-xtx_sql_text <- function(D, op, ...) .Call(C_xtx_c_sql_text, op, xtx_sql_kw(D), list(...))
+xtx_sql_text <- function(D, op, ...) .Call(C_xtx_c_sql_text, op, list(...))
 
 ## SELECT COUNT(*) of the source, of the rows with `filter` (NULL: all).
 xtx_sql_count <- function(D, select, filter = NULL) xtx_sql_text(D, "count", select, filter)
@@ -276,7 +259,6 @@ xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use) {
     .Call(
         C_xtx_c_sql_colsums_ex,
         xtx_sql_args(D),
-        xtx_sql_kw(D),
         list(
             group,
             w,

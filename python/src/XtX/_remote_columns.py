@@ -17,7 +17,6 @@ from ._graph import record
 
 import itertools
 import math
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -125,7 +124,7 @@ def _enum_dict(D: Any, col: str) -> list | None:
     """The values of the ENUM type of column `col` (whose position is the code of a level), read once."""
     cache = D.__dict__.setdefault("_enum_dicts", {})
     if col not in cache:
-        q = _quote(D._kw, [col])[0]
+        q = _quote([col])[0]
         rows = D._con.execute(f"SELECT enum_range(s.{q}) FROM ({D._source}) AS s LIMIT 1").fetchall()
         cache[col] = [str(x) for x in rows[0][0]] if rows else None
     return cache[col]
@@ -167,7 +166,7 @@ def predict_sql(D: Any, B: np.ndarray, select: bool = False) -> tuple:
             is_enum.append(False)
             dicts.append(None)
     Ls, Cs, cols = _parts(D)
-    return _core.sql_predict(D._kw, D._desc, levels, is_enum, dicts, Ls, Cs, cols,
+    return _core.sql_predict(D._desc, levels, is_enum, dicts, Ls, Cs, cols,
                              np.asfortranarray(B, dtype=np.float64), select)
 
 
@@ -386,7 +385,7 @@ class RemoteColumn:
                 raise ValueError(f"`keep`: `{c}` is not a column of the remote data.")
             if c in nm:
                 raise ValueError(f"`keep`: column `{c}` has the name of the values; rename them with `nm`.")
-        q = _quote(D._kw, keep + nm)
+        q = _quote(keep + nm)
         items = ["s.%s" % x for x in q[:len(keep)]]
         val = "(%s <> 0)" if self._lgl else "CAST(%s AS DOUBLE)"
         items += [(val + " AS %s") % (e, x) for e, x in zip(self._sql, q[len(keep):])]
@@ -807,7 +806,7 @@ def _sql_pow(a: str, b: str, e2: Any) -> str:
     if (e2 is not None and _is_number(e2) and math.isfinite(float(e2)) and float(e2) != 0
             and float(e2) == round(float(e2))):
         # Only duplicate a double column reference, never arbitrary SQL.
-        if float(e2) == 2 and re.fullmatch(r"[(]*CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)][)]*", a):
+        if float(e2) == 2 and _core.sql_is_column(a):
             return f"({a} * {a})"
         return "pow(%s, %s)" % (a, b)
     return ("(CASE WHEN {b} = 0 OR {a} = 1 THEN CAST(1 AS DOUBLE) "
@@ -1061,22 +1060,22 @@ def design_column(D: Any, column: str) -> RemoteColumn:
     if not isinstance(column, str):
         raise TypeError("`column` must be a column of the table, or an expression of its columns (a string).")
     _no_nul(column, "column")
-    sql, label, key = column_sql(column, D._types, D._kw)
+    sql, label, key = column_sql(column, D._types, D._duckdb)
     out = RemoteColumn(D, [sql], (), vec=True, label=label)
     out._key = key
     return out
 
 
-def column_sql(column: str, types: dict, kw: list | None) -> tuple[str, list | None, str | None]:
+def column_sql(column: str, types: dict, duckdb: bool) -> tuple[str, list | None, str | None]:
     """The SQL of a column or of an expression, as a double; its label; and SQL text as is, to group by."""
     from ._remote import _Translator
 
     if column in types:
         if types[column].split("(")[0] not in _NUMERIC:
             raise ValueError(f"column `{column}` is not numeric ({types[column]}).")
-        return "CAST(s.%s AS DOUBLE)" % _quote(kw, [column])[0], [column], None
+        return "CAST(s.%s AS DOUBLE)" % _quote([column])[0], [column], None
     try:
-        return _Translator(types, kw)(column), None, None
+        return _Translator(types, duckdb)(column), None, None
     except NotImplementedError:  # (includes _Untranslatable: no translation, so SQL text)
         return "CAST((%s) AS DOUBLE)" % column, None, "(%s)" % column
 

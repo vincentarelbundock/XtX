@@ -1135,15 +1135,10 @@ int xtx_sql_fusion_mask(const xtx_sql_fusion *f, int i, int s);
 int xtx_sql_fusion_in_set(const xtx_sql_fusion *f, int i, int s, int j);
 const char *xtx_sql_fusion_column(const xtx_sql_fusion *f, int i, int j, int *col, int *kind, int *null);
 
-/* The identifiers DuckDB's R driver quotes: a name that is not a plain word
-   ([A-Za-z_][A-Za-z0-9_]*) or that is a keyword (case-insensitive).  A set
-   of keywords from the host (duckdb_keywords()), or NULL for the list
-   compiled in (DuckDB 1.x, every category). */
-typedef struct xtx_sql_kw xtx_sql_kw;
-xtx_sql_kw *xtx_sql_kw_new(int n, const char *const *words);
-void xtx_sql_kw_free(xtx_sql_kw *kw);
-/* name, quoted if need be (a copy). */
-char *xtx_sql_quote(const xtx_sql_kw *kw, const char *name);
+/* name as a quoted identifier (a copy). */
+char *xtx_sql_quote(const char *name);
+/* Whether `e` is a column read as a DOUBLE (within any parentheses), so that its square can be written as a product. */
+int xtx_sql_is_column(const char *e);
 
 /* Kinds of variable and types of their source column. */
 enum { XTX_SQL_FACTOR = 1, XTX_SQL_LOGICAL = 2, XTX_SQL_NUMERIC = 3 };
@@ -1151,9 +1146,9 @@ enum { XTX_SQL_COL_OTHER = 0, XTX_SQL_COL_LOGICAL = 1, XTX_SQL_COL_TEXT = 2 /* c
        XTX_SQL_COL_BOUNDED = 3 /* numeric, zero or 1e-100 <= abs(x) <= 1e100 */,
        XTX_SQL_COL_BINARY = 4 /* DuckDB VARCHAR, compare by bytes regardless of the source collation */ };
 
-/* The description.  `kw` is borrowed (NULL: compiled in). */
+/* The description. */
 typedef struct xtx_sql xtx_sql;
-xtx_sql *xtx_sql_new(const xtx_sql_kw *kw, const char *select, const char *filter);
+xtx_sql *xtx_sql_new(const char *select, const char *filter);
 void xtx_sql_free(xtx_sql *g);
 /* A variable (ids 1, 2, ... in the order added).  A factor or logical one has
    its source column `col` (raw name), the type `coltype` of that column and
@@ -1297,11 +1292,11 @@ const char *xtx_sqlpred_joins(const xtx_sqlpred *q);
 
 /* wby8: na.pass, DISTINCT/count queries.  Every statement is the text the R engine
    sent before; `select` is the source SELECT and `filter` the row filter (SQL strings of the host).  Column names
-   are raw (quoted here by `kw`, NULL: the compiled-in list). */
+   are raw (quoted here). */
 /* Condition "variable present (not NULL, not NaN) in a row" as SQL over the source `s`: for a factor or logical
    variable its column `col`; for a numeric one its `nsql` expressions `sql`; for one the host evaluates (any other kind),
    each of its `nin` input columns once (isdbl[i] != 0: a DOUBLE column, also tested for NaN), "TRUE" if none. */
-char *xtx_sql_var_ok(const xtx_sql_kw *kw, int kind, const char *col, int nsql, const char *const *sql,
+char *xtx_sql_var_ok(int kind, const char *col, int nsql, const char *const *sql,
 		     int nin, const char *const *inputs, const int *isdbl);
 /* Within-group Gram. An empty statement selects the ordinary grouped join. */
 int xtx_sql_has_group_covariance(int dialect);
@@ -1324,11 +1319,11 @@ char *xtx_sql_count_missing(const char *select, const char *expr);
    skip rows by the range of a column.  NULL: an unknown operator. */
 char *xtx_sql_condition(const char *op, const char *a, int nan_a, const char *b, int nan_b, int filter);
 /* The statement that copies the rows of table or view `from` to a new temporary table `name` (raw names). */
-char *xtx_sql_copy(const xtx_sql_kw *kw, const char *name, const char *from);
+char *xtx_sql_copy(const char *name, const char *from);
 /* The least and the greatest value of the integer column `key` of table `from` and the number of rows (SQL). */
 char *xtx_sql_key_range(const char *key, const char *from);
 /* Distinct values (`binary`: DuckDB VARCHAR flags or NULL, `alias`: one-column alias or NULL). */
-char *xtx_sql_distinct(const xtx_sql_kw *kw, const char *select, const char *filter,
+char *xtx_sql_distinct(const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias);
 /* The scalar key of several key expressions (the `tuple` column of xtx_sql_levels() with raw), as SQL. */
 char *xtx_sql_tuple(int nf, const char *const *fields);

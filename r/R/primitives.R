@@ -976,7 +976,7 @@ xtx_sql_pow <- function(a, b, e2, square = TRUE) {
     if (!xtx_is_column(e2) && is.numeric(e2) && length(e2) == 1L && is.finite(e2) && e2 != 0 && e2 == round(e2)) {
         ## Multiplication is safe for a double column reference. Never
         ## duplicate arbitrary SQL expressions (they may be volatile).
-        if (square && e2 == 2 && all(grepl("^[(]*CAST[(]s[.][a-zA-Z_][a-zA-Z0-9_]* AS DOUBLE[)][)]*$", a))) {
+        if (square && e2 == 2 && all(.Call(C_xtx_c_sql_is_column, a))) {
             return(sprintf("(%s * %s)", a, a))
         }
         return(sprintf("pow(%s, %s)", a, b))

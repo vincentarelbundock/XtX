@@ -213,10 +213,10 @@ def test_enum_and_text_levels(con):
 
 # the statement R sends for D %*% b on `~ x + z` of a table `d` (the same description)
 R_MULT = ("SELECT CAST((s.__xtx_pNODE_1) AS DOUBLE) AS c1 FROM (SELECT s.*, CAST('0.10000000000000001' AS DOUBLE) + "
-          "(CAST(s.x AS DOUBLE)) * CAST('0.20000000000000001' AS DOUBLE) + (CAST(s.z AS DOUBLE)) * "
-          "CAST('0.29999999999999999' AS DOUBLE) AS __xtx_pNODE_1 FROM (SELECT * FROM d) AS s) AS s WHERE "
-          "(((CAST(s.x AS DOUBLE)) IS NOT NULL AND NOT isnan(CAST(s.x AS DOUBLE)))) AND "
-          "(((CAST(s.z AS DOUBLE)) IS NOT NULL AND NOT isnan(CAST(s.z AS DOUBLE))))")
+          "(CAST(s.\"x\" AS DOUBLE)) * CAST('0.20000000000000001' AS DOUBLE) + (CAST(s.\"z\" AS DOUBLE)) * "
+          "CAST('0.29999999999999999' AS DOUBLE) AS __xtx_pNODE_1 FROM (SELECT * FROM \"d\") AS s) AS s WHERE "
+          "(((CAST(s.\"x\" AS DOUBLE)) IS NOT NULL AND NOT isnan(CAST(s.\"x\" AS DOUBLE)))) AND "
+          "(((CAST(s.\"z\" AS DOUBLE)) IS NOT NULL AND NOT isnan(CAST(s.\"z\" AS DOUBLE))))")
 
 
 def test_statement_is_rs(con):

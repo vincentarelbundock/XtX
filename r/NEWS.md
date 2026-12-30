@@ -1,5 +1,7 @@
 # XtX 0.0.1.8
 
+* Remote queries always quote column names, so `y^2` of a column with a name
+  such as `year` or `my y` takes the same work as with a plain name.
 * The options `xtx.remote_compress` and `xtx.remote_compress_ratio`, off by
   default, are gone. Compress a block explicitly with
   `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the

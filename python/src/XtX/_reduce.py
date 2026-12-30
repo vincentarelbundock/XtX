@@ -279,7 +279,7 @@ def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
         else:
             parts.append(([] if v is None else [v], True))
     with D._using(*lazy):
-        exprs = ["CAST(s.%s AS VARCHAR)" % _quote(D._kw, [v.col])[0] if v.kind == "factor" else v.sql for v in D._vars]
+        exprs = ["CAST(s.%s AS VARCHAR)" % _quote([v.col])[0] if v.kind == "factor" else v.sql for v in D._vars]
         nv = len(exprs)
         exprs += [D._expr(c, "input") for cols, _ in parts for c in cols]
         if D is not x:

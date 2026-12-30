@@ -2461,38 +2461,12 @@ static double *doubles_of(pool *P, PyObject *keepl, PyObject *o, Py_ssize_t *n)
     return out;
 }
 
-/* The keywords: None (the list compiled into the core) or a list of words. */
-typedef struct { int given, n; const char **w; xtx_sql_kw *kw; } kwset;
-
-static int kwset_parse(kwset *K, pool *P, PyObject *keepl, PyObject *o)
-{
-    Py_ssize_t n;
-    K->given = o != Py_None;
-    K->kw = NULL;
-    K->n = 0;
-    K->w = NULL;
-    if (!K->given) return 0;
-    K->w = strings_of(P, keepl, o, &n);
-    if (!K->w) return -1;
-    K->n = (int) n;
-    return 0;
-}
-
-/* (in the job) */
-static int kwset_make(kwset *K)
-{
-    if (!K->given) return 1;
-    K->kw = xtx_sql_kw_new(K->n, K->w);
-    return K->kw != NULL;
-}
-
-typedef struct { kwset *K; int n; const char *const *x; char **out; int ok; } quote_job;
+typedef struct { int n; const char *const *x; char **out; int ok; } quote_job;
 static void do_quote(void *v)
 {
     quote_job *a = v;
-    if (!kwset_make(a->K)) return;
     for (int i = 0; i < a->n; i++) {
-	char *q = xtx_sql_quote(a->K->kw, a->x[i]);
+	char *q = xtx_sql_quote(a->x[i]);
 	if (!q) return;
 	a->out[i] = strdup(q);
 	if (!a->out[i]) return;
@@ -2589,7 +2563,7 @@ typedef struct { const char *name, *from; char *out; } copy_sql_job;
 static void do_copy_sql(void *v)
 {
     copy_sql_job *a = v;
-    char *sql = xtx_sql_copy(NULL, a->name, a->from);
+    char *sql = xtx_sql_copy(a->name, a->from);
     if (sql) a->out = strdup(sql);
 }
 
@@ -2700,30 +2674,33 @@ done:
     return out;
 }
 
-/* sql_quote(keywords, names): the names as DuckDB's driver quotes identifiers. */
+/* sql_is_column(e): whether the expression is a column read as a DOUBLE. */
+static PyObject *py_sql_is_column(PyObject *self, PyObject *args)
+{
+    const char *e;
+    return PyArg_ParseTuple(args, "s", &e) ? PyBool_FromLong(xtx_sql_is_column(e)) : NULL;
+}
+
+/* sql_quote(names): the names as quoted identifiers. */
 static PyObject *py_sql_quote(PyObject *self, PyObject *args)
 {
-    PyObject *kw_o, *names_o, *keepl = PyList_New(0), *out = NULL;
+    PyObject *names_o, *keepl = PyList_New(0), *out = NULL;
     pool P = {0};
-    kwset K = {0};
     quote_job job = {0};
     Py_ssize_t n;
     char **res = NULL;
     if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OO", &kw_o, &names_o)) goto done;
-    if (kwset_parse(&K, &P, keepl, kw_o) < 0) goto done;
+    if (!PyArg_ParseTuple(args, "O", &names_o)) goto done;
     job.x = strings_of(&P, keepl, names_o, &n);
     if (!job.x) goto done;
     res = (char **) calloc(n > 0 ? (size_t) n : 1, sizeof(char *));
     if (!res) { PyErr_NoMemory(); goto done; }
-    job.K = &K;
     job.n = (int) n;
     job.out = res;
     if (run_core(do_quote, &job) < 0) goto done;
     if (!job.ok) { PyErr_NoMemory(); goto done; }
     out = strings_to_list(res, (int) n);
 done:
-    if (K.kw) xtx_sql_kw_free(K.kw);
     free_strings(res, (int) n);
     pool_free(&P);
     Py_DECREF(keepl);
@@ -2863,9 +2840,9 @@ static int sqldesc_parse(sqldesc *d, pool *P, PyObject *keepl, PyObject *o)
 }
 
 /* The generator from a description (in the job: it malloc()s, and xtx_error() may be raised later); NULL on failure. */
-static xtx_sql *sqldesc_make(const sqldesc *d, const xtx_sql_kw *kw)
+static xtx_sql *sqldesc_make(const sqldesc *d)
 {
-    xtx_sql *g = xtx_sql_new(kw, d->select, d->filter);
+    xtx_sql *g = xtx_sql_new(d->select, d->filter);
     if (!g) return NULL;
     for (int i = 0; i < d->nvar; i++)
 	if (!xtx_sql_add_var(g, d->kind[i], d->col[i], d->coltype[i], d->nlev[i], d->nsql[i], d->sql[i])) {
@@ -2882,7 +2859,6 @@ static xtx_sql *sqldesc_make(const sqldesc *d, const xtx_sql_kw *kw)
 
 typedef struct {
     const sqldesc *d;
-    kwset *K;
     int moments, independent;
     const char *dialect;
     xtx_sql_moments_req q;
@@ -2896,8 +2872,7 @@ typedef struct {
 static void do_sql_request(void *v)
 {
     sql_job *a = v;
-    if (!kwset_make(a->K)) return;
-    a->g = sqldesc_make(a->d, a->K->kw);
+    a->g = sqldesc_make(a->d);
     if (!a->g) return;
     a->sc = a->moments ? xtx_sql_moments_scan(a->g, &a->q) : xtx_sql_colsums_scan(a->g, a->group, a->w);
     if (!a->sc) return;
@@ -2957,23 +2932,21 @@ done:
     return out;
 }
 
-/* sql_request(keywords, description, op, request): the plan of the scan of
+/* sql_request(description, op, request): the plan of the scan of
    a request of the generator.  op "moments": request (ys, w, wy, gram,
    sum_y[, response_gram, scale, diagonal]); "colsums": (group, w).  w, wy and group may be None.
    See scan_plan() for the result. */
 static PyObject *py_sql_request(PyObject *self, PyObject *args)
 {
-    PyObject *kw_o, *desc_o, *req_o, *keepl = PyList_New(0), *out = NULL;
+    PyObject *desc_o, *req_o, *keepl = PyList_New(0), *out = NULL;
     const char *op;
     pool P = {0};
-    kwset K = {0};
     sqldesc d = {0};
     sql_job job = {0};
     if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OOsO|sp", &kw_o, &desc_o, &op, &req_o, &job.dialect, &job.independent)) goto done;
-    if (kwset_parse(&K, &P, keepl, kw_o) < 0 || sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
+    if (!PyArg_ParseTuple(args, "OsO|sp", &desc_o, &op, &req_o, &job.dialect, &job.independent)) goto done;
+    if (sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
     job.d = &d;
-    job.K = &K;
     job.moments = strcmp(op, "moments") == 0;
     if (!job.moments && strcmp(op, "colsums") != 0) { PyErr_SetString(PyExc_ValueError, "unknown request"); goto done; }
     {
@@ -3027,7 +3000,6 @@ static PyObject *py_sql_request(PyObject *self, PyObject *args)
 done:
     if (job.sc) xtx_sqlscan_free(job.sc);
     if (job.g) xtx_sql_free(job.g);
-    if (K.kw) xtx_sql_kw_free(K.kw);
     pool_free(&P);
     Py_DECREF(keepl);
     return out;
@@ -3383,7 +3355,6 @@ done:
 
 typedef struct {
     const sqldesc *d;
-    kwset *K;
     int nvar, npart, select, Kc, p;
     const int *is_enum, *nlev, *ndict;
     const char *const **lev, *const **dict;
@@ -3405,9 +3376,8 @@ static void do_sql_predict(void *v)
     pred_job *a = v;
     xtx_sqlpred *q;
     a->rc = -1;
-    if (!kwset_make(a->K)) return;
     /* (kept in the job: freed by the caller also when the core raised) */
-    a->g = sqldesc_make(a->d, a->K->kw);
+    a->g = sqldesc_make(a->d);
     if (a->g) a->q = xtx_sqlpred_new(a->g, a->select);
     q = a->q;
     if (q) {
@@ -3429,23 +3399,22 @@ static void do_sql_predict(void *v)
     }
 }
 
-/* sql_predict(keywords, description, levels, is_enum, dict, L, C, cols, B, select) -> (expressions, joins):
+/* sql_predict(description, levels, is_enum, dict, L, C, cols, B, select) -> (expressions, joins):
    X B as SQL for the rows of the source (xtx_sqlpred_*()).  levels, is_enum and dict have one entry per variable
    (levels and dict: a list of strings or None); L, C and cols one per part (None for a part without columns): the
    levels of each factor, the contrasts (levels x columns) and the 1-based rows of B of the columns; B is p x K. */
 static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 {
-    PyObject *kw_o, *desc_o, *lev_o, *enum_o, *dict_o, *L_o, *C_o, *cols_o, *B_o, *sel_o, *keepl = PyList_New(0),
+    PyObject *desc_o, *lev_o, *enum_o, *dict_o, *L_o, *C_o, *cols_o, *B_o, *sel_o, *keepl = PyList_New(0),
 	     *out = NULL;
     pool P = {0};
-    kwset K = {0};
     sqldesc d = {0};
     pred_job job = {0};
     PyArrayObject *B = NULL;
     if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OOOOOOOOOO", &kw_o, &desc_o, &lev_o, &enum_o, &dict_o, &L_o, &C_o, &cols_o, &B_o,
+    if (!PyArg_ParseTuple(args, "OOOOOOOOO", &desc_o, &lev_o, &enum_o, &dict_o, &L_o, &C_o, &cols_o, &B_o,
 			  &sel_o)) goto done;
-    if (kwset_parse(&K, &P, keepl, kw_o) < 0 || sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
+    if (sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
     {
 	Py_ssize_t nv = d.nvar, np = d.npart, n;
 	PyObject *lev = seq_of(lev_o, keepl, "invalid levels"), *en = lev ? seq_of(enum_o, keepl, "invalid types") : NULL,
@@ -3532,7 +3501,6 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	if (!job.expr) { PyErr_NoMemory(); goto done; }
     }
     job.d = &d;
-    job.K = &K;
     {
 	int rc = run_core(do_sql_predict, &job);
 	if (rc == 0 && job.rc == -2) PyErr_SetString(PyExc_ValueError, "incomplete description of the design for the predictions");
@@ -3549,7 +3517,6 @@ done:
     free_strings(job.expr, job.Kc);
     free(job.joins);
     Py_XDECREF(B);
-    if (K.kw) xtx_sql_kw_free(K.kw);
     pool_free(&P);
     Py_DECREF(keepl);
     return out;
@@ -4385,7 +4352,8 @@ static PyMethodDef methods[] = {
     {"sql_copy", py_sql_copy, METH_VARARGS, "The copy of a table to a temporary table."},
     {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
     {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
-    {"sql_quote", py_sql_quote, METH_VARARGS, "Identifiers quoted as DuckDB's driver does."},
+    {"sql_quote", py_sql_quote, METH_VARARGS, "Quoted identifiers."},
+    {"sql_is_column", py_sql_is_column, METH_VARARGS, "Whether an expression is a column read as a DOUBLE."},
     {"sql_vnames", py_sql_vnames, METH_VARARGS, "Names of numeric columns in the base statement."},
     {"sql_request", py_sql_request, METH_VARARGS, "The scan statements and item map of a request."},
     {"remote_gram", py_remote_gram, METH_VARARGS, "X'WX of a remote design from the sums by cell."},

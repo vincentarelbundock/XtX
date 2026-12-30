@@ -507,7 +507,7 @@ xtx_materialize <- function(
     key <- "rowid"
     projection <- "*"
     key_range <- function(from) {
-        lapply(xtx_db_get(con, .Call(C_xtx_c_sql_text, "key_range", NULL, list(key, from))), as.numeric)
+        lapply(xtx_db_get(con, .Call(C_xtx_c_sql_text, "key_range", list(key, from))), as.numeric)
     }
     from <- if (!number) xtx_remote_base_table(src)
     if (!is.null(from)) {

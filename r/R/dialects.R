@@ -94,10 +94,8 @@ xtx_db_execute <- function(con, sql) {
 }
 
 xtx_db_quote <- function(con, x) {
-    if (!xtx_is_db(con)) {
-        return(DBI::dbQuoteIdentifier(con, x))
-    }
-    DBI::SQL(paste0("\"", gsub("\"", "\"\"", enc2utf8(as.character(x)), fixed = TRUE), "\""))
+    if (inherits(x, "SQL")) return(x)
+    DBI::SQL(if (inherits(x, "Id")) paste(xtx_qi(con, x@name), collapse = ".") else xtx_qi(con, x))
 }
 
 ## Keep literal dots inside the components of DBI::Id(). For a plain
