@@ -66,6 +66,9 @@
   are the same, with more queries. A block can contain another block.
 * `crossprod(D, E)`, with `E` a copy of the design `D` whose variables were changed
   (`E$vars$x <- z`), uses the new values. It returned `crossprod(D)`.
+  are the same, with more queries. A block can contain another block. An argument
+  of a function that nothing uses is not evaluated, as elsewhere in R, and a
+  function that the block returns finds the values that it needs.
 * In `design_fuse(a = , b = )`, an expression no longer depends on those beside
   it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
   on a table of 2,000 rows or more stopped with "promise already under
@@ -130,7 +133,7 @@
 * The table that `with(D, expr, compute = "name")` makes holds only the columns
   of the data and the values. It also had internal columns, `__xtx_...`.
 * On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
-  with `overwrite = TRUE`, which leaves the old table if it fails, and temporary lookup tables are dropped once nothing
+  with `overwrite = TRUE`, which leaves the old table if it fails (and drops no table that it did not make), and temporary lookup tables are dropped once nothing
   uses them.
 * On MySQL, products and sums by several groupings work on a design that reads a
   temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On

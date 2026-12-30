@@ -1623,7 +1623,9 @@ xtx_remote_to_table <- function(x, name, temporary = FALSE, overwrite = FALSE, k
 ## Replace the table `name` of a database other than DuckDB, which has one
 ## statement for that, by the one that `write` makes under another name (its
 ## rows can come from the table replaced). After a failure or an interrupt at
-## any step the table is there as it was, and the new one is not.
+## any step the table is there as it was, and the new one is not. (Outside of
+## a transaction, a statement that the server ends after the interrupt can
+## leave the new one.)
 xtx_replace_table <- function(x, name, write) {
     con <- xtx_con(x)
     run <- function(...) xtx_execute(x, xtx_sql_text(x, ...))
@@ -1648,7 +1650,7 @@ xtx_replace_table <- function(x, name, write) {
     ## (each of these statements is a transaction there)
     old <- xtx_tmp_name("xtx_old")
     swaps <- con$dialect %in% c("mysql", "mariadb")
-    moved <- FALSE
+    made <- moved <- FALSE
     on.exit(if (!done) {
         if (moved && swaps) {
             try(run("swap_table", name, new, old), silent = TRUE)
@@ -1656,9 +1658,11 @@ xtx_replace_table <- function(x, name, write) {
             try(run("rename_table", name, new), silent = TRUE)
             try(run("rename_table", old, name), silent = TRUE)
         }
-        try(run("drop_table", new), silent = TRUE)
+        ## (a table of this name that the statement did not make is not ours)
+        if (made) try(run("drop_table", new), silent = TRUE)
     })
     write(new)
+    made <- TRUE
     if (exists && swaps) {
         run("swap_table", name, old, new)
         moved <- TRUE

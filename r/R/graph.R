@@ -24,7 +24,7 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
     })
     scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
     result <- eval(entry$made, scope)
-    if (entry$functions) xtx_block_release(result, parent)
+    if (entry$functions && length(graph$nodes)) xtx_block_release(result, parent)
     xtx_graph_run(graph, result)
 }
 

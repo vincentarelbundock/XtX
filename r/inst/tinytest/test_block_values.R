@@ -524,6 +524,67 @@ expect_error(design_fuse({ a <- colSums(M); sapply(1, function(k) stop("inside")
 expect_null(XtX:::xtx_graph_context$current)
 expect_null(XtX:::xtx_graph_context$paused)
 
+## An argument or a default that nothing has used is not evaluated, neither by a plain call of the
+## block nor when a function outlives the block, which then finds the values of the block
+hit <- 0
+once <- function(call, count = 1) {
+    hit <<- 0
+    f <- call
+    expect_equal(hit, 0)
+    out <- f()
+    expect_equal(hit, count)
+    out
+}
+total <- colSums(M)
+unused_around <- function(X, unused = {hit <<- hit + 1; 5}) design_fuse({ function() unused })
+expect_equal(once(unused_around(M)), 5)
+unused_around <- function(X, unused = {hit <<- hit + 1; 5}) design_fuse({ a <- colSums(X); function() a + unused })
+expect_equal(once(unused_around(M)), total + 5)
+unused_helper <- function(X, unused = {hit <<- hit + 1; 5}) { a <- colSums(X); function() a + unused }
+expect_equal(once(design_fuse({ unused_helper(M) })), total + 5)
+expect_equal(once(design_fuse({ s <- colSums(M); unused_helper(M, {hit <<- hit + 1; s}) })), 2 * total)
+unused_maker <- function(unused = hit <<- hit + 1) function(X) { a <- colSums(X); function() a }
+made <- unused_maker()
+expect_equal(once(design_fuse({ made(M) }), 0), total)
+unused_dots <- function(...) function() sum(...)
+expect_equal(once(design_fuse({ s <- colSums(M); unused_dots(s, {hit <<- hit + 1; 0}) })), sum(total))
+ignores <- function(a, b) UseMethod("ignores")
+ignores.default <- function(a, b) "ignored"
+plain_call <- function(X, unused) { a <- colSums(X); ignores(1, unused) }
+plain_dots <- function(X, ...) { a <- colSums(X); ignores(1, ...) }
+plain_local <- function(X, unused) design_fuse({ a <- colSums(X); unused <- 1; ignores(1, unused) })
+hit <- 0
+expect_equal(design_fuse({ plain_call(M, hit <<- hit + 1) }), "ignored")
+expect_equal(design_fuse({ plain_dots(M, hit <<- hit + 1) }), "ignored")
+expect_equal(plain_dots(M, hit <<- hit + 1), "ignored")
+expect_equal(plain_local(M, hit <<- hit + 1), "ignored")
+expect_equal(design_fuse({ plain_call(M, stop("never")) }), "ignored")
+expect_equal(hit, 0)
+## ... and a plain call that does use it sees a value
+uses <- function(a) UseMethod("uses")
+uses.default <- function(a) paste(is.environment(a), sum(a))
+plain_used <- function(X, given) { a <- colSums(X); uses(given) }
+expect_equal(design_fuse({ s <- colSums(M); plain_used(M, s) }), paste(FALSE, sum(total)))
+expect_equal(design_fuse({ s <- colSums(M); plain_used(M, {hit <<- hit + 1; s}) }), paste(FALSE, sum(total)))
+expect_equal(design_fuse({ s <- colSums(M); g <- function() s; plain_used(M, {hit <<- hit + 1; g()}) }), paste(FALSE, sum(total)))
+expect_equal(hit, 2)
+## a function that another function or an environment keeps
+keeps <- function(a) { force(a); function() a }
+expect_equal(design_fuse({ s <- colSums(M); g <- keeps(s); function() g() })(), total)
+expect_equal(design_fuse({ s <- colSums(M); e <- new.env(); e$g <- keeps(s); function() e$g() })(), total)
+## Arguments can have any name
+expect_equal(design_fuse({ c(.xtx_f = 1, .xtx_op = 2) }), c(.xtx_f = 1, .xtx_op = 2))
+taken <- unique(unlist(lapply(ls(asNamespace("XtX"), all.names = TRUE, pattern = "^[.]?xtx_(block|graph|defer|fuse)"), function(n) {
+    f <- get(n, envir = asNamespace("XtX"))
+    if (is.function(f)) names(formals(f))
+})))
+for (n in setdiff(c(taken, "f", "op", ".xtx_f", ".xtx_op"), "...")) {
+    code <- as.call(list(quote(c), quote(s), 2))
+    names(code)[3L] <- n
+    s <- total
+    expect_equal(eval(bquote(design_fuse({ s <- colSums(M); .(code) }))), eval(code), info = n)
+}
+
 ## ---------------------------------------------------------------------------
 ## On a database: the same values, and the operations of the block still share queries
 ## ---------------------------------------------------------------------------
