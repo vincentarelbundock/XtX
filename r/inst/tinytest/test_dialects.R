@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 ## Remote designs on databases other than DuckDB: the results are those of the
 ## same rows in memory. SQLite runs where RSQLite is installed. The others need
 ## a server, named by an environment variable with the arguments of

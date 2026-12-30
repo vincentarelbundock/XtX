@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 d <- data.frame(x = 1:4, z = c(-3, 5, 0, 7))
 D <- design_matrix(~ 0 + x + z, d)
@@ -22,7 +23,7 @@ centered <- function(A) {
 ref <- crossprod(scale(X, center = TRUE, scale = offset))
 expect_equal(centered(D), ref)
 
-if (at_home() && requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
+if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb())
     d$f <- c("a", "b", "a", "b")
     DBI::dbWriteTable(con, "d", d)

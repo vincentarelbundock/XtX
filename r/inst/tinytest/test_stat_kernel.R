@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 ## Compare the local kernel with group-wise reductions on replicated rows.
 library(XtX)
 kernel <- XtX:::xtx_group_stat_kernel

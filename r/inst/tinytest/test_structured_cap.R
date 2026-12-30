@@ -1,3 +1,4 @@
+if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
 
 # Compare the running width sum against explicit pairwise moment sizes. The
