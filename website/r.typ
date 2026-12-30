@@ -158,7 +158,7 @@ g
 all.equal(crossprod(g, D), design_statistic(D, "sum", by = g))
 ```
 
-The key is a data frame, a list, or a vector that is not character: a character vector names variables of the formula. A missing key is an error. A grouping has these operations:
+The key is a data frame, a list, or a vector that is not character: a character vector names variables of the formula. A grouping has these operations:
 
 #table(
   columns: (1fr, 1fr),
@@ -172,11 +172,13 @@ The key is a data frame, a list, or a vector that is not character: a character 
   [`g$levels`, `g$codes`, `g$G`], [the groups, the number of the group of each row, how many groups],
 )
 
+Groups are sorted: numbers by value, factors in the order of their levels, and text in the C locale, with upper case before lower case. A text vector given as `by` follows the locale of the session instead, as in `rowsum()`. A missing key is an error, in a grouping and in `by`.
+
 To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
 
 = Rows, columns and scales
 
-Each of these gives a design, with every operation of this page:
+Each of these gives a design:
 
 #table(
   columns: (1fr, 1fr),
@@ -189,7 +191,7 @@ Each of these gives a design, with every operation of this page:
   [`within(D, hours <- 0)`], [new values of variables],
 )
 
-A combination holds at most two designs. Two functions return a dense matrix: #link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column, and `cbind(D, y)` adds columns.
+They have the operations of this page, except that `within()` and new data need a design without scale or combination. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column, and `cbind(D, y)` adds columns.
 
 = Several results at once
 
@@ -267,6 +269,7 @@ What differs from a data frame:
 
 - SQL computes numeric columns, factors, `factor()` of whole numbers, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()` or `cut()`, on every row, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error. `addNA()` is always an error.
 - `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads. `qr(R, y = with(R, wage))` saves the query of `qr.coef()`.
+- Every statistic has its groups in the same order: numbers by value, text in the C locale, and a DuckDB `ENUM` as its type declares it. When R would round a key, such as a `BIGINT` from $2^53$, the levels are text with all the digits.
 - These need a design in memory: rows by number, `within()`, `D1 - D0`, `crossprod()` of two designs or with `by`, `gram_operator()` and `design_finite()`.
 - The table must #link("out-of-core.html#what-to-know-about-remote-rows")[stay the same] while the design is in use.
 

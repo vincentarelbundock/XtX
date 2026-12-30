@@ -150,7 +150,7 @@ An operation that reads rows takes all its columns at once and sends one stateme
 
 == Groupings
 
-A grouping assigns an integer code to each row (`r/R/groups_public.R`). In memory the codes come from one pass in C. Remotely the distinct values of the key are read, sorted in R and written to a temporary table, and a join turns them into codes.
+A grouping assigns an integer code to each row (`r/R/groups_public.R`). In memory the codes come from one pass in C. Remotely a statistic is one `GROUP BY` statement on the key, and the package sorts the rows that come back. `g %*% values` joins the levels and their values to the rows, in DuckDB through a temporary table.
 
 #table(
   columns: (auto, 1fr),

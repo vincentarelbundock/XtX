@@ -193,7 +193,7 @@ g
 np.allclose(g.T @ D, XtX.design_statistic(D, "sum", by=g).values)
 ```
 
-The key holds one value per row: an array, a Series, or a data frame or list for several variables. A missing key is an error. A grouping has these operations:
+The key holds one value per row: an array, a Series, or a data frame or list for several variables. A grouping has these operations:
 
 #table(
   columns: (1fr, 1fr),
@@ -207,11 +207,13 @@ The key holds one value per row: an array, a Series, or a data frame or list for
   [`g.levels`, `g.codes`, `g.G`], [the groups, the number of the group of each row (from 1), how many groups],
 )
 
+Groups are sorted: numbers by value, and text with upper case before lower case. `design_groups()` keeps the order of the categories of a categorical, while a categorical given as `by` is sorted by value. A missing key is an error, in a grouping and in `by`.
+
 To subtract the means of the groups, write `y - g @ (g.T @ y / g.counts)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
 
 = Rows, columns and scales
 
-Each of these gives a design, with every operation of this page:
+Each of these gives a design:
 
 #table(
   columns: (1fr, 1fr),
@@ -222,6 +224,8 @@ Each of these gives a design, with every operation of this page:
   [`D * w`, `D / w`, `-D`], [rows multiplied by a number, or by one number per row],
   [`D1 - D0`, `s1 * D1 + s0 * D0`], [the sum or difference of two designs with the same columns],
 )
+
+They have the operations of this page, with two exceptions. A selection of columns or a combination has no `column()`, `to_sparse()` or `to_formulaic()`, and its groupings are made from `D`. A scaled design has no `to_formulaic()`.
 
 A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. When the weights are a pandas Series, put them on the right, `D * d.w`, or make them an array. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column, and `XtX.column_stack([D, y])` adds columns.
 
@@ -319,6 +323,7 @@ What differs from a data frame:
 
 - SQL evaluates the formula: numeric columns, `C()`, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. Other functions, such as `poly()`, and other contrasts are an error.
 - The response must be numeric.
+- Groups have the order that they have in memory. For a DuckDB `ENUM`, `design_groups(R, "e")` uses the order that the type declares, and `design_statistic(R, by="e")` sorts the values.
 - These need a design in memory: rows by position, columns `D[:, j]`, `D1 - D0`, `D.T @ Z` of two designs, `crossprod(by=)`, `np.asarray(D)`, `gram_operator()`, `design_finite()`, and a grouping by several keys.
 - A design codes new data in a data frame, not in a database.
 - The table must #link("out-of-core.html#what-to-know-about-remote-rows")[stay the same] while the design is in use.
