@@ -147,6 +147,7 @@ xtx_sub_bounded <- function(x, scales = FALSE) {
 ## xtx_sub_dense_only()).
 xtx_sub_mult <- function(x, B) {
     P <- xtx_sub_of(x)
+    B <- xtx_as_number(B)
     Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
     if (xtx_is_remote(P)) {
         return(xtx_p_mult(P, xtx_sub_pad(x, Bm), select = TRUE))
@@ -160,7 +161,7 @@ xtx_sub_mult <- function(x, B) {
         beta <- Bm
         checkmate::assert_matrix(beta, mode = "numeric", any.missing = FALSE)
         checkmate::assert_true(all(is.finite(beta)))
-        out <- matrix(0, nrow(P), ncol(Bm)) # (unnamed, as the product of the parent)
+        out <- matrix(0, nrow(P), ncol(Bm), dimnames = if (!is.null(colnames(Bm))) list(NULL, colnames(Bm)))
         rows <- seq_len(nrow(P))
     } else {
         out <- P %*% xtx_sub_pad(x, Bm)
@@ -291,7 +292,7 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
         if (k > 1L && (is.null(lab) || anyNA(lab) || any(lab == "") || anyDuplicated(lab))) {
             lab <- paste0(".fitted", seq_len(k))
         }
-        out <- xtx_column_label(out, lab)
+        out <- xtx_column_label(xtx_column_name(out, colnames(y)), lab)
     }
     out
 }

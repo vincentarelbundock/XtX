@@ -88,13 +88,14 @@ expect_true(!anyNA(sn[-bad_g, 1]))
 
 ## Plain dense designs use the fixed-order grouped-sum kernel, independently
 ## of the requested thread count.  These values distinguish row chunking in
-## the kernel from summing rows in order.
+## the kernel from summing rows in order: the last two are far apart, as
+## neighbours are added first (xtx_sums), and in one chunk of four.
 dense_group_results <- local({
     old <- options(xtx.threads = 4L)
     on.exit(options(old))
     n_dense <- 1000000L
     codes <- rep.int(1L, n_dense)
-    at <- c(1L, 500001L, 500002L)
+    at <- c(1L, 510001L, 700001L)
     vapply(
         list(c(1e16, -1e16, 1), c(-1e308, 1e308, 1e308)),
         function(values) {
@@ -112,7 +113,7 @@ vals <- c(10, 20, 30, 40, 50)
 expect_identical(group_lookup(vals, g), vals[g$codes])
 expect_identical(group_lookup(1:5, g), as.double(1:5)[g$codes])
 V2 <- cbind(vals, -vals)
-expect_identical(group_lookup(V2, g), unname(V2[g$codes, ]))
+expect_identical(group_lookup(V2, g), V2[g$codes, ])
 expect_identical(group_lookup(c(1, NA, 3, 4, 5), g), c(1, NA, 3, 4, 5)[g$codes])
 
 ## group_crosstab

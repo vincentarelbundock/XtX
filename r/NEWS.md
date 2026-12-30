@@ -31,6 +31,17 @@
   designs into dense matrices without a word: XtX runs the function of R whatever
   its text, and warns if it cannot.
 * Loading the package takes a third of the time; the first design does that work.
+* Sums of millions of rows lose fewer digits: the error of `X'X`, `X'y` and sums by
+  group of 1e7 rows was up to 9e-11, and is now 2e-14.
+* Products take a logical vector or matrix as 0 and 1, as in base R:
+  `crossprod(D, y > 0)`, `D %*% keep`, `keep * D`. They were errors.
+* `D %*% B`, `tcrossprod(D, B)` and `g %*% M` keep the column names of the matrix,
+  in memory and on a database.
+* `design_statistic(with(R, y), "sum", by = "g")`, on a database, accepts the name of a
+  column in `by` for sums and means too.
+* On a DuckDB connection with `bigint = "integer64"`, a BIGINT column is a number: it can be
+  a weight, a response or a variable of the formula in SQL.
+* A design whose connection is closed, or that comes from another session, says so.
 * Rows of a design (`D[boot, ]`, 50 times) and products of some of its columns
   (`D[, j] %*% b`, 15 times) are faster on large data.
 * A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with

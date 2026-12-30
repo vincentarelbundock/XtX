@@ -51,7 +51,7 @@ check_backend <- function(con) {
     expect_true(inherits(m, "xtx_group_stat"))
     expect_equal(as.matrix(m), design_statistic(D, "sd", g))
     out <- design_fuse({crossprod(gr %*% design_statistic(R, "nobs", by = gr))})
-    expect_equal(out, unname(crossprod(design_statistic(D, "nobs", g)[g$codes, ])))
+    expect_equal(out, crossprod(design_statistic(D, "nobs", g)[g$codes, ]))
 }
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()

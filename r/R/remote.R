@@ -195,6 +195,7 @@ xtx_source <- function(source, table = NULL, own = FALSE) {
         if ("enable_external_file_cache" %in% settings)
             xtx_db_execute(con, "SET enable_external_file_cache = false")
     }
+    proto <- xtx_db_columns(proto)
     types <- xtx_col_types(proto)
     structure(
         list(
@@ -1049,7 +1050,7 @@ xtx_remote_inputs <- function(D) {
 
 XTX_SAMPLE_LIMIT <- 2000L
 xtx_remote_sample <- function(D) {
-    xtx_query(D, xtx_chunk_sql(D, xtx_remote_inputs(D), XTX_SAMPLE_LIMIT))
+    xtx_db_columns(xtx_query(D, xtx_chunk_sql(D, xtx_remote_inputs(D), XTX_SAMPLE_LIMIT)))
 }
 
 ## Terms of the design: their variables, and whether SQL computes them
@@ -1184,7 +1185,7 @@ xtx_remote_extend <- function(D, exprs, what = "expression") {
     con <- xtx_con(D)
     select <- xtx_sql_text(D, "items", D$src$select, sprintf("(%s)", exprs), names(exprs))
     schema <- xtx_sql_fn("schema", select)
-    proto <- tryCatch(xtx_db_get(con, schema), error = function(e) {
+    proto <- tryCatch(xtx_db_columns(xtx_db_get(con, schema)), error = function(e) {
         stop(sprintf("`%s`: invalid SQL expression: %s", what, conditionMessage(e)), call. = FALSE)
     })
     ## (the nodes of the design are in the select extended)
@@ -1247,7 +1248,7 @@ as.data.frame.xtx_remote_table <- function(x, ...) {
     if (k > 1L && (is.null(lab) || anyNA(lab) || any(lab == "") || anyDuplicated(lab))) {
         lab <- paste0(".fitted", seq_len(k))
     }
-    xtx_column_label(xtx_p_mult(x, y), lab)
+    xtx_column_label(xtx_column_name(xtx_p_mult(x, y), colnames(y)), lab)
 }
 
 ## Scaled rows, as `w * D` for a design in memory: the scale is a SQL
@@ -1534,7 +1535,7 @@ xtx_remote_collect <- function(x, force = FALSE) {
         x <- xtx_remote_extend(x, stats::setNames(sc, sn), "scale")
         cols <- c(cols, sn)
     }
-    chunk <- xtx_query(x, xtx_chunk_sql(x, cols))
+    chunk <- xtx_db_columns(xtx_query(x, xtx_chunk_sql(x, cols)))
     cd <- xtx_chunk_design(x, chunk)
     if (is.null(sc)) cd$design else chunk[[sn]][cd$keep] * cd$design
 }
