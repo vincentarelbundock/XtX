@@ -436,8 +436,8 @@ static int put_function(trans *x, int i, int lo, int hi)
 	wrap(x, "(log(", lo, hi, is(x, i, "ln") ? ") / log(2.718281828459045235))" : ") / log(2.0))");
 	return 1;
     }
-    if (is(x, i, "log") && c == hi && in(x, MYSQLS | BIT(SPARK) | BIT(TRINO) | BIT(BIGQUERY))) {
-	wrap(x, "LOG10(", lo, hi, ")");			/* (log() is the natural one there, or takes two arguments) */
+    if (is(x, i, "log") && c == hi && in(x, BIT(SQLITE) | MYSQLS | BIT(SPARK) | BIT(TRINO) | BIT(BIGQUERY))) {
+	wrap(x, "LOG10(", lo, hi, ")");			/* (log() is the natural one there, or in some builds, or takes two arguments) */
 	return 1;
     }
     if (d == POSTGRES && (is(x, i, "exp") || is(x, i, "sqrt"))) {	/* (errors where the result is 0, infinite or NaN) */
