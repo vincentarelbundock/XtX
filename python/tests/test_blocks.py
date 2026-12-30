@@ -128,3 +128,19 @@ def test_polars_wide_integers(name):
     np.testing.assert_array_equal(D.index, [0, 2])
     np.testing.assert_array_equal(np.asarray(D), X)
     np.testing.assert_allclose(D.crossprod(), X.T @ X)
+
+
+@pytest.mark.parametrize("order", ["g1", "1g1", "xgs1", "x1gs", "1xgs"])
+def test_intercept_in_any_column(order):
+    """The fast product of an intercept and one factor reads the intercept in the first column."""
+    x, g = np.array([1., 2., 4., 8., 16.]), np.array([0, 1, 1, 2, 0])
+    block = {"1": dict(names=["1"]), "x": dict(names=["x"], values=[x]),
+             "g": dict(names=["b", "c"], codes=g, positions=[1, 2]),
+             "s": dict(names=["x:b", "x:c"], codes=g, positions=[1, 2], values=[x])}
+    D = XtX.from_blocks([block[k] for k in order], n=5)
+    X = np.asarray(D)
+    b, y = np.arange(1., D.p + 1), np.array([3., 1., 4., 1., 5.])
+    np.testing.assert_array_equal(D @ b, X @ b)
+    np.testing.assert_array_equal(D.sum(axis=1), X.sum(axis=1))
+    np.testing.assert_allclose(XtX.gram_operator(D).mult(b), X.T @ (X @ b))
+    np.testing.assert_allclose(XtX.qr(D).fitted(y), X @ np.linalg.lstsq(X, y, rcond=None)[0])

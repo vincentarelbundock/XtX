@@ -5,7 +5,6 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb", minversion="2.0")
 
-import XtX  # noqa: E402
 from _frames import design_matrix  # noqa: E402
 
 
