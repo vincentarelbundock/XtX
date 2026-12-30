@@ -1,5 +1,19 @@
 # XtX 0.0.1.8
 
+* `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
+  a database: nearly collinear columns, powers of a variable, times in seconds
+  since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%
+  without a warning, and for powers up to 9 the coefficients could be useless
+  and a dependent column kept. One or two more passes over the rows now correct
+  the few columns that `X'X` cannot factor. In a database, each pass is a query.
+  Other designs take the time they took.
+* `qr()` of a design with many such columns, such as `~ unit * t` with `t` in
+  seconds since 1970, no longer factors again for each of them: with 150 units
+  of 40 rows it took 5 seconds, and takes 0.1. A remote design whose columns are too nearly
+  collinear for `X'X` is no longer an error.
+* `quadratic_diagonal()` of a remote design is accurate for variables of very
+  different sizes, such as a year and its square. Leverages and the variances
+  of fitted values could be several times too large, or negative.
 * `qr()` drops a column that is a combination of nearly equal columns, as
   `lm()` does. With `~ price + lagged + change`, where `change` is `price -
   lagged` and small, it could keep the three: standard errors were then

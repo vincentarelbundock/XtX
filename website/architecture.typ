@@ -104,7 +104,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`rows.c`], [Row-entry kernels for designs the structured kernels decline, in the order of the host's dense fill; selected quadratic forms, repeated coefficient sums, Gram block selection, stable grouping of row positions, and the Gram diagonal (`xtx_rows_gram_diag()`)],
   [`gsum.c`], [Grouped sums of the moments, for every grouping at once],
   [`groups.c`], [Groupings: validation of codes, grouped sums, crosstabs, lookups, nesting, and the groups of identical rows],
-  [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks and coefficient refinement],
+  [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks, the factor of badly conditioned columns, and coefficient refinement],
   [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],
   [`fuse.c`], [Statements of remote designs as fewer, each sum once (`design_fuse()`)],
   [`sql.c`], [The SQL generator of remote designs, in the SQL of DuckDB: from a description of the terms, the base and scan statements, one `GROUP BY` of all the factors or `GROUPING SETS` under a cap on the cells, identifier quoting and the keys of the results],
@@ -202,12 +202,12 @@ XtX adds columns of its own to the queries it writes, with names that start with
 
 `qr()` of a design decomposes $X P = Q R$ without the dense $X$ or the $n times p$ matrix $Q$ (`r/R/qr.R`; in Python `XtX.qr()`, `python/src/XtX/_qr.py`). Both packages use the same pivoted Cholesky routine of the core (`c/src/chol.c`).
 
-- $R$ is the Cholesky factor of $X'X$, from `crossprod()`.
-- Columns are pivoted with the rule of `lm()`. Columns close to the tolerance are checked against the data, because $X'X$ alone is not accurate enough to judge them.
+- $R$ is the Cholesky factor of $X'X$, from `crossprod()`. The Cholesky factor loses digits with $kappa^2$, the squared condition number, where a Householder QR loses them with $kappa$. When the estimated $kappa^2$ exceeds $10^8$, passes over the rows restore them (`xtx_qr_pass()`). With $Z = X R^(-1)$, whose columns are nearly orthonormal, $Z' Z = C' C$ gives the corrected factor $C R$. This is a second Cholesky QR. The pass computes $X' Z$ only for the columns that $X'X$ cannot factor, which are few: one of two nearly equal variables, but none of the 500 levels of a factor beside them. One or two passes are enough.
+- Columns are pivoted with the rule of `lm()`. Columns close to the tolerance are checked against the data, because $X'X$ alone is not accurate enough to judge them. When one of them is independent, the passes give the factor of all columns, and the rule is applied to it.
 - Coefficients solve the normal equations. They are then refined from the residuals $y - X b$. Each step costs one $X b$ and one $X' r$. For a remote design, $X' r$ comes from the sums already computed, $X' y - X' X b$. When the estimated $kappa^2$ exceeds $10^6$, these sums have lost too many digits, and each step reads the rows, usually once or twice.
 - Numeric variables far from zero are centered when that is an exact linear transform of the design. This keeps $X'X$ accurate. Remote designs are centered whenever possible, with constants from a sample of 2,000 rows. Designs in memory are centered only when $X'X$ is badly conditioned. In Python, a design made from a numeric matrix with a first column of ones is centered too, which R does not do.
 
-The cost is a few passes over the rows, and memory of order $p^2$. On a database, `qr()` sends one query for the sample of the numeric variables, one for $X'X$, and two when columns are close to the tolerance. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
+The cost is a few passes over the rows, and memory of order $p^2$. On a database, `qr()` sends one query for the sample of the numeric variables, one for $X'X$, two when columns are close to the tolerance, and one for each pass that corrects $R$. The result works with `qr.coef()`, `qr.fitted()`, `qr.resid()` and `solve()`.
 
 = Operations and representations
 
@@ -276,7 +276,7 @@ The shared fixtures (`r/inst/golden`) give both packages the same cases. They co
 = Costs
 
 - Only the dense matrix is exact. Products and `qr()` agree with the dense computation up to rounding, not bit for bit.
-- Least squares goes through $X'X$. On badly conditioned designs the coefficients agree with a Householder QR to fewer digits. A database adds the products of $X'X$ row by row, so there the loss is larger: for nearly collinear columns, such as a year and its square, use `qr()` instead of solving with `crossprod()`, or center the variable.
+- Least squares goes through $X'X$, which loses digits on badly conditioned designs. `qr()` restores them from the rows; a solve with `crossprod()` does not. A database adds the products of $X'X$ row by row, so there the loss is larger: for nearly collinear columns, such as a year and its square, use `qr()`, or center the variable.
   In memory, R's `qr()` falls back to the dense decomposition when $X'X$ cannot represent the scale of the columns; Python's rescales the columns by powers of two instead, and undoes the scaling in the results.
 - Memory is of order $p^2$ for $X'X$. A design with very many columns is not the intended use.
 - Data out of core must be in a #link("out-of-core.html#other-databases")[database that XtX knows], or in Parquet files.

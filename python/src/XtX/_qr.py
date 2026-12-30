@@ -8,7 +8,8 @@ pivoted Cholesky factorization of X'X in the C core shared with R); columns
 too close to the threshold to be judged from X'X are checked against the
 data. The coefficients are refined from the residuals, which recovers the
 accuracy the normal equations lose. A badly conditioned design has its
-columns centered for the factor (as in R, see :func:`_center`).
+columns centered for the factor, which passes over the rows then correct (as
+in R, see :func:`_again`).
 
 A remote design is factored by the same steps from X'X summed by the
 database (:func:`_factor_remote`, ``_qr_remote.py``).
@@ -724,14 +725,19 @@ def qr(x: Any, tol: float = 1e-7, *, y: Any = None) -> DesignQR:
     The factor comes from X'X computed by the structured kernels, so a fit
     never forms X. ``rank`` and ``pivot`` are those of ``lm()`` (and of R's
     ``qr()`` of the same design), and the coefficients are refined to the
-    accuracy of a dense QR. A design whose squares overflow or underflow
-    is factored with its columns scaled by powers of two.
+    accuracy of a dense QR. So is the factor, hence standard errors: when
+    X'X has lost too many digits (nearly collinear columns, powers of a
+    variable), one or two more passes over the rows correct the few columns
+    concerned. A pass costs about as much as ``coef()`` with a response per
+    such column. A design whose squares overflow or underflow is factored with
+    its columns scaled by powers of two.
 
     The rows of a remote design stay in the database. ``qr()`` reads a sample of 2000 rows of the numeric
     variables, which chooses the constants subtracted from those far from zero, and sums X'X in one scan. Two
     more scans check columns too close to collinear to be judged from X'X. The coefficients are refined from
     the moments, without another scan. For a badly conditioned design (columns nearly collinear, or far from
-    zero and not centered) they are refined from the rows, with one to three scans. Results with a value per
+    zero and not centered) one or two more scans correct the factor, and the coefficients are refined from the
+    rows, with one to three scans. Results with a value per
     row are lazy columns (see :class:`DesignQR`). Entries whose squares overflow or underflow are an error
     there, as in R.
 

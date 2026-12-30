@@ -191,23 +191,30 @@
 #' `X[, pivot] %*% solve(R)`, never formed. Coefficients solve the normal
 #' equations and are then refined from the residuals `y - X b`, each step
 #' costing one `x %*% b` and one `crossprod(x, r)`. Refinement recovers
-#' much of the accuracy that the normal equations lose on badly conditioned
+#' the accuracy that the normal equations lose on badly conditioned
 #' designs. When `X'X` is badly conditioned and numeric variables are far
 #' from zero (`x + 1e7`), the values of `R` come from the `X'X` of the
 #' design with those variables centered, when that is an exact linear
-#' transform `X T` of the design (`R` is then `R~ T^-1`); the columns kept
-#' and their order still come from `X'X`. A dense design whose first column
-#' is all ones has its other columns centered on their means (weighted by
-#' the squared row scales). For a remote design, `X'X` and `X'y` are sums
+#' transform `X T` of the design (`R` is then `R~ T^-1`). A dense design whose
+#' first column is all ones has its other columns centered on their means
+#' (weighted by the squared row scales).
+#' When `X'X` has lost too many digits even so (nearly collinear columns,
+#' powers of a variable), one or two more passes over the rows correct `R` for
+#' the few columns concerned, whatever the other columns, such as the levels of
+#' a factor: `R`, and the standard errors that `chol2inv(qr.R(q))` gives, then
+#' have the accuracy of a Householder QR, and so has the choice of the columns
+#' kept. A pass costs about as much as `qr.coef()` with a response per such
+#' column; other designs cost nothing more. For a remote design, `X'X` and `X'y` are sums
 #' computed by the database. Its variables far from zero are centered whenever
 #' such a transform exists, with constants from a sample of 2000 rows, and the
-#' coefficients are refined from these sums. When the design is still badly conditioned, they are
-#' refined from the rows, with one query per step.
+#' coefficients are refined from these sums. When the design is still badly
+#' conditioned, each pass that corrects `R` is a query, and the coefficients
+#' are refined from the rows, with one query per step.
 #'
 #' **Agreement with `qr()`.** Results agree with those of
 #' `qr(as.matrix(x))` up to floating point rounding, not bit for bit. On
-#' badly conditioned designs the coefficients agree to fewer digits than
-#' with a Householder QR. A column whose residual norm is within rounding
+#' badly conditioned designs they agree to fewer digits, as two Householder QR
+#' do. A column whose residual norm is within rounding
 #' of `tol` can be aliased by one decomposition and not the other. Rows of `R` can
 #' differ in sign (the diagonal here is positive), and so can the columns
 #' of `Q` and the values of `qr.qty()`. For an aliased design, the block of
