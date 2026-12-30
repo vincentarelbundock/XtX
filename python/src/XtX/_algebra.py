@@ -35,7 +35,7 @@ from ._design import Design, _as_coefficients, _as_float_matrix, _as_weights, _r
 from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, unwrap
 from ._options import n_threads
 
-_MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _RESPONSE, _DENSE = range(7)
+_MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _DENSE = range(6)
 # The default largest result of the Gram matrices per group (values).
 _MAX_SIZE = float(_core.GROUP_MAX)
 
@@ -157,18 +157,15 @@ def _comp_bound(c: tuple) -> float:
             return 1.0
         lo, hi = float(x.min()), float(x.max())  # (NaN if one is)
         return max(1.0, -lo, hi) if np.isfinite(lo) and np.isfinite(hi) else np.inf
-    # ("f", var, codes, logical, contrast): level = code - 1 + logical, in 0 .. rows of the contrast - 1
-    codes, lo = np.asarray(c[2]), 0 if c[3] else 1
-    if isinstance(c[4], tuple):  # (index map, columns): entries 0 and 1 (xtx#1qr7)
-        rows = len(c[4][0])
-        if codes.size and (int(codes.min()) < lo or int(codes.max()) >= lo + rows):
-            return np.inf
-        return 1.0
-    cm = np.asarray(c[4], dtype=np.float64)
-    if not _core.all_finite(np.ravel(cm)) or codes.size and (int(codes.min()) < lo
-                                                            or int(codes.max()) >= lo + cm.shape[0]):
+    # ("f", var, codes, contrast): codes in 1 .. rows of the contrast
+    codes = np.asarray(c[2])
+    sparse = isinstance(c[3], tuple)  # (index map, columns): entries 0 and 1 (xtx#1qr7)
+    cm = np.asarray(c[3][0] if sparse else c[3])
+    if codes.size and (int(codes.min()) < 1 or int(codes.max()) > len(cm)):
         return np.inf
-    return max(1.0, float(np.abs(cm).max())) if cm.size else 1.0
+    if sparse or not cm.size:
+        return 1.0
+    return max(1.0, float(np.abs(cm).max())) if _core.all_finite(np.ravel(cm)) else np.inf
 
 
 def _same_comp(cu: tuple, cv: tuple) -> bool:
@@ -176,13 +173,13 @@ def _same_comp(cu: tuple, cv: tuple) -> bool:
         return False
     if cu[0] == "n":
         return _same_values(np.asarray(cu[2], dtype=np.float64), np.asarray(cv[2], dtype=np.float64))
-    if isinstance(cu[4], tuple) or isinstance(cv[4], tuple):  # index maps (xtx#1qr7)
-        if not (isinstance(cu[4], tuple) and isinstance(cv[4], tuple) and cu[4][1] == cv[4][1]
-                and _same_values(np.asarray(cu[4][0]), np.asarray(cv[4][0]))):
+    if isinstance(cu[3], tuple) or isinstance(cv[3], tuple):  # index maps (xtx#1qr7)
+        if not (isinstance(cu[3], tuple) and isinstance(cv[3], tuple) and cu[3][1] == cv[3][1]
+                and _same_values(np.asarray(cu[3][0]), np.asarray(cv[3][0]))):
             return False
-    elif not _same_values(np.asarray(cu[4], dtype=np.float64), np.asarray(cv[4], dtype=np.float64)):
+    elif not _same_values(np.asarray(cu[3], dtype=np.float64), np.asarray(cv[3], dtype=np.float64)):
         return False
-    return cu[3] == cv[3] and _same_values(np.asarray(cu[2]), np.asarray(cv[2]))
+    return _same_values(np.asarray(cu[2]), np.asarray(cv[2]))
 
 
 def _same_terms(parts) -> tuple:
@@ -253,15 +250,6 @@ def _check_rows(a: Design | None, b: Design | None) -> None:
                              "matched: give the data a unique index.")
 
 
-def _combine(parts: list) -> Any:
-    if len(parts) == 1:
-        d, s = parts[0]
-        return d if s is None else d._scaled(s)
-    if len(parts) > 2:
-        raise ValueError("A combination has at most two designs (as in R): `D1 - D0`, `s1 * D1 - s0 * D0`.")
-    return DesignCombination(parts)
-
-
 def _negate(parts: list) -> list:
     return [(d, -np.ones(d.n) if s is None else -s) for d, s in parts]
 
@@ -296,7 +284,10 @@ def add(x: Any, y: Any, sign: int = 1) -> Any:
                              f"take the columns of the result, `(D1 {op} D0)[:, j]`.")
         return DesignColumns(add(x._parent, y._parent, sign), x._cols)
     py = _parts(y)
-    return _combine(_parts(x) + (py if sign > 0 else _negate(py)))
+    parts = _parts(x) + (py if sign > 0 else _negate(py))
+    if len(parts) > 2:
+        raise ValueError("A combination has at most two designs (as in R): `D1 - D0`, `s1 * D1 - s0 * D0`.")
+    return DesignCombination(parts)
 
 
 # ----------------------------------------------------------------------
@@ -568,10 +559,6 @@ class DesignCombination(_Algebra):
         for d, sc in parts:
             if not isinstance(d, Design):
                 raise TypeError("A combination is made of two designs: `D1 - D0`, `s1 * D1 - s0 * D0`.")
-            from ._remote import RemoteDesign
-
-            if isinstance(d, RemoteDesign):
-                raise TypeError("Arithmetic between designs needs designs in memory, not remote ones.")
             if d._scale is not None:  # (a scaled design: its scale joins the operand's)
                 sc = d._scale if sc is None else d._scale * np.asarray(sc, dtype=np.float64)
                 d = d._unscaled()
@@ -677,8 +664,6 @@ class DesignCombination(_Algebra):
         return out[:, 0] if vec else out
 
     def _tmatmul(self, Y: Any) -> np.ndarray:
-        if isinstance(Y, (Design, _Algebra)):
-            Y = np.asarray(Y)
         y, vec = _as_float_matrix(Y, self.n, "Y")
         if self._outer is None:
             out = self._call(_CROSSPROD, y)
@@ -877,8 +862,6 @@ class DesignColumns(_Algebra):
         return out[:, 0] if vec else out
 
     def _tmatmul(self, Y: Any) -> np.ndarray:
-        if isinstance(Y, (Design, _Algebra)):
-            Y = np.asarray(Y)
         y, vec = _as_float_matrix(Y, self.n, "Y")
         out = (self._parent.T @ y)[self._cols]
         return out[:, 0] if vec else out
@@ -1036,7 +1019,7 @@ def _row_entries(D: Design) -> float:
         e = 1.0
         for c in comps:
             if c[0] == "f":
-                e *= 1.0 if isinstance(c[4], tuple) else float(np.shape(c[4])[1])
+                e *= 1.0 if isinstance(c[3], tuple) else float(np.shape(c[3])[1])
             else:
                 e *= float(np.shape(c[2])[1]) if np.ndim(c[2]) == 2 else 1.0
         a += e

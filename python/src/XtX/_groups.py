@@ -395,8 +395,8 @@ class GroupsT:
                 raise ValueError(f"The groupings have different numbers of rows: {g.n} and {other.n}.")
             import scipy.sparse
 
-            (p, j, x), = _core.crosstabs(np.ascontiguousarray(codes), g.G, [np.ascontiguousarray(codes2)],
-                                         [other.G], weights, n_threads())
+            p, j, x = _core.crosstab(np.ascontiguousarray(codes), g.G, np.ascontiguousarray(codes2), other.G, weights,
+                                     n_threads())
             return scipy.sparse.csr_matrix((x, j, p), shape=(g.G, other.G))
         codes = g._sum_codes()
         if isinstance(other, Design) or hasattr(other, "_group_sums"):
@@ -672,7 +672,7 @@ def _group_diagnostic(g, stat, h, weights):
             return _core.group_nested(b, a, g.G)
         from ._options import n_threads
 
-        (p, j, cells), = _core.crosstabs(a, g.G, [b], [h.G], None, n_threads())
+        p, j, cells = _core.crosstab(a, g.G, b, h.G, None, n_threads())
         if stat == "components":
             i = np.repeat(np.arange(g.G), np.diff(p))
             # Matched groupings can include unused levels. Ignore isolated vertices.

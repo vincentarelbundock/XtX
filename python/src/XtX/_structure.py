@@ -103,7 +103,7 @@ class Term:
         comps = []
         for c in self.components:
             if c.kind == "f":
-                comps.append(("f", c.var, c.codes, False, c.core_contrast()))
+                comps.append(("f", c.var, c.codes, c.core_contrast()))
             else:
                 comps.append(("n", c.var, c.values))
         return (self.off, self.count, comps)

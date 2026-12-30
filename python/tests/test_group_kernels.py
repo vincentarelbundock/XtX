@@ -26,14 +26,14 @@ def test_group_sum_matches_rowsum_bits():
 
 
 @pytest.mark.parametrize("weighted", [False, True])
-def test_crosstabs(weighted):
+def test_crosstab(weighted):
     rng = np.random.default_rng(2)
     n, Ga = 2000, 30
     a = rng.integers(1, Ga + 1, n).astype(np.int32)
     bs = [rng.integers(1, 8, n).astype(np.int32), rng.integers(1, 500, n).astype(np.int32)]
     w = rng.uniform(size=n) if weighted else None
-    out = _core.crosstabs(a, Ga, bs, [7, 499], w, 2)
-    for (p, j, x), b, Gb in zip(out, bs, [7, 499]):
+    for b, Gb in zip(bs, [7, 499]):
+        p, j, x = _core.crosstab(a, Ga, b, Gb, w, 2)
         ref = pd.crosstab(a, b, values=w if weighted else np.ones(n), aggfunc="sum").reindex(
             index=range(1, Ga + 1), columns=range(1, Gb + 1)).fillna(0.0).to_numpy()
         dense = np.zeros((Ga, Gb))

@@ -11,7 +11,7 @@ from _frames import design_matrix
 import XtX
 from XtX import quadratic_diagonal
 from XtX import _algebra, _core
-from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _RESPONSE, _terms
+from XtX._algebra import _CROSSPROD, _DENSE, _FINITE, _GRAM, _MULT, _QUAD, _terms
 
 
 def bits(a):
@@ -204,7 +204,7 @@ def test_aligned_joint_rows_bits(seed):
         for T in (1, 4):
             cases = [(_MULT, b), (_MULT, B), (_MULT, bi), (_CROSSPROD, np.asfortranarray(W)),
                      (_GRAM, W[:, 0].copy()), (_GRAM, None), (_QUAD, np.asfortranarray(V)),
-                     (_FINITE, None), (_DENSE, None), (_RESPONSE, np.asfortranarray(W))]
+                     (_FINITE, None), (_DENSE, None), (_CROSSPROD, W[:, 0] * W[:, 1])]
             for op, X in cases:
                 a, r = rows_both(op, n, p, t1, t0, X, s1, s2, T=T)
                 same_bits(a, r)

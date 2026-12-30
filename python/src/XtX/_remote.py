@@ -677,40 +677,38 @@ class RemoteDesign(_RemoteRows):
         wy = None if wy is None else self._expr(wy, "scale")
         K = len(ys)
         _, roles, sets, get = self._scan("moments", (ys, w, wy, gram, False, response_gram, scale), nodes)
-        gitems, xitems = [], []
-        n = sw = 0.0
+        gitems, xitems, ymiss = [], [], []
+        sw, naw = 0.0, False
         yty = np.zeros((K, K)) if response_gram and K else None
-        ymiss = [False] * K
-        naw = False
         for i, (role, a, b) in enumerate(roles):
             cells, m = get(i)
             if role == 1:
-                n = m.sum()
-                self._remember_n(n)
+                self._remember_n(m.sum())
             elif role == 2:
                 sw = m.sum()
             elif role == 3:
                 naw = m.sum() > 0
-            elif role == 4:
-                ymiss[a - 1] = m.sum() > 0
+            elif role == 4 and m.sum() > 0:
+                ymiss.append(a - 1)
             elif role == 7:
                 gitems.append(self._item(cells, sets[i], m, a - 1, b - 1))
             elif role == 8:
                 xitems.append(self._item(cells, sets[i], m, a - 1, k=b - 1))
             elif role == 9:
                 yty[a - 1, b - 1] = yty[b - 1, a - 1] = m.sum()
-        xtx = xty = None
-        self._paths = (0, 0)
+        out = {"xtx": None, "xty": None, "yty": yty}
         if gram:
-            xtx, nd, ni = _core.remote_gram(self._terms, gitems, self.p, len(self._vars), _CELL_CAP)
-            self._paths = (nd, ni)
+            out["xtx"] = _core.remote_gram(self._terms, gitems, self.p, len(self._vars), _CELL_CAP)[0]
         if K:
-            xty, nd, ni = _core.remote_xty(self._terms, xitems, self.p, len(self._vars), K, _CELL_CAP)
-            self._paths = (self._paths[0] + nd, self._paths[1] + ni)
-        xtx, xty, yty = _core.remote_na(xtx, xty, yty, [], [int(v) for v in ymiss], bool(naw), self.p, K)
-        out = {"xtx": xtx, "xty": xty, "yty": yty, "n": n, "sumw": float("nan") if naw else sw,
-               "ymiss": ymiss}
-        return out
+            out["xty"] = _core.remote_xty(self._terms, xitems, self.p, len(self._vars), K, _CELL_CAP)[0]
+            out["xty"][:, ymiss] = np.nan
+        if yty is not None:
+            yty[ymiss] = yty[:, ymiss] = np.nan
+        if naw:  # (a missing weight makes every product missing)
+            for a in out.values():
+                if a is not None:
+                    a[:] = np.nan
+        return out | {"sumw": np.nan if naw else sw}
 
     @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
@@ -766,9 +764,9 @@ class RemoteDesign(_RemoteRows):
             for t, i in titems:
                 cells, m = get(i)
                 items.append(self._item(cells, sets[i], m, t, grp=np.zeros(len(m), dtype=np.int32)))
-            out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), 1, _CELL_CAP)
-            self._paths = (nd, ni)
-            out = _core.remote_na_gsum(out, [], None, wna is not None and wna[1].sum() > 0)[0]
+            out = _core.remote_gsum(self._terms, items, p, len(self._vars), 1, _CELL_CAP)[0][0]
+            if wna is not None and wna[1].sum() > 0:
+                out[:] = np.nan
             if mean:
                 with np.errstate(invalid="ignore", divide="ignore"):
                     out = out / (sw[1].sum() if sw is not None else self.n)
@@ -784,8 +782,7 @@ class RemoteDesign(_RemoteRows):
             cells, m = get(i)
             grp = np.ascontiguousarray(ug.get_indexer(cells.keys["__xtx_g"]).astype(np.int32))
             items.append(self._item(cells, sets[i], m, t, grp=grp))
-        out, nd, ni = _core.remote_gsum(self._terms, items, p, len(self._vars), G, _CELL_CAP)
-        self._paths = (nd, ni)
+        out = _core.remote_gsum(self._terms, items, p, len(self._vars), G, _CELL_CAP)[0]
         if wna is not None:  # (a missing weight makes the sums of its group missing)
             out[_group_sums(ug, wna[0].keys["__xtx_g"], wna[1]) > 0] = np.nan
         if mean:

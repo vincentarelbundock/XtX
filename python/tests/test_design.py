@@ -747,6 +747,6 @@ def test_contract_mult_rejects_invalid_selected_coefficient():
 
     codes = np.array([1, 2], dtype=np.int32)
     mapping = np.array([5, 0], dtype=np.int32)
-    terms = [(0, 2, [("f", 0, codes, False, (mapping, 2))])]
+    terms = [(0, 2, [("f", 0, codes, (mapping, 2))])]
     with pytest.raises(ValueError, match="invalid contrast map"):
         _core.contract_mult(2, 2, terms, np.ones(2), 1)

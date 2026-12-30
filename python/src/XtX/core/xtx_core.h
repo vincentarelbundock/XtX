@@ -661,8 +661,6 @@ void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const do
 /* out = J' diag(w) J beta for finite column-major p by nrhs directions. w may be NULL. */
 void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
                         int nrhs, int nthreads, double *out);
-/* out = J' diag(w) z, with one weight and response per row. */
-void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out);
 /* o = A' diag(w) B (pa x pb); B NULL: B = A (symmetric).  w: NULL or n
    weights, one per computed row. */
 void xtx_rows_gram(const xtx_jrows *A, const xtx_jrows *B, const int *rows, xtx_len n,

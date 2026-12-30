@@ -212,6 +212,21 @@ def test_levels_ordered_as_formulaic(con):
         _same(D.crossprod(), E.crossprod())
 
 
+def _spy_on_paths(monkeypatch):
+    """(tables built, pairs added cell by cell) of each Gram matrix that the core assembles."""
+    from XtX import _core
+
+    paths, run = [], _core.remote_gram
+
+    def spy(*args):
+        out = run(*args)
+        paths.append(out[1:])
+        return out
+
+    monkeypatch.setattr(_core, "remote_gram", spy)
+    return paths
+
+
 def test_high_cardinality_pair_takes_the_direct_path(con, monkeypatch):
     # the table of cells of the pair (a, b) has about 60 x 60 entries: more than a cap of 1000 cells
     # (the core's own, 2^23 cells, takes some 3000 levels each and 12000 rows)
@@ -225,15 +240,17 @@ def test_high_cardinality_pair_takes_the_direct_path(con, monkeypatch):
     df = _load(con, d)
     D = design_matrix("y ~ a + b", con, table="d")
     E = design_matrix("y ~ a + b", df)
+    paths = _spy_on_paths(monkeypatch)
     _same(D.crossprod(), E.crossprod())
-    assert D._paths[1] > 0
+    assert paths[0][1] > 0
 
 
-def test_low_cardinality_pair_takes_the_dense_path(con):
+def test_low_cardinality_pair_takes_the_dense_path(con, monkeypatch):
     df = _load(con, _frame())
     D = design_matrix("y ~ f + h", con, table="d")
+    paths = _spy_on_paths(monkeypatch)
     D.crossprod()
-    assert D._paths[0] > 0 and D._paths[1] == 0
+    assert paths[0][0] > 0 and paths[0][1] == 0
 
 
 def test_errors(con):
@@ -446,6 +463,6 @@ def test_statements_equal_r(golden, case):
     if op == "moments":
         for key in ("xtx", "xty", "yty"):
             _same(out[key], want[key], 1e-10)
-        assert out["n"] == want["n"][0, 0]
+        assert D.n == want["n"][0, 0]
     elif isinstance(out, tuple):
         _same(out[1], want["sums"], 1e-10)

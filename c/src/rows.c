@@ -1155,17 +1155,6 @@ static double weighted_entry(double w, double x, double y)
     return ldexp((u * v) * t, a + b + c);
 }
 
-void xtx_rows_response(const xtx_jrows *J, const double *w, const double *z, double *out)
-{
-    scratch *S = alloc_scratch(1, J->p, J->nd);
-    xtx_zero(out, J->p);
-    for (xtx_len i = 0; i < J->n; i++) {
-        int m = jac_entries(J, i, !isfinite(w[i]) || !isfinite(z[i]), S);
-        for (int u = 0; u < m; u++)
-            out[S->cols[u]] += weighted_entry(w[i], S->vals[u], z[i]);
-    }
-}
-
 /* Diagonal or matrix-vector reduction of the weighted Gram. Only a
    non-finite weight meets the zero entries (0 * Inf); w x x is formed
    without intermediate overflow or underflow when its magnitudes are

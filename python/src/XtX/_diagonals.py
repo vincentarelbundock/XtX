@@ -20,7 +20,7 @@ from ._options import n_threads
 from ._graph import record
 from ._numpy import floats, unwrap
 
-_GRAM_DIAG = 7
+_GRAM_DIAG = 6
 
 
 def _is_design(x: Any) -> bool:
@@ -105,8 +105,8 @@ def _squared_terms(D: Design) -> list:
         sq = []
         for c in comps:
             if c[0] == "f":
-                con = c[4] if isinstance(c[4], tuple) else np.asfortranarray(c[4] * c[4])
-                sq.append(c[:4] + (con,))
+                con = c[3] if isinstance(c[3], tuple) else np.asfortranarray(c[3] * c[3])
+                sq.append(c[:3] + (con,))
             else:
                 v = np.asarray(c[2], dtype=np.float64)
                 sq.append((c[0], c[1], np.asfortranarray(v * v)))

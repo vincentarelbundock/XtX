@@ -7,8 +7,8 @@
  *  already load).
  *
  *  A design reaches the core as a list of terms, each a tuple
- *  (off, count, components); a component is ("f", var, codes, logical,
- *  contrast) -- int32 codes (1-based, 0 for missing) and a Fortran-ordered
+ *  (off, count, components); a component is ("f", var, codes, contrast)
+ *  -- int32 codes (1-based, 0 for missing) and a Fortran-ordered
  *  float64 contrast matrix -- or ("n", var, values) with values a
  *  Fortran-ordered float64 matrix (n x columns).  A term with no
  *  component is the intercept.
@@ -432,13 +432,13 @@ typedef struct { const sctx *S; int Q; } rows_job;
 static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_rows(a->S); }
 
 typedef struct {
-    const sctx *S; int nk; const int *const *codes; const int *G; const double *w;
-    int T; double **mats;
+    const sctx *S; const int *codes; int G; const double *w;
+    int T; double *mat;
 } gsum_job;
 static void do_gsum(void *v)
 {
     gsum_job *a = v;
-    xtx_core_struct_gsum(a->S, a->nk, a->codes, a->G, a->w, a->T, a->mats);
+    xtx_core_struct_gsum(a->S, 1, &a->codes, &a->G, a->w, a->T, &a->mat);
 }
 
 /* ------------------------------------------------------------------------
@@ -545,8 +545,7 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	    if (var == -1 && PyErr_Occurred()) return -1;
 	    if (kind[0] == 'f') {
 		PyObject *codes_o, *cm_o;
-		int logical;
-		if (!PyArg_ParseTuple(comp, "siOpO", &kind, &var, &codes_o, &logical, &cm_o)) return -1;
+		if (!PyArg_ParseTuple(comp, "siOO", &kind, &var, &codes_o, &cm_o)) return -1;
 		PyArrayObject *codes = as_array(codes_o, NPY_INT32, 0, 1);
 		if (!codes) return -1;
 		if (PyArray_SIZE(codes) != n) {
@@ -577,7 +576,7 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 			    return -1;
 			}
 		    if (keep(D, map) < 0) return -1;
-		    xtx_core_term_factor_map(T, var, 1, cp, logical, mp, nrc, fnc);
+		    xtx_core_term_factor_map(T, var, 1, cp, 0, mp, nrc, fnc);
 		    continue;
 		}
 		PyArrayObject *cm = as_array(cm_o, NPY_FLOAT64, 1, 2);
@@ -590,7 +589,7 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 		int nrc = (int) PyArray_DIM(cm, 0), fnc = (int) PyArray_DIM(cm, 1);
 		const double *cmp = (const double *) PyArray_DATA(cm);
 		if (keep(D, cm) < 0) return -1;
-		xtx_core_term_factor(T, var, 1, cp, logical, cmp, nrc, fnc);
+		xtx_core_term_factor(T, var, 1, cp, 0, cmp, nrc, fnc);
 	    } else {
 		PyArrayObject *x = as_array(PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, 1, 2);
 		if (!x) return -1;
@@ -769,68 +768,36 @@ fail:
 static PyObject *py_gsum(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
-    int p, nthreads;
-    PyObject *terms, *codes_o, *G_o, *w_o, *out = NULL;
-    PyArrayObject *w = NULL;
+    int p, G, nthreads;
+    PyObject *terms, *codes_o, *w_o, *out = NULL;
+    PyArrayObject *w = NULL, *codes = NULL;
     design D = {0};
-    const int **codes = NULL;
-    int *G = NULL;
-    double **mats = NULL;
-    if (!PyArg_ParseTuple(args, "niOO!O!Oi", &n, &p, &terms, &PyList_Type, &codes_o, &PyList_Type, &G_o,
-			  &w_o, &nthreads)) return NULL;
-    if (design_build(&D, n, p, terms) < 0) goto fail;
-    Py_ssize_t nk = PyList_GET_SIZE(codes_o);
-    if (PyList_GET_SIZE(G_o) != nk) { PyErr_SetString(PyExc_ValueError, "one G per grouping"); goto fail; }
-    codes = (const int **) PyMem_Calloc(nk > 0 ? nk : 1, sizeof(int *));
-    G = (int *) PyMem_Calloc(nk > 0 ? nk : 1, sizeof(int));
-    mats = (double **) PyMem_Calloc(nk > 0 ? nk : 1, sizeof(double *));
-    if (!codes || !G || !mats) { PyErr_NoMemory(); goto fail; }
-    for (Py_ssize_t k = 0; k < nk; k++) {
-	PyArrayObject *c = as_array(PyList_GET_ITEM(codes_o, k), NPY_INT32, 0, 1);
-	if (!c) goto fail;
-	if (PyArray_SIZE(c) != n) { Py_DECREF(c); PyErr_SetString(PyExc_ValueError, "one code per row"); goto fail; }
-	codes[k] = (const int *) PyArray_DATA(c);
-	if (keep(&D, c) < 0) goto fail;
-	G[k] = (int) PyLong_AsLong(PyList_GET_ITEM(G_o, k));
-	if (G[k] < 0 && PyErr_Occurred()) goto fail;
-	for (Py_ssize_t i = 0; i < n; i++)
-	    if (codes[k][i] < 1 || codes[k][i] > G[k]) {
-		PyErr_SetString(PyExc_ValueError, "group codes must be in 1..G");
-		goto fail;
-	    }
-    }
+    if (!PyArg_ParseTuple(args, "niOOiOi", &n, &p, &terms, &codes_o, &G, &w_o, &nthreads)) return NULL;
+    if (design_build(&D, n, p, terms) < 0) goto done;
+    codes = as_array(codes_o, NPY_INT32, 0, 1);
+    if (!codes) goto done;
+    if (PyArray_SIZE(codes) != n) { PyErr_SetString(PyExc_ValueError, "one code per row"); goto done; }
+    const int *c = (const int *) PyArray_DATA(codes);
+    for (Py_ssize_t i = 0; i < n; i++)
+	if (c[i] < 1 || c[i] > G) { PyErr_SetString(PyExc_ValueError, "group codes must be in 1..G"); goto done; }
     if (w_o != Py_None) {
 	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto fail;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
+	if (!w) goto done;
+	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
     }
     rows_job rj = {&D.S, 0};
-    if (run_core(do_rows, &rj) < 0) goto fail;
-    int Q = rj.Q;
-    out = PyList_New(nk);
-    if (!out) goto fail;
-    for (Py_ssize_t k = 0; k < nk; k++) {
-	npy_intp dims[2] = {Q, G[k]};
-	PyObject *m = PyArray_ZEROS(2, dims, NPY_FLOAT64, 1);
-	if (!m) goto fail;
-	mats[k] = (double *) PyArray_DATA((PyArrayObject *) m);
-	PyList_SET_ITEM(out, k, m);
-    }
-    {
-	const double *wp = w ? (const double *) PyArray_DATA(w) : NULL;
-	gsum_job job = {&D.S, (int) nk, codes, G, wp, threads_of(nthreads), mats};
-	if (run_core(do_gsum, &job) < 0) goto fail;
-    }
-    PyMem_Free(codes); PyMem_Free(G); PyMem_Free(mats);
+    if (run_core(do_rows, &rj) < 0) goto done;
+    npy_intp dims[2] = {rj.Q, G};
+    out = PyArray_ZEROS(2, dims, NPY_FLOAT64, 1);
+    if (!out) goto done;
+    gsum_job job = {&D.S, c, G, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
+		    (double *) PyArray_DATA((PyArrayObject *) out)};
+    if (run_core(do_gsum, &job) < 0) Py_CLEAR(out);
+done:
+    Py_XDECREF(codes);
     Py_XDECREF(w);
     design_free(&D);
     return out;
-fail:
-    PyMem_Free(codes); PyMem_Free(G); PyMem_Free(mats);
-    Py_XDECREF(w);
-    Py_XDECREF(out);
-    design_free(&D);
-    return NULL;
 }
 
 static PyObject *py_all_finite(PyObject *self, PyObject *args)
@@ -852,7 +819,7 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
    decline: the entries of each row in formulaic's order of products, a
    missing code as NaN.  One entry point, rows(op, ...): op 0 X B, 1 X' W
    (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
-   each row's entries are finite, 5 X' diag(w) z, 6 the dense matrix, 7
+   each row's entries are finite, 5 the dense matrix, 6
    diag(X' diag(w) X) (w None for ones).  With
    a second design (terms2, scale2), X is the joint design of rows
    scale[i] x1_i + scale2[i] x2_i. */
@@ -876,9 +843,8 @@ static void do_rows_op(void *v)
     case 1: xtx_rows_crossprod(&J, NULL, a->S->n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
     case 2: xtx_rows_gram(&J, NULL, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     case 3: xtx_rows_quad(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
-    case 5: xtx_rows_response(&J, a->A, a->A + a->S->n, (double *) a->out); break;
-    case 6: xtx_rows_dense(&J, a->T, (double *) a->out); break;
-    case 7: xtx_rows_gram_diag(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
+    case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
+    case 6: xtx_rows_gram_diag(&J, NULL, a->S->n, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
 }
@@ -893,7 +859,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     int two = 0;
     if (!PyArg_ParseTuple(args, "iniOOOii|OOO", &op, &n, &p, &terms, &A_o, &grp_o, &G, &nthreads, &scale_o,
 			  &terms2, &scale2_o)) return NULL;
-    if (op < 0 || op > 7) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (design_build(&D, n, p, terms) < 0) goto fail;
     if (terms2 != Py_None) {
 	two = 1;
@@ -927,14 +893,14 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	    } else G = 1;
 	    dims[0] = p; dims[1] = (npy_intp) K * G;
 	}
-    } else if (op == 2 || op == 7) {
+    } else if (op == 2 || op == 6) {
 	if (A_o != Py_None) {
 	    A = as_array(A_o, NPY_FLOAT64, 0, 1);
 	    if (!A) goto fail;
 	    if (PyArray_SIZE(A) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
 	}
 	dims[0] = p; dims[1] = p;
-	if (op == 7) nd = 1;
+	if (op == 6) nd = 1;
     } else if (op == 3) {
 	A = as_array(A_o, NPY_FLOAT64, 1, 2);
 	if (!A) goto fail;
@@ -944,14 +910,6 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
 	}
 	nd = 1; dims[0] = n;
     } else if (op == 5) {
-	A = as_array(A_o, NPY_FLOAT64, 1, 2);
-	if (!A) goto fail;
-	if (PyArray_NDIM(A) != 2 || PyArray_DIM(A, 0) != n || PyArray_DIM(A, 1) != 2) {
-	    PyErr_SetString(PyExc_ValueError, "expected weight and response columns");
-	    goto fail;
-	}
-	nd = 1; dims[0] = p;
-    } else if (op == 6) {
 	dims[0] = n; dims[1] = p;
     } else {
 	nd = 1; dims[0] = n; type = NPY_INT32;
@@ -1338,20 +1296,8 @@ typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_jo
 static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
 typedef struct { const sctx *S; const double *V; double cap; int T, ok; double *o; } cquad_job;
 static void do_cquad(void *v) { cquad_job *a = v; a->ok = xtx_core_quad(a->S, a->V, a->cap, a->T, a->o); }
-typedef struct { const sctx *S; const double *plan, *M; size_t plan_n; int ldm, G; double *o; } cgsum_job;
-static void do_cgsum(void *v)
-{
-    cgsum_job *a = v;
-    if (a->plan) xtx_core_gsum_apply(a->S, a->plan, (xtx_len) a->plan_n, a->M, a->ldm, a->G, a->o);
-    else xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o);
-}
-typedef struct { const sctx *S; double *plan; size_t n; } cgplan_job;
-static void do_cgplan(void *v)
-{
-    cgplan_job *a = v;
-    if (a->plan) xtx_core_gsum_plan(a->S, a->plan);
-    else a->n = xtx_core_gsum_plan_size(a->S) / sizeof(double);
-}
+typedef struct { const sctx *S; const double *M; int ldm, G; double *o; } cgsum_job;
+static void do_cgsum(void *v) { cgsum_job *a = v; xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o); }
 
 /* contract_xty(n, p, terms, Y, threads): X'Y (p x K); Y None: the column sums. */
 static PyObject *py_contract_xty(PyObject *self, PyObject *args)
@@ -1474,70 +1420,33 @@ static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
     return PyBool_FromLong(r);
 }
 
-/* contract_gsum_plan(n, p, terms): the part of contract_gsum() that
-   depends on the design only, as a float64 array (cache it per design). */
-static PyObject *py_contract_gsum_plan(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int p;
-    PyObject *terms, *out = NULL;
-    design D = {0};
-    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
-    if (design_build(&D, n, p, terms) < 0) goto fail;
-    {
-	cgplan_job job = {&D.S, NULL, 0};
-	if (run_core(do_cgplan, &job) < 0) goto fail;
-	npy_intp dims[1] = {(npy_intp) job.n};
-	out = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
-	if (!out) goto fail;
-	job.plan = (double *) PyArray_DATA((PyArrayObject *) out);
-	if (run_core(do_cgplan, &job) < 0) goto fail;
-    }
-    design_free(&D);
-    return out;
-fail:
-    Py_XDECREF(out);
-    design_free(&D);
-    return NULL;
-}
-
-/* contract_gsum(n, p, terms, M[, plan]): the G x p sums of the design's
-   columns within groups from the Q x G matrix M of gsum(); plan: that of
-   contract_gsum_plan() for the same design. */
+/* contract_gsum(n, p, terms, M): the G x p sums of the design's columns
+   within groups from the Q x G matrix M of gsum(). */
 static PyObject *py_contract_gsum(PyObject *self, PyObject *args)
 {
     Py_ssize_t n;
     int p;
-    PyObject *terms, *M_o, *plan_o = Py_None, *out = NULL;
-    PyArrayObject *M = NULL, *plan = NULL;
+    PyObject *terms, *M_o, *out = NULL;
+    PyArrayObject *M = NULL;
     design D = {0};
-    if (!PyArg_ParseTuple(args, "niOO|O", &n, &p, &terms, &M_o, &plan_o)) return NULL;
+    if (!PyArg_ParseTuple(args, "niOO", &n, &p, &terms, &M_o)) return NULL;
     if (design_build(&D, n, p, terms) < 0) goto fail;
     M = (PyArrayObject *) PyArray_FromAny(M_o, PyArray_DescrFromType(NPY_FLOAT64), 2, 2,
 					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
     if (!M) goto fail;
-    if (plan_o != Py_None) {
-	plan = (PyArrayObject *) PyArray_FromAny(plan_o, PyArray_DescrFromType(NPY_FLOAT64), 1, 1,
-						 NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
-	if (!plan) goto fail;
-    }
     npy_intp dims[2] = {PyArray_DIM(M, 1), p};
     out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
     if (!out) goto fail;
     {
-	cgsum_job job = {&D.S, plan ? (const double *) PyArray_DATA(plan) : NULL,
-			 (const double *) PyArray_DATA(M),
-			 plan ? (size_t) PyArray_DIM(plan, 0) : 0, (int) PyArray_DIM(M, 0),
-			 (int) PyArray_DIM(M, 1), (double *) PyArray_DATA((PyArrayObject *) out)};
+	cgsum_job job = {&D.S, (const double *) PyArray_DATA(M), (int) PyArray_DIM(M, 0), (int) PyArray_DIM(M, 1),
+			 (double *) PyArray_DATA((PyArrayObject *) out)};
 	if (run_core(do_cgsum, &job) < 0) goto fail;
     }
     Py_XDECREF(M);
-    Py_XDECREF(plan);
     design_free(&D);
     return out;
 fail:
     Py_XDECREF(M);
-    Py_XDECREF(plan);
     Py_XDECREF(out);
     design_free(&D);
     return NULL;
@@ -1589,97 +1498,61 @@ fail:
 }
 
 typedef struct {
-    const int *a; npy_intp n; int Ga, K, nt;
-    const int *const *b; const int *Gb; const double *w;
-    int **p, **j; double **x;   /* malloc'd, per crosstab; freed by the caller */
-    xtx_len *nnz;
+    const int *a, *b; npy_intp n; int Ga, Gb, nt; const double *w;
+    int *p, *j; double *x;   /* malloc'd, freed by the caller */
+    xtx_len nnz;
 } grp_ct_job;
-static void grp_do_crosstabs(void *v)
+static void grp_do_crosstab(void *v)
 {
     grp_ct_job *s = v;
-    xtx_crosstab *P = xtx_crosstab_begin(s->a, s->n, s->Ga, s->K, s->b, s->Gb, s->nt);
-    for (int k = 0; k < s->K; k++) {
-	s->p[k] = (int *) malloc(sizeof(int) * ((size_t) s->Ga + 1));
-	if (!s->p[k]) xtx_error("cannot allocate the crosstab");
-	xtx_len nnz = xtx_crosstab_count(P, k, s->p[k]);
-	s->nnz[k] = nnz;
-	s->j[k] = (int *) malloc(sizeof(int) * ((size_t) nnz + 1));
-	s->x[k] = (double *) malloc(sizeof(double) * ((size_t) nnz + 1));
-	if (!s->j[k] || !s->x[k]) xtx_error("cannot allocate the crosstab");
-	xtx_crosstab_fill(P, k, s->w, s->p[k], s->j[k], s->x[k]);
-    }
+    xtx_crosstab *P = xtx_crosstab_begin(s->a, s->n, s->Ga, 1, &s->b, &s->Gb, s->nt);
+    s->p = (int *) malloc(sizeof(int) * ((size_t) s->Ga + 1));
+    if (!s->p) xtx_error("cannot allocate the crosstab");
+    s->nnz = xtx_crosstab_count(P, 0, s->p);
+    s->j = (int *) malloc(sizeof(int) * ((size_t) s->nnz + 1));
+    s->x = (double *) malloc(sizeof(double) * ((size_t) s->nnz + 1));
+    if (!s->j || !s->x) xtx_error("cannot allocate the crosstab");
+    xtx_crosstab_fill(P, 0, s->w, s->p, s->j, s->x);
 }
 
-/* crosstabs(a, Ga, bs, Gbs, w, nthreads): for each b in bs, the compressed
-   rows (p, j, x) of the Ga x Gb matrix of weighted counts of (a, b). */
-static PyObject *py_crosstabs(PyObject *self, PyObject *args)
+/* crosstab(a, Ga, b, Gb, w, nthreads): the compressed rows (p, j, x) of the
+   Ga x Gb matrix of weighted counts of (a, b). */
+static PyObject *py_crosstab(PyObject *self, PyObject *args)
 {
-    PyObject *a_o, *bs_o, *Gb_o, *w_o = Py_None, *res = NULL;
-    int Ga, nt = 1;
-    if (!PyArg_ParseTuple(args, "OiOO|Oi", &a_o, &Ga, &bs_o, &Gb_o, &w_o, &nt)) return NULL;
-    PyArrayObject *a = as_array(a_o, NPY_INT32, 0, 1), *w = NULL;
-    PyObject *bs = PySequence_Fast(bs_o, "bs must be a sequence"), *Gbs = PySequence_Fast(Gb_o, "Gb must be a sequence");
-    int K = bs ? (int) PySequence_Fast_GET_SIZE(bs) : 0;
-    PyArrayObject **b = (PyArrayObject **) calloc((size_t) K + 1, sizeof(PyArrayObject *));
-    const int **bp = (const int **) calloc((size_t) K + 1, sizeof(int *));
-    int *Gb = (int *) calloc((size_t) K + 1, sizeof(int));
-    int **p = (int **) calloc((size_t) K + 1, sizeof(int *)), **jj = (int **) calloc((size_t) K + 1, sizeof(int *));
-    double **x = (double **) calloc((size_t) K + 1, sizeof(double *));
-    xtx_len *nnz = (xtx_len *) calloc((size_t) K + 1, sizeof(xtx_len));
-    if (!a || !bs || !Gbs || !b || !bp || !Gb || !p || !jj || !x || !nnz) {
-	if (!PyErr_Occurred()) PyErr_NoMemory();
+    PyObject *a_o, *b_o, *w_o, *res = NULL;
+    int Ga, Gb, nt;
+    if (!PyArg_ParseTuple(args, "OiOiOi", &a_o, &Ga, &b_o, &Gb, &w_o, &nt)) return NULL;
+    PyArrayObject *a = as_array(a_o, NPY_INT32, 0, 1), *b = a ? as_array(b_o, NPY_INT32, 0, 1) : NULL, *w = NULL;
+    grp_ct_job job = {0};
+    if (!b) goto done;
+    job.n = PyArray_SIZE(a);
+    if (PyArray_NDIM(a) != 1 || PyArray_NDIM(b) != 1 || PyArray_SIZE(b) != job.n) {
+	PyErr_SetString(PyExc_ValueError, "one code per row");
 	goto done;
-    }
-    if (PySequence_Fast_GET_SIZE(Gbs) != K || PyArray_NDIM(a) != 1) {
-	PyErr_SetString(PyExc_ValueError, "one G per code vector, and a vector of codes");
-	goto done;
-    }
-    npy_intp n = PyArray_DIM(a, 0);
-    for (int k = 0; k < K; k++) {
-	b[k] = as_array(PySequence_Fast_GET_ITEM(bs, k), NPY_INT32, 0, 1);
-	if (!b[k]) goto done;
-	if (PyArray_NDIM(b[k]) != 1 || PyArray_DIM(b[k], 0) != n) {
-	    PyErr_SetString(PyExc_ValueError, "one code per row");
-	    goto done;
-	}
-	bp[k] = (const int *) PyArray_DATA(b[k]);
-	Gb[k] = (int) PyLong_AsLong(PySequence_Fast_GET_ITEM(Gbs, k));
-	if (PyErr_Occurred()) goto done;
     }
     if (w_o != Py_None) {
 	w = as_array(w_o, NPY_FLOAT64, 0, 1);
 	if (!w) goto done;
-	if (PyArray_NDIM(w) != 1 || PyArray_DIM(w, 0) != n) {
+	if (PyArray_NDIM(w) != 1 || PyArray_SIZE(w) != job.n) {
 	    PyErr_SetString(PyExc_ValueError, "one weight per row");
 	    goto done;
 	}
+	job.w = (const double *) PyArray_DATA(w);
     }
-    {
-	grp_ct_job job = {(const int *) PyArray_DATA(a), n, Ga, K, nt, bp, Gb,
-		      w ? (const double *) PyArray_DATA(w) : NULL, p, jj, x, nnz};
-	int rc = run_core(grp_do_crosstabs, &job);
-	if (rc < 0) goto done;
-    }
-    res = PyList_New(K);
-    for (int k = 0; res && k < K; k++) {
-	npy_intp dp = Ga + 1, dn = (npy_intp) nnz[k];
-	PyObject *po = grp_new_array(1, &dp, NPY_INT32, 0), *jo = grp_new_array(1, &dn, NPY_INT32, 0),
-	    *xo = grp_new_array(1, &dn, NPY_FLOAT64, 0);
-	if (!po || !jo || !xo) { Py_XDECREF(po); Py_XDECREF(jo); Py_XDECREF(xo); Py_CLEAR(res); break; }
-	memcpy(grp_ARR_DATA(po), p[k], sizeof(int) * (size_t) dp);
-	memcpy(grp_ARR_DATA(jo), jj[k], sizeof(int) * (size_t) dn);
-	memcpy(grp_ARR_DATA(xo), x[k], sizeof(double) * (size_t) dn);
-	PyList_SET_ITEM(res, k, Py_BuildValue("(NNN)", po, jo, xo));
-    }
+    job.a = (const int *) PyArray_DATA(a);
+    job.b = (const int *) PyArray_DATA(b);
+    job.Ga = Ga; job.Gb = Gb; job.nt = nt;
+    if (run_core(grp_do_crosstab, &job) < 0) goto done;
+    /* each call takes its buffer, also on failure */
+    PyObject *po = owned_array(job.p, (npy_intp) Ga + 1, NPY_INT32);
+    PyObject *jo = owned_array(job.j, (npy_intp) job.nnz, NPY_INT32);
+    PyObject *xo = owned_array(job.x, (npy_intp) job.nnz, NPY_FLOAT64);
+    job.p = job.j = NULL; job.x = NULL;
+    if (po && jo && xo) res = PyTuple_Pack(3, po, jo, xo);
+    Py_XDECREF(po); Py_XDECREF(jo); Py_XDECREF(xo);
 done:
-    for (int k = 0; k < K; k++) {
-	if (b && b[k]) Py_DECREF(b[k]);
-	if (p) free(p[k]);
-	if (jj) free(jj[k]);
-	if (x) free(x[k]);
-    }
-    free(b); free(bp); free(Gb); free(p); free(jj); free(x); free(nnz);
-    Py_XDECREF(a); Py_XDECREF(w); Py_XDECREF(bs); Py_XDECREF(Gbs);
+    free(job.p); free(job.j); free(job.x);
+    Py_XDECREF(a); Py_XDECREF(b); Py_XDECREF(w);
     return res;
 }
 
@@ -3209,118 +3082,6 @@ static PyObject *py_remote_gram(PyObject *self, PyObject *args) { return remote_
 static PyObject *py_remote_xty(PyObject *self, PyObject *args) { return remote_product(args, 1); }
 static PyObject *py_remote_gsum(PyObject *self, PyObject *args) { return remote_product(args, 2); }
 
-typedef struct {
-    int p, K, G, nna, naw;
-    const int *nacol, *ymiss, *gna;
-    double *xtx, *xty, *yty, *out;
-} najob;
-static void do_rna(void *v)
-{
-    najob *a = v;
-    xtx_core_remote_na(a->p, a->K, a->nacol, a->nna, a->ymiss, a->naw, NAN, a->xtx, a->xty, a->yty);
-}
-static void do_rna_gsum(void *v)
-{
-    najob *a = v;
-    xtx_core_remote_na_gsum(a->G, a->p, a->nacol, a->nna, a->gna, a->naw, NAN, a->out);
-}
-
-/* A float64 copy of a matrix in Fortran order (a new reference), None for None. */
-static PyArrayObject *copy_matrix(PyObject *o)
-{
-    return (PyArrayObject *) PyArray_FromAny(o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
-					     NPY_ARRAY_F_CONTIGUOUS | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_ALIGNED, NULL);
-}
-
-/* remote_na(xtx, xty, yty, cols, ymiss, naw, p, K) -> (xtx, xty, yty): copies with the rules for
-   missing values applied (cols: 0-based columns with a missing value; ymiss: a flag per response). */
-static PyObject *py_remote_na(PyObject *self, PyObject *args)
-{
-    PyObject *a[3], *cols_o, *ym_o, *keepl = PyList_New(0), *out = NULL;
-    PyArrayObject *c[3] = {NULL, NULL, NULL};
-    int naw, p, K;
-    pool P = {0};
-    najob job = {0};
-    Py_ssize_t nna, nym;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OOOOOpii", &a[0], &a[1], &a[2], &cols_o, &ym_o, &naw, &p, &K)) goto done;
-    job.nacol = ints_of(&P, keepl, cols_o, &nna);
-    job.ymiss = job.nacol ? ints_of(&P, keepl, ym_o, &nym) : NULL;
-    if (!job.ymiss) goto done;
-    if (nym < K) { PyErr_SetString(PyExc_ValueError, "one flag per response"); goto done; }
-    for (int i = 0; i < 3; i++) {
-	if (a[i] == Py_None) continue;
-	c[i] = copy_matrix(a[i]);
-	if (!c[i]) goto done;
-	if (PyArray_NDIM(c[i]) != 2 || PyArray_DIM(c[i], 0) != (i == 2 ? K : p) ||
-	    PyArray_DIM(c[i], 1) != (i == 0 ? p : K)) {
-	    PyErr_SetString(PyExc_ValueError, "unexpected shape");
-	    goto done;
-	}
-    }
-    for (Py_ssize_t i = 0; i < nna; i++)
-	if (((int *) job.nacol)[i] < 0 || ((int *) job.nacol)[i] >= p) {
-	    PyErr_SetString(PyExc_ValueError, "column out of range");
-	    goto done;
-	}
-    job.p = p; job.K = K; job.nna = (int) nna; job.naw = naw;
-    job.xtx = c[0] ? (double *) PyArray_DATA(c[0]) : NULL;
-    job.xty = c[1] ? (double *) PyArray_DATA(c[1]) : NULL;
-    job.yty = c[2] ? (double *) PyArray_DATA(c[2]) : NULL;
-    if (run_core(do_rna, &job) < 0) goto done;
-    out = PyTuple_New(3);
-    if (!out) goto done;
-    for (int i = 0; i < 3; i++) {
-	PyObject *o = c[i] ? (PyObject *) c[i] : Py_None;
-	Py_INCREF(o);
-	PyTuple_SET_ITEM(out, i, o);
-    }
-done:
-    for (int i = 0; i < 3; i++) Py_XDECREF(c[i]);
-    pool_free(&P);
-    Py_DECREF(keepl);
-    return out;
-}
-
-/* remote_na_gsum(sums, cols, gna, naw) -> a copy of the (G x p) sums with the rules for missing
-   values applied: cols the 0-based columns with a missing value, gna a flag per group (None: all). */
-static PyObject *py_remote_na_gsum(PyObject *self, PyObject *args)
-{
-    PyObject *s_o, *cols_o, *gna_o, *keepl = PyList_New(0), *out = NULL;
-    PyArrayObject *s = NULL;
-    int naw;
-    pool P = {0};
-    najob job = {0};
-    Py_ssize_t nna, ng;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OOOp", &s_o, &cols_o, &gna_o, &naw)) goto done;
-    s = copy_matrix(s_o);
-    if (!s) goto done;
-    if (PyArray_NDIM(s) != 2) { PyErr_SetString(PyExc_ValueError, "expected a matrix"); goto done; }
-    job.G = (int) PyArray_DIM(s, 0);
-    job.p = (int) PyArray_DIM(s, 1);
-    job.nacol = ints_of(&P, keepl, cols_o, &nna);
-    if (!job.nacol) goto done;
-    for (Py_ssize_t i = 0; i < nna; i++)
-	if (job.nacol[i] < 0 || job.nacol[i] >= job.p) { PyErr_SetString(PyExc_ValueError, "column out of range"); goto done; }
-    if (gna_o != Py_None) {
-	job.gna = ints_of(&P, keepl, gna_o, &ng);
-	if (!job.gna) goto done;
-	if (ng != job.G) { PyErr_SetString(PyExc_ValueError, "one flag per group"); goto done; }
-    }
-    job.nna = (int) nna;
-    job.naw = naw;
-    job.out = (double *) PyArray_DATA(s);
-    if (run_core(do_rna_gsum, &job) < 0) goto done;
-    out = (PyObject *) s;
-    s = NULL;
-done:
-    Py_XDECREF(s);
-    pool_free(&P);
-    Py_DECREF(keepl);
-    return out;
-}
-
 /* ---- 6099: predictions of a remote design (X B as SQL) ---- */
 
 typedef struct {
@@ -4256,7 +4017,6 @@ static PyMethodDef methods[] = {
     {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
     {"contract_quad", py_contract_quad, METH_VARARGS, "diag(X V X'), or None when the tables are too large."},
     {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
-    {"contract_gsum_plan", py_contract_gsum_plan, METH_VARARGS, "The design-only part of contract_gsum, to cache."},
     {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
     {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group."},
     /* xrtg */
@@ -4284,7 +4044,7 @@ static PyMethodDef methods[] = {
     {"patterns_totals", py_patterns_totals, METH_VARARGS, "Counts and sums of the patterns."},
     /* a2yq */
     {"group_sum", py_group_sum, METH_VARARGS, "Sums of the columns of a matrix within groups."},
-    {"crosstabs", py_crosstabs, METH_VARARGS, "Weighted crosstabs of codes, as compressed sparse rows."},
+    {"crosstab", py_crosstab, METH_VARARGS, "A weighted crosstab of two codes, as compressed sparse rows."},
     {"group_lookup", py_group_lookup, METH_VARARGS, "values[codes], NaN outside 1..G."},
     {"group_nested", py_group_nested, METH_VARARGS, "Is the second code nested in the first?"},
     {"group_code", py_group_code, METH_VARARGS, "Codes of an integer or float vector."},
@@ -4330,8 +4090,6 @@ static PyMethodDef methods[] = {
     {"remote_gram", py_remote_gram, METH_VARARGS, "X'WX of a remote design from the sums by cell."},
     {"remote_xty", py_remote_xty, METH_VARARGS, "X'WY of a remote design from the sums by cell."},
     {"remote_gsum", py_remote_gsum, METH_VARARGS, "Sums of the columns by group of a remote design."},
-    {"remote_na", py_remote_na, METH_VARARGS, "The rules for missing values on X'X, X'y and Y'Y."},
-    {"remote_na_gsum", py_remote_na_gsum, METH_VARARGS, "The rules for missing values on sums by group."},
     {NULL, NULL, 0, NULL}
 };
 

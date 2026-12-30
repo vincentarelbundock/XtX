@@ -224,7 +224,7 @@ class Design(MatrixProtocol):
             sub = []
             for c in comps:
                 if c[0] == "f":
-                    sub.append(("f", c[1], np.ascontiguousarray(c[2][i0:i1]), c[3], c[4]))
+                    sub.append(("f", c[1], np.ascontiguousarray(c[2][i0:i1]), c[3]))
                 else:
                     sub.append(("n", c[1], np.asfortranarray(c[2][i0:i1])))
             terms.append((off, count, sub))
