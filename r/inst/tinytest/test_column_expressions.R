@@ -311,13 +311,13 @@ expect_error(sta + stb, "different remote designs")
 ## ---- the response of a QR is known by its identity, not its SQL text ----
 y1 <- design_column(D, "y")
 q <- qr(D)
-qy <- XtX:::xtx_qr_for(D, 1e-7, y1)
+qy <- qr(D, y = y1)
 expect_equal(XtX:::xtx_qr_xty(qy, D, y1), crossprod(D, y1), check.attributes = FALSE)
 ## the same SQL text over another stored relation is another response
 DBI::dbWriteTable(con, "dz", transform(d, v = y))
 Dz <- design_matrix(y ~ x * f, con, table = "dz")
 vz <- design_column(Dz, "v")
-qz <- XtX:::xtx_qr_for(Dz, 1e-7, vz)
+qz <- qr(Dz, y = vz)
 out <- design_output(Dz, list(w = vz * 3), design = TRUE) # a design whose data has another `v`? no: `w`
 vw <- design_column(out, DBI::SQL("w"))
 expect_false(identical(XtX:::xtx_column_key(vz), XtX:::xtx_column_key(vw)))

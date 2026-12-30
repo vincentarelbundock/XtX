@@ -215,14 +215,8 @@ xtx_qr_remote <- function(x, tol, Y = NULL) {
     )
 }
 
-## The factorization of a design for a least squares fit of the columns Y:
-## qr(x), which remotely also computes X'Y in the same scan.
-xtx_qr_for <- function(x, tol, Y) {
-    if (inherits(x, "xtx_remote") && xtx_is_column(Y)) xtx_qr_remote(x, tol, Y) else qr(x, tol = tol)
-}
-
 ## X'Y for the columns Y, from the scan of the factorization when it was
-## made for them (xtx_qr_for()), else computed.
+## made for them (qr(x, y = Y)), else computed.
 xtx_qr_xty <- function(q, D, Y) {
     ## (the response by its identity, xtx_column_key(): the same SQL text
     ## over another design or stored relation is another response)
