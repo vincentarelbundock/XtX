@@ -97,12 +97,12 @@ for (where in c("m IS NULL OR k = 1", "NOT isnan(COALESCE(m, 0))", "isnan(COALES
     B <- design_matrix(~x, con, table = "some_keys")
     for (stat in c("sum", "mean", "nobs", "min", "max", "var", "sd", "varying")) {
         info <- paste(stat, "where", where)
-        expect_error(as.matrix(design_statistic(B, stat, by = design_groups(B, "m"))), "key.* has missing values", info = info)
+        expect_error(as.matrix(design_statistic(B, stat, by = design_groups(B, "m"))), "`m` has missing values", info = info)
         if (stat == "varying") next
         g <- design_groups(B, "m", lazy = TRUE)
         s <- design_statistic(B, stat, by = g)
-        expect_error(crossprod(s), "group key has missing values", info = info)
-        expect_error(design_statistic(g %*% s, "sum"), "group key has missing values", info = info)
+        expect_error(crossprod(s), "grouping variable has missing values", info = info)
+        expect_error(design_statistic(g %*% s, "sum"), "grouping variable has missing values", info = info)
     }
 }
 DBI::dbDisconnect(con)

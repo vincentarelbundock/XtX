@@ -379,7 +379,8 @@ xtx_remote_var <- function(name, expr, types, D, xlevels, formula_case, env) {
     number <- types == "double" & !xtx_is_db(xtx_con(D))
     fc <- xtx_factor_call(expr, replace(types, number, "integer"), env)
     if (!is.null(fc) && in_xlev && number[[fc$col]]) {
-        in_xlev <- xtx_whole(xtx_number_keys(xlevels[[name]]))
+        x <- suppressWarnings(as.numeric(xlevels[[name]]))
+        in_xlev <- !anyNA(x) && all(x == floor(x))
     }
     if (!is.null(fc) && (formula_case || in_xlev)) {
         v$kind <- "factor"
@@ -493,7 +494,7 @@ xtx_remote_formula <- function(
         v <- D$vars[[j]]
         if (!xtx_is_number(D, v)) next
         keys <- xtx_remote_numbers(D, v$col)
-        if (xtx_whole(keys)) {
+        if (all(grepl("^-?[0-9]+$", keys))) {
             v$found <- xtx_number_labels(keys)
         } else {
             v$kind <- "other"
@@ -938,8 +939,9 @@ xtx_remote_distinct <- function(D, cols) {
 }
 
 ## A factor of numbers that R reads as double (BIGINT, DOUBLE, DECIMAL, ...),
-## which DuckDB groups. Its keys are the digits of the whole values, exact
-## beyond 2^53, and its labels those of factor(): "1e+05" for 100000.
+## which DuckDB groups. The database writes its keys, the digits of the
+## whole values, exact beyond 2^53; the labels are those of factor() in R:
+## "1e+05" for 100000.
 xtx_is_number <- function(D, v) {
     identical(v$kind, "factor") && identical(D$src$types[[v$col]], "double")
 }
@@ -948,18 +950,9 @@ xtx_remote_numbers <- function(D, col) {
     xtx_query(D, xtx_sql_text(D, "numbers", D$src$select, D$filter, col))$v
 }
 
-xtx_whole <- function(keys) all(grepl("^-?[0-9]+$", keys))
-
 xtx_number_labels <- function(keys) {
     x <- as.numeric(keys)
     ifelse(abs(x) < 1e15, as.character(x), keys)
-}
-
-xtx_number_keys <- function(labels) {
-    e <- grep("e", labels, fixed = TRUE)
-    x <- suppressWarnings(as.numeric(labels[e]))
-    labels[e[!is.na(x)]] <- sprintf("%.0f", x[!is.na(x)])
-    labels
 }
 
 ## R reads BIGINT as double, which merges neighbours above 2^53. The database
@@ -976,17 +969,6 @@ xtx_check_rows <- function(D) {
                 call. = FALSE
             )
         }
-    }
-}
-
-## The same for the keys of groups, one row each: two groups that became one.
-xtx_check_keys <- function(keys) {
-    big <- vapply(keys, function(k) is.double(k) && any(abs(k) >= 2^53, na.rm = TRUE), NA)
-    if (any(big) && anyDuplicated(keys)) {
-        stop(
-            "R cannot tell some of the groups apart, because it rounds whole numbers above 2^53: cast the grouping column to VARCHAR.",
-            call. = FALSE
-        )
     }
 }
 
@@ -1377,19 +1359,20 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     out
 }
 
-xtx_remote_colsums <- function(x, group, reorder, mean) {
-    if (!isTRUE(reorder)) {
-        stop("Remote designs support only `reorder = TRUE`.", call. = FALSE)
-    }
-    g <- NULL
-    if (!is.null(group)) {
-        gc <- xtx_remote_cols(x, group, "group", numeric = FALSE)
-        x <- gc$D
-        g <- gc$sql
-    }
-    w <- x$scale
-    x <- xtx_remote_unscaled(x)
-    xtx_sql_colsums(x, g, w, mean)
+xtx_remote_colsums <- function(x, by, mean) {
+    g <- if (!is.null(by)) xtx_remote_group(x, by)
+    if (!is.null(g)) x <- g$D
+    xtx_sql_colsums(xtx_remote_unscaled(x), g, x$scale, mean)
+}
+
+## The groups of a grouping for xtx_sql_colsums(): list(D = the design with
+## the nodes that the key reads, sql, name). Several keys: their codes.
+xtx_remote_group <- function(x, by) {
+    xtx_groups_design(x, by)
+    key <- xtx_groups_key(by)
+    several <- xtx_ncols(key) > 1L
+    c(xtx_remote_cols(x, if (several) by$codes else key, "group")[c("D", "sql")],
+      list(name = if (!several) attr(by, "group_cache")$names))
 }
 
 setOldClass(c("xtx_pending_remote", "xtx_remote"))
@@ -1400,7 +1383,7 @@ setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colSums", ...)
     xtx_defaults_only(na.rm, dims)
-    xtx_remote_colsums(x, NULL, TRUE, mean = FALSE)
+    xtx_remote_colsums(x, NULL, FALSE)
 })
 
 #' @rdname design_methods
@@ -1409,7 +1392,7 @@ setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
     if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
     xtx_no_extra_args("colMeans", ...)
     xtx_defaults_only(na.rm, dims)
-    xtx_remote_colsums(x, NULL, TRUE, mean = TRUE)
+    xtx_remote_colsums(x, NULL, TRUE)
 })
 
 #' @rdname design_methods

@@ -366,3 +366,83 @@ def test_count_only(con):
     assert out["k"] == 5
     assert len(D._log) == start + 1
     assert D._log[-1].startswith("SELECT COUNT(*) AS ng")
+
+
+# The rows i, i + 3, i + 6, ... of the table have the same key: the labels of the groups with i = 0, 1 and 2, and their order.
+# (An ENUM is a categorical: sorted as the labels of a statistic, and in the order of its type in a grouping, as in memory.)
+KEYS = {
+    "s": (["b", "A", "a"], [1, 2, 0]),
+    "en": (["lo", "mid", "hi"], [2, 0, 1]),
+    "big": ([2**53, 2**53 + 1, 2**53 + 2], [0, 1, 2]),
+    "ub": ([2**64 - 616, 2**64 - 615, 2**64 - 614], [0, 1, 2]),
+    "neg": ([-(10**30), -(10**30) - 1, -(10**30) - 2], [2, 1, 0]),
+    "small": ([-1, 0, 1], [0, 1, 2]),
+    "dec": ([-0.5, 0.0, 0.5], [0, 1, 2]),
+    "dbl": ([0.0, 1 / 3, 2 / 3], [0, 1, 2]),
+    "tm": (["10:00:00", "10:01:00", "10:02:00"], [0, 1, 2]),
+}
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_every_statistic_has_the_same_groups(con, key):
+    con.execute("CREATE TYPE mood AS ENUM ('lo', 'mid', 'hi')")
+    con.execute(
+        "CREATE TABLE d AS SELECT i AS id, (i % 7)::DOUBLE AS y, i::DOUBLE AS w, (['b', 'A', 'a'])[i % 3 + 1] AS s, "
+        "(['lo', 'mid', 'hi'])[i % 3 + 1]::mood AS en, 9007199254740992 + i % 3 AS big, "
+        "18446744073709551000 + (i % 3)::UBIGINT AS ub, -(1000000000000000000000000000000 + i % 3)::HUGEINT AS neg, "
+        "(i % 3)::DECIMAL(38, 0) - 1 AS small, ((i % 3 - 1) / 2)::DECIMAL(20, 7) AS dec, (i % 3) / 3::DOUBLE AS dbl, "
+        "TIME '10:00:00' + to_minutes(i % 3) AS tm, i % 5 AS g FROM range(60) AS t(i)")
+    D = design_matrix("~ y", con, table="d")
+    i = np.arange(60)
+    X = np.column_stack([np.ones(60), i % 7])
+    labels, order = KEYS[key]
+    z = np.argsort(order)[i % 3]
+
+    def same(index, order):
+        index = [str(v) if isinstance(labels[0], str) else v for v in index]
+        assert index == [labels[j] for j in order]
+
+    for stat in ("sum", "mean", "min", "max", "var", "sd", "nobs"):
+        r = XtX.design_statistic(D, stat, by=key)
+        same(r.index, order)
+        np.testing.assert_allclose(r.to_numpy(), XtX.design_statistic(X, stat, by=z).to_numpy(), err_msg=stat)
+    np.testing.assert_allclose(XtX.design_statistic(D, "mean", by=key, weights="w").to_numpy(),
+                               XtX.design_statistic(X, "mean", by=z, weights=i.astype(float)).to_numpy())
+    # a grouping, whose keys are joined to the rows: one row for each
+    if key == "en":
+        order = [0, 1, 2]
+        z = i % 3
+    g, y = XtX.design_groups(D, key), D.column("y")
+    same(g.levels[key], order)
+    for stat in ("sum", "max"):
+        same(XtX.design_statistic(D, stat, by=g).levels[key], order)
+    assert list(g.counts) == [20, 20, 20]
+    sums = np.bincount(z, X[:, 1])
+    np.testing.assert_allclose(g.T @ y, sums)
+    for means in (XtX.design_statistic(y, "mean", by=g), (sums / 20)[:, None]):
+        e = (y - g @ means).to_frame(keep="id").sort_values("id")
+        np.testing.assert_allclose(e.iloc[:, -1], X[:, 1] - (sums / 20)[z])
+    # two groupings, also in products that stay in the database
+    N = np.zeros((5, 3))
+    np.add.at(N, (i % 5, z), 1)
+    np.testing.assert_allclose((XtX.design_groups(D, "g").T @ g).toarray(), N)
+    np.add.at(N := np.zeros((5, 3)), (i % 5, z), i)
+    with XtX.design_fuse() as out:
+        h, w = XtX.design_groups(D, "g"), D.column("w")
+        C = h.T @ (w * XtX.design_groups(D, key))
+        out.output(S=C.T @ (C / (h.T @ w)[:, None]))
+    np.testing.assert_allclose(out["S"].toarray(), N.T @ (N / N.sum(axis=1, keepdims=True)))
+
+
+def test_missing_key_has_one_message(con):
+    con.execute("CREATE TABLE d AS SELECT * FROM (VALUES ('b', 1.0::DOUBLE, 1.0::DOUBLE), ('a', 2, 1), (NULL, 3, 1), "
+                "('a', 7, 1)) AS t(k, x, w)")
+    D = design_matrix("~ x", con, table="d")
+    h = XtX.design_groups(D, "x")
+    calls = [lambda s=s: XtX.design_statistic(D, s, by="k") for s in ("sum", "mean", "min", "max", "var", "sd", "nobs")]
+    calls += [lambda s=s: XtX.design_statistic(XtX.design_groups(D, "k"), s, by=h) for s in ("nested", "components")]
+    calls += [lambda: XtX.design_statistic(D, "mean", by="k", weights="w"), lambda: XtX.design_groups(D, "k").counts,
+              lambda: XtX.design_groups(D, "k").T @ D.column("x")]
+    for call in calls:
+        with pytest.raises(ValueError, match="variable `k`.* has missing values"):
+            call()

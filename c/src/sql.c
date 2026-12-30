@@ -1115,11 +1115,17 @@ static void pred_compared(predctx *c, sbuf *b, int j)
     else sb_printf(b, "CAST(%s AS VARCHAR)", key);
 }
 
+/* (R's label of the number 100000 is 1e+05) */
 static void pred_level(predctx *c, sbuf *b, int j, const char *level)
 {
     const char *d = level + (*level == '-');
-    if (!is_number(&c->g->var[j - 1])) string_into(b, level);
-    else sb_puts(b, *d && !d[strspn(d, "0123456789")] ? level : "NULL");
+    char *end;
+    double x;
+    if (!is_number(&c->g->var[j - 1])) { string_into(b, level); return; }
+    if (*d && !d[strspn(d, "0123456789")]) { sb_puts(b, level); return; }
+    x = strtod(level, &end);
+    if (*d && !*end && fabs(x) < 1e15 && x == floor(x)) sb_printf(b, "%.0f", x);
+    else sb_puts(b, "NULL");
 }
 
 /* Is the row at level l (1-based) of factor (or logical) j?  NULL where j is missing; every other key is a level.
@@ -1759,19 +1765,14 @@ char *xtx_sql_distinct(const char *select, const char *filter,
     return sb_take(&b);
 }
 
-static void tuple_into(sbuf *b, int nf, const char *const *fields)
-{
-    int j;
-    sb_puts(b, "hex(create_sort_key(");
-    for (j = 0; j < nf; j++) { if (j) sb_puts(b, ", "); sb_printf(b, "%s, 'ASC NULLS LAST'", fields[j]); }
-    sb_puts(b, "))");
-}
-
-char *xtx_sql_tuple(int nf, const char *const *fields)
+char *xtx_sql_types(const char *select, int n, const char *const *exprs)
 {
     sbuf b;
+    int i;
     sb_init(&b);
-    tuple_into(&b, nf, fields);
+    sb_puts(&b, "DESCRIBE SELECT ");
+    for (i = 0; i < n; i++) sb_printf(&b, "%s%s AS k%d", i ? ", " : "", exprs[i], i + 1);
+    sb_printf(&b, " FROM (%s) AS s", select);
     return sb_take(&b);
 }
 
@@ -1785,25 +1786,6 @@ char *xtx_sql_numbers(const char *select, const char *filter, const char *col)
     sb_puts(&b, " AS v FROM (SELECT DISTINCT s.");
     quote_into(&b, col);
     sb_printf(&b, " AS k FROM (%s) AS s WHERE %s) AS d ORDER BY k", select, filter);
-    return sb_take(&b);
-}
-
-char *xtx_sql_levels(const char *select, const char *filter, int nf, const char *const *fields, int raw)
-{
-    sbuf b;
-    int j, composite = raw && nf > 1;
-    sb_init(&b);
-    sb_puts(&b, raw ? "SELECT " : "SELECT DISTINCT ");
-    for (j = 0; j < nf; j++) { if (j) sb_puts(&b, ", "); sb_printf(&b, "%s AS k%d", fields[j], j + 1); }
-    if (composite) {
-	/* a lossless scalar key for GROUPING SETS and joins on a tuple */
-	sb_puts(&b, ", ");
-	tuple_into(&b, nf, fields);
-	sb_puts(&b, " AS tuple");
-    }
-    if (raw) sb_puts(&b, ", COUNT(*) AS n");
-    /* (a trailing space without GROUP BY, as the statement was always written) */
-    sb_printf(&b, " FROM ( %s ) AS s WHERE %s %s", select, filter, raw ? "GROUP BY ALL" : "");
     return sb_take(&b);
 }
 

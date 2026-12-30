@@ -1355,11 +1355,8 @@ char *xtx_sql_distinct(const char *select, const char *filter,
 		       int ncols, const char *const *cols, const int *binary, const char *alias);
 /* The distinct values of a column of numbers, in order, written as XTX_SQL_COL_NUMBER levels (column v). */
 char *xtx_sql_numbers(const char *select, const char *filter, const char *col);
-/* The scalar key of several key expressions (the `tuple` column of xtx_sql_levels() with raw), as SQL. */
-char *xtx_sql_tuple(int nf, const char *const *fields);
-/* The levels of a grouping key given as SQL expressions `fields` (columns k1, k2, ...): their distinct values, or
-   with `raw` their combinations with the row counts (n) and, for several, a scalar key `tuple`. */
-char *xtx_sql_levels(const char *select, const char *filter, int nf, const char *const *fields, int raw);
+/* The types of n expressions over the rows of `select`, without reading them: a row each, with column_type (DuckDB). */
+char *xtx_sql_types(const char *select, int n, const char *const *exprs);
 /* The scan of a moments request with na.pass: bad[t] != 0 leaves part t (0-based) out of the Gram and X'y items. */
 xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req *q, const int *bad);
 /* ---- y0cf: column sums with group totals and missing-value terms ---- */
@@ -1413,8 +1410,12 @@ typedef struct {
     int nx; const char *const *x;
     const char *w;              /* NULL: none */
     int dialect, strict, constant;
+    const int *text;            /* by key: return it as the text of the database (NULL: none) */
 } xtx_sql_reduce_req;
 char *xtx_sql_reduce(const xtx_sql_reduce_req *q);
+/* The condition that joins the rows `s` to a table `l` with a row by group, on its keys k1, ..., which hold the text of
+   the database for the keys of `text` (NULL: none). */
+char *xtx_sql_on(int n, const char *const *keys, const int *text);
 /* The within-group Gram of the columns `x` by one key, in `groups` groups of `n` rows in all (0: not known): p1, ... (its
    upper triangle by column), valid, nrows.  An empty statement, or a result that is not valid, sends the host to the
    ordinary join with the means. */

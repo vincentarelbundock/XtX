@@ -989,7 +989,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
             stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", n, length(by)), call. = FALSE)
         }
         if (anyNA(by)) {
-            stop("`by` has missing values: select the rows with a group, or recode the missing values.", call. = FALSE)
+            stop(xtx_groups_na_msg("by"), call. = FALSE)
         }
         gc <- xtx_vector_codes(by)
         codes <- gc$codes

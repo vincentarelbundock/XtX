@@ -97,14 +97,9 @@
 ##   xtx_p_crossprod(x)         X'X, p x p matrix
 ##   xtx_p_crossprod(x, y)      y a design (x itself, possibly scaled: X'SY);
 ##                            or a column (k columns): X'c, p x k matrix
-##   xtx_p_colsums(x, group)    column sums of x (possibly scaled): vector of
-##                            length p; with group (a column, values used as
-##                            group labels; NA a group of its own, with
-##                            rowsum()'s warning): G x p matrix, groups sorted
-##                            as rowsum() sorts them, row names the labels
-##   xtx_p_groupsum(col, group) sums of a column (k columns) within groups:
-##                            G x k matrix, as rowsum(col, group) (NA for a
-##                            group with a missing value)
+##   xtx_p_groupsum(col, group) sums of a column (k columns) within coded
+##                            groups: G x k matrix, as rowsum(col, codes) (NA
+##                            for a group with a missing value)
 ##   xtx_p_y(x, y)              the response of the qr() methods as a column
 ##   xtx_p_min_nonzero(x)       a lower bound on the non-zero entries (0 if none)
 ##   xtx_c_codes(codes, G)      a grouping as integer codes 1..G: grouped sums
@@ -124,12 +119,9 @@
 ##                            matrix each, as xtx_p_groupsum()) and of `total`
 ##                            over all rows (as xtx_colsum()), in one query
 ##                            remotely
-##   xtx_p_crosstab(a, b, w)    for two grouping columns, the sums of w (counts
-##                            without w) for each pair of groups: a
-##                            Matrix::dgCMatrix, rows the sorted groups of a,
-##                            columns those of b (labels as.character() of
-##                            the values, as in memory); with xtx_c_codes(), the
-##                            Ga x Gb matrix in code order
+##   xtx_p_crosstab(a, b, w)    for two coded groupings, the sums of w (counts
+##                            without w) for each pair of groups: a Ga x Gb
+##                            Matrix::dgCMatrix in code order
 ##   xtx_p_mult(x, B)           X B (B a p-vector or p x k matrix) as a column
 ##                            (in memory a vector for a vector B; remotely
 ##                            a node, see above)
@@ -1244,96 +1236,6 @@ xtx_p_crossprod <- function(x, y = NULL) {
     crossprod(x, y)
 }
 
-xtx_p_colsums <- function(x, group = NULL) {
-    if (xtx_is_sub(x)) {
-        return(xtx_sub_select(xtx_p_colsums(xtx_sub_of(x), group), xtx_sub_cols(x)))
-    }
-    if (is.null(group)) {
-        return(colSums(x))
-    }
-    ## (the groups of a vector as rowsum(): NA a group of its own, with its
-    ## warning)
-    if (inherits(x, "xtx_remote")) {
-        return(xtx_remote_colsums(x, group, TRUE, mean = FALSE))
-    }
-    xtx_group_summary(if (is.matrix(x)) as_design(x) else x, group, TRUE)
-}
-
-## SQL GROUP BY over the frame of columns: list(groups (a data frame of the
-## group values, sorted as rowsum() sorts them), sums (matrix)).
-xtx_group_query <- function(groups, values, nulls = FALSE) {
-    gs <- vapply(groups, function(g) unclass(g)$sql, "")
-    vs <- unlist(lapply(values, function(v) unclass(v)$sql))
-    fr <- xtx_frame_ready(do.call(xtx_column_frame, c(groups, values)), c(gs, vs))
-    items <- c(
-        sprintf("%s AS g%d", gs, seq_along(gs)),
-        if (length(vs)) sprintf("SUM(CAST(%s AS DOUBLE)) AS v%d", vs, seq_along(vs)) else "COUNT(*) AS v1",
-        if (nulls && length(vs)) sprintf("SUM(CASE WHEN (%s) IS NULL THEN 1 ELSE 0 END) AS n%d", vs, seq_along(vs))
-    )
-    res <- xtx_query(
-        fr,
-        sprintf(
-            "SELECT %s FROM (%s) AS s WHERE %s GROUP BY ALL",
-            paste(items, collapse = ", "),
-            fr$src$select,
-            fr$filter
-        )
-    )
-    res
-}
-
-xtx_p_groupsum <- function(col, group) {
-    if (xtx_is_codes(group)) {
-        return(xtx_p_groupsum_codes(col, group))
-    }
-    if (!xtx_is_column(col) && !xtx_is_column(group)) {
-        return(rowsum(if (is.matrix(col)) col else matrix(col, ncol = 1L), group, reorder = TRUE))
-    }
-    res <- xtx_group_query(list(group), list(col), nulls = TRUE)
-    ug <- sort(unique(res$g1), na.last = TRUE, method = "quick")
-    if (anyNA(ug)) {
-        warning("missing values for 'group'", call. = FALSE)
-    }
-    i <- match(res$g1, ug)
-    k <- xtx_ncols(col)
-    out <- matrix(0, length(ug), k, dimnames = list(as.character(ug), NULL))
-    for (j in seq_len(k)) {
-        v <- as.double(res[[paste0("v", j)]])
-        ## a group with a missing value sums to NA, as rowsum() gives
-        v[as.numeric(res[[paste0("n", j)]]) > 0] <- NA_real_
-        out[i, j] <- v
-    }
-    out
-}
-
-xtx_p_crosstab <- function(a, b, w = NULL) {
-    if (xtx_is_codes(a) && xtx_is_codes(b)) {
-        return(xtx_p_crosstab_codes(a, b, w))
-    }
-    if (!xtx_is_column(a) && !xtx_is_column(b) && !xtx_is_column(w)) {
-        ua <- sort(unique(a), na.last = TRUE, method = "quick")
-        ub <- sort(unique(b), na.last = TRUE, method = "quick")
-        return(Matrix::sparseMatrix(
-            i = match(a, ua),
-            j = match(b, ub),
-            x = if (is.null(w)) rep(1, length(a)) else as.double(w),
-            dims = c(length(ua), length(ub)),
-            dimnames = list(as.character(ua), as.character(ub))
-        ))
-    }
-    res <- xtx_group_query(list(a, b), if (is.null(w)) list() else list(w))
-    ## the group values as in memory: sorted in R, labels as.character()
-    ua <- sort(unique(res$g1), na.last = TRUE, method = "quick")
-    ub <- sort(unique(res$g2), na.last = TRUE, method = "quick")
-    Matrix::sparseMatrix(
-        i = match(res$g1, ua),
-        j = match(res$g2, ub),
-        x = as.double(res$v1),
-        dims = c(length(ua), length(ub)),
-        dimnames = list(as.character(ua), as.character(ub))
-    )
-}
-
 ## (remotely a node: the SQL of the product over the rows of the design, its
 ## scale included, is written now and rendered by each read that names the
 ## column; nothing is created in the database)
@@ -1814,11 +1716,9 @@ xtx_sql_macros <- function(D) {
 
 ## ---- coded groups, multi-group sums (the kernels of the fixed effects) ----
 
-## In memory, codes are integers 1..G. A remote FE grouping carries the
-## source key and its level table; public coded groupings use integer codes.
-## Grouped sums with coded groups return all G groups in code order
-## (zeros for empty groups), without labels, and use one-pass C kernels in
-## memory (src/fe.c).
+## Codes are integers 1..G (remotely a lookup). Grouped sums with coded
+## groups return all G groups in code order (zeros for empty groups),
+## without labels, and use one-pass C kernels in memory (src/fe.c).
 xtx_c_codes <- function(codes, G) {
     if (!xtx_is_column(codes)) {
         codes <- as.integer(codes)
@@ -1826,16 +1726,19 @@ xtx_c_codes <- function(codes, G) {
     structure(list(codes = codes, G = as.integer(G)), class = "xtx_codes")
 }
 
-## Fixed effects can group directly on source keys. Translate the returned
-## group labels to solver indices only after DuckDB has aggregated the rows.
-xtx_group_index <- function(g, values) {
-    if (is.null(g$levels)) as.integer(values) else match(values, g$levels[[1L]])
-}
-
 xtx_is_codes <- function(x) inherits(x, "xtx_codes")
 
+## The rows of sums of `cols` (NA where a value is missing), or of counts,
+## within the pairs of remote codes, or the codes, in the list `codes`.
+xtx_codes_query <- function(codes, cols) {
+    keys <- unlist(lapply(codes, function(g) unclass(g)$sql))
+    x <- if (!is.null(cols)) unclass(cols)$sql
+    fr <- xtx_frame_ready(do.call(xtx_column_frame, c(codes, list(cols))), c(keys, x))
+    xtx_query(fr, xtx_sql_reduce(fr, "sum", keys, x))
+}
+
 ## sums of columns within coded groups: G x k
-xtx_p_groupsum_codes <- function(col, group) {
+xtx_p_groupsum <- function(col, group) {
     G <- group$G
     if (!xtx_is_column(col) && !xtx_is_column(group$codes)) {
         ## (the kernel takes a vector as one column: no copy of a double)
@@ -1845,15 +1748,10 @@ xtx_p_groupsum_codes <- function(col, group) {
         }
         return(.Call(C_xtx_fe_gsum, group$codes, G, W, design_threads()))
     }
-    res <- xtx_group_query(list(group$codes), list(col), nulls = TRUE)
+    res <- xtx_codes_query(list(group$codes), col)
     k <- xtx_ncols(col)
     out <- matrix(0, G, k)
-    i <- xtx_group_index(group, res$g1)
-    for (j in seq_len(k)) {
-        v <- as.double(res[[paste0("v", j)]])
-        v[as.numeric(res[[paste0("n", j)]]) > 0] <- NA_real_
-        out[i, j] <- v
-    }
+    out[as.integer(res$k1), ] <- as.matrix(res[paste0("v", seq_len(k))])
     out
 }
 
@@ -1911,7 +1809,7 @@ xtx_c_groupsums <- function(col, groups, total = NULL) {
             r <- r & !gk[[l]]
         }
         m <- matrix(0, groups[[j]]$G, k)
-        i <- xtx_group_index(groups[[j]], res[[paste0("g", j)]][r])
+        i <- as.integer(res[[paste0("g", j)]][r])
         for (u in seq_len(k)) {
             v <- as.double(res[[paste0("v", u)]][r])
             v[as.numeric(res[[paste0("vn", u)]][r]) > 0] <- NA_real_
@@ -1941,7 +1839,7 @@ xtx_c_groupsums <- function(col, groups, total = NULL) {
 }
 
 ## weighted counts by pair of coded groups: Ga x Gb dgCMatrix
-xtx_p_crosstab_codes <- function(a, b, w = NULL) {
+xtx_p_crosstab <- function(a, b, w = NULL) {
     if (!xtx_is_column(a$codes) && !xtx_is_column(b$codes) && !xtx_is_column(w)) {
         ## (the kernel returns the transposes of the crosstabs of its first
         ## argument with the others, and is fastest when the first is
@@ -1957,13 +1855,13 @@ xtx_p_crosstab_codes <- function(a, b, w = NULL) {
         )[[1L]]
         return(xtx_ct_matrix(ct, a$G, b$G))
     }
-    res <- xtx_group_query(list(a$codes, b$codes), if (is.null(w)) list() else list(w))
+    res <- xtx_codes_query(list(a$codes, b$codes), w)
     ## (the pairs, one per row, through the kernel of the rows in memory)
     ct <- .Call(
         C_xtx_fe_crosstabs,
-        xtx_group_index(b, res$g2),
-        list(xtx_group_index(a, res$g1)),
-        as.double(res$v1),
+        as.integer(res$k2),
+        list(as.integer(res$k1)),
+        as.double(if (is.null(w)) res$n else res$v1),
         b$G,
         a$G,
         design_threads()
@@ -2004,8 +1902,8 @@ xtx_p_colsums_groups <- function(x, groups, extra = NULL) {
         totals <- if (is.null(extra)) one else xtx_c_cbind(one, one * extra)
         x <- xtx_design_with(x, list(totals, groups))
         return(lapply(groups, function(g) {
-            cs <- xtx_sql_colsums(x, unclass(g$codes)$sql, s, FALSE, group_totals = unclass(totals)$sql)
-            i <- xtx_group_index(g, cs$keys)
+            cs <- xtx_sql_colsums(x, list(sql = unclass(g$codes)$sql), s, FALSE, group_totals = unclass(totals)$sql)
+            i <- as.integer(cs$keys)
             S <- matrix(0, g$G, ncol(x))
             S[i, ] <- cs$sums
             ns <- matrix(0, g$G, ncol(cs$totals))
@@ -2196,7 +2094,7 @@ xtx_c_is_finite <- function(x) {
 ## in tapx: it never tested NaN alone.) Never NA, so that !xtx_c_present(x)
 ## counts the missing values. (In memory one pass in C for a plain vector.)
 ## Remotely, a column of the data as it is stored (s."v", a column of a
-## key: design_key()) that is not double cannot be NaN, and may not be
+## key: xtx_c_key()) that is not double cannot be NaN, and may not be
 ## numeric at all: only IS NOT NULL (isnan() would not take text). A double
 ## column, or any other expression, is NaN-checked as well.
 xtx_c_present <- function(x) {

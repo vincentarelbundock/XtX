@@ -614,8 +614,8 @@ The values of a vector are not weights of remote rows, which have no
 order.
 \item \code{colSums(D)} and \code{colMeans(D)}; within groups, or weighted,
 \code{\link[=design_statistic]{design_statistic()}} with \code{by} a grouping or \code{"g"} (a column, or a
-\code{DBI::SQL()} expression: the groups sorted as \code{\link[base:rowsum]{base::rowsum()}} sorts
-them); the weighted sums of squares of the columns, \code{\link[=gram_diagonal]{gram_diagonal()}}.
+\code{DBI::SQL()} expression: the groups in the order of
+\code{\link[=design_groups]{design_groups()}}); the weighted sums of squares of the columns, \code{\link[=gram_diagonal]{gram_diagonal()}}.
 \item \code{D \%*\% beta}, \code{rowSums(D)}, \code{rowMeans(D)} and \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}: a remote column (see \link{design_methods}),
 a lazy SQL expression over the rows of the design, where a design in
 memory returns a vector. Arithmetic on it builds another column;

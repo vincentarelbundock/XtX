@@ -51,7 +51,7 @@ import numpy as np
 
 from . import _core, _explain, _fuse
 from ._design import _reduction_axis
-from ._groups import GroupStatistics
+from ._groups import GroupStatistics, _na_msg
 from ._numpy import unwrap
 from ._optional import F, pd
 from ._structure import Structure
@@ -575,14 +575,13 @@ class RemoteDesign(_RemoteRows):
         return x
 
     def _group_key(self, x: Any) -> tuple[str, Any]:
-        """The SQL of a group key and the conversion of its values (see _exact_key): a column whose type a frame
-        cannot hold exactly is grouped by its text, converted back to exact values in Python."""
+        """The SQL of a group key and, for a type that a frame cannot hold exactly, the conversion of the text of its
+        values (_exact_key()): the statements group by the key, and return and join its text."""
         sql = self._expr(x, "by")
         ty = self._types.get(x, "") if isinstance(x, str) else ""
         if _binary_key(self._duckdb, ty):
             return f'{sql} COLLATE "binary"', None
-        conv = _exact_key(ty)
-        return (sql, None) if conv is None else (f"CAST({sql} AS VARCHAR)", conv)
+        return sql, _exact_key(ty)
 
     def _keys_exact(self, df: pd.DataFrame, col: str = "__xtx_g") -> pd.DataFrame:
         """The group keys of a result as exact values, when the key is grouped by its text."""
@@ -710,13 +709,16 @@ class RemoteDesign(_RemoteRows):
     def _colsums_in(self, group: Any, w: Any, mean: bool):
         grouped = group is not None
         g, conv = self._group_key(group) if grouped else (None, None)
+        if conv is not None:  # (a scan returns what it groups by)
+            g = _core.sql_text("fn", "text", [g])
         old, self._gconv = getattr(self, "_gconv", None), conv
         try:
-            return self._colsums_by(g, w, mean)
+            return self._colsums_by(g, w, mean, name=group if isinstance(group, str) else "by")
         finally:
             self._gconv = old
 
-    def _colsums_by(self, g: str | None, w: Any, mean: bool, *, diagonal: bool = False, scale: str | None = None):
+    def _colsums_by(self, g: str | None, w: Any, mean: bool, *, diagonal: bool = False, scale: str | None = None,
+                    name: str = "by"):
         grouped = g is not None
         w = None if w is None else self._expr(w, "w")
         if diagonal:
@@ -747,7 +749,7 @@ class RemoteDesign(_RemoteRows):
             return out
         g, nm = nrows[0].keys["__xtx_g"], nrows[1]
         if g.isna().any():
-            raise ValueError("`by` has missing values.")
+            raise ValueError(_na_msg(name))
         ug = pd.Index(sorted(g.unique()))
         G = len(ug)
         items = []

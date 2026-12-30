@@ -395,7 +395,7 @@ xtx_sql_decode <- function(D, res) {
         v <- D$vars[[as.integer(substring(nm, 8L))]]
         x <- res[[nm]]
         res[[nm]] <- if (v$kind == "factor") {
-            code <- match(as.character(x), xtx_sql_keys(D, v))
+            code <- match(if (xtx_is_number(D, v)) xtx_number_labels(x) else as.character(x), v$levels)
             new <- which(is.na(code) & !is.na(x))
             if (length(new)) {
                 stop(sprintf(
@@ -537,8 +537,9 @@ xtx_sql_moments <- function(
 }
 
 ## Column sums (or means) of the design, within the values of `group` if
-## given, with the weights `w` (SQL expressions over the source `s`): one
-## scan (xtx_sql_colsums_plan()).
+## given (a list: its `sql`, and the `name` of the key for the row names and
+## the errors), with the weights `w` (an SQL expression over the source
+## `s`): one scan (xtx_sql_colsums_plan()).
 xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = FALSE) {
     st <- D$sql_terms
     hasw <- !is.null(w) || (diagonal && !is.null(D$scale))
@@ -550,7 +551,7 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
     r <- if (diagonal) {
         xtx_sql_products(D, list(diagonal = TRUE, w = w, bad = pbad, scales = c(D$scale, D$scale)))
     } else {
-        p <- xtx_sql_colsums_plan(D, group, w, group_totals, bad, grouped | !pbad)
+        p <- xtx_sql_colsums_plan(D, group$sql, w, group_totals, bad, grouped | !pbad)
         c(p, xtx_sql_run(D, p))
     }
     item <- function(role, a = 0L) xtx_sql_item_of(r, role, a)
@@ -580,20 +581,23 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
         names(out) <- D$colnames
         return(if (mean) out / xtx_remote_rows(D) else out)
     }
-    keys <- r$get(idn)$res
-    xtx_check_keys(keys[grep("^__xtx_[gc]", names(keys))])
-    ug <- unique(keys$`__xtx_g`)
-    if (anyNA(ug)) {
-        warning("missing values for 'group'", call. = FALSE)
+    ## the values of the key, in the order of the groups in memory
+    ug <- unique(r$get(idn)$res$`__xtx_g`)
+    if (anyNA(ug)) stop(xtx_groups_na_msg(group$name), call. = FALSE)
+    text <- isTRUE(group$text)
+    if (!text && xtx_key_rounded(D, group$sql, list(ug))) {
+        group[c("sql", "text")] <- list(xtx_sql_fn("text", group$sql), TRUE)
+        return(xtx_sql_colsums(D, group, w, mean, group_totals, diagonal))
     }
-    ug <- sort(ug, na.last = TRUE, method = "quick")
+    ug <- ug[xtx_key_order(list(ug), text)]
     G <- length(ug)
     ## sums of an item within the groups
     by_group <- function(id) {
         g <- r$get(id)
         xtx_sql_fold(match(g$res$`__xtx_g`, ug) - 1, g$m, G)
     }
-    out <- matrix(0, G, D$p, dimnames = list(as.character(ug), D$colnames))
+    labels <- if (!is.null(group$name)) as.character(if (text) xtx_key_numbers(ug) else ug)
+    out <- matrix(0, G, D$p, dimnames = list(labels, D$colnames))
     terms <- use[idt[use] > 0L]
     ## With only scalar numeric terms, the scan groups solely by __xtx_g.
     ## Every sum comes from the same result rows, one per output group.

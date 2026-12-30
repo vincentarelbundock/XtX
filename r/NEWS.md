@@ -25,12 +25,24 @@
 * DuckDB groups an integer factor of a remote design by its values and not by
   their text. A `factor()` of a `BIGINT`, `DOUBLE` or `DECIMAL` column of whole
   numbers is now computed in the database, and levels above 2^53 stay apart.
-  Where R would have to read such values itself, and round them, there is an
-  error: before, `design_statistic(D, "sum", by = )` could lose a group.
+  Where R would have to read the rows of such a factor, and round its values,
+  there is an error.
+* Groups of a remote design follow one rule. Every statistic by a column, by a
+  grouping and by a list of groupings has the same groups in the same order:
+  numbers by value, text in the C locale, a DuckDB `ENUM` as its type declares
+  it. Sums and means by a text column used to follow the locale of the session,
+  and the other statistics did not, so `cbind()` of a mean and a standard
+  deviation could mix two groups.
+* Keys that R rounds, such as `BIGINT` values from 2^53, `UBIGINT` or
+  `DECIMAL`, no longer merge groups or repeat the rows of
+  `x - g %*% design_statistic(x, "mean", by = g)`. The levels of such a key are
+  strings with all the digits. A `TIME` column can be a key too.
+* A missing group key is an error for every statistic, with one message.
+  Remote sums and means used to give it a row named `NA`, with a warning.
+* `design_statistic(with(D, y), "sum")` and `"mean"` work on a table without
+  rows, and `"nobs"` by group on a connection with `bigint = "integer64"`.
 * `"v1" * D` works when a factor of `D` is looked up in a joined table whose
   column has the same name.
-* `design_statistic(with(D, y), "sum")` and `"mean"` work on a table without
-  rows.
 * Remote products handle extreme row scales and weights more accurately. The
   scan computes plain products and counts the rows with a value too large or
   too small for them. Only then is it sent again with slower, guarded ones.

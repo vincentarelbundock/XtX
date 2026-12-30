@@ -1,62 +1,7 @@
-## Bare group codes, for code that sums over many groupings of the same rows
-## (fits with fixed effects, in xtx.fit): the codes of design_groups()
-## without its checks, and codes made from keys that can have missing
-## values, which the caller drops with the rows.
+## The codes of groupings (class xtx_codes: `codes` and `G`), which the
+## functions that sum over several groupings of the same rows take.
 
-#' Keys and bare group codes
-#'
-#' The groupings of [design_groups()] are checked and complete: every row
-#' has a group. Code that drops rows and codes the groups again, such as a
-#' fit with fixed effects, works on *keys* and *bare codes* instead:
-#'
-#' * `design_key()` returns the values of variables of the data over the
-#'   rows of a design, of any type: a data frame in memory, a
-#'   `design_column()` with one SQL column per variable remotely.
-#'   `is.na()` of a remote key works on columns of any type, one result
-#'   per variable.
-#' * `key_codes()` codes the combinations of values of a key that has no
-#'   missing value: the bare codes, the levels and the rows per level.
-#'
-#' Bare codes (class `xtx_codes`) are a list with `codes` and `G`, the
-#' number of groups. In memory `codes` is an integer vector in `1..G`.
-#' Remotely it is a column of the source (the key itself, or one sort key
-#' for a key of several variables) with `levels`, so that the database
-#' groups on stored values and no join is needed; results come back in the
-#' order of the levels. [design_statistic()] (as `by`), `group_crosstab()`,
-#' `group_lookup()` and `group_nested()` accept bare codes, without checking
-#' them.
-#'
-#' Names may change before the first release.
-#'
-#' @param x A design: a `design_matrix` or a remote design.
-#' @param vars The names of the variables of the key.
-#' @param data In memory, the data frame of the rows of `x` (default: the
-#'   model frame the design keeps).
-#' @param key A key, from `design_key()`.
-#' @return `design_key()`: a key. `key_codes()`: a list with `codes` (bare codes), `levels` (a data
-#'   frame, one row per group in code order, with one column per variable of
-#'   the key) and `n` (the rows per group).
-#' @examples
-#' d <- data.frame(y = rnorm(8), x = rnorm(8), id = c(1, 1, 2, 2, 3, 3, NA, 3))
-#' D <- design_matrix(y ~ x, d)
-#' k <- design_key(D, "id", d)
-#' ok <- !is.na(d$id)
-#' s <- design_subset(D, ok, list(k = k, y = d$y))
-#' cd <- key_codes(s$cols$k)
-#' cd$levels
-#' design_statistic(s$cols$y, "sum", by = cd$codes)
-#' @noRd
-design_key <- function(x, vars, data = NULL) {
-    checkmate::assert_multi_class(x, c("xtx_matrix", "xtx_remote"))
-    checkmate::assert_character(vars, min.len = 1L, any.missing = FALSE)
-    xtx_c_key(x, vars, data)
-}
-
-#' @noRd
-key_codes <- function(key) xtx_c_dense_codes(key, raw = TRUE)
-
-## The bare codes of a grouping of design_groups() (bare codes as they
-## are): for the functions that take either.
+## The codes of a grouping of design_groups() (codes as they are).
 xtx_group_codes <- function(x) {
     if (xtx_is_codes(x)) {
         return(x)

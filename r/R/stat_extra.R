@@ -59,9 +59,10 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
         codes <- by$codes
         G <- by$G
     } else {
-        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != n || anyNA(by)) {
-            stop("`by` must have one nonmissing value per row of `x`.", call. = FALSE)
+        if (!is.atomic(by) || !is.null(dim(by)) || length(by) != n) {
+            stop("`by` must have one value per row of `x`.", call. = FALSE)
         }
+        if (anyNA(by)) stop(xtx_groups_na_msg("by"), call. = FALSE)
         groups <- xtx_vector_codes(by)
         codes <- groups$codes
         G <- length(groups$levels)
@@ -86,19 +87,19 @@ xtx_extra_local <- function(x, stat, by, w, cn) {
 }
 
 xtx_extra_sql <- function(x, stat, g, w, cn, constant) {
-    key <- g$lazy_key %||% attr(g, "xtx_key")
-    if (!is.null(g) && is.null(key)) stop("Matched remote groupings support lookups only.", call. = FALSE)
+    key <- if (!is.null(g)) xtx_groups_key(g)
     db <- xtx_is_db(xtx_con(xtx_column_frame(key, x, w)))
-    if (!is.null(g) && stat != "varying" && (db || !inherits(g, "xtx_deferred_groups"))) xtx_groups_check(g, "by")
     result <- xtx_group_stat(g, stat, key, x, w, cn, constant)
     if (is.null(g) || stat == "varying") {
         row <- xtx_query(result$frame, result$query(strict = FALSE))
         if (isTRUE(row$bad_weight > 0)) xtx_frequency_error()
-        if (isTRUE(row$bad_key > 0)) stop("The group key has missing values.", call. = FALSE)
+        if (isTRUE(row$bad_key > 0)) stop(xtx_groups_na_msg(attr(g, "group_cache")$names), call. = FALSE)
         out <- as.double(row[1L, paste0("v", seq_len(result$k)), drop = FALSE])
         if (stat == "varying") out <- as.logical(out)
         return(xtx_stat_names(out, result$cn))
     }
     ## (only DuckDB can refuse an invalid weight inside a statement)
-    if (!is.null(g$lazy_key) && (!db || is.null(w))) result else as.matrix(result)
+    if (!isTRUE(g$lazy) || (db && !is.null(w))) return(as.matrix(result))
+    if (db) xtx_group_info(g)
+    result
 }

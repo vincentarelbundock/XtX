@@ -70,41 +70,24 @@ xtx_cached_group_summary <- function(cache, key, result = NULL) {
 ## One row per occupied cell inside SQL. Nesting needs exactly one cell per
 ## first key. Balance also needs every pair and a common cell size.
 xtx_remote_group_diagnostic <- function(g, stat, h) {
-    key <- function(x) if (!is.null(x$lazy_key)) x$lazy_key else attr(x, "xtx_key")
-    a <- key(g)
-    b <- key(h)
+    if (stat == "counts") {
+        cache <- xtx_group_info(g)
+        if (length(cache$names) > 1L) return(cache$counts)
+        return(stats::setNames(cache$counts, as.character(cache$levels[[1L]])))
+    }
+    a <- xtx_groups_key(g)
+    b <- if (!is.null(h)) xtx_groups_key(h)
     cache <- attr(g, "group_cache")
     cache2 <- attr(h, "group_cache")
+    if (is.null(h) && !is.null(cache$counts)) return(xtx_group_sizes(cache$counts)[[stat]])
     previous <- xtx_cached_group_summary(cache, b)
     if (!is.null(previous[[stat]])) return(previous[[stat]])
-    if (is.null(h) && !is.null(cache$counts)) return(cache$counts)
     keys <- c(unclass(a)$sql, unclass(b)$sql)
     fr <- xtx_frame_ready(xtx_column_frame(a, b), keys)
     cols <- paste0("k", seq_along(keys))
     cells <- sprintf("SELECT %s, COUNT(*) AS ncell FROM (%s) AS s WHERE %s GROUP BY %s",
                      paste(paste(keys, "AS", cols), collapse = ", "), fr$src$select, fr$filter,
                      paste(unique(keys), collapse = ", "))
-    if (stat == "counts") {
-        rows <- xtx_query(fr, cells)
-        lv <- rows[cols]
-        if (anyNA(lv)) stop("The group key has missing values.", call. = FALSE)
-        for (j in seq_along(lv)) {
-            if (is.factor(lv[[j]])) lv[[j]] <- as.character(lv[[j]])
-            if (is.logical(lv[[j]])) lv[[j]] <- as.integer(lv[[j]])
-        }
-        ord <- do.call(order, c(unname(as.list(lv)), method = "radix"))
-        n <- as.numeric(rows$ncell)[ord]
-        if (length(cols) == 1L) names(n) <- as.character(lv[[1L]][ord])
-        if (!is.null(cache)) {
-            cache$counts <- n
-            cache$summary <- xtx_group_sizes(n)
-            cache$G <- length(n)
-            names(lv) <- cache$names
-            cache$levels <- lv[ord, , drop = FALSE]
-            rownames(cache$levels) <- NULL
-        }
-        return(n)
-    }
     missing <- if (xtx_is_db(xtx_con(fr))) sprintf("%s IS NULL", cols) else xtx_sql_fn("key_missing", cols)
     invalid <- sprintf("CASE WHEN %s THEN 1 ELSE 0 END", paste(missing, collapse = " OR "))
     first <- seq_along(unclass(a)$sql)
@@ -117,7 +100,7 @@ xtx_remote_group_diagnostic <- function(g, stat, h) {
         sql <- sprintf("SELECT %s AS i, %s AS j, ncell, %s AS bad FROM (%s) AS cells",
                        rank_sql(sets$na1), rank_sql(sets$na2), invalid, cells)
         edges <- xtx_query(fr, sql)
-        if (any(edges$bad != 0)) stop("The group key has missing values.", call. = FALSE)
+        if (any(edges$bad != 0)) stop(xtx_groups_na_msg(c(cache$names, cache2$names)), call. = FALSE)
         i <- as.integer(edges$i)
         j <- as.integer(edges$j)
         result <- xtx_group_sizes(as.numeric(edges$ncell))
@@ -141,7 +124,7 @@ xtx_remote_group_diagnostic <- function(g, stat, h) {
         if (length(ranks)) cells <- sprintf("SELECT *, %s FROM (%s) AS t", paste(ranks, collapse = ", "), cells)
         row <- xtx_query(fr, sprintf("SELECT %s FROM (%s) AS cells", paste(items, collapse = ", "), cells))
         nc <- as.numeric(row$nc)
-        if (nc && row$bad != 0) stop("The group key has missing values.", call. = FALSE)
+        if (nc && row$bad != 0) stop(xtx_groups_na_msg(c(cache$names, cache2$names)), call. = FALSE)
         result <- list(occupied = nc, singletons = as.numeric(row$ns),
                        min_size = if (nc) as.numeric(row$lo) else 0,
                        max_size = if (nc) as.numeric(row$hi) else 0,
@@ -149,9 +132,9 @@ xtx_remote_group_diagnostic <- function(g, stat, h) {
         ng <- if (is.null(h) || !nc) as.integer(nc) else as.integer(row$na1)
         nh <- if (is.null(h) || !nc) 0L else as.integer(row$na2)
     }
-    if (!is.null(cache)) cache$G <- ng
+    cache$G <- ng
     if (!is.null(h)) {
-        if (!is.null(cache2)) cache2$G <- nh
+        cache2$G <- nh
         nc <- result$occupied
         full <- nc == as.double(ng) * nh
         result$balanced <- full && result$balanced

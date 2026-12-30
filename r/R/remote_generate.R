@@ -56,15 +56,6 @@ xtx_sql_var_type <- function(D, v) {
     xtx_sql_coltype(if (!is.null(v$col)) types[[v$col]])
 }
 
-## The levels of a factor or logical variable as the database writes them.
-xtx_sql_keys <- function(D, v) {
-    if (v$kind == "factor" && D$src$types[[v$col]] %in% c("integer", "double")) {
-        xtx_number_keys(v$levels)
-    } else {
-        v$levels
-    }
-}
-
 ## The description of the design for the generator: its source and filter,
 ## variables (kind, column, type of the column, levels, the SQL of each numeric
 ## column) and, unless `parts` is FALSE, the parts of the terms (factors S,
@@ -84,7 +75,7 @@ xtx_sql_args <- function(D, parts = TRUE) {
         lapply(st, function(t) as.character(t$M)),
         lapply(st, function(t) as.numeric(t$strides)),
         vapply(st, function(t) length(t$cols), 1L, USE.NAMES = FALSE),
-        if (xtx_is_db(xtx_con(D))) xtx_con(D)$dialect else "duckdb",
+        xtx_dialect(D),
         is.null(xtx_fusing$todo) && is.null(xtx_graph_context$inspect)
     )
 }
@@ -172,7 +163,7 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
     types <- D$src$types
     st <- D$sql_terms
     enum <- vapply(vars, function(v) v$kind == "factor" && identical(types[[v$col]], "factor"), NA)
-    levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(xtx_sql_keys(D, v)))
+    levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(v$levels))
     dict <- lapply(seq_along(vars), function(j) {
         if (!enum[j]) {
             return(NULL)
@@ -207,6 +198,16 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
 ## its builder, `...` are the builder's arguments (see xtx_core.h).
 xtx_sql_text <- function(D, op, ...) .Call(C_xtx_c_sql_text, op, list(...))
 
+xtx_dialect <- function(D) if (xtx_is_db(xtx_con(D))) xtx_con(D)$dialect else "duckdb"
+
+## The statement of a statistic of the columns `x` within the groups of
+## `keys` (SQL expressions over the source of D; xtx_sql_reduce() in
+## core/xtx_core.h says what its columns are).
+xtx_sql_reduce <- function(D, stat, keys, x, w = NULL, source = sprintf("(%s)", D$src$select),
+                           strict = FALSE, constant = FALSE, text = NULL) {
+    xtx_sql_text(D, "reduce", stat, source, D$filter, keys, x, w, xtx_dialect(D), strict, constant, text)
+}
+
 ## SELECT COUNT(*) of the source, of the rows with `filter` (NULL: all).
 xtx_sql_count <- function(D, select, filter = NULL) xtx_sql_text(D, "count", select, filter)
 
@@ -218,10 +219,6 @@ xtx_sql_distinct <- function(D, select, filter, cols, alias = NULL) {
     xtx_sql_text(D, "distinct", select, filter, as.character(cols), alias, xtx_binary_keys(D, cols))
 }
 
-## The query of the levels of a key (SQL expressions `fields`).
-xtx_sql_levels_query <- function(D, select, filter, fields, raw = FALSE) {
-    xtx_sql_text(D, "levels", select, filter, as.character(fields), isTRUE(raw))
-}
 ## ---- y0cf: column sums with totals and missing-value terms ----
 
 ## The XTX_SQL_ROLE_* of the generator (core/xtx_core.h) that the plans below are read by.

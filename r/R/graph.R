@@ -343,8 +343,8 @@ xtx_graph_call <- function(node) {
     for (i in seq_along(args)) {
         if (identical(args[[i]], quote(expr = ))) next
         g <- args[[i]]
-        if (inherits(g, "xtx_groups") && !is.null(attr(g, "xtx_key"))) {
-            g$lazy_key <- attr(g, "xtx_key")
+        if (inherits(g, "xtx_deferred_groups")) {
+            g$lazy <- TRUE
             args[[i]] <- g
         }
     }

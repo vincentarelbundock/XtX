@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from ._numpy import unwrap
-from ._groups import GroupStatistics, _table
+from ._groups import GroupStatistics, _na_msg, _table
 from ._optional import pd
 from . import _core
 
@@ -27,7 +27,7 @@ class RemoteGroups:
 
     The counterpart of :class:`Groups` for a :class:`RemoteDesign`: the groups are the values of one column
     of the design's table, among the rows of the design, sorted (numbers in increasing order, strings by code
-    point, as :func:`design_groups` and ``design_statistic(D, by="column")`` order them).  The levels are read
+    point, the values of an ENUM type as it declares them, as :func:`design_groups` and ``design_statistic(D, by="column")`` order them).  The levels are read
     once, when first needed; every operation then groups in the database and returns its results in
     the order of ``levels``:
 
@@ -175,12 +175,19 @@ class RemoteGroups:
         """The SQL of the key and the conversion of its values (exact keys, see RemoteDesign._group_key)."""
         return self.design._group_key(self.key)
 
+    def _on(self) -> str:
+        """The condition that joins the rows of the design to a table `l` of the levels, or of _reduce()."""
+        key, conv = self._sql_key()
+        return _core.sql_text("on", [key], [conv is not None])
+
     def _positions(self, values: Any, conv: Any = None) -> np.ndarray:
         """The level of each key value returned by the database (0-based); `conv` converts the text of an exact
         key."""
         if conv is not None:
             values = np.array([conv(v) for v in values], dtype=object)
         if pd.isna(values).any():
+            if "_metadata" not in vars(self):
+                raise ValueError(_na_msg(self.key))
             raise ValueError(f"`{self.key}` has missing values among the rows of the design: the table has "
                              "changed since the grouping was made.")
         pos = self._index.get_indexer(pd.Index(values))
@@ -267,7 +274,7 @@ class RemoteGroupsT:
             exprs = [D._expr(y, "y") for y in ys]
             src = D._desc_for(" ".join(exprs))[0]
         k, conv = g._sql_key()
-        df = D._query(_reduce(D, "sum", f"({src})", k, exprs))
+        df = D._query(_reduce(D, "sum", f"({src})", [(k, conv)], exprs))
         pos = g._positions(df["k1"].to_numpy(), conv)
         out = np.zeros((g.G, len(exprs)))
         out[pos] = df.iloc[:, 1:-1].to_numpy(dtype=np.float64, na_value=np.nan)  # (a missing y: its group is missing)
@@ -301,16 +308,17 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
     from ._remote_source import RelationConnection
 
     D = g.design
-    key, conv = g._sql_key()
-    levels = [format(x, "f") if isinstance(x, Decimal) else str(x) for x in g._index] if conv else list(g._index)
+    levels = g._index
+    if g._sql_key()[1] is not None:
+        levels = [format(x, "f") if isinstance(x, Decimal) else str(x) for x in levels]
     names = ["v%d" % (j + 1) for j in range(v.shape[1])]
     stem = _stem("lk", D._types)
     if isinstance(D._con, DialectConnection):
         rows = ", ".join("(%s, %s)" % (_literal(lv), ", ".join(_sql_double(float(x)) for x in r))
                          for lv, r in zip(levels, v))
-        table = "(VALUES %s) AS l(k, %s)" % (rows, ", ".join(names))
+        table = "(VALUES %s) AS l(k1, %s)" % (rows, ", ".join(names))
     else:
-        frame = pd.DataFrame({"k": levels if conv is not None else g._index, **dict(zip(names, v.T))})
+        frame = pd.DataFrame({"k1": levels, **dict(zip(names, v.T))})
         if isinstance(D._con, RelationConnection):
             D._con.write(stem, frame)
         else:
@@ -321,7 +329,7 @@ def _lookup(g: RemoteGroups, v: np.ndarray, vec: bool) -> Any:
                 D._con.unregister(stem + "_r")
         table = f"{stem} AS l"
     out = [f"{stem}_{j + 1}" for j in range(len(names))]
-    node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {key} = l.k",
+    node = _Node(stem, ", ".join(f"l.{a} AS {b}" for a, b in zip(names, out)), f" LEFT JOIN {table} ON {g._on()}",
                  columns=tuple(out))
     return RemoteColumn(D, ["s.%s" % c for c in out], (node,), vec=vec)
 
@@ -332,14 +340,14 @@ def _crosstab(g1: RemoteGroups, g2: RemoteGroups, weights=None):
     D = g1.design
     if g2.design is not D:
         raise ValueError("The groupings were made on different remote designs.")
-    (k1, c1), (k2, c2) = g1._sql_key(), g2._sql_key()
+    keys = [g1._sql_key(), g2._sql_key()]
     w, source = [], D._source
     if weights is not None:
         w = [D._expr(weights, "weights")]
         source = weights._relation(w[0])
-    df = D._query(_reduce(D, "sum", f"({source})", [k1, k2], w))
-    i = g1._positions(df["k1"].to_numpy(), c1)
-    j = g2._positions(df["k2"].to_numpy(), c2)
+    df = D._query(_reduce(D, "sum", f"({source})", keys, w))
+    i = g1._positions(df["k1"].to_numpy(), keys[0][1])
+    j = g2._positions(df["k2"].to_numpy(), keys[1][1])
     x = df["v1" if w else "n"].to_numpy(dtype=np.float64, na_value=np.nan)
     return scipy.sparse.csr_matrix((x, (i, j)), shape=(g1.G, g2.G))
 
@@ -361,20 +369,21 @@ def remote_groups(D: Any, key: Any, levels: Any = None, *, lazy: bool | None = N
 
 
 def _read_levels(D, key):
-    k, conv = D._group_key(key)  # (an exact key, such as a HUGEINT, is grouped by its text)
-    df = D._query(_core.sql_text("levels", D._source, D._filter, k, 1))
+    k = D._group_key(key)
+    df = D._query(_reduce(D, "sum", f"({D._source})", [k], []))
     D._remember_n(df["n"].sum())
-    return _metadata_from_rows(df, key, conv)
+    return _metadata_from_rows(df, key, k[1])
 
 
-def _metadata_from_rows(df, key, conv):
+def _metadata_from_rows(df, key, conv, declared=True):
+    """The levels in the rows of a statement and the rows of each.  `declared`: the values of an ENUM type in its order,
+    as those of a categorical in a grouping in memory; else sorted, as the labels of a vector `by`."""
     if conv is not None:
         df["k1"] = pd.Series([conv(v) for v in df["k1"]], index=df.index, dtype=object)
     if df["k1"].isna().any():
-        raise ValueError(f"`key` has missing values (column `{key}`): every row of the design needs a group. Select "
-                         f"the rows with a key first (for instance a view with `WHERE {key} IS NOT NULL`, as `table`).")
-    # the order of design_statistic(D, by=key): sorted() of the values the database returns
-    lv = pd.Index(df["k1"].unique()).sort_values()
+        raise ValueError(_na_msg(key))
+    lv = pd.Index(df["k1"].unique())
+    lv = pd.Index(np.asarray((lv if declared else pd.Index(np.asarray(lv))).sort_values()))
     if len(lv) != len(df):
         raise ValueError(f"Distinct database keys for `{key}` became indistinguishable in Python.")
     counts = np.zeros(len(lv), dtype=np.int64)
@@ -384,10 +393,10 @@ def _metadata_from_rows(df, key, conv):
 
 def _reduce(D, stat, source, keys, exprs, w=None, strict=False, constant=False):
     """The statement of a statistic of columns within groups, as the core writes it (xtx_sql_reduce() in
-    core/sqltext.c).  `strict`: for a join or another statement to read, where the database itself refuses a missing
+    core/sqltext.c).  `keys`: pairs of _group_key().  `strict`: for a join or another statement to read, where the database itself refuses a missing
     key and an invalid weight."""
-    return _core.sql_text("reduce", stat, source, D._filter, keys, exprs, w, getattr(D._con, "dialect", "duckdb"),
-                          strict, constant)
+    return _core.sql_text("reduce", stat, source, D._filter, [k for k, _ in keys], exprs, w,
+                          getattr(D._con, "dialect", "duckdb"), strict, constant, [c is not None for _, c in keys])
 
 
 def _grouped(g, ys, vec, stat, weights):
@@ -404,11 +413,10 @@ def _grouped(g, ys, vec, stat, weights):
         nodes = _nodes_used(D._extra, " ".join([*exprs, w or ""]))
     if w is not None and stat == "sum":
         exprs, w = [_core.sql_text("fn", "*", [e, w]) for e in exprs], None
-    key, _ = g._sql_key()
     if isinstance(D._con, DialectConnection):
         # Portable fallback where SQL cannot raise an error for a missing key.
         g._metadata
-    return _Grouped(g, exprs, vec, stat, nodes, key, w)
+    return _Grouped(g, exprs, vec, stat, nodes, w)
 
 
 class _Counts(np.lib.mixins.NDArrayOperatorsMixin):
@@ -445,8 +453,8 @@ class _Counts(np.lib.mixins.NDArrayOperatorsMixin):
 class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
     """One vector or matrix of aggregates, in the grouping's level order."""
 
-    def __init__(self, g, exprs, vec, stat, nodes, key, w=None):
-        self.key, self.exprs, self.w = key, exprs, w
+    def __init__(self, g, exprs, vec, stat, nodes, w=None):
+        self.exprs, self.w = exprs, w
         self.nodes = nodes
         self.nested = any(nd.id.startswith("__xtx_grp") for nd in nodes)
         self.g, self.vec, self.stat = g, vec, stat
@@ -454,7 +462,7 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         self.ndim = 1 if vec else 2
 
     def query(self, source, strict=True):
-        return _reduce(self.g.design, self.stat, source, self.key, self.exprs, self.w, strict)
+        return _reduce(self.g.design, self.stat, source, [self.g._sql_key()], self.exprs, self.w, strict)
 
     @property
     def shape(self):
@@ -511,7 +519,7 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         else:
             match = False
         if self.stat == "sum" and match:
-            return _Grouped(self.g, self.exprs, self.vec, "mean", self.nodes, self.key)
+            return _Grouped(self.g, self.exprs, self.vec, "mean", self.nodes)
         return np.asarray(self) / other
 
     def lookup(self):
@@ -531,7 +539,7 @@ class _Grouped(np.lib.mixins.NDArrayOperatorsMixin):
         def lookup_join(sql):
             if count is not None:
                 sql = f"SELECT *, COUNT(*) OVER () AS ng FROM ({sql}) AS grouped_rows"
-            return f" LEFT JOIN ({sql}) AS l ON {self.g._sql_key()[0]} = l.k1"
+            return f" LEFT JOIN ({sql}) AS l ON {self.g._on()}"
 
         join = lookup_join(self.query(cte) if cte else self.sql)
         shared = None
@@ -578,8 +586,8 @@ def _remote_within(x, g, means):
     if isinstance(means, _Grouped) and means.stat == "mean" and not means.vec and not means.nested:
         D = g.design
         src = _render_nodes(D._source, means.nodes)
-        sql = _core.sql_text("within", getattr(D._con, "dialect", "duckdb"), g.G, f"({src})", D._filter, means.key,
-                             means.exprs, D._n or 0)
+        sql = _core.sql_text("within", getattr(D._con, "dialect", "duckdb"), g.G, f"({src})", D._filter,
+                             g._sql_key()[0], means.exprs, D._n or 0)
         if sql:
             row = D._query(sql)
             if row.pop("valid").fillna(False).iloc[0]:
@@ -634,6 +642,7 @@ def _remote_group_diagnostic(g, stat, h):
     keys = [g._sql_key()[0]]
     if h is not None:
         keys.append(h._sql_key()[0])
+    missing_key = _na_msg(g.key if h is None else f"{g.key}` or `{h.key}")
     names = [f"k{i}" for i in range(len(keys))]
     items = ", ".join(f"{key} AS {name}" for key, name in zip(keys, names))
     grouped = ", ".join(dict.fromkeys(keys))
@@ -647,7 +656,7 @@ def _remote_group_diagnostic(g, stat, h):
         df = d._query("SELECT DENSE_RANK() OVER (ORDER BY k0) AS a, DENSE_RANK() OVER (ORDER BY k1) AS b, "
                       f"ncell, {invalid} AS bad FROM ({cells}) AS cells")
         if df["bad"].any():
-            raise ValueError("The group key has missing values.")
+            raise ValueError(missing_key)
         a = df["a"].to_numpy(dtype=np.int64)
         b = df["b"].to_numpy(dtype=np.int64)
         ng, nh = int(a.max(initial=0)), int(b.max(initial=0))
@@ -661,7 +670,7 @@ def _remote_group_diagnostic(g, stat, h):
         row = d._query(f"SELECT {', '.join(summary)} FROM ({cells}) AS cells")
         nc = int(row["nc"].iloc[0])
         if nc and row["bad"].iloc[0]:
-            raise ValueError("The group key has missing values.")
+            raise ValueError(missing_key)
         ng = int(row["ng"].iloc[0]) if h is not None else nc
         nh = int(row["nh"].iloc[0]) if h is not None else 0
         lo, hi = (int(row[k].iloc[0]) for k in ("lo", "hi")) if nc else (0, 0)

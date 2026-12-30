@@ -76,7 +76,8 @@ golden_run <- function(case, con) {
         m <- XtX:::xtx_sql_moments(D, case$ys, case$w, wy = case$wy)
         values <- list(xtx = m$xtx, xty = m$xty, yty = m$yty, n = m$n, sumw = m$sumw)
     } else {
-        s <- XtX:::xtx_sql_colsums(D, case$group, case$w, isTRUE(case$mean))
+        group <- if (!is.null(case$group)) list(sql = case$group, name = "key")
+        s <- XtX:::xtx_sql_colsums(D, group, case$w, isTRUE(case$mean))
         values <- if (is.list(s)) list(sums = s$sums, keys = s$keys) else list(sums = s)
     }
     list(setup = setup, scan = log$sql, values = values, D = D)

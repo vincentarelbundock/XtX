@@ -326,8 +326,6 @@ for (.xtx_nm in c(
     "col_pmin",
     "design_column",
     "design_frame",
-    "design_key",
-    "key_codes",
     "design_output",
     "design_replace",
     "xtx_c_key",

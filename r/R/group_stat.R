@@ -2,8 +2,9 @@
 ## lookup, and converting a floating point key to text can lose precision.
 xtx_lazy_stat <- function(x, stat, g, weights) {
     if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, g, weights))
-    if (xtx_is_db(xtx_con(g$design)) || !inherits(g, "xtx_deferred_groups")) xtx_groups_check(g, "by")
-    key <- g$lazy_key
+    key <- xtx_groups_key(g)
+    ## (only DuckDB refuses a missing key inside a statement)
+    if (xtx_is_db(xtx_con(g$design))) xtx_group_info(g)
     if (xtx_is_any_design(x)) {
         xtx_groups_design(xtx_unsub(x), g)
         width <- if (inherits(x, "xtx_remote")) x$p else ncol(x)
@@ -27,16 +28,14 @@ xtx_lazy_stat <- function(x, stat, g, weights) {
 ## A statistic by group, whose statement the core writes (xtx_sql_reduce()
 ## in core/sqltext.c). `sql`: the statement for a join or another statement
 ## to read, where the database itself refuses a missing key and an invalid
-## weight; `query(source, strict)`: the statement over another relation than
-## the frame, or for as.matrix(), which checks its rows.
+## weight; `query(source, strict, text)`: the statement over another relation
+## than the frame, or for as.matrix(), which checks its rows.
 xtx_group_stat <- function(g, stat, key, x, w, cn, constant = FALSE) {
     keys <- unclass(key)$sql
     v <- unclass(x)$sql
     fr <- xtx_frame_ready(xtx_column_frame(key, x, w), c(keys, v, unclass(w)$sql), prune = TRUE)
-    con <- xtx_con(fr)
-    query <- function(source = sprintf("(%s)", fr$src$select), strict = TRUE) {
-        xtx_sql_text(fr, "reduce", stat, source, fr$filter, keys, v, unclass(w)$sql,
-                     if (xtx_is_db(con)) con$dialect else "duckdb", strict, isTRUE(constant))
+    query <- function(source = sprintf("(%s)", fr$src$select), strict = TRUE, text = NULL) {
+        xtx_sql_reduce(fr, stat, keys, v, unclass(w)$sql, source, strict, isTRUE(constant), text)
     }
     k <- length(v) * (1L + (stat == "mean_sd"))
     structure(
@@ -55,9 +54,7 @@ xtx_remote_within <- function(x, g, m) {
     centered <- x - g %*% m
     if (!inherits(m, "xtx_group_stat") || m$nkeys != 1L || m$nested) return(crossprod(centered))
     fr <- m$frame
-    con <- xtx_con(fr)
-    dialect <- if (xtx_is_db(con)) con$dialect else "duckdb"
-    sql <- xtx_sql_text(fr, "within", dialect, g$G, sprintf("(%s)", fr$src$select), fr$filter, m$keys,
+    sql <- xtx_sql_text(fr, "within", xtx_dialect(fr), g$G, sprintf("(%s)", fr$src$select), fr$filter, m$keys,
                         m$expressions, xtx_nrows(fr) %||% 0)
     if (!nzchar(sql)) return(crossprod(centered))
     row <- xtx_query(fr, sql)
@@ -84,12 +81,12 @@ xtx_group_count <- function(g) {
 }
 
 xtx_group_join <- function(x) {
-    key <- x$group$lazy_key
+    key <- xtx_groups_key(x$group)
     keys <- unclass(key)$sql
     fr <- unclass(key)$frame
     stem <- xtx_node_stem("grp", fr)
     cols <- paste0(stem, "_", seq_len(x$k))
-    on <- paste(sprintf("%s = l.k%d", keys, seq_along(keys)), collapse = " AND ")
+    on <- xtx_sql_text(fr, "on", keys)
     ## A later sweep reads the previous rows twice. Bind them once
     ## when rendering the frame, after combining all input nodes.
     cte <- NULL
@@ -177,32 +174,19 @@ dimnames.xtx_group_stat <- function(x) {
 
 #' @export
 as.matrix.xtx_group_stat <- function(x, ...) {
-    ## Read the grouped relation directly. Its rows are already unique,
-    ## so ordering the keys also gives the permutation of the values.
+    ## Read the grouped relation directly, with the levels of its rows.
     g <- x$group
-    res <- xtx_query(g$design, x$query(strict = FALSE))
-    if (any(res$bad_weight > 0)) xtx_frequency_error()
-    keys <- res[seq_len(x$nkeys)]
-    for (j in seq_along(keys)) {
-        if (is.factor(keys[[j]])) keys[[j]] <- as.character(keys[[j]])
-        if (is.logical(keys[[j]])) keys[[j]] <- as.integer(keys[[j]])
-    }
     cache <- attr(g, "group_cache")
-    bad <- which(vapply(keys, anyNA, NA))
-    if (length(bad)) stop(xtx_groups_na_msg(cache$names[bad[1L]] %||% "key"), call. = FALSE)
-    ord <- do.call(order, c(unname(as.list(keys)), method = "radix"))
-    if (!is.null(cache)) {
-        cache$G <- nrow(keys)
-        if (is.null(cache$levels)) {
-            names(keys) <- cache$names
-            levels <- keys[ord, , drop = FALSE]
-            rownames(levels) <- NULL
-            cache$levels <- levels
-        }
+    r <- xtx_group_rows(x$frame, x$keys, cache$names, function(text) x$query(strict = FALSE, text = text))
+    if (any(r$rows$bad_weight > 0)) xtx_frequency_error()
+    if (is.null(cache$levels)) {
+        cache$G <- nrow(r$levels)
+        cache$levels <- r$levels
+        cache$counts <- as.numeric(r$rows$n)
     }
-    out <- as.matrix(res[x$nkeys + seq_len(x$k)])
-    storage.mode(out) <- "double"
-    xtx_groups_dimnames(out[ord, , drop = FALSE], g, x$cn)
+    ## (a count may be an integer64)
+    out <- do.call(cbind, lapply(r$rows[x$nkeys + seq_len(x$k)], as.double))
+    xtx_groups_dimnames(out, g, x$cn)
 }
 
 #' @export

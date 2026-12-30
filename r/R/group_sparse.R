@@ -69,14 +69,16 @@ xtx_sparse_pairs <- function(batch, paired) {
 
 xtx_sparse_products <- function(g, h, d, b, gram = TRUE) {
     xtx_groups_design(g$design, h)
+    collected <- function() {
+        N <- crossprod(g, h)
+        list(gram = if (gram) crossprod(N, xtx_sparse_divide(N, d)),
+             rhs = if (!is.null(b)) crossprod(N, xtx_sparse_divide(b, d)))
+    }
     if (!inherits(d, "xtx_group_stat") || (!is.null(b) && !inherits(b, "xtx_group_stat"))) {
         ## A design_compute() between recording the product and executing
         ## it may already have collected the grouped inputs.
-        N <- crossprod(g, h)
-        return(list(gram = if (gram) crossprod(N, xtx_sparse_divide(N, d)),
-                    rhs = if (!is.null(b)) crossprod(N, xtx_sparse_divide(b, d))))
+        return(collected())
     }
-    h$lazy_key <- attr(h, "group_cache")$key
     key <- xtx_lazy_stat(1, "sum", h, NULL)
     fr <- xtx_frame_merge(d$frame, key$frame)
     if (!is.null(b)) fr <- xtx_frame_merge(fr, b$frame)
@@ -120,14 +122,14 @@ xtx_sparse_products <- function(g, h, d, b, gram = TRUE) {
     rhs <- rows$tag == 1L
     keep <- if (length(names)) rhs else rows$i == rows$j
     keys <- rows$i[keep]
-    if (is.logical(keys)) keys <- as.integer(keys)
-    ord <- order(keys, method = "radix")
+    if (xtx_key_rounded(fr, key$keys, list(keys))) return(collected())
+    ord <- xtx_key_order(list(keys), FALSE)
     levels <- keys[ord]
     G <- length(levels)
     cache <- attr(h, "group_cache")
     cache$G <- G
-    cache$levels <- stats::setNames(data.frame(levels), cache$names)
-    cache$counts <- stats::setNames(as.numeric(rows$nr[keep])[ord], as.character(levels))
+    cache$levels <- stats::setNames(xtx_key_levels(data.frame(levels)), cache$names)
+    cache$counts <- as.numeric(rows$nr[keep])[ord]
     cache$summary <- xtx_group_sizes(cache$counts)
     first <- attr(g, "group_cache")
     first$G <- if (G) as.integer(rows$ng[keep][1L]) else 0L

@@ -1,6 +1,6 @@
 ## Public groupings (Kata design.matrix#0ncx, tier T2 of pg3k): documented
 ## wrappers over the coded groupings of the fitting core (xtx_c_dense_codes(),
-## xtx_c_codes(), xtx_p_groupsum_codes(), xtx_p_crosstab_codes(), xtx_c_lookup(),
+## xtx_c_codes(), xtx_p_groupsum(), xtx_p_crosstab(), xtx_c_lookup(),
 ## xtx_p_nested(); see primitives.R and primitives_lookup.R). A grouping
 ## (class design_groups) holds integer codes 1..G of the rows of a design
 ## (an integer vector in memory, a lookup column remotely), G, and
@@ -55,10 +55,11 @@
 #' numbers in increasing order, strings in the C locale (as
 #' `sort(method = "radix")`: upper case before lower case), `FALSE` before
 #' `TRUE`. Logical keys give integer levels `0` and `1`. Factors in memory
-#' are sorted in the order of their levels; a remote data source has no
-#' factors (strings, and DuckDB `ENUM` columns, are sorted as strings): for
-#' the same groups on both backends, use character keys, or factors whose
-#' levels are sorted.
+#' are sorted in the order of their levels, and so are DuckDB `ENUM`
+#' columns, in the order that the type declares. Every statistic of a remote
+#' design has its groups in this order, also with `by` the name of a column.
+#' Numbers that R would round, such as `BIGINT` values from 2^53, keep their
+#' groups apart: their levels are strings with all the digits.
 #'
 #' @section Missing keys:
 #' Every row of the design must have a group: a key with a missing value
@@ -183,16 +184,17 @@ design_groups <- function(x, key, levels = NULL, lazy = NULL) {
     }
     if (remote) {
         kc <- xtx_groups_key_remote(x, parts)
-        g <- list(codes = NULL, G = NULL, levels = NULL, n = xtx_nrows(x), design = x)
-        if (isTRUE(lazy)) g$lazy_key <- kc else attr(g, "xtx_key") <- kc
-        if (identical(lazy, FALSE)) {
-            g[1:3] <- xtx_remote_group_info(kc, nms)
-            return(structure(g, class = "xtx_groups"))
-        }
         cache <- new.env(parent = emptyenv())
         cache$key <- kc
         cache$names <- nms
-        return(structure(g, group_cache = cache, class = c("xtx_deferred_groups", "xtx_groups")))
+        g <- structure(
+            list(codes = NULL, G = NULL, levels = NULL, n = xtx_nrows(x), design = x),
+            group_cache = cache,
+            class = c("xtx_deferred_groups", "xtx_groups")
+        )
+        if (isTRUE(lazy)) g$lazy <- TRUE
+        if (identical(lazy, FALSE)) xtx_group_info(g)
+        return(g)
     }
     kd <- xtx_groups_key_memory(x, parts, nms)
     cd <- xtx_c_dense_codes(kd)
@@ -209,26 +211,12 @@ design_groups <- function(x, key, levels = NULL, lazy = NULL) {
 ## or a list of them for a list of groupings. `mean`: the means instead, for
 ## a vector g only (its codes made once for the sums and the counts).
 xtx_group_sums <- function(x, g, mean = FALSE) {
-    ## bare codes (key_codes()): unchecked
-    if (xtx_is_codes(g)) {
-        ## (a design: its kernels for coded groups, as for a grouping below,
-        ## scaled designs and combinations included in memory; columns)
-        if (xtx_is_design(x)) {
-            S <- if (inherits(x, "xtx_remote")) {
-                xtx_p_colsums_groups(x, list(g))[[1L]]$S
-            } else {
-                xtx_group_sums_codes(x, g$codes, g$G)
-            }
-            return(xtx_groups_dimnames(S, g, colnames(x)))
-        }
-        return(xtx_p_groupsum(x, g))
-    }
     ## a list of groupings: the sums within each, from one pass over the rows
     if (is.list(g) && is.null(oldClass(g))) {
         if (!length(g)) {
             stop("`by` is an empty list of groupings.", call. = FALSE)
         }
-        if (any(vapply(g, function(gi) !inherits(gi, "xtx_groups") && !xtx_is_codes(gi), NA))) {
+        if (!all(vapply(g, inherits, NA, "xtx_groups"))) {
             stop("A list `by` must hold groupings made by design_groups().", call. = FALSE)
         }
         ## (remotely, each distinct grouping once: a grouping set twice in
@@ -238,44 +226,34 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
             if (!all(u)) return(xtx_group_sums(x, g[u])[match(g, g[u])])
         }
         if (xtx_is_design(x)) {
-            for (gi in g) {
-                if (inherits(gi, "xtx_groups")) xtx_groups_design(x, gi)
-            }
+            if (inherits(x, "xtx_remote")) return(lapply(g, function(gi) xtx_group_sums(x, gi)))
+            for (gi in g) xtx_groups_design(x, gi)
             S <- lapply(xtx_p_colsums_groups(x, lapply(g, xtx_group_codes)), `[[`, "S")
             return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, colnames(x)), S, g))
         }
-        g1 <- Find(function(gi) inherits(gi, "xtx_groups"), g)
         cn <- xtx_groups_colnames(x)
-        if (!is.null(g1)) {
-            x <- xtx_groups_col(x, g1, "x")
-        }
+        x <- xtx_groups_col(x, g[[1L]], "x")
         S <- xtx_c_groupsums(x, lapply(g, xtx_group_codes))$groups
         return(Map(function(Si, gi) xtx_groups_dimnames(Si, gi, cn), S, g))
     }
     if (inherits(g, "xtx_groups")) {
-        xtx_groups_check(g, "by")
+        remote <- inherits(g$design, "xtx_remote")
+        if (remote && !xtx_is_design(x)) {
+            return(as.matrix(xtx_group_stat(g, "sum", xtx_groups_key(g), xtx_groups_col(x, g, "x"), NULL, xtx_groups_colnames(x))))
+        }
+        if (!remote) xtx_groups_check(g, "by")
         if (xtx_is_design(x)) {
             xtx_groups_design(x, g)
-            S <- if (inherits(x, "xtx_remote")) {
-                xtx_p_colsums_groups(x, list(xtx_groups_codes(g)))[[1L]]$S
-            } else {
-                xtx_group_sums_codes(x, g$codes, g$G)
-            }
-            return(xtx_groups_dimnames(S, g, colnames(x)))
+            if (remote) return(xtx_remote_colsums(x, g, FALSE))
+            return(xtx_groups_dimnames(xtx_group_sums_codes(x, g$codes, g$G), g, colnames(x)))
         }
         cn <- xtx_groups_colnames(x)
         x <- xtx_groups_col(x, g, "x")
-        return(xtx_groups_dimnames(xtx_p_groupsum_codes(x, xtx_groups_codes(g)), g, cn))
+        return(xtx_groups_dimnames(xtx_p_groupsum(x, xtx_groups_codes(g)), g, cn))
     }
     ## the groups of a vector, as rowsum(): the sorted values that occur
     if (inherits(x, "xtx_remote")) {
-        if (!(is.character(g) && length(g) == 1L) && !inherits(g, "SQL")) {
-            stop(
-                "For a remote design, `by` must be a grouping, a column name or a DBI::SQL() expression.",
-                call. = FALSE
-            )
-        }
-        return(xtx_remote_colsums(x, g, TRUE, mean = FALSE))
+        stop("For a remote design, `by` must be a grouping, a column name or a DBI::SQL() expression.", call. = FALSE)
     }
     if (!is.atomic(g) || !is.null(dim(g))) {
         stop("`by` must be a grouping made by design_groups(), a list of them, or a vector of groups.", call. = FALSE)
@@ -296,7 +274,7 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
         stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", nrow(x), length(g)), call. = FALSE)
     }
     if (anyNA(g)) {
-        stop("`by` has missing values: select the rows with a group, or recode the missing values.", call. = FALSE)
+        stop(xtx_groups_na_msg("by"), call. = FALSE)
     }
     gc <- xtx_vector_codes(g)
     S <- xtx_group_sums_codes(x, gc$codes, length(gc$levels))
@@ -311,11 +289,6 @@ xtx_group_sums <- function(x, g, mean = FALSE) {
 xtx_groups_counts <- function(x, g) {
     if (inherits(g, "xtx_groups")) {
         return(xtx_group_sums(1, g)[, 1L])
-    }
-    ## (bare codes do not know the number of rows: a constant column like the
-    ## codes, an integer vector in memory or a remote column)
-    if (xtx_is_codes(g)) {
-        return(xtx_p_groupsum_codes(xtx_c_const(g$codes, 1), g)[, 1L])
     }
     gc <- xtx_vector_codes(g)
     tabulate(gc$codes, nbins = length(gc$levels))
@@ -368,9 +341,6 @@ xtx_groups_dimnames <- function(S, g, cn = NULL) {
 
 #' @noRd
 group_crosstab <- function(g1, g2, w = NULL) {
-    if (xtx_is_codes(g1) && xtx_is_codes(g2)) {
-        return(xtx_p_crosstab(g1, g2, w))
-    }
     xtx_groups_check(g1, "g1")
     xtx_groups_check(g2, "g2")
     xtx_groups_same(g1, g2)
@@ -381,34 +351,19 @@ group_crosstab <- function(g1, g2, w = NULL) {
         }
         if (is.matrix(w)) w <- w[, 1L]
     }
-    a <- xtx_groups_codes(g1)
-    b <- xtx_groups_codes(g2)
-    if (xtx_is_column(a$codes) && !is.null(w)) {
-        ## (as xtx_p_crosstab_codes(), with the count of missing weights: a
-        ## pair with one is NA, as the sum in memory)
-        res <- xtx_group_query(list(a$codes, b$codes), list(w), nulls = TRUE)
-        v <- as.double(res$v1)
-        v[as.numeric(res$n1) > 0] <- NA_real_
-        ct <- .Call(C_xtx_fe_crosstabs, as.integer(res$g2), list(as.integer(res$g1)), v, b$G, a$G, design_threads())[[
-            1L
-        ]]
-        return(xtx_ct_matrix(ct, a$G, b$G))
-    }
-    xtx_p_crosstab_codes(a, b, w)
+    xtx_p_crosstab(xtx_groups_codes(g1), xtx_groups_codes(g2), w)
 }
 
 #' @noRd
 group_lookup <- function(values, g) {
-    if (xtx_is_codes(g)) {
-        return(xtx_c_lookup(values, g))
-    }
     if (inherits(values, "xtx_group_stat")) {
         if (identical(g, values$group)) {
             return(xtx_group_join(values))
         }
         values <- as.matrix(values)
     }
-    xtx_groups_check(g, "g", na_ok = TRUE)
+    cache <- attr(g, "group_cache")
+    if (is.null(cache)) xtx_groups_check(g, "g", na_ok = TRUE)
     if (is.data.frame(values)) {
         values <- as.matrix(values)
     }
@@ -424,14 +379,12 @@ group_lookup <- function(values, g) {
     } else {
         values <- as.double(values)
     }
-    xtx_c_lookup(values, xtx_groups_codes(g))
+    ## (a remote grouping: the values join on its key)
+    if (is.null(cache)) xtx_c_lookup(values, xtx_groups_codes(g)) else xtx_c_lookup(values, cache$key, g$levels)
 }
 
 #' @noRd
 group_nested <- function(g1, g2) {
-    if (xtx_is_codes(g1) && xtx_is_codes(g2)) {
-        return(xtx_p_nested(g2, g1))
-    }
     xtx_groups_check(g1, "g1")
     xtx_groups_check(g2, "g2")
     xtx_groups_same(g1, g2)
@@ -548,12 +501,13 @@ xtx_groups_names <- function(parts) {
 xtx_groups_na_msg <- function(nm) {
     sprintf(
         paste(
-            "`key` has missing values (variable `%s`): every row of the design needs a group.",
-            "Select the rows with a key first (for a remote design, `D[DBI::SQL(\"%s IS NOT NULL\"), ]`;",
-            "in memory, make the design from those rows)."
+            "The grouping variable `%s` has missing values: every row of the design needs a group.",
+            "Select the rows with a group first, with `D[!is.na(%s), ]` in memory or",
+            "`D[DBI::SQL(\"%s IS NOT NULL\"), ]` for a remote design."
         ),
-        nm,
-        nm
+        paste(nm, collapse = "`, `"),
+        nm[1L],
+        nm[1L]
     )
 }
 
@@ -996,51 +950,42 @@ Ops.xtx_groups <- function(e1, e2) {
 chooseOpsMethod.xtx_groups <- function(x, y, mx, my, cl, reverse) TRUE
 
 
-## Copies of a grouping share the level table and the code lookup.
-xtx_remote_group_info <- function(kc, nms) {
-    cd <- xtx_c_dense_codes(kc)
-    lv <- cd$levels
-    names(lv) <- nms
-    miss <- vapply(lv, anyNA, NA)
-    if (any(miss)) {
-        stop(xtx_groups_na_msg(nms[miss][1L]), call. = FALSE)
-    }
-    ## (as in memory, where logical keys are coded as integers)
-    for (j in seq_along(lv)) {
-        if (is.logical(lv[[j]])) lv[[j]] <- as.integer(lv[[j]])
-    }
-    codes <- cd$codes$codes
-    list(codes = codes, G = as.integer(cd$codes$G), levels = lv)
+## The key of a remote grouping, on which its statements group the rows.
+xtx_groups_key <- function(g) {
+    key <- attr(g, "group_cache")$key
+    if (is.null(key)) stop("Matched remote groupings support lookups only.", call. = FALSE)
+    key
 }
 
-xtx_group_info <- function(x) {
-    cache <- attr(x, "group_cache")
-    if (is.null(cache$info)) {
-        if (is.null(cache$levels)) {
-            cache$info <- xtx_remote_group_info(cache$key, cache$names)
-        } else {
-            n <- nrow(cache$levels)
-            codes <- xtx_c_lookup(seq_len(n), cache$key, cache$levels)
-            cache$info <- list(codes = codes, G = n, levels = cache$levels)
-        }
-        cache$G <- cache$info$G
-        cache$levels <- cache$info$levels
+## The levels of a remote grouping and the rows of each, which its copies
+## share.
+xtx_group_info <- function(g) {
+    cache <- attr(g, "group_cache")
+    if (is.null(cache$levels)) {
+        keys <- unclass(cache$key)$sql
+        fr <- xtx_frame_ready(unclass(cache$key)$frame, keys)
+        r <- xtx_group_rows(fr, keys, cache$names, function(text) xtx_sql_reduce(fr, "sum", keys, NULL, text = text))
+        cache$G <- nrow(r$levels)
+        cache$levels <- r$levels
+        cache$counts <- as.numeric(r$rows$n)
     }
-    cache$info
+    cache
 }
 
 #' @export
 `$.xtx_deferred_groups` <- function(x, name) {
-    if (name %in% c("G", "levels")) {
-        value <- attr(x, "group_cache")[[name]]
-        if (!is.null(value)) return(value)
+    if (!name %in% c("codes", "G", "levels")) return(unclass(x)[[name]])
+    cache <- attr(x, "group_cache")
+    if (is.null(cache[[name]])) {
         graph <- xtx_graph_context$current
         if (name == "G" && !is.null(graph)) {
             return(xtx_graph_add(graph, "group_count", xtx_group_count, list(x), TRUE))
         }
+        xtx_group_info(x)
+        ## (a lookup of the codes, for the few statements that need them)
+        if (name == "codes") cache$codes <- xtx_c_lookup(seq_len(cache$G), cache$key, cache$levels)
     }
-    if (name %in% c("codes", "G", "levels")) return(xtx_group_info(x)[[name]])
-    unclass(x)[[name]]
+    cache[[name]]
 }
 
 #' @export
@@ -1054,6 +999,6 @@ xtx_group_info <- function(x) {
 #' @export
 `[.xtx_deferred_groups` <- function(x, ...) {
     out <- unclass(x)
-    out[1:3] <- xtx_group_info(x)
+    out[1:3] <- list(x$codes, x$G, x$levels)
     out[...]
 }

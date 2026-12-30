@@ -1,7 +1,8 @@
 # What the hosts compute, in calls that R and Python both parse:
 #     <what> | <table> | <formula> | <call> | <queries> [| <known differences>]
 # In a call, D is the design, and the other names are the functions of the tests (test_sql_corpus.R, test_sql_corpus.py) or the
-# columns of the table, in quotes as the key of a grouping. The oracle has no text: the same call on the same rows in memory.
+# columns of the table, in quotes as the key of a grouping. The oracle has no text: the same call on the same rows in memory,
+# which is an error for a group key with a missing value.
 # <queries>: how many read the table at most, with those of the levels; `R/Python` where they differ.
 # <known differences>: the hosts (R, Python) whose result is wrong today, and why. Each is a bug to fix, not a difference that
 # we accept: the test fails when the result is right, and the mark goes with the fix.
@@ -26,14 +27,22 @@ standard deviations by group | obs | ~ x | statistic(D, "sd", "g") | 1
 the largest value by group | obs | ~ x | statistic(D, "max", "g") | 1
 the smallest value by group | obs | ~ x | statistic(D, "min", "g") | 1
 sums by the values of an ENUM, in its order | obs | ~ x | statistic(D, "sum", "en") | 1
-the largest value by an ENUM, in its order | obs | ~ x | statistic(D, "max", "en") | 1 | R, Python: the groups are in the order of the text
-sums by integers of 64 bits | obs | ~ x | statistic(D, "sum", "big") | 1 | R: keys that a double rounds to the same number are one group
+the largest value by an ENUM, in its order | obs | ~ x | statistic(D, "max", "en") | 1
+sums by a key with a missing value | obs | ~ x | statistic(D, "sum", "gap") | 1
+means by a key with a missing value | obs | ~ x | statistic(D, "mean", "gap") | 1
+weighted means by a key with a missing value | obs | ~ x | statistic(D, "mean", "gap", w) | 1
+the largest value by a key with a missing value | obs | ~ x | statistic(D, "max", "gap") | 1
+standard deviations by a key with a missing value | obs | ~ x | statistic(D, "sd", "gap") | 1
+a grouping by a key with a missing value | obs | ~ x | dot(groups(D, "gap"), y) | 1
+sums by integers of 64 bits | obs | ~ x | statistic(D, "sum", "big") | 2/1
+the largest value by integers of 64 bits | obs | ~ x | statistic(D, "max", "big") | 2/1
 a grouping and a response | obs | ~ x | dot(groups(D, "g"), y) | 2
-a grouping by integers of 64 bits | obs | ~ x | dot(groups(D, "big"), y) | 2 | R: rows of such keys are counted twice
+a grouping by integers of 64 bits | obs | ~ x | dot(groups(D, "big"), y) | 3/2
 a grouping by decimals | obs | ~ x | dot(groups(D, "dec"), y) | 2
 two groupings | obs | ~ x | cross(D, "g", "f") | 3
+two groupings, one by integers of 64 bits | obs | ~ x | cross(D, "big", "f") | 4/3
 a group mean subtracted in each row | obs | ~ x | rows(within(y, groups(D, "g"))) | 3/2
-the same, by integers of 64 bits | obs | ~ x | rows(within(y, groups(D, "big"))) | 3/2 | R: rows of such keys are repeated
+the same, by integers of 64 bits | obs | ~ x | rows(within(y, groups(D, "big"))) | 4/2
 the same, by decimals | obs | ~ x | rows(within(y, groups(D, "dec"))) | 3/2
 the mean of no rows | empty | ~ x | mean(y) | 2/1
 predictions | obs | ~ f + x | rows(fitted(D)) | 2

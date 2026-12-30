@@ -211,7 +211,7 @@ expect_identical(
     "SELECT COUNT(*) AS n FROM (SELECT 1) AS s WHERE (x + 1) IS NULL OR isnan(x + 1)"
 )
 
-## DISTINCT and the levels
+## DISTINCT
 expect_identical(
     txt(D0, "distinct", "SELECT 1", "TRUE", c("a", "order"), NULL),
     "SELECT DISTINCT s.\"a\", s.\"order\" FROM (SELECT 1) AS s WHERE TRUE"
@@ -220,24 +220,10 @@ expect_identical(
     txt(D0, "distinct", "SELECT 1", "TRUE", "a", "v"),
     "SELECT DISTINCT s.\"a\" AS v FROM (SELECT 1) AS s WHERE TRUE"
 )
+## the join of the groups, whose keys R may have read as text
 expect_identical(
-    txt(D0, "levels", "SELECT 1", "TRUE", c("s.a", "s.b"), FALSE),
-    "SELECT DISTINCT s.a AS k1, s.b AS k2 FROM ( SELECT 1 ) AS s WHERE TRUE "
-)
-expect_identical(
-    txt(D0, "levels", "SELECT 1", "f", "s.a", TRUE),
-    "SELECT s.a AS k1, COUNT(*) AS n FROM ( SELECT 1 ) AS s WHERE f GROUP BY ALL"
-)
-expect_identical(
-    txt(D0, "levels", "SELECT 1", "f", c("s.a", "s.b"), TRUE),
-    paste0(
-        "SELECT s.a AS k1, s.b AS k2, hex(create_sort_key(s.a, 'ASC NULLS LAST', s.b, 'ASC NULLS LAST')) AS tuple, ",
-        "COUNT(*) AS n FROM ( SELECT 1 ) AS s WHERE f GROUP BY ALL"
-    )
-)
-expect_identical(
-    txt(D0, "tuple", c("s.a", "s.b")),
-    "hex(create_sort_key(s.a, 'ASC NULLS LAST', s.b, 'ASC NULLS LAST'))"
+    txt(D0, "on", c("s.a", "s.b"), c(FALSE, TRUE)),
+    "s.a = l.k1 AND CAST(s.b AS VARCHAR) = l.k2"
 )
 
 ## on a design: the statements run, and the na.pass request leaves out the terms with a missing value

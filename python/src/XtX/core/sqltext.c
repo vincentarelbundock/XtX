@@ -64,9 +64,10 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"isfinite", 1, "COALESCE(isfinite(CAST($1 AS DOUBLE)), FALSE)"},
     {"missing", 1, "COALESCE(isnan(CAST($1 AS DOUBLE)), TRUE)"},
     {"*", 2, "CAST(($1) AS DOUBLE) * CAST(($2) AS DOUBLE)"},
+    {"text", 1, "CAST($1 AS VARCHAR)"},
     /* a group key: is it missing; the key, and an error where it is (DuckDB) */
     {"key_missing", 1, KEY_MISSING("$1")},
-    {"key", 1, "CASE WHEN " KEY_MISSING("$1") " THEN error('group key has missing values') ELSE ($1) END"},
+    {"key", 1, "CASE WHEN " KEY_MISSING("$1") " THEN error('the grouping variable has missing values') ELSE ($1) END"},
 };
 
 /* The largest (or smallest) of n values: NULL or NaN where one is (that of the last missing one, as pmax()). */
@@ -225,9 +226,10 @@ static void keys_into(sbuf *b, const xtx_sql_reduce_req *q, int named)
         if (raises(q)) {
             sb_puts(b, "CASE WHEN ");
             missing_into(b, q, i, named);
-            sb_puts(b, " THEN error('group key has missing values') ELSE ");
+            sb_puts(b, " THEN error('the grouping variable has missing values') ELSE ");
         }
-        sb_printf(b, "%s%s AS k%d, ", key_text(q, i, named, name), raises(q) ? " END" : "", i + 1);
+        sb_printf(b, q->text && q->text[i] ? "CAST(%s AS VARCHAR)" : "%s", key_text(q, i, named, name));
+        sb_printf(b, "%s AS k%d, ", raises(q) ? " END" : "", i + 1);
     }
 }
 
@@ -247,7 +249,7 @@ static void having_into(sbuf *b, const xtx_sql_reduce_req *q, int named)
     for (i = 0; i < q->nkeys; i++) {
         sb_puts(b, " WHEN ");
         missing_into(b, q, i, named);
-        sb_puts(b, " THEN error('group key has missing values')");
+        sb_puts(b, " THEN error('the grouping variable has missing values')");
     }
     if (weighted) sb_puts(b, " WHEN " BAD_WEIGHT " > 0 THEN error('Invalid frequency weights')");
     sb_puts(b, " ELSE TRUE END");
@@ -371,6 +373,18 @@ char *xtx_sql_reduce(const xtx_sql_reduce_req *q)
     return sb_take(&b);
 }
 
+char *xtx_sql_on(int n, const char *const *keys, const int *text)
+{
+    int i;
+    sbuf b;
+    sb_init(&b);
+    for (i = 0; i < n; i++) {
+        sb_puts(&b, i ? " AND " : "");
+        sb_printf(&b, text && text[i] ? "CAST(%s AS VARCHAR) = l.k%d" : "%s = l.k%d", keys[i], i + 1);
+    }
+    return sb_take(&b);
+}
+
 /* The rows of a within Gram: the key as g, and the columns as x1, ... */
 static void within_rows(sbuf *b, const char *source, const char *filter, const char *key, int p, const char *const *x)
 {
@@ -445,14 +459,14 @@ char *xtx_sql_within(int dialect, int groups, const char *source, const char *fi
 /* The arguments of each: s a string, S strings, n a number, N numbers; ? it may be absent (no entries, or left out at
    the end). */
 static const struct { const char *op, *sig; } builders[] = {
-    {"fn", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
+    {"fn", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
-    {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"tuple", "S"}, {"levels", "ssSn"},
+    {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"on", "S?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
     {"definitions", ""}, {"date", "s"}, {"where", "ss"},
     {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"},
 };
-enum { MAX_ARGS = 9 };
+enum { MAX_ARGS = 10 };
 
 static const char *str(const xtx_sql_arg *a) { return a->n ? a->s[0] : NULL; }
 static int num(const xtx_sql_arg *a) { return a->n ? (int) a->x[0] : 0; }
@@ -492,8 +506,8 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         xtx_sql_reduce_req q = {0};
         q.stat = str(a); q.source = str(a + 1); q.filter = str(a + 2);
         q.nkeys = a[3].n; q.keys = a[3].s; q.nx = a[4].n; q.x = a[4].s; q.w = str(a + 5);
-        q.dialect = xtx_sql_dialect(str(a + 6)); q.strict = num(a + 7); q.constant = num(a + 8);
-        if (q.dialect < 0) return -2;
+        q.dialect = xtx_sql_dialect(str(a + 6)); q.strict = num(a + 7); q.constant = num(a + 8); q.text = flags(a + 9);
+        if (q.dialect < 0 || (q.text && a[9].n != q.nkeys)) return -2;
         *out = xtx_sql_reduce(&q);
     }
     else if (!strcmp(op, "within"))
@@ -531,7 +545,10 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         if (a[4].n && a[4].n != a[2].n) return -2;
         *out = xtx_sql_distinct(str(a), str(a + 1), a[2].n, a[2].s, flags(a + 4), str(a + 3));
     }
-    else if (!strcmp(op, "tuple")) *out = xtx_sql_tuple(a[0].n, a[0].s);
-    else *out = xtx_sql_levels(str(a), str(a + 1), a[2].n, a[2].s, num(a + 3));
+    else if (!strcmp(op, "on")) {
+        if (a[1].n && a[1].n != a[0].n) return -2;
+        *out = xtx_sql_on(a[0].n, a[0].s, flags(a + 1));
+    }
+    else *out = xtx_sql_types(str(a), a[1].n, a[1].s);
     return *out ? 0 : !strcmp(op, "fn") || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ? -2 : -1;
 }

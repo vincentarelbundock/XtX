@@ -8,7 +8,6 @@ library(XtX)
 xtx_p_mult <- XtX:::xtx_p_mult
 xtx_p_scale <- XtX:::xtx_p_scale
 xtx_p_crossprod <- XtX:::xtx_p_crossprod
-xtx_p_colsums <- XtX:::xtx_p_colsums
 xtx_p_groupsum <- XtX:::xtx_p_groupsum
 xtx_p_crosstab <- XtX:::xtx_p_crosstab
 xtx_p_quad <- XtX:::xtx_p_quad
@@ -45,13 +44,12 @@ expect_true(same(xtx_p_mult(D, B), X %*% B))
 expect_true(same(xtx_p_crossprod(D), crossprod(X)))
 expect_true(same(xtx_p_crossprod(D, xtx_p_scale(D, d$w)), crossprod(X, d$w * X)))
 expect_true(same(xtx_p_crossprod(D, cbind(d$y, d$w)), crossprod(X, cbind(d$y, d$w))))
-expect_true(same(xtx_p_colsums(xtx_p_scale(D, d$w), d$g), rowsum(d$w * X, d$g)))
-expect_true(same(xtx_p_colsums(D), colSums(X)))
-expect_true(same(xtx_p_groupsum(cbind(d$y, d$w), d$g), rowsum(cbind(d$y, d$w), d$g)))
-ct <- xtx_p_crosstab(d$f, d$g, d$w)
+codes <- function(x) XtX:::xtx_c_codes(as.integer(factor(x)), length(unique(x)))
+expect_true(same(xtx_p_groupsum(cbind(d$y, d$w), codes(d$g)), rowsum(cbind(d$y, d$w), d$g)))
+ct <- xtx_p_crosstab(codes(d$f), codes(d$g), d$w)
 expect_inherits(ct, "dgCMatrix")
 expect_true(same(as.vector(as.matrix(ct)), as.vector(xtabs(w ~ f + g, d))))
-expect_true(same(as.matrix(xtx_p_crosstab(d$f, d$g)), unclass(table(d$f, d$g))))
+expect_true(same(as.matrix(xtx_p_crosstab(codes(d$f), codes(d$g))), unclass(table(d$f, d$g))))
 expect_true(same(xtx_p_quad(D, V), rowSums((X %*% V) * X)))
 expect_true(same(xtx_colsum(d$y), sum(d$y)))
 expect_true(same(xtx_p_colnorms(X %*% B), sqrt(colSums((X %*% B)^2))))
@@ -69,18 +67,12 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     Xr <- as.matrix(design_matrix(y ~ x * f + xd, dd))
     y <- xtx_p_column(R, 'CAST(s."y" AS DOUBLE)')
     w <- xtx_p_column(R, 'CAST(s."w" AS DOUBLE)')
-    g <- xtx_p_column(R, 's."g"')
     f <- function(y, w) sum(xtx_colsum(exp(y) * w - sqrt(abs(y)) / (1 + w^2)))
     expect_true(same(f(y, w), f(dd$y, dd$w)))
     expect_true(same(xtx_p_crossprod(R), crossprod(Xr)))
     expect_true(same(xtx_p_crossprod(R, xtx_p_scale(R, w)), crossprod(Xr, dd$w * Xr)))
     expect_true(same(xtx_p_crossprod(R, y * w), crossprod(Xr, dd$y * dd$w)))
-    expect_true(same(xtx_p_colsums(xtx_p_scale(R, w), g), rowsum(dd$w * Xr, dd$g)))
-    expect_true(same(xtx_p_groupsum(y * w, g), rowsum(dd$y * dd$w, dd$g)))
-    expect_true(same(
-        as.vector(as.matrix(xtx_p_crosstab(xtx_p_column(R, 's."f"'), g, w))),
-        as.vector(xtabs(w ~ f + g, dd))
-    ))
+    expect_true(same(design_statistic(R, "sum", by = "g", weights = w), rowsum(dd$w * Xr, dd$g)))
     ## products are columns: residuals, refinement, quadratic forms
     b <- rnorm(ncol(Xr))
     r <- y - xtx_p_mult(R, b)
@@ -114,7 +106,7 @@ xtx_c_cbind <- XtX:::xtx_c_cbind
 cg <- xtx_c_codes(d$g, 7L)
 cf <- xtx_c_codes(match(d$f, c("a", "b", "c")), 3L)
 expect_true(same(xtx_p_groupsum(cbind(d$y, d$w), cg), rowsum(cbind(d$y, d$w), d$g)))
-expect_true(same(as.matrix(xtx_p_crosstab(cf, cg, d$w)), as.matrix(xtx_p_crosstab(d$f, d$g, d$w))))
+expect_true(same(as.vector(as.matrix(xtx_p_crosstab(cf, cg, d$w))), as.vector(xtabs(w ~ f + g, d))))
 gs <- xtx_p_colsums_groups(xtx_p_scale(D, d$w), list(cg, cf), extra = d$y)
 expect_true(same(gs[[1]]$S, rowsum(d$w * X, d$g)))
 expect_true(same(gs[[2]]$S, rowsum(d$w * X, d$f)))
@@ -137,16 +129,13 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     gr <- xtx_c_codes(xtx_p_column(R, 's."g"'), 7L)
     fr <- xtx_c_codes(xtx_p_column(R, 'CASE s."f" WHEN \'a\' THEN 1 WHEN \'b\' THEN 2 ELSE 3 END'), 3L)
     expect_true(same(xtx_p_groupsum(xtx_c_cbind(y, w), gr), rowsum(cbind(dd$y, dd$w), dd$g)))
-    expect_true(same(as.matrix(xtx_p_crosstab(fr, gr, w)), as.matrix(xtx_p_crosstab(dd$f, dd$g, dd$w))))
+    expect_true(same(as.vector(as.matrix(xtx_p_crosstab(fr, gr, w))), as.vector(xtabs(w ~ f + g, dd))))
     gsr <- xtx_p_colsums_groups(xtx_p_scale(R, w), list(gr, fr), extra = y)
     expect_true(same(gsr[[1]]$S, rowsum(dd$w * Xr, dd$g)) && same(gsr[[2]]$extra, rowsum(dd$w * dd$y, dd$f)))
     expect_true(same(gsr[[1]]$n, drop(rowsum(dd$w, dd$g))))
     ## a group with a missing value sums to NA, as rowsum()
     yn <- XtX:::xtx_c_ifelse(xtx_p_column(R, 's."g"') == 3, XtX:::xtx_p_column(R, "CAST(NULL AS DOUBLE)"), y)
-    expect_identical(unname(is.na(xtx_p_groupsum(yn, xtx_p_column(R, 's."g"'))[, 1])), sort(unique(dd$g)) == 3)
-    ## crosstab labels as in memory
-    ct <- xtx_p_crosstab(xtx_p_column(R, 's."f"'), xtx_p_column(R, 's."g"'))
-    expect_identical(dimnames(ct), dimnames(xtx_p_crosstab(dd$f, dd$g)))
+    expect_identical(unname(is.na(xtx_p_groupsum(yn, gr)[, 1])), sort(unique(dd$g)) == 3)
     ## subsets: a logical column or a SQL predicate
     Rs <- xtx_p_subset(R, xtx_p_column(R, 'CAST(s."x" AS DOUBLE)') > 0)
     expect_true(same(crossprod(Rs), crossprod(Xr[dd$x > 0, ])))

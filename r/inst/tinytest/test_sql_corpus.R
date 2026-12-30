@@ -91,7 +91,7 @@ for (r in cases("requests.txt")) {
     formula <- as.formula(r[3L])
     ## (in memory, the keys that a double would round are text)
     frame <- query(sprintf("SELECT * REPLACE (CAST(big AS VARCHAR) AS big, CAST(dec AS DOUBLE) AS dec) FROM %s", table))
-    want <- run(r[4L], formula, frame)
+    want <- tryCatch(run(r[4L], formula, frame), error = conditionMessage)
     DBI::dbExecute(con, "CALL enable_logging('QueryLog')")
     DBI::dbExecute(con, "CALL truncate_duckdb_logs()")
     got <- tryCatch(run(r[4L], formula, frame, con, table), error = conditionMessage)
@@ -99,9 +99,13 @@ for (r in cases("requests.txt")) {
     DBI::dbExecute(con, "CALL disable_logging()")
     ## (a query is logged when it is prepared, and when it runs)
     log <- log[c(TRUE, log[-1L] != log[-length(log)])[seq_along(log)]]
-    same <- is.numeric(got) &&
-        isTRUE(all.equal(as.numeric(got), as.numeric(want), tolerance = 1e-10)) &&
-        (startsWith(r[4L], "rows(") || identical(rownames(got), rownames(want)))
+    same <- if (is.character(want)) {
+        all(grepl("has missing values", c(got, want), fixed = TRUE))
+    } else {
+        is.numeric(got) &&
+            isTRUE(all.equal(as.numeric(got), as.numeric(want), tolerance = 1e-10)) &&
+            (startsWith(r[4L], "rows(") || identical(rownames(got), rownames(want)))
+    }
     if (length(r) == 6L && grepl("R", sub(":.*", "", r[6L]), fixed = TRUE)) {
         expect_false(same, info = paste(r[1L], "- it is right now: delete the known difference of R in requests.txt"))
     } else {

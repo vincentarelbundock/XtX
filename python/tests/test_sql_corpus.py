@@ -118,6 +118,14 @@ def run(call, formula, frame, con=None, table=None):
     return eval(code, names)
 
 
+def attempt(*args):
+    """The result of a call, or the message of its error."""
+    try:
+        return run(*args)
+    except ValueError as e:
+        return str(e)
+
+
 @pytest.mark.filterwarnings("ignore:Mean of empty slice")
 @pytest.mark.parametrize("what, table, formula, call, queries, known", [
     pytest.param(*p.values, *[""] * (6 - len(p.values)), id=p.id) for p in cases("requests.txt")])
@@ -125,17 +133,20 @@ def test_request(con, what, table, formula, call, queries, known):
     # (in memory, the keys that a DOUBLE would round are text)
     frame = con.execute(f"SELECT * REPLACE (CAST(big AS VARCHAR) AS big, CAST(dec AS DOUBLE) AS dec) FROM {table}").df()
     with np.errstate(invalid="ignore"):
-        want = run(call, formula, frame)
+        want = attempt(call, formula, frame)
     con.execute("CALL enable_logging('QueryLog')")
     con.execute("CALL truncate_duckdb_logs()")
     try:
-        got = run(call, formula, frame, con, table)
+        got = attempt(call, formula, frame, con, table)
     finally:
         log = con.execute("SELECT message FROM duckdb_logs WHERE type = 'QueryLog'").df()["message"]
         con.execute("CALL disable_logging()")
-    a, b = np.asarray(got, dtype=float), np.asarray(want, dtype=float)
-    same = a.shape == b.shape and np.allclose(a, b, rtol=1e-10, atol=1e-12, equal_nan=True)
-    if hasattr(want, "index") and "rows(" not in call:
+    if isinstance(want, str):
+        same = "has missing values" in want and "has missing values" in str(got)
+    else:
+        a, b = np.asarray(got, dtype=float), np.asarray(want, dtype=float)
+        same = a.shape == b.shape and np.allclose(a, b, rtol=1e-10, atol=1e-12, equal_nan=True)
+    if hasattr(want, "index") and not isinstance(want, str) and "rows(" not in call:
         same = same and list(map(str, got.index)) == list(map(str, want.index))
     if "Python" in known.split(":")[0]:
         assert not same, "it is right now: delete the known difference of Python in requests.txt"

@@ -7,8 +7,7 @@ xtx_standardize_args <- function(centered, scale) {
     if (!(inherits(x, "xtx_remote") || xtx_is_column(x) || xtx_graph_node(x))) return(NULL)
     if (!xtx_graph_node(scale) || scale$op != "%*%") return(NULL)
     g <- scale$args[[1L]]
-    if (!inherits(g, "xtx_groups") || !inherits(g$design, "xtx_remote") || !is.null(g$weights) ||
-        (is.null(attr(g, "xtx_key")) && is.null(g$lazy_key))) return(NULL)
+    if (!inherits(g, "xtx_deferred_groups") || !is.null(g$weights)) return(NULL)
     matches <- function(lookup, stat) {
         if (!xtx_graph_node(lookup) || lookup$op != "%*%" || !identical(lookup$args[[1L]], g)) return(FALSE)
         s <- lookup$args[[2L]]

@@ -149,7 +149,8 @@ class _Cells:
         keys = []
         for v in variables:
             if v.kind == "factor":
-                keys.append(d._group_key(v.col)[0])
+                key, conv = d._group_key(v.col)
+                keys.append(key if conv is None else _core.sql_text("fn", "text", [key]))
             elif layout:
                 # The adapter guarantees direct numeric references. Preserve
                 # integer keys for grouping, cast only after downloading cells.

@@ -27,11 +27,9 @@
 ##       variable.
 ##   (is.na(key): xtx_c_present(), which takes the columns of a key of
 ##       any type)
-##   xtx_c_dense_codes(key)
-##       list(codes = xtx_c_codes(), levels = data frame): the levels of the
-##       key that occur, sorted, and each row's level as an integer code. In
-##       memory from the values (integer coding in C); remotely a SELECT
-##       DISTINCT of the levels and a lookup of their codes (a node).
+##   xtx_group_rows(D, keys, names, query)
+##       remotely, the rows of a statement that returns one per group, in the
+##       order of the groups in memory, and the levels of the key.
 ##   xtx_c_subset(col, keep, x2)
 ##       a column of x restricted to the rows of x2 = xtx_p_subset(x, keep): in
 ##       memory col[keep]; remotely the column carried over to x2 (xtx_c_on()).
@@ -94,31 +92,13 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     con <- xtx_con(frame)
     q <- function(x) xtx_qi(frame, x)
     ksql <- unclass(key)$sql
-    if (is.null(levels)) {
-        tab <- data.frame(code = seq_len(nrow(vm)))
-        on <- sprintf("CAST(%s AS BIGINT) = l.code", ksql[1L])
-    } else {
-        if (length(ksql) != ncol(levels)) {
-            stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
-        }
-        lcols <- paste0("k", seq_along(ksql))
-        tab <- stats::setNames(as.data.frame(levels, stringsAsFactors = FALSE), lcols)
-        for (j in seq_along(tab)) {
-            if (is.factor(tab[[j]])) tab[[j]] <- as.character(tab[[j]])
-        }
-        on <- vapply(
-            seq_along(ksql),
-            function(j) {
-                if (is.character(tab[[j]])) {
-                    sprintf("CAST(%s AS VARCHAR) = l.%s", ksql[j], lcols[j])
-                } else {
-                    sprintf("%s = l.%s", ksql[j], lcols[j])
-                }
-            },
-            ""
-        )
-        on <- paste(on, collapse = " AND ")
+    tab <- if (is.null(levels)) data.frame(code = seq_len(nrow(vm))) else as.data.frame(levels, stringsAsFactors = FALSE)
+    if (length(ksql) != ncol(tab)) {
+        stop("`key` and `levels` have different numbers of columns.", call. = FALSE)
     }
+    names(tab) <- paste0("k", seq_along(ksql))
+    tab[] <- lapply(tab, function(x) if (is.factor(x)) as.character(x) else x)
+    on <- xtx_sql_text(frame, "on", ksql, vapply(tab, is.character, NA))
     for (j in seq_along(vcols)) {
         tab[[vcols[j]]] <- if (int) as.integer(vm[, j]) else vm[, j]
     }
@@ -239,40 +219,79 @@ xtx_c_key <- function(x, vars, data = NULL) {
     out
 }
 
-xtx_c_dense_codes <- function(key, raw = FALSE) {
-    if (!xtx_is_column(key)) {
-        cd <- xtx_fe_code_term(key, names(key))
-        ## (in memory, also the rows per level: n)
-        return(list(codes = xtx_c_codes(cd$codes, cd$G), levels = cd$levels, n = cd$n))
+## ---- the keys of remote groups ----
+
+## The rows of a statement that returns one per group, its keys first (k1,
+## ..., one column for each of the SQL expressions `keys` over the frame D),
+## in the order that the same groups have in memory: list(rows, levels), the
+## levels a data frame with the names `names`. `query(text)` writes the
+## statement: `text` says for each key whether the database returns its text.
+xtx_group_rows <- function(D, keys, names, query) {
+    at <- seq_along(keys)
+    none <- logical(length(keys))
+    rows <- xtx_query(D, query(none))
+    missing <- vapply(rows[at], anyNA, NA)
+    if (any(missing)) stop(xtx_groups_na_msg(names[missing][1L]), call. = FALSE)
+    text <- xtx_key_rounded(D, keys, rows[at])
+    if (any(text)) {
+        exact <- xtx_query(D, query(text))
+        if (any(vapply(exact[at][text], function(k) is.character(xtx_key_numbers(k)), NA))) rows <- exact else text <- none
     }
-    ## (the levels are read now)
-    sql <- unclass(key)$sql
-    frame <- xtx_frame_ready(unclass(key)$frame, sql)
-    composite <- raw && length(sql) > 1L
-    if (composite) {
-        tuple <- xtx_sql_text(frame, "tuple", as.character(sql))
+    levels <- stats::setNames(rows[at], names)
+    ord <- xtx_key_order(levels, text)
+    list(rows = rows[ord, , drop = FALSE], levels = xtx_key_levels(levels[ord, , drop = FALSE]))
+}
+
+## The levels as those of a grouping in memory: strings for the values of an
+## ENUM, integers for logical values.
+xtx_key_levels <- function(keys) {
+    keys[] <- lapply(keys, function(k) if (is.factor(k)) as.character(k) else if (is.logical(k)) as.integer(k) else k)
+    rownames(keys) <- NULL
+    keys
+}
+
+## Which keys must R read as the text of the database? Those that it would
+## round: whole numbers from 2^53 and numbers with decimals, unless they are
+## doubles in the database too. And times, which no statement takes back, and
+## 64-bit integers of the package bit64, where a value past its type is NA.
+xtx_key_rounded <- function(D, keys, values) {
+    out <- vapply(values, function(k) {
+        if (is.object(k) || is.list(k)) return(is.list(k) || inherits(k, c("difftime", "integer64")))
+        is.double(k) && any(abs(k) >= 2^53 | k != floor(k), na.rm = TRUE)
+    }, NA, USE.NAMES = FALSE)
+    if (any(out) && !xtx_is_db(xtx_con(D))) {
+        out <- out & !xtx_query(D, xtx_sql_text(D, "types", D$src$select, keys))$column_type %in% c("DOUBLE", "FLOAT")
     }
-    ## (a composite key also gets a lossless scalar key for GROUPING SETS
-    ## and joins on a tuple; the original columns stay for R's level order
-    ## and fixef labels)
-    lv <- xtx_query(frame, xtx_sql_levels_query(frame, frame$src$select, frame$filter, sql, raw))
-    counts <- lv$n
-    tuple_values <- lv$tuple
-    lv$n <- lv$tuple <- NULL
-    xtx_check_keys(lv)
-    for (j in seq_along(lv)) {
-        if (is.factor(lv[[j]])) lv[[j]] <- as.character(lv[[j]])
+    out
+}
+
+## A key that came as text: numbers if R tells them apart, the text if not.
+xtx_key_numbers <- function(text) {
+    x <- suppressWarnings(as.numeric(text))
+    if (anyNA(x) || any(abs(x) >= 2^53) || length(unique(x)) < length(unique(text))) text else x
+}
+
+## The order of groups: numbers and logical values by value, also those that
+## came as text; the values of an ENUM (factors) as its type declares them;
+## strings in the C locale.
+xtx_key_order <- function(keys, text) {
+    rank <- function(k) {
+        u <- unique(k)
+        negative <- startsWith(u, "-")
+        size <- nchar(sub("\\..*", "", u))
+        alike <- match(u, sort(u, method = "radix"))
+        match(k, u[order(!negative, ifelse(negative, -size, size), ifelse(negative, -alike, alike))])
     }
-    ord <- do.call(order, c(unname(as.list(lv)), method = "radix"))
-    lv <- lv[ord, , drop = FALSE]
-    rownames(lv) <- NULL
-    if (!raw) {
-        codes <- xtx_c_lookup(seq_len(nrow(lv)), key, lv)
-        return(list(codes = xtx_c_codes(codes, nrow(lv)), levels = lv))
-    }
-    g <- xtx_c_codes(if (composite) xtx_column(unclass(key)$frame, tuple) else key, nrow(lv))
-    g$levels <- if (composite) data.frame(tuple = tuple_values[ord]) else lv
-    list(codes = g, levels = lv, n = counts[ord])
+    keys <- unname(as.list(keys))
+    keys[text] <- lapply(keys[text], rank)
+    do.call(order, c(keys, method = "radix"))
+}
+
+## In memory, the levels of a key (a data frame) that occur, sorted, the
+## code of each row, and the rows of each level.
+xtx_c_dense_codes <- function(key) {
+    cd <- xtx_fe_code_term(key, names(key))
+    list(codes = xtx_c_codes(cd$codes, cd$G), levels = cd$levels, n = cd$n)
 }
 
 ## ---- codes in memory (xtx_c_dense_codes()) ----

@@ -60,5 +60,5 @@ def _standardize(design, group, means, deviations):
         return (design - group @ means) / (group @ deviations)
     # Both halves reference one lookup node, so the renderer emits one
     # aggregate and one join even when downstream products reuse them.
-    rows = _Grouped(group, s.exprs, False, "mean_sd", s.nodes, s.key).lookup()
+    rows = _Grouped(group, s.exprs, False, "mean_sd", s.nodes).lookup()
     return (design - rows[:, :s.k]) / rows[:, s.k:]

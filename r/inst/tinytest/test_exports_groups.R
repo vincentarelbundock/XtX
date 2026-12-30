@@ -273,9 +273,9 @@ expect_equal(design_statistic(R, "sum", by = gr), design_statistic(M, "sum", by 
 expect_identical(dimnames(design_statistic(R, "sum", by = gr)), dimnames(design_statistic(M, "sum", by = g)))
 expect_equal(design_statistic("w" * R, "sum", by = gr), design_statistic(d$w * M, "sum", by = g), tolerance = 1e-10)
 expect_equal(design_statistic(R, "mean", by = gr), design_statistic(M, "mean", by = g), tolerance = 1e-10)
-## (by a column, the groups of rowsum(): sorted in the locale, as a vector)
-expect_equal(design_statistic(R, "sum", by = "firm"), design_statistic(M, "sum", by = d$firm), tolerance = 1e-10)
-expect_equal(design_statistic(R, "mean", by = "firm"), design_statistic(M, "mean", by = d$firm), tolerance = 1e-10)
+## (by a column, the same groups)
+expect_identical(design_statistic(R, "sum", by = "firm"), design_statistic(R, "sum", by = gr))
+expect_identical(design_statistic(R, "mean", by = "firm"), design_statistic(R, "mean", by = gr))
 expect_equal(
     design_statistic("y", "sum", by = list(gr, gr))[[2L]],
     design_statistic("y", "sum", by = gr),

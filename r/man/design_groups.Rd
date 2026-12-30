@@ -115,10 +115,11 @@ the design, sorted by the first key variable, then the second, and so on;
 numbers in increasing order, strings in the C locale (as
 \code{sort(method = "radix")}: upper case before lower case), \code{FALSE} before
 \code{TRUE}. Logical keys give integer levels \code{0} and \code{1}. Factors in memory
-are sorted in the order of their levels; a remote data source has no
-factors (strings, and DuckDB \code{ENUM} columns, are sorted as strings): for
-the same groups on both backends, use character keys, or factors whose
-levels are sorted.
+are sorted in the order of their levels, and so are DuckDB \code{ENUM}
+columns, in the order that the type declares. Every statistic of a remote
+design has its groups in this order, also with \code{by} the name of a column.
+Numbers that R would round, such as \code{BIGINT} values from 2^53, keep their
+groups apart: their levels are strings with all the digits.
 }
 
 \section{Missing keys}{

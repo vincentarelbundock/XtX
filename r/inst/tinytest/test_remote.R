@@ -52,24 +52,24 @@ check_remote <- function(Dr, M, dd, rows, info) {
     expect_true(same(crossprod("w" * Dr, "x1"), crossprod(M, w * dd$x1[rows])), info = paste(info, "X'Wx"))
     expect_true(same(colSums(Dr), colSums(M)), info = paste(info, "colSums"))
     g <- dd$g[rows]
-    ## by a column name the remote groups are those of rowsum(): a missing
-    ## group is a row of its own, with its warning (in memory, a plain vector
-    ## with a missing group is an error)
+    ## the groups of rowsum(), but a missing group is an error, as in memory
+    X <- as.matrix(M)
     if (anyNA(g)) {
         expect_error(design_statistic(M, "sum", by = g), "missing values", info = info)
+        for (stat in c("sum", "mean", "max", "sd")) {
+            expect_error(design_statistic(Dr, stat, by = "g"), "`g` has missing values", info = paste(info, stat))
+        }
+        expect_error(design_statistic(Dr, "mean", by = "g", weights = "w"), "`g` has missing values", info = info)
+    } else {
+        a <- design_statistic(Dr, "sum", by = "g")
+        b <- rowsum(X, g)
+        expect_true(same(a, b), info = paste(info, "design_statistic(by)"))
+        expect_identical(rownames(a), rownames(b), info = paste(info, "group names"))
+        a <- design_statistic("w" * Dr, "mean", by = "g")
+        expect_true(same(a, rowsum(w * X, g) / as.vector(table(g))), info = paste(info, "design_statistic(mean, by, weights)"))
+        a <- design_statistic(Dr, "mean", by = "g", weights = "w")
+        expect_true(same(a, rowsum(w * X, g) / drop(rowsum(w, g))), info = paste(info, "design_statistic(mean, by, w)"))
     }
-    X <- as.matrix(M)
-    a <- capture(function() design_statistic(Dr, "sum", by = "g"))
-    b <- capture(function() rowsum(X, g))
-    expect_true(same(a$value, b$value), info = paste(info, "design_statistic(by)"))
-    expect_identical(rownames(a$value), rownames(b$value), info = paste(info, "group names"))
-    expect_identical(a$warnings, b$warnings, info = paste(info, "group warning"))
-    a <- suppressWarnings(design_statistic("w" * Dr, "mean", by = "g"))
-    b <- suppressWarnings(rowsum(w * X, g)) / as.vector(table(g, useNA = "ifany"))
-    expect_true(same(a, b), info = paste(info, "design_statistic(mean, by, weights)"))
-    a <- suppressWarnings(design_statistic(Dr, "mean", by = "g", weights = "w"))
-    b <- suppressWarnings(rowsum(w * X, g) / drop(rowsum(w, g)))
-    expect_true(same(a, b), info = paste(info, "design_statistic(mean, by, w)"))
     beta <- rnorm(ncol(M))
     p <- as.data.frame(Dr %*% beta, keep = "id")
     p <- p[order(p$id), ]

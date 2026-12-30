@@ -148,14 +148,15 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     }
     checkmate::assert_choice(stat, c("sum", "mean", "var", "sd", "min", "max", "nobs", "varying"))
     if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
-    if (inherits(by, "xtx_groups") && !is.null(by$lazy_key)) {
+    if (inherits(by, "xtx_groups") && isTRUE(by$lazy)) {
         result <- xtx_lazy_stat(x, stat, by, weights)
         if (!is.null(result)) return(result)
-        by$lazy_key <- NULL
+        by$lazy <- NULL
     }
     if (xtx_is_sub(x)) {
         return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
     }
+    if (inherits(x, "xtx_remote") && xtx_is_group_name(by)) by <- design_groups(x, by)
     if (!is.null(weights)) {
         return(xtx_stat_weighted(x, stat, by, weights))
     }
@@ -166,9 +167,9 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (stat == "sum") {
         return(xtx_group_sums(x, by))
     }
-    ## (remotely, by a column: one query for the sums and the counts)
-    if (inherits(x, "xtx_remote") && xtx_is_group_name(by)) {
-        return(xtx_remote_colsums(x, by, TRUE, mean = TRUE))
+    ## (remotely, one query for the sums and the counts)
+    if (inherits(x, "xtx_remote") && inherits(by, "xtx_groups")) {
+        return(xtx_remote_colsums(x, by, mean = TRUE))
     }
     ## (a vector of groups in memory: its codes once for the sums and counts)
     if (is.atomic(by) && !inherits(x, "xtx_remote")) {
@@ -219,7 +220,7 @@ xtx_is_group_name <- function(by) (is.character(by) && length(by) == 1L) || inhe
 xtx_stat_columns <- function(x, stat) {
     mean <- stat == "mean"
     if (inherits(x, "xtx_remote")) {
-        return(xtx_remote_colsums(x, NULL, TRUE, mean = mean))
+        return(xtx_remote_colsums(x, NULL, mean))
     }
     if (inherits(x, "xtx_matrix")) {
         s <- xtx_col_sums(x)
@@ -303,7 +304,7 @@ xtx_stat_weighted <- function(x, stat, by, w) {
     cn <- NULL
     if (xtx_is_design(x)) {
         w <- xtx_stat_design_weights(x, w)
-        if (stat == "mean" && inherits(x, "xtx_remote") && xtx_is_group_name(by)) {
+        if (stat == "mean" && inherits(x, "xtx_remote") && inherits(by, "xtx_groups")) {
             return(xtx_remote_wmeans(x, by, w))
         }
         xw <- xtx_p_scale(x, w)
@@ -415,18 +416,13 @@ xtx_stat_memory_weights <- function(w, n) {
     w
 }
 
-## Weighted means of a remote design within the groups of a column of its
-## data: the sums of the scaled design and the sums of w (the group totals
-## of xtx_sql_colsums()) from one GROUP BY, so that both are over the same
-## groups in the same order. (w is part of the scale's SQL, so it reads the
-## same source.)
+## Weighted means of a remote design within groups: the sums of the scaled
+## design and the sums of w (the group totals of xtx_sql_colsums()) from one
+## GROUP BY, so that both are over the same groups in the same order. (w is
+## part of the scale's SQL, so it reads the same source.)
 xtx_remote_wmeans <- function(x, by, w) {
-    x <- xtx_p_scale(x, w)
-    gc <- xtx_remote_cols(x, by, "group", numeric = FALSE)
-    x <- gc$D
-    U <- xtx_remote_unscaled(x)
-    tot <- xtx_column_arith(w)
-    cs <- xtx_sql_colsums(U, gc$sql, x$scale, FALSE, group_totals = tot)
+    g <- xtx_remote_group(xtx_p_scale(x, w), by)
+    cs <- xtx_sql_colsums(xtx_remote_unscaled(g$D), g, g$D$scale, FALSE, group_totals = xtx_column_arith(w))
     cs$sums / cs$totals[, 1L]
 }
 

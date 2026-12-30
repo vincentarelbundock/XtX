@@ -200,13 +200,14 @@ def _by_codes(by: Any, n: int) -> tuple[np.ndarray, int, np.ndarray]:
     v = v.values() if isinstance(v, _Coded) else np.asarray(v)
     if v.shape != (n,):
         raise ValueError(f"`by` must have one value per row of the design ({n}).")
-    codes, G, labels = factorize(v, "`by` has missing values.")
+    codes, G, labels = factorize(v, _na_msg("by"))
     return codes, G, labels.astype(bool) if v.dtype.kind == "b" else labels
 
 
 def _na_msg(name: str) -> str:
-    return (f"`key` has missing values (variable `{name}`): every row of the design needs a group. "
-            "Select the rows with a key first (a design of those rows, or `D[mask]`).")
+    return (f"The grouping variable `{name}` has missing values: every row of the design needs a group. Select the rows "
+            "with a group first (in memory, a design of those rows, or `D[mask]`; for a table, a view with "
+            f"`WHERE {name} IS NOT NULL`).")
 
 
 def _key_name(k: Any, default: str) -> str:

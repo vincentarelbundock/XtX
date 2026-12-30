@@ -296,8 +296,8 @@
 #'   order.
 #' * `colSums(D)` and `colMeans(D)`; within groups, or weighted,
 #'   [design_statistic()] with `by` a grouping or `"g"` (a column, or a
-#'   `DBI::SQL()` expression: the groups sorted as [base::rowsum()] sorts
-#'   them); the weighted sums of squares of the columns, [gram_diagonal()].
+#'   `DBI::SQL()` expression: the groups in the order of
+#'   [design_groups()]); the weighted sums of squares of the columns, [gram_diagonal()].
 #' * `D %*% beta`, `rowSums(D)`, `rowMeans(D)` and [quadratic_diagonal()]: a remote column (see [design_methods]),
 #'   a lazy SQL expression over the rows of the design, where a design in
 #'   memory returns a vector. Arithmetic on it builds another column;

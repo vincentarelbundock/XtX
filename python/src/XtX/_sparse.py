@@ -103,6 +103,8 @@ def _products(g, h, w, gram, rhs):
     d = g.design
     k, _ = g._sql_key()
     l, conv = h._sql_key()
+    if conv is not None:
+        l = _core.sql_text("fn", "text", [l])
     src = d._source
     cols = []
     if rhs:

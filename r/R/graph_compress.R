@@ -73,7 +73,7 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             op <- "crossprod"
         }
         if (op == "crossprod" && inherits(a, "xtx_groups")) {
-            key <- attr(a, "xtx_key") %||% a$lazy_key
+            key <- attr(a, "group_cache")$key
             if (is.null(key) || length(key$sql) != 1L || length(args) != 2L) fail("this grouping")
             bind(key$frame)
             groups <<- unique(c(groups, key$sql))
@@ -81,7 +81,12 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             if (plan) return(NULL)
             group <- df[[paste0("g", match(key$sql, groups))]]
             if (anyNA(group)) fail("missing cluster keys")
-            return(rowsum(as.matrix(rows), group))
+            levels <- unique(group)
+            if (xtx_key_rounded(D, key$sql, list(levels))) fail("a cluster key that R rounds")
+            levels <- levels[xtx_key_order(list(levels), FALSE)]
+            rows <- rowsum(as.matrix(rows), match(group, levels))
+            rownames(rows) <- as.character(levels)
+            return(rows)
         }
         if (op == "crossprod" && inherits(a, "xtx_remote")) {
             bind(a)

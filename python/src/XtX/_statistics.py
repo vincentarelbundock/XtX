@@ -5,7 +5,7 @@ import numpy as np
 
 from . import _core
 from ._numpy import unwrap
-from ._groups import Groups, GroupStatistics, _by_codes
+from ._groups import Groups, GroupStatistics, _by_codes, _na_msg
 
 _FREQUENCY_ERROR = "Frequency weights must be finite, nonnegative integers."
 
@@ -137,21 +137,22 @@ def _remote(x, stat, by, weights, constant):
             values = _grouped(group, [z[:, j] for j in range(z.k)], False, stat, weights)
             if values is not None:
                 return GroupStatistics(values, columns, None)
-        key, conv = group._sql_key()
+        key = group._sql_key()
     else:
-        key, conv = (None, None) if by is None else D._group_key(by)
+        key = None if by is None else D._group_key(by)
+    name = by if isinstance(by, str) else getattr(group, "key", "by")
     with D._using(z, by, weights):
         w = None if weights is None else D._expr(weights, "weights")
-        nodes = _nodes_used(D._extra, " ".join([*z._sql, key or "", w or ""]))
+        nodes = _nodes_used(D._extra, " ".join([*z._sql, key[0] if key else "", w or ""]))
     lazy = (group is not None and stat != "varying" and weights is None and
             (group.lazy or executing.get() is not None))
     if lazy:
         if not duckdb:
             group._metadata  # validate the keys before a lookup discards them
-        return GroupStatistics(_Grouped(group, z._sql, False, stat, nodes, key), columns, None)
+        return GroupStatistics(_Grouped(group, z._sql, False, stat, nodes), columns, None)
 
     def query(source):
-        return _reduce(D, stat, source, key, z._sql, w, constant=constant)
+        return _reduce(D, stat, source, [key] if key else [], z._sql, w, constant=constant)
 
     source = _render_nodes(D._source, nodes, query("") if duckdb else None)
     df = D._query(query(f"({source})"))
@@ -164,13 +165,13 @@ def _remote(x, stat, by, weights, constant):
             values = values / df["sw"].to_numpy(dtype=float, na_value=np.nan)[:, None]
     if stat == "varying":
         if key is not None and df["bad_key"].sum():
-            raise ValueError("`by` has missing values.")
+            raise ValueError(_na_msg(name))
         return _logical(values[0])
     if stat == "nobs":
         values = values.astype(np.int64)
     if key is None:
         return values[0]
-    labels, counts = _metadata_from_rows(df, group.key if group is not None else "by", conv)
+    labels, counts = _metadata_from_rows(df, name, key[1], declared=group is not None)
     if group is not None:
         if "_metadata" not in group.__dict__:
             group._metadata = labels, counts

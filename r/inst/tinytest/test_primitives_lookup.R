@@ -101,7 +101,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(is.na(xtx_colsum(lk)))
     ok <- xtx_c_lookup(c(1, 1, 1, 1, 1, 1, 1), rc("s.code + 1"))
     expect_equal(xtx_colsum(ok * rc("s.x")), sum(d$x))
-    gs <- xtx_p_groupsum(ok * rc("s.y"), rc("s.b"))
+    gs <- xtx_p_groupsum(ok * rc("s.y"), XtX:::xtx_c_codes(rc("s.b"), 4L))
     ref <- rowsum(d$y, d$b)
     expect_equal(unname(gs[, 1]), unname(ref[, 1]))
     expect_equal(xtx_c_const(lk, 3) |> xtx_colsum(), 3 * n)

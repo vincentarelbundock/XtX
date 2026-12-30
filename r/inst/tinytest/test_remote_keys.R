@@ -25,3 +25,71 @@ DBI::dbExecute(con, "CREATE TABLE v AS SELECT ['a', 'b'][i % 2 + 1] AS f, i::DOU
 F <- design_matrix(~ f, con, table = "v")
 expect_equal(sum(quadratic_diagonal("v1" * F, diag(2))), 90)
 test_con_done(con)
+
+## ---- the groups of every statistic: the same values, in the same order ----
+## Text in the C locale, an ENUM as its type declares it, numbers by value, whole numbers past 2^53 apart. The rows i, i + 3,
+## i + 6, ... of the table have the same key, and `keys` gives the labels of the groups with i = 0, 1 and 2.
+keys <- list(
+    s = c("b", "A", "a"),
+    en = c("lo", "mid", "hi"),
+    big = paste0("900719925474099", 2:4),
+    ub = paste0("1844674407370955100", 0:2),
+    neg = paste0("-900719925474099", 2:4),
+    small = c("-1", "0", "1"),
+    dec = c("-1.5", "-0.5", "0.5"),
+    dbl = as.character(0:2 / 3),
+    tm = c("10:00:00", "10:01:00", "10:02:00")
+)
+sorted <- list(s = c(2L, 3L, 1L), neg = 3:1)
+i <- 0:59
+y <- i %% 7
+collate <- Sys.getlocale("LC_COLLATE")
+suppressWarnings(Sys.setlocale("LC_COLLATE", "en_US.UTF-8"))
+for (bigint in c("numeric", "integer64")) {
+    if (bigint == "integer64" && !requireNamespace("bit64", quietly = TRUE)) next
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE), bigint = bigint)
+    DBI::dbExecute(con, "CREATE TYPE mood AS ENUM ('lo', 'mid', 'hi')")
+    DBI::dbExecute(con, paste(
+        "CREATE TABLE d AS SELECT i AS id, (i % 7)::DOUBLE AS y, i::DOUBLE AS v1, (['b', 'A', 'a'])[i % 3 + 1] AS s,",
+        "(['lo', 'mid', 'hi'])[i % 3 + 1]::mood AS en, 9007199254740992 + i % 3 AS big,",
+        "18446744073709551000 + (i % 3)::UBIGINT AS ub, -(9007199254740992 + i % 3) AS neg,",
+        "(i % 3)::DECIMAL(38, 0) - 1 AS small, (i % 3 - 1.5)::DECIMAL(20, 7) AS dec, (i % 3) / 3::DOUBLE AS dbl,",
+        "TIME '10:00:00' + to_minutes(CAST(i % 3 AS BIGINT)) AS tm, i % 5 AS g FROM range(60) AS t(i)"
+    ))
+    D <- design_matrix(~ y, con, table = "d")
+    Y <- with(D, y)
+    for (k in names(keys)) {
+        info <- paste(bigint, k)
+        o <- sorted[[k]] %||% 1:3
+        z <- match(i %% 3 + 1, o)
+        labels <- keys[[k]][o]
+        for (stat in c("sum", "mean", "min", "max", "var", "sd", "nobs")) {
+            r <- design_statistic(D, stat, by = k)
+            expect_identical(rownames(r), labels, info = paste(info, stat))
+            expect_equal(unname(r), unname(design_statistic(cbind(one = 1, y = y), stat, by = z)), info = paste(info, stat))
+        }
+        expect_equal(
+            unname(design_statistic(D, "mean", by = k, weights = "v1")),
+            unname(design_statistic(cbind(one = 1, y = y), "mean", by = z, weights = i)),
+            info = info
+        )
+        ## a grouping, whose keys are joined to the rows: one row for each
+        g <- design_groups(D, k)
+        expect_equal(c(crossprod(g, "y")), c(rowsum(y, z)), info = info)
+        expect_equal(as.character(g$levels[[1L]]), labels, info = info)
+        expect_equal(unname(design_statistic(g, "counts")), rep(20, 3), info = info)
+        e <- as.data.frame(Y - g %*% design_statistic(Y, "mean", by = g), keep = "id")
+        expect_equal(e[order(e$id), 2L], y - ave(y, z), info = info)
+        ## two groupings, also in products that stay in the database
+        N <- unname(unclass(table(i %% 5, z)))
+        expect_equal(c(as.matrix(crossprod(design_groups(D, "g"), g))), c(N), info = info)
+        S <- design_fuse({
+            h <- design_groups(D, "g")
+            N <- crossprod(h, design_groups(D, k))
+            crossprod(N, N / design_statistic(h, "counts"))
+        })
+        expect_equal(c(as.matrix(S)), c(crossprod(N, N / 12)), info = info)
+    }
+    DBI::dbDisconnect(con, shutdown = TRUE)
+}
+suppressWarnings(Sys.setlocale("LC_COLLATE", collate))
