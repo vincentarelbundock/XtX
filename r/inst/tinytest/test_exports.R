@@ -181,8 +181,8 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     sql1 <- sql_of(g1 <- read(xtx_design_columns(D1), d1))
     expect_equal(g1, unname(M1), tolerance = 1e-14)
     expect_identical(is.na(g1), is.na(unname(M1)))
-    ## the dummies need no table of levels: only h's Helmert columns do
-    expect_identical(lengths(regmatches(sql1, gregexpr("LEFT JOIN (VALUES", sql1, fixed = TRUE))), 1L)
+    ## the dummies need no table of levels: only h's Helmert columns do, and the check that the 12 levels of q are known
+    expect_identical(lengths(regmatches(sql1, gregexpr("LEFT JOIN (VALUES", sql1, fixed = TRUE))), 2L)
     ## q's sum-to-zero columns (two levels each of 12) test their levels
     expect_true(grepl("= 'q12' AS DOUBLE)", sql1, fixed = TRUE))
     ## a product with dense coefficients (lists and joins) agrees as well

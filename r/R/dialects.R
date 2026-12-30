@@ -75,7 +75,9 @@ xtx_db_columns <- function(d) {
 
 ## The database refuses a missing group key that only it reads, in a join or a
 ## product: the error of the other statements, from the name in its message.
-## SQLite refuses text in a numeric column (put_from() in core/dialect.c).
+## SQLite refuses text in a numeric column (put_from() in core/dialect.c). And
+## D %*% b refuses a level that the design does not know (xtx_sqlpred_strict()
+## in core/xtx_core.h); MySQL and MariaDB have no error with a text of ours.
 xtx_db_run <- function(expr) {
     withCallingHandlers(expr, error = function(e) {
         found <- function(pattern) regmatches(conditionMessage(e), regexec(pattern, conditionMessage(e)))[[1L]]
@@ -83,6 +85,12 @@ xtx_db_run <- function(expr) {
         if (length(key)) stop(xtx_groups_na_msg(key[2L]), call. = FALSE)
         text <- found("Column `.* for a missing value")
         if (length(text)) stop(text, ".", call. = FALSE)
+        new <- found("new level of `([^`]*)`: ([^\n]*)") # (some databases quote the message)
+        if (length(new)) stop(xtx_changed_msg(new[2L], sub("[\"'] *$", "", new[3L])), call. = FALSE)
+        if (grepl("exp\\(1001\\)", conditionMessage(e), ignore.case = TRUE)) {
+            stop("A factor has a value that is not one of its levels: the data changed after the design read them. ",
+                 "Make the design again.", call. = FALSE)
+        }
     })
 }
 

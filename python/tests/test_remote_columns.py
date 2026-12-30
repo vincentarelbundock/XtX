@@ -303,10 +303,10 @@ def test_new_level_in_the_rows_of_a_column(formula):
         # not in the rows of the design: `x` is missing, or the filter leaves the row out
         con.execute("UPDATE d SET f = 'new', g = 'new', k = 99, x = NULL WHERE id = 7")
         np.testing.assert_allclose((D @ b).to_frame("id").sort_values("id")[".fitted"], np.delete(E @ b, 7))
-        con.execute("UPDATE d SET f = 'new', g = 'new', k = 99 WHERE id = 8")
+        con.execute("UPDATE d SET f = 'it''s', g = 'it''s', k = 99 WHERE id = 8")
         F = D.filter(D.column("id") > 8)
         np.testing.assert_allclose((F @ b).sum(), (E @ b)[9:].sum())
         for use in uses:
             for read in (np.asarray, np.sum):
-                with pytest.raises(ValueError, match="has the value '(new|99)', which is not one of its levels"):
+                with pytest.raises(ValueError, match="has the value (\"it's\"|'99'), which is not one of its levels"):
                     read(use(D))

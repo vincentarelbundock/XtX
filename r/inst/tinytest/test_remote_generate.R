@@ -127,7 +127,7 @@ B1 <- diag(ncol(D1))
 nm <- colnames(D1)
 one <- XtX:::xtx_sql_predict(D1, B1[, nm == "eq", drop = FALSE], select = TRUE)
 expect_true(grepl("enum_code(", one$preds, fixed = TRUE)) # the code of an ENUM, in constant time
-expect_true(grepl("^CAST\\(\\(enum_code\\(.*\\) \\+ 1\\) = [0-9]+ AS DOUBLE\\)$", one$preds)) # a test of one level
+expect_true(grepl(" THEN CAST\\(\\(enum_code\\([^=]*\\) \\+ 1\\) = [0-9]+ AS DOUBLE\\) WHEN ", one$preds)) # a test of one level
 expect_identical(one$joins, "")
 dense <- XtX:::xtx_sql_predict(D1, matrix(rnorm(ncol(D1)), ncol = 1L))
 expect_true(grepl("list_extract([", dense$preds, fixed = TRUE)) # a list of the values by the code

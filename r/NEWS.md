@@ -11,6 +11,9 @@
   seconds since 1970, no longer factors again for each of them: with 150 units
   of 40 rows it took 5 seconds, and takes 0.1. A remote design whose columns are too nearly
   collinear for `X'X` is no longer an error.
+* `D %*% b` of a remote design is an error when the table has a new level of a
+  factor since the design was made, as `crossprod(D)` was. The row had a
+  missing value, or that of the reference level, without a warning.
 * `quadratic_diagonal()` of a remote design is accurate for variables of very
   different sizes, such as a year and its square. Leverages and the variances
   of fitted values could be several times too large, or negative.

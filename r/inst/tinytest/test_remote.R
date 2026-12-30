@@ -212,6 +212,34 @@ msg <- tryCatch(
     error = conditionMessage
 )
 expect_error(design_matrix(spec, con, table = "newlev"), msg, fixed = TRUE)
+## a level that the table gained after the design was made: D %*% b gave NA, or the reference level
+gain <- data.frame(id = 1:300, x = (1:300) / 7, two = rep(c("u", "v"), 150), many = sprintf("m%03d", 1:300), k = rep(1:3, 100))
+for (f in c("~ x + two", "~ x + many", "~ x + factor(k)", "~ 0 + two:x")) {
+    DBI::dbWriteTable(con, "gain", gain, overwrite = TRUE)
+    D <- design_matrix(as.formula(f), con, table = "gain")
+    b <- seq_len(ncol(D))
+    p <- as.data.frame(D %*% b, keep = "id")
+    expect_equal(p$.fitted[order(p$id)], as.vector(model.matrix(as.formula(f), gain) %*% b), info = f)
+    DBI::dbExecute(con, "UPDATE gain SET two = 'it''s', many = 'it''s', k = 9 WHERE id = 7")
+    expect_error(as.vector(as.matrix(D %*% b)), "has the value \"(it's|9)\", which is not one of its levels", info = f)
+    expect_error(crossprod(D), "which is not one of its levels", info = f)
+    expect_error(sum(D %*% b), "which is not one of its levels", info = f)
+}
+
+## a missing value is not a new level: a fitted model scores such a row as NA, and another column has its value.
+## (an ENUM with a category that the model does not have, a text, and a text with many levels)
+miss <- data.frame(id = 1:300, y = sin(1:300), x = (1:300) / 7, e = factor(rep(c("b", "a"), 150), levels = c("zz", "b", "a")),
+    two = rep(c("u", "v", "w"), 100), many = sprintf("m%02d", rep(1:60, 5)))
+miss[c(3, 8), c("e", "two", "many")] <- NA
+DBI::dbWriteTable(con, "miss", miss)
+for (f in c("e", "two", "many")) {
+    fit <- lm(as.formula(paste("y ~ x +", f)), miss)
+    D <- suppressMessages(design_matrix(fit, newdata = con, table = "miss"))
+    p <- as.data.frame(D %*% coef(fit), keep = "id")
+    expect_equal(p$.fitted[order(p$id)], unname(predict(fit, miss)), info = f)
+    p <- as.data.frame(D[, "x"] %*% 1, keep = "id")
+    expect_equal(p$.fitted[order(p$id)], miss$x, info = f)
+}
 
 ## NaN and NA rows, transformations giving NaN
 na <- data.frame(

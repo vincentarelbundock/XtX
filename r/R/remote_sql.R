@@ -373,6 +373,14 @@ xtx_sql_layout_grid <- function(D, parts, vi, nk) {
     })
 }
 
+xtx_changed_msg <- function(name, value) {
+    sprintf(
+        paste("`%s` has the value \"%s\", which is not one of its levels: the data changed after",
+              "the design read them. Make the design again."),
+        name, value
+    )
+}
+
 ## The keys __xtx_c<j> of a query result (xtx_sql_base()) as codes: the
 ## position of the level (NA: a missing value), 1 (FALSE) or 2 (TRUE).
 xtx_sql_decode <- function(D, res) {
@@ -382,13 +390,7 @@ xtx_sql_decode <- function(D, res) {
         res[[nm]] <- if (v$kind == "factor") {
             code <- match(if (xtx_is_number(D, v)) xtx_number_labels(x) else as.character(x), v$levels)
             new <- which(is.na(code) & !is.na(x))
-            if (length(new)) {
-                stop(sprintf(
-                    paste("`%s` has the value \"%s\", which is not one of its levels: the data changed after",
-                          "the design read them. Make the design again."),
-                    v$name, x[new[1L]]
-                ), call. = FALSE)
-            }
+            if (length(new)) stop(xtx_changed_msg(v$name, x[new[1L]]), call. = FALSE)
             code
         } else if (is.logical(x)) {
             as.integer(x) + 1L

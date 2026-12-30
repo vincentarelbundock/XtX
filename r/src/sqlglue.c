@@ -398,6 +398,7 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
     SEXP out, preds;
     if (g) q = xtx_sqlpred_new(g, asLogical(select) == TRUE);
     if (q) {
+	xtx_sqlpred_strict(q);
 	for (j = 0; j < nv && ok; j++) {
 	    int nl, nd;
 	    const char **l = ustrs(VECTOR_ELT(levels, j), &nl);

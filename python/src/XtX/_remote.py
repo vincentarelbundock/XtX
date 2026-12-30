@@ -542,7 +542,7 @@ class RemoteDesign(_RemoteRows):
             if key is not None:
                 raise ValueError(_na_msg(key[1])) from e
             # And D @ b a level that the design does not know (xtx_sqlpred_strict() in core/xtx_core.h).
-            new = re.search("new level of `(.*?)`: ([^\"'\n]*)", str(e), re.DOTALL)
+            new = re.search("new level of `(.*?)`: (.*?)[\"']? *$", str(e), re.MULTILINE)  # (some quote the message)
             if new is not None:
                 raise ValueError(_changed_msg(new[1], new[2])) from e
             if re.search(r"exp\(1001\)", str(e), re.IGNORECASE):  # (MySQL and MariaDB)

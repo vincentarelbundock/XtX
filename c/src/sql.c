@@ -1197,8 +1197,8 @@ static void pred_piece(predctx *c, int j)
 /* The joined tables: per set of factors, its key columns and values. */
 typedef struct { int nS, Lt; const int *S, *L; int nvals, cap; double **vals; } predtab;
 
-/* A strict prediction: `known`, whether the key of each factor of the parts is one of its levels, and `bad`, the error
-   for the first that is not.  A factor of many levels adds a table to `tabs`, unless a term of it alone has one; `id`
+/* A strict prediction: `known`, whether the key of each factor of the parts is one of its levels or missing, and `bad`,
+   the error for the first that is not.  A factor of many levels adds a table to `tabs`, unless a term of it alone has one; `id`
    and `L` (one per variable) are what such a table refers to. */
 static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, sbuf *known, sbuf *bad)
 {
@@ -1216,7 +1216,7 @@ static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, s
 	sb_init(&m);
 	code = pred_code(c, j);
 	if (code) {
-	    sb_printf(&one, "(%s IS NOT NULL)", code);
+	    sb_printf(&one, "(%s IS NOT NULL", code);
 	} else if (pv->nlev <= PRED_MAX_COMPARED) {
 	    /* (a fifth faster than IN in DuckDB) */
 	    for (i = 0; i < pv->nlev; i++) {
@@ -1225,7 +1225,7 @@ static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, s
 		sb_puts(&one, " = ");
 		pred_level(c, &one, j, pv->lev[i]);
 	    }
-	    sb_puts(&one, pv->nlev ? ")" : "FALSE");
+	    if (!pv->nlev) sb_puts(&one, "(FALSE");
 	} else {
 	    for (t = 0; t < *ntabs && (tabs[t].nS != 1 || tabs[t].S[0] != j); t++) { }
 	    if (t == *ntabs) {
@@ -1234,8 +1234,9 @@ static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, s
 		tabs[t].nS = 1; tabs[t].S = &id[j - 1]; tabs[t].L = &L[j - 1]; tabs[t].Lt = pv->nlev;
 		++*ntabs;
 	    }
-	    sb_printf(&one, "(xtx_p%d.k1 IS NOT NULL)", t + 1);
+	    sb_printf(&one, "(xtx_p%d.k1 IS NOT NULL", t + 1);
 	}
+	sb_printf(&one, " OR %s IS NULL)", pred_key(c, j));
 	sb_printf(&m, "new level of `%s`: ", g->var[j - 1].col);
 	if (one.bad || m.bad) c->bad = 1;
 	else {
