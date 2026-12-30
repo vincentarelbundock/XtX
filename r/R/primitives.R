@@ -1230,19 +1230,15 @@ xtx_remote_quad <- function(x, V) {
     ## its square, a time in seconds). V = diag(s) C diag(s), with s the
     ## square roots of its diagonal, leaves the decomposition of a matrix with
     ## a unit diagonal, whatever the units of the variables.
-    V <- unname(V)
-    top <- sqrt(max(abs(V)))
-    if (top == 0) {
-        return(zero)
-    }
+    ## (A variable that a fit dropped has zeros in V and s = 0: it adds nothing.)
+    V <- unname(V / 2 + t(V) / 2)
     s <- sqrt(abs(diag(V)))
-    s[s == 0] <- top
     C <- t(t(V / s) / s)
-    if (!isTRUE(max(abs(C)) <= 2)) { # (V is not a covariance matrix: C would lose its small entries)
-        s[] <- top
-        C <- V / top / top
+    C[V == 0] <- 0
+    if (!isTRUE(max(abs(C)) <= 2)) { # (not a covariance matrix: rounding in C could exceed the terms x_i V_ij x_j)
+        return(xtx_c_rowsums(xtx_p_mult(x, V) * xtx_p_columns(x, seq_len(ncol(V)))))
     }
-    e <- eigen((C + t(C)) / 2, symmetric = TRUE)
+    e <- eigen(C, symmetric = TRUE)
     pos <- which(e$values > 0)
     neg <- which(e$values < 0)
     keep <- c(pos, neg)

@@ -68,6 +68,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
         h <- unname(rowSums((X %*% Ri)^2))
         Ru <- design_matrix(f, con, table = "u")
         expect_equal(rows(quadratic_diagonal(Ru, tcrossprod(Ri))), h, tolerance = 1e-6, info = deparse(f))
+        ## the same units, for a variable that a fit dropped (zeros) and for a
+        ## matrix that is neither symmetric nor a covariance matrix
+        unit <- 1 / sqrt(colMeans(X^2))
+        A <- matrix(rnorm(length(unit)^2), length(unit)) * tcrossprod(unit)
+        Z <- tcrossprod(unit) * (1 + diag(length(unit)))
+        Z[2, ] <- Z[, 2] <- 0
+        for (Vu in list(Z, A, A - diag(diag(A)))) {
+            expect_true(max(abs(rows(quadratic_diagonal(Ru, Vu)) - rowSums((X %*% Vu) * X)) /
+                                rowSums((abs(X) %*% abs(Vu)) * abs(X))) < 1e-13, info = deparse(f))
+        }
     }
     ## near the limits of double precision, with a zero diagonal, and zero
     for (Vl in list(matrix(1e300, 2, 2), matrix(c(0, 1, 1, 0), 2), matrix(c(1e-320, 1, 1, 2), 2), matrix(0, 2, 2))) {

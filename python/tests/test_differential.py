@@ -962,8 +962,10 @@ def requests(mode, D, X, rows):
         add_rows("D @ b", lambda: obj @ b, mm(X, b), mm(A, np.abs(b)))
         forms, fit = {"": np.eye(p) * 0.5 + 0.1}, Fit(X)
         forms[" (not symmetric)"] = forms[""] + 0.05 * np.subtract.outer(np.arange(p), np.arange(p))
-        if fit.ok and len(fit.keep) == p:  # (with a dropped column: test_remote_variance_of_zero, which fails today)
+        if fit.ok:
             forms[" (covariance)"] = fit.covariance(p)
+        unit = 1 / np.clip(A.max(0), 1e-100, 1e100)
+        forms[" (of the units of X)"] = np.random.default_rng([n, p]).normal(size=(p, p)) * unit * unit[:, None]
         for what, V in forms.items():
             add_rows("quadratic_diagonal" + what, lambda V=V: quadratic_diagonal(obj, V), (mm(X, V) * X).sum(1),
                      (mm(A, np.abs(V)) * A).sum(1))
@@ -1043,10 +1045,9 @@ def test_remote_badly_conditioned(seed, kind):
     remote_check(Hard(seed, remote=True), kind)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="a wrong number: the zero eigenvalue of the column `b` is found as 2e-16")
 def test_remote_variance_of_zero():
-    """The covariance of a fit that dropped a column has zeros there. When this passes, let the random remote cases use
-    the covariance of every fit."""
+    """The covariance of a fit that dropped a column has zeros there. (The zero eigenvalue of the column `b` was found
+    as 2e-16, and multiplied by the largest variance.)"""
     data = pd.DataFrame({"a": [1.0, 1.0], "b": [1.0, 1.0], "c": [1e-8, 1e-8]})
     V = np.array([[6.76, 0, 4.42e8], [0, 0, 0], [4.42e8, 0, 3.38e16]])
     con = sqlite3.connect(":memory:")

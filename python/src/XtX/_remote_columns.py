@@ -1039,7 +1039,8 @@ def quadratic_column(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -
 
     With S = (V + V') / 2 the symmetric part of V and S = sum_j l_j u_j u_j' its eigendecomposition, x'Vx is
     sum_j l_j (x'u_j)^2: the squares of one product X L, added for the positive eigenvalues and subtracted for the
-    negative ones (V need not be positive semi-definite).
+    negative ones (V need not be positive semi-definite). When V is far from a covariance matrix it is the sum of the
+    products (X S) X.
     """
     if V.shape != (D.p, D.p):
         raise ValueError(f"`V` must be {D.p} x {D.p}.")
@@ -1058,20 +1059,18 @@ def _quad(D: Any, V: np.ndarray, scale: RemoteColumn | None = None) -> RemoteCol
         zero = zero * scale
     if V.shape[1] == 0:
         return zero
+    V = V / 2 + V.T / 2
     # The eigenvalues are found to rounding of the largest one only, which loses the others when the variables have
     # different scales (a year and its square, a time in seconds). V = diag(s) C diag(s), with s the square roots of
     # its diagonal, leaves the decomposition of a matrix with a unit diagonal, whatever the units of the variables.
-    top = np.sqrt(np.max(np.abs(V)))
-    if top == 0:
-        return zero
+    # (A variable that a fit dropped has zeros in V and s = 0: it adds nothing.)
     s = np.sqrt(np.abs(np.diag(V)))
-    s = np.where(s > 0, s, top)
-    with np.errstate(over="ignore"):
-        C = V / s[:, None] / s
-    if not np.max(np.abs(C)) <= 2:  # (V is not a covariance matrix: C would lose its small entries)
-        s = np.full(len(V), top)
-        C = V / top / top
-    w, U = np.linalg.eigh((C + C.T) / 2)
+    with np.errstate(all="ignore"):
+        C = np.where(V == 0, 0, V / s[:, None] / s)
+    if not np.max(np.abs(C)) <= 2:  # (not a covariance matrix: rounding in C could exceed the terms x_i V_ij x_j)
+        P, X = design_mult(D, V, None), design_columns(D)
+        return _rowsums(P * X if scale is None else (scale * P) * (scale * X))
+    w, U = np.linalg.eigh(C)
     w, U = w[::-1], U[:, ::-1]  # (decreasing, as R's eigen())
     pos = np.flatnonzero(w > 0)
     neg = np.flatnonzero(w < 0)

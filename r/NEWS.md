@@ -17,6 +17,8 @@
 * `quadratic_diagonal()` of a remote design is accurate for variables of very
   different sizes, such as a year and its square. Leverages and the variances
   of fitted values could be several times too large, or negative.
+  So are its values for a covariance matrix with zeros, for a variable that the
+  fit dropped, and for a matrix that is not a covariance matrix.
 * Groupings: `design_statistic()` and `rowsum()` use the weights of `w * g`; a
   grouping given twice in a list no longer takes the place of another; the levels
   of a logical key code new rows; a text key has the same order on new data; and
