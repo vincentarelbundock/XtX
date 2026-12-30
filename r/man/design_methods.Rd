@@ -253,6 +253,8 @@ one row or column.}
 
 \item{deparse.level}{Not used.}
 
+\item{recursive}{Not used.}
+
 \item{trim}{Only \code{0} is supported for a remote column.}
 
 \item{tol}{For \code{qr()}, the tolerance for detecting aliased columns, as in

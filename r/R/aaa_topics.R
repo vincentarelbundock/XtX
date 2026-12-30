@@ -543,6 +543,7 @@
 #'   table name.
 #' @param trim Only `0` is supported for a remote column.
 #' @param deparse.level Not used.
+#' @param recursive Not used.
 #' @param ... Not used (an extra argument to `colSums()` and friends is an
 #'   error), except: for `crossprod()`, `weights`, `by`, `groups` and
 #'   `max_size`, by name (see *Products and sums*); for `cbind()`, columns, designs
