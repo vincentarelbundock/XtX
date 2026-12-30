@@ -558,9 +558,9 @@ void xtx_read_design(xtx_design *D, SEXP x)
 		continue;
 	    }
 	    const int *map = INTEGER_RO(m);
-	    int nc = xtx_cm_ncol(m), most = -1;
-	    for (int l = 0; l < LENGTH(m); l++) if (map[l] > most) most = map[l];
-	    if (most >= nc) bad_design("its contrasts");
+	    int nc = xtx_cm_ncol(m), nl = LENGTH(m), bad = 0;
+	    for (int l = 0; l < nl; l++) bad |= map[l] >= nc;
+	    if (bad) bad_design("its contrasts");
 	}
     }
 }

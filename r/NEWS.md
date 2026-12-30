@@ -22,8 +22,8 @@
   or two equal rows, as in Python. The first of the two was taken in memory, and
   a database repeated the rows of `D`. Groups are now coded and matched by the
   same C code as in Python; matching new rows to levels takes less time.
-* `as.matrix()` of a design with factors, and some columns of a design, take less
-  time: up to 3 times for a formula with one large factor.
+* `as.matrix()` of a design with a large factor or an interaction of factors, and of
+  some columns of a design, takes less time.
 * `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
   a database. It was ignored: with `na.fail`, rows with missing values were
   dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.
