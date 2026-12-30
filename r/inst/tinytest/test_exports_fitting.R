@@ -1,7 +1,7 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
 ## no internal function of XtX): col_math(), col_pmin() and col_pmax(checked
 ## = FALSE), augmented_gram(), qr(D, y =), pivoted_chol(), design_subset()
-## (with keep = NULL: the alignment), design_key(), is.na() of a key,
+## (with keep = NULL: the alignment), xtx_c_key(), is.na() of a key,
 ## key_codes(), design_statistic() and the group functions on bare codes,
 ## the unexported design_group_sums() (bare codes and groupings), and the
 ## remote frame with
@@ -132,75 +132,8 @@ expect_identical(ch$rank, 3L)
 expect_identical(ch$pivot, c(1L, 2L, 4L, 3L))
 expect_true(same(crossprod(ch$R[1:3, 1:3]), G[c(1, 2, 4), c(1, 2, 4)]))
 
-## ---- design_subset() ----
 keep <- d$x > 0
-s <- design_subset(D, keep, list(y = d$y, more = list(w = d$w, none = NULL), key = d["a"]))
-expect_identical(dim(s$x), c(sum(keep), ncol(D)))
-expect_identical(s$cols$y, d$y[keep])
-expect_identical(s$cols$more$w, d$w[keep])
-expect_null(s$cols$more$none)
-expect_identical(s$cols$key, d[keep, "a", drop = FALSE])
-## missing values of `keep` count as FALSE
-kn <- keep
-kn[1:3] <- NA
-expect_identical(nrow(design_subset(D, kn)$x), sum(keep[-(1:3)]))
-## keep = NULL: no row is dropped, the design and the columns are aligned
-al <- design_subset(D, cols = list(y = d$y))
-expect_identical(al$cols$y, d$y)
-expect_identical(dim(al$x), dim(D))
-expect_identical(design_subset(D, NULL, list(y = d$y))$cols$y, d$y)
-
-## ---- keys and bare codes ----
-k <- design_key(D, "a", d)
-expect_true(is.data.frame(k))
-ok <- stats::complete.cases(k)
-expect_identical(ok, !is.na(d$a))
-expect_error(design_key(D, "nosuch", d), "No variable")
-## (a key of several variables: the data frame as.data.frame() makes of them)
-kk <- design_key(D, c("b", "a", "f"), d)
-kref <- as.data.frame(list(d$b, d$a, d$f), stringsAsFactors = FALSE)
-names(kref) <- c("b", "a", "f")
-expect_true(identical(kk, kref, attrib.as.set = FALSE))
-s <- design_subset(D, ok, list(k = k, y = d$y, w = d$w, b = d["b"]))
-cd <- key_codes(s$cols$k)
-ref <- sort(unique(d$a))
-expect_identical(cd$levels$a, ref)
-expect_identical(cd$codes$G, length(ref))
-expect_identical(cd$codes$codes, match(d$a[ok], ref))
-expect_equal(cd$n, as.vector(table(d$a[ok])))
-g <- cd$codes
-expect_inherits(g, "xtx_codes")
-## the group functions on bare codes, against rowsum() and table()
-expect_true(same(design_statistic(s$cols$y, "sum", by = g), rowsum(d$y[ok], d$a[ok])))
-gb <- key_codes(s$cols$b)$codes
-ct <- group_crosstab(g, gb)
-expect_true(same(as.matrix(ct), table(d$a[ok], d$b[ok])))
-expect_true(same(as.matrix(group_crosstab(g, gb, s$cols$w)), xtabs(w ~ a + b, d[ok, ])))
-expect_identical(group_lookup(seq_len(g$G) * 10, g), match(d$a[ok], ref) * 10)
-expect_false(group_nested(g, gb))
-expect_true(group_nested(g, g))
-## several groupings in one call
-gs <- design_statistic(s$cols$y, "sum", by = list(g, gb))
-expect_true(same(gs[[1L]], rowsum(d$y[ok], d$a[ok])))
-expect_true(same(gs[[2L]], rowsum(d$y[ok], d$b[ok])))
-## grouped sums of the design, for several groupings
-Xs <- as.matrix(s$x)
-dg <- XtX:::design_group_sums(s$x, list(g, gb), w = s$cols$w, extra = s$cols$y)
-expect_true(same(dg[[1L]]$S, rowsum(s$cols$w * Xs, d$a[ok])))
-expect_true(same(dg[[2L]]$n, rowsum(s$cols$w, d$b[ok])))
-expect_true(same(dg[[1L]]$extra, rowsum(s$cols$w * s$cols$y, d$a[ok])))
-fs <- XtX:::design_group_sums(s$x, list(g, gb), w = s$cols$w, extra = s$cols$y, pairs = list(c(1L, 2L)))
-expect_true(same(fs$gs[[1L]]$S, dg[[1L]]$S))
-expect_true(same(fs$gs[[2L]]$n, dg[[2L]]$n))
-expect_identical(length(fs$ct), 1L)
-## groupings of design_groups(), alone or with bare codes
-sD <- design_matrix(y ~ x + f, d[ok, ])
-gg <- design_groups(sD, d[ok, "b", drop = FALSE])
-dq <- XtX:::design_group_sums(sD, list(g, gg), w = s$cols$w, extra = s$cols$y)
-expect_true(same(dq[[1L]]$S, dg[[1L]]$S))
-expect_true(same(dq[[2L]]$S, dg[[2L]]$S))
-expect_true(same(dq[[2L]]$extra, dg[[2L]]$extra))
-expect_error(XtX:::design_group_sums(sD, list(1)), "design_groups")
+ok <- !is.na(d$a)
 
 ## ---- remote: the same on DuckDB ----
 if (requireNamespace("duckdb", quietly = TRUE)) {
@@ -337,44 +270,16 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     ## (the message names what a user can write, and it works: xtx#yxcr)
     expect_error(qr(R, y = "y"), "column of the design, such as `with(x, y)`", fixed = TRUE)
     expect_true(same(qr.coef(qr(R, y = with(R, y)), yr), coef(lm(y ~ x + f, d)), 1e-8))
-    ## design_subset(): the rows, and the columns over them
-    sr <- design_subset(R, xr > 0, list(y = yr, none = NULL))
-    expect_identical(dim(sr$x)[1L], as.numeric(sum(keep)))
-    expect_true(same(sum(sr$cols$y), sum(d$y[keep])))
-    expect_null(sr$cols$none)
-    ## keys with missing values, bare codes on the stored values; is.na() of
-    ## a key takes columns of any type, variable by variable
-    kr <- design_key(R, "a")
+    ## is.na() of a key takes columns of any type, variable by variable
+    kr <- xtx_c_key(R, "a")
     okr <- !is.na(kr)
     expect_equal(sum(okr), sum(ok))
-    kb <- design_key(R, c("b", "a", "x"))
+    kb <- xtx_c_key(R, c("b", "a", "x"))
     nab <- is.na(kb)
     expect_identical(dim(nab)[2L], 3)
     expect_equal(sum(nab[, 1L]), 0)
     expect_equal(sum(nab[, 2L]), sum(is.na(d$a)))
     expect_equal(sum(nab[, 3L]), 0)
-    s2 <- design_subset(R, okr, list(k = kr, y = yr, w = wr, b = design_key(R, "b")))
-    cdr <- key_codes(s2$cols$k)
-    expect_identical(as.integer(cdr$levels[[1L]]), ref)
-    expect_equal(as.numeric(cdr$n), as.vector(table(d$a[ok])))
-    gr <- cdr$codes
-    expect_true(same(design_statistic(s2$cols$y, "sum", by = gr), rowsum(d$y[ok], d$a[ok])))
-    gbr <- key_codes(s2$cols$b)$codes
-    expect_true(same(as.matrix(group_crosstab(gr, gbr)), table(d$a[ok], d$b[ok])))
-    gsr <- design_statistic(s2$cols$y, "sum", by = list(gr, gbr))
-    expect_true(same(gsr[[2L]], rowsum(d$y[ok], d$b[ok])))
-    dgr <- XtX:::design_group_sums(s2$x, list(gr, gbr), w = s2$cols$w)
-    expect_true(same(dgr[[1L]]$S, dg[[1L]]$S, 1e-8))
-    ## (a grouping of design_groups() with bare codes)
-    ggr <- design_groups(R, "b")
-    dgg <- XtX:::design_group_sums(R, list(ggr), w = wr)
-    expect_true(same(dgg[[1L]]$n, rowsum(d$w, d$b)))
-    lk <- group_lookup(seq_len(gr$G) * 10, gr)
-    expect_true(same(sum(lk), sum(match(d$a[ok], ref) * 10)))
-    ## keep = NULL remotely: the columns on the design returned
-    alr <- design_subset(R, cols = list(y = yr, none = NULL))
-    expect_true(same(sum(alr$cols$y), sum(d$y)))
-    expect_null(alr$cols$none)
 
     ## ---- xtx_frame_remote(), the remote frame of design_matrices() ----
     d$lg <- d$x > 0

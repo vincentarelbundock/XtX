@@ -73,7 +73,7 @@ expect_true(is.data.frame(unclass(design_matrix(y ~ f + x, dc))$vars))
 for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x, y ~ I(x^2) + f, y ~ log(x) * I(x^2))) {
     info <- paste(deparse(fo), "X T")
     D <- design_matrix(fo, dc)
-    ctr <- ns$xtx_p_center(D)
+    ctr <- xtx_p_center(D)
     expect_false(is.null(ctr), info = info)
     X <- as.matrix(D)
     err <- abs(X %*% ctr$T - as.matrix(ctr$x))
@@ -96,7 +96,7 @@ expect_null(q$centered)
 q <- qr(design_matrix(y ~ xb * xs, d0))
 expect_false(is.null(q$centered))
 
-# design_center(): the transform T (X~ = X T) is exact in every entry. With
+# xtx_p_center(): the transform T (X~ = X T) is exact in every entry. With
 # x and z near 1e7, the column of x:z has an entry near 1e14 (the product
 # of the shifts) and entries near 1e7 (minus each shift): products of the
 # shifts, not their least squares estimates, which would give the small
@@ -105,7 +105,7 @@ expect_false(is.null(q$centered))
 set.seed(7)
 dt <- data.frame(x = 1e7 + rnorm(500), z = 1e7 + 10 * rnorm(500), f = gl(2, 250))
 Xt <- design_matrix(~ x * z + f, dt)
-Tm <- design_center(Xt)$T
+Tm <- xtx_p_center(Xt)$T
 cn <- colnames(Xt)
 sx <- -Tm[1L, match("x", cn)]
 sz <- -Tm[1L, match("z", cn)]
@@ -115,7 +115,7 @@ expect_equal(Tm[match("x", cn), j], -sz, tolerance = 1e-13)
 expect_equal(Tm[match("z", cn), j], -sx, tolerance = 1e-13)
 expect_equal(Tm[1L, j], sx * sz, tolerance = 1e-13)
 
-# design_center(): which variables are shifted, and by how much, is decided
+# xtx_p_center(): which variables are shifted, and by how much, is decided
 # variable by variable on a sample of rows (xtx_center_means()), without a
 # frame of the sample. Up to 1e5 rows, every row; beyond, 1e5 evenly spaced
 # rows, each position rounded to the nearest row. A factor, a logical, a
@@ -132,7 +132,7 @@ attr(mf, "terms") <- Dl$training_terms
 mn <- XtX:::xtx_center_means(mf, as.integer(seq.int(1, n, length.out = 1e5) + 0.5))
 expect_identical(mn$num, c("x", "u"))
 expect_identical(mn$shift, c(x = mean(dl$x[idx])))
-ctr <- design_center(Dl)
+ctr <- xtx_p_center(Dl)
 cn <- colnames(Dl)
 expect_equal(-ctr$T[1L, match("x", cn)], mean(dl$x[idx]), tolerance = 1e-14)
 expect_true(abs(mean(dl$x[idx]) - mean(dl$x)) > 1e-8)
@@ -144,9 +144,9 @@ ms <- ds
 attr(ms, "terms") <- terms(y ~ x + u + f + l)
 expect_identical(XtX:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
 expect_null(XtX:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
-expect_null(design_center(design_matrix(y ~ u + f, ds)))
+expect_null(xtx_p_center(design_matrix(y ~ u + f, ds)))
 
-# design_center(x, moments = ): the mean and spread of the numeric variables
+# xtx_p_center(x, moments = ): the mean and spread of the numeric variables
 # that are columns of the design come from the sums of its cross-product
 # (xtx_center_sums()), every row with the fit's weights, instead of a
 # sample of rows. Same decisions as from the exact mean and sd() of every
@@ -179,8 +179,8 @@ for (nm in c("x", "u", "v")) {
     expect_equal(sm[[nm]][["mean"]], mean(dm[[nm]]), tolerance = 1e-12)
     expect_equal(sm[[nm]][["sd"]], sd(dm[[nm]]), tolerance = 1e-9)
 }
-ctr_m <- design_center(Dm, moments = mom)
-ctr_s <- design_center(Dm)
+ctr_m <- xtx_p_center(Dm, moments = mom)
+ctr_s <- xtx_p_center(Dm)
 expect_identical(called, 1L)
 shifted <- function(ctr) cnm[which(ctr$T[1L, ] != 0)]
 expect_identical(shifted(ctr_m), shifted(ctr_s))
@@ -191,14 +191,14 @@ expect_equal(-ctr_m$T[1L, match("x", cnm)], mean(dm$x), tolerance = 1e-14)
 expect_equal(ctr_m$T[match("f2", cnm), match("f2:q", cnm)], -mean(dm$q), tolerance = 1e-14)
 # weighted moments: the weighted mean
 Gw <- crossprod(Dm, dm$wt * Dm)
-ctr_w <- design_center(Dm, moments = function() Gw)
+ctr_w <- xtx_p_center(Dm, moments = function() Gw)
 expect_equal(-ctr_w$T[1L, match("x", cnm)], sum(dm$wt * dm$x) / sum(dm$wt), tolerance = 1e-14)
 # a variable whose mean is below its spread: not shifted, from the moments
-expect_null(design_center(design_matrix(y ~ u + f, dm), moments = function() crossprod(design_matrix(y ~ u + f, dm))))
+expect_null(xtx_p_center(design_matrix(y ~ u + f, dm), moments = function() crossprod(design_matrix(y ~ u + f, dm))))
 # no intercept: no shift, and the moments are not computed
 called <- 0L
 D0 <- design_matrix(y ~ 0 + x + u, dm)
-expect_null(design_center(D0, moments = function() {
+expect_null(xtx_p_center(D0, moments = function() {
     called <<- called + 1L
     crossprod(D0)
 }))
@@ -210,7 +210,7 @@ for (mu in c(0.5, 0.9, 0.99, 1.01, 1.1, 2, 1e8)) {
     dd <- data.frame(y = rnorm(500), x = mu + rnorm(500))
     Dd <- design_matrix(y ~ x, dd)
     exact <- abs(mean(dd$x)) > sd(dd$x)
-    expect_identical(!is.null(design_center(Dd, moments = function() crossprod(Dd))), exact)
+    expect_identical(!is.null(xtx_p_center(Dd, moments = function() crossprod(Dd))), exact)
 }
 
 # The prototype rows of the centering are drawn at random without changing
@@ -220,12 +220,12 @@ dk <- data.frame(y = rnorm(200), x = rnorm(200, 50, 3), z = rnorm(200, -20, 2), 
 Dk <- design_matrix(y ~ x * z * f, dk)
 set.seed(11)
 s0 <- .Random.seed
-expect_false(is.null(design_center(design_matrix(y ~ x * z * f, dk))))
+expect_false(is.null(xtx_p_center(design_matrix(y ~ x * z * f, dk))))
 expect_identical(.Random.seed, s0)
 had <- exists(".Random.seed", envir = globalenv())
 saved <- .Random.seed
 rm(".Random.seed", envir = globalenv())
-expect_false(is.null(design_center(design_matrix(y ~ x * z, dk))))
+expect_false(is.null(xtx_p_center(design_matrix(y ~ x * z, dk))))
 expect_false(exists(".Random.seed", envir = globalenv()))
 assign(".Random.seed", saved, envir = globalenv())
 
@@ -240,11 +240,11 @@ shared <- attr(Dk$setup, "xtx_shared")
 if (exists("center_closed", envir = shared)) {
     rm("center_closed", envir = shared)
 }
-c1 <- design_center(Dk, moments = function() G1)
+c1 <- xtx_p_center(Dk, moments = function() G1)
 expect_true(exists("center_closed", envir = shared))
-c2 <- design_center(Dk, moments = function() G2)
+c2 <- xtx_p_center(Dk, moments = function() G2)
 rm("center_closed", envir = shared)
-c2_fresh <- design_center(Dk, moments = function() G2)
+c2_fresh <- xtx_p_center(Dk, moments = function() G2)
 expect_identical(c2$T, c2_fresh$T)
 expect_false(identical(c1$T, c2$T))
 X <- as.matrix(Dk)
@@ -259,15 +259,15 @@ expect_true(all(K %in% c(-1, 0, 1)))
 # the cache of the original).
 dc <- data.frame(y = rnorm(100), x = rnorm(100, 30, 2), f = gl(4, 25))
 Dc <- design_matrix(y ~ x * f, dc)
-c1 <- design_center(Dc)
-c2 <- design_center(Dc)
+c1 <- xtx_p_center(Dc)
+c2 <- xtx_p_center(Dc)
 expect_identical(c1$x, c2$x)
 expect_identical(attr(c1$x$setup, "xtx_shared"), attr(Dc$setup, "xtx_shared"))
 expect_true(max(abs(as.matrix(Dc) %*% c1$T - as.matrix(c1$x))) < 1e-9 * max(abs(as.matrix(Dc))))
 Gc <- crossprod(Dc)
 D2 <- Dc
 D2$vars$x <- D2$vars$x + 5
-c3 <- design_center(D2, moments = function() Gc)
+c3 <- xtx_p_center(D2, moments = function() Gc)
 expect_identical(c3$shift, c1$shift)
 expect_true(max(abs(as.matrix(D2) %*% c3$T - as.matrix(c3$x))) < 1e-9 * max(abs(as.matrix(D2))))
 expect_false(isTRUE(all.equal(as.matrix(c3$x), as.matrix(c1$x))))

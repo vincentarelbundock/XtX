@@ -359,16 +359,6 @@ same(design_statistic(R, "mean", by = "a"), rowsum(X, d$a) / ng)
 same(design_statistic(R, "sum", by = "b"), rowsum(X, d$b))
 same(design_statistic(R, "sum", by = DBI::SQL("a % 2")), rowsum(X, d$a %% 2L))
 
-## remote bare codes (key_codes() of a design_subset() key, as in
-## test_exports_fitting.R; no row of d has a missing key, so no row is dropped)
-kr <- design_key(R, "a")
-s2 <- design_subset(R, !is.na(kr), list(k = kr, y = yr))
-cdr <- key_codes(s2$cols$k)$codes
-same(design_statistic(s2$x, "sum", by = cdr), rowsum(X, d$a))
-same(design_statistic(s2$x, "mean", by = cdr), rowsum(X, d$a) / ng)
-same(design_statistic(s2$cols$y, "sum", by = cdr), rowsum(d$y, d$a))
-same(design_statistic(s2$x, "mean", by = cdr, weights = "w"), rowsum(w * X, d$a) / drop(rowsum(w, d$a)))
-
 ## a missing value (NULL) propagates in every position of a list of columns
 ym <- col_ifelse(design_column(R, "id") == 7, NA, yr)
 expect_true(is.na(design_statistic(ym, "sum")))

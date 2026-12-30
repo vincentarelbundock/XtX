@@ -94,14 +94,14 @@ check <- function(f, info) {
     expect_true(same(p$.fitted[ok], drop(M %*% beta)[match(p$id[ok], rows)]), info = paste(info, "dense"))
     ## the dummies of single levels and a few columns: sparse tests
     for (j in unique(c(1L, 2L, ncol(M), ncol(M) %/% 2 + 1L))) {
-        pj <- as.data.frame(col_compute(design_columns(D, j)), keep = "id")
+        pj <- as.data.frame(col_compute(xtx_design_columns(D[, j])), keep = "id")
         pj <- pj[order(pj$id), ]
         i <- !is.na(pj[[2L]])
         expect_true(same(pj[[2L]][i], M[match(pj$id[i], rows), j]), info = paste(info, "column", j))
     }
     ## a selection with repeated columns, in another order
     sel <- c(ncol(M), 1L, ncol(M))
-    ps <- as.data.frame(col_compute(design_columns(D, sel)), keep = "id")
+    ps <- as.data.frame(col_compute(xtx_design_columns(D[, sel])), keep = "id")
     ps <- ps[order(ps$id), ]
     i <- stats::complete.cases(ps)
     expect_true(same(as.matrix(ps[i, -1L]), M[match(ps$id[i], rows), sel]), info = paste(info, "selection"))

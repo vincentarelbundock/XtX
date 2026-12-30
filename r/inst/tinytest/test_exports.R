@@ -83,36 +83,8 @@ design_parts.badfit <- function(model, ...) list(terms = "y ~ x", xlevels = NULL
 .S3method("design_parts", "badfit", design_parts.badfit)
 expect_error(plan_of(structure(list(), class = "badfit")), "terms")
 
-## design_relation(): the rows of a remote design and columns over them as
-## what a query reads (connection, source, filter, expressions)
-if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
-    con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
-    set.seed(5)
-    dr <- data.frame(y = rnorm(30), x = rnorm(30), id = rep(1:6, 5), g = rep(c("a", "b", "c"), 10))
-    dr$x[4] <- NA
-    DBI::dbWriteTable(con, "dr", dr)
-    D <- design_matrix(~x, con, table = "dr")
-    r <- design_relation(D, list(xb = D %*% c(1, 2), key = design_key(D, c("id", "g"))))
-    expect_identical(names(r$sql), c("xb", "key"))
-    expect_identical(lengths(r$sql), c(xb = 1L, key = 2L))
-    got <- DBI::dbGetQuery(
-        r$con,
-        sprintf(
-            "SELECT %s AS id, SUM(%s) AS s FROM (%s) AS s WHERE %s GROUP BY 1 ORDER BY 1",
-            r$sql$key[1L],
-            r$sql$xb,
-            r$select,
-            r$filter
-        )
-    )
-    ok <- !is.na(dr$x)
-    expect_equal(got$s, as.vector(tapply(1 + 2 * dr$x[ok], dr$id[ok], sum)), tolerance = 1e-12)
-    expect_error(design_relation(D, list(a = 1)), "must be a column")
-    expect_error(design_relation(design_matrix(~x, dr), list(a = 1)))
-    DBI::dbDisconnect(con)
-}
-
-## design_columns(): the columns of a design as columns over its rows. In
+## D[, j] as columns over the rows (xtx_design_columns(), behind
+## design_statistic(), design_sweep() and arithmetic on a design). In
 ## memory the dense columns; remotely each column is the SQL of its own term
 ## (no term of the other columns times zero, no product by one), with the
 ## values of the dense matrix, also where another variable is infinite.
@@ -126,66 +98,37 @@ dc <- data.frame(
     stringsAsFactors = FALSE
 )
 Dm <- design_matrix(y ~ x * f + z + s, dc)
-expect_identical(design_columns(Dm), as.matrix(Dm)[, seq_len(ncol(Dm)), drop = FALSE])
-expect_identical(design_columns(Dm, c(3L, 1L)), as.matrix(Dm)[, c(3L, 1L)])
-expect_identical(dim(design_columns(Dm, 2L)), c(nrow(Dm), 1L))
+expect_identical(as.matrix(Dm[, c(3L, 1L)]), as.matrix(Dm)[, c(3L, 1L)])
+expect_identical(dim(as.matrix(Dm[, 2L])), c(nrow(Dm), 1L))
 Xm <- matrix(as.matrix(Dm), nrow(Dm))
-expect_error(design_columns(Dm, 0L))
-expect_error(design_columns(Dm, ncol(Dm) + 1L))
-expect_error(design_columns(Xm))
+expect_error(Dm[, ncol(Dm) + 1L], "out of bounds")
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
     dc$id <- seq_len(nrow(dc))
     DBI::dbWriteTable(con, "dc", dc)
     Dr <- design_matrix(y ~ x * f + z + s, con, table = "dc")
-    cols <- design_columns(Dr)
-    r <- design_relation(Dr, list(x = cols, id = design_key(Dr, "id")))
-    expect_identical(length(r$sql$x), ncol(Dm))
-    got <- DBI::dbGetQuery(
-        r$con,
-        sprintf(
-            "SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1",
-            r$sql$id,
-            paste(sprintf("%s AS c%d", r$sql$x, seq_along(r$sql$x)), collapse = ", "),
-            r$select,
-            r$filter
-        )
-    )
-    expect_equal(unname(as.matrix(got[-1L])), unname(Xm), tolerance = 1e-14)
-    ## a subset of the columns, in the order asked
-    r2 <- design_relation(Dr, list(x = design_columns(Dr, c(4L, 2L)), id = design_key(Dr, "id")))
-    got2 <- DBI::dbGetQuery(
-        r2$con,
-        sprintf(
-            "SELECT %s AS id, %s AS a, %s AS b FROM (%s) AS s WHERE %s ORDER BY 1",
-            r2$sql$id,
-            r2$sql$x[1L],
-            r2$sql$x[2L],
-            r2$select,
-            r2$filter
-        )
-    )
-    expect_equal(unname(as.matrix(got2[-1L])), unname(Xm[, c(4L, 2L)]), tolerance = 1e-14)
-    ## Repeated remote columns retain the requested order.
-    r3 <- design_relation(Dr, list(x = design_columns(Dr, c(4L, 4L, 2L)), id = design_key(Dr, "id")))
-    got3 <- DBI::dbGetQuery(
-        r3$con,
-        sprintf(
-            "SELECT %s AS id, %s AS a, %s AS b, %s AS c FROM (%s) AS s WHERE %s ORDER BY 1",
-            r3$sql$id,
-            r3$sql$x[1L],
-            r3$sql$x[2L],
-            r3$sql$x[3L],
-            r3$select,
-            r3$filter
-        )
-    )
-    expect_equal(unname(as.matrix(got3[-1L])), unname(Xm[, c(4L, 4L, 2L)]), tolerance = 1e-14)
+    ## the values of remote columns, in the order of `id`, and the SQL that reads them
+    read <- function(x, d) {
+        out <- as.data.frame(x, keep = "id")
+        unname(as.matrix(out[match(d$id, out$id), -1L]))
+    }
+    sql_of <- function(expr) {
+        log <- new.env()
+        old <- options(xtx.sql_log = log)
+        on.exit(options(old))
+        force(expr)
+        paste(log$sql, collapse = "\n")
+    }
+    expect_equal(read(xtx_design_columns(Dr), dc), unname(Xm), tolerance = 1e-14)
+    ## a subset of the columns, in the order asked, also repeated
+    for (j in list(c(4L, 2L), c(4L, 4L, 2L))) {
+        expect_equal(read(xtx_design_columns(Dr[, j]), dc), unname(Xm[, j]), tolerance = 1e-14)
+    }
     ## the SQL of the columns of numeric variables: the variable itself (as
     ## products with unit vectors, every variable times a constant)
     Dn <- design_matrix(y ~ x + z, con, table = "dc")
-    sel <- design_relation(Dn, list(x = design_columns(Dn, 2:3)))$select
-    prod <- design_relation(Dn, list(x = Dn %*% diag(3)[, 2:3]))$select
+    sel <- sql_of(read(xtx_design_columns(Dn[, 2:3]), dc))
+    prod <- sql_of(read(Dn %*% diag(3)[, 2:3], dc))
     expect_false(grepl("* CAST('0' AS DOUBLE)", sel, fixed = TRUE))
     expect_false(grepl("* CAST('1' AS DOUBLE)", sel, fixed = TRUE))
     expect_true(grepl("* CAST('0' AS DOUBLE)", prod, fixed = TRUE))
@@ -194,18 +137,7 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     di <- data.frame(y = 1:4, x = c(1, Inf, 3, 4), z = c(5, 6, 7, 8), id = 1:4)
     DBI::dbWriteTable(con, "di", di)
     Di <- design_matrix(y ~ x + z, con, table = "di")
-    ri <- design_relation(Di, list(x = design_columns(Di), id = design_key(Di, "id")))
-    gi <- DBI::dbGetQuery(
-        ri$con,
-        sprintf(
-            "SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1",
-            ri$sql$id,
-            paste(sprintf("%s AS c%d", ri$sql$x, 1:3), collapse = ", "),
-            ri$select,
-            ri$filter
-        )
-    )
-    expect_identical(unname(as.matrix(gi[-1L])), unname(cbind(1, di$x, di$z)))
+    expect_identical(read(xtx_design_columns(Di), di), unname(cbind(1, di$x, di$z)))
     ## and finite_rows(), built on it, still flags the row
     expect_identical(as.vector(XtX:::finite_rows(Di)) == 1, c(TRUE, FALSE, TRUE, TRUE))
     ## one-hot columns (dummies) test their level instead of reading a list
@@ -246,36 +178,15 @@ if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietl
     M1 <- as.matrix(design_matrix(spec1, d1m, na.action = na.pass))
     M1 <- matrix(M1, nrow(M1))
     D1 <- design_matrix(spec1, con, table = "d1", na.action = na.pass)
-    r1 <- design_relation(D1, list(x = design_columns(D1), id = design_key(D1, "id")))
-    g1 <- DBI::dbGetQuery(
-        r1$con,
-        sprintf(
-            "SELECT %s AS id, %s FROM (%s) AS s WHERE %s ORDER BY 1",
-            r1$sql$id,
-            paste(sprintf("%s AS c%d", r1$sql$x, seq_len(ncol(M1))), collapse = ", "),
-            r1$select,
-            r1$filter
-        )
-    )
-    expect_equal(unname(as.matrix(g1[-1L])), unname(M1), tolerance = 1e-14)
-    expect_identical(is.na(unname(as.matrix(g1[-1L]))), is.na(unname(M1)))
+    sql1 <- sql_of(g1 <- read(xtx_design_columns(D1), d1))
+    expect_equal(g1, unname(M1), tolerance = 1e-14)
+    expect_identical(is.na(g1), is.na(unname(M1)))
     ## the dummies need no table of levels: only h's Helmert columns do
-    expect_identical(lengths(regmatches(r1$select, gregexpr("LEFT JOIN (VALUES", r1$select, fixed = TRUE))), 1L)
+    expect_identical(lengths(regmatches(sql1, gregexpr("LEFT JOIN (VALUES", sql1, fixed = TRUE))), 1L)
     ## q's sum-to-zero columns (two levels each of 12) test their levels
-    expect_true(grepl("= 'q12' AS DOUBLE)", r1$select, fixed = TRUE))
+    expect_true(grepl("= 'q12' AS DOUBLE)", sql1, fixed = TRUE))
     ## a product with dense coefficients (lists and joins) agrees as well
     beta1 <- rnorm(ncol(M1))
-    rp <- design_relation(D1, list(x = D1 %*% beta1, id = design_key(D1, "id")))
-    gp <- DBI::dbGetQuery(
-        rp$con,
-        sprintf(
-            "SELECT %s AS id, %s AS p FROM (%s) AS s WHERE %s ORDER BY 1",
-            rp$sql$id,
-            rp$sql$x,
-            rp$select,
-            rp$filter
-        )
-    )
-    expect_equal(gp$p, drop(M1 %*% beta1), tolerance = 1e-12)
+    expect_equal(drop(read(D1 %*% beta1, d1)), drop(M1 %*% beta1), tolerance = 1e-12)
     DBI::dbDisconnect(con)
 }

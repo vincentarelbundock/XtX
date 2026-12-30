@@ -96,7 +96,7 @@ for (th in c(1L, 3L)) {
     design_threads(th)
     expect_true(strict_identical(as.matrix(batch_design), ref))
     j <- c(16:1, 1L)
-    expect_true(strict_identical(design_columns(batch_design, j), ref[, j]))
+    expect_true(strict_identical(as.matrix(batch_design[, j]), ref[, j]))
 }
 # A single selected column now spans two full ranges and one last row.
 # Exercise both factor encodings, integer conversion and matrix offsets.
@@ -106,7 +106,7 @@ for (ca in list(NULL, list(f = contr.sum(3)))) {
     X <- design_matrix(~ i * f * m, tall, contrasts.arg = ca)
     ref <- stats::model.matrix(~ i * f * m, tall, contrasts.arg = ca)
     j <- c(rev(seq_len(ncol(ref))), 2L)
-    expect_true(strict_identical(design_columns(X, j), ref[, j]))
+    expect_true(strict_identical(as.matrix(X[, j]), ref[, j]))
 }
 XtX:::xtx_min_chunk_rows(old_chunk)
 design_threads(old_threads)

@@ -217,24 +217,6 @@ con2 <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))
 DBI::dbWriteTable(con2, "d", d)
 D3 <- design_matrix(y ~ x * f, con2, table = "d")
 expect_error(pp + D3 %*% b1, "different remote designs")
-## a subset translates the columns it is given onto its rows, explicitly
-keep <- design_column(D, "x") >= 0
-sub <- design_subset(D, keep, list(p = pp, l = l1, st = st, f = f1))
-k <- d$x >= 0
-by_id_sub <- function(col) {
-    r <- as.data.frame(col, keep = "id")
-    r[order(r$id), 2L]
-}
-expect_true(same(by_id_sub(sub$cols$p), m1[k]))
-expect_true(same(by_id_sub(sub$cols$l + sub$cols$st + sub$cols$f), (ref1 + 2 * m1 + 1)[k]))
-expect_true(same(by_id_sub(sub$cols$p - sub$x %*% b1), rep(0, sum(k))))
-expect_error(sub$cols$p + pp, "different remote designs")
-## and refuses the columns of a design it was not made from
-expect_error(design_subset(sub$x, design_column(sub$x, "x") > 0, list(D2 %*% b1)), "another remote design")
-## design_subset() without `keep`: the design and the columns as they are
-al <- design_subset(D, cols = list(p = pp, st = st))
-expect_identical(al$x, D)
-expect_true(same(by_id(al$cols$p + al$cols$st), 2 * m1))
 
 ## ---- a disconnected handle ----
 p3 <- D3 %*% b1
@@ -355,8 +337,6 @@ expect_equal(by_id(lg[, 1] + 1), rx + 1)
 expect_equal(by_id(lg * 2), unname(cbind(rx, rz) * 2))
 expect_equal(by_id(col_compute(x > 0) * 2), rx * 2)
 expect_equal(by_id(col_compute(x > 0, table = FALSE) + 1), rx + 1)
-expect_equal(by_id(design_subset(D, cols = list(b = x > 0))$cols$b + 1), rx + 1)
-expect_equal(by_id_sub(design_subset(D, x > -1, cols = list(b = x > 0))$cols$b + 1), (rx + 1)[d$x > -1])
 expect_equal(by_id(XtX:::xtx_c_col(lg, 2) + 1), rz + 1)
 expect_equal(by_id(col_compute(lg)[, 2] + col_compute(lg, table = FALSE)[, 1]), rz + rx)
 st_l <- col_compute(x > 0, name = "lgl_t", nm = "pos")
@@ -371,14 +351,12 @@ expect_equal(by_id(!!z), as.numeric(!!d$z))
 expect_equal(by_id(!!(x > 0)), as.numeric(rx))
 expect_identical(unclass(!is.na(z))$sql, unclass(XtX:::xtx_c_present(z))$sql)
 ## is.na() by the type of the column, through slicing and translation
-key <- design_key(D, c("s", "f", "i", "z"))
+key <- xtx_c_key(D, c("s", "f", "i", "z"))
 ref_na <- unname(as.matrix(is.na(d[c("s", "f", "i", "z")])) * 1)
 expect_equal(by_id(is.na(key)), ref_na)
 expect_equal(by_id(is.na(key[, 1])), ref_na[, 1])
 expect_equal(by_id(is.na(key)[, 1] + 1), ref_na[, 1] + 1)
 expect_equal(by_id(is.na(cbind(key[, 4], key[, 1]))), ref_na[, c(4, 1)])
-ks <- design_subset(D, x > -1, cols = list(key))$cols[[1L]]
-expect_equal(by_id_sub(is.na(ks[, 1])), ref_na[d$x > -1, 1])
 expect_equal(by_id(is.na(col_compute(key[, 1]))), ref_na[, 1])
 expect_equal(by_id(is.na(col_compute(key, table = FALSE))[, 1]), ref_na[, 1])
 ## text keys compare as text

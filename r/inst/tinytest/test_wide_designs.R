@@ -19,7 +19,7 @@ Db <- design_matrix(D, bad)
 for (x in list(D, Db, Db[integer(), ], -Db, d$x * D - Db)) {
     X <- as.matrix(x)
     for (j in list(integer(), c(1L, 1L), seq_len(ncol(x)), rev(seq_len(ncol(x))))) {
-        expect_true(strict_identical(design_columns(x, j), X[, j, drop = FALSE]))
+        expect_true(strict_identical(XtX:::xtx_design_columns(x[, j]), X[, j, drop = FALSE]))
     }
 }
 
@@ -29,7 +29,7 @@ Di <- design_matrix(~ 0 + m + m:x, d)
 d$m[3L, 2L] <- NA_integer_
 Di <- design_matrix(Di, d)
 j <- c(1L, 2L, 20L, 12L, 2L)
-expect_true(strict_identical(design_columns(Di, j), as.matrix(Di)[, j, drop = FALSE]))
+expect_true(strict_identical(as.matrix(Di[, j]), as.matrix(Di)[, j, drop = FALSE]))
 
 ## Integer labels far apart must cost space proportional to the rows.
 g <- rep(c(1L, 1000003L), 3)
