@@ -38,7 +38,7 @@ J <- stats::dlogis(e1) * X1 - stats::dlogis(e0) * X0
 derived <- XtX:::xtx_groups_from_designs(J)
 expect_false(is.null(derived))
 J_hash <- stats::dlogis(e1) * X1 - stats::dlogis(e0) * X0
-direct <- do.call(.Call, c(list(XtX:::C_xtx_row_groups), XtX:::jac_args(J_hash), list(NULL, 1)))
+direct <- do.call(.Call, c(list(XtX:::C_xtx_row_groups), XtX:::jac_args(J_hash)))
 names(direct) <- c("map", "first")
 expect_true(same_partition(derived, direct))
 V <- crossprod(matrix(rnorm(ncol(X0)^2), ncol(X0)))
@@ -66,24 +66,3 @@ g <- row_groups(design_matrix(~x, data.frame(x = as.double(keys))))
 u <- unique(keys)
 expect_identical(g$map, match(keys, u))
 expect_identical(g$first, match(u, keys))
-
-# the bucket count before the search, with a limit below the rows: NULL as soon as one numeric column has more distinct
-# values than the limit, otherwise the same groups as the search alone
-row_groups_ratio <- function(x, ratio) {
-    J <- XtX:::as_jac(design_matrix(~x, data.frame(x = x)))
-    do.call(.Call, c(list(XtX:::C_xtx_row_groups), XtX:::jac_args(J), list(NULL, ratio)))
-}
-set.seed(42)
-n <- 5000 # (the bucket count needs 4096 rows at least)
-expect_null(row_groups_ratio(rnorm(n), 0.5))
-expect_null(row_groups_ratio(rep(rnorm(n / 2 + 1), length.out = n), 0.5))
-for (k in c(n / 2, n / 2 - 1, 700, 3)) {
-    x <- sample(rep(rnorm(k), length.out = n))
-    g <- row_groups_ratio(x, 0.5)
-    u <- unique(x)
-    expect_identical(g[[1]], match(x, u), info = k)
-    expect_identical(g[[2]], match(u, x), info = k)
-}
-# few distinct values at first, many later: the early stop gives up, and
-# the search still rejects
-expect_null(row_groups_ratio(c(rep(1, 2000), rnorm(n - 2000)), 0.5))

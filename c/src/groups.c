@@ -653,38 +653,10 @@ static inline int rg_same(const rg_keys *K, xtx_len a, xtx_len b)
     return 1;
 }
 
-/* Count occupied hash buckets as a lower bound on distinct values. A
-   collision can only lower the count. The bitset is small enough to avoid
-   the random reads of representative rows in the exact hash table.
-   Give up early on columns with many repeats and use the exact search. */
-static int rg_buckets_exceed(const double *x, xtx_len n, double limit)
-{
-    if (n < 4096 || n > (1L << 26) || limit > 0.75 * n) return 0;
-    uint64_t size = 64;
-    while (size < 2 * (uint64_t) n) size *= 2;
-    uint64_t *seen = (uint64_t *) xtx_alloc((size_t) (size / 64), sizeof(uint64_t));
-    memset(seen, 0, (size_t) (size / 8));
-    xtx_len occupied = 0;
-    for (xtx_len i = 0; i < n; i++) {
-	uint64_t bucket = rg_mix(0x1234567ULL, rg_bits(x[i])) & (size - 1);
-	uint64_t bit = UINT64_C(1) << (bucket & 63);
-	uint64_t *word = &seen[bucket >> 6];
-	occupied += (*word & bit) == 0;
-	*word |= bit;
-	if (occupied > limit) return 1;
-	if ((i == 1023 && occupied < 768) || occupied + (n - i - 1) <= limit)
-	    break;
-    }
-    return 0;
-}
-
 /* The patterns of the rows of K: each row's 1-based id in mp (in order of
    first appearance), and their number U; or -1 as soon as more than
-   `limit` distinct rows are seen (then mp is partly written). With
-   `bound`, only whether the limit is exceeded: 0 as soon as it cannot be
-   (U and the rows left, each a new pattern at most, within the limit),
-   with mp partly written. */
-static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int bound, int *mp)
+   `limit` distinct rows are seen (then mp is partly written). */
+static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int *mp)
 {
     /* Each slot holds a representative row + 1. Its group id is already
        stored in mp. Grow only when a new group would exceed half load. */
@@ -694,7 +666,6 @@ static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int bound
     int U = 0;
 
     for (xtx_len i = 0; i < n; i++) {
-	if (bound && (double) U + (double) (n - i) <= limit) break;
 	uint64_t h = rg_hash(K, i);
 	xtx_len s = (xtx_len)(h & mask);
 	while (slot[s] && !rg_same(K, slot[s] - 1, i))
@@ -733,38 +704,15 @@ static xtx_len rg_hash_rows(const rg_keys *K, xtx_len n, double limit, int bound
 	mp[i] = U;
     }
     free(slot);
-    return bound ? 0 : U;
+    return U;
 }
 
-/* Returns -1 as soon as more than max_ratio * n distinct rows are seen.
-   Two rows that differ in one key column differ, so the rows have at least
-   as many patterns as any key column has distinct values: when the limit
-   is below n (otherwise it cannot be exceeded), the distinct values of
-   one key column are counted first, by the same search on that column
-   alone, which stops as soon as they exceed the limit, or as soon as they
-   no longer can (the rows left, all new values at most, would not take
-   them beyond it). When they exceed it, the rows exceed it too, and the
-   answer (-1) is the same as that of the search on every column, at
-   the cost of one column instead of all of them. The
-   column is the first numeric one (doubles), or none: a factor's codes
-   take at most as many values as it has levels, and a numeric variable
-   is the column whose values can be distinct in every row. When the
-   limit is not exceeded, the search on every column follows, as without
-   this bound (the pass over part of one column is then the cost of the
-   bound: with the limit at half the rows n / 2, at most n / 2 + d rows,
-   d the column's distinct values). */
 xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *const *dc,
-		       xtx_len n, double max_ratio, int *map, int **first)
+		       xtx_len n, double limit, int *map, int **first)
 {
     if (n > INT_MAX) xtx_error("too many rows");
     rg_keys K = {nint, ndbl, ic, dc};
-    double limit = max_ratio * (double) n;
-    if (limit < (double) n && ndbl > 0) {
-	if (rg_buckets_exceed(dc[0], n, limit)) return -1;
-	rg_keys K1 = {0, 1, NULL, dc};
-	if (rg_hash_rows(&K1, n, limit, 1, map) < 0) return -1;
-    }
-    xtx_len U = rg_hash_rows(&K, n, limit, 0, map);
+    xtx_len U = rg_hash_rows(&K, n, limit, map);
     if (U < 0) return -1;
 
     int *fst = (int *) xtx_alloc((size_t) (U > 0 ? U : 1), sizeof(int));
@@ -782,7 +730,7 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
     if (n > INT_MAX) xtx_error("too many rows");
     rg_keys K = {0, ndbl, NULL, dc};
     int *mp = (int *) xtx_alloc((size_t) (n > 0 ? n : 1), sizeof(int));
-    return rg_hash_rows(&K, n, limit, 0, mp);
+    return rg_hash_rows(&K, n, limit, mp);
 }
 
 /* Exact row patterns across batches. Unlike xtx_group_rows there is no

@@ -27,7 +27,7 @@ xtx_len xtx_core_cell_map(int k, const int *const *codes, const int *levels, int
     }
     /* When the Cartesian product fits the search range, level codes
        provide a collision-free index. Allocate ids only for seen cells. */
-    if (!size) return xtx_group_rows(k, codes, 0, NULL, n, (double) cap / n, map, first);
+    if (!size) return xtx_group_rows(k, codes, 0, NULL, n, cap, map, first);
     int m = 0, *slot = (int *) xtx_alloc(size, sizeof(int)), *rows = (int *) xtx_alloc(size, sizeof(int));
     memset(slot, 0, size * sizeof(int));
     for (int i = 0; i < n; i++) {

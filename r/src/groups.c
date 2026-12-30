@@ -4,7 +4,7 @@
  *  Two rows of a design (or Jacobian) give the same row-wise results when
  *  every input the row's entries depend on has the same bits: the codes of
  *  the factors and the values of the numeric variables used by the terms,
- *  the per-row scales, and an optional group code.  xtx_row_groups() gathers
+ *  and the per-row scales.  xtx_row_groups() gathers
  *  those key columns and calls the core (xtx_group_rows(), core/groups.c),
  *  which hashes the bits, confirms every match by comparing them exactly,
  *  and gives, for each row, the 1-based id of its pattern (in order of first
@@ -64,19 +64,17 @@ static int design_nkeys(SEXP setup, SEXP variable)
     return total;
 }
 
-/* .Call(C_xtx_row_groups, setup1, vars1, s1, setup2, vars2, s2, group, max_ratio)
-   Returns NULL as soon as more than max_ratio * n distinct rows are seen.
-   The search and its bounds are in the core (xtx_group_rows()). */
+/* .Call(C_xtx_row_groups, setup1, vars1, s1, setup2, vars2, s2)
+   The search is in the core (xtx_group_rows()). */
 SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
-		   SEXP s2, SEXP group, SEXP max_ratio_)
+		   SEXP s2)
 {
     SEXP var1 = PROTECT(xtx_vars(setup1, vars1));
     SEXP var2 = PROTECT(isNull(setup2) ? R_NilValue : xtx_vars(setup2, vars2));
     R_xlen_t n = nrows(VECTOR_ELT(vars1, 0));
     if (n > INT_MAX) error("too many rows");
-    double max_ratio = asReal(max_ratio_);
 
-    int cap = design_nkeys(setup1, var1) + 4 +
+    int cap = design_nkeys(setup1, var1) + 2 +
 	(isNull(setup2) ? 0 : design_nkeys(setup2, var2));
     keycols K;
     K.nint = K.ndbl = 0;
@@ -86,15 +84,10 @@ SEXP xtx_row_groups(SEXP setup1, SEXP vars1, SEXP s1, SEXP setup2, SEXP vars2,
     if (!isNull(setup2)) design_keys(&K, setup2, var2, n);
     if (!isNull(s1) && XLENGTH(s1) > 1) add_dbl(&K, REAL_RO(s1));
     if (!isNull(s2) && XLENGTH(s2) > 1) add_dbl(&K, REAL_RO(s2));
-    if (!isNull(group)) add_int(&K, INTEGER(group));
 
     SEXP map = PROTECT(allocVector(INTSXP, n));
     int *first;
-    R_xlen_t U = xtx_group_rows(K.nint, K.ic, K.ndbl, K.dc, n, max_ratio, INTEGER(map), &first);
-    if (U < 0) {
-	UNPROTECT(3);
-	return R_NilValue;
-    }
+    R_xlen_t U = xtx_group_rows(K.nint, K.ic, K.ndbl, K.dc, n, (double) n, INTEGER(map), &first);
     SEXP fst = PROTECT(allocVector(INTSXP, U));
     if (U > 0) memcpy(INTEGER(fst), first, sizeof(int) * (size_t) U);
     SEXP out = PROTECT(allocVector(VECSXP, 2));

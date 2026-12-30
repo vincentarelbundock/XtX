@@ -607,29 +607,22 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
     }
     always <- isTRUE(mode)
     cache <- J$cache
-    g <- if (!is.null(cache)) cache$groups else NULL
+    g <- cache$groups
     if (is.null(g)) {
-        n <- nrow(J)
+        limit <- if (always) Inf else xtx_dedup_limit(nrow(J), cost)
         g <- xtx_groups_from_designs(J)
-        if (!is.null(g) && !always) {
-            if (length(g$first) >= xtx_dedup_limit(n, cost)) {
+        if (!is.null(g)) {
+            if (length(g$first) >= limit) {
                 return(NULL)
             }
-        }
-        if (is.null(g)) {
-            if (!always && !xtx_dedup_bound_below(J, xtx_dedup_limit(n, cost))) {
+        } else {
+            if (!always && !xtx_dedup_bound_below(J, limit)) {
                 return(NULL)
             }
-            g <- do.call(
-                .Call,
-                c(list(C_xtx_row_groups), jac_args(J), list(NULL, 1))
-            )
-            if (is.null(g)) g <- FALSE else names(g) <- c("map", "first")
+            g <- do.call(.Call, c(list(C_xtx_row_groups), jac_args(J)))
+            names(g) <- c("map", "first")
         }
         if (!is.null(cache)) cache$groups <- g
-    }
-    if (isFALSE(g)) {
-        return(NULL)
     }
     if (!is.null(group)) {
         ## patterns within groups: combine the cached ids with the group codes
@@ -652,13 +645,13 @@ xtx_groups_from_designs <- function(J) {
         return(NULL)
     }
     g1 <- J$design$cache$groups
-    if (!is.list(g1)) {
+    if (is.null(g1)) {
         return(NULL)
     }
     map <- g1$map
     if (!is.null(J$design2)) {
         g2 <- J$design2$cache$groups
-        if (!is.list(g2)) {
+        if (is.null(g2)) {
             return(NULL)
         }
         key <- (map - 1) * length(g2$first) + g2$map # exact: below 2^53

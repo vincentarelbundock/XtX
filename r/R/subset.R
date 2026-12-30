@@ -58,11 +58,10 @@ xtx_col_index <- function(j, cn, p = length(cn)) {
 
 ## Cached groups of identical rows carry over to the selected rows: rows in
 ## one group still have the same bits in every input. Renumbered in order of
-## first appearance, as xtx_dedup_groups() numbers them. A failed search
-## (FALSE) is not carried over, since the subset may have fewer distinct rows.
+## first appearance, as xtx_dedup_groups() numbers them.
 xtx_carry_groups <- function(x, out, rows) {
-    g <- if (is.environment(x$cache)) x$cache$groups else NULL
-    if (!is.list(g)) {
+    g <- x$cache$groups
+    if (is.null(g)) {
         return(invisible(NULL))
     }
     m <- g$map[rows]

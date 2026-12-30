@@ -52,7 +52,7 @@ SEXP xtx_c_patterns_new(void);
 SEXP xtx_c_patterns_add(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_patterns_totals(SEXP, SEXP);
 SEXP xtx_c_patterns_free(SEXP);
-SEXP xtx_row_groups(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_row_groups(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_distinct_rows(SEXP, SEXP);
 SEXP xtx_jac_entries_mean(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_jac_finite(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);

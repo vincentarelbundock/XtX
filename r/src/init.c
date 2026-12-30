@@ -94,7 +94,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_c_patterns_add", (DL_FUNC) &xtx_c_patterns_add, 8},
     {"xtx_c_patterns_totals", (DL_FUNC) &xtx_c_patterns_totals, 2},
     {"xtx_c_patterns_free", (DL_FUNC) &xtx_c_patterns_free, 1},
-    {"xtx_row_groups", (DL_FUNC) &xtx_row_groups, 8},
+    {"xtx_row_groups", (DL_FUNC) &xtx_row_groups, 6},
     {"xtx_distinct_rows", (DL_FUNC) &xtx_distinct_rows, 2},
     {"xtx_jac_entries_mean", (DL_FUNC) &xtx_jac_entries_mean, 7},
     {"xtx_jac_finite", (DL_FUNC) &xtx_jac_finite, 7},
