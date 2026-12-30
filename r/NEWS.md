@@ -25,7 +25,7 @@
 * Times in `levels`, and in the lookups `g %*% v` of a design on a database, are
   compared to the microsecond, not by their text, which has no fractions of a second:
   the levels of a `TIMESTAMP` column gave an error, or missing values. Times of a
-  database that R cannot tell apart, in nanoseconds, are an error.
+  database that R cannot hold, such as nanoseconds, are an error.
 * `as.matrix()` of a design with a large factor or an interaction of factors, and of
   some columns of a design, takes less time.
 * `na.action` is honoured with a formula, as in `model.frame()`, in memory and on

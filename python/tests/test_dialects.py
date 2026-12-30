@@ -323,8 +323,8 @@ def test_groups_by_a_time(con, zone):
         pytest.skip("another database")
     i = np.arange(300)
     kind = "TIMESTAMP WITH TIME ZONE" if zone else "TIMESTAMP" if name == "postgres" else "DATETIME(6)"
-    _table(con, f"x INTEGER, s {kind}, d DATE, h TIME(6)", [
-        f"({k % 7}, '2024-03-01 10:00:00.{k % 150:06d}', '2024-03-0{k % 5 + 1}', '10:00:00.{k % 3:06d}')"
+    _table(con, f"x INTEGER, s {kind}, d DATE, h TIME(6)" + " WITH TIME ZONE" * zone, [
+        f"({k % 7}, '2024-03-01 10:00:00.{k % 150:06d}', '2024-03-0{k % 5 + 1}', '10:00:00.{k % 3:06d}{'+05:30' * zone}')"
         for k in i])
     if zone:
         con.execute("SET TIME ZONE 'America/New_York'")

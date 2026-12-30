@@ -2036,7 +2036,7 @@ char *xtx_sql_first_type(const char *select, const char *name)
     return sb_take(&b);
 }
 
-char *xtx_sql_copy(const char *name, const char *from)
+char *xtx_sql_copy(const char *name, const char *from, const char *select, int n, const char *const *times)
 {
     sbuf b;
     sb_init(&b);
@@ -2044,6 +2044,9 @@ char *xtx_sql_copy(const char *name, const char *from)
     quote_into(&b, name);
     sb_puts(&b, " AS SELECT * FROM ");
     quote_into(&b, from);
+    for (int i = 0; i < n; i++)   /* (the type alone: no row is read) */
+	sb_printf(&b, "%s (SELECT typeof(any_value(k)) FROM (SELECT %s AS k FROM (%s) AS s LIMIT 0)) <> 'TIMESTAMP_NS'",
+		  i ? " AND" : " WHERE", times[i], select);
     return sb_take(&b);
 }
 

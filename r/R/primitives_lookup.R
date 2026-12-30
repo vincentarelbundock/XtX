@@ -95,7 +95,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     ## is to the node)
     tn <- xtx_tmp_name("xtx_lookup")
     xtx_drop_unused(con)
-    xtx_write_temp(con, tn, tab)
+    xtx_write_lookup(frame, tn, tab, ksql, names(levels))
     holder <- new.env(parent = emptyenv())
     holder$con <- con
     xtx_drop_later(holder, tn)
@@ -118,16 +118,17 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
 ## A data frame written to the temporary table `name`: registered with
 ## DuckDB and copied by one statement (DBI::dbWriteTable() first probes
 ## for the table, which costs much more than the copy of a lookup table).
-xtx_write_temp <- function(con, name, df) {
+## Returns the number of rows; none if a key of `times`, SQL over the rows of
+## `select`, is in nanoseconds (DuckDB).
+xtx_write_temp <- function(con, name, df, select = NULL, times = NULL) {
     if (xtx_is_db(con)) {
         DBI::dbWriteTable(con$con, name, df, temporary = TRUE)
-        return(invisible(name))
+        return(invisible(nrow(df)))
     }
     reg <- paste0(name, "_r")
     duckdb::duckdb_register(con, reg, df)
     on.exit(duckdb::duckdb_unregister(con, reg))
-    xtx_db_execute(con, .Call(C_xtx_c_sql_text, "copy", list(name, reg)))
-    invisible(name)
+    invisible(xtx_db_execute(con, .Call(C_xtx_c_sql_text, "copy", list(name, reg, select, times))))
 }
 
 ## The row of `levels` with the same values as each row of `key` (lists of
@@ -183,15 +184,50 @@ xtx_group_rows <- function(D, keys, cache, query) {
         if (any(vapply(exact[at][text], function(k) is.character(xtx_key_numbers(k)), NA))) rows <- exact else text <- none
     }
     levels <- stats::setNames(rows[at], cache$names)
-    if (any(vapply(levels, inherits, NA, "POSIXct")) && anyDuplicated(levels)) {
-        stop(
-            sprintf("The times of the key `%s` differ by less than R can hold: ", paste(cache$names, collapse = "`, `")),
-            "round them in the database, for instance to microseconds.",
-            call. = FALSE
-        )
-    }
+    if (any(vapply(levels, inherits, NA, "POSIXct")) && anyDuplicated(levels)) xtx_times_cut(cache$names)
     ord <- xtx_key_order(levels, text)
     list(rows = rows[ord, , drop = FALSE], levels = xtx_key_levels(levels[ord, , drop = FALSE], cache$bare))
+}
+
+## The table `name` of a lookup, with the levels of the keys `ksql` first. A
+## level that is a time must be the time of the database, or its rows would
+## find none. R holds the microseconds until 2^33 seconds from 1970, and cuts
+## the nanoseconds of DuckDB: no level is copied if a key has those, and then,
+## as for later times, the text of the times in the database is read.
+xtx_write_lookup <- function(frame, name, tab, ksql, names) {
+    con <- xtx_con(frame)
+    time <- vapply(tab[seq_along(ksql)], inherits, NA, "POSIXct", USE.NAMES = FALSE)
+    if (!any(time) || (xtx_is_db(con) && con$dialect == "sqlite")) return(xtx_write_temp(con, name, tab))
+    keys <- ksql[time]
+    fr <- xtx_frame_ready(frame, keys)
+    check <- function() {
+        exact <- xtx_query(fr, xtx_sql_reduce(fr, "sum", keys, NULL, text = rep(TRUE, length(keys))))
+        for (text in exact[seq_along(keys)]) {
+            year <- suppressWarnings(as.numeric(sub("-.*", "", text)))
+            late <- is.finite(year) & (year < 1698 | year > 2241 | grepl("BC", text, fixed = TRUE))
+            fraction <- ifelse(grepl(".", text, fixed = TRUE), sub("^[^.]*(\\.[0-9]+).*$", "0\\1", text), "0")
+            ## (R holds the later times to 2^-10 seconds at least)
+            if (any(grepl("\\.[0-9]{6}[0-9]*[1-9]", fraction)) || any((as.numeric(fraction[late]) * 1024) %% 1 != 0)) {
+                xtx_times_cut(names[time])
+            }
+        }
+    }
+    late <- function(k) any(is.finite(k) & abs(as.double(k)) >= 2^33)
+    if (any(vapply(tab[seq_along(ksql)][time], late, NA))) check()
+    if (xtx_is_db(con)) return(xtx_write_temp(con, name, tab))
+    if (nrow(tab) && !xtx_write_temp(con, name, tab, fr$src$select, keys)) {
+        check()
+        xtx_db_execute(con, .Call(C_xtx_c_sql_text, "drop_table", list(name)))
+        xtx_write_temp(con, name, tab)
+    }
+}
+
+xtx_times_cut <- function(names) {
+    stop(
+        sprintf("The times of the key `%s` have more digits than R can hold: ", paste(names, collapse = "`, `")),
+        "round them in the database, for instance to microseconds.",
+        call. = FALSE
+    )
 }
 
 ## The levels as in memory: strings for the values of an ENUM, and logical

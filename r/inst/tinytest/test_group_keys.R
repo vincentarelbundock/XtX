@@ -91,7 +91,34 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
         expect_equal(crossprod(R, again %*% seq_len(g$G))[1L], 1500 * (g$G + 1), info = k)
         expect_error(design_groups(R, k, levels = g$levels[c(1L, 1L), , drop = FALSE]), "no repeated rows", info = k)
     }
-    expect_error(suppressWarnings(design_groups(R, "ns", lazy = FALSE)), "less than R can hold")
+    # no other statement for a time to the microsecond than for a number
+    sent <- function(k) {
+        log <- new.env()
+        op <- options(xtx.sql_log = log)
+        on.exit(options(op))
+        g <- design_groups(R, k)
+        crossprod(R, g %*% seq_len(g$G))
+        length(log$sql)
+    }
+    expect_identical(sent("s"), sent("d"))
+    # times that R cannot hold are an error, also when it can tell them apart
+    DBI::dbExecute(con, paste(
+        "CREATE TABLE late AS SELECT i AS x, make_timestamp_ns(1709287200000000100 + i * 1000000000) AS second,",
+        "make_timestamp_ns(1709287200000001000 + i * 1000000000) AS whole,",
+        "TIMESTAMP '2300-01-01 00:00:00.000003' + i * INTERVAL 1 SECOND AS far, TIMESTAMP '9999-12-31 23:59:59.5' AS last,",
+        "TIMESTAMP '2024-01-01 00:00:00.000003' + i * INTERVAL 1 HOUR AS near FROM range(3) r(i)"
+    ))
+    L <- design_matrix(~x, con, table = "late")
+    for (k in c("second", "far")) {
+        g <- suppressWarnings(design_groups(L, k, lazy = FALSE))
+        expect_error(g %*% seq_len(g$G), "more digits than R can hold", info = k)
+        expect_error(crossprod(L, design_groups(L, k, levels = g$levels) %*% seq_len(g$G)), "more digits", info = k)
+    }
+    for (k in c("whole", "last", "near")) {
+        g <- suppressWarnings(design_groups(L, k, lazy = FALSE))
+        expect_equal(crossprod(L, g %*% seq_len(g$G))[1L], if (k == "last") 3 else 6, info = k)
+    }
+    expect_error(suppressWarnings(design_groups(R, "ns", lazy = FALSE)), "more digits than R can hold")
     DBI::dbDisconnect(con, shutdown = TRUE)
 }
 

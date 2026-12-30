@@ -1053,7 +1053,7 @@ char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const
 static const struct { const char *op, *sig; } builders[] = {
     {"fn", "sS"}, {"fn_once", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"within", "snsssS?n"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
-    {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
+    {"key_range", "ss"}, {"copy", "ss?s?S"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
     {"definitions", "s"}, {"source", "ss?S?S?N?s"}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
@@ -1127,7 +1127,10 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else if (!strcmp(op, "count")) *out = xtx_sql_count(str(a), str(a + 1));
     else if (!strcmp(op, "count_missing")) *out = xtx_sql_count_missing(str(a), str(a + 1));
     else if (!strcmp(op, "key_range")) *out = xtx_sql_key_range(str(a), str(a + 1));
-    else if (!strcmp(op, "copy")) *out = xtx_sql_copy(str(a), str(a + 1));
+    else if (!strcmp(op, "copy")) {
+        if (a[3].n && !str(a + 2)) return -2;
+        *out = xtx_sql_copy(str(a), str(a + 1), str(a + 2), a[3].n, a[3].s);
+    }
     else if (!strcmp(op, "numbers")) *out = xtx_sql_numbers(str(a), str(a + 1), str(a + 2));
     else if (!strcmp(op, "rows")) {
         if (a[3].n && a[3].n != a[2].n) return -2;
