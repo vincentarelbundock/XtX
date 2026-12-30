@@ -12,14 +12,18 @@ from XtX import _core
 
 def test_rank_policy_boundaries():
     dg = np.array([0., 1e-280, 1e280])
-    _, dres, lower = _core.qr_plan(dg, 3, 1e-7, 1.)
+    dres, lower = _core.qr_plan(dg, 3, 1e-7, 1.)
     assert lower is None and dres[0] == 0 and np.isnan(dres[1:]).all()
     assert _core.qr_plan(np.array([1e-281]), 1, 1e-7, 0.) is None
-    assert _core.qr_plan(np.ones(128), 128, 1e-7, 0.)[2] is not None
-    assert _core.qr_recheck(np.zeros(1), np.ones(1), np.ones(1), .5) is None
-    dres, take = _core.qr_recheck(np.ones(2), np.array([.5, 0.]), np.ones(2), .5)
-    np.testing.assert_array_equal(dres, [.25, 0.])
-    np.testing.assert_array_equal(take, [1, 0])
+    assert _core.qr_plan(np.ones(128), 128, 1e-7, 0.)[1] is not None
+    nan = np.full(3, np.nan)
+    assert _core.qr_recheck(np.zeros(3), [1], np.ones(1), np.ones(1), .5, nan) is None
+    # a tie is kept, and the columns after it are judged again
+    dres = _core.qr_recheck(np.ones(3), [1, 3], np.array([.5, 0.]), np.ones(2), .5, nan)
+    np.testing.assert_array_equal(dres, [.25, np.nan, np.nan])
+    assert np.isnan(nan).all()
+    # no suspect is independent
+    assert _core.qr_recheck(np.ones(3), [2, 3], np.array([.4, 0.]), np.ones(2), .5, nan).size == 0
 
 
 def test_refine_rejects_whole_response():
@@ -400,17 +404,19 @@ def test_core_chol_pivot_matches_rule():
     X = rng.normal(size=(30, 5))
     X[:, 3] = X[:, 1] + X[:, 0]
     G = X.T @ X
-    dg = np.diag(G).copy()
     nan = np.full(5, np.nan)
-    R, rank, pv, sus = _core.chol_pivot(G, dg, 1e-14, True, None, None, 5, nan)
-    assert rank == 4 and list(pv) == [1, 2, 3, 5, 4] and len(sus) == 0
+    # the dependent column is a suspect: listed, not judged from G
+    R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 30, nan)
+    assert rank == 4 and list(pv) == [1, 2, 3, 5, 4] and list(sus) == [4]
     np.testing.assert_allclose(R[:3, :3].T @ R[:3, :3], G[:3, :3])
-    # lup: columns after the first `lup` taken are not tested
-    R, rank, pv, sus = _core.chol_pivot(G, dg, 1e-14, True, None, None, 2, nan)
+    # judged from the data by the caller: dropped, or taken with this residual
+    for d, r in ((0.0, 4), (1e-20, 4), (1.0, 5)):
+        dres = np.array([np.nan, np.nan, np.nan, d, np.nan])
+        R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 30, dres)
+        assert rank == r and len(sus) == 0 and (r == 4 or R[3, 3] == 1.0)
+    # with two rows, the columns after the first two taken are not tested
+    R, rank, pv, sus = _core.chol_pivot(G, 1e-7, 2, nan)
     assert rank == 2 and list(pv) == [1, 2, 3, 4, 5]
-    # a suspect band: the dependent column is listed, not judged
-    R, rank, pv, sus = _core.chol_pivot(G, dg, 1e-14, True, np.full(5, -np.inf), 1e-8 * dg, 5, nan)
-    assert list(sus) == [4] and rank == 4
 
 
 @pytest.mark.parametrize("dense", [False, True])

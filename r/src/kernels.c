@@ -518,28 +518,27 @@ SEXP xtx_call_center_closed(SEXP K, SEXP member, SEXP shift, SEXP T)
 SEXP xtx_call_qr_plan(SEXP dg, SEXP n, SEXP tol, SEXP minabs, SEXP remote)
 {
     R_xlen_t p = XLENGTH(dg);
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    SEXP hi = SET_VECTOR_ELT(out, 0, allocVector(REALSXP, p));
-    SEXP dr = SET_VECTOR_ELT(out, 1, allocVector(REALSXP, p));
-    SEXP lower = SET_VECTOR_ELT(out, 2, allocVector(REALSXP, p));
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    SEXP dr = SET_VECTOR_ELT(out, 0, allocVector(REALSXP, p));
+    SEXP lower = SET_VECTOR_ELT(out, 1, allocVector(REALSXP, p));
     int mode = xtx_qr_plan(p, asReal(n), REAL_RO(dg), asReal(tol), asReal(minabs),
-                           asLogical(remote), REAL(hi), REAL(dr), REAL(lower));
-    if (mode != 2) SET_VECTOR_ELT(out, 2, R_NilValue);
+                           asLogical(remote), REAL(dr), REAL(lower));
+    if (mode != 2) SET_VECTOR_ELT(out, 1, R_NilValue);
     UNPROTECT(1);
     return mode ? out : R_NilValue;
 }
 
-SEXP xtx_call_qr_recheck(SEXP dg, SEXP res, SEXP norm, SEXP tol)
+/* The residuals `dres` to factor again with, no value when the factorization
+   stands, or NULL (underflow). */
+SEXP xtx_call_qr_recheck(SEXP dg, SEXP suspects, SEXP res, SEXP norm, SEXP tol, SEXP dres)
 {
-    R_xlen_t k = XLENGTH(dg);
+    R_xlen_t k = XLENGTH(suspects);
     if (XLENGTH(res) != k || XLENGTH(norm) != k) error("inconsistent QR norm lengths");
-    SEXP out = PROTECT(allocVector(VECSXP, 2));
-    SEXP dr = SET_VECTOR_ELT(out, 0, allocVector(REALSXP, k));
-    SEXP taken = SET_VECTOR_ELT(out, 1, allocVector(LGLSXP, k));
-    int ok = xtx_qr_recheck(k, REAL_RO(dg), REAL_RO(res), REAL_RO(norm), asReal(tol),
-                            REAL(dr), LOGICAL(taken));
+    SEXP out = PROTECT(duplicate(dres));
+    int again = xtx_qr_recheck(XLENGTH(dg), REAL_RO(dg), k, INTEGER_RO(suspects), REAL_RO(res),
+                               REAL_RO(norm), asReal(tol), REAL(out));
     UNPROTECT(1);
-    return ok ? out : R_NilValue;
+    return again == 2 ? out : again ? allocVector(REALSXP, 0) : R_NilValue;
 }
 
 SEXP xtx_call_qr_update(SEXP b, SEXP db, SEXP last)
@@ -556,29 +555,23 @@ SEXP xtx_call_qr_update(SEXP b, SEXP db, SEXP last)
 
 /* Pivoted Cholesky factor with the limited column pivoting of dqrdc2 (as in
    qr() and lm()): the loop is xtx_core_chol_pivot() of the shared core
-   (core/chol.c), which describes the rule, the suspect band and the
-   arguments.  Returns list(R, rank, pivot, suspects): R is p x p upper
+   (core/chol.c), which describes the rule and the arguments; n is the
+   number of rows.  Returns list(R, rank, pivot, suspects): R is p x p upper
    triangular in pivoted order, with zeros in the block of the moved
    columns' residuals; pivot and suspects are 1-based. */
-SEXP xtx_chol_pivot(SEXP G_, SEXP scale_, SEXP tol_, SEXP ties_, SEXP lo_, SEXP hi_, SEXP lup_,
-		   SEXP dres_)
+SEXP xtx_chol_pivot(SEXP G_, SEXP tol_, SEXP n_, SEXP dres_)
 {
     int p = nrows(G_);
-    if (ncols(G_) != p) error("internal error: G must be square");
-    if (XLENGTH(dres_) != p || XLENGTH(scale_) != p) error("internal error: dres and scale must have p values");
-    int band = XLENGTH(lo_) > 0;
-    if (band && (XLENGTH(lo_) != p || XLENGTH(hi_) != p)) error("internal error: lo and hi must have p values");
-    int lup = asInteger(lup_);
-    if (lup == NA_INTEGER || lup > p) lup = p;
+    if (ncols(G_) != p || XLENGTH(dres_) != p) error("internal error: G must be p x p, with p residuals");
+    double n = asReal(n_);
     int p1 = p > 0 ? p : 1;
     int *sus = (int *) R_alloc(p1, sizeof(int));
     SEXP out = PROTECT(allocVector(VECSXP, 4));
     SEXP Rout = SET_VECTOR_ELT(out, 0, allocMatrix(REALSXP, p, p));
     int *pv = INTEGER(SET_VECTOR_ELT(out, 2, allocVector(INTSXP, p)));
     int nsus = 0;
-    int k = xtx_core_chol_pivot(p, REAL_RO(G_), REAL_RO(scale_), asReal(tol_), asLogical(ties_) == TRUE,
-				band ? REAL_RO(lo_) : NULL, band ? REAL_RO(hi_) : NULL, lup,
-				REAL_RO(dres_), REAL(Rout), pv, sus, &nsus);
+    int k = xtx_core_chol_pivot(p, REAL_RO(G_), asReal(tol_), n < p ? (int) n : p, REAL_RO(dres_),
+				REAL(Rout), pv, sus, &nsus);
     SET_VECTOR_ELT(out, 1, ScalarInteger(k));
     int *sv = INTEGER(SET_VECTOR_ELT(out, 3, allocVector(INTSXP, nsus)));
     for (int q = 0; q < nsus; q++) sv[q] = sus[q];

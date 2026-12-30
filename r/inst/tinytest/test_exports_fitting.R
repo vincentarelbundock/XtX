@@ -1,6 +1,6 @@
 ## The exported functions that fitting code is written with (xtx.fit uses
 ## no internal function of XtX): col_math(), col_pmin() and col_pmax(checked
-## = FALSE), augmented_gram(), qr(D, y =), pivoted_chol(),
+## = FALSE), augmented_gram(), qr(D, y =),
 ## xtx_c_key(), is.na() of a key,
 ## key_codes(), design_statistic() and the group functions on bare codes,
 ## the unexported design_group_sums() (bare codes and groupings), and the
@@ -123,14 +123,6 @@ yb <- dz$y
 yb[1] <- 1e-60
 mb <- XtX:::xtx_augmented_gram(Dz, yb, dz$w)
 expect_identical(mb$xty, crossprod(Dz, dz$w * yb))
-
-## ---- pivoted_chol() ----
-Z <- cbind(1, x = 1:6, x2 = 2 * (1:6), z = c(1, 0, 2, 1, 3, 0))
-G <- crossprod(Z)
-ch <- pivoted_chol(G, diag(G), 1e-14)
-expect_identical(ch$rank, 3L)
-expect_identical(ch$pivot, c(1L, 2L, 4L, 3L))
-expect_true(same(crossprod(ch$R[1:3, 1:3]), G[c(1, 2, 4), c(1, 2, 4)]))
 
 keep <- d$x > 0
 ok <- !is.na(d$a)

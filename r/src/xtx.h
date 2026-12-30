@@ -68,9 +68,9 @@ SEXP xtx_call_center_shift(SEXP);
 SEXP xtx_call_center_check(SEXP, SEXP, SEXP);
 SEXP xtx_call_center_closed(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_call_qr_plan(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_call_qr_recheck(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_call_qr_recheck(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_call_qr_update(SEXP, SEXP, SEXP);
-SEXP xtx_chol_pivot(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_chol_pivot(SEXP, SEXP, SEXP, SEXP);
 /* xrtg */
 SEXP xtx_struct_ok(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_struct_info(SEXP, SEXP);

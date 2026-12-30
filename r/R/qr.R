@@ -268,7 +268,7 @@ xtx_qr_centered <- function(ch, G, Tm, xs, mc, Y = NULL) {
     al <- ch$pivot[seq_len(p) > k]
     ## The kept columns are in increasing order, so that T[keep, keep] is
     ## upper triangular and R~ T^-1 a triangular factor: lm()'s pivoting
-    ## (xtx_chol_pivot()) takes columns in order and moves only the others
+    ## (xtx_qr_chol()) takes columns in order and moves only the others
     ## to the end. Anything else would be a bug, not a design to fall back
     ## on silently.
     if (is.unsorted(keep)) {
@@ -854,97 +854,14 @@ print.xtx_qr_aux <- function(x, ...) {
     invisible(x)
 }
 
-#' Pivoted Cholesky factor with limited pivoting
-#'
-#' `pivoted_chol()` factors a symmetric positive semi-definite matrix `G`
-#' (such as `X'X`) with the limited pivoting of [stats::lm()]: columns are
-#' taken in order, and a column whose squared residual norm `d` after the
-#' columns taken before it is not above `tol * scale[j]` is moved to the
-#' end. This is the kernel of [qr()][design_methods] of a design, and of fits
-#' with fixed effects.
-#'
-#' From `G` alone, `d` is accurate only to rounding, so columns near the
-#' threshold cannot be judged. With `band`, columns with `lo <= d <= hi`
-#' are *suspects*: `recheck(ch, cols)` is called with the current
-#' factorization and the suspect columns, and returns their squared
-#' residual norms computed from the data. The factorization is repeated
-#' until every suspect was judged against the columns actually taken before
-#' it.
-#'
-#' @param G A symmetric numeric matrix.
-#' @param scale One positive number per column: the scale of its squared
-#'   norm (such as `diag(G)`).
-#' @param tol The tolerance, relative to `scale`.
-#' @param ties `"keep"`: a column is taken when `d >= tol * scale[j]` (the
-#'   rule of `lm()`); `"drop"`: when `d > tol * scale[j]`.
-#' @param band `NULL`, or a list with `lo` and `hi`, one value per column:
-#'   the range of `d` in which a column is a suspect.
-#' @param recheck With `band`, a function of the factorization and the
-#'   suspect columns that returns a list with `dres` (their squared residual
-#'   norms) and `taken` (which of them pass the rule), or `NULL` to give up.
-#' @param lup Columns are tested until this many are taken.
-#' @param dres Squared residual norms known in advance (`NA`: not known).
-#' @return A list with `R` (the upper triangular factor, columns in pivoted
-#'   order), `rank`, `pivot` and `suspects`; `NULL` when `recheck()` gave
-#'   up.
-#' @examples
-#' X <- cbind(1, x = 1:5, x2 = 2 * (1:5), z = c(1, 0, 2, 1, 3))
-#' G <- crossprod(X)
-#' ch <- pivoted_chol(G, diag(G), 1e-14)
-#' ch$rank
-#' ch$pivot
-#' @noRd
-pivoted_chol <- function(
-    G,
-    scale,
-    tol,
-    ties = c("keep", "drop"),
-    band = NULL,
-    recheck = NULL,
-    lup = ncol(G),
-    dres = rep(NA_real_, ncol(G))
-) {
-    ties <- match.arg(ties)
-    p <- ncol(G)
-    lo <- if (is.null(band)) double(0) else as.double(band$lo)
-    hi <- if (is.null(band)) double(0) else as.double(band$hi)
-    repeat {
-        ch <- .Call(
-            C_xtx_chol_pivot,
-            G,
-            as.double(scale),
-            as.double(tol),
-            ties == "keep",
-            lo,
-            hi,
-            as.integer(lup),
-            as.double(dres)
-        )
-        names(ch) <- c("R", "rank", "pivot", "suspects")
-        new <- ch$suspects[is.na(dres[ch$suspects])]
-        if (length(new) == 0L) {
-            return(ch)
-        }
-        v <- recheck(ch, new)
-        if (is.null(v)) {
-            return(NULL)
-        }
-        dres[new] <- v$dres
-        taken <- new[v$taken]
-        if (length(taken) == 0L) {
-            return(ch)
-        }
-        ## a suspect turned out to be independent: every later column,
-        ## suspects included, was judged without it
-        dres[seq_len(p) > min(taken)] <- NA_real_
-    }
-}
-
-## Pivoted Cholesky factor of G = X'X with lm()'s rule (pivoted_chol()).
-## Columns whose residual norm is too small to judge from G, or whose norm
-## in G is zero, are suspects: their residual norms are computed from the
-## data (xtx_qr_resid2()). Returns NULL when a column with a zero norm in G is
-## not zero in the data (its square underflowed).
+## Pivoted Cholesky factor of G = X'X with lm()'s rule (the loop of the C
+## core, src/core/chol.c): list(R (columns in pivoted order), rank, pivot,
+## suspects). Columns whose residual norm is too small to judge from G, or
+## whose norm in G is zero, are suspects: their residual norms are computed
+## from the data (xtx_qr_resid2()), and the factorization repeated until each
+## was judged against the columns actually taken before it. Returns NULL when
+## a column with a zero norm in G is not zero in the data (its square
+## underflowed).
 xtx_qr_chol <- function(x, G, tol) {
     p <- ncol(G)
     dg <- diag(G)
@@ -953,36 +870,35 @@ xtx_qr_chol <- function(x, G, tol) {
     if (is.null(plan)) {
         return(NULL)
     }
-    names(plan) <- c("hi", "dres", "lower")
+    names(plan) <- c("dres", "lower")
     if (!is.null(plan$lower)) {
         R <- tryCatch(chol(unname(G)), error = function(e) NULL)
         if (!is.null(R) && all(is.finite(diag(R))) && all(diag(R) > plan$lower)) {
-            return(list(R = R, rank = p, pivot = seq_len(p), suspects = integer()))
+            return(list(R = R, rank = p, pivot = seq_len(p)))
         }
     }
-    recheck <- function(ch, new) {
-        v <- xtx_qr_resid2(x, G, ch, new)
-        out <- .Call(C_xtx_qr_recheck, dg[new], v$res, v$norm, tol)
-        if (!is.null(out)) {
-            names(out) <- c("dres", "taken")
+    dres <- plan$dres
+    repeat {
+        ch <- .Call(C_xtx_chol_pivot, G, tol, nrow(x), dres)
+        names(ch) <- c("R", "rank", "pivot", "suspects")
+        if (!length(ch$suspects)) {
+            return(ch)
         }
-        out
+        v <- xtx_qr_resid2(x, G, ch)
+        dres <- .Call(C_xtx_qr_recheck, dg, ch$suspects, v$res, v$norm, tol, dres)
+        if (is.null(dres)) {
+            return(NULL)
+        }
+        if (!length(dres)) { # (no suspect is independent)
+            return(ch)
+        }
     }
-    pivoted_chol(
-        G,
-        dg,
-        tol^2,
-        "keep",
-        band = list(lo = rep(-Inf, p), hi = plan$hi),
-        recheck = recheck,
-        lup = min(nrow(x), p),
-        dres = plan$dres
-    )
 }
 
 ## Residual and column norms for the shared recheck rule. Project in
 ## blocks on the columns accepted before each suspect, refining once.
-xtx_qr_resid2 <- function(x, G, ch, cols) {
+xtx_qr_resid2 <- function(x, G, ch) {
+    cols <- ch$suspects
     acc <- ch$pivot[seq_len(ch$rank)]
     R <- ch$R
     p <- ncol(G)

@@ -1943,42 +1943,39 @@ static PyObject *py_qr_plan(PyObject *self, PyObject *args)
     PyArrayObject *dg = as_array(d, NPY_FLOAT64, 0, 1);
     if (!dg) return NULL;
     npy_intp p = PyArray_SIZE(dg);
-    PyObject *hi = grp_new_array(1, &p, NPY_FLOAT64, 0);
     PyObject *dr = grp_new_array(1, &p, NPY_FLOAT64, 0);
     PyObject *lower = grp_new_array(1, &p, NPY_FLOAT64, 0);
-    if (hi && dr && lower) {
+    if (dr && lower) {
         int mode = xtx_qr_plan(p, n, PyArray_DATA(dg), tol, minabs, remote,
-                                grp_ARR_DATA(hi), grp_ARR_DATA(dr), grp_ARR_DATA(lower));
-        out = mode ? PyTuple_Pack(3, hi, dr, mode == 2 ? lower : Py_None) : Py_NewRef(Py_None);
+                                grp_ARR_DATA(dr), grp_ARR_DATA(lower));
+        out = mode ? PyTuple_Pack(2, dr, mode == 2 ? lower : Py_None) : Py_NewRef(Py_None);
     }
-    Py_XDECREF(hi); Py_XDECREF(dr); Py_XDECREF(lower); Py_DECREF(dg);
+    Py_XDECREF(dr); Py_XDECREF(lower); Py_DECREF(dg);
     return out;
 }
 
+/* qr_recheck(dg, suspects, res, norm, tol, dres): the residuals `dres` to factor
+   again with, an empty array when the factorization stands, or None (underflow). */
 static PyObject *py_qr_recheck(PyObject *self, PyObject *args)
 {
-    PyObject *d, *r, *v, *out = NULL, *dr = NULL, *taken = NULL;
+    PyObject *d, *s, *r, *v, *dr_o, *out = NULL;
     double tol;
-    if (!PyArg_ParseTuple(args, "OOOd", &d, &r, &v, &tol)) return NULL;
-    PyArrayObject *dg = as_array(d, NPY_FLOAT64, 0, 1);
-    PyArrayObject *res = as_array(r, NPY_FLOAT64, 0, 1);
-    PyArrayObject *norm = as_array(v, NPY_FLOAT64, 0, 1);
-    if (!dg || !res || !norm) goto done;
-    npy_intp k = PyArray_SIZE(dg);
-    if (PyArray_SIZE(res) != k || PyArray_SIZE(norm) != k) {
+    npy_intp none = 0;
+    if (!PyArg_ParseTuple(args, "OOOOdO", &d, &s, &r, &v, &tol, &dr_o)) return NULL;
+    PyArrayObject *dg = as_array(d, NPY_FLOAT64, 0, 1), *sus = as_array(s, NPY_INT32, 0, 1);
+    PyArrayObject *res = as_array(r, NPY_FLOAT64, 0, 1), *norm = as_array(v, NPY_FLOAT64, 0, 1);
+    PyArrayObject *dr = (PyArrayObject *) PyArray_FROM_OTF(dr_o, NPY_FLOAT64, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY);
+    if (!dg || !sus || !res || !norm || !dr) goto done;
+    npy_intp k = PyArray_SIZE(sus);
+    if (PyArray_SIZE(res) != k || PyArray_SIZE(norm) != k || PyArray_SIZE(dr) != PyArray_SIZE(dg)) {
         PyErr_SetString(PyExc_ValueError, "inconsistent QR norm lengths");
         goto done;
     }
-    dr = grp_new_array(1, &k, NPY_FLOAT64, 0);
-    taken = grp_new_array(1, &k, NPY_INT, 0);
-    if (dr && taken) {
-        int ok = xtx_qr_recheck(k, PyArray_DATA(dg), PyArray_DATA(res), PyArray_DATA(norm),
-                                tol, grp_ARR_DATA(dr), grp_ARR_DATA(taken));
-        out = ok ? PyTuple_Pack(2, dr, taken) : Py_NewRef(Py_None);
-    }
+    int again = xtx_qr_recheck(PyArray_SIZE(dg), PyArray_DATA(dg), k, PyArray_DATA(sus), PyArray_DATA(res),
+                               PyArray_DATA(norm), tol, PyArray_DATA(dr));
+    out = again == 2 ? Py_NewRef((PyObject *) dr) : again ? grp_new_array(1, &none, NPY_FLOAT64, 0) : Py_NewRef(Py_None);
 done:
-    Py_XDECREF(dg); Py_XDECREF(res); Py_XDECREF(norm);
-    Py_XDECREF(dr); Py_XDECREF(taken);
+    Py_XDECREF(dg); Py_XDECREF(sus); Py_XDECREF(res); Py_XDECREF(norm); Py_XDECREF(dr);
     return out;
 }
 
@@ -2009,14 +2006,13 @@ done:
     return out;
 }
 
-/* chol_pivot(G, scale, tol, ties, lo, hi, lup, dres): the pivoted Cholesky
-   factor of G with limited pivoting (core/chol.c).  lo and hi are p values or
-   None (no suspect band); dres has p values (NaN: unknown).  Returns
-   (R, rank, pivot, suspects), the last two 1-based. */
+/* chol_pivot(G, tol, n, dres): the pivoted Cholesky factor of G = X'X with
+   limited pivoting (core/chol.c), X with n rows; dres has p values (NaN:
+   unknown).  Returns (R, rank, pivot, suspects), the last two 1-based. */
 typedef struct {
-    int p, ties, lup, rank, nsus;
+    int p, lup, rank, nsus;
     double tol;
-    const double *G, *scale, *lo, *hi, *dres;
+    const double *G, *dres;
     double *R;
     int *pivot, *sus;
 } chol_job;
@@ -2024,29 +2020,20 @@ typedef struct {
 static void do_chol(void *v)
 {
     chol_job *a = v;
-    a->rank = xtx_core_chol_pivot(a->p, a->G, a->scale, a->tol, a->ties, a->lo, a->hi, a->lup, a->dres,
-				  a->R, a->pivot, a->sus, &a->nsus);
+    a->rank = xtx_core_chol_pivot(a->p, a->G, a->tol, a->lup, a->dres, a->R, a->pivot, a->sus, &a->nsus);
 }
 
 static PyObject *py_chol_pivot(PyObject *self, PyObject *args)
 {
-    PyObject *G_o, *sc_o, *lo_o, *hi_o, *dr_o, *res = NULL;
-    double tol;
-    int ties, lup;
-    if (!PyArg_ParseTuple(args, "OOdiOOiO", &G_o, &sc_o, &tol, &ties, &lo_o, &hi_o, &lup, &dr_o)) return NULL;
-    PyArrayObject *G = as_array(G_o, NPY_FLOAT64, 1, 2), *sc = as_array(sc_o, NPY_FLOAT64, 0, 1);
-    PyArrayObject *dr = as_array(dr_o, NPY_FLOAT64, 0, 1), *lo = NULL, *hi = NULL;
+    PyObject *G_o, *dr_o, *res = NULL;
+    double tol, n;
+    if (!PyArg_ParseTuple(args, "OddO", &G_o, &tol, &n, &dr_o)) return NULL;
+    PyArrayObject *G = as_array(G_o, NPY_FLOAT64, 1, 2), *dr = as_array(dr_o, NPY_FLOAT64, 0, 1);
     PyObject *Ro = NULL, *pv = NULL, *sv = NULL;
-    if (!G || !sc || !dr) goto done;
-    if (lo_o != Py_None && hi_o != Py_None) {
-	lo = as_array(lo_o, NPY_FLOAT64, 0, 1);
-	hi = as_array(hi_o, NPY_FLOAT64, 0, 1);
-	if (!lo || !hi) goto done;
-    }
+    if (!G || !dr) goto done;
     npy_intp p = PyArray_NDIM(G) == 2 ? PyArray_DIM(G, 0) : -1;
-    if (p < 0 || PyArray_DIM(G, 1) != p || PyArray_SIZE(sc) != p || PyArray_SIZE(dr) != p ||
-	(lo && (PyArray_SIZE(lo) != p || PyArray_SIZE(hi) != p))) {
-	PyErr_SetString(PyExc_ValueError, "G must be p x p, with p values for scale, lo, hi and dres");
+    if (p < 0 || PyArray_DIM(G, 1) != p || PyArray_SIZE(dr) != p) {
+	PyErr_SetString(PyExc_ValueError, "G must be p x p, with p values for dres");
 	goto done;
     }
     npy_intp d2[2] = {p, p};
@@ -2054,10 +2041,8 @@ static PyObject *py_chol_pivot(PyObject *self, PyObject *args)
     pv = grp_new_array(1, &p, NPY_INT32, 0);
     sv = grp_new_array(1, &p, NPY_INT32, 0);
     if (!Ro || !pv || !sv) goto done;
-    chol_job job = {(int) p, ties, lup, 0, 0, tol, (const double *) PyArray_DATA(G),
-		    (const double *) PyArray_DATA(sc), lo ? (const double *) PyArray_DATA(lo) : NULL,
-		    hi ? (const double *) PyArray_DATA(hi) : NULL, (const double *) PyArray_DATA(dr),
-		    (double *) grp_ARR_DATA(Ro), (int *) grp_ARR_DATA(pv), (int *) grp_ARR_DATA(sv)};
+    chol_job job = {(int) p, n < p ? (int) n : (int) p, 0, 0, tol, PyArray_DATA(G), PyArray_DATA(dr),
+		    grp_ARR_DATA(Ro), grp_ARR_DATA(pv), grp_ARR_DATA(sv)};
     if (run_core(do_chol, &job) < 0) goto done;
     npy_intp ns = job.nsus;
     PyObject *sus = grp_new_array(1, &ns, NPY_INT32, 0);
@@ -2066,7 +2051,7 @@ static PyObject *py_chol_pivot(PyObject *self, PyObject *args)
     res = Py_BuildValue("(OiOO)", Ro, job.rank, pv, sus);
     Py_DECREF(sus);
 done:
-    Py_XDECREF(G); Py_XDECREF(sc); Py_XDECREF(dr); Py_XDECREF(lo); Py_XDECREF(hi);
+    Py_XDECREF(G); Py_XDECREF(dr);
     Py_XDECREF(Ro); Py_XDECREF(pv); Py_XDECREF(sv);
     return res;
 }

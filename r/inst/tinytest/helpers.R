@@ -339,7 +339,6 @@ for (.xtx_nm in c(
     "group_crosstab",
     "group_lookup",
     "group_nested",
-    "pivoted_chol",
     "design_parts"
 )) {
     assign(.xtx_nm, getFromNamespace(.xtx_nm, "XtX"))

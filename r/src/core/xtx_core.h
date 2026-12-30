@@ -859,14 +859,12 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
    Pivoted Cholesky factorization (chol.c) (w0a0).
    ------------------------------------------------------------------------ */
 /* begin w0a0 */
-/* Pivoted Cholesky factor of G (p x p, column-major) with the limited
-   pivoting of LINPACK's dqrdc2; the rule, the suspect band and the results
-   are described in chol.c.  lo and hi: p values each, or both NULL for no
-   band; dres: p values (NaN: not known).  Output: R (p x p), pivot (p) and
-   suspects (p; the first *nsus are set), the last two 1-based.  Returns the
-   rank. */
-int xtx_core_chol_pivot(int p, const double *G, const double *scale, double tol, int ties,
-			const double *lo, const double *hi, int lup, const double *dres,
+/* Pivoted Cholesky factor of G = X'X (p x p, column-major) with the limited
+   pivoting of LINPACK's dqrdc2; the rule, the suspects and the results are
+   described in chol.c.  tol: that of qr(); lup: at most p; dres: p values
+   (NaN: not known).  Output: R (p x p), pivot (p) and suspects (p; the first
+   *nsus are set), the last two 1-based.  Returns the rank. */
+int xtx_core_chol_pivot(int p, const double *G, double tol, int lup, const double *dres,
 			double *R, int *pivot, int *suspects, int *nsus);
 
 /* QR centering. All matrices are column major. The prototype has m rows
@@ -889,15 +887,17 @@ int xtx_center_check(xtx_len m, xtx_len p, const double *product, const double *
 int xtx_center_closed(xtx_len p, xtx_len nv, const double *K, const int *membership,
                       const double *shift, const double *T, double *out);
 
-/* QR of a design. Prepare the p upper limits of the suspect band and
-   initial residuals. Return 0 for a dense fallback, 1 for pivoting, 2
+/* QR of a design. Prepare the p initial residuals of
+   xtx_core_chol_pivot(). Return 0 for a dense fallback, 1 for pivoting, 2
    to try LAPACK first (then lower holds strict diagonal lower bounds).
    minabs bounds nonzero entries from below when a squared norm is zero. */
 int xtx_qr_plan(xtx_len p, double n, const double *diag, double tol, double minabs,
-                int remote, double *hi, double *dres, double *lower);
-/* Recheck k suspects against measured norms. Return 0 for underflow. */
-int xtx_qr_recheck(xtx_len k, const double *diag, const double *res, const double *norm,
-                   double tol, double *dres, int *taken);
+                int remote, double *dres, double *lower);
+/* Judge k suspects (1-based) from their residual and column norms measured in
+   the data, and set their dres. Return 0 for underflow, 1 when none is
+   independent (the factorization stands), 2 to factor again with dres. */
+int xtx_qr_recheck(xtx_len p, const double *diag, xtx_len k, const int *suspects,
+                   const double *res, const double *norm, double tol, double *dres);
 /* One refinement update on column-major p x k coefficients. Return the
    relative correction for the next step, or zero when finished. */
 double xtx_qr_update(xtx_len p, xtx_len k, const double *b, const double *db,

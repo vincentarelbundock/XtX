@@ -84,33 +84,6 @@ def _min_nonzero(x: Design) -> float:
 # ----------------------------------------------------------------------
 
 
-def _pivoted_chol(G, scale, tol, ties, band, recheck, lup, dres):
-    """The factor of G with lm()'s rule (the C core's loop); suspects
-    (columns within `band` of the rule) are judged by recheck(R, rank,
-    pivot, cols) -> (dres, taken), and the factorization repeated until
-    each was judged against the columns actually taken before it. Returns
-    (R, rank, pivot) (pivot 0-based), or None when recheck gave up."""
-    p = G.shape[0]
-    lo, hi = (None, None) if band is None else band
-    dres = np.array(dres, dtype=np.float64)
-    while True:
-        R, rank, pv, sus = _core.chol_pivot(G, scale, tol, ties, lo, hi, lup, dres)
-        sus = sus.astype(np.intp) - 1
-        new = sus[np.isnan(dres[sus])]
-        if new.size == 0:
-            return R, rank, pv.astype(np.intp) - 1
-        v = recheck(R, rank, pv.astype(np.intp) - 1, new)
-        if v is None:
-            return None
-        dres[new] = v[0]
-        taken = new[v[1]]
-        if taken.size == 0:
-            return R, rank, pv.astype(np.intp) - 1
-        # a suspect turned out to be independent: every later column,
-        # suspects included, was judged without it
-        dres[np.arange(p) > taken.min()] = np.nan
-
-
 def _resid2(x, G, R, rank, pivot, cols):
     """Residual and column norms for the shared recheck rule. Project in
     blocks on the columns accepted before each suspect, refining once."""
@@ -152,11 +125,13 @@ def _resid2(x, G, R, rank, pivot, cols):
 
 
 def _chol(x, G, tol):
-    """Pivoted Cholesky factor of G = X'X with lm()'s rule. Columns whose
-    residual norm is too small to judge from G, or whose norm in G is
-    zero, are suspects: their residual norms are computed from the data.
-    Returns (R, rank, pivot), or None when a column with a zero norm in G
-    is not zero in the data (its square underflowed)."""
+    """Pivoted Cholesky factor of G = X'X with lm()'s rule (the C core's
+    loop). Columns whose residual norm is too small to judge from G, or
+    whose norm in G is zero, are suspects: their residual norms are computed
+    from the data, and the factorization repeated until each was judged
+    against the columns actually taken before it. Returns (R, rank, pivot)
+    (pivot 0-based), or None when a column with a zero norm in G is not zero
+    in the data (its square underflowed)."""
     p = G.shape[0]
     dg = np.diag(G).copy()
     remote = not isinstance(x, Design)
@@ -164,7 +139,7 @@ def _chol(x, G, tol):
     plan = _core.qr_plan(dg, x.n, tol, minabs, remote)
     if plan is None:
         return None
-    hi, dres, lower = plan
+    dres, lower = plan
     if lower is not None:
         try:
             Rw = np.linalg.cholesky(G).T
@@ -172,16 +147,17 @@ def _chol(x, G, tol):
             Rw = None
         if Rw is not None and np.all(np.isfinite(np.diag(Rw))) and np.all(np.diag(Rw) > lower):
             return np.ascontiguousarray(Rw), p, np.arange(p)
-
-    def recheck(R, rank, pivot, new):
-        res, norm = _resid2(x, G, R, rank, pivot, new)
-        result = _core.qr_recheck(dg[new], res, norm, tol)
-        if result is None:
+    while True:
+        R, rank, pivot, suspects = _core.chol_pivot(G, tol, x.n, dres)
+        pivot = pivot.astype(np.intp) - 1
+        if not suspects.size:
+            return R, rank, pivot
+        res, norm = _resid2(x, G, R, rank, pivot, suspects.astype(np.intp) - 1)
+        dres = _core.qr_recheck(dg, suspects, res, norm, tol, dres)
+        if dres is None:
             return None
-        return result[0], result[1].astype(bool)
-
-    return _pivoted_chol(G, dg, tol * tol, True, (np.full(p, -np.inf), hi), recheck,
-                         min(x.n, p), dres)
+        if not dres.size:  # (no suspect is independent)
+            return R, rank, pivot
 
 
 # ----------------------------------------------------------------------
