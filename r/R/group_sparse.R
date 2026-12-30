@@ -98,12 +98,9 @@ xtx_sparse_products <- function(g, h, d, b, gram = TRUE) {
     levels <- keys[ord]
     G <- length(levels)
     cache <- attr(h, "group_cache")
-    cache$G <- G
-    cache$levels <- stats::setNames(xtx_key_levels(data.frame(levels)), cache$names)
-    cache$counts <- as.numeric(rows$nr[keep])[ord]
+    xtx_group_learn(cache, G, stats::setNames(xtx_key_levels(data.frame(levels)), cache$names), rows$nr[keep][ord])
     cache$summary <- xtx_group_sizes(cache$counts)
-    first <- attr(g, "group_cache")
-    first$G <- if (G) as.integer(rows$ng[keep][1L]) else 0L
+    xtx_group_learn(attr(g, "group_cache"), if (G) rows$ng[keep][1L] else 0L)
     xtx_remote_set_n(fr, sum(cache$counts))
     if (gram) {
         i <- match(rows$i, levels)

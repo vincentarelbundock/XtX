@@ -337,6 +337,8 @@ design_matrix <- function(
         return(xtx_stream(object, data, n_chunks, prototype, contrasts.arg, dots$chunk_size))
     }
     checkmate::assert_flag(fallback)
+    if (!missing(data)) xtx_refuse_lazy_table(data)
+    xtx_refuse_lazy_table(newdata, "newdata")
     ## `table` goes with remote data only (xtx_source() checks it there)
     if (
         !is.null(table) &&

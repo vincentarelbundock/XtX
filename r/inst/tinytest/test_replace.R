@@ -62,9 +62,8 @@ Dx <- design_matrix(lm(y ~ x, dx), newdata = dx)
 expect_equal(drop(design_replace(Dx, list(x = 0.5)) %*% c(1, 2)), rep(2, 20), tolerance = 0)
 expect_error(design_replace(as.matrix(D), list(z = 1)), "design in memory")
 
-# Variables given one value for every row are folded: products and grouped
-# sums use the reduced design (the variables set to 1) and agree with those of
-# the dense design; as.matrix() is unchanged (the dense design itself).
+# Variables given one value for every row: products and grouped sums agree
+# with those of the dense design.
 set.seed(92)
 n <- 300L
 d3 <- data.frame(
@@ -84,8 +83,6 @@ B3 <- matrix(rnorm(ncol(D3) * 3), ncol = 3)
 for (a0 in c(0.05, 0.5, 0.97)) {
     vals <- list("splines::ns(a, 4)" = eval(pv3[[3L]], list(a = a0)), a = a0)
     Dr <- design_replace(D3, vals)
-    expect_false(is.null(XtX:::xtx_fold_of(Dr)), info = paste("folded at", a0))
-    expect_true(ncol(XtX:::xtx_fold_of(Dr)$red) < ncol(Dr))
     X <- stats::model.matrix(fit3, data = transform(d3, a = a0))
     expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0)
     expect_equal(unname(drop(Dr %*% b3)), unname(drop(X %*% b3)), tolerance = 1e-12)
@@ -95,21 +92,14 @@ for (a0 in c(0.05, 0.5, 0.97)) {
     expect_equal(unname(design_statistic(w3 * Dr, "sum", by = d3$g)), unname(rowsum(w3 * X, d3$g)), tolerance = 1e-12)
     expect_equal(unname(design_statistic(Dr, "sum", by = d3$f)), unname(rowsum(X, d3$f)), tolerance = 1e-12)
 }
-# the reduced design is kept for the next values; option xtx.fold = FALSE
-# turns folding off; a value per row is not folded
+# other values of the same variables, and one value per row
 Dr1 <- design_replace(D3, list(a = 0.3, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.3))))
 Dr2 <- design_replace(D3, list(a = 0.6, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.6))))
-expect_identical(XtX:::xtx_fold_of(Dr1)$red, XtX:::xtx_fold_of(Dr2)$red)
-old <- options(xtx.fold = FALSE)
-expect_null(design_replace(D3, list(a = 0.3))$fold)
-options(old)
-expect_null(design_replace(D3, list(a = runif(n)))$fold)
-# a copy of a folded design with other variables ignores the fold
+# a copy of a replaced design with other variables uses its own
 Dc <- Dr1
 Dc$vars$z <- Dc$vars$z + 1
-expect_null(XtX:::xtx_fold_of(Dc))
 # a design of the fast path of a plan (variables in a list, the terms in the
-# plan): replaced and folded as well
+# plan): replaced as well
 invisible(design_matrix(fit3, newdata = d3))
 Df <- design_matrix(fit3, newdata = d3)
 Drf <- design_replace(Df, list(a = 0.4, "splines::ns(a, 4)" = eval(pv3[[3L]], list(a = 0.4))))
@@ -117,7 +107,7 @@ Xf <- stats::model.matrix(fit3, data = transform(d3, a = 0.4))
 expect_equal(unname(as.matrix(Drf)), unname(Xf), tolerance = 0)
 expect_equal(unname(drop(Drf %*% b3)), unname(drop(Xf %*% b3)), tolerance = 1e-12)
 
-# A factor set to one level for every row is folded too: each column of its
+# A factor set to one level for every row: each column of its
 # terms is a column of the reduced design times the entry of that level's
 # row of the contrast the term uses (contrasts in one term, all levels in
 # another, as for a factor without a main effect).
@@ -146,7 +136,6 @@ for (fo in forms) {
     for (lev in levels(d4$f)) {
         Dr <- design_replace(D4, list(f = factor(lev, levels = levels(d4$f))))
         info <- paste(deparse(fo), "f =", lev)
-        expect_false(is.null(XtX:::xtx_fold_of(Dr)), info = info)
         X <- mm_new(fit4, transform(d4, f = factor(lev, levels = levels(d4$f))))
         expect_equal(unname(as.matrix(Dr)), unname(X), tolerance = 0, info = info)
         expect_equal(unname(drop(Dr %*% b4)), unname(drop(X %*% b4)), tolerance = 1e-12, info = info)
@@ -158,7 +147,7 @@ for (fo in forms) {
         )
     }
 }
-# a logical variable (a factor of the design) and a factor folded with a
+# a logical variable (a factor of the design) and a factor replaced with a
 # numeric variable
 fit5 <- lm(y ~ splines::ns(x, 3) * f + l * z + h, data = d4)
 D5 <- design_matrix(fit5, newdata = d4)
@@ -173,7 +162,6 @@ Dr <- design_replace(
     )
 )
 X <- mm_new(fit5, transform(d4, l = TRUE, f = factor("3", levels = levels(d4$f)), x = 0.2))
-expect_false(is.null(XtX:::xtx_fold_of(Dr)))
 expect_equal(unname(drop(Dr %*% b5)), unname(drop(X %*% b5)), tolerance = 1e-12)
 expect_equal(unname(design_statistic(Dr, "sum", by = d4$g)), unname(rowsum(X, d4$g)), tolerance = 1e-12)
 
@@ -265,7 +253,7 @@ for (bn in c("xz_large", "x_inf", "f_na")) {
 # a checked design hands its scans on to its replacements (a design is
 # checked at its first structured operation: here, explicitly); a design not yet
 # checked (its cache emptied here) hands on nothing; and the products of
-# replaced designs agree with the dense ones; a folded design's reduced
+# replaced designs agree with the dense ones; a design replaced twice
 # design too
 D <- design_matrix(p6, d6)
 expect_true(is.null(D$cache$struct_scan))
@@ -283,8 +271,4 @@ for (cn in c("finite", "finite_factor", "product")) {
     expect_equal(unname(drop(Dr %*% b6)), unname(drop(X %*% b6)), tolerance = 1e-10, info = cn)
 }
 Dr <- design_replace(D, list(x = with_val(rnorm(n), 5L, 1e45), f = factor("2", levels = levels(d6$f))))
-fo <- XtX:::xtx_fold_of(Dr)
-expect_false(is.null(fo))
-expect_false(is.null(fo$red$cache$struct_scan))
-expect_identical(XtX:::xtx_struct_ok(fo$red), full_ok(fo$red))
 expect_identical(XtX:::xtx_struct_ok(Dr), full_ok(Dr))

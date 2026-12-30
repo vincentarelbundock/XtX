@@ -115,7 +115,6 @@ Switches for the tests and for debugging, in R only. They are not in the user do
 - `xtx.qr_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables in `qr()` of a badly conditioned design in memory, to compare the factor with and without it.
 - `xtx.fe_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables of a design in memory built from a formula (`xtx_center_memory()`), on which `qr()` relies.
 - `xtx.remote_center` (default `TRUE`): `FALSE` skips the centering of the numeric variables of a remote design in `qr()`.
-- `xtx.fold` (default `TRUE`): `FALSE` stops `within()` (the internal `design_replace()`) from folding the variables given one value for every row into the coefficients.
 - `xtx.graph_tiles` defaults to `TRUE`. Set it to `FALSE` to benchmark local `design_fuse()` blocks without tiling row expressions and weighted products together.
 - `xtx.remote_assemble_cap` (unset): the cap on the dense table of a pair of cells in the assembly of remote products (`c/src/assemble.c`); `1` forces the cell-by-cell addition.
 - `xtx.remote_debug` (default `FALSE`): `TRUE` prints, as a message, each SQL statement that the package sends.

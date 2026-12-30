@@ -1665,6 +1665,42 @@ char *xtx_sql_definitions(void)
     return sb_take(&b);
 }
 
+/* The table or view of a DuckDB database that a name of n parts stands for now: its database, schema and name, and is
+   it a table with row numbers?  DuckDB looks a name up again in each query, and a new temporary table would take the
+   place of the one meant.  The order is DuckDB's: temporary ones ("d" and "main"."d"), then those of the current
+   schema, then "main".  Not one row (several, none, or a later part of a longer search path): the name stays as it is. */
+char *xtx_sql_catalog(int n, const char *const *parts)
+{
+    sbuf b;
+    sb_init(&b);
+    sb_puts(&b, "WITH t AS (SELECT database_name AS db, schema_name AS s, table_name AS name, TRUE AS stored "
+                "FROM duckdb_tables() UNION ALL SELECT database_name, schema_name, view_name, FALSE FROM duckdb_views()), "
+                "p AS (SELECT *, CASE ");
+    if (n == 1) {
+        sb_puts(&b, "WHEN db = 'temp' THEN 0 WHEN db = current_database() AND s = current_schema() THEN 1 "
+                    "WHEN db = current_database() AND s = 'main' AND NOT contains(current_setting('search_path'), ',') THEN 2");
+    } else if (n == 2) {
+        sb_puts(&b, "WHEN db = 'temp' AND lower(");
+        string_into(&b, parts[0]);
+        sb_puts(&b, ") IN ('temp', 'main') THEN 0 WHEN db = current_database() AND lower(s) = lower(");
+        string_into(&b, parts[0]);
+        sb_puts(&b, ") OR lower(db) = lower(");
+        string_into(&b, parts[0]);
+        sb_puts(&b, ") AND s = CASE WHEN db = current_database() THEN current_schema() ELSE 'main' END THEN 1");
+    } else {
+        sb_puts(&b, "WHEN lower(db) = lower(");
+        string_into(&b, parts[0]);
+        sb_puts(&b, ") AND lower(s) = lower(");
+        string_into(&b, parts[1]);
+        sb_puts(&b, ") THEN 0");
+    }
+    sb_puts(&b, " END AS place FROM t WHERE lower(name) = lower(");
+    string_into(&b, parts[n - 1]);
+    sb_puts(&b, ")) SELECT db, s AS schema, name, stored AND EXISTS (SELECT 1 FROM duckdb_databases() AS d "
+                "WHERE d.database_name = db AND d.type = 'duckdb') AS stored FROM p WHERE place = (SELECT min(place) FROM p)");
+    return sb_take(&b);
+}
+
 /* A date constant, from the text YYYY-MM-DD (NULL: another text). */
 char *xtx_sql_date(const char *iso)
 {

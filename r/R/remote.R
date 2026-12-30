@@ -19,6 +19,21 @@ xtx_is_remote_source <- function(x) {
     inherits(x, "DBIConnection") || (is.character(x) && length(x) > 0L && is.null(dim(x)))
 }
 
+## A dplyr table in a database is a query, not data: model.frame() would read
+## all its rows into memory without a word.
+xtx_refuse_lazy_table <- function(x, arg = "data") {
+    if (!inherits(x, "tbl_lazy")) {
+        return(invisible())
+    }
+    stop(
+        sprintf("`%s` is a dplyr table in a database, and its rows would all be read into memory.\n", arg),
+        sprintf("- To keep them in the database, give the connection and the name of the table: `%s = con, table = \"name\"`.\n", arg),
+        "- For a query, first save it as a table with `dplyr::compute(name = \"name\")`.\n",
+        sprintf("- To work in memory, read the rows yourself: `%s = dplyr::collect(...)`.", arg),
+        call. = FALSE
+    )
+}
+
 xtx_need_duckdb <- function() {
     for (p in c("DBI", "duckdb")) {
         if (!requireNamespace(p, quietly = TRUE)) {
@@ -116,14 +131,18 @@ xtx_remote_na <- function(na.action) {
 ## columns with their types. `source`: a DuckDB connection (with `table`, the
 ## name of a table or view), that of another database (see dialects.R), or Parquet paths. Returns a list of
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
-## `base_table` (a candidate for batch reads by rowid), `label`,
+## `base_table` (the name of the table or view), `rowid` (does it have row
+## numbers, for reads in batches), `label`,
 ## `proto` (a data frame with no rows and the columns of the data) and
 ## `types` (the kind of each column: "double", "integer", "logical",
 ## "character", "factor" or "other").
-## `check`: refuse a view that is drawn again by each query.
-xtx_source <- function(source, table = NULL, check = TRUE) {
+## Each query names the source again, so the names are complete: the path of
+## a file from the root, and the database and schema of a DuckDB table.
+## `own`: a temporary table that the package has just made.
+xtx_source <- function(source, table = NULL, own = FALSE) {
     holder <- new.env(parent = emptyenv())
     base_table <- NULL
+    rowid <- own
     if (is.character(source)) {
         if (!is.null(table)) {
             stop("Give `table` only with a connection.", call. = FALSE)
@@ -138,7 +157,7 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
             onexit = TRUE
         )
         con <- holder$con
-        select <- xtx_sql_text(NULL, "parquet", source)
+        select <- xtx_sql_text(NULL, "parquet", xtx_full_paths(source))
         label <- sprintf("parquet %s", paste(source, collapse = ", "))
         if (local) holder$parquet <- TRUE
     } else {
@@ -147,12 +166,16 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
             stop("A connection needs `table`, the name of a table or view.", call. = FALSE)
         }
         qt <- xtx_db_table(con, table)
-        select <- xtx_sql_fn("table", qt)
         label <- sprintf("table %s", qt)
+        found <- if (!own && !xtx_is_db(con)) xtx_find_table(con, table)
+        if (!is.null(found)) {
+            qt <- found$table
+            rowid <- found$rowid
+        }
+        select <- xtx_sql_fn("table", qt)
         if (!xtx_is_db(con)) {
-            if (check) xtx_check_stable(con, select, qt)
-            ## A DuckDB table may support rowid. Probe only for batch reads.
-            base_table <- holder$candidate <- qt
+            if (!own) xtx_check_stable(con, select, label)
+            base_table <- qt
         }
     }
     xtx_drop_unused(con)
@@ -173,9 +196,35 @@ xtx_source <- function(source, table = NULL, check = TRUE) {
     }
     types <- xtx_col_types(proto)
     structure(
-        list(holder = holder, select = select, base_table = base_table, label = label, proto = proto, types = types),
+        list(
+            holder = holder, select = select, base_table = base_table, rowid = rowid,
+            label = label, proto = proto, types = types
+        ),
         class = "xtx_src"
     )
+}
+
+## Paths that keep their meaning after setwd(), as DuckDB reads them: it
+## takes [, * and ? for a pattern, also in the name of a file that exists.
+xtx_full_paths <- function(paths) {
+    literal <- function(x) gsub("([][*?])", "[\\1]", x)
+    full <- grepl("^([A-Za-z][A-Za-z0-9+.-]*:|[/\\\\~])", paths)
+    ifelse(
+        file.exists(paths),
+        literal(normalizePath(paths, "/", mustWork = FALSE)),
+        ifelse(full, paths, file.path(literal(normalizePath(".", "/")), paths))
+    )
+}
+
+## The DuckDB table or view that `table` stands for now: its complete name,
+## and whether it has row numbers. NULL when the catalog has not exactly
+## one, for DuckDB to say what is wrong with the name, or for SQL() text.
+xtx_find_table <- function(con, table) {
+    parts <- if (inherits(table, "Id")) unname(table@name) else if (!inherits(table, "SQL")) table
+    if (!length(parts) %in% 1:3) return(NULL)
+    at <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "catalog", list(enc2utf8(parts))))
+    if (nrow(at) != 1L) return(NULL)
+    list(table = paste(xtx_qi(con, c(at$db, at$schema, at$name)), collapse = "."), rowid = at$stored)
 }
 
 ## A private connection for Parquet files. The designs of a session share one
@@ -204,20 +253,6 @@ xtx_check_stable <- function(con, select, name) {
             call. = FALSE
         )
     }
-}
-
-xtx_remote_base_table <- function(src) {
-    qt <- src$base_table
-    holder <- src$holder
-    if (is.null(qt) || !identical(qt, holder$candidate)) return(qt)
-    if (is.null(holder$rowid)) {
-        sql <- xtx_sql_fn("rowid", qt)
-        holder$rowid <- tryCatch({
-            xtx_db_get(holder$con, sql)
-            TRUE
-        }, error = function(e) FALSE)
-    }
-    if (holder$rowid) qt
 }
 
 xtx_con <- function(D) D$src$holder$con
@@ -1178,7 +1213,7 @@ print.xtx_remote_table <- function(x, ...) {
 
 #' @export
 as.data.frame.xtx_remote_table <- function(x, ...) {
-    con <- attr(x, "connection")
+    con <- xtx_db(attr(x, "connection"))
     xtx_db_get(con, xtx_sql_fn("table", xtx_db_quote(con, unclass(x)[1L])))
 }
 

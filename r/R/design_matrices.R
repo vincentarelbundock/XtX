@@ -87,6 +87,7 @@ design_matrices <- function(formula, data, weights, offset, subset, na.action,
     call$formula <- quote(.xtx_formula)
     remote <- FALSE
     if (!missing(data)) {
+        xtx_refuse_lazy_table(data)
         env$.xtx_data <- data
         remote <- xtx_is_remote_source(data)
         call$data <- quote(.xtx_data)
