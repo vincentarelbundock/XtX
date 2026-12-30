@@ -127,7 +127,7 @@ def _shared_solves(nodes):
                 continue
         else:
             b = None
-        groups.setdefault(n.args[0].index, []).append((n, b))
+        groups.setdefault(n.args[0].number, []).append((n, b))
     for pairs in groups.values():
         if len(pairs) < 2:
             continue
@@ -194,7 +194,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     __array_priority__ = 1000
 
     def __init__(self, graph, name, fun, args, kw, scan):
-        self.graph, self.index = graph, len(graph.nodes)
+        self.graph, self.number = graph, len(graph.nodes)
         self.name, self.fun, self.args, self.kw, self.scan = name, fun, args, kw, scan
         self.value = _missing
         self.deps = graph.refs((args, kw))
@@ -214,6 +214,22 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
     @property
     def values(self):
         return self.graph.add("values", operator.attrgetter("values"), (self,), {})
+
+    @property
+    def index(self):
+        return self.graph.add("index", operator.attrgetter("index"), (self,), {})
+
+    @property
+    def levels(self):
+        return self.graph.add("levels", operator.attrgetter("levels"), (self,), {})
+
+    @property
+    def columns(self):
+        return self.graph.add("columns", operator.attrgetter("columns"), (self,), {})
+
+    @property
+    def ndim(self):
+        return len(self.shape)
 
     @property
     def shape(self):
@@ -312,7 +328,7 @@ class _Node(np.lib.mixins.NDArrayOperatorsMixin):
                     self.value = self.value.compute()
         except Exception as e:
             if hasattr(e, "add_note"):
-                e.add_note(f"design_fuse() operation {self.index} ({self.name})")
+                e.add_note(f"design_fuse() operation {self.number} ({self.name})")
             raise
 
 
@@ -365,7 +381,7 @@ class Scope(dict):
         def visit(node):
             if node.graph is not self:
                 raise ValueError("An operand belongs to another design_fuse() scope.")
-            refs.add(node.index)
+            refs.add(node.number)
 
         _map(values, visit)
         return sorted(refs)
@@ -453,13 +469,13 @@ class Scope(dict):
         for node in self.nodes:
             pending = node.value is _missing
             deps = node.deps if pending else []
-            records.extend([int(node.scan and pending) + 2 * (node.index in roots), len(deps), *deps])
+            records.extend([int(node.scan and pending) + 2 * (node.number in roots), len(deps), *deps])
         return _core.graph_stages(len(self.nodes), np.asarray(records, dtype=np.intc))
 
     def explain(self, value, *, details=False, analyze=False):
         """List operations and stages. Preview ready SQL with details, or run and cache with analyze."""
         stages = self._plan(set(self.refs(value)))
-        operations = [(n.index, n.name, int(s)) for n, s in zip(self.nodes, stages)]
+        operations = [(n.number, n.name, int(s)) for n, s in zip(self.nodes, stages)]
         if not (details or analyze):
             return operations
         from ._explain import explain
@@ -504,13 +520,13 @@ class Scope(dict):
                 for dep in n.deps:
                     uses[dep] += 1
             elif n.value is not _missing:
-                roots.add(n.index)
+                roots.add(n.number)
         # Terminal counts can be supplied by a grouped Gram or a join.
         counts = [n for batch in batches.values() for n in batch
-                  if n.name in ("group_count", "row_count") and not uses[n.index]]
+                  if n.name in ("group_count", "row_count") and not uses[n.number]]
         if counts:
             for stage, batch in batches.items():
-                batches[stage] = [n for n in batch if n.name not in ("group_count", "row_count") or uses[n.index]]
+                batches[stage] = [n for n in batch if n.name not in ("group_count", "row_count") or uses[n.number]]
         requested = requested_counts.set(tuple(n.args[0] for n in counts if n.name == "group_count"))
         token = _active.set(None)
         running = executing.set(True)
@@ -534,7 +550,7 @@ class Scope(dict):
                                 n.value = s.T @ s
                     # Run dependent row counts after their sibling reductions have supplied n.
                     fuse([n.run for n in nodes
-                          if n.value is _missing and n.name != "row_count" and n.index not in copies])
+                          if n.value is _missing and n.name != "row_count" and n.number not in copies])
                     finish_grams(copies)
                 else:
                     from ._paired import prediction_pairs
@@ -544,7 +560,7 @@ class Scope(dict):
                 for n in nodes:
                     if n.value is _missing:
                         n.run()
-                    if n.index in roots:
+                    if n.number in roots:
                         s = n.value.values if isinstance(n.value, GroupStatistics) else n.value
                         if isinstance(s, _Grouped):
                             scores.setdefault(id(s), None)

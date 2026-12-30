@@ -318,16 +318,16 @@ def compute(graph, value, stages, roots):
         values = {}
 
         def read(n, values=values):
-            return values.get(n.index, n.value)
+            return values.get(n.number, n.value)
 
         for n in live:
             args, kw = _map((n.args, n.kw), read)
-            values[n.index] = cells.apply(n, args, kw)
-            if n.index in roots and isinstance(values[n.index], (_Poly, _Columns)):
+            values[n.number] = cells.apply(n, args, kw)
+            if n.number in roots and isinstance(values[n.number], (_Poly, _Columns)):
                 _fail("individual row outputs")
         if plan:
             cells.scan()
     for n in live:
-        if not isinstance(values[n.index], (_Poly, _Columns)):
-            n.value = values[n.index]
+        if not isinstance(values[n.number], (_Poly, _Columns)):
+            n.value = values[n.number]
     return _map(value, lambda n: n.value)

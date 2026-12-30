@@ -234,3 +234,17 @@ def test_within_a_fused_block(data):
         out.output(a=A.mult(v), b=A.precondition(v))
     np.testing.assert_array_equal(out["a"], want.mult(v))
     np.testing.assert_array_equal(out["b"], want.precondition(v))
+
+
+def test_operator_of_scipy(data):
+    from scipy.sparse.linalg import LinearOperator, aslinearoperator, cg
+
+    D = design_matrix("~ x + a", data)
+    b = D.T @ np.arange(D.n, dtype=float)
+    A = XtX.gram_operator(D, ridge=1.0)
+    G = D.crossprod() + np.eye(D.p)
+    np.testing.assert_allclose(A @ b, G @ b)
+    np.testing.assert_allclose(aslinearoperator(A).rmatvec(b), G @ b)
+    x, info = cg(A, b, rtol=1e-12, M=LinearOperator(A.shape, A.precondition))
+    assert info == 0
+    np.testing.assert_allclose(x, np.linalg.solve(G, b), rtol=1e-6)

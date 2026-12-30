@@ -29,8 +29,8 @@ def test_explain_translated_and_cached():
             details = out.explain(beta, details=True)
             assert not executed
             assert details["operations"] == out.explain(beta)
-            assert details["pending"] == [beta.index]
-            assert details["operations"][unused.index][-1] < 0
+            assert details["pending"] == [beta.number]
+            assert details["operations"][unused.number][-1] < 0
             assert "query fusion" in details["optimizations"]
             statement, = details["statements"]
             assert statement["source_references"] == 1 and statement["ctes"] >= 1
@@ -55,7 +55,7 @@ def test_explain_waits_for_levels():
             out.output(gram=gram)
             n = len(d._log)
             plan = out.explain(gram, details=True)
-            assert not plan["statements"] and plan["pending"] == [gram.index]
+            assert not plan["statements"] and plan["pending"] == [gram.number]
             assert len(d._log) == n
             actual = out.explain(gram, analyze=True)
             assert [s["sql"] for s in actual["statements"]] == d._log[n:]

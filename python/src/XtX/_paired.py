@@ -127,9 +127,9 @@ def normal_pairs(nodes, tiled):
         gram = group[0]
         for other in group[1:]:
             if other.value is _missing:
-                copies[other.index] = other, gram
+                copies[other.number] = other, gram
         for diag in diagonals.get(key, ()):
-            copies[diag.index] = diag, gram
+            copies[diag.number] = diag, gram
         if (gram.value is not _missing or id(d) not in responses or type(d) is not Design
                 or d._scale is not None or (w is not None and w.ndim != 1)):
             continue

@@ -60,7 +60,7 @@ class _Program:
             return self.emit(2, len(self.inputs) - 1), rank
         if x.kw or len(self.internal) >= 128:
             raise _Unsupported
-        self.internal.add(x.index)
+        self.internal.add(x.number)
         if x.name == "input":
             return self.compile(x.args[0])
         if x.fun is operator.matmul and unwrap(x.args[0]) is self.d:
@@ -108,7 +108,7 @@ class _Program:
 def _match(d, gram, weight, scale, rhs, totals, roots, users):
     program = _Program(d)
     if scale is not None:
-        program.internal.add(scale.index)
+        program.internal.add(scale.number)
     h = -1
     if gram is not None:
         h, h_rank = program.compile(weight)
@@ -135,11 +135,11 @@ def _match(d, gram, weight, scale, rhs, totals, roots, users):
                 todo.extend(node.graph.nodes[i].deps)
         if total is not None:
             break
-    allowed = program.internal | {rhs.index}
+    allowed = program.internal | {rhs.number}
     if gram is not None:
-        allowed.add(gram.index)
+        allowed.add(gram.number)
     if total is not None:
-        allowed.add(total.index)
+        allowed.add(total.number)
     if roots.intersection(program.internal) or any(users[i] - allowed for i in program.internal):
         return
     return program, h, g, rank, value, total
@@ -154,7 +154,7 @@ def _plans(nodes, stages, roots):
         if stage < 0 or n.value is not _missing:
             continue
         for i in n.deps:
-            users.setdefault(i, set()).add(n.index)
+            users.setdefault(i, set()).add(n.number)
         if n.name == "sum" and not n.kw and len(n.args) == 1 and isinstance(n.args[0], _Node):
             totals.append(n)
         elif (n.name == "crossprod" and len(n.args) == 1 and n.kw.keys() == {"weights"}

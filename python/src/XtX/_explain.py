@@ -92,7 +92,7 @@ def _preview(scope, operations, report):
                 continue
             except Pending:
                 pass
-        report["pending"].append(node.index)
+        report["pending"].append(node.number)
 
     def emit(d, sql):
         report["statements"].append(_statement(d._con, d._source, sql))

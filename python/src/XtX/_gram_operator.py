@@ -51,7 +51,8 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
     -------
     An object with
 
-    * ``mult(v)``: the product with a vector of one value per column of `x`, or a matrix of several;
+    * ``mult(v)``, or ``A @ v``: the product with a vector of one value per column of `x`, or a matrix of several.
+      SciPy takes the object as an operator, as in ``scipy.sparse.linalg.cg(A, b)``;
     * ``precondition(r)``: an approximate solution of the system with right-hand side ``r``, for a solver to start
       from at each step. It is exact for some designs, such as one factor and its interactions;
     * ``diagonal``: the diagonal of X'WX + diag(ridge);
@@ -158,6 +159,10 @@ class GramOperator:
         else:
             out = _row_product(self._x, self._weights, B) + self._ridge[:, None] * B
         return out[:, 0] if v.ndim == 1 else out
+
+    # SciPy's names: `A` is an operator for scipy.sparse.linalg.cg(A, b)
+    dtype = np.dtype(np.float64)
+    matvec = rmatvec = __matmul__ = mult
 
     @eager
     def precondition(self, r: Any) -> np.ndarray:

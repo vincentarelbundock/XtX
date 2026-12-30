@@ -333,3 +333,24 @@ def test_the_error_of_a_shared_statement_is_the_cause(monkeypatch):
     with pytest.raises(ValueError, match="aborted") as e:
         XtX.design_fuse(a=lambda: D.crossprod(), b=lambda: D.T @ y)
     assert "the reason" in str(e.value.__cause__)
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_labels_of_a_statistic(remote, data):
+    """`.index` was the number of the operation in the block."""
+    data = data.dropna()
+    con = duckdb.connect()
+    con.register("d", data)
+    D = model_matrix("~ x + z", con, materializer=M, materializer_params={"table": "d"}) if remote else model_matrix("~ x + z", data, materializer=M)
+    by = "f" if remote else data["f"]
+    want = XtX.design_statistic(D, "mean", by=by)
+    with XtX.design_fuse() as out:
+        G = D.crossprod()
+        s = XtX.design_statistic(D, "mean", by=by)
+        assert list(s.index) == list("abcd") and G.ndim == 2
+        table = pd.DataFrame(s.values, index=s.index, columns=s.columns)
+        out.output(index=s.index, levels=s.levels, columns=s.columns)
+    np.testing.assert_array_equal(out["index"], want.index)
+    assert [v.tolist() for v in out["levels"].values()] == [list("abcd")]
+    assert out["columns"] == want.columns
+    pd.testing.assert_frame_equal(table, pd.DataFrame(want.values, index=want.index, columns=want.columns))

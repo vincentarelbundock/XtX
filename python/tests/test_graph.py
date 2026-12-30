@@ -32,7 +32,7 @@ def test_local():
         unused = np.linalg.solve(v, out.input(np.zeros(7)))
         out.output(b=beta, se=np.sqrt(np.diag(v)), rss=rss)
         plan = out.explain(out.outputs)
-        assert plan[unused.index][-1] == -1
+        assert plan[unused.number][-1] == -1
         assert sum(name == "inv" for _, name, _ in plan) == 1
         assert sum(name == "power" for _, name, _ in plan) == 1
     for a, b in zip(out.values(), [expected[0], np.sqrt(np.diag(expected[1])), expected[2]]):
