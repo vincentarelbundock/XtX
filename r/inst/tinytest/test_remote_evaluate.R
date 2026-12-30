@@ -198,6 +198,12 @@ for (fo in list(
 expect_error(quiet(design_matrix(~ log(gendre) + x, con, table = "d")), "^object 'gendre' not found$")
 expect_error(quiet(design_matrix(~ poly(gendre, 2), con, table = "d")), "^object 'gendre' not found$")
 
+## A misspelt name given for a column.
+D <- design_matrix(~x, con, table = "d")
+expect_error(crossprod(D, "yy"), "no column `yy` in the remote data")
+expect_error(crossprod(D, weights = "yy"), "no column `yy` in the remote data")
+expect_error(design_statistic(D, "sum", by = "yy"), "no column `yy` in the remote data")
+
 ## ---- the copies of the source ----
 ## Only the columns that an expression uses go through R: the others keep
 ## their type and values, such as integers that a double cannot hold.

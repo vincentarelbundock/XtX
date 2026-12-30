@@ -11,6 +11,10 @@
   used to drop the column. `qr.Q()` of a design of rank 0 has a clear error.
 * `qr()` of a remote design without numeric variables no longer reads a sample
   of rows, and `qr.qty(q, y)` after `q <- qr(D, y = y)` sends no query.
+* `qr(D, y = "wage")` of a remote design takes the response by name, as
+  `qr.coef()` does. It used to need `with(D, wage)`.
+* `mean()` of a design is an error that names `colMeans()`; it gave `NA` with a
+  warning. `sd()` and `median()` of a remote column say what to write instead.
 * The options `xtx.remote_compress` and `xtx.remote_compress_ratio`, off by
   default, are gone. Compress a block explicitly with
   `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the

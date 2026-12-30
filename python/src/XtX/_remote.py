@@ -134,6 +134,13 @@ class _NoColumn(ValueError):
         super().__init__(f"The remote data has no column `{name}`.")
 
 
+def _check_text(s: str, what: str, types: dict[str, str]) -> None:
+    """A string of the caller that names a column, or is SQL text: a bare name is a column, as in a formula."""
+    _no_nul(s, what)
+    if s.isidentifier() and s not in types:
+        raise _NoColumn(s)
+
+
 def _in_memory(what: str) -> NotImplementedError:
     return NotImplementedError(f"{what} needs the rows in memory, and a remote design keeps them in the database; "
                                "build the design from a data frame instead.")
@@ -569,7 +576,7 @@ class RemoteDesign(_RemoteRows):
         if not isinstance(x, str):
             raise TypeError(f"`{what}` must be a column of the table, a SQL expression of its columns (a string) or a "
                             "column of the design.")
-        _no_nul(x, what)
+        _check_text(x, what, self._types)
         if x in self._types:
             return "s." + _quote([x])[0]
         return x
