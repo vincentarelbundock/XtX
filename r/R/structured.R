@@ -15,7 +15,9 @@
 ## design that shares variables with one already checked (design_replace(),
 ## which hands on its struct_scan) scans only the variables it does not
 ## share (identical objects).
-xtx_struct_ok <- function(d) {
+## sums = TRUE: for products with vectors, sums and diagonals, which need
+## the cells of each term but not those of the pairs of terms.
+xtx_struct_ok <- function(d, sums = FALSE) {
     if (!isTRUE(getOption("xtx.structured", TRUE))) {
         return(FALSE)
     }
@@ -24,14 +26,15 @@ xtx_struct_ok <- function(d) {
     }
     cache <- d$cache
     if (!is.null(cache) && !is.null(cache$struct_ok)) {
-        return(cache$struct_ok)
+        return(if (sums) cache$struct_sums else cache$struct_ok)
     }
     r <- .Call(C_xtx_struct_ok, d$setup, d$vars, the$table_cap, if (!is.null(cache)) cache$struct_scan)
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
+        cache$struct_sums <- r[[3L]]
         cache$struct_scan <- list(d$vars, r[[2L]])
     }
-    r[[1L]]
+    if (sums) r[[3L]] else r[[1L]]
 }
 
 ## A contrast of the set-up is a matrix, or an index map (xtx#1qr7): for

@@ -49,7 +49,11 @@ SEXP xtx_loaded_in_fork(void)
 SEXP xtx_omp_max_threads(void)
 {
 #ifdef _OPENMP
-    if (current_pid() != load_pid) return ScalarInteger(1);
+    if (current_pid() != load_pid) {
+        /* also for a BLAS with OpenMP threads, which the kernels call */
+        omp_set_num_threads(1);
+        return ScalarInteger(1);
+    }
     return ScalarInteger(omp_get_max_threads());
 #else
     return ScalarInteger(1);

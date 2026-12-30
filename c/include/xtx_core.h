@@ -325,7 +325,9 @@ typedef struct {
     double lo, hi;
 } xtx_scan;
 
-/* Can the structured kernels handle this design?  All factor codes
+/* Can the structured kernels handle this design?  0: no; 1: yes; 2: only
+   its products with vectors, column sums and diagonals, which need the
+   cells of each term but not those of each pair of terms.  All factor codes
    present, all inputs finite, moments of a size that fits (`cap` doubles in
    all), and magnitudes bounded so that regrouping products cannot overflow
    or underflow.  scans[v] (one per variable of the design) are read when

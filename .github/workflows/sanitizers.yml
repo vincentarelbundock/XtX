@@ -56,6 +56,11 @@ jobs:
           export LD_PRELOAD
           Rscript -e 'r <- tinytest::test_package("XtX", at_home = TRUE, ncpu = 2L); print(summary(r))' \
             -e 'if (!isTRUE(all(as.data.frame(r)[["result"]]))) quit(status = 1)'
+      - name: Garbage collection inside the binding
+        run: |
+          LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)"
+          export LD_PRELOAD
+          Rscript tools/torture.R
 
   Python:
     runs-on: ubuntu-latest

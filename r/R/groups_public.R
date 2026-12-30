@@ -584,6 +584,7 @@ xtx_groups_key_memory <- function(x, parts, nms) {
             ## the same values given as a vector, or a remote key)
             if (is.factor(v) && identical(cls, "character")) v <- as.character(v)
         }
+        if (inherits(v, "integer64")) v <- xtx_key_integer64(v)
         if (!is.atomic(v) || !is.null(dim(v)) || !(is.numeric(v) || is.logical(v) || is.character(v) || is.factor(v))) {
             stop(
                 sprintf("`key`: variable `%s` must be a vector (numeric, logical, character or factor).", nms[j]),

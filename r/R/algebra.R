@@ -165,7 +165,7 @@ kernel_ok <- function(d) {
     s <- d$setup
     ## (a property of the set-up: cached where its designs share it)
     xtx_memo(attr(s, "xtx_shared"), "kernel_ok",
-             s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 32L)
+             s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 31L)
 }
 
 ## `value`, evaluated once and kept in the environment `cache` under `key`
@@ -1600,7 +1600,7 @@ xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
 ## (moving the scale outside the product is safe), as list(design, scale),
 ## or NULL.
 xtx_struct_single <- function(J, operand = NULL) {
-    if (!is.null(J$design2) || !xtx_struct_ok(J$design)) {
+    if (!is.null(J$design2) || !xtx_struct_ok(J$design, sums = TRUE)) {
         return(NULL)
     }
     if (!xtx_can_fold(J$scale, operand = operand)) {

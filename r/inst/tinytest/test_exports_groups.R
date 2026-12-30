@@ -405,3 +405,33 @@ expect_true(isTRUE(methods::validObject(ctt)))
 expect_identical(dim(ctv), c(5L, 4L))
 expect_identical(dim(ctt), c(4L, 5L))
 expect_true(same(as.matrix(ctt), t(as.matrix(group_crosstab(g, g2)))))
+
+## keys of 64-bit integers (package bit64): their values, and their text in
+## the order of the values where doubles cannot tell them apart
+if (requireNamespace("bit64", quietly = TRUE)) {
+    D8 <- design_matrix(~x, data.frame(x = as.double(1:8)))
+    small <- bit64::as.integer64(c(-1, 1, -1, 2, 1, 2, -2, -2))
+    expect_identical(design_groups(D8, small)$levels[[1L]], c(-2, -1, 1, 2))
+    expect_equal(crossprod(design_groups(D8, small), D8), crossprod(design_groups(D8, as.double(small)), D8))
+    large <- bit64::as.integer64("9007199254740993") + bit64::as.integer64(c(-9, 0, -9, 1, 0, 1, 2, 2))
+    gl <- design_groups(D8, large)
+    expect_identical(as.character(gl$levels[[1L]]), paste0("90071992547409", c("84", "93", "94", "95")))
+    expect_equal(unname(crossprod(gl, D8)[, 2L]), c(4, 7, 10, 15))
+    expect_error(design_groups(D8, replace(small, 3L, bit64::NA_integer64_)), "missing values")
+}
+
+## keys of text in the session's encoding, as read.csv() gives them, in
+## latin1, or in both
+prov <- c("Qu\u00e9bec", "Ontario", "Alberta", "Ontario", "Qu\u00e9bec", "Alberta", "Ontario", "Ontario")
+D8 <- design_matrix(~x, data.frame(x = as.double(1:8)))
+latin <- iconv(prov, "UTF-8", "latin1")
+keys <- list(latin1 = latin, mixed = ifelse(1:8 < 4, prov, latin))
+if (l10n_info()[["UTF-8"]]) {
+    keys$unmarked <- prov
+    Encoding(keys$unmarked) <- "unknown"
+}
+for (k in names(keys)) {
+    gp <- design_groups(D8, data.frame(prov = keys[[k]]))
+    expect_equal(gp$levels$prov, c("Alberta", "Ontario", "Qu\u00e9bec"), info = k)
+    expect_equal(unname(crossprod(gp, D8)[, 2L]), c(9, 21, 6), info = k)
+}

@@ -50,6 +50,14 @@ expect_equal(child$values, parent)
 expect_equal(XtX:::design_threads(), 2L)
 expect_identical(run(), parent)
 
+# a BLAS with OpenMP threads, which the parent has used, runs on one there too
+Z <- matrix(rnorm(4e5), 2000)
+invisible(Z %*% t(Z[1:200, ]))
+N <- design_matrix(Z)
+expect_equal(in_fork(function() crossprod(N)), crossprod(N))
+expect_equal(in_fork(function() crossprod(N, weights = Z[, 1]^2)), crossprod(N, weights = Z[, 1]^2))
+expect_equal(in_fork(function() qr(N)$rank), 200L)
+
 # a worker that loads the package itself
 expect_false(XtX:::xtx_in_fork())
 expect_true(in_fork(XtX:::xtx_in_fork))
