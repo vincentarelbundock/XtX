@@ -227,7 +227,7 @@ Each of these gives a design:
 
 They have the operations of this page, with two exceptions. A selection of columns or a combination has no `column()`, `to_sparse()` or `to_formulaic()`, and its groupings are made from `D`. A scaled design has no `to_formulaic()`.
 
-A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. When the weights are a pandas Series, put them on the right, `D * d.w`, or make them an array. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column, and `XtX.column_stack([D, y])` adds columns.
+A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. A polars Series of weights goes on the right, `D * d["w"]`; other weights go on either side. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column, and `XtX.column_stack([D, y])` adds columns.
 
 = NumPy and SciPy
 

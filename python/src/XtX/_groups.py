@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ._numpy import unwrap
+from ._numpy import as_row_scale, floats, unwrap
 from . import _core
 
 # Integer keys whose range is at most this many values are coded by direct
@@ -297,6 +297,7 @@ class Groups:
 
     __array_priority__ = 100
     __array_ufunc__ = None
+    __pandas_priority__ = 5000
 
     def __init__(self, codes: np.ndarray, G: int, levels: dict[str, np.ndarray], design: Any):
         self.codes = codes
@@ -340,10 +341,10 @@ class Groups:
         """Weight each row of this indicator for a sparse crosstab."""
         from ._sparse import WeightedGroups
 
-        w = np.asarray(weights, dtype=float)
-        if w.shape not in ((self.n,), (self.n, 1)):
+        w = as_row_scale(weights, self.n, "The weights")
+        if w.shape != (self.n,):
             raise ValueError("Supply one weight per row of the grouping.")
-        return WeightedGroups(self, np.ascontiguousarray(w.reshape(-1)))
+        return WeightedGroups(self, np.ascontiguousarray(w))
 
     # --- g @ values ---------------------------------------------------
 
@@ -354,7 +355,7 @@ class Groups:
         group)."""
         if isinstance(values, (Groups, GroupsT)) or not hasattr(values, "__len__"):
             raise TypeError("`g @ values`: values must be an array with one value (row) per group.")
-        v = np.asarray(values.to_numpy() if hasattr(values, "to_numpy") else values, dtype=np.float64)
+        v = floats(values, "`values`")
         if v.ndim not in (1, 2) or v.shape[0] != self.G:
             raise ValueError(f"`values` must have one value (row) per group: {self.G}.")
         return _core.group_lookup(np.asfortranarray(v), np.ascontiguousarray(self.codes))
@@ -365,6 +366,7 @@ class GroupsT:
 
     __array_priority__ = 100
     __array_ufunc__ = None
+    __pandas_priority__ = 5000
 
     def __init__(self, g: Groups):
         self.groups = g
@@ -408,7 +410,7 @@ class GroupsT:
         if isinstance(other, (RemoteDesign, RemoteGroups)):
             raise TypeError("The grouping was made on an in-memory design: make it with design_groups() on the "
                             "remote design.")
-        y = np.asarray(other.to_numpy() if hasattr(other, "to_numpy") else other, dtype=np.float64)
+        y = floats(other, "`Y`")
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
             raise ValueError(f"`g.T @ Y`: Y must have one row per row of the design ({g.n}).")
         return _core.group_sum(np.ascontiguousarray(codes), g.G, y, n_threads())

@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from . import _core, _ops, _rows
-from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, unwrap
+from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, floats, unwrap
 from ._optional import pd
 from ._options import n_threads
 from ._structure import Structure
@@ -18,10 +18,9 @@ from ._structure import Structure
 
 def _vector(v: Any, n: int, what: str) -> np.ndarray:
     """v as n finite doubles."""
-    a = np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v)
-    if a.dtype.kind not in "biuf" or a.shape != (n,):
+    a = np.ascontiguousarray(floats(v, f"`{what}`"))
+    if a.shape != (n,):
         raise ValueError(f"`{what}` must be a numeric vector of length {n}.")
-    a = np.ascontiguousarray(a, dtype=np.float64)
     if not _core.all_finite(a):
         raise ValueError(f"`{what}` must be finite.")
     return a
@@ -37,9 +36,7 @@ def _in_memory(x: Any) -> Any:
 
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
     """y as an n x K float64 Fortran matrix, and whether it was a vector."""
-    if hasattr(y, "to_numpy"):
-        y = y.to_numpy()
-    a = np.asarray(y, dtype=np.float64)
+    a = floats(y, f"`{what}`")
     vec = a.ndim == 1
     if vec:
         a = a.reshape(-1, 1)
@@ -48,13 +45,19 @@ def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
     return np.asfortranarray(a), vec
 
 
+def _as_coefficients(B: Any, p: int) -> tuple[np.ndarray, bool]:
+    """B as a p x K float64 matrix, and whether it was a vector."""
+    b = floats(B)
+    if b.ndim not in (1, 2) or b.shape[0] != p:
+        raise ValueError(f"matmul: the design has {p} columns, and the operand has shape {b.shape}.")
+    return b[:, None] if b.ndim == 1 else b, b.ndim == 1
+
+
 def _as_weights(w: Any, n: int) -> np.ndarray | None:
     if w is None:
         return None
-    if hasattr(w, "to_numpy"):
-        w = w.to_numpy()
-    a = np.ascontiguousarray(np.asarray(w, dtype=np.float64).reshape(-1))
-    if a.shape[0] != n:
+    a = np.ascontiguousarray(as_row_scale(w, n, "`weights`"))
+    if a.shape != (n,):
         raise ValueError(f"`weights` must have one value per row of the design ({n}).")
     return a
 
@@ -138,10 +141,6 @@ class Design(MatrixProtocol):
     structured : bool
         Whether the products use the structured kernels (see the property).
     """
-
-    __array_priority__ = 100
-    # numpy defers `x * D` (x a numpy scalar or array) to D.__rmul__
-    __array_ufunc__ = None
 
     def __init__(self, structure: Structure | None = None, dense: np.ndarray | None = None,
                  names: list[str] | None = None, spec: Any = None, index: Any = None,
@@ -406,12 +405,7 @@ class Design(MatrixProtocol):
     @record
     def __matmul__(self, B: Any) -> np.ndarray:
         """X B: B a vector of p coefficients (gives n values) or a p x K matrix."""
-        b = np.asarray(B, dtype=np.float64)
-        vec = b.ndim == 1
-        if vec:
-            b = b.reshape(-1, 1)
-        if b.ndim != 2 or b.shape[0] != self.p:
-            raise ValueError(f"matmul: the design has {self.p} columns, the operand {b.shape[0]} rows.")
+        b, vec = _as_coefficients(B, self.p)
         if self._scale is not None and self._can_fold_scale(b):
             out = self._scale[:, None] * (self._unscaled() @ b)
         elif self._scale is None and self.structured and np.all(np.isfinite(b)):
@@ -423,13 +417,6 @@ class Design(MatrixProtocol):
             for i0, i1, X in _ops.dense_chunks(self):
                 out[i0:i1] = X @ b
         return out[:, 0] if vec else out
-
-    def __rmatmul__(self, A: Any) -> np.ndarray:
-        """A X, A an m x n matrix (or n vector): (X' A')'."""
-        a = np.asarray(A, dtype=np.float64)
-        if a.ndim == 1:
-            return self.T @ a
-        return (self.T @ a.T).T
 
     @property
     def T(self) -> "Transposed":
@@ -683,10 +670,10 @@ class Design(MatrixProtocol):
         if isinstance(s, Design) or hasattr(s, "_quad"):
             raise ValueError("`*` and `/` between two designs are not supported.")
         a = as_row_scale(s, self.n)
-        if a.dtype.kind not in "biuf" or a.ndim > 1 or a.size not in (1, self.n):
+        if a.ndim > 1 or a.size not in (1, self.n):
             raise ValueError(f"A design can only be scaled by a number or a numeric vector of length {self.n} "
                              "(one value per row).")
-        a = a.astype(np.float64).reshape(-1)
+        a = a.reshape(-1)
         if a.size == 1:
             a = np.full(self.n, a[0])
         out = self._unscaled()
@@ -708,7 +695,7 @@ class Design(MatrixProtocol):
         """``D / s``: scale row i by ``1 / s[i]``."""
         if isinstance(s, Design) or hasattr(s, "_quad"):
             raise ValueError("`*` and `/` between two designs are not supported.")
-        return self._scaled(1.0 / as_row_scale(s, self.n).astype(np.float64))
+        return self._scaled(1.0 / as_row_scale(s, self.n))
 
     def __neg__(self) -> "Design":
         return self._scaled(-1.0)
@@ -754,8 +741,6 @@ class Design(MatrixProtocol):
 
 class Transposed(TransposedMatrix):
     """X' of a design: ``D.T @ Y``."""
-
-    __array_priority__ = 100
 
     def __init__(self, design: Design):
         self.design = design
@@ -876,7 +861,7 @@ def from_array(X: Any, *, names: Any = None) -> Design:
     if isinstance(X, str):
         raise TypeError("`X` must be a numeric matrix. For a formula, use formulaic's functions with "
                         "`materializer=XtX.FormulaicMaterializer`.")
-    A = np.asarray(X, dtype=np.float64)
+    A = floats(X, "`X`")
     if A.ndim != 2:
         raise ValueError("`X` must be a matrix, with two dimensions.")
     if names is None and hasattr(X, "columns"):
@@ -905,10 +890,9 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
     Remote designs return a lazy column. Use :func:`design_fuse` to share work
     with ``x @ b`` on eligible local designs.
     """
-    x = unwrap(x)
+    x, V = unwrap(x), floats(V, "`V`")
     if hasattr(x, "_remote_quad"):  # (a remote design: a lazy column)
         return x._remote_quad(V)
-    V = np.asarray(V, dtype=np.float64)
     if hasattr(x, "_quad"):  # (a combination of designs or a column subset)
         if V.shape != (x.p, x.p):
             raise ValueError(f"`V` must be {x.p} x {x.p}.")
@@ -916,7 +900,7 @@ def quadratic_diagonal(x: Any, V: Any) -> Any:
             raise ValueError("`V` must be finite.")
         return x._quad(V)
     if not isinstance(x, Design):
-        X = np.asarray(x, dtype=np.float64)
+        X = floats(x, "`x`")
         if X.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
         if V.shape != (X.shape[1], X.shape[1]) or not np.all(np.isfinite(V)):
@@ -1096,7 +1080,7 @@ def design_finite(x: Design) -> bool:
     if hasattr(x, "_finite"):  # (a combination of designs or a column subset)
         return bool(np.all(x._finite()))
     if not isinstance(x, Design):
-        return bool(np.all(np.isfinite(np.asarray(x, dtype=np.float64))))
+        return bool(np.all(np.isfinite(floats(x, "`x`"))))
     if x.n == 0 or x.p == 0:
         return True
     if x._scale is not None:

@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import scipy.sparse
 
-from ._numpy import unwrap
+from ._numpy import floats, unwrap
 from . import _core
 from ._algebra import DesignCombination, _bounded, _jspec
 from ._design import Design, design_finite, _in_memory, _vector
@@ -101,10 +101,9 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
 
 def _operand(v: Any, n: int, what: str) -> np.ndarray:
     """v as finite doubles: a vector of length n or a matrix with n rows."""
-    a = np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v)
-    if a.dtype.kind not in "biuf" or a.ndim not in (1, 2) or a.shape[0] != n:
+    a = np.asfortranarray(floats(v, f"`{what}`"))
+    if a.ndim not in (1, 2) or a.shape[0] != n:
         raise ValueError(f"`{what}` must be a numeric vector of length {n} or a matrix with {n} rows.")
-    a = np.asfortranarray(a, dtype=np.float64)
     if not np.all(np.isfinite(a)):
         raise ValueError(f"`{what}` must be finite.")
     return a

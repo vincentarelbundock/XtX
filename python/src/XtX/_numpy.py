@@ -7,6 +7,8 @@ need ``np.asarray(D)``.
 
 from __future__ import annotations
 
+from decimal import Decimal
+from numbers import Real
 from typing import Any
 
 import numpy as np
@@ -17,9 +19,24 @@ def unwrap(x: Any) -> Any:
     return getattr(x, "__wrapped__", x) if hasattr(type(x), "model_spec") else x
 
 
-def as_row_scale(s: Any, n: int) -> np.ndarray:
-    """`s` as an array, with one value per row given as a column (n x 1) made a vector."""
-    a = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s)
+def floats(x: Any, what: str = "The operand") -> np.ndarray:
+    """An operand in float64, with NaN for a masked value. What is not a real number is refused: NumPy would drop
+    imaginary parts, read numbers in text and count the days of dates."""
+    a = x.to_numpy() if hasattr(x, "to_numpy") else x
+    mask, a = np.ma.getmask(a), np.asarray(a)
+    if a.dtype.kind == "O" and a.ndim:  # (text, decimals and missing values of data frames)
+        bad = next((type(v).__name__ for v in a.flat if not isinstance(v, (Real, Decimal, np.bool_, type(None)))), None)
+    else:
+        bad = None if a.dtype.kind in "biuf" else a.dtype if a.ndim else type(x).__name__
+    if bad is not None:
+        raise ValueError(f"{what} must hold real numbers, not {bad}.")
+    a = np.asarray(a, dtype=np.float64)
+    return a if mask is np.ma.nomask else np.where(mask, np.nan, a)
+
+
+def as_row_scale(s: Any, n: int, what: str = "The scale") -> np.ndarray:
+    """`s` in float64, with one value per row given as a column (n x 1) made a vector."""
+    a = floats(s, what)
     return a[:, 0] if a.ndim == 2 and a.shape == (n, 1) else a
 
 
@@ -79,6 +96,10 @@ class MatrixProtocol:
 
     ndim = 2
     dtype = np.dtype(np.float64)
+    # The operators of NumPy's arrays (`x * D`) and of pandas' objects give way to those of designs.
+    __array_ufunc__ = None
+    __array_priority__ = 100
+    __pandas_priority__ = 5000
 
     @property
     def size(self) -> int:
@@ -88,6 +109,13 @@ class MatrixProtocol:
     def dot(self, other: Any) -> np.ndarray:
         """``x.dot(b)`` is ``x @ b``."""
         return self @ other
+
+    def __rmatmul__(self, A: Any) -> np.ndarray:
+        """``A @ x``, which is ``(x.T @ A.T).T``."""
+        a = floats(A)
+        if a.ndim not in (1, 2) or a.shape[-1] != self.shape[0]:
+            raise ValueError(f"matmul: the operand has shape {a.shape}, and the design {self.shape}.")
+        return self.T @ a if a.ndim == 1 else (self.T @ a.T).T
 
     def matvec(self, v: Any) -> np.ndarray:
         """``x @ v``, under the name of SciPy's linear operators (``scipy.sparse.linalg.aslinearoperator(x)``)."""
@@ -140,11 +168,6 @@ class TransposedMatrix(MatrixProtocol):
         """The dense matrix (p x n, float64)."""
         return self.design.to_numpy().T
 
-    def __rmatmul__(self, A: Any) -> np.ndarray:
-        """``A @ D.T``, which is ``(D @ A.T).T``."""
-        a = np.asarray(A, dtype=np.float64)
-        return self.design @ a if a.ndim == 1 else (self.design @ a.T).T
-
     def __getitem__(self, key: Any) -> Any:
         """``D.T[j, i]`` is ``D[i, j].T``: columns of the design, by position or name, then its rows. As for a
         design, the result has two dimensions."""
@@ -157,7 +180,7 @@ class TransposedMatrix(MatrixProtocol):
 
     def _scale(self, s: Any) -> np.ndarray:
         """One value per row of the design, i.e. per column of its transpose (as numpy broadcasts)."""
-        a, n = np.asarray(s.to_numpy() if hasattr(s, "to_numpy") else s), self.design.n
+        a, n = floats(s, "The scale"), self.design.n
         if a.ndim == 0 or a.shape == (n,):
             return a
         if a.shape == (1, n):

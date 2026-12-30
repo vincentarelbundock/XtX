@@ -18,7 +18,7 @@ from ._algebra import DesignColumns, DesignCombination, _Algebra, _terms
 from ._design import Design, _as_weights
 from ._options import n_threads
 from ._graph import record
-from ._numpy import unwrap
+from ._numpy import floats, unwrap
 
 _GRAM_DIAG = 7
 
@@ -72,7 +72,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     if isinstance(x, DesignColumns):
         return gram_diagonal(x._parent, weights=weights)[x._cols]
     if not _is_design(x):
-        X = np.asarray(x, dtype=np.float64)
+        X = floats(x, "`x`")
         if X.ndim != 2:
             raise ValueError("`x` must be a design or a matrix.")
         w = _as_weights(weights, X.shape[0])

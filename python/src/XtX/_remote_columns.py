@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
+from ._numpy import floats
 from ._optional import pd
 from ._structure import kron_contrasts
 from ._remote import _exact_key, _sql_column, _sql_compare, _sql_double, _sql_fn
@@ -173,13 +174,9 @@ def predict_sql(D: Any, B: np.ndarray, select: bool = False) -> tuple:
 
 def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = False) -> "RemoteColumn":
     """``D @ B``: a column (K columns for a p x K matrix B), over the rows of the design."""
-    b = np.asarray(B)
-    if not (np.issubdtype(b.dtype, np.number) or b.dtype == bool):
-        raise TypeError("`B` must be a numeric vector or matrix: a remote design multiplies by coefficients, not by "
-                        "per-row values (remote rows have no order).")
+    b = floats(B, "`B`")
     if b.ndim not in (1, 2):
         raise ValueError("`B` must be a vector of p coefficients or a p x K matrix.")
-    b = b.astype(np.float64, copy=False)
     vec = b.ndim == 1
     M = b.reshape(-1, 1) if vec else b
     if M.shape[0] != D.p:

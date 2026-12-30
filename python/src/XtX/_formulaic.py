@@ -66,6 +66,7 @@ from formulaic.utils.layered_mapping import LayeredMapping
 from interface_meta import override
 
 from ._design import Design
+from ._numpy import floats
 from ._pandas import to_pandas
 from ._remote import is_connection, remote_design
 from ._remote_dialects import is_database
@@ -89,9 +90,7 @@ def _columns(values: Any) -> np.ndarray:
         values = values.toarray()
     if isinstance(values, FactorValues):
         values = values.__wrapped__
-    if hasattr(values, "to_numpy"):
-        values = values.to_numpy()
-    return np.asarray(values, dtype=np.float64).reshape(-1)
+    return floats(values, "A variable of the formula").reshape(-1)
 
 
 def _dtype(values: Any) -> np.dtype:

@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import operator
 
-import numpy as np
 
 from ._graph import record
-from ._numpy import unwrap
+from ._numpy import floats, unwrap
 
 
 @record
@@ -56,17 +55,17 @@ def design_sweep(x, stats, op="-"):
     x, stats = unwrap(x), unwrap(stats)
     if isinstance(stats, RemoteColumn) or _is_design(stats):
         raise TypeError("`stats` must be a local numeric vector.")
-    stats = np.asarray(stats)
-    if stats.ndim > 1 or stats.dtype.kind not in "iuf":
+    stats = floats(stats, "`stats`")
+    if stats.ndim > 1:
         raise ValueError("`stats` must be a numeric vector.")
-    stats = stats.astype(float, copy=False).reshape(-1)
+    stats = stats.reshape(-1)
     if _is_design(x):
         x = design_columns(x)
     if isinstance(x, RemoteColumn):
         p = x.k
     else:
-        x = np.asarray(x)
-        if x.ndim != 2 or x.dtype.kind not in "iuf":
+        x = floats(x, "`x`")
+        if x.ndim != 2:
             raise ValueError("`x` must be a design, numeric matrix or remote columns.")
         p = x.shape[1]
     if len(stats) != p:

@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from ._numpy import unwrap
+from ._numpy import floats, unwrap
 from ._groups import GroupStatistics, _na_msg, _table
 from ._optional import pd
 from . import _core
@@ -159,7 +159,7 @@ class RemoteGroups:
         values = unwrap(values)
         if isinstance(values, (RemoteGroups, RemoteGroupsT)) or not hasattr(values, "__len__"):
             raise TypeError("`g @ values`: values must be an array with one value (row) per group.")
-        v = np.asarray(values.to_numpy() if hasattr(values, "to_numpy") else values, dtype=np.float64)
+        v = floats(values, "`values`")
         if v.ndim not in (1, 2) or v.shape[0] != self.G or 0 in v.shape:
             raise ValueError(f"`values` must have one value (row) per group: {self.G}.")
         return _lookup(self, v.reshape(self.G, -1), v.ndim == 1)
