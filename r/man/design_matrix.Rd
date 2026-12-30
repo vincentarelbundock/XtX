@@ -92,7 +92,9 @@ With \code{output = "design"} for other inputs, a design matrix object; with \co
 reusable specification; with \code{"matrix"}, a base R matrix. \code{terms()} of a
 design gives its terms, with the \code{predvars} attribute that fixes the
 parameters of transformations such as \code{\link[stats:poly]{stats::poly()}} to the training
-data.
+data. A design holds the columns of the data without a copy, so that code
+which changes values in place, such as \code{data.table::set()} or \verb{:=} on
+some rows, changes an existing design too.
 }
 \description{
 \code{design_matrix()} takes the same arguments as \code{\link[stats:model.matrix]{stats::model.matrix()}} and

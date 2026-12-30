@@ -85,7 +85,7 @@ After each interrupt, check that the session can still compute a small result wi
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows`) runs on every push and pull request:
+GitHub Actions (`.github/workflows`) runs on every push and pull request, and `R.yml` every Monday too, for changes in R-devel and in the packages of CRAN:
 
 - `sync.yml`: `make sync-check`.
 - `R.yml`: `R CMD check` of the built tarball (default tier: `R_NOT_CRAN=true`) on Ubuntu (R release, devel, oldrel), macOS and Windows; on Ubuntu, the package installed from the tarball and tested under the reference BLAS and OpenBLAS (switched with `update-alternatives`; the golden tests hold to the BLAS bound), with `XTX_TESTS=full`, and built without OpenMP (`XTX_OPENMP=no`); `test_dialects.R` and `test_sql_corpus.R` on PostgreSQL, MySQL and MariaDB.

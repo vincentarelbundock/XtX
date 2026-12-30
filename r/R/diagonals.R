@@ -40,6 +40,7 @@ gram_diagonal <- function(x, weights = NULL) {
     }
     n <- nrow(x)
     if (!is.null(weights)) {
+        weights <- xtx_as_number(weights)
         checkmate::assert_numeric(weights, len = n)
         if (!is.null(dim(weights)) && length(dim(weights)) != 2L) {
             stop("`weights` must be a vector.", call. = FALSE)

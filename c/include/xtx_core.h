@@ -261,6 +261,33 @@ static inline void xtx_contraction_work(double *work, double cost)
 typedef void (*xtx_batch_fn)(void *ctx, int t, xtx_len start, xtx_len end, int first, int last);
 void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, xtx_batch_fn run, void *ctx);
 
+/* Sums in two levels.  A cell that adds its rows one at a time has an error
+   that grows with their number when they all round the same way: 9e-11 for
+   5e6 weights of 0.1.  A worker adds `every` rows to its accumulators, then
+   these to totals of their own, and clears them.  every is a multiple of
+   BLOCK, long enough for the second level to cost 1/128 of the first; it
+   depends on the dimensions only.  0: too few rows, nothing to do.
+   Set up by the calling thread; the accumulators may still be moved until the
+   first rows (part holds their addresses, `count` of them). */
+typedef struct {
+    int count, started;
+    xtx_len every, rows;
+    double **part, **total;
+    xtx_len *len;
+} xtx_sums;
+/* rows: those of the worker; work: the operations of a row */
+void xtx_sums_init(xtx_sums *S, xtx_len rows, double work, int count, double *const *part, const xtx_len *len);
+/* After `rows` more rows, at most xtx_sums_room() of them. */
+void xtx_sums_add(xtx_sums *S, xtx_len rows);
+static inline xtx_len xtx_sums_room(const xtx_sums *S, xtx_len rows)
+{
+    return S->every && S->every - S->rows < rows ? S->every - S->rows : rows;
+}
+/* The accumulators hold the whole sums. */
+void xtx_sums_end(xtx_sums *S);
+/* One for each of T workers, with accumulators acc[t] of len doubles. */
+xtx_sums *xtx_sums_new(xtx_len rows, int T, double work, double *const *acc, xtx_len len);
+
 /* The per-component arrays of a term have ncap entries (its number of
    components, at most SMAXC - 1), in storage the host provides
    (xtx_core_term_store()), so that a term takes the memory of the

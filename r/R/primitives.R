@@ -1755,7 +1755,7 @@ xtx_p_y <- function(x, y) {
     }
     D <- xtx_remote_unscaled(x)
     if (xtx_is_column(y)) {
-        return(list(Y = y, vec = xtx_ncols(y) == 1L, cols = NULL))
+        return(list(Y = y, vec = xtx_ncols(y) == 1L, cols = colnames(y)))
     }
     if (inherits(y, "SQL")) {
         return(list(Y = xtx_column(D, as.character(y)), vec = TRUE, cols = NULL))

@@ -9,12 +9,16 @@
 #   (XTX_TESTS=full) and a build without OpenMP (XTX_OPENMP=no).
 # databases: remote designs on PostgreSQL, MySQL and MariaDB, the servers of
 #   the job of the same name in python.yml.
+# Every week too, for changes in R-devel.
 name: R
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+  # Mondays: R-devel and the packages of CRAN change without a push here
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read

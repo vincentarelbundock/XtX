@@ -148,7 +148,7 @@ a <- matrix(runif(2048L * 1024L), 2048L)
 X <- design_matrix(~ 0 + a)
 codes <- replicate(200L, sample.int(2L, 2048L, TRUE), simplify = FALSE)
 probe("many groupings", .Call(XtX:::C_xtx_fe_struct_gsum, X$setup, X$vars, NULL,
-    codes, rep(2L, length(codes)), NULL, TRUE, NULL, actual))
+    codes, rep(2L, length(codes)), actual))
 rm(X, a, codes)
 
 n <- 3000000L
