@@ -42,6 +42,7 @@ from ._graph import active, record
 import ast
 import itertools
 import re
+import threading
 from collections import deque
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -397,6 +398,7 @@ class RemoteDesign(_RemoteRows):
                  filt: str, log: Any, pending_levels: bool):
         self._held: tuple = ()  # what has the temporary tables that the source reads
         self._con, self._source, self._types = con, source, types
+        self._lock = threading.RLock()  # (of the layout: an engine serves several threads at a time)
         self._duckdb = getattr(con, "dialect", "duckdb") == "duckdb"
         self._filter, self._log = filt, log
         self._load_layout = layout
@@ -406,7 +408,7 @@ class RemoteDesign(_RemoteRows):
     @cached_property
     def _layout(self):
         """Resolve levels only when a product or the column layout needs them."""
-        with in_turn(self._con):
+        with self._lock:
             if "_layout" in self.__dict__:  # (another thread asked first)
                 return self.__dict__["_layout"]
             structure, variables, ids, count = self._load_layout()

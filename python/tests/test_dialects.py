@@ -14,6 +14,8 @@ import gc
 import locale
 import os
 import sqlite3
+import threading
+import time
 
 import numpy as np
 import pandas as pd
@@ -56,8 +58,8 @@ def _create(run, many, types, quote, mark):
     return d
 
 
-def _sqlite():
-    con = sqlite3.connect(":memory:")
+def _sqlite(**kw):
+    con = sqlite3.connect(":memory:", **kw)
     _create(con.execute, con.executemany, ("REAL", "INTEGER", "BOOLEAN", "TEXT"), '"', "?")
     return con
 
@@ -495,33 +497,159 @@ def test_an_engine_has_its_connection_back_after_an_error(engine):
         assert engine.pool.checkedout() == 0, error  # (the frames of the error are alive)
 
 
-def test_what_reads_the_rows_of_a_design_keeps_its_connection(engine):
-    n = (_data()["x"].notna()).sum()
-
-    def groups():
-        D = _fit(engine).rhs
-        return XtX.design_groups(D, "g", lazy=True), D.column("x")
-
-    y = _fit(engine).lhs
-    assert np.isfinite(y.sum())
-    z = 2 * y
-    del y
-    assert engine.pool.checkedout() == 1 and np.isfinite(z.sum())
-    del z
+def test_an_engine_lends_a_connection_for_each_statement(engine):
+    D, y = (lambda r: (r.rhs, r.lhs))(_fit(engine))
+    others = [_fit(engine).rhs for _ in range(3)]  # (all are alive, and the pool has one connection)
+    g = XtX.design_groups(D, "g", lazy=True)
+    assert np.isfinite((2 * y).sum()) and g.G == 4 and np.isfinite(np.asarray(g.T @ y)).all()
     assert engine.pool.checkedout() == 0
-    g, x = groups()
-    assert np.isfinite(np.asarray(g.T @ x)).all()
-    del x
-    assert g.G == 4 and engine.pool.checkedout() == 1
-    del g
-    assert engine.pool.checkedout() == 0
-    with XtX.design_fuse() as out:
-        out.output(n=_fit(engine).rhs.sum()[0])
-    assert out["n"] == n and engine.pool.checkedout() == 0
+    for X in others:
+        np.testing.assert_array_equal(X.crossprod(), D.crossprod())
+    # until the rows are read, or nothing refers to them
     rows = DialectConnection(engine).execute(f"SELECT id FROM {DATA}")
-    assert engine.pool.checkedout() == 1 and len(rows.fetchall()) == 400
+    assert engine.pool.checkedout() == 1 and len(rows.fetchall()) == 400 and engine.pool.checkedout() == 0
+    rows = DialectConnection(engine).execute(f"SELECT id FROM {DATA}")
     del rows
     assert engine.pool.checkedout() == 0
+
+    def fail(X):
+        raise ValueError("no batch")
+
+    with pytest.raises(ValueError, match="no batch") as error:
+        XtX.design_reduce(D, fail)
+    assert engine.pool.checkedout() == 0, error
+
+
+def test_two_designs_of_an_engine_share_a_statement(engine):
+    statements = []
+    X, Z = _fit(engine).rhs, _fit(engine).rhs
+    expected = X.crossprod(), Z.sum()
+    pytest.importorskip("sqlalchemy").event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+    out = XtX.design_fuse(a=lambda: X.crossprod(), b=lambda: Z.sum())
+    assert len(statements) == 1
+    np.testing.assert_allclose(out["a"], expected[0], rtol=1e-13)
+    np.testing.assert_allclose(out["b"], expected[1], rtol=1e-13)
+
+
+@pytest.fixture
+def pool(tmp_path):
+    """An engine with a table, and the connections that it has made."""
+    sa = pytest.importorskip("sqlalchemy")
+    engine, made = sa.create_engine(f"sqlite:///{tmp_path / 'd.db'}", poolclass=sa.pool.QueuePool), []
+    sa.event.listen(engine, "connect", lambda con, record: made.append(con))
+    with engine.begin() as con:
+        _create(con.exec_driver_sql, con.exec_driver_sql, *(("REAL", "INTEGER", "BOOLEAN", "TEXT"), '"', "?"))
+    yield engine, made
+    engine.dispose()
+
+
+def test_a_design_survives_the_loss_of_a_connection(pool):
+    engine, made = pool
+    D = _fit(engine).rhs
+    XX = D.crossprod()
+    for con in made:
+        con.close()
+    with pytest.raises(Exception, match="closed database"):
+        D.crossprod()
+    np.testing.assert_array_equal(D.crossprod(), XX)
+
+
+def _in_threads(*functions):
+    """The values of functions, each in a thread, or the first error."""
+    out, errors = [None] * len(functions), []
+
+    def run(i):
+        try:
+            out[i] = functions[i]()
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(functions))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+    return out
+
+
+def test_threads_compute_on_a_design_of_an_engine_at_the_same_time(pool):
+    sa, (engine, _) = pytest.importorskip("sqlalchemy"), pool
+    expected, D, statements = _fit(engine).rhs.sum(), _fit(engine).rhs, []
+    sa.event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+    assert _in_threads(*[lambda: D.p] * 4) == [len(expected)] * 4 and len(statements) == 1  # (one reads the levels of g)
+    both = threading.Barrier(2)  # (each statement waits for that of the other thread)
+    sa.event.listen(engine, "after_cursor_execute", lambda *args: both.wait(10))
+    for out in _in_threads(D.sum, D.sum):
+        np.testing.assert_array_equal(out, expected)
+
+
+def test_threads_take_turns_on_the_one_connection_of_a_static_pool():
+    sa = pytest.importorskip("sqlalchemy")
+    raw, lent = _sqlite(check_same_thread=False), []  # (the usual engine of a SQLite database that is in memory)
+    raw.commit()
+    engine = sa.create_engine("sqlite://", creator=lambda: raw, poolclass=sa.pool.StaticPool)
+    D = _fit(engine).rhs
+    expected = D.sum()
+    sa.event.listen(engine, "checkout", lambda *args: lent.append(1))
+    sa.event.listen(engine, "after_cursor_execute", lambda *args: time.sleep(0.002))
+    sa.event.listen(engine, "checkin", lambda *args: lent.append(-1))
+    for out in _in_threads(*[D.sum] * 4):
+        np.testing.assert_array_equal(out, expected)
+    assert lent == [1, -1] * 4
+
+
+class _Alone:
+    """A connection of sqlite3 that counts the statements that start before the rows of another are read."""
+
+    def __init__(self):
+        self.con = _sqlite(check_same_thread=False)
+        self.open = self.mixed = 0
+
+    def cursor(self):
+        return _AloneCursor(self)
+
+
+class _AloneCursor:
+    def __init__(self, con):
+        self.con, self.cursor = con, con.con.cursor()
+        self.close = self.cursor.close
+
+    def execute(self, sql):
+        self.con.mixed += self.con.open > 0
+        self.con.open += 1
+        self.cursor.execute(sql)
+        self.description = self.cursor.description
+        time.sleep(0.002)
+
+    def fetchmany(self, n):
+        rows = self.cursor.fetchmany(n)
+        self.con.open -= not rows
+        return rows
+
+
+_Alone.__module__ = "sqlite3"
+
+
+def test_designs_of_one_connection_take_turns():
+    con = _Alone()
+    X, Z = (_fit(con, "~ x + g") for _ in range(2))
+    a, b = _in_threads(*[lambda D=D: [D.sum() for _ in range(10)] for D in (X, Z)])
+    np.testing.assert_array_equal(a, b)
+    assert con.mixed == 0
+
+
+def test_an_engine_asks_the_server_whether_it_is_mariadb():
+    # (SQLAlchemy knows it from the first connection of an engine for mysql://)
+    dialect = type("mysql", (), {"name": "mysql", "is_mariadb": False})
+    lent = type("Lent", (), {"close": lambda self: None})
+
+    def connect(self):
+        dialect.is_mariadb = True
+        return lent()
+
+    assert DialectConnection(_stand_in("sqlalchemy.engine.base", "Engine", dialect=dialect, connect=connect)).dialect == "mariadb"
 
 
 def test_the_connection_of_the_user_stays_as_it_is(engine):

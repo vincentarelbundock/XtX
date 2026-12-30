@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import itertools
 import re
-import weakref
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 from typing import Any
 
@@ -80,9 +79,8 @@ def _numeric_text() -> Iterator[None]:
 class _Result:
     """The rows of a statement, with the methods of DuckDB's results that remote designs use."""
 
-    def __init__(self, names: list[str], rows: Iterator[Any], con: Any = None):
+    def __init__(self, names: list[str], rows: Iterator[Any]):
         self._names, self._rows = names, rows
-        self._con = con  # (the rows are read from it: it stays open until they are)
 
     @_numeric_text()
     def fetchall(self) -> list[tuple]:
@@ -146,30 +144,20 @@ class DialectConnection:
     """A connection to a database, for the statements of remote designs.  ``dialect``: the name of its SQL."""
 
     def __init__(self, con: Any, dialect: str | None = None):
-        self._con, self._kind = con, _driver(con) or "dbapi"
+        self.con, self._kind = con, _driver(con) or "dbapi"
         self._names: list[str] = []  # the Boolean and text columns, and "b" or "t" for each
         self._kinds = ""
         self._engine = self._kind == "alchemy" and not hasattr(con, "exec_driver_sql")
-        if self._engine:
-            own = con.connect()
-            if _ALCHEMY.get(con.dialect.name) in ("postgres", "mysql", "mariadb"):
-                # The connection lives as long as the design: no transaction stays open between two statements.
-                own = own.execution_options(isolation_level="AUTOCOMMIT")
-            # The engine has it back when nothing refers to this object. The connection itself is in a reference cycle
-            # with its transaction, and would wait for the garbage collector.
-            self._con, self._release = own, weakref.finalize(self, own.close)
-            self._release.atexit = False  # (a forked process that ends has nothing to say to the database)
+        # Does it run the statements of several threads at a time, as sessions of Spark and clients of BigQuery do? An
+        # engine with a StaticPool (SQLite in memory) lends one connection to all.
+        self.parallel = (self._kind in ("spark", "bigquery")
+                         or self._engine and type(getattr(con, "pool", None)).__name__ != "StaticPool")
         self.dialect = dialect or self._find()
         if self.dialect == "sqlserver":
             raise ValueError("Remote designs do not support SQL Server.")
 
-    def close(self) -> None:
-        """Give a connection back to its engine. That of the user stays open."""
-        if self._engine:
-            self._release()
-
     def _find(self) -> str:
-        con = self._con
+        con = self.con
         name: str | None
         if self._kind in ("spark", "bigquery"):
             return self._kind
@@ -177,6 +165,8 @@ class DialectConnection:
             name = _ALCHEMY.get(con.dialect.name)
             if name is None:
                 raise ValueError(f"Remote designs do not know the SQL of {con.dialect.name}.")
+            if name == "mysql" and self._engine:
+                con.connect().close()  # (an engine learns from its first connection that the server is MariaDB)
             return "mariadb" if name == "mysql" and getattr(con.dialect, "is_mariadb", False) else name
         modules = [cls.__module__ or "" for cls in type(con).__mro__]
         if modules[0].startswith("google.cloud.bigquery"):
@@ -195,30 +185,39 @@ class DialectConnection:
 
     def same(self) -> tuple:
         """Equal for two connections whose statements can be put together (see _fuse.py)."""
-        return id(self._con), self.dialect, tuple(self._names), self._kinds
+        return id(self.con), self.dialect, tuple(self._names), self._kinds
 
     def _run(self, sql: str) -> _Result:
         """The rows of a statement in the SQL of the database."""
-        if self._kind == "spark":
-            data = self._con.sql(sql)
-            return _Result(list(data.columns), iter(data.collect()), self)
-        if self._kind == "bigquery":
-            result = self._con.query(sql).result()
-            return _Result([f.name for f in result.schema], (r.values() for r in result), self)
-        if self._kind == "alchemy":
-            # (with an empty set of parameters, the drivers of MySQL and PostgreSQL would format the `%` of the names and values)
-            result = self._con.exec_driver_sql(sql, execution_options={"no_parameters": True})
-            return _Result(list(result.keys()), iter(result), self)
-        cursor = self._con.cursor()
-        cursor.execute(sql)
-        names = [d[0].decode() if isinstance(d[0], bytes) else d[0] for d in cursor.description]
+        rows = self._rows(sql)
+        return _Result(next(rows), rows)
 
-        def rows() -> Iterator[Any]:
+    def _rows(self, sql: str) -> Iterator[Any]:
+        """The names of the columns of a statement, then its rows."""
+        if self._kind == "spark":
+            data = self.con.sql(sql)
+            yield list(data.columns)
+            yield from data.collect()
+        elif self._kind == "bigquery":
+            result = self.con.query(sql).result()
+            yield [f.name for f in result.schema]
+            yield from (r.values() for r in result)
+        elif self._kind == "alchemy":
+            # An engine lends a connection for each statement, until its rows are read or nothing refers to them.
+            with self.con.connect() if self._engine else nullcontext(self.con) as con:
+                if self._engine and self.dialect == "postgres":  # (no BEGIN and ROLLBACK around each statement)
+                    con.execution_options(isolation_level="AUTOCOMMIT")
+                # (with an empty set of parameters, the drivers of MySQL and PostgreSQL would format the `%` of the names and values)
+                result = con.exec_driver_sql(sql, execution_options={"no_parameters": True})
+                yield list(result.keys())
+                yield from result
+        else:
+            cursor = self.con.cursor()
+            cursor.execute(sql)
+            yield [d[0].decode() if isinstance(d[0], bytes) else d[0] for d in cursor.description]
             while chunk := cursor.fetchmany(_CHUNK):
                 yield from chunk
             cursor.close()
-
-        return _Result(names, rows(), self)
 
     def translate(self, sql: str) -> str:
         return _core.sql_translate(self.dialect, sql, self._names, self._kinds)

@@ -95,19 +95,25 @@ class RelationConnection:
 
 
 def _connection(con: Any) -> Any:
-    """The connection of the user under `con`: the same object for its tables and for all its relations."""
+    """The connection of the user under `con`: the same object for its tables, its relations and all its designs."""
+    if isinstance(con, DialectConnection):
+        return con.con
     return con.connection if isinstance(con, RelationConnection) and con.connection is not None else con
 
 
-_locks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# (by the id of a connection, since those of sqlite3 take no weak reference: a lock lives while a statement has it)
+_locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _locks_guard = threading.Lock()
 
 
 def in_turn(con: Any) -> Any:
     """The lock of a connection, from a statement to its rows: DuckDB refuses two statements at a time, and keeps the
-    result of execute() on the connection, where a thread could read the rows of another thread's statement."""
+    result of execute() on the connection, where a thread could read the rows of another thread's statement. Several
+    drivers of other databases mix them too. An engine lends each statement a connection of its own."""
+    if isinstance(con, DialectConnection) and con.parallel:
+        return contextlib.nullcontext()
     with _locks_guard:
-        return _locks.setdefault(_connection(con), threading.RLock())
+        return _locks.setdefault(id(_connection(con)), threading.RLock())
 
 
 # The temporary tables that nothing refers to, with weak references to their connections.
@@ -156,16 +162,10 @@ def relation_design(spec: Any, relation: Any, *, table: str | None = None, **kw:
 
 
 def database_design(spec: Any, con: Any, *, table: str | None = None, dialect: str | None = None, **kw: Any):
-    """remote_design() on a table of a database other than DuckDB. The connection that an engine gives belongs to the
-    design: the engine has it back when the design, its columns and its groupings are gone."""
+    """remote_design() on a table of a database other than DuckDB."""
     from ._remote import remote_design
 
-    own = DialectConnection(con, dialect)
-    try:
-        return remote_design(spec, own, table, **kw)
-    except BaseException:
-        own.close()
-        raise
+    return remote_design(spec, DialectConnection(con, dialect), table, **kw)
 
 
 def column_names(data: Any, table: str | None, dialect: str | None = None) -> list[str]:
@@ -180,9 +180,5 @@ def column_names(data: Any, table: str | None, dialect: str | None = None) -> li
     if table is None:
         return []  # (an error of remote_design())
     if is_database(data):
-        con = DialectConnection(data, dialect)
-        try:
-            return list(con.source(table)[1])
-        finally:
-            con.close()
+        return list(DialectConnection(data, dialect).source(table)[1])
     return list(data.table('"%s"' % table.replace('"', '""')).columns)
