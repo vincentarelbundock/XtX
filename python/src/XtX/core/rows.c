@@ -32,6 +32,8 @@
  */
 
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <float.h>
 #include <math.h>
@@ -61,6 +63,104 @@ int xtx_thread_id(void)
 #else
     return 0;
 #endif
+}
+
+int xtx_max_threads(void)
+{
+    int most = 1;
+#ifdef _OPENMP
+    most = omp_get_max_threads();
+#endif
+    const char *limit = getenv("OMP_THREAD_LIMIT");
+    long m = limit ? strtol(limit, NULL, 10) : 0;
+    if (m > 0 && m < most) most = (int) m;
+    return most > 1 ? most : 1;
+}
+
+#ifdef __linux__
+/* Up to two numbers of a file ("max", no limit, reads as none). */
+static int read_numbers(const char *file, double *a, double *b)
+{
+    FILE *f = fopen(file, "r");
+    if (!f) return 0;
+    int k = fscanf(f, "%lf %lf", a, b);
+    fclose(f);
+    return k > 0 ? k : 0;
+}
+
+/* The smallest quota of a group and of those that hold it.  In a container the
+   path may be the host's, whose directories do not exist: only the root does. */
+static double group_quota(const char *root, const char *controller, char *path, int v2)
+{
+    double least = INFINITY;
+    char file[2 * PATH_MAX + 128];
+    for (;;) {
+	double quota = -1, period = 0;
+	int k;
+	if (v2) {
+	    snprintf(file, sizeof file, "%s%s/cpu.max", root, path);
+	    k = read_numbers(file, &quota, &period) == 2;
+	} else {
+	    double none;
+	    snprintf(file, sizeof file, "%s/%s%s/cpu.cfs_quota_us", root, controller, path);
+	    k = read_numbers(file, &quota, &none) == 1;
+	    snprintf(file, sizeof file, "%s/%s%s/cpu.cfs_period_us", root, controller, path);
+	    k = k && read_numbers(file, &period, &none) == 1;
+	}
+	if (k && quota > 0 && period > 0 && quota / period < least) least = quota / period;
+	char *up = strrchr(path, '/');
+	if (!up) return least;
+	*up = 0;
+    }
+}
+#endif
+
+double xtx_cpu_quota(const char *groups, const char *root)
+{
+    double least = INFINITY;
+#ifdef __linux__
+    FILE *f = fopen(groups, "r");
+    if (!f) return least;
+    char line[PATH_MAX + 128];
+    while (fgets(line, sizeof line, f)) {  /* number:controllers:path */
+	line[strcspn(line, "\n")] = 0;
+	char *names = strchr(line, ':'), *path = names ? strchr(names + 1, ':') : NULL;
+	if (!path) continue;
+	*names++ = 0;
+	*path++ = 0;
+	if (!strcmp(path, "/")) *path = 0;
+	double q = INFINITY;
+	if (!*names) q = group_quota(root, "", path, 1);
+	else {
+	    int cpu = 0;
+	    char list[128];
+	    snprintf(list, sizeof list, "%s", names);
+	    for (char *s = strtok(list, ","); s; s = strtok(NULL, ",")) cpu |= !strcmp(s, "cpu");
+	    if (cpu) q = group_quota(root, "cpu", path, 0);  /* (a link to cpu,cpuacct when they go together) */
+	}
+	if (q < least) least = q;
+    }
+    fclose(f);
+#else
+    (void) groups; (void) root;
+#endif
+    return least;
+}
+
+int xtx_threads(double n, int most)
+{
+    double m = most;
+    if (isnan(n)) {
+	static double quota = 0;  /* (read once, by the host's main thread) */
+	const char *set = getenv("OMP_NUM_THREADS");
+	m = ceil(m / 2);
+	if (m > 1 && !(set && *set)) {
+	    if (quota == 0) quota = xtx_cpu_quota("/proc/self/cgroup", "/sys/fs/cgroup");
+	    if (quota < m) m = floor(quota);
+	}
+    } else if (n >= 1) m = n < m ? n : m;
+    else if (n > 0) m = ceil(m * n);
+    return m > 1 ? (int) m : 1;
 }
 
 /* The host's hook covers a BLAS with threads of its own. A BLAS with OpenMP

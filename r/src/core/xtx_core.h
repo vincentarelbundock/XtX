@@ -99,6 +99,19 @@ static inline xtx_len xtx_block_count(xtx_len rows, xtx_len size)
 /* The number of the calling thread in its team (0 without OpenMP). */
 int xtx_thread_id(void);
 
+/* The threads available: OpenMP's maximum, capped by OMP_THREAD_LIMIT (1
+   without OpenMP).  The hosts give one in a forked process. */
+int xtx_max_threads(void);
+/* The threads to use of the `most` available: n of them (capped), all when n
+   is 0, a fraction rounded up when 0 < n < 1, and by default, n NaN, half of
+   them rounded up, or fewer when the CPU quota of the container is smaller and
+   OMP_NUM_THREADS is not set. */
+int xtx_threads(double n, int most);
+/* The CPUs that the control groups of the process allow, Inf without a limit
+   (Linux; versions 1 and 2): `groups` is /proc/self/cgroup and `root`
+   /sys/fs/cgroup, or copies for the tests. */
+double xtx_cpu_quota(const char *groups, const char *root);
+
 static inline int xtx_worker_count(int requested, xtx_len units)
 {
 #ifdef _OPENMP

@@ -232,6 +232,7 @@
   an entry is no longer infinite where only `w * x` is too large.
 `crossprod(X, Y)` for two different designs, with or without weights or scales, sums by cell as `crossprod(X)` does: 3 to 10 times faster at 200,000 rows.
 `design_statistic()` computes `"var"` and `"sd"` in double arithmetic with compensated sums, the same on every platform and in Python, up to 1.7 times faster on sorted rows. `"sd"` no longer overflows or underflows when the squares of the values do.
+By default, XtX uses no more threads than the CPU limit of a container allows (Linux), unless `OMP_NUM_THREADS` is set: `crossprod()` took 1.7 times as long, and `X %*% b` 3 times, with a limit of 2 CPUs on 16 processors.
 
 # XtX 0.0.1.7
 

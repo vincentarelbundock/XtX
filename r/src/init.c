@@ -42,6 +42,13 @@ SEXP xtx_loaded_in_fork(void)
     return R_NilValue;
 }
 
+/* The threads to use of the `most` available, n as in xtx_threads() of the
+   core (NA: by default). */
+SEXP xtx_threads_of(SEXP n, SEXP most)
+{
+    return ScalarInteger(xtx_threads(asReal(n), asInteger(most)));
+}
+
 /* The threads available: every kernel's number of threads is at most this
    (xtx_max_threads() in R/threads.R). One in a forked process. */
 SEXP xtx_omp_max_threads(void)
@@ -52,7 +59,7 @@ SEXP xtx_omp_max_threads(void)
         omp_set_num_threads(1);
         return ScalarInteger(1);
     }
-    return ScalarInteger(omp_get_max_threads());
+    return ScalarInteger(xtx_max_threads());
 #else
     return ScalarInteger(1);
 #endif
@@ -146,6 +153,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_notnan", (DL_FUNC) &xtx_notnan, 1},
     {"xtx_unwrap_vars", (DL_FUNC) &xtx_unwrap_vars, 1},
     {"xtx_levels_unused", (DL_FUNC) &xtx_levels_unused, 2},
+    {"xtx_threads", (DL_FUNC) &xtx_threads_of, 2},
     {"xtx_omp_max_threads", (DL_FUNC) &xtx_omp_max_threads, 0},
     {"xtx_blas_state", (DL_FUNC) &xtx_blas_state, 0},
     {"xtx_loaded_in_fork", (DL_FUNC) &xtx_loaded_in_fork, 0},

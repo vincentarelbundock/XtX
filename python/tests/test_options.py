@@ -1,13 +1,15 @@
 """XtX.options(): the settings of the package, under the names of the R options without `xtx.` (xtx#nzb8)."""
 
 import math
+import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
 import XtX
-from XtX import _options
+from XtX import _core, _options
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = (ROOT / "r" / "DESCRIPTION").is_file() and (ROOT / "c" / "src").is_dir()
@@ -24,14 +26,19 @@ def defaults():
     _options._STATE.update(state)
 
 
+def default_threads():
+    m = max(1, math.ceil(_options._max_threads() / 2))
+    return m if os.environ.get("OMP_NUM_THREADS") else max(1, math.floor(min(m, _core.cpu_quota())))
+
+
 def test_defaults_and_names():
-    m = _options._max_threads()
+    m = default_threads()
     cur = XtX.options()
     assert list(cur) == NAMES
-    assert cur == {"threads": max(1, math.ceil(m / 2)), "remote_compress_max": 1e6}
+    assert cur == {"threads": m, "remote_compress_max": 1e6}
     assert type(cur["threads"]) is int
     cur["threads"] = 0  # (a copy: the options do not change)
-    assert XtX.options()["threads"] == max(1, math.ceil(m / 2))
+    assert XtX.options()["threads"] == m
 
 
 def test_set_returns_the_previous_values():
@@ -108,3 +115,38 @@ def test_core_table_cap():
     from XtX import _core
 
     assert _core.TABLE_CAP == 2**23
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="control groups")
+def test_cpu_quota(tmp_path):
+    """The smallest limit of the group and of those that hold it, versions 1 and 2, also when the path is the host's."""
+    def quota(groups, files):
+        root = tmp_path / str(len(list(tmp_path.iterdir())))
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        (root / "groups").write_text(groups)
+        return _core.cpu_quota(str(root / "groups"), str(root))
+
+    two = "0::/a/b\n"
+    assert quota(two, {"a/b/cpu.max": "max 100000\n"}) == math.inf
+    assert quota(two, {"a/b/cpu.max": "150000 100000\n"}) == 1.5
+    assert quota(two, {"a/b/cpu.max": "max 100000\n", "a/cpu.max": "400000 100000\n"}) == 4
+    assert quota(two, {"a/b/cpu.max": "800000 100000\n", "a/cpu.max": "400000 100000\n"}) == 4
+    assert quota("0::/\n", {"cpu.max": "50000 100000\n"}) == 0.5
+    one = "12:memory:/docker/x\n4:cpu,cpuacct:/docker/x\n1:cpuset:/docker/x\n"
+    files = {"cpu/cpu.cfs_quota_us": "200000\n", "cpu/cpu.cfs_period_us": "100000\n"}
+    assert quota(one, files) == 2
+    assert quota(one, {**files, "cpu/cpu.cfs_quota_us": "-1\n"}) == math.inf
+    assert quota("1:cpuset:/docker/x\n", files) == math.inf
+    assert _core.cpu_quota(str(tmp_path / "none"), str(tmp_path)) == math.inf
+
+
+def test_default_threads():
+    assert [_core.threads(math.nan, m) for m in (1, 2, 3)] == [1, 1, min(2, default_quota())]
+    # what is asked for is not reduced by the quota
+    assert [_core.threads(n, 16) for n in (0, 0.5, 0.01, 6, 99)] == [16, 8, 1, 6, 16]
+
+
+def default_quota():
+    return math.inf if os.environ.get("OMP_NUM_THREADS") else max(1, math.floor(min(99, _core.cpu_quota())))

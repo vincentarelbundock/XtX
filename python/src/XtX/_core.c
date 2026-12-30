@@ -1388,6 +1388,24 @@ static long current_pid(void)
 #endif
 }
 
+/* threads(n, most): the threads to use of the `most` available, n as in
+   xtx_threads() of the core (NaN: by default). */
+static PyObject *py_threads(PyObject *self, PyObject *args)
+{
+    double n;
+    int most;
+    if (!PyArg_ParseTuple(args, "di", &n, &most)) return NULL;
+    return PyLong_FromLong(xtx_threads(n, most));
+}
+
+/* cpu_quota(groups, root): the CPUs that the control groups allow. */
+static PyObject *py_cpu_quota(PyObject *self, PyObject *args)
+{
+    const char *groups = "/proc/self/cgroup", *root = "/sys/fs/cgroup";
+    if (!PyArg_ParseTuple(args, "|ss", &groups, &root)) return NULL;
+    return PyFloat_FromDouble(xtx_cpu_quota(groups, root));
+}
+
 /* Every kernel's number of threads is at most this (_options.py). */
 static PyObject *py_max_threads(PyObject *self, PyObject *args)
 {
@@ -1397,7 +1415,7 @@ static PyObject *py_max_threads(PyObject *self, PyObject *args)
 	omp_set_num_threads(1);
 	return PyLong_FromLong(1);
     }
-    return PyLong_FromLong(omp_get_max_threads());
+    return PyLong_FromLong(xtx_max_threads());
 #else
     return PyLong_FromLong(1);
 #endif
@@ -4055,6 +4073,8 @@ static PyMethodDef methods[] = {
     {"group_code_pair", py_group_code_pair, METH_VARARGS, "Combined codes of two codings."},
     {"blas_threads", py_blas_threads, METH_VARARGS, "The number of threads of SciPy's BLAS (None: not controlled), set to n if it is given."},
     {"accelerate_state", py_accelerate_state, METH_NOARGS, "Whether Accelerate is on one thread here, and whether a kernel has kept it to one since the last call (None: not controlled)."},
+    {"threads", py_threads, METH_VARARGS, "The threads to use of those available."},
+    {"cpu_quota", py_cpu_quota, METH_VARARGS, "The CPUs that the control groups of the process allow."},
     {"max_threads", py_max_threads, METH_NOARGS, "OpenMP's maximum number of threads (1 without OpenMP, or in a forked process)."},
     {"min_chunk_rows", py_min_chunk_rows, METH_VARARGS, "The minimum rows of a threaded reduction's chunk (tests)."},
     /* w0a0 */
