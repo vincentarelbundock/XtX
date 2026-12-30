@@ -134,13 +134,28 @@ def test_weighted_product_of_tiny_and_large_columns(formula):
         np.testing.assert_allclose([G[i, j], G[j, i]], 1e-90)
 
 
-# a cell where a column is all but the intercept has no factor
+# a cell where a variable is all but constant: gram_operator() has no accurate factor, and uses the diagonal
 def test_cell_factor_refuses_a_small_pivot():
-    def factor(d):
-        return _core.cell_factor(1, 2, np.asfortranarray([[1.0], [1.0], [1.0], [1.0 + d]]))
+    def solves(d):
+        x = np.r_[np.tile([-1.0, 1.0], 6), 1 + np.sqrt(d) * np.tile([-1.0, 1.0], 6)]
+        D = design_matrix("~ x * g", pd.DataFrame({"x": x, "g": np.repeat(["a", "b"], 12)}))
+        A = XtX.gram_operator(D)
+        assert A.cells == 2
+        return np.allclose(A.precondition(A.mult(np.arange(1.0, 5))), np.arange(1.0, 5), rtol=1e-6)
 
-    assert factor(1e-3) is not None
-    assert factor(1e-10) is None
+    assert solves(1e-3)
+    assert not solves(1e-10)
+
+    # a variable that is all but constant within each level
+    def within(e):
+        z = np.repeat([0.0, 1.0, 5.0], 8) + e * np.tile([-1.0, 1.0], 12)
+        D = design_matrix("~ g + z", pd.DataFrame({"z": z, "g": np.repeat(["a", "b", "c"], 8)}))
+        A = XtX.gram_operator(D)
+        assert A.cells == 3
+        return np.allclose(A.precondition(A.mult(np.arange(1.0, 5))), np.arange(1.0, 5), rtol=1e-3)
+
+    assert within(1e-2)
+    assert not within(1e-5)
 
 
 # a coefficient or a response that is not finite meets the zeros of the design, wherever it is

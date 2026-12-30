@@ -3847,263 +3847,121 @@ done:
     return out;
 }
 
-/* cell_map(codes, levels, cap): the one-based cell of each row and the row (0-based) where each cell first
-   appears, or None with more than cap cells. */
-typedef struct { int k, n, cap; const int *const *codes; const int *levels; int *map; int *rows; xtx_len m; } cellmap_job;
-static void do_cellmap(void *v)
+/* gram_operator() (core/cells.c). The plan (int32) and the numbers (float64)
+   are the arrays of that file. terms: None for a matrix without terms. */
+typedef struct {
+    const sctx *S; int p, moments, solver, nrhs, ok; int *plan; const int *P; xtx_len len, nv;
+    const double *w, *ridge, *rhs, *v; double *diag, *prod, *out;
+} gop_job;
+static void do_gop_plan(void *v)
 {
-    cellmap_job *a = v;
-    int *first;
-    a->m = xtx_core_cell_map(a->k, a->codes, a->levels, a->n, a->cap, a->map, &first);
-    for (xtx_len i = 0; i < a->m; i++) a->rows[i] = first[i] - 1;
+    gop_job *a = v;
+    int *plan;
+    a->len = xtx_core_gop_plan(a->S, a->p, a->moments, &plan);
+    if ((a->plan = (int *) malloc((size_t) a->len * sizeof(int)))) memcpy(a->plan, plan, (size_t) a->len * sizeof(int));
 }
-
-/* The int32 vectors of a list, n values each (the length of the first one). */
-static const int **code_columns(held *h, PyObject *list, npy_intp *n)
+static void do_gop_size(void *v) { gop_job *a = v; a->nv = xtx_core_gop_size(a->P, a->len, a->solver); }
+static void do_gop_build(void *v)
 {
-    Py_ssize_t k = PyList_GET_SIZE(list);
-    const int **out = (const int **) PyMem_Calloc(k > 0 ? k : 1, sizeof(int *));
-    if (!out) { PyErr_NoMemory(); return NULL; }
-    for (Py_ssize_t j = 0; j < k; j++)
-	if (integers(h, PyList_GET_ITEM(list, j), j ? *n : -1, "codes", out + j, j ? NULL : n) < 0) {
-	    PyMem_Free(out);
-	    return NULL;
-	}
+    gop_job *a = v;
+    a->ok = xtx_core_gop_build(a->P, a->len, a->S, a->solver, a->w, a->ridge, a->nrhs, a->rhs, a->diag, a->prod, a->out);
+}
+static void do_gop_mult(void *v) { gop_job *a = v; xtx_core_gop_mult(a->P, a->len, a->v, a->nv, a->nrhs, a->rhs, a->out); }
+static void do_gop_solve(void *v) { gop_job *a = v; a->ok = xtx_core_gop_solve(a->P, a->len, a->v, a->nv, a->nrhs, a->rhs, a->out); }
+
+/* gop_plan(n, p, terms, moments) */
+static PyObject *py_gop_plan(PyObject *self, PyObject *args)
+{
+    Py_ssize_t n;
+    PyObject *terms, *out = NULL;
+    design D = {0};
+    gop_job job = {0};
+    (void) self;
+    if (!PyArg_ParseTuple(args, "niOi", &n, &job.p, &terms, &job.moments)) return NULL;
+    if (terms != Py_None) {
+	if (design_build(&D, n, job.p, terms) < 0) goto done;
+	job.S = &D.S;
+    }
+    if (run_core(do_gop_plan, &job) < 0) goto done;
+    out = job.plan ? owned_array(job.plan, (npy_intp) job.len, NPY_INT32) : PyErr_NoMemory();
+done:
+    design_free(&D);
     return out;
 }
 
-static PyObject *py_cell_map(PyObject *self, PyObject *args)
+/* gop_build(n, p, terms, plan, solver, w, ridge, rhs, diag): (numbers, diag(X'WX), X' rhs or None), or None when a
+   sum is not finite. diag is needed when the products read the rows. */
+static PyObject *py_gop_build(PyObject *self, PyObject *args)
 {
-    PyObject *codes_o, *levels_o, *map = NULL, *rows = NULL, *out = NULL;
-    int cap;
+    Py_ssize_t n;
+    PyObject *terms, *plan, *w, *ridge, *rhs, *d, *numbers = NULL, *diag = NULL, *prod = NULL, *out = NULL;
+    design D = {0};
     held h = {0};
-    npy_intp n = 0;
-    const int *levels;
+    gop_job job = {0};
+    npy_intp len, size;
+    const double *known;
     (void) self;
-    if (!PyArg_ParseTuple(args, "O!Oi", &PyList_Type, &codes_o, &levels_o, &cap)) return NULL;
-    Py_ssize_t k = PyList_GET_SIZE(codes_o);
-    const int **codes = code_columns(&h, codes_o, &n);
-    if (!codes || integers(&h, levels_o, k, "levels", &levels, NULL) < 0) goto done;
-    if (k < 1 || !levels || n > INT_MAX || cap < 1 || cap >= n) {
-	PyErr_SetString(PyExc_ValueError, "invalid cell keys");
+    if (!PyArg_ParseTuple(args, "niOOiOOOO", &n, &job.p, &terms, &plan, &job.solver, &w, &ridge, &rhs, &d)) return NULL;
+    npy_intp p = job.p;
+    if (integers(&h, plan, -1, "plan", &job.P, &len) < 0 || doubles(&h, w, n, NULL, "weights", &job.w) < 0 ||
+	doubles(&h, ridge, p, NULL, "ridge", &job.ridge) < 0 || doubles(&h, rhs, n, &job.nrhs, "rhs", &job.rhs) < 0 ||
+	doubles(&h, d, p, NULL, "diag", &known) < 0) goto done;
+    job.len = len;
+    int kind = job.P && len > XTX_GOP_KIND ? job.P[XTX_GOP_KIND] : -1;
+    if (kind < 0 || !job.ridge || (kind == XTX_GOP_ROWS ? !known : terms == Py_None)) {
+	PyErr_SetString(PyExc_ValueError, "invalid arguments of a Gram operator");
 	goto done;
     }
-    npy_intp m = cap;
-    if (!(map = PyArray_EMPTY(1, &n, NPY_INT32, 0)) || !(rows = PyArray_EMPTY(1, &m, NPY_INT32, 0))) goto done;
-    cellmap_job job = {(int) k, (int) n, cap, codes, levels, (int *) PyArray_DATA((PyArrayObject *) map),
-		       (int *) PyArray_DATA((PyArrayObject *) rows), 0};
-    if (run_core(do_cellmap, &job) < 0) goto done;
-    if (job.m < 1) out = Py_NewRef(Py_None);
-    else {
-	PyObject *part = PySequence_GetSlice(rows, 0, (Py_ssize_t) job.m);
-	PyObject *copy = part ? PyArray_NewCopy((PyArrayObject *) part, NPY_CORDER) : NULL;
-	if (copy) out = PyTuple_Pack(2, map, copy);
-	Py_XDECREF(part);
-	Py_XDECREF(copy);
+    if (kind != XTX_GOP_ROWS) {
+	if (design_build(&D, n, job.p, terms) < 0) goto done;
+	job.S = &D.S;
     }
-done:
-    PyMem_Free(codes);
-    Py_XDECREF(map);
-    Py_XDECREF(rows);
-    release(&h);
-    return out;
-}
-
-/* The basis columns after the first (which is 1). */
-static const double **basis_columns(held *h, PyObject *list, npy_intp n)
-{
-    Py_ssize_t k = PyList_GET_SIZE(list);
-    const double **x = (const double **) PyMem_Calloc(k + 1, sizeof(double *));
-    if (!x) { PyErr_NoMemory(); return NULL; }
-    for (Py_ssize_t j = 0; j < k; j++)
-	if (doubles(h, PyList_GET_ITEM(list, j), n, NULL, "basis", x + j + 1) < 0 || !x[j + 1]) {
-	    if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "missing basis column");
-	    PyMem_Free(x);
-	    return NULL;
-	}
-    return x;
-}
-
-/* index: k x m int32, column-major; tag: k. */
-static int cells_build(held *h, PyObject *index, PyObject *tag, int q, int p, xtx_cells *c)
-{
-    PyArrayObject *a = as_array(index, NPY_INT32, 1, 1);
-    if (!a || hold(h, a) < 0) return -1;
-    if (PyArray_NDIM(a) != 2 || PyArray_SIZE(a) < 1 || PyArray_SIZE(a) > INT_MAX) {
-	PyErr_SetString(PyExc_ValueError, "invalid cell index");
-	return -1;
-    }
-    c->q = q;
-    c->p = p;
-    c->k = (int) PyArray_DIM(a, 0);
-    c->m = (int) PyArray_DIM(a, 1);
-    c->index = (const int *) PyArray_DATA(a);
-    if (integers(h, tag, c->k, "tag", &c->tag, NULL) < 0) return -1;
-    if (!c->tag) { PyErr_SetString(PyExc_ValueError, "missing tags"); return -1; }
-    return 0;
-}
-
-/* cell_moments(p, index, tag, map, basis, w, rhs): (q^2 x m moments, diag(X'WX), X' rhs or None). */
-typedef struct {
-    xtx_cells c; int n, nrhs; const int *map; const double *const *basis; const double *w, *rhs;
-    double *mom, *diag, *prod;
-} moments_cells_job;
-static void do_cell_moments(void *v)
-{
-    moments_cells_job *a = v;
-    xtx_core_cell_moments(&a->c, a->n, a->map, a->basis, a->w, a->nrhs, a->rhs, a->mom, a->diag, a->prod);
-}
-
-static PyObject *py_cell_moments(PyObject *self, PyObject *args)
-{
-    PyObject *index, *tag, *map, *basis, *w, *rhs, *mom = NULL, *diag = NULL, *prod = NULL, *out = NULL;
-    int p;
-    npy_intp n = 0;
-    held h = {0};
-    moments_cells_job job = {{0}};
-    const double **x = NULL;
-    (void) self;
-    if (!PyArg_ParseTuple(args, "iOOOO!OO", &p, &index, &tag, &map, &PyList_Type, &basis, &w, &rhs)) return NULL;
-    int q = 1 + (int) PyList_GET_SIZE(basis);
-    if (integers(&h, map, -1, "map", &job.map, &n) < 0 || cells_build(&h, index, tag, q, p, &job.c) < 0 ||
-	!(x = basis_columns(&h, basis, n)) || doubles(&h, w, n, NULL, "weights", &job.w) < 0 ||
-	doubles(&h, rhs, n, &job.nrhs, "rhs", &job.rhs) < 0) goto done;
-    npy_intp dims[2] = {(npy_intp) q * q, job.c.m}, pn = p, dims2[2] = {p, job.nrhs};
-    if (!(mom = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1)) || !(diag = PyArray_EMPTY(1, &pn, NPY_FLOAT64, 0)) ||
-	!(prod = job.rhs ? PyArray_EMPTY(2, dims2, NPY_FLOAT64, 1) : Py_NewRef(Py_None))) goto done;
-    job.n = (int) n;
-    job.basis = x;
-    job.mom = (double *) PyArray_DATA((PyArrayObject *) mom);
+    if (kind != XTX_GOP_CELLS) job.nrhs = 0;
+    if (run_core(do_gop_size, &job) < 0) goto done;
+    size = (npy_intp) job.nv;
+    npy_intp dims[2] = {p, job.nrhs};
+    if (!(numbers = PyArray_EMPTY(1, &size, NPY_FLOAT64, 0)) || !(diag = PyArray_EMPTY(1, &p, NPY_FLOAT64, 0)) ||
+	!(prod = job.nrhs ? PyArray_EMPTY(2, dims, NPY_FLOAT64, 1) : Py_NewRef(Py_None))) goto done;
+    job.out = (double *) PyArray_DATA((PyArrayObject *) numbers);
     job.diag = (double *) PyArray_DATA((PyArrayObject *) diag);
-    if (job.rhs) job.prod = (double *) PyArray_DATA((PyArrayObject *) prod);
-    if (run_core(do_cell_moments, &job) == 0) out = PyTuple_Pack(3, mom, diag, prod);
+    if (job.nrhs) job.prod = (double *) PyArray_DATA((PyArrayObject *) prod);
+    if (kind == XTX_GOP_ROWS) memcpy(job.diag, known, (size_t) p * sizeof(double));
+    if (run_core(do_gop_build, &job) == 0) out = job.ok ? PyTuple_Pack(3, numbers, diag, prod) : Py_NewRef(Py_None);
 done:
-    PyMem_Free(x);
-    Py_XDECREF(mom);
+    Py_XDECREF(numbers);
     Py_XDECREF(diag);
     Py_XDECREF(prod);
     release(&h);
+    design_free(&D);
     return out;
 }
 
-/* The operations on cells after the scan of the rows, with one matrix as a result:
-   cell_mult(q, p, index, tag, mom, ridge, B): (X'WX + diag(ridge)) B;
-   cell_factor(m, q, blocks): the Cholesky factors, or None;
-   cell_solve(m, q, factors, B); cell_transform(map, B, transpose). */
-typedef struct { int op, m, q, k, nrhs, trans, ok; xtx_cells c; const int *map; const double *a, *r, *B; double *out; } cells_job;
-static void do_cells(void *v)
+/* gop_apply(p, plan, numbers, B, solve): the product with B, or the approximate solution (None: negative weights). */
+static PyObject *py_gop_apply(PyObject *self, PyObject *args)
 {
-    cells_job *a = v;
-    a->ok = 1;
-    if (a->op == 0) xtx_core_cell_mult(&a->c, a->a, a->r, a->nrhs, a->B, a->out);
-    else if (a->op == 1) a->ok = xtx_core_cell_factor(a->m, a->q, a->out);
-    else if (a->op == 2) xtx_core_cell_solve(a->m, a->q, a->a, a->nrhs, a->out);
-    else xtx_core_cell_transform(a->m, a->k, a->map, a->nrhs, a->B, a->trans, a->out);
-}
-
-static PyObject *cells_call(PyObject *args, int op)
-{
-    PyObject *index, *tag, *a_o, *r_o, *B_o, *out = NULL;
+    PyObject *plan, *numbers, *B, *out = NULL;
     held h = {0};
-    cells_job job = {0};
-    int p, k = 0;
-    npy_intp nr;
-    job.op = op;
-    if (op == 0) {
-	if (!PyArg_ParseTuple(args, "iiOOOOO", &job.q, &p, &index, &tag, &a_o, &r_o, &B_o)) return NULL;
-	if (cells_build(&h, index, tag, job.q, p, &job.c) < 0 || doubles(&h, a_o, (npy_intp) job.q * job.q, &k, "moments", &job.a) < 0 ||
-	    doubles(&h, r_o, p, NULL, "ridge", &job.r) < 0 || doubles(&h, B_o, p, &job.nrhs, "v", &job.B) < 0) goto done;
-	if (!job.a || !job.r || !job.B || k != job.c.m) goto invalid;
-	nr = p;
-    } else if (op < 3) {
-	B_o = NULL;
-	if (op == 1 ? !PyArg_ParseTuple(args, "iiO", &job.m, &job.q, &a_o)
-	    : !PyArg_ParseTuple(args, "iiOO", &job.m, &job.q, &a_o, &B_o)) return NULL;
-	if (job.m < 1 || job.q < 1 || job.m > INT_MAX / job.q) goto invalid;
-	if (doubles(&h, a_o, (npy_intp) job.q * job.q, &k, "blocks", &job.a) < 0 || !job.a || k != job.m) goto invalid;
-	nr = op == 1 ? (npy_intp) job.q * job.q : (npy_intp) job.m * job.q;
-	if (op == 1) { job.B = job.a; job.nrhs = job.m; }
-	else if (doubles(&h, B_o, nr, &job.nrhs, "rhs", &job.B) < 0 || !job.B) goto invalid;
-    } else {
-	if (!PyArg_ParseTuple(args, "OOp", &index, &B_o, &job.trans)) return NULL;
-	PyArrayObject *map = as_array(index, NPY_INT32, 1, 1);
-	if (!map || hold(&h, map) < 0) goto done;
-	if (PyArray_NDIM(map) != 2 || PyArray_SIZE(map) > INT_MAX) goto invalid;
-	job.k = (int) PyArray_DIM(map, 0);
-	job.m = (int) PyArray_DIM(map, 1);
-	job.map = (const int *) PyArray_DATA(map);
-	nr = job.m;
-	if (doubles(&h, B_o, nr, &job.nrhs, "rhs", &job.B) < 0 || !job.B) goto invalid;
+    gop_job job = {0};
+    npy_intp len, nv;
+    int solve;
+    (void) self;
+    if (!PyArg_ParseTuple(args, "iOO!Op", &job.p, &plan, &PyArray_Type, &numbers, &B, &solve)) return NULL;
+    nv = PyArray_SIZE((PyArrayObject *) numbers);
+    if (integers(&h, plan, -1, "plan", &job.P, &len) < 0 || doubles(&h, numbers, nv, NULL, "numbers", &job.v) < 0 ||
+	doubles(&h, B, job.p, &job.nrhs, "v", &job.rhs) < 0) goto done;
+    if (!job.P || !job.rhs || len <= XTX_GOP_NCOL || job.P[XTX_GOP_NCOL] != job.p) {
+	PyErr_SetString(PyExc_ValueError, "invalid arguments of a Gram operator");
+	goto done;
     }
-    npy_intp dims[2] = {nr, job.nrhs};
+    job.len = len;
+    job.nv = nv;
+    job.ok = 1;
+    npy_intp dims[2] = {job.p, job.nrhs};
     if (!(out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1))) goto done;
     job.out = (double *) PyArray_DATA((PyArrayObject *) out);
-    if (op == 1 || op == 2) memcpy(job.out, job.B, sizeof(double) * nr * job.nrhs);
-    if (run_core(do_cells, &job) < 0) Py_CLEAR(out);
-    else if (!job.ok) {
-	Py_DECREF(out);
-	out = Py_NewRef(Py_None);
-    }
-    goto done;
-invalid:
-    if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "invalid cell dimensions");
+    if (run_core(solve ? do_gop_solve : do_gop_mult, &job) < 0) Py_CLEAR(out);
+    else if (!job.ok) { Py_DECREF(out); out = Py_NewRef(Py_None); }
 done:
-    release(&h);
-    return out;
-}
-
-static PyObject *py_cell_mult(PyObject *self, PyObject *args) { (void) self; return cells_call(args, 0); }
-static PyObject *py_cell_factor(PyObject *self, PyObject *args) { (void) self; return cells_call(args, 1); }
-static PyObject *py_cell_solve(PyObject *self, PyObject *args) { (void) self; return cells_call(args, 2); }
-static PyObject *py_cell_transform(PyObject *self, PyObject *args) { (void) self; return cells_call(args, 3); }
-
-/* pair_moments(n, basis, w, blocks): the moments of each block (m, coordinates, ids, a, b, na, nb), one after
-   the other (see xtx_pair_block). */
-typedef struct {
-    int n, q, nb; const double *const *basis; const double *w; const xtx_pair_block *blocks; double *out;
-} pairs_job;
-static void do_pairs(void *v)
-{
-    pairs_job *a = v;
-    xtx_core_pair_moments(a->n, a->q, a->basis, a->w, a->nb, a->blocks, a->out);
-}
-
-static PyObject *py_pair_moments(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    PyObject *basis, *w_o, *blocks, *out = NULL;
-    held h = {0};
-    const double **x = NULL, *w;
-    (void) self;
-    if (!PyArg_ParseTuple(args, "nO!OO!", &n, &PyList_Type, &basis, &w_o, &PyList_Type, &blocks)) return NULL;
-    Py_ssize_t nb = PyList_GET_SIZE(blocks);
-    xtx_pair_block *b = (xtx_pair_block *) PyMem_Calloc(nb > 0 ? nb : 1, sizeof(*b));
-    if (!b) return PyErr_NoMemory();
-    if (n < 1 || n > INT_MAX) { PyErr_SetString(PyExc_ValueError, "invalid number of rows"); goto done; }
-    if (!(x = basis_columns(&h, basis, n)) || doubles(&h, w_o, n, NULL, "weights", &w) < 0) goto done;
-    npy_intp total = 0, terms;
-    for (Py_ssize_t k = 0; k < nb; k++) {
-	PyObject *coord, *ids, *ao, *bo;
-	xtx_pair_block *z = b + k;
-	if (!PyArg_ParseTuple(PyList_GET_ITEM(blocks, k), "iOOOOii", &z->m, &coord, &ids, &ao, &bo, &z->na, &z->nb)) goto done;
-	int paired = ao != Py_None;
-	if (z->m < 1 || paired != (bo != Py_None) || (paired && ids == Py_None) || coord == Py_None) {
-	    PyErr_SetString(PyExc_ValueError, "invalid Gram block");
-	    goto done;
-	}
-	if (integers(&h, coord, -1, "coordinates", &z->coordinates, &terms) < 0 ||
-	    integers(&h, ids, paired ? (npy_intp) z->na * z->nb : n, "ids", &z->ids, NULL) < 0 ||
-	    integers(&h, ao, n, "a", &z->a, NULL) < 0 || integers(&h, bo, n, "b", &z->b, NULL) < 0) goto done;
-	z->terms = (int) terms;
-	total += (npy_intp) z->m * terms;
-    }
-    if (!(out = PyArray_EMPTY(1, &total, NPY_FLOAT64, 0))) goto done;
-    pairs_job job = {(int) n, 1 + (int) PyList_GET_SIZE(basis), (int) nb, x, w, b,
-		     (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_pairs, &job) < 0) Py_CLEAR(out);
-done:
-    PyMem_Free(b);
-    PyMem_Free(x);
     release(&h);
     return out;
 }
@@ -4238,13 +4096,9 @@ static PyMethodDef methods[] = {
     {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
     {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},
     {"gram_many", py_gram_many, METH_VARARGS, "X' diag(w) X B, a row at a time."},
-    {"cell_map", py_cell_map, METH_VARARGS, "The observed combinations of factor levels, or None."},
-    {"cell_moments", py_cell_moments, METH_VARARGS, "Weighted basis moments of each cell."},
-    {"cell_mult", py_cell_mult, METH_VARARGS, "(X'WX + diag(ridge)) B from the moments."},
-    {"cell_factor", py_cell_factor, METH_VARARGS, "Cholesky factors of blocks of moments, or None."},
-    {"cell_solve", py_cell_solve, METH_VARARGS, "Solve with the factors of cell_factor()."},
-    {"cell_transform", py_cell_transform, METH_VARARGS, "The change of basis of a factorial, or its transpose."},
-    {"pair_moments", py_pair_moments, METH_VARARGS, "Weighted basis moments by pairs of factor levels."},
+    {"gop_plan", py_gop_plan, METH_VARARGS, "gram_operator(): what depends on the design alone."},
+    {"gop_build", py_gop_build, METH_VARARGS, "gram_operator(): the numbers for given weights."},
+    {"gop_apply", py_gop_apply, METH_VARARGS, "gram_operator(): a product, or an approximate solution."},
     {"patterns_new", py_patterns_new, METH_VARARGS, "A table of distinct rows across batches."},
     {"patterns_add", py_patterns_add, METH_VARARGS, "Add a batch: the rows of its new patterns, or None when full."},
     {"patterns_totals", py_patterns_totals, METH_VARARGS, "Counts and sums of the patterns."},

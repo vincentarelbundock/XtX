@@ -18,7 +18,17 @@ by <- rep(1:4, each = n / 4)
 J <- w * D - D
 Di <- D
 Di$scale <- NULL
+E <- design_matrix(~ x * f, d)
+pairs <- design_matrix(~ a + b + h, data.frame(a = gl(40, 50), b = gl(50, 1, 2000), h = gl(25, 4, 2000)))
+gop <- function(D, w = NULL, rhs = NULL) {
+    if (!is.null(D$cache)) rm(list = ls(D$cache), envir = D$cache)
+    A <- gram_operator(D, w, 1, rhs = rhs)
+    list(A$cells, A$compact, A$diagonal, A$transpose, A$mult(seq_len(ncol(D))), A$precondition(diag(ncol(D))[, 1:2]))
+}
 ops <- list(
+    gop_rows = function() gop(D, w, cbind(i, i)),
+    gop_cells = function() gop(E, w, cbind(i, i)),
+    gop_pairs = function() gop(pairs),
     dense = function() as.matrix(D),
     mult = function() D %*% b,
     mult_int = function() D %*% seq_len(ncol(D)),

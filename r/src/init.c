@@ -12,11 +12,9 @@
 #include "../inst/include/xtx_tiles.h"
 SEXP xtx_eval_v4(SEXP, SEXP, SEXP, int, int, int, xtx_tile_fn, const void *, int, int, SEXP, int, SEXP, int);
 SEXP xtx_dense_predict(SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_cell_transform(SEXP, SEXP, SEXP);
-SEXP xtx_cell_solve(SEXP, SEXP);
-SEXP xtx_cell_map(SEXP, SEXP);
-SEXP xtx_cell_moments(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_cell_mult(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_gop_plan(SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_gop_build(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP xtx_gop_apply(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_products(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_eval_mult(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_graph_tiles(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -72,11 +70,9 @@ SEXP xtx_min_chunk_rows(SEXP rows)
 static const R_CallMethodDef CallEntries[] = {
     {"xtx_group_stat", (DL_FUNC) &xtx_group_stat, 5},
     {"xtx_dense_predict", (DL_FUNC) &xtx_dense_predict, 4},
-    {"xtx_cell_transform", (DL_FUNC) &xtx_cell_transform, 3},
-    {"xtx_cell_solve", (DL_FUNC) &xtx_cell_solve, 2},
-    {"xtx_cell_map", (DL_FUNC) &xtx_cell_map, 2},
-    {"xtx_cell_moments", (DL_FUNC) &xtx_cell_moments, 6},
-    {"xtx_cell_mult", (DL_FUNC) &xtx_cell_mult, 4},
+    {"xtx_gop_plan", (DL_FUNC) &xtx_gop_plan, 4},
+    {"xtx_gop_build", (DL_FUNC) &xtx_gop_build, 8},
+    {"xtx_gop_apply", (DL_FUNC) &xtx_gop_apply, 4},
     {"xtx_products", (DL_FUNC) &xtx_products, 5},
     {"xtx_eval_mult", (DL_FUNC) &xtx_eval_mult, 4},
     {"xtx_graph_tiles", (DL_FUNC) &xtx_graph_tiles, 7},
@@ -143,7 +139,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_codes_ok", (DL_FUNC) &xtx_codes_ok, 2},
     {"xtx_int_unique", (DL_FUNC) &xtx_int_unique, 1},
     {"xtx_str_unique", (DL_FUNC) &xtx_str_unique, 1},
-    {"xtx_pair_values", (DL_FUNC) &xtx_pair_values, 5},
     {"xtx_fe_gsum", (DL_FUNC) &xtx_fe_gsum, 4},
     {"xtx_fe_crosstabs", (DL_FUNC) &xtx_fe_crosstabs, 6},
     {"xtx_fe_struct_gsum", (DL_FUNC) &xtx_fe_struct_gsum, 6},

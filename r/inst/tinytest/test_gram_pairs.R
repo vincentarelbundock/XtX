@@ -14,7 +14,6 @@ d <- data.frame(
 d$b <- relevel(d$b, "7")
 for (form in list(~ a + b + h, ~ a * x + b + h + z, ~ (a + b + h) * (x + z), ~ poly(x, 2) * (b + a + h))) {
     X <- design_matrix(form, d)
-    plan <- XtX:::xtx_execution_plan(X)
     M <- as.matrix(X)
     p <- ncol(M)
     Y <- cbind(x = d$x, z = d$z)
@@ -22,7 +21,7 @@ for (form in list(~ a + b + h, ~ a * x + b + h + z, ~ (a + b + h) * (x + z), ~ p
     for (penalty in list(rep(0, p), runif(p, .1, .5))) {
         w <- runif(n)
         w[1:30] <- 0
-        A <- gram_operator(plan, w, penalty, rhs = Y)
+        A <- gram_operator(X, w, penalty, rhs = Y)
         H <- crossprod(M, w * M) + diag(penalty)
         expect_true(A$compact && is.null(A$cells))
         expect_equal(A$mult(B), H %*% B)
@@ -33,16 +32,15 @@ for (form in list(~ a + b + h, ~ a * x + b + h + z, ~ (a + b + h) * (x + z), ~ p
 # A zero-weight first evaluation must preserve every structural entry.
 # Subsequent updates must leave the earlier operator and its penalty intact.
 D <- design_matrix(~ (a + b + h) * x + z, d)
-P <- XtX:::xtx_execution_plan(D)
 M <- as.matrix(D)
 V <- matrix(rnorm(ncol(M) * 3L), ncol(M))
-A <- gram_operator(P, numeric(n), ridge = 1)
+A <- gram_operator(D, numeric(n), ridge = 1)
 expect_true(A$compact && is.null(A$cells))
 expect_equal(unname(A$mult(V)), V)
 w <- runif(n)
-B <- gram_operator(P, w)
+B <- gram_operator(D, w)
 expect_equal(B$mult(V), crossprod(M, w * (M %*% V)))
 expect_equal(unname(A$mult(V)), V)
-Q <- unserialize(serialize(P, NULL))
+Q <- unserialize(serialize(D, NULL))
 expect_equal(gram_operator(Q)$mult(V), crossprod(M, M %*% V))
 expect_equal(B$mult(V), crossprod(M, w * (M %*% V)))

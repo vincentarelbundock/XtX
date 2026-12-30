@@ -13,7 +13,7 @@ for (X in list(design_matrix(~ wt, mtcars), design_matrix(~ wt + factor(cyl), mt
     mu <- drop(plogis(D %*% b))
     ref <- list(gram = unname(crossprod(D, mu * (1 - mu) * D)),
                 rhs = unname(crossprod(D, y - mu)), value = sum(mu))
-    for (x in list(D, X, XtX:::xtx_execution_plan(X), XtX:::xtx_execution_plan(D))) {
+    for (x in list(D, X)) {
         expect_equal(run(x, b, ops, list(y, 1), roots), ref)
         expect_equal(run(x, b, ops, list(y, 1), c(0L, 7L, 2L)),
                      list(gram = NULL, rhs = ref$rhs, value = ref$value))

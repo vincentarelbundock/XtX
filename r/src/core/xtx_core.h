@@ -822,45 +822,37 @@ int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic, int nd,
 int xtx_patterns_size(const xtx_patterns *a);
 void xtx_patterns_first(const xtx_patterns *a, int old, int *first);
 void xtx_patterns_totals(const xtx_patterns *a, int ns, double *out);
-/* Weighted moments by observed combination of factor levels (cells.c).
-   Cell a (0 .. m - 1) has k entries: index[a k + j] is a one-based
-   coefficient (0: a reference level) and tag[j] its one-based coordinate
-   in a basis of q columns, the first of which is 1 (basis[0] is unused). */
-typedef struct {
-    int q, k, m, p;
-    const int *index, *tag;
-} xtx_cells;
-/* The one-based cell of each row and *first (scratch), the one-based first
-   row of each cell. Codes are 1 .. levels[j]. Returns the number of cells,
-   or -1 when there are more than cap < n. */
-xtx_len xtx_core_cell_map(int k, const int *const *codes, const int *levels, int n,
-                          int cap, int *map, int **first);
-/* mom: the q x q moments of each cell; diag (p): diag(X'WX); prod (p x
-   nrhs): X' rhs, not weighted. */
-void xtx_core_cell_moments(const xtx_cells *, int n, const int *map, const double *const *basis,
-                           const double *w, int nrhs, const double *rhs,
-                           double *mom, double *diag, double *prod);
-/* z = (X'WX + diag(ridge)) x from the moments. */
-void xtx_core_cell_mult(const xtx_cells *, const double *mom, const double *ridge,
-                        int nrhs, const double *x, double *z);
-/* Lower Cholesky factors of m blocks of size q, in place: 0 when one is not
-   safely positive definite. solve(): x (m q x nrhs) in place. */
-int xtx_core_cell_factor(int m, int q, double *blocks);
-void xtx_core_cell_solve(int m, int q, const double *factors, int nrhs, double *x);
-/* z = M x or M' x (p x nrhs), row i of M having +-1 in the one-based signed
-   columns map[i k + ...] (0: none). */
-void xtx_core_cell_transform(int p, int k, const int *map, int nrhs, const double *x,
-                             int transpose, double *z);
-/* Weighted sums of products of basis columns over one grouping of the rows
-   (m groups). Product j is that of columns c % q and c / q, with c =
-   coordinates[j] - 1. The group of row i is 1 (ids NULL), ids[i], or, with
-   a and b, ids[a[i] - 1 + na (b[i] - 1)]. out: m x terms, block by block. */
-typedef struct {
-    int m, terms, na, nb;
-    const int *coordinates, *ids, *a, *b;
-} xtx_pair_block;
-void xtx_core_pair_moments(int n, int q, const double *const *basis, const double *w,
-                           int nblocks, const xtx_pair_block *blocks, double *out);
+/* gram_operator() (cells.c): products with X'WX + diag(ridge), and with an
+   approximate inverse, from weighted moments by combination or by pair of
+   factor levels. The host owns two arrays: the plan, which depends on the
+   design alone, and the numbers, for given weights. It may read
+   plan[XTX_GOP_KIND], plan[XTX_GOP_COUNT], the number of cells, and
+   plan[XTX_GOP_NCOL], that of coefficients. */
+enum { XTX_GOP_KIND, XTX_GOP_COUNT, XTX_GOP_NCOL };
+/* The products read the rows (in the host), or moments. */
+enum { XTX_GOP_ROWS, XTX_GOP_CELLS, XTX_GOP_PAIRS };
+/* The approximate inverse: none (negative weights), the diagonal, or also
+   the factors of the design. */
+enum { XTX_GOP_NONE, XTX_GOP_DIAGONAL, XTX_GOP_FACTORS };
+/* The plan (scratch) and its length. S: NULL for a matrix without terms.
+   moments: 0 to use none (for a design that xtx_core_struct_ok() refuses, or
+   that is not the rows of S as they are), 1 for those of a single factor
+   only, 2 for all. */
+xtx_len xtx_core_gop_plan(const sctx *S, int p, int moments, int **plan);
+/* The length of the numbers. */
+xtx_len xtx_core_gop_size(const int *plan, xtx_len len, int solver);
+/* Fill the numbers. diag (p): diag(X'WX), an input when the products read the
+   rows. prod (p x nrhs): X' rhs, not weighted, with cells only. 0 when a sum
+   is not finite: use a plan without moments. */
+int xtx_core_gop_build(const int *plan, xtx_len len, const sctx *S, int solver, const double *w,
+                       const double *ridge, int nrhs, const double *rhs, double *diag, double *prod,
+                       double *numbers);
+/* z = (X'WX + diag(ridge)) x from the moments (p x nrhs). */
+void xtx_core_gop_mult(const int *plan, xtx_len len, const double *numbers, xtx_len nnumbers, int nrhs,
+                       const double *x, double *z);
+/* z: the approximate solution for the right-hand sides r. 0 without a solver. */
+int xtx_core_gop_solve(const int *plan, xtx_len len, const double *numbers, xtx_len nnumbers, int nrhs,
+                       const double *r, double *z);
 /* The number of distinct rows of the ndbl double columns dc (by their bits),
    or -1 as soon as more than `limit` are seen. */
 xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double limit);

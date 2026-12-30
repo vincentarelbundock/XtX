@@ -74,46 +74,43 @@
 #' @export
 gram_operator <- function(x, weights = NULL, ridge = 0, blocks = TRUE, rhs = NULL, cells = TRUE) {
     if (!missing(cells)) checkmate::assert_flag(cells)
-    prepared <- inherits(x, "xtx_execution")
-    X <- if (prepared) x$x else x
-    if (!prepared && (xtx_is_remote(X) ||
-        !(inherits(X, "xtx_matrix") || xtx_is_sub(X) || is.matrix(X) && is.numeric(X))))
+    if (xtx_is_remote(x) || !(inherits(x, "xtx_matrix") || xtx_is_sub(x) || is.matrix(x) && is.numeric(x)))
         stop("Supply an in-memory design or numeric matrix.")
-    p <- ncol(X)
-    if (!p || !nrow(X)) stop("Supply a nonempty design.")
+    p <- ncol(x)
+    if (!p || !nrow(x)) stop("Supply a nonempty design.")
+    cn <- colnames(x)
     if (!missing(blocks)) checkmate::assert_flag(blocks)
-    if (!is.null(weights)) weights <- xtx_gram_arg(weights, nrow(X))
+    if (!is.null(weights)) weights <- xtx_gram_arg(weights, nrow(x))
     if (!missing(ridge)) {
         if (length(ridge) == 1L && is.null(dim(ridge))) ridge <- rep(ridge, p)
         ridge <- xtx_vector_arg(ridge, p)
         if (any(ridge < 0)) stop("Supply nonnegative ridge.")
     }
-    if (!is.null(rhs)) rhs <- xtx_rhs_arg(rhs, nrow(X))
-    if (prepared || !is.null(rhs))
-        return(list2env(xtx_gram_build(xtx_execution_plan(x, cells), weights, ridge, blocks, rhs),
-                        parent = emptyenv()))
-
+    if (!is.null(rhs)) rhs <- xtx_rhs_arg(rhs, nrow(x))
     ## A raw design needs only the row kernel until a summary is requested.
     ## Store the completed state once, also for previously extracted methods.
     state <- NULL
     build <- function() {
-        if (is.null(state))
-            state <<- xtx_gram_build(xtx_execution_plan(X, cells), weights, ridge, blocks, NULL)
+        if (is.null(state)) state <<- xtx_gram_build(x, weights, ridge, blocks, rhs, if (cells) 2L else 1L)
         state
     }
+    if (!is.null(rhs)) build()
     multiply <- function(v) {
-        if (!is.null(state)) return(state$mult(v))
         v <- xtx_gram_arg(v, p, matrix_ok = TRUE)
-        ans <- xtx_gram_rows(X, v, weights)
-        if (!identical(ridge, 0)) ans <- ans + ridge * v
-        xtx_rhs_result(ans, v, colnames(X))
+        ans <- if (isTRUE(state$compact)) .Call(C_xtx_gop_apply, state$plan, state$numbers, v, FALSE) else
+            xtx_gram_rows(x, v, weights) + if (identical(ridge, 0)) 0 else ridge * v
+        xtx_rhs_result(ans, v, cn)
+    }
+    solve <- function(v) {
+        v <- xtx_gram_arg(v, p, matrix_ok = TRUE)
+        ans <- .Call(C_xtx_gop_apply, build()$plan, state$numbers, v, TRUE)
+        if (is.null(ans)) stop("Preconditioning requires nonnegative weights.")
+        xtx_rhs_result(ans, v, cn)
     }
     ## Formal arguments are lazy bindings. Returning their environment
     ## gives $ and [[ the same memoized fields without active bindings.
-    fields <- function(diagonal = build()$diagonal, transpose = NULL,
-                       mult = multiply, precondition = build()$precondition,
-                       compact = build()$compact,
-                       cells = build()$cells) environment()
+    fields <- function(diagonal = build()$diagonal, transpose = state$transpose, mult = multiply,
+                       precondition = solve, compact = build()$compact, cells = build()$cells) environment()
     fields()
 }
 
@@ -125,93 +122,81 @@ xtx_gram_arg <- function(v, n, matrix_ok = FALSE) {
     if (matrix_ok) xtx_rhs_arg(v, n) else xtx_vector_arg(v, n)
 }
 
-xtx_gram_build <- function(plan, weights, ridge, blocks, rhs) {
-    x <- plan$x
-    p <- ncol(x)
-    if (length(ridge) == 1L) ridge <- rep(ridge, p)
-    signed <- !is.null(weights) && min(weights) < 0
-    product <- NULL
-    cells <- xtx_cells(plan)
-    H <- NULL
-    if (!is.null(cells$pairs)) {
-        H <- xtx_pair_gram(cells, weights, p)
-        cells <- NULL
-    }
-    z <- if (!is.null(cells)) {
-        stats <- .Call(C_xtx_cell_moments, cells$index, cells$map, cells$basis, weights, rhs, p)
-        list(value = 0, diagonal = stats[[2L]], transpose = stats[[3L]])
-    } else if (!is.null(H)) {
-        list(value = 0, diagonal = Matrix::diag(H),
-             transpose = if (!is.null(rhs)) crossprod(x, rhs))
-    } else if (is.matrix(x) || !is.null(rhs)) {
-        .Call(C_xtx_products, x, rhs,
-              if (is.null(weights)) rep(1, nrow(x)) else weights, FALSE, TRUE)
-    }
-    if (!is.null(z) && !is.finite(z$value)) stop("Invalid design rows.")
-    if (!is.null(rhs)) {
-        product <- if (is.null(z)) crossprod(x, rhs) else z$transpose
-        product <- xtx_rhs_result(product, rhs, colnames(x))
-    }
-    d <- if (is.null(z)) gram_diagonal(x, weights) else z$diagonal
-    names(d) <- colnames(x)
-    diagonal <- d + ridge
-    if (any(!is.finite(diagonal))) stop("Non-finite Gram diagonal.")
-    if (!is.null(H) && any(ridge != 0)) H <- H + Matrix::Diagonal(x=ridge)
-    pc <- if (signed) {
-        function(r) stop("Preconditioning requires nonnegative weights.")
-    } else if (blocks && !is.null(cells))
-        xtx_cell_precondition(cells, stats[[1L]], ridge)
-    if (is.null(pc)) pc <- xtx_precondition(d, ridge, if (blocks) plan$blocks else list())
-    cn <- colnames(x)
-    mult <- function(v) {
-        v <- xtx_gram_arg(v, p, matrix_ok = TRUE)
-        if (!is.null(H)) {
-            ans <- as.matrix(H %*% v)
-        } else if (!is.null(cells)) {
-            ans <- .Call(C_xtx_cell_mult, cells$index, stats[[1L]], ridge, v)
-        } else {
-            ans <- xtx_gram_rows(x, v, weights, plan$args) + ridge*v
-        }
-        xtx_rhs_result(ans, v, cn)
-    }
-    list(diagonal = diagonal, transpose = product, mult = mult,
-         precondition = function(v) {
-             v <- xtx_gram_arg(v, p, matrix_ok = TRUE)
-             xtx_rhs_result(pc(if (is.matrix(v)) v else matrix(v, p)), v, cn)
-         },
-         compact = !is.null(cells) || !is.null(H),
-         cells = if (!is.null(cells)) ncol(cells$index))
+xtx_vector_arg <- function(v, n) {
+    checkmate::assert_numeric(v, len = n, finite = TRUE, any.missing = FALSE)
+    if (!is.null(dim(v))) stop("Expected a vector.")
+    as.double(v)
 }
 
-## Eliminate the common column (intercept or slope) from each group
-## of mutually exclusive indicators. The within-group Schur complement
-## is diagonal minus a rank-one matrix. Ignore between-group residual
-## correlations. The inverse below costs linear time and storage.
-xtx_precondition <- function(diagonal, ridge, blocks) {
-    D <- diagonal + ridge
-    D[D <= 0] <- 1
-    corrections <- list()
-    for (block in blocks) {
-        j <- block$columns
-        k <- block$base
-        c <- diagonal[j]
-        ratio <- c / D[j]
-        denom <- D[k] - sum(c * ratio)
-        if (denom <= sqrt(.Machine$double.eps) * D[k]) next
-        corrections[[length(corrections) + 1L]] <- list(j = j, k = k, c = c,
-                                                        ratio = ratio, denom = denom)
+xtx_rhs_arg <- function(v, n) {
+    if (is.null(dim(v))) return(xtx_vector_arg(v, n))
+    checkmate::assert_matrix(v, nrows = n, min.cols = 1L)
+    checkmate::assert_numeric(v, finite = TRUE, any.missing = FALSE)
+    if (!is.double(v)) storage.mode(v) <- "double"
+    v
+}
+
+xtx_rhs_result <- function(z, v, cn) {
+    if (is.matrix(v)) {
+        if (!is.matrix(z)) dim(z) <- c(length(z) %/% ncol(v), ncol(v))
+        dimnames(z) <- if (!is.null(cn) || !is.null(colnames(v))) list(cn, colnames(v))
+    } else {
+        if (!is.null(dim(z))) z <- as.vector(z)
+        names(z) <- cn
     }
-    if (!length(corrections)) return(function(r) r / D)
-    function(r) {
-        z <- r / D
-        for (a in corrections) {
-            j <- a$j
-            k <- a$k
-            t <- z[j, , drop = FALSE] - outer(a$ratio, r[k, ] / D[k])
-            t <- t + outer(a$ratio, colSums(a$c * t) / a$denom)
-            z[j, ] <- t
-            z[k, ] <- z[k, ] - colSums(a$c * t) / D[k]
-        }
-        z
+    z
+}
+
+## The plan of the core (src/core/cells.c), which depends on the design
+## alone and is cached with it. moments: 0 to read the rows, 1 to use sums by
+## level of a single factor, 2 also by combination or pair of levels.
+xtx_gram_plan <- function(x, moments) {
+    terms <- inherits(x, "xtx_matrix") && !xtx_is_comb(x) && !is.null(x$setup) && kernel_ok(x)
+    if (!terms) return(.Call(C_xtx_gop_plan, NULL, NULL, ncol(x), 0L))
+    if (moments && !xtx_struct_ok(x, sums = TRUE)) moments <- 0L
+    key <- paste0("gram_plan", moments)
+    if (!is.null(x$cache[[key]])) return(x$cache[[key]])
+    plan <- .Call(C_xtx_gop_plan, x$setup, x$vars, ncol(x), moments)
+    if (is.environment(x$cache)) x$cache[[key]] <- plan
+    plan
+}
+
+xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
+    if (!design_finite(x)) stop("Supply a nonempty finite design.")
+    plan <- xtx_gram_plan(x, moments)
+    rows <- plan[1L] == 0L
+    d <- z <- NULL
+    if (rows) {
+        if (is.matrix(x) && !is.double(x)) storage.mode(x) <- "double"
+        if (is.matrix(x) || !is.null(rhs))
+            z <- .Call(C_xtx_products, x, rhs, if (is.null(weights)) rep(1, nrow(x)) else weights, FALSE, TRUE)
+        if (!is.null(z) && !is.finite(z$value)) stop("Invalid design rows.")
+        d <- as.double(if (is.null(z)) gram_diagonal(x, weights) else z$diagonal)
+        if (!all(is.finite(d))) stop("Non-finite Gram diagonal.")
     }
+    ridge <- rep_len(as.double(ridge), ncol(x))
+    solver <- if (!is.null(weights) && min(weights) < 0) 0L else if (blocks) 2L else 1L
+    s <- .Call(C_xtx_gop_build, plan, if (!rows) x$setup, if (!rows) x$vars, solver, weights, ridge, rhs, d)
+    if (is.null(s)) return(xtx_gram_build(x, weights, ridge, blocks, rhs, 0L))
+    if (!is.null(rhs)) {
+        product <- z$transpose %||% s[[3L]] %||% crossprod(x, rhs)
+        product <- xtx_rhs_result(product, rhs, colnames(x))
+    }
+    list(plan = plan, numbers = s[[1L]], diagonal = stats::setNames(s[[2L]] + ridge, colnames(x)),
+         transpose = if (!is.null(rhs)) product, compact = !rows, cells = if (plan[1L] == 1L) plan[2L])
+}
+
+## The product from the rows.
+xtx_gram_rows <- function(x, v, weights) {
+    if (inherits(x, "xtx_matrix") && jac_kernel_ok(J <- as_jac(x))) {
+        a <- jac_args(J)
+        return(.Call(C_xtx_jac_gram_mult, a[[1L]], a[[2L]], a[[3L]], a[[4L]], a[[5L]], a[[6L]],
+                     weights, v, design_threads()))
+    }
+    if (is.matrix(x) && is.double(x)) {
+        out <- .Call(C_xtx_eval_mult, x, v, weights, design_threads())
+        if (!is.null(out) && xtx_all_finite(out)) return(out)
+    }
+    z <- x %*% v
+    crossprod(x, if (is.null(weights)) z else weights * z)
 }

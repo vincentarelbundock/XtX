@@ -42,61 +42,6 @@ void xtx_check_codes(SEXP codes_, int G)
     xtx_codes_check(INTEGER_RO(codes_), XLENGTH(codes_), G);
 }
 
-/* Refresh only the weighted moments of a prepared sparse Gram pattern.
-   Each block stores one grouping (global, marginal or paired) and a list
-   of distinct products of basis columns. No allocation per observation. */
-SEXP xtx_pair_values(SEXP blocks, SEXP basis, SEXP weights, SEXP keys, SEXP size)
-{
-    if (TYPEOF(keys) != VECSXP || !length(keys)) error("Missing Gram factors");
-    int n = length(VECTOR_ELT(keys, 0)), nb = length(blocks), q = 1 + length(basis);
-    double total = asReal(size), len = 0;
-    if (TYPEOF(blocks) != VECSXP || n <= 0 || !R_FINITE(total) || total < 1 || total > R_XLEN_T_MAX)
-        error("Invalid sparse Gram plan");
-    if (!isNull(weights) && (!isReal(weights) || XLENGTH(weights) != n)) error("Invalid Gram weights");
-    const double **x = xtx_basis_columns(basis, n);
-    xtx_pair_block *b = (xtx_pair_block *)R_alloc(nb > 0 ? nb : 1, sizeof(xtx_pair_block));
-    memset(b, 0, nb * sizeof(xtx_pair_block));
-    for (int k = 0; k < nb; k++) {
-        SEXP block = VECTOR_ELT(blocks, k);
-        if (TYPEOF(block) != VECSXP || length(block) != 3) error("Invalid Gram block");
-        SEXP map = VECTOR_ELT(block, 0), tags = VECTOR_ELT(block, 2);
-        if (TYPEOF(tags) != INTSXP) error("Invalid Gram coordinates");
-        b[k].m = asInteger(VECTOR_ELT(block, 1));
-        b[k].terms = length(tags);
-        b[k].coordinates = INTEGER_RO(tags);
-        len += (double)b[k].m * b[k].terms;
-        if (TYPEOF(map) == VECSXP) {
-            SEXP side[2] = {R_NilValue, R_NilValue};
-            if (length(map) != 1 && length(map) != 3) error("Invalid Gram lookup");
-            for (int h = 0; h < (length(map) == 3 ? 2 : 1); h++) {
-                int l = asInteger(VECTOR_ELT(map, h));
-                if (l < 1 || l > length(keys)) error("Invalid Gram factor");
-                side[h] = VECTOR_ELT(keys, l - 1);
-                if (TYPEOF(side[h]) != INTSXP || XLENGTH(side[h]) != n) error("Invalid Gram codes");
-            }
-            b[k].ids = INTEGER_RO(side[0]);
-            if (length(map) == 3) {
-                SEXP lookup = VECTOR_ELT(map, 2);
-                b[k].na = length(getAttrib(side[0], R_LevelsSymbol));
-                b[k].nb = length(getAttrib(side[1], R_LevelsSymbol));
-                if (TYPEOF(lookup) != INTSXP || (double)b[k].na * b[k].nb != length(lookup))
-                    error("Invalid Gram lookup");
-                b[k].a = INTEGER_RO(side[0]);
-                b[k].b = INTEGER_RO(side[1]);
-                b[k].ids = INTEGER_RO(lookup);
-            }
-        } else if (!isNull(map)) {
-            if (TYPEOF(map) != INTSXP || XLENGTH(map) != n) error("Invalid Gram map");
-            b[k].ids = INTEGER_RO(map);
-        }
-    }
-    if (len != total) error("Incomplete Gram plan");
-    SEXP out = PROTECT(allocVector(REALSXP, (R_xlen_t)total));
-    xtx_core_pair_moments(n, q, x, isNull(weights) ? NULL : REAL_RO(weights), nb, b, REAL(out));
-    UNPROTECT(1);
-    return out;
-}
-
 SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
 {
     R_xlen_t n = XLENGTH(codes_);

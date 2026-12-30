@@ -97,8 +97,6 @@ SEXP xtx_response_restore(SEXP, SEXP);
 SEXP xtx_codes_ok(SEXP, SEXP);
 SEXP xtx_int_unique(SEXP);
 SEXP xtx_str_unique(SEXP);
-SEXP xtx_pair_values(SEXP, SEXP, SEXP, SEXP, SEXP);
-const double **xtx_basis_columns(SEXP basis, int n);
 SEXP xtx_fe_gsum(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_crosstabs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_fe_struct_gsum(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
