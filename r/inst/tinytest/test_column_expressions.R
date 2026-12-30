@@ -386,7 +386,7 @@ expect_equal(by_id(key[, 1] == "u"), as.numeric(d$s == "u"))
 expect_equal(by_id(key[, 1] == key[, 1]), as.numeric(d$s == d$s))
 ## the factor response of a remote frame is text
 DBI::dbWriteTable(con, "dr", transform(d, r = factor(ifelse(i > 2, "yes", "no"))))
-fr <- design_frame(r ~ x, con, table = "dr")
+fr <- xtx_frame_remote(r ~ x, con, table = "dr")
 expect_inherits(fr$response$y, "xtx_column")
 expect_equal(sum(is.na(fr$response$y)), 0)
 expect_equal(sum(fr$response$y == "yes"), sum(d$i > 2))

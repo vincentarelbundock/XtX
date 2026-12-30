@@ -35,7 +35,7 @@ for (f in list(~ I(a^0), ~ I(1^a), ~ I(a^e))) {
     expect_equal(crossprod(D), crossprod(design_matrix(f, d)))
 }
 
-frame <- XtX:::design_frame
+frame <- XtX:::xtx_frame_remote
 expect_equal(nrow(frame(~ x, con, table = "exprs", subset = a > 0, engine = "sql")$x), 1)
 expect_equal(nrow(frame(~ x, con, table = "exprs", subset = !(a < 0), engine = "sql")$x), 1)
 expect_equal(nrow(frame(~ x, con, table = "exprs", subset = is.na(a), engine = "sql")$x), 2)

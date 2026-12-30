@@ -100,11 +100,11 @@ DBI::dbWriteTable(con, "xtx_hostile_e5", d5, overwrite = TRUE)
 fo <- y ~ myf(x) + `__XTX_VAR2` + `__Xtx_Eval1`
 D <- suppressMessages(design_matrix(fo, con, table = "xtx_hostile_e5"))
 expect_true(same(crossprod(D), crossprod(design_matrix(fo, d5))))
-f <- suppressMessages(design_frame(y ~ `__Xtx_Eval1`, con, table = "xtx_hostile_e5", weights = myf(x)))
+f <- suppressMessages(xtx_frame_remote(y ~ `__Xtx_Eval1`, con, table = "xtx_hostile_e5", weights = myf(x)))
 expect_true(same(crossprod(f$x), crossprod(design_matrix(y ~ `__Xtx_Eval1`, d5))))
 DBI::dbRemoveTable(con, "xtx_hostile_e5")
 ## (weights evaluated in R: __xtx_eval1)
-f <- suppressMessages(design_frame(
+f <- suppressMessages(xtx_frame_remote(
     y ~ `__xtx_eval1` + `__xtx_eval_value`,
     con,
     table = "xtx_hostile_e",

@@ -167,7 +167,27 @@ xtx_include_names <- function(include) {
     unique(unname(include))
 }
 
-## A remote frame (xtx_frame_remote()) in the shape of design_matrices().
+## A remote frame (xtx_frame_remote()) in the shape of design_matrices(). The
+## frame is a list of class "xtx_remote_frame":
+##   x         the remote design of the rows used;
+##   response  a list with `kind` and `ncol`, and by kind: "numeric" and
+##             "logical" (as 0/1): `y`, a column (`ncol` is above 1 when an
+##             expression evaluated in R gave a matrix, `y` its first column);
+##             "factor" (a character or factor column): `y`, its values as a
+##             text column, which compares with a string, and `levels`, those
+##             on the rows used; "matrix" (cbind() of `ncol` expressions):
+##             `cols`, a list of its first two columns (cbind() of one
+##             expression is that expression, but for a factor column, whose
+##             codes are then the one column); "other" (a date, say) and
+##             "none" (a one-sided formula): nothing;
+##   weights   a column, or NULL;
+##   offset    the sum of the offset() terms and of `offset`, a column, or NULL;
+##   ncol      the numbers of columns of the weights and of the offset, above 1
+##             when an expression evaluated in R gave a matrix;
+##   types     the kind of each column of the data ("double", "integer",
+##             "logical", "character", "factor" or "other");
+##   terms, contrasts, xlevels    those of the formula and of the design;
+##   na.action    "omit", "exclude", "fail" or "pass".
 xtx_matrices_remote <- function(f) {
     r <- f$response
     D <- f$x

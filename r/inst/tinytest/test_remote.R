@@ -427,7 +427,7 @@ expect_error(design_matrix(D, con, table = "ds", foo = 1, bar = 2), "Unknown arg
 expect_inherits(design_matrix(fit, newdata = con, table = "ds", component = "mean"), "xtx_remote")
 expect_error(design_matrix(y ~ x, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
 expect_error(design_matrix(plan, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
-expect_error(design_frame(y ~ x, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
+expect_error(xtx_frame_remote(y ~ x, con, sql = "SELECT * FROM ds"), "Unknown arguments: sql", fixed = TRUE)
 
 ## `newdata` is the new rows of a fitted model: with a remote design, a
 ## column subset of one, or a remote source for another specification, an
@@ -461,7 +461,7 @@ for (v in c("ds_v", "ds_tv")) {
     expect_true(same(crossprod(design_matrix(D[, 1:3], con, table = v)), crossprod(Xv[, 1:3])), info = v)
     Dv <- suppressMessages(design_matrix(y ~ splines::ns(x, 2) + f, con, table = v, chunk_size = 64))
     expect_true(same(crossprod(Dv), crossprod(model.matrix(y ~ splines::ns(x, 2) + f, dv))), info = v)
-    expect_true(same(crossprod(design_frame(y ~ x * f, con, table = v)$x), crossprod(Xv)), info = v)
+    expect_true(same(crossprod(xtx_frame_remote(y ~ x * f, con, table = v)$x), crossprod(Xv)), info = v)
 }
 DBI::dbExecute(con, "DROP VIEW ds_tv")
 DBI::dbExecute(con, "DROP VIEW d200")

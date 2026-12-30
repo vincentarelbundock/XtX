@@ -334,6 +334,7 @@ for (.xtx_nm in c(
     "design_relation",
     "design_replace",
     "design_resolve",
+    "xtx_frame_remote",
     "design_subset",
     "design_threads",
     "group_crosstab",

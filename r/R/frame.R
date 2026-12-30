@@ -32,17 +32,14 @@
 ## that fails it is dropped. With no patch left, design_frame() is
 ## stats::model.frame().
 
-#' Build a model frame without redundant copies, or the remote frame of a model
+#' Build a model frame without redundant copies
 #'
 #' `design_frame()` takes the arguments of [stats::model.frame()] and returns
 #' the same model frame, faster on large data. [design_matrix()] uses it to
-#' build its model frames. When `data` is remote data (a DuckDB connection,
-#' or Parquet paths), it returns the *remote frame* of the model instead:
-#' the remote design of the rows the model uses, with its response, weights
-#' and offset as columns over those rows.
+#' build its model frames.
 #'
 #' @details
-#' **In memory.** The result is identical to that of `model.frame()` in the
+#' The result is identical to that of `model.frame()` in the
 #' strict sense described in [design_matrix()]: same values, same attributes
 #' in the same order, same row names; warnings and errors are the same too.
 #' `design_frame()` skips two steps of `model.frame()` when they would
@@ -69,86 +66,13 @@
 #' self-test at load finds a difference, the corresponding shortcut is
 #' turned off; without shortcuts, `design_frame()` is `model.frame()`.
 #'
-#' **Remote data.** `data` is looked at first (it is evaluated before the
-#' other arguments, after `formula`). When it is a DuckDB connection or a
-#' character vector of Parquet paths, the arguments are, all by name except
-#' `formula` and `data`:
-#'
-#' * `formula`: a model formula. The design is that of its right-hand side
-#'   (see [design_matrix()]).
-#' * `weights`, `offset`, `subset`: taken unevaluated, as `model.frame()`
-#'   takes them: the name of a column, a `DBI::SQL()` expression, or an R
-#'   expression over the columns. Expressions with a SQL translation run in
-#'   the database; the others are evaluated in R, on every row, into a
-#'   temporary table (with a message; `engine = "sql"` refuses). R
-#'   expressions are evaluated in the environment of the formula.
-#' * `na.action`: [stats::na.omit()] (the default) or [stats::na.exclude()]
-#'   (the same rows), [stats::na.fail()] or [stats::na.pass()] (the errors
-#'   of [stats::lm()] when a row has a missing value), or their names.
-#' * `contrasts`: as the `contrasts.arg` of [stats::model.matrix()].
-#' * `table`, `engine`, `chunk_size`: as [design_matrix()] takes
-#'   them for remote data (see [design_matrix()]).
-#' * other arguments: bare names of columns that are not in the model but
-#'   must not be missing on the rows used (the variables of fixed effects
-#'   or clusters, say), as `model.frame()` keeps the extra variables it is
-#'   given.
-#'
-#' The rows used are those of the subset where no variable of the model,
-#' response, weight, offset or extra column is missing, and the levels of
-#' factors are those of these rows, as
-#' `model.frame(drop.unused.levels = TRUE)` gives them in memory. The
-#' response is returned whatever its type, as `model.frame()` does; a
-#' column given as `weights` or `offset` must be numeric (the errors of
-#' `lm()`: `'weights' must be a numeric vector`, `'offset' must be numeric`).
-#'
 #' @param ... Arguments of [stats::model.frame()]: `formula`, `data`,
 #'   `subset`, `na.action`, `drop.unused.levels`, `xlev`, and further
-#'   variables such as `weights` or `offset`. With remote data, see
-#'   *Remote data*.
-#' @return In memory, a model frame, as returned by [stats::model.frame()].
-#'
-#'   With remote data, a list of class `xtx_remote_frame`:
-#'   * `x`: the remote design of the rows used.
-#'   * `response`: a list with `kind` and `ncol`, and by kind:
-#'     `"numeric"` (a numeric column or an expression) and `"logical"` (a
-#'     logical column, as 0/1): `y`, a `design_column()` (`ncol` is more
-#'     than 1 when an expression evaluated in R gave a matrix; `y` is then
-#'     its first column); `"factor"` (a character or factor column): `y`,
-#'     its values as a text column, which compares with a string
-#'     (`y == "a"`), and `levels`, the levels on the rows used;
-#'     `"matrix"` (`cbind()` of `ncol` expressions): `cols`, a list of its
-#'     first two columns (`cbind()` of one expression is that expression,
-#'     but for a factor column, whose codes are then the one column of
-#'     `cols`, as in memory); `"other"` (a column
-#'     of another type, such as a date) and `"none"` (a one-sided formula):
-#'     nothing.
-#'   * `weights`: a column, or `NULL`.
-#'   * `offset`: the sum of the `offset()` terms of the formula and of the
-#'     `offset` argument, a column, or `NULL`.
-#'   * `ncol`: the numbers of columns of the `weights` and of the `offset`,
-#'     more than 1 when an expression evaluated in R gave a matrix (which a
-#'     caller refuses, as [stats::lm()] does).
-#'   * `types`: the kind of each column of the data (`"double"`,
-#'     `"integer"`, `"logical"`, `"character"`, `"factor"` or `"other"`).
-#'   * `terms`, `contrasts`, `xlevels`: the terms of the formula, and the
-#'     contrasts and factor levels of the design.
-#'   * `na.action`: `"omit"`, `"exclude"`, `"fail"` or `"pass"`.
+#'   variables such as `weights` or `offset`.
+#' @return A model frame, as returned by [stats::model.frame()].
 #' @examples
 #' d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))
 #' identical(design_frame(y ~ x * f, d), model.frame(y ~ x * f, d))
-#'
-#' if (requireNamespace("DBI", quietly = TRUE) && requireNamespace("duckdb", quietly = TRUE)) {
-#'     con <- DBI::dbConnect(duckdb::duckdb())
-#'     d$w <- runif(10)
-#'     d$id <- rep(1:5, 2)
-#'     DBI::dbWriteTable(con, "d", d)
-#'     fr <- design_frame(y ~ x * f, con, table = "d", weights = 2 * w, subset = x > -1, id)
-#'     fr
-#'     dim(fr$x)
-#'     sum(fr$weights)
-#'     b <- solve(crossprod(fr$x), crossprod(fr$x, fr$response$y))
-#'     DBI::dbDisconnect(con)
-#' }
 #' @noRd
 design_frame <- function(...) {
     ## stats::model.frame() does the dispatch, called from an environment
@@ -158,20 +82,6 @@ design_frame <- function(...) {
     ## substitute() and missing() give in the method what they give under
     ## model.frame().
     env <- caller <- parent.frame()
-    ## Remote data: `data` (by name, or the argument after the formula) is
-    ## the only argument looked at, after the formula: the two that
-    ## model.frame() evaluates first, in its order (remote_resolve.R).
-    if (...length() > 1L) {
-        i <- xtx_frame_data_arg(...names(), ...length())
-        if (i[2L] > 0L) {
-            ## (an object with a model.frame() method of its own may never
-            ## evaluate its second argument: it is not looked at)
-            f <- if (i[1L] > 0L) ...elt(i[1L])
-            if ((!is.object(f) || inherits(f, "formula")) && xtx_is_remote_source(...elt(i[2L]))) {
-                return(xtx_frame_remote(..., .caller = caller))
-            }
-        }
-    }
     frame <- the$frame
     if (!is.null(frame) && xtx_frame_default_is_stats(frame$original, caller)) {
         ## S3 dispatch looks for methods in the calling environment before
@@ -184,33 +94,6 @@ design_frame <- function(...) {
     generic <- xtx_frame_generic
     environment(generic) <- env
     generic(...)
-}
-
-## Among `n` arguments named `nm` (NULL: none is named), the positions of
-## `formula` and `data` as model.frame() matches them: by name, else the
-## first and the next unnamed arguments. 0: not given.
-xtx_frame_data_arg <- function(nm, n) {
-    if (is.null(nm)) {
-        return(c(1L, 2L))
-    }
-    un <- which(is.na(nm) | !nzchar(nm))
-    ## (names match partially, as in a call of model.frame(): `f =` is the
-    ## formula of the generic, `dat =` the data of model.frame.default(),
-    ## where `d =` could also be `drop.unused.levels`)
-    pre <- function(arg, min = 1L) {
-        k <- which(!is.na(nm) & nchar(nm) >= min & startsWith(arg, nm))
-        if (length(k)) k[1L] else 0L
-    }
-    f <- pre("formula")
-    d <- pre("data", 2L)
-    k <- 0L
-    if (f == 0L) {
-        f <- if (length(un) > k) un[k <- k + 1L] else 0L
-    }
-    if (d == 0L) {
-        d <- if (length(un) > k) un[k + 1L] else 0L
-    }
-    c(f, d)
 }
 
 xtx_frame_generic <- function(...) stats::model.frame(...)

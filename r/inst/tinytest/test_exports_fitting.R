@@ -4,7 +4,7 @@
 ## (with keep = NULL: the alignment), design_key(), is.na() of a key,
 ## key_codes(), design_statistic() and the group functions on bare codes,
 ## the unexported design_group_sums() (bare codes and groupings), and the
-## remote path of design_frame() with
+## remote frame with
 ## design_resolve(response =). In memory and on DuckDB, against base R.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
@@ -376,7 +376,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_true(same(sum(alr$cols$y), sum(d$y)))
     expect_null(alr$cols$none)
 
-    ## ---- design_frame() on remote data ----
+    ## ---- xtx_frame_remote(), the remote frame of design_matrices() ----
     d$lg <- d$x > 0
     d$dt <- as.Date("2020-01-01") + seq_len(n)
     d$s1 <- rbinom(n, 5, 0.4)
@@ -385,7 +385,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     d$fz[d$fz == "never"] <- "no"
     DBI::dbWriteTable(con, "d2", d)
     myf <- function(v) v * 3
-    fr <- design_frame(y ~ x + f, con, table = "d2", weights = 2 * w, subset = x > 0)
+    fr <- xtx_frame_remote(y ~ x + f, con, table = "d2", weights = 2 * w, subset = x > 0)
     expect_inherits(fr, "xtx_remote_frame")
     expect_inherits(fr$x, "xtx_remote")
     expect_identical(dim(fr$x), c(as.numeric(sum(keep)), ncol(D)))
@@ -404,7 +404,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     b <- solve(crossprod(sw * fr$x), crossprod(sw * fr$x, sw * fr$response$y))
     expect_true(same(b, coef(lm(y ~ x + f, d, weights = 2 * w, subset = x > 0)), 1e-8))
     ## `data` by name, in any position; no `data`, and data in memory: a model frame
-    fr1 <- design_frame(table = "d2", data = con, formula = y ~ x)
+    fr1 <- xtx_frame_remote(table = "d2", data = con, formula = y ~ x)
     expect_inherits(fr1, "xtx_remote_frame")
     expect_identical(design_frame(y ~ x, d), model.frame(y ~ x, d))
     expect_identical(design_frame(data = d, y ~ x, weights = w), model.frame(data = d, y ~ x, weights = w))
@@ -413,86 +413,86 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_identical(design_frame(yy ~ xx), model.frame(yy ~ xx))
     ## an argument evaluated in R, an offset() term and an `offset`: one sum
     expect_message(
-        fr2 <- design_frame(y ~ x + offset(w), con, table = "d2", weights = myf(w), offset = x),
+        fr2 <- xtx_frame_remote(y ~ x + offset(w), con, table = "d2", weights = myf(w), offset = x),
         "Evaluated in R: weights `myf(w)`",
         fixed = TRUE
     )
     expect_true(same(sum(fr2$weights), 3 * sum(d$w)))
     expect_true(same(sum(fr2$offset), sum(d$w + d$x)))
-    expect_error(design_frame(y ~ x, con, table = "d2", weights = myf(w), engine = "sql"), "SQL engine cannot")
+    expect_error(xtx_frame_remote(y ~ x, con, table = "d2", weights = myf(w), engine = "sql"), "SQL engine cannot")
     ## weights and offset evaluated in R that give matrices: their numbers of columns
-    fr3 <- suppressMessages(design_frame(y ~ x, con, table = "d2", weights = cbind(w, w), offset = cbind(x, x, x)))
+    fr3 <- suppressMessages(xtx_frame_remote(y ~ x, con, table = "d2", weights = cbind(w, w), offset = cbind(x, x, x)))
     expect_identical(fr3$ncol, c(weights = 2L, offset = 3L))
     expect_identical(fr$ncol, c(weights = 1L, offset = 1L))
     ## extra columns that must be present (bare names); unknown arguments
-    fr4 <- design_frame(y ~ x, con, table = "d2", a, b)
+    fr4 <- xtx_frame_remote(y ~ x, con, table = "d2", a, b)
     expect_identical(dim(fr4$x)[1L], as.numeric(sum(!is.na(d$a))))
-    expect_error(design_frame(y ~ x, con, table = "d2", nosuch), "No column `nosuch` in the remote data.", fixed = TRUE)
-    expect_error(design_frame(y ~ x, con, table = "d2", foo = 1), "Unknown arguments: foo", fixed = TRUE)
-    expect_error(design_frame(y ~ x, con), "needs `table`", fixed = TRUE)
+    expect_error(xtx_frame_remote(y ~ x, con, table = "d2", nosuch), "No column `nosuch` in the remote data.", fixed = TRUE)
+    expect_error(xtx_frame_remote(y ~ x, con, table = "d2", foo = 1), "Unknown arguments: foo", fixed = TRUE)
+    expect_error(xtx_frame_remote(y ~ x, con), "needs `table`", fixed = TRUE)
     ## na.action
-    expect_identical(design_frame(y ~ x + a, con, table = "d2", na.action = na.exclude)$na.action, "exclude")
-    expect_error(design_frame(y ~ x + a, con, table = "d2", na.action = "na.fail"), "missing values in object")
-    expect_error(design_frame(y ~ x + a, con, table = "d2", na.action = na.pass), "NA/NaN/Inf in 'x'")
-    expect_error(design_frame(y ~ x, con, table = "d2", na.action = function(x) x), "`na.action` must be")
+    expect_identical(xtx_frame_remote(y ~ x + a, con, table = "d2", na.action = na.exclude)$na.action, "exclude")
+    expect_error(xtx_frame_remote(y ~ x + a, con, table = "d2", na.action = "na.fail"), "missing values in object")
+    expect_error(xtx_frame_remote(y ~ x + a, con, table = "d2", na.action = na.pass), "NA/NaN/Inf in 'x'")
+    expect_error(xtx_frame_remote(y ~ x, con, table = "d2", na.action = function(x) x), "`na.action` must be")
     ## columns of the wrong type as weights and offset: the errors of lm()
     expect_error(
-        design_frame(y ~ x, con, table = "d2", weights = b),
+        xtx_frame_remote(y ~ x, con, table = "d2", weights = b),
         "'weights' must be a numeric vector",
         fixed = TRUE
     )
     expect_error(
-        design_frame(y ~ x, con, table = "d2", weights = lg),
+        xtx_frame_remote(y ~ x, con, table = "d2", weights = lg),
         "'weights' must be a numeric vector",
         fixed = TRUE
     )
-    expect_error(design_frame(y ~ x, con, table = "d2", offset = dt), "'offset' must be numeric", fixed = TRUE)
+    expect_error(xtx_frame_remote(y ~ x, con, table = "d2", offset = dt), "'offset' must be numeric", fixed = TRUE)
     expect_error(
-        design_frame(y ~ x + offset(b), con, table = "d2"),
+        xtx_frame_remote(y ~ x + offset(b), con, table = "d2"),
         "non-numeric argument to binary operator",
         fixed = TRUE
     )
-    expect_error(design_frame(y ~ x, con, table = "d2", subset = x > 100), "0 (non-NA) cases", fixed = TRUE)
+    expect_error(xtx_frame_remote(y ~ x, con, table = "d2", subset = x > 100), "0 (non-NA) cases", fixed = TRUE)
     ## the response, of any type
-    r0 <- design_frame(~x, con, table = "d2")$response
+    r0 <- xtx_frame_remote(~x, con, table = "d2")$response
     expect_identical(r0$kind, "none")
-    rl <- design_frame(lg ~ f, con, table = "d2")$response
+    rl <- xtx_frame_remote(lg ~ f, con, table = "d2")$response
     expect_identical(rl$kind, "logical")
     expect_equal(sum(rl$y), sum(d$lg))
-    rf <- design_frame(fz ~ x, con, table = "d2", subset = x > 0)$response
+    rf <- xtx_frame_remote(fz ~ x, con, table = "d2", subset = x > 0)$response
     expect_identical(rf$kind, "factor")
     expect_identical(rf$levels, c("no", "yes"))
     expect_equal(sum(col_ifelse(rf$y == "yes", 1, 0)), sum(d$fz[keep] == "yes"))
     expect_equal(sum(col_ifelse(rf$y != "yes", 1, 0)), sum(d$fz[keep] != "yes"))
     expect_error(rf$y == c("a", "b"), "one string")
-    rc <- design_frame(b ~ x, con, table = "d2")$response
+    rc <- xtx_frame_remote(b ~ x, con, table = "d2")$response
     expect_identical(rc$kind, "factor")
     expect_identical(rc$levels, sort(unique(d$b)))
-    ro <- design_frame(dt ~ x, con, table = "d2")$response
+    ro <- xtx_frame_remote(dt ~ x, con, table = "d2")$response
     expect_identical(ro[c("kind", "ncol")], list(kind = "other", ncol = 1L))
     expect_null(ro$y)
-    rm2 <- design_frame(cbind(s1, s2) ~ x, con, table = "d2")$response
+    rm2 <- xtx_frame_remote(cbind(s1, s2) ~ x, con, table = "d2")$response
     expect_identical(rm2[c("kind", "ncol")], list(kind = "matrix", ncol = 2L))
     expect_equal(sum(rm2$cols[[1L]] + rm2$cols[[2L]]), 5 * n)
-    rm3 <- design_frame(cbind(s1, s2, a) ~ x, con, table = "d2")
+    rm3 <- xtx_frame_remote(cbind(s1, s2, a) ~ x, con, table = "d2")
     expect_identical(rm3$response$ncol, 3L)
     expect_identical(length(rm3$response$cols), 2L)
     expect_identical(dim(rm3$x)[1L], as.numeric(sum(!is.na(d$a))))
     ## cbind() of one column is that column
-    expect_identical(design_frame(cbind(lg) ~ x, con, table = "d2")$response$kind, "logical")
-    expect_identical(design_frame(cbind(y) ~ x, con, table = "d2")$response$kind, "numeric")
+    expect_identical(xtx_frame_remote(cbind(lg) ~ x, con, table = "d2")$response$kind, "logical")
+    expect_identical(xtx_frame_remote(cbind(y) ~ x, con, table = "d2")$response$kind, "numeric")
     ## (but of a factor column: a matrix of one column, its codes, as in memory)
-    rz <- suppressMessages(design_frame(cbind(fz) ~ x, con, table = "d2"))$response
+    rz <- suppressMessages(xtx_frame_remote(cbind(fz) ~ x, con, table = "d2"))$response
     expect_identical(rz[c("kind", "ncol")], list(kind = "matrix", ncol = 1L))
     expect_equal(sum(rz$cols[[1L]]), sum(as.integer(d$fz)))
-    expect_identical(design_frame(cbind() ~ x, con, table = "d2")$response$cols, list())
+    expect_identical(xtx_frame_remote(cbind() ~ x, con, table = "d2")$response$cols, list())
     ## a response evaluated in R that gives a matrix: its number of columns
-    rk <- suppressMessages(design_frame(as.matrix(data.frame(y, x)) ~ f, con, table = "d2"))$response
+    rk <- suppressMessages(xtx_frame_remote(as.matrix(data.frame(y, x)) ~ f, con, table = "d2"))$response
     expect_identical(rk[c("kind", "ncol")], list(kind = "numeric", ncol = 2L))
     ## Parquet paths as data
     pq <- tempfile(fileext = ".parquet")
     DBI::dbExecute(con, sprintf("COPY d2 TO '%s' (FORMAT PARQUET)", pq))
-    fp <- design_frame(y ~ x + f, pq, weights = w)
+    fp <- xtx_frame_remote(y ~ x + f, pq, weights = w)
     expect_inherits(fp, "xtx_remote_frame")
     expect_true(same(sum(fp$weights), sum(d$w)))
     unlink(pq)
@@ -539,11 +539,11 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     u <- design_column(Rm, "u")
     expect_equal(rows(col_ifelse(NA, u, 0, missing = 5)), rep(5, 5))
     expect_equal(rows(col_ifelse(TRUE, u, 0, missing = 5)), as.numeric(1:5))
-    ## remote design_frame(): partial `dat =`; a misspelt argument is an error
+    ## remotely: partial `dat =`; a misspelt argument is an error
     DBI::dbWriteTable(con, "dmm", dm)
-    expect_inherits(design_frame(y ~ x, dat = con, table = "dmm"), "xtx_remote_frame")
-    expect_error(design_frame(y ~ x, con, table = "dmm", weight = w), "Unknown arguments: weight", fixed = TRUE)
-    expect_inherits(design_frame(y ~ x, con, w, table = "dmm"), "xtx_remote_frame")
+    expect_inherits(xtx_frame_remote(y ~ x, dat = con, table = "dmm"), "xtx_remote_frame")
+    expect_error(xtx_frame_remote(y ~ x, con, table = "dmm", weight = w), "Unknown arguments: weight", fixed = TRUE)
+    expect_inherits(xtx_frame_remote(y ~ x, con, w, table = "dmm"), "xtx_remote_frame")
     test_con_done(con)
 }
 
