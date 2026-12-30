@@ -685,22 +685,30 @@ static void pair_moments(int n, int q, const double *const *basis, const double 
             v[j] = c / q ? basis[c / q] : NULL;
         }
         xtx_zero(out, (xtx_len) m * t);
-        for (int i = 0; i < n; i++) {
-            interrupt(i);
-            int key = i;
-            if (b->a) {
-                if (b->a[i] < 1 || b->a[i] > b->na || b->b[i] < 1 || b->b[i] > b->nb)
-                    xtx_error("invalid Gram code");
-                key = b->a[i] - 1 + b->na * (b->b[i] - 1);
+        xtx_len size = (xtx_len) m * t;
+        xtx_sums sums;
+        xtx_sums_init(&sums, n, 2 * t, 1, &out, &size);
+        for (int from = 0, to; from < n; from = to) {
+            to = from + (int) xtx_sums_room(&sums, n - from);
+            for (int i = from; i < to; i++) {
+                interrupt(i);
+                int key = i;
+                if (b->a) {
+                    if (b->a[i] < 1 || b->a[i] > b->na || b->b[i] < 1 || b->b[i] > b->nb)
+                        xtx_error("invalid Gram code");
+                    key = b->a[i] - 1 + b->na * (b->b[i] - 1);
+                }
+                int group = b->ids ? b->ids[key] : 1;
+                if (group < 1 || group > m) xtx_error("invalid Gram slot");
+                double weight = w ? w[i] : 1, *z = out + group - 1;
+                for (int j = 0; j < t; j++) {
+                    double r = v[j] ? weight * v[j][i] : weight;
+                    z[(xtx_len) j * m] += u[j] ? r * u[j][i] : r;
+                }
             }
-            int group = b->ids ? b->ids[key] : 1;
-            if (group < 1 || group > m) xtx_error("invalid Gram slot");
-            double weight = w ? w[i] : 1, *z = out + group - 1;
-            for (int j = 0; j < t; j++) {
-                double r = v[j] ? weight * v[j][i] : weight;
-                z[(xtx_len) j * m] += u[j] ? r * u[j][i] : r;
-            }
+            xtx_sums_add(&sums, to - from);
         }
+        xtx_sums_end(&sums);
         out += (xtx_len) m * t;
     }
 }
@@ -857,29 +865,38 @@ static void cell_moments(const gplan *c, const double *const *basis, const doubl
     if (score) xtx_zero(score, (xtx_len) m * q * nrhs);
     double *v = (double *) xtx_alloc(q, sizeof(double));
     v[0] = 1;
-    for (int i = 0; i < n; i++) {
-        interrupt(i);
-        if (map[i] < 1 || map[i] > m) xtx_error("invalid cell id");
-        xtx_len a = (xtx_len) (map[i] - 1) * q;
-        double wi = w ? w[i] : 1;
-        for (int j = 1; j < q; j++) v[j] = basis[j][i];
-        for (int j = 0; j < q; j++) {
-            double *u = mom + (a + j) * q, t = wi * v[j];
-            for (int h = 0; h <= j; h++) u[h] += t * v[h];
-        }
-        for (int h = 0; h < nrhs; h++) {
-            double y = rhs[i + (xtx_len) n * h];
-            if (score) {
-                double *dest = score + a * nrhs + (xtx_len) h * q;
-                for (int j = 0; j < q; j++) dest[j] += y * v[j];
-            } else {
-                const int *cols = ix + (xtx_len) (map[i] - 1) * k;
-                double *dest = prod + (xtx_len) h * p;
-                for (int j = 0; j < k; j++)
-                    if (cols[j]) dest[cols[j] - 1] += y * v[b[j] - 1];
+    double *part[2] = {mom, score ? score : prod};
+    xtx_len size[2] = {(xtx_len) m * q * q, score ? (xtx_len) m * q * nrhs : (xtx_len) p * nrhs};
+    xtx_sums sums;
+    xtx_sums_init(&sums, n, q * (q + 1.0) / 2 + (double) q * nrhs, nrhs ? 2 : 1, part, size);
+    for (int from = 0, to; from < n; from = to) {
+        to = from + (int) xtx_sums_room(&sums, n - from);
+        for (int i = from; i < to; i++) {
+            interrupt(i);
+            if (map[i] < 1 || map[i] > m) xtx_error("invalid cell id");
+            xtx_len a = (xtx_len) (map[i] - 1) * q;
+            double wi = w ? w[i] : 1;
+            for (int j = 1; j < q; j++) v[j] = basis[j][i];
+            for (int j = 0; j < q; j++) {
+                double *u = mom + (a + j) * q, t = wi * v[j];
+                for (int h = 0; h <= j; h++) u[h] += t * v[h];
+            }
+            for (int h = 0; h < nrhs; h++) {
+                double y = rhs[i + (xtx_len) n * h];
+                if (score) {
+                    double *dest = score + a * nrhs + (xtx_len) h * q;
+                    for (int j = 0; j < q; j++) dest[j] += y * v[j];
+                } else {
+                    const int *cols = ix + (xtx_len) (map[i] - 1) * k;
+                    double *dest = prod + (xtx_len) h * p;
+                    for (int j = 0; j < k; j++)
+                        if (cols[j]) dest[cols[j] - 1] += y * v[b[j] - 1];
+                }
             }
         }
+        xtx_sums_add(&sums, to - from);
     }
+    xtx_sums_end(&sums);
     for (xtx_len a = 0; a < m; a++) {
         double *u = mom + a * q * q;
         for (int j = 0; j < q; j++)

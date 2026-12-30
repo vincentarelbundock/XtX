@@ -105,6 +105,7 @@ typedef struct {
     double ***acc, ***dacc, **wb;
     int ***F;
     double ***N;
+    xtx_sums *sums;
 } gsum_job;
 
 /* dacc: per grouping k, nbc accumulators of G[k] doubles (zeroed before the row pass), in
@@ -112,14 +113,15 @@ typedef struct {
    sums of the weights.  With no term left to the row loop
    (ncount), those sums are made by column too: the row loop would visit
    a line of the Q x G matrix per row for them alone. */
-static void struct_gsum_rows(void *ctx, int worker, xtx_len i0_, xtx_len i1, int first, int last)
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((noinline))
+#endif
+static void struct_gsum_rows(const gsum_job *job, int worker, xtx_len i0_, xtx_len i1)
 {
-    const gsum_job *job = ctx;
     const gsum_ctx *C = job->C;
     double **acc = job->acc[worker], **dacc = job->dacc[worker];
     int **F = job->F[worker];
     double **N = job->N[worker], *wb = job->wb[worker];
-    (void) first; (void) last;
     const sctx *S = C->S;
     xtx_len n = S->n;
     int Q = C->Q, nbc = C->nbc, nd = nbc + C->ncount;
@@ -184,6 +186,19 @@ static void struct_gsum_rows(void *ctx, int worker, xtx_len i0_, xtx_len i1, int
 	    }
 	}
     }
+}
+
+static void gsum_batch(void *ctx, int worker, xtx_len start, xtx_len end, int first, int last)
+{
+    const gsum_job *job = ctx;
+    xtx_sums *sums = &job->sums[worker];
+    (void) first;
+    for (xtx_len i = start, m; i < end; i += m) {
+	m = xtx_sums_room(sums, end - i);
+	struct_gsum_rows(job, worker, i, i + m);
+	xtx_sums_add(sums, m);
+    }
+    if (last) xtx_sums_end(sums);
 }
 
 /* The strided scatter can dominate the row pass when most groups
@@ -326,13 +341,24 @@ void xtx_core_struct_gsum(const sctx *Sp, int nk, const int *const *codes, const
 	    dacc[t][k] = nbc + ncount > 0 ? (double *) xtx_alloc((size_t) (nbc + ncount) * G[k], sizeof(double)) : NULL;
     }
     gsum_ctx C = { &S, toff, bycol, nbc, rterm, nrt, nsimple, nk, Q, ncount, codes, w, G };
-    gsum_job job = { &C, acc, dacc, wb, F, N };
+    xtx_sums *sums = (xtx_sums *) xtx_alloc(T, sizeof(xtx_sums));
+    double **part = (double **) xtx_alloc(2 * (size_t) (nk > 0 ? nk : 1), sizeof(double *));
+    xtx_len *size = (xtx_len *) xtx_alloc(2 * (size_t) (nk > 0 ? nk : 1), sizeof(xtx_len));
+    for (int t = 0; t < T; t++) {
+	int m = 0;
+	for (int k = 0; k < nk; k++) {
+	    if (nbc + ncount > 0) { part[m] = dacc[t][k]; size[m++] = (xtx_len) (nbc + ncount) * G[k]; }
+	    if (!ncount) { part[m] = acc[t][k]; size[m++] = (xtx_len) Q * G[k]; }
+	}
+	xtx_sums_init(&sums[t], xtx_chunk_start(n, T, t + 1, BLOCK) - xtx_chunk_start(n, T, t, BLOCK), work, m, part, size);
+    }
+    gsum_job job = { &C, acc, dacc, wb, F, N, sums };
     for (int t = 0; t < T; t++) {
         if (t) xtx_clear_output(bufs[t], len);
         for (int k = 0; k < nk; k++)
             xtx_clear_output(dacc[t][k], (xtx_len) (nbc + ncount) * G[k]);
     }
-    xtx_reduce_batches(n, T, BLOCK, 1, work, struct_gsum_rows, &job);
+    xtx_reduce_batches(n, T, BLOCK, 1, work, gsum_batch, &job);
     scatter_columns(&job, T);
     if (T > 1) xtx_combine(bufs, T, len);
     if (!direct)
