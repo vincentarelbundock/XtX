@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from . import _core, _ops, _rows
-from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, floats, unwrap
+from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, floats, length_error, unwrap
 from ._optional import pd
 from ._options import n_threads
 from ._structure import Structure
@@ -20,7 +20,7 @@ def _vector(v: Any, n: int, what: str) -> np.ndarray:
     """v as n finite doubles."""
     a = np.ascontiguousarray(floats(v, f"`{what}`"))
     if a.shape != (n,):
-        raise ValueError(f"`{what}` must be a numeric vector of length {n}.")
+        raise ValueError(f"`{what}` must be a numeric vector of length {n}, not an array of shape {a.shape}.")
     if not _core.all_finite(a):
         raise ValueError(f"`{what}` must be finite.")
     return a
@@ -29,12 +29,10 @@ def _vector(v: Any, n: int, what: str) -> np.ndarray:
 def _as_float_matrix(y: Any, n: int, what: str) -> tuple[np.ndarray, bool]:
     """y as an n x K float64 Fortran matrix, and whether it was a vector."""
     a = floats(y, f"`{what}`")
+    if a.ndim not in (1, 2) or a.shape[0] != n:
+        raise length_error(f"`{what}` must have one row", n, a)
     vec = a.ndim == 1
-    if vec:
-        a = a.reshape(-1, 1)
-    if a.ndim != 2 or a.shape[0] != n:
-        raise ValueError(f"`{what}` must have one row per row of the design ({n}).")
-    return np.asfortranarray(a), vec
+    return np.asfortranarray(a[:, None] if vec else a), vec
 
 
 def _as_coefficients(B: Any, p: int) -> tuple[np.ndarray, bool]:
@@ -50,7 +48,7 @@ def _as_weights(w: Any, n: int) -> np.ndarray | None:
         return None
     a = np.ascontiguousarray(as_row_scale(w, n, "`weights`"))
     if a.shape != (n,):
-        raise ValueError(f"`weights` must have one value per row of the design ({n}).")
+        raise length_error("`weights` must have one value", n, a)
     return a
 
 
@@ -664,8 +662,7 @@ class Design(MatrixProtocol):
             raise ValueError("`*` and `/` between two designs are not supported.")
         a = as_row_scale(s, self.n)
         if a.ndim > 1 or a.size not in (1, self.n):
-            raise ValueError(f"A design can only be scaled by a number or a numeric vector of length {self.n} "
-                             "(one value per row).")
+            raise length_error("A design can only be scaled by a number, or by one value", self.n, a)
         a = a.reshape(-1)
         if a.size == 1:
             a = np.full(self.n, a[0])

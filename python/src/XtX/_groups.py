@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ._numpy import as_row_scale, floats, unwrap
+from ._numpy import as_row_scale, floats, length_error, unwrap
 from . import _core
 from ._optional import F, pd
 
@@ -225,7 +225,7 @@ def _by_codes(by: Any, x: Any) -> tuple[np.ndarray, int, np.ndarray]:
     the labels."""
     v, n = _level_values(_values(_variable(x, by, "by") if isinstance(by, str) else by)), x.n
     if v.shape != (n,):
-        raise ValueError(f"`by` must have one value per row of the design ({n}).")
+        raise length_error("`by` must have one value", n, v, '`by="name"`')
     codes, G, labels = factorize(v, _na_msg("by"))
     return codes, G, labels.astype(bool) if v.dtype.kind == "b" else labels
 
@@ -274,7 +274,7 @@ def _key_parts(key: Any, n: int) -> tuple[list[str], list[Any]]:
         names = out
     for nm, c in zip(names, cols):
         if np.ndim(c) != 1 or len(c) != n:
-            raise ValueError(f"`key`: variable `{nm}` must have one value per row of the design ({n}).")
+            raise length_error(f"`key`: variable `{nm}` must have one value", n, _level_values(c), '`key="name"`')
     return names, cols
 
 
@@ -432,7 +432,7 @@ class GroupsT:
                             "remote design.")
         y = floats(other, "`Y`")
         if y.ndim not in (1, 2) or y.shape[0] != g.n:
-            raise ValueError(f"`g.T @ Y`: Y must have one row per row of the design ({g.n}).")
+            raise length_error("`Y` must have one row", g.n, y)
         return _core.group_sum(np.ascontiguousarray(codes), g.G, y, n_threads())
 
 

@@ -158,3 +158,39 @@ def test_the_same_names_work_in_memory_and_in_a_database():
     g, h = (XtX.design_groups(x, "firm") for x in (D, R))
     assert g.levels.keys() == h.levels.keys()
     np.testing.assert_allclose(g.T @ D, h.T @ R)
+
+
+# Messages
+
+
+def test_length_errors_say_what_was_given_and_what_to_do():
+    d = _frame()
+    D = XtX.from_array(design_matrix("~ x + f", d))  # (5 of the 6 rows)
+    g, C = XtX.design_groups(D, "year"), D - 2 * D
+    column = r"per row of the design: 5, not 6\. If rows with missing values were dropped, `D.column\(\"name\"\)` reads"
+    for x in (D, C, D[:, ["x"]]):
+        for f, what in ((lambda: x.crossprod(weights=d.y), "`weights`"), (lambda: x.sum(weights=d.y), "`weights`"),
+                        (lambda: XtX.gram_diagonal(x, weights=d.y), "`weights`"), (lambda: x.T @ d.y, "`Y`"),
+                        (lambda: XtX.design_statistic(x, "sum", weights=d.y), "`weights`"), (lambda: d.y * x, "A design"),
+                        (lambda: XtX.qr(x).coef(d.y), "`y`"), (lambda: g.T @ d.y, "`Y`")):
+            with pytest.raises(ValueError, match=f"^{what} (must|can only) .*{column}"):
+                f()
+        for stat in ("sum", "max"):
+            with pytest.raises(ValueError, match='^`by` must have one value .*: 5, not 6.* `by="name"` reads'):
+                XtX.design_statistic(x, stat, by=d.firm)
+    for key in (d.firm, d.year, [d.firm, d.year]):
+        with pytest.raises(ValueError, match='^`key`: variable `(firm|year)` .*: 5, not 6.* `key="name"` reads'):
+            XtX.design_groups(D, key)
+    with pytest.raises(ValueError, match=r"5, not an array of shape \(6, 1\)"):
+        D.T @ d[["y"]]
+    with pytest.raises(ValueError, match=r"5, not a single number"):
+        D.T @ 1.0
+
+
+def test_a_name_where_numbers_are_needed():
+    D = design_matrix("~ x", _frame())
+    for f, what in ((lambda: D.crossprod(weights="y"), "`weights`"), (lambda: D.T @ "y", "`Y`"),
+                    (lambda: XtX.qr(D).coef("y"), "`y`"), (lambda: "y" * D, "The scale"),
+                    (lambda: XtX.design_statistic(D, "mean", weights="y"), "`weights`")):
+        with pytest.raises(ValueError, match=rf"^{what} must hold real numbers, not the string 'y'\. `D.column\('y'\)` gives"):
+            f()

@@ -32,7 +32,7 @@ import numpy as np
 
 from . import _core
 from ._design import Design, _as_coefficients, _as_float_matrix, _as_weights, _reduction_axis, _row_positions
-from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, unwrap
+from ._numpy import MatrixProtocol, TransposedMatrix, as_row_scale, length_error, unwrap
 from ._options import n_threads
 
 _MULT, _CROSSPROD, _GRAM, _QUAD, _FINITE, _DENSE = range(6)
@@ -259,8 +259,7 @@ def _scale_vector(s: Any, n: int) -> np.ndarray:
         raise ValueError("`*` and `/` between two designs are not supported.")
     a = as_row_scale(s, n)
     if a.ndim > 1 or a.size not in (1, n):
-        raise ValueError(f"A design can only be scaled by a number or a numeric vector of length {n} "
-                         "(one value per row).")
+        raise length_error("A design can only be scaled by a number, or by one value", n, a)
     a = a.reshape(-1)
     return np.full(n, a[0]) if a.size == 1 else a
 

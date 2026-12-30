@@ -27,6 +27,9 @@ def floats(x: Any, what: str = "The operand") -> np.ndarray:
     if isinstance(x, RemoteColumn):
         raise TypeError(f"{what} is a column of a database, and remote rows have no order to match rows in memory with: "
                         "use a design of the same table, or `to_frame(keep=)` with a key.")
+    if isinstance(x, str):
+        raise ValueError(f"{what} must hold real numbers, not the string {x!r}. `D.column({x!r})` gives a variable of the "
+                         "data of a design.")
     a = x.to_numpy() if hasattr(x, "to_numpy") else x
     mask, a = np.ma.getmask(a), np.asarray(a)
     if a.dtype.kind == "O" and a.ndim:  # (text, decimals and missing values of data frames)
@@ -37,6 +40,14 @@ def floats(x: Any, what: str = "The operand") -> np.ndarray:
         raise ValueError(f"{what} must hold real numbers, not {bad}.")
     a = np.asarray(a, dtype=np.float64)
     return a if mask is np.ma.nomask else np.where(mask, np.nan, a)
+
+
+def length_error(must: str, n: int, v: np.ndarray, name: str = '`D.column("name")`') -> ValueError:
+    """The error of an array `v` that does not go with the `n` rows of a design: what it must be, what it is, and what
+    to do when the design has fewer rows than the data."""
+    got = {0: "a single number", 1: v.size}.get(v.ndim, f"an array of shape {v.shape}")
+    return ValueError(f"{must} per row of the design: {n}, not {got}. If rows with missing values were dropped, {name} reads "
+                      "a variable of the data on the rows that remain.")
 
 
 def as_row_scale(s: Any, n: int, what: str = "The scale") -> np.ndarray:
