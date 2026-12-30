@@ -13,7 +13,7 @@
   _n((1, 3), "dec", [Row kernels?], detail: [design from a formula, $<= 32$ variables in a term], name: <rk>),
   _n((0, 3), "res", [Dense algebra], detail: [on `as.matrix(D)`], name: <dense>, width: 100pt),
   _n((1, 4), "res", [Row kernel], detail: [in R, on the distinct rows if `xtx.dedup` is `TRUE`, or `"auto"` when finding them costs less than it saves; else on every row], name: <rw>, width: 160pt),
-  _n((2.3, 2), "res", [One statement], detail: [`GROUP BY GROUPING SETS` over the factor cells of each pair of terms; contrasts applied in memory], name: <gs>),
+  _n((2.3, 2), "res", [SQL statement], detail: [`GROUP BY` all the factors when they have few cells, else `GROUPING SETS` for the pairs of terms; contrasts applied in memory], name: <gs>),
   _sec((<sk>, <st>, <rk>, <dense>, <rw>), [Memory]),
   _sec((<gs>,), [Database]),
   _e(<call>, <rem>),
@@ -31,7 +31,7 @@
 )
 
 #let _alt = (
-  crossprod: "Flowchart of crossprod() of a design. In memory: the structured kernel when it applies and its result is finite; otherwise the row kernel when the design comes from a formula with at most 32 variables in a term, in R on the distinct rows when the option xtx.dedup finds that this saves time; otherwise dense algebra. For a remote design: one statement with GROUP BY GROUPING SETS over the factor cells of each pair of terms, with the contrasts applied in memory.",
+  crossprod: "Flowchart of crossprod() of a design. In memory: the structured kernel when it applies and its result is finite; otherwise the row kernel when the design comes from a formula with at most 32 variables in a term, in R on the distinct rows when the option xtx.dedup finds that this saves time; otherwise dense algebra. For a remote design: a SQL statement with GROUP BY over all the factors when they have at most 10,000 cells together, else with GROUPING SETS for the pairs of terms, with the contrasts applied in memory.",
 )
 
 #let site-diagram(which) = context {

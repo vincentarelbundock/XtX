@@ -117,7 +117,7 @@ Here `s` is the design of data in pieces.
 
 = Databases and Parquet files
 
-`con` is a connection to DuckDB with the table `t`, and `R` the design of `y ~ x * f` for this table. A vector cannot be matched with the rows of a database. In R, a string is the name of a column, and SQL is marked with `DBI::SQL()`. In Python, a string is a column if one has that name, and SQL otherwise.
+`con` is a connection to DuckDB with the table `t`, and `R` the design of `y ~ x * f` for this table. A vector cannot be matched with the rows of a database. In R, a string is the name of a column, and SQL is marked with `DBI::SQL()`. In Python, a string that is a single name is a column, and another string is SQL.
 
 #equivalents(
   [Table], [`design_matrix(y ~ x * f, con, table = "t")`], [`model_matrix("~ x * f", con.table("t"), materializer=M)`],
@@ -146,7 +146,7 @@ Here `s` is the design of data in pieces.
   [Column stored in a table], [`with(R, y^2, compute = TRUE)`], [none],
   [Rows of the matrix], [`as.matrix(R)`], [none],
   [Coefficients], [`qr.coef(qr(R), "y")`], [`XtX.qr(R).coef("y")`],
-  [Coefficients, with one query less], [`qr.coef(qr(R, y = with(R, y)), "y")`], [`XtX.qr(R, y="y").coef("y")`],
+  [Coefficients, with one query less], [`qr.coef(qr(R, y = "y"), "y")`], [`XtX.qr(R, y="y").coef("y")`],
   [Compressed block], [`design_fuse({ crossprod(R) }, compress = TRUE)`], [`with XtX.design_fuse(compress=True) as out: out.output(a=R.crossprod())`],
   [Sum over batches], [`design_reduce(R, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(R, lambda X, y: X.T @ y, "y")`],
   [Design of a fitted model], [`design_matrix(fit, con, table = "t")`], [none],

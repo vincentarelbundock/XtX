@@ -250,6 +250,8 @@ head(design_statistic(R, "mean", by = "firm", weights = "w"), 3)
 
 Such a column is lazy: the database computes it when a sum, a product or its values are needed. Columns have arithmetic, comparisons, `log()`, `exp()`, `ifelse()`, `pmin()`, `pmax()`, `pnorm()`, `plogis()`, `%in%` and other functions, comparisons of dates, `sum()`, `mean()`, `min()` and `max()`. In memory, `with(D, wage)` is an ordinary vector, so that the same code runs on both. There it finds the variables of the formula only: take others from the data frame.
 
+An expression that pairs several values of R with the rows works in memory, and is an error here: `with(R, wage * d$wage)`, or the term `I(hours * v)` with a vector `v`. The same holds for the response, `weights`, `offset` and `subset` of `design_matrices()`. Store the values in a column of the table first. Single numbers, lookups and parameters work: `with(R, wage %in% v)`, `with(R, tab[firm])`, the term `cut(hours, breaks = v)`.
+
 #table(
   columns: (1fr, 1fr),
   align: (left, left),
@@ -268,7 +270,7 @@ Such a column is lazy: the database computes it when a sum, a product or its val
 What differs from a data frame:
 
 - SQL computes numeric columns, factors, `factor()` of whole numbers, interactions, arithmetic, `log()`, `exp()`, `sqrt()` and `abs()`. With DuckDB, R evaluates other terms, such as `poly()` or `cut()`, on every row, and stores them in a temporary table. `summary(R)` shows which terms these are, and `engine = "sql"` makes them an error. `addNA()` is always an error.
-- `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads. `qr(R, y = with(R, wage))` saves the query of `qr.coef()`.
+- `qr.fitted()`, `qr.resid()` and `qr.Q()` store their result in a temporary table, which `as.data.frame()` reads. `qr(R, y = "wage")` saves the query of `qr.coef()`.
 - Every statistic has its groups in the same order: numbers by value, text in the C locale, and a DuckDB `ENUM` as its type declares it. When R would round a key, such as a `BIGINT` from $2^53$, the levels are text with all the digits.
 - These need a design in memory: rows by number, `within()`, `D1 - D0`, `crossprod()` of two designs or with `by`, `gram_operator()` and `design_finite()`.
 - The table must #link("out-of-core.html#what-to-know-about-remote-rows")[stay the same] while the design is in use.

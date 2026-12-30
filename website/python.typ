@@ -286,7 +286,7 @@ np.allclose(np.linalg.solve(R.crossprod(), R.T @ "wage"), beta)
 
 A query works as a table does: `con.sql("SELECT * FROM workers WHERE hours > 30")`. For files, pass a path such as `"data/*.parquet"`, or a list of paths. For PostgreSQL, MySQL, SQLite and #link("out-of-core.html#other-databases")[others], pass the connection and `materializer_params={"table": "workers"}`.
 
-Database rows have no order, so an array cannot be matched with them. Give the name of a column, a SQL expression, or a column of the design made by `D.column()`:
+Database rows have no order, so an array cannot be matched with them. Give the name of a column, a SQL expression, or a column of the design made by `D.column()`. A string that is a single name must be a column, so a misspelt name is an error:
 
 ```python
 e = R.column("wage") - R @ beta

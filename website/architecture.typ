@@ -58,7 +58,7 @@ A product with the design then separates in two parts: a sum over rows, which in
 
 $ (X' W X)_(s t) = C_s ' M_(s t) C_t, quad M_(s t) [a, b] = sum_(i : F_s (i) = a, thin F_t (i) = b) w_i N_s (i) N_t (i). $
 
-$M_(s t)$ is a weighted crosstab. In memory it is one pass over the rows in C. In a database it is a `GROUP BY` over the factors of the two terms. $X' W y$ and column sums have the same form with one term.
+$M_(s t)$ is a weighted crosstab. In memory it is one pass over the rows in C. In a database it is a `GROUP BY` over the factors of the two terms, or over all the factors of the design when they have few cells, which are then added up. $X' W y$ and column sums have the same form with one term.
 
 In memory there are two sets of kernels:
 
@@ -87,7 +87,7 @@ The calls are listed in #link("operations.html#products-and-sums")[R and Python 
 
 On supported local designs, a `design_fuse()` block can evaluate a predictor, row arithmetic, two crossproducts and an optional scalar sum together. The packages translate supported operations into instructions for the shared C evaluator. It computes a block of rows at a time and accumulates the products without returning full predictor and weight vectors. Expressions that need those vectors as outputs can use the ordinary graph operations.
 
-For remote designs, `design_fuse()` evaluates each ready operation until it asks the database for a sum. That query waits, and the next operation is evaluated, until none is left. An operation that uses the result of another starts when that result is there (`r/R/fuse.R`, `python/src/XtX/_fuse.py`). The core then reads the waiting statements (`c/src/fuse.c`). It puts together those with the same source and the same filter, numbers their expressions so that a sum that appears twice is computed once, and says which columns each operation reads. Factors of the designs with few cells share a statement, and the host adds the cells up for each operation. A statement that does not have the form of the package's own sums is sent as it is.
+For remote designs, `design_fuse()` evaluates each ready operation until it asks the database for a sum. That query waits, and the next operation is evaluated, until none is left. An operation that uses the result of another starts when that result is there (`r/R/fuse.R`, `python/src/XtX/_fuse.py`). The core then reads the waiting statements (`c/src/fuse.c`). It puts together those with the same source and the same filter, numbers their expressions so that a sum that appears twice is computed once, and says which columns each operation reads. Factors with at most 10,000 cells together share a statement, and the host adds the cells up for each operation. Operations with more cells share one only if they need the same groups: else each keeps its own statement, because DuckDB would compute every sum for every group. A statement that does not have the form of the package's own sums is sent as it is.
 
 The installed header `xtx_tiles.h` provides `xtx_tile_evaluator()` for native callers. Its callback receives a zero-based starting row, a tile of predictors, optional quadratic forms and buffers for the requested derivatives. The callback returns a sum over the tile. It must be safe to run on worker threads and must avoid the R API. The caller handles unsupported layouts and chooses the optimization steps.
 
@@ -107,7 +107,7 @@ The kernels are plain C, shared by the R and Python packages: `c/include/xtx_cor
   [`chol.c`], [Pivoted Cholesky with the limited pivoting of `lm()`, column norms, centering transformations, QR rank checks and coefficient refinement],
   [`cells.c`], [Weighted moments of the observed combinations of factor levels: the state of `gram_operator()`],
   [`fuse.c`], [Statements of remote designs as fewer, each sum once (`design_fuse()`)],
-  [`sql.c`], [The SQL generator of remote designs, in the SQL of DuckDB: from a description of the terms, the base and scan statements, `GROUPING SETS` merged under a cap on the cells, identifier quoting and the keys of the results],
+  [`sql.c`], [The SQL generator of remote designs, in the SQL of DuckDB: from a description of the terms, the base and scan statements, one `GROUP BY` of all the factors or `GROUPING SETS` under a cap on the cells, identifier quoting and the keys of the results],
   [`sqltext.c`], [The SQL of the columns and statistics of a remote design: functions, comparisons, and statistics by group. The packages ask for a text by name (`xtx_sql_text()`)],
   [`dialect.c`], [The statements in the SQL of other databases],
   [`assemble.c`], [The products of a remote design from the sums a scan returns: $X' W X$, $X' y$ and column sums, per pair of terms through the contraction of `contract.c` when the table of cells is small, else cell by cell; the rules for missing values],
@@ -166,7 +166,7 @@ See #link("operations.html#groups")[Groups].
 
 == SQL engine
 
-For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns. All of them come from one statement (`GROUP BY GROUPING SETS`), or a few under a cap on the cells. The statements are written by the core (`c/src/sql.c`) from a description of the terms that each package builds from its own formula machinery, so R and Python send the same SQL for the same description. The core also applies the contrasts $C_t$ to the sums that come back (`c/src/assemble.c`): per pair of terms, through the same contraction as the kernels in memory when the table of the pair's cells is small, otherwise cell by cell, so that client memory follows the cells returned and not the product of the levels. Everything that touches rows (reading, expressions, the filter of missing values, the products and the sums) stays in the database.
+For a remote design, the sums of a term, or of a pair of terms for $X' W X$, are `GROUP BY` aggregates over the factor columns. When all the factors have at most 10,000 cells together, one `GROUP BY` of all of them gives the sums by cell, and the core adds the cells up for each pair of terms. With more, one statement has a grouping set for each pair (`GROUP BY GROUPING SETS`), or a few statements do under a cap on the cells. The statements are written by the core (`c/src/sql.c`) from a description of the terms that each package builds from its own formula machinery, so R and Python send the same SQL for the same description. The core also applies the contrasts $C_t$ to the sums that come back (`c/src/assemble.c`): per pair of terms, through the same contraction as the kernels in memory when the table of the pair's cells is small, otherwise cell by cell, so that client memory follows the cells returned and not the product of the levels. Everything that touches rows (reading, expressions, the filter of missing values, the products and the sums) stays in the database.
 
 What comes back is bounded by the cells of the terms involved. It does not grow with the number of rows.
 
@@ -187,14 +187,14 @@ Some inputs are code, run with the rights of the R or Python session and of the 
   [*Input*], [*R*], [*Python*],
   [Formulas], [R code. In memory it is evaluated as `model.frame()` does. Remotely it is translated to SQL from a fixed list of functions, or else evaluated in R.], [Python code. In memory formulaic evaluates it with `eval()`. Remotely it is translated to SQL from a fixed list (`+ - * / **`, `log`, `exp`, `sqrt`, `abs`, `I()`, `C()`) and is never evaluated in Python.],
   [`with(D, expr)`, `within()`], [R code, translated or evaluated in R like a formula], [`D.column(expr)`: translated like a formula, or else used as SQL text],
-  [SQL expressions], [`DBI::SQL()` objects only: `DBI::SQL("x > 0")`], [A string that is not the name of a column (weights, `by`, `z`, `y` of `D.T @ y`, and `D.column()` when it has no translation)],
+  [SQL expressions], [`DBI::SQL()` objects only: `DBI::SQL("x > 0")`], [A string that is neither a column nor a single name (weights, `by`, `z`, `y` of `D.T @ y`, and `D.column()` when it has no translation)],
   [Names], [Strings: columns (`"w" * D`, `by = "g"`, `keep =`), `table =` (or a `DBI::Id()`)], [A string that is the exact name of a column, `table =`, `keep =`],
   [Data], [Values and levels], [Values and levels],
 )
 
 Names are always quoted as SQL identifiers (`c/include/xtx_sbuf.h`, `quote_into()`): a name with double quotes, semicolons, spaces, keywords, backticks or non-ASCII characters refers to that column and is never read as SQL. In a formula such a name is written in backticks, in R and in Python. Python refuses a name or SQL text with an embedded NUL character, which the C core cannot pass on. Levels become SQL string constants, with single quotes doubled. Parquet paths become string constants in the same way.
 
-In Python a string is a column if a column has exactly that name, and SQL otherwise. A misspelt column name is therefore run as SQL, and usually fails. In R a string is always a name, and SQL must be marked with `DBI::SQL()`.
+In Python a string is a column if a column has exactly that name. Any other string is SQL, except a single name (`str.isidentifier()`): it is an error that says that there is no such column, so a misspelt name is not run as SQL. In R a string is always a name, and SQL must be marked with `DBI::SQL()`.
 
 XtX adds columns of its own to the queries it writes, with names that start with `__xtx_` or `xtx_` (products `D %*% b`, computed columns, lookups, values evaluated in R, the scale of `as.matrix(w * D)`). These names are chosen so that no column of the data starts with them. Of two columns with the same name, DuckDB reads the first, so a clash would go unnoticed. Data columns with names such as `__xtx_g` or `__xtx_w` work like any other column, with one exception: in R, `keep =` refuses columns whose names start with `__xtx_`, because a design's data can hold columns XtX stored there under such names. The tests `r/inst/tinytest/test_remote_hostile.R` and `python/tests/test_remote_hostile.py` check this.
 
