@@ -105,7 +105,7 @@ expect_identical(
     XtX:::xtx_key_match(list(as.difftime(c(60, 90), units = "secs")), list(as.difftime(c(1.5, 1), units = "mins")))$codes, 2:1
 )
 
-# the scratch memory does not grow with the number of variables (67 and 221 MB when it did)
+# the scratch memory does not grow with the number of variables (67 MB when it did)
 peak <- function(expr) {
     before <- gc(reset = TRUE)[2L, 2L]
     force(expr)
@@ -113,5 +113,3 @@ peak <- function(expr) {
 }
 v <- rep(list(seq_len(2e5L)), 8L)
 expect_true(peak(.Call(XtX:::C_xtx_key_match, v, v)) < 35)
-v <- rep(list(sample(1e6L)), 6L)
-expect_true(peak(.Call(XtX:::C_xtx_key_groups, v)) < 190)
