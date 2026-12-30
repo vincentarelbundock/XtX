@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from formulaic import model_matrix
+from formulaic.errors import FactorEncodingError
 from formulaic.materializers.types import FactorValues
 
 import XtX
@@ -67,3 +69,17 @@ def test_unknown_encoder_is_dense(two):
     np.testing.assert_array_equal(np.asarray(D), M.to_numpy(dtype=float))
     assert list(D.columns) == list(M.columns)
     assert D.model_spec.encoder_state["custom(f, z)" if two else "custom(f)"][1] == {"seen": len(d)}
+
+
+@pytest.mark.parametrize("formula", ["~ year + x", "~ year:x", "~ 0 + year"])
+def test_categorical_became_number(formula):
+    """The numbers of a categorical must not fill the columns of its indicators."""
+    d = pd.DataFrame({"year": pd.Categorical([2019, 2020, 2021, 2019]), "x": [1., 2., 3., 5.]})
+    new = d.assign(year=d["year"].astype("int64"))
+    D = model_matrix(formula, d, materializer=XtX.FormulaicMaterializer)
+    with pytest.raises(FactorEncodingError, match="`year` was categorical"):
+        D.model_spec.get_model_matrix(new)
+    batches = XtX.from_batches(D, lambda i: new[2 * i:2 * i + 2], n_chunks=2)
+    with pytest.raises(FactorEncodingError, match="`year` was categorical"):
+        XtX.design_reduce(batches, lambda X: X.crossprod())
+    np.testing.assert_array_equal(np.asarray(D.model_spec.get_model_matrix(d)), np.asarray(D))

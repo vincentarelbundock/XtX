@@ -55,7 +55,7 @@ from ._optional import check_formulaic
 check_formulaic(formulaic.__version__)  # (before the imports of its parts, which another version may not have)
 
 from formulaic import ModelMatrices, ModelMatrix, ModelSpec, ModelSpecs
-from formulaic.errors import DataMismatchWarning, FormulaMaterializationError
+from formulaic.errors import DataMismatchWarning, FactorEncodingError, FormulaMaterializationError
 from formulaic.materializers import FormulaMaterializer, NAAction
 from formulaic.materializers.pandas import PandasMaterializer
 from formulaic.materializers.types import EvaluatedFactor, FactorValues
@@ -412,6 +412,13 @@ class FormulaicMaterializer(FormulaMaterializer):
 
     @override
     def _build_model_matrix(self, spec: ModelSpec, drop_rows: Any) -> ModelMatrix:
+        # A categorical that is now a number would fill each of its indicators. (formulaic has this check, but gives it
+        # a spec without the encoder state.)
+        for factor in {f for term in spec.formula for f in term.factors if f.expr in spec.encoder_state}:
+            was, now = spec.encoder_state[factor.expr][0], self.factor_cache[factor.expr].metadata.kind
+            if was is not now:
+                raise FactorEncodingError(f"`{factor.expr}` was {was.value} in the data of the model specification, "
+                                          f"but it is {now.value} in these data. Convert it to the same type.")
         native = spec.update(materializer=self.NATIVE.REGISTER_NAME, output=self.NATIVE.REGISTER_OUTPUTS[0])
         S = _structure(self, native, drop_rows)
         D = self._dense(native, drop_rows) if S is None else Design(structure=S)
