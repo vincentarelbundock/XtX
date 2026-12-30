@@ -45,12 +45,15 @@
   numbers by value, text in the C locale, a DuckDB `ENUM` as its type declares
   it. Sums and means by a text column used to follow the locale of the session,
   and the other statistics did not, so `cbind()` of a mean and a standard
-  deviation could mix two groups.
+  deviation could mix two groups. The rows of a statistic by a logical column
+  are named `FALSE` and `TRUE`, and a grouping by it has the levels 0 and 1, as
+  in memory.
 * Keys that R rounds, such as `BIGINT` values from 2^53, `UBIGINT` or
   `DECIMAL`, no longer merge groups or repeat the rows of
   `x - g %*% design_statistic(x, "mean", by = g)`. The levels of such a key are
   strings with all the digits. A `TIME` column can be a key too.
-* A missing group key is an error for every statistic, with one message.
+* A missing group key is an error for every statistic, and for the sparse
+  products of `design_fuse()`, which dropped its rows, with one message.
   Remote sums and means used to give it a row named `NA`, with a warning.
 * `design_statistic(with(D, y), "sum")` and `"mean"` work on a table without
   rows, and `"nobs"` by group on a connection with `bigint = "integer64"`.

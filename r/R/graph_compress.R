@@ -214,16 +214,12 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             source$filter <- xtx_sql_text(schema, "filter_ok", ok)
         }
         base <- xtx_sql_base(source, setNames(c(inputs, groups), c(vn, gn)), gn)
-        sums <- vapply(seq_along(moments)[-1L], function(i) {
-            term <- gsub(".", " * ", moments[i], fixed = TRUE)
-            sprintf("SUM(%s) AS m%d", term, i)
-        }, "")
-        valid <- if (length(vn)) sprintf("COUNT(%s) AS valid%d", vn, seq_along(vn))
         limit <- getOption("xtx.remote_compress_max", the$compress_max)
         checkmate::assert_int(limit, lower = 1, upper = .Machine$integer.max)
-        fields <- paste(c(keys, "COUNT(*) AS n", sums, valid), collapse = ", ")
-        sql <- sprintf("SELECT %s FROM (%s) AS b GROUP BY ALL LIMIT %.0f", fields, base, limit + 1)
-        res <- xtx_query(D, sql)
+        factors <- lapply(strsplit(moments[-1L], ".", fixed = TRUE), match, vn)
+        res <- xtx_query(D, xtx_sql_text(D, "cell_sums", sprintf("(%s)", base), "TRUE", keys, vn, lengths(factors),
+                                         unlist(factors), seq_along(vn), limit + 1))
+        names(res)[seq_along(keys)] <- keys
         if (nrow(res) > limit) fail("more cells than xtx.remote_compress_max")
         if (!nrow(res) || !sum(res$n)) fail("an empty design")
         for (i in seq_along(vn)) {

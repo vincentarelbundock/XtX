@@ -7,7 +7,9 @@ xtx_sparse_divide <- function(x, d) {
     if (nrow(x) != nrow(d)) stop("The row scale must have one value per group.", call. = FALSE)
     d <- as.numeric(d)
     if (inherits(x, "dgCMatrix")) {
-        if (any(!is.finite(d) | d == 0)) stop("Sparse row divisors must be finite and nonzero.", call. = FALSE)
+        if (any(!is.finite(d) | d == 0)) {
+            stop("Group weight totals must be finite and nonzero.", call. = FALSE)
+        }
         x@x <- x@x / d[x@i + 1L]
         return(x)
     }
@@ -85,41 +87,10 @@ xtx_sparse_products <- function(g, h, d, b, gram = TRUE) {
     vals <- c(d$keys, key$keys, d$expressions, b$expressions)
     fr <- xtx_frame_ready(fr, vals, prune = TRUE)
     names <- sprintf("v%d", seq_along(b$expressions))
-    items <- paste(vals, "AS", c("kg", "kh", "wt", names))
-    ## GROUPING SETS sums the denominator and RHS directly over rows of
-    ## each group. Summing cell totals instead would regroup signed weights.
-    totals <- sprintf("CASE WHEN COUNT(%s) = COUNT(*) THEN SUM(CAST(%s AS DOUBLE)) END AS %s",
-                      names, names, names)
-    sql <- sprintf(paste(
-        "WITH raw AS (SELECT %s FROM (%s) AS s WHERE %s),",
-        "sums AS (SELECT kg, kh, GROUPING(kh) AS total, COUNT(*) AS nr, %s",
-        "FROM raw GROUP BY GROUPING SETS ((kg, kh), (kg))),",
-        "cells AS (SELECT kg, kh, n, nr FROM sums WHERE total = 0),",
-        "totals AS (SELECT *, COUNT(*) OVER () AS ng FROM sums WHERE total = 1),",
-        "a AS (SELECT c.kg, c.kh, c.n, c.nr, t.ng, CASE WHEN t.n IS NULL OR NOT isfinite(t.n) OR t.n = 0",
-        "THEN error('Sparse row divisors must be finite and nonzero.') ELSE t.n END AS d%s",
-        "FROM cells c JOIN totals t ON c.kg = t.kg)"),
-        paste(items, collapse = ", "), fr$src$select, fr$filter,
-        paste(c("CASE WHEN COUNT(wt) = COUNT(*) THEN SUM(CAST(wt AS DOUBLE)) END AS n", totals), collapse = ", "),
-        if (length(names)) paste0(", ", paste(names, collapse = ", ")) else "")
-    queries <- character()
-    if (gram) {
-        info <- if (length(names)) "NULL AS nr, NULL AS ng" else "SUM(a.nr) AS nr, MAX(a.ng) AS ng"
-        fields <- c(info, "SUM(a.n * (c.n / a.d)) AS z", "SUM(c.n * (a.n / a.d)) AS zt",
-                    if (length(names)) paste("NULL AS", names))
-        queries <- sprintf(paste("SELECT 0 AS tag, a.kh AS i, c.kh AS j, %s",
-                                 "FROM a JOIN cells c ON a.kg = c.kg AND a.kh <= c.kh GROUP BY a.kh, c.kh"),
-                           paste(fields, collapse = ", "))
-    }
-    if (length(names)) {
-        products <- sprintf("CASE WHEN COUNT(%s) = COUNT(*) THEN SUM(n * (%s / d)) END AS %s", names, names, names)
-        queries <- c(queries, sprintf(paste("SELECT 1 AS tag, kh AS i, kh AS j, SUM(nr) AS nr, MAX(ng) AS ng,",
-                                            "NULL AS z, NULL AS zt, %s FROM a GROUP BY kh"),
-                                      paste(products, collapse = ", ")))
-    }
-    rows <- xtx_query(fr, paste(sql, paste(queries, collapse = " UNION ALL ")))
+    rows <- xtx_query(fr, xtx_sql_text(fr, "sparse", sprintf("(%s)", fr$src$select), fr$filter, d$keys, key$keys,
+                                       d$expressions, b$expressions, gram))
     ## Each observed level occurs exactly once on the diagonal and RHS.
-    rhs <- rows$tag == 1L
+    rhs <- rows$rhs == 1
     keep <- if (length(names)) rhs else rows$i == rows$j
     keys <- rows$i[keep]
     if (xtx_key_rounded(fr, key$keys, list(keys))) return(collected())

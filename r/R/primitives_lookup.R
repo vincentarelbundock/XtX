@@ -27,7 +27,7 @@
 ##       variable.
 ##   (is.na(key): xtx_c_present(), which takes the columns of a key of
 ##       any type)
-##   xtx_group_rows(D, keys, names, query)
+##   xtx_group_rows(D, keys, cache, query)
 ##       remotely, the rows of a statement that returns one per group, in the
 ##       order of the groups in memory, and the levels of the key.
 ##   xtx_c_subset(col, keep, x2)
@@ -224,30 +224,40 @@ xtx_c_key <- function(x, vars, data = NULL) {
 ## The rows of a statement that returns one per group, its keys first (k1,
 ## ..., one column for each of the SQL expressions `keys` over the frame D),
 ## in the order that the same groups have in memory: list(rows, levels), the
-## levels a data frame with the names `names`. `query(text)` writes the
-## statement: `text` says for each key whether the database returns its text.
-xtx_group_rows <- function(D, keys, names, query) {
+## levels a data frame. `cache` is that of the grouping, with the names of
+## the key. `query(text)` writes the statement: `text` says for each key
+## whether the database returns its text.
+xtx_group_rows <- function(D, keys, cache, query) {
     at <- seq_along(keys)
     none <- logical(length(keys))
     rows <- xtx_query(D, query(none))
     missing <- vapply(rows[at], anyNA, NA)
-    if (any(missing)) stop(xtx_groups_na_msg(names[missing][1L]), call. = FALSE)
+    if (any(missing)) stop(xtx_groups_na_msg(cache$names[missing][1L]), call. = FALSE)
     text <- xtx_key_rounded(D, keys, rows[at])
     if (any(text)) {
         exact <- xtx_query(D, query(text))
         if (any(vapply(exact[at][text], function(k) is.character(xtx_key_numbers(k)), NA))) rows <- exact else text <- none
     }
-    levels <- stats::setNames(rows[at], names)
+    levels <- stats::setNames(rows[at], cache$names)
     ord <- xtx_key_order(levels, text)
-    list(rows = rows[ord, , drop = FALSE], levels = xtx_key_levels(levels[ord, , drop = FALSE]))
+    list(rows = rows[ord, , drop = FALSE], levels = xtx_key_levels(levels[ord, , drop = FALSE], cache$bare))
 }
 
-## The levels as those of a grouping in memory: strings for the values of an
-## ENUM, integers for logical values.
-xtx_key_levels <- function(keys) {
-    keys[] <- lapply(keys, function(k) if (is.factor(k)) as.character(k) else if (is.logical(k)) as.integer(k) else k)
+## The levels as in memory: strings for the values of an ENUM, and logical
+## values as integers for a grouping, but as they are for a bare key.
+xtx_key_levels <- function(keys, bare = FALSE) {
+    keys[] <- lapply(keys, function(k) {
+        if (is.factor(k)) as.character(k) else if (is.logical(k) && !isTRUE(bare)) as.integer(k) else k
+    })
     rownames(keys) <- NULL
     keys
+}
+
+## The grouping of a bare key of a statistic: a column name, or SQL.
+xtx_bare_groups <- function(D, by) {
+    g <- design_groups(D, by)
+    attr(g, "group_cache")$bare <- TRUE
+    g
 }
 
 ## Which keys must R read as the text of the database? Those that it would

@@ -158,23 +158,19 @@ class _Cells:
             else:
                 keys.append(v.sql)
         keys.extend(self.keys)
-        fields = [f"{key} AS k{i}" for i, key in enumerate(keys)]
-        fields.append("count(*) AS n")
-        for terms, name in self.moments.items():
-            if terms:
-                fields.append(f"sum({' * '.join(terms)}) AS {name}")
         # SQL SUM skips NULLs, whereas ordinary XtX products propagate them.
         checked = {f"({v.sql})" for v in variables if v.kind == "numeric"
                    and f"({v.sql}) IS NOT NULL" in d._filter}
-        for i, col in enumerate(sorted({x for terms in self.moments for x in terms} - checked)):
-            fields.append(f"count({col}) AS valid{i}")
+        inputs = sorted({x for terms in self.moments for x in terms})
+        counted = [i for i, col in enumerate(inputs, 1) if col not in checked]
         limit = _options.get("remote_compress_max")
         if not np.isfinite(limit) or limit < 1 or int(limit) != limit:
             raise ValueError("remote_compress_max must be a positive finite integer")
         limit = int(limit)
-        sql = (f"SELECT {', '.join(fields)} FROM ({d._source}) AS s WHERE {d._filter}"
-               f" GROUP BY ALL LIMIT {limit + 1}")
-        df = self.data = d._query(sql)
+        products = [terms for terms in self.moments if terms]
+        df = self.data = d._query(_core.sql_text(
+            "cell_sums", f"({d._source})", d._filter, keys, inputs, [len(terms) for terms in products],
+            [inputs.index(x) + 1 for terms in products for x in terms], counted, limit + 1))
         if len(df) > limit:
             raise ValueError("Too many cells for remote_compress_max. Use compress=False.")
         if not len(df) or not df.n.sum():
@@ -184,11 +180,11 @@ class _Cells:
         if not np.isfinite(df[list(self.moments.values())].to_numpy(dtype=float)).all():
             _fail("non-finite cell moments")
         if layout:
-            layout[1]({v.col: df[f"k{i}"].drop_duplicates().reset_index(drop=True) for i, v in enumerate(variables) if v.kind == "factor"})
+            layout[1]({v.col: df[f"k{i + 1}"].drop_duplicates().reset_index(drop=True) for i, v in enumerate(variables) if v.kind == "factor"})
         d._remember_n(int(df.n.sum()))
         for j, v in enumerate(d._vars, 1):
             i = next(i for i, var in enumerate(variables) if var is v)
-            col = df[f"k{i}"]
+            col = df[f"k{i + 1}"]
             if v.kind == "factor":
                 if col.isna().any():
                     _fail("missing factor levels")
@@ -201,7 +197,7 @@ class _Cells:
             else:
                 df[_core.sql_vnames([j], [1], [1])[0]] = col
         for i, key in enumerate(self.keys, len(variables)):
-            col = df[f"k{i}"]
+            col = df[f"k{i + 1}"]
             if col.isna().any():
                 _fail("missing cluster keys")
             self.keys[key] = np.unique(col, return_inverse=True)[1].reshape(-1)

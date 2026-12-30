@@ -28,6 +28,8 @@ the largest value by group | obs | ~ x | statistic(D, "max", "g") | 1
 the smallest value by group | obs | ~ x | statistic(D, "min", "g") | 1
 sums by the values of an ENUM, in its order | obs | ~ x | statistic(D, "sum", "en") | 1
 the largest value by an ENUM, in its order | obs | ~ x | statistic(D, "max", "en") | 1
+sums by a logical key | obs | ~ x | statistic(D, "sum", "lgl") | 1
+the largest value by a logical key | obs | ~ x | statistic(D, "max", "lgl") | 1
 sums by a key with a missing value | obs | ~ x | statistic(D, "sum", "gap") | 1
 means by a key with a missing value | obs | ~ x | statistic(D, "mean", "gap") | 1
 weighted means by a key with a missing value | obs | ~ x | statistic(D, "mean", "gap", w) | 1

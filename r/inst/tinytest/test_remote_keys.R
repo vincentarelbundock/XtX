@@ -93,3 +93,21 @@ for (bigint in c("numeric", "integer64")) {
     DBI::dbDisconnect(con, shutdown = TRUE)
 }
 suppressWarnings(Sys.setlocale("LC_COLLATE", collate))
+
+## ---- logical keys: labels FALSE and TRUE for a bare key, 0 and 1 for a grouping, as in memory ----
+con <- test_con()
+DBI::dbExecute(con, "CREATE TABLE d AS SELECT i::DOUBLE AS x, i % 3 = 0 AS l, 1 + i % 2 AS w FROM range(10) AS t(i)")
+d <- DBI::dbReadTable(con, "d")
+D <- design_matrix(~ x, con, table = "d")
+M <- design_matrix(~ x, d)
+for (stat in c("sum", "mean", "min", "max", "var", "sd", "nobs")) {
+    expect_equal(design_statistic(D, stat, by = "l"), design_statistic(M, stat, by = d$l), info = stat)
+    expect_equal(
+        design_statistic(D, stat, by = design_groups(D, "l")),
+        design_statistic(M, stat, by = design_groups(M, d["l"])),
+        info = stat
+    )
+}
+expect_equal(design_statistic(D, "mean", by = "l", weights = "w"), design_statistic(M, "mean", by = d$l, weights = d$w))
+expect_identical(design_groups(D, "l")$levels, design_groups(M, d["l"])$levels)
+test_con_done(con)

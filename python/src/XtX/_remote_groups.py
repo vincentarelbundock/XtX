@@ -92,7 +92,8 @@ class RemoteGroups:
 
     @cached_property
     def levels(self):
-        return {self.key: np.asarray(self._index)}
+        levels = np.asarray(self._index)
+        return {self.key: levels.astype(np.int32) if levels.dtype.kind == "b" else levels}  # (as in memory)
 
     @property
     def G(self):
@@ -109,8 +110,7 @@ class RemoteGroups:
         if hasattr(self, "_size") or "_metadata" in self.__dict__ or isinstance(self.design._con, DialectConnection):
             return self.G
         grouped = _grouped(self, ["1"], True, "sum", None)
-        row = self.design._query(f"SELECT COUNT(*) AS ng FROM ({grouped.sql}) AS grouped_rows")
-        self._size = int(row["ng"].iloc[0])
+        self._size = int(self.design._query(_core.sql_text("count", grouped.sql))["n"].iloc[0])
         return self._size
 
     @property
@@ -592,12 +592,21 @@ def _remote_within(x, g, means):
             row = D._query(sql)
             if row.pop("valid").fillna(False).iloc[0]:
                 D._remember_n(row.pop("nrows").iloc[0])
-                out = np.empty((means.k, means.k))
-                j, i = np.tril_indices(means.k)
-                out[i, j] = out[j, i] = row.to_numpy(dtype=float)[0]
-                return out
+                return _row_gram(row, means.k)
     z = x - g @ means
     return z.T @ z
+
+
+def _row_gram(row, k):
+    """The symmetric matrix whose upper triangle, by column, is in the first columns of a row. n1, ..., if any: the
+    values present in each column of the factor, of the row's n."""
+    out = np.empty((k, k))
+    j, i = np.tril_indices(k)
+    out[i, j] = out[j, i] = row.iloc[:, :len(i)].to_numpy(dtype=float, na_value=np.nan)[0]
+    if "n1" in row:
+        missing = np.array([row[f"n{m + 1}"].iloc[0] != row["n"].iloc[0] for m in range(k)])
+        out[missing] = out[:, missing] = np.nan
+    return out
 
 
 class _GroupedTranspose:
@@ -612,23 +621,15 @@ class _GroupedTranspose:
         x = self.x
         if other is not x:
             return np.asarray(self) @ other
-        i, j = np.triu_indices(x.k)
-        items = []
-        for a, b in zip(i, j):
-            product = f"v{a + 1} * v{b + 1}"
-            items.append(f"CASE WHEN COUNT({product}) = COUNT(*) THEN COALESCE(SUM({product}), 0) END AS p{len(items)}")
-        out = np.zeros((x.k, x.k))
-        if x.k:
-            row = x.g.design._query(f"SELECT {', '.join(items)}, COUNT(*) AS ng FROM ({x.sql}) AS s")
-            x.g._size = int(row.pop("ng").iloc[0])
-            out[i, j] = out[j, i] = row.to_numpy(dtype=float, na_value=np.nan)[0]
+        row = x.g.design._query(_core.sql_text("gram", x.sql, range(1, x.k + 1)))
+        x.g._size = int(row["n"].iloc[0])
+        out = _row_gram(row, x.k)
         return out[0, 0] if x.vec else out
 
 
 def _remote_group_diagnostic(g, stat, h):
     """Keep scalar summaries with the grouping. Never retain the edges."""
     from ._groups import _components, _group_sizes
-    from ._remote_dialects import DialectConnection
 
     d = g.design
     if h is not None:
@@ -639,38 +640,19 @@ def _remote_group_diagnostic(g, stat, h):
     if h is None and "_metadata" in g.__dict__:
         g._summaries[key] = _group_sizes(g._metadata[1])
         return g._summaries[key][stat]
-    keys = [g._sql_key()[0]]
-    if h is not None:
-        keys.append(h._sql_key()[0])
-    missing_key = _na_msg(g.key if h is None else f"{g.key}` or `{h.key}")
-    names = [f"k{i}" for i in range(len(keys))]
-    items = ", ".join(f"{key} AS {name}" for key, name in zip(keys, names))
-    grouped = ", ".join(dict.fromkeys(keys))
-    cells = (f"SELECT {items}, COUNT(*) AS ncell FROM ({d._source}) AS s "
-             f"WHERE {d._filter} GROUP BY {grouped}")
-    missing = [f"{k} IS NULL" if isinstance(d._con, DialectConnection) else _core.sql_text("fn", "key_missing", k)
-               for k in names]
-    invalid = f"CASE WHEN {' OR '.join(missing)} THEN 1 ELSE 0 END"
+    df = d._query(_core.sql_text("cells", getattr(d._con, "dialect", "duckdb"), f"({d._source})", d._filter,
+                                 g._sql_key()[0], None if h is None else h._sql_key()[0], stat == "components"))
+    if df["bad"].fillna(0).any():
+        raise ValueError(_na_msg(g.key if h is None else f"{g.key}` or `{h.key}"))
     if stat == "components":
-        # Dense ranks preserve exact key equality without sending raw keys.
-        df = d._query("SELECT DENSE_RANK() OVER (ORDER BY k0) AS a, DENSE_RANK() OVER (ORDER BY k1) AS b, "
-                      f"ncell, {invalid} AS bad FROM ({cells}) AS cells")
-        if df["bad"].any():
-            raise ValueError(missing_key)
-        a = df["a"].to_numpy(dtype=np.int64)
-        b = df["b"].to_numpy(dtype=np.int64)
+        a = df["i"].to_numpy(dtype=np.int64)
+        b = df["j"].to_numpy(dtype=np.int64)
         ng, nh = int(a.max(initial=0)), int(b.max(initial=0))
         result = _group_sizes(df["ncell"].to_numpy())
         result["components"] = _components(a - 1, b - 1, ng, nh)
     else:
-        summary = ["COUNT(*) AS nc", "MIN(ncell) AS lo", "MAX(ncell) AS hi",
-                   "COUNT(CASE WHEN ncell = 1 THEN 1 END) AS ns", f"MAX({invalid}) AS bad"]
-        if h is not None:
-            summary += ["COUNT(DISTINCT k0) AS ng", "COUNT(DISTINCT k1) AS nh"]
-        row = d._query(f"SELECT {', '.join(summary)} FROM ({cells}) AS cells")
+        row = df
         nc = int(row["nc"].iloc[0])
-        if nc and row["bad"].iloc[0]:
-            raise ValueError(missing_key)
         ng = int(row["ng"].iloc[0]) if h is not None else nc
         nh = int(row["nh"].iloc[0]) if h is not None else 0
         lo, hi = (int(row[k].iloc[0]) for k in ("lo", "hi")) if nc else (0, 0)

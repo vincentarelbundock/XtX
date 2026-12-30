@@ -596,7 +596,9 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
         g <- r$get(id)
         xtx_sql_fold(match(g$res$`__xtx_g`, ug) - 1, g$m, G)
     }
-    labels <- if (!is.null(group$name)) as.character(if (text) xtx_key_numbers(ug) else ug)
+    labels <- if (!is.null(group$name)) {
+        as.character(xtx_key_levels(data.frame(if (text) xtx_key_numbers(ug) else ug), group$bare)[[1L]])
+    }
     out <- matrix(0, G, D$p, dimnames = list(labels, D$colnames))
     terms <- use[idt[use] > 0L]
     ## With only scalar numeric terms, the scan groups solely by __xtx_g.

@@ -82,7 +82,7 @@ for (mode in c("scores", "gram", "within")) {
 log$sql <- NULL
 expect_identical(design_fuse({design_groups(D, "cyl")$G}), 3L)
 expect_identical(length(log$sql), 1L)
-expect_true(startsWith(log$sql, "SELECT COUNT(*) AS ng"))
+expect_true(startsWith(log$sql, "SELECT COUNT(*) AS n "))
 options(op)
 expect_equal(out, center(D))
 bad <- design_groups(D, "hp")

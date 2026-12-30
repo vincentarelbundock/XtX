@@ -158,7 +158,7 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (xtx_is_sub(x)) {
         return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
     }
-    if (inherits(x, "xtx_remote") && xtx_is_group_name(by)) by <- design_groups(x, by)
+    if (inherits(x, "xtx_remote") && xtx_is_group_name(by)) by <- xtx_bare_groups(x, by)
     if (!is.null(weights)) {
         return(xtx_stat_weighted(x, stat, by, weights))
     }

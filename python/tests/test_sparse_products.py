@@ -96,6 +96,21 @@ def test_guard_scale(issue):
             _run(d, g, h, d.column("w"))
 
 
+@pytest.mark.parametrize("key", ["g", "h"])
+def test_missing_key(key):
+    duckdb = pytest.importorskip("duckdb")
+    from formulaic import model_matrix
+
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE d AS SELECT i % 2 AS g, i % 3 AS h, 1.0 AS w, i AS x FROM range(9) t(i)")
+        con.execute(f"UPDATE d SET {key} = NULL WHERE x = 4")
+        d = model_matrix("~0+x", con.table("d"), materializer=XtX.FormulaicMaterializer)
+        g, h = [XtX.design_groups(d, k) for k in ("g", "h")]
+        for outputs in ("S", "B", "SB"):
+            with pytest.raises((ValueError, duckdb.Error), match="missing values"):
+                _run(d, g, h, d.column("w"), outputs)
+
+
 def test_reject_unaligned_operands():
     duckdb = pytest.importorskip("duckdb")
     from formulaic import model_matrix

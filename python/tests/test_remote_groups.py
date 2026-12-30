@@ -365,7 +365,7 @@ def test_count_only(con):
         out.output(k=XtX.design_groups(D, "g").G)
     assert out["k"] == 5
     assert len(D._log) == start + 1
-    assert D._log[-1].startswith("SELECT COUNT(*) AS ng")
+    assert D._log[-1].startswith("SELECT COUNT(*) AS n ")
 
 
 # The rows i, i + 3, i + 6, ... of the table have the same key: the labels of the groups with i = 0, 1 and 2, and their order.
@@ -446,3 +446,18 @@ def test_missing_key_has_one_message(con):
     for call in calls:
         with pytest.raises(ValueError, match="variable `k`.* has missing values"):
             call()
+
+
+def test_labels_of_a_logical_key(con):
+    con.execute("CREATE TABLE d AS SELECT i::DOUBLE AS x, i % 3 = 0 AS l FROM range(10) AS t(i)")
+    d = con.execute("SELECT * FROM d").df()
+    D, M = design_matrix("~ x", con, table="d"), design_matrix("~ x", d)
+    for stat in ("sum", "mean", "min", "max", "var", "sd", "nobs"):
+        a, b = XtX.design_statistic(D, stat, by="l"), XtX.design_statistic(M, stat, by=d["l"])
+        assert a.index.dtype == b.index.dtype == bool and list(a.index) == list(b.index) == [False, True]
+        _same(a, b)
+        a, b = (XtX.design_statistic(x, stat, by=XtX.design_groups(x, k)) for x, k in ((D, "l"), (M, d["l"])))
+        assert a.levels["l"].dtype == b.levels["l"].dtype == np.int32 and list(a.levels["l"]) == [0, 1]
+        _same(a, b)
+    g = XtX.design_groups(D, "l")
+    np.testing.assert_array_equal((g @ np.array([5.0, 7.0])).to_frame().iloc[:, -1].sort_values(), [5] * 6 + [7] * 4)

@@ -966,7 +966,7 @@ xtx_group_info <- function(g) {
     if (is.null(cache$levels)) {
         keys <- unclass(cache$key)$sql
         fr <- xtx_frame_ready(unclass(cache$key)$frame, keys)
-        r <- xtx_group_rows(fr, keys, cache$names, function(text) xtx_sql_reduce(fr, "sum", keys, NULL, text = text))
+        r <- xtx_group_rows(fr, keys, cache, function(text) xtx_sql_reduce(fr, "sum", keys, NULL, text = text))
         cache$G <- nrow(r$levels)
         cache$levels <- r$levels
         cache$counts <- as.numeric(r$rows$n)

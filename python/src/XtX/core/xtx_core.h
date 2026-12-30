@@ -1425,6 +1425,28 @@ char *xtx_sql_on(int n, const char *const *keys, const int *text);
    ordinary join with the means. */
 char *xtx_sql_within(int dialect, int groups, const char *source, const char *filter, const char *key,
                      int p, const char *const *x, double n);
+/* The rows by pair of a level of the keys `a` and one of the keys `b`, or by level of `a` (nb = 0).  One row: nc pairs that
+   occur, lo and hi, the fewest and the most rows of one, ns, the pairs of one row, ng and nh, the levels of each side (with
+   b), and bad: is a key missing?  With `edges`, a row by pair: the ranks i and j of the levels, ncell and bad. */
+char *xtx_sql_cells(int dialect, const char *source, const char *filter, int na, const char *const *a,
+                    int nb, const char *const *b, int edges);
+/* The Gram of the columns v<cols> of a statement by group (xtx_sql_reduce()): p1, ... (its upper triangle by column), n1, ...,
+   the values present in each column, nr, the rows, and n, the groups.  scale > 0: each column divided first by the root of
+   v<scale>, whose total and number of values present are here too, and `valid`, the groups where it is positive and finite:
+   if that is not all of them, the products are not those of R or NumPy.  Sums and counts only, which xtx_sql_fuse() reads. */
+char *xtx_sql_gram(const char *source, int p, const int *cols, int scale);
+/* N'(N / d) and N'(b / d) for the sums N of `w` by pair of the keys g and h, and d of `w` and b of the columns `x` by g
+   (DuckDB).  With `gram`, rows with rhs = 0: the levels i <= j of h that share a group, with the value z and its reflection
+   zt, which can round differently.  With x, rows with rhs = 1 by level i = j: v1, ....  On the rows with rhs = 1, or those with
+   i = j if there are none: nr, the rows of the level, and ng, the groups of g. */
+char *xtx_sql_sparse(const char *source, const char *filter, const char *g, const char *h, const char *w,
+                     int p, const char *const *x, int gram);
+/* The cells of design_fuse(compress = TRUE), at most `limit` (DuckDB): k1, ..., the keys, n, the rows, m1, ..., the sums of
+   products of the columns x (the factors of each, from 1, one after another, len[i] for the i-th), and valid1, ..., the
+   values present in the columns `counted`. */
+char *xtx_sql_cell_sums(const char *source, const char *filter, int nkeys, const char *const *keys,
+                        const char *const *x, int nsums, const int *len, const int *factors,
+                        int ncounted, const int *counted, double limit);
 /* The builders of a text (xtx_sql_fn(), xtx_sql_reduce(), xtx_sql_count(), ...) by name, without their prefix: the one
    entry point of the hosts, so that a new builder needs no glue.  The arguments are in the order of the builder's (those of
    xtx_sql_reduce_req in the order above), each strings or numbers, with n = 0 for one that is absent; a dialect is its name.

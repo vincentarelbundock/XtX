@@ -38,4 +38,4 @@ def test_grouped_gram(kind):
             if return_scores:
                 np.testing.assert_allclose(out["scores"], ref)
             else:
-                assert "COUNT(*) AS ng" in d._log[-1]
+                assert "COUNT(*) AS n FROM" in d._log[-1]
