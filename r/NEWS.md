@@ -7,6 +7,11 @@
   others stopped. A function that XtX does not know now gets ordinary values.
   Functions of other packages no longer defer their operations: their results
   are the same, with more queries. A block can contain another block.
+* In `design_fuse(a = , b = )`, an expression no longer depends on those beside
+  it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
+  on a table of 2,000 rows or more stopped with "promise already under
+  evaluation", and a warning, a block or contrasts of one expression could
+  reach another.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%

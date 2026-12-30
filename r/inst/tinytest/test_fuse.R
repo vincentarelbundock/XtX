@@ -306,3 +306,61 @@ local({
         if (begin) DBI::dbExecute(con, "ROLLBACK")
     }
 })
+
+## An expression runs inside of the call of the one before it, which waits for
+## its query, but does not depend on it: a layout that both need, a block that
+## records, a handler of conditions, the contrasts.
+local({
+    con <- test_con()
+    on.exit(test_con_done(con))
+    set.seed(1)
+    n <- 2500
+    d <- data.frame(y = rnorm(n), x = rnorm(n), f = sample(letters[1:4], n, TRUE))
+    DBI::dbWriteTable(con, "many", d)
+    make <- function(f) suppressMessages(design_matrix(f, con, table = "many"))
+    D <- make(~ x + f)
+    y <- design_column(D, "y")
+    X <- model.matrix(~ x + f, d)
+    P <- model.matrix(~ poly(x, 2), d)
+    new <- function() make(~ poly(x, 2))
+    p <- new()
+    expect_equal(design_fuse(a = crossprod(p), b = colSums(p)), list(a = crossprod(P), b = colSums(P)))
+    p <- new()
+    expect_equal(design_fuse({ list(crossprod(p), colSums(p)) }), list(crossprod(P), colSums(P)))
+    p <- new()
+    q <- new()
+    expect_equal(
+        design_fuse(a = crossprod(p), b = crossprod(q), c = colSums(p)),
+        list(a = crossprod(P), b = crossprod(P), c = colSums(P))
+    )
+    some <- quote(design_fuse({
+        S <- D[DBI::SQL("x > 0"), ]
+        crossprod(S)
+    }))
+    want <- list(a = crossprod(X[d$x > 0, ]), b = crossprod(X))
+    expect_equal(eval(bquote(design_fuse(a = .(some), b = crossprod(D)))), want)
+    expect_equal(eval(bquote(design_fuse(a = .(some), b = design_fuse({ crossprod(D) })))), want)
+    seen <- NULL
+    z <- withCallingHandlers(
+        design_fuse(
+            a = tryCatch(sum(y), warning = function(w) "caught"),
+            b = { warning("of b"); sum(y^2) },
+            c = suppressWarnings({ warning("of c"); sum(y) })
+        ),
+        warning = function(w) {
+            seen <<- c(seen, conditionMessage(w))
+            invokeRestart("muffleWarning")
+        }
+    )
+    expect_equal(z, list(a = sum(d$y), b = sum(d$y^2), c = sum(d$y)))
+    expect_identical(seen, "of b")
+    sums <- function(y) {
+        old <- options(contrasts = c("contr.sum", "contr.poly"))
+        on.exit(options(old))
+        sum(y)
+    }
+    z <- design_fuse(a = sums(y), b = colnames(make(~ x + f)))
+    expect_equal(z, list(a = sum(d$y), b = colnames(X)))
+    expect_false(XtX:::xtx_fusing$running)
+})
+

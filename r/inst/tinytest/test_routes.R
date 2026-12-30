@@ -1007,12 +1007,6 @@ known <- c(
     if (!is.null(con)) {
         list(
             entry(
-                "a new design with poly() in design_fuse(a = , b = )",
-                route = "^(before|after) ",
-                at = "^on DuckDB.*, poly",
-                problem = "promise already"
-            ),
-            entry(
                 "sum and mean of a column by the name of a key",
                 "^(design_statistic\\(([yz], \"(sum|mean)|cbind)|y - |crossprod\\(cbind|\\{ M)",
                 "by the key",

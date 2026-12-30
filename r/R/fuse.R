@@ -265,6 +265,7 @@ xtx_fusing <- new.env(parent = emptyenv())
 xtx_fusing$todo <- NULL # functions not started; NULL: nothing is being fused
 xtx_fusing$waiting <- list() # functions that need a value that is not there
 xtx_fusing$pending <- list() # queries (environments) without a result
+xtx_fusing$running <- FALSE # is a function being evaluated?
 XTX_FUSE_DEPTH <- 50L # the most functions evaluated inside of each other
 
 ## The values of functions, their queries fused. The arguments of function i are
@@ -283,7 +284,8 @@ xtx_fuse <- function(funs, needs = vector("list", length(funs))) {
         })
     }
     ## (an error passes only through the calls of its own function)
-    cells <- lapply(funs, function(f) xtx_fuse_cell(f = f))
+    context <- xtx_fuse_context()
+    cells <- lapply(funs, function(f) xtx_fuse_cell(f = f, context = context))
     for (i in seq_len(n)) {
         cells[[i]]$needs <- cells[needs[[i]]]
     }
@@ -298,31 +300,90 @@ xtx_fuse <- function(funs, needs = vector("list", length(funs))) {
 
 ## A function to evaluate or a query to send, then its value or its error.
 xtx_fuse_cell <- function(...) {
-    list2env(list(..., done = FALSE, error = NULL, value = NULL), parent = emptyenv())
+    list2env(list(..., done = FALSE, error = NULL, value = NULL, signals = list()), parent = emptyenv())
 }
 
-## Their values, or the first error.
+## What surrounds the code that runs: the block that records it, the counts it
+## is asked for, its trace, and the contrasts. A function is evaluated inside
+## of the call of another one, but in the context where it was written.
+xtx_fuse_context <- function(set = NULL) {
+    G <- xtx_graph_context
+    old <- list(G$current, G$paused, G$counts, G$inspect, getOption("contrasts"))
+    if (!is.null(set)) {
+        G$current <- set[[1L]]
+        G$paused <- set[[2L]]
+        G$counts <- set[[3L]]
+        G$inspect <- set[[4L]]
+        if (!identical(old[[5L]], set[[5L]])) options(contrasts = set[[5L]])
+    }
+    old
+}
+
+## Their values, or the first error, after the warnings and messages of each.
 xtx_fuse_values <- function(cells) {
-    lapply(cells, function(cell) if (is.null(cell$error)) cell$value else stop(cell$error))
+    lapply(cells, function(cell) {
+        for (s in cell$signals) if (inherits(s, "warning")) warning(s) else message(s)
+        if (is.null(cell$error)) cell$value else stop(cell$error)
+    })
 }
 
 xtx_fuse_next <- function() {
     F <- xtx_fusing
     cell <- F$todo[[1L]]
     F$todo <- F$todo[-1L]
+    ## Does this one run inside of the call of another?
+    inside <- F$running
+    F$running <- TRUE
+    here <- if (inside) xtx_fuse_context(cell$context)
+    cell$error <- simpleError("An expression of design_fuse() was left before its end.")
+    ## (also when a handler of a function that waits takes control)
+    on.exit({
+        F$running <- inside
+        if (inside) xtx_fuse_context(here)
+        cell$done <- TRUE
+        ## the functions that this makes ready
+        ready <- vapply(F$waiting, function(w) all(vapply(w$needs, function(need) need$done, NA)), NA)
+        now <- F$waiting[ready]
+        F$waiting <- F$waiting[!ready]
+        F$todo <- c(now, F$todo)
+    })
     failed <- Filter(function(need) !is.null(need$error), cell$needs)
     if (length(failed)) { # (its error, once)
         cell$error <- failed[[1L]]$error
-    } else {
-        args <- lapply(cell$needs, function(need) need$value)
-        tryCatch(cell$value <- do.call(cell$f, args, quote = TRUE), error = function(e) cell$error <- e)
+        return()
     }
-    cell$done <- TRUE
-    ## the functions that this makes ready
-    ready <- vapply(F$waiting, function(w) all(vapply(w$needs, function(need) need$done, NA)), NA)
-    now <- F$waiting[ready]
-    F$waiting <- F$waiting[!ready]
-    F$todo <- c(now, F$todo)
+    args <- lapply(cell$needs, function(need) need$value)
+    run <- function() do.call(cell$f, args, quote = TRUE)
+    ## (kept for xtx_fuse_values(): the handlers of the other function are not
+    ## for them)
+    keep <- function(restart) function(s) {
+        cell$signals <- c(cell$signals, list(s))
+        invokeRestart(restart)
+    }
+    tryCatch(
+        {
+            cell$value <- if (inside) {
+                withCallingHandlers(run(), warning = keep("muffleWarning"), message = keep("muffleMessage"))
+            } else {
+                run()
+            }
+            cell$error <- NULL
+        },
+        error = function(e) cell$error <- e
+    )
+}
+
+## `expr` with no function waiting: its queries run at once. For what several
+## functions need and one computes for all (a promise), which would otherwise
+## be asked for again while its own queries wait.
+xtx_fuse_apart <- function(expr) {
+    F <- xtx_fusing
+    old <- mget(c("todo", "waiting", "pending", "running"), envir = F)
+    on.exit(list2env(old, envir = F))
+    F$running <- FALSE
+    F$todo <- NULL
+    F$waiting <- F$pending <- list()
+    expr
 }
 
 ## The results of queries of a design that do not depend on each other.
