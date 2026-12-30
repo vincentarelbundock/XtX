@@ -996,8 +996,8 @@ xtx_remote_inputs <- function(D) {
 }
 
 XTX_SAMPLE_LIMIT <- 2000L
-xtx_remote_sample <- function(D, n = XTX_SAMPLE_LIMIT) {
-    xtx_query(D, xtx_chunk_sql(D, xtx_remote_inputs(D), n))
+xtx_remote_sample <- function(D) {
+    xtx_query(D, xtx_chunk_sql(D, xtx_remote_inputs(D), XTX_SAMPLE_LIMIT))
 }
 
 ## Terms of the design: their variables, and whether SQL computes them

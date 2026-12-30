@@ -487,7 +487,7 @@ xtx_sql_moments <- function(
         bad = xtx_sql_na_parts(D), transpose = transpose, response_gram = response_gram, scales = scales
     )
     if (sql_only) {
-        return(xtx_sql_request(D, "moments", req)$sql)
+        return(xtx_sql_request(D, req)$sql)
     }
     sc <- xtx_sql_products(D, req)
     roles <- sc$roles

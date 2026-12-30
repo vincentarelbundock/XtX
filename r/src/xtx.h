@@ -141,7 +141,7 @@ SEXP xtx_c_sql_vnames(SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_is_column(SEXP);
 SEXP xtx_c_sql_base(SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_sql_scan(SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP xtx_c_sql_request(SEXP, SEXP, SEXP);
+SEXP xtx_c_sql_request(SEXP, SEXP);
 SEXP xtx_c_sql_predict(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 
 

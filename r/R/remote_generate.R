@@ -129,25 +129,21 @@ xtx_sql_compare <- function(op, a, b, nan_a = FALSE, nan_b = FALSE) {
 ## The core plans the aggregates for both hosts, combining factor sets
 ## when they fit in one query. Each item has an address (statement, column,
 ## owner set) and a role (which product and its part or response indices).
-xtx_sql_request <- function(D, op, req, guard = FALSE) {
-    r <- if (op == "moments") {
-        list(
-            as.character(req$ys %||% character()),
-            req[["w"]],
-            req$wy,
-            isTRUE(req$gram %||% TRUE),
-            isTRUE(req$sum_y),
-            if (!is.null(req$bad)) as.logical(req$bad),
-            isTRUE(req$transpose %||% TRUE),
-            isTRUE(req$response_gram %||% is.null(req$wy)),
-            req$scales,
-            isTRUE(req$diagonal),
-            guard
-        )
-    } else {
-        list(req$group, req$w)
-    }
-    .Call(C_xtx_c_sql_request, xtx_sql_args(D), op, r)
+xtx_sql_request <- function(D, req, guard = FALSE) {
+    r <- list(
+        as.character(req$ys %||% character()),
+        req[["w"]],
+        req$wy,
+        isTRUE(req$gram %||% TRUE),
+        isTRUE(req$sum_y),
+        if (!is.null(req$bad)) as.logical(req$bad),
+        isTRUE(req$transpose %||% TRUE),
+        isTRUE(req$response_gram %||% is.null(req$wy)),
+        req$scales,
+        isTRUE(req$diagonal),
+        guard
+    )
+    .Call(C_xtx_c_sql_request, xtx_sql_args(D), r)
 }
 
 ## X B for the rows of the source `s` of the design, as SQL: list(preds, one
@@ -290,12 +286,12 @@ xtx_sql_colsums_plan <- function(D, group, w, totals, bad, use) {
     )
 }
 
-## Run a "moments" request. Its products are plain. When the scan counts a
+## Run a request of products. Its products are plain. When the scan counts a
 ## row with a value too large or too small for these, the request is sent
 ## again with guarded products.
 xtx_sql_products <- function(D, req) {
     for (guard in c(FALSE, TRUE)) {
-        p <- xtx_sql_request(D, "moments", req, guard)
+        p <- xtx_sql_request(D, req, guard)
         sc <- xtx_sql_run(D, p)
         range <- xtx_sql_item_of(p, "RANGE")
         if (!length(range) || sc$total(range) == 0) {

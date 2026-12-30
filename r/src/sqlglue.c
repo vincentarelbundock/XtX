@@ -308,45 +308,39 @@ SEXP xtx_c_sql_scan(SEXP base, SEXP cells, SEXP by, SEXP U, SEXP expr)
     return scan_result(sc, R_NilValue);
 }
 
-/* A request of the generator.  op "moments": req = list(ys, w, wy, gram, sum_y, bad, transpose, response_gram, scales,
-   diagonal, guard); "colsums": list(group, w). */
-SEXP xtx_c_sql_request(SEXP a, SEXP op, SEXP req)
+/* A request of products: list(ys, w, wy, gram, sum_y, bad, transpose, response_gram, scales, diagonal, guard). */
+SEXP xtx_c_sql_request(SEXP a, SEXP req)
 {
     xtx_sql *g = gen_from(a);
     xtx_sqlscan *sc = NULL;
     if (!g) Rf_error("out of memory");
-    if (strcmp(cstr(op, 0), "moments") == 0) {
-	SEXP ys = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1), wy = VECTOR_ELT(req, 2);
-	xtx_sql_moments_req q;
-	int K = LENGTH(ys), k;
-	const char **y = (const char **) R_alloc((size_t) (K > 0 ? K : 1), sizeof(char *));
-	for (k = 0; k < K; k++) y[k] = cstr(ys, k);
-	q.nys = K; q.ys = y;
-	q.w = w == R_NilValue ? NULL : cstr(w, 0);
-	q.wy = wy == R_NilValue ? NULL : cstr(wy, 0);
-	q.gram = asLogical(VECTOR_ELT(req, 3)) == TRUE;
-	q.sum_y = asLogical(VECTOR_ELT(req, 4)) == TRUE;
-	q.transpose = asLogical(VECTOR_ELT(req, 6)) == TRUE;
-	q.response_gram = asLogical(VECTOR_ELT(req, 7)) == TRUE;
-        SEXP scales = VECTOR_ELT(req, 8);
-        q.left = LENGTH(scales) == 2 ? cstr(scales, 0) : NULL;
-        q.right = LENGTH(scales) == 2 ? cstr(scales, 1) : NULL;
-        q.diagonal = asLogical(VECTOR_ELT(req, 9)) == TRUE;
-	q.guard = asLogical(VECTOR_ELT(req, 10)) == TRUE;
-	if (VECTOR_ELT(req, 5) != R_NilValue) {
-	    /* na.pass: the parts with a missing value (logical, one per part) */
-	    SEXP bad = VECTOR_ELT(req, 5);
-	    int np = LENGTH(bad), t;
-	    if (np != xtx_sql_nparts(g)) { xtx_sql_free(g); Rf_error("invalid number of missing-value flags"); }
-	    int *b = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
-	    for (t = 0; t < np; t++) b[t] = LOGICAL(bad)[t] == TRUE;
-	    sc = xtx_sql_moments_scan_na(g, &q, b);
-	} else {
-	    sc = xtx_sql_moments_scan(g, &q);
-	}
+    SEXP ys = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1), wy = VECTOR_ELT(req, 2);
+    xtx_sql_moments_req q;
+    int K = LENGTH(ys), k;
+    const char **y = (const char **) R_alloc((size_t) (K > 0 ? K : 1), sizeof(char *));
+    for (k = 0; k < K; k++) y[k] = cstr(ys, k);
+    q.nys = K; q.ys = y;
+    q.w = w == R_NilValue ? NULL : cstr(w, 0);
+    q.wy = wy == R_NilValue ? NULL : cstr(wy, 0);
+    q.gram = asLogical(VECTOR_ELT(req, 3)) == TRUE;
+    q.sum_y = asLogical(VECTOR_ELT(req, 4)) == TRUE;
+    q.transpose = asLogical(VECTOR_ELT(req, 6)) == TRUE;
+    q.response_gram = asLogical(VECTOR_ELT(req, 7)) == TRUE;
+    SEXP scales = VECTOR_ELT(req, 8);
+    q.left = LENGTH(scales) == 2 ? cstr(scales, 0) : NULL;
+    q.right = LENGTH(scales) == 2 ? cstr(scales, 1) : NULL;
+    q.diagonal = asLogical(VECTOR_ELT(req, 9)) == TRUE;
+    q.guard = asLogical(VECTOR_ELT(req, 10)) == TRUE;
+    if (VECTOR_ELT(req, 5) != R_NilValue) {
+	/* na.pass: the parts with a missing value (logical, one per part) */
+	SEXP bad = VECTOR_ELT(req, 5);
+	int np = LENGTH(bad), t;
+	if (np != xtx_sql_nparts(g)) { xtx_sql_free(g); Rf_error("invalid number of missing-value flags"); }
+	int *b = (int *) R_alloc((size_t) (np > 0 ? np : 1), sizeof(int));
+	for (t = 0; t < np; t++) b[t] = LOGICAL(bad)[t] == TRUE;
+	sc = xtx_sql_moments_scan_na(g, &q, b);
     } else {
-	SEXP gr = VECTOR_ELT(req, 0), w = VECTOR_ELT(req, 1);
-	sc = xtx_sql_colsums_scan(g, gr == R_NilValue ? NULL : cstr(gr, 0), w == R_NilValue ? NULL : cstr(w, 0));
+	sc = xtx_sql_moments_scan(g, &q);
     }
     xtx_sql_free(g);
     if (!sc) Rf_error("out of memory");
