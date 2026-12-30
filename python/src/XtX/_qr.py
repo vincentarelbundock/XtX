@@ -373,7 +373,7 @@ def _centered(G, R, rank, pivot, T, Gs, xty, mult):
 # ----------------------------------------------------------------------
 
 
-def _refine(residual, R11, keep, b, p, steps=_core.QR_STEPS, enough=0.0):
+def _refine(residual, R11, keep, b, p, enough):
     """Iterative refinement of b, the solution of R11'R11 b = X'Y for the
     columns `keep` of a design (R11 their factor; `residual` gives
     X'(Y - X b) for all p coefficients b). Stops once the correction is at the
@@ -381,7 +381,7 @@ def _refine(residual, R11, keep, b, p, steps=_core.QR_STEPS, enough=0.0):
     `enough`. A response whose residual or correction is not finite (entries
     near the largest double) keeps its last finite coefficients."""
     last = np.inf
-    for _ in range(steps):
+    for _ in range(_core.QR_STEPS):
         full = np.zeros((p, b.shape[1]))
         full[keep] = np.where(np.isfinite(b), b, 0.0)  # (a response with missing values has none, and keeps them)
         with np.errstate(over="ignore", invalid="ignore"):
@@ -467,12 +467,11 @@ class DesignQR:
         a = self._out(a, vec, bands)
         return _qr_remote.label(a, name) if isinstance(a, RemoteColumn) else a
 
-    def _coef(self, Y: np.ndarray, steps: int = _core.QR_STEPS) -> np.ndarray:
+    def _coef(self, Y: np.ndarray) -> np.ndarray:
         """Least squares coefficients of the first `rank` pivoted columns
         (in the scaled columns of the dense fallback), refined on the
-        residuals. Each step costs one product and one crossproduct with
-        the design. Refinement stops once the correction is at the level of
-        rounding, or stops shrinking, and after at most `steps` steps."""
+        residuals (_refine()). Each step costs one product and one
+        crossproduct with the design."""
         x = self._x
         keep = self._keep()
         if self.rank == 0:
@@ -503,7 +502,7 @@ class DesignQR:
         kappa2 = _kappa2(R11)
         if kappa2 > _core.QR_REFINE or (cc is not None and self._G is None):
             rows = self._G is None or kappa2 > _core.QR_CENTER
-            b = _refine((lambda B: xty(Y - mult(B))) if rows else (lambda B: h - G @ B), R11, keep, b, x.p, steps,
+            b = _refine((lambda B: xty(Y - mult(B))) if rows else (lambda B: h - G @ B), R11, keep, b, x.p,
                         0.0 if self._G is None else np.sqrt(np.finfo(float).eps))
         return b if cc is None else cc["T"] @ b
 

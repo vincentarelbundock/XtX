@@ -885,7 +885,7 @@ xtx_qr_resid2 <- function(x, G, ch) {
             a <- sum(acc < j)
             A[[u]] <- acc[seq_len(a)]
             Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
-            cf <- xtx_qr_bs(Ra, xtx_qr_bs(Ra, G[A[[u]], j, drop = FALSE], transpose = TRUE))
+            cf <- xtx_qr_solve(Ra, G[A[[u]], j, drop = FALSE])
             M[j, u] <- 1
             M[A[[u]], u] <- -cf
             E[j, u] <- 1
@@ -895,8 +895,7 @@ xtx_qr_resid2 <- function(x, G, ch) {
         for (u in seq_len(k)) {
             a <- length(A[[u]])
             Ra <- R[seq_len(a), seq_len(a), drop = FALSE]
-            M[A[[u]], u] <- M[A[[u]], u] -
-                xtx_qr_bs(Ra, xtx_qr_bs(Ra, h[A[[u]], u, drop = FALSE], transpose = TRUE))
+            M[A[[u]], u] <- M[A[[u]], u] - xtx_qr_solve(Ra, h[A[[u]], u, drop = FALSE])
         }
         ## a column's norm is sqrt(G[j, j]), accurate to rounding, unless
         ## G[j, j] is zero (possibly underflow): then it comes from the data
@@ -925,19 +924,19 @@ xtx_qr_response <- function(qr, y) {
 }
 
 ## Response as a finite double matrix, retaining the original shape.
-xtx_qr_y <- function(y, rows, what = "y", scale = TRUE) {
+xtx_qr_y <- function(y, rows, scale = TRUE) {
     vec <- !is.matrix(y)
     Y <- if (vec) matrix(y, ncol = 1L) else y
     if (!is.numeric(Y) && !is.logical(Y)) {
-        stop(sprintf("`%s` must be numeric.", what), call. = FALSE)
+        stop("`y` must be numeric.", call. = FALSE)
     }
     if (nrow(Y) != rows) {
-        stop(sprintf("`%s` must have %d rows.", what, rows), call. = FALSE)
+        stop(sprintf("`y` must have %d rows.", rows), call. = FALSE)
     }
     ## (in C, without the logical vector of is.finite())
     storage.mode(Y) <- "double"
     if (!scale && !xtx_all_finite(Y)) {
-        stop(sprintf("`%s` must be finite.", what), call. = FALSE)
+        stop("`y` must be finite.", call. = FALSE)
     }
     split <- if (scale) .Call(C_xtx_response_split, Y)
     bands <- NULL
@@ -969,24 +968,8 @@ xtx_qr_bs <- function(R11, rhs, transpose = FALSE) {
 }
 
 ## Solve R11' R11 b = rhs.
-xtx_qr_solve <- function(qr, rhs) {
-    R11 <- xtx_qr_R11(qr)
+xtx_qr_solve <- function(R11, rhs) {
     xtx_qr_bs(R11, xtx_qr_bs(R11, rhs, transpose = TRUE))
-}
-
-## The same for a remote design with moments G = X'X and h = X'Y: from the
-## moments, unless the design is so badly conditioned (columns nearly
-## collinear, or far from zero and not centered, such as z + f:x) that they
-## have lost the digits. The rows are then read again, once per step. A step
-## multiplies the error by about its first relative size, so that after a
-## correction below sqrt(eps) the next would be at the level of rounding.
-xtx_qr_refine_remote <- function(D, R11, keep, b, Y, G, h, steps) {
-    kappa2 <- xtx_qr_kappa2(R11)
-    if (!(kappa2 > the$qr_refine)) {
-        return(b)
-    }
-    moments <- if (kappa2 <= the$qr_center) unname(G)
-    xtx_qr_refine(D, R11, keep, b, Y, moments, h, steps, sqrt(.Machine$double.eps))
 }
 
 ## Coefficients of the full design (zero for aliased columns, original
@@ -998,85 +981,74 @@ xtx_qr_full <- function(qr, b, fill = 0) {
     out
 }
 
-## Least squares coefficients of the first `rank` pivoted columns, with
-## iterative refinement on the residuals. Each step costs one product and
-## one crossproduct with the design. Refinement stops once the correction
-## is at the level of rounding, or stops shrinking (the attainable accuracy
-## is reached), and after at most `steps` steps.
-xtx_qr_coef <- function(qr, Y, steps = the$qr_steps) {
-    k <- qr$rank
-    D <- qr$design
-    keep <- qr$pivot[seq_len(k)]
+## Least squares coefficients of the first `rank` pivoted columns, refined on
+## the residuals (xtx_qr_refine()).
+xtx_qr_coef <- function(qr, Y) {
+    keep <- qr$pivot[seq_len(qr$rank)]
     if (!is.null(qr$dense)) {
         return(base::qr.coef(qr$dense, as.matrix(Y))[keep, , drop = FALSE])
     }
-    if (!is.null(qr$centered)) {
-        ## a remote design with numeric variables shifted (xtx_qr_centered()):
-        ## X~'Y on the shifted design, solved with its well-conditioned
-        ## factor, and mapped back (beta = T beta~)
-        cc <- qr$centered
-        h <- xtx_qr_xty(cc, cc$design, Y)
-        ht <- h[keep, , drop = FALSE]
-        bt <- backsolve(cc$Rt, backsolve(cc$Rt, ht, transpose = TRUE))
-        if (is.null(qr$G)) {
-            ## in memory: refined from the residuals of the shifted design,
-            ## always: its well-conditioned factor does not tell that Y, far
-            ## from zero as the columns of X were, loses accuracy in X~'Y
-            ## (coefficients measured 5 to 20 times less accurate without
-            ## it, against exact sums; one more pass, ~1% of qr() + coef)
-            bt <- xtx_qr_refine(cc$design, cc$Rt, keep, bt, Y, steps = steps)
-            return(cc$T %*% bt)
-        }
-        bt <- xtx_qr_refine_remote(cc$design, cc$Rt, keep, bt, Y, cc$G, h, steps)
-        b <- cc$T %*% bt
-        ## the moments of the solution, for sums of squares without a pass
-        ## over the rows (see `qr.coef()` in ?design_methods)
-        attr(b, "moments") <- list(b = bt, h = ht, G = crossprod(cc$Rt))
-        return(b)
-    }
-    h <- xtx_qr_xty(qr, D, Y)
-    b <- xtx_qr_solve(qr, h[keep, , drop = FALSE])
-    if (k == 0L) {
+    ## With numeric variables shifted (xtx_qr_centered()): X~'Y on the shifted
+    ## design, solved with its well-conditioned factor, and mapped back
+    ## (beta = T beta~).
+    cc <- qr$centered
+    of <- if (is.null(cc)) qr else cc
+    R11 <- if (is.null(cc)) xtx_qr_R11(qr) else cc$Rt
+    h <- xtx_qr_xty(of, of$design, Y)
+    hk <- h[keep, , drop = FALSE]
+    b <- xtx_qr_solve(R11, hk)
+    if (!length(keep)) {
         return(b)
     }
     ## The normal equations lose about kappa^2 * eps of accuracy, where
     ## kappa is the condition number of X with columns scaled to unit norm
     ## (Cholesky is insensitive to column scaling). When that is already at
     ## the level of rounding, refinement cannot help.
-    R11 <- xtx_qr_R11(qr)
-    if (is.null(qr$G)) {
-        if (xtx_qr_kappa2(R11) > the$qr_refine) {
-            b <- xtx_qr_refine(D, R11, keep, b, Y, steps = steps)
-        }
-    } else {
-        b <- xtx_qr_refine_remote(D, R11, keep, b, Y, qr$G, h, steps)
-        attr(b, "moments") <- list(b = b, h = h[keep, , drop = FALSE], G = qr$G[keep, keep, drop = FALSE])
+    ## In memory, a centered design is always refined: its factor does not
+    ## tell that Y, far from zero as the columns of X were, loses accuracy
+    ## in X~'Y (coefficients measured 5 to 20 times less accurate without
+    ## it, against exact sums; one more pass, ~1% of qr() + coef).
+    ## A remote design is refined from its moments, unless it is so badly
+    ## conditioned (columns nearly collinear, or far from zero and not
+    ## centered, such as z + f:x) that they have lost the digits. The rows
+    ## are then read again, once per step. A step multiplies the error by
+    ## about its first relative size, so that after a correction below
+    ## sqrt(eps) the next would be at the level of rounding.
+    remote <- !is.null(qr$G)
+    kappa2 <- xtx_qr_kappa2(R11)
+    if (kappa2 > the$qr_refine || (!remote && !is.null(cc))) {
+        G <- if (remote && kappa2 <= the$qr_center) unname(of$G)
+        b <- xtx_qr_refine(of$design, R11, keep, b, Y, G, h, if (remote) sqrt(.Machine$double.eps) else 0)
     }
-    b
+    out <- if (is.null(cc)) b else cc$T %*% b
+    if (remote) {
+        ## the moments of the solution, for sums of squares without a pass
+        ## over the rows (see `qr.coef()` in ?design_methods)
+        attr(out, "moments") <- list(
+            b = b,
+            h = hk,
+            G = if (is.null(cc)) qr$G[keep, keep, drop = FALSE] else crossprod(R11)
+        )
+    }
+    out
 }
 
-## Iterative refinement of b, the solution of R11'R11 b = X'Y for the
-## columns `keep` of the design D (R11 their factor). Stops once the
-## correction is at the level of rounding, or stops shrinking. A response
-## whose residual or correction is not finite (entries near the largest
-## double) keeps its last finite coefficients.
-xtx_qr_refine <- function(D, R11, keep, b, Y, G = NULL, h = NULL, steps = the$qr_steps, enough = 0) {
-    p <- ncol(D)
-    full <- function(b) {
-        out <- matrix(0, p, ncol(b))
-        ## (a response with missing values has none, and keeps them)
-        out[keep, ] <- ifelse(is.finite(b), b, 0)
-        out
-    }
-    ## X'(Y - X b): from the rows or, given G = X'X and h = X'Y (a remote
-    ## design), from these moments, which refines the solution of the normal
-    ## equations without another pass
-    residual <- function(b) {
-        if (!is.null(G)) h - G %*% full(b) else xtx_p_crossprod(D, Y - xtx_p_mult(D, full(b)))
-    }
+## Iterative refinement of b, the solution of R11'R11 b = h = X'Y for the
+## columns `keep` of the design D (R11 their factor). A step computes
+## X'(Y - X b) from the rows, with one product and one crossproduct, or, given
+## G = X'X (a remote design), from these moments, without another pass.
+## Stops once the correction is at the level of rounding, or stops
+## shrinking, or is relatively smaller than `enough`. A response whose
+## residual or correction is not finite (entries near the largest double)
+## keeps its last finite coefficients.
+xtx_qr_refine <- function(D, R11, keep, b, Y, G, h, enough) {
     last <- Inf
-    for (it in seq_len(steps)) {
-        db <- xtx_qr_bs(R11, xtx_qr_bs(R11, residual(b)[keep, , drop = FALSE], transpose = TRUE))
+    for (it in seq_len(the$qr_steps)) {
+        full <- matrix(0, ncol(D), ncol(b))
+        ## (a response with missing values has none, and keeps them)
+        full[keep, ] <- ifelse(is.finite(b), b, 0)
+        r <- if (is.null(G)) xtx_p_crossprod(D, Y - xtx_p_mult(D, full)) else h - G %*% full
+        db <- xtx_qr_solve(R11, r[keep, , drop = FALSE])
         update <- .Call(C_xtx_qr_update, b, db, last)
         b <- update[[1L]]
         last <- update[[2L]]
