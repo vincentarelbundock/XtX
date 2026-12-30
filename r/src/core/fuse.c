@@ -181,7 +181,7 @@ static int is(const source *q, int i, const char *w)
 {
     int k, len = (int) strlen(w);
     if (i < 0 || i >= q->n || q->t[i].e - q->t[i].s != len) return 0;
-    for (k = 0; k < len; k++) if (tolower((unsigned char) q->sql[q->t[i].s + k]) != w[k]) return 0;
+    for (k = 0; k < len; k++) if (xtx_sql_lower((unsigned char) q->sql[q->t[i].s + k]) != w[k]) return 0;
     return 1;
 }
 
@@ -501,7 +501,7 @@ static int ends_with(const char *s, const char *w)
 {
     size_t a = strlen(s), b = strlen(w), k;
     if (a < b) return 0;
-    for (k = 0; k < b; k++) if (tolower((unsigned char) s[a - b + k]) != w[k]) return 0;
+    for (k = 0; k < b; k++) if (xtx_sql_lower((unsigned char) s[a - b + k]) != w[k]) return 0;
     return 1;
 }
 
@@ -557,7 +557,7 @@ static int call(fusion *f, const scope *c, int i)
 	}
     }
     for (k = 0; k < n; k++) {
-	char low = (char) tolower((unsigned char) q->sql[q->t[i].s + k]);
+	char low = (char) xtx_sql_lower((unsigned char) q->sql[q->t[i].s + k]);
 	add(f, &b, &low, 1);
     }
     putref(f, &b, ARG, args);
@@ -880,7 +880,7 @@ static void operand(fusion *f, group *g, text *b, int id)
 	k = pooled(f, g, id, finish(f, &t));
     }
     if (k >= 0) { putnum(f, b, "__xtx_r", k + 1, ""); return; }
-    if (strchr(s, ARG) && isalpha((unsigned char) *s) && strchr(s, END) && !strchr(s, END)[1] && !strchr(s, ' ')) {
+    if (strchr(s, ARG) && xtx_sql_alpha((unsigned char) *s) && strchr(s, END) && !strchr(s, END)[1] && !strchr(s, ' ')) {
 	render(f, g, b, id);			/* a call */
 	return;
     }

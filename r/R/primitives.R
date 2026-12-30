@@ -1264,7 +1264,7 @@ xtx_colsum <- function(x) {
     k <- length(sql)
     nn <- unclass(x)$notnull %||% rep(FALSE, k)
     items <- c(
-        sprintf("SUM(CAST(%s AS DOUBLE)) AS s%d", sql, seq_len(k)),
+        sprintf("COALESCE(SUM(CAST(%s AS DOUBLE)), 0) AS s%d", sql, seq_len(k)),
         sprintf("SUM(CASE WHEN (%s) IS NULL THEN 1 ELSE 0 END) AS n%d", sql, seq_len(k))[!nn]
     )
     res <- xtx_query(
@@ -1278,8 +1278,8 @@ xtx_colsum <- function(x) {
             if (!nn[j] && as.numeric(res[[paste0("n", j)]]) > 0) {
                 return(NA_real_)
             }
-            ## (NULL, the sum of no value, is 0; a NaN sum stays, as sum() in memory)
-            if (is.na(v) && !is.nan(v)) 0 else v
+            ## (a NaN sum stays, as sum() in memory; it is NULL in SQLite)
+            if (is.na(v)) NaN else v
         },
         0
     )

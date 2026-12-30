@@ -22,6 +22,13 @@
   PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena and BigQuery, in
   addition to DuckDB. The SQL for BigQuery has not been run on a server. SQL
   Server is not supported.
+* On these databases an expression now gives the value it has in DuckDB: a
+  quotient of whole numbers has its decimals, `log()` in SQL has base 10,
+  and a division by zero is infinite (an error in MySQL and MariaDB) instead
+  of a missing value that drops the row. A sum that overflows or is undefined
+  is no longer an ordinary number in SQLite, MySQL and MariaDB. Factors and
+  groups of `CHAR(n)`, `UUID` and `CITEXT` columns of PostgreSQL, and text
+  with backslashes, are no longer lost.
 * The columns of a remote design have the matrix algebra of a matrix in
   memory: `crossprod(Z)`, `crossprod(Z, w * Z)`, `crossprod(Z, D)`,
   `Z %*% B`, `t(Z) %*% X`, `tcrossprod(Z, B)`, `colSums(Z)`, `colMeans(Z)`

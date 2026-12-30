@@ -22,6 +22,8 @@
    ------------------------------------------------------------------------ */
 typedef struct { char *p; size_t n, cap; int bad; } sbuf;
 
+#define SQL_DBL_MIN "CAST('2.2250738585072014e-308' AS DOUBLE)"
+
 static void sb_init(sbuf *b) { b->p = NULL; b->n = b->cap = 0; b->bad = 0; }
 static void sb_free(sbuf *b) { free(b->p); sb_init(b); }
 
@@ -838,8 +840,7 @@ char *xtx_sql_wprod(int nM, const char *const *M, int nM1, int nY, const char *c
     for (i = 0; i < nf; i++) sb_printf(&b, "%s%s", i ? " * " : "", f[i]);
     if (!(p = sb_take(&b))) return NULL;
     /* (the usual case first: a normal product, times w) */
-    sb_printf(&b, "CASE WHEN isfinite(%s) AND abs(%s) >= CAST('%.17g' AS DOUBLE) THEN %s * %s",
-	      p, p, DBL_MIN, p, w);
+    sb_printf(&b, "CASE WHEN isfinite(%s) AND abs(%s) >= " SQL_DBL_MIN " THEN %s * %s", p, p, p, w);
     weighted_pair_tail(&b, f[0], f[1], w);
     return sb_take(&b);
 }
@@ -1160,13 +1161,21 @@ static const char *pred_code(predctx *c, int j)
     return c->code[j - 1];
 }
 
-/* A numeric constant, exactly (the string is parsed with correct rounding). */
+/* A numeric constant, exactly (the string is parsed with correct rounding), with a point in every locale. */
 static void pred_double(sbuf *b, double x)
 {
+    char num[40], *p, *q;
     if (isnan(x)) sb_puts(b, "CAST('NaN' AS DOUBLE)");
     else if (x == INFINITY) sb_puts(b, "CAST('Infinity' AS DOUBLE)");
     else if (x == -INFINITY) sb_puts(b, "CAST('-Infinity' AS DOUBLE)");
-    else sb_printf(b, "CAST('%.17g' AS DOUBLE)", x);
+    else {
+	snprintf(num, sizeof num, "%.17g", x);
+	for (p = q = num; *p; p++)			/* (a separator can take several bytes) */
+	    if (strchr("0123456789+-e", *p)) *q++ = *p;
+	    else if (q == num || q[-1] != '.') *q++ = '.';
+	*q = '\0';
+	sb_printf(b, "CAST('%s' AS DOUBLE)", num);
+    }
 }
 
 /* A text constant: single quotes, doubled inside. */

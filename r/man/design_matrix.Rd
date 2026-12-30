@@ -219,7 +219,8 @@ What differs from DuckDB:
 \item A variable that SQL does not compute, such as \code{\link[stats:poly]{stats::poly()}}, is an
 error: R evaluates it only for DuckDB data.
 \item SQLite, MySQL and MariaDB have no \code{NaN}, and MySQL and MariaDB have no
-infinity: a column of a design that is infinite is an error there.
+infinity: a column of a design that is infinite, such as a division by
+zero, is an error there.
 \item SQLite, MySQL and MariaDB have no logical columns: \code{TRUE} is the number 1.
 \item SQL that you give as \code{DBI::SQL()} is read as DuckDB's, then translated.
 }

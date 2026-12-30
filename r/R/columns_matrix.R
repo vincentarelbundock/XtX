@@ -211,10 +211,10 @@ xtx_column_products <- function(x, y = NULL) {
     fr <- xtx_frame_ready(fr, sql, prune = TRUE)
     a <- ij$i
     b <- ij$j + off
-    products <- sprintf("SUM(%s * %s)", sql[a], sql[b])
+    products <- sprintf("COALESCE(SUM(%s * %s), 0)", sql[a], sql[b])
     if (any(unit)) {
-        products[unit[a]] <- sprintf("SUM(%s)", sql[b[unit[a]]])
-        products[unit[b]] <- sprintf("SUM(%s)", sql[a[unit[b]]])
+        products[unit[a]] <- sprintf("COALESCE(SUM(%s), 0)", sql[b[unit[a]]])
+        products[unit[b]] <- sprintf("COALESCE(SUM(%s), 0)", sql[a[unit[b]]])
         products[unit[a] & unit[b]] <- "COUNT(*)"
     }
     items <- c(
@@ -246,8 +246,7 @@ xtx_column_products <- function(x, y = NULL) {
         nd$count_cache$G <- as.integer(res[[paste0(nd$id, "_ng")]])
     }
     v <- vapply(seq_len(nrow(ij)), function(p) as.double(res[[paste0("p", p)]]), 0)
-    ## (NULL, the sum of no value, is 0)
-    v[is.na(v) & !is.nan(v)] <- 0
+    v[is.na(v)] <- NaN # NULL: SQLite has no NaN (a sum of no rows is 0 in SQL)
     miss <- !nn
     miss[!nn] <- vapply(which(!nn), function(j) isTRUE(as.numeric(res[[paste0("n", j)]]) > 0), NA)
     v[miss[ij$i] | miss[ij$j + off]] <- NA_real_

@@ -244,7 +244,7 @@ xtx_sql_run <- function(D, p) {
         for (i in which(p$items[, 1L] == k - 1L)) {
             r <- parts[[p$items[i, 3L]]]
             m <- as.double(r[[paste0("__xtx_m", p$items[i, 2L])]])
-            m[is.na(m) & !is.nan(m)] <- 0
+            m[is.na(m)] <- NaN # NULL: SQLite has no NaN (a sum of no rows is 0 in SQL)
             out[[i]] <- list(res = r, m = m)
         }
     }

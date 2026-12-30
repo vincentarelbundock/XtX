@@ -10,6 +10,7 @@ SQLite always runs.  The others need a server, named by an environment variable:
 
 from __future__ import annotations
 
+import locale
 import os
 import sqlite3
 
@@ -20,6 +21,7 @@ from formulaic import model_matrix
 
 import XtX
 from XtX import _core
+from XtX._remote_dialects import DialectConnection
 
 M = XtX.FormulaicMaterializer
 
@@ -240,14 +242,194 @@ def test_infinity_is_never_a_missing_value(con):
     assert not np.isfinite(XX).all()
 
 
+def _name(con):
+    return DialectConnection(con).dialect
+
+
+def _table(con, columns, rows):
+    """The table xtx_e, on the databases that make one with these words."""
+    if _name(con) in ("spark", "trino"):
+        pytest.skip("no table of these types")
+    run = getattr(con, "exec_driver_sql", None) or con.cursor().execute
+    run("DROP TABLE IF EXISTS xtx_e")
+    run(f"CREATE TABLE xtx_e ({columns})")
+    run("INSERT INTO xtx_e VALUES " + ", ".join(rows))
+    if hasattr(con, "exec_driver_sql"):
+        con.commit()
+
+
+def _design(con, formula):
+    return model_matrix(formula, con, materializer=M, materializer_params={"table": "xtx_e"})
+
+
+U1, U2 = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"
+
+
+@pytest.mark.parametrize("database, kind, keys", [
+    ("postgres", "CHAR(3)", ["ab", "c", "ab", "C"]), ("postgres", "UUID", [U1, U2, U1, U1]),
+    ("postgres", "CITEXT", ["a", "b", "A", "a"]), ("sqlite", "TEXT COLLATE NOCASE", ["a", "b", "A", "a"]),
+    ("mysql", "VARCHAR(5)", ["a", "b", "A", "a"]), ("mariadb", "VARCHAR(5)", ["a", "b", "A", "a"]),
+    ("mysql", "CHAR(3)", ["ab", "c", "ab", "C"]), ("mariadb", "CHAR(3)", ["ab", "c", "ab", "C"])])
+def test_text_types_with_a_comparison_of_their_own(con, database, kind, keys):
+    if _name(con) != database:
+        pytest.skip("another database")
+    if kind == "CITEXT":
+        try:
+            con.execute("CREATE EXTENSION IF NOT EXISTS citext")
+        except Exception:
+            pytest.skip("no extension citext")
+    y = np.array([1.0, 2, 4, 8])
+    _table(con, f"y DOUBLE PRECISION, k {kind}", [f"({v}, '{k}')" for v, k in zip(y, keys)])
+    R = _design(con, "~ 0 + k")
+    D = model_matrix("~ 0 + k", pd.DataFrame({"y": y, "k": keys}), materializer=M)
+    np.testing.assert_array_equal(R.crossprod(), D.crossprod())
+    np.testing.assert_array_equal(R.T @ "y", D.T @ y)
+    for lazy in (True, False):
+        g = XtX.design_groups(R, "k", lazy=lazy)
+        z = R.column("y") - g @ ((g.T @ R.column("y")) / g.counts)
+        np.testing.assert_allclose((z**2).sum(), ((y - np.asarray(D) @ ((D.T @ y) / np.diag(D.crossprod())))**2).sum())
+
+
+@pytest.mark.parametrize("sql, value", [
+    ("i / 2", lambda d: d["i"] / 2), ("2 * i / 3", lambda d: 2 * d["i"] / 3), ("i/(1 + i)/2", lambda d: d["i"] / (1 + d["i"]) / 2),
+    ("w / -w", lambda d: -np.ones(len(d))), ("i /* a / b */ / 4", lambda d: d["i"] / 4), ("log(w)", lambda d: np.log10(d["w"])),
+    ("w / CASE WHEN i = 0 THEN 4 ELSE i END", lambda d: d["w"] / d["i"].replace(0, 4)),
+    ("CASE WHEN i > 1 THEN (w)::DOUBLE ELSE (2.5)::DOUBLE END", lambda d: d["w"].where(d["i"] > 1, 2.5))])
+def test_expressions_of_duckdb(con, sql, value):
+    R = model_matrix("~ 1", con, materializer=M, materializer_params={"table": "xtx_d"})
+    np.testing.assert_allclose(R.T @ sql, [value(_data()).sum()])
+
+
+def test_division_by_zero_is_infinite_or_an_error(con):
+    x, z = np.array([1.0, -2, 0, 3]), np.array([0.0, 0, 0, 4])
+    _table(con, "x DOUBLE PRECISION, z DOUBLE PRECISION, i INTEGER", [f"({a}, {b}, {int(b)})" for a, b in zip(x, z)])
+    for ratio in ("I(x / z)", "I(x / i)"):
+        if _name(con) in ("mysql", "mariadb"):
+            with pytest.raises(Exception, match="out of range"):
+                _design(con, f"~ {ratio}").crossprod()
+        else:  # (0 / 0 is NaN, a missing value)
+            R = _design(con, f"~ {ratio}")
+            assert R.shape[0] == 3
+            assert R.crossprod()[1, 1] == np.inf
+    R = _design(con, "~ x")
+    if _name(con) not in ("mysql", "mariadb"):
+        assert (R.column("x") / R.column("z") > 1).sum() == 1
+        assert (R.column("x") / R.column("z") < -1).sum() == 1
+
+
+def test_a_sum_that_is_undefined_or_overflows_is_not_a_number(con):
+    name = _name(con)
+    rows = ["(1.2e154, 1e308, 1)", "(1.2e154, 1e308, 1)", "(1.2e154, 1e308, -1)", "(1, 1, -1)"]
+    _table(con, "x DOUBLE PRECISION, y DOUBLE PRECISION, z DOUBLE PRECISION", rows)
+    R = _design(con, "~ 0 + z + x")
+    big, y = R.column("z") * R.column("y"), R.column("y")
+    for f in (lambda: R.crossprod()[1, 1], lambda: y.sum(), lambda: (R.T @ "y")[1], lambda: (big * 10).sum(),
+              lambda: XtX.design_statistic(XtX.column_stack([y]), "sum", by=XtX.design_groups(R, "z")).to_numpy().max()):
+        if name == "sqlite":
+            with np.errstate(all="ignore"):
+                assert not np.isfinite(f()), f
+        else:
+            with pytest.raises(Exception, match="out of range"):
+                f()
+
+
+def test_exp_and_sqrt_outside_their_range(con):
+    d = pd.DataFrame({"x": [-800.0, -1, 0, 1, 700], "z": [-1.0, 4, 9, 16, 25]})
+    _table(con, "x DOUBLE PRECISION, z DOUBLE PRECISION", [f"({a}, {b})" for a, b in zip(d.x, d.z)])
+    with np.errstate(all="ignore"):
+        for formula in ("~ np.exp(x)", "~ np.sqrt(z) + x"):
+            D = model_matrix(formula, d, materializer=M)
+            R = _design(con, formula)
+            assert R.shape == D.shape
+            np.testing.assert_allclose(R.sum(), D.sum())
+        if _name(con) not in ("mysql", "mariadb"):
+            c = _design(con, "~ 1").column("x")
+            assert np.exp(2 * c).sum() == np.inf
+            np.testing.assert_allclose((1 / (1 + np.exp(-2 * c))).sum(), (1 / (1 + np.exp(-2 * d.x))).sum())
+
+
+def test_backslashes_whatever_the_session_says_of_them(con):
+    name = _name(con)
+    if name not in ("postgres", "mysql", "mariadb"):
+        pytest.skip("no such setting")
+    run = getattr(con, "exec_driver_sql", None) or con.execute
+    off, on = (("SET standard_conforming_strings = off", "SET standard_conforming_strings = on") if name == "postgres"
+               else ("SET sql_mode = 'NO_BACKSLASH_ESCAPES'", "SET sql_mode = DEFAULT"))
+    run(off)
+    try:
+        r, m = _pair(con, "y ~ x + f")
+        b = np.arange(1.0, m.rhs.shape[1] + 1)
+        np.testing.assert_allclose((r.rhs @ b).sum(), (m.rhs @ b).sum())
+        d = _data().loc[m.rhs.index]
+        g = XtX.design_groups(r.rhs, "f", lazy=False)
+        want = d["y"].to_numpy() - d.groupby("f")["y"].transform("mean").to_numpy()
+        z = r.rhs.column("y") - g @ ((g.T @ r.rhs.column("y")) / g.counts)
+        np.testing.assert_allclose((z**2).sum(), (want**2).sum())
+    finally:
+        run(on)
+
+
+def test_a_query_reads_a_truth_value_of_another_query(con):
+    sql = ("SELECT SUM(CAST(s.f AS DOUBLE)) AS a, SUM(CAST(s.g AS DOUBLE) * s.w) AS b FROM "
+           "(SELECT t.f AS f, t.w, NOT t.f AS g FROM (SELECT w, i > 1 AS f FROM xtx_d) AS t) AS s")
+    d, got = _data(), DialectConnection(con).execute(sql).fetchall()[0]
+    np.testing.assert_allclose(np.array(got, dtype=float), [(d["i"] > 1).sum(), d["w"][d["i"] <= 1].sum()])
+
+
+def test_sqlite_reads_every_column_and_joins_by_an_index():
+    con = sqlite3.connect(":memory:")
+    con.execute('CREATE TABLE xtx_e (y REAL, "#n" REAL, k TEXT)')
+    con.executemany("INSERT INTO xtx_e VALUES (?, ?, ?)", [(float(i), float(i % 3), f"g{i % 700}") for i in range(1400)])
+    assert list(_design(con, "~ .").columns)[:3] == ["Intercept", "y", "#n"]
+    R = _design(con, "~ y")
+    g = XtX.design_groups(R, "k", lazy=False)
+    np.testing.assert_allclose((g @ np.arange(700.0)).sum(), 2 * sum(range(700)))
+    plan = con.execute("EXPLAIN QUERY PLAN " + R._con.translate(R._log[-1])).fetchall()
+    assert any("AUTOMATIC" in row[3] for row in plan)
+
+
+@pytest.mark.parametrize("category, names", [
+    ("LC_NUMERIC", ["fr_FR.UTF-8", "de_DE.UTF-8", "fr_CA.UTF-8", "French_France.1252"]),
+    ("LC_CTYPE", ["tr_TR.UTF-8", "Turkish_Turkey.1254"])])
+def test_the_locale_does_not_change_the_sql(category, names):
+    con, category = _sqlite(), getattr(locale, category)
+    r, m = _pair(con, "y ~ x + f + C(i)")
+    b = np.linspace(0.5, 2.75, m.rhs.shape[1])
+    old = locale.setlocale(category)
+    for name in names:
+        try:
+            locale.setlocale(category, name)
+            break
+        except locale.Error:
+            pass
+    else:
+        pytest.skip("no such locale here")
+    try:
+        np.testing.assert_allclose((r.rhs @ b).sum(), (m.rhs @ b).sum())
+        np.testing.assert_allclose(r.rhs.crossprod(weights="w"), m.rhs.crossprod(weights=_data().loc[m.rhs.index, "w"]))
+        sets = "SELECT i, SUM(w) FROM xtx_d GROUP BY GROUPING SETS ((i), ())"
+        assert len(DialectConnection(con).execute(sets).fetchall()) == 5
+    finally:
+        locale.setlocale(category, old)
+
+
 # The text of the statements: no server needed
+@pytest.mark.parametrize("dialect", ["sqlite", "mysql", "mariadb"])
+@pytest.mark.parametrize("end", ["", " ", " x", " ()", " (f"])
+def test_grouping_sets_without_sets(dialect, end):
+    sql = "SELECT f FROM t GROUP BY GROUPING SETS" + end
+    assert _core.sql_translate(dialect, sql, [], "").startswith("SELECT f FROM t")
+
+
 @pytest.mark.parametrize("dialect", ["postgres", "sqlite", "mysql", "mariadb", "spark", "trino", "bigquery"])
 def test_strings_and_names_are_quoted(dialect):
     sql = _core.sql_translate(dialect, """SELECT s."a""b`" AS k FROM "sch"."Tab" AS s WHERE s.f = 'it''s \\'""", [], "")
     back = dialect in ("mysql", "mariadb", "spark", "bigquery")
     assert ("`sch`.`Tab`" if back else '"sch"."Tab"') in sql
     assert {"bigquery": '`a"b\\``'}.get(dialect, '`a"b```' if back else '"a""b`"') in sql
-    text = {"mysql": "'it''s \\\\'", "mariadb": "'it''s \\\\'", "spark": "'it\\'s \\\\'", "bigquery": "'it\\'s \\\\'"}
+    mysql = "_utf8mb4 X'69742773205C'"  # (whatever sql_mode says of backslashes)
+    text = {"mysql": mysql, "mariadb": mysql, "postgres": "E'it''s \\\\'", "spark": "'it\\'s \\\\'",
+            "bigquery": "'it\\'s \\\\'"}
     assert sql.endswith(text.get(dialect, "'it''s \\'"))
 
 

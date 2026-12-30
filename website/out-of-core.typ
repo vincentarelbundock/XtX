@@ -166,7 +166,7 @@ Tested means that the results are those of the same rows in memory. For BigQuery
 Some things differ from DuckDB:
 
 - Functions that SQL does not compute, such as `poly()`, are an error. From DuckDB, R evaluates them.
-- MySQL and MariaDB have no infinity: a term that is infinite is an error there.
+- MySQL and MariaDB have no infinity: a term that is infinite, such as a division by zero, is an error there.
 - SQLite, MySQL and MariaDB have no Boolean columns: true is the number 1.
 - SQL expressions that you write are read as DuckDB's, then translated.
 

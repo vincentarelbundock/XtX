@@ -1086,6 +1086,9 @@ void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double
    Numeric expressions and the row filter are SQL strings translated by the
    host; levels, contrasts and the assembly of the results are not here. */
 
+/* A letter of SQL's keywords in lower case; is it a letter?  ASCII only, whatever the locale. */
+int xtx_sql_lower(int c);
+int xtx_sql_alpha(int c);
 /* The SQL of other databases (dialect.c).  The number of a dialect: 0 "duckdb", "postgres", "sqlite", "mysql",
    "mariadb", "spark" (and Databricks), "trino" (and Athena), "bigquery"; -1 for another name. */
 int xtx_sql_dialect(const char *name);

@@ -135,6 +135,16 @@ for (db in names(cons)) {
         )
     }
     expect_true(is.na(crossprod(design_column(R, "w"), with(R, ifelse(y > 0, y, NA)))[1L]), info = db)
+    expect_equal(crossprod(cbind(a = y > 0, b = y)), crossprod(cbind(a = k$y > 0, b = k$y)), info = db)
+    ## the sum of no rows, and a sum that is not a number (an error without infinity)
+    none <- R[with(R, y > 1e6), ]
+    expect_equal(sum(design_column(none, "y")), 0, info = db)
+    expect_equal(crossprod(none), 0 * crossprod(D), info = db)
+    if (db == "sqlite") {
+        big <- 1e200 * 1e200 * design_column(R, "y")
+        expect_true(is.nan(sum(big)), info = db)
+        expect_true(is.nan(crossprod(big, abs(y))), info = db)
+    }
     expect_error(design_matrix(~ cumsum(x), con, table = "xtx_r", na.action = na.omit), "DuckDB", info = db)
     DBI::dbRemoveTable(con, "xtx_r")
     DBI::dbDisconnect(con)

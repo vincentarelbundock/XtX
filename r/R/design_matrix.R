@@ -182,7 +182,8 @@
 #' * A variable that SQL does not compute, such as [stats::poly()], is an
 #'   error: R evaluates it only for DuckDB data.
 #' * SQLite, MySQL and MariaDB have no `NaN`, and MySQL and MariaDB have no
-#'   infinity: a column of a design that is infinite is an error there.
+#'   infinity: a column of a design that is infinite, such as a division by
+#'   zero, is an error there.
 #' * SQLite, MySQL and MariaDB have no logical columns: `TRUE` is the number 1.
 #' * SQL that you give as `DBI::SQL()` is read as DuckDB's, then translated.
 #'

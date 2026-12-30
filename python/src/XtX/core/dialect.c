@@ -11,7 +11,6 @@
  *  missing value: see INF_ERROR).
  */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +25,7 @@ static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mys
 
 #define BIT(d) (1u << (d))
 #define MYSQLS (BIT(MYSQL) | BIT(MARIADB))
-#define TEXT_COLLATION (MYSQLS | BIT(SQLITE))
+#define OWN_TEXT (MYSQLS | BIT(POSTGRES) | BIT(SQLITE))	/* a text column compares by a rule of its own */
 #define NO_NAN (BIT(SQLITE) | MYSQLS)
 #define BACKTICK (MYSQLS | BIT(SPARK) | BIT(BIGQUERY))
 #define BOOL_TYPE (BIT(POSTGRES) | BIT(BIGQUERY))	/* has Booleans, without a cast to numbers */
@@ -35,7 +34,14 @@ static const char *const NAMES[NDIALECT] = {"duckdb", "postgres", "sqlite", "mys
 
 typedef struct { char *p; size_t n, cap; int bad; } sbuf;
 typedef xtx_sql_token token;
-typedef struct { const char *sql, *kinds; token *t; int n, d, ncol, raw; const char *const *cols; sbuf b; } trans;
+typedef struct {
+    const char *sql, *kinds;
+    token *t;
+    int n, d, ncol, raw;				/* raw: a text column is in a cast already */
+    const char *const *cols;
+    int *flag, nflag;					/* the names that a query gives to truth values (see flags()) */
+    sbuf b;
+} trans;
 
 static void add(trans *x, const char *s, size_t len)
 {
@@ -61,8 +67,13 @@ static int in(const trans *x, unsigned set) { return (BIT(x->d) & set) != 0; }
 /* ------------------------------------------------------------------------
    Tokens
    ------------------------------------------------------------------------ */
-static int name_start(int c) { return isalpha(c) || c == '_' || c >= 128; }
-static int name_char(int c) { return name_start(c) || isdigit(c) || c == '$'; }
+/* ASCII only: the keywords of SQL do not depend on the locale of the session. */
+int xtx_sql_lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+int xtx_sql_alpha(int c) { c = xtx_sql_lower(c); return c >= 'a' && c <= 'z'; }
+static int digit(int c) { return c >= '0' && c <= '9'; }
+static int blank(int c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+static int name_start(int c) { return xtx_sql_alpha(c) || c == '_' || c >= 128; }
+static int name_char(int c) { return name_start(c) || digit(c) || c == '$'; }
 
 /* The tokens of a statement (malloc'ed): 1, 0 when memory runs out, -1 when its brackets or quotes do not match. */
 int xtx_sql_tokenize(const char *z, xtx_sql_token **out, int *count)
@@ -76,7 +87,7 @@ int xtx_sql_tokenize(const char *z, xtx_sql_token **out, int *count)
 	unsigned char c = (unsigned char) z[i];
 	token *t = &tok[n];
 	int s = i;
-	if (isspace(c)) { i++; continue; }
+	if (blank(c)) { i++; continue; }
 	t->m = -1;
 	if (c == '\'' || c == '"') {
 	    for (i++; i < len; i++)
@@ -90,8 +101,8 @@ int xtx_sql_tokenize(const char *z, xtx_sql_token **out, int *count)
 	} else if (name_start(c)) {
 	    while (i < len && name_char((unsigned char) z[i])) i++;
 	    t->k = 'i';
-	} else if (isdigit(c) || (c == '.' && isdigit((unsigned char) z[i + 1]))) {
-	    while (i < len && (isalnum((unsigned char) z[i]) || z[i] == '.' ||
+	} else if (digit(c) || (c == '.' && digit(z[i + 1]))) {
+	    while (i < len && (xtx_sql_alpha((unsigned char) z[i]) || digit(z[i]) || z[i] == '.' ||
 			       ((z[i] == '+' || z[i] == '-') && (z[i - 1] == 'e' || z[i - 1] == 'E')))) i++;
 	    t->k = 'n';
 	} else {
@@ -121,7 +132,7 @@ static int is(const trans *x, int i, const char *w)
 {
     int k, len = (int) strlen(w);
     if (i < 0 || i >= x->n || x->t[i].e - x->t[i].s != len) return 0;
-    for (k = 0; k < len; k++) if (tolower((unsigned char) x->sql[x->t[i].s + k]) != w[k]) return 0;
+    for (k = 0; k < len; k++) if (xtx_sql_lower((unsigned char) x->sql[x->t[i].s + k]) != w[k]) return 0;
     return 1;
 }
 
@@ -183,15 +194,32 @@ static void put_name(trans *x, int i)
     free(raw);
 }
 
+/* A blank before token i, as the source has one? */
+static int spaced(const trans *x, int i) { return i > 0 && x->t[i].s > x->t[i - 1].e; }
+
+/* A string.  With a backslash it is written in hexadecimal in MySQL and MariaDB and as E'...' in PostgreSQL, where a
+   setting of the session decides what a backslash is in an ordinary string. */
 static void put_string(trans *x, int i)
 {
     const char *s = x->sql + x->t[i].s;
-    int len = x->t[i].e - x->t[i].s, k;
-    if (!in(x, BACKTICK)) { add(x, s, (size_t) len); return; }
+    int len = x->t[i].e - x->t[i].s, k, slash = memchr(s, '\\', (size_t) len) != NULL;
+    if (slash && in(x, MYSQLS)) {
+	char hex[3];
+	put(x, "_utf8mb4 X'");
+	for (k = 1; k < len - 1; k++) {
+	    snprintf(hex, sizeof hex, "%02X", (unsigned) (unsigned char) s[k]);
+	    add(x, hex, 2);
+	    if (s[k] == '\'') k++;
+	}
+	put(x, "'");
+	return;
+    }
+    if (slash && x->d == POSTGRES && (spaced(x, i) || !is(x, i - 1, "e"))) put(x, "E");
+    else if (!in(x, BIT(SPARK) | BIT(BIGQUERY))) { add(x, s, (size_t) len); return; }
     put(x, "'");
     for (k = 1; k < len - 1; k++) {
 	if (s[k] == '\\') put(x, "\\\\");
-	else if (s[k] == '\'') { put(x, in(x, MYSQLS) ? "''" : "\\'"); k++; }
+	else if (s[k] == '\'') { put(x, x->d == POSTGRES ? "''" : "\\'"); k++; }
 	else add(x, s + k, 1);
     }
     put(x, "'");
@@ -224,6 +252,9 @@ static int column_kind(const trans *x, int i)
 	for (j = 0; j < n && *b && s[j] == *b; j++, b++) if (q && s[j] == '"') j++;
 	if (j == n && !*b) return x->kinds[k];
     }
+    for (k = 0; k < x->nflag; k++)
+	if (x->t[x->flag[k]].e - x->t[x->flag[k]].s == x->t[i].e - x->t[i].s &&
+	    !strncmp(x->sql + x->t[x->flag[k]].s, x->sql + x->t[i].s, (size_t) (x->t[i].e - x->t[i].s))) return 'b';
     return 0;
 }
 
@@ -244,6 +275,27 @@ static int is_bool(const trans *x, int lo, int hi)
 	if (is(x, lo, "coalesce")) return is_bool(x, lo + 2, find(x, lo + 2, hi - 1, ","));
     }
     return 0;
+}
+
+/* The names of truth values, "x > 2 AS name": a query around that one can cast the name to a number.  From the last
+   token, since a query is after those that read it (but for common table expressions, hence the repetition). */
+static void flags(trans *x)
+{
+    int i, a, n;
+    x->flag = (int *) malloc((size_t) (x->n + 1) * sizeof(int));
+    if (!x->flag) { x->b.bad = 1; return; }
+    do {
+	n = x->nflag;
+	for (i = x->n - 2; i > 0; i--) {
+	    if (!is(x, i, "as") || !is_name(x, i + 1) || column_kind(x, i + 1)) continue;
+	    for (a = i; a > 0; a--) {			/* a: the start of the item */
+		const token *t = &x->t[a - 1];
+		if (t->k == ',' || t->k == '(' || is(x, a - 1, "select") || is(x, a - 1, "from")) break;
+		if (t->k == ')' || t->k == ']') a = t->m + 1;
+	    }
+	    if (a > 0 && (x->t[a - 1].k == ',' || is(x, a - 1, "select")) && is_bool(x, a, i)) x->flag[x->nflag++] = i + 1;
+	}
+    } while (x->nflag > n);
 }
 
 /* ------------------------------------------------------------------------
@@ -275,13 +327,16 @@ static void put_inf(trans *x, int minus)
     put(x, ")");
 }
 
-/* The text of the expression lo..hi, compared byte by byte: the default of some databases ignores case. */
+/* The text of the expression lo..hi, compared byte by byte: some databases ignore case, or blanks at the end. */
 static void put_text(trans *x, int lo, int hi)
 {
-    wrap(x, "CAST(", lo, hi, x->d == POSTGRES || x->d == SQLITE ? " AS TEXT)" :
+    int raw = x->raw;
+    x->raw = 1;						/* (one cast, not a cast of a cast) */
+    wrap(x, "CAST(", lo, hi, x->d == POSTGRES ? " AS TEXT) COLLATE \"C\"" : x->d == SQLITE ? " AS TEXT) COLLATE BINARY" :
 	 x->d == MYSQL ? " AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_bin" :
 	 x->d == MARIADB ? " AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_nopad_bin" :
 	 in(x, BIT(SPARK) | BIT(BIGQUERY)) ? " AS STRING)" : " AS VARCHAR)");
+    x->raw = raw;
 }
 
 static void put_cast(trans *x, int lo, int hi, int type)
@@ -378,6 +433,29 @@ static int put_function(trans *x, int i, int lo, int hi)
     }
     if (d == SQLITE && (is(x, i, "log2") || is(x, i, "ln"))) {	/* (some builds have only log(), of base 10 or e) */
 	wrap(x, "(log(", lo, hi, is(x, i, "ln") ? ") / log(2.718281828459045235))" : ") / log(2.0))");
+	return 1;
+    }
+    if (is(x, i, "log") && c == hi && in(x, MYSQLS | BIT(SPARK) | BIT(TRINO) | BIT(BIGQUERY))) {
+	wrap(x, "LOG10(", lo, hi, ")");			/* (log() is the natural one there, or takes two arguments) */
+	return 1;
+    }
+    if (d == POSTGRES && (is(x, i, "exp") || is(x, i, "sqrt"))) {	/* (errors where the result is 0, infinite or NaN) */
+	int e = is(x, i, "exp");
+	wrap(x, e ? "exp((" : "sqrt((", lo, hi, ") * CASE WHEN (");
+	wrap(x, "", lo, hi, e ? ") BETWEEN -745 AND 709.782712893384 THEN 1 ELSE " : ") >= 0 THEN 1 ELSE ");
+	if (e) put_inf(x, 0); else put_nan(x);
+	put(x, " END)");
+	return 1;
+    }
+    /* A sum that is NaN is NULL in SQLite, but total() of no rows is 0.  The product makes MySQL and MariaDB look at
+       the result of the sum: one that overflows is 0 there without it. */
+    if (d == SQLITE && is(x, i, "coalesce") && is(x, lo, "sum") && x->t[lo + 1].k == '(' && x->t[lo + 1].m == c - 1 &&
+	c + 2 == hi && is(x, c + 1, "0")) {
+	wrap(x, "TOTAL(", lo + 2, c - 1, ")");
+	return 1;
+    }
+    if (in(x, MYSQLS) && (is(x, i, "sum") || is(x, i, "avg"))) {
+	wrap(x, is(x, i, "sum") ? "1e0 * SUM(" : "1e0 * AVG(", lo, hi, ")");
 	return 1;
     }
     if (is(x, i, "pow") && c < hi) {
@@ -480,7 +558,7 @@ static void put_items(trans *x, int lo, int hi, int slo, int shi)
 	    put(x, num);
 	    wrap(x, " ", as, b, NULL);
 	} else emit(x, a, b);
-	if (b == a + 3 && is(x, a, "s") && x->t[a + 1].k == '.' && in(x, TEXT_COLLATION) && column_kind(x, a + 2) == 't') {
+	if (b == a + 3 && is(x, a, "s") && x->t[a + 1].k == '.' && in(x, OWN_TEXT) && column_kind(x, a + 2) == 't') {
 	    put(x, " AS ");				/* (the name that the cast hides) */
 	    put_name(x, a + 2);
 	}
@@ -493,7 +571,8 @@ static void put_select(trans *x, int lo, int hi)
 {
     int from = find(x, lo, hi, "from"), group = find(x, lo, hi, "group"), order = find(x, lo, hi, "order");
     int limit = find(x, lo, hi, "limit"), end = min2(order, limit), items = lo + 1, s, first = 1;
-    int distinct = is(x, items, "distinct"), sets = group < hi && is(x, group + 2, "grouping");
+    int distinct = is(x, items, "distinct"), sets = group + 4 < hi && is(x, group + 2, "grouping") &&
+	x->t[group + 4].k == '(' && x->t[group + 4].m > group + 5;
     int sets_lo = sets ? group + 5 : 0, sets_hi = sets ? x->t[group + 4].m : 0;
     if (distinct) items++;
     for (s = sets_lo;; s = after(x, s) + 1) {		/* (once, but for the grouping sets of a database without) */
@@ -527,13 +606,17 @@ static int put_values(trans *x, int i)
     if (!is(x, as, "as") || !is_name(x, as + 1) || cols >= x->n || x->t[cols].k != '(') return i;
     cend = x->t[cols].m;
     if (x->d == SQLITE) {				/* (a UNION has at most 500 parts) */
-	char num[32];
+	/* For a join, SQLite makes an index of the key only when it has a type and the query is not flattened. */
+	const token *key = &x->t[i + 3 + is(x, i + 3, "-")];	/* (a constant of the first row) */
+	const char *type = key->k == 's' ? "TEXT" : key->k == 'n' ? "NUMERIC" : NULL;
+	char num[64];
 	put(x, "(SELECT ");
 	for (a = cols + 1, k = 1; a < cend; a += 2, k++) {
-	    snprintf(num, sizeof num, "%scolumn%d AS ", k > 1 ? ", " : "", k);
+	    if (k == 1 && type) snprintf(num, sizeof num, "CAST(column1 AS %s) AS ", type);
+	    else snprintf(num, sizeof num, "%scolumn%d AS ", k > 1 ? ", " : "", k);
 	    wrap(x, num, a, a + 1, NULL);
 	}
-	wrap(x, " FROM (", i + 1, end, ")) AS ");
+	wrap(x, " FROM (", i + 1, end, ") LIMIT -1) AS ");
 	emit(x, as + 1, as + 2);
 	return cend + 1;
     }
@@ -557,17 +640,70 @@ static int put_values(trans *x, int i)
     return cend + 1;
 }
 
-/* A blank before token i, as the source has one? */
-static int spaced(const trans *x, int i) { return i > 0 && x->t[i].s > x->t[i - 1].e; }
-
 /* The primary expression at i (a name, a constant, a call or a bracket): the token after it. */
 static int primary(const trans *x, int i)
 {
+    static const char *const words[] = {"select", "where", "on", "by", "when", "then", "else", "and", "or", "not", "in",
+					"between", "like", NULL};
+    int j;
+    for (j = 0; words[j]; j++) if (is(x, i, words[j])) return i + 1;
     if (is_name(x, i)) {
 	while (i + 2 < x->n && x->t[i + 1].k == '.' && is_name(x, i + 2)) i += 2;
 	return i + 1 < x->n && x->t[i + 1].k == '(' ? x->t[i + 1].m + 1 : i + 1;
     }
     return after(x, i);
+}
+
+/* The operand of a division at i: the token after its sign, its expression and its casts; hi + 1 if there is none. */
+static int divisor(const trans *x, int i, int hi)
+{
+    while (i < hi && (x->t[i].k == '-' || x->t[i].k == '+')) i++;
+    if (i >= hi) return hi + 1;
+    i = is(x, i, "case") ? find(x, i + 1, hi, "end") + 1 : primary(x, i);
+    while (i + 1 < hi && (is(x, i, "over") || is(x, i, "filter"))) i = after(x, i + 1);
+    while (i + 1 < hi && is(x, i, "::")) i += 2;
+    return i;
+}
+
+/* Is lo..hi a constant other than 0? */
+static int nonzero(const trans *x, int lo, int hi)
+{
+    const char *s;
+    strip(x, &lo, &hi);
+    if (hi - lo == 6 && is(x, lo, "cast")) { lo += 2; hi = lo + 1; }
+    if (hi != lo + 1 || (x->t[lo].k != 'n' && special(x, lo) != 4)) return 0;
+    for (s = x->sql + x->t[lo].s; s < x->sql + x->t[lo].e && xtx_sql_lower(*s) != 'e'; s++)
+	if (*s >= '1' && *s <= '9') return 1;
+    return 0;
+}
+
+/* a / b, at the operator i, whose divisor is lo..hi: a double, as in DuckDB (of two integers a whole number in some
+   databases), and infinite or NaN when b is 0 (NULL, a missing value, or an error).  a is written already, so that b
+   and a factor of a do it all: a * CASE WHEN b = 0 THEN <infinity> ELSE 1 END / CASE WHEN b = 0 THEN 1 ELSE b END.
+   Without infinity the factor, twice, overflows, but for a = 0. */
+static void put_division(trans *x, int lo, int hi)
+{
+    int k;
+    if (x->d == TRINO || nonzero(x, lo, hi)) {
+	if (in(x, BIT(POSTGRES) | BIT(SQLITE) | BIT(TRINO))) { put(x, "* CAST(1 AS "); put_double(x); put(x, ") "); }
+	wrap(x, "/ ", lo, hi, NULL);
+	return;
+    }
+    for (k = 0; k < 1 + (in(x, MYSQLS) != 0); k++) {
+	wrap(x, "* CASE WHEN (", lo, hi, ") = 0 THEN ");
+	if (in(x, MYSQLS)) put(x, "1e308"); else put_inf(x, 0);
+	put(x, " ELSE 1e0 END ");
+    }
+    if (in(x, MYSQLS)) { wrap(x, "/ (", lo, hi, ")"); return; }
+    wrap(x, "/ CASE WHEN (", lo, hi, ") = 0 THEN 1e0 ELSE ");
+    wrap(x, "", lo, hi, " END");
+}
+
+/* Is token i a slash or a star that touches another one: // or the mark of a comment? */
+static int joined(const trans *x, int i)
+{
+    return i > 0 && i < x->n && !spaced(x, i) && (x->t[i - 1].k == '/' || x->t[i - 1].k == '*') &&
+	(x->t[i].k == '/' || x->t[i].k == '*');
 }
 
 static void emit(trans *x, int lo, int hi)
@@ -583,12 +719,11 @@ static void emit(trans *x, int lo, int hi)
 	    i = next + 2;
 	    continue;
 	}
-	if (in(x, TEXT_COLLATION) && is(x, i, "s") && i + 2 < hi && x->t[i + 1].k == '.' &&
+	if (in(x, OWN_TEXT) && is(x, i, "s") && i + 2 < hi && x->t[i + 1].k == '.' &&
 	    column_kind(x, i + 2) == 't' && !x->raw) {	/* (a text column of the source) */
-	    x->raw = 1;
-	    if (x->d == SQLITE) wrap(x, "(", i, i + 3, " COLLATE BINARY)");
-	    else put_text(x, i, i + 3);
-	    x->raw = 0;
+	    put(x, "(");
+	    put_text(x, i, i + 3);
+	    put(x, ")");
 	    i += 3;
 	    continue;
 	}
@@ -612,6 +747,11 @@ static void emit(trans *x, int lo, int hi)
 	    emit(x, i + 1, t->m);
 	    add(x, x->sql + x->t[t->m].s, 1);
 	    i = t->m + 1;
+	    continue;
+	}
+	if (t->k == '/' && !joined(x, i) && !joined(x, i + 1) && (next = divisor(x, i + 1, hi)) <= hi) {
+	    put_division(x, i + 1, next);
+	    i = next;
 	    continue;
 	}
 	add(x, x->sql + t->s, (size_t) (t->e - t->s));
@@ -651,6 +791,7 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
     if (dialect == DUCKDB) add(&x, sql, strlen(sql));
     else {
 	ok = xtx_sql_tokenize(sql, &x.t, &x.n);
+	if (ok > 0 && in(&x, BOOL_TYPE)) flags(&x);
 	if (ok > 0) emit(&x, 0, x.n);
 	else if (ok < 0) add(&x, sql, strlen(sql));	/* (the database reports the syntax error) */
 	else x.b.bad = 1;
@@ -662,5 +803,6 @@ char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *cons
     }
     free(x.b.p);
     free(x.t);
+    free(x.flag);
     return out;
 }

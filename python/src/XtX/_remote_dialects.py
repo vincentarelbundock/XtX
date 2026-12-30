@@ -230,7 +230,7 @@ class DialectConnection:
         out = []
         for row in self._run(sql).fetchall():
             name, ty = (x.decode() if isinstance(x, bytes) else x for x in row[:2])
-            if not name or name.startswith("#"):  # Spark: the partitions of the table follow
+            if self.dialect == "spark" and (not name or name.startswith("#")):  # the partitions of the table follow
                 break
             out.append((name, ty))
         return out

@@ -68,6 +68,7 @@ xtx_column_aggregates <- function(cols, what, na.rm = TRUE) {
     )
     out <- lapply(what, function(a) vapply(seq_len(k), function(j) as.double(res[[sprintf("%s_%d", a, j)]]), 0))
     names(out) <- what
+    if (length(out$sum)) out$sum[is.na(out$sum)] <- NaN # NULL: SQLite has no NaN (a sum of no rows is 0 in SQL)
     out$nan <- out$nan - out$na
     as.data.frame(out)
 }
@@ -775,7 +776,7 @@ xtx_column_sums <- function(cols, narm) {
     items <- ifelse(
         narm,
         sprintf("COALESCE(SUM(NULLIF(CAST(%s AS DOUBLE), %s)), 0) AS s%d", sql, nan, seq_len(k)),
-        sprintf("SUM(CAST(%s AS DOUBLE)) AS s%d", sql, seq_len(k))
+        sprintf("COALESCE(SUM(CAST(%s AS DOUBLE)), 0) AS s%d", sql, seq_len(k))
     )
     cnt <- !narm & !nn
     items <- c(items, sprintf("SUM(CASE WHEN (%s) IS NULL THEN 1 ELSE 0 END) AS n%d", sql, seq_len(k))[cnt])
@@ -790,7 +791,7 @@ xtx_column_sums <- function(cols, narm) {
             if (cnt[j] && as.numeric(res[[paste0("n", j)]]) > 0) {
                 return(NA_real_)
             }
-            if (is.na(v) && !is.nan(v)) 0 else v
+            if (is.na(v)) NaN else v
         },
         0
     )
