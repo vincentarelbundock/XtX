@@ -93,11 +93,6 @@ xtx_plan_cache_get <- function(key) {
     NULL
 }
 
-xtx_plan_cache_clear <- function() {
-    xtx_plan_cache$entries <- list()
-    invisible(NULL)
-}
-
 xtx_plan_cache_set <- function(key, plan) {
     entries <- c(list(list(key = key, plan = plan)), xtx_plan_cache$entries)
     if (length(entries) > xtx_plan_cache_size) {

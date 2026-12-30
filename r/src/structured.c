@@ -350,16 +350,6 @@ SEXP xtx_response_restore(SEXP a, SEXP mask)
     return out;
 }
 
-/* Are all values finite, with non-zero absolute values within [lo, hi]?
-   (No allocation.) */
-SEXP xtx_in_range(SEXP x, SEXP lo_, SEXP hi_)
-{
-    double lo = asReal(lo_), hi = asReal(hi_), mn, mx;
-    if (!xtx_core_range_scan(REAL_RO(x), XLENGTH(x), &mn, &mx)) return ScalarLogical(0);
-    return ScalarLogical(!(mx > hi) && !(mn < lo));
-}
-
-
 /* ---- finished products (the contraction is in core/contract.c) ---- */
 
 /* X'Y (p x K), Y an n x K double matrix or vector; NULL: the column sums. */

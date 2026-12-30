@@ -353,8 +353,6 @@ int xtx_core_response_restore(const double *a, xtx_len n, xtx_len parts, const i
                               xtx_len k, const int *col_exp, double *out);
 
 int xtx_core_safe_scale(const double *v, xtx_len len);
-/* The sum of x[r] y[r] over r < nb (x NULL: of y[r]). */
-double xtx_core_dot(const double *x, const double *y, int nb);
 /* Are all values finite? */
 int xtx_core_all_finite(const double *v, xtx_len n);
 /* A lower bound on the absolute value of every non-zero entry of X. */
@@ -404,10 +402,8 @@ void xtx_core_struct_mult(const sctx *S, const double *const *P, int K, int nthr
 /* o = diag(X S X') (n) for S symmetric, from tables (see structured.c):
    Sdd (qd x qd, the dense part), A[t] [qd, L_t, ns_t], Mself[t]
    [L_t, ns_t, ns_t], and for each pair j = (pairs[2j], pairs[2j + 1]) of
-   terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. */
-void xtx_core_struct_quad(const sctx *S, const double *Sdd, const double *const *A,
-			  const double *const *Mself, int np, const int *pairs,
-			  const double *const *Mpair, int nthreads, double *o);
+   terms with factors, s < t, Mpair[j] [L_s, L_t, ns_s, ns_t]. With coef
+   (the tables P of xtx_core_struct_mult() for one column), also xb = X b. */
 void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *const *A,
 			  const double *const *Mself, int np, const int *pairs,
 			  const double *const *Mpair, int nthreads, double *o,
@@ -418,7 +414,6 @@ void xtx_core_struct_predict(const sctx *S, const double *Sdd, const double *con
    columns to cols (p ints) when not NULL. */
 int xtx_core_dense_columns(const sctx *S, int *cols);
 
-/* A' B for two designs without factors (p_A x p_B). */
 /* A tile plan borrows a term context or a column-major matrix. Callback
    input starts at row first. Write each requested derivative (non-NULL
    output) and return the tile sum. A NULL callback requests prediction.
@@ -619,13 +614,6 @@ typedef const xtx_crows *(*xtx_crows_lookup)(void *arg, int var, int sel);
    it. */
 typedef struct xtx_rows xtx_rows;
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na, xtx_crows_lookup lookup, void *arg);
-xtx_len xtx_rows_n(const xtx_rows *K);
-int xtx_rows_p(const xtx_rows *K);
-
-/* The columns of row i that can be non-zero, with their values, in
-   increasing order of column; returns how many.  With `force`, every
-   column.  cols and vals hold p entries. */
-int xtx_rows_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals);
 
 /* A Jacobian: rows s1[i] * x1_i + s2[i] * x2_i of one or two designs with
    the same dimensions (d2 and the scales optional; a scale of length 1 is

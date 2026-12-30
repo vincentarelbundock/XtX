@@ -135,7 +135,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_safe_product", (DL_FUNC) &xtx_safe_product, 2},
     {"xtx_response_split", (DL_FUNC) &xtx_response_split, 1},
     {"xtx_response_restore", (DL_FUNC) &xtx_response_restore, 2},
-    {"xtx_in_range", (DL_FUNC) &xtx_in_range, 3},
     {"xtx_codes_ok", (DL_FUNC) &xtx_codes_ok, 2},
     {"xtx_int_unique", (DL_FUNC) &xtx_int_unique, 1},
     {"xtx_str_unique", (DL_FUNC) &xtx_str_unique, 1},

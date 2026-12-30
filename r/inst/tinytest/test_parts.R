@@ -218,7 +218,7 @@ if (requireNamespace("pscl", quietly = TRUE)) {
 # a plan without training data prepares its fast path on first use
 # (plans are memoized on their pieces, so an equal model fitted above would
 # hand back its warmed plan: start from an empty cache)
-XtX:::xtx_plan_cache_clear()
+assign("entries", list(), envir = XtX:::xtx_plan_cache)
 fit <- lm(update(rhs, y ~ .), d)
 p <- plan_of(fit)
 expect_null(p$fast)
@@ -320,7 +320,7 @@ expect_true(strict_identical(X, reference(p, nd)))
 expect_error(plan_of(structure(list(), class = "not_a_model")), "terms\\(\\) method")
 
 # plans of fitted models are memoized on their pieces
-XtX:::xtx_plan_cache_clear()
+assign("entries", list(), envir = XtX:::xtx_plan_cache)
 fit1 <- lm(update(rhs, y ~ .), d)
 p1 <- plan_of(fit1)
 invisible(design_matrix(p1, nd))

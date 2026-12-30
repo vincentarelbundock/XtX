@@ -16,16 +16,16 @@ xtx_execution_plan <- function(x, cells = TRUE) {
               class = "xtx_execution")
 }
 
-xtx_vector_arg <- function(v, n, finite = TRUE) {
-    checkmate::assert_numeric(v, len = n, finite = finite, any.missing = !finite)
+xtx_vector_arg <- function(v, n) {
+    checkmate::assert_numeric(v, len = n, finite = TRUE, any.missing = FALSE)
     if (!is.null(dim(v))) stop("Expected a vector.")
     as.double(v)
 }
 
-xtx_rhs_arg <- function(v, n, finite = TRUE) {
-    if (is.null(dim(v))) return(xtx_vector_arg(v, n, finite))
+xtx_rhs_arg <- function(v, n) {
+    if (is.null(dim(v))) return(xtx_vector_arg(v, n))
     checkmate::assert_matrix(v, nrows = n, min.cols = 1L)
-    checkmate::assert_numeric(v, finite = finite, any.missing = !finite)
+    checkmate::assert_numeric(v, finite = TRUE, any.missing = FALSE)
     if (!is.double(v)) storage.mode(v) <- "double"
     v
 }

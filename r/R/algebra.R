@@ -1779,14 +1779,6 @@ xtx_safe_product <- function(x, scales = NULL) {
     .Call(C_xtx_safe_product, x, scales)
 }
 
-## Are all values finite, with non-zero absolute values within [lo, hi]?
-xtx_in_range <- function(x, lo, hi) {
-    if (!is.double(x)) {
-        storage.mode(x) <- "double"
-    }
-    .Call(C_xtx_in_range, x, lo, hi)
-}
-
 ## Are all values of a numeric vector or matrix finite? (No allocation.)
 xtx_all_finite <- function(x) {
     if (!is.double(x)) {
