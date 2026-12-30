@@ -73,3 +73,23 @@ rows, and the count of the patterns alone cost about as much as the product.
 **Decision.** The option is gone. The user asks for compression where it
 pays, with `design_fuse(compress = TRUE)`. The scripts, results and full
 analysis are in the history of `bench/compression` (last in eb145894).
+
+## A self-join for N'(N / d) in design_fuse() (2026-12-30)
+
+**Idea.** In R, on DuckDB, `design_fuse()` recognised `crossprod(N, N / d)` and
+`crossprod(N, b / d)` with `N <- crossprod(g, w * h)`, and computed them in the
+database by a join of the sums by pair with themselves, without reading `N`.
+
+**Result.** The join costs the sum over the groups of g of the squared number
+of levels of h in each, with no limit. Time of both products, one thread, with
+the join and with `N` read once and multiplied in R:
+
+| rows | levels of g, h | join | `N` in R |
+|---|---|---|---|
+| 5e5 | 1,000, 1,000 | 5.22 s | 0.28 s |
+| 5e5 | 20,000, 500 | 0.44 s | 0.17 s |
+| 5e5 | 100,000, 50 | 0.23 s | 0.25 s |
+| 2e6 | 200, 50 | 0.06 s | 0.13 s |
+
+**Decision.** Removed, with its SQL (160 lines). Nothing in xtx.fit used it.
+Not measured: a server far away, or a DuckDB with several threads.

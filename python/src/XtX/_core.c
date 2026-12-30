@@ -2409,7 +2409,7 @@ static PyObject *py_sql_repeatable(PyObject *self, PyObject *args)
 }
 
 /* sql_volatile(sql, definitions): does the source give other rows each time?  definitions: the rows of the query
-   sql_text("definitions"), (name, text) of the views. */
+   sql_text("definitions", sql), (name, text). */
 static PyObject *py_sql_volatile(PyObject *self, PyObject *args)
 {
     const char *sql, **text = NULL;

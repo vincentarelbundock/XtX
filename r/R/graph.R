@@ -210,14 +210,6 @@ xtx_graph_value <- function(x) {
 }
 
 xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
-    if (op == "crossprod" && length(args) == 2L) {
-        sparse <- xtx_sparse_args(args[[1L]], args[[2L]])
-        if (!is.null(sparse)) {
-            op <- "sparse_product"
-            fun <- xtx_sparse_product
-            args <- sparse
-        }
-    }
     if (op %in% c("sum", "crossprod") && length(args) && xtx_graph_node(args[[1L]])) {
         cell <- xtx_cell_reduction(op, args)
         if (!is.null(cell)) {
@@ -431,7 +423,6 @@ xtx_graph_run <- function(graph, result, explain = FALSE) {
             ## A local Gram and response can use the existing augmented
             ## structured Gram kernel, including its range checks.
             paired <- xtx_graph_pairs(batch)
-            paired <- xtx_sparse_pairs(batch, paired)
             for (i in which(!paired)) {
                 x <- batch[[i]]
                 if (x$op != "crossprod" || !length(x$args)) next

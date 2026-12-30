@@ -80,16 +80,12 @@
 #'   `preds` of the connection (`CREATE TABLE ... AS`; an error if the
 #'   table exists, unless `overwrite = TRUE`, which replaces it), for use
 #'   outside the package. The table holds the rows of the design (after its
-#'   filter: `na.action`, subsets), each with the columns of the data, the
-#'   values (named `nm`: by default as `as.data.frame()` names them) and
-#'   internal columns of the package (names starting with `__xtx_`: the
-#'   products and lookups that the values were computed from, and values
-#'   stored earlier), which can be ignored. The column returned reads
-#'   that table and stays aligned with the rows of its design, as with a
-#'   temporary table: the rows keep, next to the values, the columns that
-#'   other columns of the design read, so a product made earlier or later
-#'   is computed over the table when it is combined with the stored
-#'   values. The table holds the values as they were when it was written:
+#'   filter: `na.action`, subsets), each with the columns of the data and the
+#'   values (named `nm`: by default as `as.data.frame()` names them). The
+#'   column returned reads that table (or a temporary copy) and stays aligned
+#'   with the rows of its design, as with a temporary table: a product made
+#'   earlier or later is computed over the table when it is combined with the
+#'   stored values. The table holds the values as they were when it was written:
 #'   later changes to the source do not reach it. If the statement that
 #'   writes the table fails, no table is made and a table of that name is
 #'   left as it was (inside a transaction of yours, DuckDB then aborts that

@@ -463,3 +463,43 @@ expect_identical(length(log$sql), 1L)
 options(op)
 
 test_con_done(con)
+
+## A table that the user names has the columns of the data and the values,
+## and no column of the package. The column returned still combines with the
+## others of its design.
+if (requireNamespace("duckdb", quietly = TRUE)) local({
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+    set.seed(1)
+    d <- data.frame(id = 1:50, y = rnorm(50), x = replace(rnorm(50), 3L, NA), g = rep(c("a", "b"), 25), `__xtx_mine` = 1:50, check.names = FALSE)
+    DBI::dbWriteTable(con, "d", d)
+    k <- d[-3L, ]
+    M <- model.matrix(~ x + g, k)
+    b <- c(1, 2, -1)
+    fit <- drop(M %*% b)
+    R <- design_matrix(~ x + g, con, table = "d", na.action = na.omit)
+    P <- design_matrix(~ poly(id, 2), con, table = "d")
+    S <- R[R %*% b > 0, ]
+    group <- design_groups(R, "g")
+    lazy <- R %*% b
+    frozen <- with(R, y^2, compute = TRUE)
+    ## the design of the values, its column, a column to combine it with, and both in memory
+    cases <- list(
+        list(R, quote(R %*% b), lazy, fit, fit), list(R, quote(y - R %*% b), lazy, k$y - fit, fit),
+        list(R, quote(group %*% c(1, 5)), lazy, ifelse(k$g == "a", 1, 5), fit),
+        list(R, quote(y - group %*% design_statistic(R %*% b, "mean", by = group)), group %*% c(1, 5), k$y - ave(fit, k$g), ifelse(k$g == "a", 1, 5)),
+        list(R, quote(frozen + x), lazy, k$y^2 + k$x, fit), list(R, quote(frozen + x), frozen, k$y^2 + k$x, k$y^2),
+        list(P, quote(P %*% b), with(P, y), drop(model.matrix(~ poly(id, 2), d) %*% b), d$y),
+        list(S, quote(S %*% b), with(S, y), fit[fit > 0], k$y[fit > 0])
+    )
+    for (case in cases) {
+        info <- deparse1(case[[2L]])
+        out <- eval(bquote(with(.(case[[1L]]), .(case[[2L]]), compute = "stored", overwrite = TRUE, nm = "value")))
+        kept <- DBI::dbReadTable(con, "stored", check.names = FALSE)
+        expect_identical(names(kept), c(names(d), "value"), info = info)
+        kept <- kept[order(kept$id), ]
+        expect_equal(kept$value, unname(case[[4L]]), info = info)
+        expect_equal(sum(out * case[[3L]]), sum(case[[4L]] * case[[5L]]), info = info)
+        expect_equal(c(crossprod(case[[1L]], out))[1L], sum(case[[4L]]), info = info)
+    }
+})

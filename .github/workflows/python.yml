@@ -110,7 +110,7 @@ jobs:
           XTX_TEST_POSTGRES: host=127.0.0.1 user=postgres
           XTX_TEST_MYSQL: mysql+pymysql://root@127.0.0.1:3306/test
           XTX_TEST_MARIADB: mysql+pymysql://root@127.0.0.1:3307/test
-        run: python -m pytest -ra tests/test_dialects.py tests/test_sql_corpus.py tests/test_sql_semantics.py
+        run: python -m pytest -ra tests/test_dialects.py tests/test_sql_corpus.py tests/test_sql_semantics.py tests/test_source_identity.py
 
   deps:
     name: deps (${{ matrix.name }})

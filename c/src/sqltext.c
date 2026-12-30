@@ -6,6 +6,7 @@
  *  The scans of a design are in sql.c, and dialect.c translates the statements for other databases.
  */
 
+#include <float.h>
 #include "xtx_sbuf.h"
 
 #define NAN_SQL "CAST('NaN' AS DOUBLE)"
@@ -48,6 +49,16 @@ static int literal(const char *s, double *x)
 #define PNORM(z, below, above) "CASE WHEN $3 > 0 AND isfinite(" Z ") THEN xtx_pnorm(" z ") WHEN $3 < 0 OR isnan($3) OR " \
     "isnan($1 - $2) THEN " Z " * " NAN_SQL " WHEN " Z " IS NULL THEN NULL WHEN $1 < $2 THEN " below " ELSE " above " END"
 
+/* gammafn.c and lgammafn.c of R's nmath, for a double $1, with their cases written out, so that the edges do not depend on the C
+   library under DuckDB: that is called only on finite arguments in its well-behaved range (and on 1 elsewhere, as DuckDB
+   evaluates every branch).  LGAMMA(y) is that of a finite y >= 1; SINPI is exact for |x| < 2^52. */
+#define INF_SQL "CAST('Infinity' AS DOUBLE)"
+#define LGAMMA(y) "(CASE WHEN " y " > 1e17 THEN " y " * (ln(" y ") - 1) ELSE lgamma(CASE WHEN " y " > 1e17 THEN " \
+    "CAST(1 AS DOUBLE) ELSE " y " END) END)"
+#define REFLECTED "(CASE WHEN $1 < -10 THEN 1 - $1 ELSE CAST(1 AS DOUBLE) END)"
+#define SINPI "sin(pi() * ($1 - 2 * floor($1 / 2)))"
+#define POLE "($1 <= 0 AND $1 = floor($1))"
+
 /* Where the rules of DuckDB for NULL, NaN and the infinities differ from those that the hosts promise. */
 static const struct { const char *name; int n; const char *sql; } functions[] = {
     {"log", 1, LOG("ln", "$1")}, {"log2", 1, LOG("log2", "$1")}, {"log10", 1, LOG("log10", "$1")},
@@ -78,6 +89,18 @@ static const struct { const char *name; int n; const char *sql; } functions[] = 
     {"&", 2, "($1 AND $2)"}, {"|", 2, "($1 OR $2)"}, {"!", 1, "(NOT $1)"},
     {"ifelse", 3, "(CASE WHEN $1 THEN $2 ELSE $3 END)"},
     {"ifelse_na", 3, "(CASE $1 WHEN TRUE THEN $2 WHEN FALSE THEN $3 END)"},  /* NULL where $1 is */
+    {"round_even", 1, "round_even($1, 0)"}, {"itself", 1, "$1"},
+    {"zero", 1, "(CASE WHEN $1 IS NULL OR isnan($1) OR isinf($1) OR $1 = 0 THEN $1 ELSE CAST(0 AS DOUBLE) END)"},
+    {"gamma", 1, "(CASE WHEN isnan($1) THEN " NAN_SQL " WHEN $1 = " INF_SQL " THEN " INF_SQL " WHEN $1 = 0 OR ($1 < 0 AND $1 = "
+                 "floor($1)) THEN " NAN_SQL " WHEN $1 > 171.61447887182298 THEN " INF_SQL " WHEN $1 < -170.5674972726612 THEN "
+                 "CAST(0 AS DOUBLE) WHEN abs($1) < 2.2474362225598545e-308 THEN (CASE WHEN $1 > 0 THEN " INF_SQL " ELSE -" INF_SQL
+                 " END) WHEN $1 > 10 THEN exp(lgamma(CASE WHEN isnan($1) OR $1 <= 10 OR $1 > 171.61447887182298 THEN "
+                 "CAST(11 AS DOUBLE) ELSE $1 END)) ELSE gamma(CASE WHEN isnan($1) OR isinf($1) OR " POLE " OR abs($1) < "
+                 "2.2474362225598545e-308 OR $1 > 10 OR $1 < -170.5674972726612 THEN CAST(1 AS DOUBLE) ELSE $1 END) END)"},
+    {"lgamma", 1, "(CASE WHEN isnan($1) THEN " NAN_SQL " WHEN isinf($1) OR " POLE " THEN " INF_SQL " WHEN abs($1) < 1e-306 THEN "
+                  "-ln(abs($1)) WHEN abs($1) > 2.5327372760800758e+305 THEN " INF_SQL " WHEN $1 > 1e17 THEN $1 * (ln($1) - 1) "
+                  "WHEN $1 < -10 THEN ln(pi() / abs(" SINPI ")) - " LGAMMA(REFLECTED) " ELSE lgamma(CASE WHEN isnan($1) OR "
+                  "isinf($1) OR " POLE " OR abs($1) < 1e-306 OR $1 > 1e17 OR $1 < -10 THEN CAST(1 AS DOUBLE) ELSE $1 END) END)"},
     /* a number that stands for a condition (never missing), and the larger of two of them */
     {"true", 1, "($1 <> 0)"}, {"larger", 2, "greatest($1, $2)"},
     /* the distributions of R at x = $1 with location $2 and scale $3, where one of these is a column, or not a finite number
@@ -179,6 +202,201 @@ char *xtx_sql_fn_once(const char *name, int n, const char *const *a)
     sb_puts(&b, body);
     sb_puts(&b, ")[1]");
     return sb_take(&b);
+}
+
+/* ------------------------------------------------------------------------
+   Macros of DuckDB, for functions of R that it has not, or not to the last digits
+   ------------------------------------------------------------------------ */
+/* A polynomial in `x`, a SQL expression: the coefficients of the highest degree first (Horner). */
+typedef struct { const char *x; int n; const char *co[9]; } polynomial;
+
+static void polynomial_into(sbuf *b, const polynomial *p)
+{
+    int i;
+    for (i = 1; i < p->n; i++) sb_puts(b, "(");
+    sb_puts(b, p->co[0]);
+    for (i = 1; i < p->n; i++) sb_printf(b, " * %s + %s)", p->x, p->co[i]);
+}
+
+/* pnorm.c (Cody 1969) and qnorm.c (Wichura 1988, AS 241) of R's nmath: the numerator and the denominator of each of their
+   three ratios. */
+#define QNORM_R "(0.180625 - (p - 0.5)*(p - 0.5))"
+#define QNORM_T "sqrt(-ln(least(p, 1 - p)))"
+static const polynomial pnorm_ratios[] = {
+    {"x*x", 5,
+        {"0.065682337918207448", "2.2352520354606837", "161.02823106855587", "1067.6894854603709",
+         "18154.981253343562"}},
+    {"x*x", 5,
+        {"1", "47.202581904688245", "976.09855173777669", "10260.932208618979", "45507.789335026733"}},
+    {"abs(x)", 9,
+        {"1.0765576773720192e-08", "0.39894151208813466", "8.8831497943883768", "93.506656132177852",
+         "597.27027639480025", "2494.5375852903726", "6848.1904505362827", "11602.65143764735",
+         "9842.7148383839776"}},
+    {"abs(x)", 9,
+        {"1", "22.266688044328117", "235.38790178262499", "1519.3775994075547", "6485.5582982667611",
+         "18615.571640885097", "34900.952721145979", "38912.00328609327", "19685.429676859992"}},
+    {"(1.0/(x*x))", 6,
+        {"0.023073441764940174", "0.215898534057957", "0.12740116116024736", "0.022235277870649807",
+         "0.0014216191932278934", "2.9112874951168793e-05"}},
+    {"(1.0/(x*x))", 6,
+        {"1", "1.2842600961449111", "0.46823821248086511", "0.065988137868928556", "0.0037823963320275824",
+         "7.2975155508396618e-05"}}
+}, qnorm_ratios[] = {
+    {QNORM_R, 8,
+        {"2509.0809287301227", "33430.575583588128", "67265.770927008707", "45921.95393154987",
+         "13731.693765509461", "1971.5909503065513", "133.14166789178438", "3.3871328727963665"}},
+    {QNORM_R, 8,
+        {"5226.4952788525461", "28729.085735721943", "39307.895800092709", "21213.794301586597",
+         "5394.1960214247511", "687.18700749205789", "42.313330701600911", "1"}},
+    {"(" QNORM_T " - 1.6)", 8,
+        {"0.00077454501427834139", "0.022723844989269184", "0.24178072517745061", "1.2704582524523684",
+         "3.6478483247632045", "5.769497221460691", "4.6303378461565456", "1.4234371107496835"}},
+    {"(" QNORM_T " - 1.6)", 8,
+        {"1.0507500716444169e-09", "0.00054759380849953455", "0.015198666563616457", "0.14810397642748008",
+         "0.68976733498510001", "1.6763848301838038", "2.053191626637759", "1"}},
+    {"(" QNORM_T " - 5)", 8,
+        {"2.0103343992922881e-07", "2.7115555687434876e-05", "0.0012426609473880784", "0.026532189526576124",
+         "0.29656057182850487", "1.7848265399172913", "5.4637849111641144", "6.6579046435011033"}},
+    {"(" QNORM_T " - 5)", 8,
+        {"2.0442631033899397e-15", "1.4215117583164459e-07", "1.8463183175100548e-05", "0.00078686913114561329",
+         "0.014875361290850615", "0.13692988092273581", "0.59983220655588798", "1"}}
+};
+
+#define PNORM_X "(trunc(abs(x)*16)/16)"
+#define PNORM_TAIL(ratio) "(CASE WHEN x > 0 THEN 1 - " PNORM_EXP(ratio) " ELSE " PNORM_EXP(ratio) " END)"
+#define PNORM_EXP(ratio) "(exp(-" PNORM_X "*" PNORM_X "*0.5) * exp(-((abs(x) - " PNORM_X ")*(abs(x) + " PNORM_X "))*0.5) * " \
+    ratio ")"
+#define SQRT_1_2PI "0.398942280401432677939946059934"
+
+/* dnorm.c: for |x| >= 5, exp() of a split square; 0 where it underflows, sqrt(-2 ln 2 (DBL_MIN_EXP + 1 - DBL_MANT_DIG)),
+   and at the infinities. */
+#define DNORM_X "(round(abs(x) * 65536) / 65536)"
+
+/* R_pow_di(10, m) for |m| < 512 (pow() can differ in the last bit for m > 22): the product of the squares 10^(2^b) for the
+   bits b of |m|, in the order of R_pow_di() (a factor 1 for the bits not set: exact), and its inverse for m < 0.  (No table
+   of 401 values: a list literal in a macro is copied, and bound, at each call.) */
+#define TEN(e) "CAST('1" e "' AS DOUBLE)"
+#define TENS "[" TEN("") ", " TEN("0") ", " TEN("00") ", " TEN("000") ", " TEN("0000") ", " TEN("00000") ", " TEN("000000") \
+    ", " TEN("0000000") ", " TEN("00000000") ", " TEN("000000000") ", " TEN("0000000000") ", " TEN("00000000000") ", " \
+    TEN("000000000000") ", " TEN("0000000000000") ", " TEN("00000000000000") ", " TEN("000000000000000") "]"
+#define SQUARE(m, b, ten) " * CASE WHEN (" m " >> " b ") & 1 = 1 THEN CAST('" ten "' AS DOUBLE) ELSE 1 END)"
+#define POW10(m) "(((((" "(" TENS ")[(" m " & 15) + 1]" SQUARE(m, "4", "10000000000000000") \
+    SQUARE(m, "5", "1.0000000000000001e+32") SQUARE(m, "6", "1.0000000000000002e+64") \
+    SQUARE(m, "7", "1.0000000000000003e+128") SQUARE(m, "8", "1.0000000000000005e+256")
+#define TEN_308 "CAST('1.0000000000000006e+308' AS DOUBLE)"
+
+/* fround.c: x10 = (|x| pw) p1, then the nearer of floor(x10) and ceiling(x10) over pw and p1 (the odd one up on a tie), where
+   pw p1 is 10^dig, p1 = 1 if dig <= 308.  No rounding if dig + log10(|x|) > 15.  (M_LOG10_2 as text: the cast is correctly
+   rounded, where a decimal literal might not be.) */
+#define X10 "((abs(x) * pw) * p1)"
+#define DOWN "(floor(" X10 ") / pw / p1)"
+#define UP "(ceil(" X10 ") / pw / p1)"
+#define SIZE "(CASE WHEN isfinite(x) AND x <> 0 THEN abs(x) ELSE 1 END)"
+#define ITSELF "CASE WHEN x IS NULL OR isnan(x) OR isinf(x) OR x = 0 THEN x "
+
+/* fprec.c: l = log10(|x|), e10 = dig - 1 - floor(l), and w, the powers of 10 of e10 that the branches use.  A lambda binds
+   each once (a macro copies its arguments, xtx_pow10() its own at 19 places). */
+#define E10 "CAST(dig - 1 - floor(xtx_l) AS BIGINT)"
+#define E2 "(dig + CASE WHEN " E10 " > 0 THEN 22 ELSE -22 END)"
+
+/* Each gives NULL for NULL, and NaN for NaN, which DuckDB orders above every number (x > 0 holds for it).  $1, ...: the
+   ratios of `p`. */
+static const struct { const char *name, *args; const polynomial *p; const char *sql; } macros[] = {
+    {"xtx_pnorm", "x", pnorm_ratios,
+     "CASE WHEN abs(x) <= 0.67448975 THEN 0.5 + (x * $1) / $2 WHEN abs(x) <= 5.656854249492380195206754896838 THEN "
+     PNORM_TAIL("($3 / $4)") " WHEN abs(x) < 50 THEN "
+     PNORM_TAIL("((" SQRT_1_2PI " - ((1.0/(x*x)) * $5) / $6) / abs(x))")
+     " ELSE (CASE WHEN x < 0 THEN 0.0 WHEN NOT isnan(x) THEN 1.0 ELSE x END) END"},
+    /* -Inf at 0, Inf at 1, NaN outside [0, 1] */
+    {"xtx_qnorm", "p", qnorm_ratios,
+     "CASE WHEN p > 0 AND p < 1 THEN (CASE WHEN abs(p - 0.5) <= 0.425 THEN (p - 0.5) * $1 / $2 ELSE (CASE WHEN p < 0.5 THEN -1 "
+     "ELSE 1 END) * (CASE WHEN " QNORM_T " <= 5 THEN $3 / $4 ELSE $5 / $6 END) END) WHEN p = 0 THEN CAST('-Infinity' AS "
+     "DOUBLE) WHEN p = 1 THEN CAST('Infinity' AS DOUBLE) ELSE p * " NAN_SQL " END"},
+    {"xtx_dnorm", "x", NULL,
+     "CASE WHEN abs(x) < 5 THEN " SQRT_1_2PI " * exp(-0.5 * x * x) WHEN abs(x) <= 38.568041815493338 THEN " SQRT_1_2PI
+     " * exp(-0.5 * " DNORM_X " * " DNORM_X ") * exp((-0.5 * (abs(x) - " DNORM_X ") - " DNORM_X ") * (abs(x) - " DNORM_X
+     ")) WHEN NOT isnan(x) THEN 0.0 ELSE x END"},
+    {"xtx_pcauchy", "x", NULL,
+     "CASE WHEN abs(x) > 1 THEN (CASE WHEN x > 0 THEN 1 - atan(1 / x) / pi() ELSE -atan(1 / x) / pi() END) "
+     "ELSE 0.5 + atan(x) / pi() END"},
+    /* Kahan's trick for either sign, (w - 1) x / ln(w) with w = exp(x); x itself where w rounds to 1, -1 where w - 1 rounds to
+       -1, exp(x) where it is large */
+    {"xtx_expm1", "x", NULL,
+     "CASE WHEN x > 40 THEN exp(x) WHEN exp(x) = 1 THEN x WHEN exp(x) - 1 = -1 THEN -1.0 "
+     "ELSE (exp(x) - 1) * x / ln(exp(x)) END"},
+    {"xtx_pow10", "m", NULL,
+     "CASE WHEN m >= 0 THEN " POW10("CAST(m AS BIGINT)") " ELSE 1 / " POW10("CAST(-m AS BIGINT)") " END"},
+    {"xtx_round_digits", "x, dig, pw, p1", NULL,
+     ITSELF "WHEN CAST('0.301029995663981195213738894724493027' AS DOUBLE) * (0.5 + floor(log2(" SIZE "))) + dig > 15 THEN x "
+     "ELSE sign(x) * (CASE WHEN (" UP " - abs(x)) < (abs(x) - " DOWN ") OR (fmod(floor(" X10 "), 2) = 1 AND (" UP
+     " - abs(x)) = (abs(x) - " DOWN ")) THEN " UP " ELSE " DOWN " END) END"},
+    {"xtx_signif", "x, dig, thr, lmax", NULL,
+     ITSELF "ELSE sign(x) * list_transform([log10(" SIZE ")], lambda xtx_l: list_transform([[" E10 ", xtx_pow10(" E10
+     " - 308), xtx_pow10(abs(" E10 ")), xtx_pow10(" E2 "), xtx_pow10(" E10 " - " E2 ")]], lambda xtx_w: "
+     "CASE WHEN abs(xtx_l) < 306 THEN (CASE WHEN xtx_w[1] > 308 THEN (round_even((abs(x) * " TEN_308 ") * xtx_w[2], 0) / "
+     TEN_308 ") / xtx_w[2] WHEN xtx_w[1] > 0 THEN round_even(abs(x) * xtx_w[3], 0) / xtx_w[3] "
+     "ELSE round_even(abs(x) / xtx_w[3], 0) * xtx_w[3] END) ELSE floor((abs(x) * xtx_w[4]) * xtx_w[5] "
+     "+ CASE WHEN lmax - xtx_l >= thr THEN CAST(0.5 AS DOUBLE) ELSE CAST(0 AS DOUBLE) END) / xtx_w[4] / xtx_w[5] END)[1])[1] END"},
+};
+
+char *xtx_sql_macro(const char *name)
+{
+    const char *a[6];
+    sbuf b, p[6];
+    size_t i;
+    int j;
+    for (i = 0; i < sizeof macros / sizeof macros[0] && strcmp(name, macros[i].name); i++) ;
+    if (i == sizeof macros / sizeof macros[0]) return NULL;
+    sb_init(&b);
+    sb_printf(&b, "CREATE OR REPLACE TEMP MACRO %s(%s) AS (", name, macros[i].args);
+    for (j = 0; macros[i].p && j < 6; j++) {
+        sb_init(&p[j]);
+        polynomial_into(&p[j], macros[i].p + j);
+        a[j] = p[j].p;
+    }
+    fill(&b, macros[i].sql, a);
+    for (j = 0; macros[i].p && j < 6; j++) sb_free(&p[j]);
+    sb_puts(&b, ")");
+    return sb_take(&b);
+}
+
+/* R_pow_di(10, n): repeated squaring, whose last bits pow() does not have. */
+static double ten_to(int n)
+{
+    double x = 10, z = 1;
+    unsigned m = (unsigned) (n < 0 ? -n : n);
+    for (; m; m >>= 1, x *= x) if (m & 1) z *= x;
+    return n < 0 ? 1 / z : z;
+}
+
+/* A call of a macro on `x` with an integer and two numbers. */
+static char *digits_into(const char *macro, const char *x, int digits, double a, double b)
+{
+    sbuf s;
+    sb_init(&s);
+    sb_printf(&s, "%s(%s, %d, ", macro, x, digits);
+    double_into(&s, a);
+    sb_puts(&s, ", ");
+    double_into(&s, b);
+    sb_puts(&s, ")");
+    return sb_take(&s);
+}
+
+char *xtx_sql_round(const char *x, double digits)
+{
+    int d;
+    if (digits > 323) return xtx_sql_fn("itself", 1, &x);
+    if (digits < -308) return xtx_sql_fn("zero", 1, &x);
+    if (digits == 0) return xtx_sql_fn("round_even", 1, &x);
+    d = (int) floor(digits + 0.5);
+    return digits_into("xtx_round_digits", x, d, ten_to(d > 308 ? 308 : d), d > 308 ? ten_to(d - 308) : 1);
+}
+
+char *xtx_sql_signif(const char *x, double digits)
+{
+    int d;
+    if (digits > 22.5 || (d = digits < 1 ? 1 : (int) floor(digits + 0.5)) > 22) return xtx_sql_fn("itself", 1, &x);
+    return digits_into("xtx_signif", x, d, ten_to(-d), log10(DBL_MAX));
 }
 
 /* ------------------------------------------------------------------------
@@ -295,14 +513,6 @@ static void key_error_into(sbuf *b, const char *key)
     else string_into(b, m.p);
     sb_puts(b, ")");
     sb_free(&m);
-}
-
-/* The key, or that error (DuckDB). */
-static void checked_key_into(sbuf *b, const char *key)
-{
-    fill(b, "CASE WHEN " KEY_MISSING("$1") " THEN ", &key);
-    key_error_into(b, key);
-    fill(b, " ELSE ($1) END", &key);
 }
 
 static int raises(const xtx_sql_reduce_req *q) { return q->strict && q->dialect == 0; }
@@ -794,49 +1004,21 @@ char *xtx_sql_gram(const char *source, int p, const int *cols, int scale)
     return sb_take(&b);
 }
 
-/* ", <open>v<i><close>" AS v<i> for each of n columns v1, ..., NULL where a value is missing. */
-static void each_into(sbuf *b, int n, const char *open, const char *close)
-{
-    int i;
-    for (i = 1; i <= n; i++) sb_printf(b, ", CASE WHEN COUNT(v%d) = COUNT(*) THEN %sv%d%s END AS v%d", i, open, i, close, i);
-}
-
-char *xtx_sql_sparse(const char *source, const char *filter, const char *g, const char *h, const char *w,
-                     int p, const char *const *x, int gram)
+char *xtx_sql_code_sums(const char *select, const char *filter, int ng, const char *const *codes, int nx, const char *const *x)
 {
     int i;
     sbuf b;
     sb_init(&b);
-    sb_puts(&b, "WITH raw AS (SELECT ");
-    checked_key_into(&b, g);
-    sb_puts(&b, " AS kg, ");
-    checked_key_into(&b, h);
-    sb_printf(&b, " AS kh, CAST((%s) AS DOUBLE) AS wt", w);
-    for (i = 0; i < p; i++) sb_printf(&b, ", CAST((%s) AS DOUBLE) AS v%d", x[i], i + 1);
-    /* The totals of a group are sums over its rows: a sum of the totals of its cells would add signed weights in another
-       order. */
-    sb_printf(&b, " FROM %s AS s WHERE %s), sums AS (SELECT kg, kh, GROUPING(kh) AS total, COUNT(*) AS nr, "
-              "CASE WHEN COUNT(wt) = COUNT(*) THEN SUM(wt) END AS n", source, filter);
-    each_into(&b, p, "SUM(", ")");
-    sb_puts(&b, " FROM raw GROUP BY GROUPING SETS ((kg, kh), (kg))), "
-            "cells AS (SELECT kg, kh, n, nr FROM sums WHERE total = 0), "
-            "totals AS (SELECT *, COUNT(*) OVER () AS ng FROM sums WHERE total = 1), "
-            "a AS (SELECT c.kg, c.kh, c.n, c.nr, t.ng, CASE WHEN t.n IS NULL OR NOT isfinite(t.n) OR t.n = 0 "
-            "THEN error('Group weight totals must be finite and nonzero.') ELSE t.n END AS d");
-    for (i = 1; i <= p; i++) sb_printf(&b, ", t.v%d", i);
-    sb_puts(&b, " FROM cells c JOIN totals t ON c.kg = t.kg) ");
-    if (gram) {         /* (the rows are counted once, in the smaller of the two parts) */
-        sb_printf(&b, "SELECT 0 AS rhs, a.kh AS i, c.kh AS j, %s, SUM(a.n * (c.n / a.d)) AS z, SUM(c.n * (a.n / a.d)) AS zt",
-                  p ? "NULL AS nr, NULL AS ng" : "SUM(a.nr) AS nr, MAX(a.ng) AS ng");
-        for (i = 1; i <= p; i++) sb_printf(&b, ", NULL AS v%d", i);
-        sb_puts(&b, " FROM a JOIN cells c ON a.kg = c.kg AND a.kh <= c.kh GROUP BY a.kh, c.kh");
-    }
-    if (p) {
-        sb_printf(&b, "%sSELECT 1 AS rhs, kh AS i, kh AS j, SUM(nr) AS nr, MAX(ng) AS ng, NULL AS z, NULL AS zt",
-                  gram ? " UNION ALL " : "");
-        each_into(&b, p, "SUM(n * (", " / d))");
-        sb_puts(&b, " FROM a GROUP BY kh");
-    }
+    sb_puts(&b, "WITH b AS (SELECT ");
+    for (i = 0; i < ng; i++) sb_printf(&b, "%s AS g%d, ", codes[i], i + 1);
+    for (i = 0; i < nx; i++) sb_printf(&b, "%sCAST(%s AS DOUBLE) AS v%d", i ? ", " : "", x[i], i + 1);
+    sb_printf(&b, " FROM (%s) AS s WHERE %s) SELECT ", select, filter);
+    for (i = 1; i <= ng; i++) sb_printf(&b, "g%d, ", i);
+    for (i = 1; i <= nx; i++) sb_printf(&b, "SUM(v%d) AS v%d, ", i, i);
+    for (i = 1; i <= nx; i++) sb_printf(&b, "%sSUM(CASE WHEN v%d IS NULL THEN 1 ELSE 0 END) AS vn%d", i > 1 ? ", " : "", i, i);
+    sb_puts(&b, " FROM b GROUP BY GROUPING SETS (");
+    for (i = 1; i <= ng; i++) sb_printf(&b, "%s(g%d)", i > 1 ? ", " : "", i);
+    sb_puts(&b, ")");
     return sb_take(&b);
 }
 
@@ -870,11 +1052,11 @@ static const struct { const char *op, *sig; } builders[] = {
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
     {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
-    {"definitions", ""}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
+    {"definitions", "s"}, {"source", "ss?S?S?N?s"}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
-    {"sparse", "sssss?S?n"}, {"cell_sums", "ssSS?N?N?Nn"},
-    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"},
+    {"cell_sums", "ssSS?N?N?Nn"},
+    {"eval_copy", "sss"}, {"eval_rows", "sss?snnS"}, {"eval_join", "sssnssS"}, {"drop_table", "s"}, {"store", "nsss?S"}, {"rename_table", "ss"}, {"code_sums", "ssSS"}, {"macro", "s"}, {"round", "sN"}, {"signif", "sN"},
 };
 enum { MAX_ARGS = 10 };
 
@@ -951,7 +1133,11 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else if (!strcmp(op, "shift")) *out = xtx_sql_shift(str(a), a[1].x[0]);
     else if (!strcmp(op, "norms")) *out = xtx_sql_norms(str(a), str(a + 1), a[2].n, a[2].s);
     else if (!strcmp(op, "first_type")) *out = xtx_sql_first_type(str(a), str(a + 1));
-    else if (!strcmp(op, "definitions")) *out = xtx_sql_definitions();
+    else if (!strcmp(op, "definitions")) *out = xtx_sql_definitions(str(a));
+    else if (!strcmp(op, "source")) {
+        if (a[3].n != a[2].n || a[4].n != a[2].n || (a[2].n && !a[5].n)) return -2;
+        *out = xtx_sql_source(str(a), str(a + 1), a[2].n, a[2].s, a[3].s, a[4].x, str(a + 5));
+    }
     else if (!strcmp(op, "catalog")) {
         if (a[0].n < 1 || a[0].n > 3) return -2;
         *out = xtx_sql_catalog(a[0].n, a[0].s);
@@ -978,8 +1164,6 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
                                 a[6].n ? a[6].s : NULL, a[7].s);
     }
     else if (!strcmp(op, "gram")) *out = xtx_sql_gram(str(a), a[1].n, ints(a + 1), num(a + 2));
-    else if (!strcmp(op, "sparse"))
-        *out = xtx_sql_sparse(str(a), str(a + 1), str(a + 2), str(a + 3), str(a + 4), a[5].n, a[5].s, num(a + 6));
     else if (!strcmp(op, "cell_sums")) {
         double factors = 0;
         for (i = 0; i < a[4].n; i++) factors += a[4].x[i];
@@ -992,6 +1176,20 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = xtx_sql_eval_rows(str(a), str(a + 1), str(a + 2), str(a + 3), a[4].x[0], a[5].x[0], a[6].n, a[6].s);
     else if (!strcmp(op, "eval_join"))
         *out = xtx_sql_eval_join(str(a), str(a + 1), str(a + 2), num(a + 3), str(a + 4), str(a + 5), a[6].n, a[6].s);
+    else if (!strcmp(op, "store")) {
+        if (num(a) < 0 || num(a) > 2) return -2;
+        *out = xtx_sql_store(num(a), str(a + 1), str(a + 2), str(a + 3), a[4].n, a[4].s);
+    }
+    else if (!strcmp(op, "code_sums")) {
+        if (!a[2].n || !a[3].n) return -2;
+        *out = xtx_sql_code_sums(str(a), str(a + 1), a[2].n, a[2].s, a[3].n, a[3].s);
+    }
+    else if (!strcmp(op, "macro")) *out = xtx_sql_macro(str(a));
+    else if (!strcmp(op, "round") || !strcmp(op, "signif")) {
+        if (a[1].n != 1 || isnan(a[1].x[0])) return -2;
+        *out = (op[0] == 'r' ? xtx_sql_round : xtx_sql_signif)(str(a), a[1].x[0]);
+    }
+    else if (!strcmp(op, "rename_table")) *out = xtx_sql_rename_table(str(a), str(a + 1));
     else if (!strcmp(op, "drop_table")) *out = xtx_sql_drop_table(str(a));
     else if (!strcmp(op, "distinct")) {
         if (a[4].n && a[4].n != a[2].n) return -2;
@@ -1013,5 +1211,6 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = xtx_sql_join_values(a[0].n, a[0].s, a[1].n / a[0].n, a[1].x, str(a + 2), num(a + 3));
     }
     else *out = xtx_sql_types(str(a), a[1].n, a[1].s);
-    return *out ? 0 : !strncmp(op, "fn", 2) || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ? -2 : -1;
+    return *out ? 0 : !strncmp(op, "fn", 2) || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ||
+           !strcmp(op, "macro") ? -2 : -1;
 }

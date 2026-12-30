@@ -1080,8 +1080,8 @@ int xtx_sql_alpha(int c);
    "mariadb", "spark" (and Databricks), "trino" (and Athena), "bigquery"; -1 for another name. */
 int xtx_sql_dialect(const char *name);
 /* A statement of the package, in the SQL of a database (a copy); `cols`: the names of the Boolean columns of the
-   source, which some databases do not cast to numbers, and of its text columns, which some compare without case;
-   `kinds`: one character for each, 'b' or 't'.  NULL when memory runs out. */
+   source, which some databases do not cast to numbers, of its text columns, which some compare without case, and of
+   those of numbers, which can hold text in SQLite; `kinds`: one character for each, 'b', 't' or 'n'.  NULL when memory runs out. */
 char *xtx_sql_translate(int dialect, const char *sql, int ncol, const char *const *cols, const char *kinds);
 
 /* A token of a statement: its kind k (i name, q "name", s string, n number, o operator of two characters, else the
@@ -1095,10 +1095,13 @@ int xtx_sql_after(const xtx_sql_token *t, int i);
 int xtx_sql_find(const char *sql, const xtx_sql_token *t, int n, int lo, int hi, const char *w);
 
 /* Does a DuckDB source give other rows or values each time it is read (1), from its text `sql` and the texts of the n
-   views of the database, which the query xtx_sql_definitions() reads (name, text)?  -1 when memory runs out.  Not
-   seen: a random function inside a macro, and what the table functions of a view read. */
+   tables and views that it may read, from the query xtx_sql_definitions() (name, text, temporary, place)?  -1 when memory
+   runs out.  Not seen: a random function inside a macro, and what the table functions of a view read. */
 int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts);
-char *xtx_sql_definitions(void);
+char *xtx_sql_definitions(const char *text);
+/* The statement of its rows, which stops when a temporary table made later hides one that it reads. */
+char *xtx_sql_source(const char *select, const char *text, int n, const char *const *names, const char *const *texts,
+                     const double *temporary, const char *place);
 char *xtx_sql_catalog(int n, const char *const *parts);  /* where DuckDB finds a table now: db, schema, name, stored */
 
 /* Several statements that sum over rows as fewer (fuse.c).  xtx_sql_fusible(): whether a statement can be put with
@@ -1311,6 +1314,8 @@ char *xtx_sql_eval_rows(const char *from, const char *key, const char *id, const
 char *xtx_sql_eval_join(const char *name, const char *from, const char *key, int own,
 			const char *values, const char *id, int ncols, const char *const *cols);
 char *xtx_sql_drop_table(const char *name);
+char *xtx_sql_rename_table(const char *from, const char *to);
+char *xtx_sql_store(int kind, const char *name, const char *select, const char *filter, int ncols, const char *const *cols);
 /* The rows of `select` where `cond` is true. */
 char *xtx_sql_where(const char *select, const char *cond);
 /* The constant of a DATE, from its text YYYY-MM-DD (NULL: another text). */
@@ -1375,6 +1380,12 @@ char *xtx_sql_fn(const char *name, int n, const char *const *args);
 /* The same, where a first argument that has guards of its own is computed once, by a lambda (DuckDB).  The other argument
    reads no column. */
 char *xtx_sql_fn_once(const char *name, int n, const char *const *args);
+/* The statement that creates a macro of DuckDB, by name: xtx_pnorm, xtx_qnorm, xtx_dnorm, xtx_pcauchy (which the functions of
+   those names call), xtx_expm1, and xtx_round_digits, xtx_signif and xtx_pow10, which they call. */
+char *xtx_sql_macro(const char *name);
+/* round(x, digits) and signif(x, digits) of R, digit for digit, for a double `x`.  They call a macro, except for some digits. */
+char *xtx_sql_round(const char *x, double digits);
+char *xtx_sql_signif(const char *x, double digits);
 /* A condition on the rows, from the operator `op` of R: "==", "!=", "<", "<=", ">" or ">=" between the expressions
    `a` and `b`, "%in%" with `b` the list of constants (it can be empty; nan_b: a missing value is one of them), or
    "is.na" (`b` unused).  R and NumPy compare nothing with NaN, and DuckDB puts NaN above every number: nan_a and nan_b
@@ -1445,12 +1456,10 @@ char *xtx_sql_products(const char *select, const char *filter, int n, const char
    v<scale>, whose total and number of values present are here too, and `valid`, the groups where it is positive and finite:
    if that is not all of them, the products are not those of R or NumPy.  Sums and counts only, which xtx_sql_fuse() reads. */
 char *xtx_sql_gram(const char *source, int p, const int *cols, int scale);
-/* N'(N / d) and N'(b / d) for the sums N of `w` by pair of the keys g and h, and d of `w` and b of the columns `x` by g
-   (DuckDB).  With `gram`, rows with rhs = 0: the levels i <= j of h that share a group, with the value z and its reflection
-   zt, which can round differently.  With x, rows with rhs = 1 by level i = j: v1, ....  On the rows with rhs = 1, or those with
-   i = j if there are none: nr, the rows of the level, and ng, the groups of g. */
-char *xtx_sql_sparse(const char *source, const char *filter, const char *g, const char *h, const char *w,
-                     int p, const char *const *x, int gram);
+/* The sums v1, ... of the columns x by each of the `codes`, one grouping set each, g1, ... (never missing: the rows of set i
+   are those with g<i>), and vn1, ..., the missing values.  A database without grouping sets reads b once for each, and MySQL
+   refuses that where the source names a temporary table, unless b is in a WITH. */
+char *xtx_sql_code_sums(const char *select, const char *filter, int ng, const char *const *codes, int nx, const char *const *x);
 /* The cells of design_fuse(compress = TRUE), at most `limit` (DuckDB): k1, ..., the keys, n, the rows, m1, ..., the sums of
    products of the columns x (the factors of each, from 1, one after another, len[i] for the i-th), and valid1, ..., the
    values present in the columns `counted`. */

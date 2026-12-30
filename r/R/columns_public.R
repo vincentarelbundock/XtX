@@ -331,235 +331,14 @@ median.xtx_column <- function(x, ...) {
 
 ## ---- Math cases beyond primitives.R: round, signif, trunc, gamma, lgamma ----
 
-## gamma(x) and lgamma(x) in SQL, `d` a DOUBLE operand, with the cases of R's
-## gammafn() and lgammafn() (nmath) written out, so that the edges do not
-## depend on the C library under DuckDB (which differs on Windows): NaN for
-## NaN; gamma NaN at 0, the negative integers and -Inf, Inf beyond xmax, 0
-## below xmin, +-Inf where |x| < xsml, exp(lgamma) above 10 (as R, a log
-## then exp: within a few ulps of 700); lgamma Inf at the non-positive
-## integers and +-Inf, -log|x| below 1e-306, Inf beyond 2.53e305,
-## x (log x - 1) above 1e17 (R's formula), the reflection
-## log(pi / |sinpi(x)|) - lgamma(1 - x) below -10. The C library is called
-## only on finite arguments in its well-behaved range (and on 1 elsewhere,
-## as DuckDB evaluates every branch).
-xtx_sql_lgamma_pos <- function(y) {
-    # y >= 1, finite
-    sprintf(
-        "(CASE WHEN %1$s > 1e17 THEN %1$s * (ln(%1$s) - 1) ELSE lgamma(CASE WHEN %1$s > 1e17 THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)",
-        y
-    )
-}
-xtx_sql_lgamma <- function(d) {
-    nan <- "CAST('NaN' AS DOUBLE)"
-    inf <- "CAST('Infinity' AS DOUBLE)"
-    ## sinpi(x) for x < -10: sin(pi r), r = x mod 2 (exact for |x| < 2^52)
-    sinpi <- sprintf("sin(pi() * (%1$s - 2 * floor(%1$s / 2)))", d)
-    one_minus <- sprintf("(CASE WHEN %1$s < -10 THEN 1 - %1$s ELSE CAST(1 AS DOUBLE) END)", d)
-    paste0(
-        "(CASE WHEN isnan(",
-        d,
-        ") THEN ",
-        nan,
-        sprintf(" WHEN isinf(%1$s) OR (%1$s <= 0 AND %1$s = floor(%1$s)) THEN %2$s", d, inf),
-        sprintf(" WHEN abs(%1$s) < 1e-306 THEN -ln(abs(%1$s))", d),
-        sprintf(" WHEN abs(%1$s) > 2.5327372760800758e+305 THEN %2$s", d, inf),
-        sprintf(" WHEN %1$s > 1e17 THEN %1$s * (ln(%1$s) - 1)", d),
-        sprintf(" WHEN %1$s < -10 THEN ln(pi() / abs(%2$s)) - %3$s", d, sinpi, xtx_sql_lgamma_pos(one_minus)),
-        sprintf(
-            paste(
-                " ELSE lgamma(CASE WHEN isnan(%1$s) OR isinf(%1$s) OR (%1$s <= 0 AND %1$s = floor(%1$s))",
-                "OR abs(%1$s) < 1e-306 OR %1$s > 1e17 OR %1$s < -10 THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)"
-            ),
-            d
-        )
-    )
-}
-xtx_sql_gamma <- function(d) {
-    nan <- "CAST('NaN' AS DOUBLE)"
-    inf <- "CAST('Infinity' AS DOUBLE)"
-    paste0(
-        "(CASE WHEN isnan(",
-        d,
-        ") THEN ",
-        nan,
-        sprintf(" WHEN %1$s = %2$s THEN %2$s", d, inf),
-        sprintf(" WHEN %1$s = 0 OR (%1$s < 0 AND %1$s = floor(%1$s)) THEN %2$s", d, nan),
-        sprintf(" WHEN %1$s > 171.61447887182298 THEN %2$s", d, inf),
-        sprintf(" WHEN %1$s < -170.5674972726612 THEN CAST(0 AS DOUBLE)", d),
-        sprintf(" WHEN abs(%1$s) < 2.2474362225598545e-308 THEN (CASE WHEN %1$s > 0 THEN %2$s ELSE -%2$s END)", d, inf),
-        sprintf(
-            " WHEN %1$s > 10 THEN exp(lgamma(CASE WHEN isnan(%1$s) OR %1$s <= 10 OR %1$s > 171.61447887182298 THEN CAST(11 AS DOUBLE) ELSE %1$s END))",
-            d
-        ),
-        sprintf(
-            paste(
-                " ELSE gamma(CASE WHEN isnan(%1$s) OR isinf(%1$s) OR (%1$s <= 0 AND %1$s = floor(%1$s))",
-                "OR abs(%1$s) < 2.2474362225598545e-308 OR %1$s > 10 OR %1$s < -170.5674972726612",
-                "THEN CAST(1 AS DOUBLE) ELSE %1$s END) END)"
-            ),
-            d
-        )
-    )
-}
-
-## R_pow_di(10, n) of R's nmath, as it computes it (repeated squaring), so
-## that the constants of round() and signif() are those of R.
-xtx_pow_di <- function(x, n) {
-    xn <- 1
-    if (n == 0) {
-        return(xn)
+## round(x, digits) and signif(x, digits) of a column's SQL `x` (constant
+## digits), as R's fround() and fprec().
+xtx_sql_digits <- function(fr, fn, x, digits) {
+    sql <- xtx_sql_once(function(v) xtx_sql_text(fr, fn, v, digits), x)
+    if (any(grepl("xtx_round_digits(", sql, fixed = TRUE) | grepl("xtx_signif(", sql, fixed = TRUE))) {
+        xtx_sql_macros(fr, "round")
     }
-    neg <- n < 0
-    n <- abs(n)
-    repeat {
-        if (n %% 2 == 1) {
-            xn <- xn * x
-        }
-        n <- n %/% 2
-        if (n > 0) x <- x * x else break
-    }
-    if (neg) 1 / xn else xn
-}
-
-## The DuckDB macros of round(x, digits) and signif(x, digits), created
-## once per connection: R's fround() and fprec() (src/nmath), step by step
-## in double arithmetic. xtx_pow10(m) is R_pow_di(10, m) for |m| < 512 (pow()
-## can differ in the last bit for m > 22): the product of the squares
-## 10^(2^b) for the bits b of |m|, in R_pow_di()'s order (a factor 1 for the
-## bits not set: exact), and its inverse for m < 0. (No table of 401 values:
-## a list literal in a macro is copied, and bound, at each call.)
-xtx_sql_round_macros <- function(fr) {
-    id <- xtx_macros_missing(fr, "round")
-    if (is.null(id)) {
-        return(invisible())
-    }
-    pdi <- function(n) {
-        ## (bits 0 to 3: 10^0 to 10^15, exact products)
-        s <- sprintf("([%s])[(%s & 15) + 1]", paste(xtx_sql_double(10^(0:15)), collapse = ", "), n)
-        sq <- 1e16
-        for (b in 4:8) {
-            s <- sprintf("(%s * CASE WHEN (%s >> %d) & 1 = 1 THEN %s ELSE 1 END)", s, n, b, xtx_sql_double(sq))
-            sq <- sq * sq
-        }
-        s
-    }
-    pow10 <- sprintf("CASE WHEN m >= 0 THEN %s ELSE 1 / %s END", pdi("CAST(m AS BIGINT)"), pdi("CAST(-m AS BIGINT)"))
-    ## (M_LOG10_2; a string cast, correctly rounded, where a decimal literal
-    ## might not be)
-    log10_2 <- "CAST('0.301029995663981195213738894724493027' AS DOUBLE)"
-    ## fround(): x10 = (|x| pow10) p10, then the nearer of floor(x10) and
-    ## ceiling(x10) over pow10 and p10 (the odd one up on a tie); p10 = 1
-    ## when dig <= 308. No rounding when dig + log10(|x|) > 15.
-    x10 <- "((abs(x) * pw) * p1)"
-    xd <- sprintf("(floor(%s) / pw / p1)", x10)
-    xu <- sprintf("(ceil(%s) / pw / p1)", x10)
-    g <- "(CASE WHEN isfinite(x) AND x <> 0 THEN abs(x) ELSE 1 END)"
-    rnd <- sprintf(
-        paste(
-            "CASE WHEN x IS NULL OR isnan(x) OR isinf(x) OR x = 0 THEN x",
-            "WHEN %1$s * (0.5 + floor(log2(%2$s))) + dig > 15 THEN x",
-            "ELSE sign(x) * (CASE WHEN (%4$s - abs(x)) < (abs(x) - %3$s)",
-            "OR (fmod(floor(%5$s), 2) = 1 AND (%4$s - abs(x)) = (abs(x) - %3$s)) THEN %4$s ELSE %3$s END) END"
-        ),
-        log10_2,
-        g,
-        xd,
-        xu,
-        x10
-    )
-    ## fprec(): l10 = log10(|x|), e10 = dig - 1 - floor(l10) and the powers
-    ## of 10 of e10 that the branches use, each bound once by a lambda (a
-    ## macro call copies its arguments, xtx_pow10() its own at 19 places)
-    e10 <- "CAST(dig - 1 - floor(xtx_l) AS BIGINT)"
-    e2 <- sprintf("(dig + CASE WHEN %s > 0 THEN 22 ELSE -22 END)", e10)
-    p308 <- xtx_sql_double(xtx_pow_di(10, 308))
-    sig <- sprintf(
-        paste(
-            "CASE WHEN x IS NULL OR isnan(x) OR isinf(x) OR x = 0 THEN x",
-            "ELSE sign(x) * list_transform([log10(%1$s)], lambda xtx_l:",
-            "list_transform([[%2$s, xtx_pow10(%2$s - 308), xtx_pow10(abs(%2$s)), xtx_pow10(%3$s), xtx_pow10(%2$s - %3$s)]], lambda xtx_w:",
-            "CASE WHEN abs(xtx_l) < 306 THEN (CASE",
-            "WHEN xtx_w[1] > 308 THEN (round_even((abs(x) * %4$s) * xtx_w[2], 0) / %4$s) / xtx_w[2]",
-            "WHEN xtx_w[1] > 0 THEN round_even(abs(x) * xtx_w[3], 0) / xtx_w[3]",
-            "ELSE round_even(abs(x) / xtx_w[3], 0) * xtx_w[3] END)",
-            "ELSE floor((abs(x) * xtx_w[4]) * xtx_w[5]",
-            "+ CASE WHEN lmax - xtx_l >= thr THEN CAST(0.5 AS DOUBLE) ELSE CAST(0 AS DOUBLE) END) / xtx_w[4] / xtx_w[5] END)[1])[1] END"
-        ),
-        g,
-        e10,
-        e2,
-        p308
-    )
-    xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_pow10(m) AS (%s)", pow10))
-    xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_round_digits(x, dig, pw, p1) AS (%s)", rnd))
-    xtx_execute(fr, sprintf("CREATE OR REPLACE TEMP MACRO xtx_signif(x, dig, thr, lmax) AS (%s)", sig))
-    xtx_macros_made(fr, "round", id)
-}
-
-## round(x, digits) of a column's SQL `x` (constant digits), as R's fround().
-xtx_sql_round <- function(fr, x, digits) {
-    if (digits > 323) {
-        return(x)
-    }
-    if (digits < -308) {
-        return(xtx_sql_once(
-            function(v) {
-                sprintf(
-                    "(CASE WHEN %1$s IS NULL OR isnan(%1$s) OR isinf(%1$s) OR %1$s = 0 THEN %1$s ELSE CAST(0 AS DOUBLE) END)",
-                    v
-                )
-            },
-            x
-        ))
-    }
-    ## (round half to even, as nearbyint())
-    if (digits == 0) {
-        return(sprintf("round_even(%s, 0)", x))
-    }
-    dig <- as.integer(floor(digits + 0.5))
-    if (dig <= 308) {
-        pw <- xtx_pow_di(10, dig)
-        p1 <- 1
-    } else {
-        pw <- xtx_pow_di(10, 308)
-        p1 <- xtx_pow_di(10, dig - 308)
-    }
-    xtx_sql_round_macros(fr)
-    xtx_sql_once(
-        function(v) sprintf("xtx_round_digits(%s, %d, %s, %s)", v, dig, xtx_sql_double(pw), xtx_sql_double(p1)),
-        x
-    )
-}
-
-## signif(x, digits) of a column's SQL `x` (constant digits), as R's fprec().
-xtx_sql_signif <- function(fr, x, digits) {
-    if (!is.finite(digits)) {
-        if (digits > 0) {
-            return(x)
-        }
-        digits <- 1
-    }
-    ## ((int)round(digits) in C: half away from zero)
-    dig <- as.integer(sign(digits) * floor(abs(digits) + 0.5))
-    if (dig > 22) {
-        return(x)
-    }
-    if (dig < 1L) {
-        dig <- 1L
-    }
-    xtx_sql_round_macros(fr)
-    xtx_sql_once(
-        function(v) {
-            sprintf(
-                "xtx_signif(%s, %d, %s, %s)",
-                v,
-                dig,
-                xtx_sql_double(xtx_pow_di(10, -dig)),
-                xtx_sql_double(log10(.Machine$double.xmax))
-            )
-        },
-        x
-    )
+    sql
 }
 
 ## The SQL of the Math functions that Math.xtx_column (primitives.R)
@@ -577,10 +356,10 @@ xtx_math_sql <- function(x, generic, ...) {
     }
     switch(
         generic,
-        round = xtx_sql_round(fr, d, digits(0)),
-        signif = xtx_sql_signif(fr, d, digits(6)),
-        gamma = xtx_sql_gamma(d),
-        lgamma = xtx_sql_lgamma(d),
+        round = xtx_sql_digits(fr, "round", d, digits(0)),
+        signif = xtx_sql_digits(fr, "signif", d, digits(6)),
+        gamma = ,
+        lgamma = xtx_sql_fn(generic, d),
         cumsum = ,
         cumprod = ,
         cummax = ,

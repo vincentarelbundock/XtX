@@ -133,9 +133,10 @@ xtx_remote_na <- function(na.action) {
 ## class `xtx_src`: `holder` (holder$con, the connection), `select`,
 ## `base_table` (the name of the table or view), `rowid` (does it have row
 ## numbers, for reads in batches), `label`,
-## `proto` (a data frame with no rows and the columns of the data) and
+## `proto` (a data frame with no rows and the columns of the data),
 ## `types` (the kind of each column: "double", "integer", "logical",
-## "character", "factor" or "other").
+## "character", "factor" or "other") and `data` (the names of the columns of
+## the user: the package can add others later).
 ## Each query names the source again, so the names are complete: the path of
 ## a file from the root, and the database and schema of a DuckDB table.
 ## `own`: a temporary table that the package has just made.
@@ -174,7 +175,7 @@ xtx_source <- function(source, table = NULL, own = FALSE) {
         }
         select <- xtx_sql_fn("table", qt)
         if (!xtx_is_db(con)) {
-            if (!own) xtx_check_stable(con, select, label)
+            if (!rowid) select <- xtx_source_views(con, select, label)
             base_table <- qt
         }
     }
@@ -198,7 +199,7 @@ xtx_source <- function(source, table = NULL, own = FALSE) {
     structure(
         list(
             holder = holder, select = select, base_table = base_table, rowid = rowid,
-            label = label, proto = proto, types = types
+            label = label, proto = proto, types = types, data = names(proto)
         ),
         class = "xtx_src"
     )
@@ -241,18 +242,24 @@ xtx_parquet_connect <- function(local) {
     con
 }
 
-## Each product reads the source again: a sample, or a random function,
-## would give other rows to X'X than to X'y. Refuse them, in the text of the
-## source or of a view that it reads.
-xtx_check_stable <- function(con, select, name) {
-    views <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list()))
-    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), enc2utf8(views$name), enc2utf8(views$text))) {
+## The rows of a view or a query, which each product reads again. A sample,
+## or a random function, would give other rows to X'X than to X'y: refuse
+## them, in the text of the source or of a view that it reads. And DuckDB
+## looks up the names in these texts again: the statement stops when a
+## temporary table made later hides one of the tables.
+xtx_source_views <- function(con, select, name) {
+    read <- xtx_db_get(con, .Call(C_xtx_c_sql_text, "definitions", list(enc2utf8(select))))
+    names <- enc2utf8(read$name)
+    texts <- enc2utf8(read$text)
+    if (.Call(C_xtx_c_sql_volatile, enc2utf8(select), names, texts)) {
         stop(
             sprintf("%s gives other rows or values each time it is read (a sample, or a random function), ", name),
             "and each product of a remote design reads it again. Store its rows in a table first.",
             call. = FALSE
         )
     }
+    place <- enc2utf8(read$place[seq_len(min(nrow(read), 1L))])
+    .Call(C_xtx_c_sql_text, "source", list(select, enc2utf8(select), names, texts, as.numeric(read$temporary), place))
 }
 
 xtx_con <- function(D) D$src$holder$con
@@ -716,6 +723,12 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
     plan <- xtx_plan_formula(
         D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL
     )
+    ## (the sample has factors for text: new data in memory must not take the
+    ## order of their levels for that of a key, see xtx_groups_variable())
+    text <- vapply(D$vars, function(v) {
+        v$kind == "factor" && !isTRUE(v$used) && (isTRUE(v$text) || src$types[[v$col]] == "character")
+    }, NA)
+    plan$data_classes[names(plan$data_classes) %in% names(D$vars)[text]] <- "character"
     if (!is.null(attr(D$terms_full, "predvars"))) {
         ## The variables of this design are columns; those of new data are
         ## computed again, with the parameters learned here.

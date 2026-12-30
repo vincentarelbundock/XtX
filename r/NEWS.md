@@ -56,19 +56,40 @@
   fit dropped, and for a matrix that is not a covariance matrix.
 * Groupings: `design_statistic()` and `rowsum()` use the weights of `w * g`; a
   grouping given twice in a list no longer takes the place of another; the levels
-  of a logical key code new rows; a text key has the same order on new data; and
-  dates with a fraction of a day stay apart. A DuckDB table whose groups change
+  of a logical key code new rows; a text key has the same order on new data,
+  also for a design made in a database; a logical key given by its name has the
+  levels 0 and 1, as one given by its values; and dates with a fraction of a day stay apart. A DuckDB table whose groups change
   under a design is an error.
 * A design on a DuckDB table keeps that table: a new temporary table of the
   same name, or `USE`, no longer changes the results. A relative Parquet path
   still means the same file after `setwd()`, and a file whose name has `[`,
   `*` or `?` is read as that file.
+* A design on a DuckDB view or query stops when a temporary table made later
+  hides a table that the view or query reads. It read the temporary table,
+  without a warning. Each statement on a view takes about 1 ms more.
 * A design on a DuckDB view no longer ends the user's open transaction, and
   `pnorm()`, `expm1()` and `round()` of its columns work after a rollback.
 * A term evaluated in R, such as `rank(x)`, works on a remote design with
   selected rows.
-* On databases other than DuckDB, `with(D, expr, compute = "name")` works and
-  temporary lookup tables are dropped once nothing uses them.
+* On a database, `design_matrices(subset = x > cut0)`, where `cut0` is a number or
+  a string of R, sends its value with the condition, as does `x %in% ids` for up
+  to 1000 values. The whole table was read and written back (18 times slower with
+  500,000 rows and 35 columns).
+* On DuckDB, `design_fuse()` computes `crossprod(N, N / d)`, with `N` the sums
+  of weights by pair of groups, in R from `N`, instead of by a join in the
+  database: up to 20 times faster with many groups, but 2 times slower with 200
+  by 50 groups and 2 million rows.
+* In a session whose locale is not UTF-8, such as `LC_ALL=C`, text with accents
+  in an expression on a database matches the rows, and a table whose name has
+  accents is found. Products were 0, without a warning.
+* The table that `with(D, expr, compute = "name")` makes holds only the columns
+  of the data and the values. It also had internal columns, `__xtx_...`.
+* On databases other than DuckDB, `with(D, expr, compute = "name")` works, also
+  with `overwrite = TRUE`, and temporary lookup tables are dropped once nothing
+  uses them.
+* On MySQL, products and sums by several groupings work on a design that reads a
+  temporary table of XtX (a lookup, or a stored column): "Can't reopen table". On
+  MySQL and MariaDB, `qr.fitted()` and `qr.resid()` work.
 * `design_matrix()` and `design_matrices()` stop when the data are a dplyr table
   in a database, and say what to do instead. They used to read all its rows into
   memory without a message.
@@ -81,7 +102,8 @@
   lagged` and small, it could keep the three: standard errors were then
   millions of times too large, without a warning. In memory and in a database.
 * In SQLite, text in a numeric column, such as `"NA"` or `""` from a CSV file,
-  is an error that names the column. It counted as 0, without a warning.
+  is an error that names the column. It counted as 0, without a warning. The
+  same inside an expression, such as `DBI::SQL("y * 2")`, and in a `subset`.
 * `crossprod(D, y)`, `colSums(D)` and `gram_diagonal(D)` stay fast for factors
   with many levels. They were 10 to 100 times slower for one factor of more
   than about 2,900 levels, or for two, such as firms and workers, whose

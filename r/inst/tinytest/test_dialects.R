@@ -22,7 +22,9 @@ d <- data.frame(
     i = sample(0:3, n, TRUE),
     b = sample(c(TRUE, FALSE), n, TRUE),
     f = sample(c("a", "A", "it's", "q\"\\`"), n, TRUE),
-    g = sample(c("u", "v", "w", "z"), n, TRUE)
+    g = sample(c("u", "v", "w", "z"), n, TRUE),
+    j = rep_len(1:103, n),
+    l = rep_len(1:101, n)
 )
 d$x[1:5] <- NA
 d$f[11:13] <- NA
@@ -147,6 +149,31 @@ for (db in names(cons)) {
     }
     expect_true(is.na(crossprod(design_column(R, "w"), with(R, ifelse(y > 0, y, NA)))[1L]), info = db)
     expect_equal(crossprod(cbind(a = y > 0, b = y)), crossprod(cbind(a = k$y > 0, b = k$y)), info = db)
+    ## Tables that XtX makes: MySQL refuses a statement that names a temporary
+    ## one twice, as a UNION in place of GROUPING SETS would.
+    wide <- design_matrix(~ x + factor(i) + factor(j) + factor(l), con, table = "xtx_r", na.action = na.omit)
+    km <- m[!is.na(m$x), ]
+    Dw <- design_matrix(~ x + factor(i) + factor(j) + factor(l), km)
+    lookup <- design_groups(wide, "j") %*% (1:103 / 10)
+    log <- new.env()
+    op <- options(xtx.sql_log = log)
+    expect_equal(crossprod(wide, lookup * wide), crossprod(Dw, km$j / 10 * Dw), info = paste(db, "lookup"))
+    options(op)
+    expect_true(any(grepl("GROUPING SETS", unlist(log$sql))), info = paste(db, "lookup"))
+    stored <- with(wide, y^2, compute = TRUE)
+    expect_equal(crossprod(wide, stored * wide), crossprod(Dw, km$y^2 * Dw), info = paste(db, "stored"))
+    fitted_table <- qr.fitted(qr(R), y)
+    fitted <- as.data.frame(fitted_table)
+    ## (a view on the table, which PostgreSQL then does not drop)
+    DBI::dbExecute(con, sprintf("DROP %s %s", if (startsWith(db, "m")) "TABLE" else "VIEW", unclass(fitted_table)[1L]))
+    expect_equal(sort(fitted$.fitted), sort(unname(qr.fitted(qr(D), k$y))), info = paste(db, "qr.fitted"))
+    for (e in list(quote(y), quote(y * 2))) {
+        kept <- eval(bquote(with(R, .(e), compute = "xtx_kept", overwrite = TRUE, nm = "value")))
+        expect_equal(sum(kept), sum(eval(e, k)), info = paste(db, "overwrite"))
+        expect_identical(names(DBI::dbReadTable(con, "xtx_kept")), c(names(d), "value"), info = paste(db, "overwrite"))
+    }
+    expect_error(with(R, y, compute = "xtx_kept"), "already exists", info = db)
+    DBI::dbRemoveTable(con, "xtx_kept")
     ## the sum of no rows, and a sum that is not a number (an error without infinity)
     none <- R[with(R, y > 1e6), ]
     expect_equal(sum(design_column(none, "y")), 0, info = db)
@@ -239,4 +266,26 @@ if (requireNamespace("RSQLite", quietly = TRUE)) local({
     D <- design_matrix(~x, con, table = "t")
     expect_equal(crossprod(D[with(D, w == 1), ])[1L, 1L], 5)
     expect_error(crossprod(D[with(D, w == 2), ]), "Column `x` has the text")
+    ## (but a text that decides which rows the design uses is an error)
+    expect_error(crossprod(design_matrices(~w, con, table = "t", subset = x > 6)$x), "Column `x` has the text")
+    expect_error(crossprod(design_matrices(~w, con, table = "t", subset = x > 6 & w == 2)$x), "Column `x` has the text")
+    expect_equal(nrow(design_matrices(~w, con, table = "t", subset = x > 6 & w == 1)$x), 3)
+
+    ## In the SQL of a user, the check is at the operands: a value that the
+    ## user compares with a text first is a number again.
+    D <- fill("y", "NA")
+    for (sql in c("y * 2", "w - Y", "-y", "(y) / 2", "exp(\"y\")", "round(w + 1, y)", "y > 2", "2 >= y", "w + coalesce(y, 0)",
+                  "CAST(y AS REAL)", "CASE WHEN w > 0 THEN y END * 2", "CASE WHEN w > 0 THEN y * 2 END", "NULLIF(y, 'none') * 2")) {
+        expect_error(crossprod(D, DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
+        expect_error(crossprod(D, weights = DBI::SQL(sql)), "Column `y` has the text \"NA\"", ignore.case = TRUE, info = sql)
+    }
+    v <- replace(d$y, 5L, 0)
+    for (e in list(
+        list("coalesce(NULLIF(y, 'NA'), 0) * 2", 2 * v), list("CASE WHEN y <> 'NA' THEN y * 2 ELSE 0 END", 2 * v),
+        list("CASE typeof(y) WHEN 'text' THEN 0 ELSE y + 1 END", replace(v + 1, 5L, 0)),
+        list("length(f || y) * 0 + w", d$w), list("(y = 'NA') + 0", replace(0 * v, 5L, 1)), list("w * 2", 2 * d$w)
+    )) {
+        used <- stats::complete.cases(d[c("x", "k")])
+        expect_equal(crossprod(D, DBI::SQL(e[[1L]]))[1L], sum(e[[2L]][used]), info = e[[1L]])
+    }
 })

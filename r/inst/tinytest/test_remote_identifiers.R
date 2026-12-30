@@ -27,3 +27,26 @@ if (requireNamespace("RSQLite", quietly = TRUE) && requireNamespace("duckdb", qu
     }
     DBI::dbDisconnect(con)
 }
+
+## Text and the name of a table with accents in a session whose locale is not UTF-8, as that
+## of cron or of a bare container.
+if (requireNamespace("duckdb", quietly = TRUE)) local({
+    old <- Sys.getlocale("LC_CTYPE")
+    con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))
+    on.exit({
+        Sys.setlocale("LC_CTYPE", old)
+        DBI::dbDisconnect(con, shutdown = TRUE)
+    })
+    a <- "\u00e0"
+    d <- data.frame(x = c(1, 2, 3, 4), f = c(a, "b", a, "b"))
+    DBI::dbWriteTable(con, "t\u00e9", d)
+    Sys.setlocale("LC_CTYPE", "C")
+    D <- design_matrix(~x, con, table = "t\u00e9")
+    expect_equal(c(crossprod(D, DBI::SQL(sprintf("CASE WHEN f = '%s' THEN 1 ELSE 0 END", a)))), c(2, 4))
+    z <- eval(bquote(with(D, f == .(a))))
+    expect_equal(sum(z), 2)
+    expect_equal(c(crossprod(D, 1 * z)), c(2, 4))
+    expect_equal(c(design_fuse(a = crossprod(D, 1 * z), b = sum(z))$a), c(2, 4))
+    expect_equal(design_groups(D, "f")$levels$f, c("b", a))
+    expect_equal(sum(design_groups(D, "f") %*% c(1, 10)), 22)
+})

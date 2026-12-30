@@ -604,7 +604,8 @@ xtx_groups_key_memory <- function(x, parts, nms, matched = FALSE) {
 ## Variable `name` of the model frame of design x. A character variable of
 ## the data may be kept as a factor whose levels are sorted in the locale:
 ## as a key it is text again, sorted as the same values given as a vector or
-## read from a database. A design on new data has the classes of the first.
+## read from a database. A logical variable that is a factor in the design
+## is one of 0 and 1 again. A design on new data has the classes of the first.
 xtx_groups_variable <- function(x, name) {
     vars <- x$vars
     if (is.null(vars) || !name %in% names(vars)) {
@@ -623,7 +624,8 @@ xtx_groups_variable <- function(x, name) {
     }
     classes <- c(x$plan$data_classes, attr(x$training_terms, "dataClasses"), attr(attr(vars, "terms"), "dataClasses"))
     v <- vars[[name]]
-    if (is.factor(v) && identical(unname(classes[name]), "character")) as.character(v) else v
+    if (!is.factor(v)) return(v)
+    switch(unname(classes[name]) %||% "", character = as.character(v), logical = as.logical(as.character(v)), v)
 }
 
 ## Stop unless g is a grouping whose codes can be used (in memory: integer

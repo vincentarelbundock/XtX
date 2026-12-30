@@ -36,6 +36,7 @@ typedef struct {
     int n, d, ncol, raw;				/* raw: a text column is in a cast already */
     const char *const *cols;
     int *flag, nflag;					/* the names that a query gives to truth values (see flags()) */
+    int read;						/* SQLite: the token after the operand being checked (see checked()) */
     sbuf b;
 } trans;
 
@@ -183,12 +184,12 @@ static void put_name(trans *x, int i)
     free(raw);
 }
 
-/* The name of token i, which is in quotation marks, as a part of a string. */
+/* The name of token i as a part of a string. */
 static void put_literal(trans *x, int i)
 {
-    int k;
-    for (k = x->t[i].s + 1; k < x->t[i].e - 1; k++) {
-	if (x->sql[k] == '"') k++;
+    int k, q = x->t[i].k == 'q';
+    for (k = x->t[i].s + q; k < x->t[i].e - q; k++) {
+	if (q && x->sql[k] == '"') k++;
 	else if (x->sql[k] == '\'') put(x, "'");
 	add(x, x->sql + k, 1);
     }
@@ -560,6 +561,69 @@ static long long mask_of(const trans *x, int a, int b, int lo, int hi)
     return m;
 }
 
+/* The key lo..hi in the grouping sets sets_lo..sets_hi that have it, NULL in the others, by the number xtx_set.i of the set
+   of the row. */
+static void put_key(trans *x, int lo, int hi, int sets_lo, int sets_hi)
+{
+    int s, i = 0, any = 0;
+    put(x, "CASE WHEN xtx_set.i IN (");
+    for (s = sets_lo; s < sets_hi; s = after(x, s) + 1, i++)
+	if (among(x, lo, s + 1, x->t[s].m)) sb_printf(&x->b, any++ ? ", %d" : "%d", i);
+    if (!any) put(x, "NULL");
+    wrap(x, ") THEN ", lo, hi, " END");
+}
+
+/* The items lo..hi of the SELECT of all the grouping sets sets_lo..sets_hi, as put_items() writes those of one. */
+static void put_all_items(trans *x, int lo, int hi, int sets_lo, int sets_hi)
+{
+    int a, b, s, i;
+    for (a = lo; a < hi; a = b + 1) {
+	b = find(x, a, hi, ",");
+	if (a > lo) put(x, ", ");
+	if (b == a + 1 && is_name(x, a)) {
+	    put_key(x, a, b, sets_lo, sets_hi);
+	    wrap(x, " AS ", a, b, NULL);
+	} else if (has_aggregate(x, a, b) && is(x, a, "cast") && is(x, a + 2, "grouping")) {
+	    put(x, "CASE xtx_set.i");
+	    for (s = sets_lo, i = 0; s < sets_hi; s = after(x, s) + 1, i++)
+		sb_printf(&x->b, " WHEN %d THEN %lld", i, (long long) mask_of(x, a + 4, x->t[a + 3].m, s + 1, x->t[s].m));
+	    wrap(x, " END ", find(x, a, b, "as"), b, NULL);
+	} else emit(x, a, b);
+    }
+}
+
+/* Does the statement name a table that the R package made, as "xtx_lookup_0000000a..."? */
+static int own_table(const trans *x)
+{
+    int i;
+    for (i = 0; i < x->n; i++) {
+	const char *s = x->sql + x->t[i].s + 5;
+	if (x->t[i].k != 'q' || strncmp(s - 5, "\"xtx_", 5)) continue;
+	s += strspn(s, "abcdefghijklmnopqrstuvwxyz");
+	if (*s == '_' && strspn(s + 1, "0123456789abcdef") >= 8) return 1;
+    }
+    return 0;
+}
+
+/* MySQL has no grouping sets, and refuses a statement that names a temporary table twice, also in a WITH, as a UNION of one
+   SELECT per set does.  Then each row is there once for each set, which takes 1.5 times as long as the UNION. */
+static void put_sets(trans *x, int items, int from, int group, int sets_lo, int sets_hi)
+{
+    int where = find(x, from, group, "where"), s, i;
+    put(x, "SELECT ");
+    put_all_items(x, items, from, sets_lo, sets_hi);
+    wrap(x, " ", from, where, " CROSS JOIN (VALUES ");
+    for (s = sets_lo, i = 0; s < sets_hi; s = after(x, s) + 1, i++) sb_printf(&x->b, i ? ", ROW(%d)" : "ROW(%d)", i);
+    put(x, ") AS xtx_set(i) ");
+    if (where < group) { emit(x, where, group); put(x, " "); }
+    put(x, "GROUP BY xtx_set.i");
+    for (i = sets_lo; i < sets_hi; i++) {		/* (each key once) */
+	if (!is_name(x, i) || among(x, i, sets_lo, i)) continue;
+	put(x, ", ");
+	put_key(x, i, i + 1, sets_lo, sets_hi);
+    }
+}
+
 /* One SELECT with the items lo..from of the clauses from..end; set (slo..shi) >= 0: one grouping set. */
 static void put_items(trans *x, int lo, int hi, int slo, int shi)
 {
@@ -607,10 +671,44 @@ static int numeric_columns(const trans *x, int lo, int hi, int *cols)
     return n;
 }
 
-/* SQLite: the clauses from..end of a SELECT with the items lo..from.  Any cell there can be text ('NA', or '' from a
-   CSV file), which a cast to a number reads as 0.  So WHERE refuses, once per row, the text of each column that the
-   SELECT reads as a number.  A text that is a number becomes one in a comparison with a REAL, and another is larger
-   than every number.  json_extract() stops, and quotes its path, when that does not start with a dollar. */
+/* SQLite: an error if the value of lo..hi, read as a number, is a text; the column to name is at token i.  Any cell can be
+   text there ('NA', or '' from a CSV file), which a cast to a number and arithmetic read as 0.  A text that is a number
+   becomes one in a comparison with a REAL, and another is larger than every number.  json_extract() stops, and quotes
+   its path, when that does not start with a dollar. */
+static void put_refusal(trans *x, int i, int lo, int hi)
+{
+    wrap(x, "CASE WHEN ", lo, hi, " > CAST(9e999 AS REAL) THEN json_extract('{}', 'Column `");
+    put_literal(x, i);
+    wrap(x, "` has the text \"' || substr(", lo, hi, ", 1, 30) || '\" where a number is read: store NULL for a missing "
+	 "value') ELSE ");
+}
+
+/* The condition lo..hi in SQLite, true for a row where a text decides it: what is read as 0 must not leave out a row
+   that put_from() refuses.  Term by term, since another one can leave it out. */
+static void put_condition(trans *x, int lo, int hi)
+{
+    int a = lo, b = hi, k, n, *cols;
+    strip(x, &a, &b);
+    k = find(x, a, b, "and");
+    if (k < b && find(x, a, b, "or") == b && find(x, a, b, "between") == b) {
+	put(x, "(");
+	put_condition(x, a, k);
+	put(x, " AND ");
+	put_condition(x, k + 1, b);
+	put(x, ")");
+	return;
+    }
+    cols = (int *) malloc((size_t) (x->n + 1) * sizeof(int));
+    if (!cols) { x->b.bad = 1; return; }
+    n = numeric_columns(x, a, b, cols);
+    wrap(x, "((", a, b, ")");
+    for (k = 0; k < n; k++) wrap(x, " OR ", cols[k] - 2, cols[k] + 1, " > CAST(9e999 AS REAL)");
+    put(x, ")");
+    free(cols);
+}
+
+/* The clauses from..end of a SELECT with the items lo..from in SQLite.  WHERE refuses, once per row, the text of each
+   column that the SELECT reads as a number. */
 static void put_from(trans *x, int lo, int from, int end)
 {
     int stop = find(x, from, end, "union"), where = find(x, from, stop, "where"), n, k;
@@ -618,16 +716,100 @@ static void put_from(trans *x, int lo, int from, int end)
     if (!cols) { x->b.bad = 1; return; }
     n = numeric_columns(x, lo, stop, cols);
     emit(x, from, n ? where : end);
-    if (n && where < stop) wrap(x, " WHERE (", where + 1, stop, ")");
+    if (n && where < stop) { put(x, " WHERE "); put_condition(x, where + 1, stop); }
     for (k = 0; k < n; k++) {
 	put(x, k || where < stop ? " AND " : " WHERE ");
-	wrap(x, "CASE WHEN ", cols[k] - 2, cols[k] + 1, " > CAST(9e999 AS REAL) THEN json_extract('{}', 'Column `");
-	put_literal(x, cols[k]);
-	wrap(x, "` has the text \"' || substr(", cols[k] - 2, cols[k] + 1, ", 1, 30) || ");
-	put(x, "'\" where a number is read: store NULL for a missing value') ELSE 1 END");
+	put_refusal(x, cols[k], cols[k] - 2, cols[k] + 1);
+	put(x, "1 END");
     }
     if (n && stop < end) { put(x, " "); emit(x, stop, end); }
     free(cols);
+}
+
+/* The kind of the column of the source that the name i is, as SQLite reads it: 'n' a number, 't' text, 0 none. */
+static int own_column(const trans *x, int i)
+{
+    int k, j, q = x->t[i].k == 'q', n = x->t[i].e - x->t[i].s - 2 * q;
+    const char *s = x->sql + x->t[i].s + q;
+    if (!is_name(x, i)) return 0;
+    for (k = 0; k < x->ncol; k++) {
+	const char *b = x->cols[k];
+	for (j = 0; j < n && *b && xtx_sql_lower((unsigned char) s[j]) == xtx_sql_lower((unsigned char) *b); j++, b++)
+	    if (q && s[j] == '"') j++;
+	if (j == n && !*b) return x->kinds[k] == 't' ? 't' : 'n';
+    }
+    return 0;
+}
+
+static int one_of(const trans *x, int i, const char *const *words)
+{
+    for (; i >= 0 && *words; words++) if (is(x, i, *words)) return 1;
+    return 0;
+}
+
+/* Functions of numbers, and those that give one of their arguments. */
+static const char *const of_numbers[] = {"abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "avg", "ceil",
+    "ceiling", "cos", "cosh", "degrees", "exp", "floor", "ln", "log", "log10", "log2", "mod", "pow", "power", "radians",
+    "round", "sign", "sin", "sinh", "sqrt", "sum", "tan", "tanh", "total", "trunc", NULL};
+static const char *const of_values[] = {"coalesce", "ifnull", "iif", "nullif", "greatest", "least", "min", "max", NULL};
+
+/* Is lo..hi the operand of arithmetic, of a function of numbers or of a cast to a number; with `compared`, also of a
+   comparison with something else than a string? */
+static int as_number(const trans *x, int lo, int hi, int end, int compared)
+{
+    int p = lo - 1, open;
+    while (p > 0 && hi < end && x->t[p].k == '(' && x->t[p].m == hi && x->t[p - 1].k != 'i') { p--; hi++; }
+    if (p >= 0 && strchr("+-*/%", x->t[p].k)) return 1;
+    if (hi < end && strchr("+-*/%", x->t[hi].k)) return 1;
+    if (hi + 1 < end && (is(x, hi, "::") || (is(x, hi, "as") && p > 0 && is(x, p - 1, "cast"))))
+	return is(x, hi + 1, "double") || is(x, hi + 1, "real") || is(x, hi + 1, "integer") || is(x, hi + 1, "bigint") ||
+	    is(x, hi + 1, "numeric") || is(x, hi + 1, "float");
+    if (compared && p > 0 && (strchr("<>=", x->t[p].k) || (x->t[p].k == 'o' && !is(x, p, "||"))) && x->t[p - 1].k != 's') return 1;
+    if (compared && hi + 1 < end && (strchr("<>=", x->t[hi].k) || (x->t[hi].k == 'o' && !is(x, hi, "||")) ||
+	is(x, hi, "between")) && x->t[hi + 1].k != 's' && !is(x, hi + 1, "=")) return 1;
+    for (open = p; open > 0 && x->t[open].k != '('; open--) {
+	if (x->t[open].k == ')' || x->t[open].k == ']') open = x->t[open].m;
+	else if (is(x, open, "select")) return 0;
+    }
+    return open > 0 && (p == open || x->t[p].k == ',') && one_of(x, open - 1, of_numbers);
+}
+
+/* The first column that the text of a user names in lo..hi, not as s."x", as the value of a CASE or of an argument; -1:
+   none. */
+static int own_name(const trans *x, int lo, int hi)
+{
+    int i;
+    for (i = lo; i < hi; i++)
+	if (own_column(x, i) == 'n' && (is(x, i - 1, "then") || is(x, i - 1, "else") || x->t[i - 1].k == ',' || x->t[i - 1].k == '(') &&
+	    (is(x, i + 1, "when") || is(x, i + 1, "else") || is(x, i + 1, "end") || x->t[i + 1].k == ',' || x->t[i + 1].k == ')'))
+	    return i;
+    return -1;
+}
+
+/* SQLite: put_from() sees the columns of the terms, which the package writes CAST(s."x" AS DOUBLE).  In the SQL of a
+   user, as "y * 2", the check is at the operand: the token after it, or i if nothing is written.  A value that the
+   user compares with a string, as in NULLIF(y, 'NA') * 2, is checked after that. */
+static int checked(trans *x, int i, int hi)
+{
+    int next = i + 1, name = i, kind, before = x->read;
+    if (i > 0 && x->t[i - 1].k == '.') return i;
+    if (is(x, i, "case") || (i + 1 < hi && x->t[i + 1].k == '(' && one_of(x, i, of_values))) {
+	next = is(x, i, "case") ? find(x, i + 1, hi, "end") + 1 : x->t[i + 1].m + 1;
+	if (next > hi || next == before || (name = own_name(x, i + 1, next - 1)) < 0 || !as_number(x, i, next, x->n, 0)) return i;
+    } else {
+	if (is(x, i, "s") && i + 2 < hi && x->t[i + 1].k == '.' && x->t[i + 2].k == 'i') { name = i + 2; next = i + 3; }
+	kind = own_column(x, name);
+	if (!kind || next == before || (next < x->n && (x->t[next].k == '(' || x->t[next].k == '.')) ||
+	    !as_number(x, i, next, x->n, kind == 'n')) return i;
+    }
+    put(x, "(");
+    x->read = next;
+    put_refusal(x, name, i, next);
+    x->read = next;
+    emit(x, i, next);
+    x->read = before;
+    put(x, " END)");
+    return next;
 }
 
 static void put_select(trans *x, int lo, int hi)
@@ -637,7 +819,7 @@ static void put_select(trans *x, int lo, int hi)
     int distinct = is(x, items, "distinct"), sets = group + 4 < hi && is(x, group + 2, "grouping") &&
 	x->t[group + 4].k == '(' && x->t[group + 4].m > group + 5;
     int sets_lo = sets ? group + 5 : 0, sets_hi = sets ? x->t[group + 4].m : 0;
-    int count = 0, nested = 0;
+    int count = 0, nested = 0, all = 0;
     /* SQLite limits each compound SELECT to 500 terms by default. Keep
        the same masks and outer ORDER/LIMIT across nested compounds. */
     if (sets && x->d == SQLITE) {
@@ -646,7 +828,11 @@ static void put_select(trans *x, int lo, int hi)
 	count = 0;
     }
     if (distinct) items++;
-    for (s = sets_lo;; s = after(x, s) + 1) {		/* (once, but for the grouping sets of a database without) */
+    if (sets && x->d == MYSQL && !distinct && own_table(x)) {		/* (the total () has a row where the source has none) */
+	for (s = sets_lo; s < sets_hi && x->t[s].k == '(' && x->t[s].m > s + 1; s = after(x, s) + 1) {}
+	if ((all = s >= sets_hi)) put_sets(x, items, from, group, sets_lo, sets_hi);
+    }
+    for (s = sets_lo; !all; s = after(x, s) + 1) {		/* (once, but for the grouping sets of a database without) */
 	int split = sets && in(x, NO_SETS), slo = split ? s + 1 : -1, shi = split ? x->t[s].m : -1;
 	if (nested && count++ % 500 == 0) {
 	    put(x, first ? "SELECT * FROM (" : ") UNION ALL SELECT * FROM (");
@@ -793,6 +979,10 @@ static void emit(trans *x, int lo, int hi)
 	int next = primary(x, i);
 	if (i > lo && spaced(x, i)) put(x, " ");
 	if (is(x, i, "select")) { put_select(x, i, hi); return; }
+	if (x->d == SQLITE && x->ncol && is_name(x, i)) {
+	    int j = checked(x, i, hi);
+	    if (j > i) { i = j; continue; }
+	}
 	if (next + 1 < hi && is(x, next, "::") && type_of(x, next + 1)) {
 	    put_cast(x, i, next, next + 1);
 	    i = next + 2;
@@ -813,6 +1003,7 @@ static void emit(trans *x, int lo, int hi)
 	    }
 	    if (is(x, i, "materialized") && is(x, i - 1, "as") &&
 		!(x->d == SQLITE && is(x, i - 2, "__xtx_values"))) { i++; continue; }
+	    if (is(x, i, "view") && is(x, i - 1, "temporary") && in(x, MYSQLS)) { put(x, "TABLE"); i++; continue; }
 	    if (i > 0 && x->t[i - 1].k == '.') put_name(x, i);
 	    else add(x, x->sql + t->s, (size_t) (t->e - t->s));
 	    i++;

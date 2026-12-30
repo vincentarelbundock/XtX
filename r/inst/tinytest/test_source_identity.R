@@ -55,6 +55,34 @@ expect_equal(total(design_matrix(~x, con, table = DBI::Id("main", "d"))), 6)
 run(con, "USE main")
 expect_error(design_matrix(~x, con, table = "none"), "none")
 
+## DuckDB reads "d" in the text of a view or a query as the temporary table
+## made later: an error, also through a second view, and not for a column of
+## that name, another schema or a name in three parts.
+run(con, "CREATE OR REPLACE TABLE s1.d AS SELECT 7::DOUBLE AS x", "CREATE VIEW vv AS SELECT x + 1 AS x FROM main.vd",
+    "CREATE VIEW vs AS SELECT x FROM s1.d", "CREATE TABLE x AS SELECT 1 AS a", 'CREATE VIEW "v D" AS SELECT "D".x FROM "D"')
+sources <- list("vd", "vv", "v D", DBI::SQL("(SELECT x FROM x AS o JOIN x AS p ON o.a = p.a, d WHERE x > 1)"), "vs", DBI::SQL(sprintf("(SELECT x FROM %s)", D$src$base_table)))
+designs <- lapply(sources, function(t) design_matrix(~x, con, table = t))
+right <- c(6, 9, 6, 5, 7, 6)
+totals <- function() vapply(designs, function(D) tryCatch(total(D), error = function(e) if (grepl("names these tables: ([^.]*, )?d[,.].*make the design again", conditionMessage(e))) NA else -1), 0)
+expect_equal(totals(), right)
+run(con, "USE s1") # (the text of a query, and not that of a view, names another table then)
+expect_equal(totals(), c(6, 9, 6, NA, 7, 6))
+run(con, "USE main")
+expect_equal(totals(), right)
+run(con, "CREATE TEMP TABLE x AS SELECT 5 AS a", "CREATE TEMP TABLE other AS SELECT 5 AS a", "DROP TABLE temp.x")
+expect_equal(totals(), right)
+for (kind in c("TABLE", "VIEW")) {
+    run(con, sprintf("CREATE TEMP %s d AS SELECT 100::DOUBLE AS x", kind))
+    expect_equal(totals(), c(NA, NA, NA, NA, 7, 6), info = kind)
+    over <- design_matrix(~x, con, table = "vd") # (made on the temporary one)
+    expect_equal(total(over), 100)
+    run(con, sprintf("DROP %s temp.d", kind))
+    expect_equal(totals(), right, info = kind)
+    expect_error(total(over), "make the design again")
+}
+rm(designs, over)
+run(con, "DROP VIEW vv", "DROP VIEW vs", 'DROP VIEW "v D"', "DROP TABLE x", "DROP TABLE s1.d")
+
 ## The name found is the one that DuckDB reads, for each of these layouts.
 layout <- DBI::dbConnect(duckdb::duckdb())
 run(layout, "ATTACH ':memory:' AS db2", "CREATE SCHEMA s1", "CREATE SCHEMA db2.s1", 'CREATE SCHEMA "S ""1"')

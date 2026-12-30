@@ -77,6 +77,42 @@ def test_a_new_table_does_not_take_the_place_of_the_table(con, new, relation, ki
     assert _total(design_matrix("~ x", con, table="d")) == 100
 
 
+@pytest.mark.parametrize("kind", ["TABLE", "VIEW"])
+def test_a_temporary_table_that_hides_the_table_of_a_view(con, kind):
+    """DuckDB reads "d" in the text of a view or a query as the temporary table made later."""
+    _values(con, "d", 1, 2, 3)
+    con.execute("""CREATE SCHEMA s1; CREATE TABLE s1.d AS SELECT 7.0::DOUBLE AS x; CREATE VIEW vd AS SELECT * FROM d;
+        CREATE VIEW vv AS SELECT x + 1 AS x FROM main.vd; CREATE VIEW vs AS SELECT x FROM s1.d; CREATE TABLE x AS SELECT 1 AS a""")
+    # (hidden, then not: another schema, and a name in three parts)
+    sources = [("vd", 6), (con.table("vv"), 9), (con.sql("SELECT x FROM d WHERE x > 1"), 5), ("vs", 7),
+               (con.table("vs"), 7), (con.sql("SELECT x FROM memory.main.d"), 6)]
+    designs = [design_matrix("~ x", con, table=t) if isinstance(t, str) else design_matrix("~ x", t) for t, _ in sources]
+    con.execute("CREATE TEMP TABLE x AS SELECT 5 AS a")  # (the name of a column of the queries)
+    con.execute("DROP TABLE temp.x")
+
+    def right(k=0):
+        assert [_total(D) for D in designs[k:]] == [v for _, v in sources[k:]]
+
+    right()
+    con.execute("USE s1")  # (the text of a query, and not that of a view, names another table then)
+    assert [_total(D) for D in designs[:2]] == [6, 9]
+    with pytest.raises(Exception, match="make the design again"):
+        _total(designs[2])
+    con.execute("USE main")
+    right()
+    con.execute(f"CREATE TEMP {kind} d AS SELECT 100.0::DOUBLE AS x")
+    right(3)
+    for D in designs[:3]:
+        with pytest.raises(Exception, match=r"names these tables: ([^.]*, )?d[,.].*make the design again"):
+            _total(D)
+    over = design_matrix("~ x", con, table="vd")
+    assert _total(over) == 100
+    con.execute(f"DROP {kind} temp.d")
+    right()
+    with pytest.raises(Exception, match="make the design again"):
+        _total(over)
+
+
 def test_the_name_of_a_relation(con):
     con.execute('CREATE SCHEMA "S.1"')
     _values(con, '"S.1"."d""q"', 1, 2)

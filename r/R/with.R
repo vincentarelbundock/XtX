@@ -63,7 +63,7 @@ xtx_with_functions <- function() {
     }
     cases <- function(name, x, m, s) {
         f <- xtx_column_frame(x, m, s)
-        xtx_sql_macros(f)
+        xtx_sql_macros(f, "distributions")
         d <- function(v) xtx_sql_fn("double", xtx_column_arith(v))
         xtx_column(f, xtx_sql_once(function(...) xtx_sql_fn(name, ...), d(x), d(m), d(s)))
     }

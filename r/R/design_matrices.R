@@ -23,6 +23,8 @@
 #' the name of a column, a `DBI::SQL()` expression or an R expression over the
 #' columns; expressions without a SQL translation are evaluated in R, on every
 #' row, into a temporary table (with a message; `engine = "sql"` refuses).
+#' In `subset`, a number or a string of R (`x > cut0`) and up to 1000 of them
+#' after `%in%` are sent with the condition.
 #' Vectors in R are not weights, offsets or conditions of remote rows, which have
 #' no order: an expression that pairs one with the columns, such as `w * x`, is an
 #' error, also in the response. Store its values in a column of the remote data.
