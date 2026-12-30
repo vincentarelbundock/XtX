@@ -99,6 +99,13 @@ static void *grow(fusion *f, void *p, int n, size_t size)	/* room for one more a
 
 #define PUSH(f, a, n, v) do { (a) = grow(f, a, n, sizeof *(a)); if (!(f)->bad) (a)[(n)++] = (v); } while (0)
 
+/* PUSH() of a column, whose name goes with it. */
+static void push_binding(fusion *f, binding **a, int *n, binding b)
+{
+    PUSH(f, *a, *n, b);
+    if (f->bad) free(b.name);
+}
+
 static void add(fusion *f, text *b, const char *s, size_t len)
 {
     if (f->bad) return;
@@ -660,13 +667,11 @@ static int normal_aggregate(fusion *f, const scope *c, int lo, int hi)
     if (strncmp(s, "sum\003", 4)) return id;
     args = atoi(s + 4);
     if (one(f, args)) {
-	putref(f, &b, ARG, intern(f, strcpy((char *) calloc(2, 1), "*")));
-	s = finish(f, &b);
-	b.p = NULL;
-	b.n = b.cap = 0;
+	text star = {0};
+	put(f, &star, "*");
+	x = intern(f, finish(f, &star));
 	put(f, &b, "count");
-	if (s) put(f, &b, s);
-	free((void *) s);
+	putref(f, &b, ARG, x);
 	return intern(f, finish(f, &b));
     }
     x = ordered(f, args);
@@ -728,7 +733,7 @@ static int bind_level(fusion *f, rowset *w, const request *r, int k, int dry)
 	    free(s);
 	    b.id = intern(f, finish(f, &t));
 	} else b.id = normal(f, &c, it[i].lo, it[i].as);
-	PUSH(f, w->col, w->ncol, b);
+	push_binding(f, &w->col, &w->ncol, b);
     }
     free(it);
     return !clash;
@@ -754,8 +759,10 @@ static char *renamed(fusion *f, const rowset *w, int j, const request *r, const 
     if (strcmp(w->join[j], join)) return NULL;
     a.sql = items;
     b.sql = w->items[j];
-    ok = xtx_sql_tokenize(a.sql, &a.t, &a.n) > 0 && xtx_sql_tokenize(b.sql, &b.t, &b.n) > 0 &&
-	read_items(f, &a, 0, a.n, &ia, &na) && read_items(f, &b, 0, b.n, &ib, &nb) && na == nb;
+    ok = xtx_sql_tokenize(a.sql, &a.t, &a.n) > 0;
+    ok = xtx_sql_tokenize(b.sql, &b.t, &b.n) > 0 && ok;
+    if (!a.t || !b.t) f->bad = 1;
+    ok = ok && !f->bad && read_items(f, &a, 0, a.n, &ia, &na) && read_items(f, &b, 0, b.n, &ib, &nb) && na == nb;
     for (i = 0; i < na && ok; i++) {
 	char *x = copy(f, &a, ia[i].lo, ia[i].as), *y = copy(f, &b, ib[i].lo, ib[i].as);
 	ok = ia[i].name != ia[i].lo && ib[i].name != ib[i].lo && x && y && !strcmp(x, y);
@@ -1148,7 +1155,7 @@ static void resolve(fusion *f, request *r, int nlev, const int *lev)
 	b.name = name_of(f, &r->q, r->base[i].name);
 	b.level = 0;
 	b.id = normal(f, &c, r->base[i].lo, r->base[i].as);
-	PUSH(f, base, n, b);
+	push_binding(f, &base, &n, b);
     }
     c.base = base;
     c.nbase = n;
@@ -1261,8 +1268,8 @@ static int redraws(const char *sql, int n, const char *const *names, const char 
 {
     static const char *const fn[] = {"random", "uuid", "uuidv4", "uuidv7", "gen_random_uuid", "nextval"};
     source q = {sql, NULL, 0};
-    int i, j, out = 0;
-    if (xtx_sql_tokenize(sql, &q.t, &q.n) <= 0) q.n = 0;
+    int i, j, ok = xtx_sql_tokenize(sql, &q.t, &q.n), out = ok ? 0 : -1;	/* (-1: no memory) */
+    if (ok <= 0) q.n = 0;
     for (i = 0; !out && i < q.n; i++) {
 	out = is(&q, i, "tablesample") || (is(&q, i, "using") && is(&q, i + 1, "sample"));
 	for (j = 0; !out && j < (int) (sizeof fn / sizeof fn[0]); j++) out = is(&q, i, fn[j]) && is(&q, i + 1, "(");
@@ -1398,8 +1405,11 @@ xtx_sql_fusion *xtx_sql_fuse(int n, const char *const *sql, const int *nlev, con
 	}
     }
     /* the names of the columns, and the numbers of the statements without those that nobody uses */
-    for (i = 0; i < n && !f->bad; i++) for (j = 0; f->r[i].group >= 0 && j < f->r[i].nitem && !f->bad; j++)
-	PUSH(f, f->names, f->nnames, name_of(f, &f->r[i].q, f->r[i].items[j].name));
+    for (i = 0; i < n && !f->bad; i++) for (j = 0; f->r[i].group >= 0 && j < f->r[i].nitem && !f->bad; j++) {
+	char *s = name_of(f, &f->r[i].q, f->r[i].items[j].name);
+	PUSH(f, f->names, f->nnames, s);
+	if (f->bad) free(s);
+    }
     if (f->bad) { xtx_sql_fusion_free(f); return NULL; }
     return f;
 }
