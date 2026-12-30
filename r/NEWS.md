@@ -1,5 +1,10 @@
 # XtX 0.0.1.8
 
+* Groupings: `design_statistic()` and `rowsum()` use the weights of `w * g`; a
+  grouping given twice in a list no longer takes the place of another; the levels
+  of a logical key code new rows; a text key has the same order on new data; and
+  dates with a fraction of a day stay apart. A DuckDB table whose groups change
+  under a design is an error.
 * A design on a DuckDB table keeps that table: a new temporary table of the
   same name, or `USE`, no longer changes the results. A relative Parquet path
   still means the same file after `setwd()`, and a file whose name has `[`,

@@ -50,8 +50,7 @@ xtx_cell_reduce <- function(s, j, cols, total) {
     fr <- s$group$design
     ## Identical sources let the existing planner combine these statements.
     row <- xtx_query(fr, xtx_sql_text(fr, "gram", s$sql, if (!total) cols, j))
-    cache <- attr(s$group, "group_cache")
-    if (!is.null(cache)) cache$G <- as.integer(row$n)
+    xtx_group_learn(attr(s$group, "group_cache"), row$n)
     if (total) return(if (row$present == row$n) as.double(row$total) else NA_real_)
     if (row$valid != row$n) return(ordinary())
     xtx_row_gram(row, length(cols), s$cn[cols])

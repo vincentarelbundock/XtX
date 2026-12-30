@@ -105,9 +105,9 @@ xtx_remote_group_diagnostic <- function(g, stat, h) {
         ng <- if (is.null(h) || !nc) as.integer(nc) else as.integer(row$ng)
         nh <- if (is.null(h) || !nc) 0L else as.integer(row$nh)
     }
-    cache$G <- ng
+    xtx_group_learn(cache, ng)
     if (!is.null(h)) {
-        cache2$G <- nh
+        xtx_group_learn(cache2, nh)
         nc <- result$occupied
         full <- nc == as.double(ng) * nh
         result$balanced <- full && result$balanced

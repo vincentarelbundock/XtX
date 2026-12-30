@@ -90,7 +90,7 @@ xtx_group_count <- function(g) {
     if (!is.null(cache$G)) return(cache$G)
     if (xtx_is_db(xtx_con(g$design))) return(g$G)
     grouped <- xtx_lazy_stat(1, "sum", g, NULL)
-    cache$G <- as.integer(xtx_query(g$design, xtx_sql_count(g$design, grouped$sql))$n)
+    xtx_group_learn(cache, xtx_query(g$design, xtx_sql_count(g$design, grouped$sql))$n)
     cache$G
 }
 
@@ -161,8 +161,7 @@ crossprod.xtx_group_stat <- function(x, y = NULL, ...) {
         return(crossprod(x, y, ...))
     }
     row <- xtx_query(x$group$design, xtx_sql_text(x$frame, "gram", x$sql, seq_len(x$k)))
-    cache <- attr(x$group, "group_cache")
-    if (!is.null(cache)) cache$G <- as.integer(row$n)
+    xtx_group_learn(attr(x$group, "group_cache"), row$n)
     xtx_row_gram(row, x$k, x$cn)
 }
 
@@ -182,11 +181,7 @@ as.matrix.xtx_group_stat <- function(x, ...) {
     cache <- attr(g, "group_cache")
     r <- xtx_group_rows(x$frame, x$keys, cache, function(text) x$query(strict = FALSE, text = text))
     if (any(r$rows$bad_weight > 0)) xtx_frequency_error()
-    if (is.null(cache$levels)) {
-        cache$G <- nrow(r$levels)
-        cache$levels <- r$levels
-        cache$counts <- as.numeric(r$rows$n)
-    }
+    xtx_group_learn(cache, nrow(r$levels), r$levels, r$rows$n)
     ## (a count may be an integer64)
     out <- do.call(cbind, lapply(r$rows[x$nkeys + seq_len(x$k)], as.double))
     xtx_groups_dimnames(out, g, x$cn)

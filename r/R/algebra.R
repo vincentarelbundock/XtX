@@ -308,7 +308,14 @@ xtx_vector_codes <- function(group) {
         }
     }
     ugroup <- sort(unique(group), na.last = TRUE, method = "quick")
-    list(codes = match(group, ugroup), levels = ugroup)
+    list(codes = xtx_match_values(group, ugroup), levels = ugroup)
+}
+
+## match() compares dates and times by their text, which loses the fraction
+## of a day (or a second): compare the numbers.
+xtx_match_values <- function(x, table) {
+    number <- function(v) if (inherits(v, c("Date", "POSIXct", "difftime"))) as.double(unclass(v)) else v
+    if (identical(class(x), class(table))) match(number(x), number(table)) else match(x, table)
 }
 
 ## The G x p sums of the columns of design x (an xtx_matrix: plain, scaled,

@@ -146,7 +146,11 @@ xtx_match_keys <- function(d, levels) {
         }
         return(codes)
     }
+    whole <- function(x, y) if (is.logical(x) && is.numeric(y)) as.integer(x) else x
     pos <- function(x, y) {
+        ## (the levels of a logical key are 0 and 1)
+        x <- whole(x, y)
+        y <- whole(y, x)
         if (!plain(x, y)) {
             x <- xtx_lookup_keys(list(x))
             y <- xtx_lookup_keys(list(y))
