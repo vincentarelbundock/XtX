@@ -1,4 +1,4 @@
-"""The examples in the docstrings and in the READMEs run."""
+"""The examples in the docstrings, in the READMEs and in the guide run."""
 
 import doctest
 import inspect
@@ -29,9 +29,9 @@ def test_docstring_examples(test):
     assert runner.failures == 0
 
 
-@pytest.mark.parametrize("path", ["README.md", "python/README.md"])
-def test_readme_blocks(path):
-    # the blocks of a README share one namespace, as a reader's session does
+@pytest.mark.parametrize("path", ["README.md", "python/README.md", "website/python.typ"])
+def test_blocks_of_a_page(path):
+    # the blocks of a page share one namespace, as a reader's session does
     ns = {}
     text = (ROOT / path).read_text()
     for block in re.findall(r"```python\n(.*?)```", text, re.S):

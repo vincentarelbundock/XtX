@@ -233,6 +233,25 @@ They have the operations of this page, with two exceptions. A selection of colum
 
 A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. A polars Series of weights goes on the right, `D * d["w"]`; other weights go on either side. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column, and `XtX.column_stack([D, y])` adds columns.
 
+= In your own functions
+
+`XtX.from_array()` lets one function serve every kind of input: it makes a design of an array, of a data frame of numbers or of a model matrix of formulaic, and returns a design as it is. This function gives the coefficients of least squares and their standard errors, clustered:
+
+```python
+def clustered(X, y, cluster):
+    X, y = XtX.from_array(X), np.ravel(y)
+    bread = np.linalg.inv(X.crossprod())
+    beta = bread @ (X.T @ y)
+    scores = XtX.design_statistic((y - X @ beta) * X, "sum", by=cluster).values
+    return beta, np.sqrt(np.diag(bread @ (scores.T @ scores) @ bread))
+
+X = model_matrix("~ hours * educ", d)   # a data frame
+for x in [X.to_numpy(), X, D]:
+    print(clustered(x, d["wage"], d["firm"])[1].round(4))
+```
+
+The three results are equal, and the last call uses the structure of the design. `cluster` can also be the name of a variable when `X` is a design made from a formula. As it inverts $X^top X$, the function needs independent columns.
+
 = NumPy and SciPy
 
 A design is a matrix for linear algebra, and not an array. `@`, `np.dot()`, `np.sum()` and `np.mean()` use the structure of the design, and SciPy takes it as a linear operator, as in `scipy.sparse.linalg.lsqr(D, y)`. Other NumPy functions that take a matrix, such as `np.linalg.svd(D)`, form the dense one. Elementwise work needs `np.asarray(D)`.

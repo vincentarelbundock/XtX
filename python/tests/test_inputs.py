@@ -1,5 +1,8 @@
 """What a function that takes a matrix, a variable or a number of rows accepts, and what it says of the rest."""
 
+import re
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -200,3 +203,28 @@ def test_dir_shows_the_materializer_of_formulas(monkeypatch):
     assert "FormulaicMaterializer" in dir(XtX) and set(XtX.__all__) < set(dir(XtX))
     monkeypatch.setattr("importlib.util.find_spec", lambda name: None)  # (formulaic is not installed)
     assert "FormulaicMaterializer" not in dir(XtX)
+
+
+# The function of the guide that takes any input
+
+
+def test_the_function_of_the_guide_for_any_input():
+    guide = (Path(__file__).resolve().parents[2] / "website/python.typ").read_text()
+    source = re.search(r"```python\n(def clustered\(.*?)\n\n", guide, re.S).group(1)
+    ns = {"np": np, "XtX": XtX}
+    exec(source, ns)
+    rng = np.random.default_rng(1)
+    d = pd.DataFrame({"x": rng.normal(size=300), "f": rng.choice(list("abcde"), 300), "firm": rng.integers(0, 40, 300)})
+    d["y"] = d.x + rng.normal(size=300)
+    F = model_matrix("~ x * f", d)
+    X, y = F.to_numpy(), d.y.to_numpy()
+    beta = np.linalg.lstsq(X, y, rcond=None)[0]
+    bread, S = np.linalg.inv(X.T @ X), pd.DataFrame((y - X @ beta)[:, None] * X).groupby(d.firm).sum().to_numpy()
+    se = np.sqrt(np.diag(bread @ S.T @ S @ bread))
+    M = model_matrix("y ~ x * f", d, materializer=XtX.FormulaicMaterializer)
+    for x in (X, np.asfortranarray(X), F, pd.DataFrame(F), M.rhs, XtX.from_array(M.rhs), M.rhs[:, :]):
+        for y_ in (y, d.y, M.lhs):
+            got = ns["clustered"](x, y_, d.firm)
+            np.testing.assert_allclose(got[0], beta)
+            np.testing.assert_allclose(got[1], se)
+    np.testing.assert_array_equal(ns["clustered"](M.rhs, y, "firm")[1], ns["clustered"](M.rhs, y, d.firm)[1])
