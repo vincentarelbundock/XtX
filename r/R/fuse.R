@@ -286,17 +286,17 @@ xtx_fuse <- function(funs, needs = vector("list", length(funs))) {
     while (!all(vapply(cells, function(cell) cell$done, NA))) {
         xtx_fuse_next()
     }
-    for (cell in cells) {
-        if (!is.null(cell$error)) {
-            stop(cell$error)
-        }
-    }
-    lapply(cells, function(cell) cell$value)
+    xtx_fuse_values(cells)
 }
 
 ## A function to evaluate or a query to send, then its value or its error.
 xtx_fuse_cell <- function(...) {
     list2env(list(..., done = FALSE, error = NULL, value = NULL), parent = emptyenv())
+}
+
+## Their values, or the first error.
+xtx_fuse_values <- function(cells) {
+    lapply(cells, function(cell) if (is.null(cell$error)) cell$value else stop(cell$error))
 }
 
 xtx_fuse_next <- function() {
@@ -339,12 +339,7 @@ xtx_queries <- function(D, sql, base = NULL) {
     while (!all(vapply(cells, function(cell) cell$done, NA))) {
         if (length(F$todo) && length(F$pending) < XTX_FUSE_DEPTH) xtx_fuse_next() else xtx_fuse_flush()
     }
-    for (cell in cells) {
-        if (!is.null(cell$error)) {
-            stop(cell$error)
-        }
-    }
-    lapply(cells, function(cell) cell$value)
+    xtx_fuse_values(cells)
 }
 
 ## Send the pending queries, by connection.
