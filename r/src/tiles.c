@@ -251,13 +251,16 @@ SEXP xtx_eval_mult(SEXP x, SEXP v, SEXP w, SEXP threads)
     return result;
 }
 
-SEXP xtx_dense_predict(SEXP x, SEXP b, SEXP V, SEXP threads)
+/* list(xb = X b, diag_xvxt = diag(X V X')) of a double matrix, or NULL when the core declines. */
+SEXP xtx_dense_predict(SEXP X, SEXP b, SEXP V, SEXP threads)
 {
-    SEXP dense = isNewList(x) ? xtx_field(x,"dense") : R_NilValue;
-    if (!inherits(x,"xtx_matrix") || !isReal(dense) || !isMatrix(dense) ||
-        !isReal(b) || XLENGTH(b)!=ncols(dense) || !isReal(V) || !isMatrix(V) ||
-        nrows(V)!=ncols(dense) || ncols(V)!=ncols(dense))
-        error("Invalid prediction dimensions");
-    return tile_call(x,b,R_NilValue,0,1,asInteger(threads),NULL,NULL,
-                     0,0,R_NilValue,0,R_NilValue,R_NilValue,V,1);
+    if (!isReal(X) || !isMatrix(X) || !isReal(b) || XLENGTH(b) != ncols(X) || !isReal(V) ||
+        XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) error("Invalid prediction dimensions");
+    const char *labels[] = {"xb", "diag_xvxt", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP, labels));
+    double *xb = REAL(SET_VECTOR_ELT(out, 0, allocVector(REALSXP, nrows(X))));
+    double *q = REAL(SET_VECTOR_ELT(out, 1, allocVector(REALSXP, nrows(X))));
+    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), q, REAL_RO(b), xb);
+    UNPROTECT(1);
+    return ok ? out : R_NilValue;
 }

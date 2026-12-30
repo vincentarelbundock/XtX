@@ -62,7 +62,7 @@ xtx_preview <- function(graph, ops, trace) {
     for (stage in sort(unique(ops$stage[ops$stage >= 0]))) {
         for (i in which(ops$stage == stage & !ready)) {
             node <- nodes[[i]]
-            if (!node$op %in% allowed || !all(ready[node$deps])) {
+            if (!node$op %in% allowed || !all(ready[xtx_graph_refs(node$args, graph)])) {
                 pending <- c(pending, i)
                 next
             }
@@ -106,7 +106,7 @@ xtx_inspect <- function(graph, result, ops, analyze) {
     } else if (isTRUE(graph$compress)) {
         pending <- ops$id[ops$stage >= 0L]
     } else {
-        trace$tiled <- length(xtx_graph_tile_plans(graph$nodes, ops$stage, ops$id[ops$output])) > 0L
+        trace$tiled <- graph$tiled
         pending <- xtx_preview(graph, ops, trace)
     }
     statements <- if (length(trace$rows)) do.call(rbind, trace$rows) else

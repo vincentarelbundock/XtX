@@ -443,7 +443,7 @@ SEXP xtx_dense_quad(SEXP X, SEXP V, SEXP threads)
 {
     if (!isReal(X) || !isMatrix(X) || !isReal(V) || XLENGTH(V) != (R_xlen_t) ncols(X) * ncols(X)) return R_NilValue;
     SEXP out = PROTECT(allocVector(REALSXP, nrows(X)));
-    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out));
+    int ok = xtx_core_dense_quad(REAL_RO(X), nrows(X), ncols(X), REAL_RO(V), asInteger(threads), REAL(out), NULL, NULL);
     UNPROTECT(1);
     return ok ? out : R_NilValue;
 }

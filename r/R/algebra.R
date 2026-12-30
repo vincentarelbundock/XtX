@@ -189,6 +189,12 @@ jac_kernel_ok <- function(J) {
 }
 
 
+## The matrix of J, not a copy of it when J is a dense design.
+xtx_jac_matrix <- function(J) {
+    d <- J$design
+    if (is.null(J$design2) && is.null(J$scale) && identical(d$path, "dense") && is.double(d$dense)) d$dense else as.matrix(J)
+}
+
 ## X %*% B for a design matrix: an n x K matrix.
 xtx_mult <- function(x, beta) {
     p <- ncol(x)
@@ -232,7 +238,7 @@ xtx_mult <- function(x, beta) {
     if (!is.null(out)) {
         ## done
     } else if (!jac_kernel_ok(J)) {
-        out <- as.matrix(J) %*% B
+        out <- xtx_jac_matrix(J) %*% B
     } else {
         g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * ncol(B))
         out <- .Call(C_xtx_jac_mult, J, B, if (is.null(g)) NULL else g$first, design_threads())
@@ -282,7 +288,7 @@ xtx_crossprod <- function(x, w) {
         if (jac_kernel_ok(J)) {
             xtx_crossprod_kernel(J, W)
         } else {
-            crossprod(as.matrix(J), W)
+            crossprod(xtx_jac_matrix(J), W)
         }
     dimnames(out) <- list(colnames(x), colnames(w))
     out

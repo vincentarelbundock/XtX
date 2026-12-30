@@ -8,7 +8,8 @@ xtx_graph_context$paused <- NULL
 xtx_graph_block <- function(block, parent, compress = FALSE) {
     entry <- xtx_block_code(block, parent)
     graph <- new.env(hash = FALSE, parent = emptyenv())
-    graph$nodes <- list()
+    graph$nodes <- graph$records <- graph$outside <- graph$about <- list()
+    graph$shared <- new.env(parent = emptyenv())
     graph$compress <- compress
     old <- list(xtx_graph_context$current, xtx_graph_context$paused)
     xtx_graph_context$current <- graph
@@ -17,9 +18,9 @@ xtx_graph_block <- function(block, parent, compress = FALSE) {
         xtx_graph_context$current <- old[[1L]]
         xtx_graph_context$paused <- old[[2L]]
         for (node in graph$nodes) {
-            node$args <- node$value <- node$users <- node$inverse <- NULL
+            node$args <- node$value <- NULL
         }
-        graph$nodes <- NULL
+        graph$nodes <- graph$outside <- graph$shared <- NULL
     })
     scope <- new.env(hash = FALSE, parent = xtx_block_scope(entry, parent))
     result <- eval(entry$made, scope)
@@ -261,49 +262,21 @@ xtx_graph_add <- function(graph, op, fun, args, scan = FALSE) {
             }
         }
     }
-    ## Repeated lookups of the same result can use one join. Use the
-    ## grouping cache's identity, without comparing the nodes' row data.
-    lookup <- op == "%*%" && length(args) == 2L && inherits(args[[1L]], "xtx_deferred_groups") &&
-        is.null(args[[1L]]$weights) && xtx_graph_node(args[[2L]])
-    if (lookup) {
-        cache <- attr(args[[1L]], "group_cache")
-        for (old in args[[2L]]$users) {
-            if (old$op == op && identical(attr(old$args[[1L]], "group_cache"), cache)) return(old)
-        }
-    }
-    ## Reuse a pure expression with the same node arguments (e.g. e^2).
-    ## Never compare the row data or the text of an unevaluated expression.
-    if (op %in% c("^", "*", "+", "-", "/", "sum", "mean", "crossprod") && length(args) &&
-        xtx_graph_node(args[[1L]]) && all(vapply(args, function(a) xtx_graph_node(a) ||
-            (is.numeric(a) && !is.object(a) && length(a) == 1L), NA))) {
-        for (old in args[[1L]]$users) {
-            if (old$op == op && identical(old$args, args)) return(old)
-        }
-    }
-    ## Repeated inverses of the same node are common in sandwich estimators.
-    if (op == "solve" && length(args) == 1L && xtx_graph_node(args[[1L]])) {
-        inv <- args[[1L]]$inverse
-        if (!is.null(inv)) return(inv)
+    record <- xtx_plan_record(graph, op, args, scan)
+    if (xtx_plan_shared(graph, record)) {
+        key <- paste(record, collapse = " ")
+        old <- graph$shared[[key]]
+        if (!is.null(old)) return(old)
+    } else {
+        key <- NULL
     }
     id <- length(graph$nodes) + 1L
-    node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph,
-                          deps = unique(xtx_graph_refs(args, graph)), scan = scan, done = FALSE), parent = emptyenv())
+    node <- list2env(list(id = id, op = op, fun = fun, args = args, graph = graph, done = FALSE), parent = emptyenv())
     class(node) <- "xtx_graph_node"
-    node$constant_group <- xtx_constant_group(op, args)
-    if (op == "design_statistic" && identical(args[[2L]], "varying") &&
-        xtx_graph_node(args[[1L]]) && !is.null(args[[1L]]$constant_group) &&
-        inherits(args[[3L]], "xtx_deferred_groups") && is.null(args[[3L]]$weights) &&
-        is.null(args[[4L]]) &&
-        identical(args[[1L]]$constant_group, attr(args[[3L]], "group_cache"))) {
-        node$fun <- xtx_constant_varying
-    }
     node$axes <- xtx_graph_shape(op, args)
     graph$nodes[[id]] <- node
-    if (lookup || (length(args) && xtx_graph_node(args[[1L]]))) {
-        from <- if (lookup) args[[2L]] else args[[1L]]
-        from$users <- c(from$users, list(node))
-    }
-    if (op == "solve" && length(args) == 1L && xtx_graph_node(args[[1L]])) args[[1L]]$inverse <- node
+    graph$records[[id]] <- record
+    if (!is.null(key)) graph$shared[[key]] <- node
     node
 }
 
@@ -380,233 +353,108 @@ xtx_graph_call <- function(node) {
 }
 
 xtx_graph_run <- function(graph, result, explain = FALSE) {
-    previous <- xtx_graph_context$current
-    xtx_graph_context$current <- NULL
-    on.exit(xtx_graph_context$current <- previous, add = TRUE)
+    context <- xtx_graph_context
+    previous <- context$current
+    context$current <- NULL
+    on.exit(context$current <- previous, add = TRUE)
     nodes <- graph$nodes
     roots <- unique(xtx_graph_refs(result, graph))
     if (!length(roots) && !explain) return(result)
     if (!length(nodes)) return(data.frame(id = integer(), operation = character(), stage = integer(), output = logical()))
-    records <- lapply(nodes, function(x) {
-        deps <- if (!x$done) x$deps
-        c(as.integer(x$scan && !x$done) + 2L * (x$id %in% roots), length(deps), deps - 1L)
-    })
-    stages <- .Call(C_xtx_graph_stages, length(nodes), as.integer(unlist(records)))
+    requested <- seq_along(nodes) %in% roots
     if (explain) {
+        plan <- xtx_plan_request(graph, result)
+        graph$tiled <- "rows" %in% names(plan$steps)
         return(data.frame(id = seq_along(nodes), operation = vapply(nodes, function(x) x$op, ""),
-                          stage = stages, output = seq_along(nodes) %in% roots))
+                          stage = plan$stages, output = requested))
     }
-    live <- which(stages >= 0L & !vapply(nodes, function(x) x$done, NA))
-    if (isTRUE(graph$compress)) return(xtx_compressed_graph(nodes, live, roots, result))
-    ## A tile plan has no pending external inputs. Run it before its row
-    ## nodes would allocate vectors. Keep the original graph intact for
-    ## later requests, and run it normally if the kernel declines a plan.
-    for (plan in xtx_graph_tile_plans(nodes, stages, roots)) {
-        ans <- plan$run()
-        if (is.null(ans)) next
-        for (name in names(plan$outputs)) {
-            node <- nodes[[plan$outputs[[name]]]]
-            node$value <- ans[[name]]
-        }
-        live <- setdiff(live, c(plan$internal, plan$outputs))
-        trace <- xtx_graph_context$inspect
-        if (!is.null(trace)) trace$tiled <- TRUE
+    if (isTRUE(graph$compress)) {
+        plan <- xtx_plan_request(graph, result)
+        live <- which(plan$stages >= 0L & plan$state < 2L)
+        return(xtx_compressed_graph(nodes, live, roots, result))
     }
-    deps <- unlist(lapply(nodes[live], function(x) x$deps))
-    uses <- tabulate(c(roots, deps), length(nodes))
-    ## A requested group count can travel with a grouped reduction. Resolve
-    ## terminal counts last, after the SQL results have populated the cache.
-    ## So can `c(g$G, h$G)`.
-    is_count <- vapply(nodes[live], function(x) x$op == "group_count", NA)
-    late <- if (any(is_count)) {
-        joins <- vapply(nodes[live], function(x) x$op == "c" && !x$id %in% deps && any(x$deps %in% live[is_count]), NA)
-        deps <- unlist(lapply(nodes[live[!joins]], function(x) x$deps))
-        live[joins]
-    }
-    counts <- live[is_count & !live %in% deps]
-    if (length(counts)) {
-        previous_counts <- xtx_graph_context$counts
-        on.exit(xtx_graph_context$counts <- previous_counts, add = TRUE)
-        xtx_graph_context$counts <- lapply(nodes[counts], function(x) attr(x$args[[1L]], "group_cache"))
-        live <- setdiff(live, c(counts, late))
-    } else {
-        late <- NULL
-    }
-    release <- function(x) {
-        for (j in x$deps) {
-            uses[j] <<- uses[j] - 1L
-            if (!uses[j] && !nodes[[j]]$done) {
-                dep <- nodes[[j]]
-                dep$value <- NULL
-            }
-        }
-    }
+    counts <- context$counts
+    on.exit(context$counts <- counts, add = TRUE)
+    kept <- done <- vapply(nodes, function(x) x$done, NA)
+    declined <- logical(length(nodes))
     ## A requested score matrix must cross the wire anyway. Keep that copy
     ## for its Gram, but leave the SQL expression available for lookups.
     scores <- vector("list", length(nodes))
-    for (stage in sort(unique(stages[live]))) {
-        batch <- nodes[live[stages[live] == stage]]
-        if (stage %% 2L) {
-            ## A local Gram and response can use the existing augmented
-            ## structured Gram kernel, including its range checks.
-            paired <- xtx_graph_pairs(batch)
-            for (i in which(!paired)) {
-                x <- batch[[i]]
-                if (x$op != "crossprod" || !length(x$args)) next
-                s <- x$args[[1L]]
-                if (!xtx_graph_node(s) || !inherits(s$value, "xtx_group_stat")) next
-                if (length(x$args) != 1L && !(length(x$args) == 2L && identical(s, x$args[[2L]]))) next
-                if (!s$id %in% roots) next
-                if (is.null(scores[[s$id]])) scores[[s$id]] <- as.matrix(s$value)
-                x$value <- crossprod(scores[[s$id]])
-                paired[i] <- TRUE
-            }
-            ## A Gram or a column sum in this stage supplies the row count.
-            ## Read dimensions afterwards, before any dependent computation.
-            dimensions <- vapply(batch, function(x) x$op == "remote_dim", NA)
-            projections <- xtx_graph_projections(batch, paired)
-            other <- which(!paired & !dimensions & !projections)
-            values <- xtx_fuse(lapply(batch[other], function(x) {
-                force(x)
-                function() xtx_graph_call(x)
-            }))
-            for (i in seq_along(other)) {
-                x <- batch[[other[i]]]
-                x$value <- values[[i]]
-            }
-            for (i in which(projections > 0L)) {
-                node <- batch[[i]]
-                G <- batch[[projections[i]]]$value
-                node$value <- if (node$op == "gram_diagonal") diag(G) else G
-            }
-            for (x in batch[dimensions]) x$value <- xtx_graph_call(x)
-            for (x in batch) release(x)
-            values <- NULL
-        } else {
-            shared <- xtx_graph_predictions(batch, rep(FALSE, length(batch)))
-            for (i in seq_along(batch)) {
-                x <- batch[[i]]
-                if (!shared[i]) x$value <- xtx_graph_call(x)
-                release(x)
-            }
-        }
+    collect <- function(i) {
+        x <- nodes[[i]]$value
+        if (!inherits(x, "xtx_group_stat")) return(x)
+        if (is.null(scores[[i]])) scores[[i]] <<- as.matrix(x)
+        scores[[i]]
     }
-    for (x in nodes[setdiff(roots, c(counts, late))]) {
-        if (inherits(x$value, "xtx_group_stat")) {
-            x$value <- if (is.null(scores[[x$id]])) as.matrix(x$value) else scores[[x$id]]
-        }
-        x$done <- TRUE
+    get <- function(i) if (i < 0L) graph$outside[[-i]] else nodes[[i + 1L]]$value
+    set <- function(i, value) {
+        x <- nodes[[i]]
+        x$value <- value
+        done[i] <<- TRUE
     }
-    for (x in nodes[c(counts, late)]) {
-        x$value <- xtx_graph_call(x)
-        x$done <- TRUE
+    repeat {
+        ask <- FALSE
+        ready <- integer()
+        state <- (requested | kept) + 2L * done + 4L * (done & !kept) + 8L * declined
+        plan <- xtx_plan_steps(graph, state)$steps
+        for (s in seq_along(plan)) {
+            step <- names(plan)[s]
+            ids <- plan[[s]]
+            at <- ids + 1L # (the places in `nodes`)
+            if (!step %in% c("rows", "gram", "predict", "copy")) {
+                switch(step,
+                    again = ask <- TRUE,
+                    counts = context$counts <- lapply(
+                        Filter(function(x) x$op == "group_count", nodes[at]),
+                        function(x) attr(x$args[[1L]], "group_cache")
+                    ),
+                    call = set(at, xtx_graph_call(nodes[[at]])),
+                    scores = for (k in seq(1L, length(at), 2L)) {
+                        if (!inherits(nodes[[at[k + 1L]]]$value, "xtx_group_stat")) next
+                        set(at[k], crossprod(collect(at[k + 1L])))
+                        ready <- c(ready, at[k])
+                    },
+                    together = {
+                        at <- setdiff(at, ready)
+                        values <- xtx_fuse(lapply(nodes[at], function(x) {
+                            force(x)
+                            function() xtx_graph_call(x)
+                        }))
+                        for (k in seq_along(at)) set(at[k], values[[k]])
+                        values <- NULL
+                    },
+                    drop = {
+                        for (x in nodes[at]) x$value <- NULL
+                        done[at] <- FALSE
+                    },
+                    collect = for (i in at) {
+                        x <- nodes[[i]]
+                        x$value <- collect(i)
+                        x$done <- TRUE
+                    }
+                )
+                next
+            }
+            several <- switch(step,
+                rows = xtx_step_rows(ids, get, nodes),
+                gram = xtx_step_gram(ids, get),
+                predict = xtx_step_predict(ids, nodes),
+                copy = xtx_step_copy(ids, get, nodes)
+            )
+            if (is.null(several)) {
+                ## The rest of the plan needs these: run them apart.
+                own <- switch(step, rows = 1:3, predict = 1:2, 1L)
+                declined[at[own[ids[own] >= 0L]]] <- TRUE
+                ask <- TRUE
+                break
+            }
+            for (k in seq_along(several[[1L]])) set(several[[1L]][k] + 1L, several[[2L]][[k]])
+            trace <- context$inspect
+            if (step == "rows" && !is.null(trace)) trace$tiled <- TRUE
+        }
+        if (!ask) break
     }
     xtx_graph_value(result)
-}
-
-## Normalize X'X, X'(w * X) and (w * X)'Y after row scaling has
-## resolved. Keep explicit weights on design Grams only, as required by
-## crossprod(). Do not look through sums of designs or grouped products.
-xtx_graph_moment <- function(node) {
-    if (node$op != "crossprod") return(NULL)
-    args <- node$args
-    if (length(args) > 3L || (!is.null(names(args)) &&
-        !all(names(args) %in% c("x", "y", "weights")))) return(NULL)
-    if (is.null(names(args))) names(args) <- c("x", "y")[seq_along(args)]
-    x <- xtx_graph_value(args$x)
-    if (!inherits(x, "xtx_matrix")) return(NULL)
-    y <- xtx_graph_value(args$y)
-    w <- xtx_graph_value(args$weights)
-    if (inherits(y, "xtx_matrix")) {
-        if (xtx_is_comb(x) && !xtx_is_comb(y)) {
-            tmp <- x
-            x <- y
-            y <- tmp
-        }
-        if (xtx_is_comb(y)) {
-            if (!is.null(w) || !is.null(y$design2)) return(NULL)
-            w <- y$scale
-            y <- y$design
-        }
-        if (!xtx_same_design(x, y)) return(NULL)
-        y <- NULL
-    } else if (!is.null(y)) {
-        if (!is.null(w) || is.object(y) || !is.numeric(y) || NROW(y) != nrow(x) ||
-            (!is.null(dim(y)) && !is.matrix(y)) || !NCOL(y)) return(NULL)
-        if (xtx_is_comb(x)) {
-            if (!is.null(x$design2)) return(NULL)
-            w <- x$scale
-            x <- x$design
-        }
-    }
-    if (xtx_is_comb(x) || !nrow(x) || !ncol(x)) return(NULL)
-    if (!is.null(w)) {
-        if (is.object(w) || !(is.numeric(w) || is.logical(w)) || length(w) != nrow(x) ||
-            NCOL(w) != 1L || length(dim(w)) > 2L) return(NULL)
-        w <- as.double(w)
-    }
-    list(x = x, w = w, y = y)
-}
-
-## A response computed in the graph can also have its own Gram. Plain
-## R vectors and matrices outside the graph dispatch directly to base R.
-xtx_graph_response_gram <- function(node, y, w) {
-    if (node$op != "crossprod" || !is.null(names(node$args)) ||
-        !identical(node$args[[1L]], y)) return(FALSE)
-    if (length(node$args) == 1L) return(is.null(w))
-    z <- node$args[[2L]]
-    if (is.null(w)) return(identical(z, y))
-    if (!xtx_graph_node(z) || z$op != "*" || length(z$args) != 2L) return(FALSE)
-    side <- which(vapply(z$args, identical, NA, y))
-    if (length(side) != 1L) return(FALSE)
-    weight <- xtx_graph_value(z$args[[3L - side]])
-    is.double(weight) && identical(weight, w)
-}
-
-xtx_graph_pairs <- function(batch) {
-    paired <- rep(FALSE, length(batch))
-    if (length(batch) < 2L) return(paired)
-    terms <- lapply(batch, xtx_graph_moment)
-    grams <- which(vapply(terms, function(a) !is.null(a) && is.null(a$y), NA))
-    rhs <- which(vapply(terms, function(a) !is.null(a$y), NA))
-    if (!length(grams) || !length(rhs)) return(paired)
-    for (i in grams) {
-        a <- terms[[i]]
-        if (paired[i]) next
-        D <- a$x
-        for (j in rhs[!paired[rhs]]) {
-            b <- terms[[j]]
-            if (!xtx_same_design(D, b$x) || !identical(a$w, b$w)) next
-            y <- b$y
-            yy <- NULL
-            source <- batch[[j]]$args[[2L]]
-            if (xtx_graph_node(source) && is.double(y))
-                yy <- which(!paired & vapply(batch, xtx_graph_response_gram, NA, source, a$w))
-            ## Avoid a quadratic temporary for wide responses unless
-            ## the result also needs the Y'WY block.
-            if (!length(yy) && NCOL(y) > max(8L, ncol(D))) next
-            if (!is.double(y)) storage.mode(y) <- "double"
-            pair <- xtx_gram_xty(D, y, a$w, response_gram = length(yy) > 0L)
-            if (is.null(pair)) next
-            for (k in c(grams, rhs)) {
-                t <- terms[[k]]
-                if (paired[k] || !xtx_same_design(t$x, D)) next
-                node <- batch[[k]]
-                if (is.null(t$y) && identical(t$w, a$w)) node$value <- pair$xtx
-                else if (identical(t$w, b$w) && identical(t$y, b$y)) node$value <- pair$xty
-                else next
-                paired[k] <- TRUE
-            }
-            if (length(yy)) {
-                C <- pair$yty
-                if (!is.null(colnames(y))) dimnames(C) <- list(colnames(y), colnames(y))
-                for (node in batch[yy]) node$value <- C
-                paired[yy] <- TRUE
-            }
-            break
-        }
-    }
-    paired
 }
 
 ## Subtract before multiplying, including when the offsets are very large.

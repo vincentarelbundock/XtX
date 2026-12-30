@@ -9,6 +9,10 @@ library(XtX)
 
 expect_true(all(c("design_matrices", "design_statistic") %in% getNamespaceExports("XtX")))
 expect_true("design_parts" %in% getNamespaceExports("XtX"))
+## the file that runs on CRAN calls every exported function (`.__` are the tables of the S4 methods, and as() calls
+## coerce())
+exported <- grep("^[.]__", getNamespaceExports("XtX"), value = TRUE, invert = TRUE)
+expect_identical(setdiff(sub("^coerce$", "as", exported), all.names(parse("test_cran.R"))), character())
 
 ## no message names a function that is not exported, which a user cannot call (xtx#yxcr): the string constants
 ## of the package against its functions without the internal prefix.

@@ -882,38 +882,6 @@ fail:
     return NULL;
 }
 
-typedef struct { const double *X, *V; npy_intp n; int p, T, ok; double *out; } dquad_job;
-static void do_dense_quad(void *v) { dquad_job *a = v; a->ok = xtx_core_dense_quad(a->X, a->n, a->p, a->V, a->T, a->out); }
-
-/* dense_quad(X, V, nthreads): diag(X V X') of a matrix, or None when the core
-   declines. */
-static PyObject *py_dense_quad(PyObject *self, PyObject *args)
-{
-    PyObject *X_o, *V_o, *out = NULL;
-    PyArrayObject *X = NULL, *V = NULL;
-    int nthreads;
-    if (!PyArg_ParseTuple(args, "OOi", &X_o, &V_o, &nthreads)) return NULL;
-    X = as_array(X_o, NPY_FLOAT64, 1, 1);
-    V = X ? as_array(V_o, NPY_FLOAT64, 1, 1) : NULL;
-    if (!V) goto done;
-    if (PyArray_NDIM(X) != 2 || PyArray_NDIM(V) != 2 || PyArray_DIM(X, 1) > INT_MAX ||
-	PyArray_DIM(V, 0) != PyArray_DIM(X, 1) || PyArray_DIM(V, 1) != PyArray_DIM(X, 1)) {
-	PyErr_SetString(PyExc_ValueError, "`V` must have one row and one column per column of `X`");
-	goto done;
-    }
-    npy_intp n = PyArray_DIM(X, 0);
-    out = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0);
-    if (!out) goto done;
-    dquad_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(V), n, (int) PyArray_DIM(X, 1),
-		     threads_of(nthreads), 0, (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_dense_quad, &job) < 0) Py_CLEAR(out);
-    else if (!job.ok) { Py_DECREF(out); out = Py_NewRef(Py_None); }
-done:
-    Py_XDECREF(X);
-    Py_XDECREF(V);
-    return out;
-}
-
 typedef struct { const sctx *S; const double *w; int T; double *out; } gdiag_job;
 static void do_gram_diag(void *v) { gdiag_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
 
@@ -3415,23 +3383,85 @@ done:
 typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
 static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
 
-static PyObject *py_graph_stages(PyObject *self, PyObject *args)
+/* plan_names(): the numbers of the kinds of operations, of the types of values and of the steps, by name */
+static PyObject *py_plan_names(PyObject *self, PyObject *args)
 {
-    int n;
-    PyArrayObject *graph, *out;
-    npy_intp size;
-    if (!PyArg_ParseTuple(args, "iO!", &n, &PyArray_Type, &graph)) return NULL;
-    if (PyArray_TYPE(graph) != NPY_INT || !PyArray_ISCARRAY_RO(graph) ||
-        !PyArray_ISNOTSWAPPED(graph) || PyArray_SIZE(graph) > INT_MAX || n < 0 || n > PyArray_SIZE(graph) / 2)
-        return PyErr_Format(PyExc_ValueError, "Invalid graph");
-    size = n;
-    out = (PyArrayObject *) PyArray_SimpleNew(1, &size, NPY_INT);
-    if (!out) return NULL;
-    if (!xtx_graph_schedule(n, (int) PyArray_SIZE(graph), PyArray_DATA(graph), PyArray_DATA(out))) {
-        Py_DECREF(out);
-        return PyErr_Format(PyExc_ValueError, "Invalid graph");
+    PyObject *out = PyTuple_New(3);
+    for (int t = 0; out && t < 3; t++) {
+	PyObject *d = PyDict_New();
+	if (!d) { Py_CLEAR(out); break; }
+	PyTuple_SET_ITEM(out, t, d);
+	for (int k = 0; k < 256; k++) {
+	    const char *name = xtx_plan_name(t, k);
+	    PyObject *v = name ? PyLong_FromLong(k) : NULL;
+	    int bad = name && (!v || PyDict_SetItemString(d, name, v) < 0);
+	    Py_XDECREF(v);
+	    if (bad) { Py_CLEAR(out); break; }
+	}
+	if (!out) break;
     }
-    return (PyObject *) out;
+    return out;
+}
+
+/* values: a list of None or (type, ndim, rows, cols, design, scale) */
+static int plan_values(PyObject *list, xtx_value *v)
+{
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(list); i++) {
+	PyObject *t = PyList_GET_ITEM(list, i);
+	v[i] = (xtx_value) {0};
+	if (t == Py_None) continue;
+	if (!PyTuple_Check(t) || !PyArg_ParseTuple(t, "iinnii", &v[i].type, &v[i].ndim, &v[i].rows, &v[i].cols, &v[i].design, &v[i].scale))
+	    return -1;
+    }
+    return 0;
+}
+
+static PyObject *plan_ints(const int *x, int n)
+{
+    PyObject *out = PyTuple_New(n);
+    for (int i = 0; out && i < n; i++) {
+	PyObject *k = PyLong_FromLong(x[i]);
+	if (!k) { Py_CLEAR(out); break; }
+	PyTuple_SET_ITEM(out, i, k);
+    }
+    return out;
+}
+
+/* plan(graph, state, outside, values): (stages, steps) of a block (xtx_plan()). Each step is a tuple: its kind and
+   its numbers. */
+static PyObject *py_plan(PyObject *self, PyObject *args)
+{
+    PyObject *graph, *state, *outside, *values, *steps = NULL, *out = NULL;
+    if (!PyArg_ParseTuple(args, "O!O!O!O!", &PyList_Type, &graph, &PyList_Type, &state, &PyList_Type, &outside, &PyList_Type, &values))
+	return NULL;
+    Py_ssize_t m = PyList_GET_SIZE(graph), n = PyList_GET_SIZE(state), k = PyList_GET_SIZE(outside);
+    if (m > INT_MAX / 4 || n > INT_MAX / 4 || k > INT_MAX / 4 || PyList_GET_SIZE(values) != n)
+	return PyErr_Format(PyExc_ValueError, "Invalid graph");
+    int *mem = malloc((size_t) (m + 2 * n + 1) * sizeof(int)), *plan = NULL, size = 0;
+    xtx_value *v = malloc((size_t) (n + k + 1) * sizeof(xtx_value));
+    if (!mem || !v) { PyErr_NoMemory(); goto done; }
+    for (Py_ssize_t i = 0; i < m + n; i++) {
+	long x = PyLong_AsLong(i < m ? PyList_GET_ITEM(graph, i) : PyList_GET_ITEM(state, i - m));
+	if (x == -1 && PyErr_Occurred()) goto done;
+	mem[i] = x > INT_MAX || x < INT_MIN ? INT_MAX : (int) x; /* (refused below) */
+    }
+    if (plan_values(outside, v) < 0 || plan_values(values, v + k) < 0) goto done;
+    plan = xtx_plan((int) n, (int) m, mem, mem + m, (int) k, v, v + k, 0, mem + m + n, &size);
+    if (!plan) { PyErr_SetString(PyExc_ValueError, "Invalid graph"); goto done; }
+    if (!(steps = PyList_New(0))) goto done;
+    for (int i = 1; i < size; i += plan[i] + 1) {
+	PyObject *one = plan_ints(plan + i + 1, plan[i]);
+	int bad = !one || PyList_Append(steps, one) < 0;
+	Py_XDECREF(one);
+	if (bad) goto done;
+    }
+    out = Py_BuildValue("(NO)", plan_ints(mem + m + n, (int) n), steps);
+done:
+    Py_XDECREF(steps);
+    free(plan);
+    free(mem);
+    free(v);
+    return out;
 }
 
 static PyObject *py_block_rows(PyObject *self, PyObject *args)
@@ -3700,6 +3730,48 @@ done:
     Py_XDECREF(rhs);
     release(&refs);
     if (!out && !PyErr_Occurred()) Py_RETURN_NONE;
+    return out;
+}
+
+typedef struct { const double *X, *V, *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
+static void do_dense_quad(void *v)
+{
+    dquad_job *a = v;
+    a->ok = xtx_core_dense_quad(a->X, a->n, a->p, a->V, a->T, a->out, a->b, a->xb);
+}
+
+/* dense_quad(X, V, nthreads[, b]): diag(X V X') of a matrix, or (X b, diag(X V X')),
+   or None when the core declines. */
+static PyObject *py_dense_quad(PyObject *self, PyObject *args)
+{
+    PyObject *X_o, *V_o, *b_o = Py_None, *q = NULL, *xb = NULL, *out = NULL;
+    PyArrayObject *X = NULL, *V = NULL;
+    held h = {0};
+    const double *b;
+    int nthreads;
+    if (!PyArg_ParseTuple(args, "OOi|O", &X_o, &V_o, &nthreads, &b_o)) return NULL;
+    X = as_array(X_o, NPY_FLOAT64, 1, 1);
+    V = X ? as_array(V_o, NPY_FLOAT64, 1, 1) : NULL;
+    if (!V) goto done;
+    if (PyArray_NDIM(X) != 2 || PyArray_NDIM(V) != 2 || PyArray_DIM(X, 1) > INT_MAX ||
+	PyArray_DIM(V, 0) != PyArray_DIM(X, 1) || PyArray_DIM(V, 1) != PyArray_DIM(X, 1)) {
+	PyErr_SetString(PyExc_ValueError, "`V` must have one row and one column per column of `X`");
+	goto done;
+    }
+    if (doubles(&h, b_o, PyArray_DIM(X, 1), NULL, "b", &b) < 0) goto done;
+    npy_intp n = PyArray_DIM(X, 0);
+    if (!(q = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)) || (b && !(xb = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)))) goto done;
+    dquad_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(V), b, n, (int) PyArray_DIM(X, 1),
+		     threads_of(nthreads), 0, (double *) PyArray_DATA((PyArrayObject *) q),
+		     b ? (double *) PyArray_DATA((PyArrayObject *) xb) : NULL};
+    if (run_core(do_dense_quad, &job) < 0) goto done;
+    out = !job.ok ? Py_NewRef(Py_None) : b ? PyTuple_Pack(2, xb, q) : Py_NewRef(q);
+done:
+    Py_XDECREF(X);
+    Py_XDECREF(V);
+    Py_XDECREF(q);
+    Py_XDECREF(xb);
+    release(&h);
     return out;
 }
 
@@ -4141,7 +4213,8 @@ static PyMethodDef methods[] = {
     /* 6099 */
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
-    {"graph_stages", py_graph_stages, METH_VARARGS, "Schedule a scoped graph."},
+    {"plan_names", py_plan_names, METH_NOARGS, "The numbers of the kinds, types and steps of plan()."},
+    {"plan", py_plan, METH_VARARGS, "The stages and the steps of a design_fuse() block."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},
     {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a grouped scan."},
@@ -4186,6 +4259,7 @@ PyMODINIT_FUNC PyInit__core(void)
     PyObject *max_cells = PyFloat_FromDouble(XTX_COMPRESS_MAX);
     if (!max_cells || PyType_Ready(&DesignType) < 0 || PyModule_AddObjectRef(m, "Design", (PyObject *) &DesignType) < 0 || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
         PyModule_AddIntConstant(m, "DENSE_CHUNK", XTX_DENSE_CHUNK) < 0 ||
+        PyModule_AddIntConstant(m, "PLAN_NONE", XTX_PLAN_NONE) < 0 ||
         PyModule_AddIntConstant(m, "GROUP_MAX", XTX_GROUP_MAX) < 0 ||
         PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0) {
         Py_CLEAR(m);

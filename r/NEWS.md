@@ -37,6 +37,11 @@
   designs into dense matrices without a word: XtX runs the function of R whatever
   its text, and warns if it cannot.
 * Loading the package takes a third of the time; the first design does that work.
+* Products of a design made from a matrix no longer copy it: `D %*% b` is several times
+  faster, and `quadratic_diagonal()` up to twice as fast.
+* A `design_fuse()` block takes less time in memory: the gradient of a loss alone, as
+  `crossprod(D, plogis(D %*% b) - y)`, half as much on 100,000 rows, and a block of
+  1,000 rows up to a third less. A repeated expression is computed once.
 * Sums of millions of rows lose fewer digits: the error of `X'X`, `X'y` and sums by
   group of 1e7 rows was up to 9e-11, and is now 2e-14.
 * Products take a logical vector or matrix as 0 and 1, as in base R:
