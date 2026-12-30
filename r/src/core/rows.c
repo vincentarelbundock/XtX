@@ -78,6 +78,8 @@ int xtx_max_threads(void)
 }
 
 #ifdef __linux__
+#define GROUP_PATH 4096  /* (strict C has no PATH_MAX) */
+
 /* Up to two numbers of a file ("max", no limit, reads as none). */
 static int read_numbers(const char *file, double *a, double *b)
 {
@@ -93,7 +95,7 @@ static int read_numbers(const char *file, double *a, double *b)
 static double group_quota(const char *root, const char *controller, char *path, int v2)
 {
     double least = INFINITY;
-    char file[2 * PATH_MAX + 128];
+    char file[2 * GROUP_PATH + 128];
     for (;;) {
 	double quota = -1, period = 0;
 	int k;
@@ -121,7 +123,7 @@ double xtx_cpu_quota(const char *groups, const char *root)
 #ifdef __linux__
     FILE *f = fopen(groups, "r");
     if (!f) return least;
-    char line[PATH_MAX + 128];
+    char line[GROUP_PATH + 128];
     while (fgets(line, sizeof line, f)) {  /* number:controllers:path */
 	line[strcspn(line, "\n")] = 0;
 	char *names = strchr(line, ':'), *path = names ? strchr(names + 1, ':') : NULL;
