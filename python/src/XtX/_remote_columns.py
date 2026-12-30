@@ -740,6 +740,18 @@ class RemoteColumn:
                 return +self
         return NotImplemented
 
+    def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
+        """``np.dot(a, b)`` is ``a @ b``. Another function reads the values of its column, and takes only one: each
+        column is read by its own query, and two queries can return the rows in different orders."""
+        found = _remote_columns((args, kwargs))
+        if len(found) > 1:
+            if func is np.dot and len(args) == 2 and not kwargs:
+                return args[0] @ args[1]
+            raise TypeError(f"np.{func.__name__}() would read each remote column by its own query, and remote rows have no "
+                            "order to match them by: read the columns together, `XtX.column_stack([a, b]).to_numpy()`, "
+                            "or use an operation of the columns (`a @ b`, `XtX.where()`).")
+        return func._implementation(*args, **kwargs)
+
     def __bool__(self) -> bool:
         raise TypeError("the truth value of a remote column is undefined (its values are read with to_numpy(); "
                         "combine comparisons with & and |, not `and` and `or`).")
@@ -753,6 +765,15 @@ class RemoteColumn:
             body.append("  ... (%d more)" % (self.k - 3))
         kind = ", Boolean" if self._lgl else ""
         return "\n".join(["<RemoteColumn: %d x %d%s, on <%s>>" % (D.n, self.k, kind, type(D._con).__name__)] + body)
+
+
+def _remote_columns(x: Any) -> list:
+    """The remote columns among the arguments of a function, inside lists, tuples and dicts too."""
+    if isinstance(x, RemoteColumn):
+        return [x]
+    if isinstance(x, (list, tuple, dict)):
+        return [c for v in (x.values() if isinstance(x, dict) else x) for c in _remote_columns(v)]
+    return []
 
 
 _BINARY = {np.add: "+", np.subtract: "-", np.multiply: "*", np.true_divide: "/", np.power: "**",
