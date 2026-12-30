@@ -163,19 +163,6 @@ xtx_compressed_graph <- function(nodes, live, roots, result) {
             fail(op)
         }
         if (plan) return(NULL)
-        ## Reuse the triangular structure of an ordinary Cholesky factor.
-        if (op == "solve" && length(args) == 2L && is.null(names(args))) {
-            factor <- node$args[[1L]]
-            transposed <- xtx_graph_node(factor) && factor$op == "t"
-            if (transposed) factor <- factor$args[[1L]]
-            if (xtx_graph_node(factor) && factor$op == "chol" && length(factor$args) == 1L &&
-                is.matrix(a) && is.double(a) && is.matrix(b) && is.double(b) &&
-                nrow(a) == nrow(b) && all(a[if (transposed) upper.tri(a) else lower.tri(a)] == 0)) {
-                ans <- if (transposed) forwardsolve(a, b) else backsolve(a, b)
-                dimnames(ans) <- list(colnames(a), colnames(b))
-                return(ans)
-            }
-        }
         do.call(node$fun, args)
     }
 
